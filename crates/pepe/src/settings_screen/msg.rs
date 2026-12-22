@@ -6,12 +6,12 @@ use crate::{
 
 #[derive(Debug)]
 pub enum SettingsScreenMsg {
-    /// Ctrl+, (с `connections` - Ctrl+Shift+,, раздел "Подключения"): закрыт - открыть, открыт -
-    /// закрыть.
+    /// Открыть или закрыть экран по Ctrl+, ; с `connections` (Ctrl+Shift+,) он открывается на
+    /// разделе "Подключения".
     Toggle { connections: bool },
-    /// Отчёт о подключениях: строки.
+    /// Строки отчёта о подключениях.
     Reported(Answer<Vec<String>>),
-    /// Прочитанное из буфера обмена - в поле.
+    /// Содержимое буфера обмена для вставки в поле.
     Pasted(ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
     ResetAnswered(Reply<PopupAnswer>),

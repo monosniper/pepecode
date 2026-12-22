@@ -7,18 +7,19 @@
 
 # servers.9.02 паузы набора нет
 @ servers/follow.rs
--            self.due.insert(path.clone(), cx.now + TYPING_DELAY);
+-            self.typing_deadlines
+-                .insert(path.clone(), cx.now + TYPING_DELAY);
 +            self.sync_text(path, cx);
 
 # servers.9.03 ответ до перечитывания из кэша: правка ничего не сменила
 @ servers/mod.rs
--                (note, Invalidation::File(path.clone()), false)
-+                (note, Invalidation::Nothing, false)
+-                (notice, Invalidation::File(path.clone()), false)
++                (notice, Invalidation::Nothing, false)
 
 # servers.9.04 второй didOpen
 @ servers/mod.rs
--        let known = self.sent_texts.get(path).map(|sent| sent.revision);
-+        let known = self.sent_texts.get(path).map(|it| it.revision).filter(|it| *it ==revision);
+-        let sent_revision = self.sent_texts.get(path).map(|sent| sent.revision);
++        let sent_revision = self.sent_texts.get(path).map(|it| it.revision).filter(|it| *it ==revision);
 
 # servers.9.05 сервер, умерший сразу, поднимается без конца
 @ servers/mod.rs
@@ -32,12 +33,15 @@
 
 # servers.9.07 закрытие правленого не двигает версию
 @ servers/follow.rs
--                let invalidation = match sent.unchanged && !late {
-+                let invalidation = match sent.unchanged || !late {
+-                let invalidation = match sent.unchanged && !has_pending_edit {
++                let invalidation = match sent.unchanged || !has_pending_edit {
 
 # servers.9.08 изменение снаружи не двигает версию
 @ servers/mod.rs
--                cx.invalidate_answers(process.sub.queue(), Invalidation::File(path.clone()));
+-                cx.invalidate_answers(
+-                    process.subscription.queue(),
+-                    Invalidation::File(path.clone()),
+-                );
 +                let _ = path;
 
 # servers.9.09 изменение снаружи не помечает текст у сервера
@@ -47,46 +51,54 @@
 
 # servers.9.10 закрытие текста не отказывает ждущим вопросам о нём
 @ servers/follow.rs
--        self.refuse_waiting(|wait| wait.question.path == *path, &why, cx);
-+        let _ = why;
+-        self.refuse_waiting(
+-            |waiting_question| waiting_question.question.path == *path,
+-            &reason,
+-            cx,
+-        );
++        let _ = reason;
 
 # servers.9.11 ненужный процесс не останавливается
 @ servers/start.rs
--            if !used.contains(&command) {
-+            if !used.contains(&command) && command.is_empty() {
+-            if !used_commands.contains(&command) {
++            if !used_commands.contains(&command) && command.is_empty() {
 
 # servers.9.12 замечания умершего сервера висят
 @ servers/start.rs
--                if !held.is_some_and(|held| held.remove_problems(server)) {
-+                if held.is_none() {
+-                if problems.is_none_or(|problems| {
+-                    problems.remove_problems(server);
+-                    problems.is_empty()
+-                }) {
++                if problems.is_none() {
 
 # servers.9.13 имя сервера есть до готовности
 @ servers/mod.rs
--            name: ready.and_then(|_| lsp::server_name(command?)),
-+            name: command.and_then(|it| lsp::server_name(it)),
+-            name: ready_activity.and_then(|_| lsp::server_name(command?)),
++            name: command.and_then(|command| lsp::server_name(command)),
 
 # servers.9.14 просьба о местах не поднимает упавший сервер
 @ servers/questions.rs
-                 .is_some_and(|it| it.stage == ServerStage::Deferred)
+                 .is_some_and(|language_module| language_module.stage == ServerStage::Deferred)
              {
--                self.stage(module, ServerStage::Idle, cx);
+-                self.set_stage(module, ServerStage::Idle, cx);
              }
          }
          let since = cx.now;
 
 # servers.9.15 упавший при запуске не отложен
 @ servers/start.rs
--                self.stage(module, ServerStage::Deferred, cx);
-                 self.give_up(module, &NoAnswerReason::Died, cx);
+-                self.set_stage(module, ServerStage::Deferred, cx);
+                 self.refuse_module(module, &NoAnswerReason::Died, cx);
 
 # servers.9.16 ждавшему упавший сервер - без отказа
 @ servers/start.rs
--                self.give_up(module, &NoAnswerReason::Died, cx);
+-                self.refuse_module(module, &NoAnswerReason::Died, cx);
 
 # servers.9.17 другая команда в настройках не замечена
 @ servers/start.rs
--            let other = |it: &LanguageModule| it.config != tools.servers[module];
-+            let other = |it: &LanguageModule| it.config != tools.servers[module] && it.command.is_none();
+-            let is_changed =
+-                |language_module: &LanguageModule| language_module.config != tools.servers[module];
++            let is_changed = |language_module: &LanguageModule| language_module.config != tools.servers[module] && language_module.command.is_none();
 
 # servers.9.18 настройки для чужого кода не переданы
 @ servers/start.rs
@@ -95,30 +107,30 @@
 
 # servers.9.19 они же - и в своём проекте
 @ servers/start.rs
--        let custom = cx.read::<ToolCommands>(&()).filter(|_| self.review);
-+        let custom = cx.read::<ToolCommands>(&());
+-        let tools = cx.read::<ToolCommands>(&()).filter(|_| self.review);
++        let tools = cx.read::<ToolCommands>(&());
 
 # servers.9.20 вопросы не ждут конца первого чтения
 @ servers/start.rs
--        if update == ProgressUpdate::Changed && scanning && !process.is_indexing() {
-+        if update == ProgressUpdate::Report && scanning {
+-        if update == ProgressUpdate::Changed && was_indexing && !process.is_indexing() {
++        if update == ProgressUpdate::Report && was_indexing {
 
 # servers.9.21 вопросы о проекте не придержаны чтением
 @ servers/questions.rs
--        let able = |process: &RunningServer| {
+-        let can_answer = |process: &RunningServer| {
 -            !(question.kind.needs_indexed_project() && process.is_indexing())
 -        };
-+        let able = |_: &RunningServer| true;
++        let can_answer = |_: &RunningServer| true;
 
 # servers.9.22 значок индексации спорит со значком вопроса
 @ servers/mod.rs
--        work(WorkIndicator::IndexingUsages, false).filter(|_| !asked)
-+        work(WorkIndicator::IndexingUsages, false).filter(|_| asked || !asked)
+-        activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
++        activity(WorkIndicator::IndexingUsages, false).filter(|_| is_query_shown || !is_query_shown)
 
 # servers.9.23 ждущий вопрос без значка
 @ servers/mod.rs
--        if let Some(hovered) = work(WorkIndicator::ScanningProject, true).or(wanted) {
-+        if let Some(hovered) = work(WorkIndicator::ScanningProject, true).or(wanted.filter(|_| false)) {
+-        if let Some(activity) = activity(WorkIndicator::ScanningProject, true).or(location_query) {
++        if let Some(activity) = activity(WorkIndicator::ScanningProject, true).or(location_query.filter(|_| false)) {
 
 # servers.9.24 отказ сервера запомнен ответом
 @ exec/work/cache.rs
@@ -132,22 +144,25 @@
 
 # servers.9.26 вопрос о прежнем тексте задан о нынешнем
 @ servers/questions.rs
--        if about && question.revision != text.revision() {
-+        if about && question.revision > text.revision() {
+-        if needs_current_text && question.revision != text.revision() {
++        if needs_current_text && question.revision > text.revision() {
 
 # servers.9.27 подсказки в коде спрошены о тексте, которого сервер не знает
 @ servers/questions.rs
--        let ready = ready.filter(|(_, it)| !waits || it.knows(&question.path, text.revision()));
+-        let ready_server = ready_server.filter(|(_, process)| {
+-            !waits_for_text || process.knows_revision(&question.path, text.revision())
+-        });
 
 # servers.9.28 ждать некого, а вопрос ждёт
 @ servers/questions.rs
--            if !(waits || places) || !self.is_expected(module) {
-+            if !(waits || places)  {
+-            if !(waits_for_text || is_about_locations) || !self.is_expected(module) {
++            if !(waits_for_text || is_about_locations)  {
 
 # servers.9.29 иерархия досылает текст
 @ servers/questions.rs
--        let about = !waits && !matches!(question.kind, QuestionKind::TypeHierarchy(_));
-+        let about = !waits ;
+-        let needs_current_text =
+-            !waits_for_text && !matches!(question.kind, QuestionKind::TypeHierarchy(_));
++        let needs_current_text = !waits_for_text ;
 
 # servers.9.30 нетекст показан серверу
 @ servers/mod.rs
@@ -167,13 +182,13 @@
 
 # servers.9.33 вопрос у места заодно спрашивает цвета
 @ servers/questions.rs
-         if about {
-+self.due.insert(question.path.clone(), cx.now);
+         if needs_current_text {
++self.typing_deadlines.insert(question.path.clone(), cx.now);
 +        }
 +        let Some(process) = self.processes.get_mut(&command, cx) else {
 +            return;
 +        };
-+        if about {
++        if needs_current_text {
 
 # servers.9.34 токены не едут за правкой
 @ servers/text_info.rs
@@ -183,7 +198,7 @@
 # servers.9.35 токены закрытого текста висят
 @ servers/follow.rs
 -        self.tokens.remove(path, cx);
-         let why = match open {
+         let reason = match is_open {
 
 # servers.9.36 замечания не едут за правкой
 @ servers/text_info.rs
@@ -197,9 +212,9 @@
 
 # servers.9.38 снятые сервером замечания остаются
 @ servers/text_info.rs
--        self.remove_problems(from);
-         if !all.is_empty() {
-+            self.remove_problems(from);
+-        self.remove_problems(server);
+         if !problems.is_empty() {
++            self.remove_problems(server);
 
 # servers.9.39 структура файла не спрашивается
 @ servers/follow.rs
@@ -212,13 +227,13 @@
 
 # servers.9.41 после сброса сервер, который ставился, не готовится
 @ servers/mod.rs
--            let asks = |it: &LanguageModule| {
+-            let is_preparing = |language_module: &LanguageModule| {
 -                matches!(
--                    it.stage,
+-                    language_module.stage,
 -                    ServerStage::AwaitingPermission | ServerStage::Providing
 -                )
 -            };
-+            let asks = |it: &LanguageModule| matches!(it.stage, ServerStage::Deferred) && false;
++            let is_preparing = |language_module: &LanguageModule| matches!(language_module.stage, ServerStage::Deferred) && false;
 
 # servers.9.42 запаниковавший Requirements теряет сервер
 @ servers/start.rs
@@ -233,33 +248,39 @@
 
 # servers.9.44 смена проекта отложенное не снимает
 @ servers/mod.rs
-                         .is_some_and(|it| it.stage == ServerStage::Deferred)
-                     {
--                        self.stage(module, ServerStage::Idle, cx);
+                     if self.modules.get(&module).is_some_and(|language_module| {
+                         language_module.stage == ServerStage::Deferred
+                     }) {
+-                        self.set_stage(module, ServerStage::Idle, cx);
                      }
                  }
 
 # servers.9.45 найденный сервер выключенного языка запускается
 @ servers/start.rs
--        if command.is_empty() || !on {
-+        if command.is_empty() || (!on && command.len() > 9) {
+-        if command.is_empty() || !is_enabled {
++        if command.is_empty() || (!is_enabled && command.len() > 9) {
 
 # servers.9.46 вопрос о местах без значка
 @ servers/ask.rs
--        QuestionKind::Locations(method, at) => {
--            query_locations(sub, (method, position_params(text, at)))
--                .indicator(WorkIndicator::QueryingServer)
--        }
-+        QuestionKind::Locations(method, at) => query_locations(sub, (method, position_params(text, at))),
+         QuestionKind::Locations(location_kind, position) => query_locations(
+             subscription,
+             (location_kind, position_params(text, position)),
+         )
+-        .indicator(WorkIndicator::QueryingServer),
++        ,
 
 # servers.9.47 место вопроса - в символах
 @ servers/ask.rs
--    let units: usize = line.chars().take(at.column).map(char::len_utf16).sum();
-+    let units: usize = line.chars().take(at.column).count();
+-    let utf16_column: usize = line
+-        .chars()
+-        .take(position.column)
+-        .map(char::len_utf16)
+-        .sum();
++    let utf16_column: usize = line.chars().take(position.column).count();
 
 # servers.9.48 сервер без исправлений спрошен о них
 @ servers/ask.rs
--            QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !it.actions,
+-            QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !features.actions,
 +            QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => false,
 
 # servers.9.49 использования - с самим определением
@@ -269,8 +290,8 @@
 
 # servers.9.50 дополнение помнится
 @ servers/ask.rs
--            request::<Completion>(sub, &params, None, |result| {
-+            request::<Completion>(sub, &params, Some(DependsOn::Project), |result| {
+-            request::<Completion>(subscription, &params, None, |result| {
++            request::<Completion>(subscription, &params, Some(DependsOn::Project), |result| {
 
 # servers.9.51 замечания к чужой версии показаны
 @ system/server_processes.rs
@@ -377,5 +398,6 @@
 
 # servers.9.72 правка уходит целиком
 @ servers/mod.rs
--                    |known, most| merge_changes(&journal?.changes_since(known)?, most),
-+                    |known, most| merge_changes(&journal?.changes_since(known)?, most.min(0)),
+                     |sent_revision, max_changes| {
+-                        merge_changes(&journal?.changes_since(sent_revision)?, max_changes)
++                        merge_changes(&journal?.changes_since(sent_revision)?, max_changes.min(0))

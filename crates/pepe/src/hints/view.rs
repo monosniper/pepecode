@@ -5,7 +5,7 @@ use pepe_lib::hints::hover::InfoLine;
 
 use crate::exec::{SinglePublisher, ViewType};
 
-/// Показанная подсказка о слове: файл, начало слова, разметка ответа и её строки.
+/// Подсказка о слове: файл, начало слова `at`, ответ сервера в Markdown и строки карточки.
 #[derive(Clone, Debug)]
 pub struct HoverView {
     pub path: PathBuf,
@@ -14,7 +14,7 @@ pub struct HoverView {
     pub lines: Arc<[InfoLine]>,
 }
 
-/// Строки - из разметки.
+/// Строки получены из `text`, поэтому не сравниваются.
 impl PartialEq for HoverView {
     fn eq(&self, other: &Self) -> bool {
         (&self.path, self.at, &self.text) == (&other.path, other.at, &other.text)
@@ -29,8 +29,8 @@ impl ViewType for Hover {
     type Value = HoverView;
 }
 
-/// Подсказка параметров у места `at` текста `path`: подпись выбранной сигнатуры, текущий параметр в
-/// ней и номер перегрузки словами.
+/// Подсказка параметров у места `at` текста `path`: выбранная сигнатура, диапазон текущего параметра
+/// в ней и надпись с номером перегрузки.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignatureHintView {
     pub path: PathBuf,
@@ -50,7 +50,7 @@ impl ViewType for SignatureHint {
     type Value = SignatureHintView;
 }
 
-/// Подсказки в коде текста: номер текста их мест и подсказки по порядку мест.
+/// Подсказки в коде по порядку мест; места относятся к тексту `revision`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InlayHintsView {
     pub revision: u64,
@@ -65,8 +65,8 @@ impl ViewType for InlayHints {
     type Value = InlayHintsView;
 }
 
-/// Части структуры файла у курсора показанного текста от внешней; вид есть, пока у текста
-/// полоса хлебных крошек.
+/// Имена частей структуры файла, в которых стоит курсор, начиная с внешней. Вид есть, пока у текста
+/// показана полоса хлебных крошек.
 pub struct Breadcrumbs;
 
 impl ViewType for Breadcrumbs {

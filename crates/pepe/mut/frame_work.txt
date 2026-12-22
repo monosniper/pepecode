@@ -13,10 +13,10 @@
 
 # frame_work.03 кадр экрана настроек собирает таблицу клавиш трижды
 @ settings_screen/mod.rs
--                let view: KeysView = keys::view(open, &inputs);
-+                keys::view(open, &inputs);
-+                keys::view(open, &inputs);
-+                let view: KeysView = keys::view(open, &inputs);
+-                let view: KeysView = keys::view(screen, &inputs);
++                keys::view(screen, &inputs);
++                keys::view(screen, &inputs);
++                let view: KeysView = keys::view(screen, &inputs);
 
 # frame_work.04 кадр окошка вопроса считает его раскладку трижды
 @ popup/mod.rs

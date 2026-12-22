@@ -12,7 +12,7 @@
 
 # problem_marks_cache.05 журнал не помнит ревизию - места замечаний остаются прежними
 @ servers/text_info.rs
--                spots.clear();
+-                ranges.clear();
                  continue;
 
 # problem_marks_cache.06 грамматики готовятся заново на каждый разбор
@@ -28,5 +28,8 @@
 # problem_marks_cache.08 текст мест не сверяется с нынешним: замечания о нём же не берут его снимок
 @ servers/text_info.rs
 -        self.1.as_ref().map(Snapshot::revision) != Some(revision)
--            || self.0.iter().any(|(_, it)| it.revision != Some(revision))
-+        self.0.iter().any(|(_, it)| it.revision != Some(revision))
+-            || self
+-                .0
+-                .iter()
+-                .any(|(_, server)| server.revision != Some(revision))
++        self.0.iter().any(|(_, server)| server.revision != Some(revision))

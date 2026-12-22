@@ -13,14 +13,14 @@ use crate::{
 pub struct HoveredWord {
     pub path: PathBuf,
     pub revision: u64,
-    /// Верх и левый край видимого, при которых слово под указателем.
+    /// Верх и левый край видимой части текста в тот момент.
     pub scroll: Option<(u64, u64)>,
     pub line: usize,
     /// Первый символ слова.
     pub column: usize,
 }
 
-/// Место, о параметрах у которого спросили.
+/// Место, у которого спросили параметры вызова.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignaturePosition {
     pub path: PathBuf,
@@ -31,23 +31,23 @@ pub struct SignaturePosition {
 #[derive(Debug)]
 pub enum HintsMsg {
     HoverAnswered(HoveredWord, Reply<ServerResponse>),
-    /// Подсказка параметров у курсора текста с фокусом.
+    /// Спросить параметры вызова у курсора текста с фокусом.
     Signature(SignatureTrigger),
     SignatureAnswered(SignaturePosition, Reply<ServerResponse>),
-    /// Ответ о подсказках в коде строк текста языка.
+    /// Ответ о подсказках в коде: файл, строки, о которых спросили, и язык.
     InlaysAnswered((PathBuf, Range<usize>, Language), Reply<ServerResponse>),
-    /// Щелчок по докблоку текста с первой строкой или по его значку.
+    /// Щелчок по докблоку или его значку; число - первая строка блока.
     ToggleDoc(PathBuf, usize),
-    /// Щелчок по ссылке оформленного докблока текста с первой строкой `line`.
+    /// Щелчок по ссылке оформленного докблока, который начинается со строки `line`.
     Link {
         path: PathBuf,
         line: usize,
         url: String,
     },
-    /// Все докблоки текста с фокусом - исходным текстом при `raw`, иначе оформленными.
+    /// Показать все докблоки текста с фокусом исходным текстом (`raw`) или оформленными.
     Docs {
         raw: bool,
     },
-    /// Браузер открыл адрес ссылки карточки или отказал.
+    /// Открылась ли ссылка в браузере.
     Browsed(String, Answer<Result<(), String>>),
 }

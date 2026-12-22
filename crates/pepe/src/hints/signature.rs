@@ -1,4 +1,5 @@
-//! Подсказка параметров у курсора: вопрос серверу, ответ, перегрузки, её место.
+//! Подсказка параметров вызова у курсора: спрашивает сервер, показывает ответ и переключает
+//! перегрузки.
 
 use pepe_lib::{hints::signature::SignatureList, lsp::SignatureTrigger};
 use pepe_ui::{draw::Signature, keys::KeyAction, text::Phrase};
@@ -28,13 +29,12 @@ use crate::{
     },
 };
 
-/// Место запроса о параметрах.
 pub(super) const SIGNATURE_REQUEST: RequestSlot = RequestSlot::new("signature");
 
-/// Подсказка параметров: место, о котором ответ, и сигнатуры.
+/// Подсказка параметров: место, о котором ответил сервер, и сигнатуры.
 pub(super) struct SignatureState {
     pub(super) position: SignaturePosition,
-    help: SignatureList,
+    signatures: SignatureList,
 }
 
 impl ComputeView<SignatureHint> for SignatureState {
@@ -44,7 +44,8 @@ impl ComputeView<SignatureHint> for SignatureState {
 }
 
 impl ComputeView<Area> for SignatureState {
-    /// Esc убирает подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
+    /// Esc убирает подсказку, стрелки переключают перегрузки, если их несколько; прочие клавиши
+    /// получает текст.
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         const SINGLE_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
         const OVERLOAD_ACTIONS: &[KeyAction] = &[
@@ -52,7 +53,7 @@ impl ComputeView<Area> for SignatureState {
             KeyAction::SignaturePrev,
             KeyAction::SignatureNext,
         ];
-        let acts = match self.help.list.len() > 1 {
+        let actions = match self.signatures.list.len() > 1 {
             true => OVERLOAD_ACTIONS,
             false => SINGLE_ACTIONS,
         };
@@ -63,7 +64,7 @@ impl ComputeView<Area> for SignatureState {
                 accepts_text: false,
                 sees_unhandled: false,
             }),
-            actions: acts,
+            actions,
             ..AreaView::without_keys(AreaKind::Overlay {
                 closes_on_outside_click: false,
                 click_through: true,
@@ -73,33 +74,40 @@ impl ComputeView<Area> for SignatureState {
 }
 
 impl ComputeView<Place> for SignatureState {
-    /// Над строкой места, о котором ответ, у текста с фокусом; сдвигается с текстом.
+    /// Подсказка стоит над строкой, о которой ответил сервер, пока её текст с фокусом, и прокручивается
+    /// вместе с ним.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         let path = &self.position.path;
         if current_text(&views.views()) != Some(path) {
             return PlaceView::default();
         }
-        let at = (self.position.at.line, self.position.at.column);
-        let Some(PositionOnScreen::Visible(at, slide)) = text_position(path, at, views) else {
+        let caret = (self.position.at.line, self.position.at.column);
+        let Some(PositionOnScreen::Visible(point, animation)) = text_position(path, caret, views)
+        else {
             return PlaceView::default();
         };
-        let Some((_, room)) = views.place(&text_area(path.clone())) else {
+        let Some((_, text_place)) = views.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
         let view = ComputeView::<SignatureHint>::compute_view(self, &(), views);
         let (style, fonts) = (views.style(), views.fonts());
-        let room = room.rect;
-        let within = pepe_ui::draw::PixelRect {
+        let text_rect = text_place.rect;
+        let bounds = pepe_ui::draw::PixelRect {
             left: 0,
             top: 0,
-            ..room.area()
+            ..text_rect.area()
         };
-        let tip = signature_widget(&view);
-        let rect = tip.rect((at.x - room.x, at.y - room.y), within, style, fonts);
+        let widget = signature_widget(&view);
+        let rect = widget.rect(
+            (point.x - text_rect.x, point.y - text_rect.y),
+            bounds,
+            style,
+            fonts,
+        );
 
         PlaceView {
-            animation: slide,
-            ..window_rect(rect, (room.x, room.y)).into()
+            animation,
+            ..window_rect(rect, (text_rect.x, text_rect.y)).into()
         }
     }
 }
@@ -113,7 +121,7 @@ pub(super) fn signature_widget(view: &SignatureHintView) -> Signature<'_> {
 }
 
 impl Hints {
-    /// Курсор текста с фокусом без выделения, поддержанного и с языком.
+    /// Курсор текста с фокусом, если у текста есть язык и ничего не выделено.
     fn caret_position(cx: &Cx<Self>) -> Option<SignaturePosition> {
         let views = cx.views();
         let path = current_text(&views)?;
@@ -121,7 +129,7 @@ impl Hints {
         text.parsed_as()?;
         let caret = views
             .read::<Caret>(path)
-            .filter(|it| it.selection.is_none())?;
+            .filter(|caret| caret.selection.is_none())?;
 
         Some(SignaturePosition {
             path: path.clone(),
@@ -130,39 +138,42 @@ impl Hints {
         })
     }
 
-    /// Вопрос о параметрах у курсора; спросить не о чем - подсказка исчезает.
-    pub(super) fn ask_signature(&mut self, call: SignatureTrigger, cx: &mut Cx<Self>) {
-        let Some(spot) = Self::caret_position(cx) else {
+    /// Спрашивает о параметрах у курсора; если спрашивать не о чем, убирает подсказку.
+    pub(super) fn ask_signature(&mut self, trigger: SignatureTrigger, cx: &mut Cx<Self>) {
+        let Some(position) = Self::caret_position(cx) else {
             cx.cancel(SIGNATURE_REQUEST);
             self.signature.remove(&(), cx);
 
             return;
         };
         let question = ServerQuestion {
-            path: spot.path.clone(),
-            revision: spot.revision,
-            kind: QuestionKind::Signature(call, spot.at),
+            path: position.path.clone(),
+            revision: position.revision,
+            kind: QuestionKind::Signature(trigger, position.at),
         };
         cx.ask::<Servers>(question, SIGNATURE_REQUEST, move |answer| {
-            HintsMsg::SignatureAnswered(spot.clone(), answer)
+            HintsMsg::SignatureAnswered(position.clone(), answer)
         });
     }
 
-    /// Ответ о параметрах у нынешнего курсора: подсказка, без вызова - никакой; отказ убирает её.
+    /// Показывает ответ о параметрах, если курсор на прежнем месте. Если вызова там нет или сервер
+    /// отказал, подсказка убирается.
     pub(super) fn signature_answered(
         &mut self,
-        spot: SignaturePosition,
+        position: SignaturePosition,
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
-        let Reply::Answered(told) = reply else {
+        let Reply::Answered(response) = reply else {
             return;
         };
-        let help = match told {
-            ServerResponse::Cached(said) | ServerResponse::Fresh(said) => match &*said.found {
-                ServerAnswer::Signature(help) => help.clone(),
-                _ => return,
-            },
+        let signature_help = match response {
+            ServerResponse::Cached(answer) | ServerResponse::Fresh(answer) => {
+                match &*answer.found {
+                    ServerAnswer::Signature(signature_help) => signature_help.clone(),
+                    _ => return,
+                }
+            }
             ServerResponse::Refused(NoAnswerReason::NotTrigger) => return,
             ServerResponse::Refused(_) => {
                 self.signature.remove(&(), cx);
@@ -170,16 +181,16 @@ impl Hints {
                 return;
             }
         };
-        if Self::caret_position(cx).as_ref() != Some(&spot) {
+        if Self::caret_position(cx).as_ref() != Some(&position) {
             return;
         }
-        match help.and_then(SignatureList::of) {
-            Some(help) => {
+        match signature_help.and_then(SignatureList::of) {
+            Some(signatures) => {
                 _ = self.signature.insert(
                     (),
                     SignatureState {
-                        position: spot,
-                        help,
+                        position,
+                        signatures,
                     },
                     cx,
                 )
@@ -188,36 +199,36 @@ impl Hints {
         }
     }
 
-    /// Набор в тексте: видимая подсказка его файла спрашивается заново, иначе символ набора в
-    /// тексте с языком спрашивает её.
+    /// После набора обновляет видимую подсказку этого файла, а если её нет, спрашивает сервер, не
+    /// начинает ли набранный символ вызов.
     pub(super) fn handle_typing(
         &mut self,
         path: &std::path::PathBuf,
-        did: &CommandKind,
+        command_kind: &CommandKind,
         cx: &mut Cx<Self>,
     ) {
-        let shown = self
+        let is_shown = self
             .signature
             .get(&())
-            .is_some_and(|it| it.position.path == *path);
-        let CommandKind::Typed(typed) = did else {
+            .is_some_and(|signature| signature.position.path == *path);
+        let CommandKind::Typed(typed_text) = command_kind else {
             return;
         };
         let language = cx.read::<Text>(path).and_then(|text| text.language);
-        match typed.chars().last().filter(|_| language.is_some()) {
-            _ if shown => self.ask_signature(SignatureTrigger::Moved, cx),
-            Some(last) => self.ask_signature(SignatureTrigger::Typed(last), cx),
+        match typed_text.chars().last().filter(|_| language.is_some()) {
+            _ if is_shown => self.ask_signature(SignatureTrigger::Moved, cx),
+            Some(last_char) => self.ask_signature(SignatureTrigger::Typed(last_char), cx),
             None => {}
         }
     }
 
-    /// Курсор или текст видимой подсказки сменились: она спрашивается заново; текста нет -
-    /// исчезает.
-    pub(super) fn recheck_signature(&mut self, path: &std::path::PathBuf, cx: &mut Cx<Self>) {
-        let Some(shown) = self
+    /// Если у видимой подсказки сменились курсор или текст, спрашивает её заново; если текст закрыт,
+    /// убирает её.
+    pub(super) fn update_signature(&mut self, path: &std::path::PathBuf, cx: &mut Cx<Self>) {
+        let Some(signature) = self
             .signature
             .get(&())
-            .filter(|it| it.position.path == *path)
+            .filter(|signature| signature.position.path == *path)
         else {
             return;
         };
@@ -227,26 +238,26 @@ impl Hints {
 
             return;
         }
-        let spot = shown.position.clone();
+        let position = signature.position.clone();
         let revision = cx.read::<Text>(path).map(|text| text.revision());
-        let position = cx.read::<Caret>(path).map(|caret| caret.position);
-        if (revision, position) != (Some(spot.revision), Some(spot.at)) {
+        let caret_position = cx.read::<Caret>(path).map(|caret| caret.position);
+        if (revision, caret_position) != (Some(position.revision), Some(position.at)) {
             self.ask_signature(SignatureTrigger::Moved, cx);
         }
     }
 
     pub(super) fn switch_overload(&mut self, step: isize, cx: &mut Cx<Self>) {
         if let Some(signature) = self.signature.get_mut(&(), cx) {
-            signature.help.next_overload(step);
+            signature.signatures.next_overload(step);
         }
     }
 }
 
 pub(super) fn signature_hint_view(signature: &SignatureState) -> SignatureHintView {
-    let (label, active) = signature.help.shown();
-    let count = signature.help.list.len();
+    let (label, active) = signature.signatures.shown();
+    let count = signature.signatures.list.len();
     let hint = match count > 1 {
-        true => Phrase::Overload(signature.help.chosen + 1, count).to_string(),
+        true => Phrase::Overload(signature.signatures.chosen + 1, count).to_string(),
         false => String::new(),
     };
 

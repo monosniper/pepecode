@@ -52,13 +52,13 @@
 
 # mixed_bugs.11 адрес ссылки докблока - тоже имя кода
 @ hints/docs.rs
--        if WEB_SCHEMES.iter().any(|web| url.starts_with(web)) {
+-        if WEB_SCHEMES.iter().any(|scheme| url.starts_with(scheme)) {
 +        if false {
 
 # mixed_bugs.12 место имени ссылки - от начала текста, а не блока
 @ hints/docs.rs
--                line: line + down,
-+                line:  down,
+-                line: line + line_offset,
++                line:  line_offset,
 
 # mixed_bugs.13 место запроса о местах не доходит до навигации
 @ nav/mod.rs

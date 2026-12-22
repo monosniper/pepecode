@@ -1,5 +1,5 @@
-//! Строки разделов экрана настроек с нынешними значениями и что делает выбранная строка: новое
-//! значение настройки или действие строки.
+//! Строит строки разделов экрана настроек с нынешними значениями и определяет, что сделает
+//! выбранная строка.
 
 use pepe_lib::{
     config::settings::{self, Settings},
@@ -57,49 +57,49 @@ pub(super) enum RowAction {
     /// Открыть код проверки с этим номером.
     CheckCode(usize),
     AddCheck,
-    /// Строка раздела "Окружение": её решает `Requirements`.
+    /// Строка раздела "Окружение": её действие выполняет `Requirements`.
     Requirement,
     /// Строка только сообщает.
     Nothing,
 }
 
-/// Чужое, что показывают строки: подписи клавиш, серверы по модулям, набранный адрес GitLab.
-/// Действия строк от него не зависят.
+/// Данные, которых нет в настройках: подписи клавиш, состояние серверов по модулям, набранный узел
+/// GitLab. Действия строк от них не зависят.
 pub(super) struct RowInputs<'a> {
-    pub(super) keys: &'a dyn Fn(KeyAction) -> String,
-    pub(super) served: &'a dyn Fn(usize) -> Option<LanguageServerView>,
+    pub(super) key_label: &'a dyn Fn(KeyAction) -> String,
+    pub(super) language_server: &'a dyn Fn(usize) -> Option<LanguageServerView>,
     pub(super) typed_gitlab: Option<&'a str>,
 }
 
-/// Без чужого: подписи пустые, о серверах ничего, набранного нет.
+/// Пустые данные - когда нужны только действия или высоты строк.
 pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
-    keys: &|_| String::new(),
-    served: &|_| None,
+    key_label: &|_| String::new(),
+    language_server: &|_| None,
     typed_gitlab: None,
 };
 
-/// Строки раздела `section` (кроме "Окружения": его строки - у `Requirements`).
+/// Строки раздела `section`; строк "Окружения" здесь нет, их даёт `Requirements`.
 pub(super) fn rows(
     section: usize,
-    now: &Settings,
+    settings: &Settings,
     (cards, report): (Option<&(String, Vec<Card>)>, &[String]),
-    around: &RowInputs,
+    row_inputs: &RowInputs,
 ) -> Vec<SettingRow<RowAction>> {
     match section {
-        VIEW => view(now, cards, around.keys),
-        LANGUAGES => languages(now, around.served, around.keys),
-        CONNECTIONS => connections(now, around.typed_gitlab, report),
-        CHECKS => checks(now),
+        VIEW => view(settings, cards, row_inputs.key_label),
+        LANGUAGES => languages(settings, row_inputs.language_server, row_inputs.key_label),
+        CONNECTIONS => connections(settings, row_inputs.typed_gitlab, report),
+        CHECKS => checks(settings),
         _ => Vec::new(),
     }
 }
 
-fn row(label: &str, caption: &str, control: Control, act: RowAction) -> SettingRow<RowAction> {
+fn row(label: &str, caption: &str, control: Control, action: RowAction) -> SettingRow<RowAction> {
     SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
         control,
-        action: act,
+        action,
     }
 }
 
@@ -111,7 +111,7 @@ fn note(text: &str) -> SettingRow<RowAction> {
     row(text, "", Control::Note, RowAction::Nothing)
 }
 
-/// Отключены ли "−" и "+" у размера шрифта `size`: он на пределе `FONT_SIZES`.
+/// Отключены ли "−" и "+" у размера шрифта `size`, если он на пределе `FONT_SIZES`.
 fn size_buttons_disabled(size: f32) -> [bool; 2] {
     let sizes = settings::FONT_SIZES;
 
@@ -119,30 +119,32 @@ fn size_buttons_disabled(size: f32) -> [bool; 2] {
 }
 
 fn view(
-    now: &Settings,
+    settings: &Settings,
     style_cards: Option<&(String, Vec<Card>)>,
-    keys: &dyn Fn(KeyAction) -> String,
+    key_label: &dyn Fn(KeyAction) -> String,
 ) -> Vec<SettingRow<RowAction>> {
     let cards = theme_cards();
-    let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
-    let size = (now.zoom * FONT_SIZE).round();
-    let palettes = style_cards
-        .filter(|(theme, _)| *theme == now.theme_name)
+    let theme_index = theme::NAMES
+        .iter()
+        .position(|name| *name == settings.theme_name);
+    let size = (settings.zoom * FONT_SIZE).round();
+    let current_style_cards = style_cards
+        .filter(|(theme, _)| *theme == settings.theme_name)
         .map_or_else(Vec::new, |(_, cards)| cards.clone());
-    let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
+    let style_index = (theme::STYLES.iter()).position(|(name, _)| *name == settings.syntax_name);
     vec![
         group(t(UiText::Theme), ""),
         row(
             "",
             "",
-            Control::Cards(cards, chosen.unwrap_or(0)),
+            Control::Cards(cards, theme_index.unwrap_or(0)),
             RowAction::Theme,
         ),
         group(t(UiText::HighlightStyle), t(UiText::OverAnyTheme)),
         row(
             "",
             "",
-            Control::Cards(palettes, style.unwrap_or(0)),
+            Control::Cards(current_style_cards, style_index.unwrap_or(0)),
             RowAction::SyntaxStyle,
         ),
         group(t(UiText::Font), ""),
@@ -156,12 +158,12 @@ fn view(
             t(UiText::CodeSize),
             &Phrase::CodeSizeNote {
                 wheel: &Gesture::CodeSize.mods(),
-                reset: &keys(KeyAction::CodeSizeReset),
+                reset: &key_label(KeyAction::CodeSizeReset),
             }
             .to_string(),
             Control::Stepper(
-                now.code_size().to_string(),
-                size_buttons_disabled(now.code_size()),
+                settings.code_size().to_string(),
+                size_buttons_disabled(settings.code_size()),
             ),
             RowAction::CodeSize,
         ),
@@ -174,31 +176,33 @@ fn view(
         group(t(UiText::EditorGroup), ""),
         row(
             t(UiText::WrapLines),
-            &Phrase::WrapNote(&keys(KeyAction::ViewWrap)).to_string(),
-            Control::Toggle(now.wrap),
+            &Phrase::WrapNote(&key_label(KeyAction::ViewWrap)).to_string(),
+            Control::Toggle(settings.wrap),
             RowAction::Wrap,
         ),
         row(
             t(UiText::InlayHints),
             t(UiText::InlayHintsNote),
-            Control::Toggle(now.inlays),
+            Control::Toggle(settings.inlays),
             RowAction::Inlays,
         ),
         row(
             t(UiText::ChangedFolders),
             t(UiText::ChangedFoldersNote),
-            Control::Toggle(now.changed_folders),
+            Control::Toggle(settings.changed_folders),
             RowAction::ChangedFolders,
         ),
     ]
 }
 
-/// Подпись состояния языка: выключен, сервер готовится, только подсветка, запущен, с первым
-/// файлом.
-fn language_state(on: bool, served: bool, view: Option<LanguageServerView>) -> &'static str {
-    match (on, view.map(|view| view.state)) {
+fn language_state(
+    is_enabled: bool,
+    is_served: bool,
+    server: Option<LanguageServerView>,
+) -> &'static str {
+    match (is_enabled, server.map(|server| server.state)) {
         (false, _) => t(UiText::LanguageOff),
-        _ if !served => "",
+        _ if !is_served => "",
         (_, Some(ServerState::Preparing)) => t(UiText::PreparingServer),
         (_, Some(ServerState::Absent)) => t(UiText::HighlightOnlyState),
         (_, Some(ServerState::Running)) => t(UiText::ServerRunning),
@@ -207,44 +211,49 @@ fn language_state(on: bool, served: bool, view: Option<LanguageServerView>) -> &
 }
 
 fn languages(
-    now: &Settings,
-    served_view: &dyn Fn(usize) -> Option<LanguageServerView>,
-    keys: &dyn Fn(KeyAction) -> String,
+    settings: &Settings,
+    language_server: &dyn Fn(usize) -> Option<LanguageServerView>,
+    key_label: &dyn Fn(KeyAction) -> String,
 ) -> Vec<SettingRow<RowAction>> {
-    let switch = |module: usize| {
-        let on = now.languages[module];
-        let served = has_server(module, &now.servers);
-        let state = language_state(on, served, served_view(module));
+    let language_row = |module: usize| {
+        let is_enabled = settings.languages[module];
+        let is_served = has_server(module, &settings.servers);
+        let state = language_state(is_enabled, is_served, language_server(module));
         let name = Language::MODULES[module];
 
-        row(name, state, Control::Tile(on), RowAction::Language(module))
+        row(
+            name,
+            state,
+            Control::Tile(is_enabled),
+            RowAction::Language(module),
+        )
     };
-    let (served, plain): (Vec<usize>, Vec<usize>) =
-        (0..Language::MODULES.len()).partition(|&module| has_server(module, &now.servers));
+    let (served_modules, other_modules): (Vec<usize>, Vec<usize>) =
+        (0..Language::MODULES.len()).partition(|&module| has_server(module, &settings.servers));
     let mut rows = vec![group(t(UiText::WithServer), t(UiText::WithServerNote))];
-    rows.extend(served.into_iter().map(switch));
+    rows.extend(served_modules.into_iter().map(language_row));
     rows.push(group(t(UiText::HighlightOnly), ""));
-    rows.extend(plain.into_iter().map(switch));
-    let gives = Phrase::ServerGives {
-        definition: &keys(KeyAction::CodeDefinition),
-        implementation: &keys(KeyAction::CodeImplementation),
-        usages: &keys(KeyAction::CodeUsages),
+    rows.extend(other_modules.into_iter().map(language_row));
+    let description = Phrase::ServerGives {
+        definition: &key_label(KeyAction::CodeDefinition),
+        implementation: &key_label(KeyAction::CodeImplementation),
+        usages: &key_label(KeyAction::CodeUsages),
     };
-    rows.push(note(&gives.to_string()));
+    rows.push(note(&description.to_string()));
     rows.push(note(t(UiText::ServerInstalled)));
 
     rows
 }
 
 fn connections(
-    now: &Settings,
-    typed: Option<&str>,
+    settings: &Settings,
+    typed_host: Option<&str>,
     report: &[String],
 ) -> Vec<SettingRow<RowAction>> {
-    let host = match typed {
-        Some(typed) => typed.to_owned(),
-        None if now.gitlab.is_empty() => t(UiText::NotSet).to_owned(),
-        None => now.gitlab.clone(),
+    let host = match typed_host {
+        Some(typed_host) => typed_host.to_owned(),
+        None if settings.gitlab.is_empty() => t(UiText::NotSet).to_owned(),
+        None => settings.gitlab.clone(),
     };
     let mut rows = vec![
         group(t(UiText::GitlabGroup), ""),
@@ -269,7 +278,7 @@ fn connections(
     rows
 }
 
-/// Путь к файлу кода проверки в её команде: первое слово с расширением скрипта.
+/// Путь к скрипту проверки в её команде - первое слово с расширением скрипта.
 pub(super) fn script(command: &str) -> Option<String> {
     let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
 
@@ -279,7 +288,7 @@ pub(super) fn script(command: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn checks(now: &Settings) -> Vec<SettingRow<RowAction>> {
+fn checks(settings: &Settings) -> Vec<SettingRow<RowAction>> {
     let segments = vec![
         t(UiText::ChangedLines).to_owned(),
         t(UiText::WholeProject).to_owned(),
@@ -289,18 +298,18 @@ fn checks(now: &Settings) -> Vec<SettingRow<RowAction>> {
         row(
             t(UiText::WhatToCheck),
             t(UiText::WhatToCheckNote),
-            Control::Segments(segments, usize::from(now.whole_project)),
+            Control::Segments(segments, usize::from(settings.whole_project)),
             RowAction::Scope,
         ),
         group(t(UiText::SectionChecks), t(UiText::ChecksNote)),
     ];
-    for (number, check) in now.checks.iter().enumerate() {
+    for (number, check) in settings.checks.iter().enumerate() {
         let files = match check.extensions.is_empty() {
             true => t(UiText::AnyFiles).to_owned(),
             false => check
                 .extensions
                 .iter()
-                .map(|ext| format!("*.{ext}"))
+                .map(|extension| format!("*.{extension}"))
                 .collect::<Vec<_>>()
                 .join(", "),
         };
@@ -330,7 +339,7 @@ fn checks(now: &Settings) -> Vec<SettingRow<RowAction>> {
     rows
 }
 
-/// Что делать по строке настроек.
+/// Что сделать по действию строки настроек.
 #[derive(Debug, PartialEq)]
 pub(super) enum RowEffect {
     /// Записать значение ключа.
@@ -345,64 +354,77 @@ pub(super) enum RowEffect {
     Nothing,
 }
 
-/// Строка с действием `act`: значение на шаг `step` (или карточка `card`) дальше нынешнего
-/// `now` либо действие строки.
+/// Что сделать по действию `action`: записать значение на `step` дальше нынешнего (или карточки
+/// `card`) либо выполнить само действие.
 pub(super) fn row_effect(
-    act: RowAction,
+    action: RowAction,
     step: isize,
     card: Option<usize>,
-    now: &Settings,
+    settings: &Settings,
 ) -> RowEffect {
-    let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
-    let next = |names: &[&str], now: &str| {
-        let at = names.iter().position(|name| *name == now).unwrap_or(0);
-        let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
+    let toggled = |is_on: bool| if is_on { "off" } else { "on" }.to_owned();
+    let next_name = |names: &[&str], current: &str| {
+        let index = names.iter().position(|name| *name == current).unwrap_or(0);
+        let next_index = (index as isize + step).rem_euclid(names.len() as isize) as usize;
 
-        names[card.unwrap_or(next)].to_owned()
+        names[card.unwrap_or(next_index)].to_owned()
     };
-    let (key, value) = match act {
-        RowAction::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
+    let (key, value) = match action {
+        RowAction::Theme => (
+            "theme".to_owned(),
+            next_name(&theme::NAMES, &settings.theme_name),
+        ),
         RowAction::SyntaxStyle => {
             let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
 
-            ("syntax".to_owned(), next(&names, &now.syntax_name))
+            (
+                "syntax".to_owned(),
+                next_name(&names, &settings.syntax_name),
+            )
         }
         RowAction::FontSize | RowAction::CodeSize => {
-            let (key, now) = match act {
-                RowAction::FontSize => ("font_size", (now.zoom * pepe_ui::draw::FONT_SIZE).round()),
-                _ => ("code_size", now.code_size()),
+            let (key, current_size) = match action {
+                RowAction::FontSize => (
+                    "font_size",
+                    (settings.zoom * pepe_ui::draw::FONT_SIZE).round(),
+                ),
+                _ => ("code_size", settings.code_size()),
             };
-            let size = now + step as f32;
+            let size = current_size + step as f32;
             let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
 
             (key.into(), size.to_string())
         }
-        RowAction::Wrap => ("wrap".into(), switch(now.wrap)),
-        RowAction::Inlays => ("inlay_hints".into(), switch(now.inlays)),
-        RowAction::ChangedFolders => ("changed_folders".into(), switch(now.changed_folders)),
+        RowAction::Wrap => ("wrap".into(), toggled(settings.wrap)),
+        RowAction::Inlays => ("inlay_hints".into(), toggled(settings.inlays)),
+        RowAction::ChangedFolders => ("changed_folders".into(), toggled(settings.changed_folders)),
         RowAction::Language(module) => (
             format!("language.{}", Language::MODULES[module]),
-            switch(now.languages[module]),
+            toggled(settings.languages[module]),
         ),
         RowAction::Scope => {
-            let whole = card.map_or(!now.whole_project, |segment| segment == 1);
-            let scope = if whole { "project" } else { "changed" };
+            let is_whole_project = card.map_or(!settings.whole_project, |segment| segment == 1);
+            let scope = if is_whole_project {
+                "project"
+            } else {
+                "changed"
+            };
 
             ("checks.scope".into(), scope.into())
         }
         RowAction::CheckSwitch(number) => {
-            let check = &now.checks[number];
+            let check = &settings.checks[number];
 
             (
                 format!("check.{}.enabled", check.name),
-                switch(check.enabled),
+                toggled(check.enabled),
             )
         }
         RowAction::OpenSettings => return RowEffect::OpenSettings,
-        RowAction::Gitlab => return RowEffect::EditGitlab(now.gitlab.clone()),
+        RowAction::Gitlab => return RowEffect::EditGitlab(settings.gitlab.clone()),
         RowAction::Connectors => return RowEffect::Connectors,
         RowAction::CheckCode(number) => {
-            return RowEffect::CheckCode(script(&now.checks[number].command));
+            return RowEffect::CheckCode(script(&settings.checks[number].command));
         }
         RowAction::AddCheck => return RowEffect::AddCheck,
         RowAction::Requirement | RowAction::Nothing => return RowEffect::Nothing,
@@ -417,19 +439,19 @@ mod tests {
 
     #[test]
     fn switches_flip_and_themes_step_round() {
-        let now = Settings::default();
-        let on = if now.wrap { "off" } else { "on" };
+        let settings = Settings::default();
+        let toggled = if settings.wrap { "off" } else { "on" };
         assert_eq!(
-            row_effect(RowAction::Wrap, 1, None, &now),
-            RowEffect::Store("wrap".into(), on.into())
+            row_effect(RowAction::Wrap, 1, None, &settings),
+            RowEffect::Store("wrap".into(), toggled.into())
         );
-        let last = theme::NAMES.len() - 1;
+        let last_theme = theme::NAMES.len() - 1;
         assert_eq!(
-            row_effect(RowAction::Theme, 1, Some(last), &now),
-            RowEffect::Store("theme".into(), theme::NAMES[last].into())
+            row_effect(RowAction::Theme, 1, Some(last_theme), &settings),
+            RowEffect::Store("theme".into(), theme::NAMES[last_theme].into())
         );
         assert_eq!(
-            row_effect(RowAction::Nothing, 1, None, &now),
+            row_effect(RowAction::Nothing, 1, None, &settings),
             RowEffect::Nothing
         );
     }

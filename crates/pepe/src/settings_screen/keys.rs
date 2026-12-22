@@ -1,6 +1,5 @@
-//! Вкладка "Клавиши": нажатия (запись, поиск по нажатию, окошко записи, список и поле
-//! поиска), щелчки по её местам, вставка в поле. Итог - строки `key.*` в `Config`, сброс всех -
-//! окошком `Popup`.
+//! Вкладка "Клавиши": обрабатывает нажатия, щелчки и вставку в поле поиска. Новые сочетания
+//! отправляет в `Config` строками `key.*`, а перед сбросом всех спрашивает через `Popup`.
 
 use pepe_lib::keymap::{
     Bindings,
@@ -30,20 +29,19 @@ use crate::{
     widget::field::{self, Field, FieldOutcome},
 };
 
-/// Окошко сброса всех сочетаний.
 const RESET: RequestSlot = RequestSlot::new("reset keys");
 /// Кнопка "Сбросить" окошка.
 const RESET_KEYS: usize = 0;
 
-/// Что берёт поле поиска вкладки: поле, строки и страницы списка, Enter, Esc, Tab.
+/// Действия поля поиска вкладки: правка текста, строки и страницы списка, Enter, Esc, Tab.
 pub(super) const ACTS: &[KeyAction] = &{
-    let mut acts = [KeyAction::CommonCancel; field::ACTS.len() + 8];
-    let mut at = 0;
-    while at < field::ACTS.len() {
-        acts[at] = field::ACTS[at];
-        at += 1;
+    let mut actions = [KeyAction::CommonCancel; field::ACTS.len() + 8];
+    let mut index = 0;
+    while index < field::ACTS.len() {
+        actions[index] = field::ACTS[index];
+        index += 1;
     }
-    let more = [
+    let list_actions = [
         KeyAction::ListUp,
         KeyAction::ListDown,
         KeyAction::ListPageUp,
@@ -53,26 +51,26 @@ pub(super) const ACTS: &[KeyAction] = &{
         KeyAction::FocusNext,
         KeyAction::FocusPrev,
     ];
-    let mut next = 0;
-    while next < more.len() {
-        acts[at + next] = more[next];
-        next += 1;
+    let mut offset = 0;
+    while offset < list_actions.len() {
+        actions[index + offset] = list_actions[offset];
+        offset += 1;
     }
 
-    acts
+    actions
 };
 
-/// Что берёт поле узла GitLab: поле, Enter и Esc.
+/// Действия поля узла GitLab: правка текста, Enter и Esc.
 pub(super) const GITLAB_ACTS: &[KeyAction] = &{
-    let mut acts = [KeyAction::CommonCancel; field::ACTS.len() + 2];
-    let mut at = 0;
-    while at < field::ACTS.len() {
-        acts[at] = field::ACTS[at];
-        at += 1;
+    let mut actions = [KeyAction::CommonCancel; field::ACTS.len() + 2];
+    let mut index = 0;
+    while index < field::ACTS.len() {
+        actions[index] = field::ACTS[index];
+        index += 1;
     }
-    acts[at] = KeyAction::ListAccept;
+    actions[index] = KeyAction::ListAccept;
 
-    acts
+    actions
 };
 
 impl SearchInput for Field {
@@ -85,7 +83,6 @@ impl SearchInput for Field {
     }
 }
 
-/// Что знает вкладка о раскладке.
 fn keymap_info<'a>(inputs: &'a ScreenInputs) -> KeymapInfo<'a> {
     KeymapInfo {
         keymap: &inputs.settings.keymap,
@@ -93,50 +90,48 @@ fn keymap_info<'a>(inputs: &'a ScreenInputs) -> KeymapInfo<'a> {
     }
 }
 
-/// Вид вкладки.
-pub(super) fn view(open: &OpenScreen, inputs: &ScreenInputs) -> KeysView {
-    open.keys.view(
+pub(super) fn view(screen: &OpenScreen, inputs: &ScreenInputs) -> KeysView {
+    screen.keys.view(
         keymap_info(inputs),
         SettingsScreen::held_modifiers(&inputs.views),
     )
 }
 
-/// Что делается после команды вкладки.
+/// Что сделать экрану после действия на вкладке.
 enum KeysOutcome {
     Nothing,
-    /// Выбранная строка - в видимую часть списка.
+    /// Прокрутить список к выбранной строке.
     Reveal,
-    /// Поиск сменился: выбрано первое найденное, список - сверху.
+    /// Поиск сменился: выбрать первое найденное и показать список с начала.
     SearchChanged,
-    /// Строки `key.*` - в файл настроек; сообщение строки статуса об итоге.
+    /// Записать строки `key.*` в файл настроек и показать сообщение в строке статуса.
     Store(Values, Option<String>),
-    /// Окошко "Сбросить все сочетания?" с числом изменённых действий.
+    /// Показать окошко "Сбросить все сочетания?" с числом изменённых действий.
     AskResetAll(usize),
     ShowSection(usize),
     Close,
 }
 
 impl SettingsScreen {
-    /// Шаг после команды вкладки.
-    fn apply_keys_outcome(&mut self, step: KeysOutcome, cx: &mut Cx<Self>) {
-        match step {
+    fn apply_keys_outcome(&mut self, outcome: KeysOutcome, cx: &mut Cx<Self>) {
+        match outcome {
             KeysOutcome::Nothing => {}
             KeysOutcome::Reveal => {
                 let Some(inputs) = self.screen_inputs(&cx.views()) else {
                     return;
                 };
                 let selected = self
-                    .open
+                    .screen
                     .get(&())
-                    .and_then(|open| view(open, &inputs).selected);
+                    .and_then(|screen| view(screen, &inputs).selected);
                 if let Some(line) = selected {
                     self.reveal(line, cx);
                 }
             }
             KeysOutcome::SearchChanged => {
-                if let Some(open) = self.open.get_mut(&(), cx) {
-                    open.keys.select_first_found();
-                    open.list_scroll = crate::widget::list::ListScroll::default();
+                if let Some(screen) = self.screen.get_mut(&(), cx) {
+                    screen.keys.select_first_found();
+                    screen.list_scroll = crate::widget::list::ListScroll::default();
                 }
             }
             KeysOutcome::Store(values, notice) => {
@@ -180,96 +175,107 @@ impl SettingsScreen {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        if let Some(open) = self.open.get_mut(&(), cx) {
-            open.keys.close_popup();
+        if let Some(screen) = self.screen.get_mut(&(), cx) {
+            screen.keys.close_popup();
         }
         cx.send(ConfigMsg::Store(keys_page::reset_all(keymap_info(&inputs))));
     }
 
-    /// Строк 32 в видимой части списка вкладки: страница PgUp и PgDn.
-    fn keys_page(&self, open: &OpenScreen, inputs: &ScreenInputs) -> usize {
-        let (_, visible, _) = self.extent(open, inputs);
+    /// На сколько строк PgUp и PgDn сдвигают список вкладки.
+    fn keys_page_rows(&self, screen: &OpenScreen, inputs: &ScreenInputs) -> usize {
+        let (_, visible, _) = self.column_extent(screen, inputs);
         let ui = f64::from(inputs.style.scale.ui);
 
         (visible / (f64::from(pepe_ui::draw::parts::SETTING_ROW_HEIGHT) * ui)).max(1.0) as usize
     }
 
-    /// Действие поля: GitLab - Enter и Esc записывают набранное; вкладка "Клавиши" - строки,
-    /// Enter - окошко записи, Esc - очистить поиск, а пустой - закрыть экран, Tab -
-    /// разделы; остальное - полю.
-    pub(super) fn field_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
-        let Some(open) = self.open.get(&()) else {
+    /// Выполняет действие в поле. В поле GitLab Enter и Esc записывают набранное, остальное - правка
+    /// текста. На вкладке "Клавиши" Tab переключает разделы, прочее решает `list_action`.
+    pub(super) fn field_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
+        let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        if open.gitlab.is_some() {
-            if matches!(act, KeyAction::ListAccept | KeyAction::CommonCancel) {
+        if screen.gitlab.is_some() {
+            if matches!(action, KeyAction::ListAccept | KeyAction::CommonCancel) {
                 return self.submit_gitlab(cx);
             }
-            if let Some(field) = self.open.get_mut(&(), cx).and_then(|it| it.gitlab.as_mut()) {
-                field.act_with_clipboard(act, SettingsScreenMsg::Pasted, cx);
+            if let Some(field) = self
+                .screen
+                .get_mut(&(), cx)
+                .and_then(|screen| screen.gitlab.as_mut())
+            {
+                field.act_with_clipboard(action, SettingsScreenMsg::Pasted, cx);
             }
             return;
         }
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let step = match act {
+        let outcome = match action {
             KeyAction::FocusNext => KeysOutcome::ShowSection((KEYS + 1) % SECTIONS.len()),
             KeyAction::FocusPrev => {
                 KeysOutcome::ShowSection((KEYS + SECTIONS.len() - 1) % SECTIONS.len())
             }
             _ => {
-                let page = self.keys_page(open, &inputs);
-                self.keys_list(act, page, &inputs, cx)
+                let page_rows = self.keys_page_rows(screen, &inputs);
+                self.list_action(action, page_rows, &inputs, cx)
             }
         };
-        self.apply_keys_outcome(step, cx);
+        self.apply_keys_outcome(outcome, cx);
     }
 
-    /// Действие у списка и поля поиска.
-    fn keys_list(
+    /// Выполняет действие над списком и полем поиска: стрелки выбирают строку, Enter открывает окошко
+    /// записи, Esc очищает поиск, а при пустом закрывает экран.
+    fn list_action(
         &mut self,
-        act: KeyAction,
-        page: usize,
+        action: KeyAction,
+        page_rows: usize,
         inputs: &ScreenInputs,
         cx: &mut Cx<Self>,
     ) -> KeysOutcome {
-        let Some(open) = self.open.get_mut(&(), cx) else {
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return KeysOutcome::Nothing;
         };
-        let facts = keymap_info(inputs);
-        let lines = open.keys.lines(facts);
-        let selected = open.keys.selected_line(&lines).unwrap_or(0);
-        let skip = |at: usize| lines[at].act().is_none();
-        let shape = (lines.len(), page);
-        if let Some(line) =
-            pepe_lib::editor::list::next_selected(Some(act), selected, shape, false, skip)
-        {
-            open.keys.pick(&lines, line);
+        let info = keymap_info(inputs);
+        let lines = screen.keys.lines(info);
+        let selected = screen.keys.selected_line(&lines).unwrap_or(0);
+        let is_skipped = |line: usize| lines[line].act().is_none();
+        let list_size = (lines.len(), page_rows);
+        if let Some(line) = pepe_lib::editor::list::next_selected(
+            Some(action),
+            selected,
+            list_size,
+            false,
+            is_skipped,
+        ) {
+            screen.keys.pick(&lines, line);
             return KeysOutcome::Reveal;
         }
-        match act {
+        match action {
             KeyAction::ListAccept => {
-                let Some(act) = lines.get(selected).and_then(KeyLine::act) else {
+                let Some(line_action) = lines.get(selected).and_then(KeyLine::act) else {
                     return KeysOutcome::Nothing;
                 };
-                let empty = facts.keymap.shortcuts(act).is_empty();
-                open.keys
-                    .open(act, (!empty).then_some(0), empty.then_some(0));
+                let is_unassigned = info.keymap.shortcuts(line_action).is_empty();
+                screen.keys.open(
+                    line_action,
+                    (!is_unassigned).then_some(0),
+                    is_unassigned.then_some(0),
+                );
 
                 KeysOutcome::Reveal
             }
-            KeyAction::CommonCancel if open.keys.field().text().is_empty() => KeysOutcome::Close,
+            KeyAction::CommonCancel if screen.keys.field().text().is_empty() => KeysOutcome::Close,
             KeyAction::CommonCancel => {
-                open.keys.field_mut().set("");
+                screen.keys.field_mut().set("");
                 KeysOutcome::SearchChanged
             }
-            act => {
-                match open
-                    .keys
-                    .field_mut()
-                    .act_with_clipboard(act, SettingsScreenMsg::Pasted, cx)
-                {
+            action => {
+                match screen.keys.field_mut().act_with_clipboard(
+                    action,
+                    SettingsScreenMsg::Pasted,
+                    cx,
+                ) {
                     FieldOutcome::Edited => KeysOutcome::SearchChanged,
                     _ => KeysOutcome::Nothing,
                 }
@@ -277,72 +283,77 @@ impl SettingsScreen {
         }
     }
 
-    /// Набор в поле.
-    pub(super) fn typed(&mut self, text: &str, cx: &mut Cx<Self>) {
-        let Some(open) = self.open.get_mut(&(), cx) else {
+    pub(super) fn insert_text(&mut self, text: &str, cx: &mut Cx<Self>) {
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        let edited = match open.gitlab.as_mut() {
+        let is_search_edited = match screen.gitlab.as_mut() {
             Some(field) => {
                 field.insert_typed(text);
                 false
             }
-            None => open.keys.field_mut().insert_typed(text) == FieldOutcome::Edited,
+            None => screen.keys.field_mut().insert_typed(text) == FieldOutcome::Edited,
         };
-        if edited {
+        if is_search_edited {
             self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
         }
     }
 
-    /// Прочитанное из буфера - в поле поиска или узла GitLab; отказ - "буфер занят".
-    pub(super) fn pasted(&mut self, pasted: ClipboardRead, cx: &mut Cx<Self>) {
+    /// Вставляет прочитанное из буфера обмена в поле узла GitLab или поиска.
+    pub(super) fn paste_clipboard(&mut self, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         let text = match pasted {
-            Ok(Some(clip)) => clip.text,
+            Ok(Some(content)) => content.text,
             Ok(None) => return,
             Err(_) => return cx.send(StatusMsg::Show(t(UiText::ClipboardBusy).into())),
         };
-        let Some(open) = self.open.get_mut(&(), cx) else {
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        match open.gitlab.as_mut() {
+        match screen.gitlab.as_mut() {
             Some(field) => field.paste(&text),
-            None if open.section == KEYS => {
-                open.keys.field_mut().paste(&text);
+            None if screen.section == KEYS => {
+                screen.keys.field_mut().paste(&text);
                 self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
             }
             None => {}
         }
     }
 
-    /// Нажатие, пока поле берёт все сочетания: Tab - разделы; запись, поиск по нажатию,
-    /// окошко записи.
+    /// Обрабатывает нажатие, пока поле получает все сочетания. Tab переключает разделы, остальное
+    /// идёт в запись, поиск по нажатию или окошко записи.
     pub(super) fn handle_shortcut(&mut self, shortcut: Option<Shortcut>, cx: &mut Cx<Self>) {
-        if let Some(recorded) = shortcut
-            && recorded.key == KeyName::Tab
-            && Mods::SHIFT.has(recorded.mods)
+        if let Some(tab_shortcut) = shortcut
+            && tab_shortcut.key == KeyName::Tab
+            && Mods::SHIFT.has(tab_shortcut.mods)
         {
-            let step = match recorded.mods.has(Mods::SHIFT) {
+            let section_step = match tab_shortcut.mods.has(Mods::SHIFT) {
                 true => SECTIONS.len() - 1,
                 false => 1,
             };
-            return self
-                .apply_keys_outcome(KeysOutcome::ShowSection((KEYS + step) % SECTIONS.len()), cx);
+            return self.apply_keys_outcome(
+                KeysOutcome::ShowSection((KEYS + section_step) % SECTIONS.len()),
+                cx,
+            );
         }
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         let keymap = &inputs.settings.keymap;
-        let Some(open) = self.open.get_mut(&(), cx) else {
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        let keys = &mut open.keys;
-        let step = if keys.is_recording() {
+        let keys = &mut screen.keys;
+        let outcome = if keys.is_recording() {
             match shortcut {
                 Some(ESC) => {
                     keys.stop_recording();
                     KeysOutcome::Nothing
                 }
-                Some(ENTER) if keys.verdict(keymap).is_some_and(|it| it.can_confirm()) => {
+                Some(ENTER)
+                    if keys
+                        .verdict(keymap)
+                        .is_some_and(|verdict| verdict.can_confirm()) =>
+                {
                     confirm(keys, keymap)
                 }
                 Some(shortcut) => {
@@ -359,25 +370,25 @@ impl SettingsScreen {
                 Some(ESC) => keys.toggle_press(),
                 shortcut => keys.search_by_press(shortcut),
             }
-            open.list_scroll = crate::widget::list::ListScroll::default();
+            screen.list_scroll = crate::widget::list::ListScroll::default();
             KeysOutcome::Nothing
         } else {
             popup_key(keys, shortcut, keymap)
         };
-        self.apply_keys_outcome(step, cx);
+        self.apply_keys_outcome(outcome, cx);
     }
 
-    /// Щелчок по месту `spot` вкладки; мимо окошка записи - оно закрыто.
+    /// Обрабатывает щелчок по месту `spot` вкладки; щелчок мимо окошка записи закрывает его.
     pub(super) fn press_key_spot(&mut self, spot: KeySpot, cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         let settings = std::sync::Arc::clone(&inputs.settings);
         let keymap = &settings.keymap;
-        let Some(open) = self.open.get_mut(&(), cx) else {
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        let inside = matches!(
+        let keeps_popup = matches!(
             spot,
             KeySpot::PopupChip(_)
                 | KeySpot::PopupRemove(_)
@@ -387,21 +398,21 @@ impl SettingsScreen {
                 | KeySpot::Chip(..)
                 | KeySpot::Add(_)
         );
-        let keys = &mut open.keys;
-        if !inside {
+        let keys = &mut screen.keys;
+        if !keeps_popup {
             keys.close_popup();
         }
         let lines = keys.lines(keymap_info(&inputs));
-        let act = |line: usize| lines.get(line).and_then(KeyLine::act);
+        let line_action = |line: usize| lines.get(line).and_then(KeyLine::act);
         let popup = keys.popup().copied();
-        let step = match spot {
+        let outcome = match spot {
             KeySpot::ByPress => {
                 keys.toggle_press();
                 KeysOutcome::Nothing
             }
             KeySpot::Segment(segment) => {
                 keys.set_segment(segment);
-                open.list_scroll = crate::widget::list::ListScroll::default();
+                screen.list_scroll = crate::widget::list::ListScroll::default();
                 KeysOutcome::Nothing
             }
             KeySpot::ResetAll => {
@@ -417,33 +428,34 @@ impl SettingsScreen {
                 KeysOutcome::Nothing
             }
             KeySpot::Chip(line, chip) => {
-                if let Some(act) = act(line) {
-                    keys.open(act, Some(chip), Some(slot(keymap, act, chip)));
+                if let Some(action) = line_action(line) {
+                    keys.open(action, Some(chip), Some(slot(keymap, action, chip)));
                 }
                 KeysOutcome::Nothing
             }
             KeySpot::Add(line) => {
-                if let Some(act) = act(line) {
-                    keys.open(act, None, Some(keymap.shortcuts(act).len()));
+                if let Some(action) = line_action(line) {
+                    keys.open(action, None, Some(keymap.shortcuts(action).len()));
                 }
                 KeysOutcome::Nothing
             }
-            KeySpot::Remove(line, chip) => match act(line) {
-                Some(act) => KeysOutcome::Store(
-                    keys_page::without(keymap, act, slot(keymap, act, chip)),
+            KeySpot::Remove(line, chip) => match line_action(line) {
+                Some(action) => KeysOutcome::Store(
+                    keys_page::without(keymap, action, slot(keymap, action, chip)),
                     None,
                 ),
                 None => KeysOutcome::Nothing,
             },
-            KeySpot::Reset(line) => match act(line).map(|act| (act, keys_page::reset(keymap, act)))
-            {
-                Some((_, Ok(values))) => KeysOutcome::Store(values, None),
-                Some((act, Err(shortcut))) => {
-                    keys.reset_collides(act, keymap.shortcuts(act).len(), shortcut);
-                    KeysOutcome::Nothing
+            KeySpot::Reset(line) => {
+                match line_action(line).map(|action| (action, keys_page::reset(keymap, action))) {
+                    Some((_, Ok(values))) => KeysOutcome::Store(values, None),
+                    Some((action, Err(shortcut))) => {
+                        keys.reset_collides(action, keymap.shortcuts(action).len(), shortcut);
+                        KeysOutcome::Nothing
+                    }
+                    None => KeysOutcome::Nothing,
                 }
-                None => KeysOutcome::Nothing,
-            },
+            }
             KeySpot::PopupChip(chip) => {
                 keys.record_at(chip);
                 KeysOutcome::Nothing
@@ -468,11 +480,11 @@ impl SettingsScreen {
                 KeysOutcome::Nothing
             }
         };
-        self.apply_keys_outcome(step, cx);
+        self.apply_keys_outcome(outcome, cx);
     }
 }
 
-/// Основная кнопка окошка записи: записанное назначается (или запись начинается заново).
+/// Нажимает основную кнопку окошка записи: назначает записанное или начинает запись заново.
 fn confirm(keys: &mut keys_page::KeysPage<Field>, keymap: &Bindings) -> KeysOutcome {
     match keys.confirm(keymap) {
         Some((values, notice)) => KeysOutcome::Store(values, notice),
@@ -480,8 +492,8 @@ fn confirm(keys: &mut keys_page::KeysPage<Field>, keymap: &Bindings) -> KeysOutc
     }
 }
 
-/// Нажатие при открытом окошке записи, пока запись не идёт: стрелки - плашки, Enter - запись на
-/// выбранной, Delete - снять её сочетание, Esc - закрыть.
+/// Обрабатывает нажатие в окошке записи, пока запись не идёт: стрелки выбирают плашку, Enter
+/// начинает запись на её месте, Delete снимает её сочетание, Esc закрывает окошко.
 fn popup_key(
     keys: &mut keys_page::KeysPage<Field>,
     shortcut: Option<Shortcut>,
@@ -490,14 +502,14 @@ fn popup_key(
     let Some(popup) = keys.popup().copied() else {
         return KeysOutcome::Nothing;
     };
-    let count = keymap.shortcuts(popup.act).len();
+    let shortcut_count = keymap.shortcuts(popup.act).len();
     match shortcut {
         Some(ESC) => keys.close_popup(),
         Some(ENTER) => keys.record_focused(),
-        Some(recorded) if recorded.mods == Mods::NONE => match recorded.key {
-            KeyName::Left => keys.focus_step(-1, count),
-            KeyName::Right => keys.focus_step(1, count),
-            KeyName::Delete if popup.focus < count => {
+        Some(pressed) if pressed.mods == Mods::NONE => match pressed.key {
+            KeyName::Left => keys.focus_step(-1, shortcut_count),
+            KeyName::Right => keys.focus_step(1, shortcut_count),
+            KeyName::Delete if popup.focus < shortcut_count => {
                 keys.close_popup();
                 return KeysOutcome::Store(
                     keys_page::without(keymap, popup.act, popup.focus),

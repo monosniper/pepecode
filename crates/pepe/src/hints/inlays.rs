@@ -1,5 +1,5 @@
-//! Подсказки в коде: вопрос о видимых строках показанных текстов с запасом в страницу, ответ на
-//! него; до нового ответа подсказки сдвигаются за правками.
+//! Подсказки в коде: запрашивает их для видимых строк показанных текстов и сдвигает за правками,
+//! пока не придёт новый ответ.
 
 use std::{
     collections::BTreeSet,
@@ -23,13 +23,13 @@ use crate::{
     texts::view::{Journal, Text, Viewport},
 };
 
-/// Подсказки текста и номер текста их мест.
+/// Подсказки в коде; их места относятся к тексту `revision`.
 pub(super) struct InlayState {
     revision: u64,
-    list: Vec<Inlay>,
+    inlays: Vec<Inlay>,
 }
 
-/// О каких строках какого текста спрошено и ждёт ли вопрос ответа.
+/// Какие строки какой ревизии запрошены и ждёт ли вопрос ответа.
 #[derive(Default)]
 pub(super) struct InlayRequest {
     requested_lines: Option<(u64, Range<usize>)>,
@@ -40,16 +40,15 @@ impl InlayState {
     pub(super) fn view(&self) -> InlayHintsView {
         InlayHintsView {
             revision: self.revision,
-            list: self.list.as_slice().into(),
+            list: self.inlays.as_slice().into(),
         }
     }
 }
 
-fn slot(path: &Path) -> RequestSlot {
+fn request_slot(path: &Path) -> RequestSlot {
     RequestSlot::for_file("inlays", path)
 }
 
-/// Видимые строки текста.
 fn visible_lines(cx: &Cx<Hints>, path: &PathBuf) -> Option<Range<usize>> {
     let rows = &cx.read::<Viewport>(path)?.rows;
     let (first, last) = (rows.first()?, rows.last()?);
@@ -58,66 +57,80 @@ fn visible_lines(cx: &Cx<Hints>, path: &PathBuf) -> Option<Range<usize>> {
 }
 
 impl Hints {
-    /// Подсказки в коде включены: о видимых строках показанных текстов с запасом в страницу, если
-    /// о них для нынешнего текста не спрошено и вопрос о файле не ждёт ответа, - вопрос серверам.
+    /// Запрашивает подсказки для видимых строк показанных текстов и ещё страницы сверху и снизу, если
+    /// их ещё не запрашивали для нынешнего текста и прежний вопрос о файле не ждёт ответа.
     pub(super) fn ask_inlays(&mut self, cx: &mut Cx<Self>) {
-        if !cx.read::<InlaySetting>(&()).is_some_and(|on| *on) {
+        if !cx
+            .read::<InlaySetting>(&())
+            .is_some_and(|is_enabled| *is_enabled)
+        {
             return;
         }
-        let shown = cx.read::<ShownFiles>(&()).map(|shown| shown.shown.clone());
-        for path in shown.into_iter().flatten().flatten() {
+        let shown_files = cx
+            .read::<ShownFiles>(&())
+            .map(|shown_files| shown_files.shown.clone());
+        for path in shown_files.into_iter().flatten().flatten() {
             let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
                 continue;
             };
             let Some(language) = text.parsed_as() else {
                 continue;
             };
-            let (revision, count) = (text.revision(), text.snapshot.line_count());
-            let Some(lines) = visible_lines(cx, &path) else {
+            let (revision, line_count) = (text.revision(), text.snapshot.line_count());
+            let Some(visible_lines) = visible_lines(cx, &path) else {
                 continue;
             };
             if self.languages_without_server.contains(&language) {
                 continue;
             }
-            let covered = |(at, asked): &(u64, Range<usize>)| {
-                *at == revision && asked.start <= lines.start && lines.end <= asked.end
-            };
-            let asking = self.inlay_requests.entry(path.clone()).or_default();
-            if asking.is_pending || asking.requested_lines.as_ref().is_some_and(covered) {
+            let covers_visible_lines =
+                |(requested_revision, requested_lines): &(u64, Range<usize>)| {
+                    *requested_revision == revision
+                        && requested_lines.start <= visible_lines.start
+                        && visible_lines.end <= requested_lines.end
+                };
+            let request = self.inlay_requests.entry(path.clone()).or_default();
+            if request.is_pending
+                || request
+                    .requested_lines
+                    .as_ref()
+                    .is_some_and(covers_visible_lines)
+            {
                 continue;
             }
-            let page = lines.len().max(1);
-            let lines = lines.start.saturating_sub(page)..(lines.end + page).min(count);
+            let page = visible_lines.len().max(1);
+            let requested_lines = visible_lines.start.saturating_sub(page)
+                ..(visible_lines.end + page).min(line_count);
             let question = ServerQuestion {
                 path: path.clone(),
                 revision,
-                kind: QuestionKind::Inlays(lines.clone()),
+                kind: QuestionKind::Inlays(requested_lines.clone()),
             };
-            (asking.is_pending, asking.requested_lines) = (true, Some((revision, lines.clone())));
-            let asked = (path.clone(), lines, language);
-            cx.ask::<Servers>(question, slot(&path), move |answer| {
-                HintsMsg::InlaysAnswered(asked.clone(), answer)
+            (request.is_pending, request.requested_lines) =
+                (true, Some((revision, requested_lines.clone())));
+            let request_key = (path.clone(), requested_lines, language);
+            cx.ask::<Servers>(question, request_slot(&path), move |answer| {
+                HintsMsg::InlaysAnswered(request_key.clone(), answer)
             });
         }
     }
 
-    /// Ответ о подсказках строк `lines`: о нынешнем тексте - его подсказки сменяют прежние в этих
-    /// строках; о прежнем - вопрос заново.
+    /// Заменяет подсказки строк `lines` новыми; если текст с тех пор изменился, спрашивает заново.
     pub(super) fn inlays_answered(
         &mut self,
         (path, lines, language): (PathBuf, Range<usize>, Language),
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
-        let Reply::Answered(told) = reply else {
+        let Reply::Answered(response) = reply else {
             return;
         };
-        let Some(asking) = self.inlay_requests.get_mut(&path) else {
+        let Some(request) = self.inlay_requests.get_mut(&path) else {
             return;
         };
-        asking.is_pending = false;
-        let said = match told {
-            ServerResponse::Cached(said) | ServerResponse::Fresh(said) => said,
+        request.is_pending = false;
+        let answer = match response {
+            ServerResponse::Cached(answer) | ServerResponse::Fresh(answer) => answer,
             ServerResponse::Refused(NoAnswerReason::NoServer) => {
                 self.languages_without_server.insert(language);
 
@@ -126,81 +139,83 @@ impl Hints {
             ServerResponse::Refused(
                 NoAnswerReason::NotReady | NoAnswerReason::Stale | NoAnswerReason::Died,
             ) => {
-                asking.requested_lines = None;
+                request.requested_lines = None;
 
                 return;
             }
             ServerResponse::Refused(_) => return,
         };
-        let ServerAnswer::Inlays(hints) = &*said.found else {
+        let ServerAnswer::Inlays(hints) = &*answer.found else {
             return;
         };
         let text = cx
             .read::<Text>(&path)
-            .filter(|text| text.revision() == said.revision);
+            .filter(|text| text.revision() == answer.revision);
         let Some(text) = text else {
-            asking.requested_lines = None;
+            request.requested_lines = None;
 
             return self.ask_inlays(cx);
         };
         let (revision, snapshot) = (text.revision(), text.snapshot.clone());
-        let fresh = (hints.0.iter().cloned()).filter_map(|hint| inlay(&snapshot, hint));
+        let new_inlays = (hints.0.iter().cloned()).filter_map(|hint| inlay(&snapshot, hint));
         if self.inlay_hints.get(&path).is_none() {
-            let list = Vec::new();
+            let inlays = Vec::new();
             self.inlay_hints
-                .insert(path.clone(), InlayState { revision, list }, cx);
+                .insert(path.clone(), InlayState { revision, inlays }, cx);
         }
-        let Some(known) = self.inlay_hints.get_mut(&path, cx) else {
+        let Some(state) = self.inlay_hints.get_mut(&path, cx) else {
             return;
         };
-        let list = &mut known.list;
-        list.retain(|inlay| !lines.contains(&inlay.at.line));
-        list.extend(fresh.filter(|inlay| lines.contains(&inlay.at.line)));
-        list.sort_by_key(|inlay| inlay.at);
+        let inlays = &mut state.inlays;
+        inlays.retain(|inlay| !lines.contains(&inlay.at.line));
+        inlays.extend(new_inlays.filter(|inlay| lines.contains(&inlay.at.line)));
+        inlays.sort_by_key(|inlay| inlay.at);
     }
 
-    /// Текст сменился: подсказки сдвигаются за правками, место внутри заменённого уходит; закрыт -
-    /// забыты.
+    /// Сдвигает подсказки за правками текста и убирает те, что стояли в заменённом куске. Для
+    /// закрытого текста забывает все.
     pub(super) fn sync_inlays(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
-            cx.cancel(slot(path));
+            cx.cancel(request_slot(path));
             self.inlay_requests.remove(path);
             self.inlay_hints.remove(path, cx);
 
             return;
         };
         let revision = text.revision();
-        let Some(from) = self.inlay_hints.get(path).map(|known| known.revision) else {
+        let Some(old_revision) = self.inlay_hints.get(path).map(|state| state.revision) else {
             return;
         };
-        if from == revision {
+        if old_revision == revision {
             return;
         }
         let edits = cx
             .read::<Journal>(path)
-            .and_then(|journal| journal.changes_since(from));
-        let Some(known) = self.inlay_hints.get_mut(path, cx) else {
+            .and_then(|journal| journal.changes_since(old_revision));
+        let Some(state) = self.inlay_hints.get_mut(path, cx) else {
             return;
         };
-        known.revision = revision;
+        state.revision = revision;
         let Some(edits) = edits else {
-            known.list.clear();
+            state.inlays.clear();
 
             return;
         };
-        known.list.retain_mut(|inlay| {
-            let at = (inlay.at.line, inlay.at.column);
-            let ((line, column), kept) = position_after_edit(at, &edits, |spot| spot.chars);
+        state.inlays.retain_mut(|inlay| {
+            let position = (inlay.at.line, inlay.at.column);
+            let ((line, column), is_kept) =
+                position_after_edit(position, &edits, |position| position.chars);
             inlay.at = TextPosition { line, column };
 
-            kept
+            is_kept
         });
     }
 
-    /// Подсказки в коде включены или выключены: известные забыты; включённые спросятся.
+    /// Настройка подсказок в коде сменилась: забывает все подсказки и, если они включены, запрашивает
+    /// заново.
     pub(super) fn reset_inlays(&mut self, cx: &mut Cx<Self>) {
         for path in std::mem::take(&mut self.inlay_requests).into_keys() {
-            cx.cancel(slot(&path));
+            cx.cancel(request_slot(&path));
         }
         for path in self.inlay_hints.ids() {
             self.inlay_hints.remove(&path, cx);
@@ -208,13 +223,14 @@ impl Hints {
         self.ask_inlays(cx);
     }
 
-    /// Серверы или языки в настройках другие: о текстах языков без сервера спрашивают снова.
-    pub(super) fn retry_unserved(&mut self, cx: &mut Cx<Self>) {
-        let served = (
+    /// Когда в настройках сменились серверы или языки, снова запрашивает подсказки для языков, у
+    /// которых не было сервера.
+    pub(super) fn update_server_settings(&mut self, cx: &mut Cx<Self>) {
+        let server_settings = (
             cx.read::<ToolCommands>(&()).cloned(),
             cx.read::<Languages>(&()).cloned(),
         );
-        if self.server_settings.replace(served).as_ref() != self.server_settings.as_ref() {
+        if self.server_settings.replace(server_settings).as_ref() != self.server_settings.as_ref() {
             self.languages_without_server = BTreeSet::new();
             self.ask_inlays(cx);
         }

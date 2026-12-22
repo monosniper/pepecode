@@ -135,15 +135,15 @@
 
 # diagnostics.15.25 строки замечания нет в карточке подсказки
 @ hints/card.rs
--    let said = fault.map(|fault| (fault.text.as_str(), fault.is_error));
-+    let said = None;
+-    let problem_row = problem.map(|problem| (problem.text.as_str(), problem.is_error));
++    let problem_row = None;
 
 # diagnostics.15.26 замечание без подсказки о слове окошка не открывает
 @ hints/mod.rs
--        let said = self.hover.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
-+        let said = self.hover.get(&()).is_some() ;
+-        let has_content = self.hover.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
++        let has_content = self.hover.get(&()).is_some() ;
 
 # diagnostics.15.27 окошко подсказки стоит и над открытым меню
 @ hints/mod.rs
--        let shown = said && !menu;
-+        let shown = said ||menu;
+-        let is_visible = has_content && !is_menu_open;
++        let is_visible = has_content ||is_menu_open;

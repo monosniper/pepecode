@@ -1,12 +1,11 @@
-//! Вопросы серверам: кому рано - ждут, некому или не о чем - отказ, остальные - серверу от имени
-//! спросившего.
+//! Вопросы серверам. Готовому серверу вопрос передаётся от имени спросившего, при неготовом ждёт;
+//! если ответить некому или текст другой, спросивший получает отказ.
 
 use super::*;
 
-/// Вопросы.
 impl Servers {
-    /// Просьба о местах поднимает и сервер, который ждал её.
-    pub(super) fn asked(
+    /// Принимает вопрос; вопрос о местах запускает и сервер, отложенный до просьбы.
+    pub(super) fn accept_question(
         &mut self,
         question: ServerQuestion,
         responder: Responder<Self>,
@@ -20,16 +19,17 @@ impl Servers {
             if self
                 .modules
                 .get(&module)
-                .is_some_and(|it| it.stage == ServerStage::Deferred)
+                .is_some_and(|language_module| language_module.stage == ServerStage::Deferred)
             {
-                self.stage(module, ServerStage::Idle, cx);
+                self.set_stage(module, ServerStage::Idle, cx);
             }
         }
         let since = cx.now;
         self.ask_or_wait(question, responder, since, cx);
     }
 
-    /// Вопрос - серверу от имени спросившего; рано - ждёт; некому или не о чем - отказ.
+    /// Передаёт вопрос серверу от имени спросившего. Если сервер не готов, вопрос ждёт; если
+    /// ответить некому или текст другой, спросивший получает отказ.
     pub(super) fn ask_or_wait(
         &mut self,
         question: ServerQuestion,
@@ -41,38 +41,44 @@ impl Servers {
             return refuse(responder, NoAnswerReason::Stale, cx);
         };
         let language = server_language(text);
-        let places = matches!(question.kind, QuestionKind::Locations(..));
-        let custom = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
-        let entry = |language: Language| registry::entry(language.module(), custom?);
-        let Some(language) = language.filter(|&language| entry(language).is_some()) else {
-            if let Some(language) = language.filter(|_| places) {
-                let none = Phrase::NoServerFor(&language.id()).to_string();
-                cx.send(StatusMsg::Show(none));
+        let is_about_locations = matches!(question.kind, QuestionKind::Locations(..));
+        let server_overrides = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
+        let server_entry =
+            |language: Language| registry::entry(language.module(), server_overrides?);
+        let Some(language) = language.filter(|&language| server_entry(language).is_some()) else {
+            if let Some(language) = language.filter(|_| is_about_locations) {
+                let message = Phrase::NoServerFor(&language.id()).to_string();
+                cx.send(StatusMsg::Show(message));
             }
 
             return refuse(responder, NoAnswerReason::NoServer, cx);
         };
         let module = language.module();
-        // Подсказки в коде - о тексте, который сервер узнал, иерархия - о проекте.
-        let waits = matches!(question.kind, QuestionKind::Inlays(_));
-        let about = !waits && !matches!(question.kind, QuestionKind::TypeHierarchy(_));
-        if about && question.revision != text.revision() {
+        // Подсказки в коде ждут, пока сервер узнает текст, а иерархии типов текст не нужен.
+        let waits_for_text = matches!(question.kind, QuestionKind::Inlays(_));
+        let needs_current_text =
+            !waits_for_text && !matches!(question.kind, QuestionKind::TypeHierarchy(_));
+        if needs_current_text && question.revision != text.revision() {
             return refuse(responder, NoAnswerReason::Stale, cx);
         }
-        let able = |process: &RunningServer| {
+        let can_answer = |process: &RunningServer| {
             !(question.kind.needs_indexed_project() && process.is_indexing())
         };
-        let ready = self.ready(module).filter(|(_, process)| able(process));
-        let ready = ready.filter(|(_, it)| !waits || it.knows(&question.path, text.revision()));
-        let Some(command) = ready.map(|(command, _)| command.clone()) else {
-            if places {
+        let ready_server = self
+            .ready_process(module)
+            .filter(|(_, process)| can_answer(process));
+        let ready_server = ready_server.filter(|(_, process)| {
+            !waits_for_text || process.knows_revision(&question.path, text.revision())
+        });
+        let Some(command) = ready_server.map(|(command, _)| command.clone()) else {
+            if is_about_locations {
                 self.prepare(language, cx);
             }
-            if !(waits || places) || !self.is_expected(module) {
+            if !(waits_for_text || is_about_locations) || !self.is_expected(module) {
                 return refuse(responder, NoAnswerReason::NotReady, cx);
             }
-            if let Some(waiting) = self.waiting.get_mut(&(), cx) {
-                waiting.0.push(WaitingQuestion {
+            if let Some(waiting_questions) = self.waiting.get_mut(&(), cx) {
+                waiting_questions.0.push(WaitingQuestion {
                     question,
                     responder,
                     since,
@@ -85,81 +91,105 @@ impl Servers {
             return;
         };
         let known_features = process.known_features.as_ref();
-        if let Some(why) = known_features.and_then(|it| question.kind.refusal(&it.features)) {
-            return refuse(responder, why, cx);
+        if let Some(reason) = known_features
+            .and_then(|known_features| question.kind.refusal(&known_features.features))
+        {
+            return refuse(responder, reason, cx);
         }
-        if about {
+        if needs_current_text {
             process.send(&question.path, (text, language), cx);
         }
         let revision = text.revision();
-        let query = ask::query(&process.sub, &text.snapshot, question.kind);
+        let query = ask::query(&process.subscription, &text.snapshot, question.kind);
         cx.answer_with_query(responder, query, move |answer| {
-            let said = |found| TextAnswer { revision, found };
+            let text_answer = |found| TextAnswer { revision, found };
             match answer {
-                Answer::Cached(ServerReply(Ok(found))) => ServerResponse::Cached(said(found)),
-                Answer::Fresh(ServerReply(Ok(found))) => ServerResponse::Fresh(said(found)),
-                Answer::Cached(ServerReply(Err(words)))
-                | Answer::Fresh(ServerReply(Err(words))) => {
-                    ServerResponse::Refused(NoAnswerReason::Failed(words))
+                Answer::Cached(ServerReply(Ok(found))) => {
+                    ServerResponse::Cached(text_answer(found))
+                }
+                Answer::Fresh(ServerReply(Ok(found))) => ServerResponse::Fresh(text_answer(found)),
+                Answer::Cached(ServerReply(Err(error)))
+                | Answer::Fresh(ServerReply(Err(error))) => {
+                    ServerResponse::Refused(NoAnswerReason::Failed(error))
                 }
                 Answer::Failed => ServerResponse::Refused(NoAnswerReason::Died),
             }
         });
     }
 
-    /// Ждущие вопросы заданы ещё раз: кому рано - ждёт дальше.
-    pub(super) fn retry(&mut self, cx: &mut Cx<Self>) {
+    /// Задаёт ждущие вопросы ещё раз; те, на которые сервер не готов ответить, ждут дальше.
+    pub(super) fn retry_waiting(&mut self, cx: &mut Cx<Self>) {
         if self
             .waiting
             .get(&())
-            .is_none_or(|waiting| waiting.0.is_empty())
+            .is_none_or(|waiting_questions| waiting_questions.0.is_empty())
         {
             return;
         }
-        let waiting = self.waiting.get_mut(&(), cx);
-        for wait in waiting
-            .map(|it| std::mem::take(&mut it.0))
+        let waiting_questions = self.waiting.get_mut(&(), cx);
+        for waiting_question in waiting_questions
+            .map(|waiting_questions| std::mem::take(&mut waiting_questions.0))
             .unwrap_or_default()
         {
-            self.ask_or_wait(wait.question, wait.responder, wait.since, cx);
+            self.ask_or_wait(
+                waiting_question.question,
+                waiting_question.responder,
+                waiting_question.since,
+                cx,
+            );
         }
     }
 
-    /// Отказ ждущим, о которых `gone`.
+    /// Отказывает ждущим вопросам, для которых верно `is_matching`.
     pub(super) fn refuse_waiting(
         &mut self,
-        gone: impl Fn(&WaitingQuestion) -> bool,
-        why: &NoAnswerReason,
+        is_matching: impl Fn(&WaitingQuestion) -> bool,
+        reason: &NoAnswerReason,
         cx: &mut Cx<Self>,
     ) {
         if !self
             .waiting
             .get(&())
-            .is_some_and(|it| it.0.iter().any(&gone))
+            .is_some_and(|waiting_questions| waiting_questions.0.iter().any(&is_matching))
         {
             return;
         }
-        let Some(waiting) = self.waiting.get_mut(&(), cx) else {
+        let Some(waiting_questions) = self.waiting.get_mut(&(), cx) else {
             return;
         };
-        for wait in waiting.0.extract_if(.., |wait| gone(wait)) {
-            refuse(wait.responder, why.clone(), cx);
+        for waiting_question in waiting_questions
+            .0
+            .extract_if(.., |waiting_question| is_matching(waiting_question))
+        {
+            refuse(waiting_question.responder, reason.clone(), cx);
         }
     }
 
-    /// Сервера модуля не будет: ждавшим его - отказ.
-    pub(super) fn give_up(&mut self, module: usize, why: &NoAnswerReason, cx: &mut Cx<Self>) {
-        self.refuse_waiting(|wait| wait.module == module, why, cx);
+    /// Отказывает вопросам, которые ждали сервера модуля: его не будет.
+    pub(super) fn refuse_module(
+        &mut self,
+        module: usize,
+        reason: &NoAnswerReason,
+        cx: &mut Cx<Self>,
+    ) {
+        self.refuse_waiting(
+            |waiting_question| waiting_question.module == module,
+            reason,
+            cx,
+        );
     }
 
-    /// Готовится ли сервер модуля или уже запущен: есть чего ждать.
+    /// Есть ли смысл ждать сервера модуля: он готовится или уже запущен.
     pub(super) fn is_expected(&self, module: usize) -> bool {
-        let stage = self.modules.get(&module).map(|it| it.stage);
+        let stage = self
+            .modules
+            .get(&module)
+            .map(|language_module| language_module.stage);
         let command = self.command(module);
 
         matches!(
             stage,
             Some(ServerStage::AwaitingPermission | ServerStage::Providing)
-        ) || command.is_some_and(|it| self.processes.get(it).is_some())
+        ) || command.is_some_and(|command| self.processes.get(command).is_some())
     }
 }

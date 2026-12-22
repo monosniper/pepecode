@@ -1,8 +1,7 @@
-//! Команды и процессы серверов: поиск, запуск, ход работы, конец.
+//! Ищет команды серверов, запускает их процессы и следит за ходом их работы и завершением.
 
 use super::*;
 
-/// Сервер: команда от готовности до запуска.
 impl Servers {
     /// Команда сервера модуля, если она готова и сервер у языка есть.
     pub(super) fn command(&self, module: usize) -> Option<&Program> {
@@ -12,7 +11,7 @@ impl Servers {
     }
 
     /// Процесс, который готов к вопросам о текстах модуля.
-    pub(super) fn ready(&self, module: usize) -> Option<(&Program, &RunningServer)> {
+    pub(super) fn ready_process(&self, module: usize) -> Option<(&Program, &RunningServer)> {
         let command = self.command(module)?;
         let process = self.processes.get(command)?;
 
@@ -22,94 +21,100 @@ impl Servers {
             .then_some((command, process))
     }
 
-    pub(super) fn stage(&mut self, module: usize, stage: ServerStage, cx: &mut Cx<Self>) {
-        if let Some(it) = self.modules.get_mut(&module, cx) {
-            it.stage = stage;
+    pub(super) fn set_stage(&mut self, module: usize, stage: ServerStage, cx: &mut Cx<Self>) {
+        if let Some(language_module) = self.modules.get_mut(&module, cx) {
+            language_module.stage = stage;
         }
     }
 
-    /// Сервер языка готовится: команда известна - запуск; сервер, который ставит редактор, - с
-    /// разрешения `Requirements`; остальные ищет система.
+    /// Готовит сервер языка. Если команда известна, запускает её; на сервер, который устанавливает
+    /// редактор, сначала спрашивает разрешения у `Requirements`; остальные ищет в системе.
     pub(super) fn prepare(&mut self, language: Language, cx: &mut Cx<Self>) {
         let module = language.module();
-        let on = cx.read::<Languages>(&()).is_some_and(|on| on.has(language));
-        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| on) else {
+        let is_enabled =
+            (cx.read::<Languages>(&())).is_some_and(|languages| languages.has(language));
+        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| is_enabled) else {
             return;
         };
         if self.modules.get(&module).is_none() {
-            let made = LanguageModule {
+            let new_module = LanguageModule {
                 config: tools.servers[module].clone(),
                 command: None,
                 stage: ServerStage::Idle,
             };
-            self.modules.insert(module, made, cx);
+            self.modules.insert(module, new_module, cx);
         }
-        let known = self.modules.get(&module);
-        let Some(known) = known.filter(|known| known.stage == ServerStage::Idle) else {
+        let language_module = self.modules.get(&module);
+        let Some(language_module) =
+            language_module.filter(|language_module| language_module.stage == ServerStage::Idle)
+        else {
             return;
         };
-        if let Some(command) = known.command.clone() {
+        if let Some(command) = language_module.command.clone() {
             return self.start(command, module, cx);
         }
         match registry::entry(module, &tools.servers) {
-            Some(entry) if entry.install == Install::Nothing => self.provide(module, cx),
+            Some(entry) if entry.install == Install::Nothing => self.find_program(module, cx),
             Some(_) => {
-                self.stage(module, ServerStage::AwaitingPermission, cx);
+                self.set_stage(module, ServerStage::AwaitingPermission, cx);
                 let question = RequirementQuestion::Server(language);
-                cx.ask::<Requirements>(question, slot(module), move |said| {
-                    ServersMsg::RequirementAnswered(module, said)
+                cx.ask::<Requirements>(question, request_slot(module), move |reply| {
+                    ServersMsg::RequirementAnswered(module, reply)
                 });
             }
             None => {
-                if let Some(it) = self.modules.get_mut(&module, cx) {
-                    it.command = Some(Program::new());
+                if let Some(language_module) = self.modules.get_mut(&module, cx) {
+                    language_module.command = Some(Program::new());
                 }
             }
         }
     }
 
-    /// Команда сервера модуля находится или ставится.
-    pub(super) fn provide(&mut self, module: usize, cx: &mut Cx<Self>) {
-        let custom = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
-        let Some(entry) = custom.and_then(|custom| registry::entry(module, custom)) else {
+    /// Ищет команду сервера модуля или устанавливает его.
+    pub(super) fn find_program(&mut self, module: usize, cx: &mut Cx<Self>) {
+        let server_overrides = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
+        let Some(entry) =
+            server_overrides.and_then(|server_overrides| registry::entry(module, server_overrides))
+        else {
             return;
         };
-        self.stage(module, ServerStage::Providing, cx);
-        let find = Query::new(WorkQueue::Programs, move |system| {
+        self.set_stage(module, ServerStage::Providing, cx);
+        let query = Query::new(WorkQueue::Programs, move |system| {
             system.find_or_install_server(&entry)
         });
         cx.query(
-            find.in_slot(slot(module))
+            query
+                .in_slot(request_slot(module))
                 .indicator(WorkIndicator::InstallingServer),
             move |command| ServersMsg::ProgramFound(module, command),
         );
     }
 
-    pub(super) fn allowed(
+    pub(super) fn requirement_answered(
         &mut self,
         module: usize,
-        said: Reply<RequirementAnswer>,
+        reply: Reply<RequirementAnswer>,
         cx: &mut Cx<Self>,
     ) {
         if self
             .modules
             .get(&module)
-            .is_none_or(|it| it.stage != ServerStage::AwaitingPermission)
+            .is_none_or(|language_module| language_module.stage != ServerStage::AwaitingPermission)
         {
             return;
         }
-        self.stage(module, ServerStage::Idle, cx);
-        match said {
+        self.set_stage(module, ServerStage::Idle, cx);
+        match reply {
             Reply::Answered(RequirementAnswer::Present | RequirementAnswer::Installed) => {
-                self.provide(module, cx);
+                self.find_program(module, cx);
             }
-            // `Requirements` сброшен: ответа нет, а сервер нужен.
+            // `Requirements` сброшен и не ответит, а сервер всё ещё нужен.
             Reply::ServiceReset => self.prepare(Language::TABLE[module].0, cx),
-            _ => self.give_up(module, &NoAnswerReason::NotReady, cx),
+            _ => self.refuse_module(module, &NoAnswerReason::NotReady, cx),
         }
     }
 
-    pub(super) fn provided(
+    pub(super) fn program_found(
         &mut self,
         module: usize,
         command: Answer<Result<Vec<OsString>, String>>,
@@ -121,45 +126,47 @@ impl Servers {
         };
         match command {
             Ok(command) => {
-                if let Some(it) = self.modules.get_mut(&module, cx) {
-                    (it.command, it.stage) = (Some(command.clone()), ServerStage::Idle);
+                if let Some(language_module) = self.modules.get_mut(&module, cx) {
+                    (language_module.command, language_module.stage) =
+                        (Some(command.clone()), ServerStage::Idle);
                 }
                 self.start(command, module, cx);
             }
             Err(error) => {
-                self.stage(module, ServerStage::Deferred, cx);
+                self.set_stage(module, ServerStage::Deferred, cx);
                 cx.send(StatusMsg::Fail(error));
-                self.give_up(module, &NoAnswerReason::NotReady, cx);
+                self.refuse_module(module, &NoAnswerReason::NotReady, cx);
             }
         }
     }
 
-    /// Запускает сервер; уже запущенный узнаёт тексты модуля.
+    /// Запускает сервер; уже запущенному отправляет открытые тексты.
     pub(super) fn start(&mut self, command: Program, module: usize, cx: &mut Cx<Self>) {
-        let on = cx.read::<Languages>(&());
-        let on = on.is_some_and(|on| on.has(Language::TABLE[module].0));
-        if command.is_empty() || !on {
+        let languages = cx.read::<Languages>(&());
+        let is_enabled =
+            languages.is_some_and(|languages| languages.has(Language::TABLE[module].0));
+        if command.is_empty() || !is_enabled {
             return;
         }
         if self.processes.get(&command).is_some() {
-            return self.serve_open(&command, cx);
+            return self.send_open_texts(&command, cx);
         }
         let Some(root) = cx.read::<Project>(&()).cloned() else {
             return;
         };
-        let custom = cx.read::<ToolCommands>(&()).filter(|_| self.review);
-        let entry = custom.and_then(|it| registry::entry(module, &it.servers));
-        let start = ServerStart {
+        let tools = cx.read::<ToolCommands>(&()).filter(|_| self.review);
+        let entry = tools.and_then(|tools| registry::entry(module, &tools.servers));
+        let server_start = ServerStart {
             root,
             command: command.clone(),
             options: entry.and_then(|entry| entry.review),
         };
-        let name = command.clone();
-        let sub = cx.subscribe(ServerSubscription(start), move |it| {
-            ServersMsg::ProcessEvent(name.clone(), it)
+        let event_command = command.clone();
+        let subscription = cx.subscribe(ServerSubscription(server_start), move |event| {
+            ServersMsg::ProcessEvent(event_command.clone(), event)
         });
         let process = RunningServer {
-            sub,
+            subscription,
             started: cx.now,
             known_features: None,
             indexing: ServerProgress::default(),
@@ -170,9 +177,10 @@ impl Servers {
         self.processes.insert(command, process, cx);
     }
 
-    /// Серверы языков открытых текстов.
+    /// Готовит серверы языков всех открытых текстов.
     pub(super) fn prepare_all(&mut self, cx: &mut Cx<Self>) {
-        let mut languages: Vec<Language> = texts(cx).map(|(.., language)| language).collect();
+        let mut languages: Vec<Language> =
+            parsed_texts(cx).map(|(.., language)| language).collect();
         languages.sort();
         languages.dedup_by_key(|language| language.module());
         for language in languages {
@@ -180,51 +188,56 @@ impl Servers {
         }
     }
 
-    /// Сменились включённые языки или команды: команды по прежним записям забыты, процессы, не
-    /// нужные включённым языкам, остановлены.
+    /// Сменились включённые языки или команды: забывает команды, найденные по прежним настройкам, и
+    /// останавливает процессы, которые включённым языкам не нужны.
     pub(super) fn settings_changed(&mut self, cx: &mut Cx<Self>) {
-        let Some((on, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&())) else {
+        let Some((languages, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&()))
+        else {
             return;
         };
         for module in self.modules.ids() {
-            let other = |it: &LanguageModule| it.config != tools.servers[module];
-            if self.modules.get(&module).is_some_and(other) {
-                cx.cancel(slot(module));
+            let is_changed =
+                |language_module: &LanguageModule| language_module.config != tools.servers[module];
+            if self.modules.get(&module).is_some_and(is_changed) {
+                cx.cancel(request_slot(module));
                 self.modules.remove(&module, cx);
             }
         }
-        let used: BTreeSet<Program> = self
+        let used_commands: BTreeSet<Program> = self
             .modules
             .iter()
-            .filter(|&(&module, _)| on.has(Language::TABLE[module].0))
-            .filter_map(|(_, it)| it.command.clone())
+            .filter(|&(&module, _)| languages.has(Language::TABLE[module].0))
+            .filter_map(|(_, language_module)| language_module.command.clone())
             .collect();
         for command in self.processes.ids() {
-            if !used.contains(&command) {
+            if !used_commands.contains(&command) {
                 self.remove_process(&command, cx);
             }
         }
         self.prepare_all(cx);
-        // Вопрос о месте, который ждал прежней команды, ждёт новой.
-        self.retry(cx);
+        // Вопрос о местах, который ждал прежней команды, теперь ждёт новой.
+        self.retry_waiting(cx);
     }
 
-    /// Процесса нет: его замечания забыты.
+    /// Убирает процесс вместе с его замечаниями.
     pub(super) fn remove_process(
         &mut self,
         command: &Program,
         cx: &mut Cx<Self>,
     ) -> Option<RunningServer> {
         let process = self.processes.remove(command, cx)?;
-        let server = process.sub.id();
+        let server = process.subscription.id();
         for path in self.problems.ids() {
             if self
                 .problems
                 .get(&path)
-                .is_some_and(|held| held.has_server(server))
+                .is_some_and(|problems| problems.has_server(server))
             {
-                let held = self.problems.get_mut(&path, cx);
-                if !held.is_some_and(|held| held.remove_problems(server)) {
+                let problems = self.problems.get_mut(&path, cx);
+                if problems.is_none_or(|problems| {
+                    problems.remove_problems(server);
+                    problems.is_empty()
+                }) {
                     self.problems.remove(&path, cx);
                 }
             }
@@ -233,7 +246,8 @@ impl Servers {
         Some(process)
     }
 
-    /// Процесс кончился или не начал работу: живший долго поднят снова, остальные ждут просьбы.
+    /// Процесс завершился или не начал работу. Проработавший долго запускается снова, остальные
+    /// откладываются до просьбы.
     pub(super) fn process_exited(
         &mut self,
         command: &Program,
@@ -249,51 +263,58 @@ impl Servers {
         }
         for module in self.modules.ids() {
             if self.command(module) == Some(command) {
-                self.stage(module, ServerStage::Deferred, cx);
-                self.give_up(module, &NoAnswerReason::Died, cx);
+                self.set_stage(module, ServerStage::Deferred, cx);
+                self.refuse_module(module, &NoAnswerReason::Died, cx);
             }
         }
-        let stopped = || restart_hint(t(UiText::ServerStopped), cx);
-        let failure = failure.unwrap_or_else(stopped);
+        let default_message = || restart_hint(t(UiText::ServerStopped), cx);
+        let failure = failure.unwrap_or_else(default_message);
         cx.send(StatusMsg::Fail(failure));
     }
 
-    pub(super) fn handle_signal(
+    pub(super) fn handle_server_event(
         &mut self,
         command: Program,
-        signal: ServerEvent,
+        event: ServerEvent,
         cx: &mut Cx<Self>,
     ) {
-        match signal {
+        match event {
             ServerEvent::Ready(known_features) => {
                 if let Some(process) = self.processes.get_mut(&command, cx) {
                     process.known_features = Some(known_features);
                 }
-                self.serve_open(&command, cx);
+                self.send_open_texts(&command, cx);
             }
-            ServerEvent::InitializeFailed(words) => {
-                let failure = restart_hint(&words, cx);
+            ServerEvent::InitializeFailed(error) => {
+                let failure = restart_hint(&error, cx);
                 self.process_exited(&command, Some(failure), cx);
             }
             ServerEvent::NotStarted(error) => self.process_exited(&command, Some(error), cx),
             ServerEvent::Exited => self.process_exited(&command, None, cx),
-            ServerEvent::Progress(kind, token, done) => {
-                self.progress(&command, (kind, token, done), cx);
+            ServerEvent::Progress(kind, token, percent) => {
+                self.progress(&command, (kind, token, percent), cx);
             }
             ServerEvent::Problems {
                 path,
                 revision,
                 problems,
             } => {
-                let Some(server) = self.processes.get(&command).map(|it| it.sub.id()) else {
+                let Some(server) = self
+                    .processes
+                    .get(&command)
+                    .map(|process| process.subscription.id())
+                else {
                     return;
                 };
                 if self.problems.get(&path).is_none() {
                     self.problems
                         .insert(path.clone(), FileProblems::default(), cx);
                 }
-                let held = self.problems.get_mut(&path, cx);
-                if !held.is_some_and(|held| held.replace_problems(server, revision, problems)) {
+                let file_problems = self.problems.get_mut(&path, cx);
+                if file_problems.is_none_or(|file_problems| {
+                    file_problems.replace_problems(server, revision, problems);
+                    file_problems.is_empty()
+                }) {
                     self.problems.remove(&path, cx);
                 }
                 self.follow(&path, cx);
@@ -301,26 +322,27 @@ impl Servers {
         }
     }
 
-    /// Ход работы сервера; первое чтение проекта кончилось - ждавшие его вопросы уходят.
+    /// Учитывает ход работы сервера; когда первое чтение проекта кончилось, задаёт ждавшие его
+    /// вопросы.
     pub(super) fn progress(
         &mut self,
         command: &Program,
-        (kind, token, done): (Progress, String, Option<u64>),
+        (progress, token, percent): (Progress, String, Option<u64>),
         cx: &mut Cx<Self>,
     ) {
         let now = cx.now;
         let Some(process) = self.processes.get_mut(command, cx) else {
             return;
         };
-        let scanning = process.is_indexing();
-        let update = process.indexing.note(Some(kind));
-        process.indexing.note_share(Some(&kind), token, done);
+        let was_indexing = process.is_indexing();
+        let update = process.indexing.note(Some(progress));
+        process.indexing.note_share(Some(&progress), token, percent);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));
-        let share = process.indexing.share().or(process.percent);
-        process.percent = share.filter(|_| busy);
-        if update == ProgressUpdate::Changed && scanning && !process.is_indexing() {
-            self.retry(cx);
+        let known_percent = process.indexing.share().or(process.percent);
+        process.percent = known_percent.filter(|_| busy);
+        if update == ProgressUpdate::Changed && was_indexing && !process.is_indexing() {
+            self.retry_waiting(cx);
         }
     }
 }

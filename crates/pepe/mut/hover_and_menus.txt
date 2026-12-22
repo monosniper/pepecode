@@ -6,27 +6,29 @@
 
 # hover_and_menus.1.02 под окошком поиска по проекту полоса активной панели остаётся
 @ hints/breadcrumbs.rs
--            let sides = sides.filter(|(side, _)| !(grepping && *side == active));
-+            let sides = sides.filter(|(side, _)| !(grepping && *side == active && false));
+-            let panels = panels.filter(|(panel, _)| !(is_grep_open && *panel == active_panel));
++            let panels = panels.filter(|(panel, _)| !(is_grep_open && *panel == active_panel && false));
 
 # hover_and_menus.1.03 полоса и у сервера без структуры файла
 @ hints/breadcrumbs.rs
 -    module.is_some_and(|module| {
 -        views
 -            .read::<LanguageServer>(&module)
--            .is_some_and(|it| it.symbols)
+-            .is_some_and(|server| server.symbols)
 -    })
 +    module.is_some_and(|module| views.read::<LanguageServer>(&module).is_some())
 
 # hover_and_menus.1.04 щелчок ведёт к следующей части
 @ hints/breadcrumbs.rs
--        let Some(start) = breadcrumb_symbols(read).get(index).map(|it| it.start) else {
-+        let Some(start) = breadcrumb_symbols(read).get(index + 1).map(|it| it.start) else {
+         let Some(start) = breadcrumb_symbols(inputs)
+-            .get(index)
++            .get(index + 1)
+             .map(|symbol| symbol.start)
 
 # hover_and_menus.1.05 полоса не под колонкой авторов
 @ hints/breadcrumbs.rs
--        let left = blame.map_or(text.x, |left| left.min(text.x));
-+        let left = text.x;
+-        let left = blame_left.map_or(text_rect.x, |left| left.min(text_rect.x));
++        let left = text_rect.x;
 
 # hover_and_menus.1.06 нажатие мимо части - тоже часть
 @ hints/breadcrumbs.rs
@@ -51,13 +53,14 @@
 
 # hover_and_menus.3.01 окошко замечания - всегда у указателя
 @ hints/card.rs
--                match word.and_then(|(path, at)| text_position(path, *at, views)) {
-+                match word.and_then(|(path, at)| text_position(path, *at, views)).filter(|_| false) {
+-                match anchor.and_then(|(path, word_start)| text_position(path, *word_start, views))
+-                {
++                match anchor.and_then(|(path, word_start)| text_position(path, *word_start, views)).filter(|_| false) {
 
 # hover_and_menus.3.02 окошко не узнаёт слово, на которое указатель перешёл при открытом окошке
 @ hints/mod.rs
--            (true, Some(board)) if board.0 != word => {
--                _ = self.card.insert((), HoverCardAnchor(word), cx)
+-            (true, Some(card)) if card.0 != anchor => {
+-                _ = self.card.insert((), HoverCardAnchor(anchor), cx)
 -            }
 
 # hover_and_menus.5.01 список чатов и под строкой со своим списком

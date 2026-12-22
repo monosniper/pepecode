@@ -117,8 +117,8 @@
 # input_routing.11.2 подсказка наведения встаёт и у места за краем
 = слово уходит за край только с переменой Viewport или текста, а она снимает подсказку раньше её места
 @ hints/card.rs
--                Some(PositionOnScreen::Visible(at, _)) => at,
-+                Some(PositionOnScreen::Visible(at, _) | PositionOnScreen::OutOfView(at)) => at,
+-                Some(PositionOnScreen::Visible(point, _)) => point,
++                Some(PositionOnScreen::Visible(point, _) | PositionOnScreen::OutOfView(point)) => point,
 
 # input_routing.8.1 память разбора не стареет
 @ exec/work/cache.rs

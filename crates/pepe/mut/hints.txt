@@ -7,8 +7,8 @@
 
 # hints.16.02 сдвиг `is_left` не в виде: подсказку снимает только прокрутка вниз
 @ hints/mod.rs
--    Some((view.top.to_bits(), view.left.to_bits()))
-+    Some((view.top.to_bits(), 0))
+-    Some((viewport.top.to_bits(), viewport.left.to_bits()))
++    Some((viewport.top.to_bits(), 0))
 
 # hints.16.03 высота докблока от прошлого масштаба: размер кода раскладку не будит
 @ hints/docs.rs
@@ -17,18 +17,18 @@
 
 # hints.16.04 высота докблока от прошлой ширины
 @ hints/docs.rs
--                place.rect.area().width,
+-                text_place.rect.area().width,
 +                0,
 
 # hints.16.05 вопрос о слове сразу, без паузы указателя
 @ hints/mod.rs
--        self.due = word.as_ref().map(|_| cx.now + HOVER_DELAY);
-+        self.due = word.as_ref().map(|_| cx.now );
+-        self.hover_deadline = word.as_ref().map(|_| cx.now + HOVER_DELAY);
++        self.hover_deadline = word.as_ref().map(|_| cx.now );
 
 # hints.16.06 карточка подсказку не держит
 @ hints/mod.rs
--        if word.is_none() && over && self.card.get(&()).is_some() {
-+        if word.is_none() && over && self.card.get(&()).is_none() {
+-        if word.is_none() && is_over_card && self.card.get(&()).is_some() {
++        if word.is_none() && is_over_card && self.card.get(&()).is_none() {
 
 # hints.16.07 Ctrl подсказку не снимает
 @ hints/mod.rs
@@ -37,7 +37,7 @@
 
 # hints.16.08 подсказка параметров о прежнем месте показана
 @ hints/signature.rs
--        if Self::caret_position(cx).as_ref() != Some(&spot) {
+-        if Self::caret_position(cx).as_ref() != Some(&position) {
 +        if Self::caret_position(cx).is_none() {
 
 # hints.16.09 отказ сервера подсказку параметров не убирает
@@ -48,7 +48,7 @@
 
 # hints.16.10 сдвиг курсора видимую подсказку параметров не спрашивает
 @ hints/mod.rs
--            ViewId::Caret(path) => self.recheck_signature(path, cx),
+-            ViewId::Caret(path) => self.update_signature(path, cx),
 +            ViewId::Caret(_) => {},
 
 # hints.16.11 одна перегрузка забирает стрелки у текста
@@ -63,13 +63,13 @@
 
 # hints.16.13 ответ о прежнем тексте ставится
 @ hints/inlays.rs
--            .filter(|text| text.revision() == said.revision);
-+            .filter(|text| text.revision() >= said.revision);
+-            .filter(|text| text.revision() == answer.revision);
++            .filter(|text| text.revision() >= answer.revision);
 
 # hints.16.14 докблоки файлов проекта оформляются
 @ hints/docs.rs
--            if !Self::documented(&path, cx) {
-+            if Self::documented(&path, cx) && path.as_os_str().is_empty() {
+-            if !Self::renders_docblocks(&path, cx) {
++            if Self::renders_docblocks(&path, cx) && path.as_os_str().is_empty() {
 
 # hints.16.15 щелчок по оформленному блоку его не переключает
 @ texts/pointer.rs
@@ -78,8 +78,8 @@
 
 # hints.16.16 возврат к оформленным докблокам их не раскладывает
 @ hints/docs.rs
--        (docs.raw, docs.started, docs.layout_key) = (raw, false, None);
-+        (docs.raw, docs.started, docs.layout_key) = (raw, true, None);
+-        (docs.is_raw, docs.is_rendered, docs.layout_key) = (is_raw, false, None);
++        (docs.is_raw, docs.is_rendered, docs.layout_key) = (is_raw, true, None);
 
 # hints.16.17 подсказки в коде не доходят до текста
 @ texts/mod.rs

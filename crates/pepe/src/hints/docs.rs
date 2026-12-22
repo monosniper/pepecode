@@ -1,6 +1,6 @@
-//! Докблоки в файлах чужих библиотек PHP, JavaScript и TypeScript показываются оформленными:
-//! блоки находятся по тексту, `Texts` раскладывает их по ширине своей области; щелчок по блоку
-//! или его значку переключает вид блока, пункт меню - всего файла. Вид помнится до конца сеанса.
+//! Находит докблоки в файлах чужих библиотек PHP, JavaScript и TypeScript и просит `Texts` показать
+//! их оформленными. Щелчок по блоку или его значку переключает вид блока, пункт меню - вид всех
+//! блоков файла; выбранное сохраняется до конца сеанса.
 
 use std::{
     path::{Path, PathBuf},
@@ -28,7 +28,7 @@ use crate::{
     },
 };
 
-/// Адреса ссылок, которые открывает браузер; остальные - имена кода.
+/// Начала ссылок, которые открывает браузер; остальные ссылки - имена в коде.
 const WEB_SCHEMES: [&str; 3] = ["http://", "https://", "file://"];
 
 /// Языки, докблоки которых оформляются.
@@ -39,19 +39,19 @@ const DOCUMENTED: [Language; 4] = [
     Language::Tsx,
 ];
 
-/// Докблоки файла и их вид.
+/// Докблоки файла и то, как они показаны.
 #[derive(Default)]
 pub(super) struct DocblocksState {
-    /// Номер текста, по которому найдены блоки.
+    /// Ревизия текста, по которому найдены блоки.
     revision: Option<u64>,
     blocks: Arc<Vec<DocBlock>>,
-    /// Оформление с блоками: опубликованное сравнивается по кускам.
-    decor: TextDecorations,
-    /// Весь файл показан исходным текстом.
-    raw: bool,
-    /// Блоки оформлены после открытия или возврата к оформленному виду.
-    started: bool,
-    /// Ширина области, масштаб, размер кода и номер текста, при которых посчитаны высоты блоков.
+    /// Опубликованное оформление с этими же блоками.
+    decorations: TextDecorations,
+    /// Все блоки файла показаны исходным текстом.
+    is_raw: bool,
+    /// Блоки уже оформляли после открытия файла или возврата к оформленному виду.
+    is_rendered: bool,
+    /// Ширина области, масштаб, размер кода и ревизия текста, для которых посчитаны высоты блоков.
     layout_key: Option<(usize, u32, u32, u64)>,
 }
 
@@ -61,36 +61,39 @@ impl ComputeView<Decorations> for DocblocksState {
         _: &(crate::exec::ComponentId, PathBuf),
         _: &mut TrackingReader,
     ) -> TextDecorations {
-        self.decor.clone()
+        self.decorations.clone()
     }
 }
 
-fn id(path: &Path) -> (crate::exec::ComponentId, PathBuf) {
+fn docs_id(path: &Path) -> (crate::exec::ComponentId, PathBuf) {
     (crate::exec::ComponentId::Hints, path.to_owned())
 }
 
 impl Hints {
-    /// Оформляются ли докблоки текста: файл вне проекта на языке с докблоками.
-    fn documented(path: &PathBuf, cx: &Cx<Self>) -> bool {
+    /// Оформляются ли докблоки текста: файл лежит вне проекта, а его язык - в `DOCUMENTED`.
+    fn renders_docblocks(path: &PathBuf, cx: &Cx<Self>) -> bool {
         let language = cx.read::<Text>(path).and_then(|text| text.parsed_as());
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
 
-        is_outside_project(path, &root) && language.is_some_and(|it| DOCUMENTED.contains(&it))
+        is_outside_project(path, &root)
+            && language.is_some_and(|language| DOCUMENTED.contains(&language))
     }
 
-    /// Докблоки показанных текстов найдены по нынешнему тексту; высоты пора посчитать (ширина
-    /// области, масштаб или размер кода сменились, текст новый) - `Texts` раскладывает их; после
-    /// открытия оформляются все, кроме блока под курсором.
-    pub(super) fn lay_docs(&mut self, cx: &mut Cx<Self>) {
-        let shown = cx.read::<ShownFiles>(&()).map(|shown| shown.shown.clone());
-        for path in shown.into_iter().flatten().flatten() {
-            if !Self::documented(&path, cx) {
-                if self.docs.get(&id(&path)).is_some() {
-                    self.docs.remove(&id(&path), cx);
+    /// Находит докблоки показанных текстов. Если сменились текст, ширина области, масштаб или размер
+    /// кода, просит `Texts` разложить блоки заново. Сразу после открытия файла оформляются все блоки,
+    /// кроме того, где стоит курсор.
+    pub(super) fn layout_docs(&mut self, cx: &mut Cx<Self>) {
+        let shown_files = cx
+            .read::<ShownFiles>(&())
+            .map(|shown_files| shown_files.shown.clone());
+        for path in shown_files.into_iter().flatten().flatten() {
+            if !Self::renders_docblocks(&path, cx) {
+                if self.docs.get(&docs_id(&path)).is_some() {
+                    self.docs.remove(&docs_id(&path), cx);
                 }
                 continue;
             }
-            let (Some(text), Some((_, place))) = (
+            let (Some(text), Some((_, text_place))) = (
                 cx.read::<Text>(&path),
                 cx.views().place(&text_area(path.clone())),
             ) else {
@@ -99,40 +102,44 @@ impl Hints {
             let revision = text.revision();
             let snapshot = text.snapshot.clone();
             let scale = cx.style().scale;
-            let key = (
-                place.rect.area().width,
+            let layout_key = (
+                text_place.rect.area().width,
                 scale.ui.to_bits(),
                 scale.code.to_bits(),
                 revision,
             );
-            if self.docs.get(&id(&path)).is_none() {
-                self.docs.insert(id(&path), DocblocksState::default(), cx);
+            if self.docs.get(&docs_id(&path)).is_none() {
+                self.docs
+                    .insert(docs_id(&path), DocblocksState::default(), cx);
             }
-            let known = self.docs.get(&id(&path));
-            let fresh = known.is_some_and(|docs| docs.revision == Some(revision));
-            let laid =
-                known.is_some_and(|docs| docs.raw || docs.started && docs.layout_key == Some(key));
-            if fresh && laid {
+            let docs = self.docs.get(&docs_id(&path));
+            let has_current_blocks = docs.is_some_and(|docs| docs.revision == Some(revision));
+            let is_laid_out = docs.is_some_and(|docs| {
+                docs.is_raw || docs.is_rendered && docs.layout_key == Some(layout_key)
+            });
+            if has_current_blocks && is_laid_out {
                 continue;
             }
-            let Some(docs) = self.docs.get_mut(&id(&path), cx) else {
+            let Some(docs) = self.docs.get_mut(&docs_id(&path), cx) else {
                 continue;
             };
-            if !fresh {
+            if !has_current_blocks {
                 docs.blocks = Arc::new(blocks(&snapshot));
-                docs.decor = TextDecorations {
+                docs.decorations = TextDecorations {
                     docs: Arc::clone(&docs.blocks),
                     ..TextDecorations::default()
                 };
                 docs.revision = Some(revision);
             }
-            if laid {
+            if is_laid_out {
                 continue;
             }
-            let start = !std::mem::replace(&mut docs.started, true);
-            docs.layout_key = Some(key);
+            let is_first_render = !std::mem::replace(&mut docs.is_rendered, true);
+            docs.layout_key = Some(layout_key);
             let blocks = Arc::clone(&docs.blocks);
-            let change = DocblockChange::Render { start };
+            let change = DocblockChange::Render {
+                start: is_first_render,
+            };
             cx.send(TextsMsg::Blocks {
                 path,
                 revision,
@@ -142,20 +149,20 @@ impl Hints {
         }
     }
 
-    /// Щелчок по докблоку с первой строкой `line` или по его значку: блок есть - `Texts`
-    /// переключает его вид и раскладывает оформленные заново; файл больше не весь текстом.
+    /// Переключает вид докблока, который начинается со строки `line`, и просит `Texts` разложить
+    /// блоки заново.
     pub(super) fn toggle_doc(&mut self, path: PathBuf, line: usize, cx: &mut Cx<Self>) {
         let Some(revision) = cx.read::<Text>(&path).map(|text| text.revision()) else {
             return;
         };
-        let Some(docs) = self.docs.get_mut(&id(&path), cx) else {
+        let Some(docs) = self.docs.get_mut(&docs_id(&path), cx) else {
             return;
         };
         if !docs.blocks.iter().any(|block| block.head == line) {
             return;
         }
-        // Высоты остальных блоков не пересчитаны.
-        (docs.raw, docs.started, docs.layout_key) = (false, true, None);
+        // Сброшенный `layout_key` заставит `layout_docs` посчитать высоты остальных блоков.
+        (docs.is_raw, docs.is_rendered, docs.layout_key) = (false, true, None);
         let blocks = Arc::clone(&docs.blocks);
         let change = DocblockChange::Toggle(line);
         cx.send(TextsMsg::Blocks {
@@ -164,11 +171,11 @@ impl Hints {
             blocks,
             change,
         });
-        self.lay_docs(cx);
+        self.layout_docs(cx);
     }
 
-    /// Ссылка оформленного докблока с первой строкой `line` текста `path`: адрес - браузеру, имя
-    /// кода - вопрос об определении в месте имени в тексте блока.
+    /// Открывает ссылку докблока, который начинается со строки `line`: адрес - в браузере, а для
+    /// имени в коде ищет определение по месту этого имени в тексте блока.
     pub(super) fn open_doc_link(
         &mut self,
         path: &PathBuf,
@@ -176,50 +183,53 @@ impl Hints {
         url: String,
         cx: &mut Cx<Self>,
     ) {
-        if WEB_SCHEMES.iter().any(|web| url.starts_with(web)) {
+        if WEB_SCHEMES.iter().any(|scheme| url.starts_with(scheme)) {
             return Self::browse(url, cx);
         }
-        let docs = self.docs.get(&id(path));
+        let docs = self.docs.get(&docs_id(path));
         let block = docs.and_then(|docs| docs.blocks.iter().find(|block| block.head == line));
-        let from = cx.read::<Text>(path).zip(block).and_then(|(text, block)| {
-            let lines = (line..=block.last).map(|at| text.snapshot.line(at));
-            let (down, column) = reference_at(lines, &url)?;
+        let name_position = cx.read::<Text>(path).zip(block).and_then(|(text, block)| {
+            let lines = (line..=block.last).map(|index| text.snapshot.line(index));
+            let (line_offset, column) = reference_at(lines, &url)?;
 
             Some(TextPosition {
-                line: line + down,
+                line: line + line_offset,
                 column,
             })
         });
-        match from {
-            Some(from) => cx.send(NavMsg::FindLocations(LocationKind::Definition, Some(from))),
+        match name_position {
+            Some(name_position) => cx.send(NavMsg::FindLocations(
+                LocationKind::Definition,
+                Some(name_position),
+            )),
             None => cx.send(NavMsg::ShowHint(t(UiText::NothingFound).into())),
         }
     }
 
-    /// Все докблоки текста с фокусом - исходным текстом при `raw`, иначе оформленными, как после
-    /// открытия.
-    pub(super) fn set_docs_raw(&mut self, raw: bool, cx: &mut Cx<Self>) {
+    /// Показывает все докблоки текста с фокусом исходным текстом (`is_raw`) или оформленными, как
+    /// после открытия файла.
+    pub(super) fn set_docs_raw(&mut self, is_raw: bool, cx: &mut Cx<Self>) {
         let Some(path) = current_text(&cx.views()).cloned() else {
             return;
         };
         let Some(revision) = cx.read::<Text>(&path).map(|text| text.revision()) else {
             return;
         };
-        let Some(docs) = self.docs.get_mut(&id(&path), cx) else {
+        let Some(docs) = self.docs.get_mut(&docs_id(&path), cx) else {
             return;
         };
         if docs.blocks.is_empty() {
             return;
         }
-        (docs.raw, docs.started, docs.layout_key) = (raw, false, None);
+        (docs.is_raw, docs.is_rendered, docs.layout_key) = (is_raw, false, None);
         let blocks = Arc::clone(&docs.blocks);
-        let change = DocblockChange::Raw(raw);
+        let change = DocblockChange::Raw(is_raw);
         cx.send(TextsMsg::Blocks {
             path,
             revision,
             blocks,
             change,
         });
-        self.lay_docs(cx);
+        self.layout_docs(cx);
     }
 }

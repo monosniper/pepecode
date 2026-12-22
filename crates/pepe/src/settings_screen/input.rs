@@ -1,27 +1,31 @@
-//! Клавиши, нажатия, перетаскивание и колесо экрана настроек.
+//! Обрабатывает клавиши, щелчки, перетаскивание и колесо мыши на экране настроек.
 
 use super::*;
 
 impl SettingsScreen {
-    /// Клавиша экрана (не поля): Esc закрывает, Tab - разделы, стрелки и страницы - строки,
-    /// влево и вправо, Enter, пробел - значение или действие строки.
-    pub(super) fn screen_key(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
-        let Some((section, row)) = self.open.get(&()).map(|it| (it.section, it.row)) else {
+    /// Выполняет действие вне поля: Esc закрывает экран, Tab переключает разделы, стрелки и страницы
+    /// выбирают строку, влево, вправо, Enter и пробел меняют значение или нажимают строку.
+    pub(super) fn screen_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
+        let Some((section, row)) = self
+            .screen
+            .get(&())
+            .map(|screen| (screen.section, screen.row))
+        else {
             return;
         };
-        match act {
+        match action {
             KeyAction::CommonCancel => return self.close(cx),
-            // Показ вкладки открывает текст под экраном.
+            // Переключение вкладок закрывает экран и передаётся редактору.
             KeyAction::TabsNext | KeyAction::TabsPrev => {
                 self.close(cx);
                 return cx.act(
-                    crate::exec::input::Action::Key(act),
+                    crate::exec::input::Action::Key(action),
                     HitSpot::Keyboard,
                     crate::exec::view::EDITOR,
                 );
             }
             KeyAction::FocusNext | KeyAction::FocusPrev => {
-                let step = match act {
+                let step = match action {
                     KeyAction::FocusPrev => SECTIONS.len() - 1,
                     _ => 1,
                 };
@@ -33,17 +37,18 @@ impl SettingsScreen {
             return;
         };
         let rows = self.rows(section, &inputs, &EMPTY_INPUTS);
-        let shape = (rows.len(), self.page(&inputs));
-        let skip = |at: usize| rows[at].action == RowAction::Nothing;
-        match pepe_lib::editor::list::next_selected(Some(act), row, shape, true, skip) {
+        let list_size = (rows.len(), self.page_rows(&inputs));
+        let is_skipped = |index: usize| rows[index].action == RowAction::Nothing;
+        match pepe_lib::editor::list::next_selected(Some(action), row, list_size, true, is_skipped)
+        {
             Some(row) => {
-                if let Some(open) = self.open.get_mut(&(), cx) {
-                    open.row = row;
+                if let Some(screen) = self.screen.get_mut(&(), cx) {
+                    screen.row = row;
                 }
                 self.reveal(row, cx);
             }
             None if section == KEYS => {}
-            None => match act {
+            None => match action {
                 KeyAction::ChoicePrev => self.apply_row((section, row), (-1, None), cx),
                 KeyAction::ChoiceNext => self.apply_row((section, row), (1, None), cx),
                 _ => {}
@@ -51,8 +56,8 @@ impl SettingsScreen {
         }
     }
 
-    /// Строка `row` раздела `section`: значение на шаг `step` (или карточка `card`) дальше
-    /// нынешнего либо действие строки; строку "Окружения" решает `Requirements`.
+    /// Меняет значение строки `row` раздела `section` на `step` шагов (или на карточку `card`) либо
+    /// выполняет её действие. Строки "Окружения" передаёт `Requirements`.
     fn apply_row(
         &mut self,
         (section, row): (usize, usize),
@@ -66,17 +71,17 @@ impl SettingsScreen {
             return;
         };
         let rows = self.rows(section, &inputs, &EMPTY_INPUTS);
-        let Some(act) = rows.get(row).map(|it| it.action) else {
+        let Some(action) = rows.get(row).map(|it| it.action) else {
             return;
         };
-        match row_effect(act, step, card, &inputs.settings) {
+        match row_effect(action, step, card, &inputs.settings) {
             RowEffect::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
             RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
             RowEffect::EditGitlab(text) => {
-                if let Some(open) = self.open.get_mut(&(), cx) {
-                    open.gitlab = Some(Field::new(text));
+                if let Some(screen) = self.screen.get_mut(&(), cx) {
+                    screen.gitlab = Some(Field::new(text));
                 }
-                self.sync(cx);
+                self.sync_field(cx);
             }
             RowEffect::Connectors => self.check_connections(cx),
             RowEffect::CheckCode(Some(path)) => {
@@ -91,32 +96,32 @@ impl SettingsScreen {
         }
     }
 
-    /// Нажатие по месту `spot`: идёт правка поля GitLab - набранное записывается (кроме нажатия в
-    /// само поле); мимо вкладки "Клавиши" - её окошко записи закрыто; раздел, строка, закрытие,
-    /// файл настроек, шапка.
+    /// Обрабатывает щелчок по месту `spot`. Щелчок вне поля GitLab записывает набранное в нём, а
+    /// щелчок вне мест вкладки "Клавиши" закрывает её окошко записи.
     pub(super) fn click(
         &mut self,
-        (spot, at, clicks): (Option<SettingsSpot>, Point, usize),
+        (spot, point, clicks): (Option<SettingsSpot>, Point, usize),
         cx: &mut Cx<Self>,
     ) {
-        let Some(open) = self.open.get(&()) else {
+        let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        let section = open.section;
-        let editing = matches!(spot, Some(SettingsSpot::Field(_))) && open.gitlab.is_some();
-        if !editing {
+        let section = screen.section;
+        let is_edited_field =
+            matches!(spot, Some(SettingsSpot::Field(_))) && screen.gitlab.is_some();
+        if !is_edited_field {
             self.submit_gitlab(cx);
         }
-        let keys = matches!(spot, Some(SettingsSpot::Spot(SettingsPart::Keys(_))));
-        if !keys && let Some(open) = self.open.get_mut(&(), cx) {
-            open.keys.close_popup();
+        let is_keys_spot = matches!(spot, Some(SettingsSpot::Spot(SettingsPart::Keys(_))));
+        if !is_keys_spot && let Some(screen) = self.screen.get_mut(&(), cx) {
+            screen.keys.close_popup();
         }
         match spot {
             Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => self.press_key_spot(spot, cx),
             Some(SettingsSpot::Spot(SettingsPart::Section(section))) => self.show(section, cx),
             Some(SettingsSpot::Spot(SettingsPart::Row(row, part))) => {
-                if let Some(open) = self.open.get_mut(&(), cx) {
-                    open.row = row;
+                if let Some(screen) = self.screen.get_mut(&(), cx) {
+                    screen.row = row;
                 }
                 let change = match part {
                     Some(RowPart::Less) => (-1, None),
@@ -125,91 +130,96 @@ impl SettingsScreen {
                 };
                 self.apply_row((section, row), change, cx);
             }
-            Some(SettingsSpot::Field(index)) => self.field_press((index, at, clicks), cx),
+            Some(SettingsSpot::Field(index)) => self.press_field((index, point, clicks), cx),
             Some(SettingsSpot::Spot(SettingsPart::Close | SettingsPart::Outside)) => self.close(cx),
             Some(SettingsSpot::Spot(SettingsPart::File)) => cx.send(ConfigMsg::OpenFile),
             Some(SettingsSpot::Spot(SettingsPart::Head)) => {
                 if clicks > 1 {
                     self.dialog_offset.remove(&(), cx);
-                    if let Some(open) = self.open.get_mut(&(), cx) {
-                        open.last_drag_point = None;
+                    if let Some(screen) = self.screen.get_mut(&(), cx) {
+                        screen.last_drag_point = None;
                     }
-                } else if let Some(open) = self.open.get_mut(&(), cx) {
-                    open.last_drag_point = Some(at);
+                } else if let Some(screen) = self.screen.get_mut(&(), cx) {
+                    screen.last_drag_point = Some(point);
                     cx.capture_pointer(PointerCapture::MoveDialog);
                 }
             }
             None => {}
         }
-        self.sync(cx);
+        self.sync_field(cx);
     }
 
-    /// Нажатие в поле: поиск вкладки "Клавиши" или поле узла GitLab (поле не правится - строка).
-    fn field_press(&mut self, (index, at, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
+    /// Обрабатывает щелчок в поле. Если это поле GitLab и его ещё не правят, щелчок начинает правку.
+    fn press_field(&mut self, (index, point, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let Some(open) = self.open.get(&()) else {
+        let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        let (section, editing) = (open.section, open.gitlab.is_some());
-        if section != KEYS && !editing {
-            if let Some(open) = self.open.get_mut(&(), cx) {
-                open.row = index;
+        let (section, is_editing_gitlab) = (screen.section, screen.gitlab.is_some());
+        if section != KEYS && !is_editing_gitlab {
+            if let Some(screen) = self.screen.get_mut(&(), cx) {
+                screen.row = index;
             }
             return self.apply_row((section, index), (1, None), cx);
         }
-        let Some(spot) = self.field_layout(open, &inputs, index, cx.now) else {
+        let Some(field_layout) = self.field_layout(screen, &inputs, index, cx.now) else {
             return;
         };
-        let by = (inputs.views.fonts(), inputs.style.scale);
-        let extend = cx
+        let fonts_and_scale = (inputs.views.fonts(), inputs.style.scale);
+        let extends_selection = cx
             .read::<HeldModifiers>(&())
             .is_some_and(|mods| mods.has(pepe_ui::keys::Mods::SHIFT));
-        if let Some(open) = self.open.get_mut(&(), cx) {
+        if let Some(screen) = self.screen.get_mut(&(), cx) {
             if section == KEYS {
-                open.keys.close_popup();
+                screen.keys.close_popup();
             }
-            let field = match open.gitlab.as_mut() {
+            let field = match screen.gitlab.as_mut() {
                 Some(field) => field,
-                None => open.keys.field_mut(),
+                None => screen.keys.field_mut(),
             };
-            field.press((at.x, spot), (clicks, extend), by);
-            open.pressed = Some(spot);
+            field.press(
+                (point.x, field_layout),
+                (clicks, extends_selection),
+                fonts_and_scale,
+            );
+            screen.pressed_field = Some(field_layout);
             cx.capture_pointer(PointerCapture::FieldSelection);
         }
     }
 
-    /// Перетаскивание: за шапку экран движется за указателем в пределах окна; поля - выделение.
-    pub(super) fn drag(&mut self, at: Point, cx: &mut Cx<Self>) {
+    /// Перетаскивание меняет выделение в поле, а за шапку двигает экран в пределах окна.
+    pub(super) fn drag(&mut self, point: Point, cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let room = window(&inputs.views);
-        let by = (inputs.views.fonts(), inputs.style.scale);
-        let Some(open) = self.open.get_mut(&(), cx) else {
+        let window = window_rect(&inputs.views);
+        let fonts_and_scale = (inputs.views.fonts(), inputs.style.scale);
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        if let Some(spot) = open.pressed {
-            let field = match open.gitlab.as_mut() {
+        if let Some(field_layout) = screen.pressed_field {
+            let field = match screen.gitlab.as_mut() {
                 Some(field) => field,
-                None => open.keys.field_mut(),
+                None => screen.keys.field_mut(),
             };
-            return field.drag_selection((at.x, spot), by);
+            return field.drag_selection((point.x, field_layout), fonts_and_scale);
         }
-        let Some(from) = open.last_drag_point.replace(at) else {
+        let Some(last_point) = screen.last_drag_point.replace(point) else {
             return;
         };
         let offset = self.offset();
-        let shift = (
-            offset.0 + (at.x - from.x) as f32,
-            offset.1 + (at.y - from.y) as f32,
+        let new_offset = (
+            offset.0 + (point.x - last_point.x) as f32,
+            offset.1 + (point.y - last_point.y) as f32,
         );
-        let offset = DialogOffset(SettingsLayout::new(inputs.style, room, shift).shift);
-        self.dialog_offset.insert((), offset, cx);
+        let dialog_offset =
+            DialogOffset(SettingsLayout::new(inputs.style, window, new_offset).shift);
+        self.dialog_offset.insert((), dialog_offset, cx);
     }
 
-    /// Колесо над колонкой раздела: сдвиг с плавной прокруткой до края.
+    /// Прокручивает колонку раздела колесом мыши.
     pub(super) fn wheel(
         &mut self,
         wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
@@ -218,20 +228,20 @@ impl SettingsScreen {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let Some(open) = self.open.get(&()) else {
+        let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        let (total, view, spans) = self.extent(open, &inputs);
-        let line = f64::from(pepe_ui::draw::line_height(inputs.style.scale.ui) as u32);
+        let (total_height, visible_height, row_edges) = self.column_extent(screen, &inputs);
+        let line_height = f64::from(pepe_ui::draw::line_height(inputs.style.scale.ui) as u32);
         let now = cx.now;
-        if let Some(open) = self.open.get_mut(&(), cx) {
+        if let Some(screen) = self.screen.get_mut(&(), cx) {
             let rows = Rows::Uneven {
-                edges: &spans,
+                edges: &row_edges,
                 page: 1,
-                view,
-                max_top: (total - view).max(0.0),
+                view: visible_height,
+                max_top: (total_height - visible_height).max(0.0),
             };
-            open.list_scroll.wheel(wheel, line, rows, now);
+            screen.list_scroll.wheel(wheel, line_height, rows, now);
         }
     }
 
