@@ -12,7 +12,7 @@ mod word;
 #[cfg(feature = "local-revisions")]
 pub use buffer::local_revisions;
 pub use buffer::{
-    Buffer, EditPoint, MAX_FILE_SIZE, Snapshot, TextChange, TextPosition, merge_changes,
+    Buffer, ByteChange, EditPoint, MAX_FILE_SIZE, Snapshot, TextChange, TextPosition, merge_changes,
 };
 pub use cells::TAB_WIDTH;
 pub use editor::{CaretRange, Command, Editor, Fold, INLAY_SIZE, Inlay, Motion};

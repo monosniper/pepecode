@@ -70,7 +70,7 @@ impl EditJournal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_core::EditPoint;
+    use pepe_core::{ByteChange, EditPoint};
 
     #[test]
     fn journal_remembers_the_tail_and_forgets_the_oldest() {
@@ -88,6 +88,11 @@ mod tests {
                 start: point,
                 old_end: point,
                 new_end: point,
+                bytes: ByteChange {
+                    start: 0,
+                    old_end: 0,
+                    new_end: 0,
+                },
             };
             journal.push([change].into_iter(), from + 1);
         }

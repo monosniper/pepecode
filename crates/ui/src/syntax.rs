@@ -1,13 +1,117 @@
 //! Виды подсветки и участки цвета в строках: то, что рисование получает от разбора текста.
 
-use std::sync::Arc;
+use std::{
+    ops::{Index, Range},
+    sync::Arc,
+};
 
 /// Участок строки одного цвета: байты начала и конца от начала строки и вид подсветки.
 pub type Span = (u32, u32, HighlightKind);
 
-/// Цвета строк файла: у каждой строки свой список участков. Участки идут по порядку и не
-/// пересекаются.
-pub type FileHighlight = Vec<Arc<[Span]>>;
+/// Цвета одной строки: участки идут по порядку и не пересекаются.
+pub type LineSpans = Arc<[Span]>;
+
+/// Сколько строк в одном куске цветов файла.
+const CHUNK_SIZE: usize = 256;
+
+/// Цвета строк файла. Строки лежат кусками, общими у копий: копия и замена нескольких строк не
+/// проходят по всему файлу.
+#[derive(Clone, Default)]
+pub struct FileHighlight {
+    chunks: Vec<Chunk>,
+}
+
+#[derive(Clone)]
+struct Chunk {
+    first_line: usize,
+    lines: Arc<[LineSpans]>,
+}
+
+impl Chunk {
+    fn end(&self) -> usize {
+        self.first_line + self.lines.len()
+    }
+}
+
+impl FileHighlight {
+    pub fn len(&self) -> usize {
+        self.chunks.last().map_or(0, Chunk::end)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    pub fn get(&self, line: usize) -> Option<&LineSpans> {
+        let next_chunk = (self.chunks).partition_point(|chunk| chunk.first_line <= line);
+        let chunk = self.chunks.get(next_chunk.checked_sub(1)?)?;
+
+        chunk.lines.get(line - chunk.first_line)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &LineSpans> {
+        self.chunks.iter().flat_map(|chunk| chunk.lines.iter())
+    }
+
+    /// Заменяет строки `range` на `lines`.
+    pub fn replace(&mut self, range: Range<usize>, lines: impl IntoIterator<Item = LineSpans>) {
+        let first = (self.chunks).partition_point(|chunk| chunk.end() < range.start);
+        let last = (self.chunks).partition_point(|chunk| chunk.first_line < range.end.max(1));
+        let touched = &self.chunks[first..last.max(first)];
+        let first_line = touched.first().map_or(self.len(), |chunk| chunk.first_line);
+        let old_end = touched.last().map_or(first_line, Chunk::end);
+        let old_lines = || touched.iter().flat_map(|chunk| chunk.lines.iter().cloned());
+        let new_lines: Vec<LineSpans> = (old_lines().take(range.start - first_line))
+            .chain(lines)
+            .chain(old_lines().skip(range.end - first_line))
+            .collect();
+        let new_end = first_line + new_lines.len();
+        let new_chunks: Vec<Chunk> = chunks_of(&new_lines, first_line).collect();
+        let first_after = first + new_chunks.len();
+        self.chunks.splice(first..last.max(first), new_chunks);
+        for chunk in &mut self.chunks[first_after..] {
+            chunk.first_line = chunk.first_line - old_end + new_end;
+        }
+    }
+}
+
+/// Делит строки на куски; первая из них - строка файла `first_line`.
+fn chunks_of(lines: &[LineSpans], first_line: usize) -> impl Iterator<Item = Chunk> {
+    (lines.chunks(CHUNK_SIZE).enumerate()).map(move |(index, lines)| Chunk {
+        first_line: first_line + index * CHUNK_SIZE,
+        lines: lines.into(),
+    })
+}
+
+impl FromIterator<LineSpans> for FileHighlight {
+    fn from_iter<I: IntoIterator<Item = LineSpans>>(lines: I) -> Self {
+        let lines: Vec<LineSpans> = lines.into_iter().collect();
+
+        FileHighlight {
+            chunks: chunks_of(&lines, 0).collect(),
+        }
+    }
+}
+
+impl Index<usize> for FileHighlight {
+    type Output = LineSpans;
+
+    fn index(&self, line: usize) -> &LineSpans {
+        self.get(line).expect("строка есть в файле")
+    }
+}
+
+impl PartialEq for FileHighlight {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl std::fmt::Debug for FileHighlight {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
 
 /// Вид подсветки: его номер в `SCOPES`. Цвет каждому виду даёт стиль подсветки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +276,46 @@ pub type InterfaceNames = Vec<CharPosition>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Строка с одним участком, конец которого - `mark`.
+    fn line(mark: usize) -> LineSpans {
+        Arc::from([(0, mark as u32, HighlightKind::Keyword)])
+    }
+
+    #[test]
+    fn replaced_lines_match_a_plain_list() {
+        let mut plain: Vec<LineSpans> = (0..3 * CHUNK_SIZE).map(line).collect();
+        let mut colors: FileHighlight = plain.iter().cloned().collect();
+        let count = plain.len();
+        for (step, (range, new_count)) in [
+            (0..0, 2),
+            (5..6, 1),
+            (CHUNK_SIZE..CHUNK_SIZE, 1),
+            (CHUNK_SIZE - 1..2 * CHUNK_SIZE + 3, 0),
+            (10..12, 3 * CHUNK_SIZE),
+            (count..count, 7),
+            (0..1, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let new_lines = || (0..new_count).map(|index| line(1000 * (step + 1) + index));
+            plain.splice(range.clone(), new_lines());
+            colors.replace(range, new_lines());
+            assert_eq!(colors.len(), plain.len(), "{step}");
+            assert!(colors.iter().eq(plain.iter()), "{step}");
+            for (index, spans) in plain.iter().enumerate() {
+                assert_eq!(colors.get(index), Some(spans), "{step}, {index}");
+            }
+            assert_eq!(colors.get(plain.len()), None);
+        }
+        let len = plain.len();
+        colors.replace(len..len, [line(1)]);
+        colors.replace(0..len + 1, []);
+        assert!(colors.is_empty() && colors.len() == 0);
+        colors.replace(0..0, [line(1), line(2)]);
+        assert_eq!(colors.len(), 2);
+    }
 
     #[test]
     fn named_classes_point_at_their_scopes() {

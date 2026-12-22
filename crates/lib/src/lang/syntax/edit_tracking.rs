@@ -1,9 +1,7 @@
 //! Сдвигает вслед за правками `pepe_core::TextChange` то, что уже известно о тексте: номера строк
 //! и места, цвета, токены сервера, свёртки и имена интерфейсов.
 
-use std::sync::Arc;
-
-use pepe_ui::semantic::Token;
+use pepe_ui::{semantic::Token, syntax::LineSpans};
 
 use super::{CharPosition, FileHighlight, Folds, InterfaceNames};
 
@@ -97,9 +95,9 @@ pub fn shift_interface_names(
         .collect()
 }
 
-/// Цвета строк после правки `change`: текст до и после неё сохраняет цвета, вставленный остаётся
-/// без цвета.
-pub fn shift_colors(colors: &FileHighlight, change: &pepe_core::TextChange) -> FileHighlight {
+/// Сдвигает цвета строк за правкой `change`: текст до и после неё сохраняет цвета, вставленный
+/// остаётся без цвета.
+pub fn shift_colors(colors: &mut FileHighlight, change: &pepe_core::TextChange) {
     let pepe_core::TextChange {
         start,
         old_end,
@@ -107,7 +105,7 @@ pub fn shift_colors(colors: &FileHighlight, change: &pepe_core::TextChange) -> F
         ..
     } = *change;
     if start.line >= colors.len() {
-        return colors.clone();
+        return;
     }
     let line_spans = |index: usize| colors.get(index).map_or(&[][..], |spans| &spans[..]);
     let start_byte = start.byte as u32;
@@ -128,18 +126,16 @@ pub fn shift_colors(colors: &FileHighlight, change: &pepe_core::TextChange) -> F
                 class,
             )
         });
-    let mut out = Vec::with_capacity(colors.len() + new_end.line - start.line);
-    out.extend_from_slice(&colors[..start.line]);
+    let mut new_lines: Vec<LineSpans> = Vec::new();
     if new_end.line == start.line {
-        out.push(left_spans.chain(right_spans).collect());
+        new_lines.push(left_spans.chain(right_spans).collect());
     } else {
-        out.push(left_spans.collect());
-        out.extend((start.line + 1..new_end.line).map(|_| Arc::from([])));
-        out.push(right_spans.collect());
+        new_lines.push(left_spans.collect());
+        new_lines.extend((start.line + 1..new_end.line).map(|_| LineSpans::from([])));
+        new_lines.push(right_spans.collect());
     }
-    out.extend_from_slice(colors.get(old_end.line + 1..).unwrap_or_default());
-
-    out
+    let old_lines = start.line..(old_end.line + 1).min(colors.len());
+    colors.replace(old_lines, new_lines);
 }
 
 /// Токен после правки `change`: токен до неё остаётся на месте, токен после неё сдвигается вместе

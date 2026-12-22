@@ -10,7 +10,10 @@ use std::{
 };
 
 use pepe_core::TextChange;
-use pepe_lib::lang::syntax::edit_tracking::{shift_colors, shift_folds, shift_interface_names};
+use pepe_lib::lang::syntax::{
+    PreviousParse, SyntaxTree,
+    edit_tracking::{shift_colors, shift_folds, shift_interface_names},
+};
 use pepe_ui::{
     draw::TextDecorations,
     text::{UiText, t},
@@ -43,6 +46,8 @@ pub struct Highlighting {
 struct ParsedText {
     revision: u64,
     decorations: TextDecorations,
+    /// Деревья последнего пришедшего разбора: от них считается следующий.
+    syntax_tree: Option<Arc<SyntaxTree>>,
 }
 
 /// Последний запрос разбора текста.
@@ -72,6 +77,7 @@ impl ParsedText {
                 interface_names: Arc::new(result.interface_names),
                 ..TextDecorations::default()
             },
+            syntax_tree: result.syntax_tree,
         }
     }
 
@@ -84,12 +90,10 @@ impl ParsedText {
         }
         let decorations = &mut self.decorations;
         if let Some(line_colors) = &mut decorations.syntax_colors {
-            let shifted_colors = changes
-                .iter()
-                .fold(Vec::clone(line_colors), |colors, change| {
-                    shift_colors(&colors, change)
-                });
-            *line_colors = Arc::new(shifted_colors);
+            let line_colors = Arc::make_mut(line_colors);
+            for change in changes {
+                shift_colors(line_colors, change);
+            }
         }
         decorations.foldable = Arc::new(shift_folds(&decorations.foldable, changes));
         decorations.interface_names =
@@ -116,11 +120,13 @@ fn file_colors(
         if stamp?.1 > language.limit() as u64 {
             return None;
         }
-        let text = system.read(path, None).ok()?.0.snapshot();
+        let request = HighlightRequest {
+            language,
+            text: system.read(path, None).ok()?.0.snapshot(),
+            previous: None,
+        };
 
-        system
-            .highlight(&HighlightRequest { language, text }, grammar_generation)
-            .ok()
+        system.highlight(&request, grammar_generation).ok()
     };
     let colors = read().map(|parsed| Arc::new(parsed.colors));
 
@@ -184,6 +190,7 @@ impl Highlighting {
         let request = HighlightRequest {
             language: parse_request.language,
             text: text.snapshot.clone(),
+            previous: self.previous_parse(path, cx),
         };
         let query = Query::new(WorkQueue::Highlight, move |system| {
             system.highlight(&request, grammar_generation)
@@ -198,6 +205,19 @@ impl Highlighting {
                 answer,
             }
         });
+    }
+
+    /// Последний пришедший разбор текста и правки после него; `None` - разбирать целиком.
+    fn previous_parse(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<PreviousParse> {
+        let syntax_tree = self.parsed_texts.get(path)?.syntax_tree.clone()?;
+        let changes = cx
+            .read::<Journal>(path)?
+            .changes_since(syntax_tree.revision())?;
+
+        Some(PreviousParse {
+            changes: changes.iter().map(|change| change.bytes).collect(),
+            syntax_tree,
+        })
     }
 
     /// Запрашивает разбор показанных текстов, которые его ждут. Активный разбирается первым,

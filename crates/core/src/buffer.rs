@@ -55,6 +55,15 @@ pub struct EditPoint {
     pub chars: usize,
 }
 
+/// Правка текста в байтах от его начала: `start..old_end` текста до неё заменено на
+/// `start..new_end` текста после неё.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteChange {
+    pub start: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+}
+
 /// Правка текста с номером `from`: текст между `start` и `old_end` (места до правки) заменён
 /// текстом между `start` и `new_end` (места после неё).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +72,7 @@ pub struct TextChange {
     pub start: EditPoint,
     pub old_end: EditPoint,
     pub new_end: EditPoint,
+    pub bytes: ByteChange,
 }
 
 pub struct Buffer {
@@ -263,6 +273,12 @@ impl Buffer {
     /// Заменяет символы `range` на `text`.
     pub(crate) fn replace(&mut self, range: Range<usize>, text: &str) {
         let (start, old_end) = (self.edit_point(range.start), self.edit_point(range.end));
+        let start_byte = self.text.char_to_byte(range.start);
+        let bytes = ByteChange {
+            start: start_byte,
+            old_end: self.text.char_to_byte(range.end),
+            new_end: start_byte + text.len(),
+        };
         self.text.remove(range.clone());
         self.text.insert(range.start, text);
         let new_end_index = range.start + text.chars().count();
@@ -283,6 +299,7 @@ impl Buffer {
             start,
             old_end,
             new_end,
+            bytes,
         });
     }
 
@@ -371,6 +388,12 @@ fn merge_two_changes(merged: TextChange, next: &TextChange) -> TextChange {
         true => next.start,
         false => merged.start,
     };
+    let (first, second) = (merged.bytes, next.bytes);
+    let bytes = ByteChange {
+        start: first.start.min(second.start),
+        old_end: first.old_end + second.old_end.saturating_sub(first.new_end),
+        new_end: second.new_end + first.new_end.saturating_sub(second.old_end),
+    };
     let (old_end, new_end) = match key(next.old_end) <= key(merged.new_end) {
         true => (
             merged.old_end,
@@ -387,6 +410,7 @@ fn merge_two_changes(merged: TextChange, next: &TextChange) -> TextChange {
         start,
         old_end,
         new_end,
+        bytes,
     }
 }
 
@@ -464,6 +488,18 @@ impl Snapshot {
 
     pub fn text(&self) -> String {
         self.text.to_string()
+    }
+
+    /// Куски текста, занимающего байты `range`, по порядку.
+    pub fn byte_chunks(&self, range: Range<usize>) -> impl Iterator<Item = &str> {
+        self.text.byte_slice(range).chunks()
+    }
+
+    /// Строка, в которой лежит байт `byte`, и его место в ней.
+    pub fn line_of_byte(&self, byte: usize) -> (usize, usize) {
+        let line = self.text.byte_to_line(byte);
+
+        (line, byte - self.text.line_to_byte(line))
     }
 
     /// Строка `index` без перевода строки, пустая, если такой строки нет.
@@ -695,6 +731,18 @@ pub(crate) mod tests {
                 "{count}"
             );
             assert_eq!(merged.old_end.byte, line_before_end.len_bytes(), "{count}");
+            let old_bytes = [merged.start, merged.old_end]
+                .map(|point| old_snapshot.text.char_to_byte(old_index(point)));
+            let new_end = new_snapshot.text.line_to_byte(merged.new_end.line) + merged.new_end.byte;
+            assert_eq!(
+                merged.bytes,
+                ByteChange {
+                    start: old_bytes[0],
+                    old_end: old_bytes[1],
+                    new_end,
+                },
+                "{count}"
+            );
         }
         let mut buffer = buffer("joined-most", "a");
         let revision = buffer.revision();

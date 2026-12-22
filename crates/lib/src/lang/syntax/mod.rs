@@ -1,22 +1,25 @@
-//! Подсветка синтаксиса: фоновый поток разбирает текст файла целиком (tree-sitter) и отдаёт
-//! цвета по строкам. UI-поток деревьев разбора не видит.
+//! Подсветка синтаксиса: фоновый поток разбирает текст файла (tree-sitter) и отдаёт цвета по
+//! строкам. После правки разбирается только изменённое (`syntax_tree`). UI-поток деревья хранит, но
+//! не читает.
 
-use std::{cmp::Reverse, collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use pepe_core::Snapshot;
-use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
+use tree_sitter::{Parser, Query};
 
-use crate::text::{Phrase, UiText, t};
+use crate::text::{UiText, t};
 
+mod byte_edits;
 mod custom_parsers;
 pub mod edit_tracking;
 pub mod snippets;
 mod structure;
+mod syntax_tree;
 
-use custom_parsers::{po, twig};
+use custom_parsers::po;
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
-use structure::{LineStarts, collect_folds, find_interface_names, node_ranges};
+pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
@@ -307,6 +310,8 @@ impl Language {
 pub struct HighlightRequest {
     pub language: Language,
     pub text: Snapshot,
+    /// `None` - текст разбирается целиком.
+    pub previous: Option<PreviousParse>,
 }
 
 /// Грамматика языка, готовая к работе; `classes` - класс цвета каждого захвата запроса `query`.
@@ -343,40 +348,6 @@ impl Grammar {
             classes,
         })
     }
-
-    /// Записывает в `classes` классы цвета байтов текста и возвращает дерево разбора. При
-    /// непустом `ranges` разбираются только эти участки: так язык разбирается внутри другого.
-    /// Для одного узла берётся последний подходящий захват запроса, вложенный узел перекрашивает
-    /// часть внешнего.
-    fn mark(
-        &mut self,
-        text: &[u8],
-        ranges: &[Range],
-        classes: &mut [Option<HighlightKind>],
-    ) -> Option<Tree> {
-        self.parser.set_included_ranges(ranges).ok()?;
-        let tree = self.parser.parse(text, None)?;
-        let mut cursor = QueryCursor::new();
-        let mut captures = cursor.captures(&self.query, tree.root_node(), text);
-        let mut class_ranges = Vec::new();
-        while let Some((query_match, index)) = captures.next() {
-            let capture = query_match.captures()[*index];
-            if let Some(class) = self.classes[capture.index as usize] {
-                let range = capture.node.byte_range();
-                class_ranges.push((range.start, range.end, query_match.pattern_index, class));
-            }
-        }
-        // Внешние узлы раньше вложенных; у одного узла первым идёт захват, записанный в запросе
-        // последним: запросы грамматик ставят общие правила выше частных.
-        class_ranges
-            .sort_by_key(|&(start, end, pattern, _)| (start, Reverse(end), Reverse(pattern)));
-        class_ranges.dedup_by_key(|&mut (start, end, ..)| (start, end));
-        for (start, end, _, class) in class_ranges {
-            classes[start..end].fill(Some(class));
-        }
-
-        Some(tree)
-    }
 }
 
 /// Грамматики языков; каждая готовится, когда встретился первый текст на её языке.
@@ -388,6 +359,8 @@ pub struct ParseResult {
     pub colors: FileHighlight,
     pub folds: Folds,
     pub interface_names: InterfaceNames,
+    /// Деревья для следующего разбора; `None` - язык разбирается без них.
+    pub syntax_tree: Option<Arc<SyntaxTree>>,
 }
 
 /// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
@@ -397,105 +370,28 @@ pub fn parse(
     language: Language,
     text: &[u8],
 ) -> Result<ParseResult, String> {
-    // Markdown размечается своим разборщиком: у его грамматики tree-sitter два вложенных
-    // разбора, а подсветке хватает разметки CommonMark.
-    let custom_classes = match language {
-        Language::Markdown => Some(crate::markdown::classes(text)),
-        Language::Po => Some(po(text)),
-        _ => None,
-    };
-    if let Some(classes) = custom_classes {
-        return Ok(ParseResult {
-            colors: lines(text)
-                .map(|line| spans(&classes[line]).into())
-                .collect(),
-            folds: Vec::new(),
-            interface_names: Vec::new(),
-        });
+    match parse_without_grammar(language, text) {
+        Some(result) => Ok(result),
+        None => syntax_tree::parse_whole(grammars, language, text),
     }
-    let line_starts = LineStarts::new(text);
-    let mut classes = vec![None; text.len()];
-    // Если грамматику не удалось подготовить, ошибка возвращается только в первый раз, дальше
-    // текст остаётся без цветов.
-    let mut mark_language =
-        |language: Language, ranges: &[Range], classes: &mut [Option<HighlightKind>]| {
-            let is_first_use = !grammars.contains_key(&language);
-            let grammar = grammars
-                .entry(language)
-                .or_insert_with(|| Grammar::new(language));
-            match grammar {
-                Ok(grammar) => Ok(grammar.mark(text, ranges, classes)),
-                Err(error) if is_first_use => Err(Phrase::HighlightFailed {
-                    language: &language.title(),
-                    error: &error,
-                }
-                .to_string()),
-                Err(_) => Ok(None),
-            }
-        };
-    let tree = mark_language(language, &[], &mut classes)?;
-    let mut folds = Vec::new();
-    collect_folds(tree.as_ref(), &line_starts, &mut folds);
-    // Интерфейсы есть только в этих языках: в остальных обход не нужен.
-    let has_interfaces = matches!(
-        language,
-        Language::Php | Language::TypeScript | Language::Tsx | Language::Rust
-    );
-    let interface_names = tree
-        .as_ref()
-        .filter(|_| has_interfaces)
-        .map_or(Vec::new(), |tree| {
-            find_interface_names(tree, text, &line_starts)
-        });
-    // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
-    let mut parse_nested = |language, ranges: Vec<Range>, classes: &mut [Option<HighlightKind>]| {
-        let tree = match ranges.is_empty() {
-            true => None,
-            false => mark_language(language, &ranges, classes).ok().flatten(),
-        };
-        collect_folds(tree.as_ref(), &line_starts, &mut folds);
+}
 
-        tree
+/// Разбор языков без грамматики. Markdown размечается своим разборщиком: у его грамматики
+/// tree-sitter два вложенных разбора, а подсветке хватает разметки CommonMark.
+fn parse_without_grammar(language: Language, text: &[u8]) -> Option<ParseResult> {
+    let classes = match language {
+        Language::Markdown => crate::markdown::classes(text),
+        Language::Po => po(text),
+        _ => return None,
     };
-    let html = match (language, &tree) {
-        (Language::Html | Language::Twig, _) => tree,
-        (Language::Php, Some(tree)) => parse_nested(
-            Language::Html,
-            node_ranges(tree, "text", None),
-            &mut classes,
-        ),
-        _ => None,
-    };
-    if let Some(html) = &html {
-        for (parent_kind, inner_language) in [
-            ("script_element", Language::JavaScript),
-            ("style_element", Language::Css),
-        ] {
-            parse_nested(
-                inner_language,
-                node_ranges(html, "raw_text", Some(parent_kind)),
-                &mut classes,
-            );
-        }
-    }
-    // У строки одна свёртка: самая внешняя из начинающихся на ней. Из свёрток, кончающихся на
-    // одной строке, остаётся начинающаяся раньше: объявление со скобкой на следующей строке
-    // сворачивается вместе со скобкой.
-    folds.sort_by_key(|&(head, last)| (head, Reverse(last)));
-    folds.dedup_by_key(|fold| fold.0);
-    folds.sort_by_key(|&(head, last)| (last, head));
-    folds.dedup_by_key(|fold| fold.1);
-    folds.sort_unstable();
-    if language == Language::Twig {
-        twig(text, &mut classes);
-    }
 
-    Ok(ParseResult {
+    Some(ParseResult {
         colors: lines(text)
             .map(|line| spans(&classes[line]).into())
             .collect(),
-        folds,
-        interface_names,
+        folds: Vec::new(),
+        interface_names: Vec::new(),
+        syntax_tree: None,
     })
 }
 
@@ -548,8 +444,9 @@ pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
 
 #[cfg(test)]
 mod tests {
-    use custom_parsers::twig;
+    use custom_parsers::{paint_twig_insert, twig_inserts};
     use std::collections::HashSet;
+    use syntax_tree::Canvas;
 
     use pepe_ui::syntax::SCOPES;
 
@@ -630,8 +527,11 @@ mod tests {
     #[test]
     fn unclosed_twig_insert_has_no_closing_brackets() {
         let text = b"{{ ab";
-        let mut classes = vec![None; text.len()];
-        twig(text, &mut classes);
+        let mut canvas = Canvas::new(&(0..text.len()));
+        for insert in twig_inserts(text) {
+            paint_twig_insert(text, &insert, &mut canvas);
+        }
+        let classes = canvas.classes(0..text.len());
         assert_eq!(classes[..2], [Some(HighlightKind::Tag); 2]);
         assert!(
             classes[2..]

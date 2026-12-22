@@ -6,6 +6,7 @@
 
 mod drag;
 mod frames;
+mod highlighting;
 mod live;
 mod redraw;
 mod work;
@@ -53,6 +54,7 @@ pub fn run() -> ExitCode {
         ("ranking", work::ranking),
         ("grammars", work::grammars),
         ("live", live::rows),
+        ("highlighting", highlighting::rows),
     ])
 }
 

@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use pepe_lib::lang::syntax::{Grammars, parse};
+use pepe_lib::lang::syntax::{Grammars, parse_snapshot};
 
 use super::{HighlightRequest, ParseResult};
 
@@ -25,7 +25,7 @@ impl GrammarPool {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Разбирает текст. Наборы, подготовленные до установки `install_number`, выбрасывает.
+    /// Разбирает текст, правленый - по изменённому. Наборы, подготовленные до установки `install_number`, выбрасывает.
     pub fn parse(
         &self,
         request: &HighlightRequest,
@@ -46,8 +46,8 @@ impl GrammarPool {
 
             (state.free.pop().unwrap_or_default(), state.install_number)
         };
-        let text = request.text.text();
-        let parsed = parse(&mut grammars, request.language, text.as_bytes());
+        let previous = request.previous.as_ref();
+        let parsed = parse_snapshot(&mut grammars, request.language, &request.text, previous);
         let mut state = self.lock_state();
         if state.install_number == install_number {
             state.free.push(grammars);
@@ -81,6 +81,7 @@ mod tests {
         let request = HighlightRequest {
             language: Language::Rust,
             text,
+            previous: None,
         };
         for (install_number, is_ready) in [(0, false), (1, true), (0, true)] {
             grammar_pool.parse(&request, install_number).unwrap();

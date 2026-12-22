@@ -434,6 +434,7 @@ mod tests {
         let request = HighlightRequest {
             language: Language::Rust,
             text,
+            previous: None,
         };
         let wake: WakeFn = Arc::new(|| {});
         for _ in 0..2 {

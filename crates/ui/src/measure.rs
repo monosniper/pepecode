@@ -12,6 +12,8 @@ pub const WRAP: f64 = 150.0;
 pub const RANK: f64 = 50.0;
 /// Порог на загрузку грамматики и первую подсветку, мс. Они идут в фоне один раз за запуск.
 pub const GRAMMAR: f64 = 300.0;
+/// Порог от нажатия буквы до свежей подсветки большого файла, мс. Разбор идёт в фоновом потоке.
+pub const FRESH_COLORS: f64 = 100.0;
 /// Сколько раз повторяется замер кадра.
 pub const FRAMES: usize = 300;
 
@@ -71,6 +73,19 @@ pub fn frame_files() -> [(&'static str, String); 3] {
         (
             "длинные строки с токенами",
             format!("{}\n", SAMPLE_LINE.repeat(3_000)).repeat(300),
+        ),
+    ]
+}
+
+/// Файлы замера подсветки: код на Rust почти в 1 МБ и в 300 тыс. строк.
+pub fn highlighted_files() -> [(&'static str, String); 2] {
+    let repeats_for = |count: usize, size: usize| count / size;
+
+    [
+        ("1 МБ", RUST.repeat(repeats_for(1 << 20, RUST.len()))),
+        (
+            "300 тыс. строк",
+            RUST.repeat(repeats_for(300_000, RUST.lines().count())),
         ),
     ]
 }
