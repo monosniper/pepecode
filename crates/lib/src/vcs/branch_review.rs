@@ -352,23 +352,21 @@ fn lost_commit(worktree: &Path) -> Result<Option<String>, String> {
 }
 
 /// Готов ли рабочий каталог `worktree`. Пока git его раскладывает, он держит на нём замок; если
-/// раскладку оборвали, замок остаётся, а каталог удаляется.
+/// раскладку оборвали, замок остаётся, а каталог удаляется. Если git не ответил, каталог не
+/// трогается: в нём могут быть правки.
 fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
     if !worktree.join(".git").exists() {
         return false;
     }
-    let git_path = |name: &str| {
-        let arguments = ["rev-parse", "--path-format=absolute", "--git-path", name];
-        let path = git::run(worktree, &arguments, LOCAL_TIMEOUT).ok()?;
+    let arguments = ["rev-parse", "--path-format=absolute", "--git-dir"];
+    let is_unfinished = git::run(worktree, &arguments, LOCAL_TIMEOUT).is_ok_and(|git_dir| {
+        let git_dir = Path::new(git_dir.trim_end_matches('\n'));
 
-        Some(PathBuf::from(path.trim_end_matches('\n')))
-    };
-    let is_unfinished = match (git_path("locked"), git_path("index")) {
-        (Some(lock), Some(index)) => {
-            !index.exists() || fs::read(lock).is_ok_and(|reason| reason == INITIALIZING)
-        }
-        _ => true,
-    };
+        // Причину замка git пишет на языке системы, а индекс появляется, когда файлы разложены.
+        fs::read(git_dir.join("locked")).is_ok_and(|reason| {
+            reason.trim_ascii_end() == INITIALIZING || !git_dir.join("index").exists()
+        })
+    });
     if is_unfinished {
         let _ = fs::remove_dir_all(worktree);
         let path = worktree.to_string_lossy();
@@ -415,13 +413,14 @@ fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Resul
     Ok(clone_directory)
 }
 
-/// Кончился ли клон `directory`: ссылки git пишет последними, когда всё загружено.
+/// Кончился ли клон `directory`: ссылки git пишет последними, когда всё загружено. Если git не
+/// ответил, клон считается готовым, иначе вместе с ним удалился бы и целый.
 fn is_clone_finished(directory: &Path) -> bool {
     let arguments = ["for-each-ref", "--count=1"];
 
-    // Без своего `.git` ответил бы репозиторий, внутри которого лежит каталог.
-    directory.join(".git").exists()
-        && git::run(directory, &arguments, LOCAL_TIMEOUT).is_ok_and(|refs| !refs.is_empty())
+    // Без своего `HEAD` ответил бы репозиторий, внутри которого лежит каталог.
+    directory.join(".git/HEAD").exists()
+        && git::run(directory, &arguments, LOCAL_TIMEOUT).map_or(true, |refs| !refs.is_empty())
 }
 
 /// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`. Клон делается
@@ -644,12 +643,15 @@ mod tests {
         fs::create_dir_all(&clone_directory).unwrap();
         run(&clone_directory, &["init", "-q"]);
         assert!(!is_clone_finished(&clone_directory));
-        let hanging = "ext::sleep 30";
+        // Соединение установится, а ответа не будет.
+        let silent_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hanging = format!("git://{}/x", silent_server.local_addr().unwrap());
         let origin = format!("file://{}", origin.display());
-        let limit = Duration::from_secs(5);
-        assert!(clone(&clone_directory, &[hanging], limit).is_err());
+        let limit = Duration::from_secs(2);
+        let error = clone(&clone_directory, &[&hanging], limit).unwrap_err();
+        assert!(error.contains("нет ответа за 2 с"), "{error}");
         assert!(!is_clone_finished(&clone_directory));
-        clone(&clone_directory, &[hanging, &origin], limit).unwrap();
+        clone(&clone_directory, &[&hanging, &origin], limit).unwrap();
         assert!(is_clone_finished(&clone_directory));
         let entries = fs::read_dir(root.join("repos")).unwrap().count();
         assert_eq!(entries, 1, "остатков нет");
@@ -667,10 +669,17 @@ mod tests {
         let lock = origin.join(".git/worktrees/view/locked");
         fs::write(&lock, "нужен").unwrap();
         assert!(is_worktree_ready(&origin, &view), "запер человек");
-        fs::write(&lock, "initializing").unwrap();
+        fs::write(&lock, "initializing\n").unwrap();
         assert!(!is_worktree_ready(&origin, &view));
         assert!(!view.exists());
         run(&origin, &add);
+        assert!(view.join("a").exists());
+        fs::write(&lock, "подготовка\n").unwrap();
+        fs::remove_file(lock.with_file_name("index")).unwrap();
+        assert!(!is_worktree_ready(&origin, &view));
+        run(&origin, &add);
+        fs::write(view.join(".git"), "битый").unwrap();
+        assert!(is_worktree_ready(&origin, &view), "git не ответил");
         assert!(view.join("a").exists());
     }
 
