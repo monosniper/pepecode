@@ -169,19 +169,24 @@ impl Painter<'_> {
         surface: u32,
     ) {
         let theme = &self.style.theme;
-        let side = self.style.scale.size(CHECK);
-        let (edges, radius) = ((left, left + side as f32), self.scaled(4.0));
+        let box_side = self.style.scale.size(CHECK);
+        let (edges, radius) = ((left, left + box_side as f32), self.scaled(4.0));
         if !is_checked {
             let border_color = if hovered { theme.dim } else { theme.control };
-            return self.bordered_rect(edges, (top, side), (radius, 1.0), (border_color, surface));
+            return self.bordered_rect(
+                edges,
+                (top, box_side),
+                (radius, 1.0),
+                (border_color, surface),
+            );
         }
         let fill = match hovered {
             true => theme.primary_hover,
             false => theme.primary,
         };
-        self.out.round(edges, (top, side), radius, fill);
-        let x = left + (side as f32 - self.style.scale.icon(Size::S12)) / 2.0;
-        self.icon(Icon::Check, Size::S12, (x, top, side), theme.on_primary);
+        self.out.round(edges, (top, box_side), radius, fill);
+        let x = left + (box_side as f32 - self.style.scale.icon(Size::S12)) / 2.0;
+        self.icon(Icon::Check, Size::S12, (x, top, box_side), theme.on_primary);
     }
 
     /// Рисует сочетание действия `action` клавишей посередине полосы. На основной кнопке с заливкой

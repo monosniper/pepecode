@@ -316,11 +316,11 @@ impl GrepLayout {
             None => (UiText::ProjectSearch, KeyAction::FindProject),
         };
         let title_left = rect.left + painter.scaled(16.0);
-        let place = (
+        let at = (
             title_left,
             scale.centered(Face::Title, rect.top, header_height),
         );
-        let title_width = painter.write(Face::Title, t(title), place, theme.text);
+        let title_width = painter.write(Face::Title, t(title), at, theme.text);
         painter.kbd(
             action,
             (
@@ -341,14 +341,14 @@ impl GrepLayout {
         };
         painter.field(self.query, view.input, field_state(0));
         let field = self.query.rect;
-        let place = (field.left + painter.scaled(8.0), field.top, field.height);
-        painter.icon(Icon::Search, Size::S16, place, theme.dim);
-        let place = (
+        let at = (field.left + painter.scaled(8.0), field.top, field.height);
+        painter.icon(Icon::Search, Size::S16, at, theme.dim);
+        let at = (
             field.right() - painter.scaled(10.0) - painter.width(Face::Small, view.status),
             scale.centered(Face::Small, field.top, field.height),
         );
         let color = if view.bad { theme.error } else { theme.dim };
-        painter.write(Face::Small, view.status, place, color);
+        painter.write(Face::Small, view.status, at, color);
         painter.switches(&self.switches, view.switches, hovered_spot);
         if let Some((input, (field, button))) = view.replace.zip(self.replace) {
             painter.field(field, input, field_state(1));
@@ -409,8 +409,8 @@ impl GrepLayout {
     fn paint_empty(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let Some(guess) = view.guess else {
-            let place = (self.row_edges(painter), self.list.top, scale.size(ROW));
-            return painter.list_empty(place, view.empty);
+            let placement = (self.row_edges(painter), self.list.top, scale.size(ROW));
+            return painter.list_empty(placement, view.empty);
         };
         let rect = self.hint_rect(painter);
         let (edges, top, height) = ((rect.left, rect.right()), rect.top, rect.height);

@@ -108,7 +108,8 @@ impl Tree {
             selected_path.and_then(|path| self.nodes.iter().position(|node| node.path == path));
     }
 
-    /// Выбирает строку `index` одну, без прочих выделенных; номер за концом дерева - последнюю.
+    /// Выбирает одну строку `index`, снимая остальное выделение. Если номер за концом дерева,
+    /// выбирается последняя.
     pub fn select(&mut self, index: usize) {
         let last = self.nodes.len().saturating_sub(1);
         match self.nodes.get(index.min(last)) {
@@ -130,7 +131,8 @@ impl Tree {
         self.find_selected();
     }
 
-    /// Выбирает строки с путями `paths` (их может ещё не быть в дереве); выбрана - последняя.
+    /// Выделяет строки с путями `paths`, даже если их ещё нет в дереве; выбранной становится
+    /// последняя.
     pub fn choose_all(&mut self, paths: Vec<PathBuf>) {
         let Some(last) = paths.last().cloned() else {
             return;

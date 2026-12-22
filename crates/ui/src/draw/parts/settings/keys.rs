@@ -318,7 +318,7 @@ fn key_spot_at(
     None
 }
 
-/// Рисует вкладку на экране настроек размера `(width, height)`; `hover` - что под указателем.
+/// Рисует вкладку на экране настроек размера `(width, height)`; `hovered` - что под указателем.
 pub(super) fn paint(
     painter: &mut Painter,
     frame: SettingsColumns,

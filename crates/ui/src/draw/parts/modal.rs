@@ -603,8 +603,8 @@ mod tests {
         );
         assert_eq!(spot_at(left + 60.0, first_row + 48), None);
         for (index, button) in layout.buttons.iter().enumerate() {
-            let spot = spot_at(button.left + 1.0, button.top + 1);
-            assert_eq!(spot, Some(ModalSpot::Button(index)));
+            let hit = spot_at(button.left + 1.0, button.top + 1);
+            assert_eq!(hit, Some(ModalSpot::Button(index)));
         }
         assert_eq!(spot_at(left - 1.0, top + 5), None);
         // Без кнопки закрытия на её месте - шапка.

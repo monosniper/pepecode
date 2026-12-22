@@ -111,10 +111,10 @@ impl WelcomeLayout {
         let scale = painter.style.scale.ui;
         let (left, top) = self.origin;
         if let Some(picture) = logo {
-            let side = painter.style.scale.size(LOGO);
+            let logo_side = painter.style.scale.size(LOGO);
             painter.out.push(Item::Picture {
-                pixels: shrink(picture, (side, side)).into(),
-                width: side,
+                pixels: shrink(picture, (logo_side, logo_side)).into(),
+                width: logo_side,
                 at: (left as usize, top as usize),
             });
         }

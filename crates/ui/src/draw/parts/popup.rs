@@ -488,12 +488,13 @@ fn paint_menu_text(
     }
 }
 
-/// Место: текст или строка кода, справа путь - уступает тексту, но не меньше двух пятых строки.
+/// Рисует место в файле: слева текст или строка кода, справа путь. Путь уступает место тексту, но
+/// занимает не меньше двух пятых строки, если ему столько нужно.
 fn paint_location_text(
     painter: &mut Painter,
     row: &PopupRow,
     faint: u32,
-    (x, end, y, height): (f32, f32, i32, usize),
+    (left, right, row_top, height): (f32, f32, i32, usize),
 ) {
     let scale = painter.style.scale;
     let face = if row.code.is_some() {
@@ -501,45 +502,65 @@ fn paint_location_text(
     } else {
         Face::Body
     };
-    let room = end - x - painter.scaled(GAP);
-    let least = (room - painter.width(face, row.text)).max(room * 0.4);
-    let sub = painter.fonts.fit_start(Face::Small, row.sub, least, scale);
-    let text_room = (room - sub.width()).max(0.0);
-    let at = (x, scale.centered(face, y, height));
+    let max_width = right - left - painter.scaled(GAP);
+    let path_max_width = (max_width - painter.width(face, row.text)).max(max_width * 0.4);
+    let path = painter
+        .fonts
+        .fit_start(Face::Small, row.sub, path_max_width, scale);
+    let text_max_width = (max_width - path.width()).max(0.0);
+    let at = (left, scale.centered(face, row_top, height));
     match row.code {
-        Some((spans, found)) => _ = painter.code_in_row((row.text, spans, found), at, text_room),
-        None => label(painter, face, row, (at, text_room)),
+        Some((spans, found)) => {
+            _ = painter.code_in_row((row.text, spans, found), at, text_max_width)
+        }
+        None => paint_label(painter, face, row, (at, text_max_width)),
     }
-    let at = (end - sub.width(), scale.centered(Face::Small, y, height));
-    painter.out.text(&sub, at, faint);
-    if sub.text() == row.sub {
+    let at = (
+        right - path.width(),
+        scale.centered(Face::Small, row_top, height),
+    );
+    painter.out.text(&path, at, faint);
+    if path.text() == row.sub {
         painter.underline(Face::Small, (row.sub, row.marks.1), at);
     }
 }
 
-/// Вариант дополнения и его пояснение справа.
+/// Рисует вариант дополнения, а справа - его пояснение.
 fn paint_completion_text(
     painter: &mut Painter,
     row: &PopupRow,
-    (x, end, y, height): (f32, f32, i32, usize),
+    (left, right, row_top, height): (f32, f32, i32, usize),
 ) {
     let scale = painter.style.scale;
-    let width = painter.width(Face::Small, row.sub);
-    let room = (end - x - painter.scaled(GAP) - width).max(0.0);
-    label(
+    let detail_width = painter.width(Face::Small, row.sub);
+    let max_width = (right - left - painter.scaled(GAP) - detail_width).max(0.0);
+    paint_label(
         painter,
         Face::Mono,
         row,
-        ((x, scale.centered(Face::Mono, y, height)), room),
+        (
+            (left, scale.centered(Face::Mono, row_top, height)),
+            max_width,
+        ),
     );
     let color = painter.style.theme.syntax[HighlightKind::Type.index()];
-    let at = (end - width, scale.centered(Face::Small, y, height));
+    let at = (
+        right - detail_width,
+        scale.centered(Face::Small, row_top, height),
+    );
     painter.write(Face::Small, row.sub, at, color);
 }
 
-/// Подпись строки не шире `room`, буквы набранного подчёркнуты.
-fn label(painter: &mut Painter, face: Face, row: &PopupRow, (at, room): ((f32, i32), f32)) {
-    let text = painter.fonts.fit(face, row.text, room, painter.style.scale);
+/// Рисует подпись строки не шире `max_width`, подчёркивая набранные символы.
+fn paint_label(
+    painter: &mut Painter,
+    face: Face,
+    row: &PopupRow,
+    (at, max_width): ((f32, i32), f32),
+) {
+    let text = painter
+        .fonts
+        .fit(face, row.text, max_width, painter.style.scale);
     painter.out.text(&text, at, painter.style.theme.text);
     painter.underline(face, (text.text(), row.marks.0), at);
 }
@@ -571,7 +592,7 @@ mod tests {
         }
     }
 
-    fn whole() -> PixelRect {
+    fn window_area() -> PixelRect {
         PixelRect {
             left: 0,
             top: 0,
@@ -593,7 +614,7 @@ mod tests {
             ..row
         });
         let filters = [(Icon::Eye, "", false); 2];
-        let style = PopupKind::Locations {
+        let kind = PopupKind::Locations {
             title: "Использования",
             name: &"имя".repeat(40),
             typed: "",
@@ -604,28 +625,28 @@ mod tests {
         let view = PopupView {
             scrolled: 2.5,
             at: (0.0, 0.0),
-            ..view(&rows, style)
+            ..view(&rows, kind)
         };
-        let place = PopupLayout::new(
+        let layout = PopupLayout::new(
             (&DEFAULT_STYLE, &fonts),
             &view,
             PixelRect {
                 height: 600,
-                ..whole()
+                ..window_area()
             },
         );
-        let under = |x: f64, y: f64| place.under(&painter, &view, (x, y)).map(|(spot, _)| spot);
-        let right = f64::from(place.rect.right());
-        assert_eq!(under(50.0, 10.0), Some(PopupSpot::Name));
-        assert_eq!(under(right - 10.0, 10.0), Some(PopupSpot::Filter(1)));
-        assert_eq!(under(right - 30.0, 10.0), Some(PopupSpot::Filter(0)));
-        assert_eq!(under(right - 25.5, 10.0), None, "между кнопками");
-        assert_eq!(under(1.0, 24.0), Some(PopupSpot::Row(2)));
-        assert_eq!(under(50.0, 36.0), Some(PopupSpot::Row(3)));
-        assert_eq!(under(right - 20.0, 50.0), Some(PopupSpot::Forget(3)));
+        let spot_at = |x: f64, y: f64| layout.under(&painter, &view, (x, y)).map(|(spot, _)| spot);
+        let right = f64::from(layout.rect.right());
+        assert_eq!(spot_at(50.0, 10.0), Some(PopupSpot::Name));
+        assert_eq!(spot_at(right - 10.0, 10.0), Some(PopupSpot::Filter(1)));
+        assert_eq!(spot_at(right - 30.0, 10.0), Some(PopupSpot::Filter(0)));
+        assert_eq!(spot_at(right - 25.5, 10.0), None, "между кнопками");
+        assert_eq!(spot_at(1.0, 24.0), Some(PopupSpot::Row(2)));
+        assert_eq!(spot_at(50.0, 36.0), Some(PopupSpot::Row(3)));
+        assert_eq!(spot_at(right - 20.0, 50.0), Some(PopupSpot::Forget(3)));
         let bottom = 24.0 + (POPUP_ROWS * 24) as f64;
-        assert_eq!(under(50.0, bottom - 1.0), Some(PopupSpot::Row(17)));
-        assert_eq!(under(50.0, bottom), None, "строка набранного");
-        assert_eq!(under(-1.0, 50.0), None);
+        assert_eq!(spot_at(50.0, bottom - 1.0), Some(PopupSpot::Row(17)));
+        assert_eq!(spot_at(50.0, bottom), None, "строка набранного");
+        assert_eq!(spot_at(-1.0, 50.0), None);
     }
 }

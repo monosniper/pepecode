@@ -323,16 +323,16 @@ fn paint_row<A>(
             let label_width =
                 painter.write(Face::Strong, &row.label, (row_left, row_top), theme.text);
             if !row.caption.is_empty() {
-                let place = (row_left + label_width + 8.0 * ui, row_top + ui as i32);
-                painter.write(Face::Caption, &row.caption, place, theme.dim);
+                let at = (row_left + label_width + 8.0 * ui, row_top + ui as i32);
+                painter.write(Face::Caption, &row.caption, at, theme.dim);
             }
         }
         Control::Note => {
-            let place = (
+            let at = (
                 frame.left,
                 scale.centered(Face::Caption, top as i32, layout.height as usize),
             );
-            painter.write(Face::Caption, &row.label, place, theme.dim);
+            painter.write(Face::Caption, &row.label, at, theme.dim);
         }
         Control::Cards(cards, selected) => {
             let (per_row, (width, height)) = card_grid(cards, frame.column, ui);
@@ -383,8 +383,8 @@ fn paint_row<A>(
             }
             let max_width = (control_left - label_left - 16.0 * ui).max(0.0);
             let label = painter.fonts.fit(Face::Body, &row.label, max_width, scale);
-            let place = (label_left, scale.centered(Face::Body, row_top, row_height));
-            painter.out.text(&label, place, theme.text);
+            let at = (label_left, scale.centered(Face::Body, row_top, row_height));
+            painter.out.text(&label, at, theme.text);
             let label_width = label.width();
             let caption_max_width = max_width - label_width - 8.0 * ui;
             if !row.caption.is_empty() && caption_max_width > 0.0 {
@@ -392,11 +392,11 @@ fn paint_row<A>(
                     painter
                         .fonts
                         .fit(Face::Caption, &row.caption, caption_max_width, scale);
-                let place = (
+                let at = (
                     label_left + label_width + 8.0 * ui,
                     scale.centered(Face::Caption, row_top, row_height),
                 );
-                painter.out.text(&caption, place, theme.dim);
+                painter.out.text(&caption, at, theme.dim);
             }
             if let Control::Value(value) = control {
                 let layout = value_field_layout(

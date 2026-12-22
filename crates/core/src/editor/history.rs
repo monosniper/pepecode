@@ -453,7 +453,7 @@ mod tests {
         let mut editor = Editor::new(buffer("fold-typing", "fn a() {\n    x\n}\n"));
         place(&mut editor, 1, 5, false);
         editor.apply(Command::Type("1".into()));
-        // Свёртка переносит курсор на строку `head`; буква там - уже другая правка.
+        // Свёртка переносит курсор на первую строку свёрнутого, и буква там - уже другая правка.
         editor.apply(Command::Fold(0, 2));
         editor.apply(Command::Type("2".into()));
         editor.apply(Command::Undo);

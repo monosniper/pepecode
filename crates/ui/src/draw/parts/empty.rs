@@ -99,8 +99,8 @@ impl NoFilesLayout {
     ) {
         let theme = &painter.style.theme;
         if let Some((picture, is_gray)) = logo {
-            let side = self.logo.height;
-            let mut pixels = shrink(picture, (side, side));
+            let logo_side = self.logo.height;
+            let mut pixels = shrink(picture, (logo_side, logo_side));
             if is_gray {
                 pixels
                     .iter_mut()
@@ -108,7 +108,7 @@ impl NoFilesLayout {
             }
             painter.out.push(Item::Picture {
                 pixels: pixels.into(),
-                width: side,
+                width: logo_side,
                 at: (self.logo.left as usize, self.logo.top as usize),
             });
         }

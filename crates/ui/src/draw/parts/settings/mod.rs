@@ -180,13 +180,13 @@ impl SettingsLayout {
     /// Кнопка закрытия в шапке, в точках экрана настроек.
     fn close_button(&self, painter: &Painter) -> Rect {
         let body = self.columns(painter).body as usize;
-        let side = painter.scaled(24.0);
+        let button_side = painter.scaled(24.0);
 
         Rect {
-            left: self.rect.width as f32 - painter.scaled(8.0) - side,
-            top: (body as i32 - side as i32) / 2,
-            width: side,
-            height: side as usize,
+            left: self.rect.width as f32 - painter.scaled(8.0) - button_side,
+            top: (body as i32 - button_side as i32) / 2,
+            width: button_side,
+            height: button_side as usize,
         }
     }
 

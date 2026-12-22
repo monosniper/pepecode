@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn wide_signs_take_two_cells_of_a_row_and_are_never_split() {
-        // "漢漢" - четыре ячейки, третий не помещается; ряд продолжения - три ячейки.
+        // "漢漢" - четыре ячейки, третий символ не помещается. Ряд продолжения - три ячейки.
         assert_eq!(line_breaks("漢漢漢漢", 5), [2, 3]);
         // Семья из пяти символов - одна графема в две ячейки.
         assert_eq!(line_breaks("ab👨\u{200d}👩\u{200d}👧cd", 3), [2, 7]);
@@ -600,21 +600,21 @@ mod tests {
     fn edits_rewrap_only_the_touched_lines_and_shift_the_rest() {
         let mut editor = wrapped("aaaa bbbb\nc\ndddd eeee", 6);
         assert_eq!((editor.breaks(0), editor.breaks(2)), (&[5][..], &[5][..]));
-        let place = |editor: &mut Editor, line, column| {
+        let place_caret = |editor: &mut Editor, line, column| {
             let caret_position = TextPosition { line, column };
             editor.apply(Command::SetCaret {
                 caret_position,
                 select: false,
             });
         };
-        place(&mut editor, 1, 1);
+        place_caret(&mut editor, 1, 1);
         editor.apply(Command::Insert("\nxxxx yyyy zzzz".into()));
         assert_eq!(editor.breaks(2), [5, 10]);
         assert_eq!(editor.breaks(3), [5]);
         assert_eq!(editor.rows(), 8);
         editor.apply(Command::Undo);
         assert_eq!((editor.breaks(2), editor.rows()), (&[5][..], 5));
-        place(&mut editor, 0, 0);
+        place_caret(&mut editor, 0, 0);
         editor.apply(Command::SetCaret {
             caret_position: TextPosition { line: 1, column: 0 },
             select: true,

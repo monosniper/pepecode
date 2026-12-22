@@ -57,7 +57,7 @@ pub fn thumb_at(
     (last_row > 0.0 && length < height).then(|| ((height - length) * top / last_row, length))
 }
 
-/// До какого ряда нужно прокрутить текст из `rows` рядов, чтобы верх ползунка `thumb` встал на
+/// До какого ряда нужно прокрутить текст из `rows` рядов, чтобы верх ползунка встал на
 /// высоту `y`.
 pub fn thumb_path(y: f64, height: usize, (top, length): (f64, f64), rows: usize) -> f64 {
     let free_length = height as f64 - length;

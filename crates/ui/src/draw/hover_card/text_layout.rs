@@ -169,26 +169,26 @@ impl TextSetter<'_> {
         let mut start = 0;
         let mut prefix = String::new();
         while start < text.len() {
-            let rest = &text[start..];
+            let rest_of_text = &text[start..];
             let max_chars = columns.saturating_sub(prefix.chars().count()).max(8);
-            let end = match rest.chars().count() <= max_chars {
-                true => rest.len(),
+            let end = match rest_of_text.chars().count() <= max_chars {
+                true => rest_of_text.len(),
                 false => {
-                    let max_end = rest
+                    let max_end = rest_of_text
                         .char_indices()
                         .nth(max_chars)
-                        .map_or(rest.len(), |(byte, _)| byte);
+                        .map_or(rest_of_text.len(), |(byte, _)| byte);
                     // Режем после последнего пробела или запятой, которые помещаются в строку, а
                     // если их нет - на последнем поместившемся символе.
-                    rest[..max_end]
+                    rest_of_text[..max_end]
                         .char_indices()
                         .filter(|&(_, ch)| ch == ' ' || ch == ',')
                         .map(|(byte, ch)| byte + ch.len_utf8())
-                        .rfind(|&byte| byte > 0 && !rest[..byte].trim().is_empty())
+                        .rfind(|&byte| byte > 0 && !rest_of_text[..byte].trim().is_empty())
                         .unwrap_or(max_end)
                 }
             };
-            let piece = &rest[..end];
+            let piece = &rest_of_text[..end];
             let shown_text = match prefix.is_empty() {
                 true => piece.trim_end().to_owned(),
                 false => format!("{prefix}{}", piece.trim()),

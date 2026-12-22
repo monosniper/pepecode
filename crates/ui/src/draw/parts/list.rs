@@ -104,13 +104,13 @@ impl Painter<'_> {
 
     /// Место кнопки у правого края `right` строки `row`.
     pub fn row_button_at(&self, row: Rect, right: f32) -> Rect {
-        let side = self.scaled(ROW_BUTTON);
+        let button_side = self.scaled(ROW_BUTTON);
 
         Rect {
-            left: right - side,
-            top: row.top + (row.height as i32 - side as i32) / 2,
-            width: side,
-            height: side as usize,
+            left: right - button_side,
+            top: row.top + (row.height as i32 - button_side as i32) / 2,
+            width: button_side,
+            height: button_side as usize,
         }
     }
 
@@ -171,10 +171,10 @@ impl Painter<'_> {
         let cell = self.width(Face::Mono, "0").max(1.0);
         let max_chars = (max_width / cell).max(0.0) as usize;
         let hidden_len = hidden_prefix_len(found, max_chars);
-        let mut shown: String = text.chars().skip(hidden_len).take(max_chars).collect();
+        let mut shown_text: String = text.chars().skip(hidden_len).take(max_chars).collect();
         if max_chars > 0 && hidden_len + max_chars < text.chars().count() {
-            shown.pop();
-            shown.push('…');
+            shown_text.pop();
+            shown_text.push('…');
         }
         let (found_start, found_end) = (
             found.0.saturating_sub(hidden_len),
@@ -185,7 +185,7 @@ impl Painter<'_> {
             let rows = (top, scale.line(Face::Mono));
             self.out.round(edges, rows, self.scaled(2.0), theme.found);
         }
-        let line = self.fonts.lay(Face::Mono, &shown, scale);
+        let line = self.fonts.lay(Face::Mono, &shown_text, scale);
         let tint = LineColors {
             spans: spans.into(),
             base: byte(text, hidden_len),
