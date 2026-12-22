@@ -270,6 +270,9 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         let released_place = place(h);
         h.exec.move_pointer(shifted(0.0));
         assert_eq!(place(h), released_place, "отпущено");
+        h.exec
+            .move_pointer(point(released_place.x + 100.0, released_place.y + 20.0));
+        assert_eq!(place(h), released_place, "отпущено и указатель над окошком");
         assert_ne!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         // Двойное нажатие на шапку возвращает окошко на середину окна.
         h.advance_and_wake(DOUBLE_CLICK_TIME);

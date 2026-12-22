@@ -228,7 +228,8 @@
 -        return (start, end - start);
 +        return (start, length);
 
-# pointer_and_drag.f.02 окно меньше наименьшего размера при сжатии справа
+# pointer_and_drag.f.02 правый край проходит за наименьший размер
+= меньше наименьшего размера окно не бывает и при раскладке
 @ widget/floating.rs
 -    let end = (end + distance).clamp((start + min_length).min(max_end), max_end);
 +    let end = (end + distance).clamp(start.min(max_end).min(start + min_length), max_end);

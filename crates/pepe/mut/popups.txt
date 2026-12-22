@@ -35,7 +35,7 @@
 @ popup/mod.rs
      modal: TrackedMap<QuestionDialog>,
 -    waiting: VecDeque<QuestionDialog>,
-+    kept: FloatingWindow,
++    kept: crate::widget::floating::FloatingWindow,
 +    waiting: VecDeque<QuestionDialog>,
 @ popup/mod.rs
 -        let closed = self.modal.remove(&(), cx);

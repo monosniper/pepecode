@@ -775,6 +775,11 @@ fn broken_check_keeps_its_problems_and_says_why_once() {
         h.type_in("y");
         finish_checks(h);
         assert_eq!(h.notice(), None, "о том же сбое уже сказано");
+        assert_eq!(
+            messages(h),
+            ["other: FIXMEy", "failing: xTODO b"],
+            "исправная проверка обновляет свои замечания"
+        );
         std::fs::remove_file(h.path("broken")).unwrap();
         h.type_in("y");
         finish_checks(h);

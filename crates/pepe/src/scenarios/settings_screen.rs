@@ -671,12 +671,13 @@ fn column_fits_the_size_of_the_screen() {
             x: f64::from(small[2] - 100),
             y: f64::from(small[3] - 60),
         };
-        // Верх самой нижней надписи.
+        // Верх самой нижней надписи списка: он правее колонки разделов.
         let last_text = |h: &Harness| {
             let pieces = appearance::drawn(h, &SCREEN);
+            let column_left = f64::from(home[0]) + 260.0;
 
             (pieces.iter())
-                .filter(|piece| piece.text().is_some())
+                .filter(|piece| piece.text().is_some() && piece.left > column_left)
                 .map(|piece| piece.top as i32)
                 .max()
                 .unwrap()
