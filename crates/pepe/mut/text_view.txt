@@ -25,9 +25,9 @@
 
 # text_view.3a.05 кадр в срок не рисуется
 @ exec/mod.rs
--            if moved || came || self.painted_version != Some(self.published.version()) {
-+            let _ = came;
-+if moved || self.painted_version != Some(self.published.version()) {
+-            if is_animating || was_animating || is_frame_due || is_outdated {
++            let _ = is_frame_due;
++            if is_animating || was_animating || is_outdated {
 
 # text_view.3a.06 мигание не ждёт конца плавной прокрутки
 @ texts/visibility.rs

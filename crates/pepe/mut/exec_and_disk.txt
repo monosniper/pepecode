@@ -2,10 +2,10 @@
 
 # exec_and_disk.1.01 рассылка публикует после каждого получателя
 @ exec/mod.rs
--            all.touched_views.append(&mut out.touched_views);
-             all.works.append(&mut out.works);
-             all.steps.append(&mut out.steps);
-+            self.publish(std::mem::take(&mut out.touched_views), Vec::new());
+-            all_effects.touched_views.append(&mut effects.touched_views);
+             all_effects.works.append(&mut effects.works);
+             all_effects.steps.append(&mut effects.steps);
++            self.publish(std::mem::take(&mut effects.touched_views), Vec::new());
 
 # exec_and_disk.1.02 работы сброшенного не отменяются
 @ exec/work/works.rs
@@ -42,7 +42,7 @@
 
 # exec_and_disk.1.08 сброшенному не повторяют живые виды
 @ exec/mod.rs
--            keys.extend(self.published.all(view_type));
+-            view_ids.extend(self.published.all(view_type));
 +            let _ = view_type;
 
 # exec_and_disk.1.09 вопросы запаниковавшего и к нему не отменяются
@@ -63,19 +63,19 @@
 
 # exec_and_disk.1.12 кадры плавной прокрутки не рисуются
 @ exec/mod.rs
--            if moved || came || self.painted_version != Some(self.published.version()) {
-+            let _ = moved;
-+if came || self.painted_version != Some(self.published.version()) {
+-            if is_animating || was_animating || is_frame_due || is_outdated {
++            let _ = was_animating;
++            if is_frame_due || is_outdated {
 
 # exec_and_disk.1.13 виды прерванной доставки не возвращаются
 @ exec/mod.rs
--        let mut keys = torn;
-+        let mut keys : Vec<ViewId> = torn.into_iter().take(0).collect();
+-        let mut view_ids = lost_view_ids;
++        let mut view_ids: Vec<ViewId> = lost_view_ids.into_iter().take(0).collect();
 
 # exec_and_disk.1.14 живые подписки прерванной доставки не открываются
 @ exec/mod.rs
--        let opens = torn.new_subscriptions.into_iter().map(WorkOp::Subscribe);
-+        let opens = torn.new_subscriptions.into_iter().take(0).map(WorkOp::Subscribe);
+-        let subscribe_works = (interrupted.new_subscriptions.into_iter()).map(WorkOp::Subscribe);
++        let subscribe_works = (interrupted.new_subscriptions.into_iter()).take(0).map(WorkOp::Subscribe);
 
 # exec_and_disk.1.15 открывается и мёртвая подписка
 @ exec/work/works.rs
@@ -97,8 +97,9 @@
 
 # exec_and_disk.1.18 нет кадра после конца плавной прокрутки
 @ exec/mod.rs
--            let moved = std::mem::replace(&mut self.was_animating, gliding) || gliding;
-+            let moved =  gliding;
+-            if is_animating || was_animating || is_frame_due || is_outdated {
++            let _ = was_animating;
++            if is_animating || is_frame_due || is_outdated {
 
 # exec_and_disk.1.19 исчезновение не двигает счётчик
 @ exec/published.rs
@@ -300,11 +301,13 @@
 
 # exec_and_disk.1.61 нескольких паник подряд нет
 @ exec/mod.rs
--        let mut whole = panics <= MAX_PANICS && self.call(component, Delivery::Reset, &mut out);
-+        let mut whole =  self.call(component, Delivery::Reset, &mut out);
+-        let mut is_reset = panic_count <= MAX_PANICS
+-            && self.call(component, Delivery::Reset, &mut effects) == CallOutcome::Completed;
++        let mut is_reset =
++            self.call(component, Delivery::Reset, &mut effects) == CallOutcome::Completed;
 @ exec/mod.rs
--        if panics >= MAX_PANICS || !whole {
-+        if panics >= MAX_PANICS + 9 || !whole {
+-        if panic_count >= MAX_PANICS || !is_reset {
++        if panic_count >= MAX_PANICS + 9 || !is_reset {
 
 # exec_and_disk.1.62 передача отменённого вопроса ставит работу
 @ exec/work/works.rs
@@ -455,7 +458,8 @@
 
 # exec_and_disk.2.15 исчезнувшие при сбросе виды не снимаются
 @ exec/mod.rs
--            out.touched_views
+-            effects
+-                .touched_views
 -                .extend(self.published.published_by(component));
 
 # exec_and_disk.2.16 фокус после закрытия меню уходит в уехавшую область
@@ -473,8 +477,8 @@
 
 # exec_and_disk.2.19 несколько паник подряд считаются по одному компоненту
 @ exec/mod.rs
--        let panics = self.count_panic();
-+        let panics = if component == ComponentId::Servers { 1 } else { self.count_panic() };
+-        let panic_count = self.count_panic();
++        let panic_count = if component == ComponentId::Servers { 1 } else { self.count_panic() };
 
 # exec_and_disk.2.20 закрытый текст не снимает вопрос о слове
 = указатель уходит с закрытого текста в той же обработке события и отменяет вопрос сам
@@ -582,42 +586,42 @@
 
 # exec_and_disk.3.17 бесконечный цикл сообщений не рвётся
 @ exec/mod.rs
--            if steps > MAX_STEPS {
-+            if steps > MAX_STEPS * 1_000 {
+-            if step_count > MAX_STEPS {
++            if step_count > MAX_STEPS * 1_000 {
 
 # exec_and_disk.3.18 бесконечный цикл сообщений - паника без счёта
 @ exec/mod.rs
-     fn break_message_loop(&mut self, circle: Vec<Step>) {
+     fn break_message_loop(&mut self, looped_steps: Vec<Step>) {
          self.rescue();
 -        if self.count_panic() >= MAX_PANICS {
 +        if self.count_panic() >= MAX_PANICS * 9 {
 
 # exec_and_disk.3.19 бесконечный цикл сообщений правки в аварийную копию не пишет
 @ exec/mod.rs
-     fn break_message_loop(&mut self, circle: Vec<Step>) {
+     fn break_message_loop(&mut self, looped_steps: Vec<Step>) {
 -        self.rescue();
 
 # exec_and_disk.3.20 паника правки в аварийную копию не пишет
 @ exec/mod.rs
-             whole = !self.crashed;
+             is_reset = !self.crashed;
          }
 -        self.rescue();
 
 # exec_and_disk.3.21 аварийная копия пишется только при нескольких паниках подряд
 @ exec/mod.rs
-             whole = !self.crashed;
+             is_reset = !self.crashed;
          }
 -        self.rescue();
-         if panics >= MAX_PANICS || !whole {
-+self.rescue();
+         if panic_count >= MAX_PANICS || !is_reset {
++            self.rescue();
 
 # exec_and_disk.3.22 аварийная копия пишется до публикации
 @ exec/mod.rs
-         let below = self.step_stack.len();
-+self.rescue();
-         if whole {
+         let height_before_publish = self.step_stack.len();
++        self.rescue();
+         if is_reset {
 @ exec/mod.rs
-             whole = !self.crashed;
+             is_reset = !self.crashed;
          }
 -        self.rescue();
 
@@ -629,9 +633,9 @@
 # exec_and_disk.3.24 сменившееся при сбросе наблюдатели получают последними
 = порядок шагов после сброса на итог не влияет: `changed` сравнивает с опубликованным, а оно уже всё новое
 @ exec/mod.rs
--        let changed = self.step_stack.split_off(below);
-+        let changed : Vec<Step> = Vec::new();
-+let _ = below;
+-        let publish_steps = self.step_stack.split_off(height_before_publish);
++        let publish_steps: Vec<Step> = Vec::new();
++        let _ = height_before_publish;
 
 # exec_and_disk.3.25 сброс снимает и начатую запись
 @ exec/work/works.rs
@@ -948,18 +952,18 @@
 
 # exec_and_disk.4.14 бесконечный цикл сообщений бросает весь стек
 @ exec/mod.rs
--                let mut circle = self.step_stack.split_off(floor);
-+                let mut circle = std::mem::take(&mut self.step_stack);
+-                let mut looped_steps = self.step_stack.split_off(lowest_height);
++                let mut looped_steps = std::mem::take(&mut self.step_stack);
 
 # exec_and_disk.4.15 бесконечный цикл сообщений оставляет свои шаги
 @ exec/mod.rs
--                let mut circle = self.step_stack.split_off(floor);
-+                let mut circle = Vec::new();
+-                let mut looped_steps = self.step_stack.split_off(lowest_height);
++                let mut looped_steps = Vec::new();
 
 # exec_and_disk.4.16 высота бесконечного цикла меряется с начала
 @ exec/mod.rs
--            if steps > MAX_STEPS / 2 {
-+            if steps > 0 {
+-            if step_count > MAX_STEPS / 2 {
++            if step_count > 0 {
 
 # exec_and_disk.4.17 строка вместо строки вернёт фокус ей самой
 @ exec/area_stack.rs
@@ -1025,8 +1029,8 @@
 # exec_and_disk.5.10 после бесконечного цикла сообщений никто не сводится
 @ exec/mod.rs
          for component in self.delivery_order().into_iter().rev() {
--            self.resend_views(component, torn.clone());
-+            let _ = (component, &torn);
+-            self.resend_views(component, lost_view_ids.clone());
++            let _ = (component, &lost_view_ids);
 
 # exec_and_disk.5.11 "Закрыть вкладку" удалённого файла спрашивает о правках
 @ disk/mod.rs
@@ -1123,6 +1127,6 @@
 
 # exec_and_disk.6.07 брошенное бесконечным циклом исчезновение никому не сказано
 @ exec/mod.rs
--            self.resend_views(component, torn.clone());
-+            let _ = &torn;
-+self.resend_views(component, Vec::new());
+-            self.resend_views(component, lost_view_ids.clone());
++            let _ = &lost_view_ids;
++            self.resend_views(component, Vec::new());
