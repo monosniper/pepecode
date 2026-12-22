@@ -1733,6 +1733,9 @@ fn question_title(h: &Harness, name: &str) -> Option<String> {
 /// правки целы.
 #[test]
 fn unreachable_file_changes_nothing() {
+    if !pepe_lib::platform::permissions_are_enforced() {
+        return;
+    }
     in_both_orders(FILES, |h| {
         let dir = h.path("d");
         let set_mode =

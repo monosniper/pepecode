@@ -96,6 +96,11 @@ pub fn mode(_: &Path) -> io::Result<u32> {
 }
 
 #[cfg(feature = "tests")]
+pub fn permissions_are_enforced() -> bool {
+    false
+}
+
+#[cfg(feature = "tests")]
 pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
     Err(unsupported())
 }

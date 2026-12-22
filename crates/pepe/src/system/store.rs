@@ -127,6 +127,9 @@ mod tests {
 
     #[test]
     fn absent_file_is_not_the_same_as_an_unknown_one() {
+        if !pepe_lib::platform::permissions_are_enforced() {
+            return;
+        }
         let dir = TempDir::new("stamps");
         fs::write(dir.join("a"), "текст").unwrap();
         assert_eq!(stamp(&dir.join("a")).unwrap().unwrap().1, 10);

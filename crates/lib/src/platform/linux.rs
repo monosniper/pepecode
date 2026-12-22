@@ -113,6 +113,24 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
+/// Не дают ли права доступа обойти себя: под суперпользователем закрытый каталог читается.
+/// Тесты закрытых файлов и каталогов без этого ничего не проверяют.
+#[cfg(feature = "tests")]
+pub fn permissions_are_enforced() -> bool {
+    static ENFORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *ENFORCED.get_or_init(|| {
+        let dir = crate::infra::util::TempDir::new("permissions");
+        let closed = dir.join("closed");
+        fs::create_dir(&closed).unwrap();
+        set_mode(&closed, 0).unwrap();
+        let readable = fs::read_dir(&closed).is_ok();
+        set_mode(&closed, 0o700).unwrap();
+
+        !readable
+    })
+}
+
 #[cfg(feature = "tests")]
 pub fn mode(path: &Path) -> io::Result<u32> {
     use std::os::unix::fs::PermissionsExt;
@@ -162,4 +180,15 @@ pub fn os_str(bytes: &[u8]) -> &OsStr {
 
 pub fn os_string(bytes: Vec<u8>) -> OsString {
     OsString::from_vec(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn permissions_are_enforced_for_everyone_but_the_superuser() {
+        let superuser = std::env::var("USER").is_ok_and(|user| user == "root")
+            || std::fs::read_dir("/root").is_ok();
+
+        assert_eq!(super::permissions_are_enforced(), !superuser);
+    }
 }

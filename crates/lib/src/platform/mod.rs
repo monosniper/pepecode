@@ -51,7 +51,7 @@ pub use system::{
     uuid,
 };
 #[cfg(feature = "tests")]
-pub use system::{mode, set_mode};
+pub use system::{mode, permissions_are_enforced, set_mode};
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]

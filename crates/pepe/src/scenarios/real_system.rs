@@ -474,6 +474,9 @@ fn focused_window_checks_every_text() {
 
 #[test]
 fn closed_directory_is_not_a_deleted_file() {
+    if !pepe_lib::platform::permissions_are_enforced() {
+        return;
+    }
     let mut project = real_system_project("edge-closed", ("a.txt", "раз"));
     let root = project.temp_dir.join("p");
     set_mode(&root, 0).unwrap();

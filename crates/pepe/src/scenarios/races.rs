@@ -130,6 +130,9 @@ fn taken_for_the_former_question_leaves_the_new_one() {
 
 #[test]
 fn file_that_cannot_be_read_is_not_read_until_it_changes() {
+    if !pepe_lib::platform::permissions_are_enforced() {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt;
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
