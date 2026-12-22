@@ -11,17 +11,16 @@
 +        let style = (face, 0, 0);
 
 # text_view.3a.03 обрезка области не действует
-@ ../../ui/src/draw/raster.rs
--                    let part = &mut canvas.sub_area(area.left, area.top, area.width, area.height);
-+                    let part = &mut canvas.sub_area(area.left, area.top, usize::MAX, usize::MAX);
+@ ../../ui/src/draw/placed.rs
+-                        width: part.width.min(area.width),
+-                        height: part.height.min(area.height),
++                        width: area.width,
++                        height: area.height,
 
 # text_view.3a.04 мигание просит кадры без фокуса
 @ texts/visibility.rs
-         let start = self
-             .blink_start
-             .max(open_text.scroll_end_time())
--            .filter(|_| is_focused)?;
-+            ?;
+-        let Some(start) = start.filter(|_| is_focused) else {
++        let Some(start) = start else {
 
 # text_view.3a.05 кадр в срок не рисуется
 @ exec/mod.rs
@@ -31,10 +30,8 @@
 
 # text_view.3a.06 мигание не ждёт конца плавной прокрутки
 @ texts/visibility.rs
-         let start = self
-             .blink_start
--            .max(open_text.scroll_end_time())
-             .filter(|_| is_focused)?;
+-        let start = self.blink_start.max(open_text.scroll_end_time());
++        let start = self.blink_start;
 
 # text_view.3a.07 движение курсора не начинает мигания заново
 @ texts/mod.rs

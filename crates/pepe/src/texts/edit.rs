@@ -66,6 +66,20 @@ pub(super) fn shows_caret(target: &CaretTarget, views: &ViewReader) -> bool {
     target.in_preview || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
 }
 
+/// Лежит ли поверх текста окошко, которое его закрывает: экран настроек или поиск по проекту.
+/// Предпросмотр самого поиска виден.
+pub(super) fn is_covered(views: &ViewReader) -> bool {
+    let is_backdrop = |area: &AreaKey| {
+        let view = views.read::<Area>(area);
+
+        view.is_some_and(|view| view.kind == AreaKind::Backdrop)
+    };
+    let stack = views.read::<Stack>(&());
+
+    stack.is_some_and(|stack| stack.order.iter().any(is_backdrop))
+        && search_preview_text(views).is_none()
+}
+
 /// Команда тексту для действия и прокрутка после неё; `page` - рядов на странице.
 pub(super) fn command_for(action: KeyAction, page: f64) -> Option<(Command, ScrollMode)> {
     let turn_page = |row_count: f64, select| {

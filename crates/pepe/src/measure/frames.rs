@@ -174,7 +174,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
         .headless
         .exec
         .frame()
-        .find(|list| (list.items().iter()).any(|item| matches!(item, Item::Scrim { .. })));
+        .find(|list| (list.items().iter()).any(|item| matches!(item, Item::Scrim(_))));
     let (Some((rect, shape)), Some(backdrop)) = (shadow, backdrop.cloned()) else {
         println!("окно поиска по проекту: нет тени или затемнения");
         return Vec::new();

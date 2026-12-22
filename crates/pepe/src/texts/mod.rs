@@ -24,7 +24,7 @@ use std::{
 
 use pepe_core::{Command, FileEncoding, TextPosition};
 use pepe_lib::{
-    editor::blink::{is_caret_visible, turn},
+    editor::blink::{BLINK_INTERVAL, is_caret_visible, turn},
     viewers::kind::ContentKind,
 };
 use pepe_ui::draw::{DrawList, UiStyle};
@@ -53,7 +53,7 @@ use crate::{
     viewers::view::viewer_area,
 };
 use clip::PasteTarget;
-use edit::{CaretTarget, caret_target, command_for, shows_caret};
+use edit::{CaretTarget, caret_target, command_for, is_covered, shows_caret};
 use msg::{JumpTarget, OpenParams, TextPointer, TextsEvent, TextsMsg};
 use open::{OpenText, ScrollMode, VisibleSize};
 use paint::TextPainter;
@@ -516,7 +516,7 @@ impl Component for Texts {
                 decorations: &decorations(path, views),
                 shows_caret: is_caret_target
                     && shows_caret(&painted_target, views)
-                    && (self.blink(open_text, now, views)).is_none_or(|(is_visible, _)| is_visible),
+                    && self.blink(open_text, now, views).0,
                 scrollbar_alpha: (is_caret_target && !painted_target.in_preview)
                     .then(|| open_text.scrollbar_alpha(now)),
                 hovered: views.hovered_spot(&area_key).filter(|_| is_caret_target),
@@ -536,8 +536,8 @@ impl Component for Texts {
         });
         let target = caret_target(views).filter(|target| shows_caret(target, views));
         let focused_text = target.and_then(|target| self.open_texts.get(target.path));
-        let blink = focused_text.and_then(|open_text| self.blink(open_text, now, views));
-        let blink_deadline = blink.map(|(_, at)| (RedrawNeed::AtDeadline, at, BLINK_DEADLINE));
+        let blink = focused_text.and_then(|open_text| self.blink(open_text, now, views).1);
+        let blink_deadline = blink.map(|at| (RedrawNeed::AtDeadline, at, BLINK_DEADLINE));
         let (redraw, at, name) = (scroll_deadlines.chain(blink_deadline))
             .min_by_key(|&(redraw, at, _)| (redraw != RedrawNeed::UntilDeadline, at))?;
 

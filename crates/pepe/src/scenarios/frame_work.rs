@@ -4,19 +4,20 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
+use pepe_lib::editor::blink::BLINK_INTERVAL;
 use pepe_ui::draw::{
-    DrawList,
+    DrawList, PixelRect,
     parts::settings_area,
     work_counts::{CountedLayout, take_work_counts},
 };
 
-use super::harness::{Harness, in_both_orders};
+use super::harness::{HEIGHT, Harness, ROW_HEIGHT, WIDTH, in_both_orders, window};
 use crate::{
     exec::{
         ComponentId, ViewId,
         input::Button,
         place_of,
-        view::{AreaId, AreaKey, EDITOR, Point},
+        view::{AreaId, AreaKey, EDITOR, Point, WindowView},
     },
     texts::view::Viewport,
 };
@@ -83,11 +84,20 @@ const DIVIDER_DRAG: Limits = Limits {
     layouts: &[(CountedLayout::TabBar, 4), (CountedLayout::CodeRows, 7)],
 };
 
+/// Смена фазы курсора рисует заново не больше стольких прямоугольников и строк кадра.
+const BLINK_PARTS: usize = 1;
+const BLINK_ROWS: usize = ROW_HEIGHT as usize;
+/// Буква рисует заново свой ряд с хвостами соседних, ряд списка дополнений и строку состояния.
+const TYPING_PARTS: usize = 3;
+const TYPING_ROWS: usize = 4 * ROW_HEIGHT as usize;
+
 /// Рядов текста в окне сценария.
 const VISIBLE_ROWS: usize = 15;
 /// Рядов, на которые прокручивает щелчок колеса.
 const WHEEL_ROWS: usize = 3;
 const LINES: usize = 100_000;
+/// Тень экрана настроек с обеих сторон и сдвиг за два кадра.
+const SHADOW_MARGIN: usize = 100;
 
 /// Работа, которую сделало одно событие.
 #[derive(Debug)]
@@ -98,6 +108,14 @@ struct Work {
     laid_lines: usize,
     /// Сколько элементов в списках рисования последнего кадра.
     drawn_items: usize,
+    /// Нарисованные заново прямоугольники кадра.
+    redrawn: Vec<PixelRect>,
+}
+
+impl Work {
+    fn redrawn_rows(&self) -> usize {
+        self.redrawn.iter().map(|part| part.height).sum()
+    }
 }
 
 fn work_of(h: &mut Harness, event: impl FnOnce(&mut Harness)) -> Work {
@@ -112,6 +130,7 @@ fn work_of(h: &mut Harness, event: impl FnOnce(&mut Harness)) -> Work {
         views: std::mem::take(&mut h.exec.counts.views),
         layouts: counts.layouts,
         laid_lines: counts.laid_lines,
+        redrawn: counts.redrawn,
         drawn_items: h.exec.frame().map(DrawList::items).map(<[_]>::len).sum(),
     }
 }
@@ -145,6 +164,14 @@ fn open_big_file(h: &mut Harness) {
     assert_eq!(rows, VISIBLE_ROWS);
 }
 
+/// Курсор мигает только в окне с фокусом.
+fn focus_window(h: &mut Harness) {
+    h.exec.window(WindowView {
+        focused: true,
+        ..window(WIDTH, HEIGHT)
+    });
+}
+
 /// Тянет левой кнопкой от `from` и сравнивает работу каждого движения с `limits`.
 fn drag(h: &mut Harness, start: Point, limits: &Limits) {
     h.exec.move_pointer(start);
@@ -170,6 +197,81 @@ fn letter_in_a_big_file_lays_out_no_more_than_the_visible_lines() {
             let work = work_of(h, |h| h.key(letter));
             assert_within_limits(&work, &TYPING);
         }
+    });
+}
+
+/// В два буфера по очереди рисуются изменения двух кадров, поэтому первые события не в счёт.
+#[test]
+fn caret_and_letter_redraw_only_their_rows() {
+    in_both_orders(&[], |h| {
+        focus_window(h);
+        open_big_file(h);
+        h.click(&h.text_area("big.txt"), 3, 2);
+        h.wait(3000);
+        for _ in 0..4 {
+            let work = work_of(h, |h| h.advance_and_wake(BLINK_INTERVAL));
+            assert_eq!(work.frames, 1);
+            assert_eq!(work.redrawn.len(), BLINK_PARTS, "{work:?}");
+            assert!(work.redrawn_rows() <= BLINK_ROWS, "{work:?}");
+        }
+        h.key("a");
+        h.key("b");
+        for letter in ["x", "y", "z"] {
+            let work = work_of(h, |h| h.key(letter));
+            assert!(work.redrawn.len() <= TYPING_PARTS, "{work:?}");
+            assert!(work.redrawn_rows() <= TYPING_ROWS, "{work:?}");
+        }
+    });
+}
+
+/// Под экраном настроек и поиском по проекту курсора не видно: кадров нет, пока ничего не
+/// происходит. В предпросмотре самого поиска он мигает.
+#[test]
+fn covered_caret_does_not_ask_for_frames() {
+    in_both_orders(&[("a.txt", "слово\n")], |h| {
+        focus_window(h);
+        h.open("a.txt", false);
+        for shortcut in ["Ctrl+Comma", "Ctrl+Shift+F"] {
+            h.key(shortcut);
+            h.settle();
+            h.wait(3000);
+            let work = work_of(h, |h| {
+                for _ in 0..3 {
+                    h.advance_and_wake(BLINK_INTERVAL);
+                }
+            });
+            assert_eq!(work.frames, 0, "{shortcut}");
+            h.key("Esc");
+            let work = work_of(h, |h| h.advance_and_wake(BLINK_INTERVAL));
+            assert_eq!(work.frames, 1, "после {shortcut}");
+        }
+    });
+}
+
+/// Окошко тянут поверх затемнённого кадра: рисуется место, откуда оно ушло и куда пришло, а не всё
+/// окно.
+#[test]
+fn dragged_settings_redraw_only_their_place() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        h.resize(1400.0, 900.0);
+        h.open("a.txt", false);
+        h.key("Ctrl+Comma");
+        let area = settings_area((1400, 900), 1.0);
+        let header = Point {
+            x: area.left as f64 + 100.0,
+            y: area.top as f64 + 10.0,
+        };
+        h.exec.move_pointer(header);
+        h.exec.press(header, Button::Left);
+        for step in 1..4 {
+            let x = header.x + 2.0 * f64::from(step);
+            let work = work_of(h, |h| h.exec.move_pointer(Point { x, ..header }));
+            let [part] = work.redrawn[..] else {
+                panic!("{work:?}");
+            };
+            assert!(part.width < area.width + SHADOW_MARGIN, "{part:?}");
+        }
+        h.exec.release(header, Button::Left);
     });
 }
 

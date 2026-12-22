@@ -4,23 +4,29 @@
 use super::*;
 
 impl Texts {
-    /// Виден ли в `now` мигающий курсор текста `open_text` и когда это сменится. В окне без фокуса
-    /// курсор не мигает - `None`. Мигание начинается заново, когда сменился курсор, видимые строки
-    /// или показанный текст.
+    /// Виден ли в `now` курсор текста `open_text` и когда это сменится. В окне без фокуса он не
+    /// мигает, а под окошком, которое закрывает текст, гаснет и больше не зажигается. Мигание
+    /// начинается заново, когда сменился курсор, видимые строки или показанный текст.
     pub(super) fn blink(
         &self,
         open_text: &OpenText,
         now: Instant,
         views: &ViewReader,
-    ) -> Option<(bool, Instant)> {
-        let is_focused = views.read::<Window>(&())?.focused;
-        let start = self
-            .blink_start
-            .max(open_text.scroll_end_time())
-            .filter(|_| is_focused)?;
+    ) -> (bool, Option<Instant>) {
+        let is_focused = (views.read::<Window>(&())).is_some_and(|window| window.focused);
+        let start = self.blink_start.max(open_text.scroll_end_time());
+        let Some(start) = start.filter(|_| is_focused) else {
+            return (true, None);
+        };
         let elapsed = now.saturating_duration_since(start);
+        if elapsed >= BLINK_INTERVAL && is_covered(views) {
+            return (false, None);
+        }
 
-        Some((is_caret_visible(is_focused, elapsed), start + turn(elapsed)))
+        (
+            is_caret_visible(is_focused, elapsed),
+            Some(start + turn(elapsed)),
+        )
     }
 
     /// Строки текста `path`, видимые целиком.
