@@ -3,6 +3,7 @@
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentCall, ComponentId, input::Button},
+    history::msg::MAX_LOCATIONS,
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
         view::Caret,
@@ -303,14 +304,14 @@ fn history_outlives_its_panic() {
 
 #[test]
 fn history_remembers_a_hundred_places() {
-    let text = "x\n".repeat(150);
+    let text = "x\n".repeat(MAX_LOCATIONS + 50);
     in_both_orders(&[("a.txt", &text)], |h| {
         h.open("a.txt", false);
-        for line in 1..=120 {
+        for line in 1..=MAX_LOCATIONS + 20 {
             jump(h, "a.txt", line);
         }
         let way = way(h);
-        assert_eq!(way.len(), 100);
+        assert_eq!(way.len(), MAX_LOCATIONS);
         assert_eq!(way.last(), Some(&at("a.txt", 20)));
     });
 }

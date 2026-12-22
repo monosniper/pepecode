@@ -25,14 +25,14 @@ use crate::{
 };
 
 /// Наибольшее время между нажатиями двойного щелчка.
-const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(400);
+pub(crate) const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(400);
 
 /// Путь при масштабе 1, после которого нажатое перетаскивают.
-const DRAG_THRESHOLD: f64 = 5.0;
+pub(crate) const DRAG_THRESHOLD: f64 = 5.0;
 
 /// Шаг автопрокрутки и наибольший промежуток между шагами, который в ней считается.
-const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(16);
-const AUTOSCROLL_MAX_STEP: Duration = Duration::from_millis(50);
+pub(crate) const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(16);
+pub(crate) const AUTOSCROLL_MAX_STEP: Duration = Duration::from_millis(50);
 
 /// Захват указателя нажатой областью.
 struct CapturedPointer {

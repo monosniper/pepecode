@@ -21,8 +21,9 @@ use pepe_ui::{
 };
 use title::TitleBar;
 use view::{
-    Favicon, FaviconView, PANE_CORNERS, RESIZE_BORDER, Split, SplitView, TOOLTIP,
-    WINDOW_BACKGROUND, WindowLayout, WindowLayoutView,
+    DEFAULT_LEFT_SHARE, DEFAULT_PANEL_WIDTH, Favicon, FaviconView, MIN_LEFT_SHARE, MIN_PANEL_WIDTH,
+    PANE_CORNERS, RESIZE_BORDER, RESIZE_BORDER_WIDTH, Split, SplitView, TOOLTIP, WINDOW_BACKGROUND,
+    WindowLayout, WindowLayoutView,
 };
 
 use crate::exec::{
@@ -49,18 +50,6 @@ use geometry::{
     DIVIDERS, areas_around_panes, pages, project_menu_point, project_name, resize_direction_at,
     title_bar,
 };
-
-/// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
-/// наименьшая.
-const DEFAULT_PANEL_WIDTH: f32 = 272.0;
-const MIN_PANEL_WIDTH: f32 = 120.0;
-
-/// Доля левой панели редактора после двойного щелчка по границе и ближайшая к краю.
-const DEFAULT_LEFT_SHARE: f32 = 0.5;
-const MIN_LEFT_SHARE: f32 = 0.15;
-
-/// Ширина границы окна, за которую меняют его размер.
-const RESIZE_BORDER_WIDTH: f32 = 5.0;
 
 /// Значок приложения.
 struct Icon(Arc<Picture>);

@@ -1,12 +1,19 @@
 //! Опубликованное серверов языка.
 
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use lsp_types::DocumentSymbolResponse;
 use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{diag::Problem, hints::breadcrumbs::Symbol, lsp::Program};
 
 use crate::exec::{SinglePublisher, ViewType};
+
+/// Пауза набора, после которой правка уходит серверу.
+pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(300);
 
 /// Замечания одного сервера: места нынешнего текста рядом с общими замечаниями.
 #[derive(Clone, Debug)]

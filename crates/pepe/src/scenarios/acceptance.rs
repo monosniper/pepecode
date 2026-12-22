@@ -7,9 +7,11 @@ use super::{
     probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
-    exec::view::AreaId,
-    exec::{ComponentCall, ComponentId},
-    servers::{msg::QuestionKind, view::Problems},
+    exec::{ComponentCall, ComponentId, PANIC_WINDOW, view::AreaId},
+    servers::{
+        msg::QuestionKind,
+        view::{Problems, TYPING_DELAY},
+    },
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")];
@@ -219,20 +221,20 @@ fn server_dead_inside_the_pause_refuses_the_waiting() {
         h.key("x");
         h.servers_die();
         h.settle();
-        h.wait(1_000);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         let answers = h.see::<ObserverLog>(&()).map(|it| it.answers.clone());
         assert_eq!(answers.unwrap_or_default().last(), Some(&None));
     });
 }
 
-/// Паника раз в минуту - не несколько паник подряд.
+/// Паника раз в `PANIC_WINDOW` - не несколько паник подряд.
 #[test]
 fn rare_panics_are_not_a_series() {
     in_both_orders(FILES, |h| {
         edited(h);
         for _ in 0..5 {
-            h.wait(60_000);
+            h.advance_and_wake(PANIC_WINDOW);
             h.settle();
             h.panic_at(ComponentId::Hints, ComponentCall::OnEvent, 0);
             h.key("Esc");

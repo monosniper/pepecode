@@ -291,8 +291,9 @@ mod tests {
 
     #[test]
     fn long_line_keeps_a_window_around_the_match() {
-        let source = format!("  {}needle{}", "а".repeat(500), "б".repeat(500));
-        let line = found(PathBuf::from("a"), "a".into(), 0, &source, 502, 6);
+        let long = CONTEXT_CHARS + 1;
+        let source = format!("  {}needle{}", "а".repeat(long), "б".repeat(long));
+        let line = found(PathBuf::from("a"), "a".into(), 0, &source, 2 + long, 6);
         let shown: Vec<char> = line.text.chars().collect();
         let (start, end) = line.found;
         assert_eq!(shown[start..end].iter().collect::<String>(), "needle");

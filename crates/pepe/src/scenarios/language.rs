@@ -6,12 +6,13 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use pepe_core::TextPosition;
 use pepe_lib::{
     config::settings::{Check, Settings},
-    diag::{Code, Problem},
+    diag::{Code, Problem, checks::EDIT_PAUSE},
     lsp,
 };
 use pepe_ui::{
@@ -143,37 +144,37 @@ fn each_edited_file_is_checked_after_its_own_pause() {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.open("a.txt", false);
-        h.wait(1000);
+        h.advance_and_wake(EDIT_PAUSE);
         h.settle();
         let before = h.inspected();
         assert_eq!((checked(h, "a.rs"), checked(h, "b.rs")), (vec![], vec![0]));
         h.type_in("x");
-        h.wait(2000);
+        h.advance_and_wake(EDIT_PAUSE * 2);
         h.settle();
         assert_eq!(h.inspected(), before, "a.txt не проверяется");
         h.open("a.rs", false);
         h.key("Ctrl+Home");
         h.type_in("// TODO\n");
-        h.wait(400);
+        h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
         h.open("b.rs", false);
         h.key("Ctrl+Home");
         h.key("Enter");
         h.key("Up");
         h.type_in("TODO");
-        h.wait(400);
+        h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
         assert_eq!(h.inspected(), before + 1, "срок a.rs не отодвинут");
         assert_eq!(checked(h, "a.rs"), [0]);
         assert_eq!(checked(h, "b.rs"), [1], "b.rs ещё не проверен");
-        h.wait(399);
+        h.advance_and_wake(EDIT_PAUSE / 2 - Duration::from_millis(1));
         h.settle();
         assert_eq!(h.inspected(), before + 1);
         h.wait(1);
         h.settle();
         assert_eq!(h.inspected(), before + 2);
         assert_eq!(checked(h, "b.rs"), [0, 1]);
-        h.wait(2000);
+        h.advance_and_wake(EDIT_PAUSE * 2);
         h.settle();
         assert_eq!(h.inspected(), before + 2, "сроков больше нет");
     });

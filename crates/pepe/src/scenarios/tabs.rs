@@ -5,7 +5,7 @@ use pepe_lib::editor::tabs::tab_row;
 use pepe_ui::{
     draw::{
         Face, FontDatabase, Item,
-        parts::{Tone, tab_row_top, tab_width},
+        parts::{TAB_ROWS, Tone, tab_row_top, tab_width},
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -15,13 +15,13 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        input::{Button, CursorIcon, HitSpot},
+        input::{Button, CursorIcon, DRAG_THRESHOLD, HitSpot, TOOLTIP_DELAY},
         place_of,
         view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip},
     },
     layout::{
         msg::LayoutMsg,
-        view::{PANE_CORNERS, Split, WindowLayout},
+        view::{DEFAULT_PANEL_WIDTH, MIN_LEFT_SHARE, PANE_CORNERS, Split, WindowLayout},
     },
     panes::view::{PaneRects, Tabs, tab_bar_area},
     popup::view::{OpenMenu, OpenMenuView},
@@ -139,7 +139,7 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
             Some(&None),
             "подсказка - после паузы"
         );
-        h.wait(600);
+        h.advance_and_wake(TOOLTIP_DELAY);
         let tip = h.see::<Tooltip>(&()).cloned().flatten().unwrap();
         assert_eq!(
             tip.text,
@@ -148,7 +148,7 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
         // У крестика её нет.
         let at = cross(h, "a.txt");
         h.exec.move_pointer(at);
-        h.wait(600);
+        h.advance_and_wake(TOOLTIP_DELAY);
         assert_eq!(h.see::<Tooltip>(&()), Some(&None));
         let views = h.exec.views();
         let hovered = views.hovered_spot(&tab_bar_area(false));
@@ -222,7 +222,11 @@ fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
         let one = height(h);
         opened(h, &MANY[1..]);
         let tall = height(h);
-        assert_eq!(tall - one, 60.0, "рядов на экране - три");
+        assert_eq!(
+            tall - one,
+            (TAB_ROWS - 1) as f64 * 30.0,
+            "рядов на экране - три"
+        );
         assert_eq!(place(h, &h.text_area(MANY[17])).y, 38.0 + tall + 6.0);
         // Показанная - последняя, её ряд виден.
         let last = tops(h)[0];
@@ -301,7 +305,10 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let (a, b) = (h.tab("a.txt"), h.tab("b.txt"));
         // Ближе порога - не перетаскивание.
-        let near = Point { x: b.x + 4.0, ..b };
+        let near = Point {
+            x: b.x + DRAG_THRESHOLD - 1.0,
+            ..b
+        };
         drag_tab(h, "b.txt", near);
         assert!(!h.visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
@@ -669,7 +676,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
             .collect();
         assert_eq!(words, [format!("{left} px"), t(UiText::SplitEven).into()]);
         assert_eq!(place(h, &h.text_area("a.txt")).width, left as f64);
-        for (x, limit) in [(0.0, 0.15), (800.0, 0.85)] {
+        for (x, limit) in [(0.0, MIN_LEFT_SHARE), (800.0, 1.0 - MIN_LEFT_SHARE)] {
             h.exec.move_pointer(Point { x, ..at });
             assert_eq!(share(h), limit);
         }
@@ -688,7 +695,10 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
         opened(h, &["a.txt"]);
         let rooms = |h: &Harness| *h.see::<WindowLayout>(&()).unwrap();
         let before = rooms(h);
-        assert_eq!((before.panel.width, before.collapsed_panel.width), (272, 0));
+        assert_eq!(
+            (before.panel.width, before.collapsed_panel.width),
+            (DEFAULT_PANEL_WIDTH as usize, 0)
+        );
         h.exec.send(LayoutMsg::ExpandPanel);
         assert_eq!(rooms(h), before, "показанная показана");
         h.exec.send(LayoutMsg::TogglePanel);

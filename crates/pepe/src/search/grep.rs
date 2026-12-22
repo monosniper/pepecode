@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use pepe_core::{FileEncoding, SearchFlags, TextPosition};
@@ -24,6 +24,7 @@ use super::{
     line::{SearchLine, SearchMode},
     msg::SearchMsg,
     paint,
+    view::TYPING_DELAY,
 };
 use crate::{
     exec::{
@@ -51,9 +52,6 @@ const GREP: RequestSlot = RequestSlot::new("grep");
 
 /// Место запроса цветов файла.
 const TINT: &str = "tint";
-
-/// Пауза после набранной буквы: поиск начинается, когда набор затих.
-const TYPING_DELAY: Duration = Duration::from_millis(120);
 
 /// Поиск по проекту; закрытое окошко оставляет его следующему.
 #[derive(Default)]

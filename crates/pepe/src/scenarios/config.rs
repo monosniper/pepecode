@@ -4,7 +4,7 @@
 use std::fs;
 
 use pepe_lib::config::settings;
-use pepe_ui::draw::parts::Tone;
+use pepe_ui::draw::{FONT_SIZE, parts::Tone};
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
@@ -59,11 +59,11 @@ fn code_size_reset_is_stored_in_the_file() {
         h.key("Ctrl+0");
         h.settle();
         let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
-        assert_eq!(now, 13.0);
+        assert_eq!(now, FONT_SIZE);
         h.work();
         let text = on_file(h);
         assert!(text.contains("theme = forest"), "{text}");
-        assert_eq!(settings::parse(&text).0.code_size, Some(13.0));
+        assert_eq!(settings::parse(&text).0.code_size, Some(FONT_SIZE));
         assert_eq!(h.indicator(), "");
         // Ответ записи применён: тема из файла.
         assert_eq!(theme(h), "forest");

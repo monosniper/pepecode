@@ -9,7 +9,7 @@ pub mod rows;
 pub mod scan;
 
 /// Наибольшее число найденных строк в списке.
-const LINES: usize = 1000;
+pub const LINES: usize = 1000;
 
 /// Сколько символов строки вокруг найденного остаётся в списке.
 const CONTEXT_CHARS: usize = 200;

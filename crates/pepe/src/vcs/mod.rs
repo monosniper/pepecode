@@ -14,13 +14,12 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::git::Blames};
 use pepe_ui::draw::{DrawList, UiStyle, parts::Painter};
 
-use crate::files::view::{FileDecorations, FileDecorationsView};
 use crate::{
     disk::msg::DiskEvent,
     exec::{
@@ -34,7 +33,7 @@ use crate::{
         views_from_state,
         work::{Answer, RequestSlot, Subscription},
     },
-    files::view::{PanelList, PanelTab, PanelTabView},
+    files::view::{FileDecorations, FileDecorationsView, PanelList, PanelTab, PanelTabView},
     layout::view::WindowLayout,
     panes::view::{ShownFiles, text_area},
     status::view::StatusInput,
@@ -47,11 +46,10 @@ use link::{REVIEW_LINK_AREA, ReviewLinkLine};
 use msg::{LocalBranches, VcsMsg};
 use steps::{CurrentStep, STEPS_AREA};
 use view::{
-    BlameColumn, BlameColumnView, BranchLabel, BranchLabelView, ReviewStep, blame_column_width,
+    AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
+    BranchLabelView, DIVIDER_GRAB_WIDTH, ReviewStep, STATUS_DELAY, blame_column_width,
 };
 
-/// Изменения подряд за это время - один вопрос о состояниях файлов.
-const STATUS_DELAY: Duration = Duration::from_millis(300);
 const STATUS_DEADLINE: &str = "состояния файлов";
 const SCROLL_DEADLINE: &str = "движение списка";
 const STEPS_DEADLINE: &str = "кадр шага подготовки";
@@ -172,14 +170,6 @@ impl ComputeView<FileDecorations> for FileDecorationsView {
         self.clone()
     }
 }
-
-/// Ширина колонки авторов при масштабе 1 и пределы, в которых её тянут.
-const AUTHORS_WIDTH: f32 = 160.0;
-const AUTHORS_MIN: f32 = 80.0;
-const AUTHORS_MAX: f32 = 600.0;
-/// Место перетаскивания при масштабе 1 - по столько по обе стороны правого края колонки: половина
-/// зазора между страницами панелей. Место колонки берёт и его половину над текстом.
-const DIVIDER_GRAB_WIDTH: f32 = 3.0;
 
 /// Колонка авторов строк показанного текста: её ширина при масштабе 1.
 struct BlameColumnState(f32);

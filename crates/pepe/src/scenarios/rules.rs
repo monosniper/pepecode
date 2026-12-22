@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
-    disk::{msg::Overwrite, view::PendingWrite},
+    disk::{
+        msg::Overwrite,
+        view::{OWN_CHANGE_PERIOD, PendingWrite},
+    },
     exec::{
         ComponentCall, ComponentId, MAX_STEPS, Reply,
         input::{Action, Button, HitSpot, KeyAction},
@@ -22,8 +25,7 @@ use crate::{
         msg::{Anchor, PopupAnswer, PopupMsg},
         view::Dialog,
     },
-    search::view::INPUT_LINE,
-    search::view::Prompt,
+    search::view::{INPUT_LINE, Prompt},
     servers::{msg::QuestionKind, view::Problems},
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -110,7 +112,7 @@ fn own_write_is_own_after_the_reset_of_disk() {
         h.watched(&["a.rs"]);
         h.settle();
         assert_eq!((h.questions(), note(h).changes), (0, before));
-        h.wait(2_000);
+        h.advance_and_wake(OWN_CHANGE_PERIOD);
         h.watched(&["a.rs"]);
         h.settle();
         assert_eq!(note(h).changes, before + 1, "со временем - чужая");
@@ -477,7 +479,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "a");
-        h.wait(3_000);
+        h.advance_and_wake(OWN_CHANGE_PERIOD);
         std::thread::sleep(std::time::Duration::from_millis(20));
         h.change_on_disk("a.rs", "a");
         h.key("Ctrl+Z");
@@ -492,7 +494,7 @@ fn own_write_returned_after_a_foreign_one_is_read() {
         edited(h);
         h.key("Ctrl+S");
         h.settle();
-        h.wait(3_000);
+        h.advance_and_wake(OWN_CHANGE_PERIOD);
         h.change_on_disk("a.rs", "чужое\n");
         assert_eq!(h.text("a.rs"), "чужое\n");
         h.change_on_disk("a.rs", "xalpha\n");
@@ -1663,7 +1665,7 @@ fn slow_write_is_not_a_foreign_change() {
         h.key("Esc");
         h.key("Ctrl+S");
         let written = h.run_works();
-        h.wait(3_000);
+        h.advance_and_wake(OWN_CHANGE_PERIOD);
         h.finish(written);
         h.watched(&["a.rs"]);
         h.settle();

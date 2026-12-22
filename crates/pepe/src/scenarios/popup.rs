@@ -2,7 +2,7 @@
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
-    draw::parts::Focus,
+    draw::parts::{Focus, POPUP_ROWS},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -14,7 +14,7 @@ use super::{
 use crate::{
     exec::{
         ComponentId, Reply,
-        input::{Action, Button, CursorIcon, HitSpot, TooltipText},
+        input::{Action, Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot, TooltipText},
         view::{AreaId, AreaKey, OpenCause, Point, Rect, Tooltip},
     },
     panes::view::text_area,
@@ -258,7 +258,7 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         assert_eq!(place(h), left, "отпущено");
         assert_ne!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         // Двойное нажатие возвращает посреди окна.
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         let head = at(left.x + 150.0, left.y + 8.0);
         h.exec.press(head, Button::Left);
         h.exec.release(head, Button::Left);
@@ -266,7 +266,7 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         assert_eq!(place(h), middle);
         h.exec.release(head, Button::Left);
         // Закрыто посреди перетаскивания: следующее - на своём месте и за указателем не тянется.
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         let head = at(middle.x + 150.0, middle.y + 8.0);
         h.exec.press(head, Button::Left);
         h.exec.move_pointer(at(head.x + 40.0, head.y));
@@ -388,15 +388,16 @@ fn menu_opens_at_the_checked_row_and_steps_stop_at_the_edges() {
     in_both_orders(ONE, |h| {
         let mut items: Vec<Item> = (0..40).map(|at| item(&format!("строка {at}"))).collect();
         items[20].icon = Some(ItemIcon::Check);
+        let page = POPUP_ROWS as f64;
         ask_menu(h, items);
-        assert_eq!((menu(h).selected, menu(h).top), (20, 6.0), "видна");
+        assert_eq!((menu(h).selected, menu(h).top), (20, 21.0 - page), "видна");
         h.key("End");
         h.key("Down");
-        assert_eq!((menu(h).selected, menu(h).top), (39, 25.0));
+        assert_eq!((menu(h).selected, menu(h).top), (39, 40.0 - page));
         h.key("Home");
         h.key("Up");
         h.key("PageDown");
-        assert_eq!((menu(h).selected, menu(h).top), (15, 1.0));
+        assert_eq!((menu(h).selected, menu(h).top), (POPUP_ROWS, 1.0));
         // Колесо листает, выбора не двигая, и нажимается то, что нарисовано.
         let over = h.label(&MENU, "строка 5");
         h.wheel(over, 2.0);
@@ -406,7 +407,7 @@ fn menu_opens_at_the_checked_row_and_steps_stop_at_the_edges() {
         assert!(h.exec.is_animating());
         h.wait(2000);
         assert!(!h.exec.is_animating());
-        assert_eq!((menu(h).selected, menu(h).top), (15, 7.0));
+        assert_eq!((menu(h).selected, menu(h).top), (POPUP_ROWS, 7.0));
         h.click_label(&MENU, "строка 8");
         assert_eq!(last(h), item_answer(8, false));
     });

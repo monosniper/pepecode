@@ -4,9 +4,7 @@ use std::{collections::VecDeque, sync::Arc};
 
 use pepe_core::TextChange;
 
-const CHUNK_SIZE: usize = 64;
-/// Кусков; вместе - столько же правок, сколько помнит буфер.
-const MAX_CHUNKS: usize = 64;
+use super::view::{CHUNK_SIZE, MAX_CHUNKS};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct EditJournal {
@@ -82,8 +80,9 @@ mod tests {
             utf16: 0,
             chars: 0,
         };
+        let last = 2 * (CHUNK_SIZE * MAX_CHUNKS) as u64;
         let mut journal = EditJournal::new(0);
-        for from in 0..10_000 {
+        for from in 0..last {
             let change = TextChange {
                 from,
                 start: spot,
@@ -92,11 +91,11 @@ mod tests {
             };
             journal.push([change].into_iter(), from + 1);
         }
-        assert_eq!(journal.changes_since(10_000).map(|it| it.len()), Some(0));
-        let since = journal.changes_since(9_900).unwrap();
+        assert_eq!(journal.changes_since(last).map(|it| it.len()), Some(0));
+        let since = journal.changes_since(last - 100).unwrap();
         assert_eq!(
             (since.len(), since[0].from, since[99].from),
-            (100, 9_900, 9_999)
+            (100, last - 100, last - 1)
         );
         assert!(journal.changes_since(10).is_none());
     }

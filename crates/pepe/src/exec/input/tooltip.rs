@@ -6,7 +6,7 @@ use super::{HitSpot, TooltipText};
 use crate::exec::view::AreaKey;
 
 /// Сколько указатель стоит на месте до подсказки-строки.
-const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
 type AreaSpot = (AreaKey, HitSpot);
 

@@ -25,7 +25,10 @@ use crate::{
     status::view::Notice,
     system::{PreparedReview, ReviewTarget},
     texts::view::{Caret, Decorations},
-    vcs::msg::VcsMsg,
+    vcs::{
+        msg::VcsMsg,
+        view::{AUTHORS_MIN, AUTHORS_WIDTH, DIVIDER_GRAB_WIDTH, STATUS_DELAY},
+    },
 };
 
 /// Поддельной git: настоящая программа в каталоге сценария, просмотр и окна - записью.
@@ -160,7 +163,7 @@ fn names_of_tabs_take_the_colour_of_their_state() {
             h.open(name, false);
         }
         h.focus_window(true);
-        h.wait(400);
+        h.advance_and_wake(STATUS_DELAY);
         h.work();
         let theme = &DEFAULT_STYLE.theme;
         let tabs = tab_bar_area(false);
@@ -268,7 +271,7 @@ fn a_saved_text_asks_git_again() {
         h.key("x");
         h.key("Ctrl+S");
         h.settle();
-        h.wait(400);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         assert_eq!(note(h, "a.txt"), None, "строка не записана в git");
         let tabs = tab_bar_area(false);
@@ -282,14 +285,14 @@ fn a_change_inside_git_asks_the_states_again() {
         std::fs::write(h.path("b.txt"), "правлен\n").unwrap();
         h.open("b.txt", false);
         h.focus_window(true);
-        h.wait(400);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let tabs = tab_bar_area(false);
         assert_eq!(color(h, &tabs, "b.txt"), Some(DEFAULT_STYLE.theme.modified));
         git(h, &["commit", "-q", "-am", "второй"]);
         h.watched(&[".git/index"]);
         h.settle();
-        h.wait(400);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         assert_ne!(color(h, &tabs, "b.txt"), Some(DEFAULT_STYLE.theme.modified));
     });
@@ -301,7 +304,7 @@ fn folders_with_changes_inside_are_painted_in_the_tree() {
     both_repo(files, |h| {
         std::fs::write(h.path("src/x.txt"), "y\n").unwrap();
         h.focus_window(true);
-        h.wait(400);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let theme = &DEFAULT_STYLE.theme;
         assert_eq!(color(h, &TREE, "src"), Some(theme.modified));
@@ -455,7 +458,11 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         let before = left(h).unwrap();
         h.key("Ctrl+Alt+A");
         h.work();
-        assert_eq!(left(h).unwrap() - before, 160.0, "текст подвинут колонкой");
+        assert_eq!(
+            left(h).unwrap() - before,
+            f64::from(AUTHORS_WIDTH),
+            "текст подвинут колонкой"
+        );
         let column = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
@@ -474,7 +481,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             "над текстом колонка не рисуется: {rights:?} {text_left}"
         );
         let edge = place_of(&h.exec, &column).unwrap();
-        // Место перетаскивания - и над текстом, на 3 точки правее края колонки.
+        // Место перетаскивания - и над текстом, на `DIVIDER_GRAB_WIDTH` правее края колонки.
         let divider = Point {
             x: left(h).unwrap() + 2.0,
             y: edge.y + 10.0,
@@ -486,9 +493,10 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         };
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
-        assert_eq!(left(h).unwrap() - before, 212.0, "колонку дотянули");
+        let wide = f64::from(AUTHORS_WIDTH) + 52.0;
+        assert_eq!(left(h).unwrap() - before, wide, "колонку дотянули");
         let outside = Point {
-            x: left(h).unwrap() + 4.0,
+            x: left(h).unwrap() + f64::from(DIVIDER_GRAB_WIDTH) + 1.0,
             ..divider
         };
         h.exec.press(outside, Button::Left);
@@ -497,9 +505,13 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             ..outside
         });
         h.exec.release(outside, Button::Left);
-        assert_eq!(left(h).unwrap() - before, 212.0, "дальше 3 точек - текст");
+        assert_eq!(
+            left(h).unwrap() - before,
+            wide,
+            "дальше места перетаскивания - текст"
+        );
         let divider = Point {
-            x: left(h).unwrap() - 3.0,
+            x: left(h).unwrap() - f64::from(DIVIDER_GRAB_WIDTH),
             ..divider
         };
         h.exec.press(divider, Button::Left);
@@ -509,7 +521,11 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         };
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
-        assert_eq!(left(h).unwrap() - before, 80.0, "не уже предела");
+        assert_eq!(
+            left(h).unwrap() - before,
+            f64::from(AUTHORS_MIN),
+            "не уже предела"
+        );
         h.key("Ctrl+Alt+A");
         assert_eq!(left(h).unwrap(), before, "колонки нет");
         assert!(words(h, &column).is_empty());

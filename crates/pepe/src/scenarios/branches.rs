@@ -21,7 +21,7 @@ use crate::{
     layout::view::WINDOW_BACKGROUND,
     status::view::{STATUS_AREA, StatusInput},
     texts::view::Decorations,
-    vcs::view::ReviewStep,
+    vcs::view::{ReviewStep, SPINNER_INTERVAL},
 };
 
 const INPUT_AREA: AreaKey = AreaKey {
@@ -311,7 +311,7 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         let second = steps(h);
         assert_eq!(step(&second, 0), format!("+ {}", STEPS[0]), "{second:?}");
         assert_eq!(step(&second, 1), format!("| {}…", STEPS[1]), "{second:?}");
-        h.wait(130);
+        h.advance_and_wake(SPINNER_INTERVAL);
         assert_eq!(
             step(&steps(h), 1),
             format!("/ {}…", STEPS[1]),

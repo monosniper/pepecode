@@ -430,12 +430,13 @@ mod tests {
 
     #[test]
     fn code_size_steps_by_a_point_within_limits() {
+        let (min, max) = (*FONT_SIZES.start(), *FONT_SIZES.end());
         assert_eq!(code_size(13.0, 1), 14.0);
         assert_eq!(code_size(13.0, -1), 12.0);
         assert_eq!(code_size(12.7, 1), 14.0);
-        assert_eq!(code_size(8.0, -1), 8.0);
-        assert_eq!(code_size(40.0, 3), 40.0);
-        assert_eq!(code_size(39.0, 5), 40.0);
+        assert_eq!(code_size(min, -1), min);
+        assert_eq!(code_size(max, 3), max);
+        assert_eq!(code_size(max - 1.0, 5), max);
     }
 
     #[test]
@@ -625,7 +626,11 @@ mod tests {
             problems,
             [
                 "настройки, строка 1: нет темы \"neon\"",
-                "настройки, строка 2: размер шрифта \"99\" не число от 8 до 40",
+                &format!(
+                    "настройки, строка 2: размер шрифта \"99\" не число от {} до {}",
+                    FONT_SIZES.start(),
+                    FONT_SIZES.end()
+                ),
                 "настройки, строка 3: нет настройки \"wat\"",
                 "настройки, строка 4: нет знака равенства",
                 "настройки, строка 5: нет цвета \"nose\"",

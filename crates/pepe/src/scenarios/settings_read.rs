@@ -22,9 +22,12 @@ use crate::{
         ComponentId,
         input::{Button, HitSpot},
         view::{AreaId, AreaKey, Point, PointerTarget},
+        work::CacheableAnswer,
     },
     popup::view::OpenMenu,
+    search::view::TYPING_DELAY,
     settings_screen::view::SCREEN,
+    system::ProjectMatches,
     texts::{
         msg::{OpenParams, TextsMsg},
         view::Text,
@@ -375,7 +378,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
 /// дольше всех не искали.
 #[test]
 fn answers_over_the_limit_push_out_the_longest_unused() {
-    const LIMIT: usize = 32;
+    const LIMIT: usize = ProjectMatches::CACHE_LIMIT;
     let names: Vec<String> = (0..=LIMIT).map(|at| format!("f{at}.txt")).collect();
     let texts: Vec<String> = (0..=LIMIT)
         .map(|at| format!("q{at}z\n").repeat(at + 1))
@@ -393,7 +396,7 @@ fn answers_over_the_limit_push_out_the_longest_unused() {
         let typed = |h: &mut Harness, at: usize| {
             h.key("Ctrl+A");
             h.type_in(&format!("q{at}z"));
-            h.wait(120);
+            h.advance_and_wake(TYPING_DELAY);
             count(h)
         };
         let mut found = Vec::new();

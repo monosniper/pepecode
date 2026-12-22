@@ -5,6 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_lib::editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME};
+
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, ViewId, work::WorkQueue},
@@ -142,8 +144,8 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
             .line;
         assert!(0 < line && line < 9, "{line}");
         // Нажатие остановило плавную прокрутку, полоса прокрутки исчезла - ждать нечего.
-        h.wait(1000);
-        h.wait(200);
+        h.advance_and_wake(BAR_VISIBLE_TIME);
+        h.advance_and_wake(BAR_FADE);
         assert!(
             h.exec
                 .sleep_until_except(Some(crate::exec::ComponentId::Session))

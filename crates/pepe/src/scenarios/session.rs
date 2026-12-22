@@ -11,7 +11,7 @@ use pepe_lib::session::{
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, view::Project},
-    session::msg::SessionMsg,
+    session::{msg::SessionMsg, view::SAVE_INTERVAL},
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -37,7 +37,7 @@ fn session(h: &Harness) -> Option<String> {
 
 /// Срок записи после действия прошёл.
 fn due(h: &mut Harness) {
-    h.wait(2000);
+    h.advance_and_wake(SAVE_INTERVAL);
     h.settle();
 }
 
@@ -55,10 +55,10 @@ fn session_is_written_on_its_deadline_after_an_action() {
         h.open("a.rs", false);
         h.key("Right");
         h.settle();
-        h.wait(1900);
+        h.advance_and_wake(SAVE_INTERVAL - Duration::from_millis(1));
         h.settle();
         assert_eq!(session(h), None, "срок ещё не пришёл");
-        h.wait(100);
+        h.advance_and_wake(Duration::from_millis(1));
         h.settle();
         let text = session(h).expect("сеанс записан");
         let a = h.path("a.rs").display().to_string();

@@ -10,7 +10,7 @@ pub mod view;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use choose::recent;
@@ -35,7 +35,10 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 use storage::AfterSave;
-use view::{ClosedFileState, RecentProjects, RecentProjectsView, WELCOME};
+use view::{
+    ClosedFileState, MAX_REMEMBERED_FILES, RecentProjects, RecentProjectsView, SAVE_INTERVAL,
+    WELCOME,
+};
 
 use crate::{
     disk::msg::DiskEvent,
@@ -76,11 +79,6 @@ use crate::{
     },
     unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
 };
-
-/// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
-const SAVE_INTERVAL: Duration = Duration::from_secs(2);
-/// Сколько закрытых файлов проекта помнят своё место.
-const MAX_REMEMBERED_FILES: usize = 500;
 
 const LEAVE: RequestSlot = RequestSlot::new("leave");
 /// Места работ; их слова в итогах записей - `scenarios::replay::SESSION`.

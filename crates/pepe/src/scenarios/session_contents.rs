@@ -24,7 +24,7 @@ use crate::{
     },
     layout::view::Split,
     popup::view::OpenMenu,
-    session::view::{RecentProjects, WELCOME},
+    session::view::{MAX_REMEMBERED_FILES, RecentProjects, SAVE_INTERVAL, WELCOME},
     texts::view::{Caret, Text, Viewport},
 };
 
@@ -43,7 +43,7 @@ fn session(h: &Harness) -> Option<String> {
 
 /// Срок записи после действия прошёл.
 fn due(h: &mut Harness) {
-    h.wait(2000);
+    h.advance_and_wake(SAVE_INTERVAL);
     h.settle();
 }
 
@@ -67,14 +67,16 @@ fn numbered(count: usize, line: impl Fn(usize) -> String) -> String {
     (0..count).map(|at| format!("{}\n", line(at))).collect()
 }
 
-/// Места закрытых файлов - не больше 500: самые давние, прочитанные из сеанса, забыты первыми;
-/// строка места с мусором не читается и не мешает остальным.
+/// Места закрытых файлов - не больше `MAX_REMEMBERED_FILES`: самые давние, прочитанные из сеанса,
+/// забыты первыми; строка места с мусором не читается и не мешает остальным.
 #[test]
 fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
     let text = "строка 1\nстрока 2\n";
     for reversed in [false, true] {
         let mut h = Harness::not_started(&[("a.txt", text)], reversed);
-        let mut kept = numbered(500, |at| format!("place 0.0-1.2;0.0;0;0; <проект>/f{at}"));
+        let mut kept = numbered(MAX_REMEMBERED_FILES, |at| {
+            format!("place 0.0-1.2;0.0;0;0; <проект>/f{at}")
+        });
         kept.push_str("place мусор <проект>/x\n");
         write_session(&h, &kept);
         h.exec.start();
@@ -91,10 +93,10 @@ fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
         let written = session(&h).expect("сеанс записан");
         let kept = file_view_states(written.as_bytes());
         let has = |name: &str| kept.iter().any(|(path, _)| *path == h.path(name));
-        assert_eq!(kept.len(), 500);
+        assert_eq!(kept.len(), MAX_REMEMBERED_FILES);
         assert!(has("a.txt"), "место закрытого");
         assert!(!has("f0"), "самое давнее из сеанса");
-        assert!(has("f1") && has("f499"));
+        assert!(has("f1") && has(&format!("f{}", MAX_REMEMBERED_FILES - 1)));
         assert!(!has("x"));
     }
 }

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use pepe_lib::session::file_view_states::FileViewState;
 
@@ -6,6 +6,11 @@ use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
     view::{AreaId, AreaKey},
 };
+
+/// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
+pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+/// Сколько закрытых файлов проекта помнят своё место.
+pub(crate) const MAX_REMEMBERED_FILES: usize = 500;
 
 /// Стартовый экран: на месте редактора, пока нет ни проекта, ни открытых файлов.
 pub const WELCOME: AreaKey = AreaKey {

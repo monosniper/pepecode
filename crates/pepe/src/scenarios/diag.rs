@@ -1,8 +1,15 @@
 //! Замечания, проверки, исправления: замечания серверов и своих проверок у текста и у имён,
 //! подсказка замечания под указателем, отметки у полосы, очередь проверок, Alt+Enter.
 
+use std::time::Duration;
+
 use pepe_core::TextPosition;
-use pepe_lib::{config::settings::Check, diag::Problem, lsp};
+use pepe_lib::{
+    config::settings::Check,
+    diag::{Problem, checks::EDIT_PAUSE},
+    editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME},
+    lsp,
+};
 use pepe_ui::{
     draw::{Item, TextDecorations},
     text::{UiText, t},
@@ -107,7 +114,7 @@ fn checking(h: &mut Harness, whole: bool) {
 
 /// Набор затих, проверка прошла.
 fn checks_off(h: &mut Harness) {
-    h.wait(1000);
+    h.advance_and_wake(EDIT_PAUSE);
     h.settle();
 }
 
@@ -196,7 +203,7 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         h.key("Ctrl+Home");
         h.type_in("// TODO");
         h.key("Enter");
-        h.wait(500);
+        h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
         assert_eq!(h.inspected(), 2, "набор не затих");
         checks_off(h);
@@ -218,7 +225,7 @@ fn checks_of_former_settings_are_dropped() {
         h.open("a.rs", false);
         h.key("Ctrl+Home");
         h.type_in("// TODO");
-        h.wait(1000);
+        h.advance_and_wake(EDIT_PAUSE);
         let done = h.run_works();
         // Новые проверки файлов `.rs` не берут.
         h.configure(|settings| {
@@ -282,13 +289,14 @@ fn lost_check_frees_the_queue() {
         h.open("b.rs", false);
         h.open("упадёт.rs", false);
         checks_off(h);
+        let step = Duration::from_millis(100);
         h.type_in("x");
-        h.wait(100);
+        h.advance_and_wake(step);
         h.open("b.rs", false);
         h.type_in("y");
         // Прогон `упадёт.rs` начат, `b.rs` ждёт его.
-        h.wait(750);
-        h.wait(100);
+        h.advance_and_wake(EDIT_PAUSE - step / 2);
+        h.advance_and_wake(step);
         h.settle();
         assert_eq!(flagged(h), [("b.rs".into(), false)]);
     });
@@ -534,7 +542,7 @@ fn reset_keeps_the_problems_and_the_queue() {
         checking(h, false);
         h.open("b.rs", false);
         h.type_in("x");
-        h.wait(1000);
+        h.advance_and_wake(EDIT_PAUSE);
         h.exec.panic_component(ComponentId::Diag);
         h.settle();
         assert_eq!(flagged(h), [("b.rs".into(), false)], "итог прогона дошёл");
@@ -602,9 +610,9 @@ fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
         checks_off(h);
         let before = h.inspected();
         h.type_in("x");
-        h.wait(500);
+        h.advance_and_wake(EDIT_PAUSE / 2);
         h.key("Alt+Z");
-        h.wait(400);
+        h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
         assert_eq!(h.inspected(), before + 1);
     });
@@ -673,7 +681,7 @@ fn mark_of_the_line_is_a_part_of_the_bar_and_shows_it() {
     in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(60, (1, 2), "ошибка")]);
-        h.wait(3000);
+        h.advance_and_wake(BAR_VISIBLE_TIME + BAR_FADE);
         let bar = |h: &Harness| {
             let pill = |item: &Item| matches!(item, Item::Pill { .. });
             let area = h.text_area("a.rs");

@@ -1,7 +1,7 @@
 //! Окошко шагов подготовки окна просмотра посреди редактора: пройденные, идущий со значком и
 //! секундами, предстоящие. Только показывает ход работы: указателя не берёт.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use pepe_lib::vcs::branch_review::STEPS;
 use pepe_ui::{
@@ -12,7 +12,10 @@ use pepe_ui::{
     text::Phrase,
 };
 
-use super::{Vcs, view::ReviewStep};
+use super::{
+    Vcs,
+    view::{ReviewStep, SPINNER_INTERVAL},
+};
 use crate::{
     exec::{
         ComponentId, ComputeView, TrackingReader, ViewReader,
@@ -29,9 +32,8 @@ pub(super) const STEPS_AREA: AreaKey = AreaKey {
     area: AreaId::InfoPopup,
 };
 
-/// Кадры значка идущего шага и время одного кадра.
+/// Кадры значка идущего шага.
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
-pub(super) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Идущий шаг подготовки.
 pub(super) struct CurrentStep(pub(super) usize);

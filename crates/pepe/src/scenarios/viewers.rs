@@ -15,7 +15,7 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, CursorIcon, HitSpot},
+        input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot},
         view::{Point, PointerTarget, WorkIndicator},
     },
     requirements::msg::RequirementsMsg,
@@ -524,7 +524,7 @@ fn other_pane_zoom_button_press_only_picks_the_pane() {
         h.click_at(percent, Button::Left);
         assert_eq!(h.focus(), viewer_area(h.path("a.png")), "панель выбрана");
         assert_eq!(zoom(h, "a.png"), None, "масштаб прежний");
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_at(percent, Button::Left);
         assert!(
             zoom(h, "a.png").is_some(),

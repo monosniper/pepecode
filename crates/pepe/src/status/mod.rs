@@ -4,10 +4,7 @@ mod bar;
 pub mod msg;
 pub mod view;
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, time::Instant};
 
 use bar::Bar;
 use msg::StatusMsg;
@@ -16,7 +13,7 @@ use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
 };
-use view::{Notice, NoticeView, STATUS_AREA, current_indicator};
+use view::{Notice, NoticeView, SPINNER_INTERVAL, STATUS_AREA, current_indicator};
 
 use crate::{
     disk::{
@@ -34,9 +31,6 @@ use crate::{
     texts::msg::{OpenParams, TextsEvent, TextsMsg},
     unsaved_changes::view::ExitPending,
 };
-
-/// Время одного кадра вращающегося значка работы.
-const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
 

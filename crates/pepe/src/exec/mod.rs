@@ -46,7 +46,7 @@ pub(crate) const MAX_STEPS: usize = 100_000;
 
 /// Столько паник за `PANIC_WINDOW` - несколько паник подряд: выход.
 const MAX_PANICS: usize = 3;
-const PANIC_WINDOW: Duration = Duration::from_secs(10);
+pub(crate) const PANIC_WINDOW: Duration = Duration::from_secs(10);
 
 /// Вызов кода компонента.
 #[derive(Clone, Copy, Debug, PartialEq)]

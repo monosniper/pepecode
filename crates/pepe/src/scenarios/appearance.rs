@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use pepe_lib::lsp;
 use pepe_ui::{
-    draw::{DEFAULT_STYLE, DrawList, Icon, Item, Scale, blend},
+    draw::{DEFAULT_STYLE, DrawList, Icon, Item, Scale, blend, docblock},
     text::Phrase,
 };
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     exec::{
         ComponentId,
-        input::{HitSpot, TooltipText},
+        input::{HitSpot, TOOLTIP_DELAY, TooltipText},
         place_of,
         view::{AreaId, AreaKey, Point, Rect, Tooltip},
     },
@@ -29,6 +29,7 @@ use crate::{
         msg::{OpenParams, TextsMsg},
         view::{Decorations, Viewport},
     },
+    vcs::view::STATUS_DELAY,
 };
 
 /// Что нарисовано.
@@ -285,7 +286,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
             h.open(name, false);
         }
         h.focus_window(true);
-        h.wait(400);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let theme = &DEFAULT_STYLE.theme;
         let tabs = tab_bar_area(false);
@@ -521,7 +522,7 @@ fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
         }
     }
     found.unwrap_or_else(|| panic!("знака строки {line} нет под указателем"));
-    h.wait(500);
+    h.advance_and_wake(TOOLTIP_DELAY);
     let tip = h.see::<Tooltip>(&()).unwrap().as_ref();
     let told = tip.map(|tip| match &tip.text {
         TooltipText::Text(text) => text.to_string(),
@@ -616,7 +617,11 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
         let right = prose.iter().map(|it| it.right()).fold(f64::MIN, f64::max);
         let first = prose.iter().map(|it| it.top).fold(f64::MAX, f64::min);
         let last = prose.iter().map(|it| it.bottom()).fold(f64::MIN, f64::max);
-        assert!(right - left <= 680.0, "ширина текста {}", right - left);
+        assert!(
+            right - left <= f64::from(docblock::WIDTH.1),
+            "ширина текста {}",
+            right - left
+        );
         let background = DEFAULT_STYLE.theme.background;
         let guide = drawn.iter().find(|it| {
             it.mark == Mark::Fill

@@ -505,15 +505,21 @@ mod tests {
         assert_eq!(scroll.scrollbar_alpha(after(now, 5000)), 255);
         assert_eq!(scroll.next_redraw(now), None);
         scroll.release_bar();
-        assert_eq!(scroll.scrollbar_alpha(after(now, 1000)), 255);
-        assert_eq!(scroll.scrollbar_alpha(after(now, 1100)), 127);
-        assert_eq!(scroll.scrollbar_alpha(after(now, 1200)), 0);
+        assert_eq!(scroll.scrollbar_alpha(now + BAR_VISIBLE_TIME), 255);
+        assert_eq!(
+            scroll.scrollbar_alpha(now + BAR_VISIBLE_TIME + BAR_FADE / 2),
+            127
+        );
+        assert_eq!(scroll.scrollbar_alpha(now + BAR_VISIBLE_TIME + BAR_FADE), 0);
         // Под указателем видна, сошёл - исчезает с этого времени.
         scroll.hover_bar(true, after(now, 4000));
         assert_eq!(scroll.scrollbar_alpha(after(now, 9000)), 255);
         assert_eq!(scroll.next_redraw(after(now, 4000)), None);
         scroll.hover_bar(false, after(now, 9000));
-        assert_eq!(scroll.scrollbar_alpha(after(now, 10_100)), 127);
+        assert_eq!(
+            scroll.scrollbar_alpha(after(now, 9000) + BAR_VISIBLE_TIME + BAR_FADE / 2),
+            127
+        );
 
         // Мимо ползунка - берётся серединой; плавная прокрутка стоит.
         at += scroll.wheel(

@@ -7,6 +7,18 @@ use crate::exec::{
     view::{AreaId, AreaKey},
 };
 
+/// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
+/// наименьшая.
+pub(crate) const DEFAULT_PANEL_WIDTH: f32 = 272.0;
+pub(crate) const MIN_PANEL_WIDTH: f32 = 120.0;
+
+/// Доля левой панели редактора после двойного щелчка по границе и ближайшая к краю.
+pub(super) const DEFAULT_LEFT_SHARE: f32 = 0.5;
+pub(crate) const MIN_LEFT_SHARE: f32 = 0.15;
+
+/// Ширина границы окна, за которую меняют его размер.
+pub(crate) const RESIZE_BORDER_WIDTH: f32 = 5.0;
+
 pub const WINDOW_BACKGROUND: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::WindowBackground,

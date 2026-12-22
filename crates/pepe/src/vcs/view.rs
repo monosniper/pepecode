@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use pepe_ui::draw::NameColors;
 
@@ -7,6 +7,20 @@ use crate::{
     exec::{SinglePublisher, ViewReader, ViewType},
     files::view::{FileDecorations, FileDecorationsView},
 };
+
+/// Изменения подряд за это время - один вопрос о состояниях файлов.
+pub(crate) const STATUS_DELAY: Duration = Duration::from_millis(300);
+
+/// Ширина колонки авторов при масштабе 1 и пределы, в которых её тянут.
+pub(crate) const AUTHORS_WIDTH: f32 = 160.0;
+pub(crate) const AUTHORS_MIN: f32 = 80.0;
+pub(super) const AUTHORS_MAX: f32 = 600.0;
+/// Место перетаскивания при масштабе 1 - по столько по обе стороны правого края колонки: половина
+/// зазора между страницами панелей. Место колонки берёт и его половину над текстом.
+pub(crate) const DIVIDER_GRAB_WIDTH: f32 = 3.0;
+
+/// Время одного кадра значка идущего шага.
+pub(crate) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
 #[derive(Clone, Debug, Default, PartialEq)]
