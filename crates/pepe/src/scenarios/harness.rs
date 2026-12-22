@@ -81,7 +81,7 @@ use crate::{
     },
     preview::view::PreviewPane,
     search::view::INPUT_LINE,
-    search::view::{Prompt, PromptView, SearchKind},
+    search::view::{Prompt, PromptView, SearchKind, TYPING_DELAY},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     system::{
@@ -1568,7 +1568,7 @@ impl Harness {
         }
         self.key("Ctrl+A");
         self.type_in(text);
-        self.wait(120);
+        self.advance_and_wake(TYPING_DELAY);
         let found = self.run_works();
         self.finish(found);
     }
