@@ -158,9 +158,7 @@ impl Viewers {
     /// Переносит вкладку `from` под имя `to`, сохраняя масштаб и прокрутку. Если по новому имени
     /// это содержимое другого вида, оно читается заново.
     fn rename(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
-        let read_params = cx
-            .read::<Text>(&to)
-            .map(|read_params| (read_params.opened, read_params.disk));
+        let read_params = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
         if self.tabs.get(&to).is_some() || ContentKind::of(from) != ContentKind::of(&to) {
             self.forget(from, cx);
             if let Some(params) = read_params.filter(|_| self.tabs.get(&to).is_none()) {

@@ -108,7 +108,7 @@ impl PanesState {
         }
         self.remove(path);
         if is_single && to_side == 0 {
-            // Вкладка осталась в левой панели, поэтому остальные уходят в правую.
+            // Вкладка встанет в левую панель, поэтому остальные переходят в правую.
             self.swap_panes();
         }
         self.tabs[to_side].push(path.clone());

@@ -325,10 +325,7 @@ impl OpenText {
             }
             (ScrollMode::UpperThird, Some(VisibleSize { page_rows, .. })) => {
                 let caret = self.editor.caret_position();
-                let selection_start = self
-                    .editor
-                    .selection()
-                    .map_or(caret, |(selection_start, _)| selection_start);
+                let selection_start = self.editor.selection().map_or(caret, |(start, _)| start);
                 let row = self.editor.row_at(selection_start) as f64 - (page_rows / 3.0).floor();
                 self.shift((-self.editor.left(), row - self.editor.top()));
             }

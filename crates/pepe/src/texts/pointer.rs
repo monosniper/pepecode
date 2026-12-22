@@ -94,7 +94,7 @@ impl RowLayout<'_> {
                 .binary_search_by_key(&line, |mark| mark.line)
                 .is_ok()
         };
-        let is_implementation = || decorations.method_icon(line).is_some() || has_interface();
+        let has_implementation = || decorations.method_icon(line).is_some() || has_interface();
         let fold_icon = (is_first_row && fold_at(self, decorations, line).is_some()).then_some((
             HitSpot::Fold(line),
             (gutter_right - FOLD * ui, gutter_right),
@@ -109,7 +109,7 @@ impl RowLayout<'_> {
             HitSpot::Docblock(line),
             (icons_left, icons_left + MARK * ui),
         ));
-        let implementation_icon = (is_first_row && is_implementation()).then_some((
+        let implementation_icon = (is_first_row && has_implementation()).then_some((
             HitSpot::ImplementationIcon(line),
             (icons_left, icons_left + MARK * ui),
         ));

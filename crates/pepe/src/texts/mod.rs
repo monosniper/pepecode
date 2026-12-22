@@ -507,8 +507,8 @@ impl Component for Texts {
                 in_preview: (views.place(&text_area(path.clone())))
                     .is_some_and(|(_, place)| is_preview_here(place)),
             };
-            let is_caret_target = caret_target(views)
-                .is_some_and(|is_caret_target| is_caret_target == painted_target);
+            let is_caret_target =
+                caret_target(views).is_some_and(|target| target == painted_target);
             let area_key = text_area(path.clone());
             let painter = TextPainter {
                 layout: open_text.row_layout(rect, now, views),
