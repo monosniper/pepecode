@@ -1,4 +1,5 @@
-//! Файлы открытых текстов на диске: изменения снаружи, запись, вопросы о файле.
+//! Файлы открытых текстов на диске: слежка за изменениями снаружи, запись, вопросы о файле, который
+//! разошёлся с текстом.
 
 mod check;
 mod encoding;
@@ -40,26 +41,26 @@ use view::{OWN_CHANGE_PERIOD, PendingWrite};
 
 const FULL_CHECK_DEADLINE: &str = "полная сверка";
 
-/// Запись файла.
 struct PendingWriteState {
     revision: u64,
 }
 
-/// О чём вопрос.
+/// Почему о файле спрашивают.
 #[derive(Clone, Copy, PartialEq)]
 enum ConflictCause {
     /// Файл изменён или удалён снаружи.
     ForeignChange,
-    /// Файл только для чтения: запись с согласием `overwrite` ему отказала.
+    /// Файл только для чтения, и записать его не удалось; `overwrite` - на что согласились перед
+    /// записью.
     ReadOnly { overwrite: Overwrite },
 }
 
-/// Вопрос о файле.
+/// Вопрос о файле, который разошёлся с текстом.
 struct DiskConflict {
     cause: ConflictCause,
-    /// Отметка, которую увидела последняя проверка; `None` - файла нет.
+    /// Отметка файла при последней сверке; `None` - файла нет.
     disk_stamp: Option<FileStamp>,
-    /// Ревизия текста, вместо которого читается файл с диска.
+    /// Идёт чтение файла взамен текста этой ревизии.
     reload_revision: Option<u64>,
 }
 
@@ -70,32 +71,31 @@ struct SavedContent {
     state: u64,
 }
 
-/// Последнее своё изменение файла.
+/// Последняя запись файла редактором.
 struct LastWrite {
     at: Instant,
-    /// Последнее записанное; с текстом забыто.
+    /// Что записано; забывается, когда текст закрывают.
     content: Option<SavedContent>,
 }
 
 #[derive(Default)]
 pub struct Disk {
-    /// Слежки по каталогам: корень проекта, раскрытые в дереве и каталоги открытых текстов.
+    /// Слежка по каталогам: корень проекта, раскрытые в дереве и каталоги открытых текстов.
     folder_watches: BTreeMap<PathBuf, Subscription>,
     /// Вопросы о файлах, по одному на путь.
     conflicts: TrackedMap<DiskConflict>,
     pending_writes: TrackedMap<PendingWriteState>,
     last_writes: HashMap<PathBuf, LastWrite>,
-    /// Отметки, с которыми файл прочесть не удалось.
     unreadable: HashMap<PathBuf, FileStamp>,
-    /// Замена по проекту: сколько файлов впереди и что сделано.
+    /// Идущая замена по проекту: сколько файлов ещё пишется и что уже сделано.
     project_replace: Option<(usize, ReplaceSummary)>,
-    /// Срок полной проверки файлов на диске.
+    /// Когда сверить с диском всё сразу.
     full_check_at: Option<Instant>,
-    /// Фокус был у окна.
+    /// Было ли окно в фокусе.
     focused: bool,
-    /// Где встаёт меню кодировки: у неё в строке статуса.
+    /// Точка, у которой открывается меню кодировки: над кодировкой в строке статуса.
     anchor: Option<Point>,
-    /// Стенограммы идущих чатов.
+    /// Стенограммы идущих чатов: с диском они не сверяются.
     active_transcripts: BTreeSet<PathBuf>,
 }
 
@@ -112,25 +112,29 @@ impl ComputeView<PendingWrite> for PendingWriteState {
 
 #[derive(Clone, Copy)]
 enum ConflictChoice {
-    /// Записать свой текст поверх.
+    /// Записать текст вкладки поверх файла.
     KeepMine,
     TakeFromDisk,
     Close,
     /// Записать поверх файла только для чтения.
     WriteReadOnly,
-    /// Не писать, правки остаются.
+    /// Не писать; правки остаются во вкладке.
     Cancel,
 }
 
-/// Варианты вопроса: файла нет (`gone`), в тексте правки (`dirty`).
-fn choices(cause: ConflictCause, gone: bool, dirty: bool) -> &'static [(ConflictChoice, UiText)] {
+/// Варианты ответа на вопрос. `is_deleted` - файла больше нет, `is_dirty` - в тексте есть правки.
+fn choices(
+    cause: ConflictCause,
+    is_deleted: bool,
+    is_dirty: bool,
+) -> &'static [(ConflictChoice, UiText)] {
     if let ConflictCause::ReadOnly { .. } = cause {
         return &[
             (ConflictChoice::WriteReadOnly, UiText::WriteReadOnly),
             (ConflictChoice::Cancel, UiText::Cancel),
         ];
     }
-    match (gone, dirty) {
+    match (is_deleted, is_dirty) {
         (false, _) => &[
             (ConflictChoice::KeepMine, UiText::WriteOwn),
             (ConflictChoice::TakeFromDisk, UiText::TakeFromDisk),
@@ -146,17 +150,17 @@ fn choices(cause: ConflictCause, gone: bool, dirty: bool) -> &'static [(Conflict
 impl ComputeView<FileQuestion> for DiskConflict {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> FileQuestionView {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let gone = self.disk_stamp.is_none();
-        let read_only = matches!(self.cause, ConflictCause::ReadOnly { .. });
-        let title = match gone {
-            _ if read_only => UiText::FileIsReadOnly,
+        let is_deleted = self.disk_stamp.is_none();
+        let is_read_only = matches!(self.cause, ConflictCause::ReadOnly { .. });
+        let title = match is_deleted {
+            _ if is_read_only => UiText::FileIsReadOnly,
             true => UiText::FileDeletedFromDisk,
             false => UiText::FileChangedOnDisk,
         };
-        let dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
-        let choices = choices(self.cause, gone, dirty);
-        let text = match (gone, dirty) {
-            _ if read_only => UiText::ReadOnlyWithEdits,
+        let is_dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
+        let choices = choices(self.cause, is_deleted, is_dirty);
+        let text = match (is_deleted, is_dirty) {
+            _ if is_read_only => UiText::ReadOnlyWithEdits,
             (false, true) => UiText::ChangedWithEdits,
             (false, false) => UiText::ChangedNoEdits,
             (true, true) => UiText::DeletedWithEdits,
@@ -175,68 +179,70 @@ impl ComputeView<FileQuestion> for DiskConflict {
     }
 }
 
-/// Слежка за каталогом.
 struct FolderWatch(PathBuf);
 
 impl SubscriptionSource for FolderWatch {
     type Item = WatchEvent;
 
-    fn open(self, system: &dyn System, feed: SubscriptionSender<WatchEvent>) {
-        system.watch(self.0, feed);
+    fn open(self, system: &dyn System, sender: SubscriptionSender<WatchEvent>) {
+        system.watch(self.0, sender);
     }
 }
 
-/// Записанное - той же истории правок, что у текста: он с тех пор не перечитан.
+/// Записано ли содержимое после того, как текст последний раз загрузили с диска: ревизии прежней
+/// загрузки с нынешними не сравнить.
 fn same_history(text: &TextView) -> impl Fn(&SavedContent) -> bool {
-    let loaded = text.loaded;
+    let loaded_revision = text.loaded;
 
-    move |it| it.snapshot.revision() >= loaded
+    move |content| content.snapshot.revision() >= loaded_revision
 }
 
-/// Места работ о файле.
 const CHECK: &str = "check";
 const RELOAD: &str = "take";
 
 impl Disk {
-    /// Запись снимка. Файла нет - он создаётся. Отметка на диске не та, что знает текст, -
-    /// изменение снаружи не затирается, если там не прежнее своё изменение; не узнать, что там, -
-    /// отказ.
+    /// Записывает снимок; если файла нет, создаёт его. Если отметка файла не та, что знает текст,
+    /// файл изменён снаружи, и запись отказывает - кроме случая, когда в нём лежит то, что мы
+    /// записали сами.
     fn write(&mut self, snapshot: Snapshot, state: u64, overwrite: Overwrite, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
-        let last = Some(SavedContent {
+        let content = Some(SavedContent {
             snapshot: snapshot.clone(),
             state,
         });
-        let own = LastWrite {
+        let last_write = LastWrite {
             at: cx.now,
-            content: last,
+            content,
         };
-        let before = self
+        let previous_content = self
             .last_writes
-            .insert(path.clone(), own)
+            .insert(path.clone(), last_write)
             .and_then(|it| it.content);
         self.pending_writes
             .insert(path.clone(), PendingWriteState { revision }, cx);
         let text = cx.read::<Text>(&path);
-        let before = before.filter(|it| text.is_some_and(|text| same_history(text)(it)));
-        let known = text.and_then(|text| text.disk);
-        let known = known.filter(|_| !overwrite.foreign_change);
+        let previous_content =
+            previous_content.filter(|it| text.is_some_and(|text| same_history(text)(it)));
+        let known_stamp = text.and_then(|text| text.disk);
+        let known_stamp = known_stamp.filter(|_| !overwrite.foreign_change);
         let file = path.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
-            let ours = || {
-                let check = compare(system, &file, before.as_slice());
+            let is_own_content = || {
+                let disk_state = compare(system, &file, previous_content.as_slice());
 
-                matches!(check, DiskState::OurContent { .. } | DiskState::Gone)
+                matches!(disk_state, DiskState::OurContent { .. } | DiskState::Gone)
             };
-            match known.map(|known| (known, system.stamp(&file))) {
+            match known_stamp.map(|known_stamp| (known_stamp, system.stamp(&file))) {
                 Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
-                Some((known, Ok(Some(now)))) if now != known && !ours() => {
+                Some((known_stamp, Ok(Some(current_stamp))))
+                    if current_stamp != known_stamp && !is_own_content() =>
+                {
                     return WriteResult::Refused;
                 }
                 _ => {}
             }
-            if let Some(sign) = snapshot.unencodable() {
-                return WriteResult::Unencodable(sign);
+            if let Some(character) = snapshot.unencodable() {
+                return WriteResult::Unencodable(character);
             }
             match system.write(&snapshot, overwrite.read_only) {
                 Ok(stamp) => WriteResult::Done(stamp),
@@ -257,8 +263,9 @@ impl Disk {
         });
     }
 
-    /// Итог записи: отметка - тексту, отказ - всем; запись кончится, когда они это получат.
-    fn written(
+    /// Запись кончилась: тексту достаётся новая отметка файла, остальным - событие. Файл считается
+    /// пишущимся, пока они всё это не получат.
+    fn write_finished(
         &mut self,
         path: PathBuf,
         revision: u64,
@@ -266,8 +273,8 @@ impl Disk {
         answer: Answer<WriteResult>,
         cx: &mut Cx<Self>,
     ) {
-        if let Some(own) = self.last_writes.get_mut(&path) {
-            own.at = cx.now;
+        if let Some(last_write) = self.last_writes.get_mut(&path) {
+            last_write.at = cx.now;
         }
         let failure = match answer {
             Answer::Fresh(WriteResult::Done(stamp)) => {
@@ -290,10 +297,10 @@ impl Disk {
 
                 Some(Phrase::NotSaved { path, error }.to_string())
             }
-            Answer::Fresh(WriteResult::Unencodable(sign)) => {
-                self.ask_save_utf8(path.clone(), sign, cx);
+            Answer::Fresh(WriteResult::Unencodable(character)) => {
+                self.ask_save_utf8(path.clone(), character, cx);
 
-                Some(Phrase::Unencodable(&path.display(), sign).to_string())
+                Some(Phrase::Unencodable(&path.display(), character).to_string())
             }
             Answer::Fresh(WriteResult::Failed(error)) => {
                 let (path, error) = (&path.display(), &error);
@@ -302,20 +309,20 @@ impl Disk {
             }
             Answer::Cached(_) | Answer::Failed => Some(NOTICE.into()),
         };
-        let ended = DiskMsg::WriteEnded {
+        let write_ended = DiskMsg::WriteEnded {
             path: path.clone(),
             revision,
         };
         if failure.is_some() {
             cx.emit(DiskEvent::Written { path, failure });
-            cx.send(ended);
+            cx.send(write_ended);
         } else {
-            cx.send(ended);
+            cx.send(write_ended);
             cx.emit(DiskEvent::Written { path, failure });
         }
     }
 
-    /// Запись отказала, потому что файл `path` только для чтения: вопрос, писать ли поверх.
+    /// Файл `path` оказался только для чтения: спрашивает, писать ли поверх.
     fn ask_write_read_only(
         &mut self,
         path: PathBuf,
@@ -324,38 +331,40 @@ impl Disk {
         cx: &mut Cx<Self>,
     ) {
         if cx.read::<Text>(&path).is_some() {
-            let question = DiskConflict {
+            let conflict = DiskConflict {
                 cause: ConflictCause::ReadOnly { overwrite },
                 disk_stamp,
                 reload_revision: None,
             };
-            self.conflicts.insert(path, question, cx);
+            self.conflicts.insert(path, conflict, cx);
         }
     }
 
-    /// Замена в файлах `files`: каждый пишется своей работой, если с тех пор, как его прочли для
-    /// замены, он тот же; у открытого с правками файл не трогается.
+    /// Заменяет в файлах `files`: каждый пишет отдельная работа. Файл не трогается, если он
+    /// изменился с тех пор, как его прочли для замены, или открыт с правками.
     fn replace_in_files(
         &mut self,
         files: Vec<PathBuf>,
-        swap: &Arc<Replacement>,
-        done: ReplaceSummary,
+        replacement: &Arc<Replacement>,
+        text_summary: ReplaceSummary,
         cx: &mut Cx<Self>,
     ) {
-        let (left, tally) = self.project_replace.get_or_insert_default();
-        tally.count += done.count;
-        tally.files += done.files;
-        tally.failed.extend(done.failed);
+        let (files_left, summary) = self.project_replace.get_or_insert_default();
+        summary.count += text_summary.count;
+        summary.files += text_summary.files;
+        summary.failed.extend(text_summary.failed);
         for path in files {
             if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
-                let why = t(UiText::ChangedMeanwhile);
-                tally.failed.push(swap.failure_message(&path, why));
+                let reason = t(UiText::ChangedMeanwhile);
+                summary
+                    .failed
+                    .push(replacement.failure_message(&path, reason));
                 continue;
             }
-            *left += 1;
-            let (file, swap) = (path.clone(), swap.clone());
+            *files_left += 1;
+            let (file, replacement) = (path.clone(), replacement.clone());
             let query = Query::new(WorkQueue::Writes, move |system| {
-                system.replace_in_file(&file, &swap)
+                system.replace_in_file(&file, &replacement)
             });
             cx.query(query.indicator(WorkIndicator::Replacing), move |answer| {
                 DiskMsg::FileReplaced {
@@ -367,24 +376,25 @@ impl Disk {
         self.finish_replace(cx);
     }
 
-    /// Файл `path` заменён или нет; открытый - проверяется на диске.
+    /// Файл `path` заменён или не удалось: прибавляет итог к общему и сверяет открытый файл с
+    /// диском.
     fn file_replaced(
         &mut self,
         path: &PathBuf,
         answer: Answer<Result<usize, String>>,
         cx: &mut Cx<Self>,
     ) {
-        if let Some((left, tally)) = &mut self.project_replace {
-            *left = left.saturating_sub(1);
+        if let Some((files_left, summary)) = &mut self.project_replace {
+            *files_left = files_left.saturating_sub(1);
             match answer {
                 Answer::Fresh(Ok(0)) => {}
                 Answer::Fresh(Ok(count)) => {
-                    tally.count += count;
-                    tally.files += 1;
+                    summary.count += count;
+                    summary.files += 1;
                 }
-                Answer::Fresh(Err(error)) => tally.failed.push(error),
+                Answer::Fresh(Err(error)) => summary.failed.push(error),
                 Answer::Cached(_) | Answer::Failed => {
-                    tally.failed.push(format!("{}: {NOTICE}", path.display()));
+                    summary.failed.push(format!("{}: {NOTICE}", path.display()));
                 }
             }
         }
@@ -392,18 +402,22 @@ impl Disk {
         self.finish_replace(cx);
     }
 
-    /// Заменены все файлы: итог.
+    /// Если не осталось файлов, которые ещё пишутся, сообщает общий итог замены.
     fn finish_replace(&mut self, cx: &mut Cx<Self>) {
-        if let Some((_, tally)) = self.project_replace.take_if(|(left, _)| *left == 0) {
+        if let Some((_, summary)) = self
+            .project_replace
+            .take_if(|(files_left, _)| *files_left == 0)
+        {
             cx.emit(DiskEvent::ReplaceFinished);
-            cx.send(tally.status_message());
+            cx.send(summary.status_message());
         }
     }
 
-    /// Запись кончилась, если не начата следующая; затем проверка того, что сменилось за её время.
+    /// Итог записи всеми получен: файл больше не пишется, если за это время не начали новую запись.
+    /// Изменения, случившиеся во время записи, находит сверка.
     fn write_ended(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
-        let this = |it: &PendingWriteState| it.revision == revision;
-        if self.pending_writes.get(&path).is_some_and(this) {
+        let is_same_write = |pending_write: &PendingWriteState| pending_write.revision == revision;
+        if self.pending_writes.get(&path).is_some_and(is_same_write) {
             self.pending_writes.remove(&path, cx);
         }
         self.check(&path, cx);
@@ -432,8 +446,8 @@ impl Component for Disk {
                 revision,
                 answer,
             } => {
-                if let Answer::Fresh(check) = answer {
-                    self.checked(path, revision, check, cx);
+                if let Answer::Fresh(disk_state) = answer {
+                    self.state_checked(path, revision, disk_state, cx);
                 }
             }
             DiskMsg::Write {
@@ -446,26 +460,30 @@ impl Component for Disk {
                 revision,
                 state,
                 answer,
-            } => self.written(path, revision, state, answer, cx),
-            DiskMsg::ReplaceInFiles { files, swap, done } => {
-                self.replace_in_files(files, &swap, done, cx)
-            }
+            } => self.write_finished(path, revision, state, answer, cx),
+            DiskMsg::ReplaceInFiles {
+                files,
+                swap: replacement,
+                done: text_summary,
+            } => self.replace_in_files(files, &replacement, text_summary, cx),
             DiskMsg::FileReplaced { path, answer } => self.file_replaced(&path, answer, cx),
             DiskMsg::WriteEnded { path, revision } => self.write_ended(path, revision, cx),
             DiskMsg::Reloaded {
                 path,
                 revision,
                 answer,
-            } => self.reloaded(path, revision, answer, cx),
+            } => self.file_reloaded(path, revision, answer, cx),
             DiskMsg::Encoding { at } => self.encoding_menu(at, cx),
-            DiskMsg::EncodingAnswered { path, pick, answer } => {
-                self.encoding_answered(path, pick, answer, cx)
-            }
+            DiskMsg::EncodingAnswered {
+                path,
+                pick: encoding_question,
+                answer,
+            } => self.encoding_answered(path, encoding_question, answer, cx),
             DiskMsg::Reread {
                 path,
                 revision,
                 answer,
-            } => self.reread_done(path, revision, answer, cx),
+            } => self.reread_finished(path, revision, answer, cx),
             DiskMsg::Recheck(path) => self.check(&path, cx),
             DiskMsg::ChatTranscript { path, live: true } => {
                 _ = self.active_transcripts.insert(path)
@@ -486,8 +504,8 @@ impl Component for Disk {
         }
     }
 
-    /// Сброшенный `Texts` мог не получить итог: полная проверка. Стенограммы чатов сброшенного
-    /// `ClaudeChats` снова проверяются на диске.
+    /// Запаниковавший `Texts` мог не получить итог записи или чтения: сверяется всё. Чаты
+    /// запаниковавшего `ClaudeChats` прерваны, и их стенограммы снова сверяются с диском.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
@@ -501,43 +519,43 @@ impl Component for Disk {
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
-                let was = std::mem::replace(&mut self.focused, focused);
-                if focused && !was {
+                let was_focused = std::mem::replace(&mut self.focused, focused);
+                if focused && !was_focused {
                     self.check_open_files(cx);
                 }
             }
             ViewId::Project(()) | ViewId::ExpandedFolders(()) => self.update_watches(cx),
             ViewId::Text(path) => {
                 let text = cx.read::<Text>(path);
-                let heard = path
+                let is_watched = path
                     .parent()
                     .is_some_and(|dir| self.folder_watches.contains_key(dir));
-                if text.is_none() || !heard {
+                if text.is_none() || !is_watched {
                     self.update_watches(cx);
                 }
-                let solved = |asked: &DiskConflict| {
-                    text.is_none_or(|text| match asked.cause {
-                        ConflictCause::ForeignChange => text.disk == asked.disk_stamp,
+                let is_resolved = |conflict: &DiskConflict| {
+                    text.is_none_or(|text| match conflict.cause {
+                        ConflictCause::ForeignChange => text.disk == conflict.disk_stamp,
                         ConflictCause::ReadOnly { .. } => !text.dirty,
                     })
                 };
-                // Взято не то, что видела проверка: файл сменился, пока его читали.
-                let passed = |asked: &DiskConflict| {
-                    asked.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
+                // Текст взял не то, что видела сверка: файл сменился, пока его читали.
+                let is_outdated = |conflict: &DiskConflict| {
+                    conflict.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
                 };
-                if self.conflicts.get(path).is_some_and(solved) {
+                if self.conflicts.get(path).is_some_and(is_resolved) {
                     self.conflicts.remove(path, cx);
-                } else if self.conflicts.get(path).is_some_and(passed) {
+                } else if self.conflicts.get(path).is_some_and(is_outdated) {
                     self.check(path, cx);
                 }
                 if text.is_none() {
                     self.unreadable.remove(path);
-                    if let Some(own) = self.last_writes.get_mut(path) {
-                        own.content = None;
+                    if let Some(last_write) = self.last_writes.get_mut(path) {
+                        last_write.content = None;
                     }
                 }
             }
@@ -553,11 +571,12 @@ impl Component for Disk {
         else {
             return;
         };
-        let (Some(asked), Some(text)) = (self.conflicts.get(&path), cx.read::<Text>(&path)) else {
+        let (Some(conflict), Some(text)) = (self.conflicts.get(&path), cx.read::<Text>(&path))
+        else {
             return;
         };
-        let cause = asked.cause;
-        let choices = choices(cause, asked.disk_stamp.is_none(), text.dirty);
+        let cause = conflict.cause;
+        let choices = choices(cause, conflict.disk_stamp.is_none(), text.dirty);
         match choices.get(choice) {
             Some((ConflictChoice::KeepMine, _)) => {
                 cx.cancel(RequestSlot::for_file(RELOAD, &path));
@@ -605,8 +624,8 @@ impl Component for Disk {
         }
     }
 
-    /// Слежка, вопросы, свои изменения и счёт замены, чьи файлы ещё пишутся, остаются; изменения
-    /// пачки, которая запаниковала, потеряны - полная проверка.
+    /// Слежка, вопросы о файлах, последние записи и счёт идущей замены остаются. Изменения, которые
+    /// разбирались во время паники, потеряны, поэтому сверяется всё.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
             folder_watches: std::mem::take(&mut self.folder_watches),
@@ -622,8 +641,8 @@ impl Component for Disk {
     }
 }
 
-/// Файл настроек пишется той же очередью работ, что тексты: запись вкладки файла и запись
-/// значений не затирают одна другую.
+/// Файл настроек пишется той же очередью работ, что и тексты: запись настроек и запись вкладки с
+/// этим файлом не затирают друг друга.
 impl Service for Disk {
     type Question = SettingsWrite;
     type Reply = Result<String, String>;

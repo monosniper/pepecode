@@ -7,7 +7,7 @@ use crate::exec::{
     view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicators},
 };
 
-/// Время одного кадра вращающегося значка работы.
+/// Сколько показывается один кадр вращающегося значка работы.
 pub(crate) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 pub const STATUS_AREA: AreaKey = AreaKey {
@@ -21,7 +21,7 @@ pub struct NoticeView {
     pub tone: Tone,
 }
 
-/// Сообщение строки статуса; `None` - его нет.
+/// Сообщение строки статуса; `None`, если его нет.
 pub struct Notice;
 
 impl ViewType for Notice {
@@ -30,7 +30,7 @@ impl ViewType for Notice {
     type Value = Option<NoticeView>;
 }
 
-/// Строка ввода на месте строки статуса: подпись и поле с курсором и выделением в символах.
+/// Строка ввода на месте строки статуса; курсор и выделение - в символах.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusInputView {
     pub label: String,
@@ -39,7 +39,7 @@ pub struct StatusInputView {
     pub selection: Option<(usize, usize)>,
 }
 
-/// Строка ввода на месте строки статуса от того, чья она.
+/// Строка ввода, которую компонент показывает на месте строки статуса.
 pub struct StatusInput;
 
 impl ViewType for StatusInput {
@@ -55,16 +55,17 @@ pub fn open_input_line<'a>(views: &ViewReader<'a>) -> Option<&'a StatusInputView
         .find_map(|id| views.read::<StatusInput>(id))
 }
 
-/// Показанный значок работы: наша работа или чужой процесс, что началось раньше.
+/// Какой значок работы показан: из работ редактора и чужих процессов - начавшаяся раньше всех.
 pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
-    let works = views.read::<WorkIndicators>(&()).into_iter().flatten();
-    let works = works.map(|&(indicator, since)| ActivityView {
+    let own_works = views.read::<WorkIndicators>(&()).into_iter().flatten();
+    let own_works = own_works.map(|&(indicator, since)| ActivityView {
         indicator,
         since,
         percent: None,
     });
-    let others = views.ids::<Activity>();
-    let others = others.filter_map(|part| *views.read::<Activity>(part)?);
+    let other_activities = views.ids::<Activity>();
+    let other_activities =
+        other_activities.filter_map(|component| *views.read::<Activity>(component)?);
 
-    works.chain(others).min_by_key(|it| it.since)
+    own_works.chain(other_activities).min_by_key(|it| it.since)
 }

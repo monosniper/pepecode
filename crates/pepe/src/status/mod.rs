@@ -1,4 +1,4 @@
-//! Строка статуса: сообщение, значок работы, сведения о показанном тексте.
+//! Строка статуса: сообщение, значок идущей работы, сведения о показанном тексте.
 
 mod bar;
 pub mod msg;
@@ -34,25 +34,26 @@ use crate::{
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
 
-/// Что сказать: сообщение важнее отказа записи, а он стоит, пока записи не удадутся.
+/// Что показать: сообщение, а если его нет - неудавшуюся запись. Она видна, пока записи не
+/// удадутся.
 #[derive(Default)]
 struct StatusMessages {
     notice: Option<NoticeView>,
     unsaved: Option<String>,
 }
 
-/// Область строки.
 struct StatusArea;
 
 pub struct Status {
     messages: TrackedMap<StatusMessages>,
     area: TrackedMap<StatusArea>,
-    /// Отказы идущих записей.
-    failures: Vec<String>,
-    /// С какого времени без перерыва показан какой-нибудь значок работы: по нему значок вращается.
+    /// Ошибки записей, которые ещё идут.
+    write_failures: Vec<String>,
+    /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
     indicator_since: Option<Instant>,
     journal: Option<PathBuf>,
-    /// Сообщение - о сбое последнего действия: команда тексту от него же его не убирает.
+    /// Показано сообщение о внутренней ошибке: команда из того же действия, что её вызвало,
+    /// сообщения не убирает.
     shows_internal_error: bool,
 }
 
@@ -63,18 +64,20 @@ views_from_state! { Status {
 
 impl ComputeView<Notice> for StatusMessages {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<NoticeView> {
-        let closing = views.read::<ExitPending>(&()).map(|()| NoticeView {
+        let exit_notice = views.read::<ExitPending>(&()).map(|()| NoticeView {
             text: t(UiText::WindowClosesAfterSave).into(),
             tone: Tone::Plain,
         });
-        let unsaved = || {
+        let write_failure = || {
             let text = self.unsaved.clone()?;
             let tone = Tone::Error;
 
             Some(NoticeView { text, tone })
         };
 
-        closing.or_else(|| self.notice.clone()).or_else(unsaved)
+        exit_notice
+            .or_else(|| self.notice.clone())
+            .or_else(write_failure)
     }
 }
 
@@ -89,7 +92,7 @@ impl Default for Status {
         Status {
             messages: TrackedMap::with_initial([((), StatusMessages::default())]),
             area: TrackedMap::with_initial([((), StatusArea)]),
-            failures: Vec::new(),
+            write_failures: Vec::new(),
             indicator_since: None,
             journal: None,
             shows_internal_error: false,
@@ -101,54 +104,53 @@ impl Status {
     fn show_notice(&mut self, text: String, tone: Tone, cx: &mut Cx<Self>) {
         log!("сообщение: {text}");
         self.shows_internal_error = false;
-        if let Some(said) = self.messages.get_mut(&(), cx) {
-            said.notice = Some(NoticeView { text, tone });
+        if let Some(messages) = self.messages.get_mut(&(), cx) {
+            messages.notice = Some(NoticeView { text, tone });
         }
     }
 
     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
-        let said = self
+        let has_notice = self
             .messages
             .get(&())
-            .is_some_and(|said| said.notice.is_some());
-        if said && let Some(said) = self.messages.get_mut(&(), cx) {
-            said.notice = None;
+            .is_some_and(|messages| messages.notice.is_some());
+        if has_notice && let Some(messages) = self.messages.get_mut(&(), cx) {
+            messages.notice = None;
         }
     }
 
-    /// Записи кончились: их отказы - одной строкой, без отказов прежний убран.
+    /// Все записи кончились: собирает их ошибки в одну строку, а если ошибок нет, убирает прежнюю.
     fn writes_finished(&mut self, cx: &mut Cx<Self>) {
-        let failures = std::mem::take(&mut self.failures);
-        let unsaved = match &failures[..] {
+        let write_failures = std::mem::take(&mut self.write_failures);
+        let unsaved = match &write_failures[..] {
             [] => None,
             [only] => Some(only.clone()),
             [first, ..] => {
-                let count = failures.len();
+                let count = write_failures.len();
 
                 Some(Phrase::NotWrittenFiles { first, count }.to_string())
             }
         };
-        if let Some(said) = self.messages.get_mut(&(), cx) {
-            said.unsaved = unsaved;
+        if let Some(messages) = self.messages.get_mut(&(), cx) {
+            messages.unsaved = unsaved;
         }
     }
 
-    /// Который кадр вращения значка идёт в `now`.
+    /// Номер кадра вращения значка в момент `now`.
     fn spinner_frame(&self, now: Instant) -> u32 {
-        let spent = now.saturating_duration_since(self.indicator_since.unwrap_or(now));
+        let elapsed = now.saturating_duration_since(self.indicator_since.unwrap_or(now));
 
-        (spent.as_millis() / SPINNER_INTERVAL.as_millis()) as u32
+        (elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as u32
     }
 
-    /// Строка в месте `rect`.
     fn bar<'a>(&self, rect: Rect, now: Instant, views: &ViewReader<'a>) -> Bar<'a> {
-        let turn = self.spinner_frame(now) as usize;
+        let spinner_frame = self.spinner_frame(now) as usize;
         let notice = views.read::<Notice>(&()).and_then(Option::as_ref);
 
         Bar::new(
             rect.area(),
             notice,
-            current_indicator(views).map(|hovered| (hovered, turn)),
+            current_indicator(views).map(|indicator| (indicator, spinner_frame)),
             views,
         )
     }
@@ -185,8 +187,8 @@ impl Component for Status {
                 self.show_notice(NOTICE.into(), Tone::Error, cx);
                 self.shows_internal_error = true;
             }
-            Event::Exec(ExecEvent::ActionRefused(why)) => {
-                self.show_notice(t(*why).into(), Tone::Plain, cx)
+            Event::Exec(ExecEvent::ActionRefused(reason)) => {
+                self.show_notice(t(*reason).into(), Tone::Plain, cx)
             }
             Event::Highlighting(HighlightingEvent::Failed(text)) => {
                 self.show_notice(text.clone(), Tone::Error, cx)
@@ -194,25 +196,26 @@ impl Component for Status {
             Event::Disk(DiskEvent::Written {
                 failure: Some(text),
                 ..
-            }) => self.failures.push(text.clone()),
+            }) => self.write_failures.push(text.clone()),
             _ => {}
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
             ViewId::PendingWrite(_) if cx.ids::<PendingWrite>().next().is_none() => {
                 self.writes_finished(cx)
             }
             ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
-                let hovered = current_indicator(&cx.views()).map(|_| cx.now);
-                self.indicator_since = hovered.map(|now| self.indicator_since.unwrap_or(now));
+                let shown_at = current_indicator(&cx.views()).map(|_| cx.now);
+                self.indicator_since =
+                    shown_at.map(|shown_at| self.indicator_since.unwrap_or(shown_at));
             }
             _ => {}
         }
     }
 
-    /// Сообщение о внутренней ошибке открывает журнал, кодировка - своё меню под собой.
+    /// Нажатие на сообщение о внутренней ошибке открывает журнал, на кодировку - её меню.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let Input::Pointer {
             button: Button::Left,
@@ -223,11 +226,11 @@ impl Component for Status {
             return;
         };
         if spot == HitSpot::Encoding {
-            let place = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
-            let corner = place.and_then(|rect| self.bar(rect, cx.now, &cx.views()).corner(spot));
-            if let Some(mut at) = corner {
-                at.y += cx.style().line() as f64;
-                cx.send(DiskMsg::Encoding { at });
+            let bar_rect = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
+            let corner = bar_rect.and_then(|rect| self.bar(rect, cx.now, &cx.views()).corner(spot));
+            if let Some(mut point) = corner {
+                point.y += cx.style().line() as f64;
+                cx.send(DiskMsg::Encoding { at: point });
             }
             return;
         }
@@ -235,24 +238,24 @@ impl Component for Status {
             return;
         }
         if let Some(path) = self.journal.clone() {
-            let how = OpenParams {
+            let params = OpenParams {
                 show: true,
                 ..OpenParams::default()
             };
             cx.send(TextsMsg::Open {
                 path,
                 at: None,
-                how,
+                how: params,
             });
         }
     }
 
     fn hit_test(&self, _: &AreaId, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
-        let place = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
-        let spot = place.and_then(|rect| self.bar(rect, now, views).under(at));
+        let bar_rect = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
+        let spot = bar_rect.and_then(|rect| self.bar(rect, now, views).hit_spot(at));
 
-        let under = match spot {
-            // Нажатие на кодировку при её меню закрывает его.
+        let hit_info = match spot {
+            // Если меню кодировки уже открыто, нажатие на неё закрывает его.
             Some(spot) => HitInfo {
                 action: (spot == HitSpot::Encoding).then_some(Action::Menu),
                 cursor_icon: CursorIcon::Pointer,
@@ -262,7 +265,7 @@ impl Component for Status {
             None => HitInfo::default(),
         };
 
-        Some(under.with_wheel_to_text())
+        Some(hit_info.with_wheel_to_text())
     }
 
     fn paint(
@@ -277,9 +280,9 @@ impl Component for Status {
         self.bar(rect, now, views).paint(out);
     }
 
-    /// Значок с процентами не вращается.
+    /// Когда показать следующий кадр значка; значок с процентами не вращается.
     fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
-        current_indicator(views).filter(|hovered| hovered.percent.is_none())?;
+        current_indicator(views).filter(|indicator| indicator.percent.is_none())?;
 
         Some(Deadline {
             at: self.indicator_since? + SPINNER_INTERVAL * (self.spinner_frame(now) + 1),
@@ -288,11 +291,11 @@ impl Component for Status {
         })
     }
 
-    /// Сообщение убрано; отказы записей остаются.
+    /// Убирает сообщение; ошибки записей остаются.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Status {
             messages: std::mem::take(&mut self.messages),
-            failures: std::mem::take(&mut self.failures),
+            write_failures: std::mem::take(&mut self.write_failures),
             journal: self.journal.take(),
             ..Status::default()
         };

@@ -1,4 +1,4 @@
-//! Панель файлов и свёрнутая панель: что на месте дерева, шапка, подвал.
+//! Раскрытая и свёрнутая панель файлов: шапка, подвал и место для дерева или списка между ними.
 
 use pepe_ui::{
     draw::{
@@ -21,13 +21,13 @@ use crate::exec::{
     view::{Area, AreaKey, AreaKind, AreaView, Place, PlaceView, Point, Rect},
 };
 
-/// Списки на месте дерева, открытый последним - последний.
+/// Панель файлов и списки, показанные на месте дерева: виден последний, он открыт позже всех.
 #[derive(Debug, Default)]
 pub(super) struct Panel {
     pub(super) lists: Vec<ComponentId>,
 }
 
-/// Дерево или список в панели.
+/// Место дерева или списка внутри панели.
 pub(super) struct ContentPlace;
 
 pub(super) struct CollapsedPanel;
@@ -56,15 +56,15 @@ impl ComputeView<Area> for CollapsedPanel {
 }
 
 impl ComputeView<Place> for ContentPlace {
-    /// Место между шапкой и подвалом - у выбранного в панели.
+    /// Между шапкой и подвалом стоит только то, что панель сейчас показывает.
     fn compute_view(&self, area: &AreaKey, views: &mut TrackingReader) -> PlaceView {
         let active = views
             .read::<Area>(&PANEL)
             .and_then(|it| it.focused_child.as_ref());
-        let panel = views.place(&PANEL).filter(|_| active == Some(area));
-        let side = footer_height(views.style().scale.ui) as f64;
+        let panel_place = views.place(&PANEL).filter(|_| active == Some(area));
+        let header_height = footer_height(views.style().scale.ui) as f64;
 
-        panel.map_or(PlaceView::default(), |(_, place)| {
+        panel_place.map_or(PlaceView::default(), |(_, place)| {
             let Rect {
                 x,
                 y,
@@ -72,12 +72,18 @@ impl ComputeView<Place> for ContentPlace {
                 height,
             } = place.rect;
 
-            Rect::new(x, y + side, width, (height - 2.0 * side).max(0.0)).into()
+            Rect::new(
+                x,
+                y + header_height,
+                width,
+                (height - 2.0 * header_height).max(0.0),
+            )
+            .into()
         })
     }
 }
 
-/// Сегмент владельца без списка; при показанном списке его нет.
+/// Сегмент шапки, который откроет список. Пока какой-нибудь список показан, его нет.
 pub(super) fn panel_tab<'a>(
     lists: &[ComponentId],
     views: &ViewReader<'a>,
@@ -91,7 +97,7 @@ pub(super) fn panel_tab<'a>(
         .find_map(|component| views.read::<PanelTab>(component))
 }
 
-/// Сегменты шапки: дерево и показанный список или сегмент без списка.
+/// Подписи сегментов шапки: "Файлы" и показанный список либо тот, что можно открыть.
 fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> Vec<(String, Option<usize>)> {
     let list = lists
         .last()
@@ -107,47 +113,46 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> Vec<(String, Option
 }
 
 impl Panel {
-    /// Вызывает `work` с шапкой: кнопка нового файла - над деревом.
-    fn with_header<R>(&self, views: &ViewReader, work: impl FnOnce(&FilesHeader) -> R) -> R {
+    /// Вызывает `use_header` с шапкой панели. Кнопка нового файла в ней есть, только пока видно
+    /// дерево.
+    fn with_header<R>(&self, views: &ViewReader, use_header: impl FnOnce(&FilesHeader) -> R) -> R {
         let segments = header_tabs(&self.lists, views);
 
-        work(&FilesHeader {
+        use_header(&FilesHeader {
             segments: &segments,
             on: usize::from(!self.lists.is_empty()),
             add: segments.len() == 1,
         })
     }
 
-    /// Место кнопки шапки `spot` в окне.
-    pub(super) fn button(&self, spot: FilesHeaderSpot, views: &ViewReader) -> Option<Rect> {
+    /// Где в окне кнопка шапки `spot`.
+    pub(super) fn button_rect(&self, spot: FilesHeaderSpot, views: &ViewReader) -> Option<Rect> {
         let panel = views.place(&PANEL)?.1.rect;
-        let by = (views.style(), views.fonts());
-        let place = self.with_header(views, |head| {
-            FilesHeaderLayout::new(by, panel.width as usize, head)
+        let style_and_fonts = (views.style(), views.fonts());
+        let layout = self.with_header(views, |header| {
+            FilesHeaderLayout::new(style_and_fonts, panel.width as usize, header)
         });
 
-        Some(to_window_rect(panel, place.rect(spot)?))
+        Some(to_window_rect(panel, layout.rect(spot)?))
     }
 
-    pub(super) fn under(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {
+    pub(super) fn hit_test(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {
         let panel = views.place(&PANEL)?.1.rect;
-        let by = (views.style(), views.fonts());
+        let style_and_fonts = (views.style(), views.fonts());
         let point = (at.x - panel.x, at.y - panel.y);
-        if settings_button_rect(by, panel.area()).contains(point) {
+        if settings_button_rect(style_and_fonts, panel.area()).contains(point) {
             return Some(settings_button_hit(None));
         }
-        let place = self.with_header(views, |head| {
-            FilesHeaderLayout::new(by, panel.width as usize, head)
+        let layout = self.with_header(views, |header| {
+            FilesHeaderLayout::new(style_and_fonts, panel.width as usize, header)
         });
-        let Some(spot) = place.under(point) else {
+        let Some(spot) = layout.under(point) else {
             return Some(HitInfo::default());
         };
 
         Some(match spot {
-            FilesHeaderSpot::Add => {
-                button_under(Some(Action::Menu), HitSpot::FilesPanelHeader(spot))
-            }
-            _ => button_under(None, HitSpot::FilesPanelHeader(spot)),
+            FilesHeaderSpot::Add => button_hit(Some(Action::Menu), HitSpot::FilesPanelHeader(spot)),
+            _ => button_hit(None, HitSpot::FilesPanelHeader(spot)),
         })
     }
 
@@ -158,7 +163,9 @@ impl Panel {
             _ => None,
         };
         painter.part(panel, |painter| {
-            self.with_header(views, |head| painter.files_head(panel.width, head, hovered));
+            self.with_header(views, |header| {
+                painter.files_head(panel.width, header, hovered)
+            });
             painter.files_footer(panel, hovered_spot == Some(HitSpot::SettingsButton));
         });
     }
@@ -173,20 +180,19 @@ fn to_window_rect(area: Rect, rect: draw::Rect) -> Rect {
     )
 }
 
-fn button_under(act: Option<Action>, spot: HitSpot) -> HitInfo {
+fn button_hit(action: Option<Action>, spot: HitSpot) -> HitInfo {
     HitInfo {
-        action: act,
+        action,
         spot,
         cursor_icon: CursorIcon::Pointer,
         ..HitInfo::default()
     }
 }
 
-/// Кнопка настроек.
-fn settings_button_hit(tip: Option<TooltipContent>) -> HitInfo {
+fn settings_button_hit(tooltip: Option<TooltipContent>) -> HitInfo {
     HitInfo {
-        tooltip: tip,
-        ..button_under(
+        tooltip,
+        ..button_hit(
             Some(Action::Key(KeyAction::SettingsOpen)),
             HitSpot::SettingsButton,
         )
@@ -194,7 +200,7 @@ fn settings_button_hit(tip: Option<TooltipContent>) -> HitInfo {
 }
 
 impl CollapsedPanel {
-    /// Место свёрнутой панели, считая от её угла.
+    /// Прямоугольник свёрнутой панели, отсчитанный от её же угла.
     fn local_area(collapsed_panel: Rect) -> draw::PixelRect {
         draw::PixelRect {
             left: 0,
@@ -203,30 +209,30 @@ impl CollapsedPanel {
         }
     }
 
-    pub(super) fn under(at: Point, views: &ViewReader) -> Option<HitInfo> {
+    pub(super) fn hit_test(at: Point, views: &ViewReader) -> Option<HitInfo> {
         let collapsed_panel = views.place(&COLLAPSED_PANEL)?.1.rect;
         let buttons = collapsed_panel_buttons(views.style(), Self::local_area(collapsed_panel));
         let point = (at.x - collapsed_panel.x, at.y - collapsed_panel.y);
         let Some(index) = buttons.iter().position(|rect| rect.contains(point)) else {
             return Some(HitInfo::default());
         };
-        let tip = |name, act| TooltipContent {
+        let tooltip = |name, action| TooltipContent {
             text: TooltipText::Button {
                 name: t(name),
-                action: Some(act),
+                action: Some(action),
             },
             anchor: to_window_rect(collapsed_panel, buttons[index]),
         };
 
         Some(match index {
             0 => HitInfo {
-                tooltip: Some(tip(UiText::Files, KeyAction::PanelFiles)),
-                ..button_under(
+                tooltip: Some(tooltip(UiText::Files, KeyAction::PanelFiles)),
+                ..button_hit(
                     Some(Action::Key(KeyAction::PanelFiles)),
                     HitSpot::CollapsedPanel,
                 )
             },
-            _ => settings_button_hit(Some(tip(UiText::Settings, KeyAction::SettingsOpen))),
+            _ => settings_button_hit(Some(tooltip(UiText::Settings, KeyAction::SettingsOpen))),
         })
     }
 

@@ -2,17 +2,17 @@
 
 use super::*;
 
-/// Что после записи окна и сеанса.
+/// Что сделать после записи окна и сеанса.
 pub(super) enum AfterSave {
-    /// Ничего: срок после действий.
+    /// Ничего: запись была по сроку.
     Nothing,
-    /// Окно закрывается.
+    /// Закрыть окно.
     Exit,
-    /// Открывается проект с этим корнем.
+    /// Открыть проект с этим корнем.
     OpenProject(PathBuf),
 }
 
-/// Окно в файл: развёрнутое или размер; окна нет - ничего.
+/// Содержимое файла окна: признак, что оно развёрнуто, или размер. `None`, если размер неизвестен.
 fn window_text(window: &WindowView) -> Option<Vec<u8>> {
     (window.width > 0.0).then(|| match window.maximized {
         true => b"maximized".to_vec(),
@@ -25,26 +25,29 @@ fn session_file(root: &Path) -> PathBuf {
     Path::new("sessions").join(session_name(root))
 }
 
-/// Часть сеанса `Files`, `Panes` и `Layout` из опубликованного: раскрытые каталоги, вкладки
-/// панелей, показанные, доля панелей при двух, спрятанная панель файлов.
-fn layout_part(views: &ViewReader) -> Vec<u8> {
+/// Строки сеанса о виде окна: раскрытые каталоги, вкладки панелей, показанные файлы, доля левой
+/// панели (если панелей две) и свёрнута ли панель файлов.
+fn layout_lines(views: &ViewReader) -> Vec<u8> {
     let mut text = Vec::new();
     for dir in views.read::<ExpandedFolders>(&()).into_iter().flatten() {
         text.extend(entry("dir", dir));
     }
-    let rows = views.read::<Tabs>(&()).map(|tabs| &tabs.tabs);
-    for (kind, row) in ["tab", "side"].into_iter().zip(rows.into_iter().flatten()) {
-        text.extend(row.iter().flat_map(|path| entry(kind, path)));
+    let tab_lists = views.read::<Tabs>(&()).map(|tabs| &tabs.tabs);
+    for (kind, tabs) in ["tab", "side"]
+        .into_iter()
+        .zip(tab_lists.into_iter().flatten())
+    {
+        text.extend(tabs.iter().flat_map(|path| entry(kind, path)));
     }
     if let Some(shown) = views.read::<ShownFiles>(&()) {
-        let right = usize::from(shown.right_active);
-        for (kind, at) in [("shown", right), ("other", 1 - right)] {
-            text.extend(shown.shown[at].iter().flat_map(|path| entry(kind, path)));
+        let active_pane = usize::from(shown.right_active);
+        for (kind, pane) in [("shown", active_pane), ("other", 1 - active_pane)] {
+            text.extend(shown.shown[pane].iter().flat_map(|path| entry(kind, path)));
         }
     }
     let split = views.read::<Split>(&());
-    let two = rows.is_some_and(|rows| !rows[1].is_empty());
-    if let Some(split) = split.filter(|_| two) {
+    let has_two_panes = tab_lists.is_some_and(|tab_lists| !tab_lists[1].is_empty());
+    if let Some(split) = split.filter(|_| has_two_panes) {
         text.extend(format!("share {}\n", split.left_share).into_bytes());
     }
     if split.is_some_and(|split| split.panel == 0.0) {
@@ -54,9 +57,9 @@ fn layout_part(views: &ViewReader) -> Vec<u8> {
     text
 }
 
-/// Часть сеанса `Texts`: кодировки текстов не в UTF-8, перенос, где его переключали, места
-/// открытых текстов.
-fn texts_part(views: &ViewReader) -> Vec<u8> {
+/// Строки сеанса об открытых текстах: кодировка, если это не UTF-8, перенос строк, если его
+/// переключали, и место.
+fn text_lines(views: &ViewReader) -> Vec<u8> {
     let mut text = Vec::new();
     let texts: Vec<_> = (views.ids::<Text>())
         .filter_map(|path| Some((path, views.read::<Text>(path)?)))
@@ -69,13 +72,13 @@ fn texts_part(views: &ViewReader) -> Vec<u8> {
         }
     }
     for (path, view) in &texts {
-        if let Some(on) = view.wraps {
-            text.extend(entry(if on { "wrap on" } else { "wrap off" }, path));
+        if let Some(wraps) = view.wraps {
+            text.extend(entry(if wraps { "wrap on" } else { "wrap off" }, path));
         }
     }
     for (path, _) in &texts {
-        if let Some(Some(placement)) = views.read::<TextViewState>(path) {
-            text.extend(file_view_state_entry(path, placement));
+        if let Some(Some(view_state)) = views.read::<TextViewState>(path) {
+            text.extend(file_view_state_entry(path, view_state));
         }
     }
 
@@ -90,45 +93,50 @@ impl Session {
             .filter(|root| !root.as_os_str().is_empty())
     }
 
-    /// Действие или другое окно: запись не раньше `SAVE_INTERVAL` после прошлой.
+    /// Отмечает, что есть что записать; запись будет не раньше `SAVE_INTERVAL` после прошлой.
     pub(super) fn mark_dirty(&mut self, now: Instant) {
         self.is_dirty = true;
         self.last_save.get_or_insert(now);
     }
 
-    pub(super) fn due(&self) -> Option<Instant> {
+    pub(super) fn save_deadline(&self) -> Option<Instant> {
         self.last_save
             .filter(|_| self.is_dirty)
             .map(|at| at + SAVE_INTERVAL)
     }
 
-    /// Текст сеанса: части в постоянном порядке, места закрытых - до мест открытых.
-    fn text(&self, views: &ViewReader) -> Vec<u8> {
-        let mut text = layout_part(views);
-        let open = |path: &PathBuf| views.read::<Text>(path).is_some();
-        let mut closed: Vec<_> = self.places.iter().filter(|(path, _)| !open(path)).collect();
-        closed.sort_by_key(|(_, spot)| spot.age);
+    /// Содержимое файла сеанса: порядок частей постоянный, места закрытых файлов стоят до мест
+    /// открытых.
+    fn session_text(&self, views: &ViewReader) -> Vec<u8> {
+        let mut text = layout_lines(views);
+        let is_open = |path: &PathBuf| views.read::<Text>(path).is_some();
+        let mut closed: Vec<_> = self
+            .file_states
+            .iter()
+            .filter(|(path, _)| !is_open(path))
+            .collect();
+        closed.sort_by_key(|(_, state)| state.age);
         text.extend(
             closed
                 .into_iter()
-                .flat_map(|(path, spot)| file_view_state_entry(path, &spot.view_state)),
+                .flat_map(|(path, state)| file_view_state_entry(path, &state.view_state)),
         );
-        text.extend(texts_part(views));
+        text.extend(text_lines(views));
 
         text
     }
 
-    /// Окно и сеанс (прочитанного проекта) - в очередь записи, если они другие, затем `after`.
+    /// Записывает окно и сеанс прочитанного проекта, если они изменились, затем исполняет `after`.
     pub(super) fn save(&mut self, after: AfterSave, cx: &mut Cx<Self>) {
         (self.last_save, self.is_dirty, self.is_saving) = (Some(cx.now), false, true);
         let window = cx.read::<Window>(&()).and_then(window_text);
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         files.extend(window.map(|window| (PathBuf::from(WINDOW), window)));
-        if let Some(root) = self.project().filter(|_| self.read) {
-            files.push((session_file(root), self.text(&cx.views())));
+        if let Some(root) = self.project().filter(|_| self.is_read) {
+            files.push((session_file(root), self.session_text(&cx.views())));
         }
-        if files != self.written {
-            self.written.clone_from(&files);
+        if files != self.saved_files {
+            self.saved_files.clone_from(&files);
             let job = move |system: &dyn crate::system::System| system.write_state(&files);
             cx.query(
                 Query::new(WorkQueue::Writes, job).in_slot(SAVE_SESSION),
@@ -143,108 +151,117 @@ impl Session {
         }
     }
 
-    /// Проект другой: места и прочитанность сеанса - о нём; аварийная копия (и окна без проекта),
-    /// недавние и сеанс ищутся.
-    pub(super) fn opened(&mut self, cx: &mut Cx<Self>) {
+    /// Открыт другой проект: сбрасывает всё, что относилось к прежнему, ищет аварийную копию (и для
+    /// окна без проекта), ставит проект первым в списке недавних и читает его сеанс. Сам список
+    /// недавних читается один раз, при запуске.
+    pub(super) fn project_changed(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
-        let first = self.root.is_none();
+        let is_first = self.root.is_none();
         if self.root.as_ref() == Some(&root) {
             return;
         }
         self.root = Some(root.clone());
-        (self.read, self.is_restoring, self.pending_rescued) = (false, false, Vec::new());
-        self.restored.clear();
+        (self.is_read, self.is_restoring, self.pending_rescued) = (false, false, Vec::new());
+        self.restored_texts.clear();
         self.forget_file_states(cx);
         cx.cancel(RESCUE);
         cx.cancel(RESCUE_QUESTION);
-        if first {
-            let listed = Query::new(WorkQueue::Programs, recent).in_slot(RECENT_LIST);
-            cx.query(listed, SessionMsg::Recent);
+        if is_first {
+            let query = Query::new(WorkQueue::Programs, recent).in_slot(RECENT_LIST);
+            cx.query(query, SessionMsg::Recent);
         }
-        let (lost, file) = (root.clone(), root.clone());
-        let found =
-            Query::new(WorkQueue::Programs, move |system| system.rescued(&file)).in_slot(RESCUE);
-        cx.query(found, move |answer| SessionMsg::Rescued {
-            root: lost.clone(),
+        let (requested_root, rescued_root) = (root.clone(), root.clone());
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.rescued(&rescued_root)
+        })
+        .in_slot(RESCUE);
+        cx.query(query, move |answer| SessionMsg::Rescued {
+            root: requested_root.clone(),
             answer,
         });
         if root.as_os_str().is_empty() {
             return;
         }
-        let file = root.clone();
-        let promoted = move |system: &dyn crate::system::System| {
-            let listed = system.read_state(Path::new(RECENT)).unwrap_or_default();
-            system.write_state(&[(PathBuf::from(RECENT), promote(&file, &listed))]);
+        let promoted_root = root.clone();
+        let job = move |system: &dyn crate::system::System| {
+            let recent_list = system
+                .read_state(Path::new(RECENT_FILE))
+                .unwrap_or_default();
+            system.write_state(&[(
+                PathBuf::from(RECENT_FILE),
+                promote(&promoted_root, &recent_list),
+            )]);
         };
         cx.query(
-            Query::new(WorkQueue::Writes, promoted).in_slot(SAVE_RECENT),
+            Query::new(WorkQueue::Writes, job).in_slot(SAVE_RECENT),
             |_| SessionMsg::StateWritten,
         );
         self.read_session(root, cx);
     }
 
-    /// Файл сеанса проекта `root` - читать.
+    /// Читает файл сеанса проекта `root`.
     pub(super) fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
-        if self.review {
+        if self.is_review {
             return;
         }
-        let file = (session_file(&root), root.clone());
-        let read = Query::new(WorkQueue::Programs, move |system| {
-            let text = system.read_state(&file.0).unwrap_or_default();
+        let session = (session_file(&root), root.clone());
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            let text = system.read_state(&session.0).unwrap_or_default();
 
             Box::new(parse_session(&text, system))
         })
-        .in_slot(READ);
-        cx.query(read, move |answer| SessionMsg::Read {
+        .in_slot(READ_SESSION);
+        cx.query(query, move |answer| SessionMsg::Read {
             root: root.clone(),
             answer,
         });
     }
 
-    /// Прочитан сеанс проекта `root`: о прежнем корне - отброшен; работа запаниковала - сеанс
-    /// пустой. Места - свои, каталоги - `Files`, спрятанная панель - `Layout`, вкладки - `Texts`;
-    /// прочитанным он станет с `SessionMsg::Restored`, который дойдёт только вместе с ними.
-    pub(super) fn read(
+    /// Прочитан сеанс проекта `root`; если открыт уже другой проект, он отбрасывается. Места
+    /// достаются `Session`, каталоги - `Files`, свёрнутая панель - `Layout`, вкладки - `Texts`.
+    /// Сеанс считается прочитанным после `SessionMsg::Restored`: оно придёт, только если дошло и
+    /// всё остальное.
+    pub(super) fn restore_session(
         &mut self,
         root: PathBuf,
         answer: Answer<Box<SavedSession>>,
         cx: &mut Cx<Self>,
     ) {
-        if self.project() != Some(&root) || self.read || self.is_restoring {
+        if self.project() != Some(&root) || self.is_read || self.is_restoring {
             return;
         }
         self.is_restoring = true;
-        let resume = match answer {
-            Answer::Fresh(resume) | Answer::Cached(resume) => *resume,
+        let session = match answer {
+            Answer::Fresh(session) | Answer::Cached(session) => *session,
             Answer::Failed => SavedSession::default(),
         };
         let SavedSession {
             dirs,
             tabs,
-            right_tabs: sides,
+            right_tabs,
             shown,
-            shown_in_other: other,
+            shown_in_other,
             share,
             panel_collapsed,
             encodings,
             wraps,
             file_view_states,
-        } = resume;
-        self.resume_file_states(file_view_states, cx);
+        } = session;
+        self.add_saved_file_states(file_view_states, cx);
         if !dirs.is_empty() {
             cx.send(FilesMsg::RestoreExpanded(dirs));
         }
-        let shown_panel = cx
+        let is_panel_expanded = cx
             .read::<Split>(&())
             .is_some_and(|split| split.panel != 0.0);
-        if panel_collapsed && shown_panel {
+        if panel_collapsed && is_panel_expanded {
             cx.send(LayoutMsg::CollapsePanel);
         }
         cx.send(TextsMsg::RestoreTabs(texts::msg::SavedTabs {
             tabs,
-            right_tabs: sides,
+            right_tabs,
             shown,
-            shown_in_other: other,
+            shown_in_other,
             share,
             encodings,
             wraps,
@@ -252,83 +269,92 @@ impl Session {
         cx.send(SessionMsg::Restored(root));
     }
 
-    /// Места прошлого сеанса - давнее мест, запомненных до его прочтения.
-    fn resume_file_states(&mut self, read: Vec<(PathBuf, FileViewState)>, cx: &mut Cx<Self>) {
-        let first = self.places.iter().map(|(_, spot)| spot.age).min();
-        let before = first.unwrap_or(self.age_counter + 1);
-        let fresh: Vec<_> = (read.into_iter())
-            .filter(|(path, _)| self.places.get(path).is_none())
+    /// Добавляет места из прошлого сеанса; они считаются более давними, чем запомненные до его
+    /// чтения.
+    fn add_saved_file_states(
+        &mut self,
+        saved_states: Vec<(PathBuf, FileViewState)>,
+        cx: &mut Cx<Self>,
+    ) {
+        let min_age = self.file_states.iter().map(|(_, state)| state.age).min();
+        let next_age = min_age.unwrap_or(self.age_counter + 1);
+        let new_states: Vec<_> = (saved_states.into_iter())
+            .filter(|(path, _)| self.file_states.get(path).is_none())
             .collect();
-        let count = fresh.len() as u64;
-        for (at, (path, view_state)) in fresh.into_iter().enumerate() {
-            let age = (before + at as u64).saturating_sub(count);
-            self.places
+        let count = new_states.len() as u64;
+        for (index, (path, view_state)) in new_states.into_iter().enumerate() {
+            let age = (next_age + index as u64).saturating_sub(count);
+            self.file_states
                 .insert(path, RememberedFileState { view_state, age }, cx);
         }
         self.drop_oldest_file_states(cx);
     }
 
-    /// Место закрытого файла `path` - последним; `None` - место забыто.
-    pub(super) fn remember(
+    /// Запоминает место закрытого файла `path` как самое новое; `None` - забывает его.
+    pub(super) fn remember_file_state(
         &mut self,
         path: &Path,
-        placement: Option<FileViewState>,
+        new_state: Option<FileViewState>,
         cx: &mut Cx<Self>,
     ) {
-        self.places.remove(&path.to_owned(), cx);
-        if let Some(view_state) = placement {
+        self.file_states.remove(&path.to_owned(), cx);
+        if let Some(view_state) = new_state {
             self.age_counter += 1;
             let age = self.age_counter;
-            self.places
+            self.file_states
                 .insert(path.to_owned(), RememberedFileState { view_state, age }, cx);
         }
         self.drop_oldest_file_states(cx);
     }
 
-    /// Самые давние места сверх предела забыты.
+    /// Забывает самые давние места, если их больше предела.
     fn drop_oldest_file_states(&mut self, cx: &mut Cx<Self>) {
-        let over = self
-            .places
+        let excess = self
+            .file_states
             .iter()
             .count()
             .saturating_sub(MAX_REMEMBERED_FILES);
-        let mut ages: Vec<(u64, PathBuf)> = (self.places.iter())
-            .map(|(path, spot)| (spot.age, path.clone()))
+        let mut ages: Vec<(u64, PathBuf)> = (self.file_states.iter())
+            .map(|(path, state)| (state.age, path.clone()))
             .collect();
         ages.sort();
-        for (_, path) in ages.into_iter().take(over) {
-            self.places.remove(&path, cx);
+        for (_, path) in ages.into_iter().take(excess) {
+            self.file_states.remove(&path, cx);
         }
     }
 
-    /// Места другого проекта забыты.
+    /// Забывает места файлов прежнего проекта.
     fn forget_file_states(&mut self, cx: &mut Cx<Self>) {
-        let paths: Vec<PathBuf> = self.places.iter().map(|(path, _)| path.clone()).collect();
+        let paths: Vec<PathBuf> = self
+            .file_states
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect();
         for path in paths {
-            self.places.remove(&path, cx);
+            self.file_states.remove(&path, cx);
         }
     }
 
-    /// Найдена аварийная копия для проекта `root` (пустой - окна без проекта): вопрос,
-    /// восстановить ли.
-    pub(super) fn rescued_found(
+    /// Найдена аварийная копия файлов проекта `root` (пустой путь - окна без проекта): спрашивает,
+    /// восстановить ли их.
+    pub(super) fn rescued_files_found(
         &mut self,
         root: PathBuf,
         answer: Answer<Vec<RescuedFile>>,
         cx: &mut Cx<Self>,
     ) {
-        let (Answer::Fresh(found) | Answer::Cached(found)) = answer else {
+        let (Answer::Fresh(rescued_files) | Answer::Cached(rescued_files)) = answer else {
             return;
         };
-        if self.root.as_ref() != Some(&root) || found.is_empty() {
+        if self.root.as_ref() != Some(&root) || rescued_files.is_empty() {
             return;
         }
-        let names: Vec<String> = found
+        let names: Vec<String> = rescued_files
             .iter()
             .map(|rescued| pepe_lib::infra::util::name(&rescued.path))
             .collect();
         let question = PopupQuestion {
-            title: Phrase::RescueFound(found.len()).to_string(),
+            title: Phrase::RescueFound(rescued_files.len()).to_string(),
             name: names.join(", "),
             text: t(UiText::RestoreHint).into(),
             options: vec![
@@ -340,7 +366,7 @@ impl Session {
             size: DialogWidth::Wide,
             ..PopupQuestion::default()
         };
-        self.pending_rescued = found;
+        self.pending_rescued = rescued_files;
         cx.ask::<Popup>(
             PopupRequest::Question(question),
             RESCUE_QUESTION,
@@ -348,27 +374,27 @@ impl Session {
         );
     }
 
-    /// Ответ об аварийной копии: восстановить - текст каждому файлу, отбросить - забыть то, о чём
-    /// спрашивали.
-    pub(super) fn restore(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
-        let found = std::mem::take(&mut self.pending_rescued);
+    /// Пользователь ответил об аварийной копии: восстанавливает тексты файлов либо удаляет копию, о
+    /// которой спрашивали.
+    pub(super) fn rescue_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+        let rescued_files = std::mem::take(&mut self.pending_rescued);
         let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
             return;
         };
         match option {
             RESTORE => {
-                for RescuedFile { path, text } in found {
-                    self.restored.insert(path.clone(), text.clone());
+                for RescuedFile { path, text } in rescued_files {
+                    self.restored_texts.insert(path.clone(), text.clone());
                     cx.send(TextsMsg::Rescued { path, text });
                 }
             }
-            DISCARD => self.forget_rescued(found, cx),
+            DISCARD => self.forget_rescued(rescued_files, cx),
             _ => {}
         }
     }
 
-    /// Аварийная копия `files` больше не нужна - если, когда до неё дойдёт очередь записи, она та
-    /// же: копия, сделанная при сбое позже, остаётся.
+    /// Удаляет из аварийной копии `files`, если к моменту записи она всё ещё та же: копия,
+    /// сделанная при более позднем сбое, остаётся.
     pub(super) fn forget_rescued(&self, files: Vec<RescuedFile>, cx: &mut Cx<Self>) {
         let Some(root) = self.root.clone() else {
             return;
@@ -381,10 +407,10 @@ impl Session {
     }
 }
 
-/// Сеанс из текста его файла; файлы, которых с прошлого сеанса не стало, не открываются.
+/// Разбирает содержимое файла сеанса. Вкладки файлов, которых больше нет, пропускаются.
 fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSession {
     let lines = || text.split(|&byte| byte == b'\n');
-    let of = |kind: &str| {
+    let paths_of = |kind: &str| {
         let paths =
             lines().filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
 
@@ -392,18 +418,19 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
             .map(|path| PathBuf::from(os_str(path)))
             .collect::<Vec<_>>()
     };
-    let file = |path: &PathBuf| matches!(system.stamp(path), Ok(Some(_))) && !system.is_dir(path);
-    let exist = |kind| of(kind).into_iter().filter(file).collect();
+    let is_file =
+        |path: &PathBuf| matches!(system.stamp(path), Ok(Some(_))) && !system.is_dir(path);
+    let existing_files = |kind| paths_of(kind).into_iter().filter(is_file).collect();
     let share = (lines())
         .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
         .find_map(|share| share.trim().parse().ok());
 
     SavedSession {
-        dirs: of("dir"),
-        tabs: exist("tab"),
-        right_tabs: exist("side"),
-        shown: of("shown").pop(),
-        shown_in_other: of("other").pop(),
+        dirs: paths_of("dir"),
+        tabs: existing_files("tab"),
+        right_tabs: existing_files("side"),
+        shown: paths_of("shown").pop(),
+        shown_in_other: paths_of("other").pop(),
         share,
         panel_collapsed: lines().any(|line| line == b"hidden"),
         encodings: encodings(text),

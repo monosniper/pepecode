@@ -7,21 +7,20 @@ use crate::exec::{
     view::{AreaId, AreaKey},
 };
 
-/// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
+/// Не чаще чем раз в это время записываются окно и сеанс.
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(2);
-/// Сколько закрытых файлов проекта помнят своё место.
+/// Для скольких закрытых файлов проекта хранится место.
 pub(crate) const MAX_REMEMBERED_FILES: usize = 500;
 
-/// Стартовый экран: на месте редактора, пока нет ни проекта, ни открытых файлов.
+/// Стартовый экран; виден на месте редактора, пока нет ни проекта, ни открытых файлов.
 pub const WELCOME: AreaKey = AreaKey {
     component: ComponentId::Session,
     area: AreaId::Welcome,
 };
 
-/// Недавние проекты и выбранная строка стартового экрана: ноль - "Открыть папку".
+/// Недавние проекты и номер выбранной строки стартового экрана; строка 0 - "Открыть папку".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecentProjectsView {
-    /// Каталог и его подпись.
     pub projects: Vec<(PathBuf, String)>,
     pub selected: usize,
 }
@@ -34,7 +33,7 @@ impl ViewType for RecentProjects {
     type Value = RecentProjectsView;
 }
 
-/// Место закрытого файла: с ним файл и открывается.
+/// Место, на котором закрыли файл: с ним он и откроется.
 pub struct ClosedFileState;
 
 impl ViewType for ClosedFileState {

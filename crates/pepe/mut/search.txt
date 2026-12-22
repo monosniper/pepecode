@@ -2,18 +2,20 @@
 
 # search.14.01 поиск в тексте: отменённый ответ не снят, прежний запрос показан
 @ search/find.rs
--            seek.in_slot(FIND).indicator(WorkIndicator::Searching),
-+            seek.indicator(WorkIndicator::Searching),
+-            search.in_slot(FIND).indicator(WorkIndicator::Searching),
++            search.indicator(WorkIndicator::Searching),
 
 # search.14.02 по проекту: ответ прежнего запроса показан
 @ search/grep.rs
--            query.cached_for(DependsOn::Project, question).in_slot(GREP),
-+            query.cached_for(DependsOn::Project, question),
+-            query
+-                .cached_for(DependsOn::Project, cache_key)
+-                .in_slot(GREP),
++            query.cached_for(DependsOn::Project, cache_key),
 
 # search.14.03 ранжирование прежнего набора показано
 @ search/files.rs
--        cx.query(rank.in_slot(RANK), SearchMsg::Ranked);
-+        cx.query(rank, SearchMsg::Ranked);
+-        cx.query(query.in_slot(RANK_FILES), SearchMsg::Ranked);
++        cx.query(query, SearchMsg::Ranked);
 
 # search.14.04 файл, сменившийся между чтением и записью замены, затёрт
 @ system/project.rs
@@ -35,8 +37,8 @@
 
 # search.14.06 повторный Ctrl+R теряет поле замены
 @ search/find.rs
--        let with = with.or(replace.then(String::new));
-+        let with = replace.then(String::new);
+-        let replacement = replacement.or(replace.then(String::new));
++        let replacement = replace.then(String::new);
 
 # search.14.07 Ctrl+F из предпросмотра не берёт выделенное
 @ search/find.rs
@@ -46,8 +48,8 @@
 
 # search.14.08 Ctrl+F из поля окошка берёт найденное, выделенное предпросмотром
 @ search/find.rs
--            Some(_) if grepping && is_focused(&INPUT_LINE, &views) => return None,
-+            Some(_) if grepping && false => return None,
+-            Some(_) if is_grep_open && is_focused(&INPUT_LINE, &views) => return None,
++            Some(_) if is_grep_open && false => return None,
 
 # search.14.09 шаг начинает искать заново с каждой строкой: уход в историю пишется всякий раз
 @ search/find.rs
@@ -61,36 +63,36 @@
 
 # search.14.11 правка текста поиска не повторяет
 @ search/find.rs
--            && now.is_some_and(|now| now != find.searched_revision)
-+            && now.is_some_and(|now| now < find.searched_revision)
+-            && revision.is_some_and(|revision| revision != find.searched_revision)
++            && revision.is_some_and(|revision| revision < find.searched_revision)
 
 # search.14.12 замена по найденному в прежнем тексте
 @ search/find.rs
--        if self.found.get(&find.path)?.revision != text.revision() {
-+        if self.found.get(&find.path)?.revision > text.revision() {
+-        if self.text_matches.get(&find.path)?.revision != text.revision() {
++        if self.text_matches.get(&find.path)?.revision > text.revision() {
 
 # search.14.13 замена всех говорит итог раньше, чем выделение его уберёт
 @ search/find.rs
--        if let AfterSearch::ReportReplaced(count) = then {
--            let said = Phrase::Replaced { count, files: 1 }.to_string();
--            cx.send(StatusMsg::Done(said));
+-        if let AfterSearch::ReportReplaced(count) = after {
+-            let report = Phrase::Replaced { count, files: 1 }.to_string();
+-            cx.send(StatusMsg::Done(report));
 -        }
 @ search/find.rs
-+        if let AfterSearch::ReportReplaced(count) = then {
-+            let said = Phrase::Replaced { count, files: 1 }.to_string();
-+            cx.send(StatusMsg::Done(said));
++        if let AfterSearch::ReportReplaced(count) = after {
++            let report = Phrase::Replaced { count, files: 1 }.to_string();
++            cx.send(StatusMsg::Done(report));
 +        }
-         if then != AfterSearch::KeepSelection {
+         if after != AfterSearch::KeepSelection {
 
 # search.14.14 отказанная замена сходит за сделанную
 = отказ правки бывает только под вопросом о диске, а вопрос не пропускает к строке ни нажатий, ни клавиш замены: отказанной замены не бывает
 @ search/find.rs
--        if now.is_some_and(|text| text.revision() != revision) {
-+        if now.is_some_and(|text| text.revision() >= revision) {
+-        if text.is_some_and(|text| text.revision() != revision) {
++        if text.is_some_and(|text| text.revision() >= revision) {
 
 # search.14.15 показан другой файл - строка поиска остаётся
 @ search/mod.rs
--            ViewId::ShownFiles(()) => self.shown_changed(cx),
+-            ViewId::ShownFiles(()) => self.shown_files_changed(cx),
 +            ViewId::ShownFiles(()) => {},
 
 # search.14.16 переключатели у каждой строки свои
@@ -130,11 +132,11 @@
 
 # search.14.22 поиск по проекту на каждую букву
 @ search/grep.rs
--        if due.is_none_or(|due| due > cx.now) {
-+        if due.is_none() {
+-        if search_deadline.is_none_or(|search_deadline| search_deadline > cx.now) {
++        if search_deadline.is_none() {
 @ search/grep.rs
--            true => grep.due = Some(due),
-+            true => grep.due = Some(due - TYPING_DELAY),
+-            true => grep.search_deadline = Some(search_deadline),
++            true => grep.search_deadline = Some(search_deadline - TYPING_DELAY),
 
 # search.14.23 сохранённый ответ переживает перемену на диске
 @ search/grep.rs
@@ -148,8 +150,8 @@
 
 # search.14.25 свежий ответ на то же искомое сбивает выбор
 @ search/grep.rs
--        let again = !grep.busy && grep.of.as_ref() == Some(&found.query);
-+        let again = grep.busy && grep.of.as_ref() == Some(&found.query);
+-            !grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
++            grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
 
 # search.14.26 отменённая работа идёт до конца
 @ exec/work.rs
@@ -158,10 +160,14 @@
 
 # search.14.27 выбранное в предпросмотре закрыто вместе с ним
 @ search/grep.rs
--        let at = Some(at.into());
--        cx.send(TextsMsg::Open { path, at, how });
+-        let target = Some(position.into());
+-        cx.send(TextsMsg::Open {
+-            path,
+-            at: target,
+-            how: params,
+-        });
          cx.send(SearchMsg::Cancel);
-+        let _ = (path, at, how);
++        let _ = (path, position, params);
 
 # search.14.28 предпросмотр ставит найденное в середину
 @ texts/edit.rs
@@ -176,13 +182,13 @@
 
 # search.14.30 фокус у предпросмотра, а строка берёт свои сочетания
 @ search/line.rs
--                _ if peeking => PREVIEW_ACTS,
-+                SearchMode::Find(_) if peeking => PREVIEW_ACTS,
+-                _ if is_preview_focused => PREVIEW_ACTIONS,
++                SearchMode::Find(_) if is_preview_focused => PREVIEW_ACTIONS,
 
 # search.14.31 нажатие в окошко фокус от предпросмотра не забирает
 @ search/mod.rs
--        if !still && let Some(grep) = self.grep_mut(cx) {
-+        if still && let Some(grep) = self.grep_mut(cx) {
+-        if !keeps_focus && let Some(grep) = self.grep_mut(cx) {
++        if keeps_focus && let Some(grep) = self.grep_mut(cx) {
 
 # search.14.32 удержание Enter открывает найденное
 @ exec/input/keys.rs
@@ -191,18 +197,18 @@
 
 # search.14.33 снятый флажок не снимает файл с замены
 @ search/replace.rs
--    for path in files.filter(|path| !skipped(path)) {
-+    for path in files.filter(|path| !skipped(path) || path.exists()) {
+-    for path in files.filter(|path| !is_excluded(path)) {
++    for path in files.filter(|path| !is_excluded(path) || path.exists()) {
 
 # search.14.34 открытый текст заменён на диске, а не правкой
 @ search/replace.rs
--        let open: HashMap<PathBuf, Snapshot> = open.collect();
-+        let open: HashMap<PathBuf, Snapshot> = open.take(0).collect();
+-        let open_texts: HashMap<PathBuf, Snapshot> = open_texts.collect();
++        let open_texts: HashMap<PathBuf, Snapshot> = open_texts.take(0).collect();
 
 # search.14.35 правка текста, который сменился, сходит за сделанную
 @ search/replace.rs
--            let why = match now == Some(revision) {
-+            let why = match now >= Some(revision) {
+-            let reason = match current_revision == Some(revision) {
++            let reason = match current_revision >= Some(revision) {
 
 # search.14.36 файл, открытый с правками, затёрт под ними
 @ disk/mod.rs
@@ -221,14 +227,14 @@
 
 # search.14.39 отказ записи не сказан
 @ disk/mod.rs
--                Answer::Fresh(Err(error)) => tally.failed.push(error),
+-                Answer::Fresh(Err(error)) => summary.failed.push(error),
 +                Answer::Fresh(Err(_)) => {},
 
 # search.14.40 запаниковавшая запись замены держит итог
 @ disk/mod.rs
--            *left = left.saturating_sub(1);
+-            *files_left = files_left.saturating_sub(1);
 +            if !matches!(answer, Answer::Failed) {
-+                *left = left.saturating_sub(1);
++                *files_left = files_left.saturating_sub(1);
 +            }
              match answer {
 
@@ -239,13 +245,13 @@
 
 # search.14.42 выбор файла не стоит на месте при новом обходе
 @ search/files.rs
--        let kept = (files.ranked.as_ref() == Some(&text))
-+        let kept = (files.ranked.as_ref() > Some(&text))
+-        let kept_row = (files.ranked_query.as_ref() == Some(&text))
++        let kept_row = (files.ranked_query.as_ref() > Some(&text))
 
 # search.14.43 выбор файла остаётся при другом набранном
 @ search/files.rs
--        let kept = (files.ranked.as_ref() == Some(&text))
-+        let kept = files.ranked.is_some()
+-        let kept_row = (files.ranked_query.as_ref() == Some(&text))
++        let kept_row = files.ranked_query.is_some()
 
 # search.14.44 обход идёт и при закрытой строке
 @ search/files.rs
@@ -266,8 +272,8 @@
 
 # search.14.47 главный курсор после Alt+Enter - последний, а не ближайший
 @ search/find.rs
--        let main = ranges.remove(next(&found.places, Self::jump_start(&path, cx), 0));
-+        let main = ranges.remove(ranges.len() - 1);
+-        let main_caret = ranges.remove(next(&text_matches.matches, Self::jump_start(&path, cx), 0));
++        let main_caret = ranges.remove(ranges.len() - 1);
 
 # search.14.48 предпросмотр уходит вместе со списком прежнего искомого
 @ search/grep.rs

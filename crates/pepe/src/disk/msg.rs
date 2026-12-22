@@ -12,17 +12,18 @@ use crate::{
 
 #[derive(Debug)]
 pub enum DiskMsg {
-    /// От слежки.
+    /// Слежка сообщила об изменениях в каталоге.
     WatchEvent(WatchEvent),
-    /// Сменилось что угодно (ветка, поставлен git): событие обо всём и проверка открытых.
+    /// Могло измениться что угодно (сменили ветку, установили git): сообщить об этом и сверить все
+    /// открытые файлы.
     CheckEverything,
-    /// Итог проверки текста `revision`.
+    /// Кончилась сверка текста ревизии `revision` с диском.
     Checked {
         path: PathBuf,
         revision: u64,
         answer: Answer<DiskState>,
     },
-    /// Записать.
+    /// Записать снимок текста.
     Write {
         snapshot: Snapshot,
         state: u64,
@@ -34,116 +35,117 @@ pub enum DiskMsg {
         state: u64,
         answer: Answer<WriteResult>,
     },
-    /// Замена в файлах, которые не открыты, по одному; `done` - что уже сделано в текстах.
+    /// Заменить в файлах, которые не открыты; `done` - что уже заменено в открытых текстах.
     ReplaceInFiles {
         files: Vec<PathBuf>,
         swap: Arc<Replacement>,
         done: ReplaceSummary,
     },
-    /// Итог замены в файле.
+    /// Замена в файле кончилась.
     FileReplaced {
         path: PathBuf,
         answer: Answer<Result<usize, String>>,
     },
-    /// Итог записи `revision` текстом уже получен.
+    /// Все получили итог записи ревизии `revision`: файл больше не пишется.
     WriteEnded {
         path: PathBuf,
         revision: u64,
     },
-    /// Прочитано с диска, чтобы взять вместо текста `revision`.
+    /// Файл прочитан, чтобы заменить им текст ревизии `revision`.
     Reloaded {
         path: PathBuf,
         revision: u64,
         answer: Answer<DiskState>,
     },
-    /// Нажата кодировка в строке статуса: меню встаёт у точки `at`.
+    /// Нажата кодировка в строке статуса: открыть меню у точки `at`.
     Encoding {
         at: Point,
     },
-    /// Ответ меню кодировки или окошка о ней о тексте `path`.
+    /// Пришёл ответ меню или окошка о кодировке текста `path`.
     EncodingAnswered {
         path: PathBuf,
         pick: EncodingQuestion,
         answer: Reply<PopupAnswer>,
     },
-    /// Прочитано в кодировке, выбранной для текста `revision`.
+    /// Файл прочитан в кодировке, выбранной для текста ревизии `revision`.
     Reread {
         path: PathBuf,
         revision: u64,
         answer: Answer<Result<(Buffer, FileStamp), String>>,
     },
-    /// Проверить открытый файл на диске: его записали мимо текста (чат, файл настроек).
+    /// Сверить открытый файл с диском: его записали не через текст (чат, настройки).
     Recheck(PathBuf),
-    /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она на диске
-    /// не проверяется - вкладка полнее файла.
+    /// Чат, который ведёт стенограмму `path`, начался (`live`) или кончился. Пока он идёт, с диском
+    /// её не сверяют: во вкладке может быть больше, чем в файле.
     ChatTranscript {
         path: PathBuf,
         live: bool,
     },
-    /// Записать значения в файл настроек (`None` удаляет строки ключа); ответ - новый текст
-    /// файла или отказ словами.
+    /// Записать значения в файл настроек (`None` удаляет строки ключа). Ответ - новый текст файла
+    /// или описание ошибки.
     Settings(SettingsWrite, Responder<super::Disk>),
     Withdrawn(QuestionId),
 }
 
-/// Значения файла настроек `file`.
+/// Что записать в файл настроек `file`.
 #[derive(Debug)]
 pub struct SettingsWrite {
     pub file: PathBuf,
     pub values: Vec<(String, Option<String>)>,
 }
 
-/// О чём спрошено меню или окошко кодировки.
+/// О чём спрашивает меню или окошко кодировки.
 #[derive(Clone, Debug)]
 pub enum EncodingQuestion {
-    /// Перечитать или сохранить в другой.
+    /// Перечитать файл или сохранить его в другой кодировке.
     Menu,
-    /// Кодировки `list` на выбор: текст перечитывается в выбранной (`reread`) или сохраняется.
+    /// В какой из кодировок `list` перечитать (`reread`) или сохранить текст.
     Encodings {
         reread: bool,
         list: Vec<FileEncoding>,
     },
-    /// Перечитать текст с правками в `encoding`: правки пропадут.
+    /// Перечитать ли текст в этой кодировке: правки пропадут.
     Reread(FileEncoding),
-    /// Символа нет в кодировке текста: сохранить ли в UTF-8.
+    /// Символа нет в кодировке текста: сохранить ли его в UTF-8.
     Unencodable,
 }
 
-/// Что на диске против текста и его последней записи.
+/// Что лежит на диске по сравнению с текстом и последней его записью.
 #[derive(Debug)]
 pub enum DiskState {
-    /// Отметка та же, что знает текст.
+    /// Отметка файла та же, что знает текст.
     Same(Option<FileStamp>),
     /// Файла нет.
     Gone,
-    /// Не узнать, есть ли файл.
+    /// Не удалось узнать, есть ли файл.
     Unknown,
-    /// Содержимое - состояние `state` текста `revision`: нынешнего или последнего записанного.
+    /// В файле лежит состояние `state` ревизии `revision` этого текста: нынешнее или последнее
+    /// записанное.
     OurContent {
         revision: u64,
         state: u64,
         stamp: FileStamp,
     },
-    /// Изменение снаружи.
+    /// Файл изменён снаружи.
     ForeignContent { buffer: Buffer, stamp: FileStamp },
-    /// Не читается; `error` - почему, если об этом ещё не сказано.
+    /// Файл не читается; `error` - причина, если о ней ещё не сообщали.
     Unreadable {
         stamp: FileStamp,
         error: Option<String>,
     },
 }
 
-/// Поверх чего пользователь согласился писать.
+/// На что пользователь согласился при записи.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Overwrite {
-    /// Поверх изменения файла снаружи.
+    /// Записать поверх изменений, сделанных снаружи.
     pub foreign_change: bool,
-    /// Поверх файла только для чтения.
+    /// Записать поверх файла только для чтения.
     pub read_only: bool,
 }
 
 impl Overwrite {
-    /// Согласие, данное хотя бы в одном из двух.
+    /// Объединяет два согласия: действует каждое, данное хотя бы в одном.
     pub fn or(self, other: Self) -> Self {
         Overwrite {
             foreign_change: self.foreign_change || other.foreign_change,
@@ -155,15 +157,15 @@ impl Overwrite {
 #[derive(Debug)]
 pub enum WriteResult {
     Done(FileStamp),
-    /// Файл только для чтения, на диске у него отметка `stamp`: не записан. `overwrite` - на что
+    /// Не записан: файл только для чтения. `stamp` - его отметка на диске, `overwrite` - на что
     /// согласились до этой записи.
     ReadOnly {
         stamp: Option<FileStamp>,
         overwrite: Overwrite,
     },
-    /// Файл изменился на диске: не записан.
+    /// Не записан: файл изменился на диске.
     Refused,
-    /// Символа нет в кодировке файла: не записан.
+    /// Не записан: символа нет в кодировке файла.
     Unencodable(char),
     Failed(String),
 }
@@ -174,34 +176,40 @@ pub struct ReplaceSummary {
     /// Сколько мест и в скольких файлах заменено.
     pub count: usize,
     pub files: usize,
-    /// Не заменённое: файл и почему.
+    /// Файлы, в которых заменить не удалось, с причиной.
     pub failed: Vec<String>,
 }
 
 impl ReplaceSummary {
-    /// Итог - в строку статуса.
+    /// Сообщение об итоге для строки статуса.
     pub fn status_message(&self) -> StatusMsg {
         let ReplaceSummary { count, files, .. } = *self;
-        let done = Phrase::Replaced { count, files }.to_string();
+        let message = Phrase::Replaced { count, files }.to_string();
         if self.failed.is_empty() {
-            return StatusMsg::Done(done);
+            return StatusMsg::Done(message);
         }
-        let (done, failed) = (&done, &self.failed.join(", "));
+        let (message, failures) = (&message, &self.failed.join(", "));
 
-        StatusMsg::Fail(Phrase::NotReplaced { done, failed }.to_string())
+        StatusMsg::Fail(
+            Phrase::NotReplaced {
+                done: message,
+                failed: failures,
+            }
+            .to_string(),
+        )
     }
 }
 
 #[derive(Debug)]
 pub enum DiskEvent {
-    /// Файлы изменены снаружи; `moved` - из них те, что появились, пропали или переименованы;
-    /// `all` - какие, неизвестно.
+    /// Файлы изменены снаружи; `moved` - те из них, что появились, пропали или переименованы.
+    /// `all` - могло измениться всё, и списки пусты.
     Changed {
         paths: Vec<PathBuf>,
         moved: Vec<PathBuf>,
         all: bool,
     },
-    /// Запись файла кончилась; `failure` - отказ словами.
+    /// Запись файла кончилась; `failure` - описание ошибки.
     Written {
         path: PathBuf,
         failure: Option<String>,

@@ -52,14 +52,14 @@
 
 # status_bar.7.10 вид чужого процесса не показан
 @ status/view.rs
--    works.chain(others).min_by_key(|it| it.since)
-+    let _ = others;
-+    works.min_by_key(|it| it.since)
+-    own_works.chain(other_activities).min_by_key(|it| it.since)
++    let _ = other_activities;
++    own_works.min_by_key(|it| it.since)
 
 # status_bar.7.11 показана последняя работа, а не первая
 @ status/view.rs
--    works.chain(others).min_by_key(|it| it.since)
-+    works.chain(others).max_by_key(|it| it.since)
+-    own_works.chain(other_activities).min_by_key(|it| it.since)
++    own_works.chain(other_activities).max_by_key(|it| it.since)
 
 # status_bar.7.12 вид один значок работы на работу, а не на вид работ
 @ exec/work/works.rs
@@ -68,17 +68,19 @@
 
 # status_bar.7.13 значок работы вращается с начала показанной работы
 @ status/mod.rs
--                self.indicator_since = hovered.map(|now| self.indicator_since.unwrap_or(now));
-+                self.indicator_since = hovered;
+-                self.indicator_since =
+-                    shown_at.map(|shown_at| self.indicator_since.unwrap_or(shown_at));
++                self.indicator_since = shown_at;
 
 # status_bar.7.14 вращение не начинается заново после перерыва
 @ status/mod.rs
--                self.indicator_since = hovered.map(|now| self.indicator_since.unwrap_or(now));
-+                self.indicator_since = self.indicator_since.or(hovered);
+-                self.indicator_since =
+-                    shown_at.map(|shown_at| self.indicator_since.unwrap_or(shown_at));
++                self.indicator_since = self.indicator_since.or(shown_at);
 
 # status_bar.7.15 значок работы с процентами просит кадры
 @ status/mod.rs
--        current_indicator(views).filter(|hovered| hovered.percent.is_none())?;
+-        current_indicator(views).filter(|indicator| indicator.percent.is_none())?;
 +        current_indicator(views)?;
 
 # status_bar.7.16 значок работы просит каждый кадр
@@ -88,8 +90,8 @@
 
 # status_bar.7.17 отказ записи исчезает с действием
 @ status/mod.rs
--            said.notice = None;
-+            (said.notice, said.unsaved) = (None, None);
+-            messages.notice = None;
++            (messages.notice, messages.unsaved) = (None, None);
 
 # status_bar.7.18 отказ записи остаётся после удачной
 @ status/mod.rs
@@ -103,13 +105,16 @@
 
 # status_bar.7.20 отказ записи важнее сообщения
 @ status/mod.rs
--        closing.or_else(|| self.notice.clone()).or_else(unsaved)
-+        closing.or_else(unsaved).or_else(|| self.notice.clone())
++            .or_else(write_failure)
+             .or_else(|| self.notice.clone())
+-            .or_else(write_failure)
 
 # status_bar.7.21 сообщение важнее закрытия окна
 @ status/mod.rs
--        closing.or_else(|| self.notice.clone()).or_else(unsaved)
-+        self.notice.clone().or(closing).or_else(unsaved)
+-        exit_notice
+-            .or_else(|| self.notice.clone())
+-            .or_else(write_failure)
++        self.notice.clone().or(exit_notice).or_else(write_failure)
 
 # status_bar.7.22 отказ подсветки не показан
 @ status/mod.rs
@@ -133,8 +138,9 @@
 
 # status_bar.7.26 нажимается любое сообщение
 @ status/bar.rs
--            link = (text == NOTICE).then_some((HitSpot::Notice, (start, left), (0, height)));
-+            link = Some((HitSpot::Notice, (start, left), (0, height)));
+-            notice_item =
+-                (text == NOTICE).then_some((HitSpot::Notice, (notice_left, left), (0, height)));
++            notice_item = Some((HitSpot::Notice, (notice_left, left), (0, height)));
 
 # status_bar.7.27 файл не открылся молча
 @ texts/files.rs
@@ -149,10 +155,10 @@
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
 @ disk/check.rs
--            Ok(Some(stamp)) if Some(stamp) == unread => {
+-            Ok(Some(stamp)) if Some(stamp) == unreadable_stamp => {
 -                DiskState::Unreadable { stamp, error: None }
 -            }
-+            Ok(Some(stamp)) if Some(stamp) == unread => DiskState::Unreadable { stamp, error: Some("снова".into()) },
++            Ok(Some(stamp)) if Some(stamp) == unreadable_stamp => DiskState::Unreadable { stamp, error: Some("снова".into()) },
 
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs
@@ -185,8 +191,8 @@
 
 # status_bar.7.37 закрытие окна ждёт записи молча
 @ status/mod.rs
--        let closing = views.read::<ExitPending>(&()).map(|()| NoticeView {
-+        let closing = views.read::<ExitPending>(&()).filter(|()| false).map(|()| NoticeView {
+-        let exit_notice = views.read::<ExitPending>(&()).map(|()| NoticeView {
++        let exit_notice = views.read::<ExitPending>(&()).filter(|()| false).map(|()| NoticeView {
 
 # status_bar.7.38 отменённое закрытие остаётся в строке
 @ unsaved_changes/mod.rs

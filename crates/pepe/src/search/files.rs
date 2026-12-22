@@ -1,4 +1,5 @@
-//! Поиск файла по имени: файлы проекта, ранжирование набранного, список.
+//! Поиск файла по имени: читает список файлов проекта, отбирает подходящие под набранное и
+//! показывает лучшие.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -26,9 +27,8 @@ use crate::{
     widget::list::{List, Rows},
 };
 
-/// Места обхода проекта и ранжирования.
 pub(super) const SCAN_PROJECT: RequestSlot = RequestSlot::new("walk");
-pub(super) const RANK: RequestSlot = RequestSlot::new("rank");
+pub(super) const RANK_FILES: RequestSlot = RequestSlot::new("rank");
 
 /// Файлы проекта и подходящие из них.
 #[derive(Default)]
@@ -38,12 +38,12 @@ pub(super) struct FileSearch {
     pub(super) rows: Vec<FileMatch>,
     pub(super) list: List,
     pub(super) version: u64,
-    /// Набранное, по которому составлен список: у того же набранного выбор стоит.
-    ranked: Option<String>,
+    /// Набранное, по которому составлен список: пока оно то же, выбор остаётся на месте.
+    ranked_query: Option<String>,
 }
 
 impl FileSearch {
-    /// Файлы проекта без списка.
+    /// Те же файлы проекта, но без списка найденного.
     pub(super) fn without_results(&self) -> FileSearch {
         FileSearch {
             names: self.names.clone(),
@@ -56,10 +56,10 @@ pub(super) struct FileMatch {
     path: PathBuf,
     /// Путь от корня проекта.
     label: String,
-    /// Номера символов набранного в имени.
+    /// Номера символов пути, совпавших с набранным.
     letters: Vec<usize>,
-    /// Место, к которому перейти.
-    place: Option<TextPosition>,
+    /// Строка и столбец, к которым перейти: их набирают после имени.
+    position: Option<TextPosition>,
 }
 
 impl FileMatch {
@@ -67,26 +67,25 @@ impl FileMatch {
         label: String,
         root: &std::path::Path,
         typed: &str,
-        place: Option<TextPosition>,
+        position: Option<TextPosition>,
     ) -> Self {
-        let mut hit = FileMatch {
+        let mut file_match = FileMatch {
             path: root.join(&label),
             label,
             letters: Vec::new(),
-            place,
+            position,
         };
-        let found = fuzzy::FuzzyQuery::new(typed).find(hit.parts().1);
-        hit.letters = found.map_or(Vec::new(), |found| found.letters());
+        let fuzzy_match = fuzzy::FuzzyQuery::new(typed).find(file_match.parts().1);
+        file_match.letters = fuzzy_match.map_or(Vec::new(), |fuzzy_match| fuzzy_match.letters());
 
-        hit
+        file_match
     }
 
-    /// Каталог и имя.
     fn parts(&self) -> (&str, &str) {
         self.label.rsplit_once('/').unwrap_or(("", &self.label))
     }
 
-    /// Строка списка; у файла в корне каталогом - имя проекта `root`.
+    /// Строка списка; у файла в корне вместо каталога показано имя проекта `root`.
     pub(super) fn row<'a>(&'a self, root: &'a str) -> FoundFileRow<'a> {
         let (dir, name) = self.parts();
 
@@ -95,13 +94,14 @@ impl FileMatch {
             name,
             dir: if dir.is_empty() { root } else { dir },
             letters: &self.letters,
-            position: self.place,
+            position: self.position,
         }
     }
 }
 
 impl Search {
-    /// Окошко поиска файла: файлы проекта - заново, список - по прежним; открытое закрывается.
+    /// Открывает окошко поиска файла, а открытое закрывает. Пока файлы проекта читаются заново,
+    /// список составлен по прежним.
     pub(super) fn open_files(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
         if self.files().is_some() {
             self.close(cx);
@@ -112,7 +112,7 @@ impl Search {
         }
         self.close(cx);
         let mut files = std::mem::take(&mut self.saved.files);
-        files.ranked = None;
+        files.ranked_query = None;
         self.open(cause, (String::new(), None), SearchMode::File(files), cx);
         self.scan_project(cx);
         self.rank_files(cx);
@@ -134,39 +134,40 @@ impl Search {
         }
     }
 
-    /// Обходит проект.
+    /// Читает список файлов проекта.
     fn scan_project(&mut self, cx: &mut Cx<Self>) {
         let Some(root) = cx.read::<Project>(&()).cloned() else {
             return;
         };
-        let of = root.clone();
-        let walk = Query::cancellable(WorkQueue::Search, move |system, wanted| {
-            let (files, cut) = system.list_project_files(&root, &|| wanted.is_needed());
-            let names = files.into_iter();
+        let project_root = root.clone();
+        let query = Query::cancellable(WorkQueue::Search, move |system, token| {
+            let (files, is_truncated) = system.list_project_files(&root, &|| token.is_needed());
+            let files = files.into_iter();
 
             (
-                names.map(|it| it.to_string_lossy().into_owned()).collect(),
-                cut,
+                files.map(|it| it.to_string_lossy().into_owned()).collect(),
+                is_truncated,
             )
         });
         cx.query(
-            walk.in_slot(SCAN_PROJECT)
+            query
+                .in_slot(SCAN_PROJECT)
                 .indicator(WorkIndicator::Searching),
             move |answer| SearchMsg::FilesListed {
-                root: of.clone(),
+                root: project_root.clone(),
                 answer,
             },
         );
     }
 
-    /// Файлы появились, пропали или переехали, а их список открыт.
+    /// Файлы появились, пропали или переехали: если окошко открыто, читает их список заново.
     pub(super) fn files_moved(&mut self, cx: &mut Cx<Self>) {
         if self.files().is_some() {
             self.scan_project(cx);
         }
     }
 
-    /// Файлы проекта `root` прочитаны: сменились - список заново.
+    /// Список файлов проекта `root` прочитан; если он другой, найденное составляется заново.
     pub(super) fn scan_finished(
         &mut self,
         root: PathBuf,
@@ -176,11 +177,11 @@ impl Search {
         if cx.read::<Project>(&()) != Some(&root) {
             return;
         }
-        let (names, cut) = match answer {
-            Answer::Fresh(walked) | Answer::Cached(walked) => walked,
+        let (names, is_truncated) = match answer {
+            Answer::Fresh(listed) | Answer::Cached(listed) => listed,
             Answer::Failed => Default::default(),
         };
-        if cut {
+        if is_truncated {
             cx.send(StatusMsg::Show(Phrase::WalkLimit(MAX_FILES).to_string()));
         }
         let Some((_, files)) = self.files() else {
@@ -196,36 +197,36 @@ impl Search {
         }
     }
 
-    /// Файлы, подходящие под набранное, лучшие первыми.
+    /// Отбирает файлы, подходящие под набранное, лучшие первыми.
     pub(super) fn rank_files(&mut self, cx: &mut Cx<Self>) {
         let Some(((line, files), root)) = self.files().zip(cx.read::<Project>(&())) else {
             return;
         };
         let (names, text) = (files.names.clone(), line.query_field.text());
-        let absolute = text.trim_start().starts_with('/');
+        let is_absolute = text.trim_start().starts_with('/');
         let typed = split_position(text, root).0.to_owned();
-        let rank = Query::cancellable(WorkQueue::Search, move |_, wanted| {
-            if !wanted.is_needed() {
+        let query = Query::cancellable(WorkQueue::Search, move |_, token| {
+            if !token.is_needed() {
                 return Vec::new();
             }
-            let mut found = match absolute {
+            let mut matches = match is_absolute {
                 true => by_path_suffix(&names, &typed),
                 false => Vec::new(),
             };
             for file in fuzzy::rank(&names, &typed, true, MAX_RESULTS) {
-                if found.len() < MAX_RESULTS && !found.contains(&file) {
-                    found.push(file);
+                if matches.len() < MAX_RESULTS && !matches.contains(&file) {
+                    matches.push(file);
                 }
             }
 
-            found.into_iter().cloned().collect()
+            matches.into_iter().cloned().collect()
         });
-        cx.query(rank.in_slot(RANK), SearchMsg::Ranked);
+        cx.query(query.in_slot(RANK_FILES), SearchMsg::Ranked);
     }
 
-    /// Список - с буквами набранного и местом из него; выбор - на прежней строке, если набранное
-    /// то же, иначе на первой.
-    pub(super) fn ranked(&mut self, answer: Answer<Vec<String>>, cx: &mut Cx<Self>) {
+    /// Пришли подходящие файлы: составляет список. Выбор остаётся на прежней строке, если набранное
+    /// то же, иначе переходит на первую.
+    pub(super) fn ranking_received(&mut self, answer: Answer<Vec<String>>, cx: &mut Cx<Self>) {
         let Some(((line, _), root)) = self.files().zip(cx.read::<Project>(&())) else {
             return;
         };
@@ -237,44 +238,50 @@ impl Search {
         let Some(files) = self.files_mut(cx) else {
             return;
         };
-        let (typed, place) = split_position(&text, root);
+        let (typed, position) = split_position(&text, root);
         let names = names.into_iter();
         let rows: Vec<_> = names
-            .map(|it| FileMatch::new(it, root, typed, place))
+            .map(|label| FileMatch::new(label, root, typed, position))
             .collect();
-        let kept = (files.ranked.as_ref() == Some(&text))
+        let kept_row = (files.ranked_query.as_ref() == Some(&text))
             .then(|| files.rows.get(files.list.selected()))
             .flatten()
-            .and_then(|old| rows.iter().position(|row| row.label == old.label));
-        files.list = List::new(kept.unwrap_or(0));
-        (files.rows, files.ranked) = (rows, Some(text));
+            .and_then(|selected| rows.iter().position(|row| row.label == selected.label));
+        files.list = List::new(kept_row.unwrap_or(0));
+        (files.rows, files.ranked_query) = (rows, Some(text));
         files.version += 1;
     }
 
-    /// Выбранный файл - во вкладку, окошко закрыто; список пуст - ничего.
+    /// Открывает выбранный файл во вкладке и закрывает окошко; если список пуст, ничего не делает.
     pub(super) fn open_file(&mut self, aside: bool, cx: &mut Cx<Self>) {
-        let hit = self
+        let selected = self
             .files()
             .and_then(|(_, files)| files.rows.get(files.list.selected()));
-        let Some((path, at)) = hit.map(|hit| (hit.path.clone(), hit.place)) else {
+        let Some((path, position)) =
+            selected.map(|selected| (selected.path.clone(), selected.position))
+        else {
             return;
         };
         self.close(cx);
-        let how = OpenParams {
+        let params = OpenParams {
             in_other_pane: aside,
             show: true,
             cause: JumpCause::SearchResult,
             ..OpenParams::default()
         };
-        let at = at.map(|at| (at.line, at.column).into());
-        cx.send(TextsMsg::Open { path, at, how });
+        let target = position.map(|position| (position.line, position.column).into());
+        cx.send(TextsMsg::Open {
+            path,
+            at: target,
+            how: params,
+        });
     }
 
-    /// Строки списка файлов и сколько их видно.
+    /// Сколько файлов в списке и сколько строк видно.
     pub(super) fn file_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
         Rows::Even {
             count: self.files().map_or(0, |(_, files)| files.rows.len()),
-            page: paint::files_page(cx.style(), &cx.views()),
+            page: paint::visible_file_rows(cx.style(), &cx.views()),
         }
     }
 }

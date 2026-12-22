@@ -1,6 +1,6 @@
-//! Сеанс: смена проекта с вопросом `UnsavedChanges`, запись окна и сеанса по сроку после действий, при
-//! смене проекта и на выходе, недавние проекты, места закрытых файлов, вопрос об аварийной копии
-//! после сбоя и забывание аварийной копии после записи.
+//! Сеанс: какие вкладки, каталоги и размеры окна восстановить при следующем запуске. Записывает их
+//! после действий пользователя, при смене проекта и на выходе. Хранит недавние проекты и места
+//! закрытых файлов, показывает стартовый экран, спрашивает об аварийной копии после сбоя.
 
 mod choose;
 pub mod msg;
@@ -80,78 +80,77 @@ use crate::{
     unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
 };
 
-const LEAVE: RequestSlot = RequestSlot::new("leave");
-/// Места работ; их слова в итогах записей - `scenarios::replay::SESSION`.
-const CHOOSE: RequestSlot = RequestSlot::new("choose");
-const READ: RequestSlot = RequestSlot::new("read");
+const SWITCH_PROJECT: RequestSlot = RequestSlot::new("leave");
+/// Имена запросов. Как запись называется в итогах сценариев, задаёт `scenarios::replay::SESSION`.
+const CHOOSE_FOLDER: RequestSlot = RequestSlot::new("choose");
+const READ_SESSION: RequestSlot = RequestSlot::new("read");
 const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("recent-kept");
 const SAVE_SESSION: RequestSlot = RequestSlot::new("kept");
 const FORGET_RESCUED: RequestSlot = RequestSlot::new("forget");
-const LAUNCH: RequestSlot = RequestSlot::new("launch-window");
+const OPEN_WINDOW: RequestSlot = RequestSlot::new("launch-window");
 const RESCUE_QUESTION: RequestSlot = RequestSlot::new("asked");
 const PROJECT_MENU: RequestSlot = RequestSlot::new("projects");
 const RECENT_MENU: RequestSlot = RequestSlot::new("recalled");
 const RESCUE: RequestSlot = RequestSlot::new("rescue");
-const KEEP_DEADLINE: &str = "запись сеанса";
+const SAVE_DEADLINE: &str = "запись сеанса";
 
-/// Кнопки окошка об аварийной копии.
+/// Кнопки вопроса об аварийной копии.
 const DISCARD: usize = 0;
 const RESTORE: usize = 1;
 
-/// Файл списка недавних в каталоге состояния.
-const RECENT: &str = "recent";
+/// Файл списка недавних проектов в каталоге состояния.
+const RECENT_FILE: &str = "recent";
 
 pub struct Session {
-    /// Проект, о котором сеанс: его места и его файл сеанса; `None` - корня ещё не видели.
+    /// Проект, к которому относится сеанс; `None` - его корень ещё не известен.
     root: Option<PathBuf>,
-    /// Файл сеанса проекта прочитан, восстановленное отправлено компонентам: нынешний можно писать поверх.
-    read: bool,
-    /// Восстановленное отправлено компонентам, `SessionMsg::Restored` ещё не пришло: паника до
-    /// него отбросила отправленное.
+    /// Файл сеанса прочитан, и восстановленное отправлено компонентам: теперь его можно
+    /// перезаписывать.
+    is_read: bool,
+    /// Восстановленное отправлено компонентам, но `SessionMsg::Restored` ещё не пришло. Паника в
+    /// этот момент отбросила бы отправленное.
     is_restoring: bool,
-    /// Записанное последним: файлы каталога состояния и их текст.
-    written: Vec<(PathBuf, Vec<u8>)>,
-    /// Запись окна и сеанса начата, `SessionMsg::SaveQueued` ещё не пришло: паника до него отбросила
-    /// запись.
+    /// Что записано последним: файлы каталога состояния и их содержимое.
+    saved_files: Vec<(PathBuf, Vec<u8>)>,
+    /// Запись окна и сеанса начата, но `SessionMsg::SaveQueued` ещё не пришло. Паника в этот момент
+    /// отбросила бы запись.
     is_saving: bool,
-    /// Время прошлой записи; `None` - действий ещё не было.
+    /// Время прошлой записи, а до неё - первого действия; `None` - действий ещё не было.
     last_save: Option<Instant>,
-    /// С прошлой записи окно или сеанс могли измениться.
+    /// После прошлой записи окно или сеанс могли измениться.
     is_dirty: bool,
-    /// Окно, каким его видели в прошлый раз.
+    /// Каким окно было в прошлый раз.
     window: Option<WindowView>,
-    /// Недавние проекты и выбранная строка стартового экрана.
     recent_projects: TrackedMap<RecentProjectsState>,
-    /// Стартовый экран открыт.
+    /// Есть, пока открыт стартовый экран.
     welcome: TrackedMap<Welcome>,
-    /// Пути недавних по порядку строк открытого меню проекта.
-    menu: Option<Vec<PathBuf>>,
+    /// Каталоги недавних проектов по порядку строк открытого меню проекта.
+    menu_projects: Option<Vec<PathBuf>>,
     /// Места закрытых файлов проекта.
-    places: TrackedMap<RememberedFileState>,
-    /// Счёт мест: давнее - меньше.
+    file_states: TrackedMap<RememberedFileState>,
+    /// Счётчик возраста мест: чем меньше число, тем раньше место запомнили.
     age_counter: u64,
-    /// Найденное после сбоя, о котором спрашивает окошко.
+    /// Файлы аварийной копии, о которых сейчас спрашивает окошко.
     pending_rescued: Vec<RescuedFile>,
-    /// Восстановленная в этом окне аварийная копия: файл и его текст из копии. Запись файла
-    /// забывает аварийную копию, равную записанному, а в окне, которое её восстановило, - и
-    /// восстановленное.
-    restored: HashMap<PathBuf, String>,
-    /// Окно просмотра ветки: сеанс проекта не читается и не пишется.
-    review: bool,
+    /// Тексты, восстановленные в этом окне из аварийной копии, по файлам. После записи файла из
+    /// аварийной копии убираются и текст, равный записанному, и тот, что восстановили здесь.
+    restored_texts: HashMap<PathBuf, String>,
+    /// Окно просмотра ветки: сеанс проекта в нём не читается и не пишется.
+    is_review: bool,
 }
 
-/// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
+/// Недавние проекты (каталог и подпись) и выбранная строка стартового экрана.
 #[derive(Default)]
 struct RecentProjectsState {
     recent: Vec<(PathBuf, String)>,
     selected: usize,
 }
 
-/// Стартовый экран.
+/// Стартовый экран; его строки хранит `RecentProjectsState`.
 struct Welcome;
 
-/// Место закрытого файла и когда его запомнили.
+/// Место закрытого файла; чем меньше `age`, тем раньше его запомнили.
 struct RememberedFileState {
     view_state: FileViewState,
     age: u64,
@@ -161,27 +160,27 @@ impl Default for Session {
     fn default() -> Self {
         Session {
             root: None,
-            read: false,
+            is_read: false,
             is_restoring: false,
-            written: Vec::new(),
+            saved_files: Vec::new(),
             is_saving: false,
             last_save: None,
             is_dirty: false,
             window: None,
             recent_projects: TrackedMap::with_initial([((), RecentProjectsState::default())]),
             welcome: TrackedMap::default(),
-            menu: None,
-            places: TrackedMap::default(),
+            menu_projects: None,
+            file_states: TrackedMap::default(),
             age_counter: 0,
             pending_rescued: Vec::new(),
-            restored: HashMap::new(),
-            review: false,
+            restored_texts: HashMap::new(),
+            is_review: false,
         }
     }
 }
 
 views_from_state! { Session {
-    places: RememberedFileState[path: PathBuf] => { ClosedFileState(path) }
+    file_states: RememberedFileState[path: PathBuf] => { ClosedFileState(path) }
     recent_projects: RecentProjectsState[id: ()] => { RecentProjects(id) }
     welcome: Welcome[id: ()] => {
         Area(WELCOME),
@@ -198,8 +197,7 @@ impl ComputeView<RecentProjects> for RecentProjectsState {
     }
 }
 
-/// Действия стартового экрана.
-const WELCOME_ACTS: &[KeyAction] = &[
+const WELCOME_ACTIONS: &[KeyAction] = &[
     KeyAction::ListUp,
     KeyAction::ListDown,
     KeyAction::ListPageUp,
@@ -220,14 +218,14 @@ impl ComputeView<Area> for Welcome {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            actions: WELCOME_ACTS,
+            actions: WELCOME_ACTIONS,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
 impl ComputeView<Place> for Welcome {
-    /// На месте текста активной панели.
+    /// Занимает место текста активной панели.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<PaneRects>(&());
         views.read::<ShownFiles>(&());
@@ -254,25 +252,25 @@ impl Component for Session {
             SessionMsg::Exit => self.save(AfterSave::Exit, cx),
             SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::SwitchAnswered { root, reply } => {
-                // Неответ - не согласие: проект не меняется.
+                // Без ответа проект не меняется.
                 if let Reply::Answered(true) = reply {
                     self.save(AfterSave::OpenProject(root), cx);
                 }
             }
-            SessionMsg::Read { root, answer } => self.read(root, answer, cx),
+            SessionMsg::Read { root, answer } => self.restore_session(root, answer, cx),
             SessionMsg::Restored(root) => {
                 if self.is_restoring && self.project() == Some(&root) {
-                    (self.read, self.is_restoring) = (true, false);
+                    (self.is_read, self.is_restoring) = (true, false);
                 }
             }
             SessionMsg::Recent(answer) => {
                 if let Answer::Fresh(recent) | Answer::Cached(recent) = answer
-                    && let Some(start) = self.recent_projects.get_mut(&(), cx)
+                    && let Some(recent_projects) = self.recent_projects.get_mut(&(), cx)
                 {
-                    start.recent = recent;
+                    recent_projects.recent = recent;
                 }
             }
-            SessionMsg::Choose => self.choose(cx),
+            SessionMsg::Choose => self.choose_folder(cx),
             SessionMsg::FolderChosen(answer) => {
                 let (Answer::Fresh(Some(root)) | Answer::Cached(Some(root))) = answer else {
                     return;
@@ -280,10 +278,10 @@ impl Component for Session {
                 match self.project() {
                     // В открытом проекте папка открывается в новом окне.
                     Some(_) => {
-                        let launch = Query::new(WorkQueue::Programs, move |system| {
+                        let query = Query::new(WorkQueue::Programs, move |system| {
                             system.open_window(&root, None, None)
                         });
-                        cx.query(launch.in_slot(LAUNCH), SessionMsg::LaunchFinished);
+                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
                     }
                     None => self.open(root, cx),
                 }
@@ -297,27 +295,27 @@ impl Component for Session {
             SessionMsg::ProjectMenuAnswered(reply) => self.project_menu_answered(reply, cx),
             SessionMsg::RecentMenuAnswered { root, reply } => match reply {
                 Reply::Answered(PopupAnswer::Item { .. }) => self.forget_recent(&root, cx),
-                // Меню недавнего - о нём одном: убранный проект его закрывает.
+                // Меню относится к одному недавнему проекту: когда его убрали, оно закрывается.
                 Reply::Answered(PopupAnswer::RemoveItem(_)) => {
                     self.forget_recent(&root, cx);
                     cx.cancel(RECENT_MENU);
                 }
                 _ => {}
             },
-            SessionMsg::Rescued { root, answer } => self.rescued_found(root, answer, cx),
-            SessionMsg::RescueAnswered(reply) => self.restore(reply, cx),
+            SessionMsg::Rescued { root, answer } => self.rescued_files_found(root, answer, cx),
+            SessionMsg::RescueAnswered(reply) => self.rescue_answered(reply, cx),
             SessionMsg::StateWritten => {}
             SessionMsg::SaveQueued => self.is_saving = false,
             SessionMsg::Review => {
-                self.review = true;
-                cx.cancel(READ);
+                self.is_review = true;
+                cx.cancel(READ_SESSION);
             }
         }
     }
 
-    /// Действие - запись не раньше `SAVE_INTERVAL`; место закрытого текста помнится; записанный без
-    /// правок текст больше не держит ни аварийной копии, равной записанному, ни восстановленного
-    /// из неё; файл переехал - его место тоже.
+    /// После действия пользователя назначает запись сеанса, запоминает место закрытого текста и
+    /// переносит место переехавшего файла. Когда файл записан и правок в нём нет, убирает его из
+    /// аварийной копии.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::UserInput(_)) => self.mark_dirty(cx.now),
@@ -327,17 +325,17 @@ impl Component for Session {
                 root,
             }) => {
                 if self.root.as_ref() == Some(root) {
-                    self.remember(path, view_state.clone(), cx);
+                    self.remember_file_state(path, view_state.clone(), cx);
                 }
             }
             Event::Disk(DiskEvent::Written {
                 path,
                 failure: None,
             }) => {
-                let clean = cx.read::<Text>(path).filter(|text| !text.dirty);
-                if let Some(text) = clean {
-                    let restored = self.restored.remove(path);
-                    let texts = std::iter::once(text.snapshot.text()).chain(restored);
+                let clean_text = cx.read::<Text>(path).filter(|text| !text.dirty);
+                if let Some(text) = clean_text {
+                    let restored_text = self.restored_texts.remove(path);
+                    let texts = std::iter::once(text.snapshot.text()).chain(restored_text);
                     let files = texts.map(|text| RescuedFile {
                         path: path.clone(),
                         text,
@@ -346,30 +344,32 @@ impl Component for Session {
                 }
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
-                let paths: Vec<(PathBuf, PathBuf)> = (self.places.iter())
+                let paths: Vec<(PathBuf, PathBuf)> = (self.file_states.iter())
                     .filter_map(|(path, _)| Some((path.clone(), path_after_move(path, old, new)?)))
                     .collect();
-                for (path, to) in paths {
-                    self.places.rename(&path, to, cx);
+                for (path, new_path) in paths {
+                    self.file_states.rename(&path, new_path, cx);
                 }
             }
             _ => {}
         }
     }
 
-    /// Проект другой - его сеанс; окно другого размера - запись по сроку.
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
+    /// Проект сменился - читает его сеанс; изменился размер окна - назначает запись.
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
             ViewId::Project(()) => {
-                self.opened(cx);
-                self.welcome(cx);
+                self.project_changed(cx);
+                self.update_welcome(cx);
             }
-            ViewId::Text(_) => self.welcome(cx),
+            ViewId::Text(_) => self.update_welcome(cx),
             ViewId::Window(()) => {
                 let window = cx.read::<Window>(&()).copied();
                 let size = |window: &WindowView| (window.width, window.height, window.maximized);
-                let was = std::mem::replace(&mut self.window, window);
-                if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
+                let previous_window = std::mem::replace(&mut self.window, window);
+                if previous_window.is_some()
+                    && previous_window.as_ref().map(size) != window.as_ref().map(size)
+                {
                     self.mark_dirty(cx.now);
                 }
             }
@@ -381,16 +381,18 @@ impl Component for Session {
         self.save(AfterSave::Nothing, cx);
     }
 
-    /// Стартовый экран: клавиши, нажатие строки, крестик, правая кнопка.
+    /// Стартовый экран: клавиши, открытие строки, крестик и правая кнопка.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Action(KeyAction::ListAccept, HitSpot::Row(index)) => self.accept(index + 1, cx),
+            Input::Action(KeyAction::ListAccept, HitSpot::Row(index)) => {
+                self.open_selected(index + 1, cx)
+            }
             Input::Action(KeyAction::RecentForget, HitSpot::RemoveRow(index)) => {
                 if let Some((root, _)) = self.recent().get(index).cloned() {
                     self.forget_recent(&root, cx);
                 }
             }
-            Input::Action(act, _) => self.welcome_key(act, cx),
+            Input::Action(action, _) => self.welcome_action(action, cx),
             Input::Pointer {
                 at,
                 button: Button::Right,
@@ -411,23 +413,23 @@ impl Component for Session {
             style,
             fonts,
         };
-        let welcome = WelcomeLayout::new(&painter, rect.area(), self.recent().len());
-        let hand = |act: KeyAction, spot| HitInfo {
-            action: Some(Action::Key(act)),
+        let layout = WelcomeLayout::new(&painter, rect.area(), self.recent().len());
+        let button_hit = |action: KeyAction, spot| HitInfo {
+            action: Some(Action::Key(action)),
             spot,
             cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         };
 
         Some(
-            match welcome.under(&painter, (at.x - rect.x, at.y - rect.y)) {
-                Some(WelcomeSpot::Open) => hand(
+            match layout.under(&painter, (at.x - rect.x, at.y - rect.y)) {
+                Some(WelcomeSpot::Open) => button_hit(
                     KeyAction::ProjectOpen,
                     HitSpot::EmptyEditorButton(KeyAction::ProjectOpen),
                 ),
                 Some(WelcomeSpot::Recent(index)) => HitInfo {
                     menu_action: Some(Action::Menu),
-                    ..hand(KeyAction::ListAccept, HitSpot::Row(index))
+                    ..button_hit(KeyAction::ListAccept, HitSpot::Row(index))
                 },
                 Some(WelcomeSpot::Forget(index)) => HitInfo {
                     tooltip: Some(TooltipContent {
@@ -437,7 +439,7 @@ impl Component for Session {
                         },
                         anchor: rect,
                     }),
-                    ..hand(KeyAction::RecentForget, HitSpot::RemoveRow(index))
+                    ..button_hit(KeyAction::RecentForget, HitSpot::RemoveRow(index))
                 },
                 None => HitInfo::default(),
             },
@@ -456,47 +458,46 @@ impl Component for Session {
         let fonts = views.fonts();
         let painter = &mut Painter { out, style, fonts };
         let area = rect.area();
-        let welcome = WelcomeLayout::new(painter, area, self.recent().len());
+        let layout = WelcomeLayout::new(painter, area, self.recent().len());
         let hovered = Self::welcome_spot(views.hovered_spot(&WELCOME));
         let logo = views.read::<Favicon>(&()).map(|icon| &*icon.0);
         let recent = (self.recent(), self.selected());
-        painter.part(area, |painter| {
-            welcome.paint(painter, recent, hovered, logo)
-        });
+        painter.part(area, |painter| layout.paint(painter, recent, hovered, logo));
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        self.due().map(|at| Deadline {
+        self.save_deadline().map(|at| Deadline {
             at,
             redraw: RedrawNeed::Nothing,
-            name: KEEP_DEADLINE,
+            name: SAVE_DEADLINE,
         })
     }
 
-    /// Вопрос об аварийной копии отменён исполнителем; остальное остаётся. Сеанс, ещё не
-    /// восстановленный, читается снова: чтение отменено вместе с запросами, отправленное до
-    /// `SessionMsg::Restored` - отброшено паникой, а записанный поверх пустой сеанс затёр бы его
-    /// вкладки. Запись без `SessionMsg::SaveQueued` не ушла: записанным не считается ничего, срок - снова.
+    /// Исполнитель отменил вопрос об аварийной копии; остальное остаётся. Если сеанс ещё не
+    /// восстановлен, он читается снова: чтение отменено вместе с запросами, а отправленное
+    /// компонентам отброшено паникой, и запись пустого сеанса затёрла бы его вкладки. Если не
+    /// пришло `SessionMsg::SaveQueued`, запись не ушла: записанным не считается ничего, и она
+    /// назначается снова.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Session {
             root: self.root.take(),
-            read: self.read,
-            written: match self.is_saving {
+            is_read: self.is_read,
+            saved_files: match self.is_saving {
                 true => Vec::new(),
-                false => std::mem::take(&mut self.written),
+                false => std::mem::take(&mut self.saved_files),
             },
             last_save: self.last_save,
             is_dirty: self.is_dirty || self.is_saving,
             window: self.window,
             recent_projects: std::mem::take(&mut self.recent_projects),
             welcome: std::mem::take(&mut self.welcome),
-            places: std::mem::take(&mut self.places),
+            file_states: std::mem::take(&mut self.file_states),
             age_counter: self.age_counter,
-            restored: std::mem::take(&mut self.restored),
-            review: self.review,
+            restored_texts: std::mem::take(&mut self.restored_texts),
+            is_review: self.is_review,
             ..Session::default()
         };
-        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
+        if let Some(root) = self.project().filter(|_| !self.is_read).cloned() {
             self.read_session(root, cx);
         }
     }

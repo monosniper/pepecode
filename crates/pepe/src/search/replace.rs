@@ -1,5 +1,5 @@
-//! Замена по проекту: что менять, решает работа по снимкам открытых текстов и файлам на диске;
-//! тексты правит их владелец, файлы пишет `Disk`.
+//! Замена по проекту. Работа в фоне составляет план по снимкам открытых текстов и файлам на диске;
+//! затем тексты правит их владелец, а файлы пишет `Disk`.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
@@ -27,32 +27,33 @@ use crate::{
 
 const REPLACE_PROJECT: RequestSlot = RequestSlot::new("swap");
 
-/// Обходит проект: правки открытых текстов `open` и файлы, в которых есть что менять.
+/// Составляет план замены: правки открытых текстов `open_texts` и список файлов на диске, в которых
+/// есть что менять.
 fn plan(
     system: &dyn System,
-    swap: Arc<Replacement>,
-    open: &HashMap<PathBuf, Snapshot>,
-    skipped: &dyn Fn(&PathBuf) -> bool,
-    wanted: &CancelToken,
+    replacement: Arc<Replacement>,
+    open_texts: &HashMap<PathBuf, Snapshot>,
+    is_excluded: &dyn Fn(&PathBuf) -> bool,
+    token: &CancelToken,
 ) -> ReplacePlan {
-    let (mut changed, mut texts) = (Vec::new(), Vec::new());
-    let (files, _) = system.list_project_files(&swap.root, &|| wanted.is_needed());
-    let files = files.into_iter().map(|file| swap.root.join(file));
-    let (query, with) = swap.query_and_replacement();
-    for path in files.filter(|path| !skipped(path)) {
-        if !wanted.is_needed() {
+    let (mut changed_files, mut text_replacements) = (Vec::new(), Vec::new());
+    let (files, _) = system.list_project_files(&replacement.root, &|| token.is_needed());
+    let files = files.into_iter().map(|file| replacement.root.join(file));
+    let (query, new_text) = replacement.query_and_replacement();
+    for path in files.filter(|path| !is_excluded(path)) {
+        if !token.is_needed() {
             break;
         }
-        let Some(snapshot) = open.get(&path) else {
-            if system.has_matches(&path, &swap) {
-                changed.push(path);
+        let Some(snapshot) = open_texts.get(&path) else {
+            if system.has_matches(&path, &replacement) {
+                changed_files.push(path);
             }
             continue;
         };
-        let replacements = snapshot.replacements(query, with, || wanted.is_needed());
+        let replacements = snapshot.replacements(query, new_text, || token.is_needed());
         if let Some(replacements) = replacements.filter(|replacements| !replacements.is_empty()) {
             let revision = snapshot.revision();
-            texts.push(TextReplacements {
+            text_replacements.push(TextReplacements {
                 path,
                 revision,
                 replacements,
@@ -61,44 +62,50 @@ fn plan(
     }
 
     ReplacePlan {
-        files: changed,
-        texts,
-        swap,
+        files: changed_files,
+        texts: text_replacements,
+        swap: replacement,
     }
 }
 
 impl Search {
-    /// "Заменить все": во всех файлах проекта, кроме снятых с замены. Поиск идёт или список пуст -
-    /// ничего.
+    /// "Заменить все": заменяет во всех файлах проекта, кроме снятых с замены. Пока поиск идёт или
+    /// список пуст, ничего не делает.
     pub(super) fn replace_project(&mut self, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
         };
-        if grep.busy || grep.lines.is_empty() {
+        if grep.is_searching || grep.lines.is_empty() {
             return;
         }
-        let (Some(query), Some(with), Some(root)) = (
+        let (Some(query), Some(replacement_field), Some(root)) = (
             &line.query,
             &line.replacement_field,
             cx.read::<Project>(&()),
         ) else {
             return;
         };
-        let swap = Arc::new(Replacement {
+        let replacement = Arc::new(Replacement {
             root: root.clone(),
             query: query.clone(),
-            new_text: with.text().to_owned(),
+            new_text: replacement_field.text().to_owned(),
         });
-        let skipped = grep.excluded_files.clone();
-        let open = cx.ids::<Text>().filter_map(|path| {
+        let excluded_files = grep.excluded_files.clone();
+        let open_texts = cx.ids::<Text>().filter_map(|path| {
             let text = cx.read::<Text>(path)?;
 
             text.supported
                 .then(|| (path.clone(), text.snapshot.clone()))
         });
-        let open: HashMap<PathBuf, Snapshot> = open.collect();
-        let query = Query::cancellable(WorkQueue::Search, move |system, wanted| {
-            plan(system, swap, &open, &|path| skipped.contains(path), wanted)
+        let open_texts: HashMap<PathBuf, Snapshot> = open_texts.collect();
+        let query = Query::cancellable(WorkQueue::Search, move |system, token| {
+            plan(
+                system,
+                replacement,
+                &open_texts,
+                &|path| excluded_files.contains(path),
+                token,
+            )
         });
         cx.query(
             query
@@ -108,41 +115,41 @@ impl Search {
         );
     }
 
-    /// Что менять, известно: тексты правятся, если они с тех пор те же, файлы пишутся по одному;
-    /// общий итог говорит `Disk`.
-    pub(super) fn planned(&mut self, answer: Answer<ReplacePlan>, cx: &mut Cx<Self>) {
+    /// План готов. Тексты правятся, если не сменились с тех пор, файлы пишет `Disk`: он же сообщит
+    /// общий итог.
+    pub(super) fn plan_received(&mut self, answer: Answer<ReplacePlan>, cx: &mut Cx<Self>) {
         let (Answer::Fresh(plan) | Answer::Cached(plan)) = answer else {
-            let failed = vec![NOTICE.into()];
-            let done = ReplaceSummary {
-                failed,
+            let failures = vec![NOTICE.into()];
+            let summary = ReplaceSummary {
+                failed: failures,
                 ..ReplaceSummary::default()
             };
-            cx.send(done.status_message());
+            cx.send(summary.status_message());
 
             return self.replace_finished(cx);
         };
         let ReplacePlan { files, texts, swap } = plan;
-        let mut done = ReplaceSummary::default();
+        let mut summary = ReplaceSummary::default();
         for TextReplacements {
             path,
             revision,
             replacements,
         } in texts
         {
-            let now = cx.read::<Text>(&path).map(TextView::revision);
-            let held = cx
+            let current_revision = cx.read::<Text>(&path).map(TextView::revision);
+            let has_question = cx
                 .read::<FileQuestion>(&(ComponentId::Disk, path.clone()))
                 .is_some();
-            let why = match now == Some(revision) {
+            let reason = match current_revision == Some(revision) {
                 false => Some(UiText::ChangedMeanwhile),
-                true => held.then_some(UiText::EditNotEditable),
+                true => has_question.then_some(UiText::EditNotEditable),
             };
-            if let Some(why) = why {
-                done.failed.push(swap.failure_message(&path, t(why)));
+            if let Some(reason) = reason {
+                summary.failed.push(swap.failure_message(&path, t(reason)));
                 continue;
             }
-            done.count += replacements.len();
-            done.files += 1;
+            summary.count += replacements.len();
+            summary.files += 1;
             cx.send(TextsMsg::Edit {
                 path,
                 revision,
@@ -150,10 +157,14 @@ impl Search {
                 reveal: false,
             });
         }
-        cx.send(DiskMsg::ReplaceInFiles { files, swap, done });
+        cx.send(DiskMsg::ReplaceInFiles {
+            files,
+            swap,
+            done: summary,
+        });
     }
 
-    /// Замена кончилась: найденное устарело, открытое окошко ищет заново.
+    /// Замена кончилась: найденное устарело, и открытое окошко ищет заново.
     pub(super) fn replace_finished(&mut self, cx: &mut Cx<Self>) {
         self.mark_outdated(cx);
         if self.grep().is_some() {

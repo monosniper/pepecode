@@ -10,26 +10,28 @@ use crate::{
 
 #[derive(Debug)]
 pub enum VcsMsg {
-    /// Окно показывает изменения от ревизии `base`; `label` - что просматривается.
-    ReviewWindow { base: String, label: Option<String> },
-    /// Колонка авторов строк.
+    /// Это окно просмотра: показывает изменения от ревизии `base`; `label` - его название.
+    ReviewWindow {
+        base: String,
+        label: Option<String>,
+    },
+    /// Показать или скрыть колонку авторов строк.
     Blame,
-    /// Строка ссылки на запрос в строке статуса; в окне просмотра - список изменённых файлов в
-    /// панели.
+    /// Открыть строку ссылки на запрос в строке статуса; в окне просмотра - показать список
+    /// изменённых файлов в панели.
     OpenReview,
-    /// Файлы, изменённые от ревизии просмотра: `git diff --name-status`.
+    /// Пришли файлы, изменённые от ревизии просмотра: вывод `git diff --name-status`.
     ChangedFilesListed(Answer<GitOutput>),
-    /// Текущая ветка, локальные ветки, есть ли каталог `.git`.
     LocalBranches(Answer<LocalBranches>),
-    /// Состояния файлов на вопрос с этим номером.
+    /// Пришли состояния файлов на вопрос с этим номером.
     Statuses(u64, Answer<GitOutput>),
-    /// Авторы строк текста `revision`.
+    /// Пришли авторы строк текста `revision`.
     Blamed {
         path: PathBuf,
         revision: u64,
         answer: Answer<GitOutput>,
     },
-    /// Строки текста `revision`, изменённые от ревизии просмотра.
+    /// Пришли строки текста `revision`, изменённые от ревизии просмотра.
     Diffed {
         path: PathBuf,
         revision: u64,
@@ -37,15 +39,18 @@ pub enum VcsMsg {
     },
     /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменённому месту показанного текста.
     Jump(isize),
-    /// Слежка за каталогом `.git`.
+    /// Что-то сменилось в каталоге `.git`.
     GitDirChanged(WatchEvent),
-    /// Ответ `Requirements` о программе git.
+    /// `Requirements` ответил, установлена ли программа git.
     RequirementAnswered(Reply<RequirementAnswer>),
-    /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
-    OpenBranches { origin: OpenCause, checkout: bool },
-    /// Ветки origin, известные локально.
+    /// Открыть окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
+    OpenBranches {
+        origin: OpenCause,
+        checkout: bool,
+    },
+    /// Пришли ветки origin, известные локально.
     KnownRemoteBranches(Answer<GitOutput>),
-    /// Ветки origin с сервера.
+    /// Пришли ветки origin с сервера.
     RemoteBranches(Answer<GitOutput>),
     /// Проект переключён на ветку `name` либо причина отказа.
     Switched {
@@ -56,17 +61,18 @@ pub enum VcsMsg {
     Step(usize),
     /// Рабочий каталог просмотра готов.
     Prepared(Answer<PreparedReview>),
-    /// Окно просмотра закрылось; отказ - словами.
+    /// Окно просмотра закрылось либо не открылось: тогда здесь причина.
     Launched(Answer<Result<(), String>>),
     /// Прочитанное из буфера обмена - окошку с этим номером.
     Pasted(u64, ClipboardRead),
     /// Прочитанное из буфера обмена - строке ссылки с этим номером.
     LinkPasted(u64, ClipboardRead),
-    /// Колесо над шапкой или подвалом панели файлов: листает список изменённых, как над ним.
+    /// Колесо над шапкой или подвалом панели файлов: прокручивает список изменённых файлов.
     Wheel((MouseScrollDelta, TouchPhase)),
 }
 
-/// Текущая ветка проекта (пустая - её нет), его локальные ветки по свежести и есть ли `.git`.
+/// Текущая ветка проекта (пустая строка - её нет), локальные ветки от свежих к старым и есть ли
+/// `.git`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalBranches {
     pub current_branch: String,

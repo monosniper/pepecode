@@ -1,5 +1,6 @@
-//! Действия с файлами: создание, переименование, перенос, копия, корзина, отмена. Вопросы и отказы
-//! раньше работы с диском, а за сделанным идут тексты (`FileOpsEvent::Moved`) и дерево.
+//! Действия с файлами: создание, переименование, перенос, копирование, корзина и отмена. Вопросы
+//! пользователю задаются до работы с диском, а после неё о перемене узнают тексты
+//! (`FileOpsEvent::Moved`) и дерево.
 
 mod field;
 pub mod msg;
@@ -51,7 +52,7 @@ use msg::{FileOpsEvent, FileOpsMsg, NameFieldNumber};
 use name_field::NameFieldState;
 use view::{FileClipboard, FileClipboardView, NAME, NameField};
 
-/// Запомненное до вставки.
+/// Файлы, скопированные или вырезанные в дереве, до вставки.
 struct FileClipboardState(FileClipboardView);
 
 #[derive(Default)]
@@ -59,12 +60,12 @@ pub struct FileOps {
     name_field: TrackedMap<NameFieldState>,
     clipboard: TrackedMap<FileClipboardState>,
     history: FileUndoHistory,
-    /// Отмена или повтор на диске: работа, которая запаниковала, не сделала ничего, и запись
-    /// вернётся.
+    /// Отмена или повтор, которые сейчас идут на диске. Если работа запаникует, она ничего не
+    /// сделала, и запись вернётся в историю.
     undo_in_progress: Option<UndoRecord>,
-    /// Переносы, о занятых местах которых спрошено.
+    /// Переносы, которые ждут ответа о занятых местах, и поле имени, которое их просило.
     pending_transfers: BTreeMap<u64, (Option<NameFieldNumber>, Transfer)>,
-    /// Последний номер поля имени и переноса.
+    /// Последний выданный номер: их получают поля имени и переносы.
     last_number: u64,
 }
 
@@ -83,7 +84,7 @@ impl ComputeView<FileClipboard> for FileClipboardState {
     }
 }
 
-/// Варианты вопроса о занятом месте; не выбран ни один - весь перенос отменён.
+/// Ответы на вопрос о занятом месте; если не выбран ни один, отменяется весь перенос.
 const COLLISION_OPTIONS: [CollisionPolicy; 3] = [
     CollisionPolicy::Replace,
     CollisionPolicy::Skip,
@@ -91,8 +92,8 @@ const COLLISION_OPTIONS: [CollisionPolicy; 3] = [
 ];
 
 /// Вопрос, убрать ли `path` в корзину.
-fn trash_question(path: &Path, dir: bool) -> PopupQuestion {
-    let text = match dir {
+fn trash_question(path: &Path, is_dir: bool) -> PopupQuestion {
+    let text = match is_dir {
         true => UiText::TrashGoesWithContents,
         false => UiText::TrashGoes,
     };
@@ -109,23 +110,24 @@ fn trash_question(path: &Path, dir: bool) -> PopupQuestion {
     }
 }
 
-/// Вопрос о первом занятом месте переноса; флажок - ответ для всех занятых.
+/// Вопрос о первом занятом месте переноса; флажок распространяет ответ на все остальные.
 fn collision_question(transfer: &Transfer) -> PopupQuestion {
     let job = transfer
         .first_collision()
-        .and_then(|at| transfer.jobs.get(at));
-    let left = transfer.unresolved_count();
+        .and_then(|index| transfer.jobs.get(index));
+    let unresolved_count = transfer.unresolved_count();
     let text = match transfer.copy {
         true => UiText::TakenWhereCopied,
         false => UiText::TakenWhereMoved,
     };
-    let all = (left > 1).then(|| (Phrase::ForAllTaken(left).to_string(), false));
+    let for_all =
+        (unresolved_count > 1).then(|| (Phrase::ForAllTaken(unresolved_count).to_string(), false));
 
     PopupQuestion {
         title: t(UiText::NameTaken).into(),
         name: job.map_or_else(String::new, |job| name(&job.to)),
         text: t(text).into(),
-        checks: all.into_iter().collect(),
+        checks: for_all.into_iter().collect(),
         options: vec![
             QuestionOption::danger(t(UiText::Replace)),
             QuestionOption::new(t(UiText::Skip)),
@@ -139,22 +141,22 @@ fn collision_question(transfer: &Transfer) -> PopupQuestion {
     }
 }
 
-/// Файл с несохранёнными правками под путём `path`.
+/// Есть ли под путём `path` открытый файл с несохранёнными правками.
 fn has_unsaved_edits(path: &Path, cx: &Cx<FileOps>) -> bool {
-    let dirty = |open: &&PathBuf| cx.read::<Text>(open).is_some_and(|text| text.dirty);
+    let is_dirty = |file: &&PathBuf| cx.read::<Text>(file).is_some_and(|text| text.dirty);
 
     cx.ids::<Text>()
-        .filter(|open| open.starts_with(path))
-        .any(|open| dirty(&open))
+        .filter(|file| file.starts_with(path))
+        .any(|file| is_dirty(&file))
 }
 
-/// Отказ: в `path` несохранённые правки.
+/// Сообщает, что действие отменено: под `path` есть несохранённые правки.
 fn refuse_unsaved(path: &Path, cx: &mut Cx<FileOps>) {
-    let said = Phrase::UnsavedIn(&name(path)).to_string();
-    cx.send(StatusMsg::Show(said));
+    let message = Phrase::UnsavedIn(&name(path)).to_string();
+    cx.send(StatusMsg::Show(message));
 }
 
-/// Работа с диском `job`: ни повтор, ни сброс её не отменяют, окно ждёт её конца.
+/// Работа с диском: её не отменяют ни повтор, ни сброс компонента, и окно ждёт её конца.
 fn disk_job<V: Send + 'static>(
     name: &'static str,
     job: impl FnOnce(&dyn crate::system::System) -> V + Send + 'static,
@@ -164,14 +166,13 @@ fn disk_job<V: Send + 'static>(
         .must_finish()
 }
 
-/// Корзина, перенос, буфер файлов, отмена.
 impl FileOps {
-    fn ask_trash(&mut self, path: PathBuf, dir: bool, cx: &mut Cx<Self>) {
+    fn ask_trash(&mut self, path: PathBuf, is_dir: bool, cx: &mut Cx<Self>) {
         if has_unsaved_edits(&path, cx) {
             return refuse_unsaved(&path, cx);
         }
         let (question, slot) = (
-            trash_question(&path, dir),
+            trash_question(&path, is_dir),
             RequestSlot::for_file("trash", &path),
         );
         cx.ask::<Popup>(PopupRequest::Question(question), slot, move |answer| {
@@ -186,13 +187,13 @@ impl FileOps {
             Err(refusal) => cx.send(StatusMsg::Show(refusal.into())),
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => {
-                let jobs = disk_job("places", move |_| {
+                let query = disk_job("places", move |_| {
                     let jobs = check(jobs);
 
                     Ok(Transfer { copy, jobs })
                 });
                 let name = None;
-                cx.query(jobs, move |answer| FileOpsMsg::TransferPlan {
+                cx.query(query, move |answer| FileOpsMsg::TransferPlan {
                     name,
                     answer,
                 });
@@ -200,30 +201,30 @@ impl FileOps {
         }
     }
 
-    fn put_in_clipboard(&mut self, paths: Vec<PathBuf>, cut: bool, cx: &mut Cx<Self>) {
+    fn fill_clipboard(&mut self, paths: Vec<PathBuf>, cut: bool, cx: &mut Cx<Self>) {
         if paths.is_empty() {
             return;
         }
-        let said = Phrase::Clipped {
+        let message = Phrase::Clipped {
             cut,
             count: paths.len(),
             paste: &cx.style().keys.get(KeyAction::EditPaste),
         };
-        cx.send(StatusMsg::Show(said.to_string()));
+        cx.send(StatusMsg::Show(message.to_string()));
         self.clipboard
             .insert((), FileClipboardState(FileClipboardView { paths, cut }), cx);
     }
 
-    /// Скопированное ложится в папку `dir` копией, вырезанное переносится и забывается.
+    /// Кладёт в папку `dir` копию скопированного; вырезанное переносит и забывает.
     fn paste(&mut self, dir: &Path, cx: &mut Cx<Self>) {
         let Some(FileClipboardState(FileClipboardView { paths, cut })) = self.clipboard.get(&())
         else {
             let keys = &cx.style().keys;
-            let said = Phrase::NothingToPaste {
+            let message = Phrase::NothingToPaste {
                 copy: &keys.get(KeyAction::EditCopy),
                 cut: &keys.get(KeyAction::EditCut),
             };
-            return cx.send(StatusMsg::Show(said.to_string()));
+            return cx.send(StatusMsg::Show(message.to_string()));
         };
         let (paths, cut) = (paths.clone(), *cut);
         if cut {
@@ -232,8 +233,9 @@ impl FileOps {
         self.transfer(&paths, dir, !cut, cx);
     }
 
-    /// Места проверены или о занятом ответили: вопрос о следующем занятом, а без вопросов -
-    /// перенос. Правленого текста перенос не замещает: в корзине лёг бы файл без правок.
+    /// Продолжает перенос, когда места проверены или о занятом ответили: спрашивает о следующем
+    /// занятом месте, а если таких нет - переносит. Открытый файл с правками не замещается: в
+    /// корзину попал бы файл без них.
     fn continue_transfer(
         &mut self,
         name: Option<NameFieldNumber>,
@@ -241,31 +243,31 @@ impl FileOps {
         cx: &mut Cx<Self>,
     ) {
         if transfer.first_collision().is_some() {
-            let (question, number) = (collision_question(&transfer), self.number());
+            let (question, number) = (collision_question(&transfer), self.next_number());
             let slot = RequestSlot::for_file("taken", Path::new(&number.to_string()));
             self.pending_transfers.insert(number, (name, transfer));
             return cx.ask::<Popup>(PopupRequest::Question(question), slot, move |answer| {
                 FileOpsMsg::CollisionAnswered { number, answer }
             });
         }
-        let replaced = transfer
+        let replacing_jobs = transfer
             .jobs
             .iter()
             .filter(|job| job.policy == CollisionPolicy::Replace);
-        if let Some(job) = replaced
+        if let Some(job) = replacing_jobs
             .into_iter()
             .find(|job| has_unsaved_edits(&job.to, cx))
         {
             return refuse_unsaved(&job.to, cx);
         }
-        let sign = match transfer.copy {
+        let indicator = match transfer.copy {
             true => WorkIndicator::Copying,
             false => WorkIndicator::Moving,
         };
         let job = disk_job("transfer", move |system| {
             Ok(transfer_paths(transfer, system))
         });
-        cx.query(job.indicator(sign), move |answer| FileOpsMsg::Done {
+        cx.query(job.indicator(indicator), move |answer| FileOpsMsg::Done {
             name,
             answer,
         });
@@ -283,8 +285,8 @@ impl FileOps {
         let Reply::Answered(PopupAnswer::Button { option, checks }) = answer else {
             return;
         };
-        if let Some(&take) = COLLISION_OPTIONS.get(option) {
-            transfer.answer(take, checks.first() == Some(&true));
+        if let Some(&policy) = COLLISION_OPTIONS.get(option) {
+            transfer.answer(policy, checks.first() == Some(&true));
             self.continue_transfer(name, transfer, cx);
         }
     }
@@ -298,17 +300,17 @@ impl FileOps {
             false => &mut self.history.redo,
         };
         let Some(record) = stack.last() else {
-            let nothing = match is_undo {
+            let message = match is_undo {
                 true => UiText::NothingToUndo,
                 false => UiText::NothingToRedo,
             };
-            return cx.send(StatusMsg::Show(t(nothing).into()));
+            return cx.send(StatusMsg::Show(t(message).into()));
         };
-        let lost = record.steps.iter().find_map(|step| match step {
+        let unsaved_path = record.steps.iter().find_map(|step| match step {
             UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
             _ => None,
         });
-        if let Some(path) = lost {
+        if let Some(path) = unsaved_path {
             return refuse_unsaved(path, cx);
         }
         let Some(record) = stack.pop() else {
@@ -325,15 +327,15 @@ impl FileOps {
         });
     }
 
-    /// Отмена или повтор сделаны: дерево и тексты следуют за каждым шагом, обратные шаги ложатся в
-    /// другую историю, несделанные остаются.
+    /// Отмена или повтор кончились. Дерево и тексты узнают о каждом сделанном шаге; обратные шаги
+    /// попадают в другую историю, а несделанные остаются в прежней.
     fn finish_undo(&mut self, is_undo: bool, answer: Answer<FileOpResult>, cx: &mut Cx<Self>) {
-        let running = self.undo_in_progress.take();
+        let record = self.undo_in_progress.take();
         self.history.busy = false;
-        let ran = match answer {
-            Answer::Fresh(FileOpResult::Undone(ran)) => ran,
+        let outcome = match answer {
+            Answer::Fresh(FileOpResult::Undone(outcome)) => outcome,
             _ => {
-                let Some(UndoRecord { what, steps }) = running else {
+                let Some(UndoRecord { what, steps }) = record else {
                     return;
                 };
 
@@ -347,23 +349,23 @@ impl FileOps {
                 }
             }
         };
-        let what = ran.what;
+        let what = outcome.what;
         let history = &mut self.history;
-        let (same, other) = match is_undo {
+        let (source, opposite) = match is_undo {
             true => (&mut history.undo, &mut history.redo),
             false => (&mut history.redo, &mut history.undo),
         };
-        for (stack, steps) in [(same, ran.remaining), (other, ran.inverse)] {
+        for (stack, steps) in [(source, outcome.remaining), (opposite, outcome.inverse)] {
             if !steps.is_empty() {
                 let what = what.clone();
                 stack.push(UndoRecord { what, steps });
             }
         }
-        for effect in ran.effects {
+        for effect in outcome.effects {
             self.apply_result(None, effect, cx);
         }
         let what = &what;
-        cx.send(match ran.failed {
+        cx.send(match outcome.failed {
             Some(reason) => {
                 let reason = &reason;
 
@@ -387,36 +389,41 @@ impl FileOps {
         cx: &mut Cx<Self>,
     ) {
         match answer {
-            Answer::Fresh(Ok(done)) => self.apply_result(name, done, cx),
+            Answer::Fresh(Ok(result)) => self.apply_result(name, result, cx),
             Answer::Fresh(Err(error)) => self.show_refusal(name, error, cx),
             _ => self.show_refusal(name, NOTICE.into(), cx),
         }
     }
 
-    /// Сделано на диске: запись отмены, тексты и дерево - за диском.
+    /// Действие на диске сделано: добавляет запись в историю отмены и сообщает о перемене текстам и
+    /// дереву.
     fn apply_result(
         &mut self,
         name: Option<NameFieldNumber>,
-        done: FileOpResult,
+        result: FileOpResult,
         cx: &mut Cx<Self>,
     ) {
-        match done {
-            FileOpResult::Created(path, dir, undo) => {
+        match result {
+            FileOpResult::Created(path, is_dir, undo) => {
                 log!("создан {}", path.display());
                 self.history.record(act(UiText::ActCreating, &path), undo);
                 self.close_name(name, cx);
-                let (changed, chosen) = (vec![path.clone()], vec![path.clone()]);
+                let (changed, paths_to_select) = (vec![path.clone()], vec![path.clone()]);
                 cx.send(FilesMsg::Done {
                     changed,
-                    paths_to_select: chosen,
+                    paths_to_select,
                 });
-                if !dir {
+                if !is_dir {
                     let (at, show) = (None, true);
-                    let how = OpenParams {
+                    let params = OpenParams {
                         show,
                         ..OpenParams::default()
                     };
-                    cx.send(TextsMsg::Open { path, at, how });
+                    cx.send(TextsMsg::Open {
+                        path,
+                        at,
+                        how: params,
+                    });
                 }
             }
             FileOpResult::Transferred {
@@ -439,10 +446,10 @@ impl FileOps {
                     }
                     changed.push(new.clone());
                 }
-                let chosen = pairs.into_iter().map(|(_, new)| new).collect();
+                let paths_to_select = pairs.into_iter().map(|(_, new)| new).collect();
                 cx.send(FilesMsg::Done {
                     changed,
-                    paths_to_select: chosen,
+                    paths_to_select,
                 });
                 match failed.is_empty() {
                     true => self.close_name(name, cx),
@@ -452,18 +459,19 @@ impl FileOps {
             FileOpResult::Trashed(path, undo) => {
                 log!("убран в корзину {}", path.display());
                 self.history.record(act(UiText::ActDeleting, &path), undo);
-                // Текст, в котором тем временем появились правки, остаётся: они больше нигде.
-                let clean = cx.ids::<Text>().filter(|open| {
-                    open.starts_with(&path) && cx.read::<Text>(open).is_some_and(|it| !it.dirty)
+                // Текст, в котором тем временем появились правки, не закрывается: больше их нигде
+                // нет.
+                let unedited = cx.ids::<Text>().filter(|file| {
+                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.dirty)
                 });
-                let paths: Vec<PathBuf> = clean.cloned().collect();
+                let paths: Vec<PathBuf> = unedited.cloned().collect();
                 if !paths.is_empty() {
                     cx.send(TextsMsg::Close { paths });
                 }
-                let (changed, chosen) = (vec![path], Vec::new());
+                let (changed, paths_to_select) = (vec![path], Vec::new());
                 cx.send(FilesMsg::Done {
                     changed,
-                    paths_to_select: chosen,
+                    paths_to_select,
                 });
             }
             FileOpResult::DestinationsChecked(_) | FileOpResult::Undone(_) => {}
@@ -480,12 +488,12 @@ impl Component for FileOps {
     fn handle(&mut self, msg: FileOpsMsg, cx: &mut Cx<Self>) {
         match msg {
             FileOpsMsg::Create { base, folder } => {
-                let name = NameFieldState::create(self.number(), base, folder);
-                self.name_field.insert((), name, cx);
+                let field = NameFieldState::create(self.next_number(), base, folder);
+                self.name_field.insert((), field, cx);
             }
             FileOpsMsg::Rename { path, dir } => {
-                let name = NameFieldState::rename(self.number(), path, dir);
-                self.name_field.insert((), name, cx);
+                let field = NameFieldState::rename(self.next_number(), path, dir);
+                self.name_field.insert((), field, cx);
             }
             FileOpsMsg::Trash { path, dir } => self.ask_trash(path, dir, cx),
             FileOpsMsg::TrashAnswered { path, answer } => {
@@ -500,7 +508,7 @@ impl Component for FileOps {
                 cx.query(job, move |answer| FileOpsMsg::Done { name, answer });
             }
             FileOpsMsg::Transfer { paths, dir, copy } => self.transfer(&paths, &dir, copy, cx),
-            FileOpsMsg::Clip { paths, cut } => self.put_in_clipboard(paths, cut, cx),
+            FileOpsMsg::Clip { paths, cut } => self.fill_clipboard(paths, cut, cx),
             FileOpsMsg::Paste { dir } => self.paste(&dir, cx),
             FileOpsMsg::Undo => self.undo(true, cx),
             FileOpsMsg::Redo => self.undo(false, cx),
@@ -514,7 +522,7 @@ impl Component for FileOps {
             }
             FileOpsMsg::Done { name, answer } => self.finish_job(name, answer, cx),
             FileOpsMsg::Undone { redo, answer } => self.finish_undo(!redo, answer, cx),
-            FileOpsMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
+            FileOpsMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
         }
     }
 
@@ -524,15 +532,16 @@ impl Component for FileOps {
             Input::Action(KeyAction::CommonCancel, _) | Input::Close => {
                 _ = self.name_field.remove(&(), cx)
             }
-            Input::Text(text) => self.edit(cx, |field| field.insert_typed(&text)),
-            Input::Action(act, _) => {
-                let Some(name) = self.name_field.get_mut(&(), cx) else {
+            Input::Text(text) => self.edit_field(cx, |field| field.insert_typed(&text)),
+            Input::Action(action, _) => {
+                let Some(name_field) = self.name_field.get_mut(&(), cx) else {
                     return;
                 };
-                let number = name.number;
-                let pasted = move |pasted| FileOpsMsg::Pasted(number, pasted);
-                if name.field.act_with_clipboard(act, pasted, cx) == FieldOutcome::Edited {
-                    name.error = None;
+                let number = name_field.number;
+                let on_paste = move |pasted| FileOpsMsg::Pasted(number, pasted);
+                if name_field.field.act_with_clipboard(action, on_paste, cx) == FieldOutcome::Edited
+                {
+                    name_field.error = None;
                 }
             }
             Input::Pointer {
@@ -541,11 +550,11 @@ impl Component for FileOps {
                 clicks,
                 ..
             } => {
-                let extend = cx
+                let is_shift_held = cx
                     .read::<HeldModifiers>(&())
                     .is_some_and(|it| it.has(Mods::SHIFT));
-                self.with_field_at(at, cx, |field, at, by| {
-                    field.press(at, (clicks, extend), by);
+                self.with_field_at(at, cx, |field, pointer, font_metrics| {
+                    field.press(pointer, (clicks, is_shift_held), font_metrics);
                 });
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
@@ -555,11 +564,11 @@ impl Component for FileOps {
     }
 
     fn hit_test(&self, _: &AreaId, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
-        self.under_name(at, now, views)
+        self.name_hit_test(at, now, views)
     }
 
-    /// Запомненное и история остаются; поле имени убрано, вопросы отменены. Начатое на диске
-    /// доходит до конца, и его итог придёт.
+    /// Буфер файлов и история остаются; поле имени закрывается, вопросы отменяются. Начатая работа
+    /// с диском идёт до конца, и её итог придёт.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = FileOps {
             clipboard: std::mem::take(&mut self.clipboard),

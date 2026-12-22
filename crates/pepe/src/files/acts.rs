@@ -1,4 +1,5 @@
-//! Меню и действия над выбранным: создание, пути, закрытие списка.
+//! Меню и действия панели файлов: создание, буфер файлов, корзина, копирование путей, закрытие
+//! списка на месте дерева.
 
 use std::path::PathBuf;
 
@@ -21,84 +22,86 @@ use crate::{
     status::msg::StatusMsg,
 };
 
-/// Меню и действия над выбранным.
 impl Files {
-    /// Меню действий `acts` в точке `at`, открытое нажатием в `spot`.
-    fn menu(acts: Vec<KeyAction>, at: Point, spot: HitSpot, cx: &mut Cx<Self>) {
-        let act = Action::Menu;
+    /// Открывает у точки `at` меню действий, вызванное нажатием в `spot`.
+    fn open_menu(actions: Vec<KeyAction>, at: Point, spot: HitSpot, cx: &mut Cx<Self>) {
+        let menu_action = Action::Menu;
         cx.send(PopupMsg::Menu {
-            cause: OpenCause { action: act, spot },
+            cause: OpenCause {
+                action: menu_action,
+                spot,
+            },
             area: TREE,
             anchor: Anchor::Point(at),
-            acts,
+            acts: actions,
             enabled: Vec::new(),
         });
     }
 
-    /// Меню строки `row`: выделенная вместе с другими оставляет их, иначе выбирается одна.
+    /// Открывает меню строки `row`. Если она выделена вместе с другими, выделение остаётся, иначе
+    /// выбирается она одна.
     pub(super) fn row_menu(&mut self, row: usize, at: Point, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.tree_for_selection(cx) else {
+        let Some(tree_state) = self.tree_for_selection(cx) else {
             return;
         };
-        if !shelf.tree.is_marked(row) {
-            shelf.tree.select(row);
+        if !tree_state.tree.is_marked(row) {
+            tree_state.tree.select(row);
         }
-        let file = shelf.tree.nodes().get(row).is_some_and(|it| !it.dir);
-        let clip = cx.read::<FileClipboard>(&()).is_some();
-        let on = |act: &KeyAction| match act {
-            KeyAction::ListOpenAside => file,
-            KeyAction::EditPaste => clip,
+        let is_file = tree_state.tree.nodes().get(row).is_some_and(|it| !it.dir);
+        let has_clipboard = cx.read::<FileClipboard>(&()).is_some();
+        let is_available = |action: &KeyAction| match action {
+            KeyAction::ListOpenAside => is_file,
+            KeyAction::EditPaste => has_clipboard,
             _ => true,
         };
-        let acts = ROW_MENU
+        let actions = ROW_MENU
             .into_iter()
-            .filter(on)
+            .filter(is_available)
             .chain(PATH_ACTIONS)
             .collect();
-        Self::menu(acts, at, HitSpot::Row(row), cx);
+        Self::open_menu(actions, at, HitSpot::Row(row), cx);
     }
 
-    /// Кнопка шапки.
     pub(super) fn press_header_button(&mut self, spot: FilesHeaderSpot, cx: &mut Cx<Self>) {
         match spot {
             FilesHeaderSpot::Add => {
                 let panel = self.panel.get(&());
-                let button = panel.and_then(|panel| panel.button(spot, &cx.views()));
+                let button = panel.and_then(|panel| panel.button_rect(spot, &cx.views()));
                 let Some(Rect { x, y, height, .. }) = button else {
                     return;
                 };
-                let (at, acts) = (
+                let (at, actions) = (
                     Point { x, y: y + height },
                     [KeyAction::TreeNewFile, KeyAction::TreeNewFolder],
                 );
-                Self::menu(acts.into(), at, HitSpot::FilesPanelHeader(spot), cx);
+                Self::open_menu(actions.into(), at, HitSpot::FilesPanelHeader(spot), cx);
             }
             FilesHeaderSpot::Hide => cx.send(LayoutMsg::TogglePanel),
             FilesHeaderSpot::Segment(0) => self.close_list(cx),
             FilesHeaderSpot::Segment(_) => {
                 let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-                let act = panel::panel_tab(lists, &cx.views()).map(|it| it.act);
-                if let Some(act) = act {
-                    cx.act(Action::Key(act), HitSpot::FilesPanelHeader(spot), PANEL);
+                let action = panel::panel_tab(lists, &cx.views()).map(|it| it.act);
+                if let Some(action) = action {
+                    cx.act(Action::Key(action), HitSpot::FilesPanelHeader(spot), PANEL);
                 }
             }
         }
     }
 
-    /// Список на месте дерева закрывает его владелец.
+    /// Просит компонент закрыть его список, показанный на месте дерева.
     pub(super) fn close_list(&self, cx: &mut Cx<Self>) {
-        if let Some(&part) = self.panel.get(&()).and_then(|it| it.lists.last()) {
+        if let Some(&component) = self.panel.get(&()).and_then(|it| it.lists.last()) {
             let spot = HitSpot::FilesPanelHeader(FilesHeaderSpot::Segment(0));
             cx.act(
                 Action::Key(KeyAction::CommonCancel),
                 spot,
-                panel_list_area(part),
+                panel_list_area(component),
             );
         }
     }
 
-    /// Открыта строка со своим списком: показанные списки закрывают их владельцы.
-    pub(super) fn close_covered(&self, cx: &mut Cx<Self>) {
+    /// Если открыта строка со своим списком, просит владельцев закрыть списки на месте дерева.
+    pub(super) fn close_covered_lists(&self, cx: &mut Cx<Self>) {
         if !is_covered_by_list(&cx.views()) {
             return;
         }
@@ -116,103 +119,109 @@ impl Files {
         }
     }
 
-    /// Каталог, в котором создаётся новое и куда вставляется: выбранный, каталог выбранного файла,
-    /// корень.
+    /// Каталог, в котором создают новое и в который вставляют: выбранный, каталог выбранного файла
+    /// или корень проекта.
     fn target_folder(&self) -> Option<PathBuf> {
-        let shelf = self.tree.get(&()).filter(|it| has_project(it))?;
-        let root = shelf.tree.root();
+        let tree_state = self.tree.get(&()).filter(|it| has_project(it))?;
+        let root = tree_state.tree.root();
 
-        Some(match shelf.selected_node() {
+        Some(match tree_state.selected_node() {
             Some(node) if node.dir => node.path.clone(),
             Some(node) => node.path.parent().unwrap_or(root).to_owned(),
             None => root.to_owned(),
         })
     }
 
-    /// Поле имени нового файла или папки под строкой каталога: он раскрыт, под ней видны строки
-    /// поля и ошибки.
-    fn create(&mut self, folder: bool, cx: &mut Cx<Self>) {
-        let Some(base) = self.target_folder() else {
+    /// Открывает поле имени нового файла или папки. Оно стоит под строкой каталога, поэтому каталог
+    /// раскрывается, а дерево прокручивается так, чтобы были видны поле и ошибка под ним.
+    fn start_creating(&mut self, is_folder: bool, cx: &mut Cx<Self>) {
+        let Some(parent) = self.target_folder() else {
             return;
         };
         let (page, now) = (self.page(&cx.views()), cx.now);
-        let row = self.tree.get(&()).and_then(|shelf| shelf.row_of(&base));
+        let row = self
+            .tree
+            .get(&())
+            .and_then(|tree_state| tree_state.row_of(&parent));
         match row {
             Some(row) => {
-                let open = |shelf: &TreeState| shelf.tree.nodes()[row].open;
-                if !self.tree.get(&()).is_some_and(open) {
+                let is_open = |tree_state: &TreeState| tree_state.tree.nodes()[row].open;
+                if !self.tree.get(&()).is_some_and(is_open) {
                     self.toggle(row, cx);
                 }
                 self.select(row, cx);
                 self.scroll_to_selected(page - 2.0, cx);
             }
             None => {
-                if let Some(shelf) = self.tree.get_mut(&(), cx) {
-                    let (top, rows) = (shelf.scroll.top(), shelf.rows(page));
-                    shelf.scroll.scroll_by(-top, rows, now);
+                if let Some(tree_state) = self.tree.get_mut(&(), cx) {
+                    let (top, rows) = (tree_state.scroll.top(), tree_state.rows(page));
+                    tree_state.scroll.scroll_by(-top, rows, now);
                 }
             }
         }
-        cx.send(FileOpsMsg::Create { base, folder });
+        cx.send(FileOpsMsg::Create {
+            base: parent,
+            folder: is_folder,
+        });
     }
 
-    pub(super) fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.tree.get(&()) else {
+    pub(super) fn run_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
+        let Some(tree_state) = self.tree.get(&()) else {
             return;
         };
-        let marked = || -> Vec<PathBuf> {
-            let marked = shelf.tree.marked_nodes();
+        let marked_paths = || -> Vec<PathBuf> {
+            let marked_nodes = tree_state.tree.marked_nodes();
 
-            marked.iter().map(|node| node.path.clone()).collect()
+            marked_nodes.iter().map(|node| node.path.clone()).collect()
         };
-        match act {
+        match action {
             KeyAction::CommonCancel => {
                 let page = self.page(&cx.views());
                 self.scroll_to_selected(page, cx);
                 cx.focus(EDITOR);
             }
             KeyAction::EditSelectAll => {
-                if let Some(shelf) = self.tree_for_selection(cx) {
-                    shelf.tree.mark_all();
+                if let Some(tree_state) = self.tree_for_selection(cx) {
+                    tree_state.tree.mark_all();
                 }
             }
             KeyAction::TreeNewFile | KeyAction::TreeNewFolder => {
-                self.create(act == KeyAction::TreeNewFolder, cx)
+                self.start_creating(action == KeyAction::TreeNewFolder, cx)
             }
             KeyAction::TreeRename | KeyAction::TreeDelete => {
-                if let Some(node) = shelf.selected_node() {
-                    let (path, dir) = (node.path.clone(), node.dir);
-                    cx.send(match act {
-                        KeyAction::TreeRename => FileOpsMsg::Rename { path, dir },
-                        _ => FileOpsMsg::Trash { path, dir },
+                if let Some(node) = tree_state.selected_node() {
+                    let (path, is_dir) = (node.path.clone(), node.dir);
+                    cx.send(match action {
+                        KeyAction::TreeRename => FileOpsMsg::Rename { path, dir: is_dir },
+                        _ => FileOpsMsg::Trash { path, dir: is_dir },
                     });
                 }
             }
             KeyAction::EditUndo => cx.send(FileOpsMsg::Undo),
             KeyAction::EditRedo => cx.send(FileOpsMsg::Redo),
             KeyAction::EditCopy | KeyAction::EditCut => cx.send(FileOpsMsg::Clip {
-                paths: marked(),
-                cut: act == KeyAction::EditCut,
+                paths: marked_paths(),
+                cut: action == KeyAction::EditCut,
             }),
             KeyAction::EditPaste => {
                 if let Some(dir) = self.target_folder() {
                     cx.send(FileOpsMsg::Paste { dir });
                 }
             }
-            act => match PathForm::of_act(act) {
+            action => match PathForm::of_act(action) {
                 Some(form) => {
-                    let root = shelf.tree.root();
-                    let lines: Vec<String> = marked()
+                    let root = tree_state.tree.root();
+                    let lines: Vec<String> = marked_paths()
                         .iter()
                         .map(|path| form.format(path, root))
                         .collect();
                     if !lines.is_empty() {
-                        let said = Phrase::CopiedText(&lines.join(", ")).to_string();
-                        cx.send(StatusMsg::Done(said));
+                        let report = Phrase::CopiedText(&lines.join(", ")).to_string();
+                        cx.send(StatusMsg::Done(report));
                         cx.copy(lines.join("\n"));
                     }
                 }
-                None => self.handle_tree_key(act, cx),
+                None => self.move_in_tree(action, cx),
             },
         }
     }

@@ -11,12 +11,12 @@ pub const NAME: AreaKey = AreaKey {
     area: AreaId::NameField,
 };
 
-/// Поле имени: рисует его дерево в своей строке.
+/// Поле имени; рисует его дерево в своей строке.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NameFieldView {
-    /// Каталог нового или переименовываемый путь.
+    /// Каталог, в котором создают новое, либо переименовываемый путь.
     pub target: PathBuf,
-    /// Новое: папка ли; `None` - переименование.
+    /// Создают папку (`true`) или файл (`false`); `None` - переименовывают.
     pub new_is_folder: Option<bool>,
     pub text: String,
     /// Курсор и выделение, в символах.
@@ -34,7 +34,7 @@ impl ViewType for NameField {
     type Value = NameFieldView;
 }
 
-/// Скопированное или вырезанное в дереве до вставки.
+/// Файлы, скопированные или вырезанные в дереве, до вставки.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileClipboardView {
     pub paths: Vec<PathBuf>,

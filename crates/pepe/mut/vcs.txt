@@ -2,29 +2,29 @@
 
 # vcs.18.01 авторы прежней ревизии: ответ о тексте до правок не сдвинут
 @ vcs/lines.rs
--        let mut kept = Arc::default();
--        git::shift(&mut kept, &mut lines.blame, &edits, count);
-+        let _ = (&edits, count);
+-        let mut unused_changes = Arc::default();
+-        git::shift(&mut unused_changes, &mut lines.blame, &edits, line_count);
++        let _ = (&edits, line_count);
 
 # vcs.18.02 авторы не едут за правками текста
 @ vcs/lines.rs
--            Some(edits) => git::shift(&mut lines.changes, &mut lines.blame, &edits, count),
+-            Some(edits) => git::shift(&mut lines.changes, &mut lines.blame, &edits, line_count),
 +            Some(_) => {},
 
 # vcs.18.03 подпись строки - у любого текста, а не у показанного активной панели
 @ vcs/lines.rs
--        if shown != Some(path) {
-+        if shown .is_none() {
+-        if active_path != Some(path) {
++        if active_path .is_none() {
 
 # vcs.18.04 вопрос о git - на каждую весть о ветках
 = отказ на вопрос о программе `Requirements` помнит сам: окошко второй раз не встаёт, лишняя только проверка
 @ vcs/project.rs
--        if std::mem::replace(&mut self.need_asked, true) {
+-        if std::mem::replace(&mut self.git_requirement_asked, true) {
 +        if false {
 
 # vcs.18.05 фокус окна не спрашивает состояния
 @ vcs/mod.rs
--                    self.status_soon(cx);
+-                    self.schedule_statuses(cx);
                  }
                  self.focused = focused;
 
@@ -35,12 +35,12 @@
 
 # vcs.18.07 каталог .git не слушается
 @ vcs/project.rs
--                cx.subscribe(GitWatch(git), VcsMsg::GitDirChanged)
-+                cx.subscribe(GitWatch(git.join("нет")), VcsMsg::GitDirChanged)
+-                cx.subscribe(GitWatch(git_dir), VcsMsg::GitDirChanged)
++                cx.subscribe(GitWatch(git_dir.join("нет")), VcsMsg::GitDirChanged)
 
 # vcs.18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs
-     pub(super) fn git_dir_changed(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
+     pub(super) fn git_dir_changed(&mut self, event: WatchEvent, cx: &mut Cx<Self>) {
 -        self.outdate(&[], true, cx);
 
 # vcs.18.09 окно просмотра подписывает ветку, а не просматриваемое
@@ -57,8 +57,8 @@
 
 # vcs.18.11 курсор встаёт на первое изменённое место и не у только что открытого
 @ vcs/lines.rs
--        let first = changes.first().copied().filter(|_| fresh);
-+        let first = changes.first().copied().filter(|_| fresh || true);
+-        let first_change = changes.first().copied().filter(|_| is_caret_at_start);
++        let first_change = changes.first().copied().filter(|_| is_caret_at_start || true);
 
 # vcs.18.12 F7 без изменённых мест молчит
 @ vcs/lines.rs
@@ -67,8 +67,8 @@
 
 # vcs.18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
 @ vcs/project.rs
--            (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
-+            (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
+-            (files.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
++            (files.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
 
 # vcs.18.14 цвет имени во вкладке не по состоянию git
 @ panes/tab_bar.rs
@@ -77,8 +77,8 @@
 
 # vcs.18.15 цвет имени в дереве не по состоянию git
 @ files/mod.rs
--                        (&shelf.tree, top, names, view::files_with_problems(views)),
-+                        (&shelf.tree, top, None, view::files_with_problems(views)),
+-                            name_colors,
++                            None,
 
 # vcs.18.16 заголовок без ветки
 @ layout/geometry.rs
@@ -87,7 +87,7 @@
 
 # vcs.18.17 найденный репозиторий не спрашивает состояний сразу
 @ vcs/project.rs
-         if found {
+         if repo_appeared {
 -            self.ask_statuses(cx);
 
 # vcs.18.18 колонка авторов текста не двигает
@@ -125,18 +125,18 @@
 
 # vcs.18.24 ветки с сервера заменяются известными локально, пришедшими позже
 @ vcs/branches.rs
--        let Some(known) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
-+        let Some(known) = output_or_none(answer) else {
+-        let Some(output) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
++        let Some(output) = output_or_none(answer) else {
 
 # vcs.18.25 Enter в окошке перехода без выбранной ветки переходит на набранное
 @ vcs/branches.rs
 -            (true, None) => {}
-+            (true, None) => self.checkout(open.field.text().to_owned(), false, cx),
++            (true, None) => self.checkout(popup.field.text().to_owned(), false, cx),
 
 # vcs.18.26 текущая ветка не отмечена в окошке перехода
 @ vcs/branches.rs
--            open.checkout && !remote && name == self.local_branches.current_branch
-+            open.checkout && !remote && name == "нет"
+-            popup.checkout && !remote && name == self.local_branches.current_branch
++            popup.checkout && !remote && name == "нет"
 
 # vcs.18.27 кнопка ветки работает в окне просмотра
 @ layout/mod.rs
@@ -145,16 +145,16 @@
 
 # vcs.18.28 колонку авторов тянут без пределов
 @ vcs/mod.rs
--        let width = width.clamp(AUTHORS_MIN, AUTHORS_MAX);
-+        let width = width.max(1.0);
+-        let width = dragged_width.clamp(AUTHORS_MIN, AUTHORS_MAX);
++        let width = dragged_width.max(1.0);
 
 # vcs.18.29 подсветка папок не слушает настройку
 @ vcs/view.rs
--    let folders = views
+-    let colors_folders = views
 -        .read::<ChangedFoldersSetting>(&())
 -        .copied()
 -        .unwrap_or(true);
-+    let folders = true;
++    let colors_folders = true;
 
 # vcs.18.30 Esc не убирает список изменений
 @ vcs/changes.rs
@@ -163,8 +163,8 @@
 
 # vcs.18.31 выбор стоит не на ветке, а на шапке группы
 @ vcs/branches.rs
--        let selected = at.or(first).unwrap_or(0);
-+        let selected = at.unwrap_or(0);
+-        let selected = kept_row.or(first_branch).unwrap_or(0);
++        let selected = kept_row.unwrap_or(0);
 
 # vcs.18.32 шаг отменённой работы с ходом доходит до владельца
 @ exec/work/works.rs
@@ -183,8 +183,9 @@
 
 # vcs.18.35 значок идущего шага не вращается
 @ vcs/steps.rs
--    let sign = SPINNER[(spent.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
-+    let sign = SPINNER[0];
+-    let spinner =
+-        SPINNER[(elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
++    let spinner = SPINNER[0];
 
 # vcs.18.36 ссылка на запрос не открывает просмотр
 @ vcs/link.rs
@@ -199,7 +200,7 @@
 # vcs.18.38 при строке ссылки в строке статуса остаётся путь
 @ status/bar.rs
 -            Some(_) => {
--                let problems = about.problems;
+-                let problems = summary.problems;
 -
 -                (
 -                    TextSummary {
@@ -210,7 +211,7 @@
 -                    None,
 -                )
 -            }
-+            Some(_) => (about, None, None),
++            Some(_) => (summary, None, None),
 
 # vcs.18.39 повторное Ctrl+Shift+M не закрывает строку ссылки
 @ vcs/link.rs
@@ -224,8 +225,8 @@
 
 # vcs.18.41 нажатие сегмента без списка ничего не делает
 @ files/acts.rs
--                    cx.act(Action::Key(act), HitSpot::FilesPanelHeader(spot), PANEL);
-+                    drop(act);
+-                    cx.act(Action::Key(action), HitSpot::FilesPanelHeader(spot), PANEL);
++                    drop(action);
 
 # vcs.18.42 место перетаскивания колонки - только в ней
 @ vcs/mod.rs
@@ -235,10 +236,10 @@
 
 # vcs.18.43 место колонки без половины перетаскивания над текстом
 @ vcs/mod.rs
--        Rect::new(text.x - width, text.y, width + grab_width, text.height).into()
-+        Rect::new(text.x - width, text.y, width + grab_width - grab_width, text.height).into()
+-            width + grab_width,
++            width + grab_width - grab_width,
 
 # vcs.18.44 колонка рисуется и над текстом
 @ vcs/mod.rs
--        let area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
-+        let area = Rect::new(rect.x, rect.y, rect.width - grab_width + grab_width, rect.height).area();
+-        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
++        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width + grab_width, rect.height).area();

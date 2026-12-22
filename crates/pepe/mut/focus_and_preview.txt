@@ -71,8 +71,8 @@
 
 # focus_and_preview.13 нажатие мимо окошка поиска по проекту срабатывает и в тексте под ним
 @ search/paint.rs
--                    let act = Some(Action::Key(KeyAction::CommonCancel));
-+                    let act = None;
+-                    let action = Some(Action::Key(KeyAction::CommonCancel));
++                    let action = None;
 @ search/paint.rs
 -                        right_press: true,
 +                        press: true,

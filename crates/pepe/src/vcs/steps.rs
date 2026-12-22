@@ -1,5 +1,5 @@
-//! Окошко шагов подготовки окна просмотра посреди редактора: пройденные, идущий со значком и
-//! секундами, предстоящие. Только показывает ход работы: указателя не берёт.
+//! Окошко посреди редактора, пока готовится окно просмотра: пройденные шаги, идущий шаг со значком
+//! и секундами, предстоящие. Указатель окошко не ловит.
 
 use std::time::Instant;
 
@@ -32,10 +32,9 @@ pub(super) const STEPS_AREA: AreaKey = AreaKey {
     area: AreaId::InfoPopup,
 };
 
-/// Кадры значка идущего шага.
+/// Кадры вращающегося значка идущего шага.
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
 
-/// Идущий шаг подготовки.
 pub(super) struct CurrentStep(pub(super) usize);
 
 impl ComputeView<ReviewStep> for CurrentStep {
@@ -51,7 +50,7 @@ impl ComputeView<Area> for CurrentStep {
 }
 
 impl ComputeView<Place> for CurrentStep {
-    /// Место текста активной панели.
+    /// Занимает место текста активной панели.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<PaneRects>(&());
         views.read::<ShownFiles>(&());
@@ -67,27 +66,28 @@ impl ComputeView<Place> for CurrentStep {
     }
 }
 
-/// С какого времени готовится просмотр: по нему значок вращается и идут секунды.
+/// Когда началась подготовка: отсюда считаются секунды и поворот значка.
 fn preparing_since(views: &ViewReader) -> Option<Instant> {
-    let working = views.read::<WorkIndicators>(&())?;
+    let indicators = views.read::<WorkIndicators>(&())?;
 
-    (working.iter())
+    (indicators.iter())
         .find(|(indicator, _)| *indicator == WorkIndicator::PreparingReview)
         .map(|&(_, since)| since)
 }
 
-/// Строки окошка в `now`: шаг и подсказка справа.
+/// Строки окошка: текст шага и подсказка справа.
 fn rows(step: usize, since: Instant, now: Instant) -> Vec<(String, String)> {
-    let spent = now.saturating_duration_since(since);
-    let sign = SPINNER[(spent.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
+    let elapsed = now.saturating_duration_since(since);
+    let spinner =
+        SPINNER[(elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
     let rows = STEPS
         .iter()
         .enumerate()
         .map(|(index, text)| match index.cmp(&step) {
             std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
             std::cmp::Ordering::Equal => (
-                format!("{sign} {text}…"),
-                Phrase::Seconds(&spent.as_secs()).to_string(),
+                format!("{spinner} {text}…"),
+                Phrase::Seconds(&elapsed.as_secs()).to_string(),
             ),
             std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
         });
@@ -120,26 +120,30 @@ impl Vcs {
                 disabled: false,
             })
             .collect();
-        let area = rect.area();
+        let popup_area = rect.area();
         let view = PopupView {
-            at: (area.width as f64 * 0.25, area.height as f64 * 0.3),
+            at: (
+                popup_area.width as f64 * 0.25,
+                popup_area.height as f64 * 0.3,
+            ),
             scrolled: 0.0,
             rows: &rows,
             selected: *step,
             kind: PopupKind::Menu { tall: false },
         };
         let fonts = views.fonts();
-        let place = PopupLayout::new((style, fonts), &view, area);
+        let layout = PopupLayout::new((style, fonts), &view, popup_area);
         let mut painter = Painter { out, style, fonts };
-        painter.part(area, |painter| place.paint(painter, &view, None));
+        painter.part(popup_area, |painter| layout.paint(painter, &view, None));
     }
 
     /// Следующий кадр значка идущего шага.
-    pub(super) fn steps_due(&self, now: Instant, views: &ViewReader) -> Option<Instant> {
+    pub(super) fn steps_deadline(&self, now: Instant, views: &ViewReader) -> Option<Instant> {
         self.steps.get(&())?;
         let since = preparing_since(views)?;
-        let turns = now.saturating_duration_since(since).as_millis() / SPINNER_INTERVAL.as_millis();
+        let frame_count =
+            now.saturating_duration_since(since).as_millis() / SPINNER_INTERVAL.as_millis();
 
-        Some(since + SPINNER_INTERVAL * (turns as u32 + 1))
+        Some(since + SPINNER_INTERVAL * (frame_count as u32 + 1))
     }
 }

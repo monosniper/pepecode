@@ -1,4 +1,5 @@
-//! Поле имени в строке дерева: новое или переименование, отказ под ним.
+//! Состояние поля имени в строке дерева: имя нового файла или папки либо переименование. Виды поля
+//! и что в нём под указателем.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -25,15 +26,16 @@ use crate::{
     },
 };
 
-/// Свои действия поля имени, кроме действий поля ввода.
+/// Действия поля имени сверх действий любого поля ввода.
 const EXTRA_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel, KeyAction::ListAccept];
-const ACTS: &[KeyAction] =
+const ACTIONS: &[KeyAction] =
     &concat_actions::<{ EXTRA_ACTIONS.len() + field::ACTS.len() }>(&[EXTRA_ACTIONS, field::ACTS]);
 
 pub(super) struct NameFieldState {
-    /// Которое это поле с начала работы: итоги и прочитанное из буфера - тому, что просило.
+    /// Номер поля: по нему итог работы и прочитанное из буфера обмена попадают в то поле, что их
+    /// просило.
     pub(super) number: u64,
-    /// Каталог нового или переименовываемый путь.
+    /// Каталог, в котором создают новое, либо переименовываемый путь.
     pub(super) target: PathBuf,
     pub(super) new_is_folder: Option<bool>,
     pub(super) field: Field,
@@ -41,21 +43,21 @@ pub(super) struct NameFieldState {
 }
 
 impl NameFieldState {
-    pub(super) fn create(number: u64, base: PathBuf, folder: bool) -> Self {
+    pub(super) fn create(number: u64, parent: PathBuf, is_folder: bool) -> Self {
         NameFieldState {
             number,
-            target: base,
-            new_is_folder: Some(folder),
+            target: parent,
+            new_is_folder: Some(is_folder),
             field: Field::new(""),
             error: None,
         }
     }
 
-    /// Имя выделено без расширения.
-    pub(super) fn rename(number: u64, path: PathBuf, dir: bool) -> Self {
+    /// Поле с прежним именем, в котором выделено всё, кроме расширения.
+    pub(super) fn rename(number: u64, path: PathBuf, is_dir: bool) -> Self {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let mut field = Field::new(name.clone());
-        field.select(0, stem(&name, dir));
+        field.select(0, stem(&name, is_dir));
 
         NameFieldState {
             number,
@@ -91,7 +93,7 @@ impl ComputeView<Area> for NameFieldState {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            actions: ACTS,
+            actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: true,
                 keeps_focus: false,
@@ -102,7 +104,7 @@ impl ComputeView<Area> for NameFieldState {
 }
 
 impl ComputeView<view::Place> for NameFieldState {
-    /// Строка поля - в дереве: где она, знает оно.
+    /// Место поля вычисляет дерево: поле стоит в его строке.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         let place = views.read::<NameFieldRect>(&()).copied().flatten();
 
@@ -111,41 +113,45 @@ impl ComputeView<view::Place> for NameFieldState {
 }
 
 impl FileOps {
-    /// Указатель в точке `at` - полю.
+    /// Вызывает `apply` с полем, точкой в нём и шрифтами, если поле видно.
     pub(super) fn with_field_at(
         &mut self,
         at: Point,
         cx: &mut crate::exec::Cx<Self>,
-        give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
+        apply: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
-        let (by, views) = ((cx.fonts(), cx.style().scale), cx.views());
-        let spot = field_layout(cx.now, &views);
-        if let Some((name, spot)) = self.name_field.get_mut(&(), cx).zip(spot) {
-            give(&mut name.field, (at.x, spot), by);
+        let (font_metrics, views) = ((cx.fonts(), cx.style().scale), cx.views());
+        let layout = field_layout(cx.now, &views);
+        if let Some((name_field, layout)) = self.name_field.get_mut(&(), cx).zip(layout) {
+            apply(&mut name_field.field, (at.x, layout), font_metrics);
         }
     }
 
-    /// Нажатия подряд считаются в одно место поля. Над шапкой и подвалом поля нет: дерево уехало.
-    pub(super) fn under_name(
+    /// Нажатия в один символ поля считаются подряд. Над шапкой и подвалом панели поля нет, даже
+    /// если дерево прокручено так, что оно заходит под них.
+    pub(super) fn name_hit_test(
         &self,
         at: Point,
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        let name = self.name_field.get(&())?;
+        let name_field = self.name_field.get(&())?;
         let (_, tree) = views.place(&crate::files::view::TREE)?;
-        let spot = field_layout(now, views).filter(|_| tree.rect.contains(at))?;
-        let by = (views.fonts(), views.style().scale);
+        let layout = field_layout(now, views).filter(|_| tree.rect.contains(at))?;
+        let font_metrics = (views.fonts(), views.style().scale);
 
         Some(HitInfo {
             cursor_icon: CursorIcon::Text,
-            click_group: (0, char_at_x(by, spot, name.field.input(), at.x)),
+            click_group: (
+                0,
+                char_at_x(font_metrics, layout, name_field.field.input(), at.x),
+            ),
             ..HitInfo::default()
         })
     }
 }
 
-/// Место поля в окне.
+/// Раскладка поля в координатах окна.
 fn field_layout(now: Instant, views: &ViewReader) -> Option<FieldLayout> {
     let place = views.place(&NAME)?.1.at(now);
     let rect = Rect {

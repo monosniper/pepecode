@@ -1,39 +1,45 @@
-//! Поле имени: ввод, отказ, закрытие, правка, вставка.
+//! Действия поля имени: ввод, отказ под полем, вставка, закрытие.
 
 use super::*;
 
-/// Поле имени.
 impl FileOps {
-    pub(super) fn number(&mut self) -> u64 {
+    pub(super) fn next_number(&mut self) -> u64 {
         self.last_number += 1;
 
         self.last_number
     }
 
-    /// Enter: негодное имя - отказ под полем, то же имя - поле закрыто.
+    /// Enter: негодное имя - ошибка под полем, прежнее имя закрывает поле, другое исполняется на
+    /// диске.
     pub(super) fn submit_name(&mut self, cx: &mut Cx<Self>) {
-        let Some(name) = self.name_field.get(&()) else {
+        let Some(name_field) = self.name_field.get(&()) else {
             return;
         };
-        let (number, text) = (Some(name.number), name.field.text());
-        let Some(fit) = valid_name(text, name.new_is_folder.is_some()) else {
+        let (number, text) = (Some(name_field.number), name_field.field.text());
+        let Some(file_name) = valid_name(text, name_field.new_is_folder.is_some()) else {
             let error = match text.is_empty() {
                 true => t(UiText::NeedName).to_owned(),
                 false => Phrase::BadName(&text).to_string(),
             };
             return self.show_refusal(number, error, cx);
         };
-        match name.new_is_folder {
-            Some(folder) => {
-                let (path, dir) = (name.target.join(fit), folder || text.ends_with('/'));
-                let job = disk_job("create", move |_| create(path, dir));
+        match name_field.new_is_folder {
+            Some(is_folder) => {
+                let (path, is_dir) = (
+                    name_field.target.join(file_name),
+                    is_folder || text.ends_with('/'),
+                );
+                let job = disk_job("create", move |_| create(path, is_dir));
                 cx.query(job, move |answer| FileOpsMsg::Done {
                     name: number,
                     answer,
                 });
             }
             None => {
-                let (old, new) = (name.target.clone(), name.target.with_file_name(fit));
+                let (old, new) = (
+                    name_field.target.clone(),
+                    name_field.target.with_file_name(file_name),
+                );
                 if new == old {
                     self.name_field.remove(&(), cx);
                     return;
@@ -50,7 +56,8 @@ impl FileOps {
         }
     }
 
-    /// Отказ: под полем имени, которое просило, если оно открыто, иначе в строке статуса.
+    /// Показывает ошибку под полем имени, которое просило о работе, а если оно уже закрыто - в
+    /// строке статуса.
     pub(super) fn show_refusal(
         &mut self,
         number: Option<NameFieldNumber>,
@@ -58,56 +65,55 @@ impl FileOps {
         cx: &mut Cx<Self>,
     ) {
         match self.find_name_field(number, cx) {
-            Some(name) => name.error = Some(error),
+            Some(name_field) => name_field.error = Some(error),
             None => cx.send(StatusMsg::Fail(error)),
         }
     }
 
-    /// Открытое поле имени с этим номером.
     fn find_name_field(
         &mut self,
         number: Option<NameFieldNumber>,
         cx: &mut Cx<Self>,
     ) -> Option<&mut NameFieldState> {
-        let same = |name: &NameFieldState| Some(name.number) == number;
-        if !self.name_field.get(&()).is_some_and(same) {
+        let is_same = |name_field: &NameFieldState| Some(name_field.number) == number;
+        if !self.name_field.get(&()).is_some_and(is_same) {
             return None;
         }
 
         self.name_field.get_mut(&(), cx)
     }
 
-    /// Сделанное полем имени готово: оно закрыто.
+    /// Закрывает поле имени, которое просило о работе: она сделана.
     pub(super) fn close_name(&mut self, number: Option<NameFieldNumber>, cx: &mut Cx<Self>) {
         if self.find_name_field(number, cx).is_some() {
             self.name_field.remove(&(), cx);
         }
     }
 
-    /// Правка снимает отказ под полем.
-    pub(super) fn edit(
+    /// Правит поле и убирает ошибку под ним.
+    pub(super) fn edit_field(
         &mut self,
         cx: &mut Cx<Self>,
         edit: impl FnOnce(&mut Field) -> FieldOutcome,
     ) {
-        if let Some(name) = self.name_field.get_mut(&(), cx)
-            && edit(&mut name.field) == FieldOutcome::Edited
+        if let Some(name_field) = self.name_field.get_mut(&(), cx)
+            && edit(&mut name_field.field) == FieldOutcome::Edited
         {
-            name.error = None;
+            name_field.error = None;
         }
     }
 
-    pub(super) fn pasted(
+    pub(super) fn text_pasted(
         &mut self,
         number: NameFieldNumber,
-        pasted: ClipboardRead,
+        clipboard: ClipboardRead,
         cx: &mut Cx<Self>,
     ) {
-        match pasted {
+        match clipboard {
             Ok(Some(clip)) => {
-                if let Some(name) = self.find_name_field(Some(number), cx) {
-                    name.field.paste(&clip.text);
-                    name.error = None;
+                if let Some(name_field) = self.find_name_field(Some(number), cx) {
+                    name_field.field.paste(&clip.text);
+                    name_field.error = None;
                 }
             }
             Ok(None) => {}

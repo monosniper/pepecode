@@ -69,49 +69,55 @@
 
 # hover_and_menus.5.02 строка файла по имени список чатов не держит
 @ files/view.rs
--    (file && open(&crate::search::view::INPUT_LINE)) || open(&branches) || open(&name)
-+     open(&branches) || open(&name)
+-    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
+-        || is_open(&branches)
+-        || is_open(&name_field)
++    is_open(&branches) || is_open(&name_field)
 
 # hover_and_menus.5.03 окошко веток список чатов не держит
 @ files/view.rs
--    (file && open(&crate::search::view::INPUT_LINE)) || open(&branches) || open(&name)
-+    (file && open(&crate::search::view::INPUT_LINE)) || open(&name)
+-    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
+-        || is_open(&branches)
+-        || is_open(&name_field)
++    (is_file_search && is_open(&crate::search::view::INPUT_LINE)) || is_open(&name_field)
 
 # hover_and_menus.5.04 поле имени в дереве список чатов не держит
 @ files/view.rs
--    (file && open(&crate::search::view::INPUT_LINE)) || open(&branches) || open(&name)
-+    (file && open(&crate::search::view::INPUT_LINE)) || open(&branches) 
+-    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
+-        || is_open(&branches)
+-        || is_open(&name_field)
++    (is_file_search && is_open(&crate::search::view::INPUT_LINE)) || is_open(&branches)
 
 # hover_and_menus.5.05 любая строка поиска держит список чатов
 @ files/view.rs
--    let file = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
-+    let file = prompt.is_some();
+-    let is_file_search = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
++    let is_file_search = prompt.is_some();
 
 # hover_and_menus.6.01 окно просмотра о себе не помнит: прежний вопрос о сеансе отменён, следующий - нет
 @ session/mod.rs
--                self.review = true;
-                 cx.cancel(READ);
+-                self.is_review = true;
+                 cx.cancel(READ_SESSION);
 
 # hover_and_menus.6.02 окно просмотра читает сеанс нового проекта
 @ session/storage.rs
--        if self.review {
+-        if self.is_review {
 -            return;
 -        }
-         let file = (session_file(&root), root.clone());
+         let session = (session_file(&root), root.clone());
 
 # hover_and_menus.6.03 окно просмотра читает сеанс, о котором спросили до него
 @ session/mod.rs
-                 self.review = true;
--                cx.cancel(READ);
+                 self.is_review = true;
+-                cx.cancel(READ_SESSION);
 
 # hover_and_menus.6.04 сброс забывает, что окно - просмотр
 @ session/mod.rs
--            review: self.review,
+-            is_review: self.is_review,
 
 # hover_and_menus.6.05 меню проекта без точки - у кнопки проекта
 @ session/choose.rs
--        under.x = at.map_or(0.0, |at| at.x);
-+        under.x = at.map_or(under.x, |at| at.x);
+-        point.x = at.map_or(0.0, |at| at.x);
++        point.x = at.map_or(point.x, |at| at.x);
 
 # hover_and_menus.7.01 фокус у предпросмотра гасит черту показанной вкладки
 @ panes/mod.rs

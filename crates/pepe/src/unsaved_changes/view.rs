@@ -1,6 +1,6 @@
 use crate::exec::{SinglePublisher, ViewType};
 
-/// Есть, пока закрытие окна ждёт записи файлов.
+/// Вид есть, пока закрытие окна ждёт записи файлов.
 pub struct ExitPending;
 
 impl ViewType for ExitPending {

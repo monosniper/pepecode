@@ -1,4 +1,4 @@
-//! Строки окошка веток по набранному и место окошка под кнопкой ветки.
+//! Строки окошка веток для набранного текста и место окошка под кнопкой ветки.
 
 use pepe_lib::search::fuzzy;
 use pepe_ui::{
@@ -27,10 +27,10 @@ use crate::{
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
 const RECENT: usize = 3;
-/// Сколько веток origin в списке выбора ветки для просмотра.
+/// Сколько веток origin показывает список выбора ветки для просмотра.
 const MAX_REMOTE_BRANCHES: usize = 200;
 
-/// Место под заголовком окна и левый край кнопки ветки в нём.
+/// Где стоит окошко: область окна под заголовком и левый край кнопки ветки.
 #[derive(Clone, Copy)]
 pub(super) struct BranchesAnchor {
     pub(super) top: usize,
@@ -40,8 +40,8 @@ pub(super) struct BranchesAnchor {
 
 pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
     let window = views.read::<Window>(&())?;
-    let (_, frame) = views.place(&WINDOW_BACKGROUND)?;
-    let top = frame.rect.height as usize;
+    let (_, background) = views.place(&WINDOW_BACKGROUND)?;
+    let top = background.rect.height as usize;
     let project = views.read::<Project>(&())?.file_name()?.to_string_lossy();
     let branch = views
         .read::<BranchLabel>(&())
@@ -65,8 +65,8 @@ pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
 }
 
 impl Branches {
-    pub(super) fn layout(&self, painter: &Painter, board: BranchesAnchor) -> BranchesLayout {
-        BranchesLayout::new(painter, board.area, (board.left, self.rows.len()))
+    pub(super) fn layout(&self, painter: &Painter, anchor: BranchesAnchor) -> BranchesLayout {
+        BranchesLayout::new(painter, anchor.area, (anchor.left, self.rows.len()))
     }
 
     pub(super) fn is_title(&self, row: usize) -> bool {
@@ -81,25 +81,25 @@ impl Branches {
     }
 }
 
-/// Строки окошка по набранному `typed`.
 pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
-    let names = match checkout {
+    let labels = match checkout {
         true => groups(&vcs.local_branches.locals, &vcs.remote_branches, typed),
         false => {
-            let names = fuzzy::rank(&vcs.remote_branches, typed, false, MAX_REMOTE_BRANCHES);
+            let labels = fuzzy::rank(&vcs.remote_branches, typed, false, MAX_REMOTE_BRANCHES);
 
-            (names.into_iter())
+            (labels.into_iter())
                 .map(|name| (name.clone(), Some(false)))
                 .collect()
         }
     };
     let query = fuzzy::FuzzyQuery::new(typed);
 
-    (names.into_iter())
+    (labels.into_iter())
         .map(|(label, remote)| match remote {
             None => Row::Title(label),
             Some(remote) => Row::Branch {
-                matched_letters: (query.find(&label)).map_or(Vec::new(), |found| found.letters()),
+                matched_letters: (query.find(&label))
+                    .map_or(Vec::new(), |fuzzy_match| fuzzy_match.letters()),
                 name: label,
                 remote,
             },
@@ -107,19 +107,19 @@ pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
         .collect()
 }
 
-/// Группы окошка перехода для набранного `typed`: недавние (последние по коммиту локальные),
-/// локальные по алфавиту, затем ветки origin, которых локально нет. Шапка группы - `None`,
-/// у ветки - нет ли её локально.
-fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Option<bool>)> {
-    let fits = |name: &&String| fuzzy::find(typed, name).is_some();
-    let recent: Vec<&String> = locals.iter().take(RECENT).filter(fits).collect();
-    let mut local: Vec<&String> = locals.iter().filter(fits).collect();
+/// Строки окошка перехода, подходящие под `typed`: недавние (последние по коммиту локальные), все
+/// локальные по алфавиту и ветки origin, которых нет локально. У шапки группы второе значение
+/// `None`, у ветки - `true`, если локально её нет.
+fn groups(locals: &[String], remotes: &[String], typed: &str) -> Vec<(String, Option<bool>)> {
+    let matches_typed = |name: &&String| fuzzy::find(typed, name).is_some();
+    let recent: Vec<&String> = locals.iter().take(RECENT).filter(matches_typed).collect();
+    let mut local: Vec<&String> = locals.iter().filter(matches_typed).collect();
     local.sort();
-    let remote = origins.iter().filter(|name| !locals.contains(name));
-    let remote: Vec<&String> = remote.filter(fits).collect();
+    let remote_only = remotes.iter().filter(|name| !locals.contains(name));
+    let remote: Vec<&String> = remote_only.filter(matches_typed).collect();
     let counts = (local.len(), remote.len());
     let mut rows = Vec::new();
-    for (title, names, far) in [
+    for (title, names, is_remote) in [
         (t(UiText::Recent).to_owned(), recent, false),
         (Phrase::Locals(counts.0).to_string(), local, false),
         (format!("origin · {}", counts.1), remote, true),
@@ -128,16 +128,20 @@ fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Op
             continue;
         }
         rows.push((title, None));
-        rows.extend(names.into_iter().map(|name| (name.clone(), Some(far))));
+        rows.extend(
+            names
+                .into_iter()
+                .map(|name| (name.clone(), Some(is_remote))),
+        );
     }
 
     rows
 }
 
-/// Ответ git; отказ - `None`.
+/// Вывод git; `None`, если команда не удалась или работа не исполнена.
 pub(super) fn output_or_none(answer: Answer<GitOutput>) -> Option<String> {
     match answer {
-        Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => said,
+        Answer::Cached(GitOutput(output)) | Answer::Fresh(GitOutput(output)) => output,
         Answer::Failed => None,
     }
 }

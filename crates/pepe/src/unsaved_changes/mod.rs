@@ -1,4 +1,4 @@
-//! Закрытие окна и вкладок с несохранёнными правками.
+//! Закрытие окна и вкладок и смена проекта, когда есть несохранённые правки.
 
 pub mod msg;
 pub mod view;
@@ -26,28 +26,29 @@ use view::ExitPending;
 
 /// Чего ждёт закрытие окна.
 enum ExitWait {
-    /// Конца записи: проверки заново.
+    /// Конца идущей записи; после неё закрытие начинается заново.
     WritesEnd,
     /// Записи файлов, о которых ответили "Сохранить".
     Confirmed(FileRevisions),
 }
 
-/// Файлы и ревизия текста каждого, о которой ответили: по ней узнаётся переименованный.
+/// Файлы и ревизия каждого, о которой спрашивали или ответили: по ней находится переименованный
+/// файл.
 type FileRevisions = BTreeMap<PathBuf, u64>;
 
 #[derive(Default)]
 pub struct UnsavedChanges {
     exit_wait: TrackedMap<ExitWait>,
     /// Вкладки, которые закроются после записи.
-    closing: FileRevisions,
-    open_question: Option<UnsavedQuestion>,
-    /// Смена проекта ждёт ответа.
+    files_to_close: FileRevisions,
+    unsaved_question: Option<UnsavedQuestion>,
     project_switch: Option<ProjectSwitch>,
-    /// Вопрос о правках при смене проекта.
+    /// Вопрос о правках, заданный при смене проекта.
     switch_question: Option<UnsavedQuestion>,
 }
 
-/// Кто спросил о смене проекта и записи каких файлов она ждёт после "Сохранить".
+/// Смена проекта, которая ждёт ответа: кому ответить и записи каких файлов дождаться, если выбрано
+/// "Сохранить".
 struct ProjectSwitch {
     responder: Responder<UnsavedChanges>,
     files_to_save: Option<FileRevisions>,
@@ -61,28 +62,27 @@ impl ComputeView<ExitPending> for ExitWait {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) {}
 }
 
-/// Место вопроса о правках.
 const UNSAVED_QUESTION: RequestSlot = RequestSlot::new("unsaved");
-/// Место вопроса о правках при смене проекта.
 const SWITCH_PROJECT: RequestSlot = RequestSlot::new("leave");
 
-/// Варианты вопроса; надпись "Сохранить" - по отмеченным строкам.
+/// Кнопки вопроса. Надпись на "Сохранить" составляет окошко: она зависит от числа отмеченных
+/// файлов.
 const DISCARD_BUTTON: usize = 0;
 const CANCEL_BUTTON: usize = 1;
 const SAVE_BUTTON: usize = 2;
 
-/// Вопрос о правках в `files`: закрыть окно (`exit`) или вкладки.
-fn question(exit: bool, files: &FileRevisions) -> PopupRequest {
-    let title = match exit {
+/// Вопрос о правках в `files` перед закрытием окна (`is_exit`) или вкладок.
+fn unsaved_request(is_exit: bool, files: &FileRevisions) -> PopupRequest {
+    let title = match is_exit {
         true => UiText::SaveBeforeQuit,
         false => UiText::SaveBeforeClose,
     };
-    let row = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
+    let checkbox = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
 
     PopupRequest::Question(PopupQuestion {
         title: t(title).into(),
         text: t(UiText::UnsavedWillBeLost).into(),
-        checks: files.keys().map(row).collect(),
+        checks: files.keys().map(checkbox).collect(),
         paths: true,
         options: vec![
             QuestionOption::danger(t(UiText::DontSave)),
@@ -91,31 +91,37 @@ fn question(exit: bool, files: &FileRevisions) -> PopupRequest {
         ],
         primary: SAVE_BUTTON,
         cancel: Some(CANCEL_BUTTON),
-        save: Some((SAVE_BUTTON, exit)),
+        save: Some((SAVE_BUTTON, is_exit)),
         ..PopupQuestion::default()
     })
 }
 
-/// Файлы открытого вопроса.
+/// Заданный вопрос о несохранённых файлах.
 struct UnsavedQuestion {
     files: FileRevisions,
-    /// Ревизии его строк: по ним флажок находит свой файл и после переименования.
+    /// Ревизии файлов по порядку строк вопроса: по ним флажок находит свой файл и после
+    /// переименования.
     rows: Vec<u64>,
 }
 
 impl UnsavedQuestion {
-    /// Отмеченные и прочие файлы ответа.
-    fn split(self, checks: &[bool]) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let on = |known: &u64| {
+    /// Делит файлы на отмеченные и остальные.
+    fn split_by_checks(self, checks: &[bool]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let is_checked = |revision: &u64| {
             self.rows
                 .iter()
                 .zip(checks)
-                .any(|(row, &on)| on && row == known)
+                .any(|(row_revision, &is_row_checked)| is_row_checked && row_revision == revision)
         };
-        let (on, off): (FileRevisions, FileRevisions) =
-            self.files.into_iter().partition(|(_, it)| on(it));
+        let (checked, unchecked): (FileRevisions, FileRevisions) = self
+            .files
+            .into_iter()
+            .partition(|(_, revision)| is_checked(revision));
 
-        (on.into_keys().collect(), off.into_keys().collect())
+        (
+            checked.into_keys().collect(),
+            unchecked.into_keys().collect(),
+        )
     }
 }
 
@@ -123,110 +129,117 @@ fn is_dirty(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> bool {
     cx.read::<Text>(path).is_some_and(|text| text.dirty)
 }
 
-/// Нынешнее на диске, и ничего не пишется.
+/// Записано ли на диск нынешнее состояние текста, и не идёт ли запись.
 fn is_written(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> bool {
     !is_dirty(path, cx) && cx.read::<PendingWrite>(path).is_none()
 }
 
-fn revision(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> Option<u64> {
+fn text_revision(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> Option<u64> {
     cx.read::<Text>(path).map(|text| text.revision())
 }
 
-/// Ждущее - за своими текстами: закрытых нет, переименованные - под новым именем.
-fn update_paths(waiting: FileRevisions, cx: &Cx<UnsavedChanges>) -> FileRevisions {
-    let now = |(path, known): (PathBuf, u64)| {
-        let moved = || cx.ids::<Text>().find(|it| revision(it, cx) == Some(known));
-        let now = match revision(&path, cx) {
+/// Обновляет пути после переименований; закрытые файлы из списка пропадают.
+fn update_paths(files: FileRevisions, cx: &Cx<UnsavedChanges>) -> FileRevisions {
+    let find_current = |(path, revision): (PathBuf, u64)| {
+        let find_moved = || {
+            cx.ids::<Text>()
+                .find(|path| text_revision(path, cx) == Some(revision))
+        };
+        let current_path = match text_revision(&path, cx) {
             Some(_) => Some(path),
-            None => moved().cloned(),
+            None => find_moved().cloned(),
         };
 
-        now.map(|path| (path, known))
+        current_path.map(|path| (path, revision))
     };
 
-    waiting.into_iter().filter_map(now).collect()
+    files.into_iter().filter_map(find_current).collect()
 }
 
 impl UnsavedChanges {
-    /// Закрывает окно: идёт запись - после неё, есть правки - с вопросом.
+    /// Закрывает окно. Если идёт запись, ждёт её конца; если есть правки, спрашивает о них.
     fn quit(&mut self, cx: &mut Cx<Self>) {
         if cx.ids::<PendingWrite>().next().is_some() {
             self.exit_wait.insert((), ExitWait::WritesEnd, cx);
             return;
         }
-        let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
-        let dirty: Vec<PathBuf> = dirty.cloned().collect();
-        if dirty.is_empty() {
+        let unsaved_paths = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
+        let unsaved_paths: Vec<PathBuf> = unsaved_paths.cloned().collect();
+        if unsaved_paths.is_empty() {
             return cx.send(SessionMsg::Exit);
         }
-        let question = self.prepare_question(true, dirty, cx);
-        cx.ask::<Popup>(question, UNSAVED_QUESTION, UnsavedChangesMsg::QuitAnswered);
+        let request = self.prepare_question(true, unsaved_paths, cx);
+        cx.ask::<Popup>(request, UNSAVED_QUESTION, UnsavedChangesMsg::QuitAnswered);
     }
 
-    /// Закрывает правленые тексты: чьё нынешнее уже пишется - после записи, прочие - с вопросом.
+    /// Закрывает тексты с правками. Если нынешнее состояние уже пишется, вкладка закроется после
+    /// записи; об остальных спрашивает.
     fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx);
-        let (written, asked): (Vec<_>, Vec<_>) = paths.into_iter().partition(written);
-        self.close_written(written, cx);
-        if asked.is_empty() {
+        let is_being_written =
+            |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == text_revision(path, cx);
+        let (written_paths, unsaved_paths): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(is_being_written);
+        self.close_written(written_paths, cx);
+        if unsaved_paths.is_empty() {
             return;
         }
-        let question = self.prepare_question(false, asked, cx);
-        cx.ask::<Popup>(question, UNSAVED_QUESTION, UnsavedChangesMsg::CloseAnswered);
+        let request = self.prepare_question(false, unsaved_paths, cx);
+        cx.ask::<Popup>(request, UNSAVED_QUESTION, UnsavedChangesMsg::CloseAnswered);
     }
 
-    /// Вопрос о файлах `paths` открывается.
-    fn prepare_question(&mut self, exit: bool, paths: Vec<PathBuf>, cx: &Cx<Self>) -> PopupRequest {
-        let waiting = Self::file_revisions(paths, cx);
-        let question = question(exit, &waiting);
-        let rows = waiting.values().copied().collect();
-        self.open_question = Some(UnsavedQuestion {
-            files: waiting,
-            rows,
-        });
+    /// Запоминает вопрос о файлах `paths` и возвращает его для окошка.
+    fn prepare_question(
+        &mut self,
+        is_exit: bool,
+        paths: Vec<PathBuf>,
+        cx: &Cx<Self>,
+    ) -> PopupRequest {
+        let files = Self::file_revisions(paths, cx);
+        let request = unsaved_request(is_exit, &files);
+        let rows = files.values().copied().collect();
+        self.unsaved_question = Some(UnsavedQuestion { files, rows });
 
-        question
+        request
     }
 
     fn file_revisions(paths: Vec<PathBuf>, cx: &Cx<Self>) -> FileRevisions {
-        let known = |path: PathBuf| revision(&path, cx).map(|known| (path, known));
+        let with_revision =
+            |path: PathBuf| text_revision(&path, cx).map(|revision| (path, revision));
 
-        paths.into_iter().filter_map(known).collect()
+        paths.into_iter().filter_map(with_revision).collect()
     }
 
-    /// Сменить проект: правок нет - сразу, есть - с вопросом; прежний спросивший получает отказ.
+    /// Просьба сменить проект. Без правок ответ приходит сразу, с правками - после вопроса.
+    /// Просьба, на которую ещё не ответили, получает отказ.
     fn switch_project(&mut self, responder: Responder<UnsavedChanges>, cx: &mut Cx<Self>) {
         self.answer_switch(false, cx);
-        let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
-        let dirty: Vec<PathBuf> = dirty.cloned().collect();
-        if dirty.is_empty() {
+        let unsaved_paths = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
+        let unsaved_paths: Vec<PathBuf> = unsaved_paths.cloned().collect();
+        if unsaved_paths.is_empty() {
             return cx.answer(responder, Reply::Answered(true));
         }
-        let waiting = Self::file_revisions(dirty, cx);
-        let question = question(false, &waiting);
-        let rows = waiting.values().copied().collect();
-        self.switch_question = Some(UnsavedQuestion {
-            files: waiting,
-            rows,
-        });
+        let files = Self::file_revisions(unsaved_paths, cx);
+        let request = unsaved_request(false, &files);
+        let rows = files.values().copied().collect();
+        self.switch_question = Some(UnsavedQuestion { files, rows });
         self.project_switch = Some(ProjectSwitch {
             responder,
             files_to_save: None,
         });
-        cx.ask::<Popup>(question, SWITCH_PROJECT, UnsavedChangesMsg::SwitchAnswered);
+        cx.ask::<Popup>(request, SWITCH_PROJECT, UnsavedChangesMsg::SwitchAnswered);
     }
 
-    /// Ответ о смене проекта; открытый вопрос о ней отменён.
-    fn answer_switch(&mut self, go: bool, cx: &mut Cx<Self>) {
+    /// Отвечает на просьбу сменить проект и отменяет вопрос о правках, если он ещё открыт.
+    fn answer_switch(&mut self, is_allowed: bool, cx: &mut Cx<Self>) {
         if self.switch_question.take().is_some() {
             cx.cancel(SWITCH_PROJECT);
         }
         if let Some(ProjectSwitch { responder, .. }) = self.project_switch.take() {
-            cx.answer(responder, Reply::Answered(go));
+            cx.answer(responder, Reply::Answered(is_allowed));
         }
     }
 
-    /// Смена проекта ждала записи - отказ.
+    /// Отказывает в смене проекта, если она ждала записи.
     fn cancel_waiting_switch(&mut self, cx: &mut Cx<Self>) {
         if self
             .project_switch
@@ -237,58 +250,61 @@ impl UnsavedChanges {
         }
     }
 
-    /// Вкладки закроются, когда нынешнее в них записано.
+    /// Закроет вкладки `paths`, когда их нынешнее состояние будет записано.
     fn close_written(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        self.closing.extend(Self::file_revisions(paths, cx));
+        self.files_to_close.extend(Self::file_revisions(paths, cx));
         self.complete_pending(cx);
     }
 
-    /// Отложенное - по опубликованному: записано всё, о чём ответили "Сохранить", - сделано;
-    /// текст правлен дальше - вкладка остаётся; всё под вопросом записано или закрыто - вопрос
-    /// отменён, а о перечитанном с диска он стоит.
+    /// Доводит до конца всё, что ждало записи. Окно закрывается, проект меняется и вкладки
+    /// закрываются, когда записаны все файлы, о которых ответили "Сохранить"; вкладка, которую с
+    /// тех пор правили, остаётся. Вопрос отменяется, если всё, о чём он спрашивает, уже записано
+    /// или закрыто; файл, перечитанный с диска, вопроса не отменяет.
     fn complete_pending(&mut self, cx: &mut Cx<Self>) {
-        let waits = matches!(self.exit_wait.get(&()), Some(ExitWait::Confirmed(_)));
-        if waits && let Some(ExitWait::Confirmed(waiting)) = self.exit_wait.get_mut(&(), cx) {
-            *waiting = update_paths(std::mem::take(waiting), cx);
-            if waiting.keys().all(|path| is_written(path, cx)) {
+        let is_confirmed = matches!(self.exit_wait.get(&()), Some(ExitWait::Confirmed(_)));
+        if is_confirmed && let Some(ExitWait::Confirmed(files)) = self.exit_wait.get_mut(&(), cx) {
+            *files = update_paths(std::mem::take(files), cx);
+            if files.keys().all(|path| is_written(path, cx)) {
                 self.exit_wait.remove(&(), cx);
                 cx.send(SessionMsg::Exit);
             }
         }
         if let Some(ProjectSwitch {
-            files_to_save: Some(waiting),
+            files_to_save: Some(files),
             ..
         }) = &mut self.project_switch
         {
-            *waiting = update_paths(std::mem::take(waiting), cx);
-            if waiting.keys().all(|path| is_written(path, cx)) {
+            *files = update_paths(std::mem::take(files), cx);
+            if files.keys().all(|path| is_written(path, cx)) {
                 self.answer_switch(true, cx);
             }
         }
-        if let Some(UnsavedQuestion { files: asked, .. }) = &mut self.switch_question {
-            *asked = update_paths(std::mem::take(asked), cx);
-            if asked.keys().all(|path| !is_dirty(path, cx)) {
+        if let Some(UnsavedQuestion { files, .. }) = &mut self.switch_question {
+            *files = update_paths(std::mem::take(files), cx);
+            if files.keys().all(|path| !is_dirty(path, cx)) {
                 self.answer_switch(true, cx);
             }
         }
-        self.closing = update_paths(std::mem::take(&mut self.closing), cx);
-        self.closing
-            .retain(|path, known| revision(path, cx) == Some(*known));
-        let done = self.closing.extract_if(.., |path, _| is_written(path, cx));
-        let paths: Vec<PathBuf> = done.map(|(path, _)| path).collect();
+        self.files_to_close = update_paths(std::mem::take(&mut self.files_to_close), cx);
+        self.files_to_close
+            .retain(|path, revision| text_revision(path, cx) == Some(*revision));
+        let written = self
+            .files_to_close
+            .extract_if(.., |path, _| is_written(path, cx));
+        let paths: Vec<PathBuf> = written.map(|(path, _)| path).collect();
         if !paths.is_empty() {
             cx.send(TextsMsg::CloseDiscarding { paths });
         }
-        let Some(UnsavedQuestion { files: asked, .. }) = &mut self.open_question else {
+        let Some(UnsavedQuestion { files, .. }) = &mut self.unsaved_question else {
             return;
         };
-        *asked = update_paths(std::mem::take(asked), cx);
-        let same = |path, known: &u64| revision(path, cx) == Some(*known);
-        if asked
+        *files = update_paths(std::mem::take(files), cx);
+        let is_same_revision = |path, revision: &u64| text_revision(path, cx) == Some(*revision);
+        if files
             .iter()
-            .all(|(path, known)| same(path, known) && !is_dirty(path, cx))
+            .all(|(path, revision)| is_same_revision(path, revision) && !is_dirty(path, cx))
         {
-            self.open_question = None;
+            self.unsaved_question = None;
             cx.cancel(UNSAVED_QUESTION);
         }
     }
@@ -300,13 +316,14 @@ impl Component for UnsavedChanges {
     type Msg = UnsavedChangesMsg;
     type Event = crate::exec::Never;
 
-    /// Согласие - только выбор; отменённый вопрос и сброс отвечающего - отказ от действия.
+    /// Окно, вкладки и проект закрываются, только если пользователь выбрал ответ. Отменённый вопрос
+    /// и паника в окошке значат отказ.
     fn handle(&mut self, msg: UnsavedChangesMsg, cx: &mut Cx<Self>) {
         match msg {
             UnsavedChangesMsg::Quit => self.quit(cx),
             UnsavedChangesMsg::Close(paths) => self.close(paths, cx),
             UnsavedChangesMsg::QuitAnswered(answer) => {
-                let Some(asked) = self.open_question.take() else {
+                let Some(question) = self.unsaved_question.take() else {
                     return;
                 };
                 match answer {
@@ -314,9 +331,10 @@ impl Component for UnsavedChanges {
                         option: SAVE_BUTTON,
                         checks,
                     }) => {
-                        let (paths, _) = asked.split(&checks);
-                        let waiting = ExitWait::Confirmed(Self::file_revisions(paths.clone(), cx));
-                        self.exit_wait.insert((), waiting, cx);
+                        let (paths, _) = question.split_by_checks(&checks);
+                        let exit_wait =
+                            ExitWait::Confirmed(Self::file_revisions(paths.clone(), cx));
+                        self.exit_wait.insert((), exit_wait, cx);
                         cx.send(TextsMsg::SaveAnswered(paths));
                         self.complete_pending(cx);
                     }
@@ -329,7 +347,7 @@ impl Component for UnsavedChanges {
             }
             UnsavedChangesMsg::SwitchProject(responder) => self.switch_project(responder, cx),
             UnsavedChangesMsg::SwitchAnswered(answer) => {
-                let Some(asked) = self.switch_question.take() else {
+                let Some(question) = self.switch_question.take() else {
                     return;
                 };
                 match answer {
@@ -337,9 +355,10 @@ impl Component for UnsavedChanges {
                         option: SAVE_BUTTON,
                         checks,
                     }) => {
-                        let (paths, _) = asked.split(&checks);
-                        if let Some(leaving) = &mut self.project_switch {
-                            leaving.files_to_save = Some(Self::file_revisions(paths.clone(), cx));
+                        let (paths, _) = question.split_by_checks(&checks);
+                        if let Some(project_switch) = &mut self.project_switch {
+                            project_switch.files_to_save =
+                                Some(Self::file_revisions(paths.clone(), cx));
                         }
                         cx.send(TextsMsg::SaveAnswered(paths));
                         self.complete_pending(cx);
@@ -362,7 +381,7 @@ impl Component for UnsavedChanges {
                 }
             }
             UnsavedChangesMsg::CloseAnswered(answer) => {
-                let Some(asked) = self.open_question.take() else {
+                let Some(question) = self.unsaved_question.take() else {
                     return;
                 };
                 match answer {
@@ -370,16 +389,16 @@ impl Component for UnsavedChanges {
                         option: SAVE_BUTTON,
                         checks,
                     }) => {
-                        let (save, paths) = asked.split(&checks);
+                        let (paths_to_save, paths) = question.split_by_checks(&checks);
                         cx.send(TextsMsg::CloseDiscarding { paths });
-                        cx.send(TextsMsg::SaveAnswered(save.clone()));
-                        self.close_written(save, cx);
+                        cx.send(TextsMsg::SaveAnswered(paths_to_save.clone()));
+                        self.close_written(paths_to_save, cx);
                     }
                     Reply::Answered(PopupAnswer::Button {
                         option: DISCARD_BUTTON,
                         ..
                     }) => {
-                        let paths = asked.files.into_keys().collect();
+                        let paths = question.files.into_keys().collect();
                         cx.send(TextsMsg::CloseDiscarding { paths });
                     }
                     _ => {}
@@ -388,8 +407,8 @@ impl Component for UnsavedChanges {
         }
     }
 
-    /// Действие пользователя отменяет отложенное закрытие окна; отказ записи и сброс того, кто
-    /// пишет, - и вкладок.
+    /// Любое действие пользователя отменяет отложенное закрытие окна и смену проекта. Неудачная
+    /// запись и паника в `Disk` или `Texts` отменяют и отложенное закрытие вкладок.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::UserInput(_)) => {
@@ -401,7 +420,7 @@ impl Component for UnsavedChanges {
                 failure: Some(_), ..
             }) => {
                 self.exit_wait.remove(&(), cx);
-                self.closing.clear();
+                self.files_to_close.clear();
                 self.cancel_waiting_switch(cx);
             }
             Event::Disk(DiskEvent::Written { failure: None, .. }) => {
@@ -425,7 +444,7 @@ impl Component for UnsavedChanges {
     }
 }
 
-/// Смена проекта спрашивает `UnsavedChanges`: несохранённое не теряется молча.
+/// Кто меняет проект, спрашивает `UnsavedChanges`, чтобы правки не пропали молча.
 impl Service for UnsavedChanges {
     type Question = CanSwitchProject;
     type Reply = bool;

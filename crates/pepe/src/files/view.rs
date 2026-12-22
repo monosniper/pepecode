@@ -8,7 +8,7 @@ use crate::exec::{
     view::{AreaId, AreaKey, PlaceView},
 };
 
-/// Доля высоты дерева над строкой, которую в нём показывают, если её не было видно.
+/// На какой доле высоты дерева окажется строка, к которой оно прокручено, если её не было видно.
 pub(crate) const SPACE_ABOVE_SHARE: f64 = 1.0 / 3.0;
 
 const fn files_area(area: AreaId) -> AreaKey {
@@ -24,7 +24,7 @@ pub const PANEL: AreaKey = files_area(AreaId::FilesPanel);
 pub const TREE: AreaKey = files_area(AreaId::Tree);
 pub const COLLAPSED_PANEL: AreaKey = files_area(AreaId::CollapsedPanel);
 
-/// Область списка владельца `component` на месте дерева.
+/// Область списка, который компонент `component` показывает на месте дерева.
 pub const fn panel_list_area(component: ComponentId) -> AreaKey {
     AreaKey {
         component,
@@ -32,35 +32,38 @@ pub const fn panel_list_area(component: ComponentId) -> AreaKey {
     }
 }
 
-/// Открыта строка со своим списком или полем в строке дерева - файл по имени, окошко веток, имя
-/// в дереве: список в панели, который владелец просит показать, не показывается.
+/// Открыта ли строка, рядом с которой списку в панели не место: поиск файла по имени, окошко веток
+/// или имя в дереве. Пока она открыта, списки на месте дерева не показываются.
 pub fn is_covered_by_list(views: &ViewReader) -> bool {
     let order = views
         .read::<crate::exec::view::Stack>(&())
         .map(|it| &it.order);
-    let open = |area: &AreaKey| order.is_some_and(|order| order.contains(area));
+    let is_open = |area: &AreaKey| order.is_some_and(|order| order.contains(area));
     let prompt = views.read::<crate::search::view::Prompt>(&());
-    let file = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
+    let is_file_search = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
     let branches = AreaKey {
         component: ComponentId::Vcs,
         area: AreaId::InputLine,
     };
-    let name = AreaKey {
+    let name_field = AreaKey {
         component: ComponentId::FileOps,
         area: AreaId::NameField,
     };
 
-    (file && open(&crate::search::view::INPUT_LINE)) || open(&branches) || open(&name)
+    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
+        || is_open(&branches)
+        || is_open(&name_field)
 }
 
-/// Список владельца `ComponentId` на месте дерева. Опубликованный занимает место дерева и берёт фокус,
-/// из нескольких - открытый последним; его область - `panel_list_area(component)`. Убирает его владелец, по
-/// `CommonCancel` своей области тоже: так дерево возвращает сегмент шапки.
+/// Список компонента `ComponentId` на месте дерева. Опубликованный список занимает место дерева и
+/// берёт фокус; из нескольких виден открытый последним. Его область - `panel_list_area(component)`.
+/// Убирает список его владелец, в том числе по `CommonCancel` в этой области: его шлёт сегмент
+/// шапки, возвращающий дерево.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelListView {
     /// Подпись сегмента.
     pub label: UiText,
-    /// Сколько в нём строк.
+    /// Сколько в списке строк.
     pub count: usize,
 }
 
@@ -72,8 +75,8 @@ impl ViewType for PanelList {
     type Value = PanelListView;
 }
 
-/// Сегмент шапки владельца `ComponentId` без списка на месте дерева: нажатие - действие `act`, оно
-/// открывает список. Пока какой-нибудь список показан, сегментов нет.
+/// Сегмент шапки, который откроет список компонента `ComponentId` действием `act`. Пока
+/// какой-нибудь список показан, таких сегментов нет.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelTabView {
     pub label: UiText,
@@ -121,19 +124,19 @@ impl TreeRowView {
     }
 }
 
-/// Дерево в месте, где оно встанет.
+/// Дерево файлов; прокрутка - та, к которой оно придёт после анимации.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileTreeView {
     /// Сколько строк во всём дереве.
     pub count: usize,
     pub selected: Option<usize>,
     pub marked: usize,
-    /// Место в строках.
+    /// Прокрутка в строках.
     pub top: f64,
     pub lines: Vec<TreeRowView>,
-    /// Фокус у панели: и пока открыта строка ввода, к которой он ушёл из неё.
+    /// Фокус в панели либо в строке ввода, которая вернёт его ей.
     pub has_focus: bool,
-    /// Показанный по просьбе путь: его строка видна выбранной и без фокуса у панели.
+    /// Путь, который просили показать: его строка видна выбранной и без фокуса в панели.
     pub revealed_path: Option<PathBuf>,
     /// Папка, в которую ляжет перетаскиваемое.
     pub drop_target: Option<PathBuf>,
@@ -147,7 +150,7 @@ impl ViewType for FileTree {
     type Value = FileTreeView;
 }
 
-/// Место поля имени в дереве; `None` - поля нет или его строки нет.
+/// Где в окне поле имени; `None`, если поля или его строки в дереве нет.
 pub struct NameFieldRect;
 
 impl ViewType for NameFieldRect {
@@ -156,19 +159,20 @@ impl ViewType for NameFieldRect {
     type Value = Option<PlaceView>;
 }
 
-/// Как красить имена файлов во вкладках, дереве и списках: что знает о файлах публикующий.
+/// Чем помечать имена файлов во вкладках, дереве и списках.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileDecorationsView {
-    /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: волна под именем.
+    /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: имя подчёркивается
+    /// волной.
     Problems(Arc<[(PathBuf, bool)]>),
-    /// Состояния файлов в git проекта `root`: цвет имени.
+    /// Состояния файлов в git проекта `root`: от них зависит цвет имени.
     Git {
         root: PathBuf,
         statuses: Arc<GitStatuses>,
     },
 }
 
-/// Цвет имён файлов от знающего: id - кто.
+/// Пометки имён файлов от компонента с этим id.
 pub struct FileDecorations;
 
 impl ViewType for FileDecorations {
@@ -177,12 +181,12 @@ impl ViewType for FileDecorations {
     type Value = FileDecorationsView;
 }
 
-/// Файлы с замечаниями по порядку путей: волна под именем.
+/// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка.
 pub fn files_with_problems<'a>(views: &ViewReader<'a>) -> &'a [(PathBuf, bool)] {
-    let painted = views
+    let decorations = views
         .ids::<FileDecorations>()
         .filter_map(|id| views.read::<FileDecorations>(id));
-    let mut problems = painted.filter_map(|paint| match paint {
+    let mut problems = decorations.filter_map(|decorations| match decorations {
         FileDecorationsView::Problems(list) => Some(&**list),
         FileDecorationsView::Git { .. } => None,
     });
