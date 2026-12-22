@@ -141,6 +141,12 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     })
 }
 
+/// Создаёт файл `path`, доступный только владельцу; занятое имя - отказ: чужой
+/// файл не затирается.
+pub fn create_private(path: &Path) -> io::Result<fs::File> {
+    crate::platform::owner_only(fs::File::options().write(true).create_new(true)).open(path)
+}
+
 /// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
 #[cfg(feature = "tests")]
 pub struct TempDir(PathBuf);
@@ -188,6 +194,27 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Повторяет тест `name` в новом процессе, который запускает оболочка началом команды `before` (сигналы, пределы);
+/// `true` - это и есть новый процесс. Отказ теста в нём - отказ теста.
+#[cfg(test)]
+pub fn rerun_after(before: &str, name: &str) -> bool {
+    const RERUN: &str = "PEPE_TEST_RERUN";
+    if std::env::var_os(RERUN).is_some() {
+        return true;
+    }
+    let done = std::process::Command::new("sh")
+        .args(["-c", &format!("{before} \"$0\" --exact \"$1\"")])
+        .arg(std::env::current_exe().unwrap())
+        .arg(name)
+        .env(RERUN, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    assert!(said.contains("1 passed"), "{said}");
+
+    false
 }
 
 #[cfg(test)]

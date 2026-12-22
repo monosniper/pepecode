@@ -4,8 +4,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsStr,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -15,7 +15,11 @@ use pepe_core::Snapshot;
 use super::{COPY_PREFIX, CheckResults, Problem};
 use crate::{
     config::settings::Check,
-    infra::process::{self, LOCAL_TIMEOUT},
+    infra::{
+        process::{self, LOCAL_TIMEOUT},
+        util::create_private,
+    },
+    vcs::git,
 };
 
 /// Срок одной команды проверки.
@@ -127,9 +131,8 @@ pub fn applies_to(check: &Check, path: &Path) -> bool {
 /// Файлы области проверки: изменённые и новые в git либо все отслеживаемые и новые (`whole`).
 /// Без git - пусто: тогда проверяются только правленые вкладки.
 fn files_to_check(root: &Path, whole: bool) -> Vec<PathBuf> {
-    let output = |arguments: &[&str]| {
-        crate::vcs::git::output(root, arguments, LOCAL_TIMEOUT).unwrap_or_default()
-    };
+    let output =
+        |arguments: &[&str]| git::output(root, arguments, LOCAL_TIMEOUT).unwrap_or_default();
     let listed = match whole {
         true => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
         false => {
@@ -166,6 +169,8 @@ fn inspect(
     let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
     let mut files = Vec::new();
+    // Второе окно проверяет тот же проект под такими же номерами заданий.
+    let process = std::process::id();
     for (index, target) in targets.into_iter().enumerate() {
         // Файл, удалённый с диска после события, не проверяется.
         if !wanted(&target.path) || target.text.is_none() && !target.path.is_file() {
@@ -183,8 +188,9 @@ fn inspect(
                     .to_string_lossy();
                 let copy = target
                     .path
-                    .with_file_name(format!("{COPY_PREFIX}{run}-{index}-{name}"));
-                if fs::write(&copy, &text).is_err() {
+                    .with_file_name(format!("{COPY_PREFIX}{process}-{run}-{index}-{name}"));
+                if let Err(error) = write_copy(&copy, &target.path, &text) {
+                    crate::log!("копия {} для проверки: {error}", copy.display());
                     continue;
                 }
                 copies.insert(copy.clone(), target.path.clone());
@@ -248,6 +254,21 @@ fn inspect(
     (found.into_iter().collect(), checked)
 }
 
+/// Пишет `text` в новый файл `copy` с правами файла `original`; при отказе копии не остаётся.
+fn write_copy(copy: &Path, original: &Path, text: &str) -> io::Result<()> {
+    let mut file = create_private(copy)?;
+    let written = fs::metadata(original)
+        .map_or(Ok(()), |original| {
+            file.set_permissions(original.permissions())
+        })
+        .and_then(|()| file.write_all(text.as_bytes()));
+    if written.is_err() {
+        let _ = fs::remove_file(copy);
+    }
+
+    written
+}
+
 /// Строки (от нуля) текста `text` файла `file`, изменённые или добавленные от его версии в
 /// `HEAD`; `None` - файла нет в `HEAD` или git нет: тогда весь файл новый. Файл из
 /// `.gitignore` не свой: изменённых строк у него нет. `tag` - своё имя временных файлов.
@@ -256,36 +277,35 @@ fn changed_lines(root: &Path, file: &Path, text: &str, tag: &str) -> Option<Hash
     let relative = relative.to_string_lossy();
     // `./` - путь от каталога проекта, а не от корня репозитория.
     let show = ["show", &format!("HEAD:./{relative}")];
-    let Ok(head) = crate::vcs::git::output(root, &show, LOCAL_TIMEOUT) else {
+    let Ok(head) = git::output(root, &show, LOCAL_TIMEOUT) else {
         let ignore = ["check-ignore", "-q", "--", &relative];
-        let ignored = process::run("git", &ignore, Some(root), None, LOCAL_TIMEOUT)
-            .is_ok_and(|ran| ran.success);
+        let ignored = git::launch(root, &ignore, LOCAL_TIMEOUT).is_ok_and(|ran| ran.success);
 
         return ignored.then(HashSet::new);
     };
     let place = std::env::temp_dir().join(format!("pepe-diff-{}-{tag}", std::process::id()));
-    fs::create_dir_all(&place).ok()?;
-    let (before, after) = (place.join("before"), place.join("after"));
-    fs::write(&before, &head).ok()?;
-    fs::write(&after, text).ok()?;
-    let diff = ["diff", "--no-index", "-U0", "--no-color", "--"];
-    let diff: Vec<&OsStr> = diff
-        .iter()
-        .map(OsStr::new)
-        .chain([before.as_os_str(), after.as_os_str()])
-        .collect();
+    // Временный каталог общий: чужой каталог с таким именем не берётся, свой другим не виден.
+    crate::platform::create_private_dir(&place).ok()?;
+    let diff = [
+        "diff",
+        "--no-index",
+        "-U0",
+        "--no-color",
+        "--",
+        "before",
+        "after",
+    ];
     // Различия - код выхода 1, вывод тот же.
-    let diff = process::run("git", &diff, None, None, LOCAL_TIMEOUT);
+    let diff = fs::write(place.join("before"), &head)
+        .and_then(|()| fs::write(place.join("after"), text))
+        .map_err(|error| error.to_string())
+        .and_then(|()| git::launch(&place, &diff, LOCAL_TIMEOUT));
     let _ = fs::remove_dir_all(&place);
     let diff = diff.ok()?.output;
 
     let count = crate::lang::syntax::lines(text.as_bytes()).count();
 
-    Some(
-        crate::vcs::git::changed_lines(&diff, count)
-            .into_iter()
-            .collect(),
-    )
+    Some(git::changed_lines(&diff, count).into_iter().collect())
 }
 
 /// Запускает проверку `check` по файлам `paths` и читает её замечания: файл, строка (от нуля)
@@ -293,7 +313,7 @@ fn changed_lines(root: &Path, file: &Path, text: &str, tag: &str) -> Option<Hash
 fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize, String)> {
     let quoted: Vec<String> = paths
         .iter()
-        .map(|path| format!("'{}'", path.display().to_string().replace('\'', "'\\''")))
+        .map(|path| process::quoted(&path.display().to_string()))
         .collect();
     let files = quoted.join(" ");
     let home = crate::platform::home().unwrap_or_default();
@@ -396,6 +416,93 @@ mod tests {
             Some((PathBuf::from("/p/src/b.php"), 2, "SELECT без LIMIT".into()))
         );
         assert_eq!(parse(root, "PHP-стиль (правила):"), None);
+    }
+
+    /// Проверка `.php` командой `command`.
+    fn php_check(command: &str) -> Check {
+        Check {
+            name: "тест".into(),
+            command: command.into(),
+            extensions: vec!["php".into()],
+            enabled: true,
+        }
+    }
+
+    /// Файл `a.php` в новом каталоге и он же правленый в редакторе.
+    fn edited_file(name: &str, text: &str) -> (crate::infra::util::TempDir, CheckTarget) {
+        let root = crate::infra::util::TempDir::new(name);
+        let path = root.join("a.php");
+        fs::write(&path, text).unwrap();
+        let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
+        let text = Some(editor.take_snapshot());
+
+        (root, CheckTarget { path, text })
+    }
+
+    #[test]
+    fn copy_has_the_mode_of_the_file() {
+        for mode in [0o600, 0o640] {
+            let (root, target) = edited_file("check-mode", "<?php\n");
+            crate::platform::set_mode(&target.path, mode).unwrap();
+            let command = "for f in {files}; do echo \"$f:1: $(stat -c %a \"$f\")\"; done";
+            let (found, _) = inspect(&root, &[php_check(command)], vec![target], (false, 1));
+            assert_eq!(found[0].1[0].message, format!("тест: {mode:o}"));
+        }
+    }
+
+    /// Копию другого окна с тем же номером задания проверка не трогает.
+    #[test]
+    fn copies_of_another_window_are_left_alone() {
+        let (root, target) = edited_file("check-windows", "<?php\n");
+        let foreign = root.join(format!("{COPY_PREFIX}1-0-a.php"));
+        fs::write(&foreign, "чужая").unwrap();
+        let checks = [php_check("grep -n x")];
+        let (_, checked) = inspect(&root, &checks, vec![target], (false, 1));
+        assert_eq!(checked.len(), 1);
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "чужая");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    }
+
+    /// Места хватает файлу лога, но не копии: предел размера файла вместо полного диска.
+    #[test]
+    fn copy_that_does_not_fit_is_logged_and_removed() {
+        let name = "diag::checks::tests::copy_that_does_not_fit_is_logged_and_removed";
+        if !crate::infra::util::rerun_after("trap '' XFSZ; ulimit -f 16; exec", name) {
+            return;
+        }
+        let (root, mut target) = edited_file("check-full", "<?php\n");
+        let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&target.path).unwrap());
+        editor.apply(pepe_core::Command::Type("x".repeat(1 << 20)));
+        target.text = Some(editor.take_snapshot());
+        let state = crate::infra::util::TempDir::new("check-full-log");
+        crate::infra::log::start(Some(state.to_owned()));
+        let checks = [php_check("grep -n x")];
+        let (_, checked) = inspect(&root, &checks, vec![target], (false, 1));
+        crate::infra::log::flush();
+        assert!(checked.is_empty());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        let log = fs::read_to_string(state.join("pepe.log")).unwrap();
+        assert!(log.contains(COPY_PREFIX), "{log}");
+    }
+
+    /// Каталог для сравнения с `HEAD`, заранее занятый другим пользователем со ссылками внутри.
+    #[test]
+    fn prepared_directory_does_not_redirect_the_compared_text() {
+        let (root, target) = edited_file("check-planted", "<?php\n");
+        let run = |arguments: &[&str]| git::run(&root, arguments, LOCAL_TIMEOUT).unwrap();
+        run(&["init", "-q"]);
+        run(&["add", "-A"]);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        run(&[&who[..], &["commit", "-q", "-m", "a"]].concat());
+        let changed = |tag| changed_lines(&root, &target.path, "<?php\n1\n", tag);
+        assert_eq!(changed("free"), Some(HashSet::from([1])));
+        let planted = format!("pepe-diff-{}-planted", std::process::id());
+        let planted = crate::infra::util::TempDir::at(std::env::temp_dir().join(planted));
+        let victim = root.join("victim");
+        fs::write(&victim, "цело").unwrap();
+        crate::platform::symlink(&victim, planted.join("after")).unwrap();
+        changed("planted");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "цело");
     }
 
     #[test]

@@ -12,9 +12,8 @@ use crate::lsp::registry::{Install, ServerOverride};
 use crate::text::{Phrase, UiText, t};
 use crate::{lang::syntax::Language, theme::Theme};
 
+/// Пределы размера шрифта интерфейса и кода: в файле, на экране настроек и у Ctrl+колеса.
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
-/// Пределы размера кода, до которых его меняет Ctrl+колесо.
-pub const CODE_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
@@ -103,9 +102,9 @@ impl Default for Settings {
     }
 }
 
-/// Размер кода после шага `step` от `now`: целые пункты в пределах `CODE_SIZES`.
+/// Размер кода после шага `step` от `now`: целые пункты в пределах `FONT_SIZES`.
 pub fn code_size(now: f32, step: i32) -> f32 {
-    (now.round() + step as f32).clamp(*CODE_SIZES.start(), *CODE_SIZES.end())
+    (now.round() + step as f32).clamp(*FONT_SIZES.start(), *FONT_SIZES.end())
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -435,8 +434,8 @@ mod tests {
         assert_eq!(code_size(13.0, -1), 12.0);
         assert_eq!(code_size(12.7, 1), 14.0);
         assert_eq!(code_size(8.0, -1), 8.0);
-        assert_eq!(code_size(32.0, 3), 32.0);
-        assert_eq!(code_size(31.0, 5), 32.0);
+        assert_eq!(code_size(40.0, 3), 40.0);
+        assert_eq!(code_size(39.0, 5), 40.0);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
 };
@@ -74,29 +74,42 @@ pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>)
     replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), fill).map(drop)
 }
 
+/// Сколько ссылок подряд проходится до файла, как в Linux.
+const MAX_LINKS: usize = 40;
+
+/// Файл, в который пишут по имени `path`: через символические ссылки пишется сам файл, а не
+/// подменяется ссылка; у цепочки, которая кончается ничем, создаётся её последняя цель.
+fn link_target(path: &Path) -> io::Result<PathBuf> {
+    let mut path = path.to_owned();
+    for _ in 0..MAX_LINKS {
+        if let Ok(real) = fs::canonicalize(&path) {
+            return Ok(real);
+        }
+        match fs::read_link(&path) {
+            Ok(target) => path = path.parent().unwrap_or(Path::new("")).join(target),
+            Err(_) => return Ok(path),
+        }
+    }
+
+    fs::canonicalize(&path)
+}
+
 /// `replace` с номером записи `serial` в имени временного файла.
 fn replace_numbered(
     path: &Path,
     serial: u64,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<FileStamp> {
-    // Через символическую ссылку пишется сам файл, а не подменяется ссылка; у висячей ссылки
-    // создаётся её цель.
-    let path = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
-        Ok(target) => path.parent().unwrap_or(Path::new("")).join(target),
-        Err(_) => path.to_owned(),
-    });
+    let path = link_target(path)?;
     let mut name = OsString::from(".");
     name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
     name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
     let temporary = path.with_file_name(name);
     // Чужой файл с таким именем не затирается; до установки прав исходного текст доступен
     // только владельцу.
-    let file = crate::platform::owner_only(File::options().write(true).create_new(true))
-        .open(&temporary)
-        .map_err(|error| {
-            io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
-        })?;
+    let file = crate::infra::util::create_private(&temporary).map_err(|error| {
+        io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
+    })?;
     let written = (|| {
         if let Ok(metadata) = fs::metadata(&path) {
             file.set_permissions(metadata.permissions())?;
@@ -107,6 +120,11 @@ fn replace_numbered(
         file.sync_all()?;
         let written = file.metadata()?;
         fs::rename(&temporary, &path)?;
+        // Имя файла записано на диск вместе с каталогом. Не всякая файловая система это умеет:
+        // файл уже заменён, и отказ его не отменяет.
+        if let Some(directory) = path.parent() {
+            let _ = File::open(directory).and_then(|directory| directory.sync_all());
+        }
 
         Ok((written.modified().ok(), written.len()))
     })();
@@ -194,6 +212,24 @@ mod tests {
         let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
 
         assert_eq!((target.as_str(), linked), ("текст", true));
+    }
+
+    #[test]
+    fn chain_of_dangling_symlinks_gets_its_last_target_written() {
+        let directory = crate::infra::util::TempDir::new("save-chain");
+        let link = |name: &str| directory.join(name);
+        crate::platform::symlink("б", link("а")).unwrap();
+        crate::platform::symlink("папка/../в", link("б")).unwrap();
+        fs::create_dir(link("папка")).unwrap();
+        replace(&link("а"), |output| output.write_all("текст".as_bytes())).unwrap();
+        let linked = |name| fs::symlink_metadata(link(name)).unwrap().is_symlink();
+        assert_eq!((linked("а"), linked("б"), linked("в")), (true, true, false));
+        assert_eq!(fs::read_to_string(link("в")).unwrap(), "текст");
+        // Ссылки по кругу не ведут ни к какому файлу и остаются ссылками.
+        crate::platform::symlink("к", link("г")).unwrap();
+        crate::platform::symlink("г", link("к")).unwrap();
+        assert!(replace(&link("г"), |output| output.write_all(b"x")).is_err());
+        assert_eq!((linked("г"), linked("к")), (true, true));
     }
 
     #[test]

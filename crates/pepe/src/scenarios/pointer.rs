@@ -810,7 +810,7 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
             h.exec.move_pointer(spot);
             h.exec.pinch(0.08, TouchPhase::Moved);
         }
-        assert_eq!(size(h), 32.0, "предел");
+        assert_eq!(size(h), 40.0, "предел");
         h.exec.send(StatusMsg::Show("сказано".into()));
         h.exec.pinch(0.08, TouchPhase::Moved);
         assert_eq!(h.notice().unwrap().0, "сказано", "менять нечего");

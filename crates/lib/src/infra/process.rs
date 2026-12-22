@@ -166,7 +166,7 @@ fn launch(
     });
     let started = Instant::now();
     let mut reading = usize::from(said.is_some()) + usize::from(failed.is_some());
-    let (mut status, mut overflow) = (None, false);
+    let (mut status, mut overflow, mut unknown) = (None, false, None);
     while status.is_none() || reading > 0 {
         match ends.recv_timeout(limit.saturating_sub(started.elapsed())) {
             Ok(ProcessEnd::Exited(Ok(exited))) => status = Some(exited),
@@ -175,7 +175,11 @@ fn launch(
                 overflow = true;
                 break;
             }
-            Ok(ProcessEnd::Exited(Err(_))) | Err(_) => break,
+            Ok(ProcessEnd::Exited(Err(error))) => {
+                unknown = Some(error);
+                break;
+            }
+            Err(_) => break,
         }
     }
     // Не уложилась в срок, вывела слишком много или вышла, а канал вывода держит её потомок.
@@ -190,6 +194,13 @@ fn launch(
         return Err(Phrase::OutputOverMb {
             program: &program.display(),
             megabytes: cap >> 20,
+        }
+        .to_string());
+    }
+    if let Some(error) = unknown {
+        return Err(Phrase::ExitUnknown {
+            program: &program.display(),
+            error: &error,
         }
         .to_string());
     }
@@ -223,6 +234,15 @@ pub fn call(
     };
 
     Err(failed.trim().to_owned())
+}
+
+/// Слово команды для `sh`: с пробелами и знаками оболочки - в одинарных кавычках.
+pub fn quoted(word: &str) -> String {
+    let plain = |sign: char| sign.is_ascii_alphanumeric() || "-._/:@%+=,".contains(sign);
+    match !word.is_empty() && word.chars().all(plain) {
+        true => word.to_owned(),
+        false => format!("'{}'", word.replace('\'', "'\\''")),
+    }
 }
 
 /// Программа `name`: из PATH, из `~/.cargo/bin` либо из самой новой версии node под nvm.
@@ -352,6 +372,36 @@ mod tests {
         );
         assert_eq!(left, Ok("готово\n".into()));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn quoted_words_reach_the_shell_intact() {
+        assert_eq!(quoted("/a/b-1.0@x"), "/a/b-1.0@x");
+        for word in [
+            "",
+            "мой проект",
+            "https://x/a?b=1&c=$d",
+            "it's",
+            "~",
+            "a\nb",
+        ] {
+            let command = format!("printf %s {}", quoted(word));
+            let said = call("sh", &["-c", &command], None, None, PROBE);
+            assert_eq!(said.as_deref(), Ok(word));
+        }
+    }
+
+    /// Программа, запущенная с отключённым `SIGCHLD`, передаёт это потомкам: ядро не хранит для них
+    /// кодов выхода. Тест повторяет себя в таком процессе.
+    #[test]
+    fn unknown_exit_is_not_taken_for_a_timeout() {
+        let name = "infra::process::tests::unknown_exit_is_not_taken_for_a_timeout";
+        if !crate::infra::util::rerun_after("exec env --ignore-signal=CHLD", name) {
+            return;
+        }
+        let refused = call("true", &[] as &[&str], None, None, PROBE).unwrap_err();
+        assert!(refused.contains("true"), "{refused}");
+        assert!(!refused.contains("нет ответа"), "{refused}");
     }
 
     #[test]

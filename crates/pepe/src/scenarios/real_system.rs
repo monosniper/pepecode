@@ -11,7 +11,7 @@ use std::{
 };
 
 use pepe_lib::{
-    config::settings::Settings,
+    config::settings::{Check, Settings},
     infra::util::TempDir,
     keymap::key_press::{KeyPress, press},
     platform::set_mode,
@@ -29,12 +29,14 @@ use super::{
 };
 use crate::{
     config::msg::ConfigMsg,
+    diag::view::CheckProblems,
     disk::view::PendingWrite,
     exec::{
         Exec,
         input::{CursorIcon, Input, Mods},
         view::{FileQuestion, Point, Window, WindowView},
     },
+    files::view::{FileDecorations, FileDecorationsView},
     hints::view::Hover,
     panes::view::text_area,
     scenarios::harness::{Harness, outline, spot},
@@ -301,6 +303,83 @@ fn file_is_edited_saved_and_reread_after_a_foreign_change() {
     assert_eq!(fs::read_dir(project.home.join("p")).unwrap().count(), 1);
     fs::write(project.path("a.txt"), "чужое, подлиннее").unwrap();
     project.until_text("a.txt", "чужое, подлиннее");
+}
+
+/// Проект `p` в каталоге `home` - чужой репозиторий с правленым `a.rs`: `core.fsmonitor`, фильтр и
+/// `textconv` из его `.git/config` запускают программу, которая оставляет файл-метку.
+fn make_hostile_repository(home: &Path) {
+    let root = home.join("p");
+    let program = home.join("program");
+    let marker = home.join("marker");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+    )
+    .unwrap();
+    set_mode(&program, 0o755).unwrap();
+    let git = |arguments: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(arguments)
+            .current_dir(&root)
+            .output()
+            .expect("git");
+        assert!(done.status.success(), "{arguments:?}: {done:?}");
+    };
+    git(&["init", "-q"]);
+    fs::write(root.join(".gitattributes"), "* filter=f diff=d\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "a"]);
+    fs::write(root.join("a.rs"), "// раз\n// TODO\n").unwrap();
+    let program = program.to_str().unwrap();
+    for key in ["core.fsmonitor", "filter.f.clean", "diff.d.textconv"] {
+        git(&["config", key, program]);
+    }
+}
+
+/// Открытие чужого проекта и свои проверки - по изменённому и по всему проекту - не запускают
+/// программ из его `.git/config`.
+#[test]
+fn programs_of_a_foreign_git_config_are_not_run() {
+    for whole_project in [false, true] {
+        let mut project = opened(
+            "edge-hostile",
+            ("a.rs", "// раз\n"),
+            |_| {
+                let mut settings = settings_without_languages();
+                settings.checks.push(Check {
+                    name: "todo".into(),
+                    command: "grep -Hn TODO".into(),
+                    extensions: vec!["rs".into()],
+                    enabled: true,
+                });
+                settings.whole_project = whole_project;
+
+                settings
+            },
+            |state, wake| {
+                make_hostile_repository(state.parent().unwrap());
+
+                Arc::new(RealSystem::new(Some(state), wake))
+            },
+        );
+        let path = project.path("a.rs");
+        project.until("проверка прошла", |exec| {
+            let found = exec.read::<CheckProblems>(&path);
+
+            found.is_some_and(|found| !found.is_empty())
+        });
+        project.until("цвета файлов получены", |exec| {
+            let decorations = exec.views().ids::<FileDecorations>();
+
+            decorations.into_iter().any(|id| {
+                matches!(exec.read::<FileDecorations>(id), Some(FileDecorationsView::Git { statuses, .. })
+                    if statuses.of(&path).is_some())
+            })
+        });
+        project.wait_until_idle();
+        assert!(!project.home.join("marker").exists());
+    }
 }
 
 #[test]

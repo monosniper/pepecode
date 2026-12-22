@@ -303,9 +303,7 @@ impl System for RealSystem {
     }
 
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
-        let run = |arguments: &[&str]| {
-            process::call("git", arguments, Some(root), None, GIT_NETWORK_TIMEOUT)
-        };
+        let run = |arguments: &[&str]| git::run_for_user(root, arguments, GIT_NETWORK_TIMEOUT);
         let tracked = format!("origin/{name}");
         let done = match remote {
             true => {

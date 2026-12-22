@@ -196,6 +196,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotStarted { program, error } => {
             write!(f, "не удалось запустить \"{program}\": {error}")
         }
+        Phrase::GitSettingRefused(setting) => write!(
+            f,
+            "настройка репозитория запускает программу, и отключить её нельзя: {setting}"
+        ),
+        Phrase::ExitUnknown { program, error } => {
+            write!(f, "неизвестно, чем кончилась \"{program}\": {error}")
+        }
         Phrase::NoAnswerIn(seconds) => write!(f, "нет ответа за {seconds} с"),
         Phrase::NoProgram(program) => write!(f, "нет программы {program}"),
         Phrase::FileOverMb(megabytes) => write!(f, "файл больше {megabytes} МБ"),
@@ -268,6 +275,23 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ServerNeeds(program) => {
             write!(f, "для установки языкового сервера нужен {program}")
         }
+        Phrase::DownloadFailed(why) => write!(f, "архив не скачан: {why}"),
+        Phrase::BadServerFolder(path) => {
+            write!(f, "каталог сервера вне каталога серверов: {path}")
+        }
+        Phrase::InstallPackage(package) => write!(f, "sudo apt install {package}"),
+        Phrase::InstallArchive { place, url, sum } => write!(
+            f,
+            "mkdir -p {place} && cd {place} && curl -sSfLo p.tar.gz {url} && \
+             echo {sum} | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
+        ),
+        Phrase::InstallNpm { place, packages } => {
+            write!(f, "npm install --prefix {place} {packages}")
+        }
+        Phrase::InstallCargo { place, name } => {
+            write!(f, "cargo install --root {place} {name}")
+        }
+        Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
         Phrase::BadServerInstall(value) => write!(
             f,
             "способ установки сервера \"{value}\" - не download адрес sha256 версия, npm пакеты, cargo крейт, rustup компонент или package пакет"

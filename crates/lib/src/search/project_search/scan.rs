@@ -18,7 +18,9 @@ use std::{
 use pepe_core::{FileEncoding, Query};
 
 use super::{CONTEXT_CHARS, FoundLine, LINES, MAX_SEARCHED_FILE_SIZE};
+use crate::infra::process::LOCAL_TIMEOUT;
 use crate::search::files::project_files;
+use crate::vcs::git;
 
 /// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
 pub type Encodings = HashMap<PathBuf, FileEncoding>;
@@ -104,11 +106,8 @@ pub fn suggest_name(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
     }
     let head: String = text.chars().take(2).collect();
     let pattern = format!("\\b{head}[[:alnum:]_]*");
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(root)
-        .args(["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern]);
+    let grep = ["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern];
+    let mut command = git::command(root, &grep, LOCAL_TIMEOUT).ok()?;
     let limit = (length / 4).max(1);
     let mut words = HashSet::new();
     read_while_fresh(&mut command, stale, |output| {
