@@ -260,9 +260,18 @@ mod tests {
             }
         }
 
-        // Время правки раньше начала отсчёта системы или нечитаемый каталог отпечатка не дают.
+        // Путь к самой глубокой папке длиннее предела системы, поэтому отпечатка у `closed` нет.
         let dir = TempDir::new("undo-unmarked");
-        fs::create_dir(dir.join("closed")).unwrap();
+        let deep_path = |root: &str| {
+            let mut path = dir.join(root);
+            path.extend(std::iter::repeat_n("папка".repeat(20), 15));
+
+            path
+        };
+        fs::create_dir_all(deep_path("closed")).unwrap();
+        fs::create_dir_all(deep_path("rest")).unwrap();
+        fs::rename(dir.join("rest"), deep_path("closed").join("rest")).unwrap();
+        assert_eq!(fingerprint(&dir.join("closed")), None);
         let record = UndoRecord {
             what: "копирование".into(),
             steps: vec![UndoStep::Trash {

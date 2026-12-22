@@ -509,7 +509,13 @@ mod tests {
         fs::write(&archive, "не архив").unwrap();
         let error = |format| unpack(&archive, format, &programs.join("out")).unwrap_err();
         assert_eq!(error(Format::SevenZ), "архив повреждён");
-        assert!(error(Format::Rar).contains("(пакет unrar)"));
+        let package = "(пакет unrar)";
+        assert!(error(Format::Rar).contains(package));
+        // Программа есть, но не запускается: пакет ставить незачем.
+        let broken = PathBuf::from(std::env::var_os("PATH").unwrap()).join("unrar");
+        fs::write(&broken, "#!/нет/оболочки\n").unwrap();
+        crate::platform::set_mode(&broken, 0o755).unwrap();
+        assert!(!error(Format::Rar).contains(package));
     }
 
     #[test]
