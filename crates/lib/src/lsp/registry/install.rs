@@ -3,17 +3,19 @@
 //! установки для проверки окружения.
 
 use std::{
+    collections::BTreeMap,
     env,
     ffi::{OsStr, OsString},
     fs,
-    path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 use super::{Install, ServerEntry};
-use crate::infra::process::call;
+use crate::infra::process::{call, quoted};
 use crate::lsp::Program;
+use crate::platform::environment;
 use crate::text::{self, Phrase, t};
 
 /// Сколько ждать каждого шага установки языкового сервера.
@@ -29,7 +31,7 @@ pub fn find_or_install(entry: &ServerEntry) -> Result<Program, String> {
     prepare(entry, &home, &data.join("servers"), &style)
 }
 
-/// `provide` с каталогом серверов `servers` и поиском программ `style`.
+/// `find_or_install` с каталогом серверов `servers` и поиском программ `style`.
 fn prepare(
     entry: &ServerEntry,
     home: &Path,
@@ -41,12 +43,17 @@ fn prepare(
     // Компонент rustup не виден по файлам: его прокси на месте и без него.
     let checked = matches!(entry.install, Install::Rustup(_));
     if ready().is_err() || checked {
-        // Языки одного сервера ставят его в один каталог: установки идут по одной, вторая
-        // находит готовый.
-        static INSTALLING: Mutex<()> = Mutex::new(());
-        let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+        // Языки одного сервера ставят его в один каталог: его установки идут по одной, вторая
+        // находит готовый. Разные серверы друг друга не ждут.
+        static INSTALLING: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+        let own = {
+            let mut installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+
+            Arc::clone(installing.entry(servers.join(&entry.name)).or_default())
+        };
+        let _installing = own.lock().unwrap_or_else(PoisonError::into_inner);
         if ready().is_err() || checked {
-            install(&entry.install, &dir, style).map_err(|why| {
+            install(&entry.install, servers, &dir, style).map_err(|why| {
                 Phrase::ServerNotInstalled {
                     name: &entry.name,
                     why: &why,
@@ -59,21 +66,74 @@ fn prepare(
     ready()
 }
 
-/// Ставит сервер способом `install` в каталог `dir`.
+/// Запускает шаг установки; отказ - последней строкой вывода.
+fn run(program: &Path, arguments: &[&OsStr]) -> Result<String, String> {
+    call(program, arguments, None, None, SERVER_INSTALL_STEP_TIMEOUT)
+        .map_err(|output| last_line(&output))
+}
+
+fn required_program(
+    name: &str,
+    style: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    style(name).ok_or_else(|| Phrase::ServerNeeds(&name).to_string())
+}
+
+/// Ставит сервер способом `install`; свои файлы он получает в каталоге `dir` каталога серверов
+/// `servers`. Ставится он рядом и встаёт на место целиком: оборванная установка не похожа на
+/// готовый сервер.
 fn install(
+    install: &Install,
+    servers: &Path,
+    dir: &Path,
+    style: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<(), String> {
+    match install {
+        Install::Nothing | Install::Package(_) => return Ok(()),
+        Install::Rustup(component) => return add_component(component, style),
+        Install::Download { .. } | Install::Npm(_) | Install::Cargo(_) => {}
+    }
+    // Прежний каталог удаляется: он обязан лежать внутри каталога серверов.
+    let mut inside = dir
+        .strip_prefix(servers)
+        .into_iter()
+        .flat_map(Path::components);
+    let name = (dir.file_name())
+        .filter(|_| inside.all(|part| matches!(part, Component::Normal(_))))
+        .filter(|_| {
+            dir.strip_prefix(servers)
+                .is_ok_and(|inside| inside != Path::new(""))
+        })
+        .ok_or_else(|| Phrase::BadServerFolder(&dir.display()).to_string())?;
+    let mut unfinished = OsString::from(".");
+    unfinished.push(name);
+    unfinished.push(format!(".{}.pepe-install", std::process::id()));
+    let unfinished = dir.with_file_name(unfinished);
+    let installed = install_files(install, &unfinished, style).and_then(|()| {
+        fs::rename(&unfinished, dir)
+            .or_else(|_| {
+                fs::remove_dir_all(dir)?;
+                fs::rename(&unfinished, dir)
+            })
+            .map_err(|error| error.to_string())
+    });
+    if installed.is_err() {
+        let _ = fs::remove_dir_all(&unfinished);
+    }
+
+    installed
+}
+
+/// Скачивает или собирает файлы сервера в новый каталог `dir`.
+fn install_files(
     install: &Install,
     dir: &Path,
     style: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Result<(), String> {
-    let required_program =
-        |name: &str| style(name).ok_or_else(|| Phrase::ServerNeeds(&name).to_string());
-    let run = |program: &Path, arguments: &[&OsStr]| {
-        call(program, arguments, None, None, SERVER_INSTALL_STEP_TIMEOUT)
-            .map_err(|output| last_line(&output))
-    };
+    let required_program = |name: &str| required_program(name, style);
     let made = |dir: &Path| fs::create_dir_all(dir).map_err(|error| error.to_string());
     match install {
-        Install::Nothing | Install::Package(_) => Ok(()),
+        Install::Nothing | Install::Package(_) | Install::Rustup(_) => Ok(()),
         Install::Download { builds, .. } => {
             let system = crate::platform::SYSTEM;
             let build = (builds.iter())
@@ -82,41 +142,34 @@ fn install(
             let (curl, tar) = (required_program("curl")?, required_program("tar")?);
             made(dir)?;
             let archive = dir.join("server.tar.gz");
-            let fetched = run(
-                &curl,
-                &[
-                    "-sfL".as_ref(),
-                    "-m".as_ref(),
-                    "300".as_ref(),
-                    "-o".as_ref(),
-                    archive.as_ref(),
-                    build.url.as_ref(),
-                ],
-            )
-            .and_then(|_| {
-                match crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT)?
-                    == build.sha256
-                {
-                    true => Ok(()),
-                    false => Err(t(text::UiText::ChecksumMismatch).into()),
-                }
-            })
-            .and_then(|()| {
-                let unpack = [
-                    "xzf".as_ref(),
-                    archive.as_ref(),
-                    "-C".as_ref(),
-                    dir.as_ref(),
-                ];
-                run(&tar, &unpack).map(drop)
-            });
-            let _ = fs::remove_file(&archive);
+            // Без хода скачивания, но с причиной отказа.
+            let download = [
+                "-sSfL".as_ref(),
+                "-m".as_ref(),
+                "300".as_ref(),
+                "-o".as_ref(),
+                archive.as_ref(),
+                build.url.as_ref(),
+            ];
+            run(&curl, &download).map_err(|why| Phrase::DownloadFailed(&why).to_string())?;
+            let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT)?;
+            if !sum.eq_ignore_ascii_case(&build.sha256) {
+                return Err(t(text::UiText::ChecksumMismatch).into());
+            }
+            let unpack = [
+                "xzf".as_ref(),
+                archive.as_ref(),
+                "-C".as_ref(),
+                dir.as_ref(),
+            ];
+            run(&tar, &unpack)?;
 
-            fetched
+            fs::remove_file(&archive).map_err(|error| error.to_string())
         }
         Install::Npm(packages) => {
             let node = required_program("node")?;
             let npm = required_program("npm")?;
+            made(dir)?;
             // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
             let bin = node.parent().unwrap_or(Path::new("/"));
             let path = env::var_os("PATH").unwrap_or_default();
@@ -139,6 +192,7 @@ fn install(
         }
         Install::Cargo(name) => {
             let cargo = required_program("cargo")?;
+            made(dir)?;
             let root: [&OsStr; 4] = [
                 "install".as_ref(),
                 "--root".as_ref(),
@@ -148,22 +202,24 @@ fn install(
 
             run(&cargo, &root).map(drop)
         }
-        Install::Rustup(component) => {
-            let rustup = required_program("rustup")?;
-            let listed = run(
-                &rustup,
-                &["component", "list", "--installed"].map(OsStr::new),
-            )?;
-            if listed
-                .lines()
-                .any(|line| line.trim().starts_with(component.as_str()))
-            {
-                return Ok(());
-            }
-
-            run(&rustup, &["component", "add", component].map(OsStr::new)).map(drop)
-        }
     }
+}
+
+/// Добавляет компонент rustup, если его нет.
+fn add_component(component: &str, style: &dyn Fn(&str) -> Option<PathBuf>) -> Result<(), String> {
+    let rustup = required_program("rustup", style)?;
+    let listed = run(
+        &rustup,
+        &["component", "list", "--installed"].map(OsStr::new),
+    )?;
+    if listed
+        .lines()
+        .any(|line| line.trim().starts_with(component))
+    {
+        return Ok(());
+    }
+
+    run(&rustup, &["component", "add", component].map(OsStr::new)).map(drop)
 }
 
 /// Последняя строка вывода неудавшейся установки: в ней причина.
@@ -176,11 +232,10 @@ fn last_line(output: &str) -> String {
 impl ServerEntry {
     /// Как поставить сервер руками: команда для терминала. `servers` - каталог серверов.
     pub fn install_command(&self, servers: &Path) -> String {
-        let place = self.dir(servers);
-        let place = place.display();
+        let place = quoted(&self.dir(servers).to_string_lossy());
         match &self.install {
             Install::Nothing => self.command.clone(),
-            Install::Package(package) => format!("sudo apt install {package}"),
+            Install::Package(package) => environment::apt(&quoted(package)),
             Install::Download { builds, .. } => {
                 let system = crate::platform::SYSTEM;
                 let Some(build) = builds
@@ -189,18 +244,29 @@ impl ServerEntry {
                 else {
                     return t(text::UiText::NoBuildForSystem).into();
                 };
-                let (url, sum) = (&build.url, &build.sha256);
 
-                format!(
-                    "mkdir -p {place} && cd {place} && curl -sfLo p.tar.gz {url} && \
-                     echo '{sum}  p.tar.gz' | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
-                )
+                Phrase::InstallArchive {
+                    place: &place,
+                    url: &quoted(&build.url),
+                    sum: &quoted(&format!("{}  p.tar.gz", build.sha256)),
+                }
+                .to_string()
             }
             Install::Npm(packages) => {
-                format!("npm install --prefix {place} {}", packages.join(" "))
+                let packages: Vec<String> = packages.iter().map(|name| quoted(name)).collect();
+
+                Phrase::InstallNpm {
+                    place: &place,
+                    packages: &packages.join(" "),
+                }
+                .to_string()
             }
-            Install::Cargo(name) => format!("cargo install --root {place} {name}"),
-            Install::Rustup(component) => format!("rustup component add {component}"),
+            Install::Cargo(name) => Phrase::InstallCargo {
+                place: &place,
+                name: &quoted(name),
+            }
+            .to_string(),
+            Install::Rustup(component) => Phrase::InstallRustup(&quoted(component)).to_string(),
         }
     }
 }
@@ -293,6 +359,174 @@ mod tests {
             [binary.display().to_string(), "--stdio".into()]
         );
         assert!(!servers.join("own/1.0/server.tar.gz").exists());
+    }
+
+    /// Сборка под эту систему по адресу `url`.
+    fn download(url: &str, sha256: &str) -> Install {
+        Install::Download {
+            version: "1.0".into(),
+            builds: vec![Build {
+                system: crate::platform::SYSTEM.unwrap().into(),
+                url: url.into(),
+                sha256: sha256.into(),
+            }],
+        }
+    }
+
+    /// Архив `own.tar.gz` каталога `place` с сервером `own-lsp`: его адрес и SHA-256.
+    fn packed(place: &Path) -> (String, String) {
+        fake(place, "own-lsp", "true");
+        let archive = place.join("own.tar.gz");
+        let pack = ["czf".as_ref(), archive.as_os_str(), "-C".as_ref()];
+        let pack = [&pack[..], &[place.as_os_str(), "own-lsp".as_ref()]].concat();
+        call("tar", &pack, None, None, SERVER_INSTALL_STEP_TIMEOUT).unwrap();
+        let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT).unwrap();
+
+        (format!("file://{}", archive.display()), sum)
+    }
+
+    /// Программа, убитая посреди записи, не оставляет сервера, похожего на готовый; следующая
+    /// установка доводит дело до конца. Дважды: каталог сервера бывает и занят.
+    #[test]
+    fn interrupted_install_is_not_a_ready_server() {
+        let (place, style) = bench("interrupted");
+        let (url, sum) = packed(&place);
+        let bin = place.join("bin");
+        let died = place.join("died");
+        let once = format!("[ -e {0} ] || {{ touch {0}; mkdir -p", died.display());
+        let real = crate::infra::process::tool("tar", Path::new("/nonexistent")).unwrap();
+        let tar = format!(
+            "{once} \"$4\"; echo half > \"$4/own-lsp\"; kill -9 $$; }}; exec {} \"$@\"",
+            real.display()
+        );
+        fake(&bin, "tar", &tar);
+        fake(&bin, "node", "true");
+        let npm = format!(
+            "while [ \"$1\" != --prefix ]; do shift; done; {once} \"$2\"; \
+             echo half > \"$2/own-lsp\"; kill -9 $$; }}; echo whole > \"$2/own-lsp\""
+        );
+        fake(&bin, "npm", &npm);
+        for (install, folder) in [
+            (download(&url, &sum), "own/1.0"),
+            (Install::Npm(vec!["own".into()]), "own"),
+        ] {
+            let _ = fs::remove_file(&died);
+            let own = entry("{dir}/own-lsp", install);
+            let servers = place.join("servers");
+            assert!(prepare(&own, &place, &servers, &style).is_err());
+            let binary = servers.join(folder).join("own-lsp");
+            assert!(!binary.exists());
+            fs::create_dir_all(binary.parent().unwrap().join("прежнее")).unwrap();
+            prepare(&own, &place, &servers, &style).unwrap();
+            assert_ne!(fs::read_to_string(&binary).unwrap(), "half\n");
+            let around = fs::read_dir(binary.parent().unwrap().parent().unwrap()).unwrap();
+            assert_eq!(around.count(), 1);
+        }
+    }
+
+    /// Имя сервера из настроек не уводит удаление прежнего каталога из каталога серверов.
+    #[test]
+    fn folder_outside_the_servers_is_not_replaced() {
+        let (place, style) = bench("outside");
+        fake(&place.join("bin"), "cargo", "true");
+        fs::write(place.join("kept"), "").unwrap();
+        for name in ["..", ".", "../x"] {
+            let mut own = entry("{dir}/own-lsp", Install::Cargo("own".into()));
+            own.name = name.into();
+            assert!(prepare(&own, &place, &place.join("servers"), &style).is_err());
+        }
+        assert!(place.join("kept").exists());
+    }
+
+    #[test]
+    fn failed_download_tells_the_reason() {
+        let (place, style) = bench("refused");
+        let absent = format!("file://{}", place.join("absent.tar.gz").display());
+        let own = entry("{dir}/own-lsp", download(&absent, "00"));
+        let failed = prepare(&own, &place, &place.join("servers"), &style).unwrap_err();
+        assert!(failed.contains("curl: (37)"), "{failed}");
+        assert!(
+            failed.contains(&Phrase::DownloadFailed(&"").to_string()),
+            "{failed}"
+        );
+    }
+
+    #[test]
+    fn checksum_is_compared_in_any_letter_case() {
+        let (place, style) = bench("checksum");
+        let (url, sum) = packed(&place);
+        let own = entry("{dir}/own-lsp", download(&url, &sum.to_uppercase()));
+        prepare(&own, &place, &place.join("servers"), &style).unwrap();
+    }
+
+    /// Пока ставится один сервер, компонент rustup другого проверяется без ожидания.
+    #[test]
+    fn install_of_one_server_does_not_hold_another() {
+        let (place, _) = bench("parallel");
+        let bin = place.join("bin");
+        let (started, finish) = (place.join("started"), place.join("finish"));
+        let slow = format!(
+            "touch {}; while [ ! -e {} ]; do sleep 0.05; done",
+            started.display(),
+            finish.display()
+        );
+        fake(&bin, "cargo", &slow);
+        fake(&bin, "rustup", "echo own-analyzer");
+        fake(&bin, "own-analyzer", "true");
+        let mut slow = entry("{dir}/slow", Install::Cargo("slow".into()));
+        slow.name = "slow".into();
+        let quick = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
+        let servers = place.join("servers");
+        let (done, ready) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| prepare(&slow, &place, &servers, &|name| tool_in(&bin, name)));
+            while !started.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            scope.spawn(|| {
+                let found = prepare(&quick, &place, &servers, &|name| tool_in(&bin, name));
+                let _ = done.send(found.is_ok());
+            });
+            let found = ready.recv_timeout(Duration::from_secs(5));
+            fs::write(&finish, "").unwrap();
+            assert_eq!(found, Ok(true));
+        });
+    }
+
+    /// Программа `name` в каталоге `bin`.
+    fn tool_in(bin: &Path, name: &str) -> Option<PathBuf> {
+        Some(bin.join(name)).filter(|file| file.is_file())
+    }
+
+    /// Команда установки исполняется оболочкой как есть: пробел в пути и знаки в адресе.
+    #[test]
+    fn install_command_runs_with_spaces_and_signs() {
+        let (place, _) = bench("команда с пробелом");
+        let (_, sum) = packed(&place);
+        let odd = place.join("own.tar.gz?a=1&b='2'");
+        fs::rename(place.join("own.tar.gz"), &odd).unwrap();
+        fake(&place.join("bin"), "curl", "cp \"$3\" \"$2\"");
+        let own = entry("{dir}/own-lsp", download(&odd.to_string_lossy(), &sum));
+        let servers = place.join("servers");
+        let command = own.install_command(&servers);
+        let command = format!(
+            "PATH={}:$PATH; {command}",
+            quoted(&place.join("bin").to_string_lossy())
+        );
+        call(
+            "sh",
+            &["-c", &command],
+            None,
+            None,
+            SERVER_INSTALL_STEP_TIMEOUT,
+        )
+        .unwrap();
+        assert!(servers.join("own/1.0/own-lsp").is_file());
+        let npm = entry("x", Install::Npm(vec!["a@^1".into()]));
+        assert_eq!(
+            npm.install_command(Path::new("/мой d")),
+            "npm install --prefix '/мой d/own' 'a@^1'"
+        );
     }
 
     #[test]

@@ -68,7 +68,7 @@ pub fn program(name: &str) -> Option<&'static str> {
 
 /// Команда установки системного пакета `package`.
 pub fn apt(package: &str) -> String {
-    format!("sudo apt install {package}")
+    Phrase::InstallPackage(&package).to_string()
 }
 
 /// Собирает, что нужно редактору и что из этого есть. `claude` - команда чата из настроек,

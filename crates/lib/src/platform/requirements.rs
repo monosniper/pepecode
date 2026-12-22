@@ -223,7 +223,7 @@ pub fn install(missing: Installable) -> InstallResult {
                 let words = words.map(OsString::from);
                 std::iter::once(pkexec.into()).chain(words).collect()
             });
-            (command, format!("sudo apt install {package}"))
+            (command, environment::apt(package))
         }
         Installable::Grammar(_) => {
             let command = (tool("python3").zip(grammars_script()))
