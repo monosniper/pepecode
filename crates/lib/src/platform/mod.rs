@@ -53,7 +53,7 @@ pub use system::{
     open_in_place, os_str, os_string, own_group, owner_only, sha256, state, symlink, uuid,
 };
 #[cfg(feature = "tests")]
-pub use system::{mode, set_mode, socket};
+pub use system::{mode, permissions_are_enforced, set_mode, socket};
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]
