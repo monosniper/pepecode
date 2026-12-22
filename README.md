@@ -59,7 +59,7 @@ cargo run -p pepe-arch
 python3 tools/texts.py .
 ```
 
-Тесты редактора - сценарии сырым вводом, записи `replay/` и таблица клавиш против принятых итогов (принять нынешнее поведение - `PEPE_ACCEPT=1`), поломки `crates/pepe/mut/` (`crates/pepe/mut.sh`). `pepe-arch` - границы компонентов, `tools/texts.py` - строки интерфейса только в `crates/ui/src/text/`.
+Тесты редактора - сценарии сырым вводом, записи `replay/` и таблица клавиш против принятых итогов (принять нынешнее поведение - `PEPE_ACCEPT=1`), мутации `crates/pepe/mut/` (`crates/pepe/mut.sh`). `pepe-arch` - границы компонентов, `tools/texts.py` - строки интерфейса только в `crates/ui/src/text/`.
 
 ## Горячие клавиши
 
