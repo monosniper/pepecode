@@ -487,6 +487,8 @@ fn menu_of_the_text_goes_by_its_state() {
         let common_items = [
             (KeyAction::GitBlame, false),
             (KeyAction::EditPaste, false),
+            (KeyAction::EditMoveLineUp, false),
+            (KeyAction::EditMoveLineDown, false),
             (KeyAction::CaretSelectNext, false),
             (KeyAction::CaretSelectEvery, false),
         ];

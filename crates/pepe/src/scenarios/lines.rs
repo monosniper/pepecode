@@ -1,4 +1,4 @@
-//! Сценарии правки строк целиком: комментарий.
+//! Сценарии правки строк целиком: комментарий и перенос.
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
@@ -13,6 +13,7 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::input::Button,
+    texts::{msg::TextsMsg, view::Viewport},
 };
 
 const CODE: &str = "fn a() {\n    b();\n\n\tc();\n}\n";
@@ -111,5 +112,99 @@ fn text_under_a_question_is_not_commented() {
         h.key("Ctrl+Slash");
         assert_eq!(h.text("a.rs"), "xa\n");
         assert_eq!(h.notice().unwrap().0, t(UiText::EditNotEditable));
+    });
+}
+
+#[test]
+fn arrow_with_alt_moves_the_line_and_the_caret() {
+    in_both_orders(&[("a.txt", "раз\nдва\nтри")], |h| {
+        h.open("a.txt", false);
+        h.key("End");
+        h.key("Alt+Up");
+        assert!(!h.dirty("a.txt"), "первой строке выше некуда");
+        h.key("Alt+Down");
+        assert_eq!(h.text("a.txt"), "два\nраз\nтри");
+        assert_eq!(carets_text(h, "a.txt"), "1:3");
+        // Удержанная клавиша ведёт строку дальше, до последней.
+        h.repeat("Alt+Down");
+        h.repeat("Alt+Down");
+        assert_eq!(h.text("a.txt"), "два\nтри\nраз");
+        assert_eq!(carets_text(h, "a.txt"), "2:3");
+        h.key("Ctrl+Z");
+        assert_eq!(
+            h.text("a.txt"),
+            "два\nраз\nтри",
+            "перенос - один шаг отмены"
+        );
+        assert_eq!(carets_text(h, "a.txt"), "1:3");
+        choose_in_menu(h, "a.txt", 1, KeyAction::EditMoveLineUp);
+        assert_eq!(
+            (h.text("a.txt"), h.dirty("a.txt")),
+            ("раз\nдва\nтри".into(), false)
+        );
+        choose_in_menu(h, "a.txt", 0, KeyAction::EditMoveLineDown);
+        assert_eq!(h.text("a.txt"), "два\nраз\nтри");
+        // С Shift стрелка выделяет, а не переносит.
+        h.key("Alt+Shift+Down");
+        assert_eq!(h.text("a.txt"), "два\nраз\nтри");
+        assert_eq!(carets_text(h, "a.txt"), "2:0-1:0");
+    });
+}
+
+#[test]
+fn selected_lines_and_every_caret_move_in_one_step() {
+    in_both_orders(&[("a.txt", "a\nb\nc\nd\ne\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        h.key("Alt+Down");
+        assert_eq!(h.text("a.txt"), "c\na\nb\nd\ne\n");
+        assert_eq!(carets_text(h, "a.txt"), "3:0-1:0");
+        h.key("Esc");
+        h.key("Ctrl+Home");
+        h.key("Ctrl+Alt+Down");
+        h.key("Alt+Down");
+        assert_eq!(h.text("a.txt"), "b\nc\na\nd\ne\n");
+        assert_eq!(carets_text(h, "a.txt"), "1:0 2:0");
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("a.txt"), "c\na\nb\nd\ne\n");
+        assert_eq!(carets_text(h, "a.txt"), "0:0 1:0");
+    });
+}
+
+#[test]
+fn folded_lines_move_folded_and_are_passed_whole() {
+    let code = "fn a() {\n    b();\n}\nfn c() {\n    d();\n}\n";
+    in_both_orders(&[("a.rs", code)], |h| {
+        h.open("a.rs", false);
+        h.settle();
+        for head in [0, 3] {
+            let (path, last) = (h.path("a.rs"), head + 2);
+            h.exec.send(TextsMsg::Fold { path, head, last });
+        }
+        let row_count = |h: &Harness| h.see::<Viewport>(&h.path("a.rs")).unwrap().rows.len();
+        assert_eq!(row_count(h), 3);
+        h.key("Alt+Down");
+        assert_eq!(
+            h.text("a.rs"),
+            "fn c() {\n    d();\n}\nfn a() {\n    b();\n}\n"
+        );
+        assert_eq!(carets_text(h, "a.rs"), "3:0");
+        assert_eq!(row_count(h), 3, "обе свёртки остались");
+        h.settle();
+        assert_eq!(row_count(h), 3);
+        h.key("Alt+Up");
+        assert_eq!((h.text("a.rs"), row_count(h)), (code.into(), 3));
+    });
+}
+
+#[test]
+fn text_under_a_question_keeps_its_lines_in_place() {
+    in_both_orders(&[("a.txt", "a\nb\n")], |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        delete_on_disk(h, "a.txt");
+        h.key("Alt+Down");
+        assert_eq!(h.text("a.txt"), "xa\nb\n");
     });
 }

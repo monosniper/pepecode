@@ -1,4 +1,4 @@
-## Правка строк целиком: комментарий.
+## Правка строк целиком: комментарий и перенос.
 
 # lines.01 знак комментария встаёт в начало строки
 @ ../../core/src/editor/lines.rs
@@ -55,3 +55,64 @@
 @ ../../core/src/editor/lines.rs
 -            None => from_start.strip_prefix(marks.open),
 +            None => from_start.strip_prefix(marks.open).filter(|_| false),
+
+# lines.12 каждый курсор переносит свою строку отдельно
+@ ../../core/src/editor/lines.rs
+-        let blocks = merge_adjacent(blocks.collect());
++        let blocks: Vec<(usize, usize)> = blocks.collect();
+@ ../../core/src/editor/lines.rs
+-        merge_adjacent(lines)
++        lines
+
+# lines.13 перенос отменяется в два шага
+@ ../../core/src/editor/lines.rs
+         });
+         self.set_carets(carets.collect());
+-        self.join_edits(undo_len_before, &old_carets);
++        self.join_edits(self.undo.len(), &old_carets);
+
+# lines.14 из свёрнутого блока переносится одна видимая строка
+@ ../../core/src/editor/lines.rs
+-            (first, fold.map_or(last, |fold| fold.last))
++            (first, fold.map_or(last, |fold| fold.head))
+
+# lines.15 перенос идёт внутрь соседнего свёрнутого блока
+@ ../../core/src/editor/lines.rs
+-        Some(fold.map_or((line, line), |fold| (fold.head, fold.last)))
++        Some(fold.map_or((line, line), |_| (line, line)))
+
+# lines.16 перенос разворачивает свёрнутое
+@ ../../core/src/editor/mod.rs
+-        if self.state() != old_state && shifts_folds {
++        if self.state() != old_state {
+
+# lines.17 последняя строка теряет перевод строки при переносе
+@ ../../core/src/editor/lines.rs
+-                text(lower_start..end) + &line_break,
++                text(lower_start..end),
+
+# lines.18 курсор остаётся на прежнем месте
+@ ../../core/src/editor/lines.rs
+-                let line = position.line.saturating_add_signed(offset);
++                let line = position.line.saturating_add_signed(offset * 0);
+
+# lines.19 подсказка параметров перехватывает перенос строки
+@ exec/input/keys.rs
+                         Some(
+                             KeyAction::CaretAddAbove
+                                 | KeyAction::CaretAddBelow
+-                                | KeyAction::EditMoveLineUp
+-                                | KeyAction::EditMoveLineDown
+
+# lines.20 переноса нет в меню
+@ texts/pointer.rs
+-            (KeyAction::EditMoveLineUp, true),
+-            (KeyAction::EditMoveLineDown, true),
+
+# lines.21 стрелка с Alt и Shift переносит строку, а не выделяет
+@ ../../lib/src/keymap/defaults.rs
+-    binding(CaretDownSelect, EDITOR, &[shift(Down)]),
++    binding(EditMoveLineDown, EDITOR, &[alt(Down)]), binding(CaretDownSelect, EDITOR, &[shift(Down)]),
+@ ../../lib/src/keymap/defaults.rs
+     binding(EditMoveLineUp, EDITOR, &[alt(Up)]),
+-    binding(EditMoveLineDown, EDITOR, &[alt(Down)]),

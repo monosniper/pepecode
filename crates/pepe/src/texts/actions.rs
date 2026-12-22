@@ -29,6 +29,8 @@ const ACTS: &[KeyAction] = &[
     KeyAction::EditDeleteWordRight,
     KeyAction::EditDuplicate,
     KeyAction::EditComment,
+    KeyAction::EditMoveLineUp,
+    KeyAction::EditMoveLineDown,
     KeyAction::EditUndo,
     KeyAction::EditRedo,
     KeyAction::EditSelectAll,

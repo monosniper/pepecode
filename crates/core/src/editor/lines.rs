@@ -1,4 +1,6 @@
-//! Правка строк целиком: комментарий.
+//! Правка строк целиком: комментарий и перенос.
+
+use std::ops::Range;
 
 use super::{Editor, carets::Caret};
 use crate::buffer::TextPosition;
@@ -146,6 +148,136 @@ impl Editor {
         self.join_edits(undo_len_before, &old_carets);
 
         true
+    }
+
+    /// См. `Command::MoveLines`.
+    pub(super) fn move_lines(&mut self, down: bool) -> bool {
+        // Свёртка, видимая строка которой переносится, едет целиком.
+        let blocks = self.line_blocks().into_iter().map(|(first, last)| {
+            let fold = self.folds.iter().find(|fold| fold.head == last);
+
+            (first, fold.map_or(last, |fold| fold.last))
+        });
+        let blocks = merge_adjacent(blocks.collect());
+        let (old_carets, undo_len_before) = (self.all_carets(), self.undo.len());
+        let offsets: Vec<isize> = (blocks.iter())
+            .map(|&block| {
+                let neighbour = self.neighbour(block, down);
+
+                neighbour.map_or(0, |neighbour| self.swap_blocks(block, neighbour))
+            })
+            .collect();
+        if self.undo.len() == undo_len_before {
+            return false;
+        }
+        self.folds.sort_unstable_by_key(|fold| fold.head);
+        let last_line = self.buffer.line_count() - 1;
+        let carets = old_carets.iter().map(|caret| {
+            let (first, _) = caret.lines();
+            let offset = offsets[blocks.partition_point(|block| block.0 <= first) - 1];
+
+            caret.moved(|position| {
+                let line = position.line.saturating_add_signed(offset);
+                match line > last_line {
+                    // Выделение кончалось в начале строки под блоком, а блок теперь последний.
+                    true => TextPosition {
+                        line: last_line,
+                        column: self.len(last_line),
+                    },
+                    false => TextPosition { line, ..position },
+                }
+            })
+        });
+        self.set_carets(carets.collect());
+        self.join_edits(undo_len_before, &old_carets);
+
+        true
+    }
+
+    /// Строка над блоком `block` или под ним, вместе со свёрнутыми под ней; `None` - блок у края
+    /// текста.
+    fn neighbour(&self, (first, last): (usize, usize), down: bool) -> Option<(usize, usize)> {
+        let line = match down {
+            true => Some(last + 1).filter(|&line| line < self.buffer.line_count())?,
+            false => first.checked_sub(1)?,
+        };
+        let fold = (self.folds.iter()).find(|fold| fold.head <= line && line <= fold.last);
+
+        Some(fold.map_or((line, line), |fold| (fold.head, fold.last)))
+    }
+
+    /// Меняет местами блоки строк `block` и соседний `neighbour` вместе со свёртками в них. Правится
+    /// только текст соседа, поэтому цвета и отметки блока остаются на своих строках. Возвращает
+    /// сдвиг `block`.
+    fn swap_blocks(&mut self, block: (usize, usize), neighbour: (usize, usize)) -> isize {
+        let down = neighbour.0 > block.0;
+        let (upper, lower) = match down {
+            true => (block, neighbour),
+            false => (neighbour, block),
+        };
+        let line_start = |line| self.buffer.text.line_to_char(line);
+        let (upper_start, lower_start) = (line_start(upper.0), line_start(lower.0));
+        let upper_end = line_start(upper.1) + self.len(upper.1);
+        let end = line_start(lower.1 + 1);
+        let text = |range: Range<usize>| self.buffer.text.slice(range).to_string();
+        // У последней строки текста нет перевода строки: он достаётся ей от той, что стояла выше.
+        let is_at_end = lower.1 + 1 == self.buffer.line_count();
+        let line_break = text(upper_end..lower_start);
+        let (removed, inserted, text) = match (down, is_at_end) {
+            (true, false) => (lower_start..end, upper_start, text(lower_start..end)),
+            (true, true) => (
+                upper_end..end,
+                upper_start,
+                text(lower_start..end) + &line_break,
+            ),
+            (false, false) => (
+                upper_start..lower_start,
+                end,
+                text(upper_start..lower_start),
+            ),
+            (false, true) => (
+                upper_start..lower_start,
+                end,
+                line_break + &text(upper_start..upper_end),
+            ),
+        };
+        // Первой идёт правка ближе к концу: место другой она не сдвигает.
+        if down {
+            self.remove_lines(removed.clone());
+        }
+        self.edit(
+            inserted..inserted,
+            &self.separate_line_breaks(text, inserted..inserted),
+            false,
+        );
+        if !down {
+            self.remove_lines(removed);
+        }
+        let block_len = (block.1 - block.0 + 1) as isize;
+        let neighbour_len = (neighbour.1 - neighbour.0 + 1) as isize;
+        let sign = if down { 1 } else { -1 };
+        let (block_offset, neighbour_offset) = (sign * neighbour_len, -sign * block_len);
+        for fold in &mut self.folds {
+            let offset = match fold.head {
+                head if (block.0..=block.1).contains(&head) => block_offset,
+                head if (neighbour.0..=neighbour.1).contains(&head) => neighbour_offset,
+                _ => continue,
+            };
+            fold.head = fold.head.saturating_add_signed(offset);
+            fold.last = fold.last.saturating_add_signed(offset);
+        }
+
+        block_offset
+    }
+
+    /// Убирает символы `range`. Одиночные `\r` и `\n` по краям остаются двумя переводами строки.
+    fn remove_lines(&mut self, range: Range<usize>) {
+        let rope = &self.buffer.text;
+        let is_joined = range.start > 0
+            && range.end < rope.len_chars()
+            && (rope.char(range.start - 1), rope.char(range.end)) == ('\r', '\n');
+
+        self.edit(range, if is_joined { "\n" } else { "" }, false);
     }
 }
 
@@ -319,5 +451,129 @@ mod tests {
         });
         assert!(!editor.apply(Command::ToggleComment(SLASHES)));
         assert!(!editor.is_dirty());
+    }
+
+    fn move_lines(editor: &mut Editor, down: bool) -> bool {
+        editor.apply(Command::MoveLines { down })
+    }
+
+    #[test]
+    fn line_moves_with_its_caret_and_stops_at_the_edges() {
+        let mut editor = Editor::new(buffer("move", "a\nbb\r\nc"));
+        place(&mut editor, 1, 2, false);
+        assert!(move_lines(&mut editor, true));
+        assert_eq!(text(&editor), "a\nc\r\nbb");
+        assert_eq!(carets(&editor), [((2, 2), (2, 2))]);
+        assert!(!move_lines(&mut editor, true));
+        assert!(move_lines(&mut editor, false));
+        assert!(move_lines(&mut editor, false));
+        assert_eq!(text(&editor), "bb\r\na\nc");
+        assert!(!move_lines(&mut editor, false));
+        for expected in ["a\nbb\r\nc", "a\nc\r\nbb", "a\nbb\r\nc"] {
+            editor.apply(Command::Undo);
+            assert_eq!(text(&editor), expected);
+        }
+        assert_eq!(carets(&editor), [((1, 2), (1, 2))]);
+        assert!(!editor.apply(Command::Undo));
+        editor.apply(Command::Redo);
+        assert_eq!(text(&editor), "a\nc\r\nbb");
+    }
+
+    #[test]
+    fn selected_lines_move_together_with_the_selection() {
+        let mut editor = Editor::new(buffer("move-block", "a\nb\nc\nd"));
+        // Строка, в начале которой кончается выделение, в блок не входит.
+        select(&mut editor, &[((2, 0), (0, 1))]);
+        move_lines(&mut editor, true);
+        assert_eq!(text(&editor), "c\na\nb\nd");
+        assert_eq!(carets(&editor), [((3, 0), (1, 1))]);
+        move_lines(&mut editor, true);
+        assert_eq!(text(&editor), "c\nd\na\nb");
+        assert_eq!(carets(&editor), [((3, 1), (2, 1))], "под блоком строк нет");
+        move_lines(&mut editor, false);
+        assert_eq!(text(&editor), "c\na\nb\nd");
+        assert_eq!(carets(&editor), [((2, 1), (1, 1))]);
+    }
+
+    #[test]
+    fn carets_on_neighbouring_lines_move_one_block() {
+        let mut editor = Editor::new(buffer("move-carets", "a\nbb\nc\nd\ne\nf"));
+        let caret = |line, column| ((line, column), (line, column));
+        select(
+            &mut editor,
+            &[caret(1, 0), caret(1, 2), caret(2, 1), caret(4, 0)],
+        );
+        move_lines(&mut editor, false);
+        assert_eq!(text(&editor), "bb\nc\na\ne\nd\nf");
+        let moved = [caret(0, 0), caret(0, 2), caret(1, 1), caret(3, 0)];
+        assert_eq!(carets(&editor), moved);
+        // Верхний блок стоит у края, нижний идёт дальше, пока не упрётся в него.
+        move_lines(&mut editor, false);
+        assert_eq!(text(&editor), "bb\nc\ne\na\nd\nf");
+        assert!(!move_lines(&mut editor, false));
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "bb\nc\na\ne\nd\nf");
+        assert_eq!(carets(&editor), moved);
+    }
+
+    #[test]
+    fn folded_blocks_move_and_are_passed_whole() {
+        let mut editor = Editor::new(buffer("move-folds", "0\n1\n2\n3\n4\n5\n6\n7\n8"));
+        editor.apply(Command::Fold(1, 2));
+        editor.apply(Command::Fold(4, 6));
+        editor.apply(Command::Fold(7, 8));
+        place(&mut editor, 1, 1, false);
+        move_lines(&mut editor, true);
+        assert_eq!(text(&editor), "0\n3\n1\n2\n4\n5\n6\n7\n8");
+        assert_eq!(editor.folds(), [(2, 3), (4, 6), (7, 8)]);
+        move_lines(&mut editor, true);
+        assert_eq!(text(&editor), "0\n3\n4\n5\n6\n1\n2\n7\n8");
+        assert_eq!(editor.folds(), [(2, 4), (5, 6), (7, 8)]);
+        assert_eq!(carets(&editor), [((5, 1), (5, 1))]);
+        move_lines(&mut editor, true);
+        assert_eq!(text(&editor), "0\n3\n4\n5\n6\n7\n8\n1\n2");
+        assert_eq!(editor.folds(), [(2, 4), (5, 6), (7, 8)]);
+        assert!(!move_lines(&mut editor, true));
+        move_lines(&mut editor, false);
+        move_lines(&mut editor, false);
+        assert_eq!(text(&editor), "0\n3\n1\n2\n4\n5\n6\n7\n8");
+        assert_eq!(editor.folds(), [(2, 3), (4, 6), (7, 8)]);
+        // Свёртка внутри выделения едет вместе с ним.
+        select(&mut editor, &[((1, 0), (4, 0))]);
+        move_lines(&mut editor, false);
+        assert_eq!(text(&editor), "3\n1\n2\n0\n4\n5\n6\n7\n8");
+        assert_eq!(editor.folds(), [(1, 2), (4, 6), (7, 8)]);
+    }
+
+    /// Строки меняются местами при любых переводах строк, и ни одна не пропадает.
+    #[test]
+    fn lines_survive_any_mix_of_line_breaks() {
+        let lines = |editor: &Editor| -> Vec<String> {
+            let buffer = editor.buffer();
+
+            (0..buffer.line_count())
+                .map(|line| buffer.line(line, 0..usize::MAX).into_owned())
+                .collect()
+        };
+        for number in 0..4usize.pow(5) {
+            let pieces = ["a", "b", "\r", "\n"];
+            let file: String = (0..5)
+                .map(|place| pieces[number / 4usize.pow(place) % 4])
+                .collect();
+            let mut editor = Editor::new(buffer("move-breaks", &file));
+            let initial_lines = lines(&editor);
+            for line in 1..initial_lines.len() {
+                for (from, to) in [(line, line - 1), (line - 1, line)] {
+                    place(&mut editor, from, 0, false);
+                    assert!(move_lines(&mut editor, to > from), "{file:?}");
+                    let mut expected = initial_lines.clone();
+                    expected.swap(from, to);
+                    assert_eq!(lines(&editor), expected, "{file:?} {from} {to}");
+                    assert_eq!(editor.caret_position(), at(to, 0), "{file:?}");
+                    editor.apply(Command::Undo);
+                    assert_eq!(text(&editor), file);
+                }
+            }
+        }
     }
 }

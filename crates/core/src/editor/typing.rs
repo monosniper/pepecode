@@ -244,9 +244,6 @@ impl Editor {
     /// Готовит `text` к вставке на место `range`: приводит переводы строк к принятому в файле, а на
     /// краях дополняет так, чтобы они не слились с одиночным соседним `\r` или `\n`.
     pub(super) fn normalize_line_breaks(&self, text: &str, range: Range<usize>) -> String {
-        let rope = &self.buffer.text;
-        let before = range.start.checked_sub(1).map(|index| rope.char(index));
-        let after = (range.end < rope.len_chars()).then(|| rope.char(range.end));
         let mut text = if text.contains('\r') {
             text.replace("\r\n", "\n").replace('\r', "\n")
         } else {
@@ -255,6 +252,16 @@ impl Editor {
         if self.buffer.line_break != "\n" {
             text = text.replace('\n', self.buffer.line_break);
         }
+
+        self.separate_line_breaks(text, range)
+    }
+
+    /// Дополняет вставляемый на место `range` текст так, чтобы `\r` и `\n` на его краях не слились
+    /// с одиночным соседним переводом строки.
+    pub(super) fn separate_line_breaks(&self, mut text: String, range: Range<usize>) -> String {
+        let rope = &self.buffer.text;
+        let before = range.start.checked_sub(1).map(|index| rope.char(index));
+        let after = (range.end < rope.len_chars()).then(|| rope.char(range.end));
         if text.starts_with('\n') && before == Some('\r') {
             text.insert(0, '\r');
         }

@@ -166,6 +166,9 @@ pub const DEFAULTS: &[Binding] = &[
     binding(CaretFileEndSelect, EDITOR, &[ctrl_shift(End)]),
     binding(CaretPageUpSelect, EDITOR, &[shift(PageUp)]),
     binding(CaretPageDownSelect, EDITOR, &[shift(PageDown)]),
+    // Ниже выделения с Shift: Alt+Shift+↑ выделяет строку, а не переносит её.
+    binding(EditMoveLineUp, EDITOR, &[alt(Up)]),
+    binding(EditMoveLineDown, EDITOR, &[alt(Down)]),
     binding(CaretSelectNext, EDITOR, &[alt(letter(b'J'))]),
     binding(CaretDropLast, EDITOR, &[alt_shift(letter(b'J'))]),
     binding(CaretSelectEvery, EDITOR, &[ctrl_alt_shift(letter(b'J'))]),

@@ -44,6 +44,8 @@ const EDIT_ACTIONS: &[KeyAction] = &[
     KeyAction::EditPaste,
     KeyAction::EditDuplicate,
     KeyAction::EditComment,
+    KeyAction::EditMoveLineUp,
+    KeyAction::EditMoveLineDown,
 ];
 
 /// Есть ли среди зажатых модификаторов такой, которого нет в сочетании действия: тогда нажатие его
@@ -239,13 +241,18 @@ impl KeyLookup<'_> {
             }
             Context::Question if ctrl => KeyMeaning::NotForContext,
             // Подсказка параметров берёт стрелки с любыми модификаторами, кроме сочетаний, которые
-            // добавляют курсоры.
+            // добавляют курсоры и переносят строки.
             Context::Signature => {
                 let signature_action = context_action().filter(|_| {
                     let caret = self.find(&self.context_chain(Context::Editor));
                     !matches!(
                         caret,
-                        Some(KeyAction::CaretAddAbove | KeyAction::CaretAddBelow)
+                        Some(
+                            KeyAction::CaretAddAbove
+                                | KeyAction::CaretAddBelow
+                                | KeyAction::EditMoveLineUp
+                                | KeyAction::EditMoveLineDown
+                        )
                     )
                 });
                 to_meaning(signature_action.or_else(|| self.find(&self.context_chain(context))))

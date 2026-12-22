@@ -342,7 +342,7 @@ Shift+Super+Right | курсоры: 1:5-1:4
 Ctrl+Shift+Super+Right | курсоры: 1:7-1:4
 Up | курсоры: 0:4
 Ctrl+Up | курсоры: 0:4
-Alt+Up | курсоры: 0:4
+Alt+Up | вкладки: a.txt*+; курсоры: 0:4; текст: "foo bar foo\nalpha beta\n    baz(1, 2);\n"
 Ctrl+Alt+Up | курсоры: 1:4 0:4
 Shift+Up | курсоры: 0:4-1:4
 Ctrl+Shift+Up | курсоры: 0:4-1:4
@@ -350,7 +350,7 @@ Alt+Shift+Up | курсоры: 0:4-1:4
 Ctrl+Alt+Shift+Up | курсоры: 1:4 0:4
 Super+Up | курсоры: 0:4
 Ctrl+Super+Up | курсоры: 0:4
-Alt+Super+Up | курсоры: 0:4
+Alt+Super+Up | вкладки: a.txt*+; курсоры: 0:4; текст: "foo bar foo\nalpha beta\n    baz(1, 2);\n"
 Ctrl+Alt+Super+Up | курсоры: 1:4 0:4
 Shift+Super+Up | курсоры: 0:4-1:4
 Ctrl+Shift+Super+Up | курсоры: 0:4-1:4
@@ -358,7 +358,7 @@ Alt+Shift+Super+Up | курсоры: 0:4-1:4
 Ctrl+Alt+Shift+Super+Up | курсоры: 1:4 0:4
 Down | курсоры: 2:4
 Ctrl+Down | курсоры: 2:4
-Alt+Down | курсоры: 2:4
+Alt+Down | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\n    baz(1, 2);\nfoo bar foo\n"
 Ctrl+Alt+Down | курсоры: 1:4 2:4
 Shift+Down | курсоры: 2:4-1:4
 Ctrl+Shift+Down | курсоры: 2:4-1:4
@@ -366,7 +366,7 @@ Alt+Shift+Down | курсоры: 2:4-1:4
 Ctrl+Alt+Shift+Down | курсоры: 1:4 2:4
 Super+Down | курсоры: 2:4
 Ctrl+Super+Down | курсоры: 2:4
-Alt+Super+Down | курсоры: 2:4
+Alt+Super+Down | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\n    baz(1, 2);\nfoo bar foo\n"
 Ctrl+Alt+Super+Down | курсоры: 1:4 2:4
 Shift+Super+Down | курсоры: 2:4-1:4
 Ctrl+Shift+Super+Down | курсоры: 2:4-1:4

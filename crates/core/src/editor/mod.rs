@@ -124,6 +124,12 @@ pub enum Command {
     /// Ставит знак комментария после отступа каждой непустой строки курсоров и выделений, а если
     /// закомментированы все - снимает его.
     ToggleComment(CommentMarks),
+    /// Меняет местами строки каждого курсора и выделения с соседней строкой: ниже при `down`, иначе
+    /// выше. Курсоры, выделения и свёртки едут со своими строками, свёрнутое переносится и
+    /// обходится целиком. Строки у края текста остаются на месте.
+    MoveLines {
+        down: bool,
+    },
     /// Удаляет строку курсора с переводом строки (последнюю - с переводом перед ней). Курсор встаёт
     /// в ту же колонку строки, которая оказалась на её месте. Удаляемый текст отдаёт `line_text`.
     CutLine,
@@ -167,6 +173,7 @@ impl Command {
                 | Command::Delete(_)
                 | Command::Duplicate
                 | Command::ToggleComment(_)
+                | Command::MoveLines { .. }
                 | Command::CutLine
                 | Command::InsertLine(_)
         )
@@ -396,6 +403,8 @@ impl Editor {
             command,
             Command::Undo | Command::Redo | Command::Replace(_) | Command::ReplaceElsewhere(_)
         );
+        // Перенос строк сам ведёт за ними свёртки.
+        let shifts_folds = !matches!(command, Command::MoveLines { .. });
         let (old_line_count, old_state) = (self.buffer.line_count(), self.state());
         let (old_caret_lines, old_caret_count) = (self.caret_lines(), self.other_carets.len());
         let (undo_len_before, was_typing) = (self.undo.len(), self.is_typing);
@@ -514,6 +523,7 @@ impl Editor {
                 editor.edit(editor.selected(), indent_unit, false)
             }),
             Command::Duplicate => self.for_each_caret(|editor, _| editor.duplicate()),
+            Command::MoveLines { down } => self.move_lines(down),
             Command::ToggleComment(marks) => self.toggle_comment(marks),
             Command::CutLine => {
                 self.keep_one_caret_per_line();
@@ -546,7 +556,7 @@ impl Editor {
         // заново.
         self.is_typing = is_typed_text && changed && !is_paired;
         self.trim_history();
-        if self.state() != old_state {
+        if self.state() != old_state && shifts_folds {
             // Правка сдвигает свёртки ниже себя и разворачивает те, которые задела. Команды из
             // `edits_anywhere` могли править где угодно, поэтому разворачивают всё.
             let (first_edited, last_edited) = (

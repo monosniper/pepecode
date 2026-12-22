@@ -544,6 +544,8 @@ impl Texts {
             (KeyAction::EditCopy, has_selection),
             (KeyAction::EditPaste, true),
             (KeyAction::EditComment, comment_marks(path).is_some()),
+            (KeyAction::EditMoveLineUp, true),
+            (KeyAction::EditMoveLineDown, true),
             (KeyAction::CaretSelectNext, true),
             (KeyAction::CaretSelectEvery, true),
             (KeyAction::CaretSingle, open_text.has_multiple_carets()),

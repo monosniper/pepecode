@@ -357,6 +357,8 @@ define_actions!(
     EditSelectAll "edit.select_all" Edit,
     EditDuplicate "edit.duplicate" Text,
     EditComment "edit.comment" Text,
+    EditMoveLineUp "edit.move_line_up" Text,
+    EditMoveLineDown "edit.move_line_down" Text,
     EditNewline "edit.newline" Text,
     EditIndent "edit.indent" Text,
     EditUnindent "edit.unindent" Text,

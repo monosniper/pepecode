@@ -35,6 +35,8 @@ pub fn edit(action: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::C
         KeyAction::EditDeleteWordLeft => Some(Command::Delete(Motion::WordLeft)),
         KeyAction::EditDeleteWordRight => Some(Command::Delete(Motion::WordRight)),
         KeyAction::EditDuplicate => Some(Command::Duplicate),
+        KeyAction::EditMoveLineUp => Some(Command::MoveLines { down: false }),
+        KeyAction::EditMoveLineDown => Some(Command::MoveLines { down: true }),
         KeyAction::EditUndo => Some(Command::Undo),
         KeyAction::EditRedo => Some(Command::Redo),
         KeyAction::EditSelectAll => Some(Command::SelectAll),
