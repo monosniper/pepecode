@@ -1,4 +1,5 @@
-//! Раскладка документа по строкам: перенос слов, таблицы, места картинок.
+//! Раскладывает документ Markdown по строкам: переносит слова, ставит таблицы и отводит места
+//! картинкам.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use crate::{
     markdown::{Block, BlockKind, CELL, Image, Run, Style},
 };
 
-/// Начертание куска вида `style` в блоке вида `kind`.
+/// Начертание куска стиля `style` в блоке вида `kind`.
 fn face_of(kind: &BlockKind, style: Style) -> Face {
     match kind {
         BlockKind::Heading(1) => Face::Heading1,
@@ -34,7 +35,7 @@ fn face_of(kind: &BlockKind, style: Style) -> Face {
 }
 
 impl Painter<'_> {
-    /// Блоки `blocks`, разложенные по строкам документа шириной `width` пикселей.
+    /// Раскладывает блоки `blocks` по строкам документа шириной `width` пикселей.
     pub fn markdown_layout(&self, blocks: &Arc<Vec<Block>>, width: usize) -> Document {
         let scale = self.style.scale.ui;
         let width = width as f32;
@@ -47,33 +48,33 @@ impl Painter<'_> {
         let mut index = 0;
         while index < blocks.len() {
             let block = &blocks[index];
-            let quote = block.quoted as f32 * QUOTE * scale;
-            let start = left + quote;
+            let quote_indent = block.quoted as f32 * QUOTE * scale;
+            let block_left = left + quote_indent;
             if matches!(block.kind, BlockKind::Heading(_)) && index > 0 {
                 top += BEFORE_HEADING * scale;
             }
             match &block.kind {
                 BlockKind::Row(_) => {
-                    let rows = blocks[index..]
+                    let row_count = blocks[index..]
                         .iter()
                         .take_while(|block| matches!(block.kind, BlockKind::Row(_)))
                         .count();
-                    let rows = (&blocks[index..index + rows], index);
-                    top = self.markdown_table(&mut document, rows, (start, right), top);
+                    let rows = (&blocks[index..index + row_count], index);
+                    top = self.markdown_table(&mut document, rows, (block_left, right), top);
                     index += rows.0.len();
                     top += GAP * scale;
                     continue;
                 }
                 BlockKind::Code => {
-                    let (above, side) = (PRE_PAD.0 * scale, PRE_PAD.1 * scale);
-                    let line = self.line_of(Face::Mono);
+                    let (padding_y, padding_x) = (PRE_PAD.0 * scale, PRE_PAD.1 * scale);
+                    let line_height = self.line_of(Face::Mono);
                     let text: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-                    let first = top;
-                    top += above;
-                    for code in text.trim_end_matches('\n').split('\n') {
+                    let block_top = top;
+                    top += padding_y;
+                    for code_line in text.trim_end_matches('\n').split('\n') {
                         document.lines.push(Line {
-                            pieces: vec![TextRun {
-                                text: code.to_owned(),
+                            runs: vec![TextRun {
+                                text: code_line.to_owned(),
                                 face: Face::Mono,
                                 style: Style::default(),
                                 x: 0.0,
@@ -81,54 +82,65 @@ impl Painter<'_> {
                                 cell: false,
                                 url: None,
                             }],
-                            left: start + side,
+                            left: block_left + padding_x,
                             top,
-                            height: line,
+                            height: line_height,
                             quoted: block.quoted,
                             block: index,
                             start: 0,
                             separator: "\n",
                         });
-                        top += line;
+                        top += line_height;
                     }
-                    top += above;
-                    let plate = (BlockDecoration::Pre, start, right, first, top - first);
-                    document.plates.push(plate);
+                    top += padding_y;
+                    let decoration = (
+                        BlockDecoration::Pre,
+                        block_left,
+                        right,
+                        block_top,
+                        top - block_top,
+                    );
+                    document.decorations.push(decoration);
                 }
                 BlockKind::Image(image) => {
-                    let place = (block, index, &**image);
-                    top += self.add_picture(&mut document, place, (start, right), top);
+                    let block_with_index = (block, index, &**image);
+                    top +=
+                        self.add_picture(&mut document, block_with_index, (block_left, right), top);
                 }
                 BlockKind::Rule => {
-                    let tall = RULE * scale;
-                    document
-                        .plates
-                        .push((BlockDecoration::Rule, start, right, top, tall));
-                    top += tall;
+                    let rule_height = RULE * scale;
+                    document.decorations.push((
+                        BlockDecoration::Rule,
+                        block_left,
+                        right,
+                        top,
+                        rule_height,
+                    ));
+                    top += rule_height;
                 }
                 kind => {
-                    let (indent, mark) = match kind {
-                        BlockKind::Item(depth, mark) => {
-                            ((*depth + 1) as f32 * ITEM * scale, Some(mark))
+                    let (item_indent, marker) = match kind {
+                        BlockKind::Item(depth, marker) => {
+                            ((*depth + 1) as f32 * ITEM * scale, Some(marker))
                         }
                         _ => (0.0, None),
                     };
-                    let line_left = start + indent;
-                    let room = (right - line_left).max(40.0 * scale);
+                    let line_left = block_left + item_indent;
+                    let max_width = (right - line_left).max(40.0 * scale);
                     let height = self.line_of(face_of(kind, Style::default()));
-                    for (number, (mut pieces, joint)) in
-                        self.wrap(block, room).into_iter().enumerate()
+                    for (line_number, (mut runs, separator)) in
+                        self.wrap(block, max_width).into_iter().enumerate()
                     {
-                        // Маркер пункта - перед первой строкой, в отступе пункта.
-                        if let (0, Some(mark)) = (number, mark) {
-                            let size = self.text_width(Face::Prose, mark);
-                            pieces.insert(
+                        // Маркер пункта ставится перед первой строкой, в отступе пункта.
+                        if let (0, Some(marker)) = (line_number, marker) {
+                            let marker_width = self.text_width(Face::Prose, marker);
+                            runs.insert(
                                 0,
                                 TextRun {
-                                    text: mark.clone(),
+                                    text: marker.clone(),
                                     face: Face::Prose,
                                     style: Style::default(),
-                                    x: -size - MARK_GAP * scale,
+                                    x: -marker_width - MARK_GAP * scale,
                                     is_list_marker: true,
                                     cell: false,
                                     url: None,
@@ -136,14 +148,14 @@ impl Painter<'_> {
                             );
                         }
                         document.lines.push(Line {
-                            pieces,
+                            runs,
                             left: line_left,
                             top,
                             height,
                             quoted: block.quoted,
                             block: index,
                             start: 0,
-                            separator: joint,
+                            separator,
                         });
                         top += height;
                     }
@@ -165,33 +177,34 @@ impl Painter<'_> {
             index += 1;
         }
         document.height = top - GAP * scale + PAD_BOTTOM * scale;
-        join(&mut document.lines, blocks);
+        set_separators(&mut document.lines, blocks);
 
         document
     }
 
-    /// Переносит куски блока по словам на строки не шире `room` пикселей; `\n` - жёсткий
-    /// перенос. Код в строке не рвётся. У строки - что стоит перед ней в скопированном тексте.
-    fn wrap(&self, block: &Block, room: f32) -> Vec<(Vec<TextRun>, &'static str)> {
-        let pad = 2.0 * CODE_PAD * self.style.scale.ui;
+    /// Переносит куски блока по словам на строки не шире `max_width` пикселей. `\n` начинает новую
+    /// строку всегда, а код в строке не рвётся. Вместе со строкой возвращается то, что ставится
+    /// перед ней при копировании.
+    fn wrap(&self, block: &Block, max_width: f32) -> Vec<(Vec<TextRun>, &'static str)> {
+        let code_padding = 2.0 * CODE_PAD * self.style.scale.ui;
         let mut lines: Vec<(Vec<TextRun>, &'static str)> = vec![(Vec::new(), "")];
         let mut x = 0.0;
         for run in &block.runs {
             let face = face_of(&block.kind, run.style);
-            let code = face == Face::ProseCode;
-            for (part, piece) in run.text.split('\n').enumerate() {
-                if part > 0 {
+            let is_code = face == Face::ProseCode;
+            for (line_index, line_text) in run.text.split('\n').enumerate() {
+                if line_index > 0 {
                     lines.push((Vec::new(), "\n"));
                     x = 0.0;
                 }
-                let words: Vec<&str> = match code {
-                    true => vec![piece],
-                    false => piece.split_inclusive(' ').collect(),
+                let words: Vec<&str> = match is_code {
+                    true => vec![line_text],
+                    false => line_text.split_inclusive(' ').collect(),
                 };
                 for word in words.into_iter().filter(|word| !word.is_empty()) {
-                    let extra = if code { pad } else { 0.0 };
-                    let size = self.text_width(face, word) + extra;
-                    if x + size > room && x > 0.0 {
+                    let word_padding = if is_code { code_padding } else { 0.0 };
+                    let word_width = self.text_width(face, word) + word_padding;
+                    if x + word_width > max_width && x > 0.0 {
                         lines.push((Vec::new(), ""));
                         x = 0.0;
                     }
@@ -201,7 +214,7 @@ impl Painter<'_> {
                             if last.face == face
                                 && last.style == run.style
                                 && last.url == run.url
-                                && !code =>
+                                && !is_code =>
                         {
                             last.text.push_str(word);
                         }
@@ -215,7 +228,7 @@ impl Painter<'_> {
                             url: run.url.clone(),
                         }),
                     }
-                    x += size;
+                    x += word_width;
                 }
             }
         }
@@ -223,24 +236,25 @@ impl Painter<'_> {
         lines
     }
 
-    /// Раскладывает строки таблицы `rows` (первая - блок `first`) между краями с верха `top`:
-    /// колонки по самой широкой ячейке. Возвращает низ таблицы.
+    /// Раскладывает строки таблицы `rows` между краями `left` и `right`, начиная с верха `top`.
+    /// Ширина колонки - по самой широкой ячейке. `first_block` - номер блока первой строки.
+    /// Возвращает низ таблицы.
     fn markdown_table(
         &self,
         document: &mut Document,
-        (rows, first): (&[Block], usize),
+        (rows, first_block): (&[Block], usize),
         (left, right): (f32, f32),
         mut top: f32,
     ) -> f32 {
         let scale = self.style.scale.ui;
-        let pad = CELL_PAD * scale;
+        let padding = CELL_PAD * scale;
         let cells: Vec<Vec<Vec<(&str, &Run)>>> = rows
             .iter()
             .map(|row| {
                 let mut cells = vec![Vec::new()];
                 for run in &row.runs {
-                    for (part, text) in run.text.split(CELL).enumerate() {
-                        if part > 0 {
+                    for (part_index, text) in run.text.split(CELL).enumerate() {
+                        if part_index > 0 {
                             cells.push(Vec::new());
                         }
                         if !text.is_empty() {
@@ -251,57 +265,57 @@ impl Painter<'_> {
                 cells
             })
             .collect();
-        let mut widths: Vec<f32> = Vec::new();
+        let mut column_widths: Vec<f32> = Vec::new();
         for (row, block) in cells.iter().zip(rows) {
             for (column, cell) in row.iter().enumerate() {
-                let size: f32 = cell
+                let cell_width: f32 = cell
                     .iter()
                     .map(|(text, run)| self.text_width(face_of(&block.kind, run.style), text))
                     .sum();
-                if widths.len() <= column {
-                    widths.push(0.0);
+                if column_widths.len() <= column {
+                    column_widths.push(0.0);
                 }
-                widths[column] = widths[column].max(size + 2.0 * pad);
+                column_widths[column] = column_widths[column].max(cell_width + 2.0 * padding);
             }
         }
-        let width = (widths.iter().sum::<f32>()).min(right - left);
+        let width = (column_widths.iter().sum::<f32>()).min(right - left);
         let height = ROW * scale;
-        for (number, (row, block)) in cells.iter().zip(rows).enumerate() {
-            let mut pieces = Vec::new();
-            let mut x = pad;
+        for (row_index, (row, block)) in cells.iter().zip(rows).enumerate() {
+            let mut runs = Vec::new();
+            let mut column_left = padding;
             for (column, cell) in row.iter().enumerate() {
-                let mut at = x;
-                for (part, (text, run)) in cell.iter().enumerate() {
+                let mut run_left = column_left;
+                for (part_index, (text, run)) in cell.iter().enumerate() {
                     let face = face_of(&block.kind, run.style);
-                    pieces.push(TextRun {
+                    runs.push(TextRun {
                         text: (*text).to_owned(),
                         face,
                         style: run.style,
-                        x: at,
+                        x: run_left,
                         is_list_marker: false,
-                        cell: column > 0 && part == 0,
+                        cell: column > 0 && part_index == 0,
                         url: run.url.clone(),
                     });
-                    at += self.text_width(face, text);
+                    run_left += self.text_width(face, text);
                 }
-                x += widths.get(column).copied().unwrap_or_default();
+                column_left += column_widths.get(column).copied().unwrap_or_default();
             }
-            let head = block.kind == BlockKind::Row(true);
-            let plate = (
-                BlockDecoration::Row { head },
+            let is_header = block.kind == BlockKind::Row(true);
+            let decoration = (
+                BlockDecoration::Row { head: is_header },
                 left,
                 left + width,
                 top,
                 height,
             );
-            document.plates.push(plate);
+            document.decorations.push(decoration);
             document.lines.push(Line {
-                pieces,
+                runs,
                 left,
                 top,
                 height,
                 quoted: block.quoted,
-                block: first + number,
+                block: first_block + row_index,
                 start: 0,
                 separator: "\n",
             });
@@ -311,7 +325,8 @@ impl Painter<'_> {
         top
     }
 
-    /// Кладёт место картинки блока номер `index` между краями с верхом `top`; отдаёт его высоту.
+    /// Отводит место картинке блока номер `index` между краями, начиная с верха `top`. Возвращает
+    /// высоту этого места.
     fn add_picture(
         &self,
         document: &mut Document,
@@ -320,54 +335,61 @@ impl Painter<'_> {
         top: f32,
     ) -> f32 {
         let scale = self.style.scale.ui;
-        let room = (right - left).max(1.0);
-        let (plate, width, tall) = match &image.raster {
-            Some(shown) => {
-                let natural = (
-                    shown.natural.0 as f32 * scale,
-                    shown.natural.1 as f32 * scale,
+        let max_width = (right - left).max(1.0);
+        let (decoration, width, height) = match &image.raster {
+            Some(raster) => {
+                let natural_size = (
+                    raster.natural.0 as f32 * scale,
+                    raster.natural.1 as f32 * scale,
                 );
-                let width = natural.0.min(room).round().max(1.0);
-                let tall = (natural.1 * width / natural.0.max(1.0)).round().max(1.0);
-                (BlockDecoration::Picture(index), width, tall)
+                let width = natural_size.0.min(max_width).round().max(1.0);
+                let height = (natural_size.1 * width / natural_size.0.max(1.0))
+                    .round()
+                    .max(1.0);
+                (BlockDecoration::Picture(index), width, height)
             }
             None => {
-                let text = self.text_width(Face::Prose, &caption(block, image));
-                let inner =
+                let text_width = self.text_width(Face::Prose, &caption(block, image));
+                let fixed_width =
                     Size::S16.width(scale) + (2.0 * PLACEHOLDER_PAD + PLACEHOLDER_GAP) * scale;
                 (
                     BlockDecoration::ImagePlaceholder(index),
-                    (inner + text).min(room),
+                    (fixed_width + text_width).min(max_width),
                     PLACEHOLDER_SIZE * scale,
                 )
             }
         };
-        document.plates.push((plate, left, left + width, top, tall));
+        document
+            .decorations
+            .push((decoration, left, left + width, top, height));
 
-        tall
+        height
     }
 }
 
-/// Начало строк в тексте их блока и что стоит перед первой строкой блока в скопированном
-/// тексте: следующий пункт и строка таблицы - с новой строки, прочие блоки - через пустую.
-fn join(lines: &mut [Line], blocks: &[Block]) {
-    let mut chars = 0;
+/// Записывает у каждой строки, с какого символа блока она начинается, а у первой строки блока - ещё
+/// и то, что ставится перед ней при копировании. Следующий пункт списка и строка таблицы начинаются
+/// с новой строки, остальные блоки отделяются пустой.
+fn set_separators(lines: &mut [Line], blocks: &[Block]) {
+    let mut char_count = 0;
     for index in 0..lines.len() {
         let block = lines[index].block;
         if index == 0 || lines[index - 1].block != block {
-            chars = 0;
-            let tight = (block.checked_sub(1).and_then(|before| blocks.get(before)))
-                .zip(blocks.get(block))
-                .is_some_and(|(before, now)| {
-                    matches!(
-                        (&before.kind, &now.kind),
-                        (BlockKind::Item(..), BlockKind::Item(..))
-                            | (BlockKind::Row(_), BlockKind::Row(_))
-                    )
-                });
-            lines[index].separator = if tight { "\n" } else { "\n\n" };
+            char_count = 0;
+            let is_tight = (block
+                .checked_sub(1)
+                .and_then(|previous| blocks.get(previous)))
+            .zip(blocks.get(block))
+            .is_some_and(|(previous, current)| {
+                matches!(
+                    (&previous.kind, &current.kind),
+                    (BlockKind::Item(..), BlockKind::Item(..))
+                        | (BlockKind::Row(_), BlockKind::Row(_))
+                )
+            });
+            lines[index].separator = if is_tight { "\n" } else { "\n\n" };
         }
-        lines[index].start = chars;
-        chars += lines[index].chars();
+        lines[index].start = char_count;
+        char_count += lines[index].char_count();
     }
 }

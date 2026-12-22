@@ -1,5 +1,6 @@
-//! Общие элементы интерфейса списком примитивов: поверхности, кнопки, клавиши, строки списков,
-//! поле ввода. Состояние - под указателем ли, выбрано ли - говорит владелец области.
+//! Общие элементы интерфейса, которые рисуются списком примитивов: поверхности, кнопки, клавиши,
+//! строки списков, поле ввода. Состояние каждого - под указателем ли он, выбран ли - передаёт
+//! владелец области.
 
 pub(crate) mod blame;
 pub(crate) mod branches;
@@ -74,7 +75,7 @@ pub use welcome::{WelcomeLayout, WelcomeSpot};
 
 use super::{DrawList, Face, Fonts, Icon, Item, Size, UiStyle};
 
-/// Куда рисуют, под какой вид и чем мерят.
+/// Чем рисуют элементы: список, в который складываются примитивы, стиль и шрифты.
 pub struct Painter<'a> {
     pub out: &'a mut DrawList,
     pub style: &'a UiStyle,
@@ -82,7 +83,7 @@ pub struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    /// Нарисованное `draw` - внутри `rect` этой области.
+    /// Рисует через `draw` внутри `rect` этой области.
     pub fn part(&mut self, rect: super::PixelRect, draw: impl FnOnce(&mut Painter)) {
         let (style, fonts) = (self.style, self.fonts);
         self.out
@@ -93,7 +94,7 @@ impl Painter<'_> {
         self.fonts.width(face, text, self.style.scale)
     }
 
-    /// Подпись `text` от точки `at`, верха строки начертания; возвращает её ширину.
+    /// Пишет текст `text` от точки `at`: это верх строки начертания. Возвращает ширину текста.
     pub fn write(&mut self, face: Face, text: &str, at: (f32, i32), color: u32) -> f32 {
         let line = self.fonts.lay(face, text, self.style.scale);
         self.out.text(&line, at, color);
@@ -101,8 +102,8 @@ impl Painter<'_> {
         line.width()
     }
 
-    /// Волна замечаний под текстом от края до края над нижним краем `bottom`: ошибка - красная,
-    /// предупреждение - жёлтая.
+    /// Рисует волну под текстом с замечанием, от края до края над нижним краем `bottom`: ошибку -
+    /// красным, предупреждение - жёлтым.
     pub fn wave(&mut self, edges: (f32, f32), bottom: i32, is_error: bool) {
         let theme = &self.style.theme;
         let color = if is_error { theme.error } else { theme.warning };
@@ -113,7 +114,7 @@ impl Painter<'_> {
         });
     }
 
-    /// Значок посередине полосы с верхом `top` и высотой `height`.
+    /// Рисует значок посередине полосы с верхом `top` и высотой `height`.
     pub fn icon(
         &mut self,
         icon: Icon,
@@ -125,22 +126,27 @@ impl Painter<'_> {
         self.out.icon(icon, size, at, color);
     }
 
-    /// Скруглённый прямоугольник цвета `fill` в кольце толщиной `ring` цвета `edge`.
+    /// Рисует скруглённый прямоугольник цвета `fill`, обведённый линией толщиной `border` и цвета
+    /// `border_color`.
     pub fn bordered_rect(
         &mut self,
         (left, right): (f32, f32),
         (top, height): (i32, usize),
-        (radius, ring): (f32, f32),
-        (edge, fill): (u32, u32),
+        (radius, border): (f32, f32),
+        (border_color, fill): (u32, u32),
     ) {
-        self.out.round((left, right), (top, height), radius, edge);
-        let inner = (top + ring as i32, height.saturating_sub(2 * ring as usize));
-        let radius = (radius - ring).max(0.0);
         self.out
-            .round((left + ring, right - ring), inner, radius, fill);
+            .round((left, right), (top, height), radius, border_color);
+        let inner_rows = (
+            top + border as i32,
+            height.saturating_sub(2 * border as usize),
+        );
+        let radius = (radius - border).max(0.0);
+        self.out
+            .round((left + border, right - border), inner_rows, radius, fill);
     }
 
-    /// Величина `size` при масштабе 1 в пикселях, дробная.
+    /// Пересчитывает размер при масштабе 1 в пиксели, не округляя.
     fn scaled(&self, size: f32) -> f32 {
         size * self.style.scale.ui
     }

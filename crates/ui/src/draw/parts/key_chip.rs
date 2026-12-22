@@ -1,25 +1,25 @@
-//! Плашка сочетания вкладки "Клавиши".
+//! Плашка с сочетанием клавиш на вкладке "Клавиши".
 
 use super::Painter;
 use crate::draw::{FILL_HOVER, Face, Icon, Rect, Size, canvas::blend};
 
-/// Плашка: подпись, вид, левый край и верх, поверхность под ней.
+/// Плашка сочетания: `at` - левый край и верх, `surface` - цвет поверхности под ней.
 #[derive(Clone, Copy)]
 pub struct KeyChip<'a> {
     pub label: &'a str,
     pub state: ChipState,
     pub at: (f32, i32),
     pub surface: u32,
-    /// Под указателем плашка или её крестик.
+    /// Указатель над плашкой или её крестиком.
     pub hovered: bool,
-    /// Под указателем крестик.
+    /// Указатель над крестиком.
     pub remove_hovered: bool,
-    /// Плашку можно удалить: место под крестик есть всегда.
+    /// Плашку можно удалить: место под крестик оставлено всегда, даже когда его не видно.
     pub removable: bool,
 }
 
 impl KeyChip<'_> {
-    fn sign(&self, painter: &Painter) -> f32 {
+    fn warning_width(&self, painter: &Painter) -> f32 {
         match self.state {
             ChipState::Conflicting => {
                 painter.style.scale.icon(Size::S12) + painter.scaled(SIGN_GAP)
@@ -29,25 +29,25 @@ impl KeyChip<'_> {
     }
 
     pub fn width(&self, painter: &Painter) -> f32 {
-        let right = match self.removable && self.state != ChipState::Fixed {
+        let right_padding = match self.removable && self.state != ChipState::Fixed {
             true => CROSS_GAP + CROSS + CROSS_PAD,
             false => PAD,
         };
 
         painter.scaled(PAD)
-            + self.sign(painter)
+            + self.warning_width(painter)
             + painter.width(Face::Small, self.label)
-            + painter.scaled(right)
+            + painter.scaled(right_padding)
     }
 
-    /// Место крестика; у неудаляемой плашки его нет.
+    /// Место крестика; `None`, если плашку удалить нельзя.
     pub fn remove_button(&self, painter: &Painter) -> Option<Rect> {
-        let shown = self.removable && self.state != ChipState::Fixed;
+        let has_button = self.removable && self.state != ChipState::Fixed;
 
-        shown.then(|| Rect {
+        has_button.then(|| Rect {
             left: self.at.0
                 + painter.scaled(PAD)
-                + self.sign(painter)
+                + self.warning_width(painter)
                 + painter.width(Face::Small, self.label)
                 + painter.scaled(CROSS_GAP),
             top: self.at.1,
@@ -66,32 +66,32 @@ impl KeyChip<'_> {
             height: scale.size(KEY_CHIP_HEIGHT),
         };
         let radius = painter.scaled(RADIUS);
-        let hovered =
+        let is_hovered =
             self.hovered && !matches!(self.state, ChipState::Fixed | ChipState::Recording);
         if self.state == ChipState::Focus {
             painter.focus_ring(rect, radius, self.surface);
         }
-        let edge = match self.state {
+        let border_color = match self.state {
             ChipState::Recording => theme.accent,
             _ => theme.control,
         };
-        let fill = match hovered {
+        let fill = match is_hovered {
             true => blend(self.surface, theme.text, FILL_HOVER),
             false => theme.background,
         };
-        let place = (top, rect.height);
+        let rows = (top, rect.height);
         painter.bordered_rect(
             (left, rect.right()),
-            place,
+            rows,
             (radius, scale.ui.max(1.0)),
-            (edge, fill),
+            (border_color, fill),
         );
-        let x = left + painter.scaled(PAD);
+        let icon_left = left + painter.scaled(PAD);
         if self.state == ChipState::Conflicting {
             painter.icon(
                 Icon::Warning,
                 Size::S12,
-                (x, top, rect.height),
+                (icon_left, top, rect.height),
                 theme.warning,
             );
         }
@@ -101,21 +101,22 @@ impl KeyChip<'_> {
             ChipState::Fixed => theme.disabled,
         };
         let at = (
-            x + self.sign(painter),
+            icon_left + self.warning_width(painter),
             scale.centered(Face::Small, top, rect.height),
         );
         painter.write(Face::Small, self.label, at, color);
-        if let Some(cross) = self
+        if let Some(remove_button) = self
             .remove_button(painter)
-            .filter(|_| hovered || self.state == ChipState::Focus)
+            .filter(|_| is_hovered || self.state == ChipState::Focus)
         {
-            let x = cross.left + (cross.width - scale.icon(Size::S12)) / 2.0;
+            let icon_left =
+                remove_button.left + (remove_button.width - scale.icon(Size::S12)) / 2.0;
             let color = if self.remove_hovered {
                 theme.text
             } else {
                 theme.dim
             };
-            painter.icon(Icon::X, Size::S12, (x, top, rect.height), color);
+            painter.icon(Icon::X, Size::S12, (icon_left, top, rect.height), color);
         }
     }
 }
@@ -124,24 +125,24 @@ impl KeyChip<'_> {
 pub const KEY_CHIP_HEIGHT: f32 = 24.0;
 pub(crate) const PAD: f32 = 8.0;
 pub(crate) const RADIUS: f32 = 4.0;
-/// Место крестика справа, промежуток до него и поле за ним.
+/// Ширина крестика справа, промежуток до него и поле за ним.
 pub(crate) const CROSS: f32 = 16.0;
 pub(crate) const CROSS_GAP: f32 = 4.0;
 pub(crate) const CROSS_PAD: f32 = 4.0;
 /// Промежуток между значком предупреждения и подписью.
 pub(crate) const SIGN_GAP: f32 = 4.0;
 
-/// Вид плашки сочетания.
+/// Состояние плашки сочетания.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChipState {
-    /// Покой: фон и рамка поля; под указателем - подложка наведения и крестик.
+    /// Покой: фон и рамка поля. Под указателем появляются подложка наведения и крестик.
     Normal,
-    /// Выбрана клавишами: кольцо фокуса и крестик.
+    /// Выбрана клавишами: рисуются кольцо фокуса и крестик.
     Focus,
     /// Идёт запись: рамка `accent`, подпись `dim`.
     Recording,
-    /// Неизменяемая: подпись `disabled`, не нажимается.
+    /// Неизменяемая: подпись `disabled`, нажать нельзя.
     Fixed,
-    /// Перекрыта или занята: подпись `dim`, слева `warning`, подсказка с причиной.
+    /// Перекрыта или занята: подпись `dim`, слева значок `warning`, причина - в подсказке.
     Conflicting,
 }

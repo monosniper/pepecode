@@ -1,5 +1,5 @@
-//! Окошко посреди окна: шапка, пояснение с переносом, строки с флажками, ряд кнопок. Место
-//! частей и то, что под указателем, - по той же раскладке, по которой оно нарисовано.
+//! Окошко посреди окна: шапка, пояснение с переносом, строки с флажками и ряд кнопок. То, что под
+//! указателем, определяется по той же раскладке, по которой окошко нарисовано.
 
 use super::{
     CHECK, FilledButton, FilledButtonKind, GhostButton, Painter, RowBackground, RowState, Surface,
@@ -13,96 +13,92 @@ use crate::{
     keys::KeyAction,
 };
 
-/// Подпись имени на фоне: поля, высота, промежуток до пояснения.
+/// Подпись имени на фоне: поля и высота. Такое же поле отделяет её от пояснения.
 const NAME_CHIP_PAD: f32 = 4.0;
 const NAME_CHIP_HEIGHT: f32 = 18.0;
-/// Промежутки за значком предупреждения и флажком, перед папкой; насколько подложка строки
-/// шире её содержимого.
-const SIGN_GAP: f32 = 8.0;
+/// Промежутки: после значка предупреждения и флажка, перед папкой. `ROW_OUTSET` - насколько
+/// подложка строки выступает за её содержимое.
+const ICON_GAP: f32 = 8.0;
 const DIR_GAP: f32 = 6.0;
 const ROW_OUTSET: f32 = 8.0;
 
-/// Место частей окошка.
+/// Раскладка окошка.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModalLayout {
     pub rect: Rect,
-    /// Сдвиг от места посреди после упора в края.
+    /// На сколько окошко сдвинуто от своего места, с учётом того, что за края оно не выходит.
     pub shift: (f32, f32),
-    /// Строки пояснения; первая - после подписи имени.
+    /// Строки пояснения; первая стоит после подписи имени.
     lines: Vec<String>,
-    /// Ширина подписи имени, ноль - её нет.
-    chip: f32,
-    list: i32,
-    note: i32,
+    /// Ширина подписи имени; ноль, если её нет.
+    name_width: f32,
+    list_top: i32,
+    note_top: i32,
     buttons: Vec<Rect>,
 }
 
 impl ModalLayout {
-    /// Окошко `dialog` в области `within`.
-    pub fn new(
-        (style, fonts): (&UiStyle, &Fonts),
-        dialog: &ModalDialog,
-        within: PixelRect,
-    ) -> Self {
+    /// Раскладывает окошко `dialog` в области `area`.
+    pub fn new((style, fonts): (&UiStyle, &Fonts), dialog: &ModalDialog, area: PixelRect) -> Self {
         count_layout(CountedLayout::Dialog);
         let (scale, ui) = (style.scale, style.scale.ui);
         let width = (dialog.width * ui)
-            .min(within.width as f32 - 16.0 * ui)
+            .min(area.width as f32 - 16.0 * ui)
             .max(0.0);
-        let room = width - 2.0 * PAD_SIDE * ui;
-        let chip = match dialog.name {
+        let max_width = width - 2.0 * PAD_SIDE * ui;
+        let name_width = match dialog.name {
             "" => 0.0,
             name => fonts.width(Face::Mono, name, scale) + 2.0 * NAME_CHIP_PAD * ui,
         };
-        let used = if chip > 0.0 {
-            chip + NAME_CHIP_PAD * ui
+        let first_line_indent = if name_width > 0.0 {
+            name_width + NAME_CHIP_PAD * ui
         } else {
             0.0
         };
-        let mut lines = wrap((style, fonts), dialog.text, room, used);
-        if chip == 0.0 && dialog.text.is_empty() {
+        let mut lines = wrap((style, fonts), dialog.text, max_width, first_line_indent);
+        if name_width == 0.0 && dialog.text.is_empty() {
             lines.clear();
         }
         let mut height =
             (PAD_TOP + HEADER_HEIGHT + HEAD_GAP) * ui + lines.len() as f32 * BODY_LINE * ui;
-        let list = height;
+        let list_offset = height;
         if !dialog.checks.is_empty() {
             height += (LIST_GAP + 2.0 * LIST_PAD) * ui + dialog.checks.len() as f32 * ROW * ui;
         }
-        let note = height + NOTE_GAP * ui;
+        let note_offset = height + NOTE_GAP * ui;
         if !dialog.note.is_empty() {
             height += (NOTE_GAP + NOTE) * ui;
         }
         height += (FOOT_GAP + BUTTON + PAD_BOTTOM) * ui;
-        let middle = Rect {
-            left: ((within.width as f32 - width) / 2.0).max(0.0),
-            top: ((within.height as f32 - height) / 3.0).max(0.0) as i32,
+        let centered = Rect {
+            left: ((area.width as f32 - width) / 2.0).max(0.0),
+            top: ((area.height as f32 - height) / 3.0).max(0.0) as i32,
             width,
             height: height as usize,
         };
-        let (rect, shift) = clamp_shifted(middle, dialog.shift, (within.width, within.height));
-        let foot = rect.top + (height - (PAD_BOTTOM + BUTTON) * ui) as i32;
+        let (rect, shift) = clamp_shifted(centered, dialog.shift, (area.width, area.height));
+        let buttons_top = rect.top + (height - (PAD_BOTTOM + BUTTON) * ui) as i32;
 
         ModalLayout {
             rect,
             shift,
             lines,
-            chip,
-            list: rect.top + (list + LIST_GAP * ui) as i32,
-            note: rect.top + note as i32,
-            buttons: buttons((style, fonts), dialog, rect, foot),
+            name_width,
+            list_top: rect.top + (list_offset + LIST_GAP * ui) as i32,
+            note_top: rect.top + note_offset as i32,
+            buttons: button_rects((style, fonts), dialog, rect, buttons_top),
         }
     }
 
-    fn head(&self, painter: &Painter) -> (i32, usize) {
+    fn header_rows(&self, painter: &Painter) -> (i32, usize) {
         (
             self.rect.top + painter.scaled(PAD_TOP) as i32,
             painter.style.scale.size(HEADER_HEIGHT),
         )
     }
 
-    fn close(&self, painter: &Painter) -> Rect {
-        let (top, height) = self.head(painter);
+    fn close_button(&self, painter: &Painter) -> Rect {
+        let (top, height) = self.header_rows(painter);
 
         Rect {
             left: self.rect.right() - painter.scaled(PAD_SIDE - 4.0 + HEADER_HEIGHT),
@@ -113,45 +109,46 @@ impl ModalLayout {
     }
 
     /// Подложка строки `row` с флажком.
-    fn check(&self, painter: &Painter, row: usize) -> Rect {
-        let (pad, height) = (painter.scaled(LIST_PAD), painter.style.scale.size(ROW));
+    fn check_row(&self, painter: &Painter, row: usize) -> Rect {
+        let (padding, height) = (painter.scaled(LIST_PAD), painter.style.scale.size(ROW));
         let width = self.rect.width - painter.scaled(2.0 * PAD_SIDE);
 
         Rect {
-            left: self.rect.left + painter.scaled(PAD_SIDE) + pad - painter.scaled(ROW_OUTSET),
-            top: self.list + pad as i32 + (row * height) as i32,
-            width: width - 2.0 * pad + painter.scaled(2.0 * ROW_OUTSET),
+            left: self.rect.left + painter.scaled(PAD_SIDE) + padding - painter.scaled(ROW_OUTSET),
+            top: self.list_top + padding as i32 + (row * height) as i32,
+            width: width - 2.0 * padding + painter.scaled(2.0 * ROW_OUTSET),
             height,
         }
     }
 
-    /// Что под точкой `at`; `painter` - чем окошко нарисовано.
+    /// Что под точкой `at`. `painter` должен быть с теми же стилем и шрифтами, с какими окошко
+    /// нарисовано.
     pub fn under(
         &self,
         painter: &Painter,
         dialog: &ModalDialog,
         at: (f64, f64),
     ) -> Option<ModalSpot> {
-        if let Some(button) = self.buttons.iter().position(|it| it.contains(at)) {
+        if let Some(button) = self.buttons.iter().position(|rect| rect.contains(at)) {
             return Some(ModalSpot::Button(button));
         }
         let mut rows = 0..dialog.checks.len();
-        if let Some(row) = rows.find(|&row| self.check(painter, row).contains(at)) {
+        if let Some(row) = rows.find(|&row| self.check_row(painter, row).contains(at)) {
             return Some(ModalSpot::Check(row));
         }
-        if dialog.close && self.close(painter).contains(at) {
+        if dialog.close && self.close_button(painter).contains(at) {
             return Some(ModalSpot::Close);
         }
-        let (top, height) = self.head(painter);
-        let state = Rect {
+        let (top, height) = self.header_rows(painter);
+        let header = Rect {
             height: (top - self.rect.top) as usize + height,
             ..self.rect
         };
 
-        state.contains(at).then_some(ModalSpot::Head)
+        header.contains(at).then_some(ModalSpot::Head)
     }
 
-    /// Рисует окошко и затемнение вокруг; `hovered` - что под указателем.
+    /// Рисует окошко и затемнение вокруг него; `hovered` - что под указателем.
     pub fn paint(&self, painter: &mut Painter, dialog: &ModalDialog, hovered: Option<ModalSpot>) {
         painter.scrim(self.rect, FloatingShape::Dialog);
         painter.float(self.rect, FloatingShape::Dialog);
@@ -162,7 +159,7 @@ impl ModalLayout {
         }
         if !dialog.note.is_empty() {
             let (scale, theme) = (painter.style.scale, &painter.style.theme);
-            let top = scale.centered(Face::Caption, self.note, scale.size(NOTE));
+            let top = scale.centered(Face::Caption, self.note_top, scale.size(NOTE));
             let at = (self.rect.left + painter.scaled(PAD_SIDE), top);
             painter.write(Face::Caption, dialog.note, at, theme.dim);
         }
@@ -178,17 +175,22 @@ impl ModalLayout {
 
     fn paint_head(&self, painter: &mut Painter, dialog: &ModalDialog, hovered: bool) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (top, height) = self.head(painter);
-        let mut x = self.rect.left + painter.scaled(PAD_SIDE);
+        let (top, height) = self.header_rows(painter);
+        let mut title_left = self.rect.left + painter.scaled(PAD_SIDE);
         if dialog.warning {
-            painter.icon(Icon::Warning, Size::S16, (x, top, height), theme.warning);
-            x += scale.icon(Size::S16) + painter.scaled(SIGN_GAP);
+            painter.icon(
+                Icon::Warning,
+                Size::S16,
+                (title_left, top, height),
+                theme.warning,
+            );
+            title_left += scale.icon(Size::S16) + painter.scaled(ICON_GAP);
         }
-        let at = (x, scale.centered(Face::Dialog, top, height));
+        let at = (title_left, scale.centered(Face::Dialog, top, height));
         painter.write(Face::Dialog, dialog.title, at, theme.text);
         if dialog.close {
             let ghost = GhostButton {
-                rect: self.close(painter),
+                rect: self.close_button(painter),
                 radius: 4.0,
                 surface: theme.raised,
                 hovered,
@@ -201,29 +203,41 @@ impl ModalLayout {
 
     fn paint_text(&self, painter: &mut Painter, dialog: &ModalDialog) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (top, height) = self.head(painter);
-        let x = self.rect.left + painter.scaled(PAD_SIDE);
-        let line = scale.size(BODY_LINE);
-        let body = top + (height as f32 + painter.scaled(HEAD_GAP)) as i32;
-        let mut from = x;
-        if self.chip > 0.0 {
-            let tall = scale.size(NAME_CHIP_HEIGHT);
-            let top = body + (line as i32 - tall as i32) / 2;
+        let (top, height) = self.header_rows(painter);
+        let left = self.rect.left + painter.scaled(PAD_SIDE);
+        let line_height = scale.size(BODY_LINE);
+        let text_top = top + (height as f32 + painter.scaled(HEAD_GAP)) as i32;
+        let mut first_left = left;
+        if self.name_width > 0.0 {
+            let name_height = scale.size(NAME_CHIP_HEIGHT);
+            let top = text_top + (line_height as i32 - name_height as i32) / 2;
             let fill = blend(theme.raised, theme.text, FILL_HOVER);
-            painter
-                .out
-                .round((x, x + self.chip), (top, tall), painter.scaled(4.0), fill);
+            painter.out.round(
+                (left, left + self.name_width),
+                (top, name_height),
+                painter.scaled(4.0),
+                fill,
+            );
             let at = (
-                x + painter.scaled(NAME_CHIP_PAD),
-                scale.centered(Face::Mono, body, line),
+                left + painter.scaled(NAME_CHIP_PAD),
+                scale.centered(Face::Mono, text_top, line_height),
             );
             painter.write(Face::Mono, dialog.name, at, theme.text);
-            from = x + self.chip + painter.scaled(NAME_CHIP_PAD);
+            first_left = left + self.name_width + painter.scaled(NAME_CHIP_PAD);
         }
         for (index, text) in self.lines.iter().enumerate() {
-            let y = scale.centered(Face::Body, body + (index * line) as i32, line);
-            let left = if index == 0 { from } else { x };
-            painter.write(Face::Body, text.trim_end(), (left, y), theme.muted);
+            let line_top = scale.centered(
+                Face::Body,
+                text_top + (index * line_height) as i32,
+                line_height,
+            );
+            let line_left = if index == 0 { first_left } else { left };
+            painter.write(
+                Face::Body,
+                text.trim_end(),
+                (line_left, line_top),
+                theme.muted,
+            );
         }
     }
 
@@ -234,41 +248,53 @@ impl ModalLayout {
         hovered_spot: Option<ModalSpot>,
     ) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (x, pad) = (
+        let (left, padding) = (
             self.rect.left + painter.scaled(PAD_SIDE),
             painter.scaled(LIST_PAD),
         );
         let width = self.rect.width - painter.scaled(2.0 * PAD_SIDE);
-        let height = dialog.checks.len() * scale.size(ROW) + 2 * pad as usize;
-        let ring = (painter.scaled(10.0), 1.0);
-        let place = (self.list, height);
-        painter.bordered_rect((x, x + width), place, ring, (theme.hair, theme.inset));
-        for (index, item) in dialog.checks.iter().enumerate() {
-            let rect = self.check(painter, index);
-            let selected = dialog.focus == Focus::Row(index);
-            let hovered = hovered_spot == Some(ModalSpot::Check(index));
-            let ink = painter.row(RowBackground {
+        let height = dialog.checks.len() * scale.size(ROW) + 2 * padding as usize;
+        let radius_and_border = (painter.scaled(10.0), 1.0);
+        let rows = (self.list_top, height);
+        painter.bordered_rect(
+            (left, left + width),
+            rows,
+            radius_and_border,
+            (theme.hair, theme.inset),
+        );
+        for (index, check) in dialog.checks.iter().enumerate() {
+            let rect = self.check_row(painter, index);
+            let is_selected = dialog.focus == Focus::Row(index);
+            let is_hovered = hovered_spot == Some(ModalSpot::Check(index));
+            let row_colors = painter.row(RowBackground {
                 rect,
-                mark: if selected {
+                mark: if is_selected {
                     RowState::Selected
                 } else {
                     RowState::Plain
                 },
-                hovered,
+                hovered: is_hovered,
                 surface: Surface::Inset,
             });
-            let side = scale.size(CHECK);
-            let corner = (x + pad, rect.top + (rect.height as i32 - side as i32) / 2);
-            painter.check_box(corner, (item.on, hovered), ink.fill);
-            let left = corner.0 + side as f32 + painter.scaled(SIGN_GAP);
-            let at = (left, scale.centered(Face::Body, rect.top, rect.height));
-            let left = left
-                + painter.write(Face::Body, item.name, at, theme.text)
+            let check_side = scale.size(CHECK);
+            let check_place = (
+                left + padding,
+                rect.top + (rect.height as i32 - check_side as i32) / 2,
+            );
+            painter.check_box(check_place, (check.on, is_hovered), row_colors.fill);
+            let text_left = check_place.0 + check_side as f32 + painter.scaled(ICON_GAP);
+            let at = (text_left, scale.centered(Face::Body, rect.top, rect.height));
+            let text_left = text_left
+                + painter.write(Face::Body, check.name, at, theme.text)
                 + painter.scaled(DIR_GAP);
-            let fits = left + painter.width(Face::Caption, item.dir) <= x + width - pad;
-            if !item.dir.is_empty() && fits {
-                let at = (left, scale.centered(Face::Caption, rect.top, rect.height));
-                painter.write(Face::Caption, item.dir, at, ink.faint);
+            let has_dir_room =
+                text_left + painter.width(Face::Caption, check.dir) <= left + width - padding;
+            if !check.dir.is_empty() && has_dir_room {
+                let at = (
+                    text_left,
+                    scale.centered(Face::Caption, rect.top, rect.height),
+                );
+                painter.write(Face::Caption, check.dir, at, row_colors.faint);
             }
         }
     }
@@ -281,9 +307,9 @@ impl ModalLayout {
         hovered: bool,
     ) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (rect, (label, role)) = (self.buttons[index], dialog.buttons[index]);
+        let (rect, (label, kind)) = (self.buttons[index], dialog.buttons[index]);
         let focus = dialog.focus == Focus::Button(index);
-        let kind = match role {
+        let filled_kind = match kind {
             ButtonKind::Quiet | ButtonKind::Danger => {
                 if focus {
                     painter.focus_ring(rect, painter.scaled(6.0), theme.raised);
@@ -297,7 +323,7 @@ impl ModalLayout {
                     disabled: false,
                 };
                 painter.ghost(ghost, theme.text);
-                let color = if role == ButtonKind::Danger {
+                let color = if kind == ButtonKind::Danger {
                     theme.error
                 } else {
                     theme.text
@@ -312,49 +338,54 @@ impl ModalLayout {
         };
         painter.solid(FilledButton {
             rect,
-            kind,
+            kind: filled_kind,
             surface: theme.raised,
             hovered,
             disabled: false,
             focus,
             icon: None,
             label,
-            key: enter(dialog, index),
+            key: enter_key(dialog, index),
         });
     }
 }
 
-/// Клавиша на кнопке `index`: Enter на основной, когда она выбрана.
-fn enter(dialog: &ModalDialog, index: usize) -> Option<KeyAction> {
-    let primary = dialog.buttons[index].1 == ButtonKind::Primary;
+/// Клавиша на кнопке `index`: Enter показывается на основной, когда она выбрана.
+fn enter_key(dialog: &ModalDialog, index: usize) -> Option<KeyAction> {
+    let is_primary = dialog.buttons[index].1 == ButtonKind::Primary;
 
-    (primary && dialog.focus == Focus::Button(index)).then_some(KeyAction::ListAccept)
+    (is_primary && dialog.focus == Focus::Button(index)).then_some(KeyAction::ListAccept)
 }
 
-/// Текст `text` строками не шире `room`; в первой уже занято `used`.
-fn wrap((style, fonts): (&UiStyle, &Fonts), text: &str, room: f32, mut used: f32) -> Vec<String> {
+/// Переносит текст `text` на строки не шире `max_width`. В первой строке уже занято `line_width`.
+fn wrap(
+    (style, fonts): (&UiStyle, &Fonts),
+    text: &str,
+    max_width: f32,
+    mut line_width: f32,
+) -> Vec<String> {
     let (mut lines, mut line) = (Vec::new(), String::new());
     for word in text.split_inclusive(' ') {
-        let wide = fonts.width(Face::Body, word, style.scale);
-        if used + wide > room && !line.is_empty() {
+        let word_width = fonts.width(Face::Body, word, style.scale);
+        if line_width + word_width > max_width && !line.is_empty() {
             lines.push(std::mem::take(&mut line));
-            used = 0.0;
+            line_width = 0.0;
         }
         line.push_str(word);
-        used += wide;
+        line_width += word_width;
     }
     lines.push(line);
 
     lines
 }
 
-/// Места кнопок окошка `rect` в ряду с верхом `foot`: тихие и опасная - от левого края,
+/// Места кнопок окошка `rect` в ряду с верхом `top`. Тихие и опасная стоят от левого края,
 /// остальные прижаты к правому.
-fn buttons(
+fn button_rects(
     (style, fonts): (&UiStyle, &Fonts),
     dialog: &ModalDialog,
     rect: Rect,
-    foot: i32,
+    top: i32,
 ) -> Vec<Rect> {
     let mut out = super::DrawList::default();
     let painter = Painter {
@@ -363,45 +394,45 @@ fn buttons(
         fonts,
     };
     let gap = painter.scaled(BUTTON_GAP);
-    let place = |index: usize, left: f32| {
-        let (label, role) = dialog.buttons[index];
-        let (tall, width) = match role.is_left() {
+    let button_rect = |index: usize, left: f32| {
+        let (label, kind) = dialog.buttons[index];
+        let (height, width) = match kind.is_left() {
             true => {
-                let text = painter.width(Face::Strong, label);
-                (BUTTON_SMALL, text + 2.0 * QUIET_PAD * style.scale.ui)
+                let label_width = painter.width(Face::Strong, label);
+                (BUTTON_SMALL, label_width + 2.0 * QUIET_PAD * style.scale.ui)
             }
             false => {
-                let key = enter(dialog, index);
+                let key = enter_key(dialog, index);
                 (BUTTON, painter.solid_width(BUTTON, (None, label, key)))
             }
         };
 
         Rect {
             left,
-            top: foot + painter.scaled((BUTTON - tall) / 2.0) as i32,
+            top: top + painter.scaled((BUTTON - height) / 2.0) as i32,
             width,
-            height: style.scale.size(tall),
+            height: style.scale.size(height),
         }
     };
     let count = dialog.buttons.len();
-    let mut places: Vec<Rect> = (0..count).map(|index| place(index, 0.0)).collect();
-    let side = |index: usize| dialog.buttons[index].1.is_left();
-    let mut from = rect.left + painter.scaled(PAD_SIDE);
-    for index in (0..count).filter(|&index| side(index)) {
-        places[index].left = from;
-        from += places[index].width + gap;
+    let mut rects: Vec<Rect> = (0..count).map(|index| button_rect(index, 0.0)).collect();
+    let is_left = |index: usize| dialog.buttons[index].1.is_left();
+    let mut next_left = rect.left + painter.scaled(PAD_SIDE);
+    for index in (0..count).filter(|&index| is_left(index)) {
+        rects[index].left = next_left;
+        next_left += rects[index].width + gap;
     }
-    let mut to = rect.right() - painter.scaled(PAD_SIDE);
-    for index in (0..count).rev().filter(|&index| !side(index)) {
-        places[index].left = to - places[index].width;
-        to -= places[index].width + gap;
+    let mut next_right = rect.right() - painter.scaled(PAD_SIDE);
+    for index in (0..count).rev().filter(|&index| !is_left(index)) {
+        rects[index].left = next_right - rects[index].width;
+        next_right -= rects[index].width + gap;
     }
 
-    places
+    rects
 }
 
-/// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
-/// пояснения 20, строки списка 24 с полями 12, кнопки 32 (тихие 28) с полями 16 (12) через 8.
+/// Размеры окошка при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка пояснения
+/// 20, строки списка 24 с полями 12, кнопки 32 (тихие 28) с полями 16 (12) через 8.
 pub(crate) const PAD_TOP: f32 = 20.0;
 pub(crate) const PAD_SIDE: f32 = 24.0;
 pub(crate) const PAD_BOTTOM: f32 = 16.0;
@@ -428,7 +459,7 @@ pub enum ButtonKind {
     Danger,
     /// С рамкой, справа (`pc-btn-secondary`).
     Secondary,
-    /// Залитая, справа; клавиша Enter на ней, когда она выбрана (`pc-btn-primary`).
+    /// Залитая, справа (`pc-btn-primary`). Когда выбрана, на ней показана клавиша Enter.
     Primary,
 }
 
@@ -445,7 +476,7 @@ pub enum Focus {
     Button(usize),
 }
 
-/// Место в окошке для карты кадра.
+/// Что в окошке под указателем.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModalSpot {
     Button(usize),
@@ -453,48 +484,48 @@ pub enum ModalSpot {
     Check(usize),
     /// Кнопка закрытия в шапке.
     Close,
-    /// Шапка: за неё окошко тянут.
+    /// Шапка: за неё окошко можно тянуть.
     Head,
 }
 
-/// Строка списка: имя файла, каталог приглушённо, флажок.
+/// Строка списка: имя файла, приглушённый каталог и флажок.
 pub struct Check<'a> {
     pub name: &'a str,
     pub dir: &'a str,
     pub on: bool,
 }
 
-/// Окошко для отрисовки.
+/// Что показывает окошко.
 pub struct ModalDialog<'a> {
     /// Ширина при масштабе 1.
     pub width: f32,
     /// Значок предупреждения перед заголовком.
     pub warning: bool,
     pub title: &'a str,
-    /// Есть кнопка закрытия: окошко закрывается и по Esc.
+    /// Есть кнопка закрытия: тогда окошко закрывается и по Esc.
     pub close: bool,
-    /// Имя файла подписью на фоне кода в начале пояснения; пустое - без подписи.
+    /// Имя файла в начале пояснения, подписью на фоне кода. Если пустое, подписи нет.
     pub name: &'a str,
     pub text: &'a str,
     pub checks: &'a [Check<'a>],
-    /// Подпись под списком приглушённо; пустая - без неё.
+    /// Приглушённая подпись под списком. Если пустая, её нет.
     pub note: &'a str,
     pub buttons: &'a [(&'a str, ButtonKind)],
     pub focus: Focus,
-    /// Сдвиг от места посреди окна, в пикселях.
+    /// На сколько пикселей окошко сдвинуто от места посреди окна.
     pub shift: (f32, f32),
 }
 
-/// Место окна `rect`, сдвинутого на `shift` и не выходящего за область `width` на `height`,
-/// и сдвиг после упора в края.
+/// Сдвигает окошко `rect` на `shift`, не давая ему выйти за область `width` на `height`. Возвращает
+/// место и то, на сколько окошко сдвинулось на деле.
 pub(crate) fn clamp_shifted(
     rect: Rect,
     shift: (f32, f32),
     (width, height): (usize, usize),
 ) -> (Rect, (f32, f32)) {
     let left = (rect.left + shift.0).clamp(0.0, (width as f32 - rect.width).max(0.0));
-    let most = (height as i32 - rect.height as i32).max(0);
-    let top = (rect.top + shift.1.round() as i32).clamp(0, most);
+    let max_top = (height as i32 - rect.height as i32).max(0);
+    let top = (rect.top + shift.1.round() as i32).clamp(0, max_top);
     let shift = (left - rect.left, (top - rect.top) as f32);
 
     (Rect { left, top, ..rect }, shift)
@@ -506,7 +537,7 @@ mod tests {
     use super::*;
     use crate::draw::{DEFAULT_STYLE, DrawList};
 
-    fn whole() -> PixelRect {
+    fn window_area() -> PixelRect {
         PixelRect {
             left: 0,
             top: 0,
@@ -518,7 +549,7 @@ mod tests {
     const TEXT: &str = "изменён на диске; во вкладке несохранённые правки, и их можно записать \
         поверх или взять текст с диска вместо них.";
 
-    fn usual<'a>(buttons: &'a [(&'a str, ButtonKind)]) -> ModalDialog<'a> {
+    fn warning_dialog<'a>(buttons: &'a [(&'a str, ButtonKind)]) -> ModalDialog<'a> {
         ModalDialog {
             width: 380.0,
             warning: true,
@@ -550,34 +581,41 @@ mod tests {
         let buttons = [("Нет", ButtonKind::Danger), ("Да", ButtonKind::Primary)];
         let dialog = ModalDialog {
             checks: &checks,
-            ..usual(&buttons)
+            ..warning_dialog(&buttons)
         };
         let rect = PixelRect {
             width: 1000,
             height: 700,
-            ..whole()
+            ..window_area()
         };
-        let place = ModalLayout::new((&DEFAULT_STYLE, &fonts), &dialog, rect);
-        let Rect { left, top, .. } = place.rect;
-        let under = |x: f32, y: i32| place.under(&painter, &dialog, (f64::from(x), f64::from(y)));
-        assert_eq!(under(left + 60.0, top + 5), Some(ModalSpot::Head));
-        assert_eq!(under(left + 60.0, top + 44), None, "пояснение");
-        assert_eq!(under(left + 350.0, top + 30), Some(ModalSpot::Close));
-        let row = place.list + LIST_PAD as i32;
-        assert_eq!(under(left + 60.0, row), Some(ModalSpot::Check(0)));
-        assert_eq!(under(left + 60.0, row + 47), Some(ModalSpot::Check(1)));
-        assert_eq!(under(left + 60.0, row + 48), None);
-        for (at, button) in place.buttons.iter().enumerate() {
-            let hit = under(button.left + 1.0, button.top + 1);
-            assert_eq!(hit, Some(ModalSpot::Button(at)));
+        let layout = ModalLayout::new((&DEFAULT_STYLE, &fonts), &dialog, rect);
+        let Rect { left, top, .. } = layout.rect;
+        let spot_at =
+            |x: f32, y: i32| layout.under(&painter, &dialog, (f64::from(x), f64::from(y)));
+        assert_eq!(spot_at(left + 60.0, top + 5), Some(ModalSpot::Head));
+        assert_eq!(spot_at(left + 60.0, top + 44), None, "пояснение");
+        assert_eq!(spot_at(left + 350.0, top + 30), Some(ModalSpot::Close));
+        let first_row = layout.list_top + LIST_PAD as i32;
+        assert_eq!(spot_at(left + 60.0, first_row), Some(ModalSpot::Check(0)));
+        assert_eq!(
+            spot_at(left + 60.0, first_row + 47),
+            Some(ModalSpot::Check(1))
+        );
+        assert_eq!(spot_at(left + 60.0, first_row + 48), None);
+        for (index, button) in layout.buttons.iter().enumerate() {
+            let spot = spot_at(button.left + 1.0, button.top + 1);
+            assert_eq!(spot, Some(ModalSpot::Button(index)));
         }
-        assert_eq!(under(left - 1.0, top + 5), None);
-        // Без крестика на его месте - шапка.
-        let bare = ModalDialog {
+        assert_eq!(spot_at(left - 1.0, top + 5), None);
+        // Без кнопки закрытия на её месте - шапка.
+        let without_close = ModalDialog {
             close: false,
-            ..usual(&buttons)
+            ..warning_dialog(&buttons)
         };
-        let at = (f64::from(left + 350.0), f64::from(top + 30));
-        assert_eq!(place.under(&painter, &bare, at), Some(ModalSpot::Head));
+        let close_place = (f64::from(left + 350.0), f64::from(top + 30));
+        assert_eq!(
+            layout.under(&painter, &without_close, close_place),
+            Some(ModalSpot::Head)
+        );
     }
 }

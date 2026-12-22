@@ -1,5 +1,6 @@
-//! Окошки поиска посреди редактора: файл по имени (`files`) и поиск по проекту (`grep`). Места
-//! частей, что под точкой, рисование; предпросмотр рисует владелец текста.
+//! Окошки поиска посреди редактора: поиск файла по имени (`files`) и поиск по проекту (`grep`). Они
+//! раскладываются, определяют, что под точкой, и рисуются здесь, а предпросмотр рисует владелец
+//! текста.
 
 pub(crate) mod files;
 pub(crate) mod grep;
@@ -14,7 +15,7 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Нажимаемое в окошке.
+/// На что можно нажать в окошке поиска.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinderSpot {
     /// Поля, переключатели и кнопки - те же, что у поиска в файле.
@@ -25,17 +26,17 @@ pub enum FinderSpot {
     Check(usize),
 }
 
-/// Клавиши подвала обоих окошек.
+/// Действия, сочетания которых показаны в подвале обоих окошек.
 const KEYS: [(KeyAction, UiText); 2] = [
     (KeyAction::ListAccept, UiText::Open),
     (KeyAction::ListOpenAside, UiText::InOtherPane),
 ];
 
-fn draw_footer(painter: &mut Painter, rect: Rect, aside: &str) {
-    painter.list_foot(rect, &KEYS.map(|(act, label)| (act, t(label))), aside);
+fn draw_footer(painter: &mut Painter, rect: Rect, note: &str) {
+    painter.list_foot(rect, &KEYS.map(|(action, label)| (action, t(label))), note);
 }
 
-/// Полоса списка: верх, высота строки, высота полосы.
+/// Видимая полоса списка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ListArea {
     pub top: i32,
@@ -44,58 +45,65 @@ pub struct ListArea {
 }
 
 impl ListArea {
-    /// Строка списка из `count` с верхом `top` под высотой `y`.
+    /// Какая строка списка из `count` стоит на высоте `y`, если список прокручен до `top`.
     pub(super) fn under(&self, y: f64, top: f64, count: usize) -> Option<usize> {
         let y = y - f64::from(self.top);
         let mut rows = visible_rows(top, self.row, self.height, count);
-        let hit = |at: i32| (f64::from(at)..f64::from(at) + self.row as f64).contains(&y);
+        let is_on_row =
+            |row_top: i32| (f64::from(row_top)..f64::from(row_top) + self.row as f64).contains(&y);
 
-        rows.find(|&(_, at)| (0.0..self.height as f64).contains(&y) && hit(at))
+        rows.find(|&(_, row_top)| (0.0..self.height as f64).contains(&y) && is_on_row(row_top))
             .map(|(index, _)| index)
     }
 
-    /// Строки рисуются внутри полосы во всю ширину области `wide`.
-    pub(super) fn part(&self, painter: &mut Painter, wide: usize, draw: impl FnOnce(&mut Painter)) {
+    /// Рисует через `draw` строки внутри полосы шириной `width`.
+    pub(super) fn part(
+        &self,
+        painter: &mut Painter,
+        width: usize,
+        draw: impl FnOnce(&mut Painter),
+    ) {
         let rect = PixelRect {
             left: 0,
             top: self.top.max(0) as usize,
-            width: wide,
+            width,
             height: self.height,
         };
         painter.part(rect, draw);
     }
 }
 
-fn mark(selected: bool) -> RowState {
-    match selected {
+fn row_state(is_selected: bool) -> RowState {
+    match is_selected {
         true => RowState::Selected,
         false => RowState::Plain,
     }
 }
 
-/// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
-/// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.
+/// Размеры окна поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, поле
+/// запроса, отступ списка, высота строки, промежуток между строками, наибольшее число строк.
 pub(crate) const FILES_WIDTH: f32 = 720.0;
 pub(crate) const FILES_TOP: f32 = 16.0;
 pub(crate) const NAME_ROW: f32 = 30.0;
 pub(crate) const QUERY: f32 = 44.0;
 pub(crate) const LIST_PAD: f32 = 4.0;
-pub(crate) const TALL: f32 = 36.0;
+pub(crate) const FILE_ROW: f32 = 36.0;
 pub(crate) const ROW_GAP: f32 = 1.0;
-const FILES_ROWS: usize = 10;
+const MAX_FILE_ROWS: usize = 10;
 
 /// Сколько строк из `count` видно в окне поиска файла посреди области высотой `height`.
 pub fn files_rows(scale: f32, height: usize, count: usize) -> usize {
-    let pitch = scaled(TALL + ROW_GAP, scale);
+    let row_pitch = scaled(FILE_ROW + ROW_GAP, scale);
     let top = scaled(FILES_TOP, scale);
-    let fixed = scaled(NAME_ROW, scale) + scaled(QUERY, scale) + 2 * scaled(LIST_PAD, scale);
-    let room = height.saturating_sub(fixed + scaled(LIST_FOOTER_HEIGHT, scale) + 2 * top);
+    let fixed_height = scaled(NAME_ROW, scale) + scaled(QUERY, scale) + 2 * scaled(LIST_PAD, scale);
+    let list_height =
+        height.saturating_sub(fixed_height + scaled(LIST_FOOTER_HEIGHT, scale) + 2 * top);
 
-    count.clamp(1, (room / pitch).clamp(1, FILES_ROWS))
+    count.clamp(1, (list_height / row_pitch).clamp(1, MAX_FILE_ROWS))
 }
 
-/// Строка списка поиска файла: путь (по нему цвет имени), имя, каталог, номера символов
-/// набранного в имени и место перехода в файле.
+/// Строка списка поиска файла: путь (от него зависит цвет имени), имя, каталог, номера набранных
+/// символов в имени и место перехода в файле.
 pub struct FoundFileRow<'a> {
     pub path: &'a std::path::Path,
     pub name: &'a str,
@@ -104,16 +112,16 @@ pub struct FoundFileRow<'a> {
     pub position: Option<pepe_core::TextPosition>,
 }
 
-/// Окно поиска файла для отрисовки.
+/// Что показывает окно поиска файла.
 pub struct FileFinderView<'a, 'r> {
     pub input: crate::draw::InputView<'a>,
-    /// Строк в списке; строку по номеру даёт `row_at`, спрашиваются только видимые.
+    /// Число строк списка. Строку по номеру даёт `row_at`; спрашиваются только видимые.
     pub count: usize,
     pub row_at: &'a dyn Fn(usize) -> FoundFileRow<'r>,
-    /// Верх списка в строках, дробный: список прокручивается плавно.
+    /// До какой строки прокручен список. Число дробное: список прокручивается плавно.
     pub top: f64,
     pub selected: usize,
-    /// Надпись на месте пустого списка и сводка в подвале справа.
+    /// Надпись вместо пустого списка и сводка в подвале справа.
     pub empty: &'a str,
     pub total: &'a str,
 }

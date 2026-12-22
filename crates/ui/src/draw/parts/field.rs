@@ -1,4 +1,5 @@
-//! Поле ввода: рамка по состоянию, текст с выделением и курсором; символ под указателем.
+//! Поле ввода: рисует рамку по состоянию, текст с выделением и курсором, находит символ под
+//! указателем.
 
 use super::Painter;
 use crate::draw::{
@@ -15,14 +16,15 @@ pub struct FieldState {
     pub is_error: bool,
 }
 
-/// Сдвиг текста поля влево: курсор виден всегда.
-fn shift(stops: &[f32], (width, scale): (f32, Scale), input: InputView) -> f32 {
-    let at = char_edge(stops, input.caret.unwrap_or(0));
+/// На сколько сдвинуть текст поля влево, чтобы курсор всегда был виден.
+fn scroll_left(char_edges: &[f32], (width, scale): (f32, Scale), input: InputView) -> f32 {
+    let caret_left = char_edge(char_edges, input.caret.unwrap_or(0));
 
-    (at + CARET * scale.ui - width).max(0.0)
+    (caret_left + CARET * scale.ui - width).max(0.0)
 }
 
-/// Символ поля `input` на месте `layout` у колонки `x`: ближайшая граница, и за краями поля.
+/// Ближайшая к `x` граница символа поля `input`, нарисованного на месте `layout`. Подходит и `x` за
+/// краями поля.
 pub fn char_at_x(
     (fonts, scale): (&Fonts, Scale),
     layout: FieldLayout,
@@ -30,40 +32,41 @@ pub fn char_at_x(
     x: f64,
 ) -> usize {
     let line = fonts.lay(layout.face, input.text, scale);
-    let stops = line.stops();
-    let x = (x - f64::from(layout.text.0)) as f32 + shift(stops, (layout.text.1, scale), input);
-    let away = |at: usize| (char_edge(stops, at) - x).abs();
+    let char_edges = line.stops();
+    let x = (x - f64::from(layout.text.0)) as f32
+        + scroll_left(char_edges, (layout.text.1, scale), input);
+    let distance = |index: usize| (char_edge(char_edges, index) - x).abs();
 
     (0..=input.text.chars().count())
-        .min_by(|&a, &b| away(a).total_cmp(&away(b)))
+        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
         .unwrap_or(0)
 }
 
-/// Поле строки ввода на месте строки статуса шириной `width` после подписи `label`: до правого
-/// края, пунктов справа при строке ввода нет.
+/// Место поля ввода, которое открывается вместо строки статуса шириной `width`. Поле начинается
+/// после подписи `label` и тянется до правого края: пункты справа в это время не показываются.
 pub fn status_field((style, fonts): (&UiStyle, &Fonts), width: usize, label: &str) -> FieldLayout {
     let scale = style.scale;
-    let (gap, pad, side) = (
+    let (gap, padding, margin) = (
         Status::GAP * scale.ui,
         FIELD_PAD * scale.ui,
         Status::LEFT * scale.ui,
     );
-    let left = side + fonts.width(Face::Caption, label, scale) + 2.0 * pad;
-    let right = width as f32 - side - gap - pad;
-    let room = (right - left).max(1.0);
-    let (height, inline) = (
+    let left = margin + fonts.width(Face::Caption, label, scale) + 2.0 * padding;
+    let right = width as f32 - margin - gap - padding;
+    let text_width = (right - left).max(1.0);
+    let (bar_height, field_height) = (
         scale.size(STATUS_BAR_HEIGHT),
         scale.size(INLINE_FIELD_HEIGHT),
     );
 
     FieldLayout {
         rect: Rect {
-            left: left - pad,
-            top: (height as i32 - inline as i32) / 2,
-            width: room + 2.0 * pad,
-            height: inline,
+            left: left - padding,
+            top: (bar_height as i32 - field_height as i32) / 2,
+            width: text_width + 2.0 * padding,
+            height: field_height,
         },
-        text: (left, room),
+        text: (left, text_width),
         face: Face::Mono,
         frame: Some(FieldBorder {
             radius: 4.0,
@@ -73,11 +76,12 @@ pub fn status_field((style, fonts): (&UiStyle, &Fonts), width: usize, label: &st
 }
 
 impl Painter<'_> {
-    /// Строка набора окошка: значок, поле в фокусе, у пустого - надпись `empty`, черта снизу.
+    /// Рисует строку запроса окошка: значок, поле в фокусе, черту снизу; в пустом поле - надпись
+    /// `placeholder`.
     pub fn query_bar(
         &mut self,
         layout: FieldLayout,
-        (icon, empty): (Icon, &str),
+        (icon, placeholder): (Icon, &str),
         input: InputView,
     ) {
         let (rect, dim) = (layout.rect, self.style.theme.dim);
@@ -95,41 +99,42 @@ impl Painter<'_> {
                 layout.text.0,
                 self.style.scale.centered(Face::Body, top, height),
             );
-            self.write(Face::Body, empty, at, dim);
+            self.write(Face::Body, placeholder, at, dim);
         }
-        let focus = FieldState {
+        let focused = FieldState {
             focus: true,
             ..FieldState::default()
         };
-        self.field(layout, input, focus);
-        let ring = self.style.scale.size(1.0);
-        let rule = top + (height - ring) as i32;
-        let hair = self.raised_hair();
-        self.out.fill((left, rect.right()), rule, ring, hair);
+        self.field(layout, input, focused);
+        let border = self.style.scale.size(1.0);
+        let border_top = top + (height - border) as i32;
+        let border_color = self.raised_hair();
+        self.out
+            .fill((left, rect.right()), border_top, border, border_color);
     }
 
-    pub fn field(&mut self, layout: FieldLayout, input: InputView, style: FieldState) {
+    pub fn field(&mut self, layout: FieldLayout, input: InputView, state: FieldState) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let (rect, face) = (layout.rect, layout.face);
         if let Some(frame) = layout.frame {
             let radius = self.scaled(frame.radius);
-            if style.focus {
+            if state.focus {
                 self.focus_ring(rect, radius, frame.surface_color);
             }
-            let edge = match (style.is_error, style.hovered) {
+            let border_color = match (state.is_error, state.hovered) {
                 (true, _) => theme.error,
                 (false, true) => theme.dim,
                 _ => theme.control,
             };
-            let ring = scale.size(1.0) as f32;
-            let (edges, place) = ((rect.left, rect.right()), (rect.top, rect.height));
-            self.bordered_rect(edges, place, (radius, ring), (edge, theme.inset));
+            let border = scale.size(1.0) as f32;
+            let (edges, rows) = ((rect.left, rect.right()), (rect.top, rect.height));
+            self.bordered_rect(edges, rows, (radius, border), (border_color, theme.inset));
         }
         let (x, width) = layout.text;
-        let (left, y) = (x.max(0.0), scale.centered(face, rect.top, rect.height));
+        let (left, text_top) = (x.max(0.0), scale.centered(face, rect.top, rect.height));
         let line = self.fonts.lay(face, input.text, scale);
-        let stops = line.stops();
-        let origin = x - left.floor() - shift(stops, (width, scale), input);
+        let char_edges = line.stops();
+        let text_left = x - left.floor() - scroll_left(char_edges, (width, scale), input);
         let clip = PixelRect {
             left: left as usize,
             top: 0,
@@ -137,19 +142,24 @@ impl Painter<'_> {
             height: (rect.top + rect.height as i32).max(0) as usize,
         };
         self.out.part(clip, |out| {
-            let tall = scale.line(face);
-            if let Some((from, to)) = input.selection {
+            let line_height = scale.line(face);
+            if let Some((start, end)) = input.selection {
                 let edges = (
-                    origin + char_edge(stops, from),
-                    origin + char_edge(stops, to),
+                    text_left + char_edge(char_edges, start),
+                    text_left + char_edge(char_edges, end),
                 );
-                out.fill(edges, y, tall, theme.selection);
+                out.fill(edges, text_top, line_height, theme.selection);
             }
-            out.text(&line, (origin, y), theme.text);
-            if let Some(caret) = input.caret.filter(|_| style.focus) {
-                let caret = origin + char_edge(stops, caret);
-                let thick = (CARET * scale.ui).round().max(1.0);
-                out.fill((caret, caret + thick), y, tall, theme.cursor);
+            out.text(&line, (text_left, text_top), theme.text);
+            if let Some(caret) = input.caret.filter(|_| state.focus) {
+                let caret_left = text_left + char_edge(char_edges, caret);
+                let thickness = (CARET * scale.ui).round().max(1.0);
+                out.fill(
+                    (caret_left, caret_left + thickness),
+                    text_top,
+                    line_height,
+                    theme.cursor,
+                );
             }
         });
     }
@@ -159,11 +169,11 @@ impl Painter<'_> {
 pub(crate) const INLINE_FIELD_HEIGHT: f32 = 20.0;
 pub(crate) const FIELD_PAD: f32 = 6.0;
 
-/// Курсор поля - брусок шириной 2.
+/// Ширина курсора в поле.
 pub(crate) const CARET: f32 = 2.0;
 
-/// Поле ввода для отрисовки: текст, курсор (`None` - поле не правится) и выделение, номера
-/// символов.
+/// Что показывает поле ввода: текст, курсор и выделение номерами символов. Без курсора (`None`)
+/// поле не правится.
 #[derive(Clone, Copy)]
 pub struct InputView<'a> {
     pub text: &'a str,
@@ -171,7 +181,8 @@ pub struct InputView<'a> {
     pub selection: Option<(usize, usize)>,
 }
 
-/// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем (по нему - кольцо фокуса).
+/// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем, на котором рисуется кольцо
+/// фокуса.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldBorder {
     pub radius: f32,
@@ -181,20 +192,20 @@ pub struct FieldBorder {
 /// Место поля на холсте.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldLayout {
-    /// Где поле принимает указатель; у поля в рамке - сама рамка.
+    /// Где поле принимает указатель. У поля с рамкой это сама рамка.
     pub rect: Rect,
     /// Левый край и ширина текста; текст стоит посередине `rect` по высоте.
     pub text: (f32, f32),
     pub face: Face,
-    /// `None` - строка набора окошка без своей рамки.
+    /// `None` - строка запроса окошка: своей рамки у неё нет.
     pub frame: Option<FieldBorder>,
 }
 
-/// Граница символа `index` по границам `stops` разложенной строки; за концом - её конец.
-pub(crate) fn char_edge(stops: &[f32], index: usize) -> f32 {
-    stops
+/// Левый край символа `index` по краям символов `char_edges`; за концом текста - его правый край.
+pub(crate) fn char_edge(char_edges: &[f32], index: usize) -> f32 {
+    char_edges
         .get(index)
-        .or(stops.last())
+        .or(char_edges.last())
         .copied()
         .unwrap_or_default()
 }

@@ -1,5 +1,5 @@
-//! Всплывающий список у точки: меню, места в файлах, дополнение. Место частей и строка под
-//! указателем - по той же раскладке, по которой он нарисован.
+//! Всплывающий список у точки: меню, список мест в файлах, дополнение. Строка под указателем
+//! определяется по той же раскладке, по которой список нарисован.
 
 pub(crate) mod view;
 
@@ -24,63 +24,69 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Поля шапки и строки набранного, промежуток между заголовком и именем, до крестика строки.
-const HEAD_PAD: f32 = 12.0;
+/// Поля шапки и строки набранного, промежуток между заголовком и именем, поле справа от крестика
+/// строки.
+const HEADER_PAD: f32 = 12.0;
 const NAME_GAP: f32 = 6.0;
 const FORGET_GAP: f32 = 4.0;
 
-/// Место частей списка.
+/// Раскладка списка.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupLayout {
     pub rect: Rect,
-    /// Верх строк от верха списка, высота строки, сколько строк видно.
-    list: i32,
-    row: usize,
-    shown: usize,
-    /// Отступ строк от боков.
+    /// Верх строк от верха списка, высота строки и сколько строк видно.
+    list_top: i32,
+    row_height: usize,
+    visible_count: usize,
+    /// Отступ строк от боковых краёв.
     inset: f32,
-    /// Кнопки видов мест от угла списка.
+    /// Кнопки, отбирающие места по виду, от угла списка.
     filters: Vec<Rect>,
 }
 
 impl PopupLayout {
-    /// Список `view` в области `within`; `view.at` - от её угла.
-    pub fn new((style, fonts): (&UiStyle, &Fonts), view: &PopupView, within: PixelRect) -> Self {
+    /// Раскладывает список `view` в области `area`; `view.at` отсчитывается от её угла.
+    pub fn new((style, fonts): (&UiStyle, &Fonts), view: &PopupView, area: PixelRect) -> Self {
         let scale = style.scale;
         let ui = scale.ui;
-        let width = |face, text: &str| fonts.width(face, text, scale);
-        let shown = view.rows.len().clamp(1, POPUP_ROWS);
+        let text_width = |face, text: &str| fonts.width(face, text, scale);
+        let visible_count = view.rows.len().clamp(1, POPUP_ROWS);
         let inset = INSET * ui;
-        let (row, wide, above, below) = match view.kind {
+        let (row_height, list_width, height_above, height_below) = match view.kind {
             PopupKind::Menu { tall } => {
-                let widest = |row: &PopupRow| {
-                    let key = match row.key {
+                let row_width = |row: &PopupRow| {
+                    let key_width = match row.key {
                         "" => 0.0,
-                        key => KEY_GAP * ui + width(Face::Small, key),
+                        key => KEY_GAP * ui + text_width(Face::Small, key),
                     };
-                    let forget = if row.forget {
+                    let forget_width = if row.forget {
                         ROW_BUTTON_ROOM * ui
                     } else {
                         0.0
                     };
-                    let text = width(Face::Body, row.text).max(width(Face::Caption, row.sub));
+                    let label_width =
+                        text_width(Face::Body, row.text).max(text_width(Face::Caption, row.sub));
 
-                    text + key + forget
+                    label_width + key_width + forget_width
                 };
-                let widest = view.rows.iter().map(widest).fold(0.0, f32::max);
-                let wide = (widest + 2.0 * (PAD * ui + inset)).max(MENU_MIN * ui);
+                let max_row_width = view.rows.iter().map(row_width).fold(0.0, f32::max);
+                let list_width = (max_row_width + 2.0 * (PAD * ui + inset)).max(MENU_MIN * ui);
 
-                (if tall { TALL } else { ROW }, wide, inset, inset)
+                (if tall { TALL } else { ROW }, list_width, inset, inset)
             }
-            PopupKind::Locations { wide, filters, .. } => {
-                let wide = match wide || !filters.is_empty() {
+            PopupKind::Locations {
+                wide: is_wide,
+                filters,
+                ..
+            } => {
+                let width = match is_wide || !filters.is_empty() {
                     true => USAGES_WIDTH,
                     false => LOCATIONS_WIDTH,
                 };
 
                 (
                     ROW,
-                    wide * ui,
+                    width * ui,
                     HEADER_HEIGHT * ui,
                     HEADER_HEIGHT * ui + inset,
                 )
@@ -92,118 +98,126 @@ impl PopupLayout {
                 inset + LIST_FOOTER_HEIGHT * ui,
             ),
         };
-        let (row, wide) = (scale.size(row), wide.min(within.width as f32));
-        let height = (above + below) as usize + shown * row;
-        let rect = anchor_by(style.line(), view.at, (wide, height), within, (0, 0.0));
+        let (row_height, list_width) = (scale.size(row_height), list_width.min(area.width as f32));
+        let height = (height_above + height_below) as usize + visible_count * row_height;
+        let rect = anchor_by(style.line(), view.at, (list_width, height), area, (0, 0.0));
         let count = match view.kind {
             PopupKind::Locations { filters, .. } => filters.len(),
             _ => 0,
         };
-        let side = scale.size(FILTER);
-        let filter = |at: usize| Rect {
-            left: wide
+        let button_side = scale.size(FILTER);
+        let button_rect = |index: usize| Rect {
+            left: list_width
                 - inset
-                - (count - at) as f32 * side as f32
-                - (count - at - 1) as f32 * 2.0 * ui,
-            top: (scale.size(HEADER_HEIGHT) as i32 - side as i32) / 2,
-            width: side as f32,
-            height: side,
+                - (count - index) as f32 * button_side as f32
+                - (count - index - 1) as f32 * 2.0 * ui,
+            top: (scale.size(HEADER_HEIGHT) as i32 - button_side as i32) / 2,
+            width: button_side as f32,
+            height: button_side,
         };
 
         PopupLayout {
             rect,
-            list: above as i32,
-            row,
-            shown,
+            list_top: height_above as i32,
+            row_height,
+            visible_count,
             inset,
-            filters: (0..count).map(filter).collect(),
+            filters: (0..count).map(button_rect).collect(),
         }
     }
 
-    /// Часть `part` места списка, стоящего в `rect`.
-    fn part(&self, part: Rect) -> Rect {
+    /// Переводит место `rect`, заданное от угла списка, в место от угла области.
+    fn from_corner(&self, rect: Rect) -> Rect {
         Rect {
-            left: self.rect.left + part.left,
-            top: self.rect.top + part.top,
-            ..part
+            left: self.rect.left + rect.left,
+            top: self.rect.top + rect.top,
+            ..rect
         }
     }
 
-    /// Высота полосы строк и одной строки.
+    /// Высота одной строки и всей полосы строк.
     pub fn rows(&self) -> (usize, usize) {
-        (self.row, self.shown * self.row)
+        (self.row_height, self.visible_count * self.row_height)
     }
 
-    /// Строка `row` с верхом `y` от верха полосы строк: подложка.
-    fn fill(&self, y: i32) -> Rect {
+    /// Подложка строки, верх которой - `top` от верха полосы строк.
+    fn row_rect(&self, top: i32) -> Rect {
         Rect {
             left: self.rect.left + self.inset,
-            top: self.rect.top + self.list + y,
+            top: self.rect.top + self.list_top + top,
             width: self.rect.width - 2.0 * self.inset,
-            height: self.row,
+            height: self.row_height,
         }
     }
 
-    /// Крестик строки с подложкой `fill`.
-    fn forget(&self, fill: Rect, painter: &Painter) -> Rect {
-        painter.row_button_at(fill, fill.right() - painter.scaled(FORGET_GAP))
+    /// Место крестика в строке с подложкой `row`.
+    fn forget_rect(&self, row: Rect, painter: &Painter) -> Rect {
+        painter.row_button_at(row, row.right() - painter.scaled(FORGET_GAP))
     }
 
-    /// Место имени в шапке: левый край и ширина; полное оно в подсказке, если не влезло.
-    fn head(&self, painter: &Painter, title: &str) -> (f32, f32) {
-        let first = self.filters.first().map(|&first| self.part(first).left);
-        let edge = first.unwrap_or(self.rect.right()) - painter.scaled(GAP);
-        let x = self.rect.left + painter.scaled(HEAD_PAD);
+    /// Левый и правый край имени в шапке: до правого оно обрезается, а полное видно в подсказке.
+    fn name_edges(&self, painter: &Painter, title: &str) -> (f32, f32) {
+        let filters_left = self
+            .filters
+            .first()
+            .map(|&filters_left| self.from_corner(filters_left).left);
+        let right = filters_left.unwrap_or(self.rect.right()) - painter.scaled(GAP);
+        let left = self.rect.left + painter.scaled(HEADER_PAD);
         let title = painter
             .fonts
-            .fit(Face::Caption, title, edge - x, painter.style.scale);
+            .fit(Face::Caption, title, right - left, painter.style.scale);
 
-        (x + title.width() + painter.scaled(NAME_GAP), edge)
+        (left + title.width() + painter.scaled(NAME_GAP), right)
     }
 
-    /// Что под точкой `at` и его место; `painter` - чем список нарисован.
+    /// Что под точкой `at` и его место. `painter` должен быть с теми же стилем и шрифтами, с какими
+    /// список нарисован.
     pub fn under(
         &self,
         painter: &Painter,
         view: &PopupView,
         at: (f64, f64),
     ) -> Option<(PopupSpot, Rect)> {
-        let mut filters = self.filters.iter().map(|&filter| self.part(filter));
-        if let Some((index, filter)) = filters.by_ref().enumerate().find(|(_, it)| it.contains(at))
+        let mut filters = self.filters.iter().map(|&filter| self.from_corner(filter));
+        if let Some((index, filter)) = filters
+            .by_ref()
+            .enumerate()
+            .find(|(_, rect)| rect.contains(at))
         {
             return Some((PopupSpot::Filter(index), filter));
         }
         if let PopupKind::Locations { title, name, .. } = view.kind {
-            let (from, edge) = self.head(painter, title);
-            let left = self.rect.left + painter.scaled(HEAD_PAD);
-            let head = Rect {
+            let (name_left, name_right) = self.name_edges(painter, title);
+            let left = self.rect.left + painter.scaled(HEADER_PAD);
+            let header = Rect {
                 left,
                 top: self.rect.top,
-                width: (edge - left).max(0.0),
+                width: (name_right - left).max(0.0),
                 height: painter.style.scale.size(HEADER_HEIGHT),
             };
-            if painter.width(Face::Mono, name) > edge - from && head.contains(at) {
-                return Some((PopupSpot::Name, head));
+            if painter.width(Face::Mono, name) > name_right - name_left && header.contains(at) {
+                return Some((PopupSpot::Name, header));
             }
         }
-        let (row, height) = self.rows();
-        let strip = Rect {
-            top: self.rect.top + self.list,
+        let (row_height, height) = self.rows();
+        let list_rect = Rect {
+            top: self.rect.top + self.list_top,
             height,
             ..self.rect
         };
-        let mut rows = visible_rows(view.scrolled, row, height, view.rows.len());
-        let line = |y: i32| Rect {
-            top: strip.top + y,
-            height: row,
-            ..strip
+        let mut rows = visible_rows(view.scrolled, row_height, height, view.rows.len());
+        let line_rect = |row_top: i32| Rect {
+            top: list_rect.top + row_top,
+            height: row_height,
+            ..list_rect
         };
-        let (index, y) = rows.find(|&(_, y)| strip.contains(at) && line(y).contains(at))?;
-        let forget = self.forget(self.fill(y), painter);
+        let (index, row_top) =
+            rows.find(|&(_, row_top)| list_rect.contains(at) && line_rect(row_top).contains(at))?;
+        let forget_rect = self.forget_rect(self.row_rect(row_top), painter);
 
-        Some(match view.rows[index].forget && forget.contains(at) {
-            true => (PopupSpot::Forget(index), forget),
-            false => (PopupSpot::Row(index), line(y)),
+        Some(match view.rows[index].forget && forget_rect.contains(at) {
+            true => (PopupSpot::Forget(index), forget_rect),
+            false => (PopupSpot::Row(index), line_rect(row_top)),
         })
     }
 
@@ -214,41 +228,42 @@ impl PopupLayout {
         match view.kind {
             PopupKind::Locations { .. } => self.locations_header(painter, view, hovered),
             PopupKind::Completion { summary } => {
-                let foot = scale.size(LIST_FOOTER_HEIGHT);
-                let bottom = Rect {
-                    top: rect.top + (rect.height - foot) as i32,
-                    height: foot,
+                let footer_height = scale.size(LIST_FOOTER_HEIGHT);
+                let footer = Rect {
+                    top: rect.top + (rect.height - footer_height) as i32,
+                    height: footer_height,
                     ..rect
                 };
                 let keys = [(KeyAction::CompletionInsert, t(UiText::DashInsert))];
-                painter.list_foot(bottom, &keys, summary);
+                painter.list_foot(footer, &keys, summary);
             }
             PopupKind::Menu { .. } => {}
         }
-        let (row, height) = self.rows();
-        let top = self.rect.top + self.list;
-        let strip = PixelRect {
+        let (row_height, height) = self.rows();
+        let top = self.rect.top + self.list_top;
+        let list_rect = PixelRect {
             left: 0,
             top: top.max(0) as usize,
             width: rect.right().ceil().max(0.0) as usize,
             height,
         };
-        painter.part(strip, |painter| {
+        painter.part(list_rect, |painter| {
             if view.rows.is_empty() {
-                let sides = (rect.left + self.inset, rect.right() - self.inset);
-                painter.list_empty((sides, 0, row), EMPTY_LIST_TEXT);
+                let row_edges = (rect.left + self.inset, rect.right() - self.inset);
+                painter.list_empty((row_edges, 0, row_height), EMPTY_LIST_TEXT);
             }
-            for (index, y) in visible_rows(view.scrolled, row, height, view.rows.len()) {
-                let fill = Rect {
-                    top: y,
-                    ..self.fill(y)
+            for (index, row_top) in visible_rows(view.scrolled, row_height, height, view.rows.len())
+            {
+                let row_rect = Rect {
+                    top: row_top,
+                    ..self.row_rect(row_top)
                 };
-                self.row(painter, view, (index, fill), hovered);
+                self.paint_row(painter, view, (index, row_rect), hovered);
             }
         });
     }
 
-    /// Шапка с видом мест и именем, строка набранного внизу.
+    /// Рисует шапку с видом мест и именем, а внизу - строку набранного.
     fn locations_header(
         &self,
         painter: &mut Painter,
@@ -267,172 +282,214 @@ impl PopupLayout {
             return;
         };
         let (theme, scale, rect) = (&painter.style.theme, painter.style.scale, self.rect);
-        let head = scale.size(HEADER_HEIGHT);
-        let (from, edge) = self.head(painter, title);
-        let x = rect.left + painter.scaled(HEAD_PAD);
-        let title = painter.fonts.fit(Face::Caption, title, edge - x, scale);
-        let at = (x, scale.centered(Face::Caption, rect.top, head));
+        let header_height = scale.size(HEADER_HEIGHT);
+        let (name_left, name_right) = self.name_edges(painter, title);
+        let left = rect.left + painter.scaled(HEADER_PAD);
+        let title = painter
+            .fonts
+            .fit(Face::Caption, title, name_right - left, scale);
+        let at = (left, scale.centered(Face::Caption, rect.top, header_height));
         painter.out.text(&title, at, theme.dim);
-        // Имя без единой буквы скрыто.
-        let shown = painter.fonts.fit(Face::Mono, name, edge - from, scale);
-        if shown.text() == name || shown.text().chars().count() > 1 {
-            let at = (from, scale.centered(Face::Mono, rect.top, head));
-            painter.out.text(&shown, at, theme.muted);
+        // Имя, от которого осталось одно многоточие, не показывается.
+        let fitted_name = painter
+            .fonts
+            .fit(Face::Mono, name, name_right - name_left, scale);
+        if fitted_name.text() == name || fitted_name.text().chars().count() > 1 {
+            let at = (
+                name_left,
+                scale.centered(Face::Mono, rect.top, header_height),
+            );
+            painter.out.text(&fitted_name, at, theme.muted);
         }
-        for (index, (&(sign, _, on), &place)) in filters.iter().zip(&self.filters).enumerate() {
+        for (index, (&(icon, _, is_on), &rect)) in filters.iter().zip(&self.filters).enumerate() {
             let ghost = GhostButton {
-                rect: self.part(place),
+                rect: self.from_corner(rect),
                 radius: 4.0,
                 surface: theme.raised,
                 hovered: hovered == Some(PopupSpot::Filter(index)),
-                is_on: on,
+                is_on,
                 disabled: false,
             };
-            painter.icon_button((sign, theme.dim), ghost);
+            painter.icon_button((icon, theme.dim), ghost);
         }
-        let bottom = rect.top + rect.height as i32 - head as i32;
-        let hair = painter.raised_hair();
+        let bottom = rect.top + rect.height as i32 - header_height as i32;
+        let border_color = painter.raised_hair();
         let edges = (rect.left, rect.right());
-        painter.out.fill(edges, bottom, scale.size(1.0), hair);
-        let at = (x, scale.centered(Face::Mono, bottom, head));
+        painter
+            .out
+            .fill(edges, bottom, scale.size(1.0), border_color);
+        let at = (left, scale.centered(Face::Mono, bottom, header_height));
         painter.write(Face::Mono, typed, at, theme.text);
-        let right = rect.right() - painter.scaled(HEAD_PAD) - painter.width(Face::Caption, counter);
-        let at = (right, scale.centered(Face::Caption, bottom, head));
+        let counter_left =
+            rect.right() - painter.scaled(HEADER_PAD) - painter.width(Face::Caption, counter);
+        let at = (
+            counter_left,
+            scale.centered(Face::Caption, bottom, header_height),
+        );
         painter.write(Face::Caption, counter, at, theme.dim);
     }
 
-    /// Строка `index` списка на подложке `fill`.
-    fn row(
+    /// Рисует строку `index` списка на подложке `row_rect`.
+    fn paint_row(
         &self,
         painter: &mut Painter,
         view: &PopupView,
-        (index, fill): (usize, Rect),
+        (index, row_rect): (usize, Rect),
         hovered: Option<PopupSpot>,
     ) {
         let (row, theme) = (&view.rows[index], &painter.style.theme);
-        let selected = index == view.selected;
-        let (over, cross) = (
+        let is_selected = index == view.selected;
+        let (is_hovered, is_forget_hovered) = (
             hovered == Some(PopupSpot::Row(index)),
             hovered == Some(PopupSpot::Forget(index)),
         );
-        let ink = painter.row(RowBackground {
-            rect: fill,
-            mark: if selected {
+        let row_colors = painter.row(RowBackground {
+            rect: row_rect,
+            mark: if is_selected {
                 RowState::Selected
             } else {
                 RowState::Plain
             },
-            hovered: over,
+            hovered: is_hovered,
             surface: Surface::Raised,
         });
-        let (y, height) = (fill.top, fill.height);
-        let mut right = fill.right();
+        let (top, height) = (row_rect.top, row_rect.height);
+        let mut right = row_rect.right();
         if row.forget {
-            if selected || over || cross {
-                painter.row_button(Icon::X, self.forget(fill, painter), (ink.fill, cross));
+            if is_selected || is_hovered || is_forget_hovered {
+                painter.row_button(
+                    Icon::X,
+                    self.forget_rect(row_rect, painter),
+                    (row_colors.fill, is_forget_hovered),
+                );
             }
             right -= painter.scaled(ROW_BUTTON_ROOM);
         }
-        let x = self.sign(
+        let text_left = self.paint_row_icon(
             painter,
             row.icon,
-            (fill.left + painter.scaled(PAD), y, height),
-            ink,
+            (row_rect.left + painter.scaled(PAD), top, height),
+            row_colors,
         );
         let right = right - painter.scaled(PAD);
         match view.kind {
-            PopupKind::Menu { tall } => {
+            PopupKind::Menu { tall: is_tall } => {
                 let (color, faint) = match row.disabled {
                     true => (theme.disabled, theme.disabled),
-                    false => (theme.text, ink.faint),
+                    false => (theme.text, row_colors.faint),
                 };
-                menu_text(painter, row, (tall, color, faint), (x, right, y, height));
+                paint_menu_text(
+                    painter,
+                    row,
+                    (is_tall, color, faint),
+                    (text_left, right, top, height),
+                );
             }
-            PopupKind::Locations { .. } => {
-                location_text(painter, row, ink.faint, (x, right, y, height))
+            PopupKind::Locations { .. } => paint_location_text(
+                painter,
+                row,
+                row_colors.faint,
+                (text_left, right, top, height),
+            ),
+            PopupKind::Completion { .. } => {
+                paint_completion_text(painter, row, (text_left, right, top, height))
             }
-            PopupKind::Completion { .. } => completion_text(painter, row, (x, right, y, height)),
         }
     }
 
-    /// Значок в начале строки; возвращает левый край подписи.
-    fn sign(
+    /// Рисует значок в начале строки. Возвращает левый край подписи.
+    fn paint_row_icon(
         &self,
         painter: &mut Painter,
         row_icon: RowIcon,
         at: (f32, i32, usize),
-        ink: super::RowColors,
+        row_colors: super::RowColors,
     ) -> f32 {
-        let (x, y, height) = at;
+        let (left, top, height) = at;
         match row_icon {
-            RowIcon::None => x,
-            RowIcon::Icon(icon) => painter.row_icon(icon, at, ink.faint),
+            RowIcon::None => left,
+            RowIcon::Icon(icon) => painter.row_icon(icon, at, row_colors.faint),
             RowIcon::Warning(icon) => painter.row_icon(icon, at, painter.style.theme.warning),
             RowIcon::File(name) => {
-                let (icon, color) = painter.file_icon(name, ink.faint);
+                let (icon, color) = painter.file_icon(name, row_colors.faint);
 
                 painter.row_icon(icon, at, color)
             }
             RowIcon::Kind(letter, color) => {
                 let scale = painter.style.scale;
-                let (side, ring) = (scale.size(BADGE), scale.size(1.0));
-                let (from, wide) = (x - painter.scaled(2.0), side as f32);
-                let top = y + (height as i32 - side as i32) / 2;
-                painter
-                    .out
-                    .round((from, from + wide), (top, side), painter.scaled(4.0), color);
-                let inner = (from + ring as f32, from + (side - ring) as f32);
-                let place = (top + ring as i32, side - 2 * ring);
-                painter
-                    .out
-                    .round(inner, place, painter.scaled(3.0), ink.fill);
+                let (badge_side, border) = (scale.size(BADGE), scale.size(1.0));
+                let (badge_left, badge_width) = (left - painter.scaled(2.0), badge_side as f32);
+                let badge_top = top + (height as i32 - badge_side as i32) / 2;
+                painter.out.round(
+                    (badge_left, badge_left + badge_width),
+                    (badge_top, badge_side),
+                    painter.scaled(4.0),
+                    color,
+                );
+                let inner_edges = (
+                    badge_left + border as f32,
+                    badge_left + (badge_side - border) as f32,
+                );
+                let inner_rows = (badge_top + border as i32, badge_side - 2 * border);
+                painter.out.round(
+                    inner_edges,
+                    inner_rows,
+                    painter.scaled(3.0),
+                    row_colors.fill,
+                );
                 let letter = letter.to_string();
-                let left = from + (wide - painter.width(Face::Small, &letter)) / 2.0;
-                let at = (left, scale.centered(Face::Small, top, side));
+                let letter_left =
+                    badge_left + (badge_width - painter.width(Face::Small, &letter)) / 2.0;
+                let at = (
+                    letter_left,
+                    scale.centered(Face::Small, badge_top, badge_side),
+                );
                 painter.write(Face::Small, &letter, at, color);
 
-                from + wide + painter.scaled(GAP)
+                badge_left + badge_width + painter.scaled(GAP)
             }
         }
     }
 }
 
-/// Пункт меню: подпись с клавишей справа, у высокого - вторая строка.
-fn menu_text(
+/// Рисует пункт меню: подпись и клавишу справа, а у высокого - ещё и вторую строку.
+fn paint_menu_text(
     painter: &mut Painter,
     row: &PopupRow,
-    (tall, color, faint): (bool, u32, u32),
-    (x, right, y, height): (f32, f32, i32, usize),
+    (is_tall, color, faint): (bool, u32, u32),
+    (left, right, row_top, height): (f32, f32, i32, usize),
 ) {
     let scale = painter.style.scale;
-    let key = painter.row_aside((Face::Small, row.key), (right, y, height), faint);
-    let room = key
-        - x
+    let key_left = painter.row_aside((Face::Small, row.key), (right, row_top, height), faint);
+    let max_width = key_left
+        - left
         - if row.key.is_empty() {
             0.0
         } else {
             painter.scaled(PAD)
         };
-    let (top, sub) = match tall && !row.sub.is_empty() {
+    let (text_top, second_line) = match is_tall && !row.sub.is_empty() {
         true => {
-            let both = scale.line(Face::Body) + scale.line(Face::Caption);
-            let top = y + (height as i32 - both as i32) / 2;
+            let text_height = scale.line(Face::Body) + scale.line(Face::Caption);
+            let text_top = row_top + (height as i32 - text_height as i32) / 2;
 
-            (top, Some(top + scale.line(Face::Body) as i32))
+            (text_top, Some(text_top + scale.line(Face::Body) as i32))
         }
-        false => (scale.centered(Face::Body, y, height), None),
+        false => (scale.centered(Face::Body, row_top, height), None),
     };
-    let text = painter.fonts.fit(Face::Body, row.text, room, scale);
-    painter.out.text(&text, (x, top), color);
-    painter.underline(Face::Body, (text.text(), row.marks.0), (x, top));
-    if let Some(top) = sub {
-        let sub = painter.fonts.fit_start(Face::Caption, row.sub, room, scale);
-        painter.out.text(&sub, (x, top), faint);
+    let text = painter.fonts.fit(Face::Body, row.text, max_width, scale);
+    painter.out.text(&text, (left, text_top), color);
+    painter.underline(Face::Body, (text.text(), row.marks.0), (left, text_top));
+    if let Some(text_top) = second_line {
+        let second_line = painter
+            .fonts
+            .fit_start(Face::Caption, row.sub, max_width, scale);
+        painter.out.text(&second_line, (left, text_top), faint);
     }
 }
 
 /// Место: текст или строка кода, справа путь - уступает тексту, но не меньше двух пятых строки.
-fn location_text(
+fn paint_location_text(
     painter: &mut Painter,
     row: &PopupRow,
     faint: u32,
@@ -461,7 +518,7 @@ fn location_text(
 }
 
 /// Вариант дополнения и его пояснение справа.
-fn completion_text(
+fn paint_completion_text(
     painter: &mut Painter,
     row: &PopupRow,
     (x, end, y, height): (f32, f32, i32, usize),

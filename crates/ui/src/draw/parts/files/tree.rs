@@ -1,7 +1,6 @@
-//! Размеры и данные панели файлов: строки дерева с полем имени, шапка (переключатель и кнопки)
-//! и подвал, худшее замечание под путём. Цвет имени файла или папки по пути - один на вкладки,
-//! дерево, поиск файла и поиск по проекту: состояние в git, папка с изменениями внутри, чужой
-//! проекту файл.
+//! Данные и размеры панели файлов: строки дерева с полем имени, шапка и подвал. Здесь же худшее
+//! замечание под путём и цвет имени по состоянию в git: этот цвет один на вкладки, дерево, поиск
+//! файла и поиск по проекту.
 
 use std::path::{Path, PathBuf};
 
@@ -18,24 +17,25 @@ const ROW: f32 = 24.0;
 pub(crate) const HEADER_HEIGHT: f32 = 36.0;
 
 /// Худшее замечание под именем `path` среди файлов с замечаниями `flagged` (по порядку путей):
-/// `true` - ошибка, `false` - одни предупреждения; у каталога (`dir`) - по файлам внутри.
+/// `true` - ошибка, `false` - только предупреждения. У каталога (`is_dir`) учитываются файлы
+/// внутри.
 pub fn worst_problem_under(
     flagged: &[(std::path::PathBuf, bool)],
     path: &std::path::Path,
-    dir: bool,
+    is_dir: bool,
 ) -> Option<bool> {
-    // Пути по порядку: файлы каталога идут подряд сразу за ним.
-    let first = flagged.partition_point(|(file, _)| file.as_path() < path);
-    let inside = flagged[first..]
+    // Пути упорядочены, поэтому файлы каталога идут подряд сразу за ним.
+    let start = flagged.partition_point(|(file, _)| file.as_path() < path);
+    let files_under = flagged[start..]
         .iter()
-        .take_while(|(file, _)| file == path || dir && file.starts_with(path));
+        .take_while(|(file, _)| file == path || is_dir && file.starts_with(path));
 
-    inside.fold(None, |worst: Option<bool>, &(_, error)| {
-        Some(worst.unwrap_or(false) || error)
+    files_under.fold(None, |has_error: Option<bool>, &(_, is_error)| {
+        Some(has_error.unwrap_or(false) || is_error)
     })
 }
 
-/// Место значка в строке и промежуток после значка или стрелки.
+/// Сторона значка в строке и промежуток после значка или стрелки.
 pub(crate) const ICON: f32 = 16.0;
 pub(crate) const GAP: f32 = 6.0;
 /// Отступ имени от правого края строки дерева.
@@ -50,42 +50,43 @@ pub fn row_height(scale: f32) -> usize {
     crate::draw::geom::scaled(ROW, scale)
 }
 
-/// Отметки строк дерева.
+/// Какие строки дерева выделены особо.
 #[derive(Clone, Copy)]
 pub struct TreeMarks<'a> {
-    /// Файл показанной вкладки: подложка `shown` без фокуса.
+    /// Файл показанной вкладки: его строка - на подложке `shown`, когда фокус не у дерева.
     pub shown: Option<&'a Path>,
-    /// Показанное в дереве (`show_in_tree`): подложкой выбранной, пока выделено, и без фокуса.
+    /// Файл, найденный командой `show_in_tree`: пока он выделен, его строка - на подложке
+    /// выбранной, даже без фокуса.
     pub found: Option<&'a Path>,
-    /// Фокус у панели: выделенные строки - подложкой выбранной.
+    /// У панели фокус: выделенные строки - на подложке выбранной.
     pub focused: bool,
-    /// Строка папки, в которую ляжет перетаскиваемое.
+    /// Строка папки, в которую попадёт перетаскиваемое.
     pub drop: Option<usize>,
-    /// Вырезанные до вставки: приглушённо, со всем содержимым.
+    /// Вырезанные файлы и папки: до вставки приглушены вместе со всем содержимым.
     pub cut: &'a [PathBuf],
 }
 
-/// Поле имени в строке дерева: новое под каталогом или новое имя строки.
+/// Поле имени в строке дерева: имя нового файла или папки либо новое имя существующего.
 #[derive(Clone, Copy)]
 pub struct TreeEdit<'a> {
-    /// Строка поля среди показанных: у переименования - строка дерева, у нового - следующая
-    /// за его каталогом (у корня - первая).
+    /// Строка поля среди показанных. При переименовании это строка дерева, а у нового - следующая
+    /// за его каталогом (в корне - первая).
     pub at: usize,
-    /// Новое: папка ли (`Some(true)`); `None` - переименование.
+    /// Создаётся ли папка (`Some(true)`) или файл; `None` - это переименование.
     pub new: Option<bool>,
-    /// Уровень вложенности нового.
+    /// Уровень вложенности нового файла или папки.
     pub depth: usize,
     pub input: InputView<'a>,
     /// Ошибка под полем.
     pub error: Option<&'a str>,
 }
 
-/// Что в показанной строке дерева с полем имени.
+/// Что стоит в показанной строке дерева с полем имени.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RowContent {
     /// Строка дерева с этим номером.
     Node(usize),
-    /// Строка нового.
+    /// Поле имени нового файла или папки.
     New,
     /// Ошибка под полем.
     Error,
@@ -97,7 +98,7 @@ impl TreeEdit<'_> {
         usize::from(self.new.is_some()) + usize::from(self.error.is_some())
     }
 
-    /// Что в показанной строке `line`.
+    /// Что стоит в показанной строке `line`.
     pub(crate) fn row_content(&self, line: usize) -> RowContent {
         match line {
             _ if line < self.at => RowContent::Node(line),
@@ -109,7 +110,7 @@ impl TreeEdit<'_> {
     }
 }
 
-/// Поле сегмента переключателя шапки.
+/// Поля внутри сегмента переключателя шапки, слева и справа.
 pub(crate) const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
 pub(crate) const SETTINGS: &str = t(UiText::Settings);
@@ -119,8 +120,8 @@ pub fn footer_height(scale: f32) -> usize {
     crate::draw::geom::scaled(HEADER_HEIGHT, scale)
 }
 
-/// Шапка панели файлов: переключатель того, что в панели (надписи и счётчики, включённый
-/// `on`), и кнопка нового файла справа.
+/// Шапка панели файлов: переключатель содержимого панели (надписи и счётчики, включён `on`) и, при
+/// `add`, кнопка нового файла справа.
 #[derive(Clone, Copy)]
 pub struct FilesHeader<'a> {
     pub segments: &'a [(String, Option<usize>)],
@@ -128,7 +129,7 @@ pub struct FilesHeader<'a> {
     pub add: bool,
 }
 
-/// Нажимаемое место шапки панели.
+/// На что можно нажать в шапке панели.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilesHeaderSpot {
     Segment(usize),
@@ -137,18 +138,18 @@ pub enum FilesHeaderSpot {
     Hide,
 }
 
-/// Корень проекта, состояния его файлов и красить ли папки с изменениями внутри.
+/// Корень проекта, состояния его файлов и красить ли папки, внутри которых есть изменения.
 pub type NameColors<'a> = (&'a Path, &'a GitStatuses, bool);
 
-/// Цвет имени `path` (папки, если `dir`) поверх цвета `base` места; `root` - корень проекта,
-/// `folders` - красить ли папки с изменениями внутри. Состояние git, кроме игнорируемого, -
-/// своим цветом темы; чужой проекту файл - смещён к тёплому цвету чужих; игнорируемый -
-/// приглушён; папка с изменениями внутри - цветом изменённого.
+/// Цвет имени `path` (папки, если `is_dir`) вместо обычного цвета `base_color`. `root` - корень
+/// проекта, `colors_folders` - красить ли папки, внутри которых есть изменения. Файл с состоянием
+/// git, кроме игнорируемого, получает цвет этого состояния. Цвет чужого проекту файла смещён к
+/// `foreign`, игнорируемый приглушён, папка с изменениями внутри - цвета изменённого.
 pub fn name_color(
     theme: &Theme,
-    (root, statuses, folders): NameColors,
-    (path, dir): (&Path, bool),
-    base: u32,
+    (root, statuses, colors_folders): NameColors,
+    (path, is_dir): (&Path, bool),
+    base_color: u32,
 ) -> u32 {
     match statuses.of(path) {
         Some(GitStatus::Modified | GitStatus::Renamed) => theme.modified,
@@ -156,9 +157,9 @@ pub fn name_color(
         Some(GitStatus::Untracked) => theme.untracked,
         Some(GitStatus::Deleted) => theme.deleted,
         Some(GitStatus::Conflict) => theme.conflict,
-        _ if pepe_core::is_outside_project(path, root) => blend(base, theme.foreign, 170),
+        _ if pepe_core::is_outside_project(path, root) => blend(base_color, theme.foreign, 170),
         Some(GitStatus::Ignored) => theme.dim,
-        None if dir && folders && statuses.changed_inside(path) => theme.modified,
-        None => base,
+        None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
+        None => base_color,
     }
 }
