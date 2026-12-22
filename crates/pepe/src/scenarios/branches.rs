@@ -1,8 +1,11 @@
 //! Окошко веток: переход на ветку, просмотр ветки в новом окне, ветки с сервера.
 
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-use pepe_lib::vcs::branch_review::STEPS;
+use pepe_lib::vcs::branch_review::{Review, STEPS};
 use pepe_ui::{
     draw::parts::Tone,
     text::{Phrase, UiText, t},
@@ -157,13 +160,38 @@ fn a_branch_is_viewed_in_a_new_window() {
             "просмотра нет"
         );
         let dir = PathBuf::from("/просмотр");
-        h.git(|git| git.prepared = Some(Ok((dir.clone(), Some("abc".into()), "x".into()))));
+        h.git(|git| git.prepared = Some(Ok(review(&dir, &[]))));
         h.key("Ctrl+Shift+B");
         h.type_in("feature/x");
         h.key("Enter");
         h.work();
         let expected_launch = (dir, Some("abc".into()), Some("x".into()));
         assert_eq!(h.git(|git| git.launches.clone()), [expected_launch]);
+    });
+}
+
+/// Готовый просмотр в каталоге `worktree`; каталоги `kept` остались с правками.
+fn review(worktree: &Path, kept: &[&str]) -> Review {
+    Review {
+        worktree: worktree.to_owned(),
+        base: Some("abc".into()),
+        label: "x".into(),
+        kept_worktrees: kept.iter().map(PathBuf::from).collect(),
+    }
+}
+
+#[test]
+fn old_reviews_with_edits_are_named_in_the_status() {
+    both_repo(FILES, |h| {
+        let prepared = review(Path::new("/просмотр"), &["/кэш/а", "/кэш/б"]);
+        h.git(|git| git.prepared = Some(Ok(prepared.clone())));
+        h.key("Ctrl+Shift+B");
+        h.type_in("feature/x");
+        h.key("Enter");
+        h.work();
+        let message = Phrase::ReviewsKept(&"/кэш/а, /кэш/б").to_string();
+        assert_eq!(h.notice().map(|it| it.0), Some(message.as_str()));
+        assert_eq!(h.git(|git| git.launches.len()), 1);
     });
 }
 
@@ -305,7 +333,7 @@ fn step_line(texts: &[String], index: usize) -> String {
 fn steps_of_a_review_are_shown_while_it_is_prepared() {
     both_repo(FILES, |h| {
         let dir = PathBuf::from("/просмотр");
-        h.git(|git| git.prepared = Some(Ok((dir.clone(), Some("abc".into()), "x".into()))));
+        h.git(|git| git.prepared = Some(Ok(review(&dir, &[]))));
         h.key("Ctrl+Shift+B");
         h.work();
         h.type_in("feature/x");

@@ -25,7 +25,8 @@ pub const STEPS: [&str; 5] = [
 
 /// Срок команды git, которая обращается к сети.
 pub const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
-/// Рабочий каталог просмотра, к которому не обращались дольше этого, удаляется.
+/// Рабочий каталог просмотра, к которому не обращались и в котором ничего не менялось дольше этого,
+/// удаляется.
 const MAX_WORKTREE_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
@@ -37,9 +38,19 @@ pub enum ReviewTarget {
     Review(MergeRequest),
 }
 
-/// Готовит в кэше редактора рабочий каталог с тем, что просили показать в `target`. Возвращает его
-/// путь, ревизию, от которой считать изменения (общего предка с основной веткой сервера), и
-/// название просмотра.
+/// Готовый просмотр.
+#[derive(Clone, Debug)]
+pub struct Review {
+    /// Рабочий каталог с показываемым.
+    pub worktree: PathBuf,
+    /// Ревизия, от которой считать изменения: общий предок с основной веткой сервера.
+    pub base: Option<String>,
+    pub label: String,
+    /// Старые рабочие каталоги, которые не удалены: в них есть незакоммиченные правки.
+    pub kept_worktrees: Vec<PathBuf>,
+}
+
+/// Готовит в кэше редактора рабочий каталог с тем, что просили показать в `target`.
 ///
 /// В репозиторий добавляются только служебные записи: ссылки `refs/pepe/*` на показанные ветки,
 /// ссылки `refs/pepe-base/*` на основную ветку сервера на момент просмотра и запись о рабочем
@@ -48,7 +59,7 @@ pub fn prepare(
     root: Option<&Path>,
     target: &ReviewTarget,
     report_step: &dyn Fn(usize),
-) -> Result<(PathBuf, Option<String>, String), String> {
+) -> Result<Review, String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
     report_step(0);
     let (repository, reference, name) = match target {
@@ -114,7 +125,7 @@ pub fn prepare(
         .join("worktrees")
         .join(safe_name(&repository.to_string_lossy()))
         .join(safe_name(&name));
-    prune_stale_reviews(&repository, &worktree);
+    let kept_worktrees = prune_stale_reviews(&repository, &worktree);
     if worktree.join(".git").exists() {
         git::run(
             &worktree,
@@ -158,7 +169,12 @@ pub fn prepare(
         .map(|merge_base| merge_base.trim().to_owned())
         .filter(|merge_base| *merge_base != head_revision);
 
-    Ok((worktree, merge_base, label))
+    Ok(Review {
+        worktree,
+        base: merge_base,
+        label,
+        kept_worktrees,
+    })
 }
 
 /// Каталоги зависимостей, которых нет в git: их ссылки кладутся в рабочий каталог просмотра.
@@ -171,6 +187,14 @@ const MAX_DEPENDENCY_DEPTH: usize = 3;
 fn link_dependencies(repository: &Path, worktree: &Path) {
     let mut dependencies = Vec::new();
     find_dependencies(repository, Path::new(""), 0, &mut dependencies);
+    let Ok(real_worktree) = fs::canonicalize(worktree) else {
+        return;
+    };
+    // Ветка может подменить каталог ссылкой наружу: в чужой каталог ничего не кладётся.
+    let is_inside = |directory: &Path| {
+        directory.is_dir()
+            && fs::canonicalize(directory).is_ok_and(|real| real.starts_with(&real_worktree))
+    };
     for relative in dependencies {
         let (source, target) = (repository.join(&relative), worktree.join(&relative));
         let relative = relative.to_string_lossy();
@@ -180,7 +204,7 @@ fn link_dependencies(repository: &Path, worktree: &Path) {
             LOCAL_TIMEOUT,
         )
         .is_ok();
-        if is_ignored && !target.exists() && target.parent().is_some_and(Path::is_dir) {
+        if is_ignored && !target.exists() && target.parent().is_some_and(is_inside) {
             let _ = crate::platform::symlink(&source, &target);
         }
     }
@@ -212,36 +236,108 @@ fn find_dependencies(root: &Path, relative: &Path, depth: usize, dependencies: &
 }
 
 /// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `current_worktree`, к
-/// которым не обращались дольше `MAX_WORKTREE_AGE`, вместе с их ссылками `refs/pepe/*` и
-/// `refs/pepe-base/*`.
-fn prune_stale_reviews(repository: &Path, current_worktree: &Path) {
-    let Some(worktrees_directory) = current_worktree.parent() else {
-        return;
-    };
-    let is_stale = |entry: &fs::DirEntry| {
-        let modified = entry.metadata().and_then(|metadata| metadata.modified());
-        modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > MAX_WORKTREE_AGE))
+/// которым не обращались и в которых ничего не менялось дольше `MAX_WORKTREE_AGE`, вместе с их
+/// ссылками `refs/pepe/*` и `refs/pepe-base/*`. Каталоги с правками не удаляются и возвращаются.
+fn prune_stale_reviews(repository: &Path, current_worktree: &Path) -> Vec<PathBuf> {
+    let (Some(worktrees_directory), Some(oldest_time)) = (
+        current_worktree.parent(),
+        SystemTime::now().checked_sub(MAX_WORKTREE_AGE),
+    ) else {
+        return Vec::new();
     };
     let entries = fs::read_dir(worktrees_directory)
         .into_iter()
         .flatten()
         .flatten();
-    for entry in entries.filter(|entry| entry.path() != current_worktree && is_stale(entry)) {
-        let (path, name) = (entry.path(), entry.file_name());
-        let path = path.to_string_lossy();
-        let name = name.to_string_lossy();
-        let removal = git::run(
-            repository,
-            &["worktree", "remove", "--force", &path],
-            LOCAL_TIMEOUT,
-        );
-        if removal.is_ok() {
-            for namespace in ["refs/pepe", "refs/pepe-base"] {
-                let reference = format!("{namespace}/{name}");
-                let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
+    let mut kept_worktrees = Vec::new();
+    for entry in entries {
+        let worktree = entry.path();
+        if worktree == current_worktree || has_changed_since(&worktree, oldest_time) {
+            continue;
+        }
+        match remove_clean_worktree(repository, &worktree) {
+            Ok(true) => {}
+            Ok(false) => {
+                kept_worktrees.push(worktree);
+                continue;
+            }
+            Err(error) => {
+                crate::log!("просмотр {} не удалён: {error}", worktree.display());
+                continue;
             }
         }
+        let name = entry.file_name();
+        for namespace in ["refs/pepe", "refs/pepe-base"] {
+            let reference = format!("{namespace}/{}", name.to_string_lossy());
+            let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
+        }
     }
+
+    kept_worktrees
+}
+
+/// Менялось ли в каталоге `path` что-нибудь после `time`. По ссылкам не ходит. Если прочитать не
+/// удалось, считается, что менялось.
+fn has_changed_since(path: &Path, time: SystemTime) -> bool {
+    let Ok(metadata) = path.symlink_metadata() else {
+        return true;
+    };
+    if metadata.modified().map_or(true, |modified| modified > time) {
+        return true;
+    }
+    if !metadata.is_dir() {
+        return false;
+    }
+    let Ok(mut entries) = fs::read_dir(path) else {
+        return true;
+    };
+
+    entries.any(|entry| entry.map_or(true, |entry| has_changed_since(&entry.path(), time)))
+}
+
+/// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
+/// коммиты, которых нет ни в одной ветке, и он остаётся.
+fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, String> {
+    let status_arguments = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ];
+    let status = git::output(worktree, &status_arguments, LOCAL_TIMEOUT)?;
+    let mut dependency_links = Vec::new();
+    for entry in (status.split(|&byte| byte == 0)).filter(|entry| !entry.is_empty()) {
+        // Ссылки на зависимости проекта - не правки: их положил сюда редактор.
+        let link = entry
+            .strip_prefix(b"?? ")
+            .map(|path| Path::new(crate::platform::os_str(path)))
+            .filter(|path| is_dependency_link(repository, worktree, path));
+        match link {
+            Some(link) => dependency_links.push(worktree.join(link)),
+            None => return Ok(false),
+        }
+    }
+    let lost_commits_arguments = ["rev-list", "-n", "1", "HEAD", "--not", "--glob=refs/*"];
+    if !git::output(worktree, &lost_commits_arguments, LOCAL_TIMEOUT)?.is_empty() {
+        return Ok(false);
+    }
+    for link in dependency_links {
+        fs::remove_file(link).map_err(|error| error.to_string())?;
+    }
+    // Без `--force` git сам откажет, если правки появились после проверки.
+    let path = worktree.to_string_lossy();
+    git::run(repository, &["worktree", "remove", &path], LOCAL_TIMEOUT)?;
+
+    Ok(true)
+}
+
+/// Положена ли ссылка `relative` в просмотр `worktree` функцией `link_dependencies`.
+fn is_dependency_link(repository: &Path, worktree: &Path, relative: &Path) -> bool {
+    fs::read_link(worktree.join(relative)).is_ok_and(|target| target == repository.join(relative))
+        && DEPENDENCY_DIRECTORIES
+            .iter()
+            .any(|name| relative.file_name() == Some(name.as_ref()))
 }
 
 /// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же репозиторий,
@@ -282,6 +378,9 @@ fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Resul
     Ok(clone_directory)
 }
 
+/// Сколько знаков исходной строки остаётся в имени: имя файла длиннее 255 байт система не создаёт.
+const MAX_READABLE_NAME_LENGTH: usize = 100;
+
 /// Делает из произвольной строки имя каталога или ссылки git: всё, кроме латинских букв, цифр и
 /// дефиса, заменяется на `_`. Хеш в конце различает строки, из которых иначе вышло бы одно имя.
 fn safe_name(name: &str) -> String {
@@ -289,6 +388,7 @@ fn safe_name(name: &str) -> String {
     let readable_name: String = name
         .chars()
         .map(|sign| if is_allowed(sign) { sign } else { '_' })
+        .take(MAX_READABLE_NAME_LENGTH)
         .collect();
     let hash = crate::infra::dirs::stable_hash(name.as_bytes()) as u32;
 
@@ -335,5 +435,100 @@ mod tests {
         assert_ne!(safe_name("feature/x"), safe_name("feature_x"));
         assert_eq!(safe_name("feature/x"), safe_name("feature/x"));
         assert!(!safe_name("ветка").contains('в'));
+    }
+
+    #[test]
+    fn dependency_link_stays_inside_the_review() {
+        let root = crate::infra::util::TempDir::new("review-outside");
+        let (project, worktree) = (root.join("project"), root.join("view"));
+        fs::create_dir_all(project.join("frontend/node_modules")).unwrap();
+        fs::write(project.join(".gitignore"), "node_modules/\n").unwrap();
+        git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+        fs::create_dir(root.join("outside")).unwrap();
+        crate::platform::symlink(root.join("outside"), worktree.join("frontend")).unwrap();
+        link_dependencies(&project, &worktree);
+        assert_eq!(fs::read_dir(root.join("outside")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn long_branch_gets_a_name_the_file_system_takes() {
+        let branch = "a/".repeat(200);
+        let root = crate::infra::util::TempDir::new("review-long");
+        fs::create_dir(root.join(safe_name(&branch))).unwrap();
+        assert_ne!(safe_name(&branch), safe_name(&format!("{branch}b")));
+    }
+
+    /// Делает всё в каталоге `path` старше срока просмотра.
+    fn make_old(path: &Path) {
+        if path.is_symlink() {
+            // Время самой ссылки меняет только `touch -h`.
+            let is_set = std::process::Command::new("touch")
+                .args(["-h", "-d", "2001-01-01"])
+                .arg(path)
+                .status();
+            return assert!(is_set.unwrap().success());
+        }
+        if path.is_dir() {
+            fs::read_dir(path)
+                .unwrap()
+                .for_each(|entry| make_old(&entry.unwrap().path()));
+        }
+        let old_time = SystemTime::now() - 2 * MAX_WORKTREE_AGE;
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+    }
+
+    #[test]
+    fn stale_review_is_removed_only_without_edits() {
+        let root = crate::infra::util::TempDir::new("review-stale");
+        let project = root.join("project");
+        fs::create_dir_all(project.join("app/src")).unwrap();
+        fs::create_dir(project.join("vendor")).unwrap();
+        fs::write(project.join("app/src/x.php"), "<?php\n").unwrap();
+        fs::write(project.join(".gitignore"), "vendor/\n").unwrap();
+        let run = |directory: &Path, arguments: &[&str]| {
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            git::run(directory, &[&identity, arguments].concat(), LOCAL_TIMEOUT).unwrap()
+        };
+        run(&project, &["init", "-q"]);
+        run(&project, &["add", "-A"]);
+        run(&project, &["commit", "-q", "-m", "a"]);
+        let views = root.join("views");
+        let names = ["changed", "clean", "committed", "fresh", "new", "staged"];
+        for name in names {
+            let (view, reference) = (views.join(name), format!("refs/pepe/{name}"));
+            run(&project, &["update-ref", &reference, "HEAD"]);
+            let path = view.to_string_lossy();
+            run(&project, &["worktree", "add", "-q", "--detach", &path]);
+            link_dependencies(&project, &view);
+            assert!(view.join("vendor").is_symlink());
+        }
+        let edit = |name: &str, file: &str| {
+            let file = views.join(name).join("app/src").join(file);
+            fs::write(file, "<?php\n1;\n").unwrap();
+        };
+        for name in ["changed", "committed", "fresh", "staged"] {
+            edit(name, "x.php");
+        }
+        edit("new", "y.php");
+        run(&views.join("staged"), &["add", "app"]);
+        run(&views.join("committed"), &["commit", "-q", "-a", "-m", "b"]);
+        make_old(&views);
+        // Времени корня правка внутри не меняет.
+        edit("fresh", "x.php");
+        let mut kept = prune_stale_reviews(&project, &views.join("current"));
+        kept.sort();
+        let kept_names = ["changed", "committed", "new", "staged"];
+        assert_eq!(kept, kept_names.map(|name| views.join(name)));
+        for name in names {
+            assert_eq!(views.join(name).exists(), name != "clean", "{name}");
+            let reference = format!("refs/pepe/{name}");
+            let arguments = ["rev-parse", "--verify", "-q", &reference];
+            let has_reference = git::run(&project, &arguments, LOCAL_TIMEOUT).is_ok();
+            assert_eq!(has_reference, name != "clean", "{name}");
+        }
     }
 }

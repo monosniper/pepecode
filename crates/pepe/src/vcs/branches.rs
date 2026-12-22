@@ -33,7 +33,7 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     status::msg::StatusMsg,
-    system::{ClipboardRead, GitOutput, ReviewTarget},
+    system::{ClipboardRead, GitOutput, Review, ReviewTarget},
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -408,10 +408,23 @@ impl Vcs {
             Answer::Cached(prepared) | Answer::Fresh(prepared) => prepared,
             Answer::Failed => Err(pepe_lib::infra::panics::NOTICE.to_owned()),
         };
-        let (root, base, label) = match prepared {
+        let Review {
+            worktree: root,
+            base,
+            label,
+            kept_worktrees,
+        } = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return cx.send(StatusMsg::Fail(error)),
         };
+        if !kept_worktrees.is_empty() {
+            let paths: Vec<String> = (kept_worktrees.iter())
+                .map(|path| path.display().to_string())
+                .collect();
+            cx.send(StatusMsg::Show(
+                Phrase::ReviewsKept(&paths.join(", ")).to_string(),
+            ));
+        }
         let query = Query::new(WorkQueue::Programs, move |system| {
             system.open_window(&root, base.as_deref(), Some(&label))
         });

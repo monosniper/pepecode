@@ -41,7 +41,7 @@ pub use pepe_lib::platform::{
     requirements::{InstallResult, Installable},
 };
 pub use pepe_lib::session::rescue_files::RescuedFile;
-pub use pepe_lib::vcs::branch_review::ReviewTarget;
+pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
     pdf::Document,
@@ -83,9 +83,8 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitOutput(pub Option<String>);
 
-/// Подготовленный просмотр: рабочий каталог, ревизия, с которой сравнивают, и подпись; иначе -
-/// текст отказа.
-pub type PreparedReview = Result<(PathBuf, Option<String>, String), String>;
+/// Подготовленный просмотр; иначе - текст отказа.
+pub type PreparedReview = Result<Review, String>;
 
 /// Будит цикл окна. Вызывать можно на любом потоке, когда циклу уже есть что забрать.
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;

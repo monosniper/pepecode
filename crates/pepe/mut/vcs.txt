@@ -243,3 +243,8 @@
 @ vcs/mod.rs
 -        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
 +        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width + grab_width, rect.height).area();
+
+# vcs.18.45 об оставленных просмотрах с правками не сказано
+@ vcs/branches.rs
+-        if !kept_worktrees.is_empty() {
++        if kept_worktrees.is_empty() && !label.is_empty() && false {
