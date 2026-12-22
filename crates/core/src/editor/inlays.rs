@@ -1,5 +1,5 @@
-//! Подсказки в тексте: подписи между символами строки, которых нет в буфере. Курсор,
-//! выделение, копирование и поиск их не видят; ширину ряда и перенос строк они занимают.
+//! Подсказки в тексте: подписи между символами строки, которых нет в буфере. Курсор, выделение,
+//! копирование и поиск их не видят, но место в ряду они занимают и на перенос строк влияют.
 
 use super::Editor;
 use crate::buffer::TextPosition;
@@ -13,48 +13,51 @@ pub struct Inlay {
 
 /// Размер подписи подсказки относительно шрифта кода.
 pub const INLAY_SIZE: f32 = 0.85;
-/// Ячеек кода на поля плашки подсказки и зазоры вокруг неё.
+/// Сколько ячеек кода занимают поля плашки подсказки и зазоры вокруг неё.
 const INLAY_PADDING: f32 = 1.0;
 
 impl Inlay {
-    /// Ячеек ряда под подсказкой: подпись мельче кода (`INLAY_SIZE`), плюс поля и зазоры.
+    /// Сколько ячеек ряда занимает подсказка: подпись мельче кода (`INLAY_SIZE`), к ней добавлены
+    /// поля и зазоры.
     pub fn cells(&self) -> usize {
         (self.label.chars().count() as f32 * INLAY_SIZE + INLAY_PADDING).ceil() as usize
     }
 }
 
-/// Подсказки строки `line` из всех `all`, упорядоченных по месту.
-pub(super) fn on_line(all: &[Inlay], line: usize) -> &[Inlay] {
-    let from = all.partition_point(|inlay| inlay.at.line < line);
-    let to = from + all[from..].partition_point(|inlay| inlay.at.line == line);
+/// Подсказки строки `line` из `inlays`, упорядоченных по месту.
+pub(super) fn inlays_on_line(inlays: &[Inlay], line: usize) -> &[Inlay] {
+    let start = inlays.partition_point(|inlay| inlay.at.line < line);
+    let end = start + inlays[start..].partition_point(|inlay| inlay.at.line == line);
 
-    &all[from..to]
+    &inlays[start..end]
 }
 
 impl Editor {
     /// Подсказки строки `line` по порядку, кроме стоящих за её концом.
     pub fn inlays(&self, line: usize) -> &[Inlay] {
-        let own = on_line(&self.inlays, line);
+        let line_inlays = inlays_on_line(&self.inlays, line);
         let len = self.len(line);
 
-        &own[..own.partition_point(|inlay| inlay.at.column < len)]
+        &line_inlays[..line_inlays.partition_point(|inlay| inlay.at.column < len)]
     }
 
-    /// Подсказки текста заменяются `inlays`; строки, у которых они сменились, переносятся
-    /// заново. Возвращает, сменились ли подсказки.
+    /// Заменяет подсказки текста на `inlays` и заново переносит строки, у которых они сменились.
+    /// Возвращает, сменились ли подсказки.
     pub(super) fn set_inlays(&mut self, mut inlays: Vec<Inlay>) -> bool {
         inlays.sort_by_key(|inlay| inlay.at);
         if inlays == self.inlays {
             return false;
         }
-        let old = std::mem::replace(&mut self.inlays, inlays);
-        let mut lines: Vec<usize> = (old.iter().chain(&self.inlays))
+        let old_inlays = std::mem::replace(&mut self.inlays, inlays);
+        let mut changed_lines: Vec<usize> = (old_inlays.iter().chain(&self.inlays))
             .map(|inlay| inlay.at.line)
             .collect();
-        lines.sort_unstable();
-        lines.dedup();
-        lines.retain(|&line| on_line(&old, line) != on_line(&self.inlays, line));
-        self.rewrap_lines(&lines);
+        changed_lines.sort_unstable();
+        changed_lines.dedup();
+        changed_lines.retain(|&line| {
+            inlays_on_line(&old_inlays, line) != inlays_on_line(&self.inlays, line)
+        });
+        self.rewrap_lines(&changed_lines);
 
         true
     }
@@ -88,7 +91,8 @@ mod tests {
         assert!(editor.apply(Command::Inlays(vec![inlay(0, 5, "xy:")])));
         assert_eq!((editor.breaks(0), editor.rows()), (&[5, 10][..], 4));
         assert!(!editor.apply(Command::Inlays(vec![inlay(0, 5, "xy:")])));
-        // Без пробела ряд рвётся перед подсказкой: она уходит в ряд со своим символом.
+        // Пробела нет, и ряд рвётся перед подсказкой: она уходит в следующий ряд вместе со своим
+        // символом.
         editor.apply(Command::Wrap(6));
         assert_eq!(editor.breaks(1), [6]);
         editor.apply(Command::Inlays(vec![inlay(1, 3, "k:")]));
@@ -116,7 +120,7 @@ mod tests {
             editor.inlays(1).is_empty(),
             "за концом строки подсказки нет"
         );
-        let step = |editor: &mut Editor, motion| {
+        let column_after = |editor: &mut Editor, motion| {
             editor.apply(Command::Move {
                 motion,
                 select: false,
@@ -125,10 +129,10 @@ mod tests {
             editor.caret_position().column
         };
         // Курсор перешагивает подсказку за один шаг по символу.
-        assert_eq!(step(&mut editor, Motion::Right), 1);
-        assert_eq!(step(&mut editor, Motion::Right), 2);
-        assert_eq!(step(&mut editor, Motion::Right), 3);
-        assert_eq!(step(&mut editor, Motion::Left), 2);
+        assert_eq!(column_after(&mut editor, Motion::Right), 1);
+        assert_eq!(column_after(&mut editor, Motion::Right), 2);
+        assert_eq!(column_after(&mut editor, Motion::Right), 3);
+        assert_eq!(column_after(&mut editor, Motion::Left), 2);
         editor.apply(Command::SelectAll);
         assert_eq!(editor.selected_text().as_deref(), Some("f(a, b)\nx"));
     }

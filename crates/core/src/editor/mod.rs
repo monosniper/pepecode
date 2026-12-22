@@ -1,5 +1,5 @@
-//! Состояние редактора: область просмотра, курсоры, выделение, свёрнутые строки, перенос строк,
-//! парные скобки, команды и их применение, отмена.
+//! Состояние редактора - курсоры, выделение, область просмотра, свёрнутые и перенесённые строки - и
+//! команды, которые его меняют.
 
 use std::{cell::Cell, ops::Range, path::PathBuf, sync::atomic::AtomicU64};
 
@@ -23,8 +23,8 @@ pub use carets::CaretRange;
 use history::Edit;
 pub use inlays::{INLAY_SIZE, Inlay};
 
-/// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
-/// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
+/// Число правок во всех редакторах. Номер состояния текста поэтому не повторяется у файла, который
+/// закрыли и открыли заново, и запись, начатая прежним редактором, не помечает новый сохранённым.
 static EDITS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug)]
@@ -45,15 +45,14 @@ pub enum Motion {
 
 #[derive(Debug)]
 pub enum Command {
-    /// Файл изменился вне редактора: текст заменяется прочитанным с диска заново. История
-    /// правок сбрасывается, курсор и область просмотра остаются на местах, насколько хватает
-    /// нового текста.
+    /// Файл изменился вне редактора: текст заменяется заново прочитанным с диска. История правок
+    /// сбрасывается, а курсор и область просмотра остаются на местах, если новый текст не короче.
     Reload(Buffer),
-    /// Текст дописывается в конец файла, как прочитанный с диска: история правок, признак
+    /// Дописывает текст в конец файла, как прочитанный с диска. История правок, признак
     /// несохранённых правок, курсор, выделение и область просмотра остаются.
     Append(String),
-    /// Сворачивает строки после `head` по `last` включительно, а уже свёрнутое в строке `head`
-    /// разворачивает.
+    /// Сворачивает строки после `head` по `last` включительно, а если в строке `head` уже что-то
+    /// свёрнуто, разворачивает.
     Fold(usize, usize),
     /// Сворачивает строки после `head` по `last` включительно; строка `head` занимает на экране
     /// `rows` рядов. Та же свёртка получает новое число рядов, а не разворачивается.
@@ -64,75 +63,80 @@ pub enum Command {
     },
     /// Файл переименован или перенесён: текст и история правок остаются.
     SetPath(PathBuf),
-    /// Текст пишется на диск в другой кодировке: пока она не записана, в файле правки.
+    /// Меняет кодировку, в которой текст пишется на диск: пока он не записан, в файле есть
+    /// несохранённые правки.
     Encode(FileEncoding),
-    /// То же, но текст остаётся тем же: номер его прежний.
+    /// Как `Encode`, но номер текста остаётся прежним.
     RelabelEncoding(FileEncoding),
-    /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
+    /// Сдвигает область просмотра на число строк, возможно дробное: положительное - вниз.
     Scroll(f64),
-    /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо. При
-    /// переносе строк области сдвигать некуда.
+    /// Сдвигает область просмотра по горизонтали на число ширин символа: положительное - вправо.
+    /// При переносе строк не действует.
     ScrollSideways(f64),
-    /// Строки переносятся по ширине области в ячейках; ноль - не переносятся. Верх области
-    /// просмотра остаётся на том же месте текста.
+    /// Переносит строки по ширине области в ячейках; ноль выключает перенос. Верх области просмотра
+    /// остаётся на том же месте текста.
     Wrap(usize),
-    /// Подсказки в тексте заменяются новыми.
+    /// Заменяет подсказки в тексте.
     Inlays(Vec<Inlay>),
-    /// Движение каждого курсора; при `select` выделение тянется за ним, иначе снимается.
+    /// Двигает каждый курсор. При `select` выделение тянется за ним, иначе снимается.
     Move {
         motion: Motion,
         select: bool,
     },
-    /// Один курсор в заданное место; строка и колонка за пределами файла прижимаются к его
-    /// границам.
+    /// Оставляет один курсор и ставит его в заданное место. Строка и колонка за пределами файла
+    /// прижимаются к его границам.
     SetCaret {
         caret_position: TextPosition,
         select: bool,
     },
-    /// Один курсор, выделяющий слово, символы или пробелы, в которые входит символ справа
-    /// от заданного места (в конце строки - слева).
+    /// Оставляет один курсор и выделяет слово, символы или пробелы, к которым относится символ
+    /// справа от заданного места (в конце строки - слева).
     SelectWord(TextPosition),
     SelectAll,
-    /// Команды правки ниже, кроме `Replace`, - каждому курсору, одним шагом отмены.
+    /// Вставляет набранный текст вместо выделения; набранное подряд отменяется одним шагом.
+    /// Переводов строки в нём нет: они идут через `NewLine` и `Insert`.
     ///
-    /// Набранный текст вместо выделения; набранное подряд отменяется одним шагом.
-    /// Без символов перевода строки: они идут через `NewLine` и `Insert`.
+    /// Эта и следующие команды правки, кроме `Replace` и `ReplaceElsewhere`, применяются к каждому
+    /// курсору одним шагом отмены.
     Type(String),
-    /// Вставленный текст вместо выделения, с переводами строк файла; отменяется отдельным шагом.
-    /// Текст из стольких же строк, сколько курсоров, - по строке на курсор.
+    /// Вставляет текст вместо выделения, с переводами строк файла; отменяется отдельным шагом. Если
+    /// строк в тексте столько же, сколько курсоров, каждому достаётся своя.
     Insert(String),
-    /// Тексты на места от начала до конца, с переводами строк файла, одним шагом отмены. Места
-    /// не пересекаются и идут с конца текста к началу: правка не сдвигает места следующих.
-    /// Один курсор - в конце последней правки.
+    /// Заменяет тексты между парами мест, с переводами строк файла, одним шагом отмены. Места не
+    /// пересекаются и идут с конца текста к началу, чтобы правка не сдвигала следующие. Остаётся
+    /// один курсор - в конце последней правки.
     Replace(Vec<(TextPosition, TextPosition, String)>),
-    /// Правки как у `Replace`, сделанные в стороне от курсора (исправление сервера: импорт и
-    /// т.п.): курсор и выделение остаются на своём тексте и сдвигаются вместе с ним.
+    /// Правит как `Replace`, но в стороне от курсора, например добавляет импорт по исправлению
+    /// сервера. Курсор и выделение остаются на своём тексте и сдвигаются вместе с ним.
     ReplaceElsewhere(Vec<(TextPosition, TextPosition, String)>),
-    /// Перевод строки вместо выделения, с отступом текущей строки.
+    /// Вставляет вместо выделения перевод строки с отступом текущей строки.
     NewLine,
-    /// Шаг отступа файла вместо выделения: таб, если в отступе строки курсора таб, иначе
-    /// четыре пробела.
+    /// Вставляет вместо выделения шаг отступа файла: таб, если в отступе строки курсора есть таб,
+    /// иначе четыре пробела.
     Indent,
     /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
     Delete(Motion),
-    /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
+    /// Вставляет ниже копию строки курсора или строк выделения; курсор и выделение переходят на
+    /// копию.
     Duplicate,
-    /// Удаляет строку курсора с переводом строки (у последней - с переводом перед ней); курсор -
-    /// в той же колонке строки, ставшей на её место. Текст строки - `line_text`.
+    /// Удаляет строку курсора с переводом строки (последнюю - с переводом перед ней). Курсор встаёт
+    /// в ту же колонку строки, которая оказалась на её месте. Удаляемый текст отдаёт `line_text`.
     CutLine,
-    /// Строка текста, вырезанная `CutLine`, над строкой курсора; курсор остаётся у своего текста.
-    /// Текст из стольких же строк, сколько курсоров, - по строке на курсор.
+    /// Вставляет строку, вырезанную `CutLine`, над строкой курсора; курсор остаётся у своего
+    /// текста. Если строк в тексте столько же, сколько курсоров, каждому достаётся своя.
     InsertLine(String),
-    /// Курсор в месте убирается, если он там есть и не единственный, иначе добавляется главным.
+    /// Убирает курсор в этом месте, если он там есть и не единственный, иначе добавляет там новый
+    /// главный.
     ToggleCaret(TextPosition),
-    /// Новый главный курсор на строку выше (-1) или ниже (1) главного.
+    /// Добавляет главный курсор на строку выше (-1) или ниже (1) прежнего.
     AddCaretLine(isize),
-    /// Без выделения у главного курсора - слово под ним, иначе курсор на следующее вхождение
-    /// выделенного.
+    /// Без выделения у главного курсора выделяет слово под ним, иначе добавляет курсор на следующее
+    /// вхождение выделенного.
     SelectNext,
     /// Убирает главный курсор: главным становится добавленный перед ним.
     DropLast,
-    /// Курсоры на все вхождения выделенного у главного курсора (без выделения - слова под ним).
+    /// Ставит курсоры на все вхождения выделенного у главного курсора, а без выделения - слова под
+    /// ним.
     SelectEvery,
     /// Оставляет один главный курсор.
     SingleCaret,
@@ -140,12 +144,12 @@ pub enum Command {
     SetCarets(Vec<CaretRange>),
     Undo,
     Redo,
-    /// Состояние `state`, снятое вместе со снимком, записано на диск.
+    /// На диск записано это состояние текста: оно снято вместе со снимком.
     Saved(u64),
 }
 
 impl Command {
-    /// Делает ли команда новую правку текста.
+    /// Делает ли команда новую правку текста. Отмена и возврат ею не считаются.
     pub fn edits_text(&self) -> bool {
         matches!(
             self,
@@ -162,14 +166,14 @@ impl Command {
         )
     }
 
-    /// Меняет ли команда текст: новая правка, отмена или возврат.
+    /// Может ли команда изменить текст: новой правкой, отменой или возвратом.
     pub fn changes_text(&self) -> bool {
         self.edits_text() || matches!(self, Command::Undo | Command::Redo)
     }
 }
 
-/// Свёрнутое место: строка, которая осталась видна, последняя скрытая под ней и сколько рядов
-/// экрана занимает видимая строка (у обычной свёртки - один).
+/// Свёртка: видимая строка, последняя скрытая под ней и сколько рядов экрана занимает видимая (у
+/// обычной свёртки - один).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fold {
     pub head: usize,
@@ -197,31 +201,33 @@ pub struct Editor {
     other_carets: Vec<Caret>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
-    /// Байт текста в правках `undo` и `redo`.
+    /// Объём текста в правках `undo` и `redo`, байт.
     history_size: usize,
-    /// Состояние под самой старой правкой `undo`: исходное или после последней выброшенной.
+    /// Состояние под самой старой правкой `undo`: исходное или то, что было после последней
+    /// выброшенной.
     oldest_state: u64,
     /// Состояние, записанное на диск.
-    saved: u64,
-    /// Текст на диске; `None` - неизвестен, тогда правки есть при любом другом состоянии.
+    saved_state: u64,
+    /// Текст на диске. `None` - неизвестен: тогда несохранённым считается любое состояние, кроме
+    /// `saved_state`.
     disk_text: Option<Rope>,
     /// Кодировка файла на диске.
     disk_encoding: FileEncoding,
-    /// Последний снимок для записи, его состояние и кодировка: ими станут `disk_text` и
-    /// `disk_encoding`, когда запись ответит.
+    /// Последний снимок для записи: состояние, текст и кодировка. Когда запись закончится, они
+    /// станут `disk_text` и `disk_encoding`.
     last_snapshot: Option<(u64, Rope, FileEncoding)>,
-    /// Итог сравнения с `disk_text` для состояния.
+    /// Состояние и отличается ли его текст от `disk_text`.
     dirty_cache: Cell<Option<(u64, bool)>>,
-    /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
-    typing: bool,
-    /// Свёрнутое по порядку, без пересечений.
+    /// Последняя команда набирала текст: следующий набранный символ продолжит ту же правку.
+    is_typing: bool,
+    /// Свёртки по порядку, без пересечений.
     folds: Vec<Fold>,
     wraps: wrap::LineWraps,
     /// Подсказки в тексте по порядку мест.
     inlays: Vec<Inlay>,
 }
 
-/// Сводка: файл, состояние текста, правки, курсоры и место; сам текст не печатается.
+/// Печатает файл, номер текста, курсоры и место области просмотра; сам текст не печатается.
 impl std::fmt::Debug for Editor {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.debug_struct("Editor")
@@ -252,12 +258,12 @@ impl Editor {
             redo: Vec::new(),
             history_size: 0,
             oldest_state: 0,
-            saved: 0,
+            saved_state: 0,
             disk_text: Some(buffer.text.clone()),
             disk_encoding: buffer.encoding,
             last_snapshot: None,
             dirty_cache: Cell::new(None),
-            typing: false,
+            is_typing: false,
             folds: Vec::new(),
             wraps: wrap::LineWraps::default(),
             inlays: Vec::new(),
@@ -272,7 +278,8 @@ impl Editor {
     fn reload(&mut self, buffer: Buffer) {
         self.buffer = buffer;
         self.buffer.renumber();
-        (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
+        (self.undo, self.redo, self.saved_state, self.is_typing) =
+            (Vec::new(), Vec::new(), 0, false);
         (self.history_size, self.oldest_state) = (0, 0);
         (self.disk_text, self.last_snapshot) = (Some(self.buffer.text.clone()), None);
         self.disk_encoding = self.buffer.encoding;
@@ -284,7 +291,7 @@ impl Editor {
         self.top = self.top.min((self.buffer.line_count() - 1) as f64);
     }
 
-    /// Позиция области просмотра в видимых строках, возможно дробная.
+    /// Верх области просмотра в рядах экрана, возможно дробный.
     pub fn top(&self) -> f64 {
         self.top
     }
@@ -313,7 +320,8 @@ impl Editor {
         self.selected().len()
     }
 
-    /// Выделенное курсорами по порядку в тексте, через перевод строки; `None` - выделения нет.
+    /// Выделенное курсорами по порядку в тексте, соединённое переводами строк; `None` - выделения
+    /// нет.
     pub fn selected_text(&self) -> Option<String> {
         if !self.has_selection() {
             return None;
@@ -336,38 +344,37 @@ impl Editor {
         let mut lines: Vec<usize> = self.carets().map(|caret| caret.position.line).collect();
         lines.sort_unstable();
         lines.dedup();
-        let text = |line: usize| {
+        let line_with_break = |line: usize| {
             let content = self.buffer.line(line, 0..self.len(line));
 
             format!("{content}{}", self.buffer.line_break)
         };
 
-        lines.into_iter().map(text).collect()
+        lines.into_iter().map(line_with_break).collect()
     }
 
-    /// Снимок текста для записи. Набор на нём завершается: следующая буква начинает новую
-    /// правку, и состояние снимка остаётся в стопке отмены, чтобы ответ записи его узнал.
+    /// Снимок текста для записи. Набор на нём завершается: следующая буква начнёт новую правку,
+    /// поэтому состояние снимка останется в стопке отмены и ответ записи его узнает.
     pub fn take_snapshot(&mut self) -> Snapshot {
-        self.typing = false;
+        self.is_typing = false;
         let encoding = self.buffer.encoding;
         self.last_snapshot = Some((self.state(), self.buffer.text.clone(), encoding));
 
         self.buffer.snapshot()
     }
 
-    /// Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
+    /// Исполняет команду. Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
     /// область просмотра, признак несохранённых правок.
     pub fn apply(&mut self, command: Command) -> bool {
-        // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск.
-        // Проверка здесь, а не только в `edit`: парные скобки и цель курсора у правящих команд
-        // двигают курсор и без `edit`.
+        // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск. Одной
+        // проверки в `edit` мало: парные скобки и вырезание строки двигают курсор и без неё.
         if command.edits_text() && !self.buffer.supported {
             return false;
         }
-        let typed = matches!(command, Command::Type(_));
-        // Движение по рядам, новый курсор рядом и вырезание/вставка строки целиком сохраняют
-        // колонку, к которой стремится курсор.
-        let keeps_goal = matches!(
+        let is_typed_text = matches!(command, Command::Type(_));
+        // Движение по рядам, новый курсор на соседней строке, вырезание и вставка строки целиком
+        // сохраняют колонку, к которой стремится курсор.
+        let keeps_goal_column = matches!(
             command,
             Command::Move {
                 motion: Motion::Lines(_),
@@ -377,16 +384,16 @@ impl Editor {
                 | Command::InsertLine(_)
                 | Command::ReplaceElsewhere(_)
         );
-        let mut paired = false;
-        // Шаг отмены и набор правок могут править где угодно.
-        let stepped = matches!(
+        let mut is_paired = false;
+        // Отмена, возврат и замены могут править где угодно.
+        let edits_anywhere = matches!(
             command,
             Command::Undo | Command::Redo | Command::Replace(_) | Command::ReplaceElsewhere(_)
         );
-        let (lines, state) = (self.buffer.line_count(), self.state());
-        let (touched, many) = (self.span(), self.other_carets.len());
-        let (first, typing) = (self.undo.len(), self.typing);
-        // Место, слово, весь текст и набор правок - у одного курсора.
+        let (old_line_count, old_state) = (self.buffer.line_count(), self.state());
+        let (old_caret_lines, old_caret_count) = (self.caret_lines(), self.other_carets.len());
+        let (undo_len_before, was_typing) = (self.undo.len(), self.is_typing);
+        // Поставить курсор, выделить слово или весь текст и заменить можно только с одним курсором.
         if matches!(
             command,
             Command::SetCaret { .. }
@@ -398,8 +405,9 @@ impl Editor {
             self.other_carets.clear();
         }
         let changed = match command {
-            // Вид и отметки, а не текст и курсор: набор не прерывают, хвост не нужен.
-            Command::Scroll(lines) => return self.scroll(lines),
+            // Эти команды меняют вид и отметки, а не текст и курсор: набор они не прерывают и общий
+            // конец функции им не нужен.
+            Command::Scroll(row_count) => return self.scroll(row_count),
             Command::ScrollSideways(columns) => return self.scroll_sideways(columns),
             Command::Wrap(width) => {
                 let changed = self.wrap(width);
@@ -407,8 +415,6 @@ impl Editor {
 
                 return changed;
             }
-            // Состояние другого редактора (файл закрыли и открыли заново, пока он писался)
-            // не помечает этот ни сохранённым, ни изменённым.
             Command::Reload(buffer) => {
                 self.reload(buffer);
                 self.rewrap();
@@ -427,7 +433,8 @@ impl Editor {
                 if !self.set_encoding(encoding) {
                     return false;
                 }
-                // Новый номер текста: пустая правка в начале, держатели копий не теряют правок.
+                // Пустая правка даёт тексту новый номер, и те, кто держит его копии, видят, что
+                // изменений нет.
                 self.buffer.replace(0..0, "");
                 self.rewrap();
 
@@ -439,22 +446,24 @@ impl Editor {
 
                 return changed;
             }
+            // Файл могли закрыть и открыть заново, пока он писался: состояние прежнего редактора
+            // не помечает этот ни сохранённым, ни изменённым.
             Command::Saved(state) if !self.has_state(state) => return false,
-            Command::Saved(state) => return self.saved(state),
-            // Дальше - всё, что меняет курсор или текст: оно проходит общий хвост ниже.
+            Command::Saved(state) => return self.mark_saved(state),
+            // Остальные команды меняют курсор или текст и проходят общий конец функции.
             Command::Fold(head, last) => self.fold(head, last),
             Command::FoldTall { head, last, rows } => self.fold_tall(head, last, rows),
             Command::Move { motion, select } => {
-                let vertical = matches!(motion, Motion::Lines(_));
+                let keeps_goal = matches!(motion, Motion::Lines(_));
 
                 self.for_each_caret(|editor, _| {
-                    editor.put(editor.target(motion, select), select, vertical)
+                    editor.place_caret(editor.motion_target(motion, select), select, keeps_goal)
                 })
             }
             Command::SetCaret {
                 caret_position,
                 select,
-            } => self.put(self.clamp_position(caret_position), select, false),
+            } => self.place_caret(self.clamp_position(caret_position), select, false),
             Command::SelectWord(position) => self.select_word(position),
             Command::SelectAll => {
                 let end = self.buffer.position(self.buffer.text.len_chars());
@@ -464,22 +473,22 @@ impl Editor {
             Command::Type(text) => {
                 let changed = self.for_each_caret(|editor, _| match editor.type_paired(&text) {
                     Some(changed) => {
-                        paired = true;
+                        is_paired = true;
 
                         changed
                     }
                     None => editor.edit(editor.selected(), &text, true),
                 });
-                if typing && !paired {
-                    self.merge_with_previous(first);
+                if was_typing && !is_paired {
+                    self.merge_with_previous(undo_len_before);
                 }
 
                 changed
             }
             Command::Insert(text) => {
                 let parts = self.split_for_carets(&text);
-                self.for_each_caret(|editor, at| {
-                    let text = parts.as_ref().map_or(&text[..], |parts| parts[at]);
+                self.for_each_caret(|editor, caret_index| {
+                    let text = parts.as_ref().map_or(&text[..], |parts| parts[caret_index]);
                     let range = editor.selected();
 
                     editor.edit(
@@ -493,68 +502,76 @@ impl Editor {
             Command::ReplaceElsewhere(edits) => self.replace_elsewhere(edits),
             Command::NewLine => self.for_each_caret(|editor, _| editor.new_line()),
             Command::Indent => self.for_each_caret(|editor, _| {
-                let (_, step) =
+                let (_, indent_unit) =
                     editor.indent(editor.caret_position.line, editor.caret_position.column);
 
-                editor.edit(editor.selected(), step, false)
+                editor.edit(editor.selected(), indent_unit, false)
             }),
             Command::Duplicate => self.for_each_caret(|editor, _| editor.duplicate()),
             Command::CutLine => {
-                self.one_per_line();
+                self.keep_one_caret_per_line();
                 self.for_each_caret(|editor, _| editor.cut_line())
             }
             Command::InsertLine(text) => {
-                self.one_per_line();
+                self.keep_one_caret_per_line();
                 let parts = self.split_for_carets(&text);
                 let line_break = self.buffer.line_break;
-                self.for_each_caret(|editor, at| match &parts {
-                    Some(parts) => editor.insert_line(&format!("{}{line_break}", parts[at])),
+                self.for_each_caret(|editor, caret_index| match &parts {
+                    Some(parts) => {
+                        editor.insert_line(&format!("{}{line_break}", parts[caret_index]))
+                    }
                     None => editor.insert_line(&text),
                 })
             }
             Command::Delete(motion) => self.for_each_caret(|editor, _| editor.delete(motion)),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
-            Command::ToggleCaret(at) => self.toggle_caret(self.clamp_position(at)),
-            Command::AddCaretLine(step) => self.caret_line(step),
+            Command::ToggleCaret(position) => self.toggle_caret(self.clamp_position(position)),
+            Command::AddCaretLine(step) => self.add_caret_line(step),
             Command::SelectNext => self.select_next(),
-            Command::DropLast => self.drop_last(),
+            Command::DropLast => self.drop_main_caret(),
             Command::SelectEvery => self.select_every(),
             Command::SingleCaret => self.keep_main_caret(),
             Command::SetCarets(ranges) => self.place_carets(ranges),
         };
-        let changed = changed || self.other_carets.len() != many;
-        // После парного символа набор начинается заново: он правил не в конце прошлой правки.
-        self.typing = typed && changed && !paired;
+        let changed = changed || self.other_carets.len() != old_caret_count;
+        // Парный символ правит не в конце прошлой правки, поэтому набор после него начинается
+        // заново.
+        self.is_typing = is_typed_text && changed && !is_paired;
         self.trim_history();
-        if self.state() != state {
-            // Правка двигает свёрнутое ниже себя и разворачивает то, что задела; шаг отмены может
-            // править где угодно, поэтому разворачивает всё.
-            let (low, high) = (touched.0.min(self.span().0), touched.1);
-            let moved = self.buffer.line_count() as isize - lines as isize;
-            self.folds
-                .retain_mut(|fold| match (fold.last < low, fold.head > high) {
-                    (true, _) => !stepped,
+        if self.state() != old_state {
+            // Правка сдвигает свёртки ниже себя и разворачивает те, которые задела. Команды из
+            // `edits_anywhere` могли править где угодно, поэтому разворачивают всё.
+            let (first_edited, last_edited) = (
+                old_caret_lines.0.min(self.caret_lines().0),
+                old_caret_lines.1,
+            );
+            let line_offset = self.buffer.line_count() as isize - old_line_count as isize;
+            self.folds.retain_mut(|fold| {
+                match (fold.last < first_edited, fold.head > last_edited) {
+                    (true, _) => !edits_anywhere,
                     (_, true) => {
-                        fold.head = fold.head.saturating_add_signed(moved);
-                        fold.last = fold.last.saturating_add_signed(moved);
+                        fold.head = fold.head.saturating_add_signed(line_offset);
+                        fold.last = fold.last.saturating_add_signed(line_offset);
 
-                        !stepped
+                        !edits_anywhere
                     }
                     _ => false,
-                });
+                }
+            });
         }
-        // Курсоры и выделения не остаются под свёрнутым: оно разворачивается.
-        let ends: Vec<usize> = (self.carets())
+        // Курсор или край выделения не может остаться на скрытой строке: свёртка над ним
+        // разворачивается.
+        let caret_lines: Vec<usize> = (self.carets())
             .flat_map(|caret| [caret.position.line, caret.anchor.line])
             .collect();
         self.folds.retain(|fold| {
-            !ends
+            !caret_lines
                 .iter()
                 .any(|&line| fold.head < line && line <= fold.last)
         });
         self.rewrap();
-        if !keeps_goal {
+        if !keeps_goal_column {
             self.refresh_goal_columns();
         }
         // После удаления строк область просмотра не остаётся за концом файла.
@@ -563,30 +580,30 @@ impl Editor {
         changed
     }
 
-    /// Кодировка записи - `encoding`; `false` - она та же или файл не текст.
+    /// Меняет кодировку записи. Возвращает `false`, если она уже такая или файл не текст.
     fn set_encoding(&mut self, encoding: FileEncoding) -> bool {
         self.buffer.supported && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding
     }
 
-    /// Каждый курсор стремится к своей ячейке в ряду на экране.
+    /// Делает целью каждого курсора ячейку ряда экрана, в которой он стоит.
     fn refresh_goal_columns(&mut self) {
         self.goal_column = self.row_column(self.caret_position);
-        let goals: Vec<usize> = (self.other_carets.iter())
+        let goal_columns: Vec<usize> = (self.other_carets.iter())
             .map(|caret| self.row_column(caret.position))
             .collect();
-        for (caret, goal) in self.other_carets.iter_mut().zip(goals) {
-            caret.goal = goal;
+        for (caret, goal_column) in self.other_carets.iter_mut().zip(goal_columns) {
+            caret.goal_column = goal_column;
         }
     }
 
-    /// Курсор без выделения на символ с номером `index`.
+    /// Снимает выделение и ставит курсор на символ с номером `index`.
     fn collapse_to(&mut self, index: usize) {
         let position = self.buffer.position(index);
         (self.caret_position, self.anchor, self.goal_column) =
             (position, position, position.column);
     }
 
-    /// Номера символов выделения; без выделения - пустой промежуток на курсоре.
+    /// Номера символов выделения; без выделения - пустой диапазон на курсоре.
     fn selected(&self) -> Range<usize> {
         let (start, end) = self
             .selection()
@@ -706,26 +723,30 @@ mod tests {
 
     #[test]
     fn revision_after_reload_is_newer_than_the_edited_text() {
-        let read = buffer("newer-read", "раз");
+        let reloaded = buffer("newer-read", "раз");
         let mut editor = Editor::new(buffer("newer", "два"));
         editor.apply(Command::Type("!".into()));
-        let edited = editor.buffer().revision();
-        assert!(read.revision() < edited);
-        editor.apply(Command::Reload(read));
+        let edited_revision = editor.buffer().revision();
+        assert!(reloaded.revision() < edited_revision);
+        editor.apply(Command::Reload(reloaded));
 
-        assert!(editor.buffer().revision() > edited);
-        assert!(editor.buffer().changes_since(edited).is_none());
+        assert!(editor.buffer().revision() > edited_revision);
+        assert!(editor.buffer().changes_since(edited_revision).is_none());
     }
 
     #[test]
     fn new_encoding_is_a_new_revision_with_an_empty_change() {
         let mut editor = Editor::new(buffer("encode-revision", "раз"));
-        let before = editor.buffer().revision();
+        let old_revision = editor.buffer().revision();
         let cp1251 = crate::encoding::FileEncoding::named("windows-1251").unwrap();
         assert!(editor.apply(Command::Encode(cp1251)));
 
-        assert!(editor.buffer().revision() > before);
-        let changes: Vec<_> = editor.buffer().changes_since(before).unwrap().collect();
+        assert!(editor.buffer().revision() > old_revision);
+        let changes: Vec<_> = editor
+            .buffer()
+            .changes_since(old_revision)
+            .unwrap()
+            .collect();
         assert_eq!(changes.len(), 1);
         assert_eq!(
             (changes[0].start, changes[0].new_end),
@@ -735,7 +756,7 @@ mod tests {
         assert_eq!(text(&editor), "раз");
     }
 
-    pub(super) fn moved(editor: &mut Editor, motion: Motion) -> (usize, usize) {
+    pub(super) fn move_caret(editor: &mut Editor, motion: Motion) -> (usize, usize) {
         editor.apply(Command::Move {
             motion,
             select: false,

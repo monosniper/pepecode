@@ -1,4 +1,5 @@
-//! Правка текста: ввод, отступ и новая строка, удаление, замена, парные скобки и кавычки.
+//! Правка текста: набор и парные символы, отступ и новая строка, копия и вырезание строк, удаление,
+//! замена.
 
 use std::{ops::Range, sync::atomic::Ordering};
 
@@ -14,58 +15,59 @@ impl Editor {
         !text.is_empty()
     }
 
-    /// Шаг отступа у строки курсора: им отступает Enter.
+    /// Шаг отступа по строке курсора: на него отступает Enter.
     pub fn indent_unit(&self) -> &'static str {
         self.indent(self.caret_position.line, usize::MAX).1
     }
 
-    /// Отступ строки `line` до символа `column` и шаг отступа файла: таб, если в отступе
+    /// Отступ строки `line` до символа `column` и шаг отступа файла: таб, если в этом отступе есть
     /// таб, иначе четыре пробела.
     pub(super) fn indent(&self, line: usize, column: usize) -> (String, &'static str) {
         let indent: String = (self.buffer.content(line).chars())
             .take(column)
-            .take_while(|sign| matches!(sign, ' ' | '\t'))
+            .take_while(|ch| matches!(ch, ' ' | '\t'))
             .collect();
-        let step = if indent.contains('\t') { "\t" } else { "    " };
+        let indent_unit = if indent.contains('\t') { "\t" } else { "    " };
 
-        (indent, step)
+        (indent, indent_unit)
     }
 
-    /// Перевод строки вместо выделения, с отступом строки. Между парными скобками блок
-    /// раскрывается: курсор - на новой строке на шаг правее, закрывающая скобка - строкой
-    /// ниже. После открывающей скобки новая строка - на шаг правее.
+    /// Вставляет вместо выделения перевод строки с отступом текущей. Между парными скобками
+    /// раскрывает блок: курсор встаёт на новую строку на шаг правее, а закрывающая скобка - на
+    /// следующую за ней. После открывающей скобки новая строка тоже на шаг правее.
     pub(super) fn new_line(&mut self) -> bool {
-        let lb = self.buffer.line_break;
+        let line_break = self.buffer.line_break;
         if self.between_pair(false) {
             let line = self.caret_position.line;
-            let (indent, step) = self.indent(line, usize::MAX);
-            let text = format!("{lb}{indent}{step}{lb}{indent}");
+            let (indent, indent_unit) = self.indent(line, usize::MAX);
+            let text = format!("{line_break}{indent}{indent_unit}{line_break}{indent}");
             let range = self.selected();
             let changed = self.edit(
                 range.clone(),
                 &self.normalize_line_breaks(&text, range),
                 false,
             );
-            let inside = TextPosition {
+            let caret_position = TextPosition {
                 line: line + 1,
-                column: indent.chars().count() + step.len(),
+                column: indent.chars().count() + indent_unit.len(),
             };
-            (self.caret_position, self.anchor, self.goal_column) = (inside, inside, inside.column);
+            (self.caret_position, self.anchor, self.goal_column) =
+                (caret_position, caret_position, caret_position.column);
 
             return changed;
         }
         let start = self
             .selection()
             .map_or(self.caret_position, |(start, _)| start);
-        let (indent, step) = self.indent(start.line, start.column);
-        let before: String = (self.buffer.content(start.line).chars())
+        let (indent, indent_unit) = self.indent(start.line, start.column);
+        let text_before: String = (self.buffer.content(start.line).chars())
             .take(start.column)
             .collect();
-        let step = match before.trim_end().ends_with(['{', '(', '[']) {
-            true => step,
+        let indent_unit = match text_before.trim_end().ends_with(['{', '(', '[']) {
+            true => indent_unit,
             false => "",
         };
-        let text = format!("{lb}{indent}{step}");
+        let text = format!("{line_break}{indent}{indent_unit}");
         let range = self.selected();
 
         self.edit(
@@ -75,35 +77,35 @@ impl Editor {
         )
     }
 
-    /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
+    /// См. `Command::Duplicate`.
     pub(super) fn duplicate(&mut self) -> bool {
         let (start, end) = self
             .selection()
             .unwrap_or((self.caret_position, self.caret_position));
-        // Выделение до начала строки эту строку не захватывает.
-        let last = match end.line > start.line && end.column == 0 {
+        // Если выделение кончается в начале строки, эту строку оно не захватывает.
+        let last_line = match end.line > start.line && end.column == 0 {
             true => end.line - 1,
             false => end.line,
         };
-        let from = self.buffer.index(TextPosition {
+        let lines_start = self.buffer.index(TextPosition {
             line: start.line,
             column: 0,
         });
-        let to = self.buffer.index(TextPosition {
-            line: last,
-            column: self.buffer.line_len(last),
+        let lines_end = self.buffer.index(TextPosition {
+            line: last_line,
+            column: self.buffer.line_len(last_line),
         });
-        let lines = self.buffer.text.slice(from..to).to_string();
-        let text = format!("{}{lines}", self.buffer.line_break);
+        let copied_text = self.buffer.text.slice(lines_start..lines_end).to_string();
+        let inserted_text = format!("{}{copied_text}", self.buffer.line_break);
         let (position, anchor) = (self.caret_position, self.anchor);
-        if !self.edit(to..to, &text, false) {
+        if !self.edit(lines_end..lines_end, &inserted_text, false) {
             return false;
         }
-        let down = |at: TextPosition| TextPosition {
-            line: at.line + last - start.line + 1,
-            ..at
+        let move_to_copy = |position: TextPosition| TextPosition {
+            line: position.line + last_line - start.line + 1,
+            ..position
         };
-        (self.caret_position, self.anchor) = (down(position), down(anchor));
+        (self.caret_position, self.anchor) = (move_to_copy(position), move_to_copy(anchor));
         self.goal_column = self.caret_position.column;
 
         true
@@ -112,71 +114,75 @@ impl Editor {
     /// См. `Command::CutLine`.
     pub(super) fn cut_line(&mut self) -> bool {
         let TextPosition { line, column } = self.caret_position;
-        let goal = self.row_column(self.caret_position);
-        let start = |line| self.buffer.index(TextPosition { line, column: 0 });
-        let (range, after) = match (line + 1 < self.buffer.line_count(), line) {
-            (true, _) => (start(line)..start(line + 1), line),
+        let goal_column = self.row_column(self.caret_position);
+        let line_start = |line| self.buffer.index(TextPosition { line, column: 0 });
+        let (range, next_line) = match (line + 1 < self.buffer.line_count(), line) {
+            (true, _) => (line_start(line)..line_start(line + 1), line),
             (false, 0) => (0..self.buffer.len_chars(), 0),
-            (false, above) => {
+            (false, line) => {
                 let end = TextPosition {
-                    line: above - 1,
-                    column: self.len(above - 1),
+                    line: line - 1,
+                    column: self.len(line - 1),
                 };
 
-                (self.buffer.index(end)..self.buffer.len_chars(), above - 1)
+                (self.buffer.index(end)..self.buffer.len_chars(), line - 1)
             }
         };
         if !self.edit(range, "", false) {
             return false;
         }
         let position = TextPosition {
-            line: after,
-            column: column.min(self.len(after)),
+            line: next_line,
+            column: column.min(self.len(next_line)),
         };
-        (self.caret_position, self.anchor, self.goal_column) = (position, position, goal);
+        (self.caret_position, self.anchor, self.goal_column) = (position, position, goal_column);
 
         true
     }
 
     /// См. `Command::InsertLine`.
     pub(super) fn insert_line(&mut self, text: &str) -> bool {
-        let (position, goal, lines) = (
+        let (position, goal_column, old_line_count) = (
             self.caret_position,
             self.goal_column,
             self.buffer.line_count(),
         );
-        let at = self.buffer.index(TextPosition {
+        let insert_index = self.buffer.index(TextPosition {
             line: position.line,
             column: 0,
         });
-        if !self.edit(at..at, &self.normalize_line_breaks(text, at..at), false) {
+        if !self.edit(
+            insert_index..insert_index,
+            &self.normalize_line_breaks(text, insert_index..insert_index),
+            false,
+        ) {
             return false;
         }
         let position = TextPosition {
-            line: position.line + self.buffer.line_count() - lines,
+            line: position.line + self.buffer.line_count() - old_line_count,
             ..position
         };
-        (self.caret_position, self.anchor, self.goal_column) = (position, position, goal);
+        (self.caret_position, self.anchor, self.goal_column) = (position, position, goal_column);
 
         true
     }
 
-    /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт `motion`.
+    /// См. `Command::Delete`.
     pub(super) fn delete(&mut self, motion: Motion) -> bool {
         let mut range = self.selected();
-        // Backspace между пустыми парными скобками удаляет обе.
+        // Backspace между пустыми парными символами удаляет оба.
         if range.is_empty() && matches!(motion, Motion::Left) && self.between_pair(true) {
             return self.edit(range.start - 1..range.start + 1, "", false);
         }
         if range.is_empty() {
-            let target = self.buffer.index(self.target(motion, true));
-            range = range.start.min(target)..range.start.max(target);
+            let target_index = self.buffer.index(self.motion_target(motion, true));
+            range = range.start.min(target_index)..range.start.max(target_index);
         }
 
         self.edit(range, "", false)
     }
 
-    /// Правки `edits` одним шагом отмены, см. `Command::Replace`.
+    /// См. `Command::Replace`.
     pub(super) fn replace(&mut self, edits: Vec<(TextPosition, TextPosition, String)>) -> bool {
         let mut changed = false;
         for (start, end, text) in edits {
@@ -187,8 +193,8 @@ impl Editor {
                 &self.normalize_line_breaks(&text, range),
                 false,
             ) {
-                if let Some(last) = self.undo.last_mut() {
-                    last.undone_with_previous = changed;
+                if let Some(edit) = self.undo.last_mut() {
+                    edit.undone_with_previous = changed;
                 }
                 changed = true;
             }
@@ -197,20 +203,23 @@ impl Editor {
         changed
     }
 
-    /// Правки `edits` в стороне от курсора, см. `Command::ReplaceElsewhere`.
+    /// См. `Command::ReplaceElsewhere`.
     pub(super) fn replace_elsewhere(
         &mut self,
         edits: Vec<(TextPosition, TextPosition, String)>,
     ) -> bool {
-        let at = |editor: &Self, position| editor.buffer.index(editor.clamp(position));
-        let (mut position, mut anchor) = (at(self, self.caret_position), at(self, self.anchor));
+        let char_index = |editor: &Self, position| editor.buffer.index(editor.clamp(position));
+        let (mut position, mut anchor) = (
+            char_index(self, self.caret_position),
+            char_index(self, self.anchor),
+        );
         // Область просмотра тоже остаётся на своём тексте.
-        let (place, part) = self.top_position();
-        let mut top = at(self, place);
-        // Места идут с конца к началу: сдвиг от правки касается только того, что за ней.
-        let shifts: Vec<_> = (edits.iter())
+        let (top_position, row_part) = self.top_position();
+        let mut top = char_index(self, top_position);
+        // Места идут с конца текста к началу, поэтому правка сдвигает только то, что стоит за ней.
+        let replaced_ranges: Vec<_> = (edits.iter())
             .map(|(start, end, text)| {
-                let (start, end) = (at(self, *start), at(self, *end));
+                let (start, end) = (char_index(self, *start), char_index(self, *end));
                 let end = end.max(start);
 
                 (
@@ -223,27 +232,27 @@ impl Editor {
         if !self.replace(edits) {
             return false;
         }
-        for (start, end, inserted) in shifts {
-            for spot in [&mut position, &mut anchor, &mut top] {
-                if *spot >= end {
-                    *spot = *spot - (end - start) + inserted;
-                } else if *spot > start {
-                    *spot = start;
+        for (start, end, inserted_len) in replaced_ranges {
+            for index in [&mut position, &mut anchor, &mut top] {
+                if *index >= end {
+                    *index = *index - (end - start) + inserted_len;
+                } else if *index > start {
+                    *index = start;
                 }
             }
         }
         (self.caret_position, self.anchor) =
             (self.buffer.position(position), self.buffer.position(anchor));
-        self.top = self.row_at(self.buffer.position(top)) as f64 + part;
+        self.top = self.row_at(self.buffer.position(top)) as f64 + row_part;
 
         true
     }
 
-    /// Текст для вставки на место `range`: переводы строк приведены к переводу файла, а на краях
-    /// дополнены так, чтобы не слиться с одиночным соседним `\r` или `\n` в один перевод.
+    /// Готовит `text` к вставке на место `range`: приводит переводы строк к принятому в файле, а на
+    /// краях дополняет так, чтобы они не слились с одиночным соседним `\r` или `\n`.
     pub(super) fn normalize_line_breaks(&self, text: &str, range: Range<usize>) -> String {
         let rope = &self.buffer.text;
-        let before = range.start.checked_sub(1).map(|at| rope.char(at));
+        let before = range.start.checked_sub(1).map(|index| rope.char(index));
         let after = (range.end < rope.len_chars()).then(|| rope.char(range.end));
         let mut text = if text.contains('\r') {
             text.replace("\r\n", "\n").replace('\r', "\n")
@@ -263,8 +272,9 @@ impl Editor {
         text
     }
 
-    /// Заменяет символы `range` на `text` и ставит курсор после вставленного.
-    pub(super) fn edit(&mut self, range: Range<usize>, text: &str, typed: bool) -> bool {
+    /// Заменяет символы `range` на `text` и ставит курсор за вставленным. При `is_typed` набранное
+    /// подряд продолжает прошлую правку.
+    pub(super) fn edit(&mut self, range: Range<usize>, text: &str, is_typed: bool) -> bool {
         if (range.is_empty() && text.is_empty()) || !self.buffer.supported {
             return false;
         }
@@ -273,21 +283,21 @@ impl Editor {
         self.history_size += removed.len() + text.len();
         let id = EDITS.fetch_add(1, Ordering::Relaxed) + 1;
         match self.undo.last_mut() {
-            // Набор продолжается с места, где закончилась прошлая правка: между ними не было
-            // ни одной команды, двигающей курсор.
-            Some(last) if typed && self.typing => {
+            // Прошлая правка тоже была набором, и с тех пор ни одна команда не двигала курсор:
+            // новый текст продолжает её.
+            Some(last) if is_typed && self.is_typing => {
                 debug_assert!(removed.is_empty());
                 last.inserted.push_str(text);
                 last.id = id;
             }
             _ => self.undo.push(Edit {
                 id,
-                at: range.start,
+                start: range.start,
                 removed,
                 inserted: text.to_owned(),
                 position: self.caret_position,
                 anchor: self.anchor,
-                others: Vec::new(),
+                other_carets: Vec::new(),
                 undone_with_previous: false,
             }),
         }
@@ -297,64 +307,73 @@ impl Editor {
         true
     }
 
-    /// Набор парного символа: открывающая скобка или кавычка дописывает закрывающую, выделение
-    /// оборачивается ими, а закрывающий символ перед таким же перешагивается. `None` - набран
-    /// не парный символ или пара здесь не нужна: он набирается как обычный.
+    /// Набирает парный символ. Открывающая скобка или кавычка дописывает закрывающую, выделение
+    /// оборачивается ими, а закрывающий символ перед таким же просто перешагивается. `None` -
+    /// символ не парный или пара здесь не нужна: он набирается как обычный.
     pub(super) fn type_paired(&mut self, text: &str) -> Option<bool> {
-        let mut signs = text.chars();
-        let (Some(sign), None) = (signs.next(), signs.next()) else {
+        let mut chars = text.chars();
+        let (Some(typed_char), None) = (chars.next(), chars.next()) else {
             return None;
         };
-        let (at, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
-        let next = (at < rope.len_chars()).then(|| rope.char(at));
-        let before = at.checked_sub(1).map(|at| rope.char(at));
-        let closer = PAIRS
+        let (index, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
+        let next_char = (index < rope.len_chars()).then(|| rope.char(index));
+        let previous_char = index.checked_sub(1).map(|index| rope.char(index));
+        let closing_bracket = PAIRS
             .iter()
-            .find(|(open, _)| *open == sign)
+            .find(|(open, _)| *open == typed_char)
             .map(|(_, close)| *close);
-        let quote = QUOTES.contains(&sign);
-        if let Some((start, end)) = self.selection().filter(|_| closer.is_some() || quote) {
-            // Выделение оборачивается: внутри остаётся выделенным.
-            let close = closer.unwrap_or(sign);
+        let is_quote = QUOTES.contains(&typed_char);
+        if let Some((start, end)) = self
+            .selection()
+            .filter(|_| closing_bracket.is_some() || is_quote)
+        {
+            // Символы встают по краям выделения, а сам текст остаётся выделенным.
+            let close = closing_bracket.unwrap_or(typed_char);
             let range = self.selected();
-            let inner = rope.slice(range.clone()).to_string();
-            self.edit(range, &format!("{sign}{inner}{close}"), false);
-            let shift = |position: TextPosition, by: usize| TextPosition {
-                column: position.column + by,
+            let selected_text = rope.slice(range.clone()).to_string();
+            self.edit(range, &format!("{typed_char}{selected_text}{close}"), false);
+            let shift_column = |position: TextPosition, offset: usize| TextPosition {
+                column: position.column + offset,
                 ..position
             };
-            let same = start.line == end.line;
-            (self.anchor, self.caret_position) = (shift(start, 1), shift(end, usize::from(same)));
+            let is_one_line = start.line == end.line;
+            (self.anchor, self.caret_position) = (
+                shift_column(start, 1),
+                shift_column(end, usize::from(is_one_line)),
+            );
             self.goal_column = self.caret_position.column;
 
             return Some(true);
         }
-        if next == Some(sign) && (quote || PAIRS.iter().any(|(_, close)| *close == sign)) {
+        if next_char == Some(typed_char)
+            && (is_quote || PAIRS.iter().any(|(_, close)| *close == typed_char))
+        {
             let position = TextPosition {
                 column: self.caret_position.column + 1,
                 ..self.caret_position
             };
 
-            return Some(self.put(position, false, false));
+            return Some(self.place_caret(position, false, false));
         }
-        // Пара нужна, только если дальше пусто, пробел или закрывающий символ: перед словом
-        // скобка набирается одна. Кавычка после буквы - апостроф, после `&` и `<` - время
-        // жизни в Rust.
-        let free = next.is_none_or(|next| next.is_whitespace() || ")]};,".contains(next));
-        let close = match (closer, quote) {
-            (Some(close), _) if free => close,
+        // Пара нужна, только если дальше пусто, пробел или закрывающий символ: перед словом скобка
+        // набирается одна. Кавычка после буквы - это апостроф, а после `&` и `<` - время жизни в
+        // Rust.
+        let can_pair = next_char
+            .is_none_or(|next_char| next_char.is_whitespace() || ")]};,".contains(next_char));
+        let close = match (closing_bracket, is_quote) {
+            (Some(close), _) if can_pair => close,
             (None, true)
-                if free
-                    && !before.is_some_and(|before| {
-                        before.is_alphanumeric() || "&<\\".contains(before)
+                if can_pair
+                    && !previous_char.is_some_and(|previous_char| {
+                        previous_char.is_alphanumeric() || "&<\\".contains(previous_char)
                     }) =>
             {
-                sign
+                typed_char
             }
             _ => return None,
         };
-        self.edit(at..at, &format!("{sign}{close}"), false);
-        self.collapse_to(at + 1);
+        self.edit(index..index, &format!("{typed_char}{close}"), false);
+        self.collapse_to(index + 1);
 
         Some(true)
     }
@@ -362,20 +381,21 @@ impl Editor {
     /// Стоит ли курсор без выделения между открывающим и закрывающим символом одной пары
     /// скобок, а при `quotes` - и между двумя одинаковыми кавычками.
     fn between_pair(&self, quotes: bool) -> bool {
-        let (at, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
+        let (index, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
         let (Some(before), true) = (
-            at.checked_sub(1),
-            self.selection().is_none() && at < rope.len_chars(),
+            index.checked_sub(1),
+            self.selection().is_none() && index < rope.len_chars(),
         ) else {
             return false;
         };
-        let (open, close) = (rope.char(before), rope.char(at));
+        let (open, close) = (rope.char(before), rope.char(index));
 
         PAIRS.contains(&(open, close)) || (quotes && QUOTES.contains(&open) && open == close)
     }
 }
 
-/// Парные скобки и кавычки: набор открывающего символа дописывает закрывающий.
+/// Открывающие и закрывающие скобки. Набор открывающего символа дописывает закрывающий, и так же
+/// дописываются кавычки `QUOTES`.
 const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 
@@ -466,35 +486,35 @@ mod tests {
     fn brackets_and_quotes_close_themselves() {
         let mut editor = Editor::new(buffer("pairs", "x"));
         place(&mut editor, 0, 1, false);
-        let typed = |editor: &mut Editor, text: &str| {
-            text.chars().for_each(|sign| {
-                editor.apply(Command::Type(sign.into()));
+        let type_text = |editor: &mut Editor, text: &str| {
+            text.chars().for_each(|ch| {
+                editor.apply(Command::Type(ch.into()));
             })
         };
-        typed(&mut editor, " f(");
+        type_text(&mut editor, " f(");
         assert_eq!(
             (text(&editor), editor.caret_position().column),
             ("x f()".into(), 4)
         );
-        typed(&mut editor, "'a");
+        type_text(&mut editor, "'a");
         assert_eq!(text(&editor), "x f('a')");
-        typed(&mut editor, "')");
+        type_text(&mut editor, "')");
         assert_eq!(
             (text(&editor), editor.caret_position().column),
             ("x f('a')".into(), 8)
         );
         // Перед словом скобка одна, после буквы кавычка - апостроф.
         place(&mut editor, 0, 0, false);
-        typed(&mut editor, "(");
+        type_text(&mut editor, "(");
         assert_eq!(text(&editor), "(x f('a')");
         place(&mut editor, 0, 2, false);
-        typed(&mut editor, "'");
+        type_text(&mut editor, "'");
         assert_eq!(text(&editor), "(x' f('a')");
         // Перевод строки между фигурными скобками раскрывает блок, Backspace в пустой паре
         // удаляет обе скобки, отмена снимает пару одним шагом.
         let mut block = Editor::new(buffer("block", "  if x "));
         place(&mut block, 0, 7, false);
-        typed(&mut block, "{");
+        type_text(&mut block, "{");
         block.apply(Command::NewLine);
         assert_eq!(
             (text(&block), block.caret_position()),
@@ -507,18 +527,18 @@ mod tests {
         block.apply(Command::Undo);
         assert_eq!(text(&block), "  if x ");
         // Между кавычками перевод строки обычный.
-        typed(&mut block, "\"");
+        type_text(&mut block, "\"");
         block.apply(Command::NewLine);
         assert_eq!(text(&block), "  if x \"\n  \"");
         block.apply(Command::Undo);
         block.apply(Command::Undo);
-        typed(&mut block, "[");
+        type_text(&mut block, "[");
         block.apply(Command::Delete(Motion::Left));
         assert_eq!(text(&block), "  if x ");
         // Выделение оборачивается.
         place(&mut block, 0, 2, false);
         place(&mut block, 0, 4, true);
-        typed(&mut block, "\"");
+        type_text(&mut block, "\"");
         assert_eq!(
             (text(&block), block.selected_text().as_deref()),
             ("  \"if\" x ".into(), Some("if"))
@@ -585,12 +605,12 @@ mod tests {
 
     #[test]
     fn new_line_keeps_the_indent_and_the_line_break_of_the_file() {
-        let end = Command::Move {
+        let move_to_line_end = Command::Move {
             motion: Motion::LineEnd,
             select: false,
         };
         let mut editor = Editor::new(buffer("newline", "    если {\r\n\tконец"));
-        editor.apply(end);
+        editor.apply(move_to_line_end);
         editor.apply(Command::NewLine);
         // После открывающей скобки - на шаг правее.
         assert_eq!(text(&editor), "    если {\r\n        \r\n\tконец");
@@ -628,8 +648,8 @@ mod tests {
     fn line_is_cut_and_pasted_above_as_a_whole() {
         let mut editor = Editor::new(buffer("cut", "раз\nдва\nтри"));
         place(&mut editor, 0, 2, false);
-        let cut = editor.line_text();
-        assert_eq!(cut, "раз\n");
+        let cut_text = editor.line_text();
+        assert_eq!(cut_text, "раз\n");
         editor.apply(Command::CutLine);
         assert_eq!(text(&editor), "два\nтри");
         assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 2 });
@@ -637,9 +657,9 @@ mod tests {
         assert_eq!(text(&editor), "раз\nдва\nтри");
         assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 2 });
         editor.apply(Command::Redo);
-        // Вставка - над строкой курсора, курсор остаётся у своего текста.
+        // Строка вставляется над строкой курсора, а курсор остаётся у своего текста.
         place(&mut editor, 1, 1, false);
-        editor.apply(Command::InsertLine(cut));
+        editor.apply(Command::InsertLine(cut_text));
         assert_eq!(text(&editor), "два\nраз\nтри");
         assert_eq!(editor.caret_position(), TextPosition { line: 2, column: 1 });
         editor.apply(Command::Undo);
@@ -654,7 +674,7 @@ mod tests {
         editor.apply(Command::CutLine);
         assert_eq!(text(&editor), "а");
         assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 1 });
-        // Колонка, к которой курсор стремится, остаётся прежней.
+        // Колонка, к которой стремится курсор, остаётся прежней.
         editor.apply(Command::InsertLine("длинная\n".into()));
         assert_eq!(text(&editor), "длинная\r\nа");
         editor.apply(Command::Move {
@@ -760,8 +780,8 @@ mod tests {
         assert!(!editor.apply(Command::Insert("а\nб".into())));
         assert!(!editor.apply(Command::NewLine));
         // Парные символы и кавычки тоже: курсор не уходит за конец пустого текста.
-        for sign in ["(", "[", "{", "\"", "'", "`"] {
-            assert!(!editor.apply(Command::Type(sign.into())));
+        for opening_char in ["(", "[", "{", "\"", "'", "`"] {
+            assert!(!editor.apply(Command::Type(opening_char.into())));
         }
         assert!(!editor.apply(Command::Duplicate));
         assert!(!editor.is_dirty());
