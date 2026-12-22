@@ -1,66 +1,66 @@
-//! Свой разбор без грамматики: переводы gettext и шаблоны Twig.
+//! Красит без грамматики tree-sitter переводы gettext и вставки шаблонов Twig.
 
 use pepe_ui::syntax::HighlightKind;
 
 /// Красит перевод gettext: комментарии `#`, ключевые слова `msgid`, `msgstr[1]`..., строки
-/// в кавычках и их `\n`, `\"`. Классы - на каждый байт текста.
+/// в кавычках и их `\n`, `\"`. Возвращает класс каждого байта текста.
 pub(super) fn po(text: &[u8]) -> Vec<Option<HighlightKind>> {
     let mut classes = vec![None; text.len()];
     let escape = HighlightKind::of("constant.character.escape");
-    let mut start = 0;
+    let mut line_start = 0;
     for line in text.split(|&byte| byte == b'\n') {
-        let end = start + line.len();
+        let line_end = line_start + line.len();
         let indent = line
             .iter()
             .take_while(|byte| byte.is_ascii_whitespace())
             .count();
-        let at = start + indent;
+        let content_start = line_start + indent;
         if line[indent..].starts_with(b"#") {
-            classes[at..end].fill(Some(HighlightKind::Comment));
+            classes[content_start..line_end].fill(Some(HighlightKind::Comment));
         } else if line[indent..].starts_with(b"msg") {
-            let word = line[indent..]
+            let keyword_length = line[indent..]
                 .iter()
                 .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
                 .count();
-            classes[at..at + word].fill(Some(HighlightKind::Keyword));
+            classes[content_start..content_start + keyword_length]
+                .fill(Some(HighlightKind::Keyword));
         }
-        // Строки в кавычках, с экранированием.
         let mut index = 0;
         while index < line.len() {
-            if line[index] != b'"' || classes[start + index] == Some(HighlightKind::Comment) {
+            if line[index] != b'"' || classes[line_start + index] == Some(HighlightKind::Comment) {
                 index += 1;
                 continue;
             }
-            let from = index;
+            let quote_start = index;
             index += 1;
             while index < line.len() && line[index] != b'"' {
                 if line[index] == b'\\' && index + 1 < line.len() {
-                    classes[start + index..start + index + 2].fill(escape);
+                    classes[line_start + index..line_start + index + 2].fill(escape);
                     index += 2;
                     continue;
                 }
-                classes[start + index] = Some(HighlightKind::String);
+                classes[line_start + index] = Some(HighlightKind::String);
                 index += 1;
             }
-            let close = index.min(line.len() - 1);
-            classes[start + from] = Some(HighlightKind::String);
-            classes[start + close] = Some(HighlightKind::String);
+            let quote_end = index.min(line.len() - 1);
+            classes[line_start + quote_start] = Some(HighlightKind::String);
+            classes[line_start + quote_end] = Some(HighlightKind::String);
             index += 1;
         }
         // Номер формы во множественном числе: `msgstr[1]`.
-        if let Some(open) = line.iter().position(|&byte| byte == b'[')
-            && classes[start..start + open]
+        if let Some(bracket) = line.iter().position(|&byte| byte == b'[')
+            && classes[line_start..line_start + bracket]
                 .iter()
                 .all(|class| *class == Some(HighlightKind::Keyword) || class.is_none())
         {
-            let digits = line[open + 1..]
+            let digit_count = line[bracket + 1..]
                 .iter()
                 .take_while(|byte| byte.is_ascii_digit())
                 .count();
-            classes[start + open + 1..start + open + 1 + digits]
+            classes[line_start + bracket + 1..line_start + bracket + 1 + digit_count]
                 .fill(HighlightKind::of("constant.numeric"));
         }
-        start = end + 1;
+        line_start = line_end + 1;
     }
 
     classes
@@ -112,75 +112,76 @@ const TWIG_WORDS: [&str; 42] = [
     "autoescape",
 ];
 
-/// Красит вставки Twig поверх разметки: `{# комментарий #}`, `{% тег %}`, `{{ выражение }}` -
-/// скобки как теги, слова языка, строки, числа и фильтры после `|`.
+/// Красит вставки Twig поверх разметки: `{# комментарий #}`, `{% тег %}`, `{{ выражение }}`. Скобки
+/// вставок красятся как теги, внутри - слова языка, строки, числа и фильтры после `|`.
 pub(super) fn twig(text: &[u8], classes: &mut [Option<HighlightKind>]) {
-    let mut at = 0;
-    while let Some(open) = find(text, at, b"{") {
-        let (kind, close): (u8, &[u8]) = match text.get(open + 1) {
+    let mut search_start = 0;
+    while let Some(insert_start) = find(text, search_start, b"{") {
+        let (kind, closing_mark): (u8, &[u8]) = match text.get(insert_start + 1) {
             Some(b'#') => (b'#', b"#}"),
             Some(b'%') => (b'%', b"%}"),
             Some(b'{') => (b'{', b"}}"),
             _ => {
-                at = open + 1;
+                search_start = insert_start + 1;
                 continue;
             }
         };
         // Незакрытая вставка тянется до конца текста, закрывающих скобок у неё нет.
-        let closed = find(text, open + 2, close);
-        let end = closed.map_or(text.len(), |end| end + 2);
+        let closing_start = find(text, insert_start + 2, closing_mark);
+        let insert_end = closing_start.map_or(text.len(), |insert_end| insert_end + 2);
         if kind == b'#' {
-            classes[open..end].fill(Some(HighlightKind::Comment));
-            at = end;
+            classes[insert_start..insert_end].fill(Some(HighlightKind::Comment));
+            search_start = insert_end;
             continue;
         }
-        classes[open..open + 2].fill(Some(HighlightKind::Tag));
-        let inner_end = closed.unwrap_or(end);
-        classes[inner_end..end].fill(Some(HighlightKind::Tag));
-        let mut index = open + 2;
-        let mut first = kind == b'%';
-        while index < inner_end {
+        classes[insert_start..insert_start + 2].fill(Some(HighlightKind::Tag));
+        let code_end = closing_start.unwrap_or(insert_end);
+        classes[code_end..insert_end].fill(Some(HighlightKind::Tag));
+        let mut index = insert_start + 2;
+        let mut is_tag_name = kind == b'%';
+        while index < code_end {
             let sign = text[index];
             if sign == b'\'' || sign == b'"' {
-                let inner = &text[..inner_end];
-                let close = find(inner, index + 1, &[sign]).map_or(inner_end, |close| close + 1);
-                classes[index..close].fill(Some(HighlightKind::String));
-                index = close;
+                let code = &text[..code_end];
+                let string_end =
+                    find(code, index + 1, &[sign]).map_or(code_end, |string_end| string_end + 1);
+                classes[index..string_end].fill(Some(HighlightKind::String));
+                index = string_end;
                 continue;
             }
             if sign.is_ascii_digit() {
-                let stop = (index..inner_end)
-                    .find(|&at| !text[at].is_ascii_digit() && text[at] != b'.')
-                    .unwrap_or(inner_end);
-                classes[index..stop].fill(Some(HighlightKind::Constant));
-                index = stop;
+                let number_end = (index..code_end)
+                    .find(|&byte| !text[byte].is_ascii_digit() && text[byte] != b'.')
+                    .unwrap_or(code_end);
+                classes[index..number_end].fill(Some(HighlightKind::Constant));
+                index = number_end;
                 continue;
             }
             if sign.is_ascii_alphabetic() || sign == b'_' {
-                let stop = (index..inner_end)
-                    .find(|&at| !(text[at].is_ascii_alphanumeric() || text[at] == b'_'))
-                    .unwrap_or(inner_end);
-                let word = std::str::from_utf8(&text[index..stop]).unwrap_or_default();
-                let before = text[open + 2..index]
+                let word_end = (index..code_end)
+                    .find(|&byte| !(text[byte].is_ascii_alphanumeric() || text[byte] == b'_'))
+                    .unwrap_or(code_end);
+                let word = std::str::from_utf8(&text[index..word_end]).unwrap_or_default();
+                let previous_byte = text[insert_start + 2..index]
                     .iter()
                     .rev()
                     .find(|sign| !sign.is_ascii_whitespace());
                 let class = match () {
-                    _ if before == Some(&b'|') => Some(HighlightKind::Function),
-                    _ if first || TWIG_WORDS.contains(&word) => Some(HighlightKind::Keyword),
-                    _ if text.get(stop) == Some(&b'(') => Some(HighlightKind::Function),
+                    _ if previous_byte == Some(&b'|') => Some(HighlightKind::Function),
+                    _ if is_tag_name || TWIG_WORDS.contains(&word) => Some(HighlightKind::Keyword),
+                    _ if text.get(word_end) == Some(&b'(') => Some(HighlightKind::Function),
                     _ => None,
                 };
                 if class.is_some() {
-                    classes[index..stop].fill(class);
+                    classes[index..word_end].fill(class);
                 }
-                first = false;
-                index = stop;
+                is_tag_name = false;
+                index = word_end;
                 continue;
             }
             index += 1;
         }
-        at = end;
+        search_start = insert_end;
     }
 }
 
@@ -189,5 +190,5 @@ fn find(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     text.get(from..)?
         .windows(needle.len())
         .position(|window| window == needle)
-        .map(|at| at + from)
+        .map(|offset| offset + from)
 }

@@ -1,12 +1,12 @@
-//! Состояния файлов в git для цвета имён: разбор вывода `git status --porcelain=v2 -z` и
-//! `git diff --name-status`.
+//! Определяет состояния файлов в git, по которым красятся их имена: разбирает вывод
+//! `git status --porcelain=v2 -z` и `git diff --name-status`.
 
 use std::path::{Path, PathBuf};
 
 use pepe_ui::git_status::GitStatus;
 
-/// Состояния файлов каталога; без блокировки индекса: вопрос не пишет в `.git` и не будит
-/// слежку за ним.
+/// Команда, которая спрашивает состояния файлов каталога. Индекс она не блокирует: иначе git писал
+/// бы в `.git` и будил слежку за ним.
 pub const STATUS_COMMAND: [&str; 6] = [
     "--no-optional-locks",
     "status",
@@ -16,20 +16,23 @@ pub const STATUS_COMMAND: [&str; 6] = [
     ".",
 ];
 
-/// Разбирает ответ: корень репозитория, нулевой байт, вывод `git status --porcelain=v2 -z`
-/// (записи через нулевой байт, у переименования следом - прежний путь; папку целиком git
-/// пишет с `/` в конце).
+/// Разбирает ответ, в котором стоят корень репозитория, нулевой байт и вывод
+/// `git status --porcelain=v2 -z`. Записи вывода разделены нулевым байтом; за записью
+/// о переименовании следует прежний путь, а путь к папке целиком git кончает на `/`.
 pub fn parse(answer: &str) -> Vec<(PathBuf, GitStatus)> {
     let mut records = answer.split('\0');
-    let Some(top) = records.next().filter(|top| !top.is_empty()) else {
+    let Some(repository_root) = records
+        .next()
+        .filter(|repository_root| !repository_root.is_empty())
+    else {
         return Vec::new();
     };
-    let mut found = Vec::new();
+    let mut statuses = Vec::new();
     while let Some(record) = records.next() {
         // Число полей до пути: путь может содержать пробелы.
-        let (status, fields) = match record.as_bytes() {
-            [b'1', _, index, tree, ..] => {
-                let status = match (index, tree) {
+        let (status, field_count) = match record.as_bytes() {
+            [b'1', _, staged, unstaged, ..] => {
+                let status = match (staged, unstaged) {
                     (b'A', _) => GitStatus::Added,
                     (b'D', _) | (_, b'D') => GitStatus::Deleted,
                     _ => GitStatus::Modified,
@@ -45,12 +48,15 @@ pub fn parse(answer: &str) -> Vec<(PathBuf, GitStatus)> {
             [b'!', ..] => (GitStatus::Ignored, 2),
             _ => continue,
         };
-        if let Some(path) = record.splitn(fields, ' ').nth(fields - 1) {
-            found.push((Path::new(top).join(path.trim_end_matches('/')), status));
+        if let Some(path) = record.splitn(field_count, ' ').nth(field_count - 1) {
+            statuses.push((
+                Path::new(repository_root).join(path.trim_end_matches('/')),
+                status,
+            ));
         }
     }
 
-    found
+    statuses
 }
 
 /// Состояние файла по букве `git diff --name-status`.
@@ -74,14 +80,15 @@ mod tests {
     #[test]
     fn porcelain_v2_gives_every_status_with_spaces_renames_and_whole_folders() {
         let hash = "0".repeat(40);
-        let ordinary =
-            |xy: &str, path: &str| format!("1 {xy} N... 100644 100644 100644 {hash} {hash} {path}");
+        let ordinary_record = |status_letters: &str, path: &str| {
+            format!("1 {status_letters} N... 100644 100644 100644 {hash} {hash} {path}")
+        };
         let records = [
             "/r".to_owned(),
-            ordinary(".M", "src/a b.rs"),
-            ordinary("A.", "new.rs"),
-            ordinary("M.", "staged.rs"),
-            ordinary(".D", "gone.rs"),
+            ordinary_record(".M", "src/a b.rs"),
+            ordinary_record("A.", "new.rs"),
+            ordinary_record("M.", "staged.rs"),
+            ordinary_record(".D", "gone.rs"),
             format!("2 R. N... 100644 100644 100644 {hash} {hash} R100 moved.rs"),
             "old.rs".to_owned(),
             format!("u UU N... 100644 100644 100644 100644 {hash} {hash} {hash} both.rs"),
@@ -90,10 +97,10 @@ mod tests {
             "! vendor/".to_owned(),
             String::new(),
         ];
-        let parsed = parse(&records.join("\0"));
+        let statuses = parse(&records.join("\0"));
         let path = |name: &str| Path::new("/r").join(name);
         assert_eq!(
-            parsed,
+            statuses,
             [
                 (path("src/a b.rs"), GitStatus::Modified),
                 (path("new.rs"), GitStatus::Added),
@@ -131,17 +138,17 @@ mod tests {
         std::fs::create_dir(root.join("skip")).unwrap();
         std::fs::write(root.join("skip/x"), "").unwrap();
         std::fs::write(root.join("new.rs"), "").unwrap();
-        let top = run(&["rev-parse", "--show-toplevel"]);
-        let listed = run(&STATUS_COMMAND);
-        let mut parsed = parse(&format!("{}\0{listed}", top.trim_end()));
-        parsed.sort_by(|a, b| a.0.cmp(&b.0));
-        let top = PathBuf::from(top.trim_end());
+        let repository_root = run(&["rev-parse", "--show-toplevel"]);
+        let output = run(&STATUS_COMMAND);
+        let mut statuses = parse(&format!("{}\0{output}", repository_root.trim_end()));
+        statuses.sort_by(|a, b| a.0.cmp(&b.0));
+        let repository_root = PathBuf::from(repository_root.trim_end());
         assert_eq!(
-            parsed,
+            statuses,
             [
-                (top.join("kept.rs"), GitStatus::Modified),
-                (top.join("new.rs"), GitStatus::Untracked),
-                (top.join("skip"), GitStatus::Ignored),
+                (repository_root.join("kept.rs"), GitStatus::Modified),
+                (repository_root.join("new.rs"), GitStatus::Untracked),
+                (repository_root.join("skip"), GitStatus::Ignored),
             ]
         );
     }

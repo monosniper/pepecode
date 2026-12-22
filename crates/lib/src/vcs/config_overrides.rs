@@ -1,14 +1,14 @@
-//! Настройки репозитория, которые запускают программы: чем их перекрыть в служебных вызовах git.
-//! Каталог проекта может быть чужим (архив, копия) вместе с `.git/config`; настройки пользователя
-//! и системы действуют как есть.
+//! Перекрывает в служебных вызовах git настройки репозитория, которые запускают программы. Каталог
+//! проекта может быть чужим (архив, копия) вместе с `.git/config`, поэтому его настройкам доверять
+//! нельзя. Настройки пользователя и системы действуют без изменений.
 
 use std::ffi::OsString;
 
 use crate::text::Phrase;
 
-/// Перекрывает настройки с известными именами: хуки, слежку `core.fsmonitor`, адреса `ext::` с
-/// командой внутри и обход подмодулей - у них свои настройки.
-const FIXED: [&str; 4] = [
+/// Перекрытия, которые нужны всегда: выключают хуки, слежку `core.fsmonitor`, адреса `ext::` с
+/// командой внутри и обход подмодулей, потому что у подмодулей свои настройки.
+const FIXED_SETTINGS: [&str; 4] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
     "protocol.ext.allow=never",
@@ -17,15 +17,15 @@ const FIXED: [&str; 4] = [
 
 /// Чем перекрыть настройку, которая запускает программу.
 enum Override {
-    /// Своим значением: у пользователя или системы его нет - этим.
+    /// Значением, которое задал пользователь или система, а если такого нет - этим.
     Value(&'static str),
-    /// Другой настройкой: свою перекрыть нельзя.
+    /// Другой настройкой, потому что саму эту перекрыть нельзя.
     Setting(String),
-    /// Список программ доступа: сбросить и собрать заново без настроек репозитория.
+    /// Это список программ доступа: его надо сбросить и собрать заново без настроек репозитория.
     Credentials,
 }
 
-/// Чем перекрыть настройку `key`; `None` - программ она не запускает.
+/// Чем перекрыть настройку `key`; `None` - перекрывать не нужно: программ она не запускает.
 fn override_for(key: &str) -> Option<Override> {
     let (section, rest) = key.split_once('.')?;
     let (name, variable) = rest.rsplit_once('.').unwrap_or(("", rest));
@@ -35,8 +35,9 @@ fn override_for(key: &str) -> Option<Override> {
         ("filter", "required") => Override::Value("false"),
         ("core", "sshcommand") => Override::Value("ssh"),
         ("core", "alternaterefscommand") => Override::Value(":"),
-        // Из нескольких значений `uploadpack` и `core.gitProxy` действует первое. На этой машине
-        // `uploadpack` запускается только для сервера в каталоге: по ssh - на самом сервере.
+        // Из нескольких значений `uploadpack` и `core.gitProxy` действует первое, и `-c` его не
+        // перекроет. `uploadpack` запускается локально, только если сервер - каталог на диске; по
+        // ssh он запускается на самом сервере.
         ("remote", "uploadpack") => Override::Setting("protocol.file.allow=never".into()),
         ("core", "gitproxy") => Override::Setting("protocol.git.allow=never".into()),
         ("gc", "recentobjectshook") => Override::Setting("maintenance.auto=false".into()),
@@ -46,15 +47,15 @@ fn override_for(key: &str) -> Option<Override> {
     })
 }
 
-/// Настройка из вывода `git config --list`: из репозитория ли она, имя и значение.
+/// Настройка из вывода `git config --list`.
 struct Entry {
     from_repository: bool,
     key: String,
     value: String,
 }
 
-fn entries(listed: &str) -> Vec<Entry> {
-    let mut parts = listed.split_terminator('\0');
+fn entries(config_list: &str) -> Vec<Entry> {
+    let mut parts = config_list.split_terminator('\0');
     let mut entries = Vec::new();
     while let (Some(scope), Some(setting)) = (parts.next(), parts.next()) {
         let (key, value) = setting.split_once('\n').unwrap_or((setting, "true"));
@@ -68,31 +69,36 @@ fn entries(listed: &str) -> Vec<Entry> {
     entries
 }
 
-/// Аргументы `-c` против программ из настроек репозитория по выводу
-/// `git config --list --show-scope -z`. `Err` - настройку перекрыть нельзя: `-c` делит имя и
-/// значение по первому `=`, а в имени оно уже есть, или имя не в UTF-8.
-pub(super) fn arguments(listed: &[u8]) -> Result<Vec<OsString>, String> {
-    let entries = entries(&String::from_utf8_lossy(listed));
-    let user = |key: &str| {
-        let own = |entry: &&Entry| !entry.from_repository && entry.key == key;
+/// Аргументы `-c`, которые не дают настройкам репозитория запустить программы. `config_list` -
+/// вывод `git config --list --show-scope -z`. `Err` - какую-то настройку перекрыть нельзя: её имя
+/// не в UTF-8 или содержит `=`, а `-c` отделяет имя от значения по первому `=`.
+pub(super) fn arguments(config_list: &[u8]) -> Result<Vec<OsString>, String> {
+    let entries = entries(&String::from_utf8_lossy(config_list));
+    let user_value = |key: &str| {
+        let is_user_entry = |entry: &&Entry| !entry.from_repository && entry.key == key;
 
-        entries.iter().rfind(own).map(|entry| entry.value.as_str())
+        entries
+            .iter()
+            .rfind(is_user_entry)
+            .map(|entry| entry.value.as_str())
     };
-    let mut settings: Vec<String> = FIXED.map(str::to_owned).into();
-    let mut credentials = false;
+    let mut settings: Vec<String> = FIXED_SETTINGS.map(str::to_owned).into();
+    let mut has_credentials = false;
     // Хуки не нужны служебным вызовам, откуда бы они ни взялись.
-    let dangerous = (entries.iter())
+    let overrides = (entries.iter())
         .filter(|entry| entry.from_repository || entry.key.starts_with("hook."))
         .filter_map(|entry| Some((&entry.key, override_for(&entry.key)?)));
-    for (key, replacement) in dangerous {
+    for (key, override_kind) in overrides {
         if key.contains(['=', char::REPLACEMENT_CHARACTER]) {
             return Err(Phrase::GitSettingRefused(key).to_string());
         }
-        let setting = match replacement {
-            Override::Value(neutral) => format!("{key}={}", user(key).unwrap_or(neutral)),
+        let setting = match override_kind {
+            Override::Value(default_value) => {
+                format!("{key}={}", user_value(key).unwrap_or(default_value))
+            }
             Override::Setting(setting) => setting,
             Override::Credentials => {
-                credentials = true;
+                has_credentials = true;
                 continue;
             }
         };
@@ -100,14 +106,14 @@ pub(super) fn arguments(listed: &[u8]) -> Result<Vec<OsString>, String> {
             settings.push(setting);
         }
     }
-    if credentials {
+    if has_credentials {
         settings.push("credential.helper=".into());
-        let helper = |entry: &&Entry| {
-            let named = matches!(override_for(&entry.key), Some(Override::Credentials));
+        let is_user_helper = |entry: &&Entry| {
+            let is_helper = matches!(override_for(&entry.key), Some(Override::Credentials));
 
-            !entry.from_repository && named && !entry.key.contains('=')
+            !entry.from_repository && is_helper && !entry.key.contains('=')
         };
-        let helpers = entries.iter().filter(helper);
+        let helpers = entries.iter().filter(is_user_helper);
         settings.extend(helpers.map(|entry| format!("{}={}", entry.key, entry.value)));
     }
 
@@ -116,8 +122,8 @@ pub(super) fn arguments(listed: &[u8]) -> Result<Vec<OsString>, String> {
         .collect())
 }
 
-/// Ключи команды git `command`: без программ сравнения и перевода в текст из настроек, без
-/// запуска git в подмодулях.
+/// Ключи, с которыми команда git `command` не запускает программы сравнения и перевода в текст из
+/// настроек и не заходит в подмодули.
 pub(super) fn options(command: &str) -> &'static [&'static str] {
     match command {
         "diff" | "show" => &[
@@ -128,7 +134,7 @@ pub(super) fn options(command: &str) -> &'static [&'static str] {
         "blame" => &["--no-textconv"],
         "status" => &["--ignore-submodules=dirty"],
         "fetch" => &["--no-recurse-submodules"],
-        // Без списка правок после переключения: ради него git заходит в подмодули.
+        // Иначе git после переключения печатает список правок и ради него заходит в подмодули.
         "checkout" => &["--quiet"],
         _ => &[],
     }
@@ -140,34 +146,34 @@ mod tests {
 
     /// Перекрытые настройки сверх постоянных.
     fn overridden(entries: &[(&str, &str, &str)]) -> Vec<String> {
-        let listed: String = (entries.iter())
+        let config_list: String = (entries.iter())
             .map(|(scope, key, value)| format!("{scope}\0{key}\n{value}\0"))
             .collect();
-        let arguments = arguments(listed.as_bytes()).unwrap();
-        let settings = arguments.iter().filter(|word| *word != "-c");
+        let arguments = arguments(config_list.as_bytes()).unwrap();
+        let settings = arguments.iter().filter(|argument| *argument != "-c");
 
-        (settings.skip(FIXED.len()))
-            .map(|word| word.to_str().unwrap().to_owned())
+        (settings.skip(FIXED_SETTINGS.len()))
+            .map(|argument| argument.to_str().unwrap().to_owned())
             .collect()
     }
 
     #[test]
     fn settings_of_the_user_stay_in_force() {
-        let user = [
+        let user_entries = [
             ("system", "filter.lfs.process", "git-lfs filter-process"),
             ("global", "core.sshcommand", "ssh -i key"),
             ("global", "credential.helper", "store"),
         ];
-        assert!(overridden(&user).is_empty());
-        let mut both = user.to_vec();
-        both.extend([
+        assert!(overridden(&user_entries).is_empty());
+        let mut all_entries = user_entries.to_vec();
+        all_entries.extend([
             ("local", "filter.lfs.process", "bad"),
             ("local", "filter.lfs.required", "true"),
             ("worktree", "core.sshcommand", "bad"),
             ("local", "user.name", "x"),
         ]);
         assert_eq!(
-            overridden(&both),
+            overridden(&all_entries),
             [
                 "filter.lfs.process=git-lfs filter-process",
                 "filter.lfs.required=false",

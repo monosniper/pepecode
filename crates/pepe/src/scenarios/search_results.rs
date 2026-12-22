@@ -5,7 +5,7 @@ use std::fs;
 
 use pepe_lib::{
     files::disk::encodings::tests::{SAMPLE, encoded},
-    search::project_search::LINES,
+    search::project_search::MAX_LINES,
 };
 use pepe_ui::{
     draw::{Item, parts::Tone},
@@ -222,7 +222,7 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
 /// Если список обрезан по пределу, в сводке после числа стоит "+", а пока поиск идёт, там "поиск…".
 #[test]
 fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
-    let long_text = "x\n".repeat(LINES + 1);
+    let long_text = "x\n".repeat(MAX_LINES + 1);
     in_both_orders(&[("a.txt", &long_text), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
@@ -236,7 +236,7 @@ fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
             more: true,
             files: 1,
         };
-        assert_eq!(rows.count, LINES);
+        assert_eq!(rows.count, MAX_LINES);
         assert!(shows_text(h, &summary.to_string()), "{:?}", panel_texts(h));
     });
 }

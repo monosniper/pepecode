@@ -1,6 +1,6 @@
-//! Поиск строк по проекту в фоне: свой проход по файлам из `git ls-files` (без git - по обходу
-//! каталогов), текст файлов не в UTF-8 - в кодировке вкладки или найденной по байтам,
-//! догадка об опечатке.
+//! Ищет строки по всему проекту в фоне. Файлы берутся из `git ls-files`, а без git - обходом
+//! каталогов; файлы не в UTF-8 читаются в кодировке вкладки или угаданной по байтам. Здесь же
+//! подсказка с похожим именем, если в искомом опечатка.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -17,68 +17,68 @@ use std::{
 
 use pepe_core::{FileEncoding, Query};
 
-use super::{CONTEXT_CHARS, FoundLine, LINES, MAX_SEARCHED_FILE_SIZE};
+use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE};
 use crate::infra::process::LOCAL_TIMEOUT;
 use crate::search::files::project_files;
 use crate::vcs::git;
 
-/// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
+/// Кодировки открытых файлов не в UTF-8: такой файл читается в кодировке своей вкладки.
 pub type Encodings = HashMap<PathBuf, FileEncoding>;
 
-/// Строки проекта `root`, где есть искомое, и есть ли их больше показанных. Текст открытых
-/// файлов не в UTF-8 читается в кодировке вкладки (`encodings`).
-/// `stale` - поиск устарел: работа бросается.
+/// Строки проекта `root`, где есть искомое, не больше `MAX_LINES`, и признак, что их больше.
+/// Работа прекращается, как только `is_stale` скажет, что поиск устарел.
 pub fn search(
     root: &Path,
     query: &Query,
     encodings: &Encodings,
-    stale: &(dyn Fn() -> bool + Sync),
+    is_stale: &(dyn Fn() -> bool + Sync),
 ) -> (Vec<FoundLine>, bool) {
-    let (files, _) = project_files(root, stale);
+    let (files, _) = project_files(root, is_stale);
 
-    limit(search_files(
+    truncate_lines(search_files(
         root,
         &files,
         query,
         encodings,
-        LINES + 1,
-        stale,
+        MAX_LINES + 1,
+        is_stale,
     ))
 }
 
-/// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
-/// числу ядер, порядок файлов сохраняется. Поток бросает чтение, когда его кусок вместе с
-/// предыдущими нашёл `wanted` строк: первые `wanted` строк по порядку файлов найдены целиком.
+/// Строки файлов `files` проекта `root`, где есть искомое, в порядке файлов. Файлы делятся на куски
+/// между потоками по числу ядер. Поток перестаёт читать, когда в его куске и всех предыдущих уже
+/// нашлось `max_lines` строк: первые `max_lines` по порядку файлов к этому времени найдены.
 pub(super) fn search_files(
     root: &Path,
     files: &[PathBuf],
     query: &Query,
     encodings: &Encodings,
-    wanted: usize,
-    stale: &(dyn Fn() -> bool + Sync),
+    max_lines: usize,
+    is_stale: &(dyn Fn() -> bool + Sync),
 ) -> Vec<FoundLine> {
-    let threads = thread::available_parallelism().map_or(1, |count| count.get());
-    let chunk = files.len().div_ceil(threads).max(1);
-    let found: Vec<AtomicUsize> = (0..threads).map(|_| AtomicUsize::new(0)).collect();
-    let found = &found;
+    let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
+    let chunk_size = files.len().div_ceil(thread_count).max(1);
+    let line_counts: Vec<AtomicUsize> = (0..thread_count).map(|_| AtomicUsize::new(0)).collect();
+    let line_counts = &line_counts;
 
     thread::scope(|scope| {
         let workers: Vec<_> = files
-            .chunks(chunk)
+            .chunks(chunk_size)
             .enumerate()
-            .map(|(place, part)| {
-                let before = move || -> usize {
-                    (found[..=place].iter())
+            .map(|(chunk_index, chunk)| {
+                let lines_so_far = move || -> usize {
+                    (line_counts[..=chunk_index].iter())
                         .map(|count| count.load(Ordering::Relaxed))
                         .sum()
                 };
                 scope.spawn(move || {
-                    part.iter()
-                        .take_while(|_| !stale() && before() < wanted)
+                    chunk
+                        .iter()
+                        .take_while(|_| !is_stale() && lines_so_far() < max_lines)
                         .flat_map(|file| {
                             let encoding = encodings.get(&root.join(file)).copied();
                             let lines = search_file(root, file, query, encoding);
-                            found[place].fetch_add(lines.len(), Ordering::Relaxed);
+                            line_counts[chunk_index].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
                         })
@@ -94,46 +94,54 @@ pub(super) fn search_files(
     })
 }
 
-/// Имя из проекта, ближайшее к искомому `text` с опечаткой: из слов отслеживаемых файлов,
-/// начинающихся с тех же двух букв, - отличающееся не больше чем на одну правку на четыре
-/// символа. Искомое не одним словом подсказки не получает. Слова читаются потоком, не больше
-/// `WORDS` разных; `stale` - поиск устарел: `git grep` убивается.
-pub fn suggest_name(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> Option<String> {
-    let word = pepe_core::is_word;
+/// Имя из проекта, похожее на искомое `text`, в котором, видимо, опечатка. Перебираются слова
+/// отслеживаемых файлов, начинающиеся с тех же двух букв, не больше `MAX_WORDS` разных; подходит
+/// ближайшее, если от искомого его отделяет не больше одной правки на четыре символа. Искомое из
+/// нескольких слов подсказки не получает. Когда поиск устаревает (`is_stale`), `git grep`
+/// убивается.
+pub fn suggest_name(
+    root: &Path,
+    text: &str,
+    is_stale: &(dyn Fn() -> bool + Sync),
+) -> Option<String> {
+    let is_word_char = pepe_core::is_word;
     let length = text.chars().count();
-    if length < 4 || !text.chars().all(word) {
+    if length < 4 || !text.chars().all(is_word_char) {
         return None;
     }
-    let head: String = text.chars().take(2).collect();
-    let pattern = format!("\\b{head}[[:alnum:]_]*");
-    let grep = ["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern];
-    let mut command = git::command(root, &grep, LOCAL_TIMEOUT).ok()?;
-    let limit = (length / 4).max(1);
+    let first_letters: String = text.chars().take(2).collect();
+    let pattern = format!("\\b{first_letters}[[:alnum:]_]*");
+    let arguments = ["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern];
+    let mut command = git::command(root, &arguments, LOCAL_TIMEOUT).ok()?;
+    let max_distance = (length / 4).max(1);
     let mut words = HashSet::new();
-    read_while_fresh(&mut command, stale, |output| {
+    read_while_fresh(&mut command, is_stale, |output| {
         for (word, _) in crate::infra::util::lines(BufReader::new(output), MAX_GREP_LINE) {
-            if stale() || words.len() >= WORDS {
+            if is_stale() || words.len() >= MAX_WORDS {
                 break;
             }
             let Ok(word) = String::from_utf8(word) else {
                 continue;
             };
-            if word != text && word.chars().count().abs_diff(length) <= limit {
+            if word != text && word.chars().count().abs_diff(length) <= max_distance {
                 words.insert(word);
             }
         }
     })?;
-    let wanted = crate::search::fuzzy::lower(text);
+    let lowercase_text = crate::search::fuzzy::lower(text);
 
     words
         .into_iter()
         .map(|word| {
             (
-                crate::search::fuzzy::distance(&wanted, &crate::search::fuzzy::lower(&word)),
+                crate::search::fuzzy::distance(
+                    &lowercase_text,
+                    &crate::search::fuzzy::lower(&word),
+                ),
                 word,
             )
         })
-        .filter(|&(distance, _)| distance <= limit)
+        .filter(|&(distance, _)| distance <= max_distance)
         // Из равных по расстоянию и длине - первое по алфавиту: подсказка не меняется от
         // поиска к поиску.
         .min_by(|a, b| (a.0, a.1.len(), &a.1).cmp(&(b.0, b.1.len(), &b.1)))
@@ -141,25 +149,26 @@ pub fn suggest_name(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
 }
 
 /// Сколько разных слов читается для подсказки об опечатке.
-const WORDS: usize = 100_000;
+const MAX_WORDS: usize = 100_000;
 
 /// Предел строки вывода `git grep`, байт: от длинной строки остаётся начало, найденное за ним
 /// показывается с начала строки.
 const MAX_GREP_LINE: u64 = 1 << 20;
 
-fn limit(mut lines: Vec<FoundLine>) -> (Vec<FoundLine>, bool) {
-    let more = lines.len() > LINES;
-    lines.truncate(LINES);
+fn truncate_lines(mut lines: Vec<FoundLine>) -> (Vec<FoundLine>, bool) {
+    let has_more = lines.len() > MAX_LINES;
+    lines.truncate(MAX_LINES);
 
-    (lines, more)
+    (lines, has_more)
 }
 
-/// Запускает `command` в своей группе процессов и отдаёт его stdout в `read`. Пока `read`
-/// читает, раз в `CANCEL_CHECK_INTERVAL` проверяется `stale`: устаревший поиск убивает группу, даже если
-/// программа ничего не печатает. По концу чтения группа завершается. `None` - не запустилась.
+/// Запускает `command` в своей группе процессов и отдаёт его stdout в `read`. Пока `read` читает,
+/// раз в `CANCEL_CHECK_INTERVAL` проверяется `is_stale`: группа устаревшего поиска убивается, даже
+/// если программа ничего не печатает. Когда чтение кончилось, группа завершается. `None` -
+/// программа не запустилась.
 pub(super) fn read_while_fresh(
     command: &mut Command,
-    stale: &(dyn Fn() -> bool + Sync),
+    is_stale: &(dyn Fn() -> bool + Sync),
     read: impl FnOnce(ChildStdout),
 ) -> Option<()> {
     let mut child = (crate::platform::own_group(command))
@@ -169,18 +178,19 @@ pub(super) fn read_while_fresh(
         .ok()?;
     let group = child.id();
     if let Some(output) = child.stdout.take() {
-        let (done, over) = mpsc::channel::<()>();
+        let (finished_sender, finished) = mpsc::channel::<()>();
         thread::scope(|scope| {
             scope.spawn(move || {
-                while over.recv_timeout(CANCEL_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout) {
-                    if stale() {
+                while finished.recv_timeout(CANCEL_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout)
+                {
+                    if is_stale() {
                         let _ = crate::platform::kill_group(group).map(|mut killer| killer.wait());
                         break;
                     }
                 }
             });
             read(output);
-            drop(done);
+            drop(finished_sender);
         });
     }
     crate::infra::process::end(child);
@@ -191,9 +201,10 @@ pub(super) fn read_while_fresh(
 /// Как часто чтение вывода `git grep` проверяет, не устарел ли поиск.
 const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Найденная строка: текст без отступа и место найденного в нём. От длинной строки остаётся
-/// окно вокруг найденного: `CONTEXT_CHARS` символов с каждой стороны, обрезанный край - многоточием.
-pub fn found(
+/// Найденная строка: текст `source` без отступа и место найденного в нём. От длинной строки
+/// остаётся по `CONTEXT_CHARS` символов с каждой стороны найденного, а на обрезанном краю ставится
+/// многоточие.
+pub fn found_line(
     path: PathBuf,
     name: String,
     line: usize,
@@ -207,18 +218,22 @@ pub fn found(
         .count();
     let text = source.trim();
     let start = column.saturating_sub(indent);
-    let from = start.saturating_sub(CONTEXT_CHARS);
-    let to = start + length + CONTEXT_CHARS;
-    let mut window: String = text.chars().skip(from).take(to - from).collect();
-    let source_from = pepe_ui::util::byte(source, indent + from);
-    let source_to = source_from + window.len();
-    let at = usize::from(from > 0) * '…'.len_utf8();
-    if text.chars().count() > to {
+    let window_start = start.saturating_sub(CONTEXT_CHARS);
+    let window_end = start + length + CONTEXT_CHARS;
+    let mut window: String = text
+        .chars()
+        .skip(window_start)
+        .take(window_end - window_start)
+        .collect();
+    let source_start = pepe_ui::util::byte(source, indent + window_start);
+    let source_end = source_start + window.len();
+    let snippet_start = usize::from(window_start > 0) * '…'.len_utf8();
+    if text.chars().count() > window_end {
         window.push('…');
     }
-    let (text, start) = match from {
+    let (text, start) = match window_start {
         0 => (window, start),
-        _ => (format!("…{window}"), start - from + 1),
+        _ => (format!("…{window}"), start - window_start + 1),
     };
 
     FoundLine {
@@ -230,16 +245,16 @@ pub fn found(
         found: (start, start + length),
         colors: Vec::new(),
         spot: crate::lang::syntax::snippets::SnippetRange {
-            from: source_from,
-            to: source_to,
-            at,
+            start: source_start,
+            end: source_end,
+            snippet_start,
         },
     }
 }
 
-/// Строки файла `file` проекта `root`, где есть искомое; текст - в кодировке `encoding`, если
-/// байты в ней читаются (`pepe_core::decode`). Файл, который не читается, велик или не похож
-/// на текст, пропускается.
+/// Строки файла `file` проекта `root`, где есть искомое. Текст читается в кодировке `encoding`,
+/// если его байты к ней подходят (`pepe_core::decode`). Файл, который не читается, велик или не
+/// похож на текст, пропускается.
 pub fn search_file(
     root: &Path,
     file: &Path,
@@ -267,7 +282,7 @@ pub fn search_file(
         .filter_map(|(line, source)| {
             let (start, end) = query.first(source)?;
 
-            Some(found(
+            Some(found_line(
                 path.clone(),
                 name.clone(),
                 line,
@@ -285,27 +300,39 @@ mod tests {
     use std::fs;
     use std::time::Instant;
 
-    fn plain(text: &str) -> Query {
+    fn literal_query(text: &str) -> Query {
         Query::new(text, pepe_core::SearchFlags::default()).unwrap()
     }
 
     #[test]
     fn long_line_keeps_a_window_around_the_match() {
-        let long = CONTEXT_CHARS + 1;
-        let source = format!("  {}needle{}", "а".repeat(long), "б".repeat(long));
-        let line = found(PathBuf::from("a"), "a".into(), 0, &source, 2 + long, 6);
-        let shown: Vec<char> = line.text.chars().collect();
-        let (start, end) = line.found;
-        assert_eq!(shown[start..end].iter().collect::<String>(), "needle");
-        assert_eq!(shown.len(), 1 + CONTEXT_CHARS + 6 + CONTEXT_CHARS + 1);
-        assert_eq!((shown[0], shown[shown.len() - 1]), ('…', '…'));
-        let short = found(PathBuf::from("a"), "a".into(), 0, "  x needle", 4, 6);
-        assert_eq!((short.text.as_str(), short.found), ("x needle", (2, 8)));
+        let context = CONTEXT_CHARS + 1;
+        let source = format!("  {}needle{}", "а".repeat(context), "б".repeat(context));
+        let long_line = found_line(PathBuf::from("a"), "a".into(), 0, &source, 2 + context, 6);
+        let shown_letters: Vec<char> = long_line.text.chars().collect();
+        let (start, end) = long_line.found;
+        assert_eq!(
+            shown_letters[start..end].iter().collect::<String>(),
+            "needle"
+        );
+        assert_eq!(
+            shown_letters.len(),
+            1 + CONTEXT_CHARS + 6 + CONTEXT_CHARS + 1
+        );
+        assert_eq!(
+            (shown_letters[0], shown_letters[shown_letters.len() - 1]),
+            ('…', '…')
+        );
+        let short_line = found_line(PathBuf::from("a"), "a".into(), 0, "  x needle", 4, 6);
+        assert_eq!(
+            (short_line.text.as_str(), short_line.found),
+            ("x needle", (2, 8))
+        );
     }
 
     #[test]
     fn stale_search_ends_a_silent_program() {
-        let started = Instant::now();
+        let start = Instant::now();
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 30"]);
         let mut read = Vec::new();
@@ -316,7 +343,7 @@ mod tests {
             .is_some()
         );
         assert!(read.is_empty());
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -334,30 +361,30 @@ mod tests {
         fs::write(root.join("src/bin.dat"), b"needle\0").unwrap();
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
-        let mut listed = Vec::new();
-        crate::search::files::walk(&root, Path::new(""), &mut listed, &|| false);
-        listed.sort();
-        let query = plain("needle");
-        let hits: Vec<_> = listed
+        let mut files = Vec::new();
+        crate::search::files::walk(&root, Path::new(""), &mut files, &|| false);
+        files.sort();
+        let query = literal_query("needle");
+        let found_lines: Vec<_> = files
             .iter()
             .flat_map(|file| search_file(&root, file, &query, None))
             .collect();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
-        assert_eq!(listed, names.map(PathBuf::from));
-        let found: Vec<_> = (hits.iter())
-            .map(|hit| {
+        assert_eq!(files, names.map(PathBuf::from));
+        let results: Vec<_> = (found_lines.iter())
+            .map(|line| {
                 (
-                    hit.name.as_str(),
-                    hit.line,
-                    hit.column,
-                    hit.text.as_str(),
-                    hit.found,
+                    line.name.as_str(),
+                    line.line,
+                    line.column,
+                    line.text.as_str(),
+                    line.found,
                 )
             })
             .collect();
         assert_eq!(
-            found,
+            results,
             [
                 ("src/a.rs", 1, 8, "let Needle = 1;", (4, 10)),
                 ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
@@ -372,9 +399,14 @@ mod tests {
         let sample = crate::files::disk::encodings::tests::SAMPLE;
         let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();
-        let (found, _) = search(&root, &plain("мягких"), &Encodings::new(), &|| false);
+        let (found_lines, _) = search(
+            &root,
+            &literal_query("мягких"),
+            &Encodings::new(),
+            &|| false,
+        );
 
-        let texts: Vec<_> = found.iter().map(|line| line.text.as_str()).collect();
+        let texts: Vec<_> = found_lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, [sample]);
     }
 
@@ -382,24 +414,34 @@ mod tests {
     fn untracked_files_stop_being_read_once_enough_is_found() {
         let root = crate::infra::util::TempDir::new("look");
         let files: Vec<PathBuf> = (0..100)
-            .map(|n| PathBuf::from(format!("{n}.txt")))
+            .map(|index| PathBuf::from(format!("{index}.txt")))
             .collect();
         for file in &files {
             fs::write(root.join(file), "needle\n").unwrap();
         }
-        let none = Encodings::new();
-        let found = search_files(&root, &files, &plain("needle"), &none, 5, &|| false);
-        let threads = thread::available_parallelism().map_or(1, |count| count.get());
+        let encodings = Encodings::new();
+        let found_lines = search_files(
+            &root,
+            &files,
+            &literal_query("needle"),
+            &encodings,
+            5,
+            &|| false,
+        );
+        let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
-            found.len() >= 5 && found.len() <= 5 * threads,
+            found_lines.len() >= 5 && found_lines.len() <= 5 * thread_count,
             "{}",
-            found.len()
+            found_lines.len()
         );
         // Первые найденные - первые файлы по порядку, без пропусков.
-        let first: Vec<&Path> = found[..5].iter().map(|line| line.path.as_path()).collect();
+        let first_paths: Vec<&Path> = found_lines[..5]
+            .iter()
+            .map(|line| line.path.as_path())
+            .collect();
         let files: Vec<PathBuf> = files[..5].iter().map(|file| root.join(file)).collect();
         assert_eq!(
-            first,
+            first_paths,
             files.iter().map(PathBuf::as_path).collect::<Vec<_>>()
         );
     }

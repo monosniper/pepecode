@@ -1,5 +1,5 @@
-//! Переходы по коду: что ответ сервера о местах значит, пространства имён PHP, иерархия типов и
-//! значки у методов по ней, строки мест.
+//! Переходы по коду: толкует ответ сервера о местах, находит каталог пространства имён PHP. В
+//! модулях - иерархия типов, значки у методов по ней, строки мест и ссылки.
 
 use std::path::{Path, PathBuf};
 
@@ -18,46 +18,53 @@ pub const HINT_DURATION: std::time::Duration = std::time::Duration::from_millis(
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
 pub const HINT_POINTER_SLACK: f64 = 4.0;
 
-/// Ответ на вопрос об определении называет только строку `line` файла `file` под курсором:
-/// слово - само определение, переходить некуда, и спрашиваются его использования. Пустой
-/// ответ - не определение: он даёт "ничего не найдено".
+/// Назвал ли сервер определением только строку `line` файла `file`, на которой стоит курсор. Тогда
+/// слово под курсором - само определение: переходить некуда, и вместо него спрашиваются
+/// использования. Пустой ответ сюда не относится: он даёт "ничего не найдено".
 pub fn is_own_definition(
-    places: &[(PathBuf, usize, usize)],
+    locations: &[(PathBuf, usize, usize)],
     (file, line): (&Path, usize),
     method: LocationKind,
 ) -> bool {
     method == LocationKind::Definition
-        && !places.is_empty()
-        && (places.iter()).all(|(place, at, _)| place == file && *at == line)
+        && !locations.is_empty()
+        && (locations.iter()).all(|(location_file, location_line, _)| {
+            location_file == file && *location_line == line
+        })
 }
 
-/// Реализации, найденные из файла проекта `from`: места в файлах чужих библиотек
-/// (`pepe_core::is_outside_project`) отсеиваются, второе - сколько отсеяно. Из файла библиотеки
-/// остаётся всё.
+/// Отсеивает из реализаций, найденных из файла проекта `origin`, места в файлах чужих библиотек
+/// (`pepe_core::is_outside_project`); второе число - сколько отсеяно. Если `origin` сам лежит
+/// в библиотеке, остаются все места.
 pub fn project_locations(
-    places: Vec<(PathBuf, usize, usize)>,
-    from: &Path,
+    locations: Vec<(PathBuf, usize, usize)>,
+    origin: &Path,
     root: &Path,
 ) -> (Vec<(PathBuf, usize, usize)>, usize) {
-    if pepe_core::is_outside_project(from, root) {
-        return (places, 0);
+    if pepe_core::is_outside_project(origin, root) {
+        return (locations, 0);
     }
-    let total = places.len();
-    let own: Vec<_> = (places.into_iter())
-        .filter(|(place, ..)| !pepe_core::is_outside_project(place, root))
+    let total_count = locations.len();
+    let project_locations: Vec<_> = (locations.into_iter())
+        .filter(|(location_file, ..)| !pepe_core::is_outside_project(location_file, root))
         .collect();
-    let hidden = total - own.len();
+    let hidden_count = total_count - project_locations.len();
 
-    (own, hidden)
+    (project_locations, hidden_count)
 }
 
-/// Кончается ли `before` (текст строки перед курсором) словом `new` и именем класса после
-/// него, возможно с пространством имён перед именем.
-pub fn after_new(before: &str) -> bool {
-    let name = |sign: char| pepe_core::is_word(sign) || sign == '\\';
-    let head = before.trim_end_matches(name).trim_end().strip_suffix("new");
+/// Кончается ли `line_before_caret` (текст строки перед курсором) словом `new` и именем класса
+/// после него, возможно с пространством имён перед именем.
+pub fn is_after_new(line_before_caret: &str) -> bool {
+    let is_name_char = |sign: char| pepe_core::is_word(sign) || sign == '\\';
+    let before_keyword = line_before_caret
+        .trim_end_matches(is_name_char)
+        .trim_end()
+        .strip_suffix("new");
 
-    head.is_some_and(|head| !head.ends_with(|sign: char| pepe_core::is_word(sign) || sign == '$'))
+    before_keyword.is_some_and(|before_keyword| {
+        !before_keyword.ends_with(|sign: char| pepe_core::is_word(sign) || sign == '$')
+    })
 }
 
 /// Пространство имён PHP до сегмента под символом `column` строки `line` включительно, без `\`
@@ -65,51 +72,57 @@ pub fn after_new(before: &str) -> bool {
 /// последнего, это имя класса.
 pub fn namespace_at(line: &str, column: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
-    let word = |at: usize| chars.get(at).is_some_and(|&sign| pepe_core::is_word(sign));
-    let column = match word(column) {
-        true => column,
-        false => column.checked_sub(1).filter(|&at| word(at))?,
+    let is_word_at = |index: usize| {
+        chars
+            .get(index)
+            .is_some_and(|&sign| pepe_core::is_word(sign))
     };
-    let part = |sign: &char| pepe_core::is_word(*sign) || *sign == '\\';
+    let column = match is_word_at(column) {
+        true => column,
+        false => column.checked_sub(1).filter(|&index| is_word_at(index))?,
+    };
+    let is_name_char = |sign: &char| pepe_core::is_word(*sign) || *sign == '\\';
     let start = (chars[..column].iter())
-        .rposition(|sign| !part(sign))
-        .map_or(0, |at| at + 1);
+        .rposition(|sign| !is_name_char(sign))
+        .map_or(0, |index| index + 1);
     let end = (chars[column..].iter())
-        .position(|sign| !part(sign))
-        .map_or(chars.len(), |at| column + at);
-    let head: String = chars[..start].iter().collect();
-    let every = match head.trim() {
+        .position(|sign| !is_name_char(sign))
+        .map_or(chars.len(), |index| column + index);
+    let before_name: String = chars[..start].iter().collect();
+    let is_declaration = match before_name.trim() {
         "namespace" => true,
         "use" | "use function" | "use const" => false,
         _ if chars[start] == '\\' => false,
         _ => return None,
     };
     // Сегмент перед `\` - пространство имён и в `use A\B\{C, D}`.
-    let tail = chars[column..end].iter().position(|&sign| sign == '\\');
-    if tail.is_none() && !every {
+    let next_separator = chars[column..end].iter().position(|&sign| sign == '\\');
+    if next_separator.is_none() && !is_declaration {
         return None;
     }
-    let name: String = chars[start..tail.map_or(end, |tail| column + tail)]
+    let name: String = chars
+        [start..next_separator.map_or(end, |next_separator| column + next_separator)]
         .iter()
         .collect();
 
     Some(name.trim_start_matches('\\').to_owned())
 }
 
-/// Каталог пространства имён `namespace`: по PSR-4 из `composer.json` (`autoload`
-/// и `autoload-dev`) в каталогах от файла `file` до корня проекта `root`, с самым длинным
-/// подходящим префиксом; без него - каталоги с именами сегментов от корня. Диск читают `read`
-/// (текст файла) и `is_dir`.
+/// Каталог пространства имён `namespace`. Ищется по PSR-4 (`autoload` и `autoload-dev`)
+/// в `composer.json` каталогов от файла `file` до корня проекта `root`; из подходящих префиксов
+/// берётся самый длинный. Если ни один не подошёл, путь складывается из имён сегментов от корня.
+/// К диску обращаются только `read` (текст файла) и `is_dir`.
 pub fn namespace_dir(
     (root, file, namespace): (&Path, &Path, &str),
     read: impl Fn(&Path) -> Option<String>,
     is_dir: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let wanted = format!("{namespace}\\");
-    let homes = (file.ancestors().skip(1)).take_while(|dir| dir.starts_with(root));
-    let mut best: Option<(usize, PathBuf)> = None;
-    for home in homes.chain([root]) {
-        let Some(text) = read(&home.join("composer.json")) else {
+    let namespace_prefix = format!("{namespace}\\");
+    let manifest_directories =
+        (file.ancestors().skip(1)).take_while(|directory| directory.starts_with(root));
+    let mut longest_match: Option<(usize, PathBuf)> = None;
+    for manifest_directory in manifest_directories.chain([root]) {
+        let Some(text) = read(&manifest_directory.join("composer.json")) else {
             continue;
         };
         let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -120,10 +133,10 @@ pub fn namespace_dir(
                 continue;
             };
             for (prefix, bases) in prefixes {
-                let Some(rest) = wanted.strip_prefix(prefix.as_str()) else {
+                let Some(rest) = namespace_prefix.strip_prefix(prefix.as_str()) else {
                     continue;
                 };
-                if best
+                if longest_match
                     .as_ref()
                     .is_some_and(|(length, _)| *length >= prefix.len())
                 {
@@ -134,19 +147,22 @@ pub fn namespace_dir(
                     serde_json::Value::Array(bases) => bases.iter().collect(),
                     base => vec![base],
                 };
-                let found = (bases.into_iter())
+                let existing_directory = (bases.into_iter())
                     .filter_map(serde_json::Value::as_str)
-                    .map(|base| home.join(base).join(&rest))
-                    .find(|dir| is_dir(dir));
-                if let Some(dir) = found {
-                    best = Some((prefix.len(), dir));
+                    .map(|base| manifest_directory.join(base).join(&rest))
+                    .find(|directory| is_dir(directory));
+                if let Some(directory) = existing_directory {
+                    longest_match = Some((prefix.len(), directory));
                 }
             }
         }
     }
-    let by_path = || Some(root.join(namespace.replace('\\', "/"))).filter(|dir| is_dir(dir));
+    let directory_by_path =
+        || Some(root.join(namespace.replace('\\', "/"))).filter(|directory| is_dir(directory));
 
-    best.map(|(_, dir)| dir).or_else(by_path)
+    longest_match
+        .map(|(_, directory)| directory)
+        .or_else(directory_by_path)
 }
 
 #[cfg(test)]
@@ -156,13 +172,21 @@ mod tests {
     #[test]
     fn only_a_definition_naming_its_own_line_turns_to_references() {
         let file = Path::new("/a.php");
-        let own = vec![(file.to_owned(), 3, 0)];
-        let at = (file, 3);
-        assert!(is_own_definition(&own, at, LocationKind::Definition));
-        assert!(!is_own_definition(&[], at, LocationKind::Definition));
-        assert!(!is_own_definition(&own, at, LocationKind::Implementation));
+        let own_locations = vec![(file.to_owned(), 3, 0)];
+        let file_line = (file, 3);
+        assert!(is_own_definition(
+            &own_locations,
+            file_line,
+            LocationKind::Definition
+        ));
+        assert!(!is_own_definition(&[], file_line, LocationKind::Definition));
         assert!(!is_own_definition(
-            &own,
+            &own_locations,
+            file_line,
+            LocationKind::Implementation
+        ));
+        assert!(!is_own_definition(
+            &own_locations,
             (file, 4),
             LocationKind::Definition
         ));
@@ -171,74 +195,80 @@ mod tests {
     #[test]
     fn library_implementations_are_hidden_only_from_project_files() {
         let root = Path::new("/w");
-        let place = |path: &str| (PathBuf::from(path), 1, 0);
-        let places = vec![
-            place("/w/src/A.php"),
-            place("/w/vendor/x/B.php"),
-            place("/lib/C.php"),
+        let location = |path: &str| (PathBuf::from(path), 1, 0);
+        let locations = vec![
+            location("/w/src/A.php"),
+            location("/w/vendor/x/B.php"),
+            location("/lib/C.php"),
         ];
-        let project = Path::new("/w/src/Contract.php");
-        let library = Path::new("/w/vendor/x/Contract.php");
+        let project_file = Path::new("/w/src/Contract.php");
+        let library_file = Path::new("/w/vendor/x/Contract.php");
         assert_eq!(
-            project_locations(places.clone(), project, root),
-            (vec![place("/w/src/A.php")], 2)
+            project_locations(locations.clone(), project_file, root),
+            (vec![location("/w/src/A.php")], 2)
         );
         assert_eq!(
-            project_locations(places.clone(), library, root),
-            (places, 0)
+            project_locations(locations.clone(), library_file, root),
+            (locations, 0)
         );
-        let foreign = vec![place("/w/node_modules/y/D.php")];
-        assert_eq!(project_locations(foreign, project, root), (vec![], 1));
+        let library_locations = vec![location("/w/node_modules/y/D.php")];
+        assert_eq!(
+            project_locations(library_locations, project_file, root),
+            (vec![], 1)
+        );
     }
 
     #[test]
     fn namespace_segment_under_cursor_is_cut_up_to_itself() {
-        let line = "namespace Crm\\Bots\\Model;";
-        assert_eq!(namespace_at(line, 15).as_deref(), Some("Crm\\Bots"));
-        assert_eq!(namespace_at(line, 20).as_deref(), Some("Crm\\Bots\\Model"));
+        let declaration = "namespace Crm\\Bots\\Model;";
+        assert_eq!(namespace_at(declaration, 15).as_deref(), Some("Crm\\Bots"));
+        assert_eq!(
+            namespace_at(declaration, 20).as_deref(),
+            Some("Crm\\Bots\\Model")
+        );
         // Курсор сразу за словом - то же слово.
-        assert_eq!(namespace_at(line, 13).as_deref(), Some("Crm"));
-        let used = "use Crm\\Bots\\Foo;";
-        assert_eq!(namespace_at(used, 9).as_deref(), Some("Crm\\Bots"));
-        assert_eq!(namespace_at(used, 15), None);
+        assert_eq!(namespace_at(declaration, 13).as_deref(), Some("Crm"));
+        let import = "use Crm\\Bots\\Foo;";
+        assert_eq!(namespace_at(import, 9).as_deref(), Some("Crm\\Bots"));
+        assert_eq!(namespace_at(import, 15), None);
         assert_eq!(
             namespace_at("use A\\B\\{C, D};", 6).as_deref(),
             Some("A\\B")
         );
-        let code = "$a = new \\Crm\\Bots\\Foo();";
-        assert_eq!(namespace_at(code, 10).as_deref(), Some("Crm"));
-        assert_eq!(namespace_at(code, 20), None);
+        let expression = "$a = new \\Crm\\Bots\\Foo();";
+        assert_eq!(namespace_at(expression, 10).as_deref(), Some("Crm"));
+        assert_eq!(namespace_at(expression, 20), None);
         assert_eq!(namespace_at("$a = new Bots\\Foo();", 10), None);
-        assert_eq!(namespace_at(line, 9), None);
+        assert_eq!(namespace_at(declaration, 9), None);
     }
 
     #[test]
     fn namespace_dir_follows_psr4_of_nearest_composer_then_path() {
         let root = crate::infra::util::TempDir::new("namespaces");
-        let model = root.join("app/src/Crm/Bots/Model");
-        std::fs::create_dir_all(&model).unwrap();
+        let model_directory = root.join("app/src/Crm/Bots/Model");
+        std::fs::create_dir_all(&model_directory).unwrap();
         std::fs::create_dir_all(root.join("app/tests/Crm")).unwrap();
         std::fs::create_dir_all(root.join("Libs/Mail")).unwrap();
         let manifest = r#"{"autoload": {"psr-4": {"": "lib/", "Crm\\": ["none/", "src/Crm/"]}},
             "autoload-dev": {"psr-4": {"Tests\\Crm\\": "tests/Crm"}}}"#;
         std::fs::write(root.join("app/composer.json"), manifest).unwrap();
-        let file = model.join("Foo.php");
+        let file = model_directory.join("Foo.php");
         let read = |path: &Path| crate::infra::util::read_text(path).ok();
-        let dir = |namespace| namespace_dir((&root, &file, namespace), read, Path::is_dir);
-        assert_eq!(dir("Crm\\Bots"), Some(root.join("app/src/Crm/Bots")));
-        assert_eq!(dir("Crm"), Some(root.join("app/src/Crm/")));
-        assert_eq!(dir("Tests\\Crm"), Some(root.join("app/tests/Crm/")));
-        assert_eq!(dir("Libs\\Mail"), Some(root.join("Libs/Mail")));
-        assert_eq!(dir("Crm\\Nope"), None);
+        let directory = |namespace| namespace_dir((&root, &file, namespace), read, Path::is_dir);
+        assert_eq!(directory("Crm\\Bots"), Some(root.join("app/src/Crm/Bots")));
+        assert_eq!(directory("Crm"), Some(root.join("app/src/Crm/")));
+        assert_eq!(directory("Tests\\Crm"), Some(root.join("app/tests/Crm/")));
+        assert_eq!(directory("Libs\\Mail"), Some(root.join("Libs/Mail")));
+        assert_eq!(directory("Crm\\Nope"), None);
     }
 
     #[test]
     fn class_after_new_is_told_apart_from_words_ending_in_new() {
-        assert!(after_new("$a = new Fo"));
-        assert!(after_new("new \\App\\Fo"));
-        assert!(after_new("(new Fo"));
-        assert!(!after_new("$renew Fo"));
-        assert!(!after_new("isnew Fo"));
-        assert!(!after_new("$a = Fo"));
+        assert!(is_after_new("$a = new Fo"));
+        assert!(is_after_new("new \\App\\Fo"));
+        assert!(is_after_new("(new Fo"));
+        assert!(!is_after_new("$renew Fo"));
+        assert!(!is_after_new("isnew Fo"));
+        assert!(!is_after_new("$a = Fo"));
     }
 }

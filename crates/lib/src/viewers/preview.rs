@@ -1,6 +1,6 @@
-//! Разбор текста для предпросмотра справа (вызывается в потоке разбора `Preview`): Markdown -
-//! в блоки документа, CSV и TSV - в разметку таблицы, SVG - в растр. Отрисовка берёт готовое.
-//! Нейтральный модуль: чистые функции без состояния.
+//! Разбирает текст для предпросмотра справа: Markdown - в блоки документа, CSV и TSV - в разметку
+//! таблицы, SVG - в растр. Работает в потоке разбора `Preview`, отрисовка берёт готовое. Состояния
+//! у модуля нет.
 
 use std::{path::Path, sync::Arc};
 
@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-/// Готовое для предпросмотра.
+/// Разобранный текст, готовый к показу в предпросмотре.
 #[derive(Debug, Clone)]
 pub enum PreviewContent {
     Markdown(Arc<Vec<Block>>),
@@ -30,15 +30,15 @@ pub struct Svg {
     pub error: Option<String>,
 }
 
-/// Файл крупнее не разбирается для предпросмотра: блоки раскладываются по ширине в потоке
-/// окна, на 1 МБ Markdown это 12 мс.
+/// Файл крупнее этого не разбирается для предпросмотра: блоки раскладываются по ширине в потоке
+/// окна, а на 1 МБ Markdown это занимает 12 мс.
 pub const MAX_PREVIEW_SIZE: usize = 256 << 10;
 
 /// Надпись вместо предпросмотра файла крупнее `MAX_PREVIEW_SIZE`.
 pub fn too_large() -> PreviewContent {
-    let note = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
+    let text = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
 
-    PreviewContent::Markdown(Arc::new(markdown::blocks(&note)))
+    PreviewContent::Markdown(Arc::new(markdown::blocks(&text)))
 }
 
 /// Есть ли у файла предпросмотр справа: Markdown, таблица или SVG.
@@ -48,7 +48,7 @@ pub fn has(path: &Path) -> bool {
         || is_svg(path)
 }
 
-/// Готовое для предпросмотра текста `text` файла `path`; картинки Markdown берутся из
+/// Разбирает для предпросмотра текст `text` файла `path`; картинки Markdown загружаются через
 /// `images`. Вызывать не из UI-потока.
 pub fn parse(path: &Path, text: &str, images: &mut Images) -> PreviewContent {
     if is_table(path) {
@@ -73,39 +73,41 @@ pub fn parse(path: &Path, text: &str, images: &mut Images) -> PreviewContent {
     PreviewContent::Markdown(Arc::new(blocks))
 }
 
-/// Новое готовое `ready` на место прежнего `old`: SVG с ошибкой разбора держит последнюю
-/// удачную картинку.
-pub fn keep_last(old: Option<&PreviewContent>, ready: PreviewContent) -> PreviewContent {
-    match (old, ready) {
-        (Some(PreviewContent::Svg(old)), PreviewContent::Svg(new)) if new.picture.is_none() => {
+/// Заменяет прежнее содержимое `previous` новым `content`. Если SVG теперь с ошибкой разбора,
+/// остаётся последняя удачная картинка.
+pub fn keep_last(previous: Option<&PreviewContent>, content: PreviewContent) -> PreviewContent {
+    match (previous, content) {
+        (Some(PreviewContent::Svg(previous)), PreviewContent::Svg(next))
+            if next.picture.is_none() =>
+        {
             PreviewContent::Svg(Arc::new(Svg {
-                picture: old.picture.clone(),
-                error: new.error.clone(),
+                picture: previous.picture.clone(),
+                error: next.error.clone(),
             }))
         }
-        (_, ready) => ready,
+        (_, content) => content,
     }
 }
 
 /// По скольким первым строкам считаются ширины колонок.
-const SAMPLE: usize = 2000;
+const SAMPLED_LINES: usize = 2000;
 /// Наибольшая ширина колонки в символах.
 const MAX_COLUMN_WIDTH: usize = 40;
 
-/// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
-/// `SAMPLE` строкам. Вызывать не из UI-потока.
+/// Разметка таблицы из текста `text`: разделитель определяется по первой строке, ширины колонок -
+/// по первым `SAMPLED_LINES` строкам. Вызывать не из UI-потока.
 pub fn measure(text: &str) -> TableColumns {
     let mut lines = (crate::lang::syntax::lines(text.as_bytes()))
         .map(|range| &text[range])
         .peekable();
     let separator = separator(lines.peek().copied().unwrap_or_default());
     let mut widths: Vec<usize> = Vec::new();
-    for line in lines.by_ref().take(SAMPLE) {
+    for line in lines.by_ref().take(SAMPLED_LINES) {
         for (column, cell) in cells(line, separator).iter().enumerate() {
-            let size = cell.chars().count().clamp(NARROW, MAX_COLUMN_WIDTH);
+            let cell_width = cell.chars().count().clamp(NARROW, MAX_COLUMN_WIDTH);
             match widths.get_mut(column) {
-                Some(width) => *width = (*width).max(size),
-                None => widths.push(size),
+                Some(width) => *width = (*width).max(cell_width),
+                None => widths.push(cell_width),
             }
         }
     }
@@ -113,35 +115,36 @@ pub fn measure(text: &str) -> TableColumns {
     TableColumns { separator, widths }
 }
 
-/// Таблица ли файл: CSV или TSV по расширению.
+/// Таблица ли файл, то есть CSV или TSV; судит по расширению.
 pub fn is_table(path: &Path) -> bool {
     (path.extension().and_then(|extension| extension.to_str()))
         .is_some_and(|extension| ["csv", "tsv"].contains(&extension.to_ascii_lowercase().as_str()))
 }
 
-/// Разделитель колонок: самый частый вне кавычек символ из `,`, `;`, табуляции и `|` в строке.
+/// Разделитель колонок: тот из символов `,`, `;`, `|` и табуляции, который чаще встречается в
+/// строке вне кавычек.
 fn separator(line: &str) -> char {
-    let count = |sign: char| {
-        let mut quoted = false;
+    let count_unquoted = |sign: char| {
+        let mut is_quoted = false;
         line.chars()
-            .filter(|&other| {
-                quoted ^= other == '"';
-                !quoted && other == sign
+            .filter(|&line_sign| {
+                is_quoted ^= line_sign == '"';
+                !is_quoted && line_sign == sign
             })
             .count()
     };
 
     [',', ';', '\t', '|']
         .into_iter()
-        .max_by_key(|&sign| count(sign))
-        .filter(|&sign| count(sign) > 0)
+        .max_by_key(|&sign| count_unquoted(sign))
+        .filter(|&sign| count_unquoted(sign) > 0)
         .unwrap_or(',')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::viewers::picture::SVG_SIDE;
+    use crate::viewers::picture::SVG_SIDE_RANGE;
 
     #[test]
     fn cells_respect_quotes_and_separator_is_guessed() {
@@ -156,9 +159,9 @@ mod tests {
 
     #[test]
     fn widths_are_measured_by_the_longest_cell() {
-        let shape = measure("id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n");
-        assert_eq!(shape.separator, ';');
-        assert_eq!(shape.widths, [3, 10, 5]);
+        let columns = measure("id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n");
+        assert_eq!(columns.separator, ';');
+        assert_eq!(columns.widths, [3, 10, 5]);
     }
 
     #[test]
@@ -168,20 +171,20 @@ mod tests {
         let svg = |width| {
             format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="10"/>"#)
         };
-        let size = |preview: &PreviewContent| match preview {
+        let picture_size = |preview: &PreviewContent| match preview {
             PreviewContent::Svg(svg) => {
                 (svg.picture.as_ref()).map(|picture| (picture.width, picture.height))
             }
             _ => None,
         };
         let parse = |path, text: &str| parse(path, text, &mut Images::default());
-        let side = SVG_SIDE.0 as usize;
-        let first = parse(path, &svg(10));
-        assert_eq!(size(&first), Some((side, side)));
-        let edited = keep_last(Some(&first), parse(path, &svg(20)));
-        assert_eq!(size(&edited), Some((side, side / 2)));
+        let side = SVG_SIDE_RANGE.0 as usize;
+        let original = parse(path, &svg(10));
+        assert_eq!(picture_size(&original), Some((side, side)));
+        let edited = keep_last(Some(&original), parse(path, &svg(20)));
+        assert_eq!(picture_size(&edited), Some((side, side / 2)));
         let broken = keep_last(Some(&edited), parse(path, "<svg"));
-        assert_eq!(size(&broken), Some((side, side / 2)));
+        assert_eq!(picture_size(&broken), Some((side, side / 2)));
         assert!(matches!(&broken, PreviewContent::Svg(svg) if svg.error.is_some()));
         let fixed = keep_last(Some(&broken), parse(path, &svg(10)));
         assert!(matches!(&fixed, PreviewContent::Svg(svg) if svg.error.is_none()));
@@ -189,9 +192,9 @@ mod tests {
 
     #[test]
     fn lone_carriage_return_ends_a_row() {
-        let shape = measure("a,b\rcccccccc,dddddddd");
-        assert_eq!(shape.widths, [8, 8]);
-        let shape = measure("aaaa,b\r\nc,dddd\r\n");
-        assert_eq!(shape.widths, [4, 4]);
+        let columns = measure("a,b\rcccccccc,dddddddd");
+        assert_eq!(columns.widths, [8, 8]);
+        let columns = measure("aaaa,b\r\nc,dddd\r\n");
+        assert_eq!(columns.widths, [4, 4]);
     }
 }

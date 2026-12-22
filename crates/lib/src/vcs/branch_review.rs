@@ -1,5 +1,6 @@
-//! Просмотр ветки и запроса на слияние без рабочего каталога проекта: забор голов в
-//! служебные ссылки, рабочий каталог в кэше редактора, ревизия сравнения; имена на диске.
+//! Просмотр ветки и запроса на слияние, который не трогает рабочий каталог проекта: ветка
+//! забирается с сервера в служебную ссылку и раскладывается в отдельный рабочий каталог в кэше
+//! редактора. Здесь же находится ревизия, от которой считать изменения.
 
 use std::{
     fs,
@@ -13,7 +14,7 @@ use crate::{
     vcs::git::{self, MergeRequest},
 };
 
-/// Шаги подготовки просмотра, по порядку: их номера приходят событием `ReviewStep`.
+/// Шаги подготовки просмотра по порядку; номер шага приходит событием `ReviewStep`.
 pub const STEPS: [&str; 5] = [
     t(UiText::StepRepository),
     t(UiText::StepMainBranch),
@@ -22,10 +23,10 @@ pub const STEPS: [&str; 5] = [
     t(UiText::StepDiff),
 ];
 
-/// Срок на команду git, идущую в сеть.
+/// Срок команды git, которая обращается к сети.
 pub const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Рабочий каталог просмотра, к которому не обращались дольше этого, удаляется.
-const STALE_VIEW: Duration = Duration::from_secs(14 * 24 * 3600);
+const MAX_WORKTREE_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
 #[derive(Debug)]
@@ -36,19 +37,20 @@ pub enum ReviewTarget {
     Review(MergeRequest),
 }
 
-/// Готовит рабочий каталог с тем, что просили показать, в каталоге кэша редактора. Возвращает его
-/// путь и ревизию, от которой считать изменения: общего предка с основной веткой сервера.
+/// Готовит в кэше редактора рабочий каталог с тем, что просили показать в `target`. Возвращает его
+/// путь, ревизию, от которой считать изменения (общего предка с основной веткой сервера), и
+/// название просмотра.
 ///
-/// В репозитории меняется только служебное: ссылки `refs/pepe/*` с забранными головами,
-/// `refs/pepe-base/*` с основной веткой сервера на момент каждого просмотра и запись
-/// о рабочем каталоге. Ветки, метки, индекс и рабочий каталог проекта остаются как были.
+/// В репозиторий добавляются только служебные записи: ссылки `refs/pepe/*` на показанные ветки,
+/// ссылки `refs/pepe-base/*` на основную ветку сервера на момент просмотра и запись о рабочем
+/// каталоге. Ветки, метки, индекс и рабочий каталог проекта не меняются.
 pub fn prepare(
     root: Option<&Path>,
     target: &ReviewTarget,
-    step: &dyn Fn(usize),
+    report_step: &dyn Fn(usize),
 ) -> Result<(PathBuf, Option<String>, String), String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
-    step(0);
+    report_step(0);
     let (repository, reference, name) = match target {
         ReviewTarget::Branch(branch) => {
             let root = root.ok_or(t(UiText::BranchNeedsProject))?;
@@ -73,51 +75,54 @@ pub fn prepare(
         ReviewTarget::Branch(branch) => branch.clone(),
         ReviewTarget::Review(review) => format!("{} №{}", review.repository, review.number),
     };
-    step(1);
-    // Основная ветка сервера: от неё считаются изменения. Она забирается вместе с головой,
+    report_step(1);
+    // Изменения считаются от основной ветки сервера. Она забирается вместе с показываемой,
     // иначе общий предок считался бы от устаревшей локальной копии.
-    let main = git::run(
+    let remote_head = git::run(
         &repository,
         &["ls-remote", "--symref", "origin", "HEAD"],
         GIT_NETWORK_TIMEOUT,
     )?;
-    let main = main
+    let main_branch = remote_head
         .lines()
         .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next());
-    let main = main.filter(|main| main.starts_with("refs/heads/") && git::is_branch(&main[11..]));
+    let main_branch = main_branch.filter(|main_branch| {
+        main_branch.starts_with("refs/heads/") && git::is_branch(&main_branch[11..])
+    });
     // Головы и основная ветка кладутся в ссылки просмотра: общие FETCH_HEAD и ссылка основной
-    // ветки перезаписывались бы соседним просмотром между `fetch` и `merge-base`.
-    let (head, base) = (
+    // ветки перезаписывались бы соседним просмотром между `fetch_arguments` и `merge-base`.
+    let (head_reference, base_reference) = (
         format!("refs/pepe/{}", safe_name(&name)),
         format!("refs/pepe-base/{}", safe_name(&name)),
     );
-    let mut fetch = vec![
+    let mut fetch_arguments = vec![
         "fetch".to_owned(),
         "--no-tags".into(),
         "origin".into(),
-        format!("+{reference}:{head}"),
+        format!("+{reference}:{head_reference}"),
     ];
-    fetch.extend(main.map(|main| format!("+{main}:{base}")));
-    step(2);
-    let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
-    git::run(&repository, &fetch, GIT_NETWORK_TIMEOUT)?;
-    let revision =
+    fetch_arguments
+        .extend(main_branch.map(|main_branch| format!("+{main_branch}:{base_reference}")));
+    report_step(2);
+    let fetch_arguments: Vec<&str> = fetch_arguments.iter().map(String::as_str).collect();
+    git::run(&repository, &fetch_arguments, GIT_NETWORK_TIMEOUT)?;
+    let resolve_revision =
         |name: &str| git::run(&repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
-    let head = revision(&head)?.trim().to_owned();
-    step(3);
-    let place = cache
+    let head_revision = resolve_revision(&head_reference)?.trim().to_owned();
+    report_step(3);
+    let worktree = cache
         .join("worktrees")
         .join(safe_name(&repository.to_string_lossy()))
         .join(safe_name(&name));
-    prune_stale_reviews(&repository, &place);
-    if place.join(".git").exists() {
+    prune_stale_reviews(&repository, &worktree);
+    if worktree.join(".git").exists() {
         git::run(
-            &place,
-            &["checkout", "--detach", &head],
+            &worktree,
+            &["checkout", "--detach", &head_revision],
             GIT_NETWORK_TIMEOUT,
         )?;
     } else {
-        let parent = place.parent().ok_or(t(UiText::CacheNoParent))?;
+        let parent = worktree.parent().ok_or(t(UiText::CacheNoParent))?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         git::run(
             &repository,
@@ -125,154 +130,169 @@ pub fn prepare(
                 "worktree",
                 "add",
                 "--detach",
-                &place.to_string_lossy(),
-                &head,
+                &worktree.to_string_lossy(),
+                &head_revision,
             ],
             GIT_NETWORK_TIMEOUT,
         )?;
     }
-    // Клон в кэше зависимостей не ставил; у проекта они есть - языковому серверу нужны те же.
+    // Языковому серверу нужны зависимости. У проекта они установлены, а у клона в кэше их нет.
     if !repository.starts_with(&cache) {
-        link_dependencies(&repository, &place);
+        link_dependencies(&repository, &worktree);
     }
-    // Время обращения - время каталога: по нему `prune_stale_reviews` находит забытые.
-    if let Ok(folder) = fs::File::open(&place) {
-        let _ = folder.set_modified(SystemTime::now());
+    // Время изменения каталога служит временем обращения: по нему `prune_stale_reviews` находит
+    // забытые.
+    if let Ok(worktree_file) = fs::File::open(&worktree) {
+        let _ = worktree_file.set_modified(SystemTime::now());
     }
-    step(4);
-    let fork =
-        main.and_then(|_| git::run(&repository, &["merge-base", &head, &base], LOCAL_TIMEOUT).ok());
-    let fork = fork
-        .map(|fork| fork.trim().to_owned())
-        .filter(|fork| *fork != head);
+    report_step(4);
+    let merge_base = main_branch.and_then(|_| {
+        git::run(
+            &repository,
+            &["merge-base", &head_revision, &base_reference],
+            LOCAL_TIMEOUT,
+        )
+        .ok()
+    });
+    let merge_base = merge_base
+        .map(|merge_base| merge_base.trim().to_owned())
+        .filter(|merge_base| *merge_base != head_revision);
 
-    Ok((place, fork, label))
+    Ok((worktree, merge_base, label))
 }
 
 /// Каталоги зависимостей, которых нет в git: их ссылки кладутся в рабочий каталог просмотра.
-const DEPENDENCIES: [&str; 2] = ["vendor", "node_modules"];
-/// Глубина, до которой они ищутся в проекте.
-const DEPENDENCY_DEPTH: usize = 3;
+const DEPENDENCY_DIRECTORIES: [&str; 2] = ["vendor", "node_modules"];
+/// Глубина, до которой каталоги зависимостей ищутся в проекте.
+const MAX_DEPENDENCY_DEPTH: usize = 3;
 
-/// Кладёт в рабочий каталог просмотра `place` ссылки на каталоги зависимостей проекта
-/// `repository` (`vendor`, `node_modules`), которые git игнорирует и которых в `place` нет.
-fn link_dependencies(repository: &Path, place: &Path) {
-    let mut found = Vec::new();
-    find_dependencies(repository, Path::new(""), 0, &mut found);
-    for relative in found {
-        let (source, target) = (repository.join(&relative), place.join(&relative));
+/// Кладёт в рабочий каталог просмотра `worktree` ссылки на каталоги зависимостей проекта
+/// `repository` (`vendor`, `node_modules`), которые git игнорирует и которых в `worktree` нет.
+fn link_dependencies(repository: &Path, worktree: &Path) {
+    let mut dependencies = Vec::new();
+    find_dependencies(repository, Path::new(""), 0, &mut dependencies);
+    for relative in dependencies {
+        let (source, target) = (repository.join(&relative), worktree.join(&relative));
         let relative = relative.to_string_lossy();
-        let ignored = git::run(
+        let is_ignored = git::run(
             repository,
             &["check-ignore", "-q", &relative],
             LOCAL_TIMEOUT,
         )
         .is_ok();
-        if ignored && !target.exists() && target.parent().is_some_and(Path::is_dir) {
+        if is_ignored && !target.exists() && target.parent().is_some_and(Path::is_dir) {
             let _ = crate::platform::symlink(&source, &target);
         }
     }
 }
 
-/// Пути от корня `root` к каталогам зависимостей не глубже `DEPENDENCY_DEPTH`.
-fn find_dependencies(root: &Path, relative: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+/// Пути от корня `root` к каталогам зависимостей не глубже `MAX_DEPENDENCY_DEPTH`.
+fn find_dependencies(root: &Path, relative: &Path, depth: usize, dependencies: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(root.join(relative)) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let path = relative.join(&name);
-        // Ссылки не обходятся: зависимости в проекте - обычные каталоги.
+        // По ссылкам обход не идёт: зависимости лежат в обычных каталогах.
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || name == ".git" {
             continue;
         }
-        match DEPENDENCIES.iter().any(|dependency| name == *dependency) {
-            true => found.push(path),
-            false if depth + 1 < DEPENDENCY_DEPTH => {
-                find_dependencies(root, &path, depth + 1, found)
+        match DEPENDENCY_DIRECTORIES
+            .iter()
+            .any(|dependency| name == *dependency)
+        {
+            true => dependencies.push(path),
+            false if depth + 1 < MAX_DEPENDENCY_DEPTH => {
+                find_dependencies(root, &path, depth + 1, dependencies)
             }
             false => {}
         }
     }
 }
 
-/// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `place`, к которым не
-/// обращались дольше `STALE_VIEW`, вместе с их ссылками `refs/pepe/*` и `refs/pepe-base/*`.
-fn prune_stale_reviews(repository: &Path, place: &Path) {
-    let Some(folder) = place.parent() else {
+/// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `current_worktree`, к
+/// которым не обращались дольше `MAX_WORKTREE_AGE`, вместе с их ссылками `refs/pepe/*` и
+/// `refs/pepe-base/*`.
+fn prune_stale_reviews(repository: &Path, current_worktree: &Path) {
+    let Some(worktrees_directory) = current_worktree.parent() else {
         return;
     };
-    let old = |entry: &fs::DirEntry| {
-        let modified = entry.metadata().and_then(|meta| meta.modified());
-        modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > STALE_VIEW))
+    let is_stale = |entry: &fs::DirEntry| {
+        let modified = entry.metadata().and_then(|metadata| metadata.modified());
+        modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > MAX_WORKTREE_AGE))
     };
-    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-    for entry in entries.filter(|entry| entry.path() != place && old(entry)) {
+    let entries = fs::read_dir(worktrees_directory)
+        .into_iter()
+        .flatten()
+        .flatten();
+    for entry in entries.filter(|entry| entry.path() != current_worktree && is_stale(entry)) {
         let (path, name) = (entry.path(), entry.file_name());
         let path = path.to_string_lossy();
         let name = name.to_string_lossy();
-        let removed = git::run(
+        let removal = git::run(
             repository,
             &["worktree", "remove", "--force", &path],
             LOCAL_TIMEOUT,
         );
-        if removed.is_ok() {
-            for space in ["refs/pepe", "refs/pepe-base"] {
-                let reference = format!("{space}/{name}");
+        if removal.is_ok() {
+            for namespace in ["refs/pepe", "refs/pepe-base"] {
+                let reference = format!("{namespace}/{name}");
                 let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
             }
         }
     }
 }
 
-/// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же
-/// репозиторий, иначе клон в каталоге кэша (без файлов: они подгружаются по надобности).
+/// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же репозиторий,
+/// иначе клон в каталоге кэша. Клон делается без содержимого файлов: git загрузит его, когда оно
+/// понадобится.
 fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Result<PathBuf, String> {
     let host = review.host.split(':').next().unwrap_or_default();
-    let same = |root: &&Path| {
+    let has_same_origin = |root: &&Path| {
         let origin =
             git::run(root, &["remote", "get-url", "origin"], LOCAL_TIMEOUT).unwrap_or_default();
 
         git::origin(&origin) == Some((host, review.repository.as_str()))
     };
-    if let Some(root) = root.filter(same) {
+    if let Some(root) = root.filter(has_same_origin) {
         return Ok(root.to_owned());
     }
-    let clone = cache.join("repos").join(host).join(&review.repository);
-    if !clone.join(".git").exists() {
-        fs::create_dir_all(&clone).map_err(|error| error.to_string())?;
-        let place = clone.to_string_lossy();
+    let clone_directory = cache.join("repos").join(host).join(&review.repository);
+    if !clone_directory.join(".git").exists() {
+        fs::create_dir_all(&clone_directory).map_err(|error| error.to_string())?;
+        let clone_path = clone_directory.to_string_lossy();
         let ssh = format!("git@{host}:{}.git", review.repository);
         let https = format!("https://{}/{}.git", review.host, review.repository);
-        let cloned = |address: &str| {
-            let clone = [
+        let clone_from = |address: &str| {
+            let arguments = [
                 "clone",
                 "--filter=blob:none",
                 "--no-checkout",
                 "--",
                 address,
-                &place,
+                &clone_path,
             ];
 
-            git::run(cache, &clone, GIT_NETWORK_TIMEOUT)
+            git::run(cache, &arguments, GIT_NETWORK_TIMEOUT)
         };
-        cloned(&ssh).or_else(|_| cloned(&https))?;
+        clone_from(&ssh).or_else(|_| clone_from(&https))?;
     }
 
-    Ok(clone)
+    Ok(clone_directory)
 }
 
-/// Имя каталога или ссылки git из произвольной строки: всё, кроме латинских букв, цифр и
-/// дефиса, становится `_`; хвост из хеша строки отличает строки, давшие одно имя.
+/// Делает из произвольной строки имя каталога или ссылки git: всё, кроме латинских букв, цифр и
+/// дефиса, заменяется на `_`. Хеш в конце различает строки, из которых иначе вышло бы одно имя.
 fn safe_name(name: &str) -> String {
-    let keep = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
-    let plain: String = name
+    let is_allowed = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
+    let readable_name: String = name
         .chars()
-        .map(|sign| if keep(sign) { sign } else { '_' })
+        .map(|sign| if is_allowed(sign) { sign } else { '_' })
         .collect();
     let hash = crate::infra::dirs::stable_hash(name.as_bytes()) as u32;
 
-    format!("{}-{hash:08x}", plain.trim_matches('_'))
+    format!("{}-{hash:08x}", readable_name.trim_matches('_'))
 }
 
 #[cfg(test)]
@@ -282,27 +302,27 @@ mod tests {
     #[test]
     fn ignored_dependencies_are_linked_into_the_review() {
         let root = crate::infra::util::TempDir::new("review-deps");
-        let (project, view) = (root.join("project"), root.join("view"));
-        for dir in [
+        let (project, worktree) = (root.join("project"), root.join("view"));
+        for directory in [
             "app/vendor/psr",
             "frontend/node_modules/x",
             "app/src/vendor_like",
             "lib",
         ] {
-            fs::create_dir_all(project.join(dir)).unwrap();
+            fs::create_dir_all(project.join(directory)).unwrap();
         }
         fs::write(project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
         git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        fs::create_dir_all(view.join("app")).unwrap();
-        link_dependencies(&project, &view);
-        assert!(view.join("app/vendor/psr").is_dir());
+        fs::create_dir_all(worktree.join("app")).unwrap();
+        link_dependencies(&project, &worktree);
+        assert!(worktree.join("app/vendor/psr").is_dir());
         assert!(
-            fs::symlink_metadata(view.join("app/vendor"))
+            fs::symlink_metadata(worktree.join("app/vendor"))
                 .unwrap()
                 .is_symlink()
         );
         // Родителя `frontend` в просмотре нет - ссылка не кладётся.
-        assert!(!view.join("frontend").exists());
+        assert!(!worktree.join("frontend").exists());
     }
 
     #[test]

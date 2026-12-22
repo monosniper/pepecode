@@ -10,7 +10,7 @@ use pepe_lib::{
     infra::util::relative,
     search::project_search::{
         FoundLine,
-        replace::{ReplaceError, prepare_replacement, swapped},
+        replace::{ReplaceError, prepare_replacement, replaced_text},
         scan,
     },
 };
@@ -81,7 +81,10 @@ impl Replacement {
 /// Есть ли в файле что менять. Если замену нельзя записать в кодировке файла, ответ тоже "да": об
 /// этом сообщит сама запись.
 pub fn has_matches(path: &Path, replacement: &Replacement) -> bool {
-    !matches!(swapped(path, replacement.query_and_replacement()), Ok(None))
+    !matches!(
+        replaced_text(path, replacement.query_and_replacement()),
+        Ok(None)
+    )
 }
 
 /// Заменяет найденное в файле и возвращает число замен или текст отказа. `before_write` вызывается

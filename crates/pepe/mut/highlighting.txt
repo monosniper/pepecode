@@ -151,10 +151,10 @@
 
 # highlighting.5.31 места свёртки не едут
 @ ../../lib/src/lang/syntax/edit_tracking.rs
--        Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
-+        Some((line(head)?.min(head), last)).filter(|(head, last)| head < last)
+-        Some((new_line(head)?, new_line(last)?)).filter(|(head, last)| head < last)
++        Some((new_line(head)?.min(head), last)).filter(|(head, last)| head < last)
 
 # highlighting.5.32 вставленное берёт цвет соседнего
 @ ../../lib/src/lang/syntax/edit_tracking.rs
--        .map(|&(from, to, class)| (moved(from.max(end)), moved(to), class));
-+        .map(|&(from, to, class)| (from.max(cut), moved(to), class));
+-                shifted_byte(span_start.max(old_end_byte)),
++                span_start.max(start_byte),

@@ -1,4 +1,4 @@
-//! Проекты в каталоге состояния: недавние и имя файла сеанса.
+//! Список недавних проектов в каталоге состояния и имя файла сеанса проекта.
 
 use std::{
     ffi::OsString,
@@ -7,14 +7,14 @@ use std::{
 
 use crate::infra::util::{MAX_STATE_FILE_SIZE, read_regular};
 
-/// Файл со списком недавних проектов в каталоге состояния `state`: по пути в строке,
-/// последний открытый первым.
+/// Файл со списком недавних проектов в каталоге состояния `state`: на каждой строке путь,
+/// открытый последним стоит первым.
 pub fn recent_file(state: &Path) -> PathBuf {
     state.join("recent")
 }
 
-/// Проект из каталога состояния `state`, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
-/// при запуске, до создания окна.
+/// Проект из каталога состояния `state`, открытый последним, если его каталог ещё на месте. Читает
+/// диск: вызывается при запуске, до создания окна.
 pub fn last(state: Option<&Path>) -> Option<PathBuf> {
     recent(state)
         .into_iter()
@@ -24,14 +24,14 @@ pub fn last(state: Option<&Path>) -> Option<PathBuf> {
 
 /// Недавние проекты из каталога состояния `state`.
 pub fn recent(state: Option<&Path>) -> Vec<PathBuf> {
-    let listed =
+    let recent_list =
         state.and_then(|state| read_regular(&recent_file(state), MAX_STATE_FILE_SIZE).ok());
 
-    parse(&listed.unwrap_or_default())
+    parse(&recent_list.unwrap_or_default())
 }
 
-pub fn parse(listed: &[u8]) -> Vec<PathBuf> {
-    let lines = listed.split(|&byte| byte == b'\n');
+pub fn parse(recent_list: &[u8]) -> Vec<PathBuf> {
+    let lines = recent_list.split(|&byte| byte == b'\n');
 
     lines
         .filter(|line| !line.is_empty())
@@ -39,8 +39,8 @@ pub fn parse(listed: &[u8]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Длинное имя укорачивается и
-/// дополняется хешем пути: имя файла не длиннее 255 байт.
+/// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Имя файла не может быть длиннее 255
+/// байт, поэтому от длинного пути остаётся конец, к которому дописан хеш всего пути.
 pub fn session_name(root: &Path) -> OsString {
     let bytes: Vec<u8> = (crate::platform::bytes(root.as_os_str()).iter())
         .map(|&byte| if byte == b'/' { b'%' } else { byte })
@@ -56,37 +56,37 @@ pub fn session_name(root: &Path) -> OsString {
 }
 
 /// Сколько недавних проектов помнит редактор.
-pub const RECENT: usize = 20;
+pub const MAX_RECENT_PROJECTS: usize = 20;
 
 /// Список недавних проектов без `root`.
-pub fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
-    let mut kept = Vec::new();
-    for path in parse(listed).into_iter().filter(|path| path != root) {
-        kept.extend(crate::platform::bytes(path.as_os_str()));
-        kept.push(b'\n');
+pub fn without(root: &Path, recent_list: &[u8]) -> Vec<u8> {
+    let mut remaining_list = Vec::new();
+    for path in parse(recent_list).into_iter().filter(|path| path != root) {
+        remaining_list.extend(crate::platform::bytes(path.as_os_str()));
+        remaining_list.push(b'\n');
     }
 
-    kept
+    remaining_list
 }
 
-/// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
-/// строки в список не попадает: он разбил бы его.
-pub fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
+/// Список недавних проектов с `root` на первом месте, не длиннее `MAX_RECENT_PROJECTS`. Путь с
+/// переводом строки в список не попадает: он разбил бы его.
+pub fn promote(root: &Path, recent_list: &[u8]) -> Vec<u8> {
     let root = crate::platform::bytes(root.as_os_str());
     if root.contains(&b'\n') {
-        return listed.to_vec();
+        return recent_list.to_vec();
     }
-    let rest = parse(listed)
+    let other_projects = parse(recent_list)
         .into_iter()
         .filter(|path| crate::platform::bytes(path.as_os_str()) != root);
-    let mut promoted = root.to_vec();
-    for path in rest.take(RECENT - 1) {
-        promoted.push(b'\n');
-        promoted.extend(crate::platform::bytes(path.as_os_str()));
+    let mut new_list = root.to_vec();
+    for path in other_projects.take(MAX_RECENT_PROJECTS - 1) {
+        new_list.push(b'\n');
+        new_list.extend(crate::platform::bytes(path.as_os_str()));
     }
-    promoted.push(b'\n');
+    new_list.push(b'\n');
 
-    promoted
+    new_list
 }
 
 #[cfg(test)]
@@ -96,29 +96,32 @@ mod tests {
     #[test]
     fn session_name_keeps_short_paths_and_hashes_long_ones() {
         assert_eq!(session_name(Path::new("/home/a/p")), "%home%a%p");
-        let deep = PathBuf::from(format!("/{}", "каталог/".repeat(40)));
-        let name = session_name(&deep);
+        let deep_path = PathBuf::from(format!("/{}", "каталог/".repeat(40)));
+        let name = session_name(&deep_path);
         assert!(name.len() <= 255, "{}", name.len());
-        assert_ne!(name, session_name(&deep.join("x")));
+        assert_ne!(name, session_name(&deep_path.join("x")));
     }
 
     #[test]
     fn opened_project_moves_to_the_top_of_the_recent_list() {
-        let listed = promote(Path::new("/a"), b"");
-        assert_eq!(listed, b"/a\n");
-        let listed = promote(Path::new("/b"), &listed);
-        assert_eq!(listed, b"/b\n/a\n");
-        assert_eq!(promote(Path::new("/a"), &listed), b"/a\n/b\n");
-        assert_eq!(parse(&listed), [Path::new("/b"), Path::new("/a")]);
+        let recent_list = promote(Path::new("/a"), b"");
+        assert_eq!(recent_list, b"/a\n");
+        let recent_list = promote(Path::new("/b"), &recent_list);
+        assert_eq!(recent_list, b"/b\n/a\n");
+        assert_eq!(promote(Path::new("/a"), &recent_list), b"/a\n/b\n");
+        assert_eq!(parse(&recent_list), [Path::new("/b"), Path::new("/a")]);
         // Путь с переводом строки не запоминается.
-        assert_eq!(promote(Path::new("/c\nd"), &listed), listed);
+        assert_eq!(promote(Path::new("/c\nd"), &recent_list), recent_list);
 
-        let mut listed = Vec::new();
-        for index in 0..RECENT + 5 {
-            listed = promote(Path::new(&format!("/p{index}")), &listed);
+        let mut recent_list = Vec::new();
+        for index in 0..MAX_RECENT_PROJECTS + 5 {
+            recent_list = promote(Path::new(&format!("/p{index}")), &recent_list);
         }
-        let recent = parse(&listed);
-        assert_eq!(recent.len(), RECENT);
-        assert_eq!(recent[0], Path::new(&format!("/p{}", RECENT + 4)));
+        let projects = parse(&recent_list);
+        assert_eq!(projects.len(), MAX_RECENT_PROJECTS);
+        assert_eq!(
+            projects[0],
+            Path::new(&format!("/p{}", MAX_RECENT_PROJECTS + 4))
+        );
     }
 }

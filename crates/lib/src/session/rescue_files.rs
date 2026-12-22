@@ -1,6 +1,6 @@
-//! Файлы аварийного сохранения: несохранённый текст вкладки при сбое, по файлу на вкладку в
-//! каталоге проекта. Сам файл вкладки не трогается. Файл восстановления: исходный путь, время
-//! сбоя (секунды UTC) и текст, по строке на путь и время.
+//! Файлы аварийного сохранения. При сбое несохранённый текст каждой вкладки пишется в отдельный
+//! файл в каталоге проекта, а сам файл вкладки не меняется. Первая строка такого файла - исходный
+//! путь, вторая - время сбоя (секунды UTC), дальше идёт текст.
 
 use crate::text::{UiText, t};
 use std::{
@@ -16,48 +16,48 @@ pub struct RescuedFile {
     pub text: String,
 }
 
-/// Имя файла восстановления для файла `path`.
-fn file_of(dir: &Path, path: &Path) -> PathBuf {
-    dir.join(format!(
+/// Путь файла восстановления для файла `path`.
+fn rescue_path(directory: &Path, path: &Path) -> PathBuf {
+    directory.join(format!(
         "{:016x}",
         crate::infra::dirs::stable_hash(crate::platform::bytes(path.as_os_str()))
     ))
 }
 
-/// Пишет текст `text` файла `path` в каталог восстановления `dir`.
-pub fn write(dir: &Path, path: &Path, text: &str) -> io::Result<()> {
-    let Some(shown) = path.to_str().filter(|path| !path.contains('\n')) else {
+/// Пишет текст `text` файла `path` в каталог восстановления `directory`.
+pub fn write(directory: &Path, path: &Path, text: &str) -> io::Result<()> {
+    let Some(path_text) = path.to_str().filter(|path| !path.contains('\n')) else {
         return Err(io::Error::other(t(UiText::PathNotString)));
     };
-    fs::create_dir_all(dir)?;
+    fs::create_dir_all(directory)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
 
     fs::write(
-        file_of(dir, path),
-        format!("{shown}\n{}\n{text}", now.as_secs()),
+        rescue_path(directory, path),
+        format!("{path_text}\n{}\n{text}", now.as_secs()),
     )
 }
 
-/// Всё сохранённое в каталоге `dir`; нечитаемые файлы пропускаются.
-pub fn read(dir: &Path) -> Vec<RescuedFile> {
-    let Ok(entries) = fs::read_dir(dir) else {
+/// Все файлы, сохранённые в каталоге `directory`; те, что не читаются, пропускаются.
+pub fn read(directory: &Path) -> Vec<RescuedFile> {
+    let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };
-    let mut found: Vec<RescuedFile> = entries
+    let mut rescued_files: Vec<RescuedFile> = entries
         .flatten()
-        .filter_map(|entry| read_one(&entry.path()))
+        .filter_map(|entry| read_rescued(&entry.path()))
         .collect();
-    found.sort_by(|one, other| one.path.cmp(&other.path));
+    rescued_files.sort_by(|left, right| left.path.cmp(&right.path));
 
-    found
+    rescued_files
 }
 
-/// Файл восстановления `saved`; нечитаемый - `None`.
-fn read_one(saved: &Path) -> Option<RescuedFile> {
-    let saved = crate::infra::util::read_text(saved).ok()?;
-    let (path, rest) = saved.split_once('\n')?;
+/// Читает файл восстановления `rescue_path`; `None` - не читается.
+fn read_rescued(rescue_path: &Path) -> Option<RescuedFile> {
+    let content = crate::infra::util::read_text(rescue_path).ok()?;
+    let (path, rest) = content.split_once('\n')?;
     let (_, text) = rest.split_once('\n')?;
 
     Some(RescuedFile {
@@ -66,17 +66,16 @@ fn read_one(saved: &Path) -> Option<RescuedFile> {
     })
 }
 
-/// Убирает сохранённое о файлах `files`, только пока оно то же: аварийная копия, записанная
-/// позже, остаётся.
-/// Каталог `dir`, оставшийся пустым, убирается.
-pub fn forget_same(dir: &Path, files: &[RescuedFile]) {
+/// Удаляет файлы восстановления для `files`, если их содержимое не изменилось: аварийная копия,
+/// записанная позже, остаётся. Опустевший каталог `directory` тоже удаляется.
+pub fn forget_same(directory: &Path, files: &[RescuedFile]) {
     for file in files {
-        let saved = file_of(dir, &file.path);
-        if read_one(&saved).as_ref() == Some(file) {
-            // Убрано другим - и убирать нечего.
-            let _ = fs::remove_file(saved);
+        let rescue_path = rescue_path(directory, &file.path);
+        if read_rescued(&rescue_path).as_ref() == Some(file) {
+            // Ошибка не важна: файл мог уже удалить другой редактор.
+            let _ = fs::remove_file(rescue_path);
         }
     }
-    // Не пустой каталог остаётся.
-    let _ = fs::remove_dir(dir);
+    // Непустой каталог система не удалит, он останется.
+    let _ = fs::remove_dir(directory);
 }

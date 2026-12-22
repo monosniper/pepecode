@@ -1,4 +1,5 @@
-//! Набранное у курсора: начало слова, повод открыть список, сужение вариантов, вид и сводка.
+//! Набранное у курсора: где начинается слово, пора ли открыть список дополнения и какие варианты
+//! подходят. Здесь же буква вида варианта и сводка вариантов по видам.
 
 use lsp_types::CompletionItemKind;
 use pepe_core::{Snapshot, TextPosition, is_word};
@@ -6,7 +7,8 @@ use pepe_core::{Snapshot, TextPosition, is_word};
 use super::Candidate;
 use crate::text::{CountNoun, Phrase};
 
-/// Буква вида варианта, вид подсветки её цвета и что он для сводки.
+/// Буква вида варианта, вид подсветки, который даёт ей цвет, и слово, которым вариант считается
+/// в сводке.
 pub fn kind_of(item: &Candidate) -> (char, Option<crate::lang::syntax::HighlightKind>, CountNoun) {
     use crate::lang::syntax::HighlightKind;
     match item.kind {
@@ -39,14 +41,17 @@ pub fn kind_of(item: &Candidate) -> (char, Option<crate::lang::syntax::Highlight
 /// Сводка вариантов по видам в порядке первого появления: "4 метода · 1 константа".
 pub fn summary(items: &[Candidate]) -> String {
     let mut counts: Vec<(CountNoun, usize)> = Vec::new();
-    for counted in items.iter().map(|item| kind_of(item).2) {
-        match counts.iter_mut().find(|(known, _)| *known == counted) {
+    for noun in items.iter().map(|item| kind_of(item).2) {
+        match counts
+            .iter_mut()
+            .find(|(counted_noun, _)| *counted_noun == noun)
+        {
             Some((_, count)) => *count += 1,
-            None => counts.push((counted, 1)),
+            None => counts.push((noun, 1)),
         }
     }
     let parts: Vec<String> = (counts.into_iter())
-        .map(|(counted, count)| Phrase::Count(counted, count).to_string())
+        .map(|(noun, count)| Phrase::Count(noun, count).to_string())
         .collect();
 
     parts.join(" · ")
@@ -55,15 +60,15 @@ pub fn summary(items: &[Candidate]) -> String {
 /// Строка до курсора `position` текста `text`, колонка начала набираемого слова и набранное
 /// начало слова.
 pub fn typing(text: &Snapshot, position: TextPosition) -> (String, usize, String) {
-    let before: String = text
+    let line_before_caret: String = text
         .line(position.line)
         .chars()
         .take(position.column)
         .collect();
-    let start = position.column - word_before(&before);
-    let prefix = before.chars().skip(start).collect();
+    let start = position.column - word_before(&line_before_caret);
+    let prefix = line_before_caret.chars().skip(start).collect();
 
-    (before, start, prefix)
+    (line_before_caret, start, prefix)
 }
 
 /// Оставляет варианты, подходящие к набранному `prefix`, кроме уже набранного целиком
@@ -76,26 +81,28 @@ pub fn narrow(items: &mut Vec<Candidate>, prefix: &str) {
     });
 }
 
-/// Длина в символах слова, которое стоит перед курсором (текст строки до него - `before`).
-pub fn word_before(before: &str) -> usize {
-    before
+/// Длина в символах слова, которое стоит перед курсором (текст строки до него -
+/// `line_before_caret`).
+pub fn word_before(line_before_caret: &str) -> usize {
+    line_before_caret
         .chars()
         .rev()
         .take_while(|&sign| is_word(sign))
         .count()
 }
 
-/// Открывает ли набранный текст `typed` обращение к члену: `->`, `::`, а при `dot` и точка
-/// после имени или скобки.
-pub fn trigger(before: &str, typed: &str, dot: bool) -> bool {
-    let name = |sign: char| sign.is_alphabetic() || sign == '_' || sign == ')';
-    let member = before.ends_with("->") || before.ends_with("::");
-    let dotted = dot
-        && before
+/// Начал ли набранный текст `typed_text` обращение к члену: `->` или `::`, а при `allows_dot` ещё и
+/// точку после имени или скобки.
+pub fn is_member_access(line_before_caret: &str, typed_text: &str, allows_dot: bool) -> bool {
+    let is_name_end = |sign: char| sign.is_alphabetic() || sign == '_' || sign == ')';
+    let is_arrow_or_colons = line_before_caret.ends_with("->") || line_before_caret.ends_with("::");
+    let is_dot_access = allows_dot
+        && line_before_caret
             .strip_suffix('.')
-            .is_some_and(|head| head.ends_with(name));
+            .is_some_and(|head| head.ends_with(is_name_end));
 
-    !typed.contains(|sign: char| sign.is_alphanumeric()) && (member || dotted)
+    !typed_text.contains(|sign: char| sign.is_alphanumeric())
+        && (is_arrow_or_colons || is_dot_access)
 }
 
 /// Подходит ли вариант к набранному (общий нечёткий поиск), если совпадение начинается
@@ -103,8 +110,12 @@ pub fn trigger(before: &str, typed: &str, dot: bool) -> bool {
 pub fn matches(filter: &str, prefix: &str) -> bool {
     let filter = filter.trim_start_matches('$');
 
-    crate::search::fuzzy::find(prefix, filter)
-        .is_some_and(|found| found.marks.first().is_none_or(|&(from, _)| from == 0))
+    crate::search::fuzzy::find(prefix, filter).is_some_and(|fuzzy_match| {
+        fuzzy_match
+            .marks
+            .first()
+            .is_none_or(|&(start, _)| start == 0)
+    })
 }
 
 #[cfg(test)]
@@ -122,13 +133,13 @@ mod tests {
 
     #[test]
     fn open_list_narrows_by_the_typed_word() {
-        let mut found = words_of(&["getAccount", "getAccountId", "setName", "get"]);
-        narrow(&mut found, "getAcc");
-        let labels: Vec<&str> = found.iter().map(|item| item.label.as_str()).collect();
+        let mut candidates = words_of(&["getAccount", "getAccountId", "setName", "get"]);
+        narrow(&mut candidates, "getAcc");
+        let labels: Vec<&str> = candidates.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, ["getAccount", "getAccountId"]);
-        narrow(&mut found, "getAccount");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].label, "getAccountId");
+        narrow(&mut candidates, "getAccount");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].label, "getAccountId");
     }
 
     fn words_of(labels: &[&str]) -> Vec<Candidate> {
@@ -160,11 +171,11 @@ mod tests {
 
     #[test]
     fn member_access_opens_the_list() {
-        assert!(trigger("$this->", ">", false));
-        assert!(trigger("Foo::", ":", false));
-        assert!(trigger("user.", ".", true));
-        assert!(!trigger("user.", ".", false));
-        assert!(!trigger("1.", ".", true));
-        assert!(!trigger("$a -", "-", false));
+        assert!(is_member_access("$this->", ">", false));
+        assert!(is_member_access("Foo::", ":", false));
+        assert!(is_member_access("user.", ".", true));
+        assert!(!is_member_access("user.", ".", false));
+        assert!(!is_member_access("1.", ".", true));
+        assert!(!is_member_access("$a -", "-", false));
     }
 }

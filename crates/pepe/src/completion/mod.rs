@@ -15,7 +15,7 @@ use pepe_lib::{
             Candidate, CandidateList,
             insert::{Insertion, insertion},
             server, shifted,
-            typed::{kind_of, narrow, summary, trigger, typing},
+            typed::{is_member_access, kind_of, narrow, summary, typing},
             words::{self, PHRASE, PhraseCache},
         },
         syntax::Language,
@@ -188,7 +188,7 @@ impl Completion {
         let at = caret.position;
         let (before, _, prefix) = typing(&text.snapshot, at);
         let dot = text.language != Some(Language::Php);
-        let triggered = typed.is_some_and(|typed| trigger(&before, typed, dot));
+        let triggered = typed.is_some_and(|typed| is_member_access(&before, typed, dot));
         if prefix.is_empty() && !triggered || typed.is_none() && open.is_none() {
             return self.close(cx);
         }
