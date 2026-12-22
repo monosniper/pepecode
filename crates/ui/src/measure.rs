@@ -135,11 +135,14 @@ impl Measure {
         }
     }
 
-    pub fn fits(&self) -> bool {
-        match self.by {
-            Percentile::P50 => self.p50 < self.limit,
-            Percentile::P99 => self.p99 < self.limit,
-        }
+    /// Время, по которому судят, меньше порога, умноженного на `slack`.
+    pub fn fits(&self, slack: f64) -> bool {
+        let judged = match self.by {
+            Percentile::P50 => self.p50,
+            Percentile::P99 => self.p99,
+        };
+
+        judged < self.limit * slack
     }
 }
 
@@ -154,6 +157,17 @@ pub fn time(work: impl FnOnce()) -> f64 {
 /// Группа замеров: имя для `PEPE_MEASURE` и замеры.
 pub type Group = (&'static str, fn() -> Vec<Measure>);
 
+/// Множитель порогов из `PEPE_MEASURE_SLACK`, по умолчанию 1: на общей машине CI время скачет в
+/// разы, и порог с запасом ловит только провалы на порядок.
+fn slack() -> f64 {
+    let Ok(text) = std::env::var("PEPE_MEASURE_SLACK") else {
+        return 1.0;
+    };
+    let slack = text.parse().ok().filter(|slack| *slack >= 1.0);
+
+    slack.expect("PEPE_MEASURE_SLACK - число не меньше 1")
+}
+
 /// Таблица групп `groups`, только названных в `PEPE_MEASURE=frames,live`, если он есть; код
 /// выхода 1 - есть превышение порога.
 pub fn run(groups: &[Group]) -> ExitCode {
@@ -161,9 +175,10 @@ pub fn run(groups: &[Group]) -> ExitCode {
     let only = std::env::var("PEPE_MEASURE").ok();
     let wanted =
         |name: &str| (only.as_deref()).is_none_or(|only| only.split(',').any(|it| it == name));
+    let slack = slack();
     let mut fits = true;
     for (_, rows) in groups.iter().filter(|(name, _)| wanted(name)) {
-        fits &= print(rows());
+        fits &= print(rows(), slack);
     }
 
     if fits {
@@ -181,8 +196,8 @@ fn header() {
     );
 }
 
-/// Строки замеров `rows` в таблицу; `true` - все в пороге.
-fn print(rows: Vec<Measure>) -> bool {
+/// Строки замеров `rows` в таблицу; `true` - все в пороге, умноженном на `slack`.
+fn print(rows: Vec<Measure>, slack: f64) -> bool {
     let mut fits = true;
     for row in rows {
         let (by, fit) = (
@@ -191,10 +206,10 @@ fn print(rows: Vec<Measure>) -> bool {
             } else {
                 "p99"
             },
-            row.fits(),
+            row.fits(slack),
         );
         let verdict = if fit { "ок" } else { "превышение" };
-        let limit = format!("{by} < {}", row.limit);
+        let limit = format!("{by} < {:.2}", row.limit * slack);
         println!(
             "{:<52} {:>9.2} {:>9.2} {limit:>11}  {verdict}",
             row.name, row.p50, row.p99
@@ -214,13 +229,13 @@ pub const SCROLL: f64 = 7.45;
 pub const TYPING: f64 = 24.85;
 
 /// Движение указателя с экраном настроек за шапку и кадр, мс, окно 1920x1013: худший p99 разделов
-/// из четырёх прогонов с запасом 10%.
+/// с запасом 10%.
 pub const SETTINGS_DRAG: f64 = 6.46;
 /// То же в окне 3840x2026 при масштабе 2.
 pub const SETTINGS_DRAG_X2: f64 = 20.1;
 
 /// Начальное состояние замера окном без дисплея: проект во временном каталоге, файл, окно,
-/// точка над текстом и клавиши до середины текста; один сценарий у обоих редакторов.
+/// точка над текстом и клавиши до середины текста.
 pub struct Sample {
     pub root: PathBuf,
     /// Каталог состояния: свой, не пользователя.

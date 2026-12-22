@@ -125,3 +125,4 @@ python3 tools/texts.py .
 Снимок окна для README: `cargo test -p pepe -- --ignored screenshot` пишет `docs/screenshot.png`.
 
 Установка для текущего пользователя (команда `pepe` в `~/.local/bin`, грамматики, ярлык в меню приложений): `./install.sh`.
+`PEPE_MEASURE_SLACK` умножает все пороги (по умолчанию 1): в CI машины общие, и множитель 4 оставляет замерам провалы в разы, а не шум.

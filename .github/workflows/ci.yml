@@ -33,3 +33,8 @@ jobs:
       - run: cargo run -p pepe-arch
       - run: python3 tools/texts.py .
       - run: cargo test --workspace
+      # Пороги с запасом: время на общей машине скачет.
+      - run: cargo run --profile measure -p pepe --features measure -- --measure
+        env:
+          PEPE_MEASURE: frames,floats,drag,live
+          PEPE_MEASURE_SLACK: 4
