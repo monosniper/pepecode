@@ -1,5 +1,5 @@
-//! Дерево файлов проекта: строки раскрытых каталогов, раскрытие, выбранная строка, прокрутка;
-//! с диска не читает.
+//! Дерево файлов проекта: хранит строки раскрытых каталогов, выделение и выбранную строку. С диска
+//! не читает.
 
 use std::{
     borrow::Cow,
@@ -11,12 +11,14 @@ use std::{
 /// Каталоги чужих библиотек внутри проекта.
 const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
 
-/// Чужой ли файл `path` проекту с корнем `root`: вне каталога проекта или в чужой библиотеке.
+/// Лежит ли файл `path` вне проекта с корнем `root` или в чужой библиотеке внутри него.
 pub fn is_outside_project(path: &Path, root: &Path) -> bool {
-    path.strip_prefix(root).map_or(true, |inner| {
-        inner
-            .components()
-            .any(|part| LIBRARIES.iter().any(|name| part.as_os_str() == *name))
+    path.strip_prefix(root).map_or(true, |relative| {
+        relative.components().any(|component| {
+            LIBRARIES
+                .iter()
+                .any(|library| component.as_os_str() == *library)
+        })
     })
 }
 
@@ -27,14 +29,13 @@ pub struct DiskEntry {
     pub dir: bool,
 }
 
-/// Видимая строка дерева файлов.
 #[derive(Debug, Clone)]
 pub struct Node {
     pub path: PathBuf,
     /// Число каталогов между строкой и корнем.
     pub depth: usize,
     pub dir: bool,
-    /// Каталог раскрыт: его содержимое стоит ниже или читается с диска.
+    /// Каталог раскрыт: его содержимое стоит ниже или ещё читается с диска.
     pub open: bool,
 }
 
@@ -46,17 +47,16 @@ impl Node {
     }
 }
 
-/// Дерево файлов проекта: только строки раскрытых каталогов. С диска ядро не читает:
-/// содержимое каталога приносит `list`.
+/// Дерево файлов проекта: только строки раскрытых каталогов. Содержимое каталога приносит `list`.
 #[derive(Debug)]
 pub struct Tree {
     root: PathBuf,
     nodes: Vec<Node>,
     /// Строка, выбранная клавиатурой или щелчком; хранится путём, чтобы пережить вставку строк.
     selected: Option<PathBuf>,
-    /// Номер строки `selected`, пересчитанный при каждой смене строк или выбора.
+    /// Номер строки `selected`; пересчитывается при каждой смене строк или выбора.
     row: Option<usize>,
-    /// Выделенные строки (путями): выбранная и добавленные Ctrl и Shift.
+    /// Выделенные строки: выбранная и добавленные через Ctrl и Shift. Хранятся путями.
     marked: HashSet<PathBuf>,
     /// Начало диапазона Shift: строка последнего выбора без Shift.
     anchor: Option<PathBuf>,
@@ -85,7 +85,8 @@ impl Tree {
         &self.nodes
     }
 
-    /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых переезжают за ним.
+    /// Вызывается, когда путь `old` переехал в `new`: переносит вслед за ним раскрытые каталоги,
+    /// запомненные внутри свёрнутых.
     pub fn follow_move(&mut self, old: &Path, new: &Path) {
         self.open_inside_collapsed = std::mem::take(&mut self.open_inside_collapsed)
             .into_iter()
@@ -102,8 +103,9 @@ impl Tree {
     }
 
     fn find_selected(&mut self) {
-        let selected = self.selected.as_deref();
-        self.row = selected.and_then(|path| self.nodes.iter().position(|node| node.path == path));
+        let selected_path = self.selected.as_deref();
+        self.row =
+            selected_path.and_then(|path| self.nodes.iter().position(|node| node.path == path));
     }
 
     /// Выбирает строку `index` одну, без прочих выделенных; номер за концом дерева - последнюю.
@@ -160,15 +162,16 @@ impl Tree {
             return;
         };
         let anchor = self.anchor.as_deref();
-        let from = anchor.and_then(|anchor| self.nodes.iter().position(|node| node.path == anchor));
-        let from = from.or(self.row).unwrap_or(index);
-        let span = from.min(index)..=from.max(index);
-        self.marked = self.nodes[span]
+        let anchor_index =
+            anchor.and_then(|anchor| self.nodes.iter().position(|node| node.path == anchor));
+        let anchor_index = anchor_index.or(self.row).unwrap_or(index);
+        let range = anchor_index.min(index)..=anchor_index.max(index);
+        self.marked = self.nodes[range]
             .iter()
             .map(|node| node.path.clone())
             .collect();
         if self.anchor.is_none() {
-            self.anchor = Some(self.nodes[from].path.clone());
+            self.anchor = Some(self.nodes[anchor_index].path.clone());
         }
         self.selected = Some(path);
         self.find_selected();
@@ -183,16 +186,15 @@ impl Tree {
         }
     }
 
-    /// Строка `index` выделена.
     pub fn is_marked(&self, index: usize) -> bool {
         (self.nodes.get(index)).is_some_and(|node| self.marked.contains(&node.path))
     }
 
     /// Выделенные строки по порядку дерева.
     pub fn marked_nodes(&self) -> Vec<&Node> {
-        let marked = self.nodes.iter();
+        let nodes = self.nodes.iter();
 
-        marked
+        nodes
             .filter(|node| self.marked.contains(&node.path))
             .collect()
     }
@@ -206,14 +208,14 @@ impl Tree {
             .rposition(|node| node.depth == depth)
     }
 
-    /// Содержимое каталога `dir` прочитано: его строки встают под ним, каталоги первыми,
-    /// по имени без учёта регистра. Каталог, который был раскрыт под ним, остаётся раскрытым
-    /// со своими строками, раскрытый внутри свёрнутого раскрывается снова; каталог, свёрнутый
-    /// за время чтения, не трогается.
-    /// Возвращает каталоги, раскрытые снова, - их надо прочитать с диска; `None` - каталога
-    /// в дереве нет.
+    /// Вставляет содержимое каталога `dir`, прочитанное с диска: его строки встают под ним,
+    /// каталоги первыми, по имени без учёта регистра. Подкаталог, который был раскрыт, остаётся
+    /// раскрытым со своими строками, а раскрытый внутри свёрнутого раскрывается снова. Если каталог
+    /// свернули за время чтения, ничего не меняется.
+    /// Возвращает раскрытые снова каталоги: их ещё надо прочитать с диска. `None` - раскрытого
+    /// каталога `dir` в дереве нет.
     pub fn list(&mut self, dir: &Path, mut entries: Vec<DiskEntry>) -> Option<Vec<PathBuf>> {
-        let (at, depth) = if dir == self.root {
+        let (start, depth) = if dir == self.root {
             (0, 0)
         } else {
             let index = (self.nodes.iter()).position(|node| node.open && node.path == dir)?;
@@ -222,57 +224,65 @@ impl Tree {
         };
         entries
             .sort_by_cached_key(|entry| (!entry.dir, entry.name.to_string_lossy().to_lowercase()));
-        let end = self.subtree_end(at, depth);
-        let old: Vec<Node> = self.nodes.drain(at..end).collect();
-        let opened = old
+        let end = self.subtree_end(start, depth);
+        let old_nodes: Vec<Node> = self.nodes.drain(start..end).collect();
+        let open_nodes = old_nodes
             .iter()
             .enumerate()
             .filter(|(_, node)| node.depth == depth && node.open);
-        let opened: HashMap<&Path, usize> = opened.map(|(at, node)| (&*node.path, at)).collect();
+        let open_dirs: HashMap<&Path, usize> = open_nodes
+            .map(|(index, node)| (&*node.path, index))
+            .collect();
         // Раскрытое внутри пропавшего с диска каталога забывается.
-        let dirs: HashSet<&OsStr> = (entries.iter())
+        let dir_names: HashSet<&OsStr> = (entries.iter())
             .filter(|entry| entry.dir)
             .map(|entry| entry.name.as_os_str())
             .collect();
         self.open_inside_collapsed.retain(|path| {
-            let mut rest = path.strip_prefix(dir).map(Path::components);
-            let name = rest.as_mut().ok().and_then(Iterator::next);
-            name.is_none_or(|name| dirs.contains(name.as_os_str()))
+            let mut components = path.strip_prefix(dir).map(Path::components);
+            let first_name = components.as_mut().ok().and_then(Iterator::next);
+            first_name.is_none_or(|first_name| dir_names.contains(first_name.as_os_str()))
         });
-        let mut fresh = Vec::with_capacity(old.len().max(entries.len()));
-        let mut unread = Vec::new();
+        let mut new_nodes = Vec::with_capacity(old_nodes.len().max(entries.len()));
+        let mut unread_dirs = Vec::new();
         for entry in entries {
             let path = dir.join(entry.name);
-            let kept = opened.get(&*path).copied().filter(|_| entry.dir);
-            let under = kept.map_or(&[][..], |at| &old[at + 1..]);
-            let reopened = kept.is_none() && entry.dir && self.open_inside_collapsed.remove(&path);
-            if reopened {
-                unread.push(path.clone());
+            let old_index = open_dirs.get(&*path).copied().filter(|_| entry.dir);
+            let old_subtree = old_index.map_or(&[][..], |index| &old_nodes[index + 1..]);
+            let is_reopened =
+                old_index.is_none() && entry.dir && self.open_inside_collapsed.remove(&path);
+            if is_reopened {
+                unread_dirs.push(path.clone());
             }
-            fresh.push(Node {
+            new_nodes.push(Node {
                 path,
                 depth,
                 dir: entry.dir,
-                open: kept.is_some() || reopened,
+                open: old_index.is_some() || is_reopened,
             });
-            fresh.extend(under.iter().take_while(|node| node.depth > depth).cloned());
+            new_nodes.extend(
+                old_subtree
+                    .iter()
+                    .take_while(|node| node.depth > depth)
+                    .cloned(),
+            );
         }
-        self.nodes.splice(at..at, fresh);
+        self.nodes.splice(start..start, new_nodes);
         self.find_selected();
 
-        Some(unread)
+        Some(unread_dirs)
     }
 
-    /// Щелчок по строке `index`: раскрытый каталог сворачивается, помня раскрытые внутри,
-    /// свёрнутый раскрывается. Возвращает каталог, содержимое которого надо прочитать с диска.
+    /// Раскрывает или сворачивает каталог в строке `index`. При сворачивании запоминает раскрытые
+    /// внутри него. Возвращает раскрытый каталог: его содержимое надо прочитать с диска.
     pub fn toggle(&mut self, index: usize) -> Option<&Path> {
         let node = self.nodes.get_mut(index).filter(|node| node.dir)?;
         node.open = !node.open;
         if !node.open {
             let end = self.subtree_end(index + 1, self.nodes[index].depth + 1);
-            let opened = self.nodes[index + 1..end].iter().filter(|node| node.open);
+            let open_nodes = self.nodes[index + 1..end].iter().filter(|node| node.open);
             self.open_inside_collapsed
-                .extend(opened.map(|node| node.path.clone()));
+                .extend(open_nodes.map(|node| node.path.clone()));
             // Выбранная строка внутри свёрнутого каталога: выбор переходит на сам каталог.
             if self
                 .selected()
@@ -289,12 +299,13 @@ impl Tree {
         Some(&self.nodes[index].path)
     }
 
-    /// Конец поддерева, начинающегося со строки `at` на глубине `depth`.
-    fn subtree_end(&self, at: usize, depth: usize) -> usize {
-        at + self.nodes[at..]
-            .iter()
-            .take_while(|node| node.depth >= depth)
-            .count()
+    /// Номер строки за концом поддерева, которое начинается со строки `start` на глубине `depth`.
+    fn subtree_end(&self, start: usize, depth: usize) -> usize {
+        start
+            + self.nodes[start..]
+                .iter()
+                .take_while(|node| node.depth >= depth)
+                .count()
     }
 }
 
@@ -330,18 +341,18 @@ mod tests {
             .collect()
     }
 
-    /// Строки дерева: отступ по глубине, имя, у каталога - значок раскрытия.
+    /// Строки дерева: отступ по глубине, имя, у каталога - признак раскрытия.
     fn rows(tree: &Tree) -> Vec<String> {
         tree.nodes()
             .iter()
             .map(|node| {
-                let mark = match (node.dir, node.open) {
+                let dir_mark = match (node.dir, node.open) {
                     (true, true) => "/-",
                     (true, false) => "/+",
                     _ => "",
                 };
 
-                format!("{}{}{mark}", " ".repeat(node.depth), node.name())
+                format!("{}{}{dir_mark}", " ".repeat(node.depth), node.name())
             })
             .collect()
     }
@@ -473,11 +484,11 @@ mod tests {
         tree.select(1);
         assert_eq!(marked(&tree), ["src"]);
         // Shift без начала диапазона - от выбранной строки.
-        let mut fresh = self::tree();
-        fresh.extend(2);
-        assert_eq!(marked(&fresh), ["A.md"]);
-        fresh.extend(1);
-        assert_eq!(marked(&fresh), ["src", "A.md"]);
+        let mut new_tree = self::tree();
+        new_tree.extend(2);
+        assert_eq!(marked(&new_tree), ["A.md"]);
+        new_tree.extend(1);
+        assert_eq!(marked(&new_tree), ["src", "A.md"]);
         // Выделенные внутри свёрнутого каталога не видны и в выделенные не входят.
         tree.toggle(1);
         tree.list(Path::new("/p/src"), entries(&["main.rs"]));

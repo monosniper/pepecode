@@ -1,5 +1,5 @@
-//! Кодировка файла: определение при чтении (BOM, UTF-8, догадка для однобайтных и
-//! восточноазиатских), текст из байтов и байты из текста в ней.
+//! Кодировка файла. При чтении она определяется по метке порядка байтов (BOM), проверкой на UTF-8
+//! или догадкой по байтам, при записи в неё переводится текст.
 
 use std::{fmt, io};
 
@@ -66,7 +66,6 @@ impl FileEncoding {
         }
     }
 
-    /// Кодировка по имени `name`.
     pub fn named(name: &str) -> Option<Self> {
         let (name, bom) = match name.strip_suffix(" BOM") {
             Some(name) => (name, true),
@@ -90,17 +89,17 @@ impl FileEncoding {
         })
     }
 
-    /// Кодировки, в которых файл сохраняется: UTF-8 без метки и с ней, UTF-16 с меткой,
-    /// остальные.
+    /// Кодировки, в которых файл сохраняется. UTF-8 предлагается без метки и с ней, UTF-16 - только
+    /// с меткой.
     pub fn writable() -> impl Iterator<Item = Self> {
         let utf8 = Self::UTF8;
-        let marked = CHARSETS[..3]
+        let with_bom = CHARSETS[..3]
             .iter()
             .map(|&charset| Self { charset, bom: true });
 
         [utf8]
             .into_iter()
-            .chain(marked)
+            .chain(with_bom)
             .chain(Self::readable().skip(3))
     }
 
@@ -117,7 +116,6 @@ impl FileEncoding {
         self.charset == encoding_rs::UTF_8 || self.utf16_big_endian().is_some()
     }
 
-    /// Метка порядка байтов в начале файла.
     fn bom_bytes(self) -> &'static [u8] {
         match (self.bom, self.utf16_big_endian()) {
             (false, _) => b"",
@@ -140,10 +138,10 @@ impl FileEncoding {
                 .into_iter()
                 .try_for_each(|chunk| output.write_all(chunk.as_bytes()));
         }
-        if let Some(big) = self.utf16_big_endian() {
+        if let Some(is_big_endian) = self.utf16_big_endian() {
             for chunk in chunks {
                 let bytes: Vec<u8> = (chunk.encode_utf16())
-                    .flat_map(|unit| match big {
+                    .flat_map(|unit| match is_big_endian {
                         true => unit.to_be_bytes(),
                         false => unit.to_le_bytes(),
                     })
@@ -156,20 +154,17 @@ impl FileEncoding {
         let mut buffer = [0; 4096];
         let mut chunks = chunks.peekable();
         while let Some(mut chunk) = chunks.next() {
-            let last = chunks.peek().is_none();
+            let is_last = chunks.peek().is_none();
             loop {
                 let (result, read, written) =
-                    encoder.encode_from_utf8_without_replacement(chunk, &mut buffer, last);
+                    encoder.encode_from_utf8_without_replacement(chunk, &mut buffer, is_last);
                 output.write_all(&buffer[..written])?;
                 chunk = &chunk[read..];
                 match result {
                     encoding_rs::EncoderResult::InputEmpty => break,
                     encoding_rs::EncoderResult::OutputFull => {}
-                    encoding_rs::EncoderResult::Unmappable(sign) => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            Unencodable(sign),
-                        ));
+                    encoding_rs::EncoderResult::Unmappable(ch) => {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, Unencodable(ch)));
                     }
                 }
             }
@@ -188,7 +183,7 @@ impl FileEncoding {
         error
             .get_ref()?
             .downcast_ref::<Unencodable>()
-            .map(|sign| sign.0)
+            .map(|unencodable| unencodable.0)
     }
 }
 
@@ -196,25 +191,25 @@ fn has_bom(charset: &'static encoding_rs::Encoding) -> bool {
     CHARSETS[..3].contains(&charset)
 }
 
-/// Текст байтов `bytes` и их кодировка. Метка порядка байтов решает сразу; иначе - `wanted`,
-/// если байты в ней читаются и это не UTF-8 с не-ASCII символами, затем UTF-8, затем догадка
-/// по байтам. `None` - не текст:
-/// байты, которых нет в кодировке, управляющие символы не в UTF или текст, который не
-/// записывается обратно теми же байтами.
+/// Текст байтов `bytes` и их кодировка. Если в начале стоит метка порядка байтов, кодировка
+/// известна по ней. Иначе пробуются `wanted` (кроме случая, когда байты - UTF-8 с символами не из
+/// ASCII), UTF-8 и догадка по байтам. `None` - это не текст: в кодировке нет таких байтов, в
+/// однобайтной встретились управляющие символы или текст записывается обратно другими байтами.
 pub fn decode(bytes: &[u8], wanted: Option<FileEncoding>) -> Option<(String, FileEncoding)> {
-    if let Some((charset, skip)) = encoding_rs::Encoding::for_bom(bytes) {
+    if let Some((charset, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
         let encoding = FileEncoding { charset, bom: true };
 
-        return read(&bytes[skip..], encoding).map(|text| (text, encoding));
+        return read(&bytes[bom_len..], encoding).map(|text| (text, encoding));
     }
-    let utf8 = std::str::from_utf8(bytes).ok();
+    let utf8_text = std::str::from_utf8(bytes).ok();
     let wanted = wanted
         .map(FileEncoding::without_bom)
-        .filter(|_| utf8.is_none() || bytes.is_ascii());
-    if let Some(found) = wanted.and_then(|wanted| read(bytes, wanted).map(|text| (text, wanted))) {
-        return Some(found);
+        .filter(|_| utf8_text.is_none() || bytes.is_ascii());
+    if let Some(decoded) = wanted.and_then(|wanted| read(bytes, wanted).map(|text| (text, wanted)))
+    {
+        return Some(decoded);
     }
-    if let Some(text) = utf8 {
+    if let Some(text) = utf8_text {
         return Some((text.to_owned(), FileEncoding::UTF8));
     }
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
@@ -244,11 +239,11 @@ fn read(bytes: &[u8], encoding: FileEncoding) -> Option<String> {
         .decode_without_bom_handling_and_without_replacement(bytes)?
         .into_owned();
     if !encoding.is_unicode() {
-        let mut back = Vec::with_capacity(bytes.len());
+        let mut encoded = Vec::with_capacity(bytes.len());
         encoding
-            .write(std::iter::once(text.as_str()), &mut back)
+            .write(std::iter::once(text.as_str()), &mut encoded)
             .ok()?;
-        if back != bytes {
+        if encoded != bytes {
             return None;
         }
     }
@@ -277,10 +272,10 @@ mod tests {
     fn utf8_and_marks_are_found_first() {
         let (text, encoding) = decode("привет".as_bytes(), None).unwrap();
         assert_eq!((text.as_str(), encoding), ("привет", FileEncoding::UTF8));
-        let mut marked = b"\xef\xbb\xbf".to_vec();
-        marked.extend("да".as_bytes());
+        let mut with_bom = b"\xef\xbb\xbf".to_vec();
+        with_bom.extend("да".as_bytes());
         assert_eq!(
-            decode(&marked, Some(named("windows-1251"))),
+            decode(&with_bom, Some(named("windows-1251"))),
             Some(("да".into(), named("UTF-8 BOM")))
         );
         let utf16 = [0xff, 0xfe, b'a', 0, 0x3f, 0x04];
@@ -294,15 +289,15 @@ mod tests {
 
     #[test]
     fn single_byte_cyrillic_is_guessed_and_written_back() {
-        let source = "Съешь же ещё этих мягких французских булок, да выпей чаю.\n";
+        let text = "Съешь же ещё этих мягких французских булок, да выпей чаю.\n";
         for name in ["windows-1251", "KOI8-R", "IBM866"] {
             let encoding = named(name);
-            let bytes = written(source, encoding);
-            let (text, found) = decode(&bytes, Some(encoding)).unwrap();
-            assert_eq!((text.as_str(), found), (source, encoding));
-            assert_eq!(written(&text, found), bytes);
+            let bytes = written(text, encoding);
+            let (decoded, found) = decode(&bytes, Some(encoding)).unwrap();
+            assert_eq!((decoded.as_str(), found), (text, encoding));
+            assert_eq!(written(&decoded, found), bytes);
         }
-        let bytes = written(source, named("windows-1251"));
+        let bytes = written(text, named("windows-1251"));
         assert_eq!(decode(&bytes, None).unwrap().1, named("windows-1251"));
     }
 

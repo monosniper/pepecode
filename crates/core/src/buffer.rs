@@ -1,5 +1,5 @@
-//! Текст файла: чтение в его кодировке, строки, позиция в тексте (`TextPosition`), замена, снимок
-//! для записи.
+//! Текст файла: читается в своей кодировке, отдаёт строки и позиции в тексте (`TextPosition`),
+//! правится заменами и отдаёт снимок для записи.
 
 use std::{
     borrow::Cow,
@@ -19,22 +19,21 @@ static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(feature = "local-revisions")]
 thread_local! {
-    static LOCAL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static LOCAL_REVISION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-/// Номера текстов этого потока - свои, с `from` по порядку: прогон сценария повторяет их в
-/// каждом проходе, сколько бы текстов ни открыли другие потоки.
+/// Нумерует тексты этого потока отдельно, по порядку начиная с `first`: сценарий получает одни и те
+/// же номера в каждом прогоне, сколько бы текстов ни открыли другие потоки.
 #[cfg(feature = "local-revisions")]
-pub fn local_revisions(from: u64) {
-    LOCAL.set(Some(from));
+pub fn local_revisions(first: u64) {
+    LOCAL_REVISION.set(Some(first));
 }
 
-/// Новый номер текста.
 fn next_revision() -> u64 {
     #[cfg(feature = "local-revisions")]
-    if let Some(next) = LOCAL.get() {
-        LOCAL.set(Some(next + 1));
-        return next;
+    if let Some(revision) = LOCAL_REVISION.get() {
+        LOCAL_REVISION.set(Some(revision + 1));
+        return revision;
     }
 
     REVISIONS.fetch_add(1, Ordering::Relaxed)
@@ -46,8 +45,8 @@ const MAX_CHANGES: usize = 4096;
 /// Наибольший файл, читаемый в буфер, в байтах.
 pub const MAX_FILE_SIZE: u64 = 256 << 20;
 
-/// Место в тексте для сдвига разобранного: строка и столбец в ней в байтах, в единицах UTF-16
-/// и в символах.
+/// Место в тексте: строка и столбец в ней в байтах, в единицах UTF-16 и в символах. По нему
+/// сдвигается то, что разобрано до правки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditPoint {
     pub line: usize,
@@ -56,8 +55,8 @@ pub struct EditPoint {
     pub chars: usize,
 }
 
-/// Правка текста с номером `from`: заменённое от `start` до `old_end` (места в тексте до
-/// правки) стало текстом от `start` до `new_end` (места после неё).
+/// Правка текста с номером `from`: текст между `start` и `old_end` (места до правки) заменён
+/// текстом между `start` и `new_end` (места после неё).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextChange {
     pub from: u64,
@@ -75,8 +74,8 @@ pub struct Buffer {
     pub(crate) supported: bool,
     /// Кодировка, в которой текст пишется на диск.
     pub(crate) encoding: FileEncoding,
-    /// Оценка сверху длины самой длинной строки, см. `longest_line`.
-    longest: usize,
+    /// Не меньше длины самой длинной строки, см. `longest_line`.
+    max_line_len: usize,
     /// Номер текста: свой у каждого прочитанного текста и у каждой его правки.
     revision: u64,
     /// Последние правки по порядку.
@@ -89,14 +88,14 @@ impl Buffer {
         Self::open_in(path, None)
     }
 
-    /// Читает файл в кодировке `wanted`, если байты в ней читаются, иначе - как `open`. Файл,
-    /// не похожий на текст, открывается без текста: см. `is_supported`. Больше `MAX_FILE_SIZE` -
-    /// `FileTooLarge`.
+    /// Читает файл в кодировке `wanted`, если байты в ней читаются, иначе - как `open`. Файл, не
+    /// похожий на текст, открывается без текста: см. `is_supported`. Если файл больше
+    /// `MAX_FILE_SIZE`, возвращает ошибку `FileTooLarge`.
     pub fn open_in(path: &Path, wanted: Option<FileEncoding>) -> io::Result<Self> {
         Self::read(path, wanted, MAX_FILE_SIZE)
     }
 
-    /// Читает файл не больше `limit` байт: больше - `FileTooLarge`.
+    /// Как `open_in`, но наибольший размер файла - `limit` байт.
     fn read(path: &Path, wanted: Option<FileEncoding>, limit: u64) -> io::Result<Self> {
         let mut bytes = Vec::new();
         File::open(path)?
@@ -107,11 +106,16 @@ impl Buffer {
         }
         let decoded = crate::encoding::decode(&bytes, wanted);
         let supported = decoded.is_some();
-        let (text, encoding) = decoded.unwrap_or((String::new(), FileEncoding::UTF8));
-        let text = Rope::from_str(&text);
-        let first = text.line(0);
-        let end = |back: usize| first.len_chars().checked_sub(back).map(|at| first.char(at));
-        let line_break = match (end(2), end(1)) {
+        let (content, encoding) = decoded.unwrap_or((String::new(), FileEncoding::UTF8));
+        let text = Rope::from_str(&content);
+        let first_line = text.line(0);
+        let char_from_end = |distance: usize| {
+            first_line
+                .len_chars()
+                .checked_sub(distance)
+                .map(|index| first_line.char(index))
+        };
+        let line_break = match (char_from_end(2), char_from_end(1)) {
             (Some('\r'), Some('\n')) => "\r\n",
             (_, Some('\r')) => "\r",
             _ => "\n",
@@ -119,7 +123,7 @@ impl Buffer {
 
         Ok(Self {
             path: path.to_owned(),
-            longest: longest(text.lines()),
+            max_line_len: max_len(text.lines()),
             revision: next_revision(),
             text,
             line_break,
@@ -137,13 +141,12 @@ impl Buffer {
             line_break: "\n",
             supported: false,
             encoding: FileEncoding::UTF8,
-            longest: 0,
+            max_line_len: 0,
             revision: next_revision(),
             changes: VecDeque::new(),
         }
     }
 
-    /// Тот же ли текст и кодировка у снимка `snapshot`.
     pub fn same_as(&self, snapshot: &Snapshot) -> bool {
         self.encoding == snapshot.encoding && self.text == snapshot.text
     }
@@ -158,17 +161,17 @@ impl Buffer {
         self.supported
     }
 
-    /// Длина самой длинной строки в символах, оценка сверху: с переводом строки, и после правки,
-    /// укоротившей самую длинную строку, не уменьшается. Точный пересчёт стоит прохода по файлу.
+    /// Длина самой длинной строки в символах. Это оценка сверху: считается вместе с переводом
+    /// строки и не уменьшается, когда правка укорачивает самую длинную строку. Точный пересчёт
+    /// стоил бы прохода по файлу.
     pub fn longest_line(&self) -> usize {
-        self.longest
+        self.max_line_len
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Перевод строки файла.
     pub fn line_break(&self) -> &'static str {
         self.line_break
     }
@@ -239,8 +242,8 @@ impl Buffer {
         self.text.line_to_char(position.line) + position.column
     }
 
-    /// Место символа с номером `index`. Номер между `\r` и `\n` одного перевода строки
-    /// даёт конец строки перед ним.
+    /// Место символа с номером `index`. Если символ стоит внутри перевода строки `\r\n`, это конец
+    /// строки перед ним.
     pub(crate) fn position(&self, index: usize) -> TextPosition {
         let line = self.text.char_to_line(index);
         let column = index - self.text.line_to_char(line);
@@ -251,8 +254,8 @@ impl Buffer {
         }
     }
 
-    /// Новый номер текста при его применении: номер прочитанного в другом потоке мог отстать от
-    /// правок этого текста.
+    /// Даёт тексту новый номер, когда его начинают показывать: он прочитан в другом потоке, и его
+    /// номер мог отстать от правок прежнего текста.
     pub(crate) fn renumber(&mut self) {
         self.revision = next_revision();
     }
@@ -262,12 +265,15 @@ impl Buffer {
         let (start, old_end) = (self.edit_point(range.start), self.edit_point(range.end));
         self.text.remove(range.clone());
         self.text.insert(range.start, text);
-        let end = range.start + text.chars().count();
-        let first = self.text.char_to_line(range.start);
-        let last = self.text.char_to_line(end);
-        let touched = self.text.lines_at(first).take(last - first + 1);
-        self.longest = self.longest.max(longest(touched));
-        let new_end = self.edit_point(end);
+        let new_end_index = range.start + text.chars().count();
+        let first_line = self.text.char_to_line(range.start);
+        let last_line = self.text.char_to_line(new_end_index);
+        let edited_lines = self
+            .text
+            .lines_at(first_line)
+            .take(last_line - first_line + 1);
+        self.max_line_len = self.max_line_len.max(max_len(edited_lines));
+        let new_end = self.edit_point(new_end_index);
         let from = std::mem::replace(&mut self.revision, next_revision());
         if self.changes.len() == MAX_CHANGES {
             self.changes.pop_front();
@@ -282,20 +288,20 @@ impl Buffer {
 
     fn edit_point(&self, index: usize) -> EditPoint {
         let line = self.text.char_to_line(index);
-        let first = self.text.line_to_char(line);
+        let line_start = self.text.line_to_char(line);
 
         EditPoint {
             line,
             byte: self.text.char_to_byte(index) - self.text.line_to_byte(line),
-            utf16: self.text.char_to_utf16_cu(index) - self.text.char_to_utf16_cu(first),
-            chars: index - first,
+            utf16: self.text.char_to_utf16_cu(index) - self.text.char_to_utf16_cu(line_start),
+            chars: index - line_start,
         }
     }
 
-    /// Правки по порядку от текста с номером `revision` до нынешнего; `None` - буфер их не
-    /// помнит (текст перечитан или правок больше, чем он хранит).
+    /// Правки по порядку от текста с номером `revision` до нынешнего. `None` - буфер их не помнит:
+    /// текст перечитан или правок больше, чем он хранит.
     pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &TextChange>> {
-        let skip = match revision == self.revision {
+        let known_count = match revision == self.revision {
             true => self.changes.len(),
             false => self
                 .changes
@@ -303,14 +309,13 @@ impl Buffer {
                 .position(|change| change.from == revision)?,
         };
 
-        Some(self.changes.iter().skip(skip))
+        Some(self.changes.iter().skip(known_count))
     }
 
-    /// Правки от текста с номером `revision` до нынешнего одной правкой: от первого
-    /// затронутого места до последнего. `None` - правок нет, буфер их не помнит или их больше
-    /// `most`.
-    pub fn combined_change_since(&self, revision: u64, most: usize) -> Option<TextChange> {
-        merge_changes(self.changes_since(revision)?, most)
+    /// Правки от текста с номером `revision` до нынешнего, сведённые в одну: от первого затронутого
+    /// места до последнего. `None` - правок нет, буфер их не помнит или их больше `max_count`.
+    pub fn combined_change_since(&self, revision: u64, max_count: usize) -> Option<TextChange> {
+        merge_changes(self.changes_since(revision)?, max_count)
     }
 
     /// Номер текста: меняется с каждой правкой, в том числе с каждой набранной буквой, и не
@@ -320,16 +325,16 @@ impl Buffer {
     }
 }
 
-/// Правки `changes` по порядку одной правкой: от первого затронутого места до последнего.
-/// `None` - правок нет или их больше `most`.
+/// Сводит правки `changes`, идущие по порядку, в одну: от первого затронутого места до последнего.
+/// `None` - правок нет или их больше `max_count`.
 pub fn merge_changes<'a>(
     changes: impl IntoIterator<Item = &'a TextChange>,
-    most: usize,
+    max_count: usize,
 ) -> Option<TextChange> {
     let mut changes = changes.into_iter();
     let mut merged = *changes.next()?;
     for (count, change) in (2..).zip(changes) {
-        if count > most {
+        if count > max_count {
             return None;
         }
         merged = merge_two_changes(merged, change);
@@ -338,30 +343,29 @@ pub fn merge_changes<'a>(
     Some(merged)
 }
 
-/// Порядок мест в тексте.
 fn key(point: EditPoint) -> (usize, usize) {
     (point.line, point.chars)
 }
 
-/// Место `at` не раньше `from` после сдвига, переносящего `from` в `to`: строки ниже -
-/// на разницу строк, остаток строки `from` - вслед за ним.
-fn shift_edit_point(at: EditPoint, from: EditPoint, to: EditPoint) -> EditPoint {
-    match at.line == from.line {
+/// Сдвигает место `point`, которое не раньше `from`, так же, как правка переносит `from` в `to`:
+/// строки ниже - на разницу строк, остаток строки `from` - вслед за ним.
+fn shift_edit_point(point: EditPoint, from: EditPoint, to: EditPoint) -> EditPoint {
+    match point.line == from.line {
         true => EditPoint {
             line: to.line,
-            byte: at.byte - from.byte + to.byte,
-            utf16: at.utf16 - from.utf16 + to.utf16,
-            chars: at.chars - from.chars + to.chars,
+            byte: point.byte - from.byte + to.byte,
+            utf16: point.utf16 - from.utf16 + to.utf16,
+            chars: point.chars - from.chars + to.chars,
         },
         false => EditPoint {
-            line: at.line - from.line + to.line,
-            ..at
+            line: point.line - from.line + to.line,
+            ..point
         },
     }
 }
 
-/// Сведённая правка `merged` (от исходного текста до текста перед `next`) и следующая за ней
-/// `next` - одной правкой от исходного текста до текста после `next`.
+/// Сводит в одну правку `merged` (от исходного текста до текста перед `next`) и следующую за ней
+/// `next`.
 fn merge_two_changes(merged: TextChange, next: &TextChange) -> TextChange {
     let start = match key(next.start) < key(merged.start) {
         true => next.start,
@@ -386,11 +390,11 @@ fn merge_two_changes(merged: TextChange, next: &TextChange) -> TextChange {
     }
 }
 
-fn longest<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
+fn max_len<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
     lines.map(|line| line.len_chars()).max().unwrap_or(0)
 }
 
-/// Сводка: файл, номер текста, кодировка, текст ли; сам текст не печатается.
+/// Печатает файл, номер текста, кодировку и прочитан ли он как текст; сам текст не печатается.
 impl std::fmt::Debug for Buffer {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.debug_struct("Buffer")
@@ -402,8 +406,8 @@ impl std::fmt::Debug for Buffer {
     }
 }
 
-/// Снимок текста: читается вне UI-потока, пока редактор правит свой текст дальше. Копия -
-/// клон `Rope`, без копирования текста.
+/// Снимок текста: его читают вне UI-потока, пока редактор правит свой текст дальше. Снимок делает
+/// клон `Rope`, текст при этом не копируется.
 #[derive(Clone)]
 pub struct Snapshot {
     pub(crate) path: PathBuf,
@@ -412,7 +416,7 @@ pub struct Snapshot {
     revision: u64,
 }
 
-/// Сводка: файл, номер текста, кодировка; сам текст не печатается.
+/// Печатает файл, номер текста и кодировку; сам текст не печатается.
 impl std::fmt::Debug for Snapshot {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.debug_struct("Snapshot")
@@ -433,7 +437,7 @@ impl Snapshot {
         &self.path
     }
 
-    /// Пишет текст в кодировке файла; символ, которого в ней нет, - ошибка, см.
+    /// Пишет текст в кодировке файла. Если в ней нет какого-то символа, возвращает ошибку, см.
     /// `unencodable`.
     pub fn write_to(&self, mut writer: impl io::Write) -> io::Result<()> {
         self.encoding.write(self.text.chunks(), &mut writer)
@@ -462,7 +466,7 @@ impl Snapshot {
         self.text.to_string()
     }
 
-    /// Строка `index` без перевода строки; строки нет - пусто.
+    /// Строка `index` без перевода строки, пустая, если такой строки нет.
     pub fn line(&self, index: usize) -> String {
         let Some(line) = self.text.get_line(index) else {
             return String::new();
@@ -471,21 +475,22 @@ impl Snapshot {
         line.to_string().trim_end_matches(['\n', '\r']).to_owned()
     }
 
-    /// Границы слова у символа `column` строки `index`, как `Buffer::word_at`; строки нет -
-    /// `None`.
+    /// Границы слова у символа `column` строки `index`, как `Buffer::word_at`; `None`, если такой
+    /// строки нет.
     pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {
         word_in(without_line_break(self.text.get_line(index)?), column)
     }
 
     /// Текст от места `start` до места `end`.
     pub fn between(&self, start: EditPoint, end: EditPoint) -> String {
-        let at = |point: EditPoint| self.text.line_to_char(point.line) + point.chars;
+        let char_index = |point: EditPoint| self.text.line_to_char(point.line) + point.chars;
 
-        self.text.slice(at(start)..at(end)).to_string()
+        self.text
+            .slice(char_index(start)..char_index(end))
+            .to_string()
     }
 }
 
-/// Строка `line` без перевода строки.
 fn without_line_break(line: RopeSlice<'_>) -> RopeSlice<'_> {
     let mut len = line.len_chars();
     while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
@@ -496,21 +501,18 @@ fn without_line_break(line: RopeSlice<'_>) -> RopeSlice<'_> {
 }
 
 /// Границы слова (`is_word`) строки `line` у символа `column`: первый символ и следующий за
-/// последним; `None` - символ не из слова.
+/// последним. `None` - символ не входит в слово.
 fn word_in(line: RopeSlice<'_>, column: usize) -> Option<(usize, usize)> {
     if column >= line.len_chars() {
         return None;
     }
-    let after = line
-        .chars_at(column)
-        .take_while(|&sign| is_word(sign))
-        .count();
-    let mut back = line.chars_at(column);
-    let before = std::iter::from_fn(|| back.prev())
-        .take_while(|&sign| is_word(sign))
+    let len_after = line.chars_at(column).take_while(|&ch| is_word(ch)).count();
+    let mut chars_before = line.chars_at(column);
+    let len_before = std::iter::from_fn(|| chars_before.prev())
+        .take_while(|&ch| is_word(ch))
         .count();
 
-    (after > 0).then_some((column - before, column + after))
+    (len_after > 0).then_some((column - len_before, column + len_after))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -580,14 +582,14 @@ pub(crate) mod tests {
     fn file_over_the_limit_is_an_error() {
         let path = std::env::temp_dir().join(format!("pepe-core-{}-large", std::process::id()));
         std::fs::write(&path, "0123456789").unwrap();
-        let (over, fits) = (Buffer::read(&path, None, 9), Buffer::read(&path, None, 10));
+        let (too_large, allowed) = (Buffer::read(&path, None, 9), Buffer::read(&path, None, 10));
         std::fs::remove_file(&path).unwrap();
 
         assert_eq!(
-            over.err().map(|error| error.kind()),
+            too_large.err().map(|error| error.kind()),
             Some(io::ErrorKind::FileTooLarge)
         );
-        assert!(fits.is_ok());
+        assert!(allowed.is_ok());
     }
 
     #[test]
@@ -652,8 +654,9 @@ pub(crate) mod tests {
 
     #[test]
     fn joined_change_turns_the_old_text_into_the_new() {
-        let start = "привет 😀 мир\r\nвторая\r\nтретья\r\n";
-        // Правки в символах: до, внутри, после и поперёк уже изменённого, со строками.
+        let initial_text = "привет 😀 мир\r\nвторая\r\nтретья\r\n";
+        // Правки в символах: до уже изменённого, внутри него, после и поперёк, в том числе с
+        // переводами строки.
         let edits: [(usize, usize, &str); 7] = [
             (8, 8, "x"),
             (19, 21, "ая\r\nновая"),
@@ -664,24 +667,34 @@ pub(crate) mod tests {
             (1, 1, "\r\n"),
         ];
         for count in 1..=edits.len() {
-            let mut buffer = buffer("joined", start);
-            let old = buffer.snapshot();
-            for &(from, to, text) in &edits[..count] {
-                buffer.replace(from..to, text);
+            let mut buffer = buffer("joined", initial_text);
+            let old_snapshot = buffer.snapshot();
+            for &(from, to, replacement) in &edits[..count] {
+                buffer.replace(from..to, replacement);
             }
-            let merged = buffer.combined_change_since(old.revision(), 100).unwrap();
-            let new = buffer.snapshot();
-            let at = |point: EditPoint| old.text.line_to_char(point.line) + point.chars;
-            let mut text = old.text.clone();
-            text.remove(at(merged.start)..at(merged.old_end));
-            text.insert(at(merged.start), &new.between(merged.start, merged.new_end));
-            assert_eq!(text.to_string(), new.text(), "{count}");
-            let line = old
+            let merged = buffer
+                .combined_change_since(old_snapshot.revision(), 100)
+                .unwrap();
+            let new_snapshot = buffer.snapshot();
+            let old_index =
+                |point: EditPoint| old_snapshot.text.line_to_char(point.line) + point.chars;
+            let mut result = old_snapshot.text.clone();
+            result.remove(old_index(merged.start)..old_index(merged.old_end));
+            result.insert(
+                old_index(merged.start),
+                &new_snapshot.between(merged.start, merged.new_end),
+            );
+            assert_eq!(result.to_string(), new_snapshot.text(), "{count}");
+            let line_before_end = old_snapshot
                 .text
                 .line(merged.old_end.line)
                 .slice(..merged.old_end.chars);
-            assert_eq!(merged.old_end.utf16, line.len_utf16_cu(), "{count}");
-            assert_eq!(merged.old_end.byte, line.len_bytes(), "{count}");
+            assert_eq!(
+                merged.old_end.utf16,
+                line_before_end.len_utf16_cu(),
+                "{count}"
+            );
+            assert_eq!(merged.old_end.byte, line_before_end.len_bytes(), "{count}");
         }
         let mut buffer = buffer("joined-most", "a");
         let revision = buffer.revision();
