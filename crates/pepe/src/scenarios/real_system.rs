@@ -32,8 +32,8 @@ use crate::{
     disk::view::PendingWrite,
     exec::{
         Exec,
-        input::{CursorIcon, Mods},
-        view::{FileQuestion, Window, WindowView},
+        input::{CursorIcon, Input, Mods},
+        view::{FileQuestion, Point, Window, WindowView},
     },
     hints::view::Hover,
     panes::view::text_area,
@@ -482,6 +482,71 @@ fn third_panic_outside_components_closes_the_window() {
     project.cycle.exec.handle_internal_panic();
     assert!(project.turn(Duration::ZERO).exit);
     assert!(project.cycle.exec.has_crashed());
+}
+
+/// Движения указателя, пришедшие между кадрами, исполнитель видит одним, последним; нажатие,
+/// отпускание и клавиша идут после движения, которое было до них.
+#[test]
+fn pointer_moves_between_frames_are_one_step_to_the_last_point() {
+    let h = Harness::new(&[("a.txt", &lines())], false);
+    let mut project = fake_system_project(&h, "a.txt");
+    let at = |row, cell| spot(&project.cycle.exec, &text_area(h.path("a.txt")), row, cell);
+    let (from, near, far) = (at(1, 0), at(1, 3), at(2, 4));
+    let release = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: ElementState::Released,
+        button: MouseButton::Left,
+    };
+    let take = |project: &mut LoopFixture| {
+        let inputs = std::mem::take(&mut project.cycle.exec.counts.inputs);
+
+        inputs
+            .into_iter()
+            .filter_map(|(_, input)| match input {
+                Input::Pointer { at, .. } => Some(("нажат", at)),
+                Input::Drag { at, .. } => Some(("тянут", at)),
+                Input::Release { at, .. } => Some(("отпущен", at)),
+                Input::Text(_) => Some(("набор", Point::default())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    take(&mut project);
+    project.event(moved(near.x, near.y));
+    project.event(moved(from.x, from.y));
+    project.event(pressed(MouseButton::Left));
+    assert_eq!(take(&mut project), [("нажат", from)]);
+
+    let drag = |project: &mut LoopFixture| {
+        for to in [near, from, far] {
+            project.event(moved(to.x, to.y));
+        }
+        assert_eq!(take(project), [], "до кадра и сна движений нет");
+    };
+    drag(&mut project);
+    project.cycle.frame();
+    assert_eq!(take(&mut project), [("тянут", far)]);
+    assert!(!project.cycle.prepare_sleep().redraw, "кадр уже с ним");
+    drag(&mut project);
+    project.cycle.prepare_sleep();
+    assert_eq!(take(&mut project), [("тянут", far)]);
+    project.event(moved(near.x, near.y));
+    assert!(project.cycle.prepare_sleep().redraw);
+    assert_eq!(take(&mut project), [("тянут", near)]);
+
+    drag(&mut project);
+    project.event(release);
+    assert_eq!(take(&mut project), [("тянут", far), ("отпущен", far)]);
+
+    // Нажатие в то же место - не второе подряд.
+    h.advance_clock(Duration::from_secs(1));
+    project.event(moved(from.x, from.y));
+    project.event(pressed(MouseButton::Left));
+    assert_eq!(take(&mut project), [("нажат", from)]);
+    drag(&mut project);
+    project.type_in("x");
+    let typed = ("набор", Point::default());
+    assert_eq!(take(&mut project), [("тянут", far), typed]);
 }
 
 #[test]

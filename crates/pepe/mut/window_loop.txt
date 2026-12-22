@@ -174,3 +174,31 @@
 @ system/launch.rs
 -    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
 +    !base.is_empty()
+
+# window_loop.42 каждое движение указателя - отдельный шаг исполнителя
+@ system/window_loop.rs
+                 true,
+             );
++            self.deliver_pointer_move();
+             return;
+
+# window_loop.43 кадр рисуется без последнего движения указателя
+@ system/window_loop.rs
+     pub(super) fn frame(&mut self) {
+-        self.deliver_pointer_move();
+
+# window_loop.44 движение указателя ждёт следующего события
+@ system/window_loop.rs
+     pub(super) fn prepare_sleep(&mut self) -> WindowRequests {
+-        self.deliver_pointer_move();
+
+# window_loop.45 нажатие обгоняет движение указателя
+@ system/window_loop.rs
+             return;
+         }
+-        self.deliver_pointer_move();
+
+# window_loop.46 клавиша обгоняет движение указателя
+@ system/window_loop.rs
+     pub(super) fn key(&mut self, pressed: &KeyPress) {
+-        self.deliver_pointer_move();

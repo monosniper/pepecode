@@ -43,6 +43,8 @@ pub(super) struct WindowLoop {
     view: WindowView,
     /// Где указатель.
     pointer: Point,
+    /// Указатель сдвинут, исполнитель об этом ещё не знает: движения подряд идут одним, последним.
+    pointer_moved: bool,
     mods: Mods,
     /// Вид курсора у окна.
     cursor_icon: Option<CursorIcon>,
@@ -68,6 +70,7 @@ impl WindowLoop {
             system,
             view,
             pointer: OUTSIDE,
+            pointer_moved: false,
             mods: Mods::NONE,
             cursor_icon: None,
             shown_frame: 0,
@@ -77,6 +80,17 @@ impl WindowLoop {
 
     /// Событие окна, кроме клавиш и перерисовки; `maximized` - развёрнуто ли окно.
     pub(super) fn event(&mut self, event: &WindowEvent, maximized: bool) {
+        if let WindowEvent::CursorMoved { position, .. } = event {
+            (self.pointer, self.pointer_moved) = (
+                Point {
+                    x: position.x,
+                    y: position.y,
+                },
+                true,
+            );
+            return;
+        }
+        self.deliver_pointer_move();
         match event {
             WindowEvent::CloseRequested => self.exec.close_requested(),
             WindowEvent::Resized(size) => self.set_window_view(WindowView {
@@ -99,10 +113,6 @@ impl WindowLoop {
                 self.mods = key_press::mods(mods.state());
                 self.exec.modifiers(self.mods);
             }
-            WindowEvent::CursorMoved { position, .. } => self.move_pointer(Point {
-                x: position.x,
-                y: position.y,
-            }),
             WindowEvent::CursorLeft { .. } => {
                 self.pointer = OUTSIDE;
                 self.exec.pointer_left();
@@ -136,9 +146,11 @@ impl WindowLoop {
         }
     }
 
-    fn move_pointer(&mut self, at: Point) {
-        self.pointer = at;
-        self.exec.move_pointer(at);
+    /// Последнее движение указателя - исполнителю: перед прочим вводом, кадром и сном.
+    fn deliver_pointer_move(&mut self) {
+        if std::mem::take(&mut self.pointer_moved) {
+            self.exec.move_pointer(self.pointer);
+        }
     }
 
     pub(super) fn mods(&self) -> Mods {
@@ -146,6 +158,7 @@ impl WindowLoop {
     }
 
     pub(super) fn key(&mut self, pressed: &KeyPress) {
+        self.deliver_pointer_move();
         self.exec.key(pressed);
     }
 
@@ -159,6 +172,7 @@ impl WindowLoop {
 
     /// Композитор ждёт кадра: плавно движущееся - на своё место к этому времени.
     pub(super) fn frame(&mut self) {
+        self.deliver_pointer_move();
         if self.exec.is_animating() {
             self.wake();
         }
@@ -183,6 +197,7 @@ impl WindowLoop {
 
     /// Перед сном: наступившие сроки, взятые работы - очередям работ, просьбы - окну.
     pub(super) fn prepare_sleep(&mut self) -> WindowRequests {
+        self.deliver_pointer_move();
         let mut until = self.next_wake();
         if until.is_some_and(|at| at <= self.system.now()) {
             self.wake();
