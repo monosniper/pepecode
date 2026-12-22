@@ -1,5 +1,6 @@
-//! Раскладка для показа: действия, контексты, сочетания и их подписи. Умолчания, поиск
-//! действия по нажатию и разбор настроек - в приложении (`keymap`).
+//! Клавиши, какими их показывает интерфейс: действия, места, где действуют сочетания, сами
+//! сочетания и их подписи. Умолчания, поиск действия по нажатию и разбор настроек - в приложении
+//! (`keymap`).
 
 use std::fmt::{self, Display, Formatter};
 
@@ -50,7 +51,7 @@ impl Display for Mods {
     }
 }
 
-/// Клавиша сочетания: буквы латиницей, прочие символы - по месту на раскладке US.
+/// Клавиша сочетания. Буквы записаны латиницей, а прочие символы названы по месту на раскладке US.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyName {
     /// Буква `b'A'..=b'Z'`.
@@ -93,7 +94,7 @@ pub enum KeyName {
     NumDecimal,
 }
 
-/// Клавиши с именем: имя в файле настроек и подпись в интерфейсе.
+/// Клавиши, у которых есть имя: имя в файле настроек и подпись в интерфейсе.
 const NAMED: [(KeyName, &str, &str); 31] = [
     (KeyName::Enter, "Enter", "Enter"),
     (KeyName::Tab, "Tab", "Tab"),
@@ -129,17 +130,16 @@ const NAMED: [(KeyName, &str, &str); 31] = [
 ];
 
 impl KeyName {
-    /// Все клавиши.
     pub fn all() -> impl Iterator<Item = KeyName> {
         let letters = (b'A'..=b'Z').map(KeyName::Letter);
         let digits = (0..10).map(KeyName::Digit);
         let functions = (1..=24).map(KeyName::F);
-        let pad = (0..10).map(KeyName::Num);
+        let num_pad = (0..10).map(KeyName::Num);
 
         letters
             .chain(digits)
             .chain(functions)
-            .chain(pad)
+            .chain(num_pad)
             .chain(NAMED.iter().map(|(key, _, _)| *key))
     }
 
@@ -154,13 +154,13 @@ impl KeyName {
         }
     }
 
-    /// Клавиша по имени в файле настроек без учёта регистра.
+    /// Клавиша по её имени в файле настроек; регистр не важен.
     pub fn from_file_name(name: &str) -> Option<KeyName> {
         KeyName::all().find(|key| key.file_name().eq_ignore_ascii_case(name))
     }
 
-    /// Даёт ли клавиша текст при наборе (без Ctrl, Alt и Super): буквы, цифры, прочие символы,
-    /// пробел.
+    /// Набирает ли клавиша текст, если не нажаты Ctrl, Alt и Super. Так делают буквы, цифры, прочие
+    /// символы и пробел.
     pub fn types_text(self) -> bool {
         !matches!(
             self,
@@ -211,7 +211,7 @@ impl Shortcut {
         Shortcut { mods, key }
     }
 
-    /// Каноническая запись для файла настроек: `Ctrl+Alt+Shift+Super+Comma`.
+    /// Запись для файла настроек, всегда в одном порядке: `Ctrl+Alt+Shift+Super+Comma`.
     pub fn file_name(self) -> String {
         format!("{}{}", self.mods, self.key.file_name())
     }
@@ -239,8 +239,8 @@ pub enum Group {
     Tree,
     Viewer,
     Recent,
-    /// Навигация и подтверждение, одинаковые во всём интерфейсе: не перенастраиваются и во
-    /// вкладке не показываются.
+    /// Навигация и подтверждение, одинаковые во всём интерфейсе. Их нельзя перенастроить, и во
+    /// вкладке они не показываются.
     Fixed,
 }
 
@@ -253,17 +253,17 @@ impl Group {
 /// Где действует сочетание.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Context {
-    /// Тянут вкладку или строку дерева.
+    /// Перетаскивают вкладку или строку дерева.
     Drag,
     /// Открыт список дополнения.
     Completion,
-    /// Окошко окна.
+    /// Открыто окошко посреди окна.
     Modal,
-    /// Всплывающий список, кроме дополнения.
+    /// Открыт всплывающий список, кроме дополнения.
     Menu,
-    /// Вопрос о файле вкладки.
+    /// Показан вопрос о файле вкладки.
     Question,
-    /// Предпросмотр поиска по проекту, фокус у текста.
+    /// Предпросмотр поиска по проекту, когда фокус у его текста.
     Peek,
     /// Строка ввода.
     Prompt,
@@ -275,7 +275,7 @@ pub enum Context {
     Settings,
     /// Стартовый экран.
     Welcome,
-    /// Файл открывается.
+    /// Файл ещё открывается.
     Opening,
     /// Панель файлов.
     Tree,
@@ -283,18 +283,18 @@ pub enum Context {
     Viewer,
     /// Текст вкладки.
     Editor,
-    /// Подсказка параметров с перегрузками у текста вкладки.
+    /// У текста вкладки открыта подсказка параметров, в которой есть перегрузки.
     Signature,
 }
 
 impl Context {
-    /// Имя для пояснений: "в редакторе".
+    /// Название места для пояснений, например "в редакторе".
     pub fn name(self) -> &'static str {
         text::context(self)
     }
 }
 
-macro_rules! acts {
+macro_rules! define_actions {
     ($($act:ident $id:literal $group:ident,)*) => {
         /// Действие, которое можно вызвать сочетанием клавиш.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -305,7 +305,7 @@ macro_rules! acts {
         impl KeyAction {
             pub const ALL: &[KeyAction] = &[$(KeyAction::$act,)*];
 
-            /// Имя в файле настроек: `key.<id>`. Не меняется: по нему файл находит действие.
+            /// Имя в файле настроек: `key.<id>`. Менять его нельзя: по нему файл находит действие.
             pub const fn id(self) -> &'static str {
                 match self {
                     $(KeyAction::$act => $id,)*
@@ -321,7 +321,7 @@ macro_rules! acts {
     };
 }
 
-acts!(
+define_actions!(
     SettingsOpen "settings.open" General,
     SettingsConnections "settings.connections" General,
     ProjectOpen "project.open" General,
@@ -453,26 +453,25 @@ impl KeyAction {
     }
 }
 
-/// Подписи первых сочетаний действий: пустая - у действия нет сочетания.
+/// Подписи первых сочетаний действий. Если у действия нет сочетания, подпись пустая.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShortcutLabels(Vec<String>);
 
 impl ShortcutLabels {
-    /// Подписей нет.
     pub const NONE: ShortcutLabels = ShortcutLabels(Vec::new());
 
-    /// Подписи из пар "действие - первое сочетание".
-    pub fn new(firsts: impl IntoIterator<Item = (KeyAction, Shortcut)>) -> ShortcutLabels {
+    /// Собирает подписи из пар "действие - его первое сочетание".
+    pub fn new(first_shortcuts: impl IntoIterator<Item = (KeyAction, Shortcut)>) -> ShortcutLabels {
         let mut labels = vec![String::new(); KeyAction::ALL.len()];
-        for (act, shortcut) in firsts {
-            labels[act as usize] = shortcut.to_string();
+        for (action, shortcut) in first_shortcuts {
+            labels[action as usize] = shortcut.to_string();
         }
 
         ShortcutLabels(labels)
     }
 
-    /// Подпись сочетания действия; пустая - сочетания нет.
-    pub fn get(&self, act: KeyAction) -> &str {
-        self.0.get(act as usize).map_or("", String::as_str)
+    /// Подпись сочетания действия; пустая, если сочетания нет.
+    pub fn get(&self, action: KeyAction) -> &str {
+        self.0.get(action as usize).map_or("", String::as_str)
     }
 }

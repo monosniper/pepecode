@@ -1,4 +1,4 @@
-//! Архив: карточка с кнопкой распаковки и таблица файлов.
+//! Просмотр архива: карточка с кнопкой распаковки и таблица файлов.
 
 use crate::{
     draw::{
@@ -16,137 +16,155 @@ use crate::{
 };
 
 impl Painter<'_> {
-    /// Кнопка распаковки с подписью `label` в месте шириной `width`: справа в карточке.
+    /// Место кнопки распаковки с подписью `label`: она стоит справа в карточке, ширина просмотра -
+    /// `width`.
     pub fn unpack_button_rect(&self, width: usize, label: &str) -> Rect {
         let scale = self.style.scale;
-        let wide = self.solid_width(archive::BUTTON, (None, label, None));
+        let button_width = self.solid_width(archive::BUTTON, (None, label, None));
         let right = width as f32 - self.scaled(MARGIN + CARD_PAD);
-        let tall = scale.size(archive::BUTTON);
-        let card = card_height(scale.ui);
+        let button_height = scale.size(archive::BUTTON);
+        let card_height = card_height(scale.ui);
 
         Rect {
-            left: right - wide,
-            top: (scale.size(MARGIN) + (card - tall) / 2) as i32,
-            width: wide,
-            height: tall,
+            left: right - button_width,
+            top: (scale.size(MARGIN) + (card_height - button_height) / 2) as i32,
+            width: button_width,
+            height: button_height,
         }
     }
 
-    /// Архив `sheet` во всё место `(width, height)`; кнопка распаковки под указателем - `hovered`.
-    pub fn archive(&mut self, (width, height): (usize, usize), sheet: ArchiveView, hovered: bool) {
+    /// Рисует просмотр архива `archive` размера `(width, height)`; `is_hovered` - указатель на
+    /// кнопке распаковки.
+    pub fn archive(
+        &mut self,
+        (width, height): (usize, usize),
+        archive: ArchiveView,
+        is_hovered: bool,
+    ) {
         let (scale, theme) = (self.style.scale, &self.style.theme);
-        let (background, strong, hair) = (theme.background, theme.strong, theme.hair);
+        let (background, card_border, table_border) = (theme.background, theme.strong, theme.hair);
         let (dim, text, muted) = (theme.dim, theme.text, theme.muted);
         self.out.fill((0.0, width as f32), 0, height, background);
         let margin = self.scaled(MARGIN);
         let (left, right) = (margin, width as f32 - margin);
-        let ring = scale.size(1.0);
+        let border = scale.size(1.0);
         let radius = self.scaled(RADIUS);
-        let card = card_height(scale.ui);
+        let card_height = card_height(scale.ui);
         let top = scale.size(MARGIN) as i32;
-        let framed = |painter: &mut Painter, top: i32, tall: usize, color| {
-            let ring = (radius, ring as f32);
-            painter.bordered_rect((left, right), (top, tall), ring, (color, background));
+        let paint_frame = |painter: &mut Painter, top: i32, height: usize, color| {
+            let border = (radius, border as f32);
+            painter.bordered_rect((left, right), (top, height), border, (color, background));
         };
-        framed(self, top, card, strong);
-        let badge = scale.size(BADGE);
-        let x = left + self.scaled(16.0);
+        paint_frame(self, top, card_height, card_border);
+        let badge_side = scale.size(BADGE);
+        let badge_left = left + self.scaled(16.0);
         let badge_top = top + scale.size(CARD_PAD) as i32;
-        self.icon_badge((x, badge_top), (Icon::Archive, dim));
-        let x = x + badge as f32 + self.scaled(12.0);
-        let lines = scale.line(Face::Strong) + scale.size(2.0) + scale.line(Face::Small);
-        let y = badge_top + (badge as i32 - lines as i32) / 2;
-        self.write(Face::Strong, sheet.name, (x, y), text);
-        let y = y + (scale.line(Face::Strong) + scale.size(2.0)) as i32;
-        self.write(Face::Small, sheet.summary, (x, y), muted);
-        let solid = FilledButton {
-            rect: self.unpack_button_rect(width, sheet.button),
+        self.icon_badge((badge_left, badge_top), (Icon::Archive, dim));
+        let text_left = badge_left + badge_side as f32 + self.scaled(12.0);
+        let text_height = scale.line(Face::Strong) + scale.size(2.0) + scale.line(Face::Small);
+        let text_top = badge_top + (badge_side as i32 - text_height as i32) / 2;
+        self.write(Face::Strong, archive.name, (text_left, text_top), text);
+        let text_top = text_top + (scale.line(Face::Strong) + scale.size(2.0)) as i32;
+        self.write(Face::Small, archive.summary, (text_left, text_top), muted);
+        let unpack_button = FilledButton {
+            rect: self.unpack_button_rect(width, archive.button),
             kind: FilledButtonKind::Primary,
             surface: background,
-            hovered: hovered && !sheet.busy,
-            disabled: sheet.busy,
+            hovered: is_hovered && !archive.busy,
+            disabled: archive.busy,
             focus: false,
             icon: None,
-            label: sheet.button,
+            label: archive.button,
             key: None,
         };
-        self.solid(solid);
-        let table = top + (card + scale.size(BETWEEN)) as i32;
+        self.solid(unpack_button);
+        let table_top = top + (card_height + scale.size(BETWEEN)) as i32;
         let bottom = height as i32 - scale.size(MARGIN) as i32;
-        if bottom <= table {
+        if bottom <= table_top {
             return;
         }
-        framed(self, table, (bottom - table) as usize, hair);
-        let row = row_height(scale.ui);
-        let pad = self.scaled(CELL_PAD);
-        let head = scale.centered(Face::Label, table, row);
-        self.write(Face::Label, t(UiText::Name), (left + pad, head), dim);
-        let size_right = right - pad;
-        let at = (size_right - self.width(Face::Label, t(UiText::Size)), head);
-        self.write(Face::Label, t(UiText::Size), at, dim);
-        let rule = table + row as i32;
-        let edges = (left + ring as f32, right - ring as f32);
-        self.out.fill(edges, rule, ring, hair);
-        let from = (rule + ring as i32).max(0) as usize;
-        let rows = (bottom as usize).saturating_sub(from + ring);
-        let part = PixelRect {
-            left: left as usize + ring,
-            top: from,
+        paint_frame(self, table_top, (bottom - table_top) as usize, table_border);
+        let row_height = row_height(scale.ui);
+        let padding = self.scaled(CELL_PAD);
+        let header_top = scale.centered(Face::Label, table_top, row_height);
+        self.write(
+            Face::Label,
+            t(UiText::Name),
+            (left + padding, header_top),
+            dim,
+        );
+        let size_right = right - padding;
+        let size_place = (
+            size_right - self.width(Face::Label, t(UiText::Size)),
+            header_top,
+        );
+        self.write(Face::Label, t(UiText::Size), size_place, dim);
+        let divider_top = table_top + row_height as i32;
+        let edges = (left + border as f32, right - border as f32);
+        self.out.fill(edges, divider_top, border, table_border);
+        let rows_top = (divider_top + border as i32).max(0) as usize;
+        let rows_height = (bottom as usize).saturating_sub(rows_top + border);
+        let rows_area = PixelRect {
+            left: left as usize + border,
+            top: rows_top,
             width: (right - left) as usize,
-            height: rows,
+            height: rows_height,
         };
-        self.part(part, |painter| {
-            if let Some(notice) = sheet.notice {
-                return painter.notice((part.width, part.height), notice);
+        self.part(rows_area, |painter| {
+            if let Some(notice) = archive.notice {
+                return painter.notice((rows_area.width, rows_area.height), notice);
             }
-            let pad = pad - ring as f32;
-            let size_right = size_right - left - ring as f32;
-            for (index, y) in visible_rows(sheet.top, row, rows, sheet.entries.len()) {
-                let (path, shown) = &sheet.entries[index];
+            let padding = padding - border as f32;
+            let size_right = size_right - left - border as f32;
+            for (index, row_top) in
+                visible_rows(archive.top, row_height, rows_height, archive.entries.len())
+            {
+                let (path, size_label) = &archive.entries[index];
                 let (folder, name) = match path.rfind('/') {
-                    Some(at) => path.split_at(at + 1),
+                    Some(split_at) => path.split_at(split_at + 1),
                     None => ("", path.as_str()),
                 };
                 let (icon, color) = painter.file_icon(name, dim);
-                painter.icon(icon, Size::S16, (pad, y, row), color);
-                let mut x = pad + scale.icon(Size::S16) + painter.scaled(ICON_GAP);
-                let text_top = scale.centered(Face::Body, y, row);
-                x += painter.write(Face::Body, folder, (x, text_top), dim);
-                painter.write(Face::Body, name, (x, text_top), text);
-                let at = (
-                    size_right - painter.width(Face::Small, shown),
-                    scale.centered(Face::Small, y, row),
+                painter.icon(icon, Size::S16, (padding, row_top, row_height), color);
+                let mut name_left = padding + scale.icon(Size::S16) + painter.scaled(ICON_GAP);
+                let text_top = scale.centered(Face::Body, row_top, row_height);
+                name_left += painter.write(Face::Body, folder, (name_left, text_top), dim);
+                painter.write(Face::Body, name, (name_left, text_top), text);
+                let size_place = (
+                    size_right - painter.width(Face::Small, size_label),
+                    scale.centered(Face::Small, row_top, row_height),
                 );
-                painter.write(Face::Small, shown, at, muted);
+                painter.write(Face::Small, size_label, size_place, muted);
             }
         });
     }
 }
 
-/// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
+/// Поля от карточки и таблицы до краёв просмотра (`space-4`) и промежуток между карточкой и
+/// таблицей (`space-3`).
 pub(crate) const MARGIN: f32 = 16.0;
 pub(crate) const BETWEEN: f32 = 12.0;
-/// Карточка: поля, скругление (`radius-lg`).
+/// Поля карточки и её скругление (`radius-lg`).
 pub(crate) const CARD_PAD: f32 = 12.0;
 pub(crate) const RADIUS: f32 = 10.0;
 /// Высота кнопки распаковки.
 pub(crate) const BUTTON: f32 = 28.0;
-/// Поля строк таблицы и промежуток значка и имени.
+/// Поля строк таблицы и промежуток между значком и именем.
 pub(crate) const CELL_PAD: f32 = 12.0;
 pub(crate) const ICON_GAP: f32 = 6.0;
 
-/// Что рисуется во вкладке архива.
+/// Что показывает вкладка архива.
 pub struct ArchiveView<'a> {
     pub name: &'a str,
     pub summary: &'a str,
     pub button: &'a str,
     /// Идёт распаковка: кнопка отключена.
     pub busy: bool,
-    /// Файлы: путь и подпись размера.
+    /// Файлы архива: путь и подпись с размером.
     pub entries: &'a [(String, String)],
-    /// Прокрутка таблицы в строках.
+    /// До какой строки прокручена таблица.
     pub top: f64,
-    /// Надпись на месте таблицы: список читается или не прочитан.
+    /// Надпись вместо таблицы: список ещё читается или его не удалось прочитать.
     pub notice: Option<&'a Notice>,
 }
 
@@ -155,16 +173,16 @@ pub(crate) fn card_height(scale: f32) -> usize {
     2 * scaled(CARD_PAD, scale) + scaled(BADGE, scale)
 }
 
-/// Верх строк таблицы: под карточкой и шапкой таблицы.
+/// Верх строк таблицы: они стоят под карточкой и шапкой таблицы.
 pub(crate) fn list_top(scale: f32) -> usize {
     scaled(MARGIN, scale) + card_height(scale) + scaled(BETWEEN, scale) + row_height(scale)
 }
 
 /// Сколько строк таблицы архива помещается в области `rect`.
 pub fn archive_rows(rect: PixelRect, scale: f32) -> usize {
-    let room = rect
+    let list_height = rect
         .height
         .saturating_sub(list_top(scale) + scaled(MARGIN, scale));
 
-    room / row_height(scale)
+    list_height / row_height(scale)
 }

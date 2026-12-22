@@ -1,9 +1,9 @@
-//! Токены семантической подсветки поверх участков грамматики: строка токенов и перекраска окна
-//! строки.
+//! Семантическая подсветка: находит токены строки и перекрашивает ими участки, раскрашенные
+//! грамматикой.
 
 use crate::syntax::{HighlightKind, Span};
 
-/// Токен: строка, начало и длина в единицах UTF-16 (как считает сервер), класс цвета.
+/// Токен: строка, начало и длина в единицах UTF-16 (так считает сервер) и вид подсветки.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Token {
     pub line: usize,
@@ -12,7 +12,7 @@ pub struct Token {
     pub class: HighlightKind,
 }
 
-/// Токены строки `line`: токены идут по порядку строк и столбцов (так их отдаёт сервер).
+/// Токены строки `line`. Токены упорядочены по строкам и столбцам: так их отдаёт сервер.
 pub fn on_line(tokens: &[Token], line: usize) -> &[Token] {
     let start = tokens.partition_point(|token| token.line < line);
     let count = tokens[start..].partition_point(|token| token.line == line);
@@ -20,73 +20,73 @@ pub fn on_line(tokens: &[Token], line: usize) -> &[Token] {
     &tokens[start..start + count]
 }
 
-/// Участки окна строки с токенами строки `run` поверх: участок токена перекрашивается
-/// целиком, участки грамматики `spans` вокруг него обрезаются. Окно - текст `text`, который
-/// начинается с байта `base` и столбца UTF-16 `column` строки. Столбцы токенов - в единицах
-/// UTF-16 строки, участки и итог - в байтах строки; итог - только в пределах окна.
+/// Накладывает токены строки `line_tokens` на участки грамматики `spans`. Участок токена
+/// перекрашивается целиком, а участки вокруг него обрезаются. Обрабатывается только окно строки:
+/// его текст - `text`, он начинается с байта `base` и столбца UTF-16 `column`. Столбцы токенов даны
+/// в единицах UTF-16 строки, участки - в байтах строки. Возвращаются только участки внутри окна.
 pub fn apply_tokens(
     spans: &[Span],
-    run: &[Token],
+    line_tokens: &[Token],
     text: &str,
     base: u32,
     column: usize,
 ) -> Vec<Span> {
-    let end = base + text.len() as u32;
-    // Байт каждой единицы UTF-16 окна одним проходом по нему.
-    let mut stops: Vec<u32> = (text.char_indices())
-        .flat_map(|(at, char)| std::iter::repeat_n(base + at as u32, char.len_utf16()))
+    let window_end = base + text.len() as u32;
+    // Для каждой единицы UTF-16 окна - её байт в строке. Считается за один проход.
+    let mut unit_bytes: Vec<u32> = (text.char_indices())
+        .flat_map(|(byte, ch)| std::iter::repeat_n(base + byte as u32, ch.len_utf16()))
         .collect();
-    let units = stops.len();
-    stops.push(end);
-    let byte = |at: usize| stops[at.saturating_sub(column).min(units)];
-    let edge = |token: &Token| token.start.saturating_add(token.length);
-    // Токены не перекрываются: их концы идут по порядку так же, как начала.
-    let first = run.partition_point(|token| edge(token) <= column);
-    let painted: Vec<(u32, u32, HighlightKind)> = (run[first..].iter())
-        .take_while(|token| token.start < column + units)
-        .map(|token| (byte(token.start), byte(edge(token)), token.class))
-        .filter(|(from, to, _)| from < to)
+    let unit_count = unit_bytes.len();
+    unit_bytes.push(window_end);
+    let byte_of = |unit: usize| unit_bytes[unit.saturating_sub(column).min(unit_count)];
+    let token_end = |token: &Token| token.start.saturating_add(token.length);
+    // Токены не перекрываются, поэтому их концы идут в том же порядке, что и начала.
+    let first_token = line_tokens.partition_point(|token| token_end(token) <= column);
+    let token_spans: Vec<(u32, u32, HighlightKind)> = (line_tokens[first_token..].iter())
+        .take_while(|token| token.start < column + unit_count)
+        .map(|token| (byte_of(token.start), byte_of(token_end(token)), token.class))
+        .filter(|(start, end, _)| start < end)
         .collect();
-    let first = spans.partition_point(|span| span.1 <= base);
-    let shown: Vec<Span> = (spans[first..].iter())
-        .take_while(|span| span.0 < end)
-        .map(|&(from, to, class)| (from.max(base), to.min(end), class))
+    let first_span = spans.partition_point(|span| span.1 <= base);
+    let window_spans: Vec<Span> = (spans[first_span..].iter())
+        .take_while(|span| span.0 < window_end)
+        .map(|&(start, end, kind)| (start.max(base), end.min(window_end), kind))
         .collect();
 
-    merge(&shown, &painted)
+    merge(&window_spans, &token_spans)
 }
 
-/// Участки `painted` (по порядку, без перекрытий) поверх участков строки `spans`: участки
-/// строки вне них остаются, внутри - обрезаются. Один проход по обоим спискам.
+/// Накладывает участки `painted` (по порядку, без перекрытий) на участки строки `spans`: вне них
+/// участки строки остаются, а внутри обрезаются. Оба списка проходятся один раз.
 fn merge(spans: &[Span], painted: &[(u32, u32, HighlightKind)]) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::with_capacity(spans.len() + 2 * painted.len());
-    // Токен, вышедший за конец предыдущего участка, перекрывает начало следующего: такие
-    // остатки отсекаются, порядок сохраняется.
-    let mut push = |(start, end, class): Span| {
+    // Токен может закончиться дальше участка, в котором начался, и закрыть начало следующего.
+    // Закрытая часть отсекается, и порядок сохраняется.
+    let mut push = |(start, end, kind): Span| {
         let start = out.last().map_or(start, |last: &Span| start.max(last.1));
         if start < end {
-            out.push((start, end, class));
+            out.push((start, end, kind));
         }
     };
-    let mut over = painted.iter().peekable();
+    let mut remaining = painted.iter().peekable();
     for &(mut start, end, kind) in spans {
-        // Токены, начинающиеся до конца этого участка: участок режется вокруг них.
-        while let Some(&&(from, to, class)) = over.peek() {
+        // Токены, которые начинаются до конца этого участка: он режется вокруг них.
+        while let Some(&&(from, to, kind)) = remaining.peek() {
             if from >= end {
                 break;
             }
             if start < from {
                 push((start, from, kind));
             }
-            push((from, to, class));
+            push((from, to, kind));
             start = start.max(to);
-            over.next();
+            remaining.next();
         }
         if start < end {
             push((start, end, kind));
         }
     }
-    over.for_each(|&span| push(span));
+    remaining.for_each(|&span| push(span));
 
     out
 }
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn token_repaints_over_grammar_spans() {
-        // Токен на символах 1..3 - байты 2..6 кириллицы.
+        // Токен занимает символы 1..3, то есть байты 2..6 кириллицы.
         let token = |line, start, length| Token {
             line,
             start,
@@ -144,7 +144,8 @@ mod tests {
                 (6, 10, HighlightKind::Keyword)
             ]
         );
-        // Эмодзи - две единицы UTF-16 и четыре байта: токен после него - байты 4..5.
+        // Эмодзи - это две единицы UTF-16 и четыре байта, поэтому токен после него занимает байты
+        // 4..5.
         let painted = apply_tokens(
             &[(0, 6, HighlightKind::Keyword)],
             &[token(0, 2, 1)],
@@ -160,15 +161,16 @@ mod tests {
                 (5, 6, HighlightKind::Keyword)
             ]
         );
-        // Окно "вгд" с байта 4 и столбца 2: участки и токены за ним отсекаются.
+        // Окно "вгд" начинается с байта 4 и столбца 2: участки и токены за его пределами
+        // отсекаются.
         let spans = [
             (0, 2, HighlightKind::Tag),
             (2, 8, HighlightKind::Keyword),
             (8, 10, HighlightKind::String),
         ];
-        let run = [token(0, 0, 1), token(0, 1, 2), token(0, 4, 1)];
+        let line_tokens = [token(0, 0, 1), token(0, 1, 2), token(0, 4, 1)];
         assert_eq!(
-            apply_tokens(&spans, &run, "вгд", 4, 2),
+            apply_tokens(&spans, &line_tokens, "вгд", 4, 2),
             [
                 (4, 6, HighlightKind::Type),
                 (6, 8, HighlightKind::Keyword),
@@ -187,13 +189,13 @@ mod tests {
 
     #[test]
     fn token_at_the_largest_column_does_not_overflow() {
-        let huge = Token {
+        let far_token = Token {
             line: usize::MAX,
             start: usize::MAX,
             length: 1,
             class: HighlightKind::Type,
         };
-        let painted = apply_tokens(&[(0, 3, HighlightKind::Keyword)], &[huge], "abc", 0, 0);
+        let painted = apply_tokens(&[(0, 3, HighlightKind::Keyword)], &[far_token], "abc", 0, 0);
         assert_eq!(painted, [(0, 3, HighlightKind::Keyword)]);
     }
 }

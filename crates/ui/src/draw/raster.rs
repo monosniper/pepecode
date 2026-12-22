@@ -1,4 +1,4 @@
-//! Исполнение списка рисования в точки.
+//! Переносит список рисования в точки кадра.
 
 mod scaled_images;
 mod zoomed_image;
@@ -19,16 +19,19 @@ use crate::draw::{
     raster::{scaled_images::ScaledImages, zoomed_image::ZoomedImage},
 };
 
-/// Растры глифов и значков, маски теней; всё остальное рисуется заново.
+/// Кэши рисования: растры глифов и значков, маски теней, картинки. Всё остальное каждый раз
+/// рисуется заново.
 pub struct Raster {
     glyphs: SwashCache,
     icons: IconCache,
     shadows: Shadows,
-    /// Последняя нарисованная картинка в масштабе: смена кадра анимации рисует в тот же буфер.
+    /// Последняя картинка, нарисованная в масштабе: следующий кадр анимации рисуется в тот же
+    /// буфер.
     zoomed_image: ZoomedImage,
-    /// Уменьшенные картинки предпросмотра: живут между кадрами.
-    // Ограничение: по одному размеру на картинку без вытеснения; вытеснять по кадру, если память станет мешать.
-    shrunk: ScaledImages,
+    /// Уменьшенные картинки предпросмотра: они хранятся между кадрами.
+    // Для каждой картинки хранится один размер, и старые не вытесняются. Если памяти станет мало,
+    // их можно забывать по кадрам.
+    scaled_images: ScaledImages,
 }
 
 impl Default for Raster {
@@ -38,14 +41,14 @@ impl Default for Raster {
             icons: IconCache::default(),
             shadows: Shadows::default(),
             zoomed_image: ZoomedImage::default(),
-            shrunk: ScaledImages::default(),
+            scaled_images: ScaledImages::default(),
         }
     }
 }
 
 impl Raster {
-    /// Исполняет список `display` в точки 0x00RRGGBB окна `width` на `height` поверх того, что в
-    /// них есть.
+    /// Рисует список `display` в точки 0x00RRGGBB окна `width` на `height` поверх того, что в них
+    /// уже есть.
     pub fn draw(
         &mut self,
         display: &DrawList,
@@ -61,11 +64,11 @@ impl Raster {
         };
         let mut canvas = Canvas::new(pixels, width, rect);
         let items = &mut display.items().iter();
-        fonts.with_font_system(|fonts| self.run(items, &mut canvas, style, fonts));
+        fonts.with_font_system(|fonts| self.draw_items(items, &mut canvas, style, fonts));
     }
 
-    /// Примитивы до конца области или списка.
-    fn run<'a>(
+    /// Рисует примитивы до конца вложенной области или до конца списка.
+    fn draw_items<'a>(
         &mut self,
         items: &mut impl Iterator<Item = &'a Item>,
         canvas: &mut Canvas,
@@ -76,7 +79,7 @@ impl Raster {
             match *item {
                 Item::BeginClip(area) => {
                     let part = &mut canvas.sub_area(area.left, area.top, area.width, area.height);
-                    self.run(&mut *items, part, style, fonts);
+                    self.draw_items(&mut *items, part, style, fonts);
                 }
                 Item::EndClip => return,
                 Item::Fill {
@@ -156,8 +159,8 @@ impl Raster {
                         width: right - left,
                         height,
                     };
-                    let dark = is_dark(style.theme.background);
-                    (self.shadows).draw(canvas, style.scale.ui, (rect, shape), dark);
+                    let is_dark_theme = is_dark(style.theme.background);
+                    (self.shadows).draw(canvas, style.scale.ui, (rect, shape), is_dark_theme);
                 }
                 Item::Scrim {
                     edges: (left, right),
@@ -194,16 +197,16 @@ impl Raster {
                     ref picture,
                     zoom,
                     frame,
-                    room,
+                    room: size,
                 } => {
-                    let shot = ImageView {
+                    let image = ImageView {
                         picture,
                         zoom,
                         frame,
                         video: false,
                     };
-                    let pixels = self.zoomed_image.render(shot, room, style.theme.inset);
-                    canvas.blit((pixels, room.0), room.1, 0, 0);
+                    let pixels = self.zoomed_image.render(image, size, style.theme.inset);
+                    canvas.blit((pixels, size.0), size.1, 0, 0);
                 }
                 Item::ScaledPicture {
                     ref picture,
@@ -211,7 +214,7 @@ impl Raster {
                     at,
                 } => {
                     let key = (size.0, size.1, style.theme.background);
-                    let pixels = self.shrunk.get(picture, key);
+                    let pixels = self.scaled_images.get(picture, key);
                     canvas.blit((pixels, size.0), size.1, at.0, at.1);
                 }
             }
@@ -226,11 +229,11 @@ mod tests {
 
     const SIDE: usize = 60;
 
-    /// Список, нарисованный поверх `under`.
-    fn drawn(under: u32, draw: impl FnOnce(&mut DrawList)) -> Vec<u32> {
+    /// Кадр, в котором список нарисован поверх цвета `background`.
+    fn drawn(background: u32, draw: impl FnOnce(&mut DrawList)) -> Vec<u32> {
         let mut list = DrawList::default();
         draw(&mut list);
-        let mut pixels = vec![under; SIDE * SIDE];
+        let mut pixels = vec![background; SIDE * SIDE];
         let fonts = Fonts::new();
         Raster::default().draw(&list, (&DEFAULT_STYLE, &fonts), &mut pixels, (SIDE, SIDE));
 
@@ -255,11 +258,11 @@ mod tests {
             });
             out.fill((0.0, 100.0), 0, 1, 4);
         });
-        for (at, &pixel) in pixels.iter().enumerate() {
-            let (x, y) = (at % SIDE, at / SIDE);
-            let inner = (15..25).contains(&x) && (15..40).contains(&y);
-            let strip = (10..40).contains(&x) && (10..12).contains(&y);
-            match (y, inner, strip) {
+        for (index, &pixel) in pixels.iter().enumerate() {
+            let (x, y) = (index % SIDE, index / SIDE);
+            let is_in_inner = (15..25).contains(&x) && (15..40).contains(&y);
+            let is_in_strip = (10..40).contains(&x) && (10..12).contains(&y);
+            match (y, is_in_inner, is_in_strip) {
                 (0, ..) => assert_eq!(pixel, 4),
                 (_, true, _) => assert!(matches!(pixel, 1 | 2), "{x} {y}"),
                 (_, _, true) => assert_eq!(pixel, 3),
@@ -296,7 +299,7 @@ mod tests {
                 at: (58, 1),
             });
         });
-        // Третья точка - за краем.
+        // Третья точка картинки попадает за край кадра.
         assert_eq!(&pixels[SIDE + 58..SIDE + 60], [0xaabbcc, 0x102030]);
         assert_eq!(pixels[2 * SIDE], 0x102030);
     }

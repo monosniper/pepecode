@@ -1,5 +1,6 @@
-//! Тексты интерфейса: ключи и выбор языка. Сами фразы - в файле языка (`ru/mod.rs`); второй язык -
-//! второй такой файл с теми же `text` и `phrase`, выбирается строкой `use ... as lang`.
+//! Тексты интерфейса: их ключи и выбор языка. Сами фразы лежат в файле языка (`ru/mod.rs`). Для
+//! второго языка нужен такой же файл с теми же `text` и `phrase`, а выбирается он строкой `use ...
+//! as lang`.
 
 mod phrase;
 mod ru;
@@ -396,17 +397,17 @@ pub const fn t(key: UiText) -> &'static str {
     lang::text(key)
 }
 
-/// Имя действия раскладки.
-pub const fn act(act: crate::keys::KeyAction) -> &'static str {
-    lang::act(act)
+/// Имя действия.
+pub const fn act(action: crate::keys::KeyAction) -> &'static str {
+    lang::act(action)
 }
 
-/// Имя группы действий раскладки.
+/// Имя группы действий.
 pub const fn group(group: crate::keys::Group) -> &'static str {
     lang::group(group)
 }
 
-/// Имя контекста раскладки для пояснений: "в редакторе".
+/// Название места, где действует сочетание, для пояснений, например "в редакторе".
 pub const fn context(context: crate::keys::Context) -> &'static str {
     lang::context(context)
 }

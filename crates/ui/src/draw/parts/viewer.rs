@@ -1,5 +1,5 @@
-//! Вид вкладки не текста: полоса над ним, надпись посреди, картинка с панелью масштаба или
-//! кнопкой проигрывания; места их кнопок. Архив и PDF - в подмодулях.
+//! Просмотр вкладки не с текстом: полоса с именем и кнопками, надпись посередине, картинка с
+//! панелью масштаба или кнопкой проигрывания и места этих кнопок. Архив и PDF - в подмодулях.
 
 pub(crate) mod image;
 
@@ -22,15 +22,15 @@ use crate::{
 pub(crate) mod archive;
 pub(crate) mod pdf;
 
-/// Место вида под нажатием.
+/// Что в просмотре под нажатием.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewerSpot {
-    /// Кнопка проигрывателя на кадре видео.
+    /// Кнопка проигрывания на кадре видео.
     Play,
-    /// Кнопка проигрывателя в полосе над видом.
+    /// Кнопка проигрывателя в полосе над просмотром.
     Player,
     Zoom(ZoomButton),
-    /// Сама картинка: начало перетаскивания.
+    /// Сама картинка: за неё можно тянуть.
     Picture,
     /// Кнопка распаковки архива.
     Unpack,
@@ -39,47 +39,47 @@ pub enum ViewerSpot {
 }
 
 impl Painter<'_> {
-    /// Полоса над видом и сам вид в месте `rect` от верха страницы панели.
+    /// Делит место `rect` от верха страницы панели на полосу и сам просмотр под ней.
     pub fn viewer_parts(&self, rect: PixelRect) -> (PixelRect, PixelRect) {
         let height = self.style.scale.size(VIEW_BAR).min(rect.height);
         let bar = PixelRect { height, ..rect };
-        let pane = PixelRect {
+        let viewer = PixelRect {
             top: rect.top + height,
             height: rect.height - height,
             ..rect
         };
 
-        (bar, pane)
+        (bar, viewer)
     }
 
-    /// Места кнопок полосы `bar` шириной `width`: справа налево от правого поля.
+    /// Места кнопок полосы `bar` шириной `width`. Они расставляются справа налево, от правого поля.
     pub fn bar_button_rects(&self, width: usize, bar: &ViewerBar) -> Vec<Rect> {
         let scale = self.style.scale;
         let height = scale.size(VIEW_BAR);
-        let tall = scale.size(BUTTON);
-        let top = (height as i32 - tall as i32) / 2;
+        let button_height = scale.size(BUTTON);
+        let top = (height as i32 - button_height as i32) / 2;
         let mut right = width as f32 - self.scaled(BAR_RIGHT);
-        let mut places: Vec<_> = (bar.actions.iter().rev())
+        let mut rects: Vec<_> = (bar.actions.iter().rev())
             .map(|&(_, _, label)| {
-                let wide = self.labeled_width(Face::Caption, label);
-                right -= wide;
-                let place = Rect {
+                let button_width = self.labeled_width(Face::Caption, label);
+                right -= button_width;
+                let rect = Rect {
                     left: right,
                     top,
-                    width: wide,
-                    height: tall,
+                    width: button_width,
+                    height: button_height,
                 };
                 right -= self.scaled(BAR_GAP);
-                place
+                rect
             })
             .collect();
-        places.reverse();
+        rects.reverse();
 
-        places
+        rects
     }
 
-    /// Полоса `bar` в месте `(width, height)`: черта снизу, кнопки; под указателем - кнопка
-    /// `hovered`.
+    /// Рисует полосу `bar` размера `(width, height)`: имя, сведения, кнопки и черту снизу;
+    /// `hovered` - номер кнопки под указателем.
     pub fn view_bar(
         &mut self,
         (width, height): (usize, usize),
@@ -87,7 +87,7 @@ impl Painter<'_> {
         hovered: Option<usize>,
     ) {
         let theme = &self.style.theme;
-        let (background, hair, text, dim, muted) = (
+        let (background, border_color, text, dim, muted) = (
             theme.background,
             theme.hair,
             theme.text,
@@ -96,177 +96,192 @@ impl Painter<'_> {
         );
         let scale = self.style.scale;
         self.out.fill((0.0, width as f32), 0, height, background);
-        let line = scale.size(1.0);
-        self.out
-            .fill((0.0, width as f32), (height - line) as i32, line, hair);
-        let places = self.bar_button_rects(width, bar);
+        let border = scale.size(1.0);
+        self.out.fill(
+            (0.0, width as f32),
+            (height - border) as i32,
+            border,
+            border_color,
+        );
+        let button_rects = self.bar_button_rects(width, bar);
         let gap = self.scaled(BAR_GAP);
-        let limit = places.first().map_or(width as f32, |place| place.left) - gap;
+        let text_right = button_rects.first().map_or(width as f32, |rect| rect.left) - gap;
         let mut left = self.scaled(BAR_LEFT);
-        let top = |face: Face| scale.centered(face, 0, height);
-        left += self.write(Face::Strong, bar.name, (left, top(Face::Strong)), text);
-        for fact in bar.details.iter().filter(|fact| !fact.is_empty()) {
-            let dot = self.width(Face::Caption, "·");
-            let wide = self.width(Face::Small, fact);
-            if left + 2.0 * gap + dot + wide > limit {
+        let text_top = |face: Face| scale.centered(face, 0, height);
+        left += self.write(Face::Strong, bar.name, (left, text_top(Face::Strong)), text);
+        for detail in bar.details.iter().filter(|detail| !detail.is_empty()) {
+            let dot_width = self.width(Face::Caption, "·");
+            let detail_width = self.width(Face::Small, detail);
+            if left + 2.0 * gap + dot_width + detail_width > text_right {
                 break;
             }
             left += gap;
-            left += self.write(Face::Caption, "·", (left, top(Face::Caption)), dim);
+            left += self.write(Face::Caption, "·", (left, text_top(Face::Caption)), dim);
             left += gap;
-            left += self.write(Face::Small, fact, (left, top(Face::Small)), muted);
+            left += self.write(Face::Small, detail, (left, text_top(Face::Small)), muted);
         }
         if !bar.aside.is_empty() {
-            let x = limit - self.width(Face::Small, bar.aside);
-            if x > left + gap {
-                self.write(Face::Small, bar.aside, (x, top(Face::Small)), dim);
+            let note_left = text_right - self.width(Face::Small, bar.aside);
+            if note_left > left + gap {
+                self.write(
+                    Face::Small,
+                    bar.aside,
+                    (note_left, text_top(Face::Small)),
+                    dim,
+                );
             }
         }
-        for (at, (place, &(_, sign, label))) in places.iter().zip(bar.actions).enumerate() {
+        for (index, (rect, &(_, icon, label))) in button_rects.iter().zip(bar.actions).enumerate() {
             let ghost = GhostButton {
-                rect: *place,
+                rect: *rect,
                 radius: 4.0,
                 surface: background,
-                hovered: hovered == Some(at),
+                hovered: hovered == Some(index),
                 is_on: false,
                 disabled: false,
             };
-            self.labeled_button((sign, label, Face::Caption), ghost, text);
+            self.labeled_button((icon, label, Face::Caption), ghost, text);
         }
     }
 
-    /// Пилюля сведений `text` в левом верхнем углу вида.
+    /// Рисует плашку сведений `text` в левом верхнем углу просмотра.
     pub fn view_pill(&mut self, text: &str) {
         if !text.is_empty() {
             let scale = self.style.scale;
             let at = (self.scaled(PILL_MARGIN), scale.size(PILL_MARGIN) as i32);
-            let chip = TooltipLabel {
+            let label = TooltipLabel {
                 face: Face::Small,
                 text,
                 hint: "",
             };
-            chip.paint(self.out, self.style, self.fonts, at);
+            label.paint(self.out, self.style, self.fonts, at);
         }
     }
 
-    /// Значок `icon` цвета `tint` посередине фона под ним с левым верхним углом `at`.
-    fn icon_badge(&mut self, (left, top): (f32, i32), (icon, tint): (Icon, u32)) {
+    /// Рисует значок `icon` цвета `color` посередине фона с левым верхним углом (`left`, `top`).
+    fn icon_badge(&mut self, (left, top): (f32, i32), (icon, color): (Icon, u32)) {
         let scale = self.style.scale;
-        let badge = scale.size(BADGE);
-        let edges = (left, left + badge as f32);
+        let badge_side = scale.size(BADGE);
+        let edges = (left, left + badge_side as f32);
         let radius = self.scaled(6.0);
         self.out
-            .round(edges, (top, badge), radius, self.style.theme.hover);
-        let x = left + (badge as f32 - scale.icon(Size::S20)) / 2.0;
-        self.icon(icon, Size::S20, (x, top, badge), tint);
+            .round(edges, (top, badge_side), radius, self.style.theme.hover);
+        let icon_left = left + (badge_side as f32 - scale.icon(Size::S20)) / 2.0;
+        self.icon(icon, Size::S20, (icon_left, top, badge_side), color);
     }
 
-    /// Надпись `notice` посреди места `(width, height)`: значок на фоне, заголовок и пояснение.
+    /// Рисует надпись `notice` посередине места `(width, height)`: значок на фоне, заголовок и
+    /// пояснение.
     pub fn notice(&mut self, (width, height): (usize, usize), notice: &Notice) {
         let (scale, theme) = (self.style.scale, &self.style.theme);
-        let (error, dim, text, muted) = (theme.error, theme.dim, theme.text, theme.muted);
+        let (error_color, dim, text, muted) = (theme.error, theme.dim, theme.text, theme.muted);
         let width = width as f32;
-        let badge = scale.size(BADGE);
-        let title = scale.line(Face::Title);
-        let tall = badge
+        let badge_side = scale.size(BADGE);
+        let title_height = scale.line(Face::Title);
+        let total_height = badge_side
             + scale.size(BADGE_GAP)
-            + title
+            + title_height
             + match notice.detail.is_empty() {
                 true => 0,
                 false => scale.size(DETAIL_GAP) + scale.line(Face::Caption),
             };
-        let mut y = (height as i32 - tall as i32) / 2;
-        let left = (width - badge as f32) / 2.0;
-        let tint = if notice.is_error { error } else { dim };
-        self.icon_badge((left, y), (notice.icon, tint));
-        y += (badge + scale.size(BADGE_GAP)) as i32;
-        let x = ((width - self.width(Face::Title, &notice.title)) / 2.0).max(0.0);
-        self.write(Face::Title, &notice.title, (x, y), text);
+        let mut next_top = (height as i32 - total_height as i32) / 2;
+        let left = (width - badge_side as f32) / 2.0;
+        let icon_color = if notice.is_error { error_color } else { dim };
+        self.icon_badge((left, next_top), (notice.icon, icon_color));
+        next_top += (badge_side + scale.size(BADGE_GAP)) as i32;
+        let text_left = ((width - self.width(Face::Title, &notice.title)) / 2.0).max(0.0);
+        self.write(Face::Title, &notice.title, (text_left, next_top), text);
         if !notice.detail.is_empty() {
-            y += (title + scale.size(DETAIL_GAP)) as i32;
-            let x = ((width - self.width(Face::Caption, &notice.detail)) / 2.0).max(0.0);
-            self.write(Face::Caption, &notice.detail, (x, y), muted);
+            next_top += (title_height + scale.size(DETAIL_GAP)) as i32;
+            let text_left = ((width - self.width(Face::Caption, &notice.detail)) / 2.0).max(0.0);
+            self.write(Face::Caption, &notice.detail, (text_left, next_top), muted);
         }
     }
 }
 
-/// Картинка.
 impl Painter<'_> {
-    /// Середина и радиус кнопки проигрывания в месте `room`.
-    pub fn play_button_circle(&self, room: (usize, usize)) -> ((f32, f32), f32) {
+    /// Центр и радиус кнопки проигрывания в месте размера `size`.
+    pub fn play_button_circle(&self, size: (usize, usize)) -> ((f32, f32), f32) {
         let radius = (self.style.scale.size(PLAY) / 2) as f32;
 
-        ((room.0 as f32 / 2.0, room.1 as f32 / 2.0), radius)
+        ((size.0 as f32 / 2.0, size.1 as f32 / 2.0), radius)
     }
 
-    /// Панель масштаба в месте `room` и места её кнопок по порядку `ZOOM_BUTTONS`: внизу
-    /// посередине.
+    /// Место панели масштаба, которая стоит внизу посередине места `(width, height)`, и места её
+    /// кнопок в порядке `ZOOM_BUTTONS`.
     pub fn zoom_button_rects(
         &self,
         (width, height): (usize, usize),
     ) -> (Rect, [(ZoomButton, Rect); 4]) {
         let scale = self.style.scale;
-        let dock = scale.size(ZOOM_BAR_HEIGHT);
-        let button = scale.size(ZOOM_BAR_BUTTON);
-        let fit = self.labeled_width(Face::Caption, FIT);
+        let bar_height = scale.size(ZOOM_BAR_HEIGHT);
+        let button_side = scale.size(ZOOM_BAR_BUTTON);
+        let fit_width = self.labeled_width(Face::Caption, FIT);
         let gap = self.scaled(ZOOM_BAR_GAP);
-        let widths = [button as f32, self.scaled(PERCENT.0), button as f32, fit];
-        let inner: f32 = widths.iter().sum::<f32>() + 2.0 * gap + self.scaled(RULE);
-        let total = inner + 2.0 * self.scaled(ZOOM_BAR_PAD);
-        let top = height as i32 - (scale.size(ZOOM_BAR_BOTTOM) + dock) as i32;
-        let frame = Rect {
-            left: ((width as f32 - total) / 2.0).round(),
+        let widths = [
+            button_side as f32,
+            self.scaled(PERCENT.0),
+            button_side as f32,
+            fit_width,
+        ];
+        let content_width: f32 = widths.iter().sum::<f32>() + 2.0 * gap + self.scaled(RULE);
+        let bar_width = content_width + 2.0 * self.scaled(ZOOM_BAR_PAD);
+        let top = height as i32 - (scale.size(ZOOM_BAR_BOTTOM) + bar_height) as i32;
+        let bar_rect = Rect {
+            left: ((width as f32 - bar_width) / 2.0).round(),
             top,
-            width: total,
-            height: dock,
+            width: bar_width,
+            height: bar_height,
         };
-        let mut left = frame.left + self.scaled(ZOOM_BAR_PAD);
-        let places = [0, 1, 2, 3].map(|index| {
-            let tall = match index {
+        let mut left = bar_rect.left + self.scaled(ZOOM_BAR_PAD);
+        let button_rects = [0, 1, 2, 3].map(|index| {
+            let button_height = match index {
                 1 => scale.size(PERCENT.1),
-                _ => button,
+                _ => button_side,
             };
             if index == 3 {
                 left += self.scaled(RULE) - gap;
             }
-            let place = Rect {
+            let rect = Rect {
                 left,
-                top: top + (dock as i32 - tall as i32) / 2,
+                top: top + (bar_height as i32 - button_height as i32) / 2,
                 width: widths[index],
-                height: tall,
+                height: button_height,
             };
             left += widths[index] + gap;
-            (ZOOM_BUTTONS[index], place)
+            (ZOOM_BUTTONS[index], rect)
         });
 
-        (frame, places)
+        (bar_rect, button_rects)
     }
 
-    /// Картинка по `shot` в месте `room` с тенью и чертой вокруг, кнопкой проигрывания у кадра
-    /// видео или панелью масштаба; под указателем - `hovered`.
-    pub fn image(&mut self, room: (usize, usize), shot: ImageView, hovered: Option<ViewerSpot>) {
-        if !self.picture(room, shot) {
+    /// Рисует картинку `image` в месте размера `size`: с тенью и линией вокруг, у кадра видео - с
+    /// кнопкой проигрывания, у остальных - с панелью масштаба. `hovered` - что под указателем.
+    pub fn image(&mut self, size: (usize, usize), image: ImageView, hovered: Option<ViewerSpot>) {
+        if !self.paint_picture(size, image) {
             return;
         }
-        match shot.video {
-            true => self.play_button(room, hovered == Some(ViewerSpot::Play)),
-            false => self.draw_zoom_bar(room, shot.zoom.scale, hovered),
+        match image.video {
+            true => self.play_button(size, hovered == Some(ViewerSpot::Play)),
+            false => self.draw_zoom_bar(size, image.zoom.scale, hovered),
         }
     }
 
-    /// SVG в предпросмотре в месте `room`: последняя удачная картинка `shot` с панелью масштаба;
-    /// при ошибке разбора `error` картинка приглушена, поверх - надпись с местом ошибки.
+    /// Рисует в предпросмотре размера `size` последнюю удачную картинку SVG `image` с панелью
+    /// масштаба. Если SVG не разобран (`error`), картинка приглушена, а поверх неё - надпись с
+    /// местом ошибки.
     pub fn svg(
         &mut self,
-        room: (usize, usize),
-        (shot, error): (Option<ImageView>, Option<&str>),
+        size: (usize, usize),
+        (image, error): (Option<ImageView>, Option<&str>),
         hovered: Option<ViewerSpot>,
     ) {
         let theme = self.style.theme;
-        let (width, height) = room;
+        let (width, height) = size;
         self.out.fill((0.0, width as f32), 0, height, theme.inset);
-        let drawn = shot.filter(|&shot| self.picture(room, shot));
-        match (error, drawn) {
+        let painted = image.filter(|&image| self.paint_picture(size, image));
+        match (error, painted) {
             (Some(error), _) => {
                 self.out.push(Item::FillAlpha {
                     edges: (0, width),
@@ -281,68 +296,83 @@ impl Painter<'_> {
                     title: t(UiText::SvgNotParsed).into(),
                     detail: error.into(),
                 };
-                self.notice(room, &notice);
+                self.notice(size, &notice);
             }
-            (None, Some(shot)) => self.draw_zoom_bar(room, shot.zoom.scale, hovered),
+            (None, Some(image)) => self.draw_zoom_bar(size, image.zoom.scale, hovered),
             (None, None) => {}
         }
         // Черта между текстом и предпросмотром.
-        let hair = self.style.scale.ui.max(1.0);
-        self.out.fill((0.0, hair), 0, height, theme.hair);
+        let border = self.style.scale.ui.max(1.0);
+        self.out.fill((0.0, border), 0, height, theme.hair);
     }
 
-    /// Картинка с тенью и чертой; `false` - рисовать некуда или нечего.
-    fn picture(&mut self, room: (usize, usize), shot: ImageView) -> bool {
-        let picture = shot.picture;
+    /// Рисует картинку с тенью и линией вокруг. Возвращает `false`, если рисовать нечего или негде.
+    fn paint_picture(&mut self, area_size: (usize, usize), image: ImageView) -> bool {
+        let picture = image.picture;
         let size = (picture.width, picture.height);
-        if room.0 == 0 || room.1 == 0 || size.0 == 0 || size.1 == 0 {
+        if area_size.0 == 0 || area_size.1 == 0 || size.0 == 0 || size.1 == 0 {
             return false;
         }
-        let zoom = shot.zoom;
+        let zoom = image.zoom;
         self.out.push(Item::ZoomedPicture {
             picture: Arc::clone(picture),
             zoom,
-            frame: shot.frame,
-            room,
+            frame: image.frame,
+            room: area_size,
         });
-        let scale_of = f64::from(zoom.scale);
-        let left = room.0 as f64 / 2.0 - zoom.center.0 * scale_of;
-        let top = room.1 as f64 / 2.0 - zoom.center.1 * scale_of;
-        let (right, bottom) = (
-            left + size.0 as f64 * scale_of,
-            top + size.1 as f64 * scale_of,
-        );
-        // Тень - от видимой части картинки с запасом за край места.
-        let reach = 64.0 * f64::from(self.style.scale.ui);
-        let (from, to) = (left.max(-reach), right.min(room.0 as f64 + reach));
-        let (high, low) = (top.max(-reach), bottom.min(room.1 as f64 + reach));
-        if from < to && high < low {
+        let scale = f64::from(zoom.scale);
+        let left = area_size.0 as f64 / 2.0 - zoom.center.0 * scale;
+        let top = area_size.1 as f64 / 2.0 - zoom.center.1 * scale;
+        let (right, bottom) = (left + size.0 as f64 * scale, top + size.1 as f64 * scale);
+        // Тень считается от видимой части картинки с запасом за краями места.
+        let margin = 64.0 * f64::from(self.style.scale.ui);
+        let (shadow_left, shadow_right) =
+            (left.max(-margin), right.min(area_size.0 as f64 + margin));
+        let (shadow_top, shadow_bottom) =
+            (top.max(-margin), bottom.min(area_size.1 as f64 + margin));
+        if shadow_left < shadow_right && shadow_top < shadow_bottom {
             self.out.push(Item::Shadow {
-                edges: (from as f32, to as f32),
-                top: high.round() as i32,
-                height: (low - high).round() as usize,
+                edges: (shadow_left as f32, shadow_right as f32),
+                top: shadow_top.round() as i32,
+                height: (shadow_bottom - shadow_top).round() as usize,
                 shape: FloatingShape::Page,
             });
         }
-        let hair = self.style.theme.hair;
-        let (l, r) = ((left - 1.0) as f32, (right + 1.0) as f32);
-        self.out.fill((l, r), top as i32 - 1, 1, hair);
-        self.out.fill((l, r), bottom.ceil() as i32, 1, hair);
-        let tall = (bottom.ceil() - top.floor()).max(0.0) as usize;
-        self.out.fill((l, l + 1.0), top as i32, tall, hair);
-        self.out.fill((r - 1.0, r), top as i32, tall, hair);
+        let border_color = self.style.theme.hair;
+        let (border_left, border_right) = ((left - 1.0) as f32, (right + 1.0) as f32);
+        self.out
+            .fill((border_left, border_right), top as i32 - 1, 1, border_color);
+        self.out.fill(
+            (border_left, border_right),
+            bottom.ceil() as i32,
+            1,
+            border_color,
+        );
+        let border_height = (bottom.ceil() - top.floor()).max(0.0) as usize;
+        self.out.fill(
+            (border_left, border_left + 1.0),
+            top as i32,
+            border_height,
+            border_color,
+        );
+        self.out.fill(
+            (border_right - 1.0, border_right),
+            top as i32,
+            border_height,
+            border_color,
+        );
 
         true
     }
 
-    /// Панель масштаба с процентами `zoom` в месте `room`.
-    fn draw_zoom_bar(&mut self, room: (usize, usize), zoom: f32, hovered: Option<ViewerSpot>) {
+    /// Рисует панель масштаба с процентами `zoom` в месте размера `size`.
+    fn draw_zoom_bar(&mut self, size: (usize, usize), zoom: f32, hovered: Option<ViewerSpot>) {
         let theme = &self.style.theme;
         let (raised, dim, text) = (theme.raised, theme.dim, theme.text);
-        let (frame, places) = self.zoom_button_rects(room);
-        self.float(frame, FloatingShape::Popup);
-        // Мельче и крупнее отключены на пределе масштаба.
-        let ghost = |(button, rect), radius| GhostButton {
+        let (bar_rect, button_rects) = self.zoom_button_rects(size);
+        self.float(bar_rect, FloatingShape::Popup);
+        // Кнопки "мельче" и "крупнее" отключены на пределах масштаба.
+        let ghost_button = |(button, rect), radius| GhostButton {
             rect,
             radius,
             surface: raised,
@@ -350,32 +380,41 @@ impl Painter<'_> {
             is_on: false,
             disabled: is_zoom_disabled(button, zoom),
         };
-        let [minus, percent, plus, fit] = places;
-        self.icon_button((Icon::Minus, dim), ghost(minus, 4.0));
-        self.icon_button((Icon::Plus, dim), ghost(plus, 4.0));
-        self.ghost(ghost(percent, 6.0), text);
-        let percent = percent.1;
+        let [minus, percent, plus, fit] = button_rects;
+        self.icon_button((Icon::Minus, dim), ghost_button(minus, 4.0));
+        self.icon_button((Icon::Plus, dim), ghost_button(plus, 4.0));
+        self.ghost(ghost_button(percent, 6.0), text);
+        let percent_rect = percent.1;
         let label = format!("{:.0}%", zoom * 100.0);
-        let x = percent.left + (percent.width - self.width(Face::Mono, &label)) / 2.0;
-        let y = self
+        let text_left =
+            percent_rect.left + (percent_rect.width - self.width(Face::Mono, &label)) / 2.0;
+        let text_top = self
             .style
             .scale
-            .centered(Face::Mono, percent.top, percent.height);
-        self.write(Face::Mono, &label, (x, y), text);
-        let rule = fit.1.left - self.scaled(RULE) / 2.0 - self.scaled(ZOOM_BAR_GAP) / 2.0;
-        let hair = self.raised_hair();
-        let line = self.style.scale.size(1.0) as f32;
-        self.out
-            .fill((rule, rule + line), frame.top, frame.height, hair);
-        self.labeled_button((Icon::Fit, FIT, Face::Caption), ghost(fit, 4.0), text);
+            .centered(Face::Mono, percent_rect.top, percent_rect.height);
+        self.write(Face::Mono, &label, (text_left, text_top), text);
+        let divider_left = fit.1.left - self.scaled(RULE) / 2.0 - self.scaled(ZOOM_BAR_GAP) / 2.0;
+        let border_color = self.raised_hair();
+        let border = self.style.scale.size(1.0) as f32;
+        self.out.fill(
+            (divider_left, divider_left + border),
+            bar_rect.top,
+            bar_rect.height,
+            border_color,
+        );
+        self.labeled_button(
+            (Icon::Fit, FIT, Face::Caption),
+            ghost_button(fit, 4.0),
+            text,
+        );
     }
 
-    /// Кнопка проигрывания посреди места `room`: круг с тенью и треугольник.
-    fn play_button(&mut self, room: (usize, usize), hovered: bool) {
-        let ((x, y), radius) = self.play_button_circle(room);
+    /// Рисует кнопку проигрывания посередине места размера `size`: круг с тенью и треугольник.
+    fn play_button(&mut self, size: (usize, usize), is_hovered: bool) {
+        let ((center_x, center_y), radius) = self.play_button_circle(size);
         let rect = Rect {
-            left: x - radius,
-            top: (y - radius) as i32,
+            left: center_x - radius,
+            top: (center_y - radius) as i32,
             width: 2.0 * radius,
             height: (2.0 * radius) as usize,
         };
@@ -386,22 +425,22 @@ impl Painter<'_> {
             rect,
             radius: radius / self.style.scale.ui,
             surface: raised,
-            hovered,
+            hovered: is_hovered,
             is_on: false,
             disabled: false,
         };
         self.ghost(ghost, text);
-        let side = self.style.scale.icon(Size::S20);
+        let icon_side = self.style.scale.icon(Size::S20);
         self.icon(
             Icon::Play,
             Size::S20,
-            (x - side / 2.0, rect.top, rect.height),
+            (center_x - icon_side / 2.0, rect.top, rect.height),
             text,
         );
     }
 }
 
-/// Кнопка масштаба `button` отключена при масштабе `zoom`.
+/// Отключена ли кнопка масштаба `button` при масштабе `zoom`.
 pub fn is_zoom_disabled(button: ZoomButton, zoom: f32) -> bool {
     match button {
         ZoomButton::Out => zoom <= ZoomState::MIN,
@@ -418,14 +457,14 @@ pub(crate) const BAR_RIGHT: f32 = 6.0;
 pub(crate) const BAR_GAP: f32 = 4.0;
 /// Высота кнопки полосы (`pc-btn-sm`).
 pub(crate) const BUTTON: f32 = 24.0;
-/// Пилюля сведений: отступ от угла просмотра.
+/// Отступ плашки сведений от угла просмотра.
 pub(crate) const PILL_MARGIN: f32 = 12.0;
-/// Надпись посреди просмотра: промежутки до заголовка и до пояснения.
+/// Промежутки надписи посередине просмотра: до заголовка и до пояснения.
 pub(crate) const BADGE_GAP: f32 = 12.0;
 pub(crate) const DETAIL_GAP: f32 = 4.0;
 
-/// Полоса над просмотром: имя файла, сведения через точку, подпись справа и кнопки
-/// (значок и подпись).
+/// Полоса над просмотром: имя файла, сведения через точку, подпись справа и кнопки со значком и
+/// подписью.
 pub struct ViewerBar<'a> {
     pub name: &'a str,
     pub details: &'a [&'a str],
@@ -433,7 +472,7 @@ pub struct ViewerBar<'a> {
     pub actions: &'a [(BarButton, Icon, &'a str)],
 }
 
-/// Надпись посреди просмотра: значок, ошибка ли это, заголовок и пояснение.
+/// Надпись посередине просмотра: значок, ошибка ли это, заголовок и пояснение.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub icon: Icon,

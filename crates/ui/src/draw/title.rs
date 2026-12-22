@@ -1,11 +1,11 @@
-//! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
+//! Заголовок окна: места кнопок проекта и ветки слева и кнопок окна справа. Рамку окна рисует сам
 //! редактор.
 
 use crate::draw::{Face, Size};
 
 /// Высота заголовка (`size-titlebar`).
 const HEIGHT: f32 = 38.0;
-/// Кнопки проекта и ветки: левый край первой, высота, отступы внутри, промежуток между частями
+/// Размеры кнопок проекта и ветки: левый край первой, высота, поля, промежуток между частями кнопки
 /// и между кнопками, сторона значка приложения.
 const LEFT: f32 = 4.0;
 const BUTTON: f32 = 28.0;
@@ -39,20 +39,19 @@ pub fn title_height(scale: f32) -> usize {
     crate::draw::geom::scaled(HEIGHT, scale)
 }
 
-/// Что написано на кнопках проекта и ветки; пустое имя - кнопки нет.
+/// Что написано на кнопках проекта и ветки. Если имя пустое, кнопки нет.
 #[derive(Clone, Copy)]
 pub struct Heading<'a> {
     pub project: &'a str,
     pub branch: &'a str,
-    /// Ветку можно переключить: кнопка ветки нажимается.
+    /// Ветку можно переключить: тогда кнопка ветки нажимается.
     pub checkout: bool,
 }
 
-/// Места кнопок заголовка.
 pub struct TitleBarLayout;
 
 impl TitleBarLayout {
-    /// Сторона значка приложения и промежуток между частями кнопки.
+    /// Сторона значка приложения, промежуток между частями кнопки и её поля.
     pub const ICON: f32 = ICON;
     pub const GAP: f32 = GAP;
     pub const PAD: f32 = PAD;
@@ -60,53 +59,56 @@ impl TitleBarLayout {
 
     /// Верх и высота кнопок проекта и ветки в заголовке высотой `height`.
     pub fn button(height: usize, scale: f32) -> (i32, usize) {
-        let button = crate::draw::geom::scaled(BUTTON, scale);
+        let button_height = crate::draw::geom::scaled(BUTTON, scale);
 
-        ((height as i32 - button as i32) / 2, button)
+        ((height as i32 - button_height as i32) / 2, button_height)
     }
 
     /// Верх и сторона круглых кнопок окна.
     pub fn window_button(height: usize, scale: f32) -> (i32, usize) {
-        let round = crate::draw::geom::scaled(WINDOW_BUTTON_SIZE, scale);
+        let button_side = crate::draw::geom::scaled(WINDOW_BUTTON_SIZE, scale);
 
-        ((height as i32 - round as i32) / 2, round)
+        ((height as i32 - button_side as i32) / 2, button_side)
     }
 
-    /// Середина кнопки окна номер `index` в заголовке шириной `width`.
+    /// Середина кнопки окна номер `index` (слева направо) в заголовке шириной `width`.
     pub fn center(index: usize, width: usize, scale: f32) -> f32 {
         window_center(index, width, scale)
     }
 
-    /// Левый и правый край кнопок проекта и ветки, у отсутствующей они совпадают; `measure` - ширина текста начертанием.
+    /// Левый и правый край кнопок проекта и ветки. Если кнопки нет, её края совпадают. `measure`
+    /// измеряет ширину текста начертанием.
     pub fn button_edges(
         measure: &mut dyn FnMut(Face, &str) -> f32,
         scale: f32,
         heading: Heading,
     ) -> [(f32, f32); 2] {
-        let project = match heading.project {
+        let project_width = match heading.project {
             "" => 0.0,
             name => {
-                let name = measure(Face::Strong, name);
+                let name_width = measure(Face::Strong, name);
                 let chevron = Size::S16.width(scale);
-                (2.0 * PAD + ICON + 2.0 * GAP) * scale + name + chevron
+                (2.0 * PAD + ICON + 2.0 * GAP) * scale + name_width + chevron
             }
         };
-        let branch = match heading.branch {
+        let branch_width = match heading.branch {
             "" => 0.0,
             name => {
-                let name = measure(Face::Body, name);
-                let signs = Size::S16.width(scale) + Size::S16.width(scale);
-                (2.0 * PAD + 2.0 * GAP) * scale + name + signs
+                let name_width = measure(Face::Body, name);
+                let icons_width = Size::S16.width(scale) + Size::S16.width(scale);
+                (2.0 * PAD + 2.0 * GAP) * scale + name_width + icons_width
             }
         };
         let left = LEFT * scale;
-        let second = left + project + GAP * scale;
+        let branch_left = left + project_width + GAP * scale;
 
-        [(left, left + project), (second, second + branch)]
+        [
+            (left, left + project_width),
+            (branch_left, branch_left + branch_width),
+        ]
     }
 }
 
-/// Середина кнопки окна номер `index` слева направо в заголовке шириной `width`.
 fn window_center(index: usize, width: usize, scale: f32) -> f32 {
     width as f32
         - (RIGHT + WINDOW_BUTTON_SIZE / 2.0 + (2 - index) as f32 * WINDOW_BUTTON_STEP) * scale

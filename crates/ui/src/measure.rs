@@ -1,24 +1,26 @@
-//! Строка замера и таблица замеров инструмента замеров (`--measure`, feature `measure`):
-//! "замер - p50/p99 - порог - итог".
+//! Замеры скорости для `--measure` (фича `measure`): исходные данные, пороги и таблица с временем,
+//! порогом и итогом каждого замера.
 
 use std::{path::PathBuf, process::ExitCode, time::Instant};
 
-/// Бюджет кадра при 120 Гц, мс.
+/// Время на кадр при 120 Гц, мс.
 pub const BUDGET: f64 = 8.3;
-/// Включение переноса и смена ширины на 300 тыс. строк, мс: одиночное действие.
+/// Порог на включение переноса и смену ширины в тексте из 300 тыс. строк, мс. Это одиночное
+/// действие, а не кадр.
 pub const WRAP: f64 = 150.0;
-/// Ранжирование файлов на букву, мс: идёт в фоновом потоке.
+/// Порог на упорядочивание файлов после каждой буквы, мс. Оно идёт в фоновом потоке.
 pub const RANK: f64 = 50.0;
-/// Загрузка грамматики и первая подсветка, мс: один раз за запуск, в фоновом потоке.
+/// Порог на загрузку грамматики и первую подсветку, мс. Они идут в фоне один раз за запуск.
 pub const GRAMMAR: f64 = 300.0;
-/// Повторов на замер кадра.
+/// Сколько раз повторяется замер кадра.
 pub const FRAMES: usize = 300;
 
-/// Строка файлов замера кадра.
+/// Строка, из которой состоят файлы замера кадра.
 pub const SAMPLE_LINE: &str = "    let value = compute(index, &mut state); // комментарий к строке";
-/// Набранное в строке дополнения, по 50 раз.
+/// Что набрано в строке в замере дополнения; каждое по 50 раз.
 pub const COMPLETED: [&str; 6] = ["pu", "pub", "publ", "pf", "prf", "re"];
-/// Набор по буквам в строке поиска файла; последние два - без совпадений и с опечаткой.
+/// Что набирается по буквам в замере поиска файла. Для последних двух совпадений нет или в них
+/// опечатка.
 pub const RANKED: [&str; 5] = [
     "AccountService",
     "acsrv",
@@ -27,7 +29,7 @@ pub const RANKED: [&str; 5] = [
     "Acountsrevice",
 ];
 
-/// Файлы языков с грамматиками замера грамматик: имя у языка, известного настройкам.
+/// По файлу каждого языка в замере грамматик: у языка должно быть имя, известное настройкам.
 pub const LANGUAGES: [&str; 26] = [
     "a.php",
     "a.js",
@@ -57,7 +59,7 @@ pub const LANGUAGES: [&str; 26] = [
     "a.twig",
 ];
 
-/// Файлы замера кадра: в 300 тыс. строк, строки шире окна и длинные строки с токенами.
+/// Файлы замера кадра: 300 тыс. обычных строк, строки шире окна, длинные строки с токенами.
 pub fn frame_files() -> [(&'static str, String); 3] {
     [
         ("обычные строки", format!("{SAMPLE_LINE}\n").repeat(300_000)),
@@ -65,7 +67,7 @@ pub fn frame_files() -> [(&'static str, String); 3] {
             "строки шире окна",
             format!("{}\n", SAMPLE_LINE.repeat(30)).repeat(10_000),
         ),
-        // Токены по всей длине: наложение не должно идти по всей строке.
+        // Токены стоят по всей длине строки: наложение цветов не должно проходить её целиком.
         (
             "длинные строки с токенами",
             format!("{}\n", SAMPLE_LINE.repeat(3_000)).repeat(300),
@@ -73,7 +75,7 @@ pub fn frame_files() -> [(&'static str, String); 3] {
     ]
 }
 
-/// Файл замера переноса: 300 тыс. строк, каждая десятая - длинная.
+/// Файл замера переноса: 300 тыс. строк, каждая десятая длинная.
 pub fn wrap_text() -> String {
     let mut text = String::new();
     for index in 0..300_000 {
@@ -87,7 +89,7 @@ pub fn wrap_text() -> String {
     text
 }
 
-/// Класс PHP в `lines` строк: методы с телами.
+/// Класс PHP примерно в `lines` строк: методы с телами.
 pub fn php_class(lines: usize) -> String {
     let mut text = String::from("<?php\n\nclass Service\n{\n");
     for index in 0..lines / 6 {
@@ -101,16 +103,16 @@ pub fn php_class(lines: usize) -> String {
     text
 }
 
-/// По какому значению замер сравнивается с порогом.
+/// Какое из времён замера сравнивается с порогом.
 #[derive(Clone, Copy)]
 pub enum Percentile {
-    /// Медиана: одиночные кадры (страница, прыжок, правка).
+    /// Медиана: для одиночных кадров (страница, прыжок, правка).
     P50,
-    /// 99-й процентиль: кадры подряд (прокрутка), в бюджет должен попасть почти каждый.
+    /// 99-й процентиль: для кадров подряд (прокрутка), где в порог должен попасть почти каждый.
     P99,
 }
 
-/// Строка замера: время в мс, порог и по какому значению судят.
+/// Итог замера: время в мс, порог и какое из времён с ним сравнивается.
 pub struct Measure {
     pub name: String,
     pub p50: f64,
@@ -120,7 +122,7 @@ pub struct Measure {
 }
 
 impl Measure {
-    /// Замер по временам `times` в мс.
+    /// Собирает замер из времён `times` в мс.
     pub fn of(name: String, mut times: Vec<f64>, limit: f64, by: Percentile) -> Self {
         times.sort_by(f64::total_cmp);
         let count = times.len();
@@ -135,30 +137,30 @@ impl Measure {
         }
     }
 
-    /// Время, по которому судят, меньше порога, умноженного на `slack`.
+    /// Укладывается ли время в порог, умноженный на `slack`.
     pub fn fits(&self, slack: f64) -> bool {
-        let judged = match self.by {
+        let compared = match self.by {
             Percentile::P50 => self.p50,
             Percentile::P99 => self.p99,
         };
 
-        judged < self.limit * slack
+        compared < self.limit * slack
     }
 }
 
-/// Время `work` в мс.
+/// Сколько длится `work`, в мс.
 pub fn time(work: impl FnOnce()) -> f64 {
-    let started = Instant::now();
+    let started_at = Instant::now();
     work();
 
-    started.elapsed().as_secs_f64() * 1e3
+    started_at.elapsed().as_secs_f64() * 1e3
 }
 
-/// Группа замеров: имя для `PEPE_MEASURE` и замеры.
+/// Группа замеров: имя для `PEPE_MEASURE` и функция, которая их проводит.
 pub type Group = (&'static str, fn() -> Vec<Measure>);
 
-/// Множитель порогов из `PEPE_MEASURE_SLACK`, по умолчанию 1: на общей машине CI время скачет в
-/// разы, и порог с запасом ловит только провалы на порядок.
+/// Множитель порогов из `PEPE_MEASURE_SLACK`, по умолчанию 1. На общей машине CI время меняется в
+/// разы, поэтому там порог берут с запасом: он ловит только замедление в десятки раз.
 fn slack() -> f64 {
     let Ok(text) = std::env::var("PEPE_MEASURE_SLACK") else {
         return 1.0;
@@ -168,39 +170,40 @@ fn slack() -> f64 {
     slack.expect("PEPE_MEASURE_SLACK - число не меньше 1")
 }
 
-/// Таблица групп `groups`, только названных в `PEPE_MEASURE=frames,live`, если он есть; код
-/// выхода 1 - есть превышение порога.
+/// Проводит замеры групп `groups` и печатает таблицу. Если задана `PEPE_MEASURE=frames,live`,
+/// берутся только названные в ней группы. Код выхода 1 означает, что какой-то порог превышен.
 pub fn run(groups: &[Group]) -> ExitCode {
-    header();
-    let only = std::env::var("PEPE_MEASURE").ok();
-    let wanted =
-        |name: &str| (only.as_deref()).is_none_or(|only| only.split(',').any(|it| it == name));
+    print_header();
+    let chosen_names = std::env::var("PEPE_MEASURE").ok();
+    let is_chosen = |name: &str| {
+        (chosen_names.as_deref())
+            .is_none_or(|chosen_names| chosen_names.split(',').any(|chosen| chosen == name))
+    };
     let slack = slack();
-    let mut fits = true;
-    for (_, rows) in groups.iter().filter(|(name, _)| wanted(name)) {
-        fits &= print(rows(), slack);
+    let mut is_within_limits = true;
+    for (_, run_measures) in groups.iter().filter(|(name, _)| is_chosen(name)) {
+        is_within_limits &= print_within_limits(run_measures(), slack);
     }
 
-    if fits {
+    if is_within_limits {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
 }
 
-/// Шапка таблицы.
-fn header() {
+fn print_header() {
     println!(
         "{:<52} {:>9} {:>9} {:>11}  итог",
         "замер", "p50, мс", "p99, мс", "порог, мс"
     );
 }
 
-/// Строки замеров `rows` в таблицу; `true` - все в пороге, умноженном на `slack`.
-fn print(rows: Vec<Measure>, slack: f64) -> bool {
-    let mut fits = true;
+/// Печатает строки замеров `rows` и возвращает, уложились ли все в порог, умноженный на `slack`.
+fn print_within_limits(rows: Vec<Measure>, slack: f64) -> bool {
+    let mut is_within_limits = true;
     for row in rows {
-        let (by, fit) = (
+        let (percentile, fits) = (
             if matches!(row.by, Percentile::P50) {
                 "p50"
             } else {
@@ -208,40 +211,40 @@ fn print(rows: Vec<Measure>, slack: f64) -> bool {
             },
             row.fits(slack),
         );
-        let verdict = if fit { "ок" } else { "превышение" };
-        let limit = format!("{by} < {:.2}", row.limit * slack);
+        let verdict = if fits { "ок" } else { "превышение" };
+        let limit = format!("{percentile} < {:.2}", row.limit * slack);
         println!(
             "{:<52} {:>9.2} {:>9.2} {limit:>11}  {verdict}",
             row.name, row.p50, row.p99
         );
-        fits &= fit;
+        is_within_limits &= fits;
     }
 
-    fits
+    is_within_limits
 }
 
-/// Запуск до первого кадра с текстом, мс: порог - p99 замера (`pepe --measure`, окно без дисплея)
-/// с запасом 10%.
+/// Порог запуска до первого кадра с текстом, мс. Этот и следующие два порога - p99 замера (`pepe
+/// --measure`, окно без дисплея) с запасом 10%.
 pub const LAUNCH: f64 = 50.3;
-/// Кадр прокрутки колесом с плавной прокруткой, мс: так же.
+/// Порог кадра плавной прокрутки колесом, мс.
 pub const SCROLL: f64 = 7.45;
-/// Нажатие буквы и кадр, мс: так же.
+/// Порог нажатия буквы вместе с кадром, мс.
 pub const TYPING: f64 = 24.85;
 
-/// Движение указателя с экраном настроек за шапку и кадр, мс, окно 1920x1013: худший p99 разделов
-/// с запасом 10%.
+/// Порог движения указателя, которым экран настроек тянут за шапку, вместе с кадром, мс, в окне
+/// 1920x1013. Это худший p99 среди разделов с запасом 10%.
 pub const SETTINGS_DRAG: f64 = 6.46;
-/// То же в окне 3840x2026 при масштабе 2.
+/// Тот же порог в окне 3840x2026 при масштабе 2.
 pub const SETTINGS_DRAG_X2: f64 = 20.1;
 
-/// Начальное состояние замера окном без дисплея: проект во временном каталоге, файл, окно,
-/// точка над текстом и клавиши до середины текста.
+/// Исходное состояние замера окном без дисплея: проект во временном каталоге, файл, окно, точка над
+/// текстом и клавиши, которые приводят к середине текста.
 pub struct Sample {
     pub root: PathBuf,
-    /// Каталог состояния: свой, не пользователя.
+    /// Каталог состояния: свой у замера, а не каталог пользователя.
     pub state: PathBuf,
     pub file: PathBuf,
-    /// Окно, точки.
+    /// Размер окна в точках.
     pub size: (usize, usize),
     /// Точка над текстом.
     pub over: (f64, f64),
@@ -251,7 +254,7 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// Проект `name` с файлом `file` с текстом `text`; порог - `limit`.
+    /// Готовит проект `name` с файлом `file`, в котором текст `text`. `limit` - порог замера.
     fn new(name: &str, file: &str, text: &str, limit: f64) -> Self {
         let (root, state) = create_project(name, &[(file, text)]);
         let file = root.join(file);
@@ -267,17 +270,20 @@ impl Sample {
         }
     }
 
-    /// Строка замера сценария по временам `times`.
+    /// Собирает замер сценария из времён `times`.
     pub fn measure(&self, name: &str, times: Vec<f64>, by: Percentile) -> Measure {
         Measure::of(name.into(), times, self.limit, by)
     }
 }
 
-/// Каталог замера `name` во временном каталоге с файлами `files` (имя, текст): проект и
-/// каталог состояния.
+/// Создаёт во временном каталоге проект `name` с файлами `files` (имя, текст) и каталог состояния.
+/// Возвращает пути обоих.
 pub fn create_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
-    let place = std::env::temp_dir().join(format!("pepe-measure-{}", std::process::id()));
-    let (root, state) = (place.join(name), place.join(format!("{name}-state")));
+    let temp_root = std::env::temp_dir().join(format!("pepe-measure-{}", std::process::id()));
+    let (root, state) = (
+        temp_root.join(name),
+        temp_root.join(format!("{name}-state")),
+    );
     std::fs::create_dir_all(&root).expect("каталог замера");
     std::fs::create_dir_all(&state).expect("каталог замера");
     let root = root.canonicalize().expect("каталог замера");
@@ -288,15 +294,16 @@ pub fn create_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) 
     (root, state)
 }
 
-/// Текст замеров на Rust: разбор строк кода `pepe-lib`.
+/// Текст на Rust для замеров: разбор строк кода из `pepe-lib`.
 pub const RUST: &str = include_str!("../../lib/src/lang/syntax/mod.rs");
 
-/// Запуск: файл Rust в 900 строк.
+/// Замер запуска: файл Rust в 900 строк.
 pub fn launch() -> Sample {
     Sample::new("launch", "main.rs", RUST, LAUNCH)
 }
 
-/// Дополнение: класс PHP в 50 тыс. строк (`PEPE_COMPLETE_FILE` - свой файл), порог - кадр.
+/// Замер дополнения: класс PHP в 50 тыс. строк или свой файл из `PEPE_COMPLETE_FILE`. Порог - время
+/// кадра.
 pub fn completion() -> Sample {
     let text = match std::env::var("PEPE_COMPLETE_FILE") {
         Ok(file) => std::fs::read_to_string(file).expect("PEPE_COMPLETE_FILE"),
@@ -306,10 +313,10 @@ pub fn completion() -> Sample {
     Sample::new("completion", "complete.php", &text, BUDGET)
 }
 
-/// Клавиши перед каждым набранным в строке дополнения: с новой строки за нынешней.
+/// Клавиши перед каждым набором в замере дополнения: они открывают новую строку за нынешней.
 pub const NEW_LINE: [&str; 3] = ["Esc", "End", "Enter"];
 
-/// Прокрутка и набор: файл Rust в 21 тыс. строк, под порогом подсветки.
+/// Замер прокрутки или набора: файл Rust в 21 тыс. строк, ещё не слишком большой для подсветки.
 pub fn scroll(typing: bool) -> Sample {
     let limit = if typing { TYPING } else { SCROLL };
 

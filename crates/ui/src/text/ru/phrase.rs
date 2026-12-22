@@ -29,7 +29,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "… {hidden} {}",
             plural(hidden, ["строка", "строки", "строк"])
         ),
-        Phrase::Count(counted, count) => write!(f, "{count} {}", plural(count, forms(counted))),
+        Phrase::Count(noun, count) => write!(f, "{count} {}", plural(count, forms(noun))),
         Phrase::OfTotalHidden { at, total, hidden } => {
             write!(f, "{at} из {total} · скрыто {hidden}")
         }
@@ -240,16 +240,16 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             implementation,
             usages,
         } => {
-            let key = |key: &dyn std::fmt::Display| match key.to_string() {
+            let in_brackets = |key: &dyn std::fmt::Display| match key.to_string() {
                 key if key.is_empty() => key,
                 key => format!(" ({key})"),
             };
             write!(
                 f,
                 "Сервер даёт переход к определению{}, к реализации{} и использования{}.",
-                key(definition),
-                key(implementation),
-                key(usages)
+                in_brackets(definition),
+                in_brackets(implementation),
+                in_brackets(usages)
             )
         }
         Phrase::NothingToPaste { copy, cut } => match (copy.to_string(), cut.to_string()) {
@@ -419,9 +419,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
     }
 }
 
-/// Формы слова для 1, для 2-4 и для 5.
-const fn forms(counted: CountNoun) -> [&'static str; 3] {
-    match counted {
+/// Формы слова для чисел 1, 2-4 и от 5.
+const fn forms(noun: CountNoun) -> [&'static str; 3] {
+    match noun {
         CountNoun::Files => ["файл", "файла", "файлов"],
         CountNoun::Frames => ["кадр", "кадра", "кадров"],
         CountNoun::Pages => ["страница", "страницы", "страниц"],

@@ -1,4 +1,4 @@
-//! Стартовый экран: значок и имя, кнопка "Открыть папку", недавние проекты строками.
+//! Стартовый экран: значок и имя редактора, кнопка "Открыть папку" и список недавних проектов.
 
 use std::path::PathBuf;
 
@@ -17,31 +17,31 @@ use crate::{
     text::{Phrase, UiText, t},
 };
 
-/// Место на стартовом экране.
+/// Что на стартовом экране под указателем.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WelcomeSpot {
     /// Кнопка "Открыть папку".
     Open,
     /// Строка недавнего проекта.
     Recent(usize),
-    /// Крестик строки: убрать из недавних.
+    /// Крестик строки: убирает проект из недавних.
     Forget(usize),
 }
 
-/// Места частей стартового экрана от угла его области.
+/// Раскладка стартового экрана. Места отсчитываются от угла его области.
 pub struct WelcomeLayout {
     /// Левый край текста колонки и верх экрана.
     origin: (f32, f32),
     button: Rect,
-    /// Подложки строк недавних, сколько их видно.
+    /// Подложки тех строк недавних проектов, которые помещаются.
     rows: Vec<Rect>,
-    /// Края подложек строк.
+    /// Левый и правый край подложек строк.
     edges: (f32, f32),
 }
 
 impl WelcomeLayout {
-    /// В области `rect` с `recent` недавними проектами.
-    pub fn new(painter: &Painter, rect: PixelRect, recent: usize) -> Self {
+    /// Раскладывает экран в области `rect`, если недавних проектов `recent_count`.
+    pub fn new(painter: &Painter, rect: PixelRect, recent_count: usize) -> Self {
         let scale = painter.style.scale.ui;
         let (left, top) = origin(rect.width, scale);
         let width = painter.solid_width(BUTTON, (Some(Icon::Folder), OPEN, Some(OPEN_KEY)));
@@ -51,17 +51,17 @@ impl WelcomeLayout {
             width,
             height: painter.style.scale.size(BUTTON),
         };
-        let row = painter.style.scale.size(ROW);
+        let row_height = painter.style.scale.size(ROW);
         let edges = (
             left - 8.0 * scale,
             left - 8.0 * scale + (COLUMN - 32.0) * scale,
         );
-        let rows = (0..recent.min(welcome_fit(rect.height, scale)))
+        let rows = (0..recent_count.min(welcome_fit(rect.height, scale)))
             .map(|index| Rect {
                 left: edges.0,
-                top: (top + ROWS_TOP * scale) as i32 + (index * row) as i32,
+                top: (top + ROWS_TOP * scale) as i32 + (index * row_height) as i32,
                 width: edges.1 - edges.0,
-                height: row,
+                height: row_height,
             })
             .collect();
 
@@ -73,17 +73,16 @@ impl WelcomeLayout {
         }
     }
 
-    /// Сколько недавних видно.
+    /// Сколько недавних проектов помещается на экране.
     pub fn fit(&self) -> usize {
         self.rows.len()
     }
 
     /// Место крестика строки `row`.
-    fn cross(&self, painter: &Painter, row: Rect) -> Rect {
+    fn forget_button(&self, painter: &Painter, row: Rect) -> Rect {
         painter.row_button_at(row, self.edges.1 - 12.0 * painter.style.scale.ui)
     }
 
-    /// Что под точкой области.
     pub fn under(&self, painter: &Painter, at: (f64, f64)) -> Option<WelcomeSpot> {
         if self.button.contains(at) {
             return Some(WelcomeSpot::Open);
@@ -93,14 +92,14 @@ impl WelcomeLayout {
             .iter()
             .enumerate()
             .find(|(_, row)| row.contains(at))?;
-        match self.cross(painter, *row).contains(at) {
+        match self.forget_button(painter, *row).contains(at) {
             true => Some(WelcomeSpot::Forget(index)),
             false => Some(WelcomeSpot::Recent(index)),
         }
     }
 
-    /// Недавние `recent` (путь и подпись), выбрана строка `selected` (ноль - кнопка), под
-    /// указателем `hovered_spot`; `logo` - значок приложения.
+    /// Рисует стартовый экран. `recent` - недавние проекты (путь и подпись), `selected` - выбранная
+    /// строка (ноль - кнопка), `hovered_spot` - что под указателем, `logo` - значок приложения.
     pub fn paint(
         &self,
         painter: &mut Painter,
@@ -148,46 +147,47 @@ impl WelcomeLayout {
         let hint_top = heading_top + (2.0 * scale) as i32;
         painter.write(Face::Caption, &hint, (hint_left, hint_top), theme.dim);
         for (index, (rect, (path, label))) in self.rows.iter().zip(recent).enumerate() {
-            let mark = match selected == index + 1 {
+            let row_state = match selected == index + 1 {
                 true => RowState::Selected,
                 false => RowState::Plain,
             };
-            let hovered = hovered_spot == Some(WelcomeSpot::Recent(index));
-            let crossed = hovered_spot == Some(WelcomeSpot::Forget(index));
-            let ink = painter.row(RowBackground {
+            let is_hovered = hovered_spot == Some(WelcomeSpot::Recent(index));
+            let is_forget_hovered = hovered_spot == Some(WelcomeSpot::Forget(index));
+            let row_colors = painter.row(RowBackground {
                 rect: *rect,
-                mark,
-                hovered,
+                mark: row_state,
+                hovered: is_hovered,
                 surface: Surface::Background,
             });
-            if mark == RowState::Selected || hovered || crossed {
-                let cross = self.cross(painter, *rect);
-                painter.row_button(Icon::X, cross, (ink.fill, crossed));
+            if row_state == RowState::Selected || is_hovered || is_forget_hovered {
+                let forget_button = self.forget_button(painter, *rect);
+                painter.row_button(Icon::X, forget_button, (row_colors.fill, is_forget_hovered));
             }
             let name = path
                 .file_name()
                 .map_or_else(|| label.clone(), |name| name.to_string_lossy().into_owned());
-            let room = self.edges.1 - self.edges.0 - (16.0 + ROW_BUTTON_ROOM) * scale;
-            let y = rect.top;
+            let max_width = self.edges.1 - self.edges.0 - (16.0 + ROW_BUTTON_ROOM) * scale;
+            let row_top = rect.top;
             let name = painter
                 .fonts
-                .fit(Face::Strong, &name, room, painter.style.scale);
+                .fit(Face::Strong, &name, max_width, painter.style.scale);
             painter
                 .out
-                .text(&name, (left, y + (7.0 * scale) as i32), theme.text);
+                .text(&name, (left, row_top + (7.0 * scale) as i32), theme.text);
             let label = painter
                 .fonts
-                .fit(Face::Small, label, room, painter.style.scale);
-            painter
-                .out
-                .text(&label, (left, y + (29.0 * scale) as i32), ink.faint);
+                .fit(Face::Small, label, max_width, painter.style.scale);
+            painter.out.text(
+                &label,
+                (left, row_top + (29.0 * scale) as i32),
+                row_colors.faint,
+            );
         }
     }
 }
 
-/// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, значок 88, кнопка
-/// 32 через 116 от верха, заголовок списка через 184, строки 52 через 218 (поиска проекта
-/// нет), поле снизу 24.
+/// Размеры экрана при масштабе 1: колонка 680 с полями 24, отступ сверху 48, значок 88, кнопка 32
+/// на 116 от верха, заголовок списка на 184, строки 52 на 218, поле снизу 24.
 pub(crate) const COLUMN: f32 = 680.0;
 pub(crate) const SIDE: f32 = 24.0;
 pub(crate) const TOP: f32 = 48.0;
@@ -201,14 +201,14 @@ pub(crate) const BOTTOM: f32 = 24.0;
 pub(crate) const OPEN: &str = t(UiText::OpenFolder);
 pub(crate) const OPEN_KEY: KeyAction = KeyAction::ProjectOpen;
 
-/// Пустой редактор при масштабе 1: значок 56, промежутки между значком, заголовком и сочетаниями
-/// 16, строки сочетаний 18 через 8, колонки через 24.
+/// Размеры пустого редактора при масштабе 1: значок 56, промежутки между значком, заголовком и
+/// сочетаниями 16, строки сочетаний 18 через 8, колонки через 24.
 pub(crate) const QUIET_LOGO: f32 = 56.0;
 pub(crate) const EMPTY_GAP: f32 = 16.0;
 pub(crate) const KEY_ROW: f32 = 18.0;
 pub(crate) const KEY_ROW_GAP: f32 = 8.0;
 pub(crate) const KEY_COLUMN_GAP: f32 = 24.0;
-/// Сочетания пустого редактора по порядку: пункт, подпись и клавиши.
+/// Строки пустого редактора по порядку: пункт, подпись и действие, сочетание которого показано.
 pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, KeyAction); 2] = [
     (EmptyItem::File, t(UiText::FindFile), KeyAction::FindFile),
     (
@@ -218,7 +218,7 @@ pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, KeyAction); 2] = [
     ),
 ];
 
-/// Левый край текста колонки и верх экрана в области шириной `width`.
+/// Левый край текста колонки и верх экрана, если ширина области - `width`.
 pub(crate) fn origin(width: usize, scale: f32) -> (f32, f32) {
     let column = (COLUMN * scale).min(width as f32);
 
@@ -227,9 +227,9 @@ pub(crate) fn origin(width: usize, scale: f32) -> (f32, f32) {
 
 /// Сколько недавних проектов помещается в области высотой `height`.
 pub fn welcome_fit(height: usize, scale: f32) -> usize {
-    let room = height as f32 - (TOP + ROWS_TOP + BOTTOM) * scale;
+    let list_height = height as f32 - (TOP + ROWS_TOP + BOTTOM) * scale;
 
-    (room / (ROW * scale)).max(0.0) as usize
+    (list_height / (ROW * scale)).max(0.0) as usize
 }
 
 #[cfg(test)]
@@ -250,26 +250,32 @@ mod tests {
             width: 1150,
             height: 600,
         };
-        let place = WelcomeLayout::new(&painter, rect, 7);
-        assert_eq!(place.fit(), 5);
+        let layout = WelcomeLayout::new(&painter, rect, 7);
+        assert_eq!(layout.fit(), 5);
         let (left, top) = origin(rect.width, 1.0);
-        let at = |x: f32, y: f32| place.under(&painter, (f64::from(x), f64::from(y)));
+        let spot_at = |x: f32, y: f32| layout.under(&painter, (f64::from(x), f64::from(y)));
         assert_eq!(
-            at(left + 10.0, top + BUTTON_TOP + 10.0),
+            spot_at(left + 10.0, top + BUTTON_TOP + 10.0),
             Some(WelcomeSpot::Open)
         );
-        assert_eq!(at(left + 600.0, top + BUTTON_TOP + 10.0), None);
+        assert_eq!(spot_at(left + 600.0, top + BUTTON_TOP + 10.0), None);
         assert_eq!(
-            at(left + 10.0, top + ROWS_TOP + 5.0),
+            spot_at(left + 10.0, top + ROWS_TOP + 5.0),
             Some(WelcomeSpot::Recent(0))
         );
         assert_eq!(
-            at(left + 300.0, top + ROWS_TOP + ROW + 5.0),
+            spot_at(left + 300.0, top + ROWS_TOP + ROW + 5.0),
             Some(WelcomeSpot::Recent(1))
         );
-        assert_eq!(at(left + 10.0, top + ROWS_TOP + 5.0 * ROW + 5.0), None);
-        let cross = place.cross(&painter, place.rows[1]);
-        let middle = (cross.left + cross.width / 2.0, cross.top as f32 + 5.0);
-        assert_eq!(at(middle.0, middle.1), Some(WelcomeSpot::Forget(1)));
+        assert_eq!(spot_at(left + 10.0, top + ROWS_TOP + 5.0 * ROW + 5.0), None);
+        let forget_button = layout.forget_button(&painter, layout.rows[1]);
+        let button_center = (
+            forget_button.left + forget_button.width / 2.0,
+            forget_button.top as f32 + 5.0,
+        );
+        assert_eq!(
+            spot_at(button_center.0, button_center.1),
+            Some(WelcomeSpot::Forget(1))
+        );
     }
 }

@@ -168,7 +168,8 @@ impl Document {
             let BlockKind::Image(image) = &self.blocks[block].kind else {
                 continue;
             };
-            let remote_url = (image.raster.is_none() && image.remote()).then(|| image.src.clone());
+            let remote_url =
+                (image.raster.is_none() && image.is_remote()).then(|| image.src.clone());
             if let Some(url) = image.link.clone().or(remote_url)
                 && contains_point(left, right - left, top, height)
             {
