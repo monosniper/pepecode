@@ -3,11 +3,11 @@
 
 use std::{path::Path, sync::Arc};
 
-use pepe_lib::lang::syntax::parse;
+use pepe_lib::{config::settings, lang::syntax::parse};
 use pepe_ui::{draw::TextDecorations, syntax::FileHighlight};
 
 use super::{
-    harness::{Harness, in_both_orders},
+    harness::{HEIGHT, Harness, WIDTH, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
@@ -75,6 +75,26 @@ fn work_without_parses(h: &mut Harness) -> Vec<RunnableWork> {
         let finished = run_works(h, rest);
         h.finish(finished);
     }
+}
+
+/// Цвет вида подсветки есть только в теме, а не в списке рисования: кадр всё равно меняется.
+#[test]
+fn new_colour_of_a_syntax_kind_repaints_the_text() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        let frame = |h: &mut Harness| {
+            let size = (WIDTH as usize, HEIGHT as usize);
+            let mut pixels = vec![0; size.0 * size.1];
+            h.exec.raster(&mut pixels, size);
+
+            pixels
+        };
+        h.open("a.rs", false);
+        let old_frame = frame(h);
+        let (settings, problems) = settings::parse("color.keyword.function = #ff0000\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        h.exec.send(ConfigMsg::Settings(Box::new(settings)));
+        assert!(frame(h) != old_frame);
+    });
 }
 
 #[test]
