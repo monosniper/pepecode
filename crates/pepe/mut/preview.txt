@@ -7,7 +7,7 @@
 
 # preview.20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
 @ preview/mod.rs
-             text_preview.revision = Some(revision);
+             self.update_wide_scrolls(&path, cx);
          }
 -        self.request_parse(cx);
      }
@@ -101,3 +101,122 @@
 +            let Some(text_preview) = self.text_previews.get_mut(&path, cx) else {
 +                return self.request_parse(cx);
 +            };
+
+# preview.wide.01 колесо вбок над широким блоком достаётся тексту
+@ preview/pointer.rs
+-            let wheel = match is_markdown && !changes_code_size {
++            let wheel = match is_markdown && changes_code_size {
+
+# preview.wide.02 колесо вбок над узким блоком достаётся тексту
+@ preview/pointer.rs
+-        vertical_input.map(|_| (vertical_delta, wheel.1))
++        vertical_input.map_or(Some(wheel), |_| Some((vertical_delta, wheel.1)))
+
+# preview.wide.03 Shift над предпросмотром не действует
+@ preview/pointer.rs
+-        let is_sideways = views.are_modifiers_held(Gesture::Sideways.mods());
++        let is_sideways = views.are_modifiers_held(Gesture::CodeSize.mods());
+
+# preview.wide.04 движение вниз над документом тексту не достаётся
+@ preview/pointer.rs
+-        vertical_input.map(|_| (vertical_delta, wheel.1))
++        vertical_input.and(None).map(|(): ()| (vertical_delta, wheel.1))
+
+# preview.wide.05 сдвигается первый широкий блок, а не тот, что под указателем
+@ preview/pointer.rs
+-        let wide_block = layout.as_ref().and_then(|layout| layout.wide_block_at(at));
++        let wide_block = layout.as_ref().and_then(|layout| layout.wide_block_at(at).and(layout.document.wide_blocks().first()));
+
+# preview.wide.06 сдвиг без предела
+@ preview/wide.rs
+             position: it.left,
+-            max: wide_block.max_shift() as f64,
++            max: f64::INFINITY,
+
+# preview.wide.07 нарисованный сдвиг не плавный
+@ preview/wide.rs
+-            .map_or(0.0, |it| it.scroll.drawn(it.left, now))
++            .map_or(0.0, |it| it.scroll.drawn(it.left, now + std::time::Duration::from_secs(9)))
+
+# preview.wide.08 после правки сдвиги остаются у прежних номеров
+@ preview/mod.rs
+-                text_preview.wide_scrolls.follow_edit(old, new);
++                let _ = (old, new);
+
+# preview.wide.09 сдвиг исчезнувшего блока остаётся
+@ preview/wide.rs
+-            new_block.is_some()
++            true
+
+# preview.wide.10 после правки сдвиг не возвращается в предел
+@ preview/mod.rs
+-            self.update_wide_scrolls(&path, cx);
+         }
+         self.request_parse(cx);
+
+# preview.wide.11 смена ширины сдвигов не меняет
+@ preview/mod.rs
+                 if let AreaId::Preview(path) = &area.area {
+-                    self.update_wide_scrolls(path, cx);
++                    let _ = path;
+
+# preview.wide.12 сдвиг блока, который стал помещаться, помнится
+@ preview/wide.rs
+             let Some(wide_block) = wide_blocks.find(|wide| wide.first_block() == it.block) else {
+-                return false;
++                return true;
+
+# preview.wide.13 скрытый блок движется дальше
+@ preview/pointer.rs
+-            None => text_preview.wide_scrolls.hide(now),
++            None => {}
+
+# preview.wide.14 сброс после паники не прерывает движение блока
+@ preview/mod.rs
+-                text_preview.wide_scrolls.hide(cx.now);
+
+# preview.wide.15 полоса блока не гаснет: следующий кадр не назначен
+@ preview/mod.rs
+-            .filter_map(|(_, text_preview)| text_preview.wide_scrolls.next_redraw(now))
++            .filter_map(|(_, text_preview)| text_preview.wide_scrolls.next_redraw(now).filter(|it| it.1))
+
+# preview.wide.16 полоса блока под указателем не показывается
+@ preview/wide.rs
+-        self.get_or_add(block).scroll.hover_bar(true, now);
++        self.get_or_add(block).scroll.hover_bar(false, now - std::time::Duration::from_secs(9));
+
+# preview.wide.17 полосу блока не взять мышью
+@ preview/paint.rs
+-                    && wide_scrolls.thumb(wide_block, scale, now).is_some()
++                    && wide_scrolls.thumb(wide_block, scale, now).is_none()
+
+# preview.wide.18 отпущенный ползунок блока тянется дальше
+@ preview/mod.rs
+-                    text_preview.wide_scrolls.release_bar();
+
+# preview.wide.19 нажатие на полосу блока забирает клавиши у текста
+@ preview/paint.rs
+-                    keeps_focus: true,
++                    keeps_focus: false,
+
+# preview.wide.20 ползунок блока тянется по номеру, взятому при нажатии
+@ preview/pointer.rs
+-            HitSpot::Preview(PreviewSpot::Scrollbar(_)) => {
++            HitSpot::Preview(PreviewSpot::Scrollbar(pressed_block)) => {
+@ preview/pointer.rs
+-                if let Some(block) = held_bar {
++                if let Some(block) = held_bar.map(|_| pressed_block) {
+
+# preview.wide.21 полоса блока лежит поперёк
+@ preview/paint.rs
+-        let axis = ScrollbarAxis::Horizontal;
++        let axis = ScrollbarAxis::Vertical;
+
+# preview.wide.22 сдвиг не доходит до документа
+@ preview/paint.rs
+-    document.shift_wide_blocks(|block| text_preview.wide_scrolls.drawn(block, now).round() as f32);
+
+# preview.wide.23 колесо с Ctrl над широким блоком сдвигает его, а не меняет размер кода
+@ preview/pointer.rs
+-            let wheel = match is_markdown && !changes_code_size {
++            let wheel = match is_markdown && (!changes_code_size || true) {

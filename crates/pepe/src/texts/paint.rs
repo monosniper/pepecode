@@ -27,7 +27,7 @@ use crate::{
     exec::{ViewReader, input::HitSpot},
     widget::{
         scroll::ScrollbarGeometry,
-        scrollbar::{self, ScrollbarMark},
+        scrollbar::{self, ScrollbarAxis, ScrollbarMark},
     },
 };
 
@@ -134,7 +134,7 @@ impl TextPainter<'_> {
             rows: editor.rows(),
         };
         if let Some(thumb) = scrollbar.thumb(self.layout.top).filter(|_| alpha > 0) {
-            scrollbar::paint(out, style, size, thumb, alpha);
+            scrollbar::paint(out, style, ScrollbarAxis::Vertical, size, thumb, alpha);
         }
         let mut paint_mark = |line, kind| {
             scrollbar::mark(out, style, size, (editor.row_of(line), editor.rows()), kind);

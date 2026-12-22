@@ -102,6 +102,11 @@ impl Document {
         let is_above = |line: &Line| line.top + line.height <= y;
         let index = (self.lines.partition_point(is_above)).min(self.lines.len().checked_sub(1)?);
         let line = &self.lines[index];
+        // У сдвинутого вбок блока точка за его краем указывает на ближний видимый символ.
+        let x = match self.wide_block_of(line.block) {
+            Some(wide_block) => wide_block.content_x(x),
+            None => x,
+        };
         let mut run_start = 0;
         for run in line.runs.iter().filter(|run| !run.is_list_marker) {
             let laid_run = painter.fonts.lay(run.face, &run.text, painter.style.scale);
@@ -132,12 +137,18 @@ impl Document {
     pub fn hit_at(&self, (x, y): (f32, f32), scroll_top: f32, painter: &Painter) -> DocumentSpot {
         let scale = painter.style.scale.ui;
         let y_at = |top: f32| (top - scroll_top).round();
-        let contains_point = |left: f32, width: f32, top: f32, height: f32| {
+        let contains = |x: f32, left: f32, width: f32, top: f32, height: f32| {
             let top = y_at(top);
             left <= x && x < left + width && top <= y && y < top + height.round()
         };
         let mut has_text = false;
         for line in &self.lines {
+            let line_x = match self.wide_block_of(line.block) {
+                Some(wide_block) if !wide_block.shows_x(x) => continue,
+                Some(wide_block) => wide_block.content_x(x),
+                None => x,
+            };
+            let contains_point = |left, width| contains(line_x, left, width, line.top, line.height);
             let mut edges = None::<(f32, f32)>;
             for run in &line.runs {
                 let laid_run = painter.fonts.lay(run.face, &run.text, painter.style.scale);
@@ -146,7 +157,7 @@ impl Document {
                     left += CODE_PAD * scale;
                 }
                 if let Some(url) = &run.url
-                    && contains_point(left, laid_run.width(), line.top, line.height)
+                    && contains_point(left, laid_run.width())
                 {
                     return DocumentSpot::Link(url.clone());
                 }
@@ -156,7 +167,7 @@ impl Document {
                 }
             }
             if let Some((start, end)) = edges {
-                has_text |= contains_point(start, end - start, line.top, line.height);
+                has_text |= contains_point(start, end - start);
             }
         }
         for &(decoration, left, right, top, height) in &self.decorations {
@@ -171,7 +182,7 @@ impl Document {
             let remote_url =
                 (image.raster.is_none() && image.is_remote()).then(|| image.src.clone());
             if let Some(url) = image.link.clone().or(remote_url)
-                && contains_point(left, right - left, top, height)
+                && contains(x, left, right - left, top, height)
             {
                 return DocumentSpot::Link(url);
             }

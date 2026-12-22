@@ -3,11 +3,7 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_core::{Buffer, Command, Editor, TextPosition};
-use pepe_lib::{
-    editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
-    keymap::Gesture,
-    session::file_view_states::FileViewState,
-};
+use pepe_lib::{keymap::Gesture, session::file_view_states::FileViewState};
 use pepe_ui::draw::code::caret_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -32,7 +28,7 @@ use crate::{
     },
     panes::view::text_area,
     system::FileStamp,
-    widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry},
+    widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry, wheel_by_axis},
 };
 
 pub(super) struct OpenText {
@@ -400,39 +396,21 @@ impl OpenText {
         self.vertical.hover_bar(is_hovered, now);
     }
 
-    /// Прокручивает колесом или тачпадом текст в области `rect`. Колесо с Shift прокручивает вбок,
-    /// а пальцы - по той оси, по которой они сдвинулись дальше.
+    /// Прокручивает колесом или тачпадом текст в области `rect`. Колесо с Shift прокручивает вбок.
     pub(super) fn wheel(
         &mut self,
-        (delta, phase): (MouseScrollDelta, TouchPhase),
+        wheel: (MouseScrollDelta, TouchPhase),
         rect: Rect,
         views: &ViewReader,
         now: Instant,
     ) {
         let grid = self.row_layout(rect, now, views).grid;
         let columns = grid.columns(rect.area().width);
-        let delta = match delta {
-            MouseScrollDelta::LineDelta(horizontal, vertical)
-                if views.are_modifiers_held(Gesture::Sideways.mods()) =>
-            {
-                MouseScrollDelta::LineDelta(horizontal + vertical, 0.0)
-            }
-            delta => delta,
-        };
-        let horizontal_input = match delta {
-            MouseScrollDelta::LineDelta(0.0, _) => None,
-            MouseScrollDelta::LineDelta(horizontal, _) => {
-                Some(WheelInput::Notch(-f64::from(horizontal) * WHEEL_LINES))
-            }
-            MouseScrollDelta::PixelDelta(pixels) => (phase != TouchPhase::Ended
-                && pixels.x.abs() > pixels.y.abs())
-            .then(|| WheelInput::Fingers(-pixels.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
-        };
-        let vertical_input = match delta {
-            MouseScrollDelta::LineDelta(_, 0.0) => None,
-            MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
-            _ => Some(wheel_of(delta, phase, grid.line as f64)),
-        };
+        let (horizontal_input, vertical_input) = wheel_by_axis(
+            wheel,
+            views.are_modifiers_held(Gesture::Sideways.mods()),
+            (f64::from(grid.cell), grid.line as f64),
+        );
         let (cell_range, row_range) = (self.cell_range(columns), self.row_range());
         let cell_shift =
             horizontal_input.map_or(0.0, |it| self.horizontal.wheel(it, cell_range, now));

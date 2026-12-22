@@ -49,7 +49,7 @@ pub use list::{
     Surface, visible_rows,
 };
 pub use markdown::select::MarkdownPosition;
-pub use markdown::{Document, DocumentSpot, PreviewSpot};
+pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
 pub use modal::{ButtonKind, Check, Focus, ModalDialog, ModalLayout, ModalSpot, clamp_shifted};
 pub use popup::PopupLayout;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};

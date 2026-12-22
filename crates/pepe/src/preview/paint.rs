@@ -11,11 +11,11 @@ use pepe_ui::draw::{
     layout::SPACE,
     parts::{
         Document, DocumentSpot, ImageView, MarkdownPosition, Painter, PreviewSpot, TableText,
-        ViewerSpot, is_zoom_disabled,
+        ViewerSpot, WideBlock, is_zoom_disabled,
     },
 };
 
-use super::{TextPreview, view::preview_area};
+use super::{TextPreview, view::preview_area, wide::WideScrolls};
 use crate::{
     exec::{
         ViewReader,
@@ -24,7 +24,10 @@ use crate::{
     },
     panes::view::{PaneRects, text_area},
     texts::view::{Caret, Text, Viewport},
-    widget::with_measuring_pen,
+    widget::{
+        scrollbar::{self, ScrollbarAxis},
+        with_measuring_pen,
+    },
 };
 
 /// Место предпросмотра `path` вместе с зазором перед ним и ширина этого зазора; `None` -
@@ -81,9 +84,10 @@ pub(super) fn markdown_layout(
     };
     let (rect, _) = preview_rect(path, views)?;
     let area = rect.area();
-    let document = with_measuring_pen(views.style(), views.fonts(), |painter| {
+    let mut document = with_measuring_pen(views.style(), views.fonts(), |painter| {
         painter.markdown_layout(blocks, area.width)
     });
+    document.shift_wide_blocks(|block| text_preview.wide_scrolls.drawn(block, now).round() as f32);
     let shift = document.shift(area.height, scroll_fraction(path, views, now));
 
     Some(MarkdownLayout {
@@ -113,6 +117,43 @@ impl MarkdownLayout {
         with_measuring_pen(views.style(), views.fonts(), |painter| {
             self.document.hit_at(local, self.shift, painter)
         })
+    }
+
+    /// Широкий блок под точкой окна `at`.
+    pub(super) fn wide_block_at(&self, at: Point) -> Option<&WideBlock> {
+        self.document.wide_block_at(self.local(at), self.shift)
+    }
+
+    /// Полоса прокрутки широкого блока в окне.
+    fn bar_rect(&self, wide_block: &WideBlock) -> Rect {
+        let (left, top, width, height) = wide_block.bar_rect(self.shift);
+
+        Rect::new(
+            self.rect.x + left as f64,
+            self.rect.y + f64::from(top),
+            width as f64,
+            height as f64,
+        )
+    }
+
+    /// Точка окна `at` от левого края полосы прокрутки блока.
+    pub(super) fn bar_x(&self, wide_block: &WideBlock, at: Point) -> f64 {
+        at.x - self.bar_rect(wide_block).x
+    }
+
+    /// Блок, полоса прокрутки которого лежит под точкой окна `at`.
+    fn bar_at(
+        &self,
+        at: Point,
+        wide_scrolls: &WideScrolls,
+        (scale, now): (f32, Instant),
+    ) -> Option<usize> {
+        (self.document.wide_blocks().iter())
+            .find(|wide_block| {
+                self.bar_rect(wide_block).contains(at)
+                    && wide_scrolls.thumb(wide_block, scale, now).is_some()
+            })
+            .map(WideBlock::first_block)
     }
 
     /// Адрес ссылки под точкой окна `at`.
@@ -166,6 +207,14 @@ pub(super) fn hit_info(
             let Some(layout) = markdown_layout(path, text_preview, (views, now)) else {
                 return HitInfo::default();
             };
+            let scale_and_time = (views.style().scale.ui, now);
+            if let Some(block) = layout.bar_at(at, &text_preview.wide_scrolls, scale_and_time) {
+                return HitInfo {
+                    click_group: (usize::MAX, usize::MAX),
+                    keeps_focus: true,
+                    ..preview_hit(PreviewSpot::Scrollbar(block), CursorIcon::Pointer)
+                };
+            }
             let click_group = layout
                 .position_at(at, views)
                 .map_or((0, 0), |it| (it.block, it.offset));
@@ -280,9 +329,45 @@ pub(super) fn paint(
                 }
             };
             painter.part(content_rect, |painter| {
-                painter.markdown(size, document, shift, selection)
+                painter.markdown(size, document, shift, selection);
+                paint_scrollbars(painter, document, shift, (&text_preview.wide_scrolls, now));
             });
         }
+    }
+}
+
+/// Рисует полосы прокрутки широких блоков документа, прокрученного на `shift`. Полоса, верх которой
+/// ушёл за край предпросмотра, не рисуется.
+fn paint_scrollbars(
+    painter: &mut Painter,
+    document: &Document,
+    shift: f32,
+    (wide_scrolls, now): (&WideScrolls, Instant),
+) {
+    for wide_block in document.wide_blocks() {
+        let alpha = wide_scrolls.bar_alpha(wide_block.first_block(), now);
+        let thumb = wide_scrolls.thumb(wide_block, painter.style.scale.ui, now);
+        let (left, top, width, height) = wide_block.bar_rect(shift);
+        let (Some(thumb), Ok(top), true) = (thumb, usize::try_from(top), alpha > 0) else {
+            continue;
+        };
+        let bar_rect = draw::PixelRect {
+            left,
+            top,
+            width,
+            height,
+        };
+        let axis = ScrollbarAxis::Horizontal;
+        painter.part(bar_rect, |painter| {
+            scrollbar::paint(
+                painter.out,
+                painter.style,
+                axis,
+                (width, height),
+                thumb,
+                alpha,
+            );
+        });
     }
 }
 

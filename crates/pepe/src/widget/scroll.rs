@@ -9,9 +9,10 @@ use pepe_lib::editor::{
     jump::landing_top,
     scroll::{
         BAR_FADE, BAR_VISIBLE_TIME, INERTIA_DECAY, NOTCH_DECAY, SCROLL_END_THRESHOLD,
-        VELOCITY_DECAY, WheelInput, bar_alpha, fade,
+        TOUCHPAD_SPEED, VELOCITY_DECAY, WHEEL_LINES, WheelInput, bar_alpha, fade, wheel_of,
     },
 };
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollRange {
@@ -107,6 +108,38 @@ impl MoveAnimation {
     }
 }
 
+/// Разделяет движение колеса или тачпада по осям: вбок - в ячейках шириной `cell`, вниз - в строках
+/// высотой `line`. Колесо с `is_sideways` прокручивает только вбок, а пальцы - по той оси, по
+/// которой они сдвинулись дальше.
+pub fn wheel_by_axis(
+    (delta, phase): (MouseScrollDelta, TouchPhase),
+    is_sideways: bool,
+    (cell, line): (f64, f64),
+) -> (Option<WheelInput>, Option<WheelInput>) {
+    let delta = match delta {
+        MouseScrollDelta::LineDelta(horizontal, vertical) if is_sideways => {
+            MouseScrollDelta::LineDelta(horizontal + vertical, 0.0)
+        }
+        delta => delta,
+    };
+    let horizontal_input = match delta {
+        MouseScrollDelta::LineDelta(0.0, _) => None,
+        MouseScrollDelta::LineDelta(horizontal, _) => {
+            Some(WheelInput::Notch(-f64::from(horizontal) * WHEEL_LINES))
+        }
+        MouseScrollDelta::PixelDelta(pixels) => (phase != TouchPhase::Ended
+            && pixels.x.abs() > pixels.y.abs())
+        .then(|| WheelInput::Fingers(-pixels.x * TOUCHPAD_SPEED / cell)),
+    };
+    let vertical_input = match delta {
+        MouseScrollDelta::LineDelta(_, 0.0) => None,
+        MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
+        _ => Some(wheel_of(delta, phase, line)),
+    };
+
+    (horizontal_input, vertical_input)
+}
+
 /// Вычитает из накопленного `distance` целые шаги по `unit` и возвращает их число.
 pub(super) fn take_whole_steps(distance: &mut f64, unit: f64) -> isize {
     let steps = (*distance / unit).trunc();
@@ -150,7 +183,8 @@ pub struct PausedAnimation {
     decay: f64,
 }
 
-/// Размеры полосы прокрутки: высота области и ряда в пикселях, масштаб и число рядов.
+/// Размеры полосы прокрутки: высота области и ряда в пикселях, масштаб и число рядов. У полосы
+/// прокрутки вбок высота - это её ширина, а ряд - один пиксель.
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollbarGeometry {
     pub height: usize,
@@ -341,6 +375,14 @@ impl Scroll {
         shift
     }
 
+    pub fn is_bar_hovered(&self) -> bool {
+        self.hovered
+    }
+
+    pub fn is_bar_held(&self) -> bool {
+        self.thumb_grab_offset.is_some()
+    }
+
     /// Ползунок тянут к высоте `y` области. Его держат за место нажатия, а если нажали мимо него -
     /// за середину.
     pub fn drag_bar(
@@ -384,7 +426,7 @@ impl Scroll {
 
     /// Видна ли полоса и без прокрутки: на ней указатель или её тянут.
     fn is_bar_in_use(&self) -> bool {
-        self.hovered || self.thumb_grab_offset.is_some()
+        self.is_bar_hovered() || self.is_bar_held()
     }
 
     /// Видимость полосы от 0 до 255.

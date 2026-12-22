@@ -5,6 +5,13 @@ use pepe_ui::draw::{
     scrollbar::{CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK},
 };
 
+/// Какой прокруткой управляет полоса: вниз - она у правого края области, вбок - у нижнего.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScrollbarAxis {
+    Vertical,
+    Horizontal,
+}
+
 /// Что отмечено у полосы.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScrollbarMark {
@@ -17,26 +24,44 @@ pub fn left_edge(width: usize, scale: Scale) -> usize {
     pepe_ui::draw::scrollbar::bar_left(width, scale.ui)
 }
 
-/// Рисует черту у левого края полосы и ползунок `thumb` (верх и длина) посередине полосы. Размер
-/// области - `width` на `height`, `alpha` - видимость от 0 до 255.
+/// Рисует черту между полосой и содержимым и ползунок `thumb` (начало и длина) посередине полосы.
+/// Размер области - `width` на `height`, `alpha` - видимость от 0 до 255.
 pub fn paint(
     out: &mut DrawList,
     style: &UiStyle,
+    axis: ScrollbarAxis,
     (width, height): (usize, usize),
     thumb: (f64, f64),
     alpha: u32,
 ) {
-    let bar_left = left_edge(width, style.scale);
-    let (top, bottom) = (thumb.0 as usize, (thumb.0 + thumb.1) as usize);
+    let (length, thickness) = match axis {
+        ScrollbarAxis::Vertical => (height, width),
+        ScrollbarAxis::Horizontal => (width, height),
+    };
+    let bar_start = left_edge(thickness, style.scale);
+    let rule = (
+        bar_start,
+        (bar_start + style.scale.size(1.0)).min(thickness),
+    );
+    // Отрезки вдоль полосы и поперёк неё - в края и строки примитива.
+    let placed = |along: (usize, usize), across: (usize, usize)| match axis {
+        ScrollbarAxis::Vertical => (across, along),
+        ScrollbarAxis::Horizontal => (along, across),
+    };
+    let (edges, (top, bottom)) = placed((0, length), rule);
     out.push(Item::FillAlpha {
-        edges: (bar_left, (bar_left + style.scale.size(1.0)).min(width)),
-        top: 0,
-        height,
+        edges,
+        top,
+        height: bottom - top,
         color: style.theme.hair,
         alpha,
     });
+    let (edges, (top, bottom)) = placed(
+        (thumb.0 as usize, (thumb.0 + thumb.1) as usize),
+        pepe_ui::draw::scrollbar::thumb_columns(thickness, style.scale.ui),
+    );
     out.push(Item::Pill {
-        edges: pepe_ui::draw::scrollbar::thumb_columns(width, style.scale.ui),
+        edges,
         top,
         height: bottom - top,
         color: style.theme.thumb,

@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use super::{BlockDecoration, Document, Line, TextRun, caption};
+use pepe_core::TAB_WIDTH;
+
+use super::{BlockDecoration, Document, Line, TextRun, WideBlock, caption};
 use crate::{
     draw::{
         Face, Size,
@@ -12,11 +14,12 @@ use crate::{
             markdown::{
                 AFTER_HEADING, BEFORE_HEADING, CELL_PAD, CODE_PAD, GAP, ITEM, ITEM_GAP, MARK_GAP,
                 PAD_BOTTOM, PAD_LEFT, PAD_RIGHT, PAD_TOP, PLACEHOLDER_GAP, PLACEHOLDER_PAD,
-                PLACEHOLDER_SIZE, PRE_PAD, QUOTE, ROW, RULE,
+                PLACEHOLDER_SIZE, PRE_PAD, PRE_RADIUS, QUOTE, ROW, RULE,
             },
         },
+        scrollbar::bar_width,
     },
-    markdown::{Block, BlockKind, CELL, Image, Run, Style},
+    markdown::{Block, BlockKind, CELL, Image, Run, Style, table_len},
 };
 
 /// Начертание куска стиля `style` в блоке вида `kind`.
@@ -55,11 +58,7 @@ impl Painter<'_> {
             }
             match &block.kind {
                 BlockKind::Row(_) => {
-                    let row_count = blocks[index..]
-                        .iter()
-                        .take_while(|block| matches!(block.kind, BlockKind::Row(_)))
-                        .count();
-                    let rows = (&blocks[index..index + row_count], index);
+                    let rows = (&blocks[index..index + table_len(&blocks[index..])], index);
                     top = self.markdown_table(&mut document, rows, (block_left, right), top);
                     index += rows.0.len();
                     top += GAP * scale;
@@ -71,7 +70,8 @@ impl Painter<'_> {
                     let text: String = block.runs.iter().map(|run| run.text.as_str()).collect();
                     let block_top = top;
                     top += padding_y;
-                    for code_line in text.trim_end_matches('\n').split('\n') {
+                    let code = text.trim_end_matches('\n');
+                    for code_line in code.split('\n') {
                         document.lines.push(Line {
                             runs: vec![TextRun {
                                 text: code_line.to_owned(),
@@ -101,6 +101,21 @@ impl Painter<'_> {
                         top - block_top,
                     );
                     document.decorations.push(decoration);
+                    let border = scale.max(1.0);
+                    let visible_width = right - block_left - 2.0 * padding_x;
+                    let overflow = self.code_width(code, visible_width) - visible_width;
+                    document.wide_blocks.extend(WideBlock::new(
+                        index..index + 1,
+                        (block_left + border, right - border),
+                        (block_top, top - block_top),
+                        overflow,
+                        // Полоса лежит в нижнем поле блока между его скруглёнными углами.
+                        (
+                            (block_left + PRE_RADIUS * scale, right - PRE_RADIUS * scale),
+                            top - border - bar_width(scale) as f32,
+                        ),
+                        scale,
+                    ));
                 }
                 BlockKind::Image(image) => {
                     let block_with_index = (block, index, &**image);
@@ -182,6 +197,21 @@ impl Painter<'_> {
         document
     }
 
+    /// Ширина самой длинной строки кода `code`, но не меньше `min_width`. Строки, которые заведомо
+    /// короче, не раскладываются: символ занимает ячеек не больше, чем в нём байтов.
+    fn code_width(&self, code: &str, min_width: f32) -> f32 {
+        let cell = self.text_width(Face::Mono, " ");
+
+        code.split('\n').fold(min_width, |widest, line| {
+            let tab_count = line.bytes().filter(|&byte| byte == b'\t').count();
+            let max_cells = line.len() + tab_count * TAB_WIDTH;
+            match max_cells as f32 * cell <= widest {
+                true => widest,
+                false => widest.max(self.text_width(Face::Mono, line)),
+            }
+        })
+    }
+
     /// Переносит куски блока по словам на строки не шире `max_width` пикселей. `\n` начинает новую
     /// строку всегда, а код в строке не рвётся. Вместе со строкой возвращается то, что ставится
     /// перед ней при копировании.
@@ -244,8 +274,9 @@ impl Painter<'_> {
         document: &mut Document,
         (rows, first_block): (&[Block], usize),
         (left, right): (f32, f32),
-        mut top: f32,
+        table_top: f32,
     ) -> f32 {
+        let mut top = table_top;
         let scale = self.style.scale.ui;
         let padding = CELL_PAD * scale;
         let cells: Vec<Vec<Vec<(&str, &Run)>>> = rows
@@ -278,7 +309,8 @@ impl Painter<'_> {
                 column_widths[column] = column_widths[column].max(cell_width + 2.0 * padding);
             }
         }
-        let width = (column_widths.iter().sum::<f32>()).min(right - left);
+        let full_width = column_widths.iter().sum::<f32>();
+        let width = full_width.min(right - left);
         let height = ROW * scale;
         for (row_index, (row, block)) in cells.iter().zip(rows).enumerate() {
             let mut runs = Vec::new();
@@ -321,6 +353,16 @@ impl Painter<'_> {
             });
             top += height;
         }
+        // Полоса лежит под таблицей, в промежутке перед следующим блоком: последнюю строку она не
+        // закрывает.
+        document.wide_blocks.extend(WideBlock::new(
+            first_block..first_block + rows.len(),
+            (left, right),
+            (table_top, top - table_top),
+            full_width - width,
+            ((left, right), top),
+            scale,
+        ));
 
         top
     }

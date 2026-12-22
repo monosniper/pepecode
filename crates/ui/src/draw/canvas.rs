@@ -127,7 +127,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Закрашивает прямоугольник с полукруглыми концами сверху и снизу цветом `color` с
+    /// Закрашивает прямоугольник с полукруглыми концами по длинной стороне цветом `color` с
     /// непрозрачностью `alpha` из 255.
     pub(crate) fn pill(
         &mut self,
@@ -137,15 +137,17 @@ impl<'a> Canvas<'a> {
         alpha: u32,
     ) {
         let bottom = top + height;
-        let radius = (right - left) as f32 / 2.0;
+        let radius = (right - left).min(height) as f32 / 2.0;
+        // Насколько центр пикселя ближе к краю, чем центр скругления.
+        let beyond_center = |from_start: usize, from_end: usize| {
+            (radius - (from_start.min(from_end) as f32 + 0.5)).max(0.0)
+        };
         let columns = self.columns(left..right);
         for y in self.rows(top as i32..bottom as i32) {
-            // Расстояние по вертикали от центра пикселя до ближнего конца.
-            let end_distance = (y - top).min(bottom - 1 - y) as f32 + 0.5;
-            let dy = (radius - end_distance).max(0.0);
+            let dy = beyond_center(y - top, bottom - 1 - y);
             let pixels = self.row(y, columns.clone());
             for (column, pixel) in columns.clone().zip(pixels) {
-                let dx = (column - left) as f32 + 0.5 - radius;
+                let dx = beyond_center(column - left, right - 1 - column);
                 // Какая доля пикселя лежит внутри скругления: край сглажен на ширину пикселя.
                 let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
                 *pixel = blend(*pixel, color, (alpha * (coverage * 256.0) as u32) >> 8);

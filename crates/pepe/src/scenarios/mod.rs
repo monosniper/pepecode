@@ -60,4 +60,5 @@ mod texts;
 mod typing;
 mod vcs;
 mod viewers;
+mod wide_blocks;
 mod windows;
