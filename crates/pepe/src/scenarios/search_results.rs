@@ -241,6 +241,24 @@ fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
     });
 }
 
+#[test]
+fn incomplete_search_says_so_even_when_nothing_is_found() {
+    for text in ["shown", "нет такого"] {
+        in_both_orders(&[("c.txt", "shown\n")], |h| {
+            h.cut_searches_short();
+            h.key("Ctrl+Shift+F");
+            h.type_in(text);
+            h.advance_and_wake(TYPING_DELAY);
+            h.settle();
+            assert!(
+                shows_text(h, t(UiText::SearchIncomplete)),
+                "{:?}",
+                panel_texts(h)
+            );
+        });
+    }
+}
+
 /// Отмена и повтор в строке поиска относятся к набранному в ней, а правок вкладки не трогают.
 #[test]
 fn undo_in_the_search_line_leaves_the_edited_tab_alone() {

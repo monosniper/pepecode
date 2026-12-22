@@ -25,41 +25,53 @@ use crate::vcs::git;
 /// Кодировки открытых файлов не в UTF-8: такой файл читается в кодировке своей вкладки.
 pub type Encodings = HashMap<PathBuf, FileEncoding>;
 
-/// Строки проекта `root`, где есть искомое, не больше `MAX_LINES`, и признак, что их больше.
-/// Работа прекращается, как только `is_stale` скажет, что поиск устарел.
+/// Найденное в проекте.
+#[derive(Debug, Default, PartialEq)]
+pub struct FoundLines {
+    pub lines: Vec<FoundLine>,
+    /// Строк больше, чем в `lines`.
+    pub is_truncated: bool,
+    /// Часть файлов не просмотрена: поток поиска запаниковал.
+    pub is_incomplete: bool,
+}
+
+/// Строки проекта `root`, где есть искомое, не больше `MAX_LINES`. Работа прекращается, как только
+/// `is_stale` скажет, что поиск устарел.
 pub fn search(
     root: &Path,
     query: &Query,
     encodings: &Encodings,
     is_stale: &(dyn Fn() -> bool + Sync),
-) -> (Vec<FoundLine>, bool) {
+) -> FoundLines {
     let (files, _) = project_files(root, is_stale);
+    let search = |file: &Path, encoding| search_file(root, file, query, encoding);
+    let (mut lines, is_incomplete) =
+        search_files(root, &files, encodings, (MAX_LINES + 1, is_stale), search);
+    let is_truncated = lines.len() > MAX_LINES;
+    lines.truncate(MAX_LINES);
 
-    truncate_lines(search_files(
-        root,
-        &files,
-        query,
-        encodings,
-        MAX_LINES + 1,
-        is_stale,
-    ))
+    FoundLines {
+        lines,
+        is_truncated,
+        is_incomplete,
+    }
 }
 
-/// Строки файлов `files` проекта `root`, где есть искомое, в порядке файлов. Файлы делятся на куски
+/// Строки файлов `files` проекта `root`, которые нашёл в них `search`, в порядке файлов, и признак,
+/// что один из потоков запаниковал и его файлы просмотрены не все. Файлы делятся на куски
 /// между потоками по числу ядер. Поток перестаёт читать, когда в его куске и всех предыдущих уже
 /// нашлось `max_lines` строк: первые `max_lines` по порядку файлов к этому времени найдены.
 pub(super) fn search_files(
     root: &Path,
     files: &[PathBuf],
-    query: &Query,
     encodings: &Encodings,
-    max_lines: usize,
-    is_stale: &(dyn Fn() -> bool + Sync),
-) -> Vec<FoundLine> {
+    (max_lines, is_stale): (usize, &(dyn Fn() -> bool + Sync)),
+    search: impl Fn(&Path, Option<FileEncoding>) -> Vec<FoundLine> + Sync,
+) -> (Vec<FoundLine>, bool) {
     let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk_size = files.len().div_ceil(thread_count).max(1);
     let line_counts: Vec<AtomicUsize> = (0..thread_count).map(|_| AtomicUsize::new(0)).collect();
-    let line_counts = &line_counts;
+    let (line_counts, search) = (&line_counts, &search);
 
     thread::scope(|scope| {
         let workers: Vec<_> = files
@@ -77,7 +89,7 @@ pub(super) fn search_files(
                         .take_while(|_| !is_stale() && lines_so_far() < max_lines)
                         .flat_map(|file| {
                             let encoding = encodings.get(&root.join(file)).copied();
-                            let lines = search_file(root, file, query, encoding);
+                            let lines = search(file, encoding);
                             line_counts[chunk_index].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
@@ -87,10 +99,15 @@ pub(super) fn search_files(
             })
             .collect();
 
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().unwrap_or_default())
-            .collect()
+        let (mut lines, mut is_incomplete) = (Vec::new(), false);
+        for worker in workers {
+            match worker.join() {
+                Ok(found_lines) => lines.extend(found_lines),
+                Err(_) => is_incomplete = true,
+            }
+        }
+
+        (lines, is_incomplete)
     })
 }
 
@@ -155,13 +172,6 @@ const MAX_WORDS: usize = 100_000;
 /// показывается с начала строки.
 const MAX_GREP_LINE: u64 = 1 << 20;
 
-fn truncate_lines(mut lines: Vec<FoundLine>) -> (Vec<FoundLine>, bool) {
-    let has_more = lines.len() > MAX_LINES;
-    lines.truncate(MAX_LINES);
-
-    (lines, has_more)
-}
-
 /// Запускает `command` в своей группе процессов и отдаёт его stdout в `read`. Пока `read` читает,
 /// раз в `CANCEL_CHECK_INTERVAL` проверяется `is_stale`: группа устаревшего поиска убивается, даже
 /// если программа ничего не печатает. Когда чтение кончилось, группа завершается. `None` -
@@ -184,7 +194,7 @@ pub(super) fn read_while_fresh(
                 while finished.recv_timeout(CANCEL_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout)
                 {
                     if is_stale() {
-                        let _ = crate::platform::kill_group(group).map(|mut killer| killer.wait());
+                        let _ = crate::platform::kill_group(group);
                         break;
                     }
                 }
@@ -203,7 +213,7 @@ const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Найденная строка: текст `source` без отступа и место найденного в нём. От длинной строки
 /// остаётся по `CONTEXT_CHARS` символов с каждой стороны найденного, а на обрезанном краю ставится
-/// многоточие.
+/// многоточие. Часть найденного, попавшая в отступ, не показывается.
 pub fn found_line(
     path: PathBuf,
     name: String,
@@ -218,8 +228,9 @@ pub fn found_line(
         .count();
     let text = source.trim();
     let start = column.saturating_sub(indent);
+    let shown_length = length.saturating_sub(indent.saturating_sub(column));
     let window_start = start.saturating_sub(CONTEXT_CHARS);
-    let window_end = start + length + CONTEXT_CHARS;
+    let window_end = start + shown_length + CONTEXT_CHARS;
     let mut window: String = text
         .chars()
         .skip(window_start)
@@ -242,7 +253,7 @@ pub fn found_line(
         line,
         column,
         text,
-        found: (start, start + length),
+        found: (start, start + shown_length),
         colors: Vec::new(),
         spot: crate::lang::syntax::snippets::SnippetRange {
             start: source_start,
@@ -328,6 +339,19 @@ mod tests {
             (short_line.text.as_str(), short_line.found),
             ("x needle", (2, 8))
         );
+        // Найденное начинается в отступе: видна только его часть после отступа.
+        let shown = |column, length| {
+            found_line(
+                PathBuf::from("a"),
+                "a".into(),
+                0,
+                "    foo bar",
+                column,
+                length,
+            )
+            .found
+        };
+        assert_eq!([shown(2, 5), shown(0, 2)], [(0, 3), (0, 0)]);
     }
 
     #[test]
@@ -399,14 +423,14 @@ mod tests {
         let sample = crate::files::disk::encodings::tests::SAMPLE;
         let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();
-        let (found_lines, _) = search(
+        let found = search(
             &root,
             &literal_query("мягких"),
             &Encodings::new(),
             &|| false,
         );
 
-        let texts: Vec<_> = found_lines.iter().map(|line| line.text.as_str()).collect();
+        let texts: Vec<_> = found.lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, [sample]);
     }
 
@@ -420,14 +444,11 @@ mod tests {
             fs::write(root.join(file), "needle\n").unwrap();
         }
         let encodings = Encodings::new();
-        let found_lines = search_files(
-            &root,
-            &files,
-            &literal_query("needle"),
-            &encodings,
-            5,
-            &|| false,
-        );
+        let query = literal_query("needle");
+        let search = |file: &Path, encoding| search_file(&root, file, &query, encoding);
+        let (found_lines, is_incomplete) =
+            search_files(&root, &files, &encodings, (5, &|| false), search);
+        assert!(!is_incomplete);
         let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found_lines.len() >= 5 && found_lines.len() <= 5 * thread_count,
@@ -444,5 +465,20 @@ mod tests {
             first_paths,
             files.iter().map(PathBuf::as_path).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn panic_of_a_thread_makes_the_result_incomplete() {
+        let files = [PathBuf::from("a"), PathBuf::from("b")];
+        let search = |file: &Path, _| {
+            assert!(file != Path::new("b"), "поиск упал");
+
+            vec![found_line(file.to_owned(), "a".into(), 0, "x", 0, 1)]
+        };
+        let encodings = Encodings::new();
+        let (lines, is_incomplete) =
+            search_files(Path::new("/p"), &files, &encodings, (5, &|| false), search);
+        assert!(is_incomplete);
+        assert!(lines.len() <= 1);
     }
 }

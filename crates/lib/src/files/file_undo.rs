@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::files::{Trash, file_moves::Transfer};
+use crate::files::{RestoreError, Trash, file_moves::Transfer};
 use crate::infra::util::name;
 use crate::text::{Phrase, UiText};
 
@@ -139,8 +139,7 @@ fn run_step(
             if exists(to) {
                 return Err(Phrase::PlaceTaken(&name(to)).to_string());
             }
-            crate::files::file_moves::move_one(from, to)
-                .map_err(|error| format!("{}: {error}", name(from)))?;
+            crate::files::file_moves::move_one(from, to).map_err(|error| error.message(from))?;
             let effect = FileOpResult::Transferred {
                 copy: false,
                 pairs: vec![(from.clone(), to.clone())],
@@ -176,9 +175,10 @@ fn run_step(
             if exists(path) {
                 return Err(Phrase::PlaceTaken(&name(path)).to_string());
             }
-            trash
-                .restore(id)
-                .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
+            trash.restore(id).map_err(|error| match error {
+                RestoreError::Missing => Phrase::NotInTrash(&name(path)).to_string(),
+                RestoreError::Failed(reason) => format!("{}: {reason}", name(path)),
+            })?;
             let inverse = UndoStep::Trash {
                 path: path.clone(),
                 mark: fingerprint(path),
@@ -255,7 +255,7 @@ mod tests {
                 panic!("в корзину: {}", path.display())
             }
 
-            fn restore(&self, _: &std::ffi::OsStr) -> Result<(), String> {
+            fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
                 Ok(())
             }
         }
@@ -282,5 +282,35 @@ mod tests {
         let outcome = run(record, true, &NoTrash);
         assert_eq!(outcome.failed.as_deref(), Some("closed изменён с тех пор"));
         assert_eq!(outcome.remaining.len(), 1);
+    }
+
+    #[test]
+    fn refusal_of_the_trash_is_told_as_it_is() {
+        struct BrokenTrash(RestoreError);
+
+        impl Trash for BrokenTrash {
+            fn trash(&self, _: &Path) -> Result<Option<std::ffi::OsString>, String> {
+                Ok(None)
+            }
+
+            fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
+                Err(self.0.clone())
+            }
+        }
+
+        for (error, message) in [
+            (RestoreError::Missing, "a в корзине уже нет"),
+            (RestoreError::Failed("диск полон".into()), "a: диск полон"),
+        ] {
+            let record = UndoRecord {
+                what: "удаление".into(),
+                steps: vec![UndoStep::Restore {
+                    path: "/нет такого каталога/a".into(),
+                    id: "1".into(),
+                }],
+            };
+            let outcome = run(record, true, &BrokenTrash(error));
+            assert_eq!(outcome.failed.as_deref(), Some(message));
+        }
     }
 }

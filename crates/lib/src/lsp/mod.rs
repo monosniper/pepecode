@@ -112,12 +112,12 @@ pub fn uri(path: &Path) -> Uri {
         .expect("адрес из разрешённых знаков и %XX - верный URI")
 }
 
-/// Путь файла из адреса `file://`.
+/// Путь файла из адреса `file://`; `None` - адрес не о файле этой машины.
 pub fn path(uri: &str) -> Option<PathBuf> {
     let address = uri.strip_prefix("file://")?;
-    let encoded = address
-        .strip_prefix("localhost")
-        .unwrap_or(address)
+    let encoded = address.strip_prefix("localhost").unwrap_or(address);
+    let encoded = Some(encoded)
+        .filter(|path| path.starts_with('/'))?
         .as_bytes();
     let (mut bytes, mut index) = (Vec::with_capacity(encoded.len()), 0);
     while let Some(&byte) = encoded.get(index) {
@@ -320,6 +320,9 @@ mod tests {
         assert_eq!(path("file:///a%2").as_deref(), Some(Path::new("/a%2")));
         assert_eq!(path("file:///a%+F").as_deref(), Some(Path::new("/a%+F")));
         assert_eq!(path("file://localhost/a").as_deref(), Some(Path::new("/a")));
+        for foreign in ["file://host/p", "file://localhostfoo/x", "file://localhost"] {
+            assert_eq!(path(foreign), None, "{foreign}");
+        }
         assert_eq!(
             path("file:///%FF").unwrap().as_os_str().as_encoded_bytes(),
             b"/\xFF"

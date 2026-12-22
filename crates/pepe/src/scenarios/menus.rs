@@ -2,7 +2,7 @@
 //! кнопка настроек, раздел "Окружение" и повтор действия после установки программы.
 
 use pepe_ui::{
-    draw::parts::Control,
+    draw::parts::{Control, Tone},
     syntax::SCOPES,
     text::{Phrase, UiText, t},
 };
@@ -340,5 +340,35 @@ fn unpacking_repeats_by_itself_after_install() {
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
         assert!(matches!(row.control, Control::StatusIcon(true)));
         h.settle();
+    });
+}
+
+/// Заголовок tar пустого файла `name`: имя, права, размер и сумма байтов заголовка, в которой место
+/// самой суммы занято пробелами.
+fn empty_tar_entry(name: &str) -> [u8; 512] {
+    let mut header = [0; 512];
+    header[..name.len()].copy_from_slice(name.as_bytes());
+    header[100..107].copy_from_slice(b"0000644");
+    header[124..135].copy_from_slice(b"00000000000");
+    header[148..156].fill(b' ');
+    let sum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
+    header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+
+    header
+}
+
+/// Запись архива с путём вне папки пропускается, и об этом сказано.
+#[test]
+fn skipped_entries_of_an_archive_are_reported() {
+    in_both_orders(&[("a.txt", "a\n")], |h| {
+        let headers = ["внутри", "../снаружи"].map(empty_tar_entry);
+        std::fs::write(h.path("b.tar"), headers.concat()).unwrap();
+        h.open("b.tar", false);
+        h.key("Enter");
+        h.settle();
+        let (target, skipped) = (&"b", 1);
+        let message = Phrase::UnpackedPartly { target, skipped }.to_string();
+        assert_eq!(h.notice(), Some((&*message, Tone::Error)));
+        assert!(h.path("b/внутри").exists());
     });
 }

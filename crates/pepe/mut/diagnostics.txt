@@ -176,3 +176,8 @@
 @ diag/checks.rs
 -                Some(revision) => state.follow_text(revision, cx.read::<Journal>(&path)),
 +                Some(revision) => state.revision = Some(revision),
+
+# diag.90.01 сбой git считается пустой областью проверки
+@ ../../lib/src/diag/checks.rs
+-    let mut is_scope_known = false;
++    let mut is_scope_known = true;

@@ -48,6 +48,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Найдены несохранённые правки после сбоя: {count} {}",
             plural(count, forms(CountNoun::Files))
         ),
+        Phrase::RescueUnreadable(paths) => {
+            write!(f, "несохранённые правки после сбоя не прочитались: {paths}")
+        }
+        Phrase::FileSpoiled {
+            error,
+            old_text,
+            new_text,
+        } => write!(
+            f,
+            "{error}; файл испорчен, прежний текст - в {old_text}, новый - в {new_text}"
+        ),
         Phrase::SettingsUnreadable(error) => write!(f, "настройки: {error}"),
         Phrase::NoColor(name) => write!(f, "нет цвета \"{name}\""),
         Phrase::BadColor(value) => write!(f, "цвет \"{value}\" не в виде #rrggbb"),
@@ -196,6 +207,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::Gone(name) => write!(f, "{name} уже нет"),
         Phrase::ChangedSince(name) => write!(f, "{name} изменён с тех пор"),
         Phrase::NotInTrash(name) => write!(f, "{name} в корзине уже нет"),
+        Phrase::SourceRemains { name, error } => write!(
+            f,
+            "{name}: копия полная, но прежнее место очищено не до конца: {error}"
+        ),
+        Phrase::NotCopied { name, reason } => write!(f, "{name}: {reason}"),
+        Phrase::CheckCopyFailed { name, error } => {
+            write!(f, "{name}: копия для проверки не записана: {error}")
+        }
+        Phrase::LostCommits { commit, worktree } => write!(
+            f,
+            "в просмотре есть коммиты, которых нет ни в одной ветке; сохранить их веткой: git -C \
+             {worktree} branch <имя> {commit}"
+        ),
         Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
         Phrase::NotRevision(base) => write!(
             f,
@@ -301,7 +325,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             place,
             name,
             version,
-        } => write!(f, "cargo install --root {place} --version {version} {name}"),
+        } => write!(
+            f,
+            "cargo install --root {place} --version {version} {name} --locked"
+        ),
         Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
         Phrase::BadServerInstall(value) => write!(
             f,
@@ -382,6 +409,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::UnpackToFolder(name) => write!(f, "Распаковать в папку {name}/"),
         Phrase::AfterUnpack(size) => write!(f, "{size} после распаковки"),
         Phrase::Unpacked(target) => write!(f, "распаковано: {target}"),
+        Phrase::UnpackedPartly { target, skipped } => write!(
+            f,
+            "распаковано: {target}; пропущено записей с путями вне папки: {skipped}"
+        ),
         Phrase::NotUnpacked(error) => write!(f, "не распаковано: {error}"),
         Phrase::ArchiveOver(limit) => {
             write!(f, "после распаковки больше {limit}: похоже на архив-бомбу")

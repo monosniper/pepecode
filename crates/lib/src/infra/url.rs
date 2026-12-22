@@ -40,6 +40,9 @@ pub fn url_at(line: &str, column: usize) -> Option<(usize, usize)> {
         .find(|&(start, end)| (start..end).contains(&column))
 }
 
+/// Скобки, которые в ссылке идут парами.
+const BRACKETS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+
 fn starts(chars: &[char], scheme: &str) -> bool {
     let mut chars = chars.iter();
     scheme.chars().all(|scheme_char| {
@@ -56,18 +59,22 @@ fn stops(char: char) -> bool {
 /// Длина ссылки `url` без хвостовой пунктуации и закрывающих скобок без пары.
 fn trim(url: &[char]) -> usize {
     let mut end = url.len();
+    // Разность чисел закрывающих и открывающих скобок каждого вида в `url[..end]`.
+    let mut excess = BRACKETS.map(|(opening, closing)| {
+        let count = |bracket| url.iter().filter(|&&char| char == bracket).count() as isize;
+
+        count(closing) - count(opening)
+    });
     while end > 0 {
         let last_char = url[end - 1];
-        let opening = match last_char {
-            ')' => Some('('),
-            ']' => Some('['),
-            '}' => Some('{'),
-            _ => None,
-        };
-        let is_trailing = match opening {
-            Some(opening) => {
-                let count = |char| url[..end].iter().filter(|&&other| other == char).count();
-                count(last_char) > count(opening)
+        let excess = (BRACKETS.iter().zip(&mut excess))
+            .find(|((_, closing), _)| *closing == last_char)
+            .map(|(_, excess)| excess);
+        let is_trailing = match excess {
+            Some(excess) => {
+                *excess -= 1;
+
+                *excess >= 0
             }
             None => matches!(last_char, '.' | ',' | ';' | ':' | '!' | '?'),
         };
@@ -119,6 +126,9 @@ mod tests {
             found("две: http://a.b http://c.d!"),
             ["http://a.b", "http://c.d"]
         );
+        assert_eq!(found("[a](http://a.b/(c)[1]))]}."), ["http://a.b/(c)[1]"]);
+        let brackets = ")".repeat(100_000);
+        assert_eq!(found(&format!("http://a.b{brackets}")), ["http://a.b"]);
         // Одна схема без адреса и слово "http" ссылками не считаются.
         assert!(found("http:// и https и ftp://x").is_empty());
     }

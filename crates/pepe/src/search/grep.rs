@@ -63,6 +63,8 @@ pub(super) struct ProjectSearch {
     pub(super) list: List,
     /// Найдено больше, чем показано.
     pub(super) is_truncated: bool,
+    /// Просмотрены не все файлы.
+    pub(super) is_incomplete: bool,
     /// Близкое имя из проекта, если ничего не нашлось.
     pub(super) suggestion: Option<String>,
     /// Файлы, в которых заменять не нужно.
@@ -281,6 +283,7 @@ impl Search {
             query: (line.query_field.text().to_owned(), line.flags),
             lines: Arc::default(),
             is_truncated: false,
+            is_incomplete: false,
             suggestion: None,
         };
         let matches = match answer {
@@ -294,8 +297,8 @@ impl Search {
             !grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
         grep.lines = matches.lines.to_vec();
         grep.rows = entries(grep.lines.iter().map(|line| line.path.as_path()));
-        (grep.is_truncated, grep.suggestion, grep.is_searching) =
-            (matches.is_truncated, matches.suggestion, false);
+        (grep.is_truncated, grep.is_incomplete) = (matches.is_truncated, matches.is_incomplete);
+        (grep.suggestion, grep.is_searching) = (matches.suggestion, false);
         grep.last_query.clone_from(&matches.query.0);
         (grep.listed_query, grep.is_outdated) = (Some(matches.query), false);
         match keeps_selection {

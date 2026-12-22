@@ -13,7 +13,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     time::Duration,
 };
 
@@ -23,6 +23,7 @@ use rustix::{
         fsetxattr,
     },
     io::Errno,
+    process::{Pid, Signal, kill_process_group, test_kill_process},
 };
 pub use watch::Watcher;
 
@@ -89,12 +90,24 @@ pub fn own_group(command: &mut Command) -> &mut Command {
 }
 
 /// Посылает KILL группе процессов `group`. Группа существует, пока в ней есть хоть один процесс.
-pub fn kill_group(group: u32) -> io::Result<Child> {
-    // Если группа уже завершилась, `kill` сообщил бы об ошибке в терминал редактора.
-    Command::new("kill")
-        .args(["-KILL", "--", &format!("-{group}")])
-        .stderr(Stdio::null())
-        .spawn()
+pub fn kill_group(group: u32) -> io::Result<()> {
+    let group = process_id(group).ok_or(io::ErrorKind::InvalidInput)?;
+
+    Ok(kill_process_group(group, Signal::KILL)?)
+}
+
+fn process_id(id: u32) -> Option<Pid> {
+    Pid::from_raw(id.try_into().ok()?)
+}
+
+/// Жив ли процесс `id`. Чужой процесс, которому нельзя послать сигнал, тоже жив.
+pub fn is_process_alive(id: u32) -> bool {
+    process_id(id).is_some_and(|id| test_kill_process(id) != Err(Errno::SRCH))
+}
+
+/// Можно ли запустить файл `path`.
+pub fn is_executable(path: &Path) -> bool {
+    path.is_file() && access(path, Access::EXEC_OK).is_ok()
 }
 
 /// Случайный UUID от ядра.
@@ -142,6 +155,20 @@ pub fn permissions_are_enforced() -> bool {
 #[cfg(feature = "tests")]
 pub fn mode(path: &Path) -> io::Result<u32> {
     Ok(fs::metadata(path)?.permissions().mode())
+}
+
+/// Создаёт канал `path`: чтение из него ждёт писателя.
+#[cfg(feature = "tests")]
+pub fn fifo(path: &Path) -> io::Result<()> {
+    let mode = rustix::fs::Mode::from_raw_mode(0o600);
+
+    Ok(rustix::fs::mknodat(
+        rustix::fs::CWD,
+        path,
+        rustix::fs::FileType::Fifo,
+        mode,
+        0,
+    )?)
 }
 
 /// Создаёт сокет `path`: файл, который нельзя скопировать.
@@ -311,7 +338,7 @@ mod tests {
             (metadata.uid(), metadata.gid(), metadata.mode())
         };
         let old_owner = owner(&path);
-        save::replace(&path, |writer| writer.write_all(b"new")).unwrap();
+        save::replace(&path, None, |writer| writer.write_all(b"new")).unwrap();
         let mut value = [0; 8];
         let length = getxattr(&path, attribute, &mut value).unwrap();
         assert_eq!(&value[..length], b"v");

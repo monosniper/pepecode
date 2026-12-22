@@ -60,7 +60,6 @@ pub const SESSION_WORKS: &[(&str, &str)] = &[
     ("recent", "список недавних"),
     ("recent-kept", "недавние проекты"),
     ("kept", "запись сеанса"),
-    ("forget", "восстановление"),
     ("choose", "фоновая работа"),
 ];
 
@@ -89,6 +88,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Writes, Some(name)) if session_work(name).is_some() => session_work(name),
         (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
         (WorkQueue::Writes, _) => Some("запись файлов"),
+        (WorkQueue::Rescue, Some("copy")) => Some("аварийная копия"),
+        (WorkQueue::Rescue, _) => Some("восстановление"),
         (WorkQueue::Highlight, Some("preview")) => Some("предпросмотр"),
         (WorkQueue::Highlight, _) => Some("подсветка"),
         (WorkQueue::Clipboard, _) => Some("чтение буфера"),

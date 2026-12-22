@@ -12,8 +12,11 @@ use std::{
 
 use pepe_core::Snapshot;
 
-use crate::config::settings;
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    config::settings,
+    session::rescue_files::HeldCopy,
+    text::{Phrase, UiText, t},
+};
 
 /// Время правки и размер файла на диске. По ним видно, что файл изменила другая программа.
 pub type FileStamp = (Option<SystemTime>, u64);
@@ -27,7 +30,18 @@ pub fn stamp(path: &Path) -> Option<FileStamp> {
 
 /// Записывает значения `values` в файл настроек `path` (`None` удаляет строки ключа) и возвращает
 /// новый текст файла.
-pub fn write_settings(path: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
+pub fn write_settings(
+    path: &Path,
+    values: &[(String, Option<String>)],
+    backups: Option<&Path>,
+) -> Result<String, String> {
+    // Между чтением и записью файл не меняет другое окно.
+    let _lock = path.parent().and_then(|directory| {
+        fs::create_dir_all(directory).ok()?;
+        let directory = File::open(directory).ok()?;
+
+        directory.lock().is_ok().then_some(directory)
+    });
     let file_bytes =
         crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE);
     let text = match file_bytes.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other))
@@ -41,7 +55,7 @@ pub fn write_settings(path: &Path, values: &[(String, Option<String>)]) -> Resul
             None => settings::unset(&text, key),
         });
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        replace(path, |writer| writer.write_all(text.as_bytes()))?;
+        replace(path, backups, |writer| writer.write_all(text.as_bytes()))?;
 
         Ok(text)
     });
@@ -88,22 +102,124 @@ impl From<WriteError> for io::Error {
 /// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного: при сбое
 /// посреди записи исходный файл остаётся целым. Файл только для чтения заменяется лишь с
 /// `overwrite_read_only`; права, владелец и расширенные атрибуты сохраняются. Файл с жёсткими
-/// ссылками и файл, чьи атрибуты новому не передать, переписывается на месте. Возвращает отметку
-/// записанного файла.
-pub fn write(snapshot: &Snapshot, overwrite_read_only: bool) -> Result<FileStamp, WriteError> {
-    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+/// ссылками, файл, чьи атрибуты новому не передать, и файл в каталоге, закрытом для записи,
+/// переписываются на месте: на это время их прежнее содержимое лежит в каталоге `backups`. Возвращает
+/// отметку записанного файла.
+pub fn write(
+    snapshot: &Snapshot,
+    overwrite_read_only: bool,
+    backups: Option<&Path>,
+) -> Result<FileStamp, WriteError> {
+    let options = ReplaceOptions {
+        overwrite_read_only,
+        is_public: true,
+        backups,
+    };
 
-    replace_numbered(snapshot.path(), serial, overwrite_read_only, |writer| {
+    replace_numbered(snapshot.path(), next_serial(), options, |writer| {
         snapshot.write_to(writer)
     })
 }
 
-/// Заменяет файл `path` текстом, который пишет `fill`, - так же, как `write`, через временный файл
-/// рядом. Файл только для чтения не заменяется.
-pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    // У каждой записи своё имя временного файла, поэтому одновременные записи одного файла друг
-    // другу не мешают.
-    replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), false, fill)?;
+/// Заменяет файл `path` текстом, который пишет `fill`, - так же, как `write`. Файл только для чтения
+/// не заменяется, а новый доступен только владельцу.
+pub fn replace(
+    path: &Path,
+    backups: Option<&Path>,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let options = ReplaceOptions {
+        overwrite_read_only: false,
+        is_public: false,
+        backups,
+    };
+    replace_numbered(path, next_serial(), options, fill)?;
+
+    Ok(())
+}
+
+/// Заменяет файл `path` новым, доступным только владельцу, какие бы права ни были у прежнего.
+/// Возвращает новый файл: он заперт, пока открыт.
+pub fn replace_private(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<File> {
+    let temporary = temporary_path(path, next_serial())?;
+    let file = create_temporary(&temporary, false)?;
+    let result = (|| {
+        file.try_lock()?;
+        write_text(&file, fill)?;
+        file.sync_all()?;
+
+        move_over(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+
+    result.map(|()| file)
+}
+
+#[derive(Clone, Copy)]
+struct ReplaceOptions<'a> {
+    overwrite_read_only: bool,
+    /// Новый файл получает обычные права, а не только для владельца.
+    is_public: bool,
+    /// Куда класть прежнее содержимое файла, пока он переписывается на месте.
+    backups: Option<&'a Path>,
+}
+
+/// У каждой записи своё имя временного файла, поэтому одновременные записи одного файла друг другу
+/// не мешают.
+fn next_serial() -> u64 {
+    SERIAL.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Имя временного файла для записи `target`: рядом с ним.
+fn temporary_path(target: &Path, serial: u64) -> io::Result<PathBuf> {
+    let mut name = OsString::from(".");
+    name.push(target.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
+
+    Ok(target.with_file_name(name))
+}
+
+/// Создаёт временный файл: с обычными правами, если `is_public`, иначе только для владельца. Чужой
+/// файл с таким именем не затирается.
+fn create_temporary(temporary: &Path, is_public: bool) -> io::Result<File> {
+    let result = match is_public {
+        true => File::create_new(temporary),
+        false => crate::infra::util::create_private(temporary),
+    };
+
+    result.map_err(|error| in_file(temporary, &error))
+}
+
+/// Ошибка с именем файла `path`, в котором она случилась.
+fn in_file(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+fn write_text(file: &File, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut writer = BufWriter::new(file);
+    fill(&mut writer)?;
+
+    writer.flush()
+}
+
+/// Переименовывает записанный файл `temporary` поверх `target`.
+fn move_over(temporary: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(temporary, target)?;
+    // Каталог сбрасывается на диск, чтобы сохранилось новое имя файла. Не всякая файловая система
+    // это умеет, но файл уже заменён, поэтому ошибка только пишется в журнал.
+    if let Some(directory) = target.parent()
+        && let Err(error) = File::open(directory).and_then(|directory| directory.sync_all())
+    {
+        crate::log!(
+            "каталог {} не сброшен на диск: {error}",
+            directory.display()
+        );
+    }
 
     Ok(())
 }
@@ -128,90 +244,155 @@ fn link_target(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(&path)
 }
 
-/// То же, что `replace`, но с заданным номером записи `serial` в имени временного файла.
+/// Заменяет файл `path`; `serial` - номер записи в имени временного файла.
 fn replace_numbered(
     path: &Path,
     serial: u64,
-    overwrite_read_only: bool,
+    options: ReplaceOptions,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<FileStamp, WriteError> {
     let target = link_target(path)?;
-    if !overwrite_read_only && crate::platform::is_read_only(&target) {
+    if !options.overwrite_read_only && crate::platform::is_read_only(&target) {
         return Err(WriteError::ReadOnly);
     }
-    let mut name = OsString::from(".");
-    name.push(
-        target
-            .file_name()
-            .ok_or(io::Error::from(io::ErrorKind::InvalidInput))?,
-    );
-    name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
-    let temporary = target.with_file_name(name);
-    // Чужой файл с таким именем не затирается. Пока права исходного файла не установлены, текст
-    // доступен только владельцу.
-    let file = crate::infra::util::create_private(&temporary).map_err(|error| {
-        io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
-    })?;
-    let result: io::Result<FileStamp> = (|| {
-        let mut writer = BufWriter::new(&file);
-        fill(&mut writer)?;
-        writer.flush()?;
-        if let Ok(metadata) = fs::metadata(&target)
-            && (crate::platform::has_other_names(&metadata)
-                || crate::platform::copy_attributes(&target, &metadata, &file).is_err())
-        {
-            let in_place = crate::platform::open_in_place(&target, &metadata, overwrite_read_only);
-            if let Ok(target_file) = in_place {
-                file.sync_all()?;
-                rewrite(&target_file, &fs::read(&temporary)?)?;
-                let _ = fs::remove_file(&temporary);
-                let new_metadata = target_file.metadata()?;
+    let metadata = fs::metadata(&target).ok();
+    let open_target = || {
+        let metadata = metadata.as_ref()?;
 
-                return Ok((new_metadata.modified().ok(), new_metadata.len()));
+        crate::platform::open_in_place(&target, metadata, options.overwrite_read_only).ok()
+    };
+    let mut temporary = temporary_path(&target, serial)?;
+    let is_public = options.is_public && metadata.is_none();
+    // Файл, который остаётся только переписать на месте: в его каталоге временного не создать.
+    let mut target_file = None;
+    let file = match create_temporary(&temporary, is_public) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let Some((opened_file, backups)) = open_target().zip(options.backups) else {
+                return Err(error.into());
+            };
+            target_file = Some(opened_file);
+            crate::platform::ensure_private_dir(backups)?;
+            temporary = temporary_path(&backups.join(crate::infra::util::name(&target)), serial)?;
+
+            create_temporary(&temporary, false)
+        }
+        result => result,
+    }?;
+    let mut keeps_temporary = false;
+    let result: io::Result<FileStamp> = (|| {
+        write_text(&file, fill)?;
+        if target_file.is_none()
+            && let Some(metadata) = &metadata
+            && (crate::platform::has_other_names(metadata)
+                || crate::platform::copy_attributes(&target, metadata, &file).is_err())
+        {
+            target_file = open_target();
+            if target_file.is_none() {
+                // Сам файл не открыть, но каталог может разрешать замену.
+                file.set_permissions(metadata.permissions())?;
             }
-            // Сам файл не открыть, но каталог может разрешать замену.
-            file.set_permissions(metadata.permissions())?;
         }
         file.sync_all()?;
-        let new_metadata = file.metadata()?;
-        fs::rename(&temporary, &target)?;
-        // Каталог сбрасывается на диск, чтобы сохранилось новое имя файла. Не всякая файловая
-        // система это умеет, но файл уже заменён, поэтому ошибка только пишется в журнал.
-        if let Some(directory) = target.parent()
-            && let Err(error) = File::open(directory).and_then(|directory| directory.sync_all())
-        {
-            crate::log!(
-                "каталог {} не сброшен на диск: {error}",
-                directory.display()
-            );
+        if let Some(target_file) = &target_file {
+            let result = rewrite(target_file, &target, &temporary, options.backups);
+            keeps_temporary = matches!(result, Err(RewriteError::Spoiled(_)));
+            result?;
+            let _ = fs::remove_file(&temporary);
+            let new_metadata = target_file.metadata()?;
+
+            return Ok((new_metadata.modified().ok(), new_metadata.len()));
         }
+        let new_metadata = file.metadata()?;
+        move_over(&temporary, &target)?;
 
         Ok((new_metadata.modified().ok(), new_metadata.len()))
     })();
-    if result.is_err() {
+    if result.is_err() && !keeps_temporary {
         let _ = fs::remove_file(&temporary);
     }
 
     Ok(result?)
 }
 
-/// Заменяет содержимое открытого файла `file` на `text`. При ошибке возвращает прежнее содержимое.
-fn rewrite(mut file: &File, text: &[u8]) -> io::Result<()> {
-    let mut old_text = Vec::new();
-    file.read_to_end(&mut old_text)?;
-    let mut put = |text: &[u8]| {
-        file.seek(SeekFrom::Start(0))?;
-        file.write_all(text)?;
-        file.set_len(text.len() as u64)?;
+/// Почему файл не переписан на месте.
+#[derive(Debug)]
+enum RewriteError {
+    /// В файле прежнее содержимое.
+    Restored(io::Error),
+    /// Прежнее содержимое не вернулось: оно в резервной копии, а новое - во временном файле. Их пути
+    /// - в тексте ошибки.
+    Spoiled(io::Error),
+}
 
-        file.sync_all()
-    };
-
-    put(text).inspect_err(|_| {
-        if let Err(error) = put(&old_text) {
-            crate::log!("прежнее содержимое файла не возвращено: {error}");
+impl From<RewriteError> for io::Error {
+    fn from(error: RewriteError) -> Self {
+        match error {
+            RewriteError::Restored(error) | RewriteError::Spoiled(error) => error,
         }
-    })
+    }
+}
+
+/// Открытый файл, содержимое которого заменяется целиком.
+trait OpenedFile {
+    fn content(&mut self) -> io::Result<Vec<u8>>;
+    fn set_content(&mut self, content: &[u8]) -> io::Result<()>;
+}
+
+impl OpenedFile for &File {
+    fn content(&mut self) -> io::Result<Vec<u8>> {
+        let mut content = Vec::new();
+        self.read_to_end(&mut content)?;
+
+        Ok(content)
+    }
+
+    fn set_content(&mut self, content: &[u8]) -> io::Result<()> {
+        self.seek(SeekFrom::Start(0))?;
+        self.write_all(content)?;
+        self.set_len(content.len() as u64)?;
+
+        self.sync_all()
+    }
+}
+
+/// Переписывает файл `target`, открытый как `file`, содержимым файла `temporary`. Пока идёт запись,
+/// прежнее содержимое лежит в каталоге `backups`; при ошибке оно возвращается в файл.
+fn rewrite(
+    mut file: impl OpenedFile,
+    target: &Path,
+    temporary: &Path,
+    backups: Option<&Path>,
+) -> Result<(), RewriteError> {
+    let mut prepare = || {
+        let (old_content, new_content) = (file.content()?, fs::read(temporary)?);
+        let backups = backups.ok_or(io::Error::other(t(UiText::NoHome)))?;
+        let backup = HeldCopy::create(backups, target, |writer| writer.write_all(&old_content))
+            .map_err(|error| in_file(backups, &error))?;
+
+        Ok((old_content, new_content, backup))
+    };
+    let (old_content, new_content, backup) = prepare().map_err(RewriteError::Restored)?;
+    let Err(error) = file.set_content(&new_content) else {
+        backup.remove();
+
+        return Ok(());
+    };
+    if let Err(restore_error) = file.set_content(&old_content) {
+        crate::log!(
+            "прежнее содержимое {} не возвращено: {restore_error}",
+            target.display()
+        );
+        let message = Phrase::FileSpoiled {
+            error: &error,
+            old_text: &backup.path().display(),
+            new_text: &temporary.display(),
+        };
+
+        return Err(RewriteError::Spoiled(io::Error::other(message.to_string())));
+    }
+    backup.remove();
+
+    Err(RewriteError::Restored(error))
 }
 
 #[cfg(test)]
@@ -221,6 +402,13 @@ mod tests {
     use pepe_core::{Buffer, Command, Editor};
 
     use super::*;
+    use crate::session::rescue_files;
+
+    const OPTIONS: ReplaceOptions = ReplaceOptions {
+        overwrite_read_only: false,
+        is_public: false,
+        backups: None,
+    };
 
     /// Снимок файла `path` с добавленным в начало восклицательным знаком.
     fn edited(path: &Path) -> Snapshot {
@@ -248,7 +436,7 @@ mod tests {
             ("theme".to_owned(), Some("forest".to_owned())),
             ("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned())),
         ];
-        let new_text = write_settings(&path, &values).unwrap();
+        let new_text = write_settings(&path, &values, None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), new_text);
         let (settings, problems) = settings::parse(&new_text);
         assert_eq!(
@@ -261,9 +449,28 @@ mod tests {
                 .is_changed(pepe_ui::keys::KeyAction::EditDuplicate)
         );
         let reset_values = [("key.edit.duplicate".to_owned(), None)];
-        let new_text = write_settings(&path, &reset_values).unwrap();
+        let new_text = write_settings(&path, &reset_values, None).unwrap();
         assert!(!new_text.contains("key.edit.duplicate ="));
         assert_eq!(settings::parse(&new_text).0.theme_name, "forest");
+    }
+
+    #[test]
+    fn settings_written_at_the_same_time_are_all_kept() {
+        let dir = crate::infra::util::TempDir::new("tune-together");
+        let path = dir.join("settings.conf");
+        std::thread::scope(|scope| {
+            for number in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    let values = [(format!("server.s{number}"), Some("x".to_owned()))];
+                    write_settings(path, &values, None).unwrap();
+                });
+            }
+        });
+        let text = fs::read_to_string(&path).unwrap();
+        for number in 0..8 {
+            assert!(text.contains(&format!("server.s{number} = x")), "{text}");
+        }
     }
 
     #[test]
@@ -272,13 +479,13 @@ mod tests {
         let (target, link) = (directory.join("цель.txt"), directory.join("ссылка.txt"));
         fs::write(&target, "текст").unwrap();
         crate::platform::symlink(&target, &link).unwrap();
-        write(&edited(&link), false).unwrap();
+        write(&edited(&link), false, None).unwrap();
         let target_text = fs::read_to_string(&target).unwrap();
         let is_link = fs::symlink_metadata(&link).unwrap().is_symlink();
         let snapshot = edited(&target);
         fs::remove_file(&link).unwrap();
         fs::remove_file(&target).unwrap();
-        write(&snapshot, false).unwrap();
+        write(&snapshot, false, None).unwrap();
         let recreated = fs::read_to_string(&target).unwrap();
 
         assert_eq!((target_text.as_str(), is_link), ("!текст", true));
@@ -290,7 +497,7 @@ mod tests {
         let directory = crate::infra::util::TempDir::new("save-dangling");
         let link = directory.join("ссылка.txt");
         crate::platform::symlink("цель.txt", &link).unwrap();
-        replace(&link, |output| output.write_all("текст".as_bytes())).unwrap();
+        replace(&link, None, |output| output.write_all("текст".as_bytes())).unwrap();
         let target_text = fs::read_to_string(directory.join("цель.txt")).unwrap();
         let is_link = fs::symlink_metadata(&link).unwrap().is_symlink();
 
@@ -304,7 +511,10 @@ mod tests {
         crate::platform::symlink("б", link("а")).unwrap();
         crate::platform::symlink("папка/../в", link("б")).unwrap();
         fs::create_dir(link("папка")).unwrap();
-        replace(&link("а"), |output| output.write_all("текст".as_bytes())).unwrap();
+        replace(&link("а"), None, |output| {
+            output.write_all("текст".as_bytes())
+        })
+        .unwrap();
         let is_link = |name| fs::symlink_metadata(link(name)).unwrap().is_symlink();
         assert_eq!(
             (is_link("а"), is_link("б"), is_link("в")),
@@ -314,7 +524,7 @@ mod tests {
         // Ссылки, замкнутые в круг, не ведут к файлу и остаются ссылками.
         crate::platform::symlink("к", link("г")).unwrap();
         crate::platform::symlink("г", link("к")).unwrap();
-        assert!(replace(&link("г"), |output| output.write_all(b"x")).is_err());
+        assert!(replace(&link("г"), None, |output| output.write_all(b"x")).is_err());
         assert_eq!((is_link("г"), is_link("к")), (true, true));
     }
 
@@ -325,7 +535,7 @@ mod tests {
         let temporary = directory.join(format!(".файл.txt.{}.7.pepe-save", std::process::id()));
         fs::write(&path, "текст").unwrap();
         fs::write(&temporary, "чужое").unwrap();
-        let result = replace_numbered(&path, 7, false, |writer| writer.write_all(b"new"));
+        let result = replace_numbered(&path, 7, OPTIONS, |writer| writer.write_all(b"new"));
         let texts = (
             fs::read_to_string(&path).unwrap(),
             fs::read_to_string(&temporary).unwrap(),
@@ -348,7 +558,7 @@ mod tests {
             .map(|_| {
                 let path = path.clone();
                 crate::infra::panics::spawn("тест записи", move || {
-                    (0..20).all(|_| replace(&path, |writer| writer.write_all(b"new")).is_ok())
+                    (0..20).all(|_| replace(&path, None, |writer| writer.write_all(b"new")).is_ok())
                 })
             })
             .collect();
@@ -371,11 +581,14 @@ mod tests {
         crate::platform::symlink(&path, &link).unwrap();
         let snapshot = edited(&link);
         crate::platform::set_mode(&path, 0o400).unwrap();
-        assert!(matches!(write(&snapshot, false), Err(WriteError::ReadOnly)));
-        let error = replace(&link, |writer| writer.write_all(b"new")).unwrap_err();
+        assert!(matches!(
+            write(&snapshot, false, None),
+            Err(WriteError::ReadOnly)
+        ));
+        let error = replace(&link, None, |writer| writer.write_all(b"new")).unwrap_err();
         assert_eq!(error.to_string(), t(UiText::FileIsReadOnly));
         assert_eq!(fs::read_to_string(&path).unwrap(), "текст");
-        write(&snapshot, true).unwrap();
+        write(&snapshot, true, None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "!текст");
         assert_eq!(crate::platform::mode(&path).unwrap() & 0o777, 0o400);
         assert_eq!(names(&directory), ["ссылка.txt", "файл.txt"]);
@@ -384,20 +597,27 @@ mod tests {
     #[test]
     fn hard_links_stay_together() {
         let directory = crate::infra::util::TempDir::new("save-hard-link");
+        let backups = crate::infra::util::TempDir::new("save-hard-link-backups");
         let (path, twin) = (directory.join("а.txt"), directory.join("б.txt"));
         fs::write(&path, "длинный прежний текст").unwrap();
         fs::hard_link(&path, &twin).unwrap();
         crate::platform::set_mode(&path, 0o400).unwrap();
         let snapshot = edited(&path);
-        assert!(matches!(write(&snapshot, false), Err(WriteError::ReadOnly)));
-        let new_stamp = write(&snapshot, true).unwrap();
+        assert!(matches!(
+            write(&snapshot, false, None),
+            Err(WriteError::ReadOnly)
+        ));
+        assert!(write(&snapshot, true, None).is_err(), "копии негде лежать");
+        assert_eq!(fs::read_to_string(&twin).unwrap(), "длинный прежний текст");
+        let new_stamp = write(&snapshot, true, Some(&backups)).unwrap();
         assert_eq!(fs::read_to_string(&twin).unwrap(), "!длинный прежний текст");
         assert_eq!(stamp(&path), Some(new_stamp));
         assert_eq!(crate::platform::mode(&twin).unwrap() & 0o777, 0o400);
         crate::platform::set_mode(&path, 0o600).unwrap();
-        replace(&path, |writer| writer.write_all(b"new")).unwrap();
+        replace(&path, Some(&backups), |writer| writer.write_all(b"new")).unwrap();
         assert_eq!(fs::read_to_string(&twin).unwrap(), "new");
         assert_eq!(names(&directory), ["а.txt", "б.txt"]);
+        assert!(!backups.exists(), "опустевший каталог копий удалён");
     }
 
     /// Предел размера файла изображает полный диск.
@@ -408,32 +628,101 @@ mod tests {
             return;
         }
         let directory = crate::infra::util::TempDir::new("save-in-place-full");
-        let path = directory.join("файл.txt");
+        let (path, backups) = (directory.join("файл.txt"), directory.join("копии"));
         fs::write(&path, "текст").unwrap();
         let file = (File::options().read(true).write(true).open(&path)).unwrap();
-        assert!(rewrite(&file, &[b'x'; 1 << 20]).is_err());
+        // Исполняемый файл теста больше предела.
+        let new_text = std::env::current_exe().unwrap();
+        let result = rewrite(&file, &path, &new_text, Some(&backups));
+        assert!(
+            matches!(result, Err(RewriteError::Restored(_))),
+            "{result:?}"
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), "текст");
+        assert!(!backups.exists());
+    }
+
+    /// Файл, в который больше ничего не записать.
+    struct BrokenFile;
+
+    impl OpenedFile for BrokenFile {
+        fn content(&mut self) -> io::Result<Vec<u8>> {
+            Ok("прежний".into())
+        }
+
+        fn set_content(&mut self, _: &[u8]) -> io::Result<()> {
+            Err(io::Error::other("диск сломан"))
+        }
     }
 
     #[test]
-    fn read_only_directory_fails_without_leftovers() {
-        let directory = crate::infra::util::TempDir::new("save-locked");
-        let path = directory.join("файл.txt");
-        fs::write(&path, "текст").unwrap();
-        let snapshot = edited(&path);
-        crate::platform::set_mode(&directory, 0o555).unwrap();
-        // Суперпользователь может писать и в закрытый каталог, проверять тогда нечего.
-        if File::create(directory.join("проба")).is_ok() {
+    fn both_texts_stay_when_the_old_one_is_not_restored() {
+        let directory = crate::infra::util::TempDir::new("save-spoiled");
+        let (path, backups) = (directory.join("файл.txt"), directory.join("копии"));
+        let temporary = directory.join("новый");
+        fs::write(&temporary, "новый").unwrap();
+        let result = rewrite(BrokenFile, &path, &temporary, Some(&backups));
+        let Err(RewriteError::Spoiled(error)) = result else {
+            panic!("{result:?}");
+        };
+        let rescued = rescue_files::read(&backups, rescue_files::decode_file);
+        let [backup] = &rescued.files[..] else {
+            panic!("{rescued:?}");
+        };
+        assert_eq!((&backup.path, &*backup.text), (&path, "прежний"));
+        assert!(temporary.exists());
+        for shown in [&backup.copy, &temporary] {
+            let shown = shown.display().to_string();
+            assert!(error.to_string().contains(&shown), "{error}");
+        }
+    }
+
+    /// Каталог закрыт для записи, и временного файла в нём не создать.
+    #[test]
+    fn file_in_a_closed_directory_is_rewritten_in_place() {
+        if !crate::platform::permissions_are_enforced() {
             return;
         }
-        let is_failed = write(&snapshot, false).is_err();
-        crate::platform::set_mode(&directory, 0o755).unwrap();
-        let text_and_names = (fs::read_to_string(&path).unwrap(), names(&directory));
+        let directory = crate::infra::util::TempDir::new("save-locked");
+        let backups = directory.join("копии");
+        let closed = directory.join("закрыт");
+        fs::create_dir(&closed).unwrap();
+        let path = closed.join("файл.txt");
+        fs::write(&path, "длинный прежний текст").unwrap();
+        crate::platform::set_mode(&path, 0o644).unwrap();
+        let snapshot = edited(&path);
+        crate::platform::set_mode(&closed, 0o555).unwrap();
+        let without_backups = write(&snapshot, false, None);
+        let old_text = fs::read_to_string(&path).unwrap();
+        let written = write(&snapshot, false, Some(&backups));
+        let replaced = fs::read_to_string(&path).unwrap();
+        let found = (names(&closed), names(&backups));
+        let missing = replace(&closed.join("новый"), Some(&backups), |_| Ok(()));
+        crate::platform::set_mode(&closed, 0o755).unwrap();
 
-        assert!(is_failed);
-        assert_eq!(
-            text_and_names,
-            ("текст".to_owned(), vec!["файл.txt".to_owned()])
+        assert!(without_backups.is_err());
+        assert_eq!(old_text, "длинный прежний текст");
+        assert_eq!(written.unwrap(), stamp(&path).unwrap());
+        assert_eq!(replaced, "!длинный прежний текст");
+        assert_eq!(found, (vec!["файл.txt".to_owned()], Vec::new()));
+        assert!(
+            missing.is_err(),
+            "нового файла в закрытом каталоге не создать"
         );
+    }
+
+    #[test]
+    fn new_file_gets_the_usual_mode_and_a_private_one_does_not() {
+        let directory = crate::infra::util::TempDir::new("save-new-mode");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "текст").unwrap();
+        let usual_mode = crate::platform::mode(&path).unwrap();
+        let snapshot = edited(&path);
+        fs::remove_file(&path).unwrap();
+        write(&snapshot, false, None).unwrap();
+        assert_eq!(crate::platform::mode(&path).unwrap(), usual_mode);
+        fs::remove_file(&path).unwrap();
+        replace(&path, None, |writer| writer.write_all(b"new")).unwrap();
+        assert_eq!(crate::platform::mode(&path).unwrap() & 0o777, 0o600);
     }
 }

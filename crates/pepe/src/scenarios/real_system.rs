@@ -580,9 +580,10 @@ fn shut_down(project: LoopFixture) -> LoopFixture {
 
 fn rescued_texts(project: &LoopFixture) -> Vec<String> {
     let name = pepe_lib::session::projects::session_name(&project.temp_dir.join("p"));
-    let files = rescue_files::read(&project.temp_dir.join("state/recovery").join(name));
+    let directory = project.temp_dir.join("state/recovery").join(name);
+    let rescued = rescue_files::read_all(&directory, rescue_files::decode_utf8);
 
-    files.into_iter().map(|file| file.text).collect()
+    rescued.files.into_iter().map(|file| file.text).collect()
 }
 
 #[test]

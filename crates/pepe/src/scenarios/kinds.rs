@@ -36,8 +36,9 @@ use crate::{
     system::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, ParseResult,
-        PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
-        ReviewTarget, ServerEvent, ServerStart, System, Trash, WatchEvent, WriteError,
+        PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
+        ReviewTarget, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
+        WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -176,7 +177,7 @@ impl Trash for PanickingSystem {
         panic_always()
     }
 
-    fn restore(&self, _: &OsStr) -> Result<(), String> {
+    fn restore(&self, _: &OsStr) -> Result<(), pepe_lib::files::RestoreError> {
         panic_always()
     }
 }
@@ -203,13 +204,16 @@ impl System for PanickingSystem {
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
         panic_always()
     }
-    fn rescue(&self, _: &Path, _: &Snapshot) {
+    fn rescue(&self, _: &Path, _: &Snapshot) -> bool {
         panic_always()
     }
-    fn rescued(&self, _: &Path) -> Vec<RescuedFile> {
+    fn forget_own_rescued(&self, _: &Path, _: u64) {
         panic_always()
     }
-    fn forget_rescued(&self, _: &Path, _: &[RescuedFile]) {
+    fn rescued(&self, _: &Path) -> RescuedFiles {
+        panic_always()
+    }
+    fn forget_rescued(&self, _: &[PathBuf]) {
         panic_always()
     }
     fn read_state(&self, _: &Path) -> Option<Vec<u8>> {
@@ -308,7 +312,7 @@ impl System for PanickingSystem {
     fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, String>, String) {
         panic_always()
     }
-    fn unpack(&self, _: &Path, _: Format) -> (Result<PathBuf, String>, String) {
+    fn unpack(&self, _: &Path, _: Format) -> (Result<UnpackedArchive, String>, String) {
         panic_always()
     }
     fn open_externally(&self, _: &Path) -> Result<(), String> {

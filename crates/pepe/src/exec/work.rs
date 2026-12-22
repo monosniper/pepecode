@@ -23,6 +23,9 @@ pub enum WorkQueue {
     Reads,
     /// Запись файлов, по одной за раз.
     Writes,
+    /// Запись и удаление аварийных копий, по одному за раз. Очередь своя, чтобы запись файла не
+    /// ждала копии.
+    Rescue,
     /// Разбор текстов.
     Highlight,
     /// Поиск и установка программ, вызовы программ системы.
@@ -54,7 +57,10 @@ impl WorkQueue {
             // Установка программы и чтение веток с сервера длятся минутами и не должны задерживать
             // остальные работы. Отменённые поиски бросают работу на полпути.
             WorkQueue::Programs | WorkQueue::FileOps | WorkQueue::Search | WorkQueue::Git => 16,
-            WorkQueue::Writes | WorkQueue::Clipboard | WorkQueue::Process(_) => 1,
+            WorkQueue::Writes
+            | WorkQueue::Rescue
+            | WorkQueue::Clipboard
+            | WorkQueue::Process(_) => 1,
         }
     }
 

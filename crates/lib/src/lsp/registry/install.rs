@@ -15,6 +15,7 @@ use std::{
 
 use super::{Install, ServerEntry, VersionedPackage};
 use crate::infra::process::{call, quoted};
+use crate::infra::util::unfinished_dir;
 use crate::lsp::Program;
 use crate::platform::environment;
 use crate::text::{self, Phrase, t};
@@ -68,6 +69,9 @@ fn prepare(
     locate()
 }
 
+/// Конец имени каталога, в котором готовятся файлы сервера.
+const UNFINISHED: &str = ".pepe-install";
+
 /// Запускает шаг установки; ошибка - последняя строка его вывода.
 fn run(program: &Path, arguments: &[&OsStr]) -> Result<String, String> {
     call(program, arguments, None, None, SERVER_INSTALL_STEP_TIMEOUT)
@@ -107,10 +111,8 @@ fn install(
                 .is_ok_and(|relative| relative != Path::new(""))
         })
         .ok_or_else(|| Phrase::BadServerFolder(&dir.display()).to_string())?;
-    let mut unfinished_name = OsString::from(".");
-    unfinished_name.push(name);
-    unfinished_name.push(format!(".{}.pepe-install", std::process::id()));
-    let unfinished = dir.with_file_name(unfinished_name);
+    let unfinished =
+        unfinished_dir(&dir.with_file_name(name), UNFINISHED).map_err(|error| error.to_string())?;
     let result = install_files(install, &unfinished, find_program).and_then(|()| {
         fs::rename(&unfinished, dir)
             .or_else(|error| match error.kind() {
@@ -203,13 +205,14 @@ fn install_files(
         Install::Cargo(VersionedPackage { name, version }) => {
             let cargo = required_program("cargo")?;
             create_dir(dir)?;
-            let arguments: [&OsStr; 6] = [
+            let arguments: [&OsStr; 7] = [
                 "install".as_ref(),
                 "--root".as_ref(),
                 dir.as_ref(),
                 "--version".as_ref(),
                 version.as_ref(),
                 name.as_ref(),
+                "--locked".as_ref(),
             ];
 
             run(&cargo, &arguments).map(drop)
@@ -689,7 +692,7 @@ mod tests {
         let own_crate = entry("x", cargo_install("own-lsp@1.0.0"));
         assert_eq!(
             own_crate.install_command(servers),
-            "cargo install --root /d/servers/own/1.0.0 --version 1.0.0 own-lsp"
+            "cargo install --root /d/servers/own/1.0.0 --version 1.0.0 own-lsp --locked"
         );
         let apt = entry("x", Install::Package("clangd".into()));
         assert_eq!(apt.install_command(servers), "sudo apt install clangd");

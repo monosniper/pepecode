@@ -187,7 +187,7 @@ fn panic_of_unsaved_changes_keeps_the_project() {
 fn write_rescue(h: &Harness, name: &str, text: &str) {
     let root = h.see::<Project>(&()).unwrap();
     let dir = h.state_file("recovery").join(session_name(root));
-    rescue_files::write(&dir, &h.path(name), text).unwrap();
+    rescue_files::write_abandoned(&dir, &h.path(name), text).unwrap();
 }
 
 /// Окно проекта, у которого для `a.rs` есть аварийная копия с текстом `правка`.
@@ -195,7 +195,7 @@ fn window_with_rescue(reversed: bool) -> Harness {
     let mut h = Harness::not_started(FILES, reversed);
     let root = h.see::<Project>(&()).unwrap().clone();
     let dir = h.state_file("recovery").join(session_name(&root));
-    rescue_files::write(&dir, &h.path("a.rs"), "правка\n").unwrap();
+    rescue_files::write_abandoned(&dir, &h.path("a.rs"), "правка\n").unwrap();
     h.begin();
 
     h
@@ -227,6 +227,7 @@ fn rescued_text_restored_into_an_open_text_replaces_it() {
         let root = h.see::<Project>(&()).unwrap().clone();
         let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
             &h.state_file("recovery").join(session_name(&root)),
+            rescue_files::decode_utf8,
         ));
         h.exec.send(SessionMsg::Rescued { root, answer });
         h.settle();
@@ -945,6 +946,7 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
         let root = h.see::<Project>(&()).unwrap().clone();
         let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
             &h.state_file("recovery").join(session_name(&root)),
+            rescue_files::decode_utf8,
         ));
         h.exec.send(SessionMsg::Rescued { root, answer });
         h.settle();
@@ -1047,6 +1049,7 @@ fn rescue_without_a_project_is_asked_about_again() {
         h.settle();
         assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        h.end_suddenly();
         let mut reopened = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
         reopened.begin();
         assert!(reopened.title().is_some(), "вопрос о спасённом");
@@ -1063,7 +1066,7 @@ fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
         let mut project_window = Harness::with_project(dir.clone(), window, reversed);
         let file_path = project_window.path("a.rs");
         let rescue_dir = project_window.state_file("recovery").join("no-project");
-        rescue_files::write(&rescue_dir, &file_path, "правка\n").unwrap();
+        rescue_files::write_abandoned(&rescue_dir, &file_path, "правка\n").unwrap();
         project_window.begin();
         assert_eq!(project_window.title(), None, "у проекта - не его спасённое");
         let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
@@ -1290,7 +1293,10 @@ fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
     in_both_orders(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         write_rescue(h, "a.rs", "правка\n");
-        let rescued_files = rescue_files::read(&h.state_file("recovery").join(session_name(&root)));
+        let rescued_files = rescue_files::read(
+            &h.state_file("recovery").join(session_name(&root)),
+            rescue_files::decode_utf8,
+        );
         h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
         let answer = crate::exec::work::Answer::Fresh(rescued_files);
@@ -1307,8 +1313,8 @@ fn write_of_one_restored_file_keeps_the_rescue_of_another() {
         let mut h = Harness::not_started(FILES, reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let dir = h.state_file("recovery").join(session_name(&root));
-        rescue_files::write(&dir, &h.path("a.rs"), "правка а\n").unwrap();
-        rescue_files::write(&dir, &h.path("b.rs"), "правка б\n").unwrap();
+        rescue_files::write_abandoned(&dir, &h.path("a.rs"), "правка а\n").unwrap();
+        rescue_files::write_abandoned(&dir, &h.path("b.rs"), "правка б\n").unwrap();
         h.begin();
         h.key("Enter");
         h.settle();
@@ -1347,8 +1353,8 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             let mut h = window_with_rescue(reversed);
             h.key("Enter");
             h.settle();
-            // При панике аварийная копия переписывается нынешним текстом, поэтому правка сделана
-            // после неё.
+            // При панике пишется ещё одна копия - с нынешним текстом, поэтому правка сделана после
+            // неё.
             if has_panic {
                 h.exec.panic_component(ComponentId::Session);
                 h.settle();

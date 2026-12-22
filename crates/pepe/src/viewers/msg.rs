@@ -3,7 +3,11 @@ use std::path::PathBuf;
 use pepe_lib::viewers::{archive::ArchiveContents, pdf::Document};
 use pepe_ui::picture::Picture;
 
-use crate::{exec::Reply, exec::work::Answer, requirements::msg::RequirementAnswer};
+use crate::{
+    exec::{Reply, work::Answer},
+    requirements::msg::RequirementAnswer,
+    system::UnpackedArchive,
+};
 
 /// Что сделать, когда недостающая программа найдётся или её установят.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,7 +37,7 @@ pub enum ViewersMsg {
     /// Распаковка кончилась: куда распаковано и под каким именем распакуется следующий раз.
     Unpacked {
         path: PathBuf,
-        answer: Answer<(Result<PathBuf, String>, String)>,
+        answer: Answer<(Result<UnpackedArchive, String>, String)>,
     },
     /// Программа системы открыла файл или не смогла.
     Played {

@@ -356,7 +356,8 @@ pub fn target(path: &Path) -> PathBuf {
     };
     let mut target = parent.join(stem);
     let mut number = 2;
-    while target.exists() {
+    // `exists` не увидел бы висячую ссылку, а имя она занимает.
+    while target.symlink_metadata().is_ok() {
         target = parent.join(format!("{stem}-{number}"));
         number += 1;
     }
@@ -375,8 +376,8 @@ pub fn target_name(path: &Path) -> String {
 
 /// Распаковывает архив в папку `target` (у `.gz` - в файл), которую создаёт сама. При ошибке
 /// `target` удаляется со всем распакованным, чтобы следующая попытка заняла то же имя. Вызывать
-/// не из UI-потока.
-pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String> {
+/// не из UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за папку.
+pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
     let creation = match format {
         Format::Gz => File::create_new(target).map(drop),
         _ => fs::create_dir(target),
@@ -399,7 +400,7 @@ fn sizes<'a>(listing: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
         .filter_map(move |line| line.trim_start().strip_prefix(key)?.trim().parse().ok())
 }
 
-fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
+fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
     let error_text = |error: std::io::Error| error.to_string();
     let run_program = |(program, package): (&str, &str), arguments: &[&std::ffi::OsStr]| {
         let output = process::run(program, arguments, None, None, UNPACK_TIMEOUT)
@@ -415,6 +416,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
         }
     };
     let mut counts = ArchiveCounts::of(path)?;
+    let mut skipped_count = 0;
     match format {
         Format::Zip => {
             let file = BufReader::new(File::open(path).map_err(error_text)?);
@@ -425,30 +427,33 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
             }
             // Библиотека сама отказывает файлам длиннее заявленного размера и путям, которые
             // выходят за папку (`../`).
-            zip.extract(target).map_err(|error| error.to_string())
+            zip.extract(target).map_err(|error| error.to_string())?;
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
             check_tar_limits(path, format)?;
             let target = target.canonicalize().map_err(error_text)?;
             walk_tar(path, format, false, |mut entry| {
                 counts.add(entry.size())?;
-                entry.unpack_in(&target).map(drop).map_err(error_text)
-            })
+                let is_unpacked = entry.unpack_in(&target).map_err(error_text)?;
+                skipped_count += usize::from(!is_unpacked);
+
+                Ok(())
+            })?;
         }
-        Format::Gz => gunzip(path, target, &mut counts),
+        Format::Gz => gunzip(path, target, &mut counts)?,
         Format::SevenZ => {
             let run_7z =
                 |arguments: &[&std::ffi::OsStr]| run_program(("7z", "p7zip-full"), arguments);
             let listing = run_7z(&["l".as_ref(), "-slt".as_ref(), path.as_os_str()])?;
             sizes(&listing, "Size = ").try_for_each(|size| counts.add(size))?;
-            let directory_option = format!("-o{}", target.display());
+            let mut directory_option = std::ffi::OsString::from("-o");
+            directory_option.push(target);
             run_7z(&[
                 "x".as_ref(),
                 "-y".as_ref(),
                 path.as_os_str(),
                 directory_option.as_ref(),
-            ])
-            .map(drop)
+            ])?;
         }
         Format::Rar => {
             let run_unrar =
@@ -460,9 +465,11 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
                 .into_iter()
                 .chain([path.as_os_str(), target.as_os_str()])
                 .collect();
-            run_unrar(&arguments).map(drop)
+            run_unrar(&arguments)?;
         }
     }
+
+    Ok(skipped_count)
 }
 
 /// Разжимает `.gz` в файл `target` и останавливается, если вышло больше предела `counts`.
@@ -782,5 +789,51 @@ mod tests {
         assert_eq!(fs::read_to_string(target.join("b.txt")).unwrap(), "abc");
         assert_eq!(format(Path::new("a.rar")), Some(Format::Rar));
         assert!(list(Path::new("a.rar"), Format::Rar).is_err());
+    }
+
+    #[test]
+    fn entries_outside_the_folder_are_skipped_and_counted() {
+        let directory = crate::infra::util::TempDir::new("tar-outside");
+        let archive = directory.join("a.tar");
+        let mut bytes = tar_of(&[("a", tar::EntryType::Regular, 0, 0)]);
+        let mut header = tar::Header::new_gnu();
+        header.as_old_mut().name[..4].copy_from_slice(b"../x");
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(0);
+        header.set_mode(0o644);
+        header.set_cksum();
+        bytes.extend_from_slice(header.as_bytes());
+        fs::write(&archive, bytes).unwrap();
+        let target = directory.join("out");
+        assert_eq!(extract(&archive, Format::Tar, &target), Ok(1));
+        assert!(target.join("a").exists() && !directory.join("x").exists());
+    }
+
+    #[test]
+    fn name_of_a_dangling_link_is_taken() {
+        let directory = crate::infra::util::TempDir::new("target-link");
+        crate::platform::symlink("нет", directory.join("a")).unwrap();
+        assert_eq!(target(&directory.join("a.zip")), directory.join("a-2"));
+    }
+
+    /// Подставная программа 7z распаковывает туда, куда велит ключ `-o`.
+    #[test]
+    fn folder_outside_utf8_reaches_the_program() {
+        let name = "viewers::archive::tests::folder_outside_utf8_reaches_the_program";
+        let programs = std::env::temp_dir().join("pepe-7z-outside-utf8");
+        if !crate::infra::util::is_rerun(&format!("PATH={}:$PATH", programs.display()), name) {
+            return;
+        }
+        fs::create_dir_all(&programs).unwrap();
+        let script = "#!/bin/sh\n[ \"$1\" = x ] && : > \"${4#-o}/готово\"; exit 0\n";
+        fs::write(programs.join("7z"), script).unwrap();
+        crate::platform::set_mode(&programs.join("7z"), 0o755).unwrap();
+        let directory = crate::infra::util::TempDir::new("7z");
+        let archive = directory.join("a.7z");
+        fs::write(&archive, "архив").unwrap();
+        let target = directory.join(crate::platform::os_str(b"\xff"));
+        extract(&archive, Format::SevenZ, &target).unwrap();
+        assert!(target.join("готово").exists());
+        fs::remove_dir_all(&programs).unwrap();
     }
 }

@@ -13,12 +13,13 @@ use std::{
 use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
 use pepe_lib::{
     diag::checks,
-    files::{SystemTrash, Trash, disk::save, file_ops},
+    files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
     infra::{clipboard::ClipboardHandle, process},
     lang::grammars,
     lsp::registry::{self, ServerEntry},
     platform::{self, environment, requirements},
     search::files::project_files,
+    session::rescue_files::{WindowCopies, remove_copy},
     vcs::{
         branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
@@ -37,8 +38,9 @@ use serde_json::Value;
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
-    PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
-    ReviewTarget, ServerEvent, ServerStart, System, WakeFn, WatchEvent, WriteError,
+    PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
+    ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, WakeFn, WatchEvent,
+    WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -58,6 +60,8 @@ pub struct RealSystem {
     servers: ServerProcesses,
     chats: ChatProcesses,
     system_clipboard: Mutex<SystemClipboard>,
+    /// Аварийные копии этого окна.
+    copies: Mutex<WindowCopies>,
     /// На сколько замер перевёл часы вперёд.
     #[cfg(feature = "measure")]
     clock_shift: Mutex<std::time::Duration>,
@@ -71,6 +75,7 @@ impl RealSystem {
             servers: ServerProcesses::new(wake.clone()),
             chats: ChatProcesses::new(wake),
             system_clipboard: Mutex::default(),
+            copies: Mutex::default(),
             #[cfg(feature = "measure")]
             clock_shift: Mutex::default(),
         }
@@ -97,6 +102,10 @@ impl RealSystem {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn backups_dir(&self) -> Option<PathBuf> {
+        store::backups_dir(self.state.as_deref())
+    }
+
     /// Доступ окна к буферу обмена: подключить дисплей и остановить.
     pub(super) fn clipboard(&self) -> ClipboardHandle {
         self.lock_clipboard().link()
@@ -118,7 +127,7 @@ impl Trash for RealSystem {
         SystemTrash.trash(path)
     }
 
-    fn restore(&self, id: &OsStr) -> Result<(), String> {
+    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
         SystemTrash.restore(id)
     }
 }
@@ -156,7 +165,7 @@ impl System for RealSystem {
         snapshot: &Snapshot,
         overwrite_read_only: bool,
     ) -> Result<FileStamp, WriteError> {
-        save::write(snapshot, overwrite_read_only)
+        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
     }
 
     fn write_settings(
@@ -164,19 +173,23 @@ impl System for RealSystem {
         file: &Path,
         values: &[(String, Option<String>)],
     ) -> Result<String, String> {
-        save::write_settings(file, values)
+        save::write_settings(file, values, self.backups_dir().as_deref())
     }
 
-    fn rescue(&self, root: &Path, text: &Snapshot) {
-        store::rescue(self.state.as_deref(), root, text);
+    fn rescue(&self, root: &Path, text: &Snapshot) -> bool {
+        store::rescue(self.state.as_deref(), &self.copies, root, text)
     }
 
-    fn rescued(&self, root: &Path) -> Vec<RescuedFile> {
+    fn forget_own_rescued(&self, path: &Path, revision: u64) {
+        store::lock(&self.copies).forget(path, revision);
+    }
+
+    fn rescued(&self, root: &Path) -> RescuedFiles {
         store::rescued(self.state.as_deref(), root)
     }
 
-    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]) {
-        store::forget_rescued(self.state.as_deref(), root, files);
+    fn forget_rescued(&self, copies: &[PathBuf]) {
+        copies.iter().for_each(|copy| remove_copy(copy));
     }
 
     fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
@@ -236,7 +249,7 @@ impl System for RealSystem {
     }
 
     fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String> {
-        project::replace_in_file(path, replacement, || {})
+        project::replace_in_file(path, replacement, self.backups_dir().as_deref(), || {})
     }
 
     fn watch(&self, root: PathBuf, sender: SubscriptionSender<WatchEvent>) {
@@ -325,9 +338,10 @@ impl System for RealSystem {
         (archive::list(path, format), archive::target_name(path))
     }
 
-    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
         let target = archive::target(path);
-        let result = archive::extract(path, format, &target).map(|()| target);
+        let result = archive::extract(path, format, &target);
+        let result = result.map(|skipped| UnpackedArchive { target, skipped });
 
         (result, archive::target_name(path))
     }

@@ -39,7 +39,39 @@ pub enum Phrase<'a> {
         total: usize,
     },
     ForAllTaken(usize),
+    /// Архив распакован, кроме записей, пути которых выходят за папку.
+    UnpackedPartly {
+        target: &'a dyn Display,
+        skipped: usize,
+    },
+    /// Перенос между файловыми системами: копия готова, а источник удалён не до конца.
+    SourceRemains {
+        name: &'a str,
+        error: &'a dyn Display,
+    },
+    NotCopied {
+        name: &'a str,
+        reason: &'a str,
+    },
+    CheckCopyFailed {
+        name: &'a str,
+        error: &'a dyn Display,
+    },
+    /// Коммиты рабочего каталога просмотра, на которые не указывает ни одна ссылка.
+    LostCommits {
+        commit: &'a str,
+        worktree: &'a dyn Display,
+    },
     RescueFound(usize),
+    /// Копии несохранённых правок, которые не прочитались: их пути.
+    RescueUnreadable(&'a dyn Display),
+    /// Файл записан не до конца, и прежний текст в него не вернулся. `old_text` и `new_text` - файлы
+    /// с прежним и новым текстом.
+    FileSpoiled {
+        error: &'a dyn Display,
+        old_text: &'a dyn Display,
+        new_text: &'a dyn Display,
+    },
     SettingsUnreadable(&'a dyn Display),
     NoColor(&'a dyn Display),
     BadColor(&'a dyn Display),

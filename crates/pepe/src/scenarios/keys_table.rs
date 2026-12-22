@@ -307,6 +307,7 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Highlight, _) => Some("подсветка"),
             (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
             (WorkQueue::Writes, _) => Some("запись файлов"),
+            (WorkQueue::Rescue, _) => None,
             (WorkQueue::Reads, Some("dir")) => Some("чтение каталога"),
             (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)

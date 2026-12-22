@@ -176,9 +176,10 @@ fn with_grep<R>(
 
         (dir.as_deref().unwrap_or(""), name, line.line + 1)
     });
-    let truncation_note = match grep.is_truncated {
-        true => Phrase::ShownFirst(grep.lines.len()).to_string(),
-        false => String::new(),
+    let truncation_note = match (grep.is_incomplete, grep.is_truncated) {
+        (true, _) => t(UiText::SearchIncomplete).into(),
+        (false, true) => Phrase::ShownFirst(grep.lines.len()).to_string(),
+        (false, false) => String::new(),
     };
 
     show(&GrepView {

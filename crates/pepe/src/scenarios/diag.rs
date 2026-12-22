@@ -806,3 +806,28 @@ fn remarks_about_the_text_edited_since_are_moved_to_their_lines() {
         assert_eq!(underlined_ranges(h, "b.rs"), [(2, 0, usize::MAX, false)]);
     });
 }
+
+/// Git не ответил, и какие файлы изменены, неизвестно: замечания закрытого файла остаются.
+#[test]
+fn unknown_scope_keeps_the_problems_of_closed_files() {
+    in_both_orders(FILES, |h| {
+        enable_todo_check(h, false);
+        h.open("b.rs", false);
+        h.type_in(" ");
+        finish_checks(h);
+        h.exec.send(TextsMsg::CloseDiscarding {
+            paths: vec![h.path("b.rs")],
+        });
+        h.settle();
+        assert_eq!(flagged_files(h), [("b.rs".into(), false)]);
+        let repository = h.path(".git");
+        std::fs::create_dir(&repository).unwrap();
+        h.watched(&["x.rs"]);
+        h.settle();
+        assert_eq!(flagged_files(h), [("b.rs".into(), false)], "git сломан");
+        std::fs::remove_dir(&repository).unwrap();
+        h.watched(&["x.rs"]);
+        h.settle();
+        assert!(flagged_files(h).is_empty(), "git нет, и область пуста");
+    });
+}

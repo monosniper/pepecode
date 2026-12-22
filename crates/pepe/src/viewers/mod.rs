@@ -50,7 +50,7 @@ use crate::{
     },
     requirements::msg::Purpose,
     status::msg::StatusMsg,
-    system::FileStamp,
+    system::{FileStamp, UnpackedArchive},
     widget::list::ListScroll,
 };
 
@@ -308,7 +308,7 @@ impl Viewers {
     fn unpacked(
         &mut self,
         path: &PathBuf,
-        answer: Answer<(Result<PathBuf, String>, String)>,
+        answer: Answer<(Result<UnpackedArchive, String>, String)>,
         cx: &mut Cx<Self>,
     ) {
         let (result, next_name) = match answer {
@@ -320,12 +320,16 @@ impl Viewers {
             archive_tab.target = Some(next_name).filter(|name| !name.is_empty());
         }
         match result {
-            Ok(target) => {
+            Ok(UnpackedArchive { target, skipped }) => {
                 let root = cx.read::<Project>(&());
                 let shown_path = root.map_or(&*target, |root| relative(&target, root));
-                cx.send(StatusMsg::Done(
-                    Phrase::Unpacked(&shown_path.display()).to_string(),
-                ));
+                let target = &shown_path.display();
+                cx.send(match skipped {
+                    0 => StatusMsg::Done(Phrase::Unpacked(target).to_string()),
+                    skipped => {
+                        StatusMsg::Fail(Phrase::UnpackedPartly { target, skipped }.to_string())
+                    }
+                });
             }
             Err(error) => cx.send(StatusMsg::Fail(Phrase::NotUnpacked(&error).to_string())),
         }

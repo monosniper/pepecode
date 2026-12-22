@@ -319,11 +319,12 @@ impl Parse<'_> {
             return Ok(None);
         };
         let (Some((previous, old_layer)), Some(old_tree)) = (old_layer, old_tree) else {
-            let changed = vec![0..self.text.len()];
-            self.recolored.extend(match ranges.is_empty() {
-                true => changed.clone(),
-                false => ranges.clone(),
-            });
+            let whole = 0..self.text.len();
+            match ranges.is_empty() {
+                true => self.recolored.push(whole.clone()),
+                false => self.recolored.extend(ranges.iter().cloned()),
+            }
+            let changed = Vec::from([whole]);
             let layer = Layer {
                 language,
                 tree,

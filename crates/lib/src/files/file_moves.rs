@@ -3,6 +3,7 @@
 //! поток.
 
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -58,14 +59,24 @@ impl Transfer {
             .count()
     }
 
-    /// Записывает ответ `policy` о первом занятом месте, а с `for_all` - и обо всех остальных.
+    /// Записывает ответ `policy` о первом занятом месте, а с `for_all` - и обо всех остальных. Путь
+    /// не заменяет собой другой из этого же переноса: он получает имя копии.
     pub fn answer(&mut self, policy: CollisionPolicy, for_all: bool) {
-        let collisions = self
-            .jobs
-            .iter_mut()
-            .filter(|job| job.policy == CollisionPolicy::Taken);
-        for job in collisions.take(if for_all { usize::MAX } else { 1 }) {
-            job.policy = policy;
+        let mut destinations = HashSet::new();
+        let mut answers_left = if for_all { usize::MAX } else { 1 };
+        for job in &mut self.jobs {
+            if job.policy == CollisionPolicy::Taken && answers_left > 0 {
+                answers_left -= 1;
+                job.policy = match policy {
+                    CollisionPolicy::Replace if destinations.contains(&job.to) => {
+                        CollisionPolicy::Copy
+                    }
+                    policy => policy,
+                };
+            }
+            if job.policy != CollisionPolicy::Skip {
+                destinations.insert(job.to.clone());
+            }
         }
     }
 }
@@ -134,10 +145,14 @@ fn free_copy(destination: &Path, is_dir: bool) -> PathBuf {
         .expect("имена копий не кончаются")
 }
 
-/// Проверяет места назначения на диске: о занятом нужно будет спросить.
+/// Проверяет места назначения на диске: о занятом нужно будет спросить. Место занимает и более
+/// ранний путь из `jobs`.
 pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
+    let mut destinations = HashSet::new();
     for job in &mut jobs {
-        if job.policy == CollisionPolicy::Free && job.to.symlink_metadata().is_ok() {
+        let is_repeated = !destinations.insert(job.to.clone());
+        if job.policy == CollisionPolicy::Free && (is_repeated || job.to.symlink_metadata().is_ok())
+        {
             job.policy = CollisionPolicy::Taken;
         }
     }
@@ -145,12 +160,36 @@ pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
     jobs
 }
 
-/// Копирует `from` в свободное место `to` со всем содержимым; ссылка копируется ссылкой. При ошибке
-/// созданное в `to` удаляется.
+/// Копирует `from` в свободное место `to` со всем содержимым и правами; ссылка копируется ссылкой.
+/// При ошибке созданное в `to` удаляется.
 fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
-    let file_type = from.symlink_metadata()?.file_type();
+    let mut directories = Vec::new();
+    copy_contents(from, to, &mut directories)?;
+    // Права каталогов ставятся последними: в закрытый для записи каталог ничего бы не положить.
+    let set_permissions = |(directory, permissions)| fs::set_permissions(directory, permissions);
+
+    (directories.into_iter().rev().try_for_each(set_permissions))
+        .inspect_err(|_| _ = fs::remove_dir_all(to))
+}
+
+/// То же, что `copy_all`, но права каталогов собираются в `directories`, внешние раньше вложенных.
+fn copy_contents(
+    from: &Path,
+    to: &Path,
+    directories: &mut Vec<(PathBuf, fs::Permissions)>,
+) -> io::Result<()> {
+    let metadata = from.symlink_metadata()?;
+    let file_type = metadata.file_type();
     if file_type.is_symlink() {
         return crate::platform::symlink(fs::read_link(from)?, to);
+    }
+    if !file_type.is_dir() && !file_type.is_file() {
+        // Канал, сокет или устройство: чтение канала могло бы не кончиться.
+        let (name, reason) = (&crate::infra::util::name(from), t(UiText::NotRegularFile));
+
+        return Err(io::Error::other(
+            Phrase::NotCopied { name, reason }.to_string(),
+        ));
     }
     if !file_type.is_dir() {
         // Занятое место не затирается: удалить при ошибке можно только созданное здесь.
@@ -158,11 +197,12 @@ fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 
         return (fs::copy(from, to).map(|_| ())).inspect_err(|_| _ = fs::remove_file(to));
     }
-    fs::create_dir(to)?;
-    let copy_entries = || {
+    crate::platform::create_private_dir(to)?;
+    directories.push((to.to_owned(), metadata.permissions()));
+    let mut copy_entries = || {
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_all(&entry.path(), &to.join(entry.file_name()))?;
+            copy_contents(&entry.path(), &to.join(entry.file_name()), directories)?;
         }
 
         Ok(())
@@ -181,18 +221,51 @@ fn real_path(path: &Path) -> Option<PathBuf> {
     )
 }
 
+/// Почему путь не перенесён.
+#[derive(Debug)]
+pub(crate) enum MoveError {
+    /// Всё осталось на месте.
+    NotMoved(io::Error),
+    /// Копия на новом месте полная, а прежнее удалено не до конца.
+    SourceRemains(io::Error),
+}
+
+impl MoveError {
+    /// Текст ошибки переноса пути `from`.
+    pub(crate) fn message(&self, from: &Path) -> String {
+        let name = &crate::infra::util::name(from);
+        match self {
+            Self::NotMoved(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                Phrase::NoRights(name).to_string()
+            }
+            Self::NotMoved(error) => format!("{name}: {error}"),
+            Self::SourceRemains(error) => Phrase::SourceRemains { name, error }.to_string(),
+        }
+    }
+}
+
 /// Переносит `from` в `to` переименованием, а между файловыми системами - копированием и удалением.
-pub(crate) fn move_one(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_one(from: &Path, to: &Path) -> Result<(), MoveError> {
     match fs::rename(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-            copy_all(from, to)?;
-            match from.symlink_metadata()?.is_dir() {
+            copy_and_remove(from, to, |from| match from.symlink_metadata()?.is_dir() {
                 true => fs::remove_dir_all(from),
                 false => fs::remove_file(from),
-            }
+            })
         }
-        result => result,
+        result => result.map_err(MoveError::NotMoved),
     }
+}
+
+/// Переносит `from` в `to` копией; прежнее место очищает `remove`.
+fn copy_and_remove(
+    from: &Path,
+    to: &Path,
+    remove: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), MoveError> {
+    copy_all(from, to).map_err(MoveError::NotMoved)?;
+
+    remove(from).map_err(MoveError::SourceRemains)
 }
 
 /// Переносит или копирует путь `job` и возвращает его новое место; `Ok(None)` - путь пропущен. Шаги
@@ -202,6 +275,21 @@ pub fn transfer_one(
     copy: bool,
     undo: &mut Vec<UndoStep>,
     trash: &dyn Trash,
+) -> Result<Option<PathBuf>, String> {
+    let place = |from: &Path, to: &Path| match copy {
+        true => copy_all(from, to).map_err(MoveError::NotMoved),
+        false => move_one(from, to),
+    };
+
+    transfer_with(job, copy, (undo, trash), place)
+}
+
+/// То же, что `transfer_one`; переносит или копирует `place`.
+fn transfer_with(
+    job: &TransferItem,
+    copy: bool,
+    (undo, trash): (&mut Vec<UndoStep>, &dyn Trash),
+    place: impl FnOnce(&Path, &Path) -> Result<(), MoveError>,
 ) -> Result<Option<PathBuf>, String> {
     let is_dir = job.from.is_dir();
     let (real_from, real_to) = (real_path(&job.from), real_path(&job.to));
@@ -239,29 +327,23 @@ pub fn transfer_one(
     if destination.symlink_metadata().is_ok() {
         return Err(Phrase::Exists(&crate::infra::util::name(&destination)).to_string());
     }
-    let result = match copy {
-        true => copy_all(&job.from, &destination),
-        false => move_one(&job.from, &destination),
-    };
-    result.map_err(|error| {
-        let name = crate::infra::util::name(&job.from);
-        match error.kind() {
-            io::ErrorKind::PermissionDenied => Phrase::NoRights(&name).to_string(),
-            _ => format!("{name}: {error}"),
-        }
-    })?;
-    undo.push(match copy {
-        true => UndoStep::Trash {
-            path: destination.clone(),
-            mark: fingerprint(&destination),
-        },
-        false => UndoStep::Move {
+    let result = place(&job.from, &destination);
+    match (&result, copy) {
+        (Err(MoveError::NotMoved(_)), _) => {}
+        (Ok(()), false) => undo.push(UndoStep::Move {
             from: destination.clone(),
             to: job.from.clone(),
-        },
-    });
+        }),
+        // Источник остался хотя бы частью: возвращать на его место нечего, лишней стала копия.
+        (Ok(()), true) | (Err(MoveError::SourceRemains(_)), _) => undo.push(UndoStep::Trash {
+            path: destination.clone(),
+            mark: fingerprint(&destination),
+        }),
+    }
 
-    Ok(Some(destination))
+    result
+        .map(|()| Some(destination))
+        .map_err(|error| error.message(&job.from))
 }
 
 /// Папка, в которую попадёт перетаскиваемое: папка строки `row` (для файла - его папка), а над
@@ -292,7 +374,10 @@ pub fn can_drop(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::SystemTrash, infra::util::TempDir};
+    use crate::{
+        files::{RestoreError, SystemTrash},
+        infra::util::TempDir,
+    };
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(PathBuf::from).collect()
@@ -330,17 +415,17 @@ mod tests {
 
     #[test]
     fn answers_go_to_one_or_all_taken_places() {
-        let job = |policy| TransferItem {
+        let job = |to: &str, policy| TransferItem {
             from: "/a".into(),
-            to: "/b".into(),
+            to: to.into(),
             policy,
         };
         let mut transfer = Transfer {
             copy: false,
             jobs: vec![
-                job(CollisionPolicy::Free),
-                job(CollisionPolicy::Taken),
-                job(CollisionPolicy::Taken),
+                job("/b", CollisionPolicy::Free),
+                job("/c", CollisionPolicy::Taken),
+                job("/d", CollisionPolicy::Taken),
             ],
         };
         assert_eq!(
@@ -371,39 +456,120 @@ mod tests {
             Ok(Some(name))
         }
 
-        fn restore(&self, id: &std::ffi::OsStr) -> Result<(), String> {
-            fs::rename(self.folder.join(id), &self.place).map_err(|error| error.to_string())
+        fn restore(&self, id: &std::ffi::OsStr) -> Result<(), RestoreError> {
+            fs::rename(self.folder.join(id), &self.place)
+                .map_err(|error| RestoreError::Failed(error.to_string()))
         }
     }
 
-    /// Сокет среди файлов папки скопировать нельзя.
-    #[test]
-    fn failed_copy_leaves_nothing_and_the_replaced_file_comes_back() {
-        let dir = TempDir::new("moves-failed");
-        let (source, place) = (dir.join("src"), dir.join("dst"));
-        fs::create_dir_all(source.join("inner")).unwrap();
-        fs::write(source.join("inner/a.rs"), "a").unwrap();
-        crate::platform::socket(&source.join("inner/s")).unwrap();
-        fs::write(&place, "old").unwrap();
+    /// Папка, которую переносят на место файла `dst` с текстом "old", и корзина для него.
+    fn replacing(name: &str) -> (TempDir, TransferItem, FolderTrash) {
+        let dir = TempDir::new(name);
+        let (from, to) = (dir.join("src"), dir.join("dst"));
+        fs::create_dir_all(from.join("inner")).unwrap();
+        fs::write(from.join("inner/a.rs"), "a").unwrap();
+        fs::write(&to, "old").unwrap();
         let trash = FolderTrash {
-            folder: TempDir::new("moves-failed-trash"),
-            place: place.clone(),
+            folder: TempDir::new(&format!("{name}-trash")),
+            place: to.clone(),
         };
         let job = TransferItem {
-            from: source,
-            to: place.clone(),
+            from,
+            to,
             policy: CollisionPolicy::Replace,
         };
-        let mut steps = Vec::new();
-        assert!(transfer_one(&job, true, &mut steps, &trash).is_err());
-        assert!(!place.exists(), "остаток копии удалён");
-        let record = crate::files::file_undo::UndoRecord {
-            what: "копирование".into(),
-            steps,
-        };
-        let outcome = crate::files::file_undo::run(record, true, &trash);
+
+        (dir, job, trash)
+    }
+
+    /// Выполняет шаги отмены в том порядке, в каком их выполняет история.
+    fn undo(mut steps: Vec<UndoStep>, trash: &FolderTrash) {
+        steps.reverse();
+        let what = "перенос".into();
+        let record = crate::files::file_undo::UndoRecord { what, steps };
+        let outcome = crate::files::file_undo::run(record, true, trash);
         assert_eq!(outcome.failed, None);
-        assert_eq!(fs::read_to_string(&place).unwrap(), "old");
+    }
+
+    #[test]
+    fn copy_whose_source_remains_can_be_undone() {
+        let (_dir, job, trash) = replacing("moves-remains");
+        let mut steps = Vec::new();
+        let place = |from: &Path, to: &Path| {
+            copy_and_remove(from, to, |_| Err(io::Error::other("источник занят")))
+        };
+        let error = transfer_with(&job, false, (&mut steps, &trash), place).unwrap_err();
+        assert!(error.contains("источник занят"), "{error}");
+        assert!(job.to.join("inner/a.rs").exists(), "копия полная");
+        // Корзина хранит убранное по имени: копия ложится рядом с прежним файлом.
+        fs::rename(trash.folder.join("dst"), trash.folder.join("old")).unwrap();
+        for step in &mut steps {
+            if let UndoStep::Restore { id, .. } = step {
+                *id = "old".into();
+            }
+        }
+        undo(steps, &trash);
+        assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
+        assert!(job.from.join("inner/a.rs").exists());
+    }
+
+    #[test]
+    fn copied_folder_keeps_its_modes() {
+        let dir = TempDir::new("moves-modes");
+        let (source, copy) = (dir.join("src"), dir.join("dst"));
+        fs::create_dir_all(source.join("inner")).unwrap();
+        fs::write(source.join("inner/a.rs"), "a").unwrap();
+        let modes = [("", 0o700), ("inner", 0o555), ("inner/a.rs", 0o640)];
+        for (name, mode) in modes.iter().rev() {
+            crate::platform::set_mode(&source.join(name), *mode).unwrap();
+        }
+        copy_all(&source, &copy).unwrap();
+        let copied = modes.map(|(name, _)| {
+            let mode = crate::platform::mode(&copy.join(name)).unwrap();
+
+            (name, mode & 0o777)
+        });
+        for directory in [&source, &copy] {
+            crate::platform::set_mode(&directory.join("inner"), 0o755).unwrap();
+        }
+        assert_eq!(copied, modes);
+    }
+
+    #[test]
+    fn paths_of_one_batch_do_not_replace_each_other() {
+        let dir = TempDir::new("moves-same-names");
+        for name in ["a", "b", "c"] {
+            fs::create_dir(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("x.rs"), name).unwrap();
+        }
+        let sources = [dir.join("a/x.rs"), dir.join("b/x.rs")];
+        let mut transfer = Transfer {
+            copy: false,
+            jobs: check(plan(&sources, &dir.join("c"), false).unwrap()),
+        };
+        assert_eq!(transfer.unresolved_count(), 2);
+        transfer.answer(CollisionPolicy::Replace, true);
+        let policies = [CollisionPolicy::Replace, CollisionPolicy::Copy];
+        assert_eq!([transfer.jobs[0].policy, transfer.jobs[1].policy], policies);
+        // На свободное место из двух одноимённых путей без вопроса встаёт только первый.
+        let jobs = check(plan(&sources, &dir.join("a/.."), false).unwrap());
+        let policies = [CollisionPolicy::Free, CollisionPolicy::Taken];
+        assert_eq!([jobs[0].policy, jobs[1].policy], policies);
+    }
+
+    /// Сокет или канал среди файлов папки скопировать нельзя.
+    #[test]
+    fn failed_copy_leaves_nothing_and_the_replaced_file_comes_back() {
+        for make_special in [crate::platform::socket, crate::platform::fifo] {
+            let (_dir, job, trash) = replacing("moves-failed");
+            make_special(&job.from.join("inner/s")).unwrap();
+            let mut steps = Vec::new();
+            let error = transfer_one(&job, true, &mut steps, &trash).unwrap_err();
+            assert_eq!(error, "src: s: не обычный файл");
+            assert!(!job.to.exists(), "остаток копии удалён");
+            undo(steps, &trash);
+            assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
+        }
     }
 
     #[test]

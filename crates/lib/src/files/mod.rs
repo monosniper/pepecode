@@ -14,7 +14,15 @@ pub trait Trash {
     /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.
     fn trash(&self, path: &Path) -> Result<Option<OsString>, String>;
     /// Возвращает убранное с меткой `id` на прежнее место.
-    fn restore(&self, id: &OsStr) -> Result<(), String>;
+    fn restore(&self, id: &OsStr) -> Result<(), RestoreError>;
+}
+
+/// Почему корзина не вернула убранное.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RestoreError {
+    /// Записи с такой меткой в корзине нет.
+    Missing,
+    Failed(String),
 }
 
 #[derive(Debug)]
@@ -25,7 +33,7 @@ impl Trash for SystemTrash {
         crate::platform::trash(path)
     }
 
-    fn restore(&self, id: &OsStr) -> Result<(), String> {
+    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
         crate::platform::restore(id)
     }
 }

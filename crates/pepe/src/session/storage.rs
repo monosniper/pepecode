@@ -146,7 +146,11 @@ impl Session {
         cx.send(SessionMsg::SaveQueued);
         match after {
             AfterSave::Nothing => {}
-            AfterSave::Exit => cx.exit(),
+            AfterSave::Exit => {
+                // О правках уже спросили: оставшиеся отброшены.
+                self.forget_copies(cx, |_| true);
+                cx.exit();
+            }
             AfterSave::OpenProject(root) => cx.set_project(root),
         }
     }
@@ -162,7 +166,7 @@ impl Session {
         }
         self.root = Some(root.clone());
         (self.is_read, self.is_restoring, self.pending_rescued) = (false, false, Vec::new());
-        self.restored_texts.clear();
+        self.restored_copies.clear();
         self.forget_file_states(cx);
         cx.cancel(RESCUE);
         cx.cancel(RESCUE_QUESTION);
@@ -335,26 +339,36 @@ impl Session {
         }
     }
 
-    /// Найдена аварийная копия файлов проекта `root` (пустой путь - окна без проекта): спрашивает,
-    /// восстановить ли их.
+    /// Найдены копии, оставшиеся после сбоя, для проекта `root` (пустой путь - окно без проекта):
+    /// спрашивает, восстановить ли их.
     pub(super) fn rescued_files_found(
         &mut self,
         root: PathBuf,
-        answer: Answer<Vec<RescuedFile>>,
+        answer: Answer<RescuedFiles>,
         cx: &mut Cx<Self>,
     ) {
         let (Answer::Fresh(rescued_files) | Answer::Cached(rescued_files)) = answer else {
             return;
         };
-        if self.root.as_ref() != Some(&root) || rescued_files.is_empty() {
+        if self.root.as_ref() != Some(&root) {
             return;
         }
-        let names: Vec<String> = rescued_files
-            .iter()
-            .map(|rescued| pepe_lib::infra::util::name(&rescued.path))
-            .collect();
+        let RescuedFiles { files, unreadable } = rescued_files;
+        if !unreadable.is_empty() {
+            let paths: Vec<String> =
+                (unreadable.iter().map(|copy| copy.display().to_string())).collect();
+            let message = Phrase::RescueUnreadable(&paths.join(", ")).to_string();
+            cx.send(StatusMsg::Fail(message));
+        }
+        if files.is_empty() {
+            return;
+        }
+        let mut paths: Vec<&PathBuf> = files.iter().map(|rescued| &rescued.path).collect();
+        paths.dedup();
+        let names: Vec<String> =
+            (paths.iter().map(|path| pepe_lib::infra::util::name(path))).collect();
         let question = PopupQuestion {
-            title: Phrase::RescueFound(rescued_files.len()).to_string(),
+            title: Phrase::RescueFound(names.len()).to_string(),
             name: names.join(", "),
             text: t(UiText::RestoreHint).into(),
             options: vec![
@@ -366,7 +380,7 @@ impl Session {
             size: DialogWidth::Wide,
             ..PopupQuestion::default()
         };
-        self.pending_rescued = rescued_files;
+        self.pending_rescued = files;
         cx.ask::<Popup>(
             PopupRequest::Question(question),
             RESCUE_QUESTION,
@@ -374,8 +388,9 @@ impl Session {
         );
     }
 
-    /// Пользователь ответил об аварийной копии: восстанавливает тексты файлов либо удаляет копию, о
-    /// которой спрашивали.
+    /// Пользователь ответил о копиях: восстанавливает тексты файлов либо удаляет копии, о которых
+    /// спрашивали. Из копий одного файла восстанавливается последняя, прежние остаются до следующего
+    /// запуска.
     pub(super) fn rescue_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         let rescued_files = std::mem::take(&mut self.pending_rescued);
         let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
@@ -383,27 +398,112 @@ impl Session {
         };
         match option {
             RESTORE => {
-                for RescuedFile { path, text } in rescued_files {
-                    self.restored_texts.insert(path.clone(), text.clone());
+                let mut newest = BTreeMap::new();
+                for RescuedFile { path, text, copy } in rescued_files {
+                    newest.insert(path, (text, copy));
+                }
+                for (path, (text, copy)) in newest {
+                    self.restored_copies.insert(path.clone(), copy);
                     cx.send(TextsMsg::Rescued { path, text });
                 }
             }
-            DISCARD => self.forget_rescued(rescued_files, cx),
+            DISCARD => {
+                let copies = rescued_files.into_iter().map(|rescued| rescued.copy);
+                self.forget_rescued(copies.collect(), cx);
+            }
             _ => {}
         }
     }
 
-    /// Удаляет из аварийной копии `files`, если к моменту записи она всё ещё та же: копия,
-    /// сделанная при более позднем сбое, остаётся.
-    pub(super) fn forget_rescued(&self, files: Vec<RescuedFile>, cx: &mut Cx<Self>) {
+    fn forget_rescued(&self, copies: Vec<PathBuf>, cx: &mut Cx<Self>) {
+        let job = move |system: &dyn crate::system::System| system.forget_rescued(&copies);
+        cx.query(
+            Query::new(WorkQueue::Rescue, job)
+                .in_slot(FORGET_RESCUED)
+                .must_finish(),
+            |_| SessionMsg::StateWritten,
+        );
+    }
+
+    /// Файл `path` записан: восстановленная копия его текста больше не нужна.
+    pub(super) fn forget_restored(&mut self, path: &Path, cx: &mut Cx<Self>) {
+        if let Some(copy) = self.restored_copies.remove(path) {
+            self.forget_rescued(vec![copy], cx);
+        }
+    }
+
+    /// Текст сменился. Аварийная копия правленого пишется, когда правки затихнут, а у текста без
+    /// правок она удаляется.
+    pub(super) fn track_edits(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let Some(text) = cx.read::<Text>(path) else {
+            return;
+        };
+        let revision = text.revision();
+        if !text.dirty {
+            return self.forget_copies(cx, |edited_path| edited_path == path);
+        }
+        let is_known = |edited: &EditedText| edited.revision == revision;
+        if !self.edited_texts.get(path).is_some_and(is_known) {
+            let edited_text = EditedText {
+                revision,
+                is_copied: false,
+            };
+            self.edited_texts.insert(path.clone(), edited_text);
+            self.copy_at = Some(cx.now + COPY_DELAY);
+        }
+    }
+
+    /// Пишет аварийные копии правленых текстов, у которых их ещё нет.
+    pub(super) fn copy_edited_texts(&mut self, cx: &mut Cx<Self>) {
+        self.copy_at = None;
         let Some(root) = self.root.clone() else {
             return;
         };
-        let job = move |system: &dyn crate::system::System| system.forget_rescued(&root, &files);
-        cx.query(
-            Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED),
-            |_| SessionMsg::StateWritten,
-        );
+        for (path, edited_text) in &mut self.edited_texts {
+            let text = cx.read::<Text>(path).filter(|text| text.dirty);
+            let Some(text) = text.filter(|_| !edited_text.is_copied) else {
+                continue;
+            };
+            edited_text.is_copied = true;
+            let (root, snapshot) = (root.clone(), text.snapshot.clone());
+            let restored_copy = self.restored_copies.get(path).cloned();
+            let job = move |system: &dyn crate::system::System| {
+                if system.rescue(&root, &snapshot) {
+                    system.forget_rescued(restored_copy.as_slice());
+                }
+            };
+            let query =
+                Query::new(WorkQueue::Rescue, job).in_slot(RequestSlot::for_file(COPY_TEXT, path));
+            cx.query(query, |_| SessionMsg::StateWritten);
+        }
+    }
+
+    /// Удаляет аварийные копии текстов, пути которых выбрал `is_forgotten`: правок в них больше нет
+    /// или они живут под другим путём.
+    pub(super) fn forget_copies(
+        &mut self,
+        cx: &mut Cx<Self>,
+        is_forgotten: impl Fn(&PathBuf) -> bool,
+    ) {
+        let forgotten: Vec<(PathBuf, EditedText)> = (self
+            .edited_texts
+            .extract_if(.., |path, _| is_forgotten(path)))
+        .collect();
+        for (path, edited_text) in forgotten {
+            let slot = RequestSlot::for_file(COPY_TEXT, &path);
+            let job = move |system: &dyn crate::system::System| {
+                system.forget_own_rescued(&path, edited_text.revision);
+            };
+            cx.query(
+                Query::new(WorkQueue::Rescue, job)
+                    .in_slot(slot)
+                    .must_finish(),
+                |_| SessionMsg::StateWritten,
+            );
+        }
+        if self.edited_texts.values().all(|edited| edited.is_copied) {
+            self.copy_at = None;
+        }
     }
 }
 

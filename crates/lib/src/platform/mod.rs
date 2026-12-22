@@ -12,11 +12,13 @@
 //! - шрифты системы находит `fontdb` в каталогах шрифтов каждой ОС (`system_fonts`);
 //! - за каталогами следит inotify (`Watcher`, `FileChange`);
 //! - приоритет процесса понижает `nice` (`low_priority`);
-//! - группу процессов создаёт `process_group` и убивает `kill` (`own_group`, `kill_group`);
+//! - группу процессов создаёт `process_group` и убивает сигнал KILL (`own_group`, `kill_group`);
+//!   жив ли процесс, отвечает сигнал 0 (`is_process_alive`);
 //! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
 //!   `state`, `cache`, `data_home`, `data`);
 //! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
-//! - закрыт ли файл для записи, проверяет `access` (`is_read_only`);
+//! - закрыт ли файл для записи и можно ли его запустить, проверяет `access` (`is_read_only`,
+//!   `is_executable`);
 //! - права файлов и каталогов и символьные ссылки задаются средствами Unix (`mode`, `set_mode`,
 //!   `owner_only`, `create_private_dir`, `ensure_private_dir`, `symlink`);
 //! - владельца, права и расширенные атрибуты файла при записи сохраняют `copy_attributes`,
@@ -49,11 +51,12 @@ use std::path::PathBuf;
 pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
-    ensure_private_dir, has_other_names, home, is_read_only, kill_group, low_priority,
-    open_in_place, os_str, os_string, own_group, owner_only, sha256, state, symlink, uuid,
+    ensure_private_dir, has_other_names, home, is_executable, is_process_alive, is_read_only,
+    kill_group, low_priority, open_in_place, os_str, os_string, own_group, owner_only, sha256,
+    state, symlink, uuid,
 };
 #[cfg(feature = "tests")]
-pub use system::{mode, permissions_are_enforced, set_mode, socket};
+pub use system::{fifo, mode, permissions_are_enforced, set_mode, socket};
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]

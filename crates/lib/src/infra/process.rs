@@ -1,6 +1,7 @@
 //! Дочерние процессы: запуск с ограничением по времени, завершение вместе с группой, поиск
 //! программ.
 
+use crate::infra::dirs::expand_home;
 use crate::text::{Phrase, UiText, t};
 use std::{
     env,
@@ -23,12 +24,11 @@ const OUTPUT: usize = 256 << 20;
 /// Убивает процесс вместе с его группой, то есть с обёрткой запуска и потомками. Сигналы посылаются
 /// сразу, а завершения процессов ждёт фоновый поток.
 pub fn end(mut process: Child) {
-    let killer = crate::platform::kill_group(process.id());
     // Ошибка означает, что процесс уже завершился сам.
+    let _ = crate::platform::kill_group(process.id());
     let _ = process.kill();
     crate::infra::panics::spawn("завершение процесса", move || {
-        let _ = killer.map(|mut killer| killer.wait());
-        let _ = process.wait();
+        process.wait()
     });
 }
 
@@ -102,6 +102,15 @@ enum ProcessEnd {
     Overflow,
 }
 
+/// Запрещает git и ssh спрашивать пароль: ответить на вопрос служебной команды некому.
+pub fn never_ask(command: &mut Command) {
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never");
+}
+
 /// Общая часть `run` и `output`: возвращает код выхода, stdout и stderr байтами. Если канал даст
 /// больше `max_output` байт, возвращает ошибку.
 fn launch(
@@ -121,11 +130,8 @@ fn launch(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never");
+        .stderr(Stdio::piped());
+    never_ask(&mut command);
     if let Some(directory) = directory {
         command.current_dir(directory);
     }
@@ -199,7 +205,7 @@ fn launch(
     // Программа не уложилась в срок, вывела слишком много или вышла, но канал вывода держит её
     // потомок.
     if status.is_none() || open_pipes > 0 {
-        let _ = crate::platform::kill_group(group_id).map(|mut killer| killer.wait());
+        let _ = crate::platform::kill_group(group_id);
     }
     let take_bytes = |buffer: Option<Arc<Mutex<Vec<u8>>>>| {
         buffer.map_or_else(Vec::new, |buffer| std::mem::take(&mut *lock(&buffer)))
@@ -309,25 +315,25 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
 
     dirs.chain(nvm_dirs)
         .map(|directory| directory.join(name))
-        .find(|file| file.is_file())
+        .find(|file| crate::platform::is_executable(file))
 }
 
 /// Разбирает команду из настроек: слова разделены пробелами, `~/` в начале слова означает домашний
 /// каталог `home`. Программу ищет, как `tool`, и подставляет её полный путь; если её нет,
 /// возвращает ошибку.
 pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
-    let expanded = crate::infra::dirs::expand_home(text, home);
-    let mut words = expanded.split_whitespace();
+    let mut words = text.split_whitespace();
     let program = words.next().ok_or(t(UiText::EmptyCommand))?;
     let program_path = match program.contains('/') {
-        true => Some(PathBuf::from(program)).filter(|path| path.is_relative() || path.is_file()),
+        true => Some(PathBuf::from(expand_home(program, home)))
+            .filter(|path| path.is_relative() || path.is_file()),
         false => tool(program, home),
     };
     let program_path = program_path.ok_or_else(|| Phrase::NoProgram(&program).to_string())?;
 
     Ok([program_path.into()]
         .into_iter()
-        .chain(words.map(OsString::from))
+        .chain(words.map(|word| expand_home(word, home)))
         .collect())
 }
 
@@ -339,11 +345,14 @@ mod tests {
 
     #[test]
     fn command_finds_its_program_and_expands_home() {
-        let home = crate::infra::util::TempDir::new("command");
+        let home = crate::infra::util::TempDir::new("command с пробелом");
         fs::create_dir_all(home.join(".cargo/bin")).unwrap();
-        fs::write(home.join(".cargo/bin/own-server"), "").unwrap();
-        let words = |text| command(text, &home);
         let server_path = home.join(".cargo/bin/own-server");
+        fs::write(&server_path, "").unwrap();
+        let words = |text| command(text, &home);
+        crate::platform::set_mode(&server_path, 0o644).unwrap();
+        assert!(words("own-server").is_err(), "файл не исполняемый");
+        crate::platform::set_mode(&server_path, 0o755).unwrap();
         assert_eq!(
             words("own-server --stdio ~/conf").unwrap(),
             [

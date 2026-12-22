@@ -1,81 +1,370 @@
-//! Файлы аварийного сохранения. При сбое несохранённый текст каждой вкладки пишется в отдельный
-//! файл в каталоге проекта, а сам файл вкладки не меняется. Первая строка такого файла - исходный
-//! путь, вторая - время сбоя (секунды UTC), дальше идёт текст.
+//! Копии текстов в каталоге состояния: несохранённые правки вкладок (аварийная копия) и прежнее
+//! содержимое файлов, которые пишутся на месте (резервная копия). Первая строка файла копии -
+//! исходный путь, вторая - время записи (наносекунды UTC), дальше идёт текст. Файл заперт, пока жив
+//! записавший его редактор: незапертую копию оставил сбой.
 
-use crate::text::{UiText, t};
 use std::{
-    fs, io,
+    collections::HashMap,
+    ffi::OsStr,
+    fs::{self, File, TryLockError},
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Несохранённый текст файла, найденный после сбоя.
-#[derive(Debug, PartialEq)]
+use pepe_core::Snapshot;
+
+use crate::files::disk::save;
+
+/// Копия, найденная после сбоя.
+#[derive(Clone, Debug, PartialEq)]
 pub struct RescuedFile {
     pub path: PathBuf,
     pub text: String,
+    /// Файл самой копии.
+    pub copy: PathBuf,
 }
 
-/// Путь файла восстановления для файла `path`.
-fn rescue_path(directory: &Path, path: &Path) -> PathBuf {
-    directory.join(format!(
-        "{:016x}",
-        crate::infra::dirs::stable_hash(crate::platform::bytes(path.as_os_str()))
-    ))
+/// Что нашлось в каталоге копий.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RescuedFiles {
+    /// По путям исходных файлов; копии одного файла - от старых к новым.
+    pub files: Vec<RescuedFile>,
+    /// Файлы копий, которые не прочитались.
+    pub unreadable: Vec<PathBuf>,
 }
 
-/// Пишет текст `text` файла `path` в каталог восстановления `directory`.
-pub fn write(directory: &Path, path: &Path, text: &str) -> io::Result<()> {
-    let Some(path_text) = path.to_str().filter(|path| !path.contains('\n')) else {
-        return Err(io::Error::other(t(UiText::PathNotString)));
-    };
-    fs::create_dir_all(directory)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+fn nanoseconds() -> u128 {
+    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
 
-    fs::write(
-        rescue_path(directory, path),
-        format!("{path_text}\n{}\n{text}", now.as_secs()),
-    )
+    since_epoch.unwrap_or_default().as_nanos()
 }
 
-/// Все файлы, сохранённые в каталоге `directory`; те, что не читаются, пропускаются.
-pub fn read(directory: &Path) -> Vec<RescuedFile> {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return Vec::new();
-    };
-    let mut rescued_files: Vec<RescuedFile> = entries
-        .flatten()
-        .filter_map(|entry| read_rescued(&entry.path()))
-        .collect();
-    rescued_files.sort_by(|left, right| left.path.cmp(&right.path));
+/// Неповторимый конец имени файла копии: процесс, время и номер.
+fn unique_suffix() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
 
-    rescued_files
+    format!("{:x}-{:x}-{number:x}", std::process::id(), nanoseconds())
 }
 
-/// Читает файл восстановления `rescue_path`; `None` - не читается.
-fn read_rescued(rescue_path: &Path) -> Option<RescuedFile> {
-    let content = crate::infra::util::read_text(rescue_path).ok()?;
-    let (path, rest) = content.split_once('\n')?;
-    let (_, text) = rest.split_once('\n')?;
+/// Переводы строки в пути заменены нулевыми байтами: в путях их не бывает.
+fn swap_bytes(path: &[u8], from: u8, to: u8) -> Vec<u8> {
+    let swapped = path
+        .iter()
+        .map(|&byte| if byte == from { to } else { byte });
 
-    Some(RescuedFile {
-        path: PathBuf::from(path),
-        text: text.to_owned(),
+    swapped.collect()
+}
+
+/// Файл копии, запертый этим редактором.
+#[derive(Debug)]
+pub struct HeldCopy {
+    path: PathBuf,
+    /// Замок держится, пока файл открыт.
+    _locked_file: File,
+}
+
+impl HeldCopy {
+    /// Пишет в каталог `directory` копию файла `source`; её содержимое пишет `fill`. Каталог и файл
+    /// доступны только владельцу.
+    pub fn create(
+        directory: &Path,
+        source: &Path,
+        fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        Self::write(directory, source, &unique_suffix(), fill)
+    }
+
+    /// Как `create`, но с заданным концом имени: копия с тем же концом заменяется.
+    fn write(
+        directory: &Path,
+        source: &Path,
+        suffix: &str,
+        fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let source = crate::platform::bytes(source.as_os_str());
+        let hash = crate::infra::dirs::stable_hash(source);
+        let path = directory.join(format!("{hash:016x}-{suffix}"));
+        crate::platform::ensure_private_dir(directory)?;
+        let locked_file = save::replace_private(&path, |writer| {
+            writer.write_all(&swap_bytes(source, b'\n', 0))?;
+            write!(writer, "\n{}\n", nanoseconds())?;
+
+            fill(writer)
+        })?;
+
+        Ok(HeldCopy {
+            path,
+            _locked_file: locked_file,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn remove(self) {
+        remove_copy(&self.path);
+    }
+}
+
+/// Аварийные копии одного окна: у каждого файла - одна, и у каждого окна - свои.
+#[derive(Debug)]
+pub struct WindowCopies {
+    suffix: String,
+    /// По пути исходного файла: номер скопированного текста и копия.
+    held: HashMap<PathBuf, (u64, HeldCopy)>,
+}
+
+impl Default for WindowCopies {
+    fn default() -> Self {
+        WindowCopies {
+            suffix: unique_suffix(),
+            held: HashMap::new(),
+        }
+    }
+}
+
+impl WindowCopies {
+    /// Пишет в каталог `directory` копию текста взамен прежней копии того же файла.
+    pub fn write(&mut self, directory: &Path, text: &Snapshot) -> io::Result<()> {
+        let source = text.path();
+        let copy = HeldCopy::write(directory, source, &self.suffix, |writer| {
+            text.byte_chunks(0..text.len_bytes())
+                .try_for_each(|chunk| writer.write_all(chunk.as_bytes()))
+        })?;
+        let copy_path = copy.path.clone();
+        let previous = (self.held).insert(source.to_owned(), (text.revision(), copy));
+        if let Some((_, previous)) = previous.filter(|(_, copy)| copy.path != copy_path) {
+            previous.remove();
+        }
+
+        Ok(())
+    }
+
+    /// Удаляет копию файла `source`, если она не новее текста `revision`.
+    pub fn forget(&mut self, source: &Path, revision: u64) {
+        let is_old = (self.held.get(source)).is_some_and(|(copied, _)| *copied <= revision);
+        if is_old && let Some((_, copy)) = self.held.remove(source) {
+            copy.remove();
+        }
+    }
+}
+
+/// Копия текста `text` файла `source`, которую оставил сбой.
+#[cfg(feature = "tests")]
+pub fn write_abandoned(directory: &Path, source: &Path, text: &str) -> io::Result<PathBuf> {
+    let copy = HeldCopy::create(directory, source, |writer| {
+        writer.write_all(text.as_bytes())
+    })?;
+
+    Ok(copy.path)
+}
+
+/// Удаляет файл копии и опустевший каталог.
+pub fn remove_copy(copy: &Path) {
+    // Файл мог уже удалить другой редактор, а непустой каталог система не удалит.
+    let _ = fs::remove_file(copy);
+    if let Some(directory) = copy.parent() {
+        let _ = fs::remove_dir(directory);
+    }
+}
+
+/// Переводит содержимое копии в текст; `None` - это не текст.
+pub type DecodeFn = fn(&[u8]) -> Option<String>;
+
+/// Копии каталога `directory`, оставшиеся после сбоя: запертые другим редактором пропускаются.
+pub fn read(directory: &Path, decode: DecodeFn) -> RescuedFiles {
+    read_where(directory, decode, |copy| {
+        !matches!(copy.try_lock_shared(), Err(TryLockError::WouldBlock))
     })
 }
 
-/// Удаляет файлы восстановления для `files`, если их содержимое не изменилось: аварийная копия,
-/// записанная позже, остаётся. Опустевший каталог `directory` тоже удаляется.
-pub fn forget_same(directory: &Path, files: &[RescuedFile]) {
-    for file in files {
-        let rescue_path = rescue_path(directory, &file.path);
-        if read_rescued(&rescue_path).as_ref() == Some(file) {
-            // Ошибка не важна: файл мог уже удалить другой редактор.
-            let _ = fs::remove_file(rescue_path);
+/// Все копии каталога, в том числе запертые.
+#[cfg(feature = "tests")]
+pub fn read_all(directory: &Path, decode: DecodeFn) -> RescuedFiles {
+    read_where(directory, decode, |_| true)
+}
+
+fn read_where(
+    directory: &Path,
+    decode: DecodeFn,
+    is_wanted: impl Fn(&File) -> bool,
+) -> RescuedFiles {
+    let mut found: Vec<(RescuedFile, u128)> = Vec::new();
+    let mut unreadable = Vec::new();
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        // Временный файл записи - копия, которую не дописали.
+        if save::is_temporary(&entry.file_name()) {
+            continue;
+        }
+        let copy = entry.path();
+        if File::open(&copy).is_ok_and(|file| !is_wanted(&file)) {
+            continue;
+        }
+        match read_copy(&copy, decode) {
+            Ok(rescued) => found.push(rescued),
+            // Другой редактор удалил копию, пока её читали.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                crate::log!("копия {} не прочиталась: {error}", copy.display());
+                unreadable.push(copy);
+            }
         }
     }
-    // Непустой каталог система не удалит, он останется.
-    let _ = fs::remove_dir(directory);
+    found.sort_by(|(left, left_time), (right, right_time)| {
+        (&left.path, left_time, &left.copy).cmp(&(&right.path, right_time, &right.copy))
+    });
+    unreadable.sort();
+
+    RescuedFiles {
+        files: found.into_iter().map(|(file, _)| file).collect(),
+        unreadable,
+    }
+}
+
+/// Читает файл копии и время её записи.
+fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
+    // Предел размера файла здесь ни при чём: копия длиннее исходного файла.
+    let content = crate::infra::util::read_regular(copy, u64::MAX)?;
+    let parse = || {
+        let mut parts = content.splitn(3, |&byte| byte == b'\n');
+        let (path, time, text) = (parts.next()?, parts.next()?, parts.next()?);
+        let time = std::str::from_utf8(time).ok()?.parse().ok()?;
+        let path = swap_bytes(path, 0, b'\n');
+        let path: &OsStr = crate::platform::os_str(&path);
+
+        Some((PathBuf::from(path), decode(text)?, time))
+    };
+    let (path, text, time) = parse().ok_or(io::ErrorKind::InvalidData)?;
+    let copy = copy.to_owned();
+
+    Ok((RescuedFile { path, text, copy }, time))
+}
+
+/// Текст аварийной копии: она всегда в UTF-8.
+pub fn decode_utf8(bytes: &[u8]) -> Option<String> {
+    std::str::from_utf8(bytes).map(str::to_owned).ok()
+}
+
+/// Текст резервной копии: она в кодировке своего файла.
+pub fn decode_file(bytes: &[u8]) -> Option<String> {
+    pepe_core::decode(bytes, None).map(|(text, _)| text)
+}
+
+#[cfg(test)]
+mod tests {
+    use pepe_core::Buffer;
+
+    use super::*;
+    use crate::{
+        infra::util::TempDir,
+        platform::{mode, set_mode},
+    };
+
+    fn snapshot(directory: &Path, text: &str) -> Snapshot {
+        let path = directory.join("файл\nс переводом строки");
+        fs::write(&path, text).unwrap();
+
+        Buffer::open(&path).unwrap().snapshot()
+    }
+
+    #[test]
+    fn copy_is_offered_only_after_its_window_is_gone() {
+        let directory = TempDir::new("rescue-lock");
+        let text = snapshot(&directory, "раз\nдва");
+        let copies_directory = directory.join("recovery");
+        let mut window = WindowCopies::default();
+        window.write(&copies_directory, &text).unwrap();
+        assert_eq!(
+            read(&copies_directory, decode_utf8),
+            RescuedFiles::default()
+        );
+        drop(window);
+        let rescued = read(&copies_directory, decode_utf8);
+        assert_eq!(rescued.files.len(), 1);
+        assert_eq!(rescued.files[0].path, text.path());
+        assert_eq!(rescued.files[0].text, "раз\nдва");
+        remove_copy(&rescued.files[0].copy);
+        assert!(!copies_directory.exists());
+    }
+
+    #[test]
+    fn copy_newer_than_the_written_text_is_not_forgotten() {
+        let directory = TempDir::new("rescue-forget");
+        let text = snapshot(&directory, "раз");
+        let copies_directory = directory.join("recovery");
+        let mut window = WindowCopies::default();
+        window.write(&copies_directory, &text).unwrap();
+        window.forget(text.path(), text.revision() - 1);
+        assert_eq!(read_all(&copies_directory, decode_utf8).files.len(), 1);
+        window.forget(text.path(), text.revision());
+        assert_eq!(read_all(&copies_directory, decode_utf8).files.len(), 0);
+    }
+
+    #[test]
+    fn copies_are_closed_from_other_users() {
+        let directory = TempDir::new("rescue-private");
+        let text = snapshot(&directory, "раз");
+        let copies_directory = directory.join("recovery");
+        fs::create_dir(&copies_directory).unwrap();
+        set_mode(&copies_directory, 0o755).unwrap();
+        set_mode(text.path(), 0o644).unwrap();
+        let mut window = WindowCopies::default();
+        window.write(&copies_directory, &text).unwrap();
+        let copy = read_all(&copies_directory, decode_utf8)
+            .files
+            .remove(0)
+            .copy;
+        assert_eq!(mode(&copies_directory).unwrap() & 0o777, 0o700);
+        assert_eq!(mode(&copy).unwrap() & 0o777, 0o600);
+        set_mode(&copy, 0o644).unwrap();
+        window.write(&copies_directory, &text).unwrap();
+        assert_eq!(mode(&copy).unwrap() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn unfinished_and_broken_copies_are_not_offered() {
+        let directory = TempDir::new("rescue-broken");
+        fs::write(directory.join(".копия.1.2.pepe-save"), "/a\n1\nполовина").unwrap();
+        fs::write(directory.join("бита"), "/a\n").unwrap();
+        fs::write(directory.join("не текст"), b"/b\n1\n\xff\xfe\xff").unwrap();
+        let rescued = read(&directory, decode_utf8);
+        assert_eq!(rescued.files, []);
+        assert_eq!(
+            rescued.unreadable,
+            [directory.join("бита"), directory.join("не текст")]
+        );
+    }
+
+    #[test]
+    fn copies_of_one_file_go_from_old_to_new() {
+        let directory = TempDir::new("rescue-order");
+        for (name, time, text) in [
+            ("1", 30, "новая"),
+            ("2", 9, "старая"),
+            ("3", 9, "ровесница"),
+        ] {
+            fs::write(directory.join(name), format!("/a\n{time}\n{text}")).unwrap();
+        }
+        let texts: Vec<String> = (read(&directory, decode_utf8).files.into_iter())
+            .map(|file| file.text)
+            .collect();
+        assert_eq!(texts, ["старая", "ровесница", "новая"]);
+    }
+
+    /// Аварийная копия в UTF-8 бывает больше предела открываемого файла.
+    #[test]
+    fn copy_over_the_file_size_limit_is_read() {
+        let directory = TempDir::new("rescue-large");
+        let copy = directory.join("1");
+        fs::write(&copy, "/a\n1\n").unwrap();
+        let file = File::options().append(true).open(&copy).unwrap();
+        file.set_len(pepe_core::MAX_FILE_SIZE + 100).unwrap();
+        let rescued = read(&directory, |bytes| Some(bytes.len().to_string()));
+        let text_length = pepe_core::MAX_FILE_SIZE + 100 - "/a\n1\n".len() as u64;
+        assert_eq!(rescued.files[0].text, text_length.to_string());
+    }
 }

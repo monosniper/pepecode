@@ -291,6 +291,10 @@ impl Highlighting {
         self.reported_failures.clear();
         for path in std::mem::take(&mut self.requests).into_keys() {
             cx.cancel(request_slot(&path));
+            // Деревья прежней грамматики новой не годятся.
+            if let Some(parsed_text) = self.parsed_texts.get_mut(&path, cx) {
+                parsed_text.syntax_tree = None;
+            }
             self.sync_with_text(&path, cx);
         }
     }

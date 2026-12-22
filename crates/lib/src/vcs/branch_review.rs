@@ -8,7 +8,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::text::{UiText, t};
+use crate::text::{Phrase, UiText, t};
 use crate::{
     infra::process::LOCAL_TIMEOUT,
     vcs::git::{self, MergeRequest},
@@ -87,6 +87,21 @@ pub fn prepare(
         ReviewTarget::Review(review) => format!("{} №{}", review.repository, review.number),
     };
     report_step(1);
+    let worktree = cache
+        .join("worktrees")
+        .join(safe_name(&repository.to_string_lossy()))
+        .join(safe_name(&name));
+    // Проверяется до `fetch`: он двигает ссылку просмотра, и её прежняя голова стала бы ничьей.
+    let is_worktree_ready = is_worktree_ready(&repository, &worktree);
+    if is_worktree_ready && let Some(commit) = lost_commit(&worktree)? {
+        let worktree = &crate::infra::process::quoted(&worktree.to_string_lossy());
+
+        return Err(Phrase::LostCommits {
+            commit: &commit,
+            worktree,
+        }
+        .to_string());
+    }
     // Изменения считаются от основной ветки сервера. Она забирается вместе с показываемой,
     // иначе общий предок считался бы от устаревшей локальной копии.
     let remote_head = git::run(
@@ -121,12 +136,8 @@ pub fn prepare(
         |name: &str| git::run(&repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
     let head_revision = resolve_revision(&head_reference)?.trim().to_owned();
     report_step(3);
-    let worktree = cache
-        .join("worktrees")
-        .join(safe_name(&repository.to_string_lossy()))
-        .join(safe_name(&name));
     let kept_worktrees = prune_stale_reviews(&repository, &worktree);
-    if worktree.join(".git").exists() {
+    if is_worktree_ready {
         git::run(
             &worktree,
             &["checkout", "--detach", &head_revision],
@@ -318,8 +329,7 @@ fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, Str
             None => return Ok(false),
         }
     }
-    let lost_commits_arguments = ["rev-list", "-n", "1", "HEAD", "--not", "--glob=refs/*"];
-    if !git::output(worktree, &lost_commits_arguments, LOCAL_TIMEOUT)?.is_empty() {
+    if lost_commit(worktree)?.is_some() {
         return Ok(false);
     }
     for link in dependency_links {
@@ -331,6 +341,47 @@ fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, Str
 
     Ok(true)
 }
+
+/// Коммит рабочего каталога `worktree`, до которого не дойти ни от одной ссылки репозитория: его
+/// сделали в просмотре, и после перехода на другую голову он потерялся бы.
+fn lost_commit(worktree: &Path) -> Result<Option<String>, String> {
+    let arguments = ["rev-list", "-n", "1", "HEAD", "--not", "--glob=refs/*"];
+    let commit = git::run(worktree, &arguments, LOCAL_TIMEOUT)?;
+
+    Ok(Some(commit.trim().to_owned()).filter(|commit| !commit.is_empty()))
+}
+
+/// Готов ли рабочий каталог `worktree`. Пока git его раскладывает, он держит на нём замок; если
+/// раскладку оборвали, замок остаётся, а каталог удаляется.
+fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
+    if !worktree.join(".git").exists() {
+        return false;
+    }
+    let git_path = |name: &str| {
+        let arguments = ["rev-parse", "--path-format=absolute", "--git-path", name];
+        let path = git::run(worktree, &arguments, LOCAL_TIMEOUT).ok()?;
+
+        Some(PathBuf::from(path.trim_end_matches('\n')))
+    };
+    let is_unfinished = match (git_path("locked"), git_path("index")) {
+        (Some(lock), Some(index)) => {
+            !index.exists() || fs::read(lock).is_ok_and(|reason| reason == INITIALIZING)
+        }
+        _ => true,
+    };
+    if is_unfinished {
+        let _ = fs::remove_dir_all(worktree);
+        let path = worktree.to_string_lossy();
+        // Дважды `--force`: иначе git не удалит запись запертого каталога.
+        let arguments = ["worktree", "remove", "--force", "--force", &path];
+        let _ = git::run(repository, &arguments, LOCAL_TIMEOUT);
+    }
+
+    !is_unfinished
+}
+
+/// Содержимое замка, который git держит на рабочем каталоге, пока его раскладывает.
+const INITIALIZING: &[u8] = b"initializing";
 
 /// Положена ли ссылка `relative` в просмотр `worktree` функцией `link_dependencies`.
 fn is_dependency_link(repository: &Path, worktree: &Path, relative: &Path) -> bool {
@@ -355,27 +406,63 @@ fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Resul
         return Ok(root.to_owned());
     }
     let clone_directory = cache.join("repos").join(host).join(&review.repository);
-    if !clone_directory.join(".git").exists() {
-        fs::create_dir_all(&clone_directory).map_err(|error| error.to_string())?;
-        let clone_path = clone_directory.to_string_lossy();
+    if !is_clone_finished(&clone_directory) {
         let ssh = format!("git@{host}:{}.git", review.repository);
         let https = format!("https://{}/{}.git", review.host, review.repository);
-        let clone_from = |address: &str| {
-            let arguments = [
-                "clone",
-                "--filter=blob:none",
-                "--no-checkout",
-                "--",
-                address,
-                &clone_path,
-            ];
-
-            git::run(cache, &arguments, GIT_NETWORK_TIMEOUT)
-        };
-        clone_from(&ssh).or_else(|_| clone_from(&https))?;
+        clone(&clone_directory, &[&ssh, &https], GIT_NETWORK_TIMEOUT)?;
     }
 
     Ok(clone_directory)
+}
+
+/// Кончился ли клон `directory`: ссылки git пишет последними, когда всё загружено.
+fn is_clone_finished(directory: &Path) -> bool {
+    let arguments = ["for-each-ref", "--count=1"];
+
+    // Без своего `.git` ответил бы репозиторий, внутри которого лежит каталог.
+    directory.join(".git").exists()
+        && git::run(directory, &arguments, LOCAL_TIMEOUT).is_ok_and(|refs| !refs.is_empty())
+}
+
+/// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`. Клон делается
+/// в соседнем каталоге и переименовывается готовым: прерванный по сроку за готовый не сойдёт.
+fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), String> {
+    let error_text = |error: std::io::Error| error.to_string();
+    let parent = directory.parent().ok_or(t(UiText::CacheNoParent))?;
+    fs::create_dir_all(parent).map_err(error_text)?;
+    let unfinished =
+        crate::infra::util::unfinished_dir(directory, ".pepe-clone").map_err(error_text)?;
+    let clone_path = unfinished.to_string_lossy();
+    let mut result = Err(String::new());
+    for address in addresses {
+        let _ = fs::remove_dir_all(&unfinished);
+        let arguments = [
+            "clone",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--",
+            address,
+            &clone_path,
+        ];
+        result = git::run(parent, &arguments, limit);
+        if result.is_ok() {
+            break;
+        }
+    }
+    let result = result.and_then(|_| {
+        // Такой же клон мог тем временем сделать другой процесс.
+        if is_clone_finished(directory) {
+            return Ok(());
+        }
+        if directory.exists() {
+            fs::remove_dir_all(directory).map_err(error_text)?;
+        }
+
+        fs::rename(&unfinished, directory).map_err(error_text)
+    });
+    let _ = fs::remove_dir_all(&unfinished);
+
+    result
 }
 
 /// Сколько знаков исходной строки остаётся в имени: имя файла длиннее 255 байт система не создаёт.
@@ -530,5 +617,78 @@ mod tests {
             let has_reference = git::run(&project, &arguments, LOCAL_TIMEOUT).is_ok();
             assert_eq!(has_reference, name != "clean", "{name}");
         }
+    }
+
+    /// Репозиторий `origin` с одним коммитом и функция, которая запускает в каталоге git.
+    fn repository_with_a_commit(path: &Path) -> impl Fn(&Path, &[&str]) -> String {
+        let run = |directory: &Path, arguments: &[&str]| {
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            git::run(directory, &[&identity, arguments].concat(), LOCAL_TIMEOUT).unwrap()
+        };
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join("a"), "a").unwrap();
+        run(path, &["init", "-q"]);
+        run(path, &["add", "-A"]);
+        run(path, &["commit", "-q", "-m", "a"]);
+
+        run
+    }
+
+    /// Первый адрес не отвечает в срок, а от прежней попытки остался недоделанный клон.
+    #[test]
+    fn interrupted_clone_is_not_taken_for_a_finished_one() {
+        let root = crate::infra::util::TempDir::new("review-clone");
+        let origin = root.join("origin");
+        let run = repository_with_a_commit(&origin);
+        let clone_directory = root.join("repos/клон");
+        fs::create_dir_all(&clone_directory).unwrap();
+        run(&clone_directory, &["init", "-q"]);
+        assert!(!is_clone_finished(&clone_directory));
+        let hanging = "ext::sleep 30";
+        let origin = format!("file://{}", origin.display());
+        let limit = Duration::from_secs(5);
+        assert!(clone(&clone_directory, &[hanging], limit).is_err());
+        assert!(!is_clone_finished(&clone_directory));
+        clone(&clone_directory, &[hanging, &origin], limit).unwrap();
+        assert!(is_clone_finished(&clone_directory));
+        let entries = fs::read_dir(root.join("repos")).unwrap().count();
+        assert_eq!(entries, 1, "остатков нет");
+    }
+
+    #[test]
+    fn worktree_whose_checkout_was_interrupted_is_made_again() {
+        let root = crate::infra::util::TempDir::new("review-worktree");
+        let (origin, view) = (root.join("origin"), root.join("view"));
+        let run = repository_with_a_commit(&origin);
+        let path = view.to_string_lossy().into_owned();
+        let add = ["worktree", "add", "-q", "--detach", &path];
+        run(&origin, &add);
+        assert!(is_worktree_ready(&origin, &view));
+        let lock = origin.join(".git/worktrees/view/locked");
+        fs::write(&lock, "нужен").unwrap();
+        assert!(is_worktree_ready(&origin, &view), "запер человек");
+        fs::write(&lock, "initializing").unwrap();
+        assert!(!is_worktree_ready(&origin, &view));
+        assert!(!view.exists());
+        run(&origin, &add);
+        assert!(view.join("a").exists());
+    }
+
+    #[test]
+    fn commit_made_in_the_review_is_noticed() {
+        let root = crate::infra::util::TempDir::new("review-commit");
+        let (origin, view) = (root.join("origin"), root.join("view"));
+        let run = repository_with_a_commit(&origin);
+        run(
+            &origin,
+            &["worktree", "add", "-q", "--detach", &view.to_string_lossy()],
+        );
+        assert_eq!(lost_commit(&view), Ok(None));
+        fs::write(view.join("a"), "b").unwrap();
+        run(&view, &["commit", "-q", "-a", "-m", "b"]);
+        let commit = run(&view, &["rev-parse", "HEAD"]).trim().to_owned();
+        assert_eq!(lost_commit(&view), Ok(Some(commit)));
+        run(&view, &["branch", "сохранено"]);
+        assert_eq!(lost_commit(&view), Ok(None));
     }
 }

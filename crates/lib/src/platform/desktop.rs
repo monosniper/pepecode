@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    files::RestoreError,
+    text::{Phrase, UiText, t},
+};
 
 /// Показывает системный диалог выбора каталога и ждёт ответа, поэтому вызывать её из UI-потока
 /// нельзя. `None` - каталог не выбран. Путь приводится к каноническому, как и путь из командной
@@ -38,7 +41,6 @@ pub fn open(target: &OsStr) -> Result<(), String> {
 
 /// Убирает `path` в корзину; возвращает метку для `restore`, если корзина её даёт.
 pub fn trash(path: &Path) -> Result<Option<OsString>, String> {
-    let ids_before = trashed(path);
     trash::delete(path).map_err(|reason| {
         Phrase::TrashFailed {
             path: &path.display(),
@@ -47,9 +49,10 @@ pub fn trash(path: &Path) -> Result<Option<OsString>, String> {
         .to_string()
     })?;
 
-    Ok(trashed(path)
-        .into_iter()
-        .find(|id| !ids_before.contains(id)))
+    // Метка - путь файла со сведениями об убранном; у только что убранного он самый новый.
+    let modified = |id: &OsString| fs::metadata(id).and_then(|file| file.modified()).ok();
+
+    Ok(trashed(path).into_iter().max_by_key(modified))
 }
 
 /// Метки всех удалённых в корзину файлов, которые лежали по пути `path`.
@@ -71,13 +74,14 @@ fn trashed(path: &Path) -> Vec<OsString> {
 
 /// Возвращает файл с меткой `id` из корзины на прежнее место.
 #[cfg(not(target_os = "macos"))]
-pub fn restore(id: &OsStr) -> Result<(), String> {
-    let items = trash::os_limited::list().map_err(|error| error.to_string())?;
+pub fn restore(id: &OsStr) -> Result<(), RestoreError> {
+    let failed = |error: trash::Error| RestoreError::Failed(error.to_string());
+    let items = trash::os_limited::list().map_err(failed)?;
     let item = (items.into_iter())
         .find(|item| item.id == id)
-        .ok_or_else(|| id.to_string_lossy().into_owned())?;
+        .ok_or(RestoreError::Missing)?;
 
-    trash::os_limited::restore_all([item]).map_err(|error| error.to_string())
+    trash::os_limited::restore_all([item]).map_err(failed)
 }
 
 /// Корзина macOS не показывает свой список и не возвращает файлы.
@@ -87,6 +91,6 @@ fn trashed(_: &Path) -> Vec<OsString> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn restore(_: &OsStr) -> Result<(), String> {
-    Err(t(UiText::Unsupported).into())
+pub fn restore(_: &OsStr) -> Result<(), RestoreError> {
+    Err(RestoreError::Failed(t(UiText::Unsupported).into()))
 }

@@ -40,7 +40,7 @@ pub use pepe_lib::platform::{
     environment::Requirement,
     requirements::{InstallResult, Installable},
 };
-pub use pepe_lib::session::rescue_files::RescuedFile;
+pub use pepe_lib::session::rescue_files::{RescuedFile, RescuedFiles};
 pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
@@ -82,6 +82,13 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 /// Вывод команды git; `None` - команда не удалась. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitOutput(pub Option<String>);
+
+/// Распакованный архив: папка и сколько записей пропущено, потому что их пути выходят за неё.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnpackedArchive {
+    pub target: PathBuf,
+    pub skipped: usize,
+}
 
 /// Подготовленный просмотр; иначе - текст отказа.
 pub type PreparedReview = Result<Review, String>;
@@ -150,14 +157,17 @@ pub trait System: Trash + Send + Sync {
         file: &Path,
         values: &[(String, Option<String>)],
     ) -> Result<String, String>;
-    /// Пишет правленый текст в каталог восстановления проекта `root`, об ошибке сообщает только
-    /// журналу.
-    fn rescue(&self, root: &Path, text: &Snapshot);
-    /// Аварийные копии проекта `root`.
-    fn rescued(&self, root: &Path) -> Vec<RescuedFile>;
-    /// Удаляет аварийные копии `files` проекта `root`, если они не изменились: записанные позже
-    /// остаются.
-    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]);
+    /// Пишет аварийную копию правленого текста в каталог восстановления проекта `root` взамен
+    /// прежней копии этого окна; `false` - не записана, о чём сказано в журнале.
+    fn rescue(&self, root: &Path, text: &Snapshot) -> bool;
+    /// Удаляет аварийную копию файла `path`, сделанную этим окном, если она не новее текста
+    /// `revision`.
+    fn forget_own_rescued(&self, path: &Path, revision: u64);
+    /// Копии, оставшиеся после сбоя: аварийные - проекта `root`, резервные - все. Копий открытых
+    /// окон среди них нет.
+    fn rescued(&self, root: &Path) -> RescuedFiles;
+    /// Удаляет копии `copies`, найденные `rescued`.
+    fn forget_rescued(&self, copies: &[PathBuf]);
     /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла.
     fn read_state(&self, name: &Path) -> Option<Vec<u8>>;
     /// Заменяет файлы каталога состояния, пути даны от него; об ошибке сообщает только журналу.
@@ -236,9 +246,8 @@ pub trait System: Trash + Send + Sync {
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String>;
     /// Содержимое архива и имя каталога, в который он распакуется.
     fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String);
-    /// Распаковывает архив рядом с ним. Возвращает путь распакованного и имя каталога для следующей
-    /// распаковки.
-    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
+    /// Распаковывает архив рядом с ним. Возвращает итог и имя каталога для следующей распаковки.
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String);
     /// Открывает файл программой, которую для него выбрала система.
     fn open_externally(&self, path: &Path) -> Result<(), String>;
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые

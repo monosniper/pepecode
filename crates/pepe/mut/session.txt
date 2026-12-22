@@ -13,11 +13,8 @@
 
 # session.23.03 аварийная копия забыта до записи файла
 @ session/storage.rs
-             RESTORE => {
-+let root = self.project().cloned().unwrap_or_default();
-+                let job = move |system: &dyn crate::system::System| system.forget_rescued(&root, &system.rescued(&root));
-+                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
-                 for RescuedFile { path, text } in rescued_files {
+-                    self.restored_copies.insert(path.clone(), copy);
++                    self.forget_rescued(vec![copy], cx);
 
 # session.23.04 аварийная копия забыта и при отказе записи
 = отказ записи оставляет правки, а забывается аварийная копия только текста без них
@@ -32,8 +29,8 @@
 
 # session.23.06 аварийная копия не забывается после записи (П2, В23)
 @ session/mod.rs
--                if let Some(text) = clean_text {
-+                if let Some(text) = clean_text.filter(|_| false) {
+-                    self.forget_restored(path, cx);
++                    let _ = path;
 
 # session.23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
 @ texts/files.rs
@@ -141,7 +138,8 @@
 @ session/storage.rs
          let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
 -            return;
-+            return self.forget_rescued(rescued_files, cx);
++            let copies = rescued_files.into_iter().map(|rescued| rescued.copy);
++            return self.forget_rescued(copies.collect(), cx);
          };
 
 # session.23.26 чтения каталога состояния - в пуле чтения файлов
@@ -158,21 +156,21 @@
 
 # session.23.30 аварийная копия другого проекта спрашивается в этом
 @ session/storage.rs
--        if self.root.as_ref() != Some(&root) || rescued_files.is_empty() {
-+        if  rescued_files.is_empty() {
+-        if self.root.as_ref() != Some(&root) {
++        if false {
 
 # session.23.31 записанный файл забывает аварийную копию всех файлов проекта
-@ session/mod.rs
--                    self.forget_rescued(files.collect(), cx);
-+                    let _ = files;
-+                let root = self.project().cloned().unwrap_or_default();
-+                let job = move |system: &dyn crate::system::System| system.forget_rescued(&root, &system.rescued(&root));
-+                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
+@ session/storage.rs
+-        if let Some(copy) = self.restored_copies.remove(path) {
+-            self.forget_rescued(vec![copy], cx);
++        if self.restored_copies.contains_key(path) {
++            let copies = std::mem::take(&mut self.restored_copies).into_values();
++            self.forget_rescued(copies.collect(), cx);
 
 # session.23.32 аварийная копия забывается записью, после которой текст снова правлен
 @ session/mod.rs
--                let clean_text = cx.read::<Text>(path).filter(|text| !text.dirty);
-+                let clean_text = cx.read::<Text>(path);
+-                if cx.read::<Text>(path).is_some_and(|text| !text.dirty) {
++                if cx.read::<Text>(path).is_some() {
 
 # session.23.33 второй ответ чтения сеанса раздаётся снова
 @ session/storage.rs
@@ -215,32 +213,24 @@
 +            is_dirty: self.is_dirty ,
 
 # session.23.44 забывание после записи стирает и аварийную копию, записанную при сбое позже
-@ system/store.rs
--        rescue_files::forget_same(&recovery_dir(state, root), files);
-+        let dir = recovery_dir(state, root);
-+        let written = rescue_files::read(&dir);
-+        let same_path = |it: &RescuedFile| files.iter().any(|file| file.path == it.path);
-+        let written: Vec<_> = written.into_iter().filter(same_path).collect();
-+        rescue_files::forget_same(&dir, &written);
+@ ../../lib/src/session/rescue_files.rs
+-        let is_old = (self.held.get(source)).is_some_and(|(copied, _)| *copied <= revision);
++        let is_old = (self.held.get(source)).is_some_and(|(copied, _)| *copied <= revision || true);
 
 # session.23.45 Отбросить забывает и аварийную копию, о которой не спрашивали
 @ session/storage.rs
--            DISCARD => self.forget_rescued(rescued_files, cx),
-+            DISCARD => {
-+                let _ = rescued_files;
-+                let root = self.project().cloned().unwrap_or_default();
-+                let job = move |system: &dyn crate::system::System| system.forget_rescued(&root, &system.rescued(&root));
-+                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
-+            },
+-                self.forget_rescued(copies.collect(), cx);
++                self.forget_copies(cx, |_| true);
++                self.forget_rescued(copies.collect(), cx);
 
 # session.23.46 восстановленное, правленное до записи, не забывается записью
-@ session/mod.rs
--                    let restored_text = self.restored_texts.remove(path);
-+                    let restored_text = None::<String>;
+@ session/storage.rs
+-        if let Some(copy) = self.restored_copies.remove(path) {
++        if let Some(copy) = self.restored_copies.remove(path).filter(|_| false) {
 
 # session.23.47 сброс Session забывает, что восстановлено
 @ session/mod.rs
--            restored_texts: std::mem::take(&mut self.restored_texts),
+-            restored_copies: std::mem::take(&mut self.restored_copies),
 
 # session.23.48 аварийная копия окна без проекта ложится в сам каталог восстановления
 @ system/store.rs
@@ -254,10 +244,89 @@
 
 # session.23.50 об аварийной копии спрашивает только окно проекта
 @ session/storage.rs
--        if self.root.as_ref() != Some(&root) || rescued_files.is_empty() {
-+        if self.project() != Some(&root) || rescued_files.is_empty() {
+-        if self.root.as_ref() != Some(&root) {
++        if self.project() != Some(&root) {
 
-# session.23.51 без проекта записанное не забывает аварийной копии
+# session.23.51 без проекта правки не копируются
 @ session/storage.rs
+         self.copy_at = None;
 -        let Some(root) = self.root.clone() else {
 +        let Some(root) = self.project().cloned() else {
+
+# session.24.01 копия пишется, не дожидаясь конца правок
+@ session/storage.rs
+-            self.copy_at = Some(cx.now + COPY_DELAY);
++            self.copy_at.get_or_insert(cx.now + COPY_DELAY);
+
+# session.24.02 копии нет вовсе
+@ session/storage.rs
+-            self.copy_at = Some(cx.now + COPY_DELAY);
+
+# session.24.03 копируется и то, что уже скопировано
+@ session/storage.rs
+-            let Some(text) = text.filter(|_| !edited_text.is_copied) else {
++            let Some(text) = text else {
+
+# session.24.04 срок копии остаётся после записи копий
+@ session/storage.rs
+-        self.copy_at = None;
+         let Some(root) = self.root.clone() else {
+             return;
+         };
+
+# session.24.05 текст без правок оставляет копию
+@ session/storage.rs
+-            return self.forget_copies(cx, |edited_path| edited_path == path);
++            return;
+
+# session.24.06 закрытый текст оставляет копию
+@ session/mod.rs
+-                self.forget_copies(cx, |edited_path| edited_path == path);
+
+# session.24.07 выход оставляет копии отброшенных правок
+@ session/storage.rs
+-                self.forget_copies(cx, |_| true);
+
+# session.24.08 переименованный файл оставляет копию под прежним именем
+@ session/mod.rs
+-                self.forget_copies(cx, |path| path_after_move(path, old, new).is_some());
+
+# session.24.09 копия стоит в очереди записи файлов
+@ session/storage.rs
+-                Query::new(WorkQueue::Rescue, job).in_slot(RequestSlot::for_file(COPY_TEXT, path));
++                Query::new(WorkQueue::Writes, job).in_slot(RequestSlot::for_file(COPY_TEXT, path));
+
+# session.24.10 копия открытого окна предлагается другому
+@ ../../lib/src/session/rescue_files.rs
+-        !matches!(copy.try_lock_shared(), Err(TryLockError::WouldBlock))
++        !matches!(copy.try_lock_shared(), Err(TryLockError::WouldBlock)) || true
+
+# session.24.11 восстановленная копия остаётся рядом с новой
+@ session/storage.rs
+-                if system.rescue(&root, &snapshot) {
++                if system.rescue(&root, &snapshot) && false {
+
+# session.24.12 восстанавливается старейшая копия
+@ session/storage.rs
+-                    newest.insert(path, (text, copy));
++                    newest.entry(path).or_insert((text, copy));
+
+# session.24.13 о нечитаемой копии сказано только журналу
+@ session/storage.rs
+-        if !unreadable.is_empty() {
++        if !unreadable.is_empty() && false {
+
+# session.24.14 недописанная копия считается испорченной
+@ ../../lib/src/session/rescue_files.rs
+-        if save::is_temporary(&entry.file_name()) {
++        if save::is_temporary(&entry.file_name()) && false {
+
+# session.24.15 резервные копии не предлагаются
+@ system/store.rs
+-    found.files.splice(0..0, backups.files);
+
+# session.24.16 правки, исчезнувшие до срока, всё равно ждут копии
+= у текста без правок копировать нечего, срок проходит впустую
+@ session/storage.rs
+-        if self.edited_texts.values().all(|edited| edited.is_copied) {
++        if false {

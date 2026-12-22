@@ -234,14 +234,18 @@ pub fn read_stderr(mut error_output: ChildStderr) -> String {
 }
 
 /// Файл, в который Claude Code записывает сессию `session`, начатую в каталоге `root`:
-/// `~/.claude/projects/<каталог, где всё, кроме латинских букв и цифр, заменено на ->`.
+/// `projects/<каталог, где всё, кроме латинских букв и цифр, заменено на ->` в каталоге Claude Code:
+/// `$CLAUDE_CONFIG_DIR` или `~/.claude`.
 fn session_file(root: &Path, session: &str) -> Option<PathBuf> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|directory| !directory.is_empty());
+    let config = match config {
+        Some(directory) => PathBuf::from(directory),
+        None => crate::platform::home()?.join(".claude"),
+    };
     let project = root
         .to_string_lossy()
         .replace(|char: char| !char.is_ascii_alphanumeric(), "-");
-    let sessions = crate::platform::home()?
-        .join(".claude/projects")
-        .join(project);
+    let sessions = config.join("projects").join(project);
 
     Some(sessions.join(format!("{session}.jsonl")))
 }
@@ -532,7 +536,21 @@ mod tests {
 
     #[test]
     fn recorded_session_lies_in_the_project_folder_of_claude() {
+        let name = "chat::tests::recorded_session_lies_in_the_project_folder_of_claude";
+        if !crate::infra::util::is_rerun("CLAUDE_CONFIG_DIR=", name) {
+            return;
+        }
         let file = session_file(Path::new("/var/www/мой.проект"), "id").unwrap();
         assert!(file.ends_with(".claude/projects/-var-www-----------/id.jsonl"));
+    }
+
+    #[test]
+    fn sessions_follow_the_configured_folder_of_claude() {
+        let name = "chat::tests::sessions_follow_the_configured_folder_of_claude";
+        if !crate::infra::util::is_rerun("CLAUDE_CONFIG_DIR=/настройки", name) {
+            return;
+        }
+        let file = session_file(Path::new("/p"), "id").unwrap();
+        assert_eq!(file, Path::new("/настройки/projects/-p/id.jsonl"));
     }
 }

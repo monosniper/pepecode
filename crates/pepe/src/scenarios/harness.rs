@@ -22,7 +22,7 @@ use pepe_core::{Buffer, FileEncoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
     diag::Problem,
-    files::{Trash, disk::save, file_ops},
+    files::{RestoreError, Trash, disk::save, file_ops},
     keymap::key_press::{KeyPress, press},
     lsp::{
         self,
@@ -30,6 +30,7 @@ use pepe_lib::{
     },
     platform::environment,
     search::files::project_files,
+    session::rescue_files::{WindowCopies, decode_utf8, read_all, remove_copy},
     viewers::{
         self,
         archive::{self, ArchiveContents, Format},
@@ -88,8 +89,8 @@ use crate::{
         self, ChatEvent, ChatStart, ChatUpdate, CheckJob, CheckResults, ClipboardReadFn,
         ClipboardText, DocumentNotice, FileChange, FileStamp, GrammarPool, HighlightRequest,
         InstallResult, Installable, ParseResult, ProjectMatches, ProjectQuery, Replacement,
-        Requirement, RescuedFile, ServerEvent, ServerStart, System, SystemClipboard, WatchEvent,
-        WriteError, store,
+        Requirement, RescuedFile, RescuedFiles, ServerEvent, ServerStart, System, SystemClipboard,
+        UnpackedArchive, WatchEvent, WriteError, store,
     },
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -245,6 +246,12 @@ struct FakeState {
     git: super::vcs::Git,
     /// Прочитанные файлы по порядку.
     read_files: Vec<PathBuf>,
+    /// Файлы, аварийная копия которых записана, по порядку записи.
+    copied_files: Vec<PathBuf>,
+    /// Поиск по проекту просматривает не все файлы.
+    search_is_incomplete: bool,
+    /// Сколько разборов начато от прежнего дерева.
+    partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
     chosen_folder: Option<PathBuf>,
     /// Чтение и запись каталога состояния паникуют.
@@ -256,10 +263,15 @@ pub struct FakeSystem {
     dir: PathBuf,
     /// Каталог состояния: в нём лежат аварийные копии.
     state_dir: PathBuf,
+    copies: Mutex<WindowCopies>,
     state: Mutex<FakeState>,
 }
 
 impl FakeSystem {
+    fn backups_dir(&self) -> Option<PathBuf> {
+        store::backups_dir(Some(&self.state_dir))
+    }
+
     fn state(&self) -> MutexGuard<'_, FakeState> {
         self.state
             .lock()
@@ -320,15 +332,16 @@ impl Trash for FakeSystem {
         Ok(Some(id.into()))
     }
 
-    fn restore(&self, id: &OsStr) -> Result<(), String> {
+    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
         let must_panic = self.state().restore_panics;
         assert!(!must_panic, "корзина упала");
         let entry_dir = self.trash_dir().join(id);
+        let failed = |error: io::Error| RestoreError::Failed(error.to_string());
         let original_path =
-            fs::read_to_string(entry_dir.join("откуда")).map_err(|it| it.to_string())?;
-        fs::rename(entry_dir.join("что"), original_path).map_err(|it| it.to_string())?;
+            fs::read_to_string(entry_dir.join("откуда")).map_err(|_| RestoreError::Missing)?;
+        fs::rename(entry_dir.join("что"), original_path).map_err(failed)?;
 
-        fs::remove_dir_all(entry_dir).map_err(|it| it.to_string())
+        fs::remove_dir_all(entry_dir).map_err(failed)
     }
 }
 
@@ -379,19 +392,25 @@ impl System for FakeSystem {
             return Err("нет прав".into());
         }
 
-        save::write_settings(file, values)
+        save::write_settings(file, values, self.backups_dir().as_deref())
     }
 
-    fn rescue(&self, root: &Path, text: &Snapshot) {
-        store::rescue(Some(&self.state_dir), root, text);
+    fn rescue(&self, root: &Path, text: &Snapshot) -> bool {
+        self.state().copied_files.push(text.path().to_owned());
+
+        store::rescue(Some(&self.state_dir), &self.copies, root, text)
     }
 
-    fn rescued(&self, root: &Path) -> Vec<RescuedFile> {
+    fn forget_own_rescued(&self, path: &Path, revision: u64) {
+        store::lock(&self.copies).forget(path, revision);
+    }
+
+    fn rescued(&self, root: &Path) -> RescuedFiles {
         store::rescued(Some(&self.state_dir), root)
     }
 
-    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]) {
-        store::forget_rescued(Some(&self.state_dir), root, files);
+    fn forget_rescued(&self, copies: &[PathBuf]) {
+        copies.iter().for_each(|copy| remove_copy(copy));
     }
 
     fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
@@ -435,7 +454,7 @@ impl System for FakeSystem {
             return Err(io::Error::other("нет прав").into());
         }
 
-        save::write(snapshot, overwrite_read_only)
+        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
     }
 
     /// Набор грамматик один на все сценарии: готовить его долго.
@@ -449,6 +468,7 @@ impl System for FakeSystem {
         assert!(!request.text.text().contains('¶'), "разбор упал");
         let mut state = self.state();
         state.parsed_files.push(file_name.into_owned());
+        state.partial_parse_count += usize::from(request.previous.is_some());
         if let Some((language, missing_since)) = &mut state.missing_grammar
             && *language == request.language
             && *missing_since.get_or_insert(installation) == installation
@@ -505,8 +525,13 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.project_search_count += 1;
         state.stale_search_count += usize::from(!is_needed());
+        let is_incomplete = state.search_is_incomplete;
         drop(state);
-        system::search_project(query, is_needed)
+
+        ProjectMatches {
+            is_incomplete,
+            ..system::search_project(query, is_needed)
+        }
     }
 
     fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool {
@@ -523,7 +548,7 @@ impl System for FakeSystem {
         let outside_change = state.changed_during_replace.take_if(|(it, _)| it == path);
         drop(state);
 
-        system::replace_in_file(path, replacement, || {
+        system::replace_in_file(path, replacement, self.backups_dir().as_deref(), || {
             if let Some((path, text)) = outside_change {
                 fs::write(path, text).unwrap();
             }
@@ -749,9 +774,10 @@ impl System for FakeSystem {
         (archive::list(path, format), archive::target_name(path))
     }
 
-    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
         let target = archive::target(path);
-        let result = archive::extract(path, format, &target).map(|()| target);
+        let result = archive::extract(path, format, &target);
+        let result = result.map(|skipped| UnpackedArchive { target, skipped });
 
         (result, archive::target_name(path))
     }
@@ -1235,6 +1261,9 @@ impl Harness {
             restore_panics: false,
             git: super::vcs::Git::default(),
             read_files: Vec::new(),
+            copied_files: Vec::new(),
+            search_is_incomplete: false,
+            partial_parse_count: 0,
             chosen_folder: None,
             read_state_panics: false,
             write_state_panics: false,
@@ -1242,6 +1271,7 @@ impl Harness {
         let system = Arc::new(FakeSystem {
             dir: dir.clone(),
             state_dir: dir.with_extension("state"),
+            copies: Mutex::default(),
             state: Mutex::new(state),
         });
         let exec = Exec::new(system.clone(), root, window, reversed);
@@ -2092,15 +2122,30 @@ impl Harness {
         self.settle();
     }
 
-    /// Аварийная копия файла `name`: ищется в каталоге восстановления среди копий всех проектов.
+    /// Аварийные копии всех проектов.
+    fn rescue_copies(&self) -> Vec<RescuedFile> {
+        let projects = fs::read_dir(self.system.state_dir.join("recovery"));
+
+        (projects.into_iter().flatten().flatten())
+            .flat_map(|dir| read_all(&dir.path(), decode_utf8).files)
+            .collect()
+    }
+
+    pub fn rescue_copy_count(&self) -> usize {
+        self.rescue_copies().len()
+    }
+
+    /// Последняя аварийная копия файла `name`.
     pub fn rescued(&self, name: &str) -> Option<String> {
         let path = self.path(name);
-        let projects = fs::read_dir(self.system.state_dir.join("recovery")).ok()?;
-        let mut found = projects
-            .flatten()
-            .flat_map(|dir| pepe_lib::session::rescue_files::read(&dir.path()));
+        let mut copies = self.rescue_copies().into_iter().rev();
 
-        found.find(|file| file.path == path).map(|file| file.text)
+        copies.find(|copy| copy.path == path).map(|copy| copy.text)
+    }
+
+    /// Изображает убитый процесс: аварийные копии окна остались, а их замков больше нет.
+    pub fn end_suddenly(&self) {
+        *store::lock(&self.system.copies) = WindowCopies::default();
     }
 
     /// Файл в каталоге состояния.
@@ -2173,6 +2218,18 @@ impl Harness {
     }
 
     /// Прочитанные файлы по порядку с прошлого вызова.
+    pub fn partial_parse_count(&self) -> usize {
+        self.system.state().partial_parse_count
+    }
+
+    pub fn cut_searches_short(&self) {
+        self.system.state().search_is_incomplete = true;
+    }
+
+    pub fn copied_files(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.system.state().copied_files)
+    }
+
     pub fn read_files(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.system.state().read_files)
     }

@@ -1,0 +1,260 @@
+//! Аварийные копии правленых текстов: когда пишутся, когда удаляются и как их предлагают вернуть.
+
+use std::fs;
+
+use pepe_lib::session::{projects::session_name, rescue_files};
+
+use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders, window};
+use crate::{
+    exec::{view::Project, work::WorkQueue},
+    session::{msg::SessionMsg, view::COPY_DELAY},
+    texts::msg::TextsMsg,
+};
+
+const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
+
+/// Проходит время, за которое правки затихают, и все работы кончаются.
+fn pass_copy_delay(h: &mut Harness) {
+    h.advance_and_wake(COPY_DELAY);
+    h.settle();
+}
+
+/// Ещё одно окно того же проекта.
+fn second_window(h: &Harness, reversed: bool) -> Harness {
+    let root = h.see::<Project>(&()).unwrap().clone();
+    let mut second = Harness::with_project(root, window(WIDTH, HEIGHT), reversed);
+    second.begin();
+
+    second
+}
+
+#[test]
+fn edit_returns_after_a_sudden_end() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        h.open("a.rs", false);
+        h.key("x");
+        pass_copy_delay(&mut h);
+        h.end_suddenly();
+        let mut next = second_window(&h, reversed);
+        assert!(next.title().is_some(), "вопрос о спасённом");
+        next.key("Enter");
+        next.settle();
+        assert_eq!(next.text("a.rs"), "xalpha\n");
+        assert!(next.dirty("a.rs"));
+        assert_eq!(next.on_disk("a.rs"), "alpha\n");
+        // Копия прежнего окна уступает место копии нынешнего.
+        pass_copy_delay(&mut next);
+        assert_eq!(next.rescue_copy_count(), 1);
+        next.key("Ctrl+S");
+        next.settle();
+        assert_eq!(next.rescue_copy_count(), 0);
+        next.check();
+    }
+}
+
+#[test]
+fn copy_waits_until_the_edits_are_quiet() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        for _ in 0..3 {
+            h.key("x");
+            h.advance_and_wake(COPY_DELAY / 2);
+            h.settle();
+        }
+        assert!(h.copied_files().is_empty(), "правки ещё идут");
+        h.advance_and_wake(COPY_DELAY / 2);
+        h.settle();
+        assert_eq!(h.copied_files(), [h.path("a.rs")]);
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xxxalpha\n"));
+        // Прочие изменения текста и время новых копий не дают.
+        h.key("Right");
+        for _ in 0..3 {
+            pass_copy_delay(h);
+        }
+        assert!(h.copied_files().is_empty());
+    });
+}
+
+/// Копия каждого текста пишется один раз, хотя правки шли в двух.
+#[test]
+fn only_the_edited_text_is_copied_again() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.open("b.rs", false);
+        h.key("y");
+        pass_copy_delay(h);
+        let mut copied = h.copied_files();
+        copied.sort();
+        assert_eq!(copied, [h.path("a.rs"), h.path("b.rs")]);
+        h.key("z");
+        pass_copy_delay(h);
+        assert_eq!(h.copied_files(), [h.path("b.rs")]);
+        assert_eq!(h.rescue_copy_count(), 2);
+    });
+}
+
+#[test]
+fn text_without_edits_has_no_copy() {
+    let written: fn(&mut Harness) = |h| h.key("Ctrl+S");
+    let undone: fn(&mut Harness) = |h| h.key("Ctrl+Z");
+    let closed: fn(&mut Harness) = |h| {
+        let paths = vec![h.path("a.rs")];
+        h.exec.send(TextsMsg::CloseDiscarding { paths });
+    };
+    let exited: fn(&mut Harness) = |h| h.exec.send(SessionMsg::Exit);
+    for (name, action) in [
+        ("запись", written),
+        ("отмена", undone),
+        ("закрытие", closed),
+        ("выход", exited),
+    ] {
+        in_both_orders(FILES, |h| {
+            h.open("a.rs", false);
+            h.key("x");
+            pass_copy_delay(h);
+            assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "{name}");
+            action(h);
+            h.settle();
+            assert_eq!(h.rescued("a.rs"), None, "{name}");
+        });
+        // Правки исчезли раньше, чем затихли: копия не пишется.
+        in_both_orders(FILES, |h| {
+            h.open("a.rs", false);
+            h.key("x");
+            action(h);
+            h.settle();
+            pass_copy_delay(h);
+            assert!(h.copied_files().is_empty(), "{name}");
+        });
+    }
+}
+
+#[test]
+fn renamed_file_has_one_copy_under_its_new_name() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        pass_copy_delay(h);
+        h.rename("a.rs", "c.rs");
+        h.settle();
+        pass_copy_delay(h);
+        assert_eq!(h.rescued("a.rs"), None);
+        assert_eq!(h.rescued("c.rs").as_deref(), Some("xalpha\n"));
+    });
+}
+
+/// Копия открытого окна - не след сбоя.
+#[test]
+fn copy_of_an_open_window_is_not_offered_to_another() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        h.open("a.rs", false);
+        h.key("x");
+        pass_copy_delay(&mut h);
+        let mut second = second_window(&h, reversed);
+        assert_eq!(second.title(), None);
+        second.open("a.rs", false);
+        second.key("y");
+        pass_copy_delay(&mut second);
+        assert_eq!(h.rescue_copy_count(), 2);
+        second.key("Ctrl+S");
+        second.settle();
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+    }
+}
+
+/// Запись файла не ждёт, пока запишется копия.
+#[test]
+fn save_does_not_wait_for_the_copy() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.advance_and_wake(COPY_DELAY);
+        let works = h.exec.take_works().into_iter();
+        let (copies, _): (Vec<_>, Vec<_>) =
+            works.partition(|work| work.queue() == WorkQueue::Rescue);
+        assert_eq!(copies.len(), 1);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert!(!h.dirty("a.rs"));
+        let finished = copies.into_iter().map(|work| work.run(&*h.system));
+        h.finish(finished.collect());
+        h.settle();
+        assert_eq!(h.rescued("a.rs"), None);
+    });
+}
+
+/// После паники `Session` копия пишется, хотя назначенный срок потерян.
+#[test]
+fn copy_survives_a_panic_of_the_session() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.exec.panic_component(crate::exec::ComponentId::Session);
+        h.settle();
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.rescued("a.rs"), None);
+    });
+}
+
+#[test]
+fn unreadable_copy_is_reported() {
+    for reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let directory = h.state_file("recovery").join(session_name(&root));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("битая"), "/a.rs\n").unwrap();
+        fs::write(directory.join(".целая.1.2.pepe-save"), "/a.rs\n1\nполо").unwrap();
+        h.begin();
+        assert_eq!(h.title(), None);
+        let (text, _) = h.notice().expect("сообщение о копии");
+        assert!(
+            text.contains("битая") && !text.contains("целая.1"),
+            "{text}"
+        );
+    }
+}
+
+/// Из двух копий одного файла возвращается новая, а прежняя остаётся до следующего запуска.
+#[test]
+fn newest_of_two_copies_is_restored() {
+    for reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let directory = h.state_file("recovery").join(session_name(&root));
+        for text in ["старая\n", "новая\n"] {
+            rescue_files::write_abandoned(&directory, &h.path("a.rs"), text).unwrap();
+        }
+        h.begin();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "новая\n");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("старая\n"));
+    }
+}
+
+/// Запись на месте оборвал сбой: прежнее содержимое файла предлагают вернуть.
+#[test]
+fn backup_left_by_a_broken_write_is_offered() {
+    for reversed in [false, true] {
+        let mut h = Harness::not_started(&[("a.rs", "alp")], reversed);
+        let directory = h.state_file("backups");
+        rescue_files::write_abandoned(&directory, &h.path("a.rs"), "alpha\n").unwrap();
+        h.begin();
+        assert!(h.title().is_some(), "вопрос о спасённом");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "alpha\n");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "alpha\n");
+        assert!(!directory.exists());
+    }
+}

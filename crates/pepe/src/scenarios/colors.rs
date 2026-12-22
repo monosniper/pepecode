@@ -96,6 +96,48 @@ fn word_that_became_a_comment_is_repainted() {
     });
 }
 
+/// Правленый текст разбирается от прежнего дерева, и цвета его те же, что у разобранного целиком.
+#[test]
+fn edits_are_parsed_from_the_previous_tree() {
+    let source = "#[derive(\n    Debug,\n)]\nstruct A;\n\nfn a() {\n    b(1);\n}\n";
+    in_both_orders(&[("a.rs", source)], |h| {
+        h.open("a.rs", false);
+        assert_eq!(h.partial_parse_count(), 0);
+        let same_as_whole = |h: &Harness| {
+            let decorations = decorations(h, "a.rs").unwrap();
+            let whole = parse(
+                &mut Default::default(),
+                Language::Rust,
+                h.text("a.rs").as_bytes(),
+            );
+            let whole = whole.unwrap();
+            assert_eq!(**decorations.syntax_colors.as_ref().unwrap(), whole.colors);
+            assert_eq!(*decorations.foldable, whole.folds);
+        };
+        let steps: [&[&str]; 6] = [
+            &["Right", "Right", "x"],
+            &["Ctrl+End", "/", "*"],
+            &["Ctrl+Z", "Ctrl+Z"],
+            &["Ctrl+Home", "/", "*", "Enter"],
+            &["*", "/", "Ctrl+Alt+Down", "y"],
+            &["Backspace", "Ctrl+Z", "Ctrl+Z"],
+        ];
+        for keys in steps {
+            for key in keys {
+                h.key(key);
+            }
+            h.settle();
+            same_as_whole(h);
+        }
+        assert!(h.partial_parse_count() >= steps.len());
+        let count = h.partial_parse_count();
+        h.exec.send(HighlightingMsg::Restart);
+        h.settle();
+        assert_eq!(h.partial_parse_count(), count, "грамматики сменились");
+        same_as_whole(h);
+    });
+}
+
 /// Цвет вида подсветки есть только в теме, а не в списке рисования: кадр всё равно меняется.
 #[test]
 fn new_colour_of_a_syntax_kind_repaints_the_text() {

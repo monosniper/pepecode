@@ -78,14 +78,17 @@ pub fn prepare_replacement(
 }
 
 impl PreparedReplacement {
-    /// Пишет файл, если с чтения он на диске не изменился. Возвращает число замен.
-    pub fn write(self) -> Result<usize, ReplaceError> {
+    /// Пишет файл, если с чтения он на диске не изменился. Возвращает число замен. `backups` - каталог
+    /// резервных копий, см. `save::write`.
+    pub fn write(self, backups: Option<&Path>) -> Result<usize, ReplaceError> {
         if save::stamp(&self.path) != self.stamp {
             return Err(ReplaceError::Changed);
         }
         let text = std::iter::once(&*self.text);
-        save::replace(&self.path, |writer| self.encoding.write(text, writer))
-            .map_err(ReplaceError::Failed)?;
+        save::replace(&self.path, backups, |writer| {
+            self.encoding.write(text, writer)
+        })
+        .map_err(ReplaceError::Failed)?;
 
         Ok(self.count)
     }
@@ -110,14 +113,14 @@ mod tests {
         let first = prepare_replacement(&path, query_and_template)
             .unwrap()
             .unwrap();
-        assert_eq!(first.write().unwrap(), 2);
+        assert_eq!(first.write(None).unwrap(), 2);
         assert_eq!(fs::read_to_string(&path).unwrap(), "x1 x2\r\n");
         fs::write(&path, "id").unwrap();
         let second = prepare_replacement(&path, query_and_template)
             .unwrap()
             .unwrap();
         fs::write(&path, "чужое id").unwrap();
-        assert!(matches!(second.write(), Err(ReplaceError::Changed)));
+        assert!(matches!(second.write(None), Err(ReplaceError::Changed)));
         assert_eq!(fs::read_to_string(&path).unwrap(), "чужое id");
         let missing = prepare_replacement(&directory.join("нет"), query_and_template);
         assert!(matches!(missing, Err(ReplaceError::Failed(_))));
@@ -137,7 +140,7 @@ mod tests {
         let replacement = prepare_replacement(&path, (&query, "пирожков"))
             .unwrap()
             .unwrap();
-        assert_eq!(replacement.write().unwrap(), 1);
+        assert_eq!(replacement.write(None).unwrap(), 1);
         let replaced_text = text.replace("булок", "пирожков");
         assert_eq!(fs::read(&path).unwrap(), encoded(&replaced_text, cp1251));
     }

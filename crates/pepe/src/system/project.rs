@@ -11,7 +11,7 @@ use pepe_lib::{
     search::project_search::{
         FoundLine,
         replace::{ReplaceError, prepare_replacement, replaced_text},
-        scan,
+        scan::{self, FoundLines},
     },
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -33,6 +33,8 @@ pub struct ProjectMatches {
     pub lines: Arc<[FoundLine]>,
     /// Нашлось больше, чем в `lines`.
     pub is_truncated: bool,
+    /// Просмотрены не все файлы: поиск в части из них оборвала внутренняя ошибка.
+    pub is_incomplete: bool,
     /// Похожее имя из проекта, если ничего не нашлось.
     pub suggestion: Option<String>,
 }
@@ -48,13 +50,18 @@ pub fn search_project(
         encodings,
     } = project_query;
     let is_cancelled = || !is_needed();
-    let (lines, is_truncated) = scan::search(root, query, encodings, &is_cancelled);
+    let FoundLines {
+        lines,
+        is_truncated,
+        is_incomplete,
+    } = scan::search(root, query, encodings, &is_cancelled);
     let needs_suggestion = lines.is_empty() && is_needed() && !query.flags().regex;
 
     ProjectMatches {
         query: (text.clone(), query.flags()),
         lines: lines.into(),
         is_truncated,
+        is_incomplete,
         suggestion: needs_suggestion
             .then(|| scan::suggest_name(root, text, &is_cancelled))
             .flatten(),
@@ -88,17 +95,18 @@ pub fn has_matches(path: &Path, replacement: &Replacement) -> bool {
 }
 
 /// Заменяет найденное в файле и возвращает число замен или текст отказа. `before_write` вызывается
-/// между чтением и записью.
+/// между чтением и записью; `backups` - каталог резервных копий.
 pub fn replace_in_file(
     path: &Path,
     replacement: &Replacement,
+    backups: Option<&Path>,
     before_write: impl FnOnce(),
 ) -> Result<usize, String> {
     let result =
         prepare_replacement(path, replacement.query_and_replacement()).and_then(|prepared| {
             before_write();
 
-            prepared.map_or(Ok(0), |prepared| prepared.write())
+            prepared.map_or(Ok(0), |prepared| prepared.write(backups))
         });
 
     result.map_err(|error| match error {

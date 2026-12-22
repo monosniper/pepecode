@@ -3,6 +3,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use pepe_core::{Buffer, FileEncoding, Snapshot};
@@ -11,7 +12,7 @@ use pepe_lib::{
     infra::util::{MAX_STATE_FILE_SIZE, read_regular},
     session::{
         projects::session_name,
-        rescue_files::{self, RescuedFile},
+        rescue_files::{self, RescuedFiles, WindowCopies},
     },
     viewers::kind::ContentKind,
 };
@@ -52,28 +53,50 @@ fn recovery_dir(state: &Path, root: &Path) -> PathBuf {
     state.join("recovery").join(name)
 }
 
-pub(crate) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
+/// Пишет аварийную копию текста; `true` - записана.
+pub(crate) fn rescue(
+    state: Option<&Path>,
+    copies: &Mutex<WindowCopies>,
+    root: &Path,
+    text: &Snapshot,
+) -> bool {
     let result = match state {
-        Some(state) => rescue_files::write(&recovery_dir(state, root), text.path(), &text.text()),
+        Some(state) => lock(copies).write(&recovery_dir(state, root), text),
         None => Err(io::ErrorKind::NotFound.into()),
     };
-    match result {
+    match &result {
         Ok(()) => log!("спасён {}", text.path().display()),
         Err(error) => log!("не спасён {}: {error}", text.path().display()),
     }
+
+    result.is_ok()
 }
 
-pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> Vec<RescuedFile> {
-    state.map_or_else(Vec::new, |state| {
-        rescue_files::read(&recovery_dir(state, root))
-    })
+pub(crate) fn lock(copies: &Mutex<WindowCopies>) -> MutexGuard<'_, WindowCopies> {
+    copies.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Удаляет аварийные копии `files` проекта `root`, если они не изменились.
-pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[RescuedFile]) {
-    if let Some(state) = state {
-        rescue_files::forget_same(&recovery_dir(state, root), files);
-    }
+/// Каталог резервных копий файлов, которые пишутся на месте.
+pub(crate) fn backups_dir(state: Option<&Path>) -> Option<PathBuf> {
+    state.map(|state| state.join("backups"))
+}
+
+/// Оставшиеся после сбоя аварийные копии проекта `root` и все резервные: их файлы могут лежать и вне
+/// проектов.
+pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> RescuedFiles {
+    let Some(state) = state else {
+        return RescuedFiles::default();
+    };
+    let backups_dir = backups_dir(Some(state)).unwrap_or_default();
+    let backups = rescue_files::read(&backups_dir, rescue_files::decode_file);
+    let mut found = rescue_files::read(&recovery_dir(state, root), rescue_files::decode_utf8);
+    found.files.splice(0..0, backups.files);
+    found
+        .files
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    found.unreadable.extend(backups.unreadable);
+
+    found
 }
 
 pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
@@ -90,7 +113,11 @@ pub(crate) fn write_state(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
         let result = file
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| save::replace(&file, |writer| writer.write_all(text)));
+            .and_then(|()| {
+                save::replace(&file, backups_dir(Some(state)).as_deref(), |writer| {
+                    writer.write_all(text)
+                })
+            });
         if let Err(error) = result {
             log!("не записан {}: {error}", file.display());
         }
@@ -163,7 +190,7 @@ mod tests {
         fs::write(&path, "раз").unwrap();
         let mut editor = Editor::new(read(&path, None).unwrap().0);
         editor.apply(Command::Type("!".into()));
-        let written = save::write(&editor.take_snapshot(), false).unwrap();
+        let written = save::write(&editor.take_snapshot(), false, None).unwrap();
         assert_eq!(stamp(&path).unwrap(), Some(written));
     }
 }

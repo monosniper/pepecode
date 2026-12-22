@@ -210,3 +210,8 @@
 @ viewers/pdf.rs
 -        if *document != self.document {
 +        if *document != self.document && false {
+
+# viewers.90.01 о пропущенных записях архива не сказано
+@ viewers/mod.rs
+-                cx.send(match skipped {
++                cx.send(match skipped * 0 {

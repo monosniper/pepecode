@@ -158,3 +158,31 @@
 @ ../../lib/src/lang/syntax/edit_tracking.rs
 -                shifted_byte(span_start.max(old_end_byte)),
 +                span_start.max(start_byte),
+
+# highlighting.5.33 правленый текст разбирается целиком
+@ highlighting/mod.rs
+-            previous: self.previous_parse(path, cx),
++            previous: self.previous_parse(path, cx).filter(|_| false),
+
+# highlighting.5.34 прежнее дерево не знает о правках
+@ highlighting/mod.rs
+-            changes: changes.iter().map(|change| change.bytes).collect(),
++            changes: changes.iter().skip(1).map(|change| change.bytes).collect(),
+
+# highlighting.5.35 красятся только участки правок и сменившегося дерева
+@ ../../lib/src/lang/syntax/syntax_tree.rs
+-        recolored.extend(changed_captures(
+-            &old_captures,
+-            &new_captures,
+-            &previous.edits,
+-        ));
++        let _ = changed_captures(&old_captures, &new_captures, &previous.edits);
+
+# highlighting.5.36 сменившееся вдали от правки дерево не красится
+@ ../../lib/src/lang/syntax/syntax_tree.rs
+-            .chain(tree_changes)
++            .chain(tree_changes.take(0))
+
+# highlighting.5.37 разбор с новыми грамматиками начат от прежнего дерева
+@ highlighting/mod.rs
+-            parsed_text.syntax_tree = None;

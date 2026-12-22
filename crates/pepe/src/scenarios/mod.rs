@@ -40,6 +40,7 @@ pub mod probes;
 mod races;
 mod replay;
 mod requirements;
+mod rescue;
 mod resets;
 mod rules;
 mod saving_and_closing;

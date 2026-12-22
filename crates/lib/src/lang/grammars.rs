@@ -50,8 +50,8 @@ pub fn available(name: &str) -> Option<PathBuf> {
     is_available.then_some(path)
 }
 
-/// Грамматика `name` из каталога `directory`. Библиотека не выгружается: язык ссылается на её
-/// данные.
+/// Грамматика `name` из каталога `directory`. Принятая библиотека не выгружается: язык ссылается
+/// на её данные.
 #[cfg_attr(feature = "tests", allow(dead_code))]
 pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
     let path = directory.join(format!("{name}.so"));
@@ -70,7 +70,6 @@ pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
         }
         .to_string()
     })?;
-    let library = Box::leak(Box::new(library));
     let symbol = format!("tree_sitter_{name}");
     // SAFETY: символ грамматики - функция без аргументов, возвращающая `TSLanguage`.
     let language_function =
@@ -83,7 +82,8 @@ pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
                 .to_string()
             },
         )?;
-    // SAFETY: указатель на статические данные загруженной и не выгружаемой библиотеки.
+    // SAFETY: указатель на статические данные библиотеки: отвергнутая грамматика не переживает её, а
+    // принятая не выгружается.
     let language = unsafe { tree_sitter::Language::from_raw(language_function().cast()) };
     let abi = language.abi_version();
     let supported_versions =
@@ -97,6 +97,9 @@ pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
         }
         .to_string());
     }
+    // Язык ссылается на данные библиотеки. Отвергнутая библиотека выгружается, и новая по тому же
+    // пути загрузится без перезапуска.
+    std::mem::forget(library);
     let rules = crate::infra::util::read_text(&directory.join(format!("{name}.scm")));
     let rules = rules.unwrap_or_default();
 
@@ -211,4 +214,41 @@ pub fn bundled(name: &str) -> (tree_sitter::Language, String) {
     };
 
     (language, rules)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, process::Command};
+
+    use super::*;
+
+    /// Собирает в `directory` грамматику `x` версии `abi`.
+    fn build(directory: &Path, abi: u32) {
+        let (source, library) = (directory.join("x.c"), directory.join("new.so"));
+        let code = format!(
+            "static const unsigned language[4096] = {{{abi}}};\n\
+             const void *tree_sitter_x(void) {{ return language; }}\n"
+        );
+        fs::write(&source, code).unwrap();
+        let mut compiler = Command::new("cc");
+        compiler.args(["-shared", "-fPIC", "-o"]);
+        assert!(
+            compiler
+                .args([&library, &source])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::rename(library, directory.join("x.so")).unwrap();
+    }
+
+    #[test]
+    fn rejected_grammar_can_be_replaced_without_a_restart() {
+        let directory = crate::infra::util::TempDir::new("grammar-replaced");
+        for abi in [1, 2] {
+            build(&directory, abi);
+            let error = installed(&directory, "x").err().unwrap();
+            assert!(error.contains(&format!(" {abi}")), "{abi}: {error}");
+        }
+    }
 }

@@ -70,17 +70,17 @@ pub fn inspect_job(job: CheckJob) -> CheckResults {
         lines_only,
         generation,
     } = job;
-    if covers_all {
+    let mut is_scope_known = false;
+    if covers_all && let Some(scope_paths) = files_to_check(&root, !lines_only) {
+        is_scope_known = true;
         let target_paths: HashSet<PathBuf> =
             targets.iter().map(|target| target.path.clone()).collect();
-        let scope_paths = files_to_check(&root, !lines_only)
-            .into_iter()
-            .filter(|path| !target_paths.contains(path));
+        let scope_paths = (scope_paths.into_iter()).filter(|path| !target_paths.contains(path));
         targets.extend(scope_paths.map(|path| CheckTarget { path, text: None }));
     }
 
     CheckResults {
-        whole: covers_all,
+        whole: is_scope_known,
         ..inspect(&root, &checks, targets, (lines_only, generation))
     }
 }
@@ -143,22 +143,34 @@ fn has_commits(root: &Path) -> bool {
 }
 
 /// Файлы области проверки: изменённые и новые в git, а с `whole_project` - все отслеживаемые и
-/// новые. Без git список пуст, и проверяются только вкладки с правками.
-fn files_to_check(root: &Path, whole_project: bool) -> Vec<PathBuf> {
-    let output =
-        |arguments: &[&str]| git::output(root, arguments, LOCAL_TIMEOUT).unwrap_or_default();
-    let listing = match whole_project {
-        true => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
-        // До первого коммита сравнивать не с чем, и новыми считаются все файлы.
-        false if !has_commits(root) => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
+/// новые. В каталоге без git список пуст, и проверяются только вкладки с правками. `None` - git не
+/// ответил, и область неизвестна.
+fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
+    if !root
+        .ancestors()
+        .any(|directory| directory.join(".git").exists())
+    {
+        return Some(Vec::new());
+    }
+    let output = |arguments: &[&str]| {
+        git::output(root, arguments, LOCAL_TIMEOUT)
+            .inspect_err(|error| crate::log!("область проверки неизвестна: {error}"))
+            .ok()
+    };
+    // До первого коммита сравнивать не с чем, и новыми считаются все файлы.
+    let listing = match whole_project || !has_commits(root) {
+        true => output(&["ls-files", "-co", "--exclude-standard", "-z"])?,
         false => {
-            let mut changed_listing = output(&["diff", "--relative", "--name-only", "-z", "HEAD"]);
-            changed_listing.extend(output(&["ls-files", "-o", "--exclude-standard", "-z"]));
-            changed_listing
+            let changed = output(&["diff", "--relative", "--name-only", "-z", "HEAD"])?;
+
+            [
+                changed,
+                output(&["ls-files", "-o", "--exclude-standard", "-z"])?,
+            ]
+            .concat()
         }
     };
-
-    listing
+    let paths = listing
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty())
         .map(|path| root.join(crate::platform::os_str(path)))
@@ -166,8 +178,9 @@ fn files_to_check(root: &Path, whole_project: bool) -> Vec<PathBuf> {
         // Копия текста, попавшая в список во время проверки, не файл проекта.
         .filter(|path| {
             !(path.file_name()).is_some_and(|name| name.to_string_lossy().starts_with(COPY_PREFIX))
-        })
-        .collect()
+        });
+
+    Some(paths.collect())
 }
 
 /// Прогоняет проверки по файлам `targets`, к которым подходит хотя бы одна из них; файл с
@@ -184,6 +197,8 @@ fn inspect(
     let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
     let mut files = Vec::new();
+    // Тексты, копию которых не удалось записать: их файлы не проверены.
+    let mut not_copied: Vec<(PathBuf, String)> = Vec::new();
     // Другое окно может проверять тот же проект под такими же номерами заданий.
     let process_id = std::process::id();
     for (index, target) in targets.into_iter().enumerate() {
@@ -205,7 +220,10 @@ fn inspect(
                     "{COPY_PREFIX}{process_id}-{generation}-{index}-{name}"
                 ));
                 if let Err(error) = write_copy(&copy, &target.path, &text) {
-                    crate::log!("копия {} для проверки: {error}", copy.display());
+                    let (name, error) = (&*name, &error);
+                    let reason = Phrase::CheckCopyFailed { name, error }.to_string();
+                    crate::log!("{}: {reason}", copy.display());
+                    not_copied.push((target.path, reason));
                     continue;
                 }
                 copies.insert(copy.clone(), target.path.clone());
@@ -232,6 +250,13 @@ fn inspect(
             failure: None,
             unchecked: HashSet::new(),
         };
+        for (path, reason) in not_copied
+            .iter()
+            .filter(|(path, _)| applies_to(check, path))
+        {
+            run.failure.get_or_insert_with(|| reason.clone());
+            run.unchecked.insert(path.clone());
+        }
         for batch in check_files.chunks(BATCH) {
             let paths: Vec<&Path> = batch
                 .iter()
@@ -282,7 +307,7 @@ fn inspect(
                 });
             }
         }
-        if !check_files.is_empty() {
+        if !check_files.is_empty() || !run.unchecked.is_empty() {
             runs.push(run);
         }
     }
@@ -370,7 +395,7 @@ fn run_check(
         .collect();
     let files = quoted_paths.join(OsStr::new(" "));
     let home = crate::platform::home().unwrap_or_default();
-    let command = crate::infra::dirs::expand_home(&check.command, &home);
+    let command = crate::infra::dirs::expand_home_in_shell(&check.command, &home);
     let command = match command.contains("{files}") {
         true => command
             .split("{files}")
@@ -691,7 +716,7 @@ mod tests {
             fs::write(root.join(name), "<?php\n").unwrap();
         }
         run(&["add", "staged.php"]);
-        let mut files = files_to_check(&root, false);
+        let mut files = files_to_check(&root, false).unwrap();
         files.sort();
         assert_eq!(files, [root.join("new.php"), root.join("staged.php")]);
     }
@@ -709,5 +734,50 @@ mod tests {
         );
         assert_eq!(results.found.len(), 1);
         assert_eq!(results.found[0].0, file);
+    }
+
+    /// Каталога файла больше нет, и копию текста рядом с ним не создать.
+    #[test]
+    fn text_whose_copy_is_not_written_is_unchecked() {
+        let root = crate::infra::util::TempDir::new("check-no-copy");
+        let file = root.join("a.php");
+        fs::write(&file, "<?php\n").unwrap();
+        let path = root.join("нет/a.php");
+        let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&file).unwrap());
+        editor.apply(pepe_core::Command::SetPath(path.clone()));
+        let target = CheckTarget {
+            path: path.clone(),
+            text: Some(editor.take_snapshot()),
+        };
+        let checks = [php_check("grep -Hn php")];
+        let results = inspect(&root, &checks, vec![target], (false, 1));
+        assert!(results.checked.is_empty());
+        assert_eq!(results.runs[0].unchecked, HashSet::from([path]));
+        let failure = results.runs[0].failure.as_ref().unwrap();
+        assert!(failure.contains("a.php"), "{failure}");
+    }
+
+    /// Задание проверить всю область каталога `root`.
+    fn scope_job(root: &Path) -> CheckJob {
+        CheckJob {
+            root: root.to_owned(),
+            checks: Vec::new(),
+            targets: Vec::new(),
+            covers_all: true,
+            lines_only: true,
+            generation: 1,
+        }
+    }
+
+    #[test]
+    fn scope_is_unknown_when_git_fails() {
+        let root = crate::infra::util::TempDir::new("checks-scope");
+        assert!(inspect_job(scope_job(&root)).whole, "без git область пуста");
+        // Репозиторий, который git не читает.
+        fs::create_dir(root.join(".git")).unwrap();
+        assert!(!inspect_job(scope_job(&root)).whole);
+        fs::remove_dir(root.join(".git")).unwrap();
+        git::run(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        assert!(inspect_job(scope_job(&root)).whole);
     }
 }

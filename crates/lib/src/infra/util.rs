@@ -2,6 +2,7 @@
 //! файлов, размер файла, временный каталог тестов.
 
 use crate::text::{Phrase, UiText, t};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
@@ -148,6 +149,35 @@ pub fn create_private(path: &Path) -> io::Result<fs::File> {
     crate::platform::owner_only(fs::File::options().write(true).create_new(true)).open(path)
 }
 
+/// Соседний с `target` каталог, в котором он готовится: `.<имя>.<процесс><ending>`. Каталоги,
+/// которые остались от оборванной подготовки, удаляются: их процессов уже нет.
+pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
+    let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut prefix = OsString::from(".");
+    prefix.push(name);
+    prefix.push(".");
+    let process_of = |name: &OsStr| -> Option<u32> {
+        let rest = name.as_encoded_bytes();
+        let rest = rest.strip_prefix(prefix.as_encoded_bytes())?;
+
+        std::str::from_utf8(rest.strip_suffix(ending.as_bytes())?)
+            .ok()?
+            .parse()
+            .ok()
+    };
+    let siblings = target.parent().and_then(|parent| fs::read_dir(parent).ok());
+    for entry in siblings.into_iter().flatten().flatten() {
+        let is_abandoned = |process| !crate::platform::is_process_alive(process);
+        if process_of(&entry.file_name()).is_some_and(is_abandoned) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let mut own_name = prefix.clone();
+    own_name.push(format!("{}{ending}", std::process::id()));
+
+    Ok(target.with_file_name(own_name))
+}
+
 /// Временный каталог теста: создаётся пустым и удаляется вместе со значением `TempDir`.
 #[cfg(feature = "tests")]
 pub struct TempDir(PathBuf);
@@ -278,5 +308,22 @@ mod tests {
                 (b"last".to_vec(), false),
             ]
         );
+    }
+
+    #[test]
+    fn unfinished_folders_of_dead_processes_are_removed() {
+        let directory = TempDir::new("unfinished");
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        ended.wait().unwrap();
+        let folder = |process: u32| directory.join(format!(".1.0.{process}.pepe-install"));
+        let (dead, other) = (folder(ended.id()), directory.join(".1.0.x.pepe-install"));
+        // Процесс 1 жив всегда, хотя послать ему сигнал нельзя.
+        for path in [&dead, &folder(1), &folder(std::process::id()), &other] {
+            fs::create_dir_all(path.join("файлы")).unwrap();
+        }
+        let own = unfinished_dir(&directory.join("1.0"), ".pepe-install").unwrap();
+        assert_eq!(own, folder(std::process::id()));
+        assert!(!dead.exists());
+        assert!(own.exists() && folder(1).exists() && other.exists());
     }
 }

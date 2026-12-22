@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 pub use install::find_or_install;
 
+use crate::infra::dirs::expand_home;
 use crate::lang::syntax::Language;
 use crate::lsp::Program;
 use crate::text::{self, Phrase, t};
@@ -313,8 +314,7 @@ impl ServerEntry {
         find_program: &dyn Fn(&str) -> Option<PathBuf>,
         file_exists: &dyn Fn(&Path) -> bool,
     ) -> Result<Program, String> {
-        let text = crate::infra::dirs::expand_home(&self.command, home);
-        let mut words = text.split_whitespace();
+        let mut words = self.command.split_whitespace();
         let program_word = words.next().ok_or(t(text::UiText::EmptyServerCommand))?;
         let program = match program_word.strip_prefix("{dir}/") {
             Some(relative_path) => {
@@ -325,14 +325,19 @@ impl ServerEntry {
                 name.and_then(find_program)
                     .or(Some(path).filter(|path| file_exists(path)))
             }
-            None if program_word.contains('/') => Some(PathBuf::from(program_word))
-                .filter(|path| path.is_relative() || file_exists(path)),
+            None if program_word.contains('/') => {
+                Some(PathBuf::from(expand_home(program_word, home)))
+                    .filter(|path| path.is_relative() || file_exists(path))
+            }
             None => find_program(program_word),
         };
         let program = program.ok_or_else(|| Phrase::NoProgram(&program_word).to_string())?;
         let mut command = vec![program.into_os_string()];
         for word in words {
-            let path = expand_dir(word, dir);
+            let path = match word.contains("{dir}") {
+                true => expand_dir(word, dir),
+                false => expand_home(word, home),
+            };
             if word.contains("{dir}") && !file_exists(Path::new(&path)) {
                 return Err(Phrase::NoProgram(&Path::new(&path).display()).to_string());
             }

@@ -22,13 +22,11 @@
  /// этом сообщит сама запись.
 +fn ready_again(path: &Path, replacement: &Replacement) -> Result<usize, ReplaceError> {
 +    prepare_replacement(path, replacement.query_and_replacement())?
-+        .map_or(Ok(0), |prepared| prepared.write())
++        .map_or(Ok(0), |prepared| prepared.write(None))
 +}
 @ system/project.rs
--            prepared.map_or(Ok(0), |prepared| prepared.write())
-+            let _ = prepared;
-+
-+            ready_again(path, replacement)
+-            prepared.map_or(Ok(0), |prepared| prepared.write(backups))
++            prepared.map_or(Ok(0), |_| ready_again(path, replacement))
 
 # search.14.05 временный текст остаётся после закрытия окошка
 @ search/grep.rs
@@ -303,3 +301,8 @@
 -        Ok(None)
 -    )
 +    replaced_text(path, replacement.query_and_replacement()).is_ok()
+
+# search.14.60 о неполном поиске не сказано
+@ search/grep.rs
+-        (grep.is_truncated, grep.is_incomplete) = (matches.is_truncated, matches.is_incomplete);
++        (grep.is_truncated, grep.is_incomplete) = (matches.is_truncated, false);

@@ -82,6 +82,7 @@ pub fn command(directory: &Path, arguments: &[&str], limit: Duration) -> Result<
     command
         .args(guarded_arguments(directory, arguments, limit)?)
         .current_dir(directory);
+    process::never_ask(&mut command);
 
     Ok(command)
 }

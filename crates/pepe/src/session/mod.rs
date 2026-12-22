@@ -1,6 +1,7 @@
 //! Сеанс: какие вкладки, каталоги и размеры окна восстановить при следующем запуске. Записывает их
 //! после действий пользователя, при смене проекта и на выходе. Хранит недавние проекты и места
-//! закрытых файлов, показывает стартовый экран, спрашивает об аварийной копии после сбоя.
+//! закрытых файлов, показывает стартовый экран, пишет аварийные копии правленых текстов и спрашивает
+//! о них после сбоя.
 
 mod choose;
 pub mod msg;
@@ -8,7 +9,7 @@ mod storage;
 pub mod view;
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -36,8 +37,8 @@ use pepe_ui::{
 };
 use storage::AfterSave;
 use view::{
-    ClosedFileState, MAX_REMEMBERED_FILES, RecentProjects, RecentProjectsView, SAVE_INTERVAL,
-    WELCOME,
+    COPY_DELAY, ClosedFileState, MAX_REMEMBERED_FILES, RecentProjects, RecentProjectsView,
+    SAVE_INTERVAL, WELCOME,
 };
 
 use crate::{
@@ -71,7 +72,7 @@ use crate::{
         },
     },
     status::msg::StatusMsg,
-    system::{RescuedFile, store::WINDOW},
+    system::{RescuedFile, RescuedFiles, store::WINDOW},
     texts::{
         self,
         msg::{TextsEvent, TextsMsg},
@@ -93,7 +94,9 @@ const RESCUE_QUESTION: RequestSlot = RequestSlot::new("asked");
 const PROJECT_MENU: RequestSlot = RequestSlot::new("projects");
 const RECENT_MENU: RequestSlot = RequestSlot::new("recalled");
 const RESCUE: RequestSlot = RequestSlot::new("rescue");
+const COPY_TEXT: &str = "copy";
 const SAVE_DEADLINE: &str = "запись сеанса";
+const COPY_DEADLINE: &str = "аварийная копия";
 
 /// Кнопки вопроса об аварийной копии.
 const DISCARD: usize = 0;
@@ -133,11 +136,21 @@ pub struct Session {
     age_counter: u64,
     /// Файлы аварийной копии, о которых сейчас спрашивает окошко.
     pending_rescued: Vec<RescuedFile>,
-    /// Тексты, восстановленные в этом окне из аварийной копии, по файлам. После записи файла из
-    /// аварийной копии убираются и текст, равный записанному, и тот, что восстановили здесь.
-    restored_texts: HashMap<PathBuf, String>,
+    /// Копии, восстановленные в этом окне, по исходным файлам: они удаляются, когда файл записан или
+    /// у окна появилась своя копия его текста.
+    restored_copies: BTreeMap<PathBuf, PathBuf>,
+    edited_texts: BTreeMap<PathBuf, EditedText>,
+    /// Когда писать аварийные копии: правки к этому времени затихли.
+    copy_at: Option<Instant>,
     /// Окно просмотра ветки: сеанс проекта в нём не читается и не пишется.
     is_review: bool,
+}
+
+/// Текст с несохранёнными правками.
+struct EditedText {
+    revision: u64,
+    /// Аварийная копия этой ревизии записана или стоит в очереди.
+    is_copied: bool,
 }
 
 /// Недавние проекты (каталог и подпись) и выбранная строка стартового экрана.
@@ -173,7 +186,9 @@ impl Default for Session {
             file_states: TrackedMap::default(),
             age_counter: 0,
             pending_rescued: Vec::new(),
-            restored_texts: HashMap::new(),
+            restored_copies: BTreeMap::new(),
+            edited_texts: BTreeMap::new(),
+            copy_at: None,
             is_review: false,
         }
     }
@@ -324,6 +339,7 @@ impl Component for Session {
                 view_state,
                 root,
             }) => {
+                self.forget_copies(cx, |edited_path| edited_path == path);
                 if self.root.as_ref() == Some(root) {
                     self.remember_file_state(path, view_state.clone(), cx);
                 }
@@ -332,15 +348,8 @@ impl Component for Session {
                 path,
                 failure: None,
             }) => {
-                let clean_text = cx.read::<Text>(path).filter(|text| !text.dirty);
-                if let Some(text) = clean_text {
-                    let restored_text = self.restored_texts.remove(path);
-                    let texts = std::iter::once(text.snapshot.text()).chain(restored_text);
-                    let files = texts.map(|text| RescuedFile {
-                        path: path.clone(),
-                        text,
-                    });
-                    self.forget_rescued(files.collect(), cx);
+                if cx.read::<Text>(path).is_some_and(|text| !text.dirty) {
+                    self.forget_restored(path, cx);
                 }
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
@@ -350,6 +359,7 @@ impl Component for Session {
                 for (path, new_path) in paths {
                     self.file_states.rename(&path, new_path, cx);
                 }
+                self.forget_copies(cx, |path| path_after_move(path, old, new).is_some());
             }
             _ => {}
         }
@@ -362,7 +372,10 @@ impl Component for Session {
                 self.project_changed(cx);
                 self.update_welcome(cx);
             }
-            ViewId::Text(_) => self.update_welcome(cx),
+            ViewId::Text(path) => {
+                self.track_edits(path, cx);
+                self.update_welcome(cx);
+            }
             ViewId::Window(()) => {
                 let window = cx.read::<Window>(&()).copied();
                 let size = |window: &WindowView| (window.width, window.height, window.maximized);
@@ -378,7 +391,12 @@ impl Component for Session {
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        self.save(AfterSave::Nothing, cx);
+        if self.copy_at.is_some_and(|at| at <= cx.now) {
+            self.copy_edited_texts(cx);
+        }
+        if self.save_deadline().is_some_and(|at| at <= cx.now) {
+            self.save(AfterSave::Nothing, cx);
+        }
     }
 
     /// Стартовый экран: клавиши, открытие строки, крестик и правая кнопка.
@@ -466,10 +484,18 @@ impl Component for Session {
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        self.save_deadline().map(|at| Deadline {
+        let deadlines = [
+            (self.save_deadline(), SAVE_DEADLINE),
+            (self.copy_at, COPY_DEADLINE),
+        ];
+        let nearest = (deadlines.into_iter())
+            .filter_map(|(at, name)| Some((at?, name)))
+            .min();
+
+        nearest.map(|(at, name)| Deadline {
             at,
             redraw: RedrawNeed::Nothing,
-            name: SAVE_DEADLINE,
+            name,
         })
     }
 
@@ -493,7 +519,9 @@ impl Component for Session {
             welcome: std::mem::take(&mut self.welcome),
             file_states: std::mem::take(&mut self.file_states),
             age_counter: self.age_counter,
-            restored_texts: std::mem::take(&mut self.restored_texts),
+            restored_copies: std::mem::take(&mut self.restored_copies),
+            copy_at: (!self.edited_texts.is_empty()).then_some(cx.now),
+            edited_texts: std::mem::take(&mut self.edited_texts),
             is_review: self.is_review,
             ..Session::default()
         };

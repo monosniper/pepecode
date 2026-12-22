@@ -10,7 +10,7 @@ use crate::{
         work::Answer,
     },
     popup::msg::PopupAnswer,
-    system::RescuedFile,
+    system::RescuedFiles,
 };
 
 #[derive(Debug)]
@@ -33,7 +33,7 @@ pub enum SessionMsg {
     /// После сбоя осталась аварийная копия файлов проекта `root`.
     Rescued {
         root: PathBuf,
-        answer: Answer<Vec<RescuedFile>>,
+        answer: Answer<RescuedFiles>,
     },
     /// Пользователь ответил об аварийной копии.
     RescueAnswered(Reply<PopupAnswer>),

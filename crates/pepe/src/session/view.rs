@@ -9,6 +9,8 @@ use crate::exec::{
 
 /// Не чаще чем раз в это время записываются окно и сеанс.
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+/// Сколько после последней правки ждёт запись аварийной копии.
+pub(crate) const COPY_DELAY: Duration = Duration::from_millis(1500);
 /// Для скольких закрытых файлов проекта хранится место.
 pub(crate) const MAX_REMEMBERED_FILES: usize = 500;
 

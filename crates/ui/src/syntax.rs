@@ -312,7 +312,7 @@ mod tests {
         let len = plain.len();
         colors.replace(len..len, [line(1)]);
         colors.replace(0..len + 1, []);
-        assert!(colors.is_empty() && colors.len() == 0);
+        assert!(colors.is_empty());
         colors.replace(0..0, [line(1), line(2)]);
         assert_eq!(colors.len(), 2);
     }

@@ -78,8 +78,16 @@ pub fn own_group(command: &mut Command) -> &mut Command {
     command
 }
 
-pub fn kill_group(_: u32) -> io::Result<Child> {
+pub fn kill_group(_: u32) -> io::Result<()> {
     Err(unsupported())
+}
+
+pub fn is_process_alive(_: u32) -> bool {
+    true
+}
+
+pub fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 pub fn uuid() -> Result<String, String> {
