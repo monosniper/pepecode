@@ -1359,21 +1359,21 @@ Ctrl+Shift+Super+Period | меню:
 Alt+Shift+Super+Period | меню:
 Ctrl+Alt+Shift+Super+Period | меню:
 Slash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo/o bar foo\n    baz(1, 2);\n"
-Ctrl+Slash | меню:
+Ctrl+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Alt+Slash | меню:
-Ctrl+Alt+Slash | меню:
+Ctrl+Alt+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Shift+Slash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo?o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Slash | меню:
+Ctrl+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Alt+Shift+Slash | меню:
-Ctrl+Alt+Shift+Slash | меню:
+Ctrl+Alt+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Super+Slash | меню:
-Ctrl+Super+Slash | меню:
+Ctrl+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Alt+Super+Slash | меню:
-Ctrl+Alt+Super+Slash | меню:
+Ctrl+Alt+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Shift+Super+Slash | меню:
-Ctrl+Shift+Super+Slash | меню:
+Ctrl+Shift+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Alt+Shift+Super+Slash | меню:
-Ctrl+Alt+Shift+Super+Slash | меню:
+Ctrl+Alt+Shift+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
 Semicolon | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo;o bar foo\n    baz(1, 2);\n"
 Ctrl+Semicolon | меню:
 Alt+Semicolon | меню:

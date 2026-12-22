@@ -29,6 +29,7 @@ mod keys_table;
 mod kinds;
 mod language;
 mod late_results;
+mod lines;
 mod menus;
 mod nav;
 mod panics;

@@ -193,6 +193,18 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
     });
 }
 
+#[test]
+fn line_is_moved_while_the_overloads_are_shown() {
+    in_both_orders(PHP_FILES, |h| {
+        open_php_at(h, 7);
+        h.type_in("(");
+        h.settle();
+        assert_eq!(h.signature_hint(), "f($a) 1 из 2");
+        h.key("Alt+Down");
+        assert_eq!(h.text("a.php"), "\n<?php f()");
+    });
+}
+
 /// Когда перегрузка одна, стрелки двигают курсор в тексте, а не листают подсказку.
 #[test]
 fn one_overload_leaves_the_arrows_to_the_text() {

@@ -27,7 +27,7 @@
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
 == щелчок 788 78 право
-  меню: "Git Blame" из 5 строк, выбрана 0, фильтр ""
+  меню: "Git Blame" из 8 строк, выбрана 0, фильтр ""
   указатель: default
   окно: 
   шрифты - нет

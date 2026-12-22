@@ -28,7 +28,7 @@
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
 == щелчок 379 402 право
   курсоры a.ts: 3:0
-  меню: "Git Blame" из 5 строк, выбрана 0, фильтр ""
+  меню: "Git Blame" из 8 строк, выбрана 0, фильтр ""
   указатель: text
   окно: 
   шрифты - нет

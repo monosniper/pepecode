@@ -131,6 +131,7 @@ pub const DEFAULTS: &[Binding] = &[
     ),
     binding(EditSelectAll, EDITOR_AND_TREE, &[ctrl(letter(b'A'))]),
     binding(EditDuplicate, EDITOR, &[ctrl(letter(b'D'))]),
+    binding(EditComment, EDITOR, &[ctrl(Slash)]),
     binding(EditNewline, EDITOR, &[plain(Enter)]),
     binding(EditIndent, EDITOR, &[plain(Tab)]),
     binding(EditUnindent, EDITOR, &[shift(Tab)]),
@@ -165,6 +166,9 @@ pub const DEFAULTS: &[Binding] = &[
     binding(CaretFileEndSelect, EDITOR, &[ctrl_shift(End)]),
     binding(CaretPageUpSelect, EDITOR, &[shift(PageUp)]),
     binding(CaretPageDownSelect, EDITOR, &[shift(PageDown)]),
+    // Ниже выделения с Shift: Alt+Shift+↑ выделяет строку, а не переносит её.
+    binding(EditMoveLineUp, EDITOR, &[alt(Up)]),
+    binding(EditMoveLineDown, EDITOR, &[alt(Down)]),
     binding(CaretSelectNext, EDITOR, &[alt(letter(b'J'))]),
     binding(CaretDropLast, EDITOR, &[alt_shift(letter(b'J'))]),
     binding(CaretSelectEvery, EDITOR, &[ctrl_alt_shift(letter(b'J'))]),
