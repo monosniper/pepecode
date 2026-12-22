@@ -350,7 +350,7 @@ fn search_in_file(stage: &mut Stage) {
 
 fn search_in_project(stage: &mut Stage) {
     stage.act(KeyAction::FindProject);
-    stage.key("Ctrl+A");
+    stage.act(KeyAction::EditSelectAll);
     stage.window.type_text(NEEDLE);
     stage.settle();
     stage.wake_after(Duration::from_secs(1));
