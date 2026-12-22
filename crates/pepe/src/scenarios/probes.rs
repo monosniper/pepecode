@@ -1,4 +1,4 @@
-//! Тестовые компоненты: то, чего не показать на настоящих.
+//! Тестовые компоненты: в сценариях они показывают то, чего настоящие компоненты не делают.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
@@ -62,20 +62,20 @@ impl ViewType for ActionCount {
     type Value = usize;
 }
 
-/// Тестовый компонент: на каждое действие пользователя меняет своё опубликованное.
+/// Тестовый компонент, который меняет свой вид на каждое действие пользователя.
 #[derive(Default)]
 pub struct EchoProbe {
-    count: TrackedMap<Count>,
+    count: TrackedMap<ActionCounter>,
 }
 
 #[derive(Default)]
-struct Count(usize);
+struct ActionCounter(usize);
 
 views_from_state! { EchoProbe {
-    count: Count[id: ()] => { ActionCount(id) }
+    count: ActionCounter[id: ()] => { ActionCount(id) }
 } }
 
-impl ComputeView<ActionCount> for Count {
+impl ComputeView<ActionCount> for ActionCounter {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> usize {
         self.0
     }
@@ -94,7 +94,7 @@ impl Component for EchoProbe {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         if let Event::Exec(ExecEvent::UserInput(_)) = event {
             if self.count.get(&()).is_none() {
-                self.count.insert((), Count::default(), cx);
+                self.count.insert((), ActionCounter::default(), cx);
             }
             if let Some(count) = self.count.get_mut(&(), cx) {
                 count.0 += 1;
@@ -110,34 +110,34 @@ impl Component for EchoProbe {
 /// Что запомнил `ObserverProbe`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObserverLogView {
-    /// `ActionCount` на каждом действии пользователя.
-    pub marks: Vec<Option<usize>>,
-    /// Ответы сервера по порядку; отказ - `None`.
+    /// Что `ActionCount` показывал на каждом действии пользователя.
+    pub action_counts: Vec<Option<usize>>,
+    /// Слова ответов сервера по порядку; `None` - отказ.
     pub answers: Vec<Option<String>>,
-    /// Они же, как пришли.
-    pub told: Vec<Reply<ServerResponse>>,
+    /// Те же ответы целиком.
+    pub responses: Vec<Reply<ServerResponse>>,
     /// Ответы о программах по порядку.
     pub requirement_answers: Vec<Reply<RequirementAnswer>>,
-    /// Сколько файлов записала работа `WriteNow`.
-    pub written: usize,
-    /// Сколько ответов пришло на вопрос с кэшем.
-    pub recalled: usize,
-    /// Ответы на окошко по порядку.
+    /// Сколько файлов записано по сообщению `WriteNow`.
+    pub written_files: usize,
+    /// Сколько ответов пришло на вопрос, который можно взять из кэша.
+    pub cached_answers: usize,
+    /// Ответы на вопросы и меню по порядку.
     pub chosen: Vec<Reply<PopupAnswer>>,
-    /// Изменения снаружи на диске.
+    /// Сколько раз `Disk` сообщил об изменении снаружи.
     pub changes: usize,
-    /// Отказы по порядку.
+    /// Причины отказов по порядку.
     pub refused: Vec<UiText>,
-    /// Цвета кусков файла: ответы по порядку.
+    /// Ответы о цветах кусков файла по порядку.
     pub tints: Vec<Reply<FileLineColors>>,
-    /// Отказы подсветки.
+    /// Ошибки подсветки по порядку.
     pub failures: Vec<String>,
-    /// Команды текстам по порядку.
-    pub did: Vec<CommandKind>,
+    /// Команды, которые выполнили тексты, по порядку.
+    pub commands: Vec<CommandKind>,
     /// Ответы о записи настроек по порядку.
     pub stored: Vec<Reply<Result<String, String>>>,
     /// Ответы о смене проекта по порядку.
-    pub left: Vec<Reply<bool>>,
+    pub project_switch_answers: Vec<Reply<bool>>,
 }
 
 pub struct ObserverLog;
@@ -148,7 +148,7 @@ impl ViewType for ObserverLog {
     type Value = ObserverLogView;
 }
 
-/// Есть ли текст, по мнению вида другого компонента.
+/// Открыт ли текст: этот вид читает вид другого компонента.
 pub struct TextPresence;
 
 impl ViewType for TextPresence {
@@ -159,7 +159,7 @@ impl ViewType for TextPresence {
 
 #[derive(Debug)]
 pub enum ObserverProbeMsg {
-    /// Спрашивать сервер о месте правленого текста.
+    /// После каждой правки спрашивать сервер о тексте.
     AskOnEdit(QuestionKind),
     /// Спросить сервер сейчас.
     AskServer(ServerQuestion),
@@ -167,91 +167,93 @@ pub enum ObserverProbeMsg {
     /// Записать настройки.
     StoreSettings(SettingsWrite),
     Stored(Reply<Result<String, String>>),
-    /// Спросить о смене проекта.
+    /// Спросить, можно ли сменить проект.
     AskCanSwitchProject,
     CanSwitchProjectAnswered(Reply<bool>),
-    /// Спросить о программах; место запроса - имя.
+    /// Спросить о программах; имя - место запроса.
     AskRequirements(&'static str, RequirementQuestion),
     RequirementAnswered(Reply<RequirementAnswer>),
-    /// На конец записи файла писать свой.
+    /// Когда закончится чужая запись файла, записать этот.
     Write(PathBuf),
     WriteNow,
     FileWritten,
-    /// Следить за текстом видом.
+    /// Публиковать `TextPresence` этого текста.
     WatchTextPresence(PathBuf),
     /// Показать область дерева.
     Tree,
-    /// Список дополнения; `shortcuts` - вместо него запись сочетаний.
+    /// Показать список дополнения, а с `shortcuts` - область, которая перехватывает сочетания.
     ShowCompletionList {
         shortcuts: bool,
     },
-    /// Работа, которую отменить нельзя.
+    /// Начать работу, которую нельзя отменить.
     RunMustFinishWork,
     /// Сохранённые цвета файла устарели.
     Outdate(PathBuf),
-    /// Вопрос о файле не нужен.
+    /// Отменить вопрос серверу.
     Cancel,
-    /// Открыть окошко вопроса, сменив своё опубликованное.
+    /// Открыть окошко вопроса и в том же сообщении сменить свой вид.
     AskQuestion,
     Chosen(Reply<PopupAnswer>),
-    /// Окошко или меню тестового компонента; ответы - в `ObserverLogView::chosen`.
+    /// Открыть вопрос или меню; ответы попадают в `ObserverLogView::chosen`.
     AskPopup(Box<PopupRequest>),
-    /// Другие строки её меню.
+    /// Сменить строки открытого меню.
     ReplaceMenuItems(Vec<Item>),
-    /// Открыть второе окошко, не отменяя первого.
+    /// Открыть второе окошко, не отменяя первое.
     AskOtherQuestion,
-    /// Окошко вопроса не нужно.
+    /// Отменить вопрос первого окошка.
     CancelQuestion,
-    /// Файл или папка переехали.
+    /// Сообщить, что файл или папка переехали.
     Moved {
         old: PathBuf,
         new: PathBuf,
     },
     /// Открыть свою строку ввода.
     Line,
-    /// Показать область, которая уезжает, когда меню закрыто.
+    /// Показать область, которая уходит вниз, когда меню закрывают.
     Drawer,
-    /// Показать экран, который берёт фокус, появляясь.
+    /// Показать экран, который при появлении берёт фокус.
     Screen,
-    /// Слать это сообщение себе без конца, с пустыми между ними.
+    /// Без конца посылать себе это же сообщение, а между ними - `Nothing`.
     SendForever,
     Nothing,
-    /// Слать себе, пока не кончится `left`, затем закрыть текст.
+    /// Посылать это сообщение себе, пока `left` не станет нулём, затем закрыть текст.
     CloseAfter {
         left: usize,
         path: PathBuf,
     },
-    /// Слать `SendForever` - на конец записи.
+    /// Послать `SendForever`, когда закончится запись файла.
     SendForeverOnWritten,
     /// Оформить текст.
     Decorate(PathBuf, Box<TextDecorations>),
-    /// Чужой процесс, за которым следит тестовый компонент; `None` - стоит.
+    /// Показать, чем занят чужой процесс; `None` - ничем.
     ShowActivity(Option<ActivityView>),
-    /// Своя работа со значком: на месте запроса с этим именем.
+    /// Начать работу со значком; имя - место запроса.
     StartWork(WorkIndicator, &'static str),
-    /// Работа на этом месте не нужна.
+    /// Отменить работу на месте запроса с этим именем.
     CancelWork(&'static str),
     /// Спросить цвета кусков файла.
     AskFileColors(FileColorsRequest),
     FileColorsAnswered(Reply<FileLineColors>),
-    /// Свой сервер.
+    /// Запустить свой процесс сервера.
     SubscribeToProcess,
     ProcessEvent,
-    /// Вопрос серверу с кэшем; `cancel` - прежним шагом той же доставки он отменён.
+    /// Спросить сервер, разрешив ответ из кэша; `cancel` - тут же отменить вопрос предыдущим шагом
+    /// той же доставки.
     AskCached {
         cancel: bool,
     },
     CachedAnswered(Answer<ServerReply>),
     CancelCached,
-    /// Список файлов на месте дерева; стрелки ходят по нему, Enter открывает, Esc закрывает.
+    /// Показать на месте дерева список файлов: стрелки ходят по нему, Enter открывает файл, Esc
+    /// закрывает список.
     ShowFileList(Vec<String>),
 }
 
-/// Место запроса вопроса о файле.
-const ASKED: RequestSlot = RequestSlot::new("проба");
-const WINDOW: RequestSlot = RequestSlot::new("окошко");
+/// Место запроса, на котором стоит вопрос серверу.
+const SERVER_SLOT: RequestSlot = RequestSlot::new("проба");
+const POPUP_SLOT: RequestSlot = RequestSlot::new("окошко");
 
-fn window(title: &str) -> PopupRequest {
+fn question_popup(title: &str) -> PopupRequest {
     PopupRequest::Question(PopupQuestion {
         title: title.into(),
         options: vec![QuestionOption::new("да")],
@@ -260,29 +262,29 @@ fn window(title: &str) -> PopupRequest {
     })
 }
 
-/// Тестовый наблюдатель.
+/// Тестовый компонент, который спрашивает другие компоненты и записывает, что они ответили.
 #[derive(Default)]
 pub struct ObserverProbe {
-    note: TrackedMap<ObserverLogView>,
-    has: TrackedMap<Watched>,
+    log: TrackedMap<ObserverLogView>,
+    watched_texts: TrackedMap<WatchedText>,
     tree: TrackedMap<Tree>,
-    list: TrackedMap<Completion>,
-    line: TrackedMap<Line>,
+    completion: TrackedMap<Completion>,
+    input_line: TrackedMap<Line>,
     drawer: TrackedMap<Drawer>,
     screen: TrackedMap<Screen>,
-    paints: TrackedMap<Paints>,
-    busy: TrackedMap<ProbeActivity>,
-    hits: TrackedMap<FileList>,
-    ask: Option<QuestionKind>,
-    known: BTreeMap<PathBuf, u64>,
-    write: Option<PathBuf>,
-    circle: bool,
-    sub: Option<Subscription>,
+    decorations: TrackedMap<ProbeDecorations>,
+    activity: TrackedMap<ProbeActivity>,
+    file_list: TrackedMap<FileList>,
+    question_on_edit: Option<QuestionKind>,
+    asked_revisions: BTreeMap<PathBuf, u64>,
+    file_to_write: Option<PathBuf>,
+    sends_forever: bool,
+    subscription: Option<Subscription>,
 }
 
-/// Слова ответа: подсказка и подсказки в коде, остальное - видом.
-fn words(found: &ServerAnswer) -> String {
-    match found {
+/// Слова ответа: текст подсказки или первой подсказки в коде; прочие ответы выводит `Debug`.
+fn answer_text(answer: &ServerAnswer) -> String {
+    match answer {
         ServerAnswer::Hover(Some(hover)) => match &hover.contents {
             HoverContents::Scalar(MarkedString::String(text)) => text.clone(),
             other => format!("{other:?}"),
@@ -310,9 +312,9 @@ impl SubscriptionSource for ProbeProcess {
     }
 }
 
-const RECALL: RequestSlot = RequestSlot::new("помнит");
+const CACHED_SLOT: RequestSlot = RequestSlot::new("помнит");
 
-struct Watched;
+struct WatchedText;
 struct Tree;
 struct Completion {
     shortcuts: bool,
@@ -325,25 +327,25 @@ pub const LIST: AreaKey = AreaKey {
 struct Line;
 struct Drawer;
 struct Screen;
-struct Paints(TextDecorations);
+struct ProbeDecorations(TextDecorations);
 struct ProbeActivity(ActivityView);
 
-/// Строки списка и выбранная.
+/// Строки списка и список с выбранной строкой.
 struct FileList(Vec<String>, List);
 
-/// Область дерева: фокус берёт, появляясь - нет.
+/// Область, похожая на дерево: берёт фокус по нажатию, но не при появлении.
 pub const TREE: AreaKey = AreaKey {
     component: ComponentId::ObserverProbe,
     area: AreaId::Root,
 };
 
-/// Область, которая стоит поверх текста, пока меню открыто.
+/// Область, которая при открытом меню стоит поверх текста.
 pub const DRAWER: AreaKey = AreaKey {
     component: ComponentId::ObserverProbe,
     area: AreaId::Editor,
 };
 
-/// Экран.
+/// Область, которая берёт фокус при появлении.
 pub const SCREEN: AreaKey = AreaKey {
     component: ComponentId::ObserverProbe,
     area: AreaId::WindowBackground,
@@ -356,17 +358,17 @@ pub const LINE_AREA: AreaKey = AreaKey {
 };
 
 views_from_state! { ObserverProbe {
-    note: ObserverLogView[id: ()] => { ObserverLog(id) }
-    has: Watched[path: PathBuf] => { TextPresence(path) }
+    log: ObserverLogView[id: ()] => { ObserverLog(id) }
+    watched_texts: WatchedText[path: PathBuf] => { TextPresence(path) }
     tree: Tree[id: ()] => {
         Area(TREE),
         Place(PlaceId { area: TREE, parent: TREE }),
     }
-    list: Completion[id: ()] => {
+    completion: Completion[id: ()] => {
         Area(LIST),
         Place(PlaceId { area: LIST, parent: LIST }),
     }
-    line: Line[id: ()] => {
+    input_line: Line[id: ()] => {
         Area(LINE_AREA),
         Place(PlaceId { area: LINE_AREA, parent: LINE_AREA }),
     }
@@ -378,12 +380,12 @@ views_from_state! { ObserverProbe {
         Area(SCREEN),
         Place(PlaceId { area: SCREEN, parent: SCREEN }),
     }
-    busy: ProbeActivity[id: ()] => { Activity(ComponentId::ObserverProbe) }
-    hits: FileList[id: ()] => {
+    activity: ProbeActivity[id: ()] => { Activity(ComponentId::ObserverProbe) }
+    file_list: FileList[id: ()] => {
         PanelList(ComponentId::ObserverProbe),
         Area(AreaKey { component: ComponentId::ObserverProbe, area: AreaId::PanelList }),
     }
-    paints: Paints[path: PathBuf] => { Decorations((ComponentId::ObserverProbe, path)) }
+    decorations: ProbeDecorations[path: PathBuf] => { Decorations((ComponentId::ObserverProbe, path)) }
 } }
 
 impl ComputeView<ObserverLog> for ObserverLogView {
@@ -392,7 +394,7 @@ impl ComputeView<ObserverLog> for ObserverLogView {
     }
 }
 
-impl ComputeView<TextPresence> for Watched {
+impl ComputeView<TextPresence> for WatchedText {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> bool {
         views.read::<Text>(path).is_some()
     }
@@ -400,8 +402,6 @@ impl ComputeView<TextPresence> for Watched {
 
 impl ComputeView<Area> for Completion {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
-        let (dismiss, passes) = (true, true);
-
         AreaView {
             key_handling: Some(KeyHandling {
                 context: Context::Completion,
@@ -416,8 +416,8 @@ impl ComputeView<Area> for Completion {
             ],
             captures_shortcuts: self.shortcuts,
             ..AreaView::without_keys(AreaKind::Overlay {
-                closes_on_outside_click: dismiss,
-                click_through: passes,
+                closes_on_outside_click: true,
+                click_through: true,
             })
         }
     }
@@ -493,18 +493,18 @@ impl ComputeView<Area> for FileList {
 }
 
 impl ObserverProbe {
-    fn hit(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
+    fn list_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
-        let Some(FileList(rows, list)) = self.hits.get_mut(&(), cx) else {
+        let Some(FileList(rows, list)) = self.file_list.get_mut(&(), cx) else {
             return;
         };
-        match act {
-            KeyAction::CommonCancel => _ = self.hits.remove(&(), cx),
+        match action {
+            KeyAction::CommonCancel => _ = self.file_list.remove(&(), cx),
             KeyAction::ListAccept | KeyAction::ListOpenAside => {
                 let (path, at) = (root.join(&rows[list.selected()]), None);
                 let how = OpenParams {
                     show: true,
-                    in_other_pane: act == KeyAction::ListOpenAside,
+                    in_other_pane: action == KeyAction::ListOpenAside,
                     ..OpenParams::default()
                 };
                 cx.send(TextsMsg::Open { path, at, how });
@@ -514,7 +514,7 @@ impl ObserverProbe {
                     count: rows.len(),
                     page: 9.5,
                 };
-                if let Some(row) = list.step(act, shape, true, |_| false) {
+                if let Some(row) = list.step(action, shape, true, |_| false) {
                     list.select(row, shape, cx.now);
                 }
             }
@@ -528,7 +528,7 @@ impl ComputeView<Activity> for ProbeActivity {
     }
 }
 
-impl ComputeView<Decorations> for Paints {
+impl ComputeView<Decorations> for ProbeDecorations {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         self.0.clone()
     }
@@ -578,12 +578,12 @@ impl ComputeView<Place> for Line {
 }
 
 impl ObserverProbe {
-    fn observed(&mut self, cx: &mut Cx<Self>) -> Option<&mut ObserverLogView> {
-        if self.note.get(&()).is_none() {
-            self.note.insert((), ObserverLogView::default(), cx);
+    fn log_mut(&mut self, cx: &mut Cx<Self>) -> Option<&mut ObserverLogView> {
+        if self.log.get(&()).is_none() {
+            self.log.insert((), ObserverLogView::default(), cx);
         }
 
-        self.note.get_mut(&(), cx)
+        self.log.get_mut(&(), cx)
     }
 }
 
@@ -595,9 +595,9 @@ impl Component for ObserverProbe {
 
     fn handle(&mut self, msg: ObserverProbeMsg, cx: &mut Cx<Self>) {
         match msg {
-            ObserverProbeMsg::AskOnEdit(kind) => self.ask = Some(kind),
+            ObserverProbeMsg::AskOnEdit(kind) => self.question_on_edit = Some(kind),
             ObserverProbeMsg::AskServer(question) => {
-                cx.ask::<Servers>(question, ASKED, ObserverProbeMsg::Answered);
+                cx.ask::<Servers>(question, SERVER_SLOT, ObserverProbeMsg::Answered);
             }
             ObserverProbeMsg::AskRequirements(name, question) => {
                 cx.ask::<Requirements>(
@@ -613,9 +613,9 @@ impl Component for ObserverProbe {
                     ObserverProbeMsg::Stored,
                 );
             }
-            ObserverProbeMsg::Stored(said) => {
-                if let Some(note) = self.observed(cx) {
-                    note.stored.push(said);
+            ObserverProbeMsg::Stored(reply) => {
+                if let Some(log) = self.log_mut(cx) {
+                    log.stored.push(reply);
                 }
             }
             ObserverProbeMsg::AskCanSwitchProject => cx.ask::<UnsavedChanges>(
@@ -623,93 +623,105 @@ impl Component for ObserverProbe {
                 RequestSlot::new("leave"),
                 ObserverProbeMsg::CanSwitchProjectAnswered,
             ),
-            ObserverProbeMsg::CanSwitchProjectAnswered(said) => {
-                if let Some(note) = self.observed(cx) {
-                    note.left.push(said);
+            ObserverProbeMsg::CanSwitchProjectAnswered(reply) => {
+                if let Some(log) = self.log_mut(cx) {
+                    log.project_switch_answers.push(reply);
                 }
             }
-            ObserverProbeMsg::RequirementAnswered(said) => {
-                if let Some(note) = self.observed(cx) {
-                    note.requirement_answers.push(said);
+            ObserverProbeMsg::RequirementAnswered(reply) => {
+                if let Some(log) = self.log_mut(cx) {
+                    log.requirement_answers.push(reply);
                 }
             }
-            ObserverProbeMsg::Answered(said) => {
-                let words = match &said {
+            ObserverProbeMsg::Answered(reply) => {
+                let text = match &reply {
                     Reply::Answered(ServerResponse::Cached(it) | ServerResponse::Fresh(it)) => {
-                        Some(words(&it.found))
+                        Some(answer_text(&it.found))
                     }
                     _ => None,
                 };
-                if let Some(note) = self.observed(cx) {
-                    note.answers.push(words);
-                    note.told.push(said);
+                if let Some(log) = self.log_mut(cx) {
+                    log.answers.push(text);
+                    log.responses.push(reply);
                 }
             }
-            ObserverProbeMsg::Write(path) => self.write = Some(path),
+            ObserverProbeMsg::Write(path) => self.file_to_write = Some(path),
             ObserverProbeMsg::WriteNow => {
-                let Some(path) = self.write.take() else {
+                let Some(path) = self.file_to_write.take() else {
                     return;
                 };
-                let write = Query::new(WorkQueue::Writes, move |_| {
+                let query = Query::new(WorkQueue::Writes, move |_| {
                     std::fs::write(path, "след").is_ok()
                 });
-                cx.query(write, |_| ObserverProbeMsg::FileWritten);
+                cx.query(query, |_| ObserverProbeMsg::FileWritten);
             }
             ObserverProbeMsg::FileWritten => {
-                if let Some(note) = self.observed(cx) {
-                    note.written += 1;
+                if let Some(log) = self.log_mut(cx) {
+                    log.written_files += 1;
                 }
             }
-            ObserverProbeMsg::WatchTextPresence(path) => _ = self.has.insert(path, Watched, cx),
+            ObserverProbeMsg::WatchTextPresence(path) => {
+                _ = self.watched_texts.insert(path, WatchedText, cx)
+            }
             ObserverProbeMsg::Tree => _ = self.tree.insert((), Tree, cx),
             ObserverProbeMsg::ShowCompletionList { shortcuts } => {
-                _ = self.list.insert((), Completion { shortcuts }, cx)
+                _ = self.completion.insert((), Completion { shortcuts }, cx)
             }
             ObserverProbeMsg::Outdate(path) => {
                 cx.invalidate_answers(WorkQueue::Highlight, Invalidation::File(path))
             }
             ObserverProbeMsg::RunMustFinishWork => {
-                let work = Query::new(WorkQueue::Reads, |_| ()).must_finish();
-                cx.query(work.in_slot(RequestSlot::new("хранит")), |_| {
+                let query = Query::new(WorkQueue::Reads, |_| ()).must_finish();
+                cx.query(query.in_slot(RequestSlot::new("хранит")), |_| {
                     ObserverProbeMsg::Nothing
                 });
             }
-            ObserverProbeMsg::Cancel => cx.cancel(ASKED),
+            ObserverProbeMsg::Cancel => cx.cancel(SERVER_SLOT),
             ObserverProbeMsg::AskQuestion => {
-                self.observed(cx);
-                cx.ask::<Popup>(window("проба"), WINDOW, ObserverProbeMsg::Chosen);
+                self.log_mut(cx);
+                cx.ask::<Popup>(
+                    question_popup("проба"),
+                    POPUP_SLOT,
+                    ObserverProbeMsg::Chosen,
+                );
             }
             ObserverProbeMsg::AskOtherQuestion => {
                 let slot = RequestSlot::new("другое окошко");
-                cx.ask::<Popup>(window("другая проба"), slot, ObserverProbeMsg::Chosen);
+                cx.ask::<Popup>(
+                    question_popup("другая проба"),
+                    slot,
+                    ObserverProbeMsg::Chosen,
+                );
             }
             ObserverProbeMsg::Chosen(reply) => {
-                if let Some(note) = self.observed(cx) {
-                    note.chosen.push(reply);
+                if let Some(log) = self.log_mut(cx) {
+                    log.chosen.push(reply);
                 }
             }
-            ObserverProbeMsg::AskPopup(ask) => {
-                cx.ask::<Popup>(*ask, WINDOW, ObserverProbeMsg::Chosen)
+            ObserverProbeMsg::AskPopup(request) => {
+                cx.ask::<Popup>(*request, POPUP_SLOT, ObserverProbeMsg::Chosen)
             }
             ObserverProbeMsg::ReplaceMenuItems(items) => {
                 let owner = ComponentId::ObserverProbe;
                 cx.send(PopupMsg::ReplaceItems { owner, items });
             }
-            ObserverProbeMsg::CancelQuestion => cx.cancel(WINDOW),
+            ObserverProbeMsg::CancelQuestion => cx.cancel(POPUP_SLOT),
             ObserverProbeMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
             ObserverProbeMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
-            ObserverProbeMsg::Line => _ = self.line.insert((), Line, cx),
+            ObserverProbeMsg::Line => _ = self.input_line.insert((), Line, cx),
             ObserverProbeMsg::Screen => _ = self.screen.insert((), Screen, cx),
-            ObserverProbeMsg::Decorate(path, decor) => {
-                _ = self.paints.insert(path, Paints(*decor), cx)
+            ObserverProbeMsg::Decorate(path, decorations) => {
+                _ = self
+                    .decorations
+                    .insert(path, ProbeDecorations(*decorations), cx)
             }
-            ObserverProbeMsg::ShowActivity(Some(busy)) => {
-                _ = self.busy.insert((), ProbeActivity(busy), cx)
+            ObserverProbeMsg::ShowActivity(Some(activity)) => {
+                _ = self.activity.insert((), ProbeActivity(activity), cx)
             }
-            ObserverProbeMsg::ShowActivity(None) => _ = self.busy.remove(&(), cx),
-            ObserverProbeMsg::StartWork(sign, slot) => {
-                let work = Query::new(WorkQueue::Reads, |_| ()).indicator(sign);
-                cx.query(work.in_slot(RequestSlot::new(slot)), |_| {
+            ObserverProbeMsg::ShowActivity(None) => _ = self.activity.remove(&(), cx),
+            ObserverProbeMsg::StartWork(indicator, slot) => {
+                let query = Query::new(WorkQueue::Reads, |_| ()).indicator(indicator);
+                cx.query(query.in_slot(RequestSlot::new(slot)), |_| {
                     ObserverProbeMsg::Nothing
                 });
             }
@@ -719,8 +731,8 @@ impl Component for ObserverProbe {
                 cx.ask::<Highlighting>(question, slot, ObserverProbeMsg::FileColorsAnswered);
             }
             ObserverProbeMsg::FileColorsAnswered(reply) => {
-                if let Some(note) = self.observed(cx) {
-                    note.tints.push(reply);
+                if let Some(log) = self.log_mut(cx) {
+                    log.tints.push(reply);
                 }
             }
             ObserverProbeMsg::SendForever => {
@@ -736,34 +748,37 @@ impl Component for ObserverProbe {
                 left: left - 1,
                 path,
             }),
-            ObserverProbeMsg::SendForeverOnWritten => self.circle = true,
+            ObserverProbeMsg::SendForeverOnWritten => self.sends_forever = true,
             ObserverProbeMsg::SubscribeToProcess => {
-                self.sub = Some(cx.subscribe(ProbeProcess, |_| ObserverProbeMsg::ProcessEvent))
+                self.subscription =
+                    Some(cx.subscribe(ProbeProcess, |_| ObserverProbeMsg::ProcessEvent))
             }
             ObserverProbeMsg::ProcessEvent => {}
             ObserverProbeMsg::AskCached { cancel } => {
-                let Some(sub) = &self.sub else {
+                let Some(subscription) = &self.subscription else {
                     return;
                 };
-                let id = sub.id();
-                let query = Query::to_process(sub, move |system, answer| {
-                    let read = |_| ServerReply(Ok(Arc::new(ServerAnswer::Hover(None))));
-                    system.ask_server(id, "нет", serde_json::Value::Null, answer.map(read));
+                let id = subscription.id();
+                let query = Query::to_process(subscription, move |system, answer| {
+                    let to_reply = |_| ServerReply(Ok(Arc::new(ServerAnswer::Hover(None))));
+                    system.ask_server(id, "нет", serde_json::Value::Null, answer.map(to_reply));
                 })
                 .cached_for(DependsOn::Project, "вопрос".into());
                 if cancel {
                     cx.send(ObserverProbeMsg::CancelCached);
                 }
-                cx.query(query.in_slot(RECALL), ObserverProbeMsg::CachedAnswered);
+                cx.query(query.in_slot(CACHED_SLOT), ObserverProbeMsg::CachedAnswered);
             }
             ObserverProbeMsg::CachedAnswered(_) => {
-                if let Some(note) = self.observed(cx) {
-                    note.recalled += 1;
+                if let Some(log) = self.log_mut(cx) {
+                    log.cached_answers += 1;
                 }
             }
-            ObserverProbeMsg::CancelCached => cx.cancel(RECALL),
+            ObserverProbeMsg::CancelCached => cx.cancel(CACHED_SLOT),
             ObserverProbeMsg::ShowFileList(rows) => {
-                _ = self.hits.insert((), FileList(rows, List::default()), cx)
+                _ = self
+                    .file_list
+                    .insert((), FileList(rows, List::default()), cx)
             }
         }
     }
@@ -771,63 +786,64 @@ impl Component for ObserverProbe {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Highlighting(HighlightingEvent::Failed(error)) => {
-                if let Some(note) = self.observed(cx) {
-                    note.failures.push(error.clone());
+                if let Some(log) = self.log_mut(cx) {
+                    log.failures.push(error.clone());
                 }
             }
             Event::Texts(TextsEvent::CommandDone {
-                command_kind: did, ..
+                command_kind: command,
+                ..
             }) => {
-                if let Some(note) = self.observed(cx) {
-                    note.did.push(did.clone());
+                if let Some(log) = self.log_mut(cx) {
+                    log.commands.push(command.clone());
                 }
             }
             Event::Exec(ExecEvent::UserInput(_)) => {
-                let mark = cx.read::<ActionCount>(&()).copied();
-                if let Some(note) = self.observed(cx) {
-                    note.marks.push(mark);
+                let action_count = cx.read::<ActionCount>(&()).copied();
+                if let Some(log) = self.log_mut(cx) {
+                    log.action_counts.push(action_count);
                 }
             }
-            Event::Exec(ExecEvent::ActionRefused(why)) => {
-                if let Some(note) = self.observed(cx) {
-                    note.refused.push(*why);
+            Event::Exec(ExecEvent::ActionRefused(reason)) => {
+                if let Some(log) = self.log_mut(cx) {
+                    log.refused.push(*reason);
                 }
             }
-            Event::Disk(DiskEvent::Written { .. }) if self.write.is_some() => {
+            Event::Disk(DiskEvent::Written { .. }) if self.file_to_write.is_some() => {
                 cx.send(ObserverProbeMsg::WriteNow);
             }
-            Event::Disk(DiskEvent::Written { .. }) if std::mem::take(&mut self.circle) => {
+            Event::Disk(DiskEvent::Written { .. }) if std::mem::take(&mut self.sends_forever) => {
                 cx.send(ObserverProbeMsg::SendForever);
             }
             Event::Disk(DiskEvent::Changed { .. }) => {
-                if let Some(note) = self.observed(cx) {
-                    note.changes += 1;
+                if let Some(log) = self.log_mut(cx) {
+                    log.changes += 1;
                 }
             }
             _ => {}
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        let (ViewId::Text(path), Some(kind)) = (key, self.ask.clone()) else {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        let (ViewId::Text(path), Some(kind)) = (view_id, self.question_on_edit.clone()) else {
             return;
         };
         let Some(revision) = cx.read::<Text>(path).map(|text| text.revision()) else {
             return;
         };
-        if self.known.insert(path.clone(), revision) != Some(revision) {
+        if self.asked_revisions.insert(path.clone(), revision) != Some(revision) {
             let path = path.clone();
             let question = ServerQuestion {
                 path,
                 revision,
                 kind,
             };
-            cx.ask::<Servers>(question, ASKED, ObserverProbeMsg::Answered);
+            cx.ask::<Servers>(question, SERVER_SLOT, ObserverProbeMsg::Answered);
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        // Область дерева перетаскивают.
+        // Нажатие в область дерева начинает перетаскивание.
         if let (
             AreaId::Root,
             Input::Pointer {
@@ -838,17 +854,17 @@ impl Component for ObserverProbe {
         {
             cx.capture_pointer(PointerCapture::DragItem);
         }
-        if let (AreaId::PanelList, Input::Action(act, _)) = (area, &input) {
-            self.hit(*act, cx);
+        if let (AreaId::PanelList, Input::Action(action, _)) = (area, &input) {
+            self.list_action(*action, cx);
         }
         if let (AreaId::InputLine, Input::Close | Input::Action(KeyAction::CommonCancel, _)) =
             (area, input)
         {
-            self.line.remove(&(), cx);
+            self.input_line.remove(&(), cx);
         }
     }
 
-    /// Левая и правая половины области - разные цели.
+    /// Левая и правая половины области - разные места под указателем.
     fn hit_test(&self, _: &AreaId, at: Point, _: Instant, _: &ViewReader) -> Option<HitInfo> {
         Some(HitInfo {
             menu_action: Some(Action::Menu),

@@ -358,10 +358,10 @@ fn text_tells_typing_from_other_commands() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let mut commands_of = |action: &dyn Fn(&mut Harness)| {
-            let command_count = observer_log(h).did.len();
+            let command_count = observer_log(h).commands.len();
             action(h);
 
-            observer_log(h).did[command_count..].to_vec()
+            observer_log(h).commands[command_count..].to_vec()
         };
         assert_eq!(
             commands_of(&|h| h.key("x")),
@@ -389,7 +389,7 @@ fn edit_of_another_owner_is_about_a_revision() {
         let revision = h.see::<crate::texts::view::Text>(&path).unwrap().revision();
         h.exec.send(insert_message(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
-        assert_eq!(observer_log(h).did.last(), Some(&CommandKind::Other));
+        assert_eq!(observer_log(h).commands.last(), Some(&CommandKind::Other));
         h.exec.send(insert_message(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
     });

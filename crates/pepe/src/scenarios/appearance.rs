@@ -1,6 +1,5 @@
-//! Вид нарисованного: колонка авторов, цвета имён по git и чужих файлов, значки вместо глифов,
-//! хлебные крошки, значки наследования, оформленный докблок в широком окне, черта границы панели
-//! файлов.
+//! Как нарисован интерфейс: колонка авторов, цвета имён файлов, значки, хлебные крошки, значки
+//! наследования, оформленный докблок, граница панели файлов.
 
 use std::path::PathBuf;
 
@@ -35,7 +34,7 @@ use crate::{
 /// Что нарисовано.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Mark {
-    /// Прямоугольник: заливка, скругление, полоса.
+    /// Прямоугольник: заливка, скруглённый или полоса.
     Fill,
     Icon(Icon),
     Text(String),
@@ -80,13 +79,13 @@ impl Piece {
     }
 }
 
-/// Нарисованное списка по порядку; высота надписи - строка интерфейса `line`.
-fn pieces(list: &DrawList, line: f64) -> Vec<Piece> {
-    let (mut origins, mut found) = (vec![(0.0, 0.0)], Vec::new());
+/// Элементы списка рисования по порядку; высотой надписи считается `line_height`.
+fn pieces(list: &DrawList, line_height: f64) -> Vec<Piece> {
+    let (mut origins, mut pieces) = (vec![(0.0, 0.0)], Vec::new());
     for item in list.items() {
         let (x, y) = origins.last().copied().unwrap_or_default();
         let mut push = |mark, (left, top): (f64, f64), (width, height): (f64, f64), color| {
-            found.push(Piece {
+            pieces.push(Piece {
                 mark,
                 left: x + left,
                 top: y + top,
@@ -96,7 +95,7 @@ fn pieces(list: &DrawList, line: f64) -> Vec<Piece> {
             });
         };
         match item {
-            Item::BeginClip(area) => origins.push((x + area.left as f64, y + area.top as f64)),
+            Item::BeginClip(clip) => origins.push((x + clip.left as f64, y + clip.top as f64)),
             Item::EndClip => _ = origins.pop(),
             Item::Fill {
                 edges,
@@ -141,11 +140,11 @@ fn pieces(list: &DrawList, line: f64) -> Vec<Piece> {
                 at,
                 color,
             } => {
-                let side = Scale::DEFAULT.icon(*size).into();
+                let icon_size = Scale::DEFAULT.icon(*size).into();
                 push(
                     Mark::Icon(*icon),
                     (at.0.into(), at.1.into()),
-                    (side, side),
+                    (icon_size, icon_size),
                     *color,
                 );
             }
@@ -157,31 +156,37 @@ fn pieces(list: &DrawList, line: f64) -> Vec<Piece> {
             } => push(
                 Mark::Text(text.text().to_owned()),
                 (at.0.into(), at.1.into()),
-                (text.width().into(), line),
+                (text.width().into(), line_height),
                 *color,
             ),
             _ => {}
         }
     }
 
-    found
+    pieces
 }
 
-/// Нарисованное области `area` во всех её местах.
+/// Элементы области `area` во всех местах, где она нарисована.
 pub(super) fn drawn(h: &Harness, area: &AreaKey) -> Vec<Piece> {
-    let line = h.exec.views().style().line() as f64;
+    let line_height = h.exec.views().style().line() as f64;
 
-    h.exec.drawn(area).flat_map(|it| pieces(it, line)).collect()
+    h.exec
+        .drawn(area)
+        .flat_map(|it| pieces(it, line_height))
+        .collect()
 }
 
-/// Нарисованное всего кадра.
+/// Элементы всего кадра.
 pub(super) fn frame(h: &Harness) -> Vec<Piece> {
-    let line = h.exec.views().style().line() as f64;
+    let line_height = h.exec.views().style().line() as f64;
 
-    h.exec.frame().flat_map(|it| pieces(it, line)).collect()
+    h.exec
+        .frame()
+        .flat_map(|it| pieces(it, line_height))
+        .collect()
 }
 
-/// Цвет первой надписи `text` области.
+/// Цвет первой надписи `text` в области.
 pub(super) fn color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let drawn = drawn(h, area);
     let found = drawn.iter().find(|it| it.text() == Some(text));
@@ -189,22 +194,22 @@ pub(super) fn color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     found.map(|it| it.color)
 }
 
-/// Ряд строки `line` текста `name` в координатах окна: верх и высота.
+/// Верх и высота ряда со строкой `line` текста `name` в координатах окна.
 fn row(h: &Harness, name: &str, line: usize) -> (f64, f64) {
     let place = place_of(&h.exec, &h.text_area(name)).unwrap();
-    let view = h.see::<Viewport>(&h.path(name)).unwrap();
-    let rows = &view.rows;
-    let at = rows.iter().position(|row| row.line == line).unwrap();
-    let height = match rows.get(at + 1) {
-        Some(next) => next.top - rows[at].top,
-        None => view.grid.line as i32,
+    let viewport = h.see::<Viewport>(&h.path(name)).unwrap();
+    let rows = &viewport.rows;
+    let index = rows.iter().position(|row| row.line == line).unwrap();
+    let height = match rows.get(index + 1) {
+        Some(next) => next.top - rows[index].top,
+        None => viewport.grid.line as i32,
     };
 
-    (place.y + f64::from(rows[at].top), f64::from(height))
+    (place.y + f64::from(rows[index].top), f64::from(height))
 }
 
-/// Колонка авторов: у каждой записанной строки - автор и дата, у незаписанной - ничего; строку
-/// курсора колонка не подсвечивает.
+/// В колонке авторов у каждой записанной строки стоят автор и дата, у незаписанной - ничего. Строка
+/// курсора в ней не подсвечена.
 #[test]
 fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
     let files = &[("a.rs", "0\n1\n2\n4\n5\n")];
@@ -218,11 +223,11 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.rs")),
         };
-        let place = place_of(&h.exec, &column).unwrap();
-        assert!(place.width > 0.0, "колонка показана");
+        let rect = place_of(&h.exec, &column).unwrap();
+        assert!(rect.width > 0.0, "колонка показана");
         let drawn = drawn(h, &column);
-        let middle = place.x + place.width / 2.0;
-        let tint = |line: usize| {
+        let middle = rect.x + rect.width / 2.0;
+        let fill_color = |line: usize| {
             let (top, height) = row(h, "a.rs", line);
             let at = Point {
                 x: middle,
@@ -232,24 +237,23 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
 
             fills.rfind(|it| it.covers(at)).map(|it| it.color)
         };
-        assert_eq!(tint(1), tint(0), "строка курсора не подсвечена");
-        assert_eq!(tint(1), tint(2));
-        for (line, written) in [true, true, true, false, true, true]
+        assert_eq!(fill_color(1), fill_color(0), "строка курсора не подсвечена");
+        assert_eq!(fill_color(1), fill_color(2));
+        for (line, is_committed) in [true, true, true, false, true, true]
             .into_iter()
             .enumerate()
         {
             let (top, height) = row(h, "a.rs", line);
             let texts = drawn.iter().filter(|it| it.text().is_some());
-            let signs = texts.filter(|it| (top..top + height).contains(&it.top));
-            let expected = if written { 2 } else { 0 };
-            assert_eq!(signs.count(), expected, "строка {line}: автор и дата");
+            let labels = texts.filter(|it| (top..top + height).contains(&it.top));
+            let expected = if is_committed { 2 } else { 0 };
+            assert_eq!(labels.count(), expected, "строка {line}: автор и дата");
         }
     });
 }
 
-/// Имена вкладок и дерева - цветом своего состояния в git: изменённый, добавленный в индекс,
-/// новый; чистая вкладка - обычным цветом невыбранной, игнорируемый файл приглушён, папка с
-/// изменениями внутри - цветом изменённого, чистая - цветом текста.
+/// Имена вкладок и файлов в дереве окрашены по состоянию в git: изменённый, добавленный, новый,
+/// игнорируемый. Папка с изменениями внутри окрашена как изменённая.
 #[test]
 fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
     let names = [
@@ -274,9 +278,9 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         let mut h = Harness::not_started(&files, reversed);
         std::fs::write(h.path(".gitignore"), "*.log\n").unwrap();
         git(&h, &["init", "-q", "-b", "trunk"]);
-        let mut add = vec!["add", "--"];
-        add.extend(tracked);
-        git(&h, &add);
+        let mut arguments = vec!["add", "--"];
+        arguments.extend(tracked);
+        git(&h, &arguments);
         git(&h, &["commit", "-q", "-m", "начало"]);
         std::fs::write(h.path("edited.rs"), "y\n").unwrap();
         std::fs::write(h.path("src/inner.rs"), "y\n").unwrap();
@@ -309,27 +313,27 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
     }
 }
 
-/// Символ-глиф значкового шрифта: частная область, стрелки, рамки и фигуры, дингбаты, крестик.
-fn glyph(text: &str) -> bool {
-    text.chars().any(|sign| {
-        matches!(sign as u32,
+/// Есть ли в тексте символ, который рисует шрифт значков: стрелка, рамка, дингбат, крестик.
+fn has_glyph(text: &str) -> bool {
+    text.chars().any(|character| {
+        matches!(character as u32,
             0xe000..=0xf8ff | 0xf0000.. | 0x2190..=0x21ff | 0x2500..=0x25ff | 0x2700..=0x27bf)
-            || sign == '×'
+            || character == '×'
     })
 }
 
-/// Значки в кадре нарисованы значками: ни одна надпись не глиф значка.
-fn signs_are_icons(h: &Harness, screen: &str) {
+/// Проверяет, что значки в кадре есть и ни один не нарисован символом шрифта.
+fn assert_icons_not_glyphs(h: &Harness, screen: &str) {
     let frame = frame(h);
     let icons = frame.iter().filter(|it| matches!(it.mark, Mark::Icon(_)));
     assert!(icons.count() > 0, "{screen}: значков нет");
     for text in frame.iter().filter_map(Piece::text) {
-        assert!(!glyph(text), "{screen}: глиф вместо значка: {text}");
+        assert!(!has_glyph(text), "{screen}: глиф вместо значка: {text}");
     }
 }
 
-/// Значки интерфейса - значки, а не глифы шрифта: на занятом экране с двумя панелями и колонкой
-/// авторов, в пустом редакторе и на стартовом экране без проекта.
+/// Значки нарисованы значками, а не символами шрифта: в окне с двумя панелями и колонкой авторов, в
+/// пустом редакторе и на стартовом экране.
 #[test]
 fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
     let files = &[("a.php", "x\n"), ("b.rs", "x\n"), ("dir/c.ts", "x\n")];
@@ -339,40 +343,39 @@ fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
         h.open("b.rs", true);
         h.key("Ctrl+Alt+A");
         h.work();
-        signs_are_icons(h, "занятый");
+        assert_icons_not_glyphs(h, "занятый");
     });
     both_repo(files, |h| {
         h.resize(1400.0, 800.0);
-        signs_are_icons(h, "пустой");
+        assert_icons_not_glyphs(h, "пустой");
     });
     for reversed in [false, true] {
         let dir = Harness::folder(&[]);
         let mut h = Harness::with_root(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
         h.begin();
-        signs_are_icons(&h, "стартовый");
+        assert_icons_not_glyphs(&h, "стартовый");
         h.check();
     }
 }
 
-const CRUMBED: &[(&str, &str)] = &[(
+const BREADCRUMBS_FILES: &[(&str, &str)] = &[(
     "a.rs",
     "struct A;\nimpl A {\n    fn run() {\n        go();\n    }\n}\n",
 )];
 
-fn bar(h: &Harness, name: &str) -> AreaKey {
+fn breadcrumbs_area(h: &Harness, name: &str) -> AreaKey {
     AreaKey {
         component: ComponentId::Hints,
         area: AreaId::Breadcrumbs(h.path(name)),
     }
 }
 
-/// Части хлебных крошек: последняя, у курсора, - цветом текста, внешняя приглушена, между ними
-/// шеврон.
+/// В хлебных крошках последняя часть - цветом текста, прочие приглушены, а между ними стоит шеврон.
 #[test]
 fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
-    in_both_orders(CRUMBED, |h| {
+    in_both_orders(BREADCRUMBS_FILES, |h| {
         h.set_initialize_result(Some(default_capabilities()));
-        let range = |from: (u32, u32), to: (u32, u32)| json!({"start": {"line": from.0, "character": from.1}, "end": {"line": to.0, "character": to.1}});
+        let range = |start: (u32, u32), end: (u32, u32)| json!({"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}});
         h.answers_with("textDocument/documentSymbol", move |_| {
             let run = json!({"name": "run", "kind": 6, "range": range((2, 4), (4, 5)), "selectionRange": range((2, 7), (2, 10))});
 
@@ -382,7 +385,7 @@ fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
         h.settle();
         h.click(&h.text_area("a.rs"), 3, 9);
         h.settle();
-        let drawn = drawn(h, &bar(h, "a.rs"));
+        let drawn = drawn(h, &breadcrumbs_area(h, "a.rs"));
         let part = |name: &str| drawn.iter().find(|it| it.text() == Some(name)).cloned();
         let (outer, inner) = (part("A").expect("A"), part("run").expect("run"));
         let theme = &DEFAULT_STYLE.theme;
@@ -400,8 +403,8 @@ fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
     });
 }
 
-/// Файлы иерархии: класс `C` наследует класс `B` и интерфейс `I`, его наследник - `D`.
-const TYPES: &[(&str, &str)] = &[
+/// Класс `C` наследует класс `B` и интерфейс `I`, а от него наследует `D`.
+const HIERARCHY_FILES: &[(&str, &str)] = &[
     (
         "h/c.rs",
         "struct C;\nimpl C {\n    fn run() {}\n    fn stop() {}\n    fn own() {}\n}\n",
@@ -411,91 +414,91 @@ const TYPES: &[(&str, &str)] = &[
     ("h/d.rs", "struct D;\n    fn own() {}\n"),
 ];
 
-/// Поддельной сервер иерархии `TYPES`: у каждого файла один тип с методами.
-fn hierarchy(h: &mut Harness) {
-    let mut able = default_capabilities();
-    able["result"]["capabilities"]["typeHierarchyProvider"] = json!(true);
-    h.set_initialize_result(Some(able));
+/// Поддельный сервер отдаёт иерархию `HIERARCHY_FILES`: в каждом файле один тип с методами.
+fn answer_hierarchy(h: &mut Harness) {
+    let mut capabilities = default_capabilities();
+    capabilities["result"]["capabilities"]["typeHierarchyProvider"] = json!(true);
+    h.set_initialize_result(Some(capabilities));
     let range = |line: u32, column: u32| json!({"start": {"line": line, "character": column}, "end": {"line": line, "character": column + 1}});
-    // Имя, вид, файл, строка имени, методы со строками.
-    type Known = (
+    // Имя, номер вида, файл, строка имени и методы с номерами их строк.
+    type TypeInfo = (
         &'static str,
         u32,
         &'static str,
         u32,
         &'static [(&'static str, u32)],
     );
-    let known: [Known; 4] = [
+    let types: [TypeInfo; 4] = [
         ("C", 5, "h/c.rs", 0, &[("run", 2), ("stop", 3), ("own", 4)]),
         ("B", 5, "h/b.rs", 0, &[("run", 1)]),
         ("I", 11, "h/i.rs", 0, &[("stop", 1)]),
         ("D", 5, "h/d.rs", 0, &[("own", 1)]),
     ];
-    let known: Vec<(Known, String)> = (known.into_iter())
+    let types: Vec<(TypeInfo, String)> = (types.into_iter())
         .map(|it| (it, lsp::uri(&h.path(it.2)).as_str().to_owned()))
         .collect();
-    let item = {
-        let known = known.clone();
+    let type_item = {
+        let types = types.clone();
         move |name: &str| {
-            let ((name, kind, _, line, _), uri) = known.iter().find(|it| it.0.0 == name).unwrap();
-            let at = range(*line, 7);
+            let ((name, kind, _, line, _), uri) = types.iter().find(|it| it.0.0 == name).unwrap();
+            let name_range = range(*line, 7);
 
-            json!({"name": name, "kind": kind, "uri": uri, "range": at, "selectionRange": at})
+            json!({"name": name, "kind": kind, "uri": uri, "range": name_range, "selectionRange": name_range})
         }
     };
-    let by_uri = {
-        let known = known.clone();
+    let type_by_uri = {
+        let types = types.clone();
         move |params: &Value| {
             let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
-            known.iter().find(|it| it.1 == uri).map(|it| it.0)
+            types.iter().find(|it| it.1 == uri).map(|it| it.0)
         }
     };
-    let symbols = by_uri.clone();
+    let file_type = type_by_uri.clone();
     h.answers_with("textDocument/documentSymbol", move |params| {
-        let Some((name, kind, _, line, methods)) = symbols(params) else {
+        let Some((name, kind, _, line, methods)) = file_type(params) else {
             return json!([]);
         };
         let methods: Vec<Value> = (methods.iter())
-            .map(|(method, at)| json!({"name": method, "kind": 6, "range": range(*at, 7), "selectionRange": range(*at, 7)}))
+            .map(|(method, line)| json!({"name": method, "kind": 6, "range": range(*line, 7), "selectionRange": range(*line, 7)}))
             .collect();
-        let whole = json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
+        let file_range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
 
-        json!([{"name": name, "kind": kind, "range": whole, "selectionRange": range(line, 7), "children": methods}])
+        json!([{"name": name, "kind": kind, "range": file_range, "selectionRange": range(line, 7), "children": methods}])
     });
-    let named = item.clone();
+    let prepared_item = type_item.clone();
     h.answers_with(
         "textDocument/prepareTypeHierarchy",
-        move |params| match by_uri(params) {
-            Some((name, ..)) => json!([named(name)]),
+        move |params| match type_by_uri(params) {
+            Some((name, ..)) => json!([prepared_item(name)]),
             None => json!([]),
         },
     );
-    let named = item.clone();
+    let parent_item = type_item.clone();
     h.answers_with(
         "typeHierarchy/supertypes",
         move |params| match params["item"]["name"].as_str() {
-            Some("C") => json!([named("B"), named("I")]),
-            Some("D") => json!([named("C")]),
+            Some("C") => json!([parent_item("B"), parent_item("I")]),
+            Some("D") => json!([parent_item("C")]),
             _ => json!([]),
         },
     );
     h.answers_with(
         "typeHierarchy/subtypes",
         move |params| match params["item"]["name"].as_str() {
-            Some("C") => json!([item("D")]),
+            Some("C") => json!([type_item("D")]),
             _ => json!([]),
         },
     );
 }
 
-/// Значок у строки `line` текста `name` и его цвет.
-fn sign(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
+/// Значок наследования у строки `line` текста `name` и его цвет.
+fn method_icon(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
     let (top, height) = row(h, name, line);
     let drawn = drawn(h, &h.text_area(name));
-    let signs = [Icon::ImplUp, Icon::ImplDown].map(Mark::Icon);
+    let known_icons = [Icon::ImplUp, Icon::ImplDown].map(Mark::Icon);
     let found = drawn
         .iter()
-        .find(|it| signs.contains(&it.mark) && it.top >= top && it.top < top + height);
+        .find(|it| known_icons.contains(&it.mark) && it.top >= top && it.top < top + height);
 
     found.map(|it| match it.mark {
         Mark::Icon(icon) => (icon, it.color),
@@ -503,53 +506,53 @@ fn sign(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
     })
 }
 
-/// Подсказка значка строки `line`: указатель над ним, пауза.
-fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
+/// Подсказка значка у строки `line`: наводит на него указатель и ждёт.
+fn method_icon_tooltip(h: &mut Harness, name: &str, line: usize) -> String {
     let area = h.text_area(name);
     let place = place_of(&h.exec, &area).unwrap();
     let gutter = f64::from(h.see::<Viewport>(&h.path(name)).unwrap().grid.gutter);
     let (top, height) = row(h, name, line);
-    let spots = (0..gutter as usize).step_by(2).map(|x| Point {
+    let points = (0..gutter as usize).step_by(2).map(|x| Point {
         x: place.x + x as f64 + 0.5,
         y: top + height / 2.0,
     });
-    let mut found = None;
-    for at in spots {
+    let mut icon_point = None;
+    for at in points {
         h.exec.move_pointer(at);
         if h.exec.views().hovered_spot(&area) == Some(HitSpot::ImplementationIcon(line)) {
-            found = Some(at);
+            icon_point = Some(at);
             break;
         }
     }
-    found.unwrap_or_else(|| panic!("знака строки {line} нет под указателем"));
+    icon_point.unwrap_or_else(|| panic!("знака строки {line} нет под указателем"));
     h.advance_and_wake(TOOLTIP_DELAY);
-    let tip = h.see::<Tooltip>(&()).unwrap().as_ref();
-    let told = tip.map(|tip| match &tip.text {
+    let tooltip = h.see::<Tooltip>(&()).unwrap().as_ref();
+    let text = tooltip.map(|tooltip| match &tooltip.text {
         TooltipText::Text(text) => text.to_string(),
         TooltipText::Button { name, .. } => (*name).to_owned(),
     });
 
-    told.unwrap_or_else(|| panic!("подсказки знака строки {line} нет"))
+    text.unwrap_or_else(|| panic!("подсказки знака строки {line} нет"))
 }
 
-/// Значки наследования: переопределённый метод класса - синяя стрелка вверх, метод интерфейса -
-/// зелёная, переопределённый наследником - синяя вниз; у каждого своя подсказка, у строки класса
-/// значка нет.
+/// Метод, который переопределяет метод класса, отмечен синей стрелкой вверх, а метод интерфейса -
+/// зелёной. Переопределённый наследником отмечен синей стрелкой вниз. У каждого значка своя
+/// подсказка, а у строки класса значка нет.
 #[test]
 fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() {
-    in_both_orders(TYPES, |h| {
-        hierarchy(h);
+    in_both_orders(HIERARCHY_FILES, |h| {
+        answer_hierarchy(h);
         h.open("h/c.rs", false);
         h.settle();
         let theme = &DEFAULT_STYLE.theme;
         let path = h.path("h/c.rs");
-        let decor = h
+        let decorations = h
             .see::<Decorations>(&(ComponentId::Nav, path))
             .expect("знаки");
-        let lines: Vec<usize> = decor.method_icons.iter().map(|it| it.line).collect();
+        let lines: Vec<usize> = decorations.method_icons.iter().map(|it| it.line).collect();
         assert_eq!(lines, [2, 3, 4], "у строк класса знаков нет");
-        assert_eq!(sign(h, "h/c.rs", 0), None);
-        assert_eq!(sign(h, "h/c.rs", 1), None);
+        assert_eq!(method_icon(h, "h/c.rs", 0), None);
+        assert_eq!(method_icon(h, "h/c.rs", 1), None);
         let overrides = Phrase::Overrides {
             owner: "B",
             method: "run",
@@ -568,27 +571,32 @@ fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() 
                 Phrase::OverriddenIn(1).to_string(),
             ),
         ];
-        for (line, icon, color, tip) in expected {
+        for (line, icon, color, tooltip) in expected {
             assert_eq!(
-                sign(h, "h/c.rs", line),
+                method_icon(h, "h/c.rs", line),
                 Some((icon, color)),
                 "строка {line}"
             );
-            assert_eq!(sign_tip(h, "h/c.rs", line), tip, "строка {line}");
+            assert_eq!(
+                method_icon_tooltip(h, "h/c.rs", line),
+                tooltip,
+                "строка {line}"
+            );
         }
     });
 }
 
-/// Оформленный докблок в широком окне: текст не шире предела, слева черта во всю высоту блока,
-/// подложки темнее фона нет.
+/// Оформленный докблок в широком окне: текст не шире предела, слева черта во всю высоту блока, а
+/// подложка не темнее фона.
 #[test]
 fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_backing() {
-    let long = "A very long method description that does not fit into a single line of the block. "
-        .repeat(6);
-    let spot = format!(
-        "<?php\nclass A\n{{\n    /**\n     * {long}\n     *\n     * @param int $a number\n     */\n    function a($a) {{}}\n}}\n"
+    let description =
+        "A very long method description that does not fit into a single line of the block. "
+            .repeat(6);
+    let code = format!(
+        "<?php\nclass A\n{{\n    /**\n     * {description}\n     *\n     * @param int $a number\n     */\n    function a($a) {{}}\n}}\n"
     );
-    in_both_orders(&[("vendor/lib.php", &spot)], |h| {
+    in_both_orders(&[("vendor/lib.php", &code)], |h| {
         h.resize(2400.0, 800.0);
         let module = crate::config::view::Language::Php.module();
         h.configure(|settings| {
@@ -604,19 +612,19 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
         );
         let (top, height) = row(h, "vendor/lib.php", 3);
         let drawn = drawn(h, &h.text_area("vendor/lib.php"));
-        let prose: Vec<&Piece> = (drawn.iter())
-            // Номера строк - не блок.
+        let texts: Vec<&Piece> = (drawn.iter())
+            // Номера строк к блоку не относятся.
             .filter(|it| {
                 it.text()
                     .is_some_and(|text| !text.trim().chars().all(|it| it.is_ascii_digit()))
             })
             .filter(|it| it.top >= top && it.top < top + height)
             .collect();
-        assert!(prose.len() > 2, "блок оформлен: {prose:?}");
-        let left = prose.iter().map(|it| it.left).fold(f64::MAX, f64::min);
-        let right = prose.iter().map(|it| it.right()).fold(f64::MIN, f64::max);
-        let first = prose.iter().map(|it| it.top).fold(f64::MAX, f64::min);
-        let last = prose.iter().map(|it| it.bottom()).fold(f64::MIN, f64::max);
+        assert!(texts.len() > 2, "блок оформлен: {texts:?}");
+        let left = texts.iter().map(|it| it.left).fold(f64::MAX, f64::min);
+        let right = texts.iter().map(|it| it.right()).fold(f64::MIN, f64::max);
+        let text_top = texts.iter().map(|it| it.top).fold(f64::MAX, f64::min);
+        let text_bottom = texts.iter().map(|it| it.bottom()).fold(f64::MIN, f64::max);
         assert!(
             right - left <= f64::from(docblock::BLOCK_WIDTHS.1),
             "ширина текста {}",
@@ -628,8 +636,9 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
                 && it.width <= 3.0
                 && it.right() <= left
                 && left - it.right() < 40.0
-                && it.top <= first
-                && it.bottom() >= last - f64::from(h.exec.views().style().line() as u32) / 2.0
+                && it.top <= text_top
+                && it.bottom()
+                    >= text_bottom - f64::from(h.exec.views().style().line() as u32) / 2.0
         });
         assert!(
             guide.is_some_and(|it| it.color != background),
@@ -639,17 +648,17 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
                 .filter(|it| it.mark == Mark::Fill && it.width <= 3.0)
                 .collect::<Vec<_>>()
         );
-        let block = Rect::new(left, first, right - left, last - first);
-        let light = |color: u32| (color >> 16 & 0xff) + (color >> 8 & 0xff) + (color & 0xff);
+        let block = Rect::new(left, text_top, right - left, text_bottom - text_top);
+        let brightness = |color: u32| (color >> 16 & 0xff) + (color >> 8 & 0xff) + (color & 0xff);
         let darker = (drawn.iter())
             .filter(|it| it.mark == Mark::Fill && it.meets(block))
-            .find(|it| light(it.color) < light(background));
+            .find(|it| brightness(it.color) < brightness(background));
         assert!(darker.is_none(), "подложка темнее фона: {darker:?}");
     });
 }
 
-/// Вкладки файлов вне проекта и в каталогах библиотек подписаны цветом, смещённым к цвету чужих;
-/// своих - обычным.
+/// Имена вкладок с файлами вне проекта и из каталогов библиотек смещены к цвету чужих файлов, а
+/// своих - обычные.
 #[test]
 fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one() {
     let files = &[
@@ -697,31 +706,31 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
     }
 }
 
-/// Черта границы панели файлов под указателем - в её зазоре и не задевает панели редактора, и
+/// Черта на границе панели файлов под указателем не выходит из зазора и не задевает редактор, даже
 /// когда активна правая панель.
 #[test]
 fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
-    for split in [false, true] {
+    for has_two_panes in [false, true] {
         in_both_orders(&[("a.rs", "x\n"), ("b.rs", "x\n")], |h| {
             h.resize(1400.0, 600.0);
             h.open("a.rs", false);
-            h.open("b.rs", split);
-            let rooms = *h.see::<WindowLayout>(&()).unwrap();
-            assert_eq!(rooms.columns[1].width > 0, split, "две панели");
-            let gap = rooms.dividers[0].expect("зазор панели файлов");
+            h.open("b.rs", has_two_panes);
+            let layout = *h.see::<WindowLayout>(&()).unwrap();
+            assert_eq!(layout.columns[1].width > 0, has_two_panes, "две панели");
+            let divider = layout.dividers[0].expect("зазор панели файлов");
             let at = Point {
-                x: gap.left as f64 + gap.width as f64 / 2.0,
-                y: gap.top as f64 + gap.height as f64 / 2.0,
+                x: divider.left as f64 + divider.width as f64 / 2.0,
+                y: divider.top as f64 + divider.height as f64 / 2.0,
             };
             h.exec.move_pointer(at);
-            let strong = DEFAULT_STYLE.theme.strong;
+            let guide_color = DEFAULT_STYLE.theme.strong;
             let frame = frame(h);
-            let strips: Vec<&Piece> = (frame.iter())
-                .filter(|it| it.mark == Mark::Fill && it.color == strong)
+            let guides: Vec<&Piece> = (frame.iter())
+                .filter(|it| it.mark == Mark::Fill && it.color == guide_color)
                 .filter(|it| it.width <= 3.0 && it.height > 100.0)
                 .collect();
-            assert!(!strips.is_empty(), "черта видна");
-            let panes = rooms.columns.map(|it| {
+            assert!(!guides.is_empty(), "черта видна");
+            let panes = layout.columns.map(|it| {
                 Rect::new(
                     it.left as f64,
                     it.top as f64,
@@ -729,17 +738,17 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
                     it.height as f64,
                 )
             });
-            for strip in strips {
-                let (left, right) = (gap.left as f64, (gap.left + gap.width) as f64);
+            for guide in guides {
+                let (left, right) = (divider.left as f64, (divider.left + divider.width) as f64);
                 assert!(
-                    strip.left >= left && strip.right() <= right,
-                    "{strip:?} {gap:?}"
+                    guide.left >= left && guide.right() <= right,
+                    "{guide:?} {divider:?}"
                 );
                 assert!(
                     panes
                         .iter()
-                        .all(|pane| pane.width == 0.0 || !strip.meets(*pane)),
-                    "не в редакторе: {strip:?} {panes:?}"
+                        .all(|pane| pane.width == 0.0 || !guide.meets(*pane)),
+                    "не в редакторе: {guide:?} {panes:?}"
                 );
             }
         });

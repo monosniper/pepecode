@@ -1,4 +1,4 @@
-//! Цикл без окна на настоящей системе: временные каталоги, потоки, часы.
+//! Цикл окна без самого окна на настоящей системе: с временными каталогами, потоками и часами.
 
 use std::{
     fs,
@@ -39,7 +39,7 @@ use crate::{
     files::view::{FileDecorations, FileDecorationsView},
     hints::view::Hover,
     panes::view::text_area,
-    scenarios::harness::{Harness, outline, spot},
+    scenarios::harness::{Harness, cell_point, first_symbol_name},
     servers::view::{LanguageServer, Outline, Problems},
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -47,16 +47,16 @@ use crate::{
     },
 };
 
-/// Дольше этого ждать нечего.
-const LIMIT: Duration = Duration::from_secs(20);
+/// Дольше этого ничего не ждут: сценарий падает.
+const MAX_WAIT_TIME: Duration = Duration::from_secs(20);
 
 struct LoopFixture {
-    home: TempDir,
-    cycle: WindowLoop,
-    woken: Receiver<()>,
+    temp_dir: TempDir,
+    window_loop: WindowLoop,
+    wake_receiver: Receiver<()>,
 }
 
-/// Настройки без языков: система настоящая, и серверы он искал бы и ставил по-настоящему.
+/// Настройки без языков. Система настоящая: она искала бы серверы языков и устанавливала бы их.
 fn settings_without_languages() -> Box<Settings> {
     let mut settings = Box::new(Settings::default());
     settings.languages.fill(false);
@@ -64,13 +64,13 @@ fn settings_without_languages() -> Box<Settings> {
     settings
 }
 
-fn wake() -> (WakeFn, Receiver<()>) {
-    let (woke, woken) = mpsc::channel();
+fn wake_channel() -> (WakeFn, Receiver<()>) {
+    let (sender, receiver) = mpsc::channel();
 
-    (Arc::new(move || _ = woke.send(())), woken)
+    (Arc::new(move || _ = sender.send(())), receiver)
 }
 
-fn view() -> WindowView {
+fn window_view() -> WindowView {
     WindowView {
         width: 800.0,
         height: 400.0,
@@ -80,26 +80,26 @@ fn view() -> WindowView {
     }
 }
 
-/// Проект `name/p` с открытым файлом `file`; система - `make_system`.
-fn opened(
+/// Проект `name/p` с открытым файлом `file` на системе, которую создаёт `make_system`.
+fn open_project(
     name: &str,
     (file, text): (&str, &str),
     settings: impl FnOnce(&LoopFixture) -> Box<Settings>,
     make_system: impl FnOnce(PathBuf, WakeFn) -> Arc<dyn System>,
 ) -> LoopFixture {
-    let home = TempDir::new(name);
-    let root = home.join("p");
+    let temp_dir = TempDir::new(name);
+    let root = temp_dir.join("p");
     fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
     fs::write(root.join(file), text).unwrap();
-    let (wake, woken) = wake();
-    let system = make_system(home.join("state"), wake.clone());
+    let (wake, wake_receiver) = wake_channel();
+    let system = make_system(temp_dir.join("state"), wake.clone());
     let mut project = LoopFixture {
-        cycle: WindowLoop::new(system, root, view(), wake),
-        woken,
-        home,
+        window_loop: WindowLoop::new(system, root, window_view(), wake),
+        wake_receiver,
+        temp_dir,
     };
     project
-        .cycle
+        .window_loop
         .exec
         .send(ConfigMsg::Settings(settings(&project)));
     let (path, how) = (
@@ -109,12 +109,12 @@ fn opened(
             ..OpenParams::default()
         },
     );
-    project.cycle.exec.send(TextsMsg::Open {
+    project.window_loop.exec.send(TextsMsg::Open {
         path: path.clone(),
         at: None,
         how,
     });
-    project.until("файл открыт", |exec| {
+    project.wait_until("файл открыт", |exec| {
         exec.read::<Text>(&path).is_some()
     });
 
@@ -122,7 +122,7 @@ fn opened(
 }
 
 fn real_system_project(name: &str, file: (&str, &str)) -> LoopFixture {
-    opened(
+    open_project(
         name,
         file,
         |_| settings_without_languages(),
@@ -130,22 +130,22 @@ fn real_system_project(name: &str, file: (&str, &str)) -> LoopFixture {
     )
 }
 
-/// Цикл проекта помощников сценариев с поддельной системой: диск не ждёт, часы стоят.
-/// Файл `name` открыт.
+/// Цикл окна для проекта сценария `h` с его поддельной системой, у которой часы стоят. Файл `name`
+/// открыт.
 fn fake_system_project(h: &Harness, name: &str) -> LoopFixture {
-    let (wake, woken) = wake();
+    let (wake, wake_receiver) = wake_channel();
     let mut project = LoopFixture {
-        cycle: WindowLoop::new(h.system.clone(), h.path(""), view(), wake),
-        woken,
-        home: TempDir::new("edge-faked"),
+        window_loop: WindowLoop::new(h.system.clone(), h.path(""), window_view(), wake),
+        wake_receiver,
+        temp_dir: TempDir::new("edge-faked"),
     };
     let (path, how) = (h.path(name), OpenParams::default());
-    project.cycle.exec.send(TextsMsg::Open {
+    project.window_loop.exec.send(TextsMsg::Open {
         path: path.clone(),
         at: None,
         how: OpenParams { show: true, ..how },
     });
-    project.until("файл открыт", |exec| {
+    project.wait_until("файл открыт", |exec| {
         exec.read::<Text>(&path).is_some()
     });
 
@@ -154,30 +154,30 @@ fn fake_system_project(h: &Harness, name: &str) -> LoopFixture {
 
 impl LoopFixture {
     fn path(&self, name: &str) -> PathBuf {
-        self.home.join("p").join(name)
+        self.temp_dir.join("p").join(name)
     }
 
     /// Один оборот цикла окна; спит не дольше `limit`.
     fn turn(&mut self, limit: Duration) -> WindowRequests {
-        let asks = self.cycle.prepare_sleep();
-        if asks.redraw {
-            self.cycle.frame();
+        let requests = self.window_loop.prepare_sleep();
+        if requests.redraw {
+            self.window_loop.frame();
         }
-        let until = asks.sleep_until.map(|at| at - Instant::now());
-        let sleep = until.map_or(limit, |until| until.min(limit));
-        if self.woken.recv_timeout(sleep).is_ok() {
-            self.cycle.receive_background();
+        let time_left = requests.sleep_until.map(|at| at - Instant::now());
+        let sleep_time = time_left.map_or(limit, |time_left| time_left.min(limit));
+        if self.wake_receiver.recv_timeout(sleep_time).is_ok() {
+            self.window_loop.receive_background();
         }
 
-        asks
+        requests
     }
 
-    fn until(&mut self, what: &str, done: impl Fn(&Exec) -> bool) {
+    fn wait_until(&mut self, what: &str, is_done: impl Fn(&Exec) -> bool) {
         let mut start = Instant::now();
-        while !done(&self.cycle.exec) {
-            // Запись ждёт диска столько, сколько он занят другими.
+        while !is_done(&self.window_loop.exec) {
+            // Пока идёт запись, отсчёт начинается заново: диск бывает занят другими.
             if self
-                .cycle
+                .window_loop
                 .exec
                 .views()
                 .ids::<PendingWrite>()
@@ -186,51 +186,51 @@ impl LoopFixture {
             {
                 start = Instant::now();
             }
-            assert!(start.elapsed() < LIMIT, "не дождались: {what}");
+            assert!(start.elapsed() < MAX_WAIT_TIME, "не дождались: {what}");
             self.turn(Duration::from_secs(1));
         }
     }
 
-    /// То же, но окно спит до своего срока или пока не разбудят: итог, о котором не разбудили, не
-    /// приходит.
-    fn until_woken(&mut self, what: &str, done: impl Fn(&Exec) -> bool) {
+    /// То же, но окно спит до своего срока или пока его не разбудят. Если об итоге не сообщили,
+    /// окно его не дождётся.
+    fn wait_until_woken(&mut self, what: &str, is_done: impl Fn(&Exec) -> bool) {
         let start = Instant::now();
-        while !done(&self.cycle.exec) {
-            let left = LIMIT.checked_sub(start.elapsed());
-            self.turn(left.unwrap_or_else(|| panic!("не разбудили: {what}")));
+        while !is_done(&self.window_loop.exec) {
+            let time_left = MAX_WAIT_TIME.checked_sub(start.elapsed());
+            self.turn(time_left.unwrap_or_else(|| panic!("не разбудили: {what}")));
         }
     }
 
-    /// Обороты за время `time`: сколько их и просили ли кадр.
+    /// Крутит цикл время `time`. Возвращает, сколько было оборотов и просили ли они кадр.
     fn turns(&mut self, time: Duration) -> (usize, bool) {
-        let (start, mut count, mut redraw) = (Instant::now(), 0, false);
-        while let Some(left) = time.checked_sub(start.elapsed()) {
-            redraw |= self.turn(left).redraw;
-            count += 1;
+        let (start, mut turn_count, mut has_redraw) = (Instant::now(), 0, false);
+        while let Some(time_left) = time.checked_sub(start.elapsed()) {
+            has_redraw |= self.turn(time_left).redraw;
+            turn_count += 1;
         }
 
-        (count, redraw)
+        (turn_count, has_redraw)
     }
 
-    /// Всё начатое кончилось.
+    /// Ждёт, пока кончится всё начатое.
     fn wait_until_idle(&mut self) {
         let start = Instant::now();
         while self.turns(Duration::from_millis(300)) != (1, false) {
-            assert!(start.elapsed() < LIMIT, "не стихает");
+            assert!(start.elapsed() < MAX_WAIT_TIME, "не стихает");
         }
     }
 
-    fn until_text(&mut self, name: &str, text: &str) {
+    fn wait_for_text(&mut self, name: &str, text: &str) {
         let path = self.path(name);
-        self.until(text, |exec| read(exec, &path).as_deref() == Some(text));
+        self.wait_until(text, |exec| text_of(exec, &path).as_deref() == Some(text));
     }
 
-    fn until_saved(&mut self, name: &str) {
+    fn wait_for_save(&mut self, name: &str) {
         let path = self.path(name);
-        self.until("файл записан", |exec| {
-            let writing = exec.read::<PendingWrite>(&path).is_some();
+        self.wait_until("файл записан", |exec| {
+            let is_writing = exec.read::<PendingWrite>(&path).is_some();
 
-            !writing && !exec.read::<Text>(&path).unwrap().dirty
+            !is_writing && !exec.read::<Text>(&path).unwrap().dirty
         });
     }
 
@@ -239,41 +239,41 @@ impl LoopFixture {
     }
 
     fn key(&mut self, shortcut: &str) {
-        self.cycle.key(&press::pressed(shortcut));
+        self.window_loop.key(&press::pressed(shortcut));
     }
 
     fn type_in(&mut self, text: &str) {
-        self.cycle.key(&press::text(text));
+        self.window_loop.key(&press::text(text));
     }
 
     fn event(&mut self, event: WindowEvent) {
-        self.cycle.event(&event, false);
+        self.window_loop.event(&event, false);
     }
 
     fn window(&self) -> WindowView {
-        *self.cycle.exec.read::<Window>(&()).unwrap()
+        *self.window_loop.exec.read::<Window>(&()).unwrap()
     }
 
-    /// Указатель - в точку ряда `row` и символа `cell` текста `name`.
+    /// Ставит указатель на символ `cell` ряда `row` текста `name`.
     fn point(&mut self, name: &str, row: usize, cell: usize) {
         let area = text_area(self.path(name));
-        let at = spot(&self.cycle.exec, &area, row, cell);
-        self.event(moved(at.x, at.y));
+        let at = cell_point(&self.window_loop.exec, &area, row, cell);
+        self.event(pointer_moved(at.x, at.y));
     }
 }
 
-fn read(exec: &Exec, path: &PathBuf) -> Option<String> {
+fn text_of(exec: &Exec, path: &PathBuf) -> Option<String> {
     Some(exec.read::<Text>(path)?.snapshot.text())
 }
 
-fn moved(x: f64, y: f64) -> WindowEvent {
+fn pointer_moved(x: f64, y: f64) -> WindowEvent {
     WindowEvent::CursorMoved {
         device_id: DeviceId::dummy(),
         position: PhysicalPosition::new(x, y),
     }
 }
 
-fn pressed(button: MouseButton) -> WindowEvent {
+fn button_pressed(button: MouseButton) -> WindowEvent {
     WindowEvent::MouseInput {
         device_id: DeviceId::dummy(),
         state: ElementState::Pressed,
@@ -281,7 +281,7 @@ fn pressed(button: MouseButton) -> WindowEvent {
     }
 }
 
-fn wheel(delta: MouseScrollDelta, phase: TouchPhase) -> WindowEvent {
+fn wheel_turned(delta: MouseScrollDelta, phase: TouchPhase) -> WindowEvent {
     WindowEvent::MouseWheel {
         device_id: DeviceId::dummy(),
         delta,
@@ -298,15 +298,16 @@ fn file_is_edited_saved_and_reread_after_a_foreign_change() {
     let mut project = real_system_project("edge-save", ("a.txt", "раз"));
     project.type_in("!");
     project.key("Ctrl+S");
-    project.until_saved("a.txt");
+    project.wait_for_save("a.txt");
     assert_eq!(project.on_disk("a.txt"), "!раз");
-    assert_eq!(fs::read_dir(project.home.join("p")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(project.temp_dir.join("p")).unwrap().count(), 1);
     fs::write(project.path("a.txt"), "чужое, подлиннее").unwrap();
-    project.until_text("a.txt", "чужое, подлиннее");
+    project.wait_for_text("a.txt", "чужое, подлиннее");
 }
 
-/// Проект `p` в каталоге `home` - чужой репозиторий с правленым `a.rs`: `core.fsmonitor`, фильтр и
-/// `textconv` из его `.git/config` запускают программу, которая оставляет файл-метку.
+/// Проект `p` в каталоге `home` становится чужим репозиторием с изменённым `a.rs`. Настройки
+/// `core.fsmonitor`, фильтра и `textconv` в его `.git/config` запускают программу, которая создаёт
+/// файл-метку.
 fn make_hostile_repository(home: &Path) {
     let root = home.join("p");
     let program = home.join("program");
@@ -318,13 +319,13 @@ fn make_hostile_repository(home: &Path) {
     .unwrap();
     set_mode(&program, 0o755).unwrap();
     let git = |arguments: &[&str]| {
-        let done = std::process::Command::new("git")
+        let output = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(arguments)
             .current_dir(&root)
             .output()
             .expect("git");
-        assert!(done.status.success(), "{arguments:?}: {done:?}");
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
     };
     git(&["init", "-q"]);
     fs::write(root.join(".gitattributes"), "* filter=f diff=d\n").unwrap();
@@ -337,12 +338,12 @@ fn make_hostile_repository(home: &Path) {
     }
 }
 
-/// Открытие чужого проекта и свои проверки - по изменённому и по всему проекту - не запускают
-/// программ из его `.git/config`.
+/// Чужой проект открывается, а проверки идут по изменённому или по всему проекту, но программы из
+/// его `.git/config` не запускаются.
 #[test]
 fn programs_of_a_foreign_git_config_are_not_run() {
     for whole_project in [false, true] {
-        let mut project = opened(
+        let mut project = open_project(
             "edge-hostile",
             ("a.rs", "// раз\n"),
             |_| {
@@ -364,12 +365,12 @@ fn programs_of_a_foreign_git_config_are_not_run() {
             },
         );
         let path = project.path("a.rs");
-        project.until("проверка прошла", |exec| {
-            let found = exec.read::<CheckProblems>(&path);
+        project.wait_until("проверка прошла", |exec| {
+            let problems = exec.read::<CheckProblems>(&path);
 
-            found.is_some_and(|found| !found.is_empty())
+            problems.is_some_and(|problems| !problems.is_empty())
         });
-        project.until("цвета файлов получены", |exec| {
+        project.wait_until("цвета файлов получены", |exec| {
             let decorations = exec.views().ids::<FileDecorations>();
 
             decorations.into_iter().any(|id| {
@@ -378,26 +379,26 @@ fn programs_of_a_foreign_git_config_are_not_run() {
             })
         });
         project.wait_until_idle();
-        assert!(!project.home.join("marker").exists());
+        assert!(!project.temp_dir.join("marker").exists());
     }
 }
 
 #[test]
 fn recreated_project_directory_is_still_watched() {
     let mut project = real_system_project("edge-again", ("a.txt", "раз"));
-    let root = project.home.join("p");
-    for turn in ["стёрт и создан", "унесён и создан"] {
-        match turn {
+    let root = project.temp_dir.join("p");
+    for change in ["стёрт и создан", "унесён и создан"] {
+        match change {
             "стёрт и создан" => fs::remove_dir_all(&root).unwrap(),
-            _ => fs::rename(&root, project.home.join("q")).unwrap(),
+            _ => fs::rename(&root, project.temp_dir.join("q")).unwrap(),
         }
         project.turns(Duration::from_millis(200));
         fs::create_dir(&root).unwrap();
         project.turns(Duration::from_millis(200));
         for text in ["первый ", "второй, другой длины "] {
-            let text = format!("{text}{turn}");
+            let text = format!("{text}{change}");
             fs::write(project.path("a.txt"), &text).unwrap();
-            project.until_text("a.txt", &text);
+            project.wait_for_text("a.txt", &text);
         }
     }
 }
@@ -405,7 +406,7 @@ fn recreated_project_directory_is_still_watched() {
 #[test]
 fn directory_recreated_with_its_parents_is_still_watched() {
     let mut project = real_system_project("edge-deep", ("a.txt", "раз"));
-    let (home, root) = (project.home.to_owned(), project.home.join("p"));
+    let (home, root) = (project.temp_dir.to_owned(), project.temp_dir.join("p"));
     fs::remove_dir_all(&home).unwrap();
     project.turns(Duration::from_millis(200));
     fs::create_dir(&home).unwrap();
@@ -413,38 +414,38 @@ fn directory_recreated_with_its_parents_is_still_watched() {
     fs::create_dir(&root).unwrap();
     project.turns(Duration::from_millis(200));
     fs::write(project.path("a.txt"), "снова здесь").unwrap();
-    project.until_text("a.txt", "снова здесь");
+    project.wait_for_text("a.txt", "снова здесь");
 }
 
 #[test]
 fn neighbours_of_the_project_wake_nobody() {
     let mut project = real_system_project("edge-calm", ("a.txt", "раз"));
     project.wait_until_idle();
-    fs::write(project.home.join("чужой"), "").unwrap();
+    fs::write(project.temp_dir.join("чужой"), "").unwrap();
     assert_eq!(project.turns(Duration::from_millis(300)), (1, false));
 }
 
-/// Система и цикл с файлом `sub/a.txt`, сменившимся молча: записан он через другое своё имя, в
-/// каталоге, за которым не следят.
+/// Система и цикл, в котором файл `sub/a.txt` изменился молча: его записали под другим именем, из
+/// каталога, за которым не следят.
 fn project_with_unwatched_change(name: &str) -> (LoopFixture, Arc<RealSystem>) {
-    let mut kept = None;
-    let project = opened(
+    let mut created_system = None;
+    let project = open_project(
         name,
         ("sub/a.txt", "раз"),
         |_| settings_without_languages(),
         |state, wake| {
             let system = Arc::new(RealSystem::new(Some(state), wake));
-            kept = Some(system.clone());
+            created_system = Some(system.clone());
 
             system
         },
     );
-    let other = project.path("другой");
-    fs::create_dir(&other).unwrap();
-    fs::hard_link(project.path("sub/a.txt"), other.join("a")).unwrap();
-    fs::write(other.join("a"), "чужое, подлиннее").unwrap();
+    let other_dir = project.path("другой");
+    fs::create_dir(&other_dir).unwrap();
+    fs::hard_link(project.path("sub/a.txt"), other_dir.join("a")).unwrap();
+    fs::write(other_dir.join("a"), "чужое, подлиннее").unwrap();
 
-    (project, kept.unwrap())
+    (project, created_system.unwrap())
 }
 
 #[test]
@@ -452,9 +453,12 @@ fn lost_events_check_every_text() {
     let (mut project, system) = project_with_unwatched_change("edge-lost");
     project.wait_until_idle();
     let path = project.path("sub/a.txt");
-    assert_eq!(read(&project.cycle.exec, &path).as_deref(), Some("раз"));
+    assert_eq!(
+        text_of(&project.window_loop.exec, &path).as_deref(),
+        Some("раз")
+    );
     system.report_lost_events();
-    project.until_text("sub/a.txt", "чужое, подлиннее");
+    project.wait_for_text("sub/a.txt", "чужое, подлиннее");
 }
 
 #[test]
@@ -462,31 +466,34 @@ fn focused_window_checks_every_text() {
     let (mut project, _) = project_with_unwatched_change("edge-focus");
     project.wait_until_idle();
     project.event(WindowEvent::Focused(true));
-    project.until_text("sub/a.txt", "чужое, подлиннее");
+    project.wait_for_text("sub/a.txt", "чужое, подлиннее");
 }
 
 #[test]
 fn closed_directory_is_not_a_deleted_file() {
     let mut project = real_system_project("edge-closed", ("a.txt", "раз"));
-    let root = project.home.join("p");
+    let root = project.temp_dir.join("p");
     set_mode(&root, 0).unwrap();
     project.event(WindowEvent::Focused(true));
     project.type_in("!");
     project.key("Ctrl+S");
     project.turns(Duration::from_millis(300));
-    let (exec, path) = (&project.cycle.exec, project.path("a.txt"));
-    let asked = exec.views().ids::<FileQuestion>().count();
+    let (exec, path) = (&project.window_loop.exec, project.path("a.txt"));
+    let question_count = exec.views().ids::<FileQuestion>().count();
     let text = exec.read::<Text>(&path).unwrap();
-    let (dirty, kept) = (text.dirty, text.snapshot.text());
+    let (is_dirty, shown_text) = (text.dirty, text.snapshot.text());
     set_mode(&root, 0o700).unwrap();
-    assert_eq!((asked, dirty, kept.as_str()), (0, true, "!раз"));
+    assert_eq!(
+        (question_count, is_dirty, shown_text.as_str()),
+        (0, true, "!раз")
+    );
     project.key("Ctrl+S");
-    project.until_saved("a.txt");
+    project.wait_for_save("a.txt");
     assert_eq!(project.on_disk("a.txt"), "!раз");
 }
 
-/// Файл с правами `0400`: "Отменить" оставляет его как был, "Записать поверх" пишет и оставляет
-/// ему права.
+/// Файл доступен только на чтение: "Отменить" оставляет его прежним, "Записать поверх" пишет в
+/// него, но прав не меняет.
 #[test]
 fn read_only_file_is_written_only_after_the_answer() {
     let mut project = real_system_project("edge-read-only", ("a.txt", "раз"));
@@ -500,17 +507,17 @@ fn read_only_file_is_written_only_after_the_answer() {
     let questions = |exec: &Exec| exec.views().ids::<FileQuestion>().count();
     project.type_in("!");
     project.key("Ctrl+S");
-    project.until("вопрос", |exec| questions(exec) == 1);
+    project.wait_until("вопрос", |exec| questions(exec) == 1);
     project.key("Enter");
     project.wait_until_idle();
-    assert_eq!(questions(&project.cycle.exec), 0);
+    assert_eq!(questions(&project.window_loop.exec), 0);
     assert_eq!(file_state(&project), ("раз".into(), 0o400));
-    assert!(project.cycle.exec.read::<Text>(&path).unwrap().dirty);
+    assert!(project.window_loop.exec.read::<Text>(&path).unwrap().dirty);
     project.key("Ctrl+S");
-    project.until("вопрос снова", |exec| questions(exec) == 1);
+    project.wait_until("вопрос снова", |exec| questions(exec) == 1);
     project.key("Left");
     project.key("Enter");
-    project.until_saved("a.txt");
+    project.wait_for_save("a.txt");
     assert_eq!(file_state(&project), ("!раз".into(), 0o400));
 }
 
@@ -518,18 +525,18 @@ fn read_only_file_is_written_only_after_the_answer() {
 fn panicked_queue_thread_fails_its_work_only() {
     let h = Harness::new(&[("a.txt", "раз")], false);
     let (mut project, path) = (fake_system_project(&h, "a.txt"), h.path("a.txt"));
-    let written = |exec: &Exec| exec.read::<PendingWrite>(&path).is_none();
-    // Запись такого символа у поддельной системы не удаётся.
+    let is_written = |exec: &Exec| exec.read::<PendingWrite>(&path).is_none();
+    // Поддельная система паникует, когда пишет текст с таким символом.
     project.type_in("§");
     project.key("Ctrl+S");
-    assert!(!written(&project.cycle.exec));
-    project.until("отказ", written);
-    assert!(project.cycle.exec.read::<Text>(&path).unwrap().dirty);
+    assert!(!is_written(&project.window_loop.exec));
+    project.wait_until("отказ", is_written);
+    assert!(project.window_loop.exec.read::<Text>(&path).unwrap().dirty);
     project.key("Backspace");
     project.type_in("!");
     project.key("Ctrl+S");
-    project.until("запись", written);
-    assert!(!project.cycle.exec.read::<Text>(&path).unwrap().dirty);
+    project.wait_until("запись", is_written);
+    assert!(!project.window_loop.exec.read::<Text>(&path).unwrap().dirty);
 }
 
 #[test]
@@ -540,31 +547,33 @@ fn window_closes_after_the_started_write() {
     project.key("Ctrl+S");
     project.event(WindowEvent::CloseRequested);
     assert!(!project.turn(Duration::ZERO).exit);
-    project.until("выход", Exec::should_close);
+    project.wait_until("выход", Exec::should_close);
     assert!(project.turn(Duration::ZERO).exit);
-    assert!(!project.cycle.exec.has_crashed());
-    let project = ended(project);
+    assert!(!project.window_loop.exec.has_crashed());
+    let project = shut_down(project);
     assert_eq!(project.on_disk("a.txt"), "!раз");
 }
 
-/// Цикл кончился за `LIMIT`; не кончился - он ждёт работ, которых никто не кончит.
-fn ended(project: LoopFixture) -> LoopFixture {
-    let (done, end) = mpsc::channel();
+/// Завершает цикл и проверяет, что это заняло не больше `MAX_WAIT_TIME`: иначе он ждёт работ,
+/// которые никто не кончит.
+fn shut_down(project: LoopFixture) -> LoopFixture {
+    let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut project = project;
-        project.cycle.shut_down();
-        let _ = done.send(project);
+        project.window_loop.shut_down();
+        let _ = sender.send(project);
     });
 
-    end.recv_timeout(LIMIT)
+    receiver
+        .recv_timeout(MAX_WAIT_TIME)
         .expect("цикл не кончился: ждёт работ, о конце которых исполнителю не сказано")
 }
 
-fn rescued(project: &LoopFixture) -> Vec<String> {
-    let name = pepe_lib::session::projects::session_name(&project.home.join("p"));
-    let found = rescue_files::read(&project.home.join("state/recovery").join(name));
+fn rescued_texts(project: &LoopFixture) -> Vec<String> {
+    let name = pepe_lib::session::projects::session_name(&project.temp_dir.join("p"));
+    let files = rescue_files::read(&project.temp_dir.join("state/recovery").join(name));
 
-    found.into_iter().map(|file| file.text).collect()
+    files.into_iter().map(|file| file.text).collect()
 }
 
 #[test]
@@ -573,9 +582,9 @@ fn lost_window_waits_for_the_write_and_rescues_the_rest() {
     project.type_in("!");
     project.key("Ctrl+S");
     project.type_in("?");
-    let project = ended(project);
+    let project = shut_down(project);
     assert_eq!(project.on_disk("a.txt"), "!раз");
-    assert_eq!(rescued(&project), ["!?раз"]);
+    assert_eq!(rescued_texts(&project), ["!?раз"]);
 }
 
 #[test]
@@ -583,32 +592,39 @@ fn third_panic_outside_components_closes_the_window() {
     let h = Harness::new(&[("a.txt", "раз")], false);
     let mut project = fake_system_project(&h, "a.txt");
     project.type_in("!");
-    project.cycle.exec.handle_internal_panic();
+    project.window_loop.exec.handle_internal_panic();
     assert_eq!(h.rescued("a.txt").as_deref(), Some("!раз"));
-    project.cycle.exec.handle_internal_panic();
+    project.window_loop.exec.handle_internal_panic();
     assert!(!project.turn(Duration::ZERO).exit);
-    project.cycle.exec.handle_internal_panic();
-    assert!(project.cycle.exec.has_crashed());
+    project.window_loop.exec.handle_internal_panic();
+    assert!(project.window_loop.exec.has_crashed());
     // Начатая запись сеанса доходит до конца и после паники.
-    project.until("выход", Exec::should_close);
+    project.wait_until("выход", Exec::should_close);
     assert!(project.turn(Duration::ZERO).exit);
 }
 
-/// Движения указателя, пришедшие между кадрами, исполнитель видит одним, последним; нажатие,
-/// отпускание и клавиша идут после движения, которое было до них.
+/// Из движений указателя между двумя кадрами исполнитель видит только последнее. Нажатие,
+/// отпускание и клавиша приходят после движений, которые были до них.
 #[test]
 fn pointer_moves_between_frames_are_one_step_to_the_last_point() {
     let h = Harness::new(&[("a.txt", &lines())], false);
     let mut project = fake_system_project(&h, "a.txt");
-    let at = |row, cell| spot(&project.cycle.exec, &text_area(h.path("a.txt")), row, cell);
-    let (from, near, far) = (at(1, 0), at(1, 3), at(2, 4));
-    let release = WindowEvent::MouseInput {
+    let point_of = |row, cell| {
+        cell_point(
+            &project.window_loop.exec,
+            &text_area(h.path("a.txt")),
+            row,
+            cell,
+        )
+    };
+    let (start, near, far) = (point_of(1, 0), point_of(1, 3), point_of(2, 4));
+    let button_released = WindowEvent::MouseInput {
         device_id: DeviceId::dummy(),
         state: ElementState::Released,
         button: MouseButton::Left,
     };
-    let take = |project: &mut LoopFixture| {
-        let inputs = std::mem::take(&mut project.cycle.exec.counts.inputs);
+    let take_inputs = |project: &mut LoopFixture| {
+        let inputs = std::mem::take(&mut project.window_loop.exec.counts.inputs);
 
         inputs
             .into_iter()
@@ -621,82 +637,88 @@ fn pointer_moves_between_frames_are_one_step_to_the_last_point() {
             })
             .collect::<Vec<_>>()
     };
-    take(&mut project);
-    project.event(moved(near.x, near.y));
-    project.event(moved(from.x, from.y));
-    project.event(pressed(MouseButton::Left));
-    assert_eq!(take(&mut project), [("нажат", from)]);
+    take_inputs(&mut project);
+    project.event(pointer_moved(near.x, near.y));
+    project.event(pointer_moved(start.x, start.y));
+    project.event(button_pressed(MouseButton::Left));
+    assert_eq!(take_inputs(&mut project), [("нажат", start)]);
 
-    let drag = |project: &mut LoopFixture| {
-        for to in [near, from, far] {
-            project.event(moved(to.x, to.y));
+    let move_thrice = |project: &mut LoopFixture| {
+        for point in [near, start, far] {
+            project.event(pointer_moved(point.x, point.y));
         }
-        assert_eq!(take(project), [], "до кадра и сна движений нет");
+        assert_eq!(take_inputs(project), [], "до кадра и сна движений нет");
     };
-    drag(&mut project);
-    project.cycle.frame();
-    assert_eq!(take(&mut project), [("тянут", far)]);
-    assert!(!project.cycle.prepare_sleep().redraw, "кадр уже с ним");
-    drag(&mut project);
-    project.cycle.prepare_sleep();
-    assert_eq!(take(&mut project), [("тянут", far)]);
-    project.event(moved(near.x, near.y));
-    assert!(project.cycle.prepare_sleep().redraw);
-    assert_eq!(take(&mut project), [("тянут", near)]);
+    move_thrice(&mut project);
+    project.window_loop.frame();
+    assert_eq!(take_inputs(&mut project), [("тянут", far)]);
+    assert!(
+        !project.window_loop.prepare_sleep().redraw,
+        "кадр уже с ним"
+    );
+    move_thrice(&mut project);
+    project.window_loop.prepare_sleep();
+    assert_eq!(take_inputs(&mut project), [("тянут", far)]);
+    project.event(pointer_moved(near.x, near.y));
+    assert!(project.window_loop.prepare_sleep().redraw);
+    assert_eq!(take_inputs(&mut project), [("тянут", near)]);
 
-    drag(&mut project);
-    project.event(release);
-    assert_eq!(take(&mut project), [("тянут", far), ("отпущен", far)]);
+    move_thrice(&mut project);
+    project.event(button_released);
+    assert_eq!(
+        take_inputs(&mut project),
+        [("тянут", far), ("отпущен", far)]
+    );
 
     // Нажатие в то же место - не второе подряд.
     h.advance_clock(Duration::from_secs(1));
-    project.event(moved(from.x, from.y));
-    project.event(pressed(MouseButton::Left));
-    assert_eq!(take(&mut project), [("нажат", from)]);
-    drag(&mut project);
+    project.event(pointer_moved(start.x, start.y));
+    project.event(button_pressed(MouseButton::Left));
+    assert_eq!(take_inputs(&mut project), [("нажат", start)]);
+    move_thrice(&mut project);
     project.type_in("x");
-    let typed = ("набор", Point::default());
-    assert_eq!(take(&mut project), [("тянут", far), typed]);
+    let typed_text = ("набор", Point::default());
+    assert_eq!(take_inputs(&mut project), [("тянут", far), typed_text]);
 }
 
 #[test]
 fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     let h = Harness::new(&[("a.txt", &lines())], false);
     let mut project = fake_system_project(&h, "a.txt");
-    // Чтение каталога проекта, начатое вместе с чтением файла, могло ещё не дойти.
-    project.until("начатое кончено", |exec| {
+    // Чтение каталога проекта начинается вместе с чтением файла и могло ещё не кончиться.
+    project.wait_until("начатое кончено", |exec| {
         crate::status::view::current_indicator(&exec.views()).is_none()
     });
-    project.cycle.frame();
-    let asks = project.cycle.prepare_sleep();
-    assert_eq!((asks.sleep_until, asks.redraw), (None, false));
-    let at = spot(&project.cycle.exec, &text_area(h.path("a.txt")), 3, 3);
-    project.event(moved(at.x, at.y));
-    project.event(wheel(
+    project.window_loop.frame();
+    let requests = project.window_loop.prepare_sleep();
+    assert_eq!((requests.sleep_until, requests.redraw), (None, false));
+    let at = cell_point(&project.window_loop.exec, &text_area(h.path("a.txt")), 3, 3);
+    project.event(pointer_moved(at.x, at.y));
+    project.event(wheel_turned(
         MouseScrollDelta::LineDelta(0.0, -3.0),
         TouchPhase::Moved,
     ));
-    // Кадр - к своему времени, а не к последнему пробуждению.
-    assert!(project.cycle.prepare_sleep().redraw);
-    let (before, step) = (project.cycle.exec.now(), Duration::from_millis(5));
+    // Кадр рисуется ко времени кадра, а не ко времени последнего пробуждения.
+    assert!(project.window_loop.prepare_sleep().redraw);
+    let (time_before, step) = (project.window_loop.exec.now(), Duration::from_millis(5));
     h.advance_clock(step);
-    project.cycle.frame();
-    assert_eq!(project.cycle.exec.now(), before + step);
-    // Кадров композитор не даёт: плавная прокрутка будит не чаще своего шага.
+    project.window_loop.frame();
+    assert_eq!(project.window_loop.exec.now(), time_before + step);
+    // Окно не показывает кадров: плавная прокрутка будит его не чаще своего шага.
     for _ in 0..3 {
-        let asks = project.cycle.prepare_sleep();
-        assert!(asks.redraw);
+        let requests = project.window_loop.prepare_sleep();
+        assert!(requests.redraw);
         assert_eq!(
-            asks.sleep_until,
-            Some(project.cycle.exec.now() + MIN_WAKE_INTERVAL)
+            requests.sleep_until,
+            Some(project.window_loop.exec.now() + MIN_WAKE_INTERVAL)
         );
         h.advance_clock(MIN_WAKE_INTERVAL);
     }
     h.advance_clock(Duration::from_secs(5));
-    project.cycle.prepare_sleep();
-    project.cycle.frame();
-    let asks = project.cycle.prepare_sleep();
-    assert_eq!((asks.sleep_until, asks.redraw), (None, false));
+    project.window_loop.prepare_sleep();
+    project.window_loop.frame();
+    let requests = project.window_loop.prepare_sleep();
+    assert_eq!((requests.sleep_until, requests.redraw), (None, false));
 }
 
 #[test]
@@ -705,32 +727,32 @@ fn frame_is_asked_when_the_drawn_is_removed() {
     project.wait_until_idle();
     project.key("Ctrl+W");
     let path = project.path("a.txt");
-    assert!(project.cycle.exec.read::<Text>(&path).is_none());
-    assert!(project.cycle.prepare_sleep().redraw);
-    project.cycle.frame();
-    assert!(!project.cycle.prepare_sleep().redraw);
+    assert!(project.window_loop.exec.read::<Text>(&path).is_none());
+    assert!(project.window_loop.prepare_sleep().redraw);
+    project.window_loop.frame();
+    assert!(!project.window_loop.prepare_sleep().redraw);
 }
 
 #[test]
 fn window_events_become_the_window_view() {
     let mut project = real_system_project("edge-view", ("a.txt", "раз"));
     let size = PhysicalSize::new(1000, 500);
-    project.cycle.event(&WindowEvent::Resized(size), true);
-    let wide = WindowView {
+    project.window_loop.event(&WindowEvent::Resized(size), true);
+    let maximized = WindowView {
         width: 1000.0,
         height: 500.0,
         maximized: true,
-        ..view()
+        ..window_view()
     };
-    assert_eq!(project.window(), wide);
+    assert_eq!(project.window(), maximized);
     project.event(WindowEvent::Focused(true));
-    let focused = WindowView {
+    let focused_view = WindowView {
         focused: true,
-        ..wide
+        ..maximized
     };
-    assert_eq!(project.window(), focused);
+    assert_eq!(project.window(), focused_view);
     project.event(WindowEvent::Focused(false));
-    assert_eq!(project.window(), wide);
+    assert_eq!(project.window(), maximized);
 }
 
 #[test]
@@ -739,31 +761,45 @@ fn pointer_events_reach_the_text() {
     project.wait_until_idle();
     project.point("a.txt", 2, 3);
     assert_eq!(
-        project.cycle.prepare_sleep().cursor_icon,
+        project.window_loop.prepare_sleep().cursor_icon,
         Some(CursorIcon::Text)
     );
     assert_eq!(
-        project.cycle.prepare_sleep().cursor_icon,
+        project.window_loop.prepare_sleep().cursor_icon,
         None,
         "вид курсора тот же"
     );
-    project.event(pressed(MouseButton::Middle));
+    project.event(button_pressed(MouseButton::Middle));
     let path = project.path("a.txt");
-    let caret = |project: &LoopFixture| project.cycle.exec.read::<Caret>(&path).unwrap().position;
+    let caret = |project: &LoopFixture| {
+        project
+            .window_loop
+            .exec
+            .read::<Caret>(&path)
+            .unwrap()
+            .position
+    };
     assert_eq!(caret(&project).line, 0);
-    project.event(pressed(MouseButton::Left));
+    project.event(button_pressed(MouseButton::Left));
     assert_eq!((caret(&project).line, caret(&project).column), (2, 3));
 
-    let top = |project: &LoopFixture| project.cycle.exec.read::<Viewport>(&path).unwrap().top;
-    project.event(wheel(
+    let top = |project: &LoopFixture| {
+        project
+            .window_loop
+            .exec
+            .read::<Viewport>(&path)
+            .unwrap()
+            .top
+    };
+    project.event(wheel_turned(
         MouseScrollDelta::LineDelta(0.0, -1.0),
         TouchPhase::Moved,
     ));
     project.wait_until_idle();
     assert_eq!(top(&project), 3.0);
-    let line = project.cycle.exec.views().style().line() as f64;
+    let line = project.window_loop.exec.views().style().line() as f64;
     let pixels = PhysicalPosition::new(0.0, line * 2.0);
-    project.event(wheel(
+    project.event(wheel_turned(
         MouseScrollDelta::PixelDelta(pixels),
         TouchPhase::Moved,
     ));
@@ -774,7 +810,7 @@ fn pointer_events_reach_the_text() {
         device_id: DeviceId::dummy(),
     });
     assert_eq!(
-        project.cycle.prepare_sleep().cursor_icon,
+        project.window_loop.prepare_sleep().cursor_icon,
         Some(CursorIcon::Default)
     );
 }
@@ -783,202 +819,215 @@ fn pointer_events_reach_the_text() {
 fn keys_act_in_any_layout_and_type_only_plain_text() {
     let mut project = real_system_project("edge-keys", ("a.txt", ""));
     let path = project.path("a.txt");
-    let text = |project: &LoopFixture| read(&project.cycle.exec, &path).unwrap();
+    let text = |project: &LoopFixture| text_of(&project.window_loop.exec, &path).unwrap();
     for letter in ["я", " ", "é"] {
         project.type_in(letter);
     }
     assert_eq!(text(&project), "я é");
-    project.cycle.key(&press::pressed_ru("Ctrl+Я"));
+    project.window_loop.key(&press::pressed_ru("Ctrl+Я"));
     assert_ne!(text(&project), "я é", "отмена");
     let before = text(&project);
 
-    let held = |mods: ModifiersState| WindowEvent::ModifiersChanged(mods.into());
-    project.event(held(ModifiersState::SUPER));
+    let modifiers_changed = |mods: ModifiersState| WindowEvent::ModifiersChanged(mods.into());
+    project.event(modifiers_changed(ModifiersState::SUPER));
     assert!(
-        project.cycle.exec.views().are_modifiers_held(Mods::SUPER),
+        project
+            .window_loop
+            .exec
+            .views()
+            .are_modifiers_held(Mods::SUPER),
         "зажатое - исполнителю"
     );
-    let typed = |project: &LoopFixture, text: &str| {
-        let mut pressed: KeyPress = press::text(text);
-        pressed.mods = project.cycle.mods();
+    let key_press = |project: &LoopFixture, text: &str| {
+        let mut press: KeyPress = press::text(text);
+        press.mods = project.window_loop.mods();
 
-        pressed
+        press
     };
-    project.cycle.key(&typed(&project, "x"));
+    project.window_loop.key(&key_press(&project, "x"));
     assert_eq!(text(&project), before, "с Super не набирают");
-    project.event(held(ModifiersState::empty()));
-    project.cycle.key(&typed(&project, "\u{7}"));
+    project.event(modifiers_changed(ModifiersState::empty()));
+    project.window_loop.key(&key_press(&project, "\u{7}"));
     assert_eq!(text(&project), before, "управляющий знак");
-    project.cycle.key(&typed(&project, "x"));
+    project.window_loop.key(&key_press(&project, "x"));
     assert_ne!(text(&project), before);
 }
 
-/// Настройки, в которых сервер Python - `SERVER` рядом с проектом.
-fn python(project: &LoopFixture) -> Box<Settings> {
-    let file = project.home.join("server.py");
+/// Настройки, в которых сервер Python - скрипт `SERVER`, записанный рядом с проектом.
+fn python_settings(project: &LoopFixture) -> Box<Settings> {
+    let file = project.temp_dir.join("server.py");
     fs::write(&file, SERVER).unwrap();
-    let (mut settings, python) = (settings_without_languages(), Language::Python.module());
-    settings.languages[python] = true;
-    settings.servers[python].command = format!("python3 {}", file.display());
+    let (mut settings, module) = (settings_without_languages(), Language::Python.module());
+    settings.languages[module] = true;
+    settings.servers[module].command = format!("python3 {}", file.display());
 
     settings
 }
 
-/// Сервер языка: замечание к каждому присланному тексту, подсказка - слово "место" и место;
-/// "умри" в тексте или версия не больше прежней - конец; структура файла - только
-/// на первый вопрос. Запуски копятся в файле `starts`.
+/// Сервер языка. На каждый присланный текст отвечает замечанием, на вопрос о слове - словом "место"
+/// и самим местом, а структуру файла отдаёт только на первый вопрос. Завершается, если в тексте
+/// есть "умри" или версия не больше прежней. Запуски записывает в файл `starts`.
 const SERVER: &str = include_str!("server.py");
 
-fn alive(pid: &str) -> bool {
+fn is_process_running(pid: &str) -> bool {
     Path::new("/proc").join(pid).join("cmdline").exists()
 }
 
 #[test]
 fn language_server_is_notified_asked_and_put_out() {
-    let mut kept = None;
-    let mut project = opened(
+    let mut created_system = None;
+    let mut project = open_project(
         "edge-server",
         ("a.py", "😀 имя"),
-        python,
+        python_settings,
         |state, wake| {
             let system = Arc::new(RealSystem::new(Some(state), wake));
-            kept = Some(system.clone());
+            created_system = Some(system.clone());
 
             system
         },
     );
     let path = project.path("a.py");
-    let python = Language::Python.module();
-    let says = |exec: &Exec, said: &str| {
+    let module = Language::Python.module();
+    let has_problem = |exec: &Exec, message: &str| {
         let problems = exec.read::<Problems>(&path);
 
-        problems.is_some_and(|it| it.iter().any(|(.., it)| it.message == said))
+        problems.is_some_and(|it| it.iter().any(|(.., it)| it.message == message))
     };
-    project.until("замечание", |exec| says(exec, "😀 имя"));
+    project.wait_until("замечание", |exec| has_problem(exec, "😀 имя"));
     assert!(
         project
-            .cycle
+            .window_loop
             .exec
-            .read::<LanguageServer>(&python)
+            .read::<LanguageServer>(&module)
             .is_some_and(|it| it.name.as_deref() == Some("server.py")),
         "готовый сервер назван"
     );
-    project.until("строение", |exec| {
-        let shape = exec.read::<Outline>(&path).map(|it| outline(&it.symbols));
+    project.wait_until("строение", |exec| {
+        let symbol_name = exec
+            .read::<Outline>(&path)
+            .map(|it| first_symbol_name(&it.symbols));
 
-        shape == Some("снаружи")
+        symbol_name == Some("снаружи")
     });
     project.type_in("я");
-    project.until("замечание к правке", |exec| {
-        says(exec, "я😀 имя")
+    project.wait_until("замечание к правке", |exec| {
+        has_problem(exec, "я😀 имя")
     });
 
-    // Место вопроса - в единицах UTF-16.
+    // Место вопроса считается в единицах UTF-16.
     project.point("a.py", 0, 5);
-    project.until("подсказка", |exec| {
+    project.wait_until("подсказка", |exec| {
         let hint = exec.read::<Hover>(&());
 
         hint.is_some_and(|hint| hint.text.contains("место 0:"))
     });
-    let hint = format!("{:?}", project.cycle.exec.read::<Hover>(&()));
+    let hint = format!("{:?}", project.window_loop.exec.read::<Hover>(&()));
     assert!(
         !hint.contains("место 0:2") && !hint.contains("место 0:3"),
         "{hint}"
     );
 
     // Замечание к другой версии пришло раньше подсказки.
-    assert!(says(&project.cycle.exec, "я😀 имя"));
+    assert!(has_problem(&project.window_loop.exec, "я😀 имя"));
 
     let starts = project.on_disk("starts");
     let pid = starts.trim();
-    assert!(alive(pid), "{starts:?}");
-    kept.unwrap().close();
+    assert!(is_process_running(pid), "{starts:?}");
+    created_system.unwrap().close();
     let start = Instant::now();
-    while alive(pid) {
-        assert!(start.elapsed() < LIMIT, "сервер пережил редактор");
+    while is_process_running(pid) {
+        assert!(start.elapsed() < MAX_WAIT_TIME, "сервер пережил редактор");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-/// Ответ сервера приходит, когда всё остальное стихло: спящее окно будит он сам.
+/// Ответ сервера приходит, когда всё остальное кончилось: спящее окно должен разбудить он сам.
 #[test]
 fn server_reply_wakes_the_sleeping_window() {
-    let mut project = opened("edge-reply", ("a.py", "имя"), python, |state, wake| {
-        Arc::new(RealSystem::new(Some(state), wake))
-    });
+    let mut project = open_project(
+        "edge-reply",
+        ("a.py", "имя"),
+        python_settings,
+        |state, wake| Arc::new(RealSystem::new(Some(state), wake)),
+    );
     let path = project.path("a.py");
-    project.until("строение", |exec| {
+    project.wait_until("строение", |exec| {
         exec.read::<Outline>(&path).is_some()
     });
     project.wait_until_idle();
     project.point("a.py", 0, 1);
-    project.until_woken("подсказка", |exec| {
+    project.wait_until_woken("подсказка", |exec| {
         exec.read::<Hover>(&()).is_some()
     });
 }
 
 #[test]
 fn server_dead_at_once_is_not_raised_again() {
-    let mut project = opened("edge-dead", ("a.py", "умри"), python, |state, wake| {
-        Arc::new(RealSystem::new(Some(state), wake))
-    });
+    let mut project = open_project(
+        "edge-dead",
+        ("a.py", "умри"),
+        python_settings,
+        |state, wake| Arc::new(RealSystem::new(Some(state), wake)),
+    );
     let start = Instant::now();
     while !project.path("starts").exists() {
-        assert!(start.elapsed() < LIMIT, "не запущен");
+        assert!(start.elapsed() < MAX_WAIT_TIME, "не запущен");
         project.turn(Duration::from_millis(50));
     }
-    // Конец процесса и решение, поднимать ли сервер снова, - одна обработка события.
-    project.until("подписка мёртвого снята", |exec| {
+    // Конец процесса и решение, запускать ли сервер снова, - одна обработка события.
+    project.wait_until("подписка мёртвого снята", |exec| {
         exec.subscriptions().len() < 2
     });
     assert_eq!(project.on_disk("starts").lines().count(), 1);
 }
 
-/// Настоящий процесс чата: поддельный claude выдаёт одно событие текста и выходит; ответ
-/// дописан и во вкладку, и в файл стенограммы, конец чата - в строке статуса.
+/// Настоящий процесс чата: поддельный claude выдаёт одно событие текста и завершается. Ответ
+/// попадает и во вкладку, и в файл стенограммы, а о конце чата сообщает строка статуса.
 #[test]
 fn chat_process_writes_its_transcript() {
     let home = TempDir::new("edge-chat-claude");
-    let fake = home.join("claude.sh");
+    let fake_claude = home.join("claude.sh");
     let event =
         r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"Привет"}}}"#;
-    fs::write(&fake, format!("printf '%s\\n' '{event}'\n")).unwrap();
-    let command = format!("sh {}", fake.display());
+    fs::write(&fake_claude, format!("printf '%s\\n' '{event}'\n")).unwrap();
+    let command = format!("sh {}", fake_claude.display());
     let settings = move |_: &LoopFixture| {
         let mut settings = settings_without_languages();
         settings.claude = command.clone();
         settings
     };
-    let system = |state, wake| -> Arc<dyn System> { Arc::new(RealSystem::new(Some(state), wake)) };
-    let mut project = opened("edge-chat", ("a.txt", "раз"), settings, system);
+    let make_system =
+        |state, wake| -> Arc<dyn System> { Arc::new(RealSystem::new(Some(state), wake)) };
+    let mut project = open_project("edge-chat", ("a.txt", "раз"), settings, make_system);
     project
-        .cycle
+        .window_loop
         .exec
         .send(crate::claude_chats::msg::ClaudeChatsMsg::OpenMessageLine);
-    project.until("строка сообщения", |exec| {
+    project.wait_until("строка сообщения", |exec| {
         exec.read::<crate::exec::view::Stack>(&())
             .is_some_and(|it| it.focused_area == crate::claude_chats::view::MESSAGE_LINE)
     });
     project.type_in("да");
     project.key("Enter");
     let transcript = pepe_lib::chat::transcripts_dir().unwrap().join("1.md");
-    let said = |exec: &Exec| {
+    let transcript_text = |exec: &Exec| {
         let text = exec.read::<Text>(&transcript);
 
         text.map(|it| it.snapshot.text())
     };
-    project.until("сказанное во вкладке", |exec| {
-        said(exec).is_some_and(|it| it.ends_with("Привет"))
+    project.wait_until("сказанное во вкладке", |exec| {
+        transcript_text(exec).is_some_and(|it| it.ends_with("Привет"))
     });
-    project.until("чат кончился", |exec| {
+    project.wait_until("чат кончился", |exec| {
         let notice = exec.read::<crate::status::view::Notice>(&());
-        let ended = pepe_ui::text::t(pepe_ui::text::UiText::ChatEnded);
+        let ended_text = pepe_ui::text::t(pepe_ui::text::UiText::ChatEnded);
 
         notice
             .and_then(Option::as_ref)
-            .is_some_and(|it| it.text == ended)
+            .is_some_and(|it| it.text == ended_text)
     });
     let file = fs::read_to_string(&transcript).unwrap();
-    assert_eq!(Some(file), said(&project.cycle.exec));
+    assert_eq!(Some(file), transcript_text(&project.window_loop.exec));
     let _ = fs::remove_dir_all(pepe_lib::chat::transcripts_dir().unwrap());
 }

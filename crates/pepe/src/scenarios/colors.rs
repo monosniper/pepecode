@@ -1,5 +1,5 @@
-//! Разбор: цвета и свёртки сдвигаются вслед за правками, показанное разбирается первым, куски
-//! файлов без вкладки.
+//! Подсветка: цвета и свёртки сдвигаются вслед за правкой, показанный файл разбирается первым,
+//! цвета кусков файлов приходят и без вкладки.
 
 use std::{path::Path, sync::Arc};
 
@@ -29,50 +29,51 @@ fn decorations<'a>(h: &'a Harness, name: &str) -> Option<&'a TextDecorations> {
     h.see::<Decorations>(&(ComponentId::Highlighting, h.path(name)))
 }
 
-/// Цвета строки: текст участка за участком.
+/// Куски строки, у которых есть цвет.
 fn spans(h: &Harness, name: &str, line: usize) -> Vec<String> {
     let text = h.see::<Text>(&h.path(name)).unwrap().snapshot.line(line);
-    let tints = decorations(h, name).and_then(|decor| decor.syntax_colors.clone());
-    let line = tints.map_or(Arc::from([]), |tints| Arc::clone(&tints[line]));
+    let colors = decorations(h, name).and_then(|decorations| decorations.syntax_colors.clone());
+    let line_colors = colors.map_or(Arc::from([]), |colors| Arc::clone(&colors[line]));
 
-    line.iter()
-        .map(|&(from, to, _)| text[from as usize..to as usize].to_owned())
+    line_colors
+        .iter()
+        .map(|&(start, end, _)| text[start as usize..end as usize].to_owned())
         .collect()
 }
 
 fn folds(h: &Harness, name: &str) -> Vec<(usize, usize)> {
-    decorations(h, name).map_or(Vec::new(), |decor| decor.foldable.to_vec())
+    decorations(h, name).map_or(Vec::new(), |decorations| decorations.foldable.to_vec())
 }
 
-/// Цвета всего текста `text`, разобранного отдельно.
-fn fresh(language: Language, text: &str) -> FileHighlight {
+/// Цвета текста `text`, который разобрали отдельно от редактора.
+fn parse_colors(language: Language, text: &str) -> FileHighlight {
     let parsed = parse(&mut Default::default(), language, text.as_bytes());
 
     parsed.unwrap().colors
 }
 
-/// Взятые работы: разбор и остальное.
-fn take(h: &mut Harness) -> (Vec<RunnableWork>, Vec<RunnableWork>) {
+/// Взятые работы: сначала разборы, затем остальные.
+fn take_parses(h: &mut Harness) -> (Vec<RunnableWork>, Vec<RunnableWork>) {
     let works = h.exec.take_works().into_iter();
 
     works.partition(|work| work.queue() == WorkQueue::Highlight)
 }
 
-fn run(h: &Harness, works: Vec<RunnableWork>) -> Vec<FinishedWork> {
+fn run_works(h: &Harness, works: Vec<RunnableWork>) -> Vec<FinishedWork> {
     works.into_iter().map(|work| work.run(&*h.system)).collect()
 }
 
-/// Всё, кроме разбора, - до тишины; разборы - взятыми.
-fn all_but_parsing(h: &mut Harness) -> Vec<RunnableWork> {
-    let mut held = Vec::new();
+/// Доводит до конца всё, кроме разборов; разборы возвращает невыполненными.
+fn work_without_parses(h: &mut Harness) -> Vec<RunnableWork> {
+    let mut waiting_parses = Vec::new();
     loop {
-        let (parses, rest) = take(h);
-        held.extend(parses);
+        let (parses, rest) = take_parses(h);
+        waiting_parses.extend(parses);
         if rest.is_empty() && !h.exec.receive_background() {
-            return held;
+            return waiting_parses;
         }
-        let done = run(h, rest);
-        h.finish(done);
+        let finished = run_works(h, rest);
+        h.finish(finished);
     }
 }
 
@@ -81,30 +82,33 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
-        let (one, other) = (spans(h, "a.rs", 1), spans(h, "a.rs", 3));
-        assert!(one.contains(&"b".into()) && other.contains(&"fn".into()));
-        // Строка вставлена выше: старое сдвигается вниз, у вставленного цвета нет.
+        let (first_colors, second_colors) = (spans(h, "a.rs", 1), spans(h, "a.rs", 3));
+        assert!(first_colors.contains(&"b".into()) && second_colors.contains(&"fn".into()));
+        // Строка вставлена сверху: прежние цвета сдвигаются вниз, у вставленной цвета нет.
         h.key("Enter");
-        let parses = all_but_parsing(h);
+        let parses = work_without_parses(h);
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
-        assert_eq!((spans(h, "a.rs", 2), spans(h, "a.rs", 4)), (one, other));
+        assert_eq!(
+            (spans(h, "a.rs", 2), spans(h, "a.rs", 4)),
+            (first_colors, second_colors)
+        );
         assert!(spans(h, "a.rs", 0).is_empty());
-        // Набранное цвета не берёт, остаток строки сдвигается с текстом.
+        // Набранный символ цвета не получает, остаток строки сдвигается вместе с текстом.
         h.key("x");
         assert!(h.text("a.rs").starts_with("\nxfn a"));
         assert_eq!(spans(h, "a.rs", 1)[0], "fn");
-        let done = run(h, parses);
-        h.finish(done);
-        // Ответ о прежней ревизии догоняет нынешнюю.
+        let finished = run_works(h, parses);
+        h.finish(finished);
+        // Ответ относится к прежней ревизии и сдвигается к нынешней.
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         h.settle();
         let text = h.text("a.rs");
-        let tints = decorations(h, "a.rs")
+        let colors = decorations(h, "a.rs")
             .unwrap()
             .syntax_colors
             .clone()
             .unwrap();
-        assert_eq!(*tints, fresh(Language::Rust, &text));
+        assert_eq!(*colors, parse_colors(Language::Rust, &text));
     });
 }
 
@@ -112,12 +116,15 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
 fn answer_about_an_older_text_is_shown_moved() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.ask_open("a.rs", false);
-        let parses = all_but_parsing(h);
+        let parses = work_without_parses(h);
         assert_eq!(parses.len(), 1);
         h.key("Enter");
-        assert!(take(h).0.is_empty(), "текст разбирается: второй ждёт");
-        let done = run(h, parses);
-        h.finish(done);
+        assert!(
+            take_parses(h).0.is_empty(),
+            "текст разбирается: второй ждёт"
+        );
+        let finished = run_works(h, parses);
+        h.finish(finished);
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert!(spans(h, "a.rs", 1).contains(&"fn".into()));
         h.parsed();
@@ -126,8 +133,8 @@ fn answer_about_an_older_text_is_shown_moved() {
     });
 }
 
-/// Просьба открыть `names` разом, показать - `shown`.
-fn session(h: &mut Harness, names: &[String], shown: &str) {
+/// Просит открыть все файлы `names` сразу и показать `shown`.
+fn open_files(h: &mut Harness, names: &[String], shown: &str) {
     for name in names {
         let show = name == shown;
         h.exec.send(TextsMsg::Open {
@@ -141,33 +148,34 @@ fn session(h: &mut Harness, names: &[String], shown: &str) {
     }
 }
 
-fn names(count: usize) -> Vec<String> {
-    (0..count).map(|at| format!("f{at:02}.rs")).collect()
+fn file_names(count: usize) -> Vec<String> {
+    (0..count).map(|index| format!("f{index:02}.rs")).collect()
 }
 
-/// Очереди работ шагают, пока разбирать есть что; тексты в порядке готовности, по шагам.
-fn steps(h: &mut Harness) -> Vec<Vec<String>> {
-    let mut order = Vec::new();
+/// Исполняет работы круг за кругом, пока есть что разбирать. Возвращает имена разобранных файлов по
+/// кругам.
+fn parsed_by_rounds(h: &mut Harness) -> Vec<Vec<String>> {
+    let mut rounds = Vec::new();
     loop {
-        let done = h.run_works();
-        if done.is_empty() && !h.exec.receive_background() {
-            return order;
+        let finished = h.run_works();
+        if finished.is_empty() && !h.exec.receive_background() {
+            return rounds;
         }
-        h.finish(done);
-        order.push(h.parsed());
+        h.finish(finished);
+        rounds.push(h.parsed());
     }
 }
 
 #[test]
 fn shown_file_is_coloured_first() {
-    // Показанный сеанс открывает первым: остальные прочитаны после него.
-    let names = names(30);
+    // Сеанс открывает показанный файл первым, остальные читаются после него.
+    let names = file_names(30);
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, CODE)).collect();
     in_both_orders(&files, |h| {
-        session(h, &names, "f00.rs");
-        let order = steps(h);
-        assert!(order.iter().all(|step| step.len() <= 4), "{order:?}");
-        let order = order.concat();
+        open_files(h, &names, "f00.rs");
+        let rounds = parsed_by_rounds(h);
+        assert!(rounds.iter().all(|round| round.len() <= 4), "{rounds:?}");
+        let order = rounds.concat();
         assert_eq!(order[0], "f00.rs", "{order:?}");
         assert_eq!(order.len(), 30, "каждый - один раз");
         assert!(names.iter().all(|name| decorations(h, name).is_some()));
@@ -176,22 +184,28 @@ fn shown_file_is_coloured_first() {
 
 #[test]
 fn tab_shown_later_is_coloured_next() {
-    let names = names(12);
+    let names = file_names(12);
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, CODE)).collect();
     in_both_orders(&files, |h| {
-        session(h, &names, "f00.rs");
-        let held = all_but_parsing(h);
-        assert_eq!(held.len(), 4, "остальные ждут");
-        let done = run(h, held);
-        let first = h.parsed();
-        let late: Vec<&String> = names.iter().filter(|it| !first.contains(it)).collect();
-        for name in [late[0], late[7], late[3]] {
+        open_files(h, &names, "f00.rs");
+        let parses = work_without_parses(h);
+        assert_eq!(parses.len(), 4, "остальные ждут");
+        let finished = run_works(h, parses);
+        let parsed_first = h.parsed();
+        let waiting: Vec<&String> = names
+            .iter()
+            .filter(|it| !parsed_first.contains(it))
+            .collect();
+        for name in [waiting[0], waiting[7], waiting[3]] {
             h.ask_open(name, false);
         }
-        h.finish(done);
-        let next = steps(h).concat();
-        assert_eq!(next[..3], [late[3], late[7], late[0]].map(Clone::clone));
-        assert_eq!(next.len(), 8, "{next:?}");
+        h.finish(finished);
+        let parsed_next = parsed_by_rounds(h).concat();
+        assert_eq!(
+            parsed_next[..3],
+            [waiting[3], waiting[7], waiting[0]].map(Clone::clone)
+        );
+        assert_eq!(parsed_next.len(), 8, "{parsed_next:?}");
     });
 }
 
@@ -202,12 +216,12 @@ fn text_with_the_keys_goes_before_the_neighbour() {
             h.open(name, aside);
         }
         h.parsed();
-        // Грамматики поставлены: спрошены оба.
-        for key in ["a.rs", "b.rs"] {
-            h.click(&h.text_area(key), 0, 0);
+        // После установки грамматик о цветах спрашивают оба текста.
+        for name in ["a.rs", "b.rs"] {
+            h.click(&h.text_area(name), 0, 0);
             h.exec.send(HighlightingMsg::Restart);
             assert_eq!(h.run_works().len(), 2);
-            assert_eq!(h.parsed()[0], key);
+            assert_eq!(h.parsed()[0], name);
             h.settle();
             h.parsed();
         }
@@ -225,10 +239,10 @@ fn language_switched_off_takes_the_colours_away() {
         h.settle();
         assert!(h.parsed().is_empty() && decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        let done = h.run_works();
-        // Выключен посреди разбора: ответа не ждут.
+        let finished = h.run_works();
+        // Язык выключен посреди разбора: ответ уже не нужен.
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        h.finish(done);
+        h.finish(finished);
         assert!(decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
@@ -259,10 +273,10 @@ fn installation_during_a_parse_does_not_trust_its_answer() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.no_grammar(Language::Rust);
         h.ask_open("a.rs", false);
-        let parses = all_but_parsing(h);
-        let done = run(h, parses);
+        let parses = work_without_parses(h);
+        let finished = run_works(h, parses);
         h.exec.send(HighlightingMsg::Restart);
-        h.finish(done);
+        h.finish(finished);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
     });
@@ -281,12 +295,12 @@ fn panicked_parse_is_reported_and_the_next_edit_is_parsed() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
         h.settle();
-        let tints = decorations(h, "a.rs")
+        let colors = decorations(h, "a.rs")
             .unwrap()
             .syntax_colors
             .clone()
             .unwrap();
-        assert_eq!(*tints, fresh(Language::Rust, CODE));
+        assert_eq!(*colors, parse_colors(Language::Rust, CODE));
     });
 }
 
@@ -294,16 +308,16 @@ fn panicked_parse_is_reported_and_the_next_edit_is_parsed() {
 fn colours_of_a_closed_text_are_dropped() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.ask_open("a.rs", false);
-        let parses = all_but_parsing(h);
+        let parses = work_without_parses(h);
         h.close("a.rs");
         h.ask_open("a.rs", false);
-        let again = all_but_parsing(h);
-        assert_eq!(again.len(), 1, "прежний разбор нового не держит");
-        let done = run(h, parses);
-        h.finish(done);
+        let new_parses = work_without_parses(h);
+        assert_eq!(new_parses.len(), 1, "прежний разбор нового не держит");
+        let finished = run_works(h, parses);
+        h.finish(finished);
         assert!(decorations(h, "a.rs").is_none());
-        let done = run(h, again);
-        h.finish(done);
+        let finished = run_works(h, new_parses);
+        h.finish(finished);
         assert!(decorations(h, "a.rs").is_some());
         h.close("a.rs");
         assert!(decorations(h, "a.rs").is_none());
@@ -317,11 +331,11 @@ fn text_from_the_disk_keeps_the_colours_until_its_own() {
         h.rewrite("a.rs", "// один\nfn e() {\n    f();\n}\n");
         h.watched(&["a.rs"]);
         while h.exec.receive_background() {}
-        let parses = all_but_parsing(h);
+        let parses = work_without_parses(h);
         assert_eq!(h.text("a.rs").lines().count(), 4);
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
-        let done = run(h, parses);
-        h.finish(done);
+        let finished = run_works(h, parses);
+        h.finish(finished);
         assert_eq!(folds(h, "a.rs"), [(1, 2)]);
     });
 }
@@ -370,12 +384,12 @@ fn panicked_owner_keeps_the_colours_and_parses_again() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         h.settle();
         assert_eq!(h.parsed(), ["a.rs"]);
-        let tints = decorations(h, "a.rs")
+        let colors = decorations(h, "a.rs")
             .unwrap()
             .syntax_colors
             .clone()
             .unwrap();
-        assert_eq!(*tints, fresh(Language::Rust, &h.text("a.rs")));
+        assert_eq!(*colors, parse_colors(Language::Rust, &h.text("a.rs")));
     });
 }
 
@@ -399,8 +413,8 @@ fn folded_lines_hide_and_come_back() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         let area = h.text_area("a.rs");
-        let shown = |h: &Harness| h.rows(&area).len();
-        let (path, before) = (h.path("a.rs"), shown(h));
+        let row_count = |h: &Harness| h.rows(&area).len();
+        let (path, count_before) = (h.path("a.rs"), row_count(h));
         let fold = |path: &Path| TextsMsg::Fold {
             path: path.to_owned(),
             head: 3,
@@ -410,17 +424,17 @@ fn folded_lines_hide_and_come_back() {
         let rows = h.rows(&area);
         assert!(!rows.iter().any(|row| row.1.contains("d();")), "{rows:?}");
         assert!(rows.iter().any(|row| row.1.contains("b();")));
-        // Правка выше: свёрнутое и место свёртки сдвигаются вместе.
+        // Правка выше свёртки сдвигает и саму свёртку, и её место.
         h.key("Enter");
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert!(!h.rows(&area).iter().any(|row| row.1.contains("d();")));
         h.key("Backspace");
         h.exec.send(fold(&path));
-        assert_eq!(shown(h), before);
+        assert_eq!(row_count(h), count_before);
     });
 }
 
-fn tint(h: &mut Harness, name: &str, from_tabs: bool) {
+fn ask_colors(h: &mut Harness, name: &str, from_tabs: bool) {
     let path = h.path(name);
     h.exec
         .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
@@ -429,8 +443,8 @@ fn tint(h: &mut Harness, name: &str, from_tabs: bool) {
         }));
 }
 
-/// Ответы на вопросы о кусках: число строк с цветами; `None` - цветов нет.
-fn tinted(h: &Harness) -> Vec<Option<usize>> {
+/// По каждому ответу о цветах кусков - число строк с цветами; `None` - цветов нет.
+fn answered_line_counts(h: &Harness) -> Vec<Option<usize>> {
     let answers = h.see::<ObserverLog>(&()).unwrap().tints.iter();
     let lines = answers.map(|it| match it {
         Reply::Answered(colors) => colors.as_ref().map(|it| it.len()),
@@ -445,28 +459,28 @@ fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
     let long = "// раз\n".repeat(Language::Rust.limit() / 10 + 1);
     in_both_orders(&[("a.rs", CODE), ("b.txt", "b"), ("long.rs", &long)], |h| {
         for name in ["b.txt", "нет.rs", "long.rs"] {
-            tint(h, name, false);
+            ask_colors(h, name, false);
             h.settle();
         }
-        assert_eq!(tinted(h), [None, None, None]);
+        assert_eq!(answered_line_counts(h), [None, None, None]);
         assert!(h.parsed().is_empty());
         for _ in 0..2 {
-            tint(h, "a.rs", false);
+            ask_colors(h, "a.rs", false);
             h.settle();
         }
-        assert_eq!(tinted(h)[3..], [Some(7), Some(7)]);
+        assert_eq!(answered_line_counts(h)[3..], [Some(7), Some(7)]);
         assert_eq!(h.parsed(), ["a.rs"]);
-        // Файл сменился: сначала прежние, затем свои.
+        // Файл изменился: сначала приходят прежние цвета, затем новые.
         h.rewrite("a.rs", "fn e() {}\n");
-        tint(h, "a.rs", false);
+        ask_colors(h, "a.rs", false);
         h.settle();
-        assert_eq!(tinted(h)[5..], [Some(7), Some(2)]);
+        assert_eq!(answered_line_counts(h)[5..], [Some(7), Some(2)]);
         h.parsed();
-        // Грамматики поставлены: прежние цвета не в счёт.
+        // После установки грамматик прежние цвета не годятся.
         h.exec.send(HighlightingMsg::Restart);
-        tint(h, "a.rs", false);
+        ask_colors(h, "a.rs", false);
         h.settle();
-        assert_eq!((h.parsed().len(), tinted(h).len()), (1, 8));
+        assert_eq!((h.parsed().len(), answered_line_counts(h).len()), (1, 8));
     });
 }
 
@@ -475,41 +489,45 @@ fn pieces_of_an_open_text_take_its_colours() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.parsed();
-        tint(h, "a.rs", false);
-        assert_eq!(tinted(h), [Some(7)], "на диске то же");
+        ask_colors(h, "a.rs", false);
+        assert_eq!(answered_line_counts(h), [Some(7)], "на диске то же");
         h.key("Enter");
         h.settle();
         h.parsed();
-        tint(h, "a.rs", true);
-        assert_eq!(tinted(h), [Some(7), Some(8)], "куски из вкладки");
+        ask_colors(h, "a.rs", true);
+        assert_eq!(
+            answered_line_counts(h),
+            [Some(7), Some(8)],
+            "куски из вкладки"
+        );
         assert!(h.parsed().is_empty());
-        tint(h, "a.rs", false);
+        ask_colors(h, "a.rs", false);
         h.settle();
-        assert_eq!(tinted(h)[2..], [Some(7)], "куски с диска");
+        assert_eq!(answered_line_counts(h)[2..], [Some(7)], "куски с диска");
         assert_eq!(h.parsed(), ["a.rs"]);
     });
 }
 
 #[test]
 fn pieces_do_not_outrun_the_shown_text() {
-    let names = names(8);
+    let names = file_names(8);
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, CODE)).collect();
     in_both_orders(&files, |h| {
         h.open("f00.rs", false);
         h.parsed();
-        // Пробел: дополнение не спрашивает сервер, правка ждёт паузы набора.
+        // После пробела дополнение не спрашивает сервер, а разбор ждёт паузы набора.
         h.key(" ");
         for name in &names[1..] {
-            tint(h, name, false);
+            ask_colors(h, name, false);
         }
         assert_eq!(h.run_works().len(), 4);
-        // Показанный, затем последний спрошенный.
+        // Сначала разбирается показанный файл, затем тот, о котором спросили последним.
         assert_eq!(h.parsed()[..2], ["f00.rs", "f07.rs"]);
         h.settle();
     });
 }
 
-/// Курсор остался за верхом экрана: свернуть - не повод прокручивать к нему.
+/// Свёртка не прокручивает текст к курсору, который остался выше экрана.
 #[test]
 fn folding_does_not_scroll_to_the_caret() {
     in_both_orders(&[("a.rs", &CODE.repeat(20))], |h| {
@@ -518,13 +536,13 @@ fn folding_does_not_scroll_to_the_caret() {
         h.wait(2000);
         let path = h.path("a.rs");
         let top = |h: &Harness| h.see::<Viewport>(&path).unwrap().top;
-        let before = top(h);
-        assert!(before > 5.0);
+        let top_before = top(h);
+        assert!(top_before > 5.0);
         h.exec.send(TextsMsg::Fold {
             path: path.clone(),
             head: 18,
             last: 19,
         });
-        assert_eq!(top(h), before);
+        assert_eq!(top(h), top_before);
     });
 }

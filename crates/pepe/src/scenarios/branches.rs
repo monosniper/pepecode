@@ -1,4 +1,4 @@
-//! Окошко веток: переход на ветку, просмотр ветки в новом окне, ветки origin.
+//! Окошко веток: переход на ветку, просмотр ветки в новом окне, ветки с сервера.
 
 use std::{path::PathBuf, process::Command};
 
@@ -38,11 +38,11 @@ const STEPS_AREA: AreaKey = AreaKey {
 };
 const FILES: &[(&str, &str)] = &[("a.txt", "один\n")];
 
-fn open(h: &Harness) -> bool {
+fn is_popup_open(h: &Harness) -> bool {
     !words(h, &INPUT_AREA).is_empty()
 }
 
-fn calls(h: &Harness) -> Vec<String> {
+fn git_calls(h: &Harness) -> Vec<String> {
     h.git(|git| git.calls.clone())
 }
 
@@ -53,15 +53,18 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.key("Ctrl+Shift+G");
         h.work();
         let shown = words(h, &INPUT_AREA);
-        for word in [t(UiText::Recent), "dev", "trunk", t(UiText::Current)] {
-            assert!(shown.iter().any(|it| it == word), "{word}: {shown:?}");
+        for expected in [t(UiText::Recent), "dev", "trunk", t(UiText::Current)] {
+            assert!(
+                shown.iter().any(|it| it == expected),
+                "{expected}: {shown:?}"
+            );
         }
         h.type_in("нет-такой");
         h.key("Enter");
         h.work();
-        assert!(!open(h), "Enter закрывает окошко");
+        assert!(!is_popup_open(h), "Enter закрывает окошко");
         assert!(
-            !calls(h).iter().any(|it| it.starts_with("checkout")),
+            !git_calls(h).iter().any(|it| it.starts_with("checkout")),
             "ветки нет"
         );
         h.key("Ctrl+Shift+G");
@@ -69,10 +72,10 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.type_in("dev");
         h.key("Enter");
         h.work();
-        assert!(calls(h).contains(&"checkout dev false".into()));
+        assert!(git_calls(h).contains(&"checkout dev false".into()));
         assert!(words(h, &WINDOW_BACKGROUND).contains(&"dev".into()));
-        let done = Phrase::BranchIs(&"dev").to_string();
-        assert_eq!(h.notice(), Some((done.as_str(), Tone::Done)));
+        let message = Phrase::BranchIs(&"dev").to_string();
+        assert_eq!(h.notice(), Some((message.as_str(), Tone::Done)));
     });
 }
 
@@ -87,7 +90,7 @@ fn checkout_with_edits_is_refused() {
         h.type_in("dev");
         h.key("Enter");
         h.work();
-        assert!(!calls(h).iter().any(|it| it.starts_with("checkout")));
+        assert!(!git_calls(h).iter().any(|it| it.starts_with("checkout")));
         assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::SaveBeforeBranch)));
     });
 }
@@ -105,11 +108,11 @@ fn open_texts_follow_the_switched_branch() {
         h.work();
         h.click_label(&INPUT_AREA, "dev");
         while h.text("a.txt") != "два\n" {
-            let done = h.run_works();
-            if done.is_empty() {
+            let finished = h.run_works();
+            if finished.is_empty() {
                 break;
             }
-            h.finish(done);
+            h.finish(finished);
         }
         let note = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
         let note = note.and_then(|it| it.line_end_note.clone());
@@ -129,13 +132,13 @@ fn the_branch_button_opens_and_closes_the_branches() {
     both_repo(FILES, |h| {
         h.click_label(&WINDOW_BACKGROUND, "trunk");
         h.work();
-        assert!(open(h), "кнопка открывает");
+        assert!(is_popup_open(h), "кнопка открывает");
         h.click_label(&WINDOW_BACKGROUND, "trunk");
-        assert!(!open(h), "повторное нажатие закрывает");
+        assert!(!is_popup_open(h), "повторное нажатие закрывает");
         h.click_label(&WINDOW_BACKGROUND, "trunk");
         h.work();
         h.key("Esc");
-        assert!(!open(h));
+        assert!(!is_popup_open(h));
     });
 }
 
@@ -147,7 +150,7 @@ fn a_branch_is_viewed_in_a_new_window() {
         h.type_in("feature/x");
         h.key("Enter");
         h.work();
-        assert!(calls(h).contains(&r#"prepare Branch("feature/x")"#.into()));
+        assert!(git_calls(h).contains(&r#"prepare Branch("feature/x")"#.into()));
         assert_eq!(
             h.notice().map(|it| it.1),
             Some(Tone::Error),
@@ -159,8 +162,8 @@ fn a_branch_is_viewed_in_a_new_window() {
         h.type_in("feature/x");
         h.key("Enter");
         h.work();
-        let launched = (dir, Some("abc".into()), Some("x".into()));
-        assert_eq!(h.git(|git| git.launches.clone()), [launched]);
+        let expected_launch = (dir, Some("abc".into()), Some("x".into()));
+        assert_eq!(h.git(|git| git.launches.clone()), [expected_launch]);
     });
 }
 
@@ -168,20 +171,20 @@ fn a_branch_is_viewed_in_a_new_window() {
 fn branches_of_origin_come_from_the_server() {
     both_repo(FILES, |h| {
         let remote = format!("{}-origin.git", h.path("").display());
-        let made = Command::new("git")
+        let output = Command::new("git")
             .args(["clone", "-q", "--bare", ".", &remote])
             .current_dir(h.path(""))
             .output()
             .expect("git");
-        assert!(made.status.success());
+        assert!(output.status.success());
         git(h, &["remote", "add", "origin", &remote]);
         git(h, &["push", "-q", "origin", "trunk:far"]);
-        // Локально ветку `far` не знают: она есть только на сервере.
+        // Локальный git о ветке `far` не знает: она есть только на сервере.
         git(h, &["update-ref", "-d", "refs/remotes/origin/far"]);
         h.key("Ctrl+Shift+G");
-        // В обратном прогоне ветки с сервера приходят раньше известных локально.
-        let read = h.run_works();
-        h.finish(read);
+        // Когда итоги идут в обратном порядке, ветки с сервера приходят раньше известных локально.
+        let finished = h.run_works();
+        h.finish(finished);
         h.work();
         let shown = words(h, &INPUT_AREA);
         assert!(shown.contains(&"origin · 1".into()), "{shown:?}");
@@ -196,7 +199,7 @@ fn branches_of_origin_come_from_the_server() {
         h.type_in("far");
         h.key("Enter");
         h.work();
-        assert!(calls(h).contains(&"checkout far true".into()));
+        assert!(git_calls(h).contains(&"checkout far true".into()));
         std::fs::remove_dir_all(&remote).unwrap();
     });
 }
@@ -216,19 +219,25 @@ fn a_review_link_is_asked_in_the_status_line() {
             "пути нет: {status:?}"
         );
         h.key("Enter");
-        assert!(words(h, &LINK).is_empty() && !asking(h), "Enter закрывает");
+        assert!(
+            words(h, &LINK).is_empty() && !is_link_line_open(h),
+            "Enter закрывает"
+        );
         assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::NotReviewLink)));
         h.key("Ctrl+Shift+M");
-        assert!(asking(h));
+        assert!(is_link_line_open(h));
         h.key("Ctrl+Shift+M");
-        assert!(!asking(h), "повторное сочетание закрывает");
+        assert!(!is_link_line_open(h), "повторное сочетание закрывает");
         h.key("Ctrl+Shift+M");
         h.key("Esc");
-        assert!(!asking(h), "Esc закрывает");
+        assert!(!is_link_line_open(h), "Esc закрывает");
         h.key("Ctrl+Shift+M");
         h.key("Ctrl+Shift+G");
         h.work();
-        assert!(!asking(h) && open(h), "окошко веток вместо строки");
+        assert!(
+            !is_link_line_open(h) && is_popup_open(h),
+            "окошко веток вместо строки"
+        );
         h.key("Esc");
         h.key("Ctrl+Shift+M");
         h.type_in("https://github.com/o/r/pull/7");
@@ -244,7 +253,7 @@ fn a_review_link_is_asked_in_the_status_line() {
         h.work();
         h.key("Enter");
         h.work();
-        let prepared = calls(h);
+        let prepared = git_calls(h);
         assert!(
             prepared
                 .iter()
@@ -261,7 +270,10 @@ fn a_press_in_the_text_keeps_the_link_line() {
         h.key("Ctrl+Shift+M");
         let at = h.at(&h.text_area("a.txt"), 0, 1);
         h.click_at(at, Button::Left);
-        assert!(asking(h), "строка на месте строки статуса остаётся");
+        assert!(
+            is_link_line_open(h),
+            "строка на месте строки статуса остаётся"
+        );
     });
 }
 
@@ -271,22 +283,22 @@ fn without_a_project_there_is_no_link_line() {
     h.exec.set_project(PathBuf::new());
     h.settle();
     h.key("Ctrl+Shift+M");
-    assert!(!asking(&h));
+    assert!(!is_link_line_open(&h));
 }
 
-/// Строка ссылки в строке статуса открыта.
-fn asking(h: &Harness) -> bool {
+/// Открыта ли в строке статуса строка для ссылки на просмотр.
+fn is_link_line_open(h: &Harness) -> bool {
     h.see::<StatusInput>(&ComponentId::Vcs).is_some()
 }
 
-/// Строка шага `index` окошка шагов.
-fn step(shown: &[String], index: usize) -> String {
+/// Надпись шага `index` среди надписей окошка шагов.
+fn step_line(texts: &[String], index: usize) -> String {
     let name = STEPS[index];
-    let row = shown
+    let line = texts
         .iter()
         .find(|it| it.ends_with(name) || it.ends_with(&format!("{name}…")));
 
-    row.cloned().unwrap_or_default()
+    line.cloned().unwrap_or_default()
 }
 
 #[test]
@@ -299,25 +311,33 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         h.type_in("feature/x");
         h.key("Enter");
         let steps = |h: &Harness| words(h, &STEPS_AREA);
-        let first = steps(h);
-        assert_eq!(first.len(), 6, "пять шагов и секунды: {first:?}");
-        assert_eq!(step(&first, 0), format!("| {}…", STEPS[0]), "{first:?}");
-        assert_eq!(step(&first, 1), format!("  {}", STEPS[1]), "{first:?}");
+        let initial = steps(h);
+        assert_eq!(initial.len(), 6, "пять шагов и секунды: {initial:?}");
+        assert_eq!(
+            step_line(&initial, 0),
+            format!("| {}…", STEPS[0]),
+            "{initial:?}"
+        );
+        assert_eq!(
+            step_line(&initial, 1),
+            format!("  {}", STEPS[1]),
+            "{initial:?}"
+        );
         let seconds = Phrase::Seconds(&0).to_string();
-        assert!(first.contains(&seconds), "{first:?}");
-        // Мир отдал шаг 1, работа ещё не кончена.
-        let done = h.run_works();
+        assert!(initial.contains(&seconds), "{initial:?}");
+        // Система сообщила о первом шаге, но работа ещё не кончилась.
+        let finished = h.run_works();
         while h.exec.receive_background() {}
-        let second = steps(h);
-        assert_eq!(step(&second, 0), format!("+ {}", STEPS[0]), "{second:?}");
-        assert_eq!(step(&second, 1), format!("| {}…", STEPS[1]), "{second:?}");
+        let next = steps(h);
+        assert_eq!(step_line(&next, 0), format!("+ {}", STEPS[0]), "{next:?}");
+        assert_eq!(step_line(&next, 1), format!("| {}…", STEPS[1]), "{next:?}");
         h.advance_and_wake(SPINNER_INTERVAL);
         assert_eq!(
-            step(&steps(h), 1),
+            step_line(&steps(h), 1),
             format!("/ {}…", STEPS[1]),
             "знак вращается"
         );
-        h.finish(done);
+        h.finish(finished);
         h.work();
         assert!(steps(h).is_empty(), "просмотр готов - окошка нет");
         assert!(h.see::<ReviewStep>(&()).is_none(), "шага нет");
@@ -327,19 +347,24 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
 #[test]
 fn steps_of_a_replaced_review_do_not_come() {
     both_repo(FILES, |h| {
-        // Без `work`: шаг первого просмотра ещё не дошёл, когда второй его сменил.
-        let view = |h: &mut Harness, name: &str| {
+        // Работы намеренно не доведены до конца: шаг первого просмотра ещё не пришёл, когда начали
+        // второй.
+        let start_review = |h: &mut Harness, name: &str| {
             h.key("Ctrl+Shift+B");
             h.type_in(name);
             h.key("Enter");
         };
-        view(h, "x");
-        let done = h.run_works();
-        view(h, "y");
+        start_review(h, "x");
+        let finished = h.run_works();
+        start_review(h, "y");
         while h.exec.receive_background() {}
         let shown = words(h, &STEPS_AREA);
-        assert_eq!(step(&shown, 0), format!("| {}…", STEPS[0]), "{shown:?}");
-        h.finish(done);
+        assert_eq!(
+            step_line(&shown, 0),
+            format!("| {}…", STEPS[0]),
+            "{shown:?}"
+        );
+        h.finish(finished);
         h.work();
     });
 }

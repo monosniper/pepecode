@@ -8,7 +8,7 @@ use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
     claude_chats, completion,
-    harness::{CLOSE, Harness, in_both_orders, owners},
+    harness::{CLOSE, Harness, editor_components, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
 };
 use crate::{
@@ -461,11 +461,15 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (
             ComponentId::Completion,
             ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
-        ) => (completion::served, completion::typed),
-        (ComponentId::Completion, ComponentCall::Changed) => (completion::offered, |h| h.key("b")),
-        (ComponentId::Completion, ComponentCall::Input) => (completion::offered, |h| h.key("Down")),
+        ) => (completion::prepare_server, completion::type_letter),
+        (ComponentId::Completion, ComponentCall::Changed) => {
+            (completion::open_list, |h| h.key("b"))
+        }
+        (ComponentId::Completion, ComponentCall::Input) => {
+            (completion::open_list, |h| h.key("Down"))
+        }
         (ComponentId::Completion, ComponentCall::HitTest) => {
-            (completion::offered, completion::over_list)
+            (completion::open_list, completion::hover_list)
         }
         (ComponentId::UnsavedChanges, ComponentCall::Handle) => (edit_text, close_saving),
         (ComponentId::Status, ComponentCall::Handle) => (fail_write, show_error),
@@ -523,21 +527,23 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Nav, ComponentCall::ComputeView | ComponentCall::Paint) => {
             (open_text, find_no_definition)
         }
-        (ComponentId::ClaudeChats, ComponentCall::Handle) => (open_text, claude_chats::ask),
+        (ComponentId::ClaudeChats, ComponentCall::Handle) => {
+            (open_text, claude_chats::open_message_line)
+        }
         (ComponentId::ClaudeChats, ComponentCall::Changed) => {
-            (claude_chats::chatting, |h| h.key("Ctrl+W"))
+            (claude_chats::start_chat, |h| h.key("Ctrl+W"))
         }
         (ComponentId::ClaudeChats, ComponentCall::Input) => {
             (open_message_line, |h| h.type_in("да"))
         }
         (ComponentId::ClaudeChats, ComponentCall::ComputeView | ComponentCall::Paint) => {
-            (open_text, claude_chats::ask)
+            (open_text, claude_chats::open_message_line)
         }
         (ComponentId::ClaudeChats, ComponentCall::HitTest) => {
             (open_message_line, hover_message_line)
         }
         (ComponentId::ClaudeChats, ComponentCall::Subscribed) => {
-            (open_text, |h| claude_chats::tell(h, "да"))
+            (open_text, |h| claude_chats::send_message(h, "да"))
         }
 
         (ComponentId::Layout | ComponentId::FileOps, ComponentCall::Changed) => {
@@ -707,7 +713,7 @@ fn open_settings(h: &mut Harness) {
 
 fn open_message_line(h: &mut Harness) {
     open_text(h);
-    claude_chats::ask(h);
+    claude_chats::open_message_line(h);
 }
 
 fn hover_message_line(h: &mut Harness) {
@@ -798,7 +804,7 @@ pub fn panic_at_every_point_in(
 }
 
 fn every_owner_survives(call: ComponentCall) {
-    for component in owners() {
+    for component in editor_components() {
         match panic_case(component, call) {
             Ok(case) => {
                 let panic_count = panic_at_every_point(component, call, case, check_editor_works);
@@ -809,7 +815,7 @@ fn every_owner_survives(call: ComponentCall) {
                 );
             }
             Err(reason) => {
-                for other_component in owners() {
+                for other_component in editor_components() {
                     let Ok((setup, act)) = panic_case(other_component, call) else {
                         continue;
                     };
@@ -1077,12 +1083,12 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
-        assert_eq!(h.started(), 1);
+        assert_eq!(h.server_start_count(), 1);
         h.panic_at(ComponentId::Servers, ComponentCall::Changed, 0);
         h.key("x");
         h.assert_panicked();
         h.settle();
-        assert_eq!((h.started(), h.servers().len()), (2, 1));
+        assert_eq!((h.server_start_count(), h.servers().len()), (2, 1));
         h.point("b.rs", 0, 1);
         h.settle();
         assert!(h.hint().unwrap().starts_with("xbeta"));

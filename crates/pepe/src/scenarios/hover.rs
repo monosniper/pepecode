@@ -38,7 +38,7 @@ fn take_hint(h: &mut Harness) -> String {
 fn second_hover_is_answered_at_once_and_then_by_the_fresh_one() {
     in_both_orders(FILES, |h| {
         let saved_hint = take_hint(h);
-        h.mark("!");
+        h.set_reply_mark("!");
         h.point("a.rs", 0, 1);
         assert_eq!(
             h.hint(),
@@ -189,7 +189,7 @@ fn reopened_file_shows_the_saved_answers_at_once() {
         h.close("a.rs");
         h.settle();
         assert!(h.outline("a.rs").is_none());
-        h.mark("?");
+        h.set_reply_mark("?");
         // Файл прочитан, а сервер ещё не отвечал.
         h.ask_open("a.rs", false);
         let finished = h.run_works();
@@ -276,7 +276,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
         },
         Harness::settle,
         |h| {
-            while h.reply() {}
+            while h.work_on_replies() > 0 {}
         },
     ];
     for (case, reload) in reload_steps.into_iter().enumerate() {
@@ -304,7 +304,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
                     .collect();
                 h.finish(finished);
             }
-            h.release();
+            h.deliver_replies();
             assert!(h.hint().unwrap().starts_with("alpha"));
             let check_results: Vec<_> = disk_checks
                 .into_iter()

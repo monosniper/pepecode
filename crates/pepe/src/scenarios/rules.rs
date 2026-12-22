@@ -1083,7 +1083,7 @@ fn server_that_lived_long_is_raised_with_all_its_texts() {
         let mut notices = h.take_notices();
         notices.sort();
         assert_eq!(
-            (h.started(), notices),
+            (h.server_start_count(), notices),
             (2, vec!["open a.rs".into(), "open b.rs".into()])
         );
     });
@@ -1099,7 +1099,8 @@ fn server_that_panicked_at_the_start_is_not_raised() {
         h.wait(59_000);
         h.servers_die();
         h.settle();
-        let assert_stopped = |h: &Harness| assert_eq!((h.started(), h.servers().len()), (1, 0));
+        let assert_stopped =
+            |h: &Harness| assert_eq!((h.server_start_count(), h.servers().len()), (1, 0));
         assert_stopped(h);
         h.key("x");
         h.settle();
@@ -1131,7 +1132,7 @@ fn server_that_panicked_at_the_start_is_not_raised_with_its_language() {
             h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         }
         h.settle();
-        assert_eq!((h.started(), h.servers().len()), (1, 0));
+        assert_eq!((h.server_start_count(), h.servers().len()), (1, 0));
     });
 }
 

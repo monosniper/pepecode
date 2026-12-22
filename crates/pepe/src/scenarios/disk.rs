@@ -335,7 +335,7 @@ fn copies_of_the_checks_are_not_changes() {
 
 fn switch_answers(h: &Harness) -> Vec<Reply<bool>> {
     h.see::<ObserverLog>(&())
-        .map_or(Vec::new(), |it| it.left.clone())
+        .map_or(Vec::new(), |it| it.project_switch_answers.clone())
 }
 
 /// Без правок проект меняется сразу.

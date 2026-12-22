@@ -1,6 +1,6 @@
-//! Записи (`tools/replay`): исполняет `replay/*.txt` и `replay/ошибки/*.txt` и сверяет наблюдаемое
-//! после каждого шага и отмеченные кадры с принятыми итогами рядом с записями (`итоги/`).
-//! `PEPE_ACCEPT=1` - принять итоги прогона. Шаг, который исполнить нечем, - паника.
+//! Исполняет записи `replay/*.txt` и `replay/ошибки/*.txt` (`tools/replay`) и сравнивает с
+//! принятыми итогами, которые лежат рядом в `итоги/`, что видно после каждого шага и какими вышли
+//! отмеченные кадры. С `PEPE_ACCEPT=1` принимает итоги прогона. Паникует, если шаг исполнить нечем.
 
 use std::{fs, path::Path, time::Duration};
 
@@ -33,7 +33,7 @@ use crate::{
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
-/// Имена работ: места запросов и слово итога.
+/// Работы чтения: место запроса и слово, которым работа названа в итогах.
 const JOBS: [(&str, &str); 7] = [
     ("dir", "чтение каталога"),
     ("open", "открытие файла"),
@@ -44,8 +44,8 @@ const JOBS: [(&str, &str); 7] = [
     ("namespace", "пространство имён"),
 ];
 
-/// То же у очереди работ поиска.
-const SEARCHES: [(&str, &str); 5] = [
+/// То же для работ поиска.
+const SEARCH_WORKS: [(&str, &str); 5] = [
     ("find", "поиск в файле"),
     ("grep", "поиск по проекту"),
     ("walk", "индекс файлов"),
@@ -53,8 +53,8 @@ const SEARCHES: [(&str, &str); 5] = [
     ("swap", "замена по проекту"),
 ];
 
-/// Работы `Session`: место и слово итога.
-pub const SESSION: &[(&str, &str)] = &[
+/// То же для работ `Session`.
+pub const SESSION_WORKS: &[(&str, &str)] = &[
     ("rescue", "поиск спасённого"),
     ("read", "чтение сеанса"),
     ("recent", "список недавних"),
@@ -64,21 +64,22 @@ pub const SESSION: &[(&str, &str)] = &[
     ("choose", "фоновая работа"),
 ];
 
-/// Слово итога у работы `Session` с местом `name`.
+/// Каким словом названа в итогах работа `Session` с местом запроса `name`.
 pub fn session_work(name: &str) -> Option<&'static str> {
-    SESSION
+    SESSION_WORKS
         .iter()
-        .find(|(own, _)| *own == name)
-        .map(|(_, main)| *main)
+        .find(|(slot, _)| *slot == name)
+        .map(|(_, word)| *word)
 }
 
-/// Имя работы в итогах; уведомления серверам языков не показываются.
-fn job(taken: &RunnableWork) -> Option<&'static str> {
-    match (taken.queue(), taken.name()) {
-        // Страницы PDF рисует поток его чтения: в итоге это не работа.
+/// Каким словом работа названа в итогах; `None` - её там нет: уведомления серверам языков не
+/// показываются.
+fn work_label(work: &RunnableWork) -> Option<&'static str> {
+    match (work.queue(), work.name()) {
+        // Страницы PDF рисует тот же поток, который его читает: для итогов это не отдельная работа.
         (WorkQueue::Process(_) | WorkQueue::PdfPages, _) => None,
         (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
-        // Окно просмотра - не работа, а просьба окну.
+        // Новое окно просмотра открывает система: для итогов это не работа.
         (WorkQueue::Programs, Some("launch")) => None,
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
@@ -93,9 +94,9 @@ fn job(taken: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Clipboard, _) => Some("чтение буфера"),
         (WorkQueue::Search, name) => {
             let name = name.expect("у поиска есть место");
-            let known = SEARCHES.iter().find(|(own, _)| *own == name);
+            let entry = SEARCH_WORKS.iter().find(|(slot, _)| *slot == name);
 
-            Some(known.unwrap_or_else(|| panic!("поиска `{name}` нет")).1)
+            Some(entry.unwrap_or_else(|| panic!("поиска `{name}` нет")).1)
         }
         (WorkQueue::FileOps, name) => Some(match name.expect("у работы с файлами есть место")
         {
@@ -113,7 +114,7 @@ fn job(taken: &RunnableWork) -> Option<&'static str> {
             "reviewed" => "файлы просмотра",
             "diff" => "изменённые строки",
             "known" => "ветки",
-            // Ветки с сервера - та же работа, что известные локально.
+            // Спросить ветки у сервера и прочитать известные локально - для итогов одна работа.
             "served" => return None,
             "switch" => "переход на ветку",
             "view" => "просмотр ветки",
@@ -121,10 +122,10 @@ fn job(taken: &RunnableWork) -> Option<&'static str> {
         }),
         (WorkQueue::Reads, name) => {
             let name = name.expect("у чтения есть место");
-            let known = JOBS.iter().find(|(own, _)| *own == name);
+            let entry = JOBS.iter().find(|(slot, _)| *slot == name);
 
             Some(
-                known
+                entry
                     .unwrap_or_else(|| panic!("работы `{name}` нет в JOBS"))
                     .1,
             )
@@ -142,8 +143,8 @@ fn to_button(button: RecordedButton) -> Button {
     }
 }
 
-/// Просьба к окну словами итога.
-fn words(op: WindowOp) -> String {
+/// Просьба к окну словами для итогов.
+fn window_op_words(op: WindowOp) -> String {
     match op {
         WindowOp::DragResize(side) => format!("протяжка края {side:?}"),
         WindowOp::DragMove => "перенос окна".into(),
@@ -152,7 +153,7 @@ fn words(op: WindowOp) -> String {
     }
 }
 
-/// Часть редактора, которая паникует на шаге `упал`.
+/// Компонент, который паникует на шаге `упал`.
 fn component_id(name: &str) -> ComponentId {
     match name {
         "тексты" => ComponentId::Texts,
@@ -179,112 +180,114 @@ fn component_id(name: &str) -> ComponentId {
 /// Исполнение одной записи.
 struct Player {
     harness: Harness,
-    /// Взятые работы: ждут шага `работа`.
-    jobs: Vec<RunnableWork>,
-    /// Программы машины названы в записи.
-    surveyed: bool,
-    /// Корень проекта, как он пишется в JSON.
-    address: String,
-    /// Модификаторы шага `держать`.
+    /// Взятые работы: они ждут шага `работа`.
+    taken_works: Vec<RunnableWork>,
+    /// Названо ли в записи, какие программы есть на машине.
+    has_programs: bool,
+    /// Корень проекта, каким он пишется внутри строки JSON.
+    json_root: String,
+    /// Модификаторы, зажатые шагом `держать`.
     held_modifiers: Mods,
-    /// Точка указателя; `None` - в окне его ещё не было.
+    /// Точка указателя; `None` - его в окне ещё не было или он из него ушёл.
     pointer: Option<(f64, f64)>,
     size: (usize, usize),
-    /// Просьбы к окну на последнем шаге.
-    asked: Vec<String>,
-    /// Слова последнего списка строки ввода.
-    listed: String,
+    /// Просьбы к окну на последнем шаге, словами.
+    window_ops: Vec<String>,
+    /// Последний показанный список строки ввода, словами.
+    last_list: String,
 }
 
-/// Исполняет `record` в каталоге `place`; итог - в каталог `out`.
-fn play(name: &str, record: &Recording, place: &Path, out: &Path) {
-    let mut out = Outcome::new(out).expect("каталог итога");
+/// Исполняет запись `recording` в каталоге `run_dir`, а итог пишет в каталог `outcome_dir`.
+fn play(name: &str, recording: &Recording, run_dir: &Path, outcome_dir: &Path) {
+    let mut outcome = Outcome::new(outcome_dir).expect("каталог итога");
     pepe_core::local_revisions(1);
-    let mut player = Player::new(record, place);
-    let mut views = player.seen();
-    views.insert(0, ("шрифты".into(), pepe_replay::fonts()));
-    out.step("начало", views);
-    for (number, (line, step)) in record.steps.iter().enumerate() {
-        // Вывод виден только у упавшего теста.
+    let mut player = Player::new(recording, run_dir);
+    let mut observation = player.observe();
+    observation.insert(0, ("шрифты".into(), pepe_replay::fonts()));
+    outcome.step("начало", observation);
+    for (number, (line, step)) in recording.steps.iter().enumerate() {
+        // Этот вывод виден только у упавшего теста: по нему понятно, на каком шаге он упал.
         println!("{name}, шаг {}: {line}", number + 1);
         assert!(
             !player.harness.exec.should_close(),
             "окно закрыто, а шаги есть"
         );
-        if let Step::Frame(name) = step {
-            out.frame(name, &player.picture()).expect("кадр записан");
+        if let Step::Frame(frame_name) = step {
+            outcome
+                .frame(frame_name, &player.picture())
+                .expect("кадр записан");
             continue;
         }
         player.step(step);
-        out.step(line, player.seen());
+        outcome.step(line, player.observe());
     }
-    out.finish().expect("итог записан");
+    outcome.finish().expect("итог записан");
 }
 
 impl Player {
-    fn new(record: &Recording, place: &Path) -> Player {
-        let root = place.join("scene");
+    fn new(recording: &Recording, run_dir: &Path) -> Player {
+        let root = run_dir.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
-        for (name, text) in &record.files {
+        for (name, text) in &recording.files {
             let file = root.join(name);
             fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
             fs::write(file, text).expect("файл проекта");
         }
-        if record.git {
+        if recording.git {
             pepe_replay::init_git(&root);
         }
         let window = WindowView {
-            width: record.width.into(),
-            height: record.height.into(),
-            scale: record.scale,
+            width: recording.width.into(),
+            height: recording.height.into(),
+            scale: recording.scale,
             maximized: false,
             focused: true,
         };
-        let address = serde_json::to_string(&root.display().to_string()).expect("строка");
-        let address = address.trim_matches('"').to_owned();
-        let placed = |said: &str| said.replace("<проект>", &address);
+        let json_root = serde_json::to_string(&root.display().to_string()).expect("строка");
+        let json_root = json_root.trim_matches('"').to_owned();
+        let with_root = |text: &str| text.replace("<проект>", &json_root);
         let title = crate::system::title(&root);
-        let session = record
+        let session = recording
             .session
             .replace("<проект>", root.to_str().expect("путь"));
-        let state = root.with_extension("state").join("sessions");
-        fs::create_dir_all(&state).expect("каталог сеансов");
-        fs::write(state.join(session_name(&root)), session).expect("файл сеанса");
+        let sessions_dir = root.with_extension("state").join("sessions");
+        fs::create_dir_all(&sessions_dir).expect("каталог сеансов");
+        fs::write(sessions_dir.join(session_name(&root)), session).expect("файл сеанса");
         let mut harness = Harness::with_project(root, window, false);
-        let servers = record.servers.iter().map(|server| {
+        let servers = recording.servers.iter().map(|server| {
             let module = registry::module(&server.language).expect("модуль языка");
-            let replies = server.replies.iter().map(|(method, said)| {
-                let said = serde_json::from_str(&placed(said)).expect("ответ сервера - JSON");
+            let replies = server.replies.iter().map(|(method, reply)| {
+                let reply = serde_json::from_str(&with_root(reply)).expect("ответ сервера - JSON");
 
-                (method.clone(), said)
+                (method.clone(), reply)
             });
 
             (module, replies.collect())
         });
         harness.answer_from_recording(RecordedMachine {
-            programs: record.programs.clone().unwrap_or_default(),
+            programs: recording.programs.clone().unwrap_or_default(),
             servers: servers.collect(),
         });
-        if let Some(text) = &record.clipboard {
+        if let Some(text) = &recording.clipboard {
             harness.copy_from_outside(text);
         }
         harness.exec.start();
-        let (settings, problems) = settings::parse(&record.settings);
+        let (settings, problems) = settings::parse(&recording.settings);
         assert!(problems.is_empty(), "{problems:?}");
         harness.exec.send(ConfigMsg::Settings(Box::new(settings)));
-        // Каталог настроек - рядом с проектом.
-        let file = place.join("config/settings.conf");
+        // Каталог настроек лежит рядом с проектом, а не внутри.
+        let file = run_dir.join("config/settings.conf");
         fs::create_dir_all(file.parent().expect("каталог настроек")).expect("каталог настроек");
-        fs::write(&file, &record.settings).expect("файл настроек записи");
-        // Путь файла на экране - файл настроек этого окружения, не сцены.
+        fs::write(&file, &recording.settings).expect("файл настроек записи");
+        // На экране виден путь файла настроек этой машины, а не файла из записи.
         let home = pepe_lib::platform::home().unwrap_or_default();
-        let shown = settings::path().map_or_else(String::new, |path| {
+        let shown_path = settings::path().map_or_else(String::new, |path| {
             pepe_lib::infra::dirs::shorten_home(&path, &home)
         });
         harness.exec.send(ConfigMsg::SettingsPath {
             file: Some(file),
             home: None,
-            shown,
+            shown: shown_path,
         });
         let mut fonts = FontDatabase::new();
         for path in FONTS {
@@ -293,42 +296,45 @@ impl Player {
         harness.exec.system_fonts(&fonts);
         let mut player = Player {
             harness,
-            jobs: Vec::new(),
-            surveyed: record.programs.is_some(),
-            address,
+            taken_works: Vec::new(),
+            has_programs: recording.programs.is_some(),
+            json_root,
             held_modifiers: Mods::NONE,
             pointer: None,
-            size: (record.width as usize, record.height as usize),
-            asked: vec![format!("заголовок {title:?}")],
-            listed: String::new(),
+            size: (recording.width as usize, recording.height as usize),
+            window_ops: vec![format!("заголовок {title:?}")],
+            last_list: String::new(),
         };
-        // До первого движения указатель в углу окна.
+        // Пока указателем не двигали, он стоит в углу окна.
         player.harness.exec.move_pointer(Point::default());
-        player.take();
+        player.take_works();
         player.work();
-        player.harness.release();
-        player.take();
+        player.harness.deliver_replies();
+        player.take_works();
         player.work();
 
         player
     }
 
-    /// Взятые работы ждут шага; проверка окружения без программ в записи не кончается.
-    fn take(&mut self) {
+    /// Забирает у исполнителя новые работы: они ждут своего шага. Проверку окружения отбрасывает,
+    /// если программы в записи не названы: она никогда не кончится.
+    fn take_works(&mut self) {
         loop {
-            let taken = self.harness.exec.take_works();
-            let idle = |work: &RunnableWork| work.name() == Some("survey") && !self.surveyed;
-            // Уведомления и вопросы серверу языка уходят сразу, а не потоком.
-            let (sent, jobs): (Vec<RunnableWork>, Vec<RunnableWork>) = (taken.into_iter())
-                .filter(|work| !idle(work))
-                .partition(|work| matches!(work.queue(), WorkQueue::Process(_)));
-            self.jobs.extend(jobs);
-            if sent.is_empty() {
+            let new_works = self.harness.exec.take_works();
+            let is_endless =
+                |work: &RunnableWork| work.name() == Some("survey") && !self.has_programs;
+            // Уведомления и вопросы серверам языка уходят сразу, а не через поток.
+            let (server_works, other_works): (Vec<RunnableWork>, Vec<RunnableWork>) = (new_works
+                .into_iter())
+            .filter(|work| !is_endless(work))
+            .partition(|work| matches!(work.queue(), WorkQueue::Process(_)));
+            self.taken_works.extend(other_works);
+            if server_works.is_empty() {
                 return;
             }
-            for work in sent {
-                let done = work.run(&*self.harness.system);
-                self.harness.exec.work_finished(done);
+            for work in server_works {
+                let finished = work.run(&*self.harness.system);
+                self.harness.exec.work_finished(finished);
             }
             while self.harness.exec.receive_background() {}
         }
@@ -338,16 +344,16 @@ impl Player {
         *self.harness.see::<Window>(&()).expect("окно")
     }
 
-    /// Масштаб интерфейса и размер кода в пунктах; масштаба картинки нет.
+    /// Масштаб интерфейса, размер кода в пунктах и `None` вместо масштаба картинки.
     fn sizes(&self) -> String {
         let style = self.harness.see::<Style>(&()).expect("вид");
         let zoom = style.scale.ui / self.window().scale as f32;
-        let code = (style.scale.code * zoom * FONT_SIZE * 10.0).round() / 10.0;
+        let code_size = (style.scale.code * zoom * FONT_SIZE * 10.0).round() / 10.0;
 
-        format!("{:?}", (zoom, code, None::<f32>))
+        format!("{:?}", (zoom, code_size, None::<f32>))
     }
 
-    fn go(&mut self, at: (f64, f64)) -> Point {
+    fn move_pointer(&mut self, at: (f64, f64)) -> Point {
         let (x, y) = at;
         if self.pointer.replace(at) != Some(at) {
             self.harness.exec.move_pointer(Point { x, y });
@@ -356,15 +362,16 @@ impl Player {
         Point { x, y }
     }
 
-    /// Событие `work` с зажатыми `names`: до него они нажаты, после - отпущены.
-    fn with_modifiers(&mut self, names: &str, work: impl FnOnce(&mut Harness)) {
-        let (held, all) = (self.held_modifiers, self.held_modifiers.with(mods(names)));
-        if all != held {
-            self.harness.exec.modifiers(all);
+    /// Зовёт `action` с зажатыми `names`: до него они нажимаются, после - отпускаются.
+    fn with_modifiers(&mut self, names: &str, action: impl FnOnce(&mut Harness)) {
+        let (held_modifiers, all_modifiers) =
+            (self.held_modifiers, self.held_modifiers.with(mods(names)));
+        if all_modifiers != held_modifiers {
+            self.harness.exec.modifiers(all_modifiers);
         }
-        work(&mut self.harness);
-        if all != held {
-            self.harness.exec.modifiers(held);
+        action(&mut self.harness);
+        if all_modifiers != held_modifiers {
+            self.harness.exec.modifiers(held_modifiers);
         }
     }
 
@@ -381,11 +388,12 @@ impl Player {
         (delta, phase): (MouseScrollDelta, TouchPhase),
         mods: &str,
     ) {
-        let at = self.go(at);
+        let at = self.move_pointer(at);
         self.with_modifiers(mods, |h| h.exec.wheel(at, delta, phase));
     }
 
-    /// Время идёт по срокам исполнителя, пока нет плавного движения; его кадр - один, в конце.
+    /// Проходит `time`, останавливаясь на сроках исполнителя, пока ничего не движется плавно.
+    /// Плавное движение рисует один кадр, в самом конце.
     fn wait(&mut self, time: Duration) {
         let h = &mut self.harness;
         let end = h.exec.now() + time;
@@ -405,36 +413,36 @@ impl Player {
                 false => press::pressed(shortcut),
             }),
             Step::Type(text) => {
-                for sign in text.chars() {
-                    match sign {
+                for letter in text.chars() {
+                    match letter {
                         '\n' => self.key(press::pressed("Enter")),
                         '\t' => self.key(press::pressed("Tab")),
-                        sign => self.harness.exec.key(&press::text(&sign.to_string())),
+                        letter => self.harness.exec.key(&press::text(&letter.to_string())),
                     }
-                    // Работа, начатая каждым символом, в списке своя.
-                    self.take();
+                    // Каждый символ начинает свою работу, и в списке она отдельная.
+                    self.take_works();
                 }
             }
-            Step::Move(at) => _ = self.go(*at),
+            Step::Move(at) => _ = self.move_pointer(*at),
             Step::Press { at, button, mods } => {
-                let at = self.go(*at);
+                let at = self.move_pointer(*at);
                 self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
             }
             Step::Release { at, button } => {
-                let at = self.go(*at);
+                let at = self.move_pointer(*at);
                 self.harness.exec.release(at, to_button(*button));
             }
             Step::HoldModifiers(names) => {
                 self.held_modifiers = mods(names);
                 self.harness.exec.modifiers(self.held_modifiers);
             }
-            Step::Pinch { at, delta: by } => {
-                self.go(*at);
-                let phase = match by {
+            Step::Pinch { at, delta } => {
+                self.move_pointer(*at);
+                let phase = match delta {
                     Some(_) => TouchPhase::Moved,
                     None => TouchPhase::Ended,
                 };
-                self.harness.exec.pinch(by.unwrap_or_default(), phase);
+                self.harness.exec.pinch(delta.unwrap_or_default(), phase);
             }
             Step::Leave => {
                 self.pointer = None;
@@ -455,7 +463,7 @@ impl Player {
                 mods,
                 times,
             } => {
-                let at = self.go(*at);
+                let at = self.move_pointer(*at);
                 for _ in 0..*times {
                     self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
                     self.harness.exec.release(at, to_button(*button));
@@ -472,11 +480,11 @@ impl Player {
             }
             Step::Touchpad {
                 at,
-                delta: by,
+                delta: offset,
                 mods,
             } => {
-                let delta = MouseScrollDelta::PixelDelta(by.unwrap_or_default().into());
-                let phase = match by {
+                let delta = MouseScrollDelta::PixelDelta(offset.unwrap_or_default().into());
+                let phase = match offset {
                     Some(_) => TouchPhase::Moved,
                     None => TouchPhase::Ended,
                 };
@@ -493,11 +501,11 @@ impl Player {
             }
             Step::Remove(path) => {
                 let file = h.path(path);
-                let removed = match file.is_dir() {
+                let result = match file.is_dir() {
                     true => fs::remove_dir_all(file),
                     false => fs::remove_file(file),
                 };
-                removed.expect("удалено");
+                result.expect("удалено");
                 self.changed(&[(path, true)]);
             }
             Step::Rename(from, to) => {
@@ -519,67 +527,68 @@ impl Player {
             }
             Step::Menu(name) => {
                 h.exec.panic_component(ComponentId::Popup);
-                let listing = windows::listing(name, &h.path(""));
+                let menu = windows::listing(name, &h.path(""));
                 h.exec
                     .send(ObserverProbeMsg::AskPopup(Box::new(PopupRequest::Menu(
-                        listing,
+                        menu,
                     ))));
             }
             Step::ComponentPanics(name) => h.exec.panic_component(component_id(name)),
-            Step::DeliverReplies => _ = h.release(),
-            Step::ServerMessage(said) => {
-                let said = said.replace("<проект>", &self.address);
-                let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
-                h.send_server_notification(&said);
+            Step::DeliverReplies => _ = h.deliver_replies(),
+            Step::ServerMessage(text) => {
+                let text = text.replace("<проект>", &self.json_root);
+                let notification: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+                h.send_server_notification(&notification);
                 while h.exec.receive_background() {}
             }
-            Step::Work(Some(name)) => self.work_on(name),
+            Step::Work(Some(name)) => self.work_named(name),
             Step::WorkPanics(_) => panic!("шаг исполнить нечем: {step:?}"),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
-        self.take();
-        let asked = self.harness.exec.take_window_ops();
-        self.asked = asked.into_iter().map(words).collect();
+        self.take_works();
+        let window_ops = self.harness.exec.take_window_ops();
+        self.window_ops = window_ops.into_iter().map(window_op_words).collect();
     }
 
-    /// Слежка за диском сообщила о переменах; с каждой - сменилось ли само имя.
+    /// Сообщает от имени слежки об изменениях; у каждого имени указано, появился или пропал ли
+    /// файл.
     fn changed(&mut self, names: &[(&str, bool)]) {
         self.harness.watched_as(names);
         while self.harness.exec.receive_background() {}
     }
 
-    /// Работа с именем `name` по порядку, пока её не станет; прочая ждёт.
-    fn work_on(&mut self, name: &str) {
+    /// Исполняет по порядку работы, названные в итогах `name`, пока они не кончатся; прочие ждут.
+    fn work_named(&mut self, name: &str) {
         loop {
-            let (named, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.jobs)
+            let (named, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.taken_works)
                 .into_iter()
-                .partition(|work| job(work) == Some(name));
-            self.jobs = rest;
-            let idle = named.is_empty();
+                .partition(|work| work_label(work) == Some(name));
+            self.taken_works = rest;
+            let is_idle = named.is_empty();
             for work in named {
-                let done = work.run(&*self.harness.system);
-                self.harness.exec.work_finished(done);
+                let finished = work.run(&*self.harness.system);
+                self.harness.exec.work_finished(finished);
             }
-            let arrived = self.harness.exec.receive_background();
-            self.take();
-            if idle && !arrived {
+            let has_message = self.harness.exec.receive_background();
+            self.take_works();
+            if is_idle && !has_message {
                 return;
             }
         }
     }
 
-    /// Вся работа по порядку, пока не кончится.
+    /// Исполняет по порядку все работы, пока они не кончатся.
     fn work(&mut self) {
         loop {
-            let jobs = std::mem::take(&mut self.jobs);
-            let idle = jobs.is_empty();
-            for job in jobs {
-                let done = job.run(&*self.harness.system);
-                self.harness.exec.work_finished(done);
+            let works = std::mem::take(&mut self.taken_works);
+            let is_idle = works.is_empty();
+            for work in works {
+                let finished = work.run(&*self.harness.system);
+                self.harness.exec.work_finished(finished);
             }
-            let arrived = self.harness.exec.receive_background();
-            self.take();
-            if idle && !arrived && self.jobs.is_empty() {
+            let has_message = self.harness.exec.receive_background();
+            self.take_works();
+            if is_idle && !has_message && self.taken_works.is_empty() {
                 return;
             }
         }
@@ -599,151 +608,167 @@ impl Player {
         }
     }
 
-    /// Наблюдаемое: поле и значение.
-    fn seen(&mut self) -> Vec<(String, String)> {
+    /// Всё, что видно снаружи: название поля и значение.
+    fn observe(&mut self) -> Vec<(String, String)> {
         let h = &self.harness;
-        let prompted = h.prompted(&self.listed);
-        self.listed.clone_from(&prompted[1].1);
+        let prompt_fields = h.prompted(&self.last_list);
+        self.last_list.clone_from(&prompt_fields[1].1);
         let root = h.path("");
-        let short = |path: &Path| {
+        let relative_path = |path: &Path| {
             let path = path.strip_prefix(&root).unwrap_or(path);
 
             path.display().to_string()
         };
         let shown = h.see::<ShownFiles>(&()).expect("панели");
-        let peeked = search_preview_text(&h.exec.views());
-        let rows = h.exec.rows();
-        let tab = |(side, path): (usize, &std::path::PathBuf)| {
+        let previewed_file = search_preview_text(&h.exec.views());
+        let panes = h.exec.rows();
+        let tab_words = |(pane, path): (usize, &std::path::PathBuf)| {
             let text = h.see::<Text>(path).expect("текст вкладки");
-            let on = match peeked.filter(|path| h.see::<Text>(path).is_some()) {
-                // Показанная вкладка - файл предпросмотра.
-                Some(peeked) => peeked == path,
-                None => shown.shown[side].as_ref() == Some(path),
+            let is_shown = match previewed_file.filter(|path| h.see::<Text>(path).is_some()) {
+                // Файл предпросмотра показан, даже если вкладка не выбрана.
+                Some(previewed_file) => previewed_file == path,
+                None => shown.shown[pane].as_ref() == Some(path),
             };
-            let active = usize::from(shown.right_active) == side;
-            let signs = [(text.dirty, "+"), (on && active, "*"), (on && !active, "'")];
-            let signs = signs
+            let is_active = usize::from(shown.right_active) == pane;
+            let marks = [
+                (text.dirty, "+"),
+                (is_shown && is_active, "*"),
+                (is_shown && !is_active, "'"),
+            ];
+            let marks = marks
                 .into_iter()
-                .filter_map(|(on, sign)| on.then_some(sign));
+                .filter_map(|(is_set, mark)| is_set.then_some(mark));
 
-            short(path) + &signs.collect::<String>()
+            relative_path(path) + &marks.collect::<String>()
         };
-        let row = |side: usize| {
-            let tabs = rows[side].iter().map(|path| tab((side, path)));
+        let pane_words = |pane: usize| {
+            let tabs = panes[pane].iter().map(|path| tab_words((pane, path)));
 
             tabs.collect::<Vec<_>>().join(" ")
         };
-        let mut seen = vec![("вкладки".to_owned(), row(0))];
-        if !rows[1].is_empty() {
-            seen.push(("вкладки справа".into(), row(1)));
+        let mut fields = vec![("вкладки".to_owned(), pane_words(0))];
+        if !panes[1].is_empty() {
+            fields.push(("вкладки справа".into(), pane_words(1)));
         }
-        for path in rows.iter().flatten() {
-            let (name, text) = (short(path), &h.see::<Text>(path).expect("текст").snapshot);
-            let lines: Vec<_> = (0..text.line_count()).map(|at| text.line(at)).collect();
-            seen.push((format!("текст {name}"), format!("{:?}", lines.join("\n"))));
-            let at = |position: pepe_core::TextPosition| {
+        for path in panes.iter().flatten() {
+            let (name, text) = (
+                relative_path(path),
+                &h.see::<Text>(path).expect("текст").snapshot,
+            );
+            let lines: Vec<_> = (0..text.line_count())
+                .map(|index| text.line(index))
+                .collect();
+            fields.push((format!("текст {name}"), format!("{:?}", lines.join("\n"))));
+            let position_words = |position: pepe_core::TextPosition| {
                 format!("{}:{}", position.line, position.column)
             };
             let carets = h.see::<Caret>(path).expect("курсоры").carets.iter();
             let carets = carets.map(|range| match range.has_selection() {
-                false => at(range.position),
-                true => format!("{}-{}", at(range.position), at(range.anchor)),
+                false => position_words(range.position),
+                true => format!(
+                    "{}-{}",
+                    position_words(range.position),
+                    position_words(range.anchor)
+                ),
             });
             let carets = carets.collect::<Vec<_>>().join(" ");
-            seen.push((format!("курсоры {name}"), carets));
+            fields.push((format!("курсоры {name}"), carets));
         }
-        let popups = h.popups().into_iter().chain(prompted);
-        seen.extend(popups.map(|(name, words)| (name.to_owned(), words)));
+        let popups = h.popups().into_iter().chain(prompt_fields);
+        fields.extend(popups.map(|(name, words)| (name.to_owned(), words)));
         let notice = h
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
-        seen.push(("статус".into(), notice));
-        let screen = h
+        fields.push(("статус".into(), notice));
+        let selected_setting = h
             .see::<crate::settings_screen::view::SettingsState>(&())
             .map(|it| it.selected);
-        seen.push(("настройки".into(), format!("{screen:?}")));
-        seen.push(("масштаб".into(), self.sizes()));
-        seen.push(("перенос".into(), h.wrapped().to_string()));
-        seen.push(("дерево".into(), h.tree_words()));
-        seen.push(("панель".into(), h.panel_words()));
-        seen.push(("подсказка".into(), h.signed()));
-        seen.push(("работа".into(), h.indicator_word()));
-        let copied = h.copied().unwrap_or_default();
-        seen.push(("буфер".into(), format!("{copied:?}")));
-        // Идёт ли распаковка показанного архива.
-        let shown = h.see::<ShownFiles>(&()).and_then(|it| it.active()).cloned();
-        let archive = shown.and_then(|path| match h.see::<ViewerContent>(&path) {
+        fields.push(("настройки".into(), format!("{selected_setting:?}")));
+        fields.push(("масштаб".into(), self.sizes()));
+        fields.push(("перенос".into(), h.wrapped().to_string()));
+        fields.push(("дерево".into(), h.tree_words()));
+        fields.push(("панель".into(), h.panel_words()));
+        fields.push(("подсказка".into(), h.signature_hint()));
+        fields.push(("работа".into(), h.indicator_word()));
+        let clipboard = h.copied().unwrap_or_default();
+        fields.push(("буфер".into(), format!("{clipboard:?}")));
+        // Распаковывается ли показанный архив.
+        let active_file = h.see::<ShownFiles>(&()).and_then(|it| it.active()).cloned();
+        let is_unpacking = active_file.and_then(|path| match h.see::<ViewerContent>(&path) {
             Some(ViewerContentView::Archive { unpacking, .. }) => Some(*unpacking),
             _ => None,
         });
-        seen.push(("распаковка".into(), format!("{archive:?}")));
-        seen.push(("выход".into(), h.exec.should_close().to_string()));
-        seen.push(("указатель".into(), h.exec.cursor_icon().name().into()));
-        seen.push(("окно".into(), self.asked.join(", ")));
-        let mut jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();
-        // Сколькими потоками читаются каталоги, снаружи не видно.
-        jobs.dedup_by(|a, b| a == b && *a == "чтение каталога");
-        seen.push(("работы".into(), jobs.join(", ")));
-        seen.extend(pepe_replay::files(&root));
-        // Корень проекта в наблюдаемом - `<проект>`, каталог настроек - `<настройки>`.
-        let dir = root.display().to_string();
-        let config = root.with_file_name("config").display().to_string();
-        for (_, value) in &mut seen {
-            *value = value.replace(dir.trim_end_matches('/'), "<проект>");
-            *value = value.replace(&config, "<настройки>");
+        fields.push(("распаковка".into(), format!("{is_unpacking:?}")));
+        fields.push(("выход".into(), h.exec.should_close().to_string()));
+        fields.push(("указатель".into(), h.exec.cursor_icon().name().into()));
+        fields.push(("окно".into(), self.window_ops.join(", ")));
+        let mut works: Vec<_> = self.taken_works.iter().filter_map(work_label).collect();
+        // Сколько потоков читает каталоги, снаружи не видно: одинаковые работы подряд считаются
+        // одной.
+        works.dedup_by(|a, b| a == b && *a == "чтение каталога");
+        fields.push(("работы".into(), works.join(", ")));
+        fields.extend(pepe_replay::files(&root));
+        // Корень проекта пишется как `<проект>`, каталог настроек - как `<настройки>`.
+        let root_path = root.display().to_string();
+        let config_path = root.with_file_name("config").display().to_string();
+        for (_, value) in &mut fields {
+            *value = value.replace(root_path.trim_end_matches('/'), "<проект>");
+            *value = value.replace(&config_path, "<настройки>");
         }
 
-        seen
+        fields
     }
 }
 
-/// Записи найденных ошибок: их исполняют и сценарии `found_bugs`.
+/// Каталог записей найденных ошибок: их исполняют и сценарии `found_bugs`.
 const FOUND_BUGS: &str = "ошибки";
 
-/// Запись `replay/ошибки/<name>.txt` исполнена: наблюдаемое и кадр после последнего шага.
+/// Исполняет запись `replay/ошибки/<name>.txt` и возвращает, что видно после последнего шага, и
+/// кадр.
 pub(super) fn played(name: &str) -> (std::collections::BTreeMap<String, String>, Frame) {
-    let path = pepe_replay::recordings_dir().join(FOUND_BUGS);
-    let text = fs::read_to_string(path.join(format!("{name}.txt"))).expect("запись");
-    let record = pepe_replay::parse(&text).expect("запись разобрана");
-    let place = RunDir::lock("pepe-seeded-s");
-    let _ = fs::remove_dir_all(&place.dir);
+    let dir = pepe_replay::recordings_dir().join(FOUND_BUGS);
+    let text = fs::read_to_string(dir.join(format!("{name}.txt"))).expect("запись");
+    let recording = pepe_replay::parse(&text).expect("запись разобрана");
+    let run_dir = RunDir::lock("pepe-seeded-s");
+    let _ = fs::remove_dir_all(&run_dir.dir);
     pepe_core::local_revisions(1);
-    let mut player = Player::new(&record, &place.dir);
-    for (_, step) in &record.steps {
+    let mut player = Player::new(&recording, &run_dir.dir);
+    for (_, step) in &recording.steps {
         if !matches!(step, Step::Frame(_)) {
             player.step(step);
         }
     }
 
-    (player.seen().into_iter().collect(), player.picture())
+    (player.observe().into_iter().collect(), player.picture())
 }
 
-/// Исполняет записи каталога `records` в месте прогонов `place`, итоги - в каталог `out`.
-fn play_all(place: &str, records: &Path, out: &Path) {
-    let place = RunDir::lock(place);
-    let records = pepe_replay::read(records).expect("записи прочитаны");
-    assert!(!records.is_empty(), "записей нет");
-    for (name, record) in &records {
-        let _ = fs::remove_dir_all(&place.dir);
-        play(name, record, &place.dir, &out.join(name));
+/// Исполняет все записи каталога `dir` в каталоге прогонов `run_dir_name`, а итоги пишет в
+/// `outcomes_dir`.
+fn play_all(run_dir_name: &str, dir: &Path, outcomes_dir: &Path) {
+    let run_dir = RunDir::lock(run_dir_name);
+    let recordings = pepe_replay::read(dir).expect("записи прочитаны");
+    assert!(!recordings.is_empty(), "записей нет");
+    for (name, recording) in &recordings {
+        let _ = fs::remove_dir_all(&run_dir.dir);
+        play(name, recording, &run_dir.dir, &outcomes_dir.join(name));
     }
 }
 
-/// Прогон записей и записей ошибок в месте `place` совпал с принятыми итогами; с
-/// `PEPE_ACCEPT` - становится ими.
-fn against_accepted(place: &str, out: &Path) {
-    let records = pepe_replay::recordings_dir();
-    for dir in [records.clone(), records.join(FOUND_BUGS)] {
-        let fresh = out.join(dir.file_name().expect("каталог записей"));
-        play_all(place, &dir, &fresh);
-        let accepted = dir.join("итоги");
+/// Исполняет все записи и записи ошибок в каталоге прогонов `run_dir_name` и сравнивает итоги с
+/// принятыми, а с `PEPE_ACCEPT` - принимает новые.
+fn check_against_accepted(run_dir_name: &str, outcomes_dir: &Path) {
+    let recordings_dir = pepe_replay::recordings_dir();
+    for dir in [recordings_dir.clone(), recordings_dir.join(FOUND_BUGS)] {
+        let new_outcomes = outcomes_dir.join(dir.file_name().expect("каталог записей"));
+        play_all(run_dir_name, &dir, &new_outcomes);
+        let accepted_outcomes = dir.join("итоги");
         if std::env::var_os("PEPE_ACCEPT").is_some() {
-            let _ = fs::remove_dir_all(&accepted);
-            fs::rename(&fresh, &accepted)
-                .or_else(|_| copy_dir(&fresh, &accepted))
+            let _ = fs::remove_dir_all(&accepted_outcomes);
+            fs::rename(&new_outcomes, &accepted_outcomes)
+                .or_else(|_| copy_dir(&new_outcomes, &accepted_outcomes))
                 .expect("итоги приняты");
         } else {
-            pepe_replay::assert_same(&accepted, &fresh);
+            pepe_replay::assert_same(&accepted_outcomes, &new_outcomes);
         }
     }
 }
@@ -765,17 +790,17 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 #[test]
 fn replay() {
     let out = std::env::temp_dir().join(format!("pepe-replay-out-{}", std::process::id()));
-    against_accepted(RunDir::SHARED_DIR_NAME, &out);
+    check_against_accepted(RunDir::SHARED_DIR_NAME, &out);
     let _ = fs::remove_dir_all(out);
 }
 
-/// В другом каталоге прогон даёт те же байты.
+/// Итоги не зависят от каталога прогона: в другом каталоге байты те же.
 #[test]
 fn replay_elsewhere() {
     if std::env::var_os("PEPE_ACCEPT").is_some() {
         return;
     }
     let out = std::env::temp_dir().join(format!("pepe-replay-far-{}", std::process::id()));
-    against_accepted("pepe-replay-in-a-longer-place", &out);
+    check_against_accepted("pepe-replay-in-a-longer-place", &out);
     let _ = fs::remove_dir_all(out);
 }

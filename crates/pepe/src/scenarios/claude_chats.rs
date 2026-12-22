@@ -1,6 +1,6 @@
-//! "Чаты Claude": строка сообщения по ответу `Requirements`, новый чат - стенограмма с заголовком и
-//! процесс после её открытия, текст чата дописывается во вкладку, конец чата, запросы
-//! разрешений. Сочетаний у чатов нет: вход - `ClaudeChatsMsg::OpenMessageLine`, дальше - сырой ввод.
+//! Чаты Claude: строка сообщения, новый чат со стенограммой и процессом, ответы чата во вкладке,
+//! конец чата, запросы разрешений, список сохранённых чатов. Сочетаний клавиш у чатов нет, поэтому
+//! сценарии начинают с `ClaudeChatsMsg::OpenMessageLine`, а дальше идёт сырой ввод.
 
 use std::path::{Path, PathBuf};
 
@@ -23,34 +23,34 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n")];
 
-/// Стенограмма `number`-го нового чата потока теста.
+/// Стенограмма нового чата, который открыт `number`-м в потоке теста.
 pub(super) fn transcript_path(number: u64) -> PathBuf {
     chat::transcripts_dir()
         .unwrap()
         .join(format!("{number}.md"))
 }
 
-/// Строка сообщения открыта: Claude Code есть.
-pub(super) fn ask(h: &mut Harness) {
+/// Открывает строку сообщения.
+pub(super) fn open_message_line(h: &mut Harness) {
     h.exec.send(ClaudeChatsMsg::OpenMessageLine);
     h.settle();
 }
 
-/// Сообщение `text` набрано в строке и отправлено.
-pub(super) fn tell(h: &mut Harness, text: &str) {
-    ask(h);
+/// Набирает в строке сообщение `text` и отправляет его.
+pub(super) fn send_message(h: &mut Harness, text: &str) {
+    open_message_line(h);
     h.type_in(text);
     h.key("Enter");
     h.settle();
 }
 
-/// Показан `a.txt`, отправлено первое сообщение: стенограмма нового чата открыта, чат идёт.
-pub(super) fn chatting(h: &mut Harness) {
+/// Открывает `a.txt` и отправляет первое сообщение: чат идёт, его стенограмма открыта.
+pub(super) fn start_chat(h: &mut Harness) {
     h.open("a.txt", false);
-    tell(h, "сделай");
+    send_message(h, "сделай");
 }
 
-fn said(text: &str) -> ChatEvent {
+fn appended(text: &str) -> ChatEvent {
     ChatEvent::Update(ChatUpdate::Appended(text.into()))
 }
 
@@ -64,7 +64,7 @@ fn text_of(h: &Harness, path: &Path) -> String {
     text.map_or(String::new(), |it| it.snapshot.text())
 }
 
-fn title(h: &Harness) -> String {
+fn first_line(h: &Harness) -> String {
     format!(
         "{}{}\n",
         chat::TITLE,
@@ -76,7 +76,7 @@ fn title(h: &Harness) -> String {
 fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        ask(h);
+        open_message_line(h);
         assert!(h.visible(&MESSAGE_LINE), "строка сообщения открыта");
         assert_eq!(h.see::<Stack>(&()).unwrap().focused_area, MESSAGE_LINE);
         h.type_in("сделай");
@@ -84,7 +84,7 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         assert!(!h.visible(&MESSAGE_LINE), "Enter закрыл строку");
         h.settle();
         let transcript = transcript_path(1);
-        assert_eq!(text_of(h, &transcript), title(h));
+        assert_eq!(text_of(h, &transcript), first_line(h));
         assert_eq!(h.tabs(), "!a.txt *1.md|");
         let start = h.started_chats().pop().expect("чат запущен");
         assert_eq!(
@@ -98,10 +98,10 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         assert_eq!(h.indicator(), "Chatting", "ход идёт");
 
         h.claude(&transcript, ChatEvent::Launched(Ok(())));
-        h.claude(&transcript, said("\n> сделай\n\nГотово."));
+        h.claude(&transcript, appended("\n> сделай\n\nГотово."));
         assert_eq!(
             text_of(h, &transcript),
-            format!("{}\n> сделай\n\nГотово.", title(h))
+            format!("{}\n> сделай\n\nГотово.", first_line(h))
         );
         assert!(
             !h.dirty("1.md")
@@ -118,40 +118,43 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         assert_eq!(h.notice(), Some((t(UiText::ChatEnded), Tone::Plain)));
         assert_eq!(
             text_of(h, &transcript),
-            format!("{}\n> сделай\n\nГотово.", title(h))
+            format!("{}\n> сделай\n\nГотово.", first_line(h))
         );
     });
 }
 
-/// Сообщение в показанную стенограмму - её чату; кончившийся чат запускается снова с той же
-/// сессией в каталоге из первой строки.
+/// Сообщение, отправленное из стенограммы, попадает в её чат. Если он кончился, процесс запускается
+/// снова с той же сессией и в том же каталоге.
 #[test]
 fn message_in_a_shown_script_goes_to_its_chat() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
-        tell(h, "ещё");
+        send_message(h, "ещё");
         assert_eq!(h.chat_messages(&transcript).0, ["сделай", "ещё"]);
         assert_eq!(h.started_chats().len(), 1, "второго процесса нет");
         h.claude(&transcript, update(ChatUpdate::Ended));
-        tell(h, "снова");
-        let again = h.started_chats().pop().unwrap();
-        assert_eq!((again.session.as_str(), again.root), ("1", h.path("")));
+        send_message(h, "снова");
+        let restarted = h.started_chats().pop().unwrap();
+        assert_eq!(
+            (restarted.session.as_str(), restarted.root),
+            ("1", h.path(""))
+        );
         assert_eq!(h.chat_messages(&transcript).0, ["снова"]);
         assert_eq!(h.started_chats().len(), 2);
     });
 }
 
-/// Пустое сообщение не уходит, Esc закрывает строку без сообщения.
+/// Пустое сообщение не отправляется, Esc закрывает строку без отправки.
 #[test]
 fn empty_message_and_esc_start_nothing() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        ask(h);
+        open_message_line(h);
         h.type_in("  ");
         h.key("Enter");
         h.settle();
-        ask(h);
+        open_message_line(h);
         h.type_in("нет");
         h.key("Esc");
         h.settle();
@@ -161,26 +164,25 @@ fn empty_message_and_esc_start_nothing() {
     });
 }
 
-/// Закрытая стенограмма останавливает процесс своего чата; его ответ после этого отброшен.
+/// Когда стенограмму закрывают, процесс её чата останавливается.
 #[test]
 fn closed_script_puts_its_chat_out() {
     in_both_orders(FILES, |h| {
-        chatting(h);
-        let transcript = transcript_path(1);
+        start_chat(h);
+
         h.key("Ctrl+W");
         h.settle();
         assert!(h.chats().is_empty(), "процесс пережил закрытие стенограммы");
         assert_eq!(h.indicator(), "");
         assert_eq!(h.tabs(), "!*a.txt|");
-        let _ = transcript;
     });
 }
 
-/// Стенограмма не правится с клавиатуры: правка - отказ.
+/// Стенограмму нельзя править с клавиатуры: на попытку редактор отвечает отказом.
 #[test]
 fn script_is_not_edited_by_keys() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
         let before = text_of(h, &transcript);
         h.key("x");
@@ -193,28 +195,28 @@ fn script_is_not_edited_by_keys() {
     });
 }
 
-/// Дописанное чатом в файл стенограммы - не изменение снаружи: слежка, которая услышала запись
-/// раньше, чем текст дошёл до вкладки, её не перечитывает.
+/// То, что чат дописал в файл стенограммы, - не изменение снаружи. Если слежка заметила запись
+/// раньше, чем текст дошёл до вкладки, вкладка файл не перечитывает.
 #[test]
 fn appended_script_is_not_a_foreign_change() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
         h.claude_wrote(&transcript, "Готово.");
         h.watched(&[transcript.to_str().unwrap()]);
         h.settle();
-        h.claude_said(&transcript, said("Готово."));
-        assert_eq!(text_of(h, &transcript), format!("{}Готово.", title(h)));
+        h.claude_said(&transcript, appended("Готово."));
+        assert_eq!(text_of(h, &transcript), format!("{}Готово.", first_line(h)));
         assert_eq!(h.questions(), 0);
     });
 }
 
-/// Переименованная стенограмма - тот же чат: ответ дописывается в неё, записанное системой в
-/// файл изменением снаружи не считается, закрытие останавливает процесс.
+/// Переименованная стенограмма остаётся стенограммой того же чата: ответ дописывается в неё, запись
+/// системы не считается изменением снаружи, а закрытие останавливает процесс.
 #[test]
 fn renamed_script_keeps_its_chat() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let (transcript, renamed) = (
             transcript_path(1),
             chat::transcripts_dir().unwrap().join("переименован.md"),
@@ -227,12 +229,12 @@ fn renamed_script_keeps_its_chat() {
             std::slice::from_ref(&transcript),
             "процесс тот же"
         );
-        // Система держит открытый файл: пишет в переименованный.
+        // Файл у процесса уже открыт: он пишет в переименованный.
         h.claude_wrote(&renamed, "Готово.");
         h.watched(&[names[1]]);
         h.settle();
-        h.claude_said(&transcript, said("Готово."));
-        assert_eq!(text_of(h, &renamed), format!("{}Готово.", title(h)));
+        h.claude_said(&transcript, appended("Готово."));
+        assert_eq!(text_of(h, &renamed), format!("{}Готово.", first_line(h)));
         assert_eq!(h.tabs(), "!a.txt *переименован.md|");
         h.key("Ctrl+W");
         h.settle();
@@ -240,11 +242,12 @@ fn renamed_script_keeps_its_chat() {
     });
 }
 
-/// Сброс `ClaudeChats` останавливает процессы чатов, а стенограммы снова сверяются с диском.
+/// Сброс `ClaudeChats` останавливает чаты, а стенограммы снова сверяются с диском как обычные
+/// файлы.
 #[test]
 fn reset_of_claude_chats_puts_chats_out_and_transcripts_are_checked_again() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
         h.exec.panic_component(ComponentId::ClaudeChats);
         h.settle();
@@ -261,28 +264,28 @@ fn reset_of_claude_chats_puts_chats_out_and_transcripts_are_checked_again() {
     });
 }
 
-/// Запрос разрешения - в строке статуса, пока чат идёт; ответ уходит процессу.
+/// Запрос разрешения виден в строке статуса, пока на него не ответят или чат не кончится.
 #[test]
 fn permission_request_is_shown_until_answered() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
-        let asked =
+        let request =
             ChatUpdate::PermissionAsked("r1".into(), "Bash: ls".into(), json!({"command": "ls"}));
-        h.claude(&transcript, update(asked));
-        let line = Phrase::ClaudeAsks(&"Bash: ls").to_string();
+        h.claude(&transcript, update(request));
+        let question = Phrase::ClaudeAsks(&"Bash: ls").to_string();
         assert_eq!(
             h.see::<PermissionRequest>(&()).unwrap().as_deref(),
-            Some(line.as_str())
+            Some(question.as_str())
         );
         let status = h.rows(&crate::status::view::STATUS_AREA);
-        assert!(status.iter().any(|(_, it)| *it == line), "{status:?}");
+        assert!(status.iter().any(|(_, it)| *it == question), "{status:?}");
         h.exec.send(ClaudeChatsMsg::PermissionAnswered(true));
         h.settle();
         assert_eq!(h.see::<PermissionRequest>(&()).unwrap(), &None);
         assert_eq!(h.chat_messages(&transcript).1, [("r1".to_owned(), true)]);
-        let asked = ChatUpdate::PermissionAsked("r2".into(), "Edit".into(), json!({}));
-        h.claude(&transcript, update(asked));
+        let request = ChatUpdate::PermissionAsked("r2".into(), "Edit".into(), json!({}));
+        h.claude(&transcript, update(request));
         h.claude(&transcript, update(ChatUpdate::Ended));
         assert_eq!(
             h.see::<PermissionRequest>(&()).unwrap(),
@@ -292,11 +295,11 @@ fn permission_request_is_shown_until_answered() {
     });
 }
 
-/// Claude Code не запустился: отказ в строке статуса, чат остановлен.
+/// Claude Code не запустился: строка статуса показывает ошибку, чат остановлен.
 #[test]
 fn failed_launch_stops_the_chat() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
         h.claude(&transcript, ChatEvent::Launched(Err("нет claude".into())));
         assert!(h.chats().is_empty());
@@ -304,12 +307,12 @@ fn failed_launch_stops_the_chat() {
     });
 }
 
-/// Строка - на месте строки статуса: подпись и набранное.
+/// Строка сообщения стоит на месте строки статуса: в ней подпись и набранное.
 #[test]
 fn line_is_drawn_over_the_status_bar() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        ask(h);
+        open_message_line(h);
         h.type_in("сделай");
         let rows: Vec<String> = h
             .rows(&MESSAGE_LINE)
@@ -323,23 +326,23 @@ fn line_is_drawn_over_the_status_bar() {
     });
 }
 
-/// Щелчок в текст фокус у строки не отнимает: набранное - в её поле; щелчок в поле -
-/// фокус у строки. Другая строка ввода закрывает строку сообщения.
+/// Щелчок в текст не отнимает фокус у строки сообщения: набранное попадает в неё. Другая строка
+/// ввода её закрывает.
 #[test]
 fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        ask(h);
+        open_message_line(h);
         h.type_in("с");
         h.click(&h.text_area("a.txt"), 0, 0);
         h.key("z");
         assert_eq!(h.text("a.txt"), "а\n");
         assert!(h.visible(&MESSAGE_LINE));
-        let field = crate::exec::view::Point {
+        let point = crate::exec::view::Point {
             x: 300.0,
             y: super::harness::HEIGHT - 10.0,
         };
-        h.click_at(field, crate::exec::input::Button::Left);
+        h.click_at(point, crate::exec::input::Button::Left);
         h.key("д");
         let rows: Vec<String> = h
             .rows(&MESSAGE_LINE)
@@ -354,7 +357,7 @@ fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
     });
 }
 
-/// Claude Code нет и его не поставили: строки нет.
+/// Claude Code нет, и его не установили: строка сообщения не открывается.
 #[test]
 fn no_claude_no_line() {
     in_both_orders(FILES, |h| {
@@ -363,29 +366,29 @@ fn no_claude_no_line() {
         h.exec
             .send(crate::requirements::msg::RequirementsMsg::Recheck);
         h.settle();
-        ask(h);
+        open_message_line(h);
         assert!(!h.visible(&MESSAGE_LINE));
-        // Окошко "не хватает программы": отмена.
+        // Esc закрывает окошко, которое предлагает установить программу.
         h.key("Esc");
         h.settle();
         assert!(!h.visible(&MESSAGE_LINE));
     });
 }
 
-/// Сохранённые чаты - списком в панели файлов, свежие сверху, подпись - первая реплика; Enter
-/// открывает выбранный, список остаётся; Esc его закрывает.
+/// Сохранённые чаты стоят списком в панели файлов: свежие сверху, подпись - первая реплика. Enter
+/// открывает выбранный и оставляет список, Esc список закрывает.
 #[test]
 fn saved_chats_are_listed_and_opened() {
     in_both_orders(FILES, |h| {
-        let home = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        let (old, new) = (home.join("старый.md"), home.join("новый.md"));
-        std::fs::write(&old, "# Claude: /p\n\n> раньше\n").unwrap();
-        std::fs::write(&new, "# Claude: /p\n\n> сейчас\n").unwrap();
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        let (older_file, newer_file) = (chats_dir.join("старый.md"), chats_dir.join("новый.md"));
+        std::fs::write(&older_file, "# Claude: /p\n\n> раньше\n").unwrap();
+        std::fs::write(&newer_file, "# Claude: /p\n\n> сейчас\n").unwrap();
         let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         std::fs::File::options()
             .write(true)
-            .open(&old)
+            .open(&older_file)
             .unwrap()
             .set_modified(earlier)
             .unwrap();
@@ -414,22 +417,22 @@ fn saved_chats_are_listed_and_opened() {
     });
 }
 
-/// Колесо над шапкой панели листает список чатов, как над ним самим.
+/// Колесо над шапкой панели прокручивает список чатов так же, как над самим списком.
 #[test]
 fn the_wheel_over_the_panel_head_scrolls_the_chats() {
     in_both_orders(FILES, |h| {
-        let home = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&home).unwrap();
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
         for number in 0..40 {
             let text = format!("# Claude: /p\n\n> реплика {number}\n");
-            std::fs::write(home.join(format!("{number}.md")), text).unwrap();
+            std::fs::write(chats_dir.join(format!("{number}.md")), text).unwrap();
         }
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
         let area = crate::files::view::panel_list_area(ComponentId::ClaudeChats);
-        let first = |h: &Harness| h.rows(&area).first().map(|(_, it)| it.clone());
-        let top = first(h);
-        assert!(top.is_some());
+        let first_row = |h: &Harness| h.rows(&area).first().map(|(_, it)| it.clone());
+        let first_before = first_row(h);
+        assert!(first_before.is_some());
         let panel = h
             .exec
             .views()
@@ -437,24 +440,24 @@ fn the_wheel_over_the_panel_head_scrolls_the_chats() {
             .unwrap()
             .1
             .rect;
-        let head = crate::exec::view::Point {
+        let header = crate::exec::view::Point {
             x: panel.x + 100.0,
             y: panel.y + 5.0,
         };
-        h.wheel(head, 3.0);
+        h.wheel(header, 3.0);
         h.wait(1000);
-        assert_ne!(first(h), top);
+        assert_ne!(first_row(h), first_before);
     });
 }
 
-/// Открыта строка со своим списком (файл по имени) - список чатов сразу отклонён;
-/// строка поиска по проекту его не держит.
+/// Пока открыта строка ввода со своим списком в панели, список чатов не открывается. Поиск по
+/// проекту своего списка там не показывает и открыть чаты не мешает.
 #[test]
 fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
     in_both_orders(FILES, |h| {
-        let home = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
         let area = crate::files::view::panel_list_area(ComponentId::ClaudeChats);
         h.key("Ctrl+Shift+N");
         h.settle();
@@ -478,13 +481,13 @@ fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
     });
 }
 
-/// Под окошком веток список чатов тоже отклонён.
+/// При открытом окошке веток список чатов тоже не открывается.
 #[test]
 fn saved_chats_are_not_listed_under_the_branches() {
     super::vcs::both_repo(FILES, |h| {
-        let home = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
         h.key("Ctrl+Shift+G");
         h.work();
         h.exec.send(ClaudeChatsMsg::List);
@@ -495,7 +498,7 @@ fn saved_chats_are_not_listed_under_the_branches() {
     });
 }
 
-/// Сохранённых чатов нет: так и сказано; без проекта списка нет.
+/// Если сохранённых чатов нет, об этом сообщает строка статуса, а список не открывается.
 #[test]
 fn no_saved_chats_are_reported() {
     in_both_orders(FILES, |h| {
@@ -508,42 +511,43 @@ fn no_saved_chats_are_reported() {
     });
 }
 
-/// Показанная стенограмма, у которой виден конец, идёт за дописанным; прокрученная вверх стоит.
+/// Если виден конец стенограммы, вкладка прокручивается вслед за дописанным, а если она прокручена
+/// вверх - остаётся на месте.
 #[test]
 fn shown_script_follows_its_end() {
     in_both_orders(FILES, |h| {
-        chatting(h);
+        start_chat(h);
         let transcript = transcript_path(1);
         let top = |h: &Harness| {
             let viewport = h.see::<crate::texts::view::Viewport>(&transcript);
 
             viewport.map_or(0.0, |it| it.top)
         };
-        let many: String = (0..60).map(|line| format!("строка {line}\n")).collect();
-        h.claude(&transcript, said(&many));
-        let followed = top(h);
-        assert!(followed > 0.0, "конец виден");
+        let lines: String = (0..60).map(|line| format!("строка {line}\n")).collect();
+        h.claude(&transcript, appended(&lines));
+        let top_at_end = top(h);
+        assert!(top_at_end > 0.0, "конец виден");
         h.key("Ctrl+Home");
         h.settle();
         assert_eq!(top(h), 0.0);
-        h.claude(&transcript, said(&many));
+        h.claude(&transcript, appended(&lines));
         assert_eq!(top(h), 0.0, "прокрученная вверх стоит");
     });
 }
 
-/// Чат открытой из списка стенограммы работает в каталоге её первой строки, а не проекта.
+/// Чат сохранённой стенограммы работает в каталоге из её первой строки, а не в каталоге проекта.
 #[test]
 fn chat_works_in_the_folder_of_its_first_line() {
     in_both_orders(FILES, |h| {
-        let home = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        let saved = home.join("сессия.md");
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        let saved = chats_dir.join("сессия.md");
         std::fs::write(&saved, "# Claude: /где-то\n\n> раньше\n").unwrap();
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
         h.key("Enter");
         h.settle();
-        tell(h, "дальше");
+        send_message(h, "дальше");
         let start = h.started_chats().pop().expect("чат запущен");
         assert_eq!(start.root, PathBuf::from("/где-то"));
         assert_eq!(

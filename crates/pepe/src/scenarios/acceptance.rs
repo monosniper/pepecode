@@ -1,4 +1,4 @@
-//! Приёмочные сценарии с ожидаемым поведением редактора.
+//! Приёмочные сценарии: что редактор должен делать в случаях, где легко потерять правку.
 
 use std::{fs, os::unix::fs::PermissionsExt};
 
@@ -16,7 +16,7 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")];
 
-fn edited(h: &mut Harness) {
+fn open_and_edit(h: &mut Harness) {
     h.open("a.rs", false);
     h.key("x");
 }
@@ -29,12 +29,12 @@ fn on_disk(h: &Harness, name: &str) -> Option<String> {
     fs::read_to_string(h.path(name)).ok()
 }
 
-/// `save` отказывает, только если файл есть и отметка другая; нет файла - пишет.
+/// Сохранение удалённого файла пишет его заново и ни о чём не спрашивает.
 #[test]
 fn ctrl_s_writes_the_deleted_file() {
     for watched in [false, true] {
         in_both_orders(FILES, |h| {
-            edited(h);
+            open_and_edit(h);
             remove(h, "a.rs");
             if watched {
                 h.watched(&["a.rs"]);
@@ -52,11 +52,11 @@ fn ctrl_s_writes_the_deleted_file() {
     }
 }
 
-/// Файл удалён, Ctrl+Q, "Сохранить": файл пишется, окно закрывается.
+/// Файл удалён, пользователь выходит и отвечает "Сохранить": файл пишется, окно закрывается.
 #[test]
 fn save_on_quit_writes_the_deleted_file() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         remove(h, "a.rs");
         h.watched(&["a.rs"]);
         h.settle();
@@ -71,7 +71,7 @@ fn save_on_quit_writes_the_deleted_file() {
     });
 }
 
-/// Каталог на время закрыт: файл есть, но отметки не взять: файл "не изменился".
+/// Каталог на время закрыт. Файл есть, но отметку не прочесть: он считается неизменённым.
 #[test]
 fn unreachable_file_is_not_deleted() {
     in_both_orders(FILES, |h| {
@@ -79,28 +79,28 @@ fn unreachable_file_is_not_deleted() {
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("e.rs"), "delta\n").unwrap();
         h.open("d/e.rs", false);
-        let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
-        mode(0o000);
+        let set_mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        set_mode(0o000);
         h.watched(&["d/e.rs"]);
         h.settle();
-        let asked = h.questions();
-        mode(0o755);
+        let question_count = h.questions();
+        set_mode(0o755);
         h.watched(&["d/e.rs"]);
         h.settle();
-        assert_eq!(asked, 0, "\"удалён с диска\" о живом файле");
+        assert_eq!(question_count, 0, "\"удалён с диска\" о живом файле");
     });
 }
 
-/// Ctrl+S, ещё правка, Ctrl+Q: после записи спрошено об остатке, правка не теряется.
+/// Правка, сделанная после Ctrl+S, не теряется при выходе: когда запись кончится, о ней спросят.
 #[test]
 fn edit_since_the_save_is_asked_about_on_quit() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         h.key("Ctrl+S");
-        let first = h.run_works();
+        let first_save = h.run_works();
         h.key("y");
         h.quit();
-        h.finish(first);
+        h.finish(first_save);
         h.settle();
         assert!(!h.exec.should_close() && h.popup(AreaId::Modal));
         h.key("Enter");
@@ -112,14 +112,14 @@ fn edit_since_the_save_is_asked_about_on_quit() {
     });
 }
 
-/// Две правленые; одну сменили снаружи; Ctrl+Q, "Сохранить": записана только вторая, окно и
-/// вопрос о файле остаются; ответ "Записать мой" окна не закрывает.
+/// Из двух изменённых файлов один изменили и снаружи. После Ctrl+Q и "Сохранить" записан только
+/// второй, а о первом задан вопрос. Ответ "Записать мой" окно уже не закрывает.
 #[test]
 fn refusal_of_one_of_two_keeps_the_window() {
     in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         h.key("y");
-        edited(h);
+        open_and_edit(h);
         h.rewrite("a.rs", "чужое\n");
         h.quit();
         h.key("Enter");
@@ -137,11 +137,11 @@ fn refusal_of_one_of_two_keeps_the_window() {
     });
 }
 
-/// То же без щелчков: другая программа записала ровно наш текст - окно не закрывается само.
+/// То же, но файл на диске сам стал равен нашему тексту: окно от этого не закрывается.
 #[test]
 fn window_does_not_close_long_after_the_refusal() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         h.rewrite("a.rs", "чужое\n");
         h.quit();
         h.key("Enter");
@@ -156,11 +156,11 @@ fn window_does_not_close_long_after_the_refusal() {
     });
 }
 
-/// Вкладка с отказом записи не закрывается позже, когда текст сойдётся с диском.
+/// После отказа записи вкладка не закрывается и тогда, когда текст сойдётся с диском.
 #[test]
 fn tab_does_not_close_long_after_the_refusal() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         h.rewrite("a.rs", "чужое\n");
         h.key("Ctrl+W");
         h.key("Enter");
@@ -173,11 +173,12 @@ fn tab_does_not_close_long_after_the_refusal() {
     });
 }
 
-/// Файл под вопросом переехал: вопроса нет, правится, изменение снаружи молча не затирается.
+/// Файл переехал, пока о нём спрашивали. Вопрос закрыт, текст можно править, но чужое изменение
+/// молча не затирается.
 #[test]
 fn renamed_under_the_question_does_not_overwrite() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         h.change_on_disk("a.rs", "чужое\n");
         assert_eq!(h.questions(), 1);
         h.rename("a.rs", "d.rs");
@@ -189,7 +190,7 @@ fn renamed_under_the_question_does_not_overwrite() {
     });
 }
 
-/// Две записи двух файлов; у первого просили ещё раз, второму отказано.
+/// Отказ записи одного файла не отменяет повторную запись другого.
 #[test]
 fn refusal_of_one_file_leaves_the_request_of_another() {
     in_both_orders(FILES, |h| {
@@ -211,7 +212,7 @@ fn refusal_of_one_file_leaves_the_request_of_another() {
     });
 }
 
-/// Сервер умер в паузе набора: ждавшему ответа о структуре файла - отказ.
+/// Сервер завершился в паузе набора: тот, кто ждал ответа, получает отказ.
 #[test]
 fn server_dead_inside_the_pause_refuses_the_waiting() {
     in_both_orders(FILES, |h| {
@@ -228,11 +229,11 @@ fn server_dead_inside_the_pause_refuses_the_waiting() {
     });
 }
 
-/// Паника раз в `PANIC_WINDOW` - не несколько паник подряд.
+/// Паники не чаще одной за `PANIC_WINDOW` не считаются идущими подряд.
 #[test]
 fn rare_panics_are_not_a_series() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         for _ in 0..5 {
             h.advance_and_wake(PANIC_WINDOW);
             h.settle();
@@ -249,7 +250,7 @@ fn rare_panics_are_not_a_series() {
     });
 }
 
-/// Клавиша "правая панель", когда панель одна: набор остаётся в тексте.
+/// Переход в правую панель, когда панель одна, ничего не меняет: набор остаётся в тексте.
 #[test]
 fn right_panel_that_is_not_there() {
     in_both_orders(FILES, |h| {
@@ -260,7 +261,7 @@ fn right_panel_that_is_not_there() {
     });
 }
 
-/// Замечания упавшего при запуске сервера забыты.
+/// Когда сервер падает при запуске, его замечания исчезают.
 #[test]
 fn problems_go_with_the_server_that_panicked_at_the_start() {
     in_both_orders(FILES, |h| {
@@ -274,26 +275,26 @@ fn problems_go_with_the_server_that_panicked_at_the_start() {
     });
 }
 
-/// 2.10: сохранённый ответ на вопрос, который отменили прежним шагом той же доставки.
+/// Ответ из кэша не приходит на вопрос, который отменили предыдущим шагом той же доставки.
 #[test]
 fn saved_answer_is_not_delivered_to_the_cancelled() {
-    let count = |h: &Harness| h.see::<ObserverLog>(&()).map_or(0, |it| it.recalled);
+    let answer_count = |h: &Harness| h.see::<ObserverLog>(&()).map_or(0, |it| it.cached_answers);
     let mut h = Harness::new(FILES, false);
     h.exec.send(ObserverProbeMsg::SubscribeToProcess);
     h.exec.send(ObserverProbeMsg::AskCached { cancel: false });
     h.settle();
-    assert_eq!(count(&h), 1, "первый ответ - свежий");
+    assert_eq!(answer_count(&h), 1, "первый ответ - свежий");
     h.exec.send(ObserverProbeMsg::AskCached { cancel: false });
-    assert_eq!(count(&h), 2, "второй - сохранённый, сразу");
+    assert_eq!(answer_count(&h), 2, "второй - сохранённый, сразу");
     h.exec.send(ObserverProbeMsg::AskCached { cancel: true });
-    assert_eq!(count(&h), 2, "отменённому ничего");
+    assert_eq!(answer_count(&h), 2, "отменённому ничего");
 }
 
-/// "Закрыть вкладку" удалённого файла с правками закрывает её без второго вопроса.
+/// "Закрыть вкладку" для удалённого файла с правками закрывает её без второго вопроса.
 #[test]
 fn close_tab_of_the_deleted_asks_nothing_more() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         remove(h, "a.rs");
         h.watched(&["a.rs"]);
         h.settle();
@@ -306,7 +307,7 @@ fn close_tab_of_the_deleted_asks_nothing_more() {
     });
 }
 
-/// Работа записи запаниковала: отказ, а не вечная запись.
+/// Если работа записи запаниковала, это отказ: запись не считается вечно идущей.
 #[test]
 fn panicked_write_is_a_refusal() {
     in_both_orders(FILES, |h| {
@@ -323,7 +324,7 @@ fn panicked_write_is_a_refusal() {
     });
 }
 
-/// Пишутся оба: отказ по `b.rs` приходит, пока у `a.rs` просят записать ещё раз.
+/// Отказ записи `b.rs` приходит, пока `a.rs` просят записать ещё раз: `a.rs` записан последним.
 #[test]
 fn refusal_of_one_file_while_another_is_asked_again() {
     in_both_orders(FILES, |h| {
@@ -345,17 +346,17 @@ fn refusal_of_one_file_while_another_is_asked_again() {
     });
 }
 
-/// Ctrl+S, ещё правка, Ctrl+W, "Сохранить" - пока пишется первая: записано последнее.
+/// Вкладку закрывают с "Сохранить", пока идёт прежняя запись: на диск попадает последний текст.
 #[test]
 fn save_on_close_during_the_write_writes_the_latest() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         h.key("Ctrl+S");
-        let first = h.run_works();
+        let first_save = h.run_works();
         h.key("y");
         h.key("Ctrl+W");
         h.key("Enter");
-        h.finish(first);
+        h.finish(first_save);
         h.settle();
         assert_eq!(
             (h.on_disk("a.rs"), h.text("a.rs")),
@@ -364,11 +365,11 @@ fn save_on_close_during_the_write_writes_the_latest() {
     });
 }
 
-/// Открытое окошко закрыл сам спросивший: показано ждавшее окошко другого владельца.
+/// Спросивший сам отменил своё окошко: показано следующее, которое ждало очереди.
 #[test]
 fn waiting_window_follows_the_one_taken_off() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        open_and_edit(h);
         h.exec.send(ObserverProbeMsg::AskQuestion);
         h.close("a.rs");
         assert_eq!(h.title().as_deref(), Some("проба"));
@@ -378,7 +379,7 @@ fn waiting_window_follows_the_one_taken_off() {
     });
 }
 
-/// Подсказку прячут клавиша и прокрутка, щелчок её не трогает.
+/// Подсказку скрывают клавиша и прокрутка, но не щелчок.
 #[test]
 fn click_keeps_the_hint() {
     in_both_orders(FILES, |h| {

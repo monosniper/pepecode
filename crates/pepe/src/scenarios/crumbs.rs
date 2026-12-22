@@ -1,5 +1,4 @@
-//! Хлебные крошки под текстом: путь к курсору по структуре файла; щелчок по части - курсор в её
-//! начало; полоса поднимает текст.
+//! Хлебные крошки под текстом: путь к курсору по структуре файла, переход по щелчку, место полосы.
 
 use pepe_core::TextPosition;
 use serde_json::{Value, json};
@@ -25,17 +24,17 @@ const FILES: &[(&str, &str)] = &[
     ("c.txt", "просто текст\n"),
 ];
 
-fn bar(h: &Harness, name: &str) -> AreaKey {
+fn breadcrumbs_area(h: &Harness, name: &str) -> AreaKey {
     AreaKey {
         component: ComponentId::Hints,
         area: AreaId::Breadcrumbs(h.path(name)),
     }
 }
 
-/// Сервер отдаёт структуру файла: в `a.rs` - `A` с методом `run`, в остальных - ничего.
-fn outline(h: &mut Harness) {
+/// Сервер отдаёт структуру файла: в `a.rs` - тип `A` с методом `run`, в остальных файлах - пустую.
+fn answer_outline(h: &mut Harness) {
     h.set_initialize_result(Some(default_capabilities()));
-    let range = |from: (u32, u32), to: (u32, u32)| json!({"start": {"line": from.0, "character": from.1}, "end": {"line": to.0, "character": to.1}});
+    let range = |start: (u32, u32), end: (u32, u32)| json!({"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}});
     h.answers_with("textDocument/documentSymbol", move |params: &Value| {
         let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
         if !uri.ends_with("a.rs") {
@@ -51,12 +50,12 @@ fn caret(h: &Harness, name: &str) -> TextPosition {
     h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
-/// Части хлебных крошек у курсора, полоса - под текстом во всю его ширину; щелчок по внешней части
-/// ведёт курсор в её начало.
+/// Полоса стоит под текстом во всю его ширину и показывает части до курсора. Щелчок по внешней
+/// части ставит курсор в её начало.
 #[test]
 fn press_on_a_part_leads_to_its_start() {
     in_both_orders(FILES, |h| {
-        outline(h);
+        answer_outline(h);
         h.open("a.rs", false);
         h.settle();
         let area = h.text_area("a.rs");
@@ -66,11 +65,11 @@ fn press_on_a_part_leads_to_its_start() {
         let parts = h.see::<Breadcrumbs>(&h.path("a.rs")).cloned();
         assert_eq!(parts, Some(vec!["A".into(), "run".into()]));
         let text = place_of(&h.exec, &area).unwrap();
-        let strip = place_of(&h.exec, &bar(h, "a.rs")).unwrap();
+        let strip = place_of(&h.exec, &breadcrumbs_area(h, "a.rs")).unwrap();
         assert_eq!(strip.y, text.y + text.height, "полоса под текстом");
         assert_eq!(strip.height, 26.0);
         assert_eq!((strip.x, strip.width), (text.x, text.width));
-        let outer = h.label(&bar(h, "a.rs"), "A");
+        let outer = h.label(&breadcrumbs_area(h, "a.rs"), "A");
         h.click_at(outer, Button::Left);
         h.settle();
         assert_eq!(caret(h, "a.rs"), TextPosition { line: 1, column: 0 });
@@ -81,37 +80,37 @@ fn press_on_a_part_leads_to_its_start() {
     });
 }
 
-/// Мимо частей полосы нажатие курсор не двигает.
+/// Нажатие в полосу мимо частей курсор не двигает.
 #[test]
 fn press_beside_the_parts_does_nothing() {
     in_both_orders(FILES, |h| {
-        outline(h);
+        answer_outline(h);
         h.open("a.rs", false);
         h.settle();
         let area = h.text_area("a.rs");
         h.click(&area, 3, 9);
         h.settle();
-        let strip = place_of(&h.exec, &bar(h, "a.rs")).unwrap();
-        let far = Point {
+        let strip = place_of(&h.exec, &breadcrumbs_area(h, "a.rs")).unwrap();
+        let point = Point {
             x: strip.x + strip.width - 4.0,
             y: strip.y + strip.height / 2.0,
         };
-        h.click_at(far, Button::Left);
+        h.click_at(point, Button::Left);
         h.settle();
         assert_eq!(caret(h, "a.rs"), TextPosition { line: 3, column: 9 });
     });
 }
 
-/// Полоса - и у текста без частей у курсора, пока сервер отдаёт структуру файла; у текста без
-/// языка её нет, и текст до низа панели.
+/// Полоса есть и у текста, где курсор вне частей, если сервер отдаёт структуру файла. У текста без
+/// языка её нет, и он занимает панель до низа.
 #[test]
 fn strip_stands_while_the_server_gives_the_outline() {
     in_both_orders(FILES, |h| {
-        outline(h);
+        answer_outline(h);
         h.open("b.rs", false);
         h.settle();
         assert_eq!(h.see::<Breadcrumbs>(&h.path("b.rs")).cloned(), Some(vec![]));
-        let with = place_of(&h.exec, &h.text_area("b.rs")).unwrap();
+        let above_strip = place_of(&h.exec, &h.text_area("b.rs")).unwrap();
         h.open("c.txt", false);
         h.settle();
         assert!(h.see::<Breadcrumbs>(&h.path("c.txt")).is_none());
@@ -119,29 +118,29 @@ fn strip_stands_while_the_server_gives_the_outline() {
             h.see::<Breadcrumbs>(&h.path("b.rs")).is_none(),
             "полоса только у показанного"
         );
-        let without = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
-        assert_eq!(without.height, with.height + 26.0);
+        let full_text = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
+        assert_eq!(full_text.height, above_strip.height + 26.0);
     });
 }
 
-/// Сервер без структуры файла - полосы нет.
+/// Если сервер не умеет отдавать структуру файла, полосы нет.
 #[test]
 fn server_without_outline_gives_no_strip() {
     in_both_orders(FILES, |h| {
-        let mut said = default_capabilities();
-        said["result"]["capabilities"]["documentSymbolProvider"] = json!(false);
-        h.set_initialize_result(Some(said));
+        let mut capabilities = default_capabilities();
+        capabilities["result"]["capabilities"]["documentSymbolProvider"] = json!(false);
+        h.set_initialize_result(Some(capabilities));
         h.open("a.rs", false);
         h.settle();
         assert!(h.see::<Breadcrumbs>(&h.path("a.rs")).is_none());
     });
 }
 
-/// Под окошком поиска по проекту у активной панели полосы нет, у другой - есть.
+/// Окошко поиска по проекту убирает полосу у активной панели, но не у другой.
 #[test]
 fn grep_window_hides_the_strip_of_the_active_pane() {
     in_both_orders(FILES, |h| {
-        outline(h);
+        answer_outline(h);
         h.open("b.rs", false);
         h.open("a.rs", true);
         h.settle();
@@ -157,11 +156,11 @@ fn grep_window_hides_the_strip_of_the_active_pane() {
     });
 }
 
-/// Колонка авторов стоит над полосой: полоса начинается под ней.
+/// Полоса идёт и под колонкой авторов.
 #[test]
 fn strip_runs_under_the_authors_column() {
     super::vcs::both_repo(FILES, |h| {
-        outline(h);
+        answer_outline(h);
         h.open("a.rs", false);
         h.work();
         h.key("Ctrl+Alt+A");
@@ -175,7 +174,7 @@ fn strip_runs_under_the_authors_column() {
             place_of(&h.exec, &h.text_area("a.rs")),
         );
         let (column, text) = (column.unwrap(), text.unwrap());
-        let strip = place_of(&h.exec, &bar(h, "a.rs")).unwrap();
+        let strip = place_of(&h.exec, &breadcrumbs_area(h, "a.rs")).unwrap();
         assert_eq!(strip.x, column.x);
         assert_eq!(strip.x + strip.width, text.x + text.width);
         assert_eq!(column.y + column.height, strip.y, "колонка над полосой");

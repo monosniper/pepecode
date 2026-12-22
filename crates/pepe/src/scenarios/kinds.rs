@@ -1,5 +1,5 @@
-//! Виды файлов: вид вкладки по имени, вкладка видео под меню, потерянный кадр, двоичный файл без
-//! вида, разбор Markdown только при показанном предпросмотре.
+//! Вкладки разных видов файлов: вид по имени, видео под открытым меню, потерянный кадр видео,
+//! двоичный файл без своего вида, разбор Markdown только для показанного предпросмотра.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -42,12 +42,12 @@ use crate::{
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
 
-fn viewed(h: &Harness, name: &str) -> Option<ViewerContentView> {
+fn viewer_content(h: &Harness, name: &str) -> Option<ViewerContentView> {
     h.see::<ViewerContent>(&h.path(name)).cloned()
 }
 
-fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
-    match viewed(h, name)? {
+fn message(h: &Harness, name: &str) -> Option<(bool, String, String)> {
+    match viewer_content(h, name)? {
         ViewerContentView::Note {
             is_error,
             title,
@@ -57,8 +57,8 @@ fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
     }
 }
 
-/// Вид по имени: расширение без учёта регистра, двойное расширение архива; видео, картинка,
-/// текст; набор во вкладке архива текста не правит.
+/// Вид вкладки зависит от расширения файла, без учёта регистра и с двойными расширениями архивов.
+/// Набор во вкладке архива ничего не правит.
 #[test]
 fn kind_of_the_tab_comes_from_the_name_of_the_file() {
     let files = &[
@@ -71,36 +71,49 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
     in_both_orders(files, |h| {
         std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
         h.open("a.PDF", false);
-        let (error, title, _) = note(h, "a.PDF").expect("надпись PDF");
-        assert!(error);
+        let (is_error, title, _) = message(h, "a.PDF").expect("надпись PDF");
+        assert!(is_error);
         assert_eq!(title, t(UiText::PdfUnreadable), "PDF при любом регистре");
         h.open("a.tar.gz", false);
         assert!(
             matches!(
-                viewed(h, "a.tar.gz"),
+                viewer_content(h, "a.tar.gz"),
                 Some(ViewerContentView::Archive { .. })
             ),
             "{:?}",
-            viewed(h, "a.tar.gz")
+            viewer_content(h, "a.tar.gz")
         );
         h.open("a.mp4", false);
-        let video = |view| {
+        let is_video = |content| {
             matches!(
-                view,
+                content,
                 Some(ViewerContentView::Picture { video: Some(_), .. })
             )
         };
-        assert!(video(viewed(h, "a.mp4")), "{:?}", viewed(h, "a.mp4"));
+        assert!(
+            is_video(viewer_content(h, "a.mp4")),
+            "{:?}",
+            viewer_content(h, "a.mp4")
+        );
         h.open("a.png", false);
-        let picture = |view| matches!(view, Some(ViewerContentView::Picture { video: None, .. }));
-        assert!(picture(viewed(h, "a.png")), "{:?}", viewed(h, "a.png"));
+        let is_picture = |content| {
+            matches!(
+                content,
+                Some(ViewerContentView::Picture { video: None, .. })
+            )
+        };
+        assert!(
+            is_picture(viewer_content(h, "a.png")),
+            "{:?}",
+            viewer_content(h, "a.png")
+        );
         h.open("a.php", false);
-        assert_eq!(viewed(h, "a.php"), None, "текст");
+        assert_eq!(viewer_content(h, "a.php"), None, "текст");
         h.type_in("x");
         assert_eq!(h.text("a.php"), "x<?php\n", "текст правится");
         h.open("a.zip", false);
         assert!(matches!(
-            viewed(h, "a.zip"),
+            viewer_content(h, "a.zip"),
             Some(ViewerContentView::Archive { .. })
         ));
         let before = h.text("a.zip");
@@ -111,19 +124,19 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
     });
 }
 
-/// Середина подписи `text` вида файла `name`.
-fn spot(h: &Harness, name: &str, text: &str) -> Point {
+/// Середина подписи `text` во вкладке файла `name`.
+fn label_center(h: &Harness, name: &str, text: &str) -> Point {
     h.label(&viewer_area(h.path(name)), text)
 }
 
-/// Нажатия на кнопки кадра и проигрывателя под открытым меню достаются меню: оно закрывается,
-/// проигрыватель не запускается.
+/// Если открыто меню, нажатие на кадр или на кнопку проигрывателя закрывает меню, а проигрыватель
+/// не запускает.
 #[test]
 fn player_under_a_menu_is_not_started() {
     in_both_orders(&[("clip.mp4", "кадр")], |h| {
         h.open("clip.mp4", false);
-        let player = spot(h, "clip.mp4", t(UiText::OpenInPlayer));
-        let place = h
+        let player = label_center(h, "clip.mp4", t(UiText::OpenInPlayer));
+        let rect = h
             .exec
             .views()
             .place(&viewer_area(h.path("clip.mp4")))
@@ -131,26 +144,27 @@ fn player_under_a_menu_is_not_started() {
             .1
             .rect;
         let middle = Point {
-            x: place.x + place.width / 2.0,
-            y: place.y + place.height / 2.0 + 15.0,
+            x: rect.x + rect.width / 2.0,
+            y: rect.y + rect.height / 2.0 + 15.0,
         };
-        for (button, at) in [("посреди кадра", middle), ("в полосе", player)] {
+        for (place_name, at) in [("посреди кадра", middle), ("в полосе", player)]
+        {
             h.menu_at_caret("clip.mp4");
             assert!(h.popup(AreaId::Menu), "меню открыто");
             h.click_at(at, Button::Left);
             h.settle();
-            assert!(!h.popup(AreaId::Menu), "{button}: нажатие закрыло меню");
-            let played = h.played();
+            assert!(!h.popup(AreaId::Menu), "{place_name}: нажатие закрыло меню");
+            let opened_files = h.externally_opened();
             assert_eq!(
-                played,
+                opened_files,
                 Vec::<PathBuf>::new(),
-                "{button}: проигрыватель не запущен"
+                "{place_name}: проигрыватель не запущен"
             );
         }
     });
 }
 
-/// Система, у которой любое обращение паникует в потоке работы.
+/// Система, которая паникует при любом обращении: так теряется поток работы.
 struct PanickingSystem;
 
 fn panic_always<T>() -> T {
@@ -334,92 +348,99 @@ impl System for PanickingSystem {
     }
 }
 
-/// Работы до тишины; работа с именем `lost` теряет поток, остальные идут.
-fn work_losing(h: &mut Harness, lost: &str) -> usize {
-    let mut fallen = 0;
+/// Доводит работы до конца, но работа `lost_work` теряет поток. Возвращает, сколько раз это
+/// случилось.
+fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
+    let mut lost_count = 0;
     loop {
         let works = h.exec.take_works();
-        let idle = works.is_empty();
-        let done = works
+        let is_idle = works.is_empty();
+        let finished = works
             .into_iter()
-            .map(|work| match work.name() == Some(lost) {
+            .map(|work| match work.name() == Some(lost_work) {
                 true => {
-                    fallen += 1;
+                    lost_count += 1;
                     work.run(&PanickingSystem)
                 }
                 false => work.run(&*h.system),
             });
-        let done: Vec<_> = done.collect();
-        h.finish(done);
-        if !h.exec.receive_background() && idle {
-            return fallen;
+        let finished: Vec<_> = finished.collect();
+        h.finish(finished);
+        if !h.exec.receive_background() && is_idle {
+            return lost_count;
         }
     }
 }
 
-/// Поток кадра видео потерян: вкладка говорит "кадр не получен" и держит это.
+/// Если поток кадра видео потерян, вкладка сообщает "кадр не получен" и больше ничего не ждёт.
 #[test]
 fn video_tab_keeps_the_failure_of_a_lost_frame() {
     in_both_orders(&[("a.txt", "а\n"), ("clip.mp4", "кадр")], |h| {
         h.ask_open("clip.mp4", false);
-        let getting = |h: &Harness| note(h, "clip.mp4").map(|(error, title, _)| (error, title));
-        assert_eq!(work_losing(h, "view"), 1, "поток кадра потерян");
-        assert_eq!(getting(h), Some((true, t(UiText::FrameFailed).to_owned())));
+        let shown_message =
+            |h: &Harness| message(h, "clip.mp4").map(|(is_error, title, _)| (is_error, title));
+        assert_eq!(work_losing_thread(h, "view"), 1, "поток кадра потерян");
+        assert_eq!(
+            shown_message(h),
+            Some((true, t(UiText::FrameFailed).to_owned()))
+        );
         h.wait(1000);
         h.settle();
         assert_eq!(
-            getting(h),
+            shown_message(h),
             Some((true, t(UiText::FrameFailed).to_owned())),
             "держится"
         );
     });
 }
 
-/// Нетекстовый файл без своего вида показан надписью "двоичный файл" с форматом и размером по
-/// отметке диска.
+/// Вместо двоичного файла без своего вида показана надпись с форматом и размером.
 #[test]
 fn binary_file_without_its_own_view_tells_its_format_and_size() {
-    // Байты не текста ни в одной кодировке.
-    let font: Vec<u8> = (0..15_872)
-        .map(|at| [0x00, 0xff, 0x80, 0x01][at % 4])
+    // В такой последовательности байт нет текста ни в одной кодировке.
+    let bytes: Vec<u8> = (0..15_872)
+        .map(|index| [0x00, 0xff, 0x80, 0x01][index % 4])
         .collect();
     in_both_orders(&[("a.txt", "а\n")], |h| {
         std::fs::create_dir_all(h.path("fonts")).unwrap();
-        std::fs::write(h.path("fonts/a.woff2"), &font).unwrap();
+        std::fs::write(h.path("fonts/a.woff2"), &bytes).unwrap();
         h.open("fonts/a.woff2", false);
-        let all: Vec<String> = h
+        let texts: Vec<String> = h
             .exec
             .frame()
             .flat_map(harness::lines)
             .map(|(_, text)| text)
             .collect();
         let detail = format!("WOFF2 · {}", size(15_872));
-        for word in [t(UiText::BinaryFile), detail.as_str()] {
-            assert!(all.iter().any(|it| it == word), "{word}: {all:?}");
+        for expected in [t(UiText::BinaryFile), detail.as_str()] {
+            assert!(
+                texts.iter().any(|it| it == expected),
+                "{expected}: {texts:?}"
+            );
         }
     });
 }
 
-/// Подсчёт взятых работ разбора предпросмотра до тишины.
-fn previews(h: &mut Harness) -> usize {
+/// Исполняет работы до конца и возвращает, сколько из них разбирали предпросмотр.
+fn count_preview_works(h: &mut Harness) -> usize {
     let mut count = 0;
     loop {
         let works = h.exec.take_works();
-        let idle = works.is_empty();
+        let is_idle = works.is_empty();
         count += works
             .iter()
             .filter(|it| it.name() == Some("preview"))
             .count();
-        let done: Vec<_> = works.into_iter().map(|work| work.run(&*h.system)).collect();
-        h.finish(done);
-        if !h.exec.receive_background() && idle {
+        let finished: Vec<_> = works.into_iter().map(|work| work.run(&*h.system)).collect();
+        h.finish(finished);
+        if !h.exec.receive_background() && is_idle {
             return count;
         }
     }
 }
 
-/// Спрятанный предпросмотр набор не разбирает; показанный снова - разбирает нынешний текст
-/// один раз.
+/// Скрытый предпросмотр не разбирает набранное. Когда его показывают снова, он один раз разбирает
+/// нынешний текст.
 #[test]
 fn hidden_preview_parses_nothing_and_shown_again_parses_the_text_once() {
     in_both_orders(&[("a.md", "# а\n")], |h| {
@@ -431,17 +452,17 @@ fn hidden_preview_parses_nothing_and_shown_again_parses_the_text_once() {
         h.key("Ctrl+Shift+V");
         h.settle();
         h.key("A");
-        assert_eq!(previews(h), 0, "спрятан");
+        assert_eq!(count_preview_works(h), 0, "спрятан");
         h.wait(1000);
-        assert_eq!(previews(h), 0);
+        assert_eq!(count_preview_works(h), 0);
         h.key("Ctrl+Shift+V");
-        assert_eq!(previews(h), 1, "показан снова");
-        let words: Vec<String> = (h.rows(&preview_area(h.path("a.md"))).into_iter())
+        assert_eq!(count_preview_works(h), 1, "показан снова");
+        let texts: Vec<String> = (h.rows(&preview_area(h.path("a.md"))).into_iter())
             .map(|(_, text)| text)
             .collect();
         assert!(
-            words.iter().any(|it| it == "A# а"),
-            "набранный текст: {words:?}"
+            texts.iter().any(|it| it == "A# а"),
+            "набранный текст: {texts:?}"
         );
     });
 }

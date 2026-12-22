@@ -138,7 +138,7 @@ fn receivers_of_one_event_read_the_same_whatever_their_order() {
         for _ in 0..3 {
             h.key("x");
         }
-        let marks = &h.see::<ObserverLog>(&()).unwrap().marks;
+        let marks = &h.see::<ObserverLog>(&()).unwrap().action_counts;
         assert_eq!(marks, &[None, Some(1), Some(2)]);
     });
 }

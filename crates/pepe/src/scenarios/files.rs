@@ -1451,17 +1451,17 @@ fn change_below_the_root_is_noticed_at_once() {
         h.settle();
         assert_eq!(h.text("src/in/d.txt"), "извне");
         // Файл закрыт, и следить за его каталогом больше незачем.
-        let watched_count = h.heard_dirs();
+        let watched_count = h.watched_dir_count();
         h.close("src/in/d.txt");
         h.settle();
-        assert_eq!(h.heard_dirs(), watched_count - 1);
+        assert_eq!(h.watched_dir_count(), watched_count - 1);
         // Удалённый каталог исчезает из дерева вместе со своими строками.
         expand_folder(h, "src");
         fs::remove_dir_all(h.path("src")).unwrap();
         h.watched(&["src"]);
         h.settle();
         assert_eq!(h.tree(), ["a.txt", "b.txt"]);
-        assert_eq!(h.heard_dirs(), 1);
+        assert_eq!(h.watched_dir_count(), 1);
     });
 }
 
@@ -1503,7 +1503,7 @@ fn other_project_starts_its_own_tree() {
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert_eq!(h.tree(), ["in>", "c.txt"]);
         assert!(panel_share(h) > 0.0);
-        assert_eq!(h.heard_dirs(), 1);
+        assert_eq!(h.watched_dir_count(), 1);
     });
 }
 

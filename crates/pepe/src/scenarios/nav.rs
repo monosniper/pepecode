@@ -647,7 +647,7 @@ fn outline_of_a_former_text_raises_no_signs() {
         h.work();
         place_caret_at_start(h, "h/a.rs");
         h.key("Enter");
-        h.reply();
+        h.work_on_replies();
         assert_eq!(method_icons(h, "h/a.rs"), []);
     });
 }

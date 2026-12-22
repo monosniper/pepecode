@@ -92,7 +92,7 @@ fn fresh_answer_after_a_panic_is_asked_again() {
     in_both_orders(FILES, |h| {
         show_hint(h);
         h.point("a.rs", 5, 0);
-        h.mark("!");
+        h.set_reply_mark("!");
         h.panic_at(ComponentId::Hints, ComponentCall::Handle, 0);
         h.point("a.rs", 0, 1);
         h.assert_panicked();
@@ -175,19 +175,19 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         h.type_in("(");
         h.settle();
         assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
-        assert_eq!(h.signed(), "f($a) 1 из 2");
+        assert_eq!(h.signature_hint(), "f($a) 1 из 2");
         h.key("Down");
-        assert_eq!(h.signed(), "f($a, $b) 2 из 2");
+        assert_eq!(h.signature_hint(), "f($a, $b) 2 из 2");
         let active_parameter = h.see::<SignatureHint>(&()).and_then(|it| it.active.clone());
         assert_eq!(active_parameter, Some(6..8), "текущий параметр");
         h.key("Up");
-        assert_eq!(h.signed(), "f($a) 1 из 2");
+        assert_eq!(h.signature_hint(), "f($a) 1 из 2");
         // Курсор сдвинулся, и сервер спрошен заново.
         h.type_in("1");
         h.settle();
         assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
         h.key("Esc");
-        assert_eq!(h.signed(), "");
+        assert_eq!(h.signature_hint(), "");
         h.key("Up");
         assert_eq!(h.see::<SignatureHint>(&()), None, "стрелка - курсору");
     });
@@ -202,7 +202,7 @@ fn one_overload_leaves_the_arrows_to_the_text() {
         h.answers("textDocument/signatureHelp", Ok(help));
         h.key("Ctrl+P");
         h.settle();
-        assert_eq!(h.signed(), "f($a) ", "без счёта перегрузок");
+        assert_eq!(h.signature_hint(), "f($a) ", "без счёта перегрузок");
         h.key("Down");
         let caret = h.see::<Caret>(&h.path("a.php")).unwrap().position;
         assert_eq!(caret.line, 1, "стрелка - тексту");
@@ -218,15 +218,15 @@ fn signature_by_ctrl_p_and_its_answer_only_for_the_place_asked() {
         // Курсор уходит, пока сервер ещё не ответил.
         h.key("Left");
         h.settle();
-        assert_eq!(h.signed(), "", "ответ о прежнем месте");
+        assert_eq!(h.signature_hint(), "", "ответ о прежнем месте");
         h.key("Ctrl+P");
         h.settle();
-        assert_eq!(h.signed(), "f($a) 1 из 2");
+        assert_eq!(h.signature_hint(), "f($a) 1 из 2");
         // Вызова под курсором больше нет, и подсказка исчезает.
         h.answers("textDocument/signatureHelp", Ok(serde_json::Value::Null));
         h.key("Ctrl+P");
         h.settle();
-        assert_eq!(h.signed(), "");
+        assert_eq!(h.signature_hint(), "");
     });
 }
 
@@ -397,11 +397,11 @@ fn moved_caret_asks_the_signature_again_and_a_refusal_takes_it_off() {
             1,
             "курсор сдвинулся"
         );
-        assert_eq!(h.signed(), "f($a) 1 из 2");
+        assert_eq!(h.signature_hint(), "f($a) 1 из 2");
         h.answers("textDocument/signatureHelp", Err("сервер упал"));
         h.key("Right");
         h.settle();
-        assert_eq!(h.signed(), "", "отказ гасит");
+        assert_eq!(h.signature_hint(), "", "отказ гасит");
     });
 }
 
@@ -415,7 +415,7 @@ fn single_signature_leaves_the_arrows_to_the_text() {
         );
         h.key("Ctrl+P");
         h.settle();
-        assert_eq!(h.signed(), "f($a) ");
+        assert_eq!(h.signature_hint(), "f($a) ");
         h.key("Up");
         h.key("Esc");
         h.key("Left");
@@ -439,7 +439,7 @@ fn inlays_of_the_former_text_are_not_shown() {
         h.advance_and_wake(TYPING_DELAY);
         h.work();
         h.type_in("y");
-        h.release();
+        h.deliver_replies();
         assert_eq!(inlay_labels(h, "a.rs"), [(0, 2, "17 байт".into())]);
         h.settle();
         h.advance_and_wake(TYPING_DELAY);

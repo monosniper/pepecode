@@ -1,5 +1,5 @@
-//! Настройки: запись значений в файл, применение ответа, вкладка файла настроек - записанная,
-//! перечитанная, с правками, по образцу; сброс `Config` перечитывает файл.
+//! Настройки: запись в файл и применение записанного, вкладка файла настроек, перечитывание файла
+//! после сброса `Config`.
 
 use std::fs;
 
@@ -16,18 +16,18 @@ use crate::{
     },
 };
 
-/// Файл настроек сценария с текстом `text`.
-fn written(h: &Harness, text: &str) {
+/// Записывает текст `text` в файл настроек сценария.
+fn write_settings_file(h: &Harness, text: &str) {
     let file = h.settings_file();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, text).unwrap();
 }
 
-fn on_file(h: &Harness) -> String {
+fn settings_text(h: &Harness) -> String {
     fs::read_to_string(h.settings_file()).unwrap_or_default()
 }
 
-fn theme(h: &Harness) -> String {
+fn theme_name(h: &Harness) -> String {
     h.see::<CurrentSettings>(&())
         .unwrap()
         .settings
@@ -35,8 +35,8 @@ fn theme(h: &Harness) -> String {
         .clone()
 }
 
-/// Вкладка файла настроек.
-fn open_file(h: &mut Harness) {
+/// Открывает вкладку файла настроек.
+fn open_settings_tab(h: &mut Harness) {
     let how = OpenParams {
         show: true,
         ..OpenParams::default()
@@ -50,27 +50,27 @@ fn open_file(h: &mut Harness) {
     h.work();
 }
 
-/// Ctrl+0: размер кода как у интерфейса - сразу, затем строкой в файле.
+/// Ctrl+0 сразу делает размер кода таким же, как у интерфейса, и записывает его в файл.
 #[test]
 fn code_size_reset_is_stored_in_the_file() {
     in_both_orders(&[], |h| {
-        written(h, "theme = forest\n");
+        write_settings_file(h, "theme = forest\n");
         h.configure(|settings| settings.code_size = Some(16.0));
         h.key("Ctrl+0");
         h.settle();
-        let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
-        assert_eq!(now, FONT_SIZE);
+        let code_size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
+        assert_eq!(code_size, FONT_SIZE);
         h.work();
-        let text = on_file(h);
+        let text = settings_text(h);
         assert!(text.contains("theme = forest"), "{text}");
         assert_eq!(settings::parse(&text).0.code_size, Some(FONT_SIZE));
         assert_eq!(h.indicator(), "");
-        // Ответ записи применён: тема из файла.
-        assert_eq!(theme(h), "forest");
+        // После записи применяется весь файл, поэтому тема - из него.
+        assert_eq!(theme_name(h), "forest");
     });
 }
 
-/// Размер больше 32 из настроек колесо с Ctrl увеличивает дальше, до общего предела.
+/// Колесо с Ctrl увеличивает и размер больше 32, до общего предела.
 #[test]
 fn ctrl_wheel_grows_a_large_code_size() {
     in_both_orders(&[("a.txt", "один\n")], |h| {
@@ -81,12 +81,12 @@ fn ctrl_wheel_grows_a_large_code_size() {
         h.wheel(at, -1.0);
         h.hold("");
         h.work();
-        let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
-        assert_eq!(now, 37.0);
+        let code_size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
+        assert_eq!(code_size, 37.0);
     });
 }
 
-/// Отказ записи - в строке статуса; действующие настройки прежние.
+/// Ошибку записи показывает строка статуса, а действующие настройки не меняются.
 #[test]
 fn refused_write_is_reported() {
     in_both_orders(&[], |h| {
@@ -100,13 +100,13 @@ fn refused_write_is_reported() {
     });
 }
 
-/// Вкладка файла настроек: правка не применяется, записанная - применяется; перечитанная с
-/// диска - тоже.
+/// Правка во вкладке файла настроек применяется, когда её записали или когда вкладка перечитала
+/// файл с диска, но не раньше.
 #[test]
 fn settings_tab_is_applied_when_written_and_reread() {
     in_both_orders(&[], |h| {
-        written(h, "theme = dark\n");
-        open_file(h);
+        write_settings_file(h, "theme = dark\n");
+        open_settings_tab(h);
         assert_eq!(h.see::<WrapSetting>(&()), Some(&false));
         h.type_in("wrap = on");
         h.key("Enter");
@@ -119,22 +119,22 @@ fn settings_tab_is_applied_when_written_and_reread() {
         h.key("Ctrl+S");
         h.work();
         assert_eq!(h.see::<WrapSetting>(&()), Some(&true));
-        // Перемена на диске перечитывает вкладку и применяется.
-        written(h, "wrap = off\ntheme = forest\n");
+        // Файл изменили на диске: вкладка перечитывает его, и настройки применяются.
+        write_settings_file(h, "wrap = off\ntheme = forest\n");
         h.exec
             .send(crate::disk::msg::DiskMsg::Recheck(h.settings_file()));
         h.work();
-        assert_eq!(theme(h), "forest");
+        assert_eq!(theme_name(h), "forest");
         assert_eq!(h.see::<WrapSetting>(&()), Some(&false));
     });
 }
 
-/// Записанное значение перечитывает открытую вкладку файла: она без правок, текст - с диска.
+/// Когда в файл записано значение, открытая вкладка его перечитывает и остаётся без правок.
 #[test]
 fn stored_value_rereads_the_open_tab() {
     in_both_orders(&[], |h| {
-        written(h, "theme = forest\n");
-        open_file(h);
+        write_settings_file(h, "theme = forest\n");
+        open_settings_tab(h);
         h.configure(|settings| settings.code_size = Some(16.0));
         h.key("Ctrl+0");
         h.work();
@@ -149,14 +149,14 @@ fn stored_value_rereads_the_open_tab() {
     });
 }
 
-/// Файла настроек нет: вкладка - по образцу, файл создан.
+/// Если файла настроек нет, он создаётся по образцу и открывается во вкладке.
 #[test]
 fn missing_settings_file_opens_from_the_template() {
     in_both_orders(&[], |h| {
         h.exec.send(crate::config::msg::ConfigMsg::OpenFile);
         h.work();
         let file = h.settings_file();
-        assert_eq!(on_file(h), settings::TEMPLATE);
+        assert_eq!(settings_text(h), settings::TEMPLATE);
         assert_eq!(
             h.see::<Text>(&file).unwrap().snapshot.text(),
             settings::TEMPLATE
@@ -164,27 +164,27 @@ fn missing_settings_file_opens_from_the_template() {
     });
 }
 
-/// Сброс `Config`: настройки остаются, файл перечитывается и применяется заново.
+/// После сброса `Config` настройки остаются, а файл читается и применяется заново.
 #[test]
 fn reset_after_panic_config_rereads_the_file() {
     in_both_orders(&[], |h| {
-        written(h, "theme = forest\n");
+        write_settings_file(h, "theme = forest\n");
         h.configure(|settings| settings.code_size = Some(16.0));
         h.panic_at(ComponentId::Config, ComponentCall::Handle, 0);
         h.key("Ctrl+0");
         h.settle();
         h.assert_panicked();
         h.work();
-        assert_eq!(theme(h), "forest");
+        assert_eq!(theme_name(h), "forest");
     });
 }
 
-/// Только что открытая вкладка файла настроек не применяет его текст.
+/// Открытие вкладки файла настроек само по себе ничего не применяет.
 #[test]
 fn opened_settings_tab_is_not_applied() {
     in_both_orders(&[], |h| {
-        written(h, "theme = forest\n");
-        open_file(h);
-        assert_eq!(theme(h), settings::Settings::default().theme_name);
+        write_settings_file(h, "theme = forest\n");
+        open_settings_tab(h);
+        assert_eq!(theme_name(h), settings::Settings::default().theme_name);
     });
 }
