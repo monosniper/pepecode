@@ -1,4 +1,4 @@
-//! Лог в файл через фоновый поток.
+//! Журнал редактора: строки пишет в файл фоновый поток.
 
 use std::{
     fmt::Arguments,
@@ -15,21 +15,21 @@ use std::{
 /// Размер файла лога, после которого он начинается заново; прежний остаётся рядом как `.old`.
 const MAX_LOG_SIZE: u64 = 1 << 20;
 
-/// Предел строки лога, байт: от длинной остаётся начало и пометка с полной длиной.
+/// Предел строки лога в байтах: от более длинной остаются начало и пометка с полной длиной.
 const MAX_LOG_LINE: usize = 16 << 10;
 
 enum Message {
     Line(String),
-    /// Дописать всё полученное и сообщить об этом.
+    /// Дописать все полученные строки и ответить.
     Flush(Sender<()>),
 }
 
 static WRITER: OnceLock<Sender<Message>> = OnceLock::new();
 
-/// Запускает поток, пишущий лог в файл `pepe.log` каталога состояния `state`: UI-поток диска не
-/// ждёт.
+/// Запускает поток, который пишет лог в файл `pepe.log` каталога состояния `state`, чтобы UI-поток
+/// не ждал диска.
 pub fn start(state: Option<PathBuf>) {
-    let (writer, lines) = mpsc::channel();
+    let (writer, messages) = mpsc::channel();
     if WRITER.set(writer).is_err() {
         return;
     }
@@ -37,18 +37,18 @@ pub fn start(state: Option<PathBuf>) {
         let path = state.map(|state| state.join("pepe.log"));
         let reopen = || path.as_deref().and_then(open);
         let mut file = reopen();
-        for message in lines {
+        for message in messages {
             match (message, &mut file) {
                 (Message::Line(line), Some((log, size))) => {
-                    // Лог, который не удалось дописать, работе редактора не мешает.
+                    // Если строка не записалась, редактор работает дальше.
                     let _ = writeln!(log, "{line}");
                     *size += line.len() as u64 + 1;
                     if *size > MAX_LOG_SIZE {
                         file = reopen();
                     }
                 }
-                (Message::Flush(done), _) => {
-                    let _ = done.send(());
+                (Message::Flush(reply), _) => {
+                    let _ = reply.send(());
                 }
                 (Message::Line(_), None) => {}
             }
@@ -56,25 +56,25 @@ pub fn start(state: Option<PathBuf>) {
     });
 }
 
-/// Дожидается записи всех строк: перед выходом из процесса.
+/// Дожидается записи всех строк; вызывается перед выходом из процесса.
 pub fn flush() {
-    let (done, wait) = mpsc::channel();
+    let (reply, answer) = mpsc::channel();
     if let Some(writer) = WRITER.get()
-        && writer.send(Message::Flush(done)).is_ok()
+        && writer.send(Message::Flush(reply)).is_ok()
     {
-        let _ = wait.recv();
+        let _ = answer.recv();
     }
 }
 
-/// Добавляет строку в лог: время UTC и текст. До `start` ничего не делает.
+/// Добавляет в лог строку с временем UTC и текстом. До вызова `start` ничего не делает.
 pub fn write(message: Arguments) {
     if let Some(writer) = WRITER.get() {
-        let now = SystemTime::now()
+        let since_epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let line = cut(format!(
             "{} {message}",
-            stamp(now.as_secs(), now.subsec_millis())
+            stamp(since_epoch.as_secs(), since_epoch.subsec_millis())
         ));
         // Ошибка отправки означает, что поток лога уже завершён.
         let _ = writer.send(Message::Line(line));
@@ -89,22 +89,23 @@ macro_rules! log {
     };
 }
 
-/// Строка не длиннее `MAX_LOG_LINE` байт: длинная - начало и полная длина.
+/// Укорачивает строку до `MAX_LOG_LINE` байт и дописывает её полную длину; короткую не меняет.
 fn cut(mut line: String) -> String {
     if line.len() <= MAX_LOG_LINE {
         return line;
     }
-    let full = line.len();
+    let full_length = line.len();
     line.truncate(line.floor_char_boundary(MAX_LOG_LINE));
 
-    format!("{line}… ({full} B)")
+    format!("{line}… ({full_length} B)")
 }
 
-/// Открывает лог `path` на дописывание, отложив переполненный; второе - размер файла.
+/// Открывает лог `path` на дописывание и возвращает файл и его размер. Переполненный лог сначала
+/// переименовывает.
 fn open(path: &std::path::Path) -> Option<(File, u64)> {
     fs::create_dir_all(path.parent()?).ok()?;
-    if fs::metadata(path).is_ok_and(|file| file.len() > MAX_LOG_SIZE) {
-        // Не удалось отложить старый лог - новый допишется в его конец.
+    if fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_SIZE) {
+        // Если переименовать старый лог не удалось, новые строки допишутся в его конец.
         let _ = fs::rename(path, path.with_extension("log.old"));
     }
 
@@ -113,7 +114,8 @@ fn open(path: &std::path::Path) -> Option<(File, u64)> {
         .append(true)
         .open(path)
         .ok()?;
-    // Не отложенный переполненный лог считается заново: без попытки на каждую строку.
+    // У лога, который не удалось переименовать, размер считается с нуля, иначе переименование
+    // повторялось бы на каждой строке.
     let size = (file.metadata()).map_or(0, |metadata| metadata.len());
     let size = if size > MAX_LOG_SIZE { 0 } else { size };
 
@@ -123,13 +125,13 @@ fn open(path: &std::path::Path) -> Option<(File, u64)> {
 /// Время `seconds` от начала 1970 года по UTC в виде "2026-12-03 00:41:07.123".
 fn stamp(seconds: u64, millis: u32) -> String {
     let (year, month, day) = crate::infra::util::date(seconds);
-    let time = seconds % 86400;
+    let day_seconds = seconds % 86400;
 
     format!(
         "{year}-{month:02}-{day:02} {:02}:{:02}:{:02}.{millis:03}",
-        time / 3600,
-        time / 60 % 60,
-        time % 60
+        day_seconds / 3600,
+        day_seconds / 60 % 60,
+        day_seconds % 60
     )
 }
 
@@ -148,11 +150,11 @@ mod tests {
     #[test]
     fn long_line_keeps_its_start_and_length() {
         assert_eq!(cut("короткая".into()), "короткая");
-        let long = cut("я".repeat(MAX_LOG_LINE));
-        assert!(long.len() < MAX_LOG_LINE + 32);
+        let line = cut("я".repeat(MAX_LOG_LINE));
+        assert!(line.len() < MAX_LOG_LINE + 32);
         assert!(
-            long.ends_with(&format!("… ({} B)", MAX_LOG_LINE * 2)),
-            "{long}"
+            line.ends_with(&format!("… ({} B)", MAX_LOG_LINE * 2)),
+            "{line}"
         );
     }
 
@@ -165,7 +167,7 @@ mod tests {
 
         assert_eq!(size, 0);
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
-        let old = fs::metadata(path.with_extension("log.old")).unwrap().len();
-        assert_eq!(old, MAX_LOG_SIZE + 1);
+        let old_size = fs::metadata(path.with_extension("log.old")).unwrap().len();
+        assert_eq!(old_size, MAX_LOG_SIZE + 1);
     }
 }

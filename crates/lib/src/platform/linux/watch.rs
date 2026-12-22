@@ -1,5 +1,5 @@
-//! Слежка за каталогами через inotify: ядро сообщает о созданных, изменённых, удалённых
-//! и переименованных файлах, поток пересылает их редактору пачками.
+//! Слежка за каталогами через inotify: ядро сообщает о созданных, изменённых, удалённых и
+//! переименованных файлах, а отдельный поток пересылает эти события редактору пачками.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -13,22 +13,21 @@ use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
 use crate::{infra::proxy::Proxy, platform::FileChange};
 
-/// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
-/// файл дают их очередью, и редактор получает её одним событием.
+/// Сколько поток ждёт продолжения пачки событий. `git checkout` и запись через временный файл дают
+/// сразу много событий, и редактор получает их одним сообщением.
 const BATCH_WAIT: Duration = Duration::from_millis(50);
 
 type WatchedDirs = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
 
-/// Переносит пути подписок внутри `old` в `new`.
+/// Заменяет `old` на `new` в путях подписок, которые лежат внутри переименованного каталога.
 fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &Path) {
     for dir in watched.values_mut() {
-        if let Some(moved) = crate::infra::util::path_after_move(dir, old, new) {
-            *dir = moved;
+        if let Some(new_dir) = crate::infra::util::path_after_move(dir, old, new) {
+            *dir = new_dir;
         }
     }
 }
 
-/// Подписки на каталоги.
 pub struct Watcher {
     watches: Watches,
     watched: WatchedDirs,
@@ -41,70 +40,74 @@ impl std::fmt::Debug for Watcher {
 }
 
 impl Watcher {
-    /// Запускает поток слежки; изменения приходят пачками: пути, которых они коснулись,
-    /// по одному на путь, и `true`, если очередь ядра переполнилась и часть событий потеряна.
-    /// Остановка слежки приходит текстом ошибки.
+    /// Запускает поток слежки, который присылает изменения пачками. В пачке каждый путь встречается
+    /// один раз, а `true` означает, что очередь ядра переполнилась и часть событий потеряна. Если
+    /// слежка остановилась, приходит текст ошибки.
     pub fn start(proxy: Proxy<Result<(Vec<FileChange>, bool), String>>) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
         let watched: WatchedDirs = Arc::default();
-        let (watches, shared) = (inotify.watches(), watched.clone());
+        let (watches, thread_watched) = (inotify.watches(), watched.clone());
         crate::infra::panics::spawn("слежка за диском", move || {
             let mut buffer = [0; 16 * 1024];
-            // Прежние пути переименований по cookie и номер пачки: пара `MOVED_FROM` и
-            // `MOVED_TO` переносит подписки каталогов внутри переименованного. Пара может
-            // разойтись по двум пачкам; непарный прежний путь живёт до конца следующей.
-            let mut from = HashMap::<u32, (PathBuf, u64)>::new();
+            // Прежние пути переименований по cookie и номер пачки, в которой они пришли. По паре
+            // `MOVED_FROM` и `MOVED_TO` переносятся подписки каталогов внутри переименованного.
+            // Половины пары могут прийти в соседних пачках, поэтому путь без пары хранится до конца
+            // следующей.
+            let mut old_paths = HashMap::<u32, (PathBuf, u64)>::new();
             for batch in 0u64.. {
-                let (mut paths, mut lost) = (BTreeMap::<PathBuf, bool>::new(), false);
+                let (mut paths, mut is_overflowed) = (BTreeMap::<PathBuf, bool>::new(), false);
                 let events = match inotify.read_events_blocking(&mut buffer) {
                     Ok(events) => events,
                     Err(error) => {
                         log!("слежка за диском остановлена: {error}");
-                        let failed = format!(
+                        let message = format!(
                             "слежка за диском остановлена: {error}; изменения на диске видны \
                              при возврате в окно"
                         );
-                        let _ = proxy.send_event(Err(failed));
+                        let _ = proxy.send_event(Err(message));
                         return;
                     }
                 };
-                let mut take = |events: inotify::Events<'_>| {
-                    let mut watched = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                let mut collect_events = |events: inotify::Events<'_>| {
+                    let mut watched = thread_watched
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
                     for event in events {
-                        lost |= event.mask.contains(EventMask::Q_OVERFLOW);
+                        is_overflowed |= event.mask.contains(EventMask::Q_OVERFLOW);
                         if event.mask.contains(EventMask::IGNORED) {
                             watched.remove(&event.wd);
                         } else if let Some(dir) = watched.get(&event.wd) {
                             let path = event
                                 .name
                                 .map_or_else(|| dir.clone(), |name| dir.join(name));
-                            let presence = !(event.mask & !EventMask::CLOSE_WRITE).is_empty();
-                            *paths.entry(path.clone()).or_default() |= presence;
+                            let existence_changed =
+                                !(event.mask & !EventMask::CLOSE_WRITE).is_empty();
+                            *paths.entry(path.clone()).or_default() |= existence_changed;
                             if event.mask.contains(EventMask::MOVED_FROM) {
-                                from.insert(event.cookie, (path, batch));
+                                old_paths.insert(event.cookie, (path, batch));
                             } else if event.mask.contains(EventMask::MOVED_TO)
-                                && let Some((old, _)) = from.remove(&event.cookie)
+                                && let Some((old, _)) = old_paths.remove(&event.cookie)
                             {
                                 retarget(&mut watched, &old, &path);
                             }
                         }
                     }
                 };
-                take(events);
-                // Хвост пачки: всё, что пришло за время ожидания.
+                collect_events(events);
+                // Добавляет в пачку всё, что пришло за время ожидания.
                 thread::sleep(BATCH_WAIT);
                 if let Ok(events) = inotify.read_events(&mut buffer) {
-                    take(events);
+                    collect_events(events);
                 }
-                from.retain(|_, (_, at)| *at == batch);
+                old_paths.retain(|_, (_, old_batch)| *old_batch == batch);
                 let paths = (paths.into_iter())
-                    .map(|(path, presence)| FileChange {
+                    .map(|(path, existence_changed)| FileChange {
                         path,
-                        existence_changed: presence,
+                        existence_changed,
                     })
                     .collect();
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy.send_event(Ok((paths, lost))).is_err() {
+                if proxy.send_event(Ok((paths, is_overflowed))).is_err() {
                     return;
                 }
             }
@@ -113,8 +116,8 @@ impl Watcher {
         Ok(Self { watches, watched })
     }
 
-    /// Подписывается на каталог `dir`. Повторная подписка на тот же каталог даёт ядру ту же
-    /// подписку: её путь обновляется.
+    /// Подписывается на каталог `dir`. На повторную подписку ядро отвечает прежним номером, и путь
+    /// у него обновляется.
     pub fn watch(&mut self, dir: &Path) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
         let mask = WatchMask::CREATE
@@ -125,20 +128,20 @@ impl Watcher {
             | WatchMask::DELETE_SELF
             | WatchMask::MOVE_SELF
             | WatchMask::ONLYDIR;
-        // Каталог, который пропал раньше подписки, уберёт из дерева проверка каталога над ним.
-        if let Ok(wd) = self.watches.add(dir, mask) {
-            watched.insert(wd, dir.to_owned());
+        // Если каталог успел пропасть, из дерева его уберёт проверка каталога над ним.
+        if let Ok(descriptor) = self.watches.add(dir, mask) {
+            watched.insert(descriptor, dir.to_owned());
         }
     }
 
     /// Снимает подписку на каталог `dir`.
     pub fn unwatch(&mut self, dir: &Path) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
-        let found = watched.iter().find(|(_, known)| *known == dir);
-        if let Some(wd) = found.map(|(wd, _)| wd.clone()) {
-            watched.remove(&wd);
-            // Каталог мог пропасть: подписка снята ядром.
-            let _ = self.watches.remove(wd);
+        let subscription = watched.iter().find(|(_, path)| *path == dir);
+        if let Some(descriptor) = subscription.map(|(descriptor, _)| descriptor.clone()) {
+            watched.remove(&descriptor);
+            // Если каталог пропал, ядро уже сняло подписку само.
+            let _ = self.watches.remove(descriptor);
         }
     }
 }

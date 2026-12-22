@@ -1,4 +1,4 @@
-//! Вопросы серверу о местах и параметрах вызова.
+//! Вопросы серверу о местах в коде и о параметрах вызова.
 
 use lsp_types::{
     GotoDefinitionResponse, SignatureHelpContext, SignatureHelpTriggerKind,
@@ -6,7 +6,7 @@ use lsp_types::{
 };
 use serde_json::Value;
 
-/// Какие места кода спрашиваются у сервера.
+/// Какие места в коде спрашивают у сервера.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LocationKind {
     Definition,
@@ -14,8 +14,9 @@ pub enum LocationKind {
     References,
 }
 
-/// Ответ `result` на вопрос о местах `method`: использования - список мест, определение и
-/// реализации - одно место, список мест или связей.
+/// Разбирает ответ `result` на вопрос о местах `method`. На вопрос об использованиях сервер
+/// отвечает списком мест, на вопросы об определении и реализациях - одним местом, списком мест или
+/// связей.
 pub fn parse_locations(method: LocationKind, result: Value) -> Option<GotoDefinitionResponse> {
     match method {
         LocationKind::References => {
@@ -27,19 +28,19 @@ pub fn parse_locations(method: LocationKind, result: Value) -> Option<GotoDefini
     }
 }
 
-/// Вид вопроса о параметрах: как он вызван.
+/// Что вызвало вопрос о параметрах.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignatureTrigger {
-    /// Вручную: Ctrl+P.
+    /// Пользователь вызвал подсказку сам: Ctrl+P.
     Manual,
-    /// Набран символ вызова сервера.
+    /// Набран символ, на который сервер просит спрашивать о параметрах.
     Typed(char),
-    /// Подсказка видна, а курсор или текст сдвинулись.
+    /// Подсказка уже видна, а курсор или текст изменились.
     Moved,
 }
 
 impl SignatureTrigger {
-    /// `context` вопроса: как он вызван (вручную, символом, сдвигом) и видна ли уже подсказка.
+    /// Поле `context` вопроса: что его вызвало и видна ли уже подсказка.
     pub fn context(&self) -> SignatureHelpContext {
         let (trigger_kind, trigger_character) = match self {
             SignatureTrigger::Manual => (SignatureHelpTriggerKind::INVOKED, None),

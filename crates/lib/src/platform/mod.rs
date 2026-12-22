@@ -1,33 +1,34 @@
-//! Всё, что зависит от операционной системы. Остальной код зовёт только этот модуль:
-//! `cfg(target_os)` и `std::os::*` есть лишь здесь, реализация - в `linux.rs`, на других
-//! системах функции без крейта отвечают ошибкой "не поддерживается" (`other.rs`).
+//! Всё, что зависит от операционной системы. Остальной код обращается только к этому модулю:
+//! `cfg(target_os)` и `std::os::*` встречаются лишь здесь. Поддерживается Linux (`linux.rs`), на
+//! других системах функции, для которых нет крейта, возвращают ошибку "не поддерживается"
+//! (`other.rs`).
 //!
-//! Поддерживается Linux. Зависит от системы:
-//! - выбор папки - системный диалог крейтом `rfd`: на Linux xdg-desktop-portal, на Windows и
-//!   macOS родной (`choose_folder`, `desktop.rs`);
-//! - открыть файл или ссылку программой по умолчанию - крейт `open` (`open`);
-//! - корзина и возврат из неё - крейт `trash`: на Linux корзина freedesktop, на Windows
-//!   системная; macOS возврата не даёт (`trash`, `restore`);
-//! - шрифты системы - `fontdb`: каталоги шрифтов каждой ОС (`system_fonts`);
-//! - слежка за каталогами - inotify (`Watcher`, `Change`);
-//! - низкий приоритет запуска - `nice` (`low_priority`); своя группа процессов и её
-//!   убийство - `process_group`, `kill` (`own_group`, `kill_group`);
-//! - каталоги дома, настроек, состояния, кэша и данных по XDG (`home`, `config`, `state`,
-//!   `cache`, `data_home`, `data`);
-//! - случайный UUID от ядра - `/proc/sys/kernel/random/uuid` (`uuid`);
-//! - закрыт ли файл для записи - `access` (`is_read_only`);
-//! - права файла, исполняемость, файл и каталог только для владельца, символьная ссылка
-//!   (`mode`, `set_mode`, `owner_only`, `create_private_dir`, `symlink`);
-//! - путь и его байты (`bytes`, `os_str`, `os_string`);
-//! - имя системы для готовых сборок языковых серверов (`SYSTEM`) и проверка архива
+//! Что зависит от системы:
+//! - папку выбирают в системном диалоге крейта `rfd`: на Linux это xdg-desktop-portal, на Windows и
+//!   macOS - родной диалог (`choose_folder`, `desktop.rs`);
+//! - файл или ссылку программой по умолчанию открывает крейт `open` (`open`);
+//! - в корзину убирает и из неё возвращает крейт `trash`: на Linux это корзина freedesktop, на
+//!   Windows - системная, а на macOS возврата нет (`trash`, `restore`);
+//! - шрифты системы находит `fontdb` в каталогах шрифтов каждой ОС (`system_fonts`);
+//! - за каталогами следит inotify (`Watcher`, `FileChange`);
+//! - приоритет процесса понижает `nice` (`low_priority`);
+//! - группу процессов создаёт `process_group` и убивает `kill` (`own_group`, `kill_group`);
+//! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
+//!   `state`, `cache`, `data_home`, `data`);
+//! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
+//! - закрыт ли файл для записи, проверяет `access` (`is_read_only`);
+//! - права файлов и каталогов и символьные ссылки задаются средствами Unix (`mode`, `set_mode`,
+//!   `owner_only`, `create_private_dir`, `symlink`);
+//! - путь переводится в байты и обратно без потерь (`bytes`, `os_str`, `os_string`);
+//! - готовая сборка языкового сервера выбирается по имени системы (`SYSTEM`), а её архив проверяет
 //!   `sha256sum` (`sha256`).
 //!
-//! Что из этого есть на машине и как поставить недостающее - `environment::check_environment`.
+//! Что из этого есть на машине и как поставить недостающее, определяет
+//! `environment::check_environment`.
 //!
-//! Вне модуля, но тоже только Linux: окно и буфер обмена - Wayland (`winit` с
-//! `WindowAttributesExtWayland` в `app.rs`, `smithay-clipboard`, `softbuffer` с фичей
-//! `wayland`). Программы `git`, `sh`, `env`, `curl`, `tar`, `ffmpeg` зовутся по имени из
-//! `PATH`.
+//! Вне модуля тоже есть код только для Linux: окно и буфер обмена работают через Wayland (`winit` с
+//! `WindowAttributesExtWayland`, `smithay-clipboard`, `softbuffer` с фичей `wayland`), а программы
+//! `git`, `sh`, `env`, `curl`, `tar`, `ffmpeg` вызываются по имени из `PATH`.
 
 mod desktop;
 pub mod environment;
@@ -52,10 +53,10 @@ pub use system::{
 #[cfg(feature = "tests")]
 pub use system::{mode, set_mode};
 
-/// Путь, которого коснулось изменение на диске.
+/// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileChange {
     pub path: PathBuf,
-    /// Путь появился, пропал или переименован, а не только переписан.
+    /// Путь появился, пропал или переименован; иначе изменилось только содержимое.
     pub existence_changed: bool,
 }

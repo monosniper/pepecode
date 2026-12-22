@@ -1,5 +1,6 @@
-//! Чего не хватает действию редактора по итогу проверки окружения (`environment`) и как это
-//! поставить: системный пакет - `pkexec apt install`, грамматики - `tools/grammars.py`.
+//! Определяет по итогу проверки окружения (`environment`), чего не хватает действию редактора, и
+//! ставит недостающее: системный пакет - через `pkexec apt install`, грамматики - через
+//! `tools/grammars.py`.
 
 use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
 
@@ -13,31 +14,29 @@ use crate::{
 /// Страница установки Claude Code.
 pub const CLAUDE_SETUP: &str = "https://docs.claude.com/en/docs/claude-code/setup";
 
-/// Для какого действия.
+/// Действие, которому чего-то не хватает.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
-    /// Архивы с расширением.
+    /// Открыть архив с этим расширением.
     Archive(&'static str),
     Video,
     Git,
-    /// Скачать языковой сервер.
     Download,
-    /// Языковой сервер языка с этим названием.
+    /// Запустить языковой сервер языка с этим названием.
     Server(&'static str),
     Highlight(&'static str),
     Chat,
 }
 
-/// Итог установки.
 #[derive(Debug, PartialEq)]
 pub enum InstallResult {
     Done,
     Failed(String),
-    /// Поставить можно только из терминала: эта команда.
+    /// Поставить можно только из терминала этой командой.
     Terminal(String),
 }
 
-/// Что поставить.
+/// Что можно поставить.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Installable {
     /// Программа `program` из системного пакета `package`.
@@ -45,15 +44,15 @@ pub enum Installable {
         program: &'static str,
         package: &'static str,
     },
-    /// Языковой сервер с именем из проверки окружения: ставит редактор.
+    /// Языковой сервер с именем из проверки окружения; его ставит редактор.
     Server(&'static str),
     /// Грамматика подсветки `<имя>.so`: ставит `tools/grammars.py`.
     Grammar(&'static str),
-    /// Claude Code: только ссылка на установку.
+    /// Claude Code: редактор только показывает ссылку на инструкцию.
     Claude,
 }
 
-/// Чего не хватает действию; отменённое помнится по нему.
+/// Чего не хватает действию. По этому значению запоминается отказ пользователя от установки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MissingRequirement {
     pub missing: Installable,
@@ -61,10 +60,10 @@ pub struct MissingRequirement {
 }
 
 impl MissingRequirement {
-    /// "Для <действия> нужен <что>".
+    /// Заголовок окошка: "Для <действия> нужен <что>".
     pub fn title(self) -> String {
         let MissingRequirement { missing, purpose } = self;
-        let what = match missing {
+        let name_text = match missing {
             Installable::Package { program, .. } => program.to_owned(),
             Installable::Server(name) => name.into(),
             Installable::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
@@ -73,12 +72,13 @@ impl MissingRequirement {
 
         Phrase::NeedFor {
             purpose: &purpose_text(purpose),
-            what: &what,
+            what: &name_text,
         }
         .to_string()
     }
 
-    /// Имя и пояснение окошка; `terminal` - команда установки скопирована для терминала.
+    /// Команда или адрес и пояснение в окошке. `terminal` - команда, скопированная для запуска в
+    /// терминале.
     pub fn dialog_text(self, terminal: Option<&str>) -> (String, &'static str) {
         let missing = self.missing;
 
@@ -94,12 +94,12 @@ impl MissingRequirement {
     }
 }
 
-/// Нет ли программы `name` по итогу проверки `requirements`.
+/// Не найдена ли программа `name` при проверке `requirements`.
 fn lacks(requirements: &[Requirement], name: &str) -> bool {
     (requirements.iter()).any(|requirement| requirement.name == name && requirement.found.is_none())
 }
 
-/// Имя грамматики языка `language`, которой нет по итогу проверки `requirements`.
+/// Имя грамматики языка `language`, если при проверке `requirements` её не нашли.
 pub fn lacking_grammar(requirements: &[Requirement], language: Language) -> Option<&'static str> {
     let module = language.module();
     let missing = (requirements.iter())
@@ -110,7 +110,8 @@ pub fn lacking_grammar(requirements: &[Requirement], language: Language) -> Opti
     names.into_iter().find(|name| *name == missing.name)
 }
 
-/// Первая недостающая из программ `programs` для `purpose`; у чата - команда Claude из настроек.
+/// Первая программа из `programs`, которой не хватает для `purpose`; для чата проверяется команда
+/// Claude из настроек.
 pub fn lacking(
     requirements: &[Requirement],
     programs: &[&'static str],
@@ -132,27 +133,27 @@ pub fn lacking(
     })
 }
 
-/// Срок установки пакета или сборки грамматик.
+/// Сколько ждать установки пакета или сборки грамматик.
 pub const PACKAGE_INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Чего недостаёт языковому серверу языка `language`: системного пакета, разрешения ставить
-/// (`allowed` - имена разрешённых) или инструментов установки.
+/// Чего не хватает языковому серверу языка `language`: системного пакета, разрешения на установку
+/// (`allowed` - имена разрешённых серверов) или программ для установки.
 pub fn lacking_server(
     requirements: &[Requirement],
     language: Language,
-    custom: &[ServerOverride],
+    overrides: &[ServerOverride],
     allowed: &HashSet<&'static str>,
 ) -> Option<MissingRequirement> {
     let module = language.module();
     let entry =
-        registry::entry(module, custom).filter(|entry| entry.install != Install::Nothing)?;
-    let missing = (requirements.iter()).any(|requirement| {
+        registry::entry(module, overrides).filter(|entry| entry.install != Install::Nothing)?;
+    let is_missing = (requirements.iter()).any(|requirement| {
         requirement.kind == Kind::Server
             && requirement.found.is_none()
             && requirement.name == entry.name
             && requirement.modules.contains(&module)
     });
-    if !missing {
+    if !is_missing {
         return None;
     }
     let (name, purpose) = (
@@ -179,7 +180,8 @@ pub fn lacking_server(
     lacking(requirements, entry.install.tools(), purpose, "")
 }
 
-/// Поставлено `missing`: в итоге проверки `requirements` оно найдено до следующей проверки.
+/// Отмечает `missing` найденным в `requirements` сразу после установки, не дожидаясь следующей
+/// проверки.
 pub fn mark_installed(requirements: &mut [Requirement], missing: Installable) {
     for requirement in requirements {
         let installed = match missing {
@@ -210,7 +212,7 @@ fn purpose_text(purpose: Purpose) -> String {
     }
 }
 
-/// Ставит `missing` (системный пакет или грамматики); вызывать из фонового потока.
+/// Ставит `missing` (системный пакет или грамматики). Вызывать только из фонового потока.
 pub fn install(missing: Installable) -> InstallResult {
     let home = crate::platform::home().unwrap_or_default();
     let tool = |name: &str| crate::infra::process::tool(name, &home);
@@ -236,16 +238,22 @@ pub fn install(missing: Installable) -> InstallResult {
         return InstallResult::Terminal(terminal);
     };
     match crate::infra::process::run(program, arguments, None, None, PACKAGE_INSTALL_TIMEOUT) {
-        Ok(ran) if ran.success => InstallResult::Done,
-        Ok(ran) => {
-            let said = ran.error_output.trim().lines().last().unwrap_or_default();
-            InstallResult::Failed(said.to_owned())
+        Ok(result) if result.success => InstallResult::Done,
+        Ok(result) => {
+            let message = result
+                .error_output
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or_default();
+            InstallResult::Failed(message.to_owned())
         }
         Err(error) => InstallResult::Failed(error),
     }
 }
 
-/// `tools/grammars.py` исходников, из которых собран редактор: `<исходники>/target/<сборка>/pepe`.
+/// Путь к `tools/grammars.py` в исходниках, из которых собран редактор: он запущен как
+/// `<исходники>/target/<сборка>/pepe`.
 fn grammars_script() -> Option<PathBuf> {
     let binary = std::env::current_exe().ok()?.canonicalize().ok()?;
     let script = binary.ancestors().nth(3)?.join("tools/grammars.py");

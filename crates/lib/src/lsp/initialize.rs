@@ -1,4 +1,4 @@
-//! Параметры запроса `initialize`: что редактор умеет принять от языкового сервера.
+//! Параметры запроса `initialize`, который редактор первым шлёт языковому серверу.
 
 use std::path::Path;
 
@@ -11,8 +11,8 @@ use lsp_types::{
 };
 use serde_json::Value;
 
-/// Параметры запроса `initialize`: что редактор умеет принять от сервера и настройки
-/// сервера `options`; устаревший `rootUri` - для серверов без `workspaceFolders`.
+/// Параметры запроса `initialize`: какие ответы сервера редактор понимает и настройки сервера
+/// `options`. Устаревший `rootUri` нужен серверам без `workspaceFolders`.
 #[allow(deprecated)]
 pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
     const TOKEN_TYPES: [&str; 23] = [
@@ -40,7 +40,7 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
         "modifier",
         "regexp",
     ];
-    let links = Some(GotoCapability {
+    let goto_capability = Some(GotoCapability {
         link_support: Some(true),
         ..Default::default()
     });
@@ -61,8 +61,8 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             formats: vec![TokenFormat::RELATIVE],
             ..Default::default()
         }),
-        definition: links,
-        implementation: links,
+        definition: goto_capability,
+        implementation: goto_capability,
         inlay_hint: Some(InlayHintClientCapabilities {
             dynamic_registration: Some(false),
             resolve_support: None,

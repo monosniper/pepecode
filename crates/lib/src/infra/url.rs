@@ -1,36 +1,39 @@
-//! Ссылки в тексте: адреса `http://`, `https://`, `file://` в строке.
+//! Поиск ссылок `http://`, `https://` и `file://` в строке текста.
 
-/// Начала ссылок.
+/// Схемы, с которых начинаются ссылки.
 const SCHEMES: [&str; 3] = ["https://", "http://", "file://"];
 
-/// Ссылки строки `line`: начало и конец в символах. Ссылка кончается на пробеле, кавычке,
-/// угловой скобке или обратной кавычке; хвостовые точка, запятая, двоеточие и подобные символы,
-/// а также закрывающие скобка или кавычка без пары в ссылке в неё не входят.
+/// Находит ссылки в строке `line`: начало и конец каждой в символах. Ссылка кончается на пробеле,
+/// кавычке, угловой скобке или обратной кавычке. Точка, запятая, двоеточие и подобные знаки в
+/// конце, а также закрывающая скобка без пары в неё не входят.
 pub fn urls(line: &str) -> Vec<(usize, usize)> {
     let chars: Vec<char> = line.chars().collect();
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at < chars.len() {
-        let Some(scheme) = SCHEMES.iter().find(|scheme| starts(&chars[at..], scheme)) else {
-            at += 1;
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let Some(scheme) = SCHEMES
+            .iter()
+            .find(|scheme| starts(&chars[index..], scheme))
+        else {
+            index += 1;
             continue;
         };
-        let start = at;
-        let mut end = at + scheme.chars().count();
+        let start = index;
+        let mut end = index + scheme.chars().count();
         while end < chars.len() && !stops(chars[end]) {
             end += 1;
         }
         end = trim(&chars[start..end]) + start;
         if end > start + scheme.chars().count() {
-            found.push((start, end));
+            ranges.push((start, end));
         }
-        at = end.max(at + 1);
+        index = end.max(index + 1);
     }
 
-    found
+    ranges
 }
 
-/// Ссылка строки `line`, на символе `column` которой стоит указатель.
+/// Ссылка в строке `line`, на которой стоит указатель (символ `column`).
 pub fn url_at(line: &str, column: usize) -> Option<(usize, usize)> {
     urls(line)
         .into_iter()
@@ -39,36 +42,36 @@ pub fn url_at(line: &str, column: usize) -> Option<(usize, usize)> {
 
 fn starts(chars: &[char], scheme: &str) -> bool {
     let mut chars = chars.iter();
-    scheme.chars().all(|sign| {
+    scheme.chars().all(|scheme_char| {
         chars
             .next()
-            .is_some_and(|known| known.eq_ignore_ascii_case(&sign))
+            .is_some_and(|char| char.eq_ignore_ascii_case(&scheme_char))
     })
 }
 
-fn stops(sign: char) -> bool {
-    sign.is_whitespace() || matches!(sign, '"' | '\'' | '<' | '>' | '`')
+fn stops(char: char) -> bool {
+    char.is_whitespace() || matches!(char, '"' | '\'' | '<' | '>' | '`')
 }
 
 /// Длина ссылки `url` без хвостовой пунктуации и закрывающих скобок без пары.
 fn trim(url: &[char]) -> usize {
     let mut end = url.len();
     while end > 0 {
-        let last = url[end - 1];
-        let open = match last {
+        let last_char = url[end - 1];
+        let opening = match last_char {
             ')' => Some('('),
             ']' => Some('['),
             '}' => Some('{'),
             _ => None,
         };
-        let cut = match open {
-            Some(open) => {
-                let count = |sign| url[..end].iter().filter(|&&known| known == sign).count();
-                count(last) > count(open)
+        let is_trailing = match opening {
+            Some(opening) => {
+                let count = |char| url[..end].iter().filter(|&&other| other == char).count();
+                count(last_char) > count(opening)
             }
-            None => matches!(last, '.' | ',' | ';' | ':' | '!' | '?'),
+            None => matches!(last_char, '.' | ',' | ';' | ':' | '!' | '?'),
         };
-        if !cut {
+        if !is_trailing {
             break;
         }
         end -= 1;
@@ -123,7 +126,7 @@ mod tests {
     #[test]
     fn link_under_the_pointer_is_found_by_character() {
         let line = "кириллица https://пример.рф/путь конец";
-        let start = line.chars().position(|sign| sign == 'h').unwrap();
+        let start = line.chars().position(|char| char == 'h').unwrap();
         let end = start + "https://пример.рф/путь".chars().count();
         assert_eq!(url_at(line, start), Some((start, end)));
         assert_eq!(url_at(line, end - 1), Some((start, end)));

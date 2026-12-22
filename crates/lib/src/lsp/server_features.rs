@@ -1,4 +1,5 @@
-//! Что сервер объявил в ответе на `initialize`: возможности и легенда токенов.
+//! Возможности, которые сервер объявил в ответе на `initialize`, и классы цвета его семантических
+//! токенов.
 
 use lsp_types::{OneOf, SemanticTokensFullOptions, SemanticTokensServerCapabilities};
 use serde_json::Value;
@@ -10,20 +11,20 @@ use super::sync;
 pub struct ServerFeatures {
     /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
     pub sync: Option<sync::PositionEncoding>,
-    /// Символы, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
+    /// Символы, после набора которых нужно спросить о параметрах вызова; `None` - сервер их не
+    /// подсказывает.
     pub signature: Option<Vec<char>>,
     /// Сервер отдаёт структуру файла (`documentSymbol`).
     pub symbols: bool,
-    /// Сервер отдаёт действия у места (`codeAction`).
+    /// Сервер отдаёт действия в месте кода (`codeAction`).
     pub actions: bool,
     /// Сервер отдаёт подсказки в коде (`inlayHint`).
     pub inlays: bool,
-    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): по ней у методов значки.
+    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): с ней у методов показываются значки.
     pub hierarchy: bool,
 }
 
 impl ServerFeatures {
-    /// Возможности, объявленные сервером в ответе на `initialize`.
     pub fn of(capabilities: &lsp_types::ServerCapabilities) -> Self {
         let signature = (capabilities.signature_help_provider.as_ref()).map(|provider| {
             (provider.trigger_characters.iter().flatten())
@@ -31,7 +32,7 @@ impl ServerFeatures {
                 .collect()
         });
         let actions = match capabilities.code_action_provider {
-            Some(lsp_types::CodeActionProviderCapability::Simple(offered)) => offered,
+            Some(lsp_types::CodeActionProviderCapability::Simple(is_offered)) => is_offered,
             Some(lsp_types::CodeActionProviderCapability::Options(_)) => true,
             None => false,
         };
@@ -53,8 +54,8 @@ impl ServerFeatures {
     }
 }
 
-/// Объявил ли сервер в ответе `result` на `initialize` иерархию типов: `lsp-types` 0.97 этого
-/// поля не знает.
+/// Объявил ли сервер иерархию типов в ответе `result` на `initialize`. Поле читается отдельно,
+/// потому что в `lsp-types` 0.97 его нет.
 pub fn offers_hierarchy(result: &Value) -> bool {
     match result.pointer("/capabilities/typeHierarchyProvider") {
         Some(Value::Bool(offered)) => *offered,
@@ -63,8 +64,8 @@ pub fn offers_hierarchy(result: &Value) -> bool {
     }
 }
 
-/// Классы цвета видов семантических токенов сервера с возможностями `capabilities`; пусто -
-/// сервер их не даёт или не умеет отдавать весь файл сразу.
+/// Классы цвета для видов семантических токенов сервера. Список пуст, если сервер токенов не даёт
+/// или не умеет отдавать их сразу для всего файла.
 pub fn token_kinds(
     capabilities: &lsp_types::ServerCapabilities,
 ) -> Vec<Option<crate::lang::syntax::HighlightKind>> {
@@ -103,8 +104,8 @@ mod tests {
         assert!(!offers_hierarchy(&json!({"capabilities": {}})));
     }
 
-    /// `semanticTokensProvider` - `SemanticTokensOptions` или `SemanticTokensRegistrationOptions`,
-    /// `full` - `true` или `{"delta": ...}`.
+    /// Сервер задаёт `semanticTokensProvider` в виде `SemanticTokensOptions` или
+    /// `SemanticTokensRegistrationOptions`, а `full` - как `true` или `{"delta": ...}`.
     #[test]
     fn legend_is_taken_only_from_a_full_token_provider() {
         let legend = |provider: Value| {
@@ -131,13 +132,13 @@ mod tests {
 
     #[test]
     fn abilities_are_read_from_the_initialize_answer() {
-        let of = |capabilities: Value| {
+        let features_of = |capabilities: Value| {
             let answer = json!({"capabilities": capabilities});
             let answer = crate::lsp::parse::<lsp_types::request::Initialize>(answer).unwrap();
 
             ServerFeatures::of(&answer.capabilities)
         };
-        let features = of(json!({
+        let features = features_of(json!({
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "documentSymbolProvider": {"label": "x"},
             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
@@ -146,14 +147,14 @@ mod tests {
         assert_eq!(features.signature, Some(vec!['(', ',']));
         assert!(features.symbols && features.sync.is_none());
         assert!(features.actions && features.inlays);
-        let bare = of(json!({
+        let bare = features_of(json!({
             "documentSymbolProvider": false,
             "codeActionProvider": false,
             "inlayHintProvider": {"documentSelector": null},
         }));
         assert!(bare.signature.is_none() && !bare.symbols && !bare.actions);
         assert!(bare.inlays, "параметры регистрации - тоже согласие");
-        let simple = of(json!({"codeActionProvider": true, "inlayHintProvider": true}));
+        let simple = features_of(json!({"codeActionProvider": true, "inlayHintProvider": true}));
         assert!(simple.actions && simple.inlays);
     }
 }
