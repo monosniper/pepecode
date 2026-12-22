@@ -22,5 +22,5 @@ impl ViewType for PermissionRequest {
 
 /// Стенограмма ли это: её текст ведёт чат, с клавиатуры он не правится.
 pub fn is_transcript(path: &Path) -> bool {
-    pepe_lib::chat::transcripts_dir().is_some_and(|home| path.starts_with(home))
+    pepe_lib::chat::transcripts_dir().is_some_and(|dir| path.starts_with(dir))
 }

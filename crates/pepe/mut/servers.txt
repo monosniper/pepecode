@@ -360,8 +360,8 @@
 
 # servers.9.69 чат спрашивает о программе по умолчанию
 @ requirements/mod.rs
--            }) => lacking(needs, programs, *purpose, &tools.claude),
-+            }) => lacking(needs, programs, *purpose, "claude"),
+-            }) => lacking(requirements, programs, *purpose, &tools.claude),
++            }) => lacking(requirements, programs, *purpose, "claude"),
 
 # servers.9.70 значка проверки нет
 @ requirements/mod.rs

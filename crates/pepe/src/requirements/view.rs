@@ -30,16 +30,18 @@ pub enum RequirementRowAction {
     Copy(usize),
 }
 
-/// Строки раздела "Окружение" экрана настроек по итогу проверки `needs`: итог, кнопка проверки
+/// Строки раздела "Окружение" экрана настроек по итогу проверки `requirements`: итог, кнопка проверки
 /// и нужное по группам; `None` - проверки ещё не было.
-pub fn requirement_rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<RequirementRowAction>> {
+pub fn requirement_rows(
+    requirements: Option<&[Requirement]>,
+) -> Vec<SettingRow<RequirementRowAction>> {
     let row = |label: &str, caption: &str, control, act| SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
         control,
         action: act,
     };
-    let Some(needs) = needs else {
+    let Some(requirements) = requirements else {
         return vec![row(
             t(UiText::WorkCheckingEnvironment),
             "",
@@ -47,7 +49,10 @@ pub fn requirement_rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Require
             RequirementRowAction::Nothing,
         )];
     };
-    let total = needs.iter().filter(|need| need.found.is_none()).count();
+    let total = requirements
+        .iter()
+        .filter(|requirement| requirement.found.is_none())
+        .count();
     let summary = match total {
         0 => t(UiText::AllInPlace).to_owned(),
         count => Phrase::Missing(count).to_string(),
@@ -73,18 +78,18 @@ pub fn requirement_rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Require
             Control::Group,
             RequirementRowAction::Nothing,
         ));
-        for (index, need) in needs.iter().enumerate() {
-            if need.kind != kind {
+        for (index, requirement) in requirements.iter().enumerate() {
+            if requirement.kind != kind {
                 continue;
             }
-            let detail = match &need.found {
+            let detail = match &requirement.found {
                 Some(path) => path.display().to_string(),
-                None => need.install.clone(),
+                None => requirement.install.clone(),
             };
-            let caption = format!("{} · {detail}", need.purpose);
-            let control = Control::StatusIcon(need.found.is_some());
+            let caption = format!("{} · {detail}", requirement.purpose);
+            let control = Control::StatusIcon(requirement.found.is_some());
             rows.push(row(
-                &need.name,
+                &requirement.name,
                 &caption,
                 control,
                 RequirementRowAction::Copy(index),

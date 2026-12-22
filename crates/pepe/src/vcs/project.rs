@@ -12,7 +12,7 @@ use pepe_lib::{
 use pepe_ui::{git_status::GitStatuses, text::UiText};
 
 use super::{
-    LOCAL_BRANCHES, NEED, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
+    LOCAL_BRANCHES, REQUIREMENT_REQUEST, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
     msg::{LocalBranches, VcsMsg},
     output_or_empty,
     view::BranchLabelView,
@@ -288,7 +288,7 @@ impl Vcs {
             programs: vec!["git"],
             purpose: Purpose::Git,
         };
-        cx.ask::<Requirements>(question, NEED, VcsMsg::RequirementAnswered);
+        cx.ask::<Requirements>(question, REQUIREMENT_REQUEST, VcsMsg::RequirementAnswered);
     }
 
     /// Git поставлен: вопрос снова возможен, ветки заново, файлы проверяются на диске.

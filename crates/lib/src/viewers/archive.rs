@@ -401,7 +401,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
         Format::Gz => gunzip(path, target, &mut tally),
         Format::SevenZ => {
             let seven = |args: &[&std::ffi::OsStr]| {
-                run("7z", args).map_err(|error| need(&error, "p7zip-full"))
+                run("7z", args).map_err(|error| missing_program_message(&error, "p7zip-full"))
             };
             let listed = seven(&["l".as_ref(), "-slt".as_ref(), path.as_os_str()])?;
             sizes(&listed, "Size = ").try_for_each(|size| tally.add(size))?;
@@ -410,7 +410,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
         }
         Format::Rar => {
             let rar = |args: &[&std::ffi::OsStr]| {
-                run("unrar", args).map_err(|error| need(&error, "unrar"))
+                run("unrar", args).map_err(|error| missing_program_message(&error, "unrar"))
             };
             let listed = rar(&["lt".as_ref(), "-p-".as_ref(), path.as_os_str()])?;
             sizes(&listed, "Size: ").try_for_each(|size| tally.add(size))?;
@@ -436,7 +436,7 @@ fn gunzip(path: &Path, target: &Path, tally: &mut ArchiveCounts) -> Result<(), S
 }
 
 /// Отказ внешней программы с подсказкой, какой пакет её ставит.
-fn need(error: &str, package: &str) -> String {
+fn missing_program_message(error: &str, package: &str) -> String {
     Phrase::NeedPackage {
         error: &error,
         package,

@@ -65,7 +65,8 @@ fn install(
     dir: &Path,
     style: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Result<(), String> {
-    let need = |name: &str| style(name).ok_or_else(|| Phrase::ServerNeeds(&name).to_string());
+    let required_program =
+        |name: &str| style(name).ok_or_else(|| Phrase::ServerNeeds(&name).to_string());
     let run = |program: &Path, arguments: &[&OsStr]| {
         call(program, arguments, None, None, SERVER_INSTALL_STEP_TIMEOUT)
             .map_err(|output| last_line(&output))
@@ -78,7 +79,7 @@ fn install(
             let build = (builds.iter())
                 .find(|build| Some(build.system.as_str()) == system)
                 .ok_or(t(text::UiText::NoBuildForSystem))?;
-            let (curl, tar) = (need("curl")?, need("tar")?);
+            let (curl, tar) = (required_program("curl")?, required_program("tar")?);
             made(dir)?;
             let archive = dir.join("server.tar.gz");
             let fetched = run(
@@ -114,8 +115,8 @@ fn install(
             fetched
         }
         Install::Npm(packages) => {
-            let node = need("node")?;
-            let npm = need("npm")?;
+            let node = required_program("node")?;
+            let npm = required_program("npm")?;
             // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
             let bin = node.parent().unwrap_or(Path::new("/"));
             let path = env::var_os("PATH").unwrap_or_default();
@@ -137,7 +138,7 @@ fn install(
             run(Path::new("env"), &install).map(drop)
         }
         Install::Cargo(name) => {
-            let cargo = need("cargo")?;
+            let cargo = required_program("cargo")?;
             let root: [&OsStr; 4] = [
                 "install".as_ref(),
                 "--root".as_ref(),
@@ -148,7 +149,7 @@ fn install(
             run(&cargo, &root).map(drop)
         }
         Install::Rustup(component) => {
-            let rustup = need("rustup")?;
+            let rustup = required_program("rustup")?;
             let listed = run(
                 &rustup,
                 &["component", "list", "--installed"].map(OsStr::new),

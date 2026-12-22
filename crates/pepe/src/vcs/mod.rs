@@ -59,7 +59,7 @@ const STEPS_DEADLINE: &str = "кадр шага подготовки";
 const STATUSES: RequestSlot = RequestSlot::new("status");
 const LOCAL_BRANCHES: RequestSlot = RequestSlot::new("heads");
 const REVIEWED: RequestSlot = RequestSlot::new("reviewed");
-const NEED: RequestSlot = RequestSlot::new("need");
+const REQUIREMENT_REQUEST: RequestSlot = RequestSlot::new("need");
 const BLAME: &str = "blame";
 const DIFF: &str = "diff";
 
@@ -230,9 +230,9 @@ impl ComputeView<Place> for BlameColumnState {
         let authors = BlameColumnView { width: self.0 };
         let ui = views.style().scale.ui;
         let width = blame_column_width(authors, ui, room) as f64;
-        let grip = f64::from(DIVIDER_GRAB_WIDTH * ui);
+        let grab_width = f64::from(DIVIDER_GRAB_WIDTH * ui);
 
-        Rect::new(text.x - width, text.y, width + grip, text.height).into()
+        Rect::new(text.x - width, text.y, width + grab_width, text.height).into()
     }
 }
 
@@ -298,13 +298,15 @@ impl Vcs {
     /// Место перетаскивания по обе стороны правого края колонки.
     fn column_under(path: &Path, at: Point, views: &ViewReader) -> HitInfo {
         let place = views.place(&column_area(path.to_owned()));
-        let grip = f64::from(DIVIDER_GRAB_WIDTH * views.style().scale.ui);
+        let grab_width = f64::from(DIVIDER_GRAB_WIDTH * views.style().scale.ui);
         match place {
-            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => HitInfo {
-                spot: HitSpot::BlameDivider,
-                cursor_icon: CursorIcon::EwResize,
-                ..HitInfo::default()
-            },
+            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grab_width => {
+                HitInfo {
+                    spot: HitSpot::BlameDivider,
+                    cursor_icon: CursorIcon::EwResize,
+                    ..HitInfo::default()
+                }
+            }
             _ => HitInfo::default(),
         }
     }
@@ -469,8 +471,8 @@ impl Component for Vcs {
             fonts: views.fonts(),
         };
         // Над текстом - только место перетаскивания.
-        let grip = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
-        let area = Rect::new(rect.x, rect.y, rect.width - grip, rect.height).area();
+        let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
+        let area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
         painter.part(area, |painter| {
             painter.authors(area, style.line(), blames, rows)
         });

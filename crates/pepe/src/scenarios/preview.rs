@@ -337,10 +337,10 @@ fn markdown_follows_the_share_of_the_text_scroll() {
 fn toggle_and_share_survive_a_panic() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let grip = place(h, &area(h, "a.md"));
+        let divider = place(h, &area(h, "a.md"));
         let at = Point {
-            x: grip.x + 1.0,
-            y: grip.y + grip.height / 2.0,
+            x: divider.x + 1.0,
+            y: divider.y + divider.height / 2.0,
         };
         h.exec.press(at, Button::Left);
         let to = Point { x: 0.0, ..at };
@@ -497,26 +497,26 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let preview = place(h, &area(h, "a.md"));
-        let grip = Point {
+        let divider = Point {
             x: preview.x + 1.0,
             y: preview.y + preview.height / 2.0,
         };
         let share = |h: &Harness| aside(h).unwrap().share;
-        h.exec.press(grip, Button::Left);
+        h.exec.press(divider, Button::Left);
         let to = Point {
             x: preview.x - 100.0,
-            ..grip
+            ..divider
         };
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
         assert!(share(h) > 0.5);
-        let far = Point { x: 0.0, ..grip };
+        let far = Point { x: 0.0, ..divider };
         h.advance_and_wake(std::time::Duration::from_secs(1));
         h.exec.press(
             Point {
                 x: place(h, &area(h, "a.md")).x + 1.0,
-                ..grip
+                ..divider
             },
             Button::Left,
         );
@@ -524,12 +524,12 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         h.exec.release(far, Button::Left);
         h.settle();
         assert_eq!(share(h), 0.85);
-        let grip = Point {
+        let divider = Point {
             x: place(h, &area(h, "a.md")).x + 1.0,
-            ..grip
+            ..divider
         };
         h.advance_and_wake(std::time::Duration::from_secs(1));
-        h.click_times(grip, Button::Left, 2);
+        h.click_times(divider, Button::Left, 2);
         assert_eq!(
             share(h),
             0.85,
@@ -540,7 +540,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         for at in [
             Point {
                 x: drawn.x - 2.0,
-                ..grip
+                ..divider
             },
             Point {
                 x: drawn.x + 1.0,
@@ -560,7 +560,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             h.settle();
             assert_eq!(share(h), 0.85, "{at:?}");
             h.advance_and_wake(std::time::Duration::from_secs(1));
-            h.click_times(grip, Button::Left, 2);
+            h.click_times(divider, Button::Left, 2);
         }
         // Над предпросмотром вне границы - не он: указатель и нажатие идут ниже.
         let above = Point {

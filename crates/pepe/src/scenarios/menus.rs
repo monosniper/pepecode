@@ -241,8 +241,8 @@ fn environment_section_sums_up_what_is_missing() {
             words.contains(&missing) && !words.contains(&all),
             "{words:?}"
         );
-        let needs = h.see::<Environment>(&()).unwrap().clone();
-        let rows = crate::requirements::view::requirement_rows(needs.as_deref());
+        let requirements = h.see::<Environment>(&()).unwrap().clone();
+        let rows = crate::requirements::view::requirement_rows(requirements.as_deref());
         assert_eq!(rows[0].label, missing);
         let ffmpeg = rows
             .iter()
@@ -283,10 +283,13 @@ fn unpacking_repeats_by_itself_after_install() {
             other => panic!("{other:?}"),
         };
         assert!(unpacking, "распаковка началась без второго нажатия");
-        let needs = h.see::<Environment>(&()).unwrap().clone().unwrap();
-        let seven = needs.iter().find(|it| it.name == "7z").expect("строка 7z");
+        let requirements = h.see::<Environment>(&()).unwrap().clone().unwrap();
+        let seven = requirements
+            .iter()
+            .find(|it| it.name == "7z")
+            .expect("строка 7z");
         assert!(seven.found.is_some());
-        let rows = crate::requirements::view::requirement_rows(Some(&needs));
+        let rows = crate::requirements::view::requirement_rows(Some(&requirements));
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
         assert!(matches!(row.control, Control::StatusIcon(true)));
         h.settle();

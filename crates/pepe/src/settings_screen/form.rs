@@ -11,11 +11,11 @@ impl SettingsScreen {
         around: &RowInputs,
     ) -> Vec<SettingRow<RowAction>> {
         if section == ENVIRONMENT {
-            let needs = inputs
+            let requirements = inputs
                 .views
                 .read::<Environment>(&())
                 .and_then(Option::as_deref);
-            let rows = requirement_rows(needs).into_iter();
+            let rows = requirement_rows(requirements).into_iter();
 
             return rows
                 .map(|row| SettingRow {

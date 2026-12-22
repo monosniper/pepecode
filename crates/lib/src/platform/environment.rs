@@ -83,18 +83,19 @@ pub fn check_environment(
     data: &Path,
 ) -> Vec<Requirement> {
     let module = |name: &str| Language::MODULES.iter().position(|known| *known == name);
-    let need = |name: &str, purpose: String, modules: &[&str], found, install: &str| Requirement {
-        name: name.to_owned(),
-        kind: Kind::Program,
-        purpose,
-        modules: modules.iter().filter_map(|name| module(name)).collect(),
-        found,
-        install: install.to_owned(),
-    };
+    let requirement =
+        |name: &str, purpose: String, modules: &[&str], found, install: &str| Requirement {
+            name: name.to_owned(),
+            kind: Kind::Program,
+            purpose,
+            modules: modules.iter().filter_map(|name| module(name)).collect(),
+            found,
+            install: install.to_owned(),
+        };
     let file = |path: PathBuf| Some(path).filter(|path| has(path));
-    let mut needs: Vec<Requirement> = (PROGRAMS.iter())
+    let mut requirements: Vec<Requirement> = (PROGRAMS.iter())
         .map(|&(name, purpose, package)| {
-            need(name, t(purpose).into(), &[], style(name), &apt(package))
+            requirement(name, t(purpose).into(), &[], style(name), &apt(package))
         })
         .collect();
     let chat = claude.split_whitespace().next().unwrap_or("claude");
@@ -102,7 +103,7 @@ pub fn check_environment(
         true => file(PathBuf::from(chat)),
         false => style(chat),
     };
-    needs.push(need(
+    requirements.push(requirement(
         chat,
         t(UiText::UseClaude).into(),
         &[],
@@ -115,9 +116,9 @@ pub fn check_environment(
         .flat_map(|entry| entry.modules.iter().copied())
         .collect();
     for name in NODE {
-        needs.push(Requirement {
+        requirements.push(Requirement {
             modules: scripts.clone(),
-            ..need(
+            ..requirement(
                 name,
                 t(UiText::UseNode).into(),
                 &[],
@@ -140,7 +141,7 @@ pub fn check_environment(
 
                 PathBuf::from(inside.unwrap_or(&command[0]))
             });
-        needs.push(Requirement {
+        requirements.push(Requirement {
             name: entry.name.clone(),
             kind: Kind::Server,
             purpose: Phrase::ServerFor(&entry.titles()).to_string(),
@@ -150,7 +151,7 @@ pub fn check_environment(
         });
     }
     for (name, languages) in Language::grammars() {
-        needs.push(Requirement {
+        requirements.push(Requirement {
             name: name.to_owned(),
             kind: Kind::Grammar,
             purpose: Phrase::HighlightFor(&languages[0].title()).to_string(),
@@ -160,7 +161,7 @@ pub fn check_environment(
         });
     }
 
-    needs
+    requirements
 }
 
 #[cfg(test)]
@@ -185,8 +186,13 @@ mod tests {
 
     #[test]
     fn survey_finds_what_is_there_and_tells_how_to_install_the_rest() {
-        let needs = listed(&["git"]);
-        let get = |name: &str| needs.iter().find(|need| need.name == name).unwrap();
+        let requirements = listed(&["git"]);
+        let get = |name: &str| {
+            requirements
+                .iter()
+                .find(|requirement| requirement.name == name)
+                .unwrap()
+        };
         assert_eq!(get("git").found, Some(PathBuf::from("/usr/bin/git")));
         assert_eq!(get("ffmpeg").found, None);
         assert_eq!(get("ffmpeg").install, "sudo apt install ffmpeg");
@@ -227,10 +233,15 @@ mod tests {
             "npm",
             "phpantom_lsp",
         ]);
-        let phpantom = full.iter().find(|need| need.name == "PHPantom").unwrap();
+        let phpantom = full
+            .iter()
+            .find(|requirement| requirement.name == "PHPantom")
+            .unwrap();
         assert_eq!(phpantom.found, Some(PathBuf::from("/usr/bin/phpantom_lsp")));
-        let mut programs = full.iter().filter(|need| need.kind == Kind::Program);
-        assert!(programs.all(|need| need.found.is_some()));
+        let mut programs = full
+            .iter()
+            .filter(|requirement| requirement.kind == Kind::Program);
+        assert!(programs.all(|requirement| requirement.found.is_some()));
     }
 
     #[test]
@@ -240,8 +251,11 @@ mod tests {
         assert_eq!(package("rust-analyzer"), None);
         assert_eq!(program(&String::from("unrar")), Some("unrar"));
         assert_eq!(program("nothing"), None);
-        let needs = listed(&[]);
-        let ffmpeg = needs.iter().find(|need| need.name == "ffprobe").unwrap();
+        let requirements = listed(&[]);
+        let ffmpeg = requirements
+            .iter()
+            .find(|requirement| requirement.name == "ffprobe")
+            .unwrap();
         assert_eq!(ffmpeg.install, "sudo apt install ffmpeg");
     }
 }

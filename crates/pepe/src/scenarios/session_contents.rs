@@ -422,12 +422,12 @@ fn project_switch_keeps_the_width_of_the_files_panel() {
         |h| {
             h.open("a.txt", false);
             let editor = place_of(&h.exec, &EDITOR).unwrap().x;
-            let grip = Point {
+            let divider = Point {
                 x: editor - 3.0,
                 y: 200.0,
             };
-            h.exec.move_pointer(grip);
-            h.exec.press(grip, Button::Left);
+            h.exec.move_pointer(divider);
+            h.exec.press(divider, Button::Left);
             let to = Point { x: 209.0, y: 200.0 };
             h.exec.move_pointer(to);
             h.exec.release(to, Button::Left);

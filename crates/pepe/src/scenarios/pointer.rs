@@ -671,28 +671,37 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
         let panel = |h: &Harness| h.see::<Split>(&()).unwrap().panel;
         let editor = |h: &Harness| place_of(&h.exec, &EDITOR).unwrap().x;
         let usual = panel(h);
-        let grip = Point {
+        let divider = Point {
             x: editor(h) - 3.0,
             y: 200.0,
         };
-        h.exec.move_pointer(grip);
+        h.exec.move_pointer(divider);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::EwResize);
         assert_eq!(
             h.exec.views().hovered_spot(&PANE_CORNERS),
             Some(HitSpot::PanelDivider)
         );
-        h.exec.press(grip, Button::Left);
+        h.exec.press(divider, Button::Left);
         assert_eq!(panel(h), usual, "нажатие не двигает");
         h.exec.move_pointer(Point { x: 209.0, y: 400.0 });
         assert_eq!((panel(h), editor(h)), (200.0, 212.0));
-        h.exec.move_pointer(Point { x: 1.0, ..grip });
+        h.exec.move_pointer(Point { x: 1.0, ..divider });
         assert_eq!(panel(h), 120.0);
-        h.exec.move_pointer(Point { x: 790.0, ..grip });
+        h.exec.move_pointer(Point {
+            x: 790.0,
+            ..divider
+        });
         assert_eq!(panel(h), WIDTH as f32 / 2.0);
-        h.exec.release(Point { x: 790.0, ..grip }, Button::Left);
+        h.exec.release(
+            Point {
+                x: 790.0,
+                ..divider
+            },
+            Button::Left,
+        );
         let held = Point {
             x: editor(h) - 3.0,
-            ..grip
+            ..divider
         };
         h.exec.panic_component(ComponentId::Layout);
         assert_eq!(panel(h), WIDTH as f32 / 2.0, "ширина переживает сброс");

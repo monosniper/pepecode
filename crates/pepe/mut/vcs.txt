@@ -230,15 +230,16 @@
 
 # vcs.18.42 место перетаскивания колонки - только в ней
 @ vcs/mod.rs
--            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => HitInfo {
-+            Some((_, place)) if at.x >= place.rect.x + place.rect.width -  grip => HitInfo {
+-            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grab_width => {
++            Some((_, place)) if at.x >= place.rect.x + place.rect.width -  grab_width => {
+                 HitInfo {
 
 # vcs.18.43 место колонки без половины перетаскивания над текстом
 @ vcs/mod.rs
--        Rect::new(text.x - width, text.y, width + grip, text.height).into()
-+        Rect::new(text.x - width, text.y, width + grip - grip, text.height).into()
+-        Rect::new(text.x - width, text.y, width + grab_width, text.height).into()
++        Rect::new(text.x - width, text.y, width + grab_width - grab_width, text.height).into()
 
 # vcs.18.44 колонка рисуется и над текстом
 @ vcs/mod.rs
--        let area = Rect::new(rect.x, rect.y, rect.width - grip, rect.height).area();
-+        let area = Rect::new(rect.x, rect.y, rect.width - grip + grip, rect.height).area();
+-        let area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
++        let area = Rect::new(rect.x, rect.y, rect.width - grab_width + grab_width, rect.height).area();

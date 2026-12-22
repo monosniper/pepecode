@@ -294,8 +294,8 @@ mod bench {
     /// Стенограммы и номера сессий потока теста - заново.
     pub fn fresh() {
         SESSIONS.set(0);
-        if let Some(home) = transcripts_dir() {
-            let _ = std::fs::remove_dir_all(home);
+        if let Some(dir) = transcripts_dir() {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }

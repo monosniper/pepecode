@@ -475,21 +475,21 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         );
         let edge = place_of(&h.exec, &column).unwrap();
         // Место перетаскивания - и над текстом, на 3 точки правее края колонки.
-        let grip = Point {
+        let divider = Point {
             x: left(h).unwrap() + 2.0,
             y: edge.y + 10.0,
         };
-        h.exec.press(grip, Button::Left);
+        h.exec.press(divider, Button::Left);
         let to = Point {
-            x: grip.x + 50.0,
-            ..grip
+            x: divider.x + 50.0,
+            ..divider
         };
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         assert_eq!(left(h).unwrap() - before, 212.0, "колонку дотянули");
         let outside = Point {
             x: left(h).unwrap() + 4.0,
-            ..grip
+            ..divider
         };
         h.exec.press(outside, Button::Left);
         h.exec.move_pointer(Point {
@@ -498,12 +498,15 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         });
         h.exec.release(outside, Button::Left);
         assert_eq!(left(h).unwrap() - before, 212.0, "дальше 3 точек - текст");
-        let grip = Point {
+        let divider = Point {
             x: left(h).unwrap() - 3.0,
-            ..grip
+            ..divider
         };
-        h.exec.press(grip, Button::Left);
-        let to = Point { x: edge.x, ..grip };
+        h.exec.press(divider, Button::Left);
+        let to = Point {
+            x: edge.x,
+            ..divider
+        };
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         assert_eq!(left(h).unwrap() - before, 80.0, "не уже предела");

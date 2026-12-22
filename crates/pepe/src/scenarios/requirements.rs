@@ -43,7 +43,7 @@ fn ask(h: &mut Harness, question: RequirementQuestion) {
         .send(ObserverProbeMsg::AskRequirements("проба", question));
 }
 
-fn needs(h: &Harness) -> Vec<Reply<RequirementAnswer>> {
+fn requirement_answers(h: &Harness) -> Vec<Reply<RequirementAnswer>> {
     h.see::<ObserverLog>(&())
         .map_or(Vec::new(), |it| it.requirement_answers.clone())
 }
@@ -155,7 +155,7 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
 fn present_program_is_reported_at_once_and_the_absent_one_asked_about() {
     in_both_orders(FILES, |h| {
         ask(h, video());
-        assert_eq!((needs(h), h.title()), (vec![PRESENT], None));
+        assert_eq!((requirement_answers(h), h.title()), (vec![PRESENT], None));
         without(h, &["ffprobe"]);
         ask(h, programs(&["ffmpeg", "ffprobe"], Purpose::Video));
         assert!(
@@ -163,13 +163,16 @@ fn present_program_is_reported_at_once_and_the_absent_one_asked_about() {
             "{}",
             title(h)
         );
-        assert_eq!(needs(h).len(), 1);
+        assert_eq!(requirement_answers(h).len(), 1);
         h.key("Enter");
         let done = h.run_works();
         h.finish(done);
-        assert_eq!(needs(h), [PRESENT, INSTALLED]);
+        assert_eq!(requirement_answers(h), [PRESENT, INSTALLED]);
         ask(h, programs(&["ffprobe"], Purpose::Video));
-        assert_eq!((needs(h).last(), h.title()), (Some(&PRESENT), None));
+        assert_eq!(
+            (requirement_answers(h).last(), h.title()),
+            (Some(&PRESENT), None)
+        );
         h.settle();
         // До новой проверки поставленное считается найденным, и она идёт.
         assert_eq!(h.surveys(), 3);
@@ -186,9 +189,12 @@ fn refusal_is_about_the_action() {
         let archive = |extension| programs(&["tar"], Purpose::Archive(extension));
         ask(h, archive("tgz"));
         h.key("Esc");
-        assert_eq!(needs(h), [DROPPED]);
+        assert_eq!(requirement_answers(h), [DROPPED]);
         ask(h, archive("tgz"));
-        assert_eq!((needs(h), h.title()), (vec![DROPPED; 2], None));
+        assert_eq!(
+            (requirement_answers(h), h.title()),
+            (vec![DROPPED; 2], None)
+        );
         ask(h, archive("txz"));
         assert!(h.title().is_some());
     });
@@ -213,7 +219,7 @@ fn questions_are_shown_one_by_one() {
         h.exec.send(ObserverProbeMsg::CancelWork("вторая"));
         assert!(title(h).contains("нужен tar"), "вопрос снят - окошко тоже");
         h.exec.send(ObserverProbeMsg::CancelWork("третья"));
-        assert_eq!((h.title(), needs(h)), (None, vec![DROPPED]));
+        assert_eq!((h.title(), requirement_answers(h)), (None, vec![DROPPED]));
     });
 }
 
@@ -229,9 +235,9 @@ fn command_for_the_terminal_is_copied_and_reported() {
         h.settle();
         assert_eq!(h.copied().as_deref(), Some(command));
         assert!(title(h).contains(command));
-        assert_eq!((h.notice(), needs(h)), (None, vec![]));
+        assert_eq!((h.notice(), requirement_answers(h)), (None, vec![]));
         h.key("Enter");
-        assert_eq!((h.title(), needs(h)), (None, vec![DROPPED]));
+        assert_eq!((h.title(), requirement_answers(h)), (None, vec![DROPPED]));
         ask(h, video());
         assert_eq!(h.title(), None, "до перезапуска не спрашивает");
     });
@@ -246,7 +252,7 @@ fn failed_installation_tells_why_and_asks_again_next_time() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.notice().unwrap().0, "не установлено: нет сети");
-        assert_eq!(needs(h), [DROPPED]);
+        assert_eq!(requirement_answers(h), [DROPPED]);
         ask(h, video());
         assert!(h.title().is_some());
     });
@@ -262,9 +268,9 @@ fn installation_goes_on_without_the_one_who_asked() {
         h.set_missing_programs(&[]);
         h.exec.send(ObserverProbeMsg::CancelWork("проба"));
         h.settle();
-        assert_eq!((h.installs().len(), needs(h)), (1, vec![]));
+        assert_eq!((h.installs().len(), requirement_answers(h)), (1, vec![]));
         ask(h, video());
-        assert_eq!(needs(h), [PRESENT]);
+        assert_eq!(requirement_answers(h), [PRESENT]);
     });
 }
 
@@ -277,11 +283,11 @@ fn claude_is_only_a_link() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.browsed(), [CLAUDE_SETUP]);
-        assert_eq!(needs(h), [DROPPED]);
+        assert_eq!(requirement_answers(h), [DROPPED]);
         // Команда чата - из настроек.
         h.configure(|it| it.claude = "другой --ключ".into());
         ask(h, programs(&[], Purpose::Chat));
-        assert_eq!(needs(h).last(), Some(&PRESENT));
+        assert_eq!(requirement_answers(h).last(), Some(&PRESENT));
     });
 }
 
@@ -327,10 +333,10 @@ fn question_waits_for_the_survey() {
         ask(&mut h, video());
         h.exec.send(RequirementsMsg::ShowReport);
         h.exec.send(RequirementsMsg::Recheck);
-        assert_eq!(needs(&h), []);
+        assert_eq!(requirement_answers(&h), []);
         h.settle();
         assert_eq!(
-            (needs(&h), signs(&h), h.surveys()),
+            (requirement_answers(&h), signs(&h), h.surveys()),
             (vec![PRESENT], vec![], 1)
         );
         h.exec.send(RequirementsMsg::ShowReport);
@@ -351,8 +357,8 @@ fn survey_is_about_the_commands_of_now() {
     in_both_orders(FILES, |h| {
         h.exec.send(RequirementsMsg::Recheck);
         h.configure(|it| it.claude = "мой-claude".into());
-        let needs = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
-        assert!(needs.iter().any(|it| it.name == "мой-claude"));
+        let requirements = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
+        assert!(requirements.iter().any(|it| it.name == "мой-claude"));
     });
 }
 
@@ -361,9 +367,9 @@ fn row_of_the_environment_is_copied() {
     in_both_orders(FILES, |h| {
         without(h, &["ffmpeg"]);
         let row = |h: &Harness, name: &str| {
-            let needs = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
+            let requirements = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
 
-            needs.iter().position(|it| it.name == name).unwrap()
+            requirements.iter().position(|it| it.name == name).unwrap()
         };
         for (name, text) in [("git", "/bin/git"), ("ffmpeg", "sudo apt install ffmpeg")] {
             h.exec.send(RequirementsMsg::Copy(row(h, name)));
@@ -396,7 +402,7 @@ fn reset_keeps_what_was_decided() {
         h.settle();
         assert!(title(h).contains("PHPantom"), "спрошено снова");
         ask(h, video());
-        assert_eq!(needs(h), [DROPPED, DROPPED]);
+        assert_eq!(requirement_answers(h), [DROPPED, DROPPED]);
         assert_eq!(h.surveys(), surveys);
         h.key("Enter");
         h.settle();
@@ -413,10 +419,13 @@ fn question_outlives_the_panicked_popup() {
         ask(h, video());
         h.exec.panic_component(ComponentId::Popup);
         h.settle();
-        assert_eq!((h.popup(AreaId::Modal), needs(h)), (false, vec![]));
+        assert_eq!(
+            (h.popup(AreaId::Modal), requirement_answers(h)),
+            (false, vec![])
+        );
         without(h, &["ffmpeg"]);
         assert!(title(h).contains("ffmpeg"));
         h.key("Esc");
-        assert_eq!(needs(h), [DROPPED]);
+        assert_eq!(requirement_answers(h), [DROPPED]);
     });
 }

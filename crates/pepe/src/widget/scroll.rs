@@ -337,16 +337,16 @@ impl Scroll {
         let Some(thumb) = bar.thumb(drawn) else {
             return 0.0;
         };
-        let grip = *self.thumb_grab_offset.get_or_insert_with(|| {
+        let grab_offset = *self.thumb_grab_offset.get_or_insert_with(|| {
             let (top, length) = thumb;
-            let inside = Some(y - top).filter(|grip| (0.0..length).contains(grip));
+            let inside = Some(y - top).filter(|grab_offset| (0.0..length).contains(grab_offset));
 
             inside.unwrap_or(length / 2.0)
         });
         let stopped = self.stop(at, now);
         self.last_scroll = Some(now);
 
-        stopped + pepe_ui::draw::scrollbar::thumb_path(y - grip, bar.height, thumb, bar.rows)
+        stopped + pepe_ui::draw::scrollbar::thumb_path(y - grab_offset, bar.height, thumb, bar.rows)
     }
 
     pub fn release_bar(&mut self) {

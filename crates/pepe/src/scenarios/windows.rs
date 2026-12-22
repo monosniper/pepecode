@@ -99,7 +99,7 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
         size: DialogWidth::Wide,
         ..PopupQuestion::default()
     };
-    let need = |purpose: String, what: &str, name: &str, text, yes| {
+    let requirement_question = |purpose: String, what: &str, name: &str, text, yes| {
         let title = Phrase::NeedFor {
             purpose: &purpose,
             what: &what,
@@ -174,7 +174,7 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
         "пакет" => {
             let package = Phrase::AptPackage(&"p7zip-full").to_string();
 
-            need(
+            requirement_question(
                 archive(),
                 "7z",
                 &package,
@@ -186,7 +186,7 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
             let link = "https://docs.claude.com/en/docs/claude-code/setup";
             let purpose = t(UiText::ForChat).into();
 
-            need(
+            requirement_question(
                 purpose,
                 "Claude Code",
                 link,
@@ -196,7 +196,7 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
         }
         "терминал" => {
             let command = "sudo apt install p7zip-full";
-            let question = need(
+            let question = requirement_question(
                 archive(),
                 "7z",
                 command,

@@ -169,19 +169,20 @@ impl Requirements {
         if let QuestionSubject::Terminal(lack, _) = ask {
             return Availability::Lack(*lack);
         }
-        let Some((needs, tools)) = self.requirements().zip(cx.read::<ToolCommands>(&())) else {
+        let Some((requirements, tools)) = self.requirements().zip(cx.read::<ToolCommands>(&()))
+        else {
             return Availability::Unknown;
         };
         let lack = match ask {
             QuestionSubject::ComponentQuestion(RequirementQuestion::Programs {
                 programs,
                 purpose,
-            }) => lacking(needs, programs, *purpose, &tools.claude),
+            }) => lacking(requirements, programs, *purpose, &tools.claude),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
-                lacking_server(needs, *language, &tools.servers, &self.allowed)
+                lacking_server(requirements, *language, &tools.servers, &self.allowed)
             }
             QuestionSubject::Grammar(language) => {
-                lacking_grammar(needs, *language).map(|name| MissingRequirement {
+                lacking_grammar(requirements, *language).map(|name| MissingRequirement {
                     missing: Installable::Grammar(name),
                     purpose: Purpose::Highlight(language.title()),
                 })
@@ -264,10 +265,10 @@ impl Requirements {
         };
         match done {
             InstallResult::Done => {
-                if let Some(EnvironmentReport(Some(needs))) = self.report.get_mut(&(), cx) {
-                    let mut now = needs.to_vec();
+                if let Some(EnvironmentReport(Some(requirements))) = self.report.get_mut(&(), cx) {
+                    let mut now = requirements.to_vec();
                     requirements::mark_installed(&mut now, lack.missing);
-                    *needs = now.into();
+                    *requirements = now.into();
                 }
                 self.check(cx);
                 if let Installable::Grammar(_) = lack.missing {
@@ -310,10 +311,10 @@ impl Requirements {
     /// Итог проверки: по нему спрашиваются ждущие и грамматики открытых текстов.
     fn apply_report(&mut self, done: work::Answer<Vec<Requirement>>, cx: &mut Cx<Self>) {
         self.check_running = false;
-        if let work::Answer::Cached(needs) | work::Answer::Fresh(needs) = done
+        if let work::Answer::Cached(requirements) | work::Answer::Fresh(requirements) = done
             && let Some(survey) = self.report.get_mut(&(), cx)
         {
-            survey.0 = Some(needs.into());
+            survey.0 = Some(requirements.into());
         }
         for path in cx.ids::<Text>() {
             self.queue_grammar(path, cx);
@@ -382,22 +383,27 @@ impl Component for Requirements {
             RequirementsMsg::ShowReport if self.requirements().is_some() => {}
             RequirementsMsg::ShowReport | RequirementsMsg::Recheck => self.check(cx),
             RequirementsMsg::Row(row) => {
-                let rows = view::requirement_rows(self.requirements().map(|needs| &needs[..]));
+                let rows = view::requirement_rows(
+                    self.requirements().map(|requirements| &requirements[..]),
+                );
                 match rows.get(row).map(|row| row.action) {
                     Some(view::RequirementRowAction::Recheck) => self.check(cx),
-                    Some(view::RequirementRowAction::Copy(need)) => {
-                        self.handle(RequirementsMsg::Copy(need), cx)
+                    Some(view::RequirementRowAction::Copy(requirement)) => {
+                        self.handle(RequirementsMsg::Copy(requirement), cx)
                     }
                     _ => {}
                 }
             }
             RequirementsMsg::Copy(row) => {
-                let Some(need) = self.requirements().and_then(|needs| needs.get(row)) else {
+                let Some(requirement) = self
+                    .requirements()
+                    .and_then(|requirements| requirements.get(row))
+                else {
                     return;
                 };
-                let text = match &need.found {
+                let text = match &requirement.found {
                     Some(path) => path.display().to_string(),
-                    None => need.install.clone(),
+                    None => requirement.install.clone(),
                 };
                 cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
                 cx.copy(text);

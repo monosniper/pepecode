@@ -291,11 +291,11 @@ fn environment_column_follows_the_selected_row() {
         h.key("Shift+Tab");
         h.work();
         h.key("End");
-        let needs = h
+        let requirements = h
             .see::<crate::requirements::view::Environment>(&())
             .unwrap()
             .clone();
-        let rows = crate::requirements::view::requirement_rows(needs.as_deref());
+        let rows = crate::requirements::view::requirement_rows(requirements.as_deref());
         let (_, row) = screen(h).unwrap();
         let label = rows[row].label.clone();
         let drawn = h.exec.drawn(&SCREEN).flat_map(|it| it.texts());

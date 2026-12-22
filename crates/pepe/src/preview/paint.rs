@@ -142,11 +142,11 @@ pub(super) fn under(
         ..HitInfo::default()
     };
     // Граница во всю высоту: зазор перед панелью таблицы или по половине зазора у текста.
-    let grip = match gap {
+    let grab_width = match gap {
         0 => f64::from(SPACE * views.style().scale.ui) / 2.0,
         gap => gap as f64,
     };
-    if at.x - rect.x < grip {
+    if at.x - rect.x < grab_width {
         return at_spot(PreviewSpot::Grip, CursorIcon::EwResize);
     }
     if !rect.contains(at) {

@@ -94,17 +94,17 @@ impl MissingRequirement {
     }
 }
 
-/// Нет ли программы `name` по итогу проверки `needs`.
-fn lacks(needs: &[Requirement], name: &str) -> bool {
-    (needs.iter()).any(|need| need.name == name && need.found.is_none())
+/// Нет ли программы `name` по итогу проверки `requirements`.
+fn lacks(requirements: &[Requirement], name: &str) -> bool {
+    (requirements.iter()).any(|requirement| requirement.name == name && requirement.found.is_none())
 }
 
-/// Имя грамматики языка `language`, которой нет по итогу проверки `needs`.
-pub fn lacking_grammar(needs: &[Requirement], language: Language) -> Option<&'static str> {
+/// Имя грамматики языка `language`, которой нет по итогу проверки `requirements`.
+pub fn lacking_grammar(requirements: &[Requirement], language: Language) -> Option<&'static str> {
     let module = language.module();
-    let missing = (needs.iter())
-        .filter(|need| need.kind == Kind::Grammar && need.found.is_none())
-        .find(|need| need.modules.contains(&module))?;
+    let missing = (requirements.iter())
+        .filter(|requirement| requirement.kind == Kind::Grammar && requirement.found.is_none())
+        .find(|requirement| requirement.modules.contains(&module))?;
     let names = Language::grammars().into_iter().map(|(name, _)| name);
 
     names.into_iter().find(|name| *name == missing.name)
@@ -112,7 +112,7 @@ pub fn lacking_grammar(needs: &[Requirement], language: Language) -> Option<&'st
 
 /// Первая недостающая из программ `programs` для `purpose`; у чата - команда Claude из настроек.
 pub fn lacking(
-    needs: &[Requirement],
+    requirements: &[Requirement],
     programs: &[&'static str],
     purpose: Purpose,
     claude: &str,
@@ -120,7 +120,7 @@ pub fn lacking(
     if matches!(purpose, Purpose::Chat) {
         let command = claude.split_whitespace().next();
         let missing = Installable::Claude;
-        return lacks(needs, command.unwrap_or("claude"))
+        return lacks(requirements, command.unwrap_or("claude"))
             .then_some(MissingRequirement { missing, purpose });
     }
     programs.iter().find_map(|&program| {
@@ -128,7 +128,7 @@ pub fn lacking(
         let program = environment::program(program).unwrap_or_default();
         let missing = Installable::Package { program, package };
 
-        lacks(needs, program).then_some(MissingRequirement { missing, purpose })
+        lacks(requirements, program).then_some(MissingRequirement { missing, purpose })
     })
 }
 
@@ -138,7 +138,7 @@ pub const PACKAGE_INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Чего недостаёт языковому серверу языка `language`: системного пакета, разрешения ставить
 /// (`allowed` - имена разрешённых) или инструментов установки.
 pub fn lacking_server(
-    needs: &[Requirement],
+    requirements: &[Requirement],
     language: Language,
     custom: &[ServerOverride],
     allowed: &HashSet<&'static str>,
@@ -146,11 +146,11 @@ pub fn lacking_server(
     let module = language.module();
     let entry =
         registry::entry(module, custom).filter(|entry| entry.install != Install::Nothing)?;
-    let missing = (needs.iter()).any(|need| {
-        need.kind == Kind::Server
-            && need.found.is_none()
-            && need.name == entry.name
-            && need.modules.contains(&module)
+    let missing = (requirements.iter()).any(|requirement| {
+        requirement.kind == Kind::Server
+            && requirement.found.is_none()
+            && requirement.name == entry.name
+            && requirement.modules.contains(&module)
     });
     if !missing {
         return None;
@@ -176,20 +176,24 @@ pub fn lacking_server(
         _ => purpose,
     };
 
-    lacking(needs, entry.install.tools(), purpose, "")
+    lacking(requirements, entry.install.tools(), purpose, "")
 }
 
-/// Поставлено `missing`: в итоге проверки `needs` оно найдено до следующей проверки.
-pub fn mark_installed(needs: &mut [Requirement], missing: Installable) {
-    for need in needs {
+/// Поставлено `missing`: в итоге проверки `requirements` оно найдено до следующей проверки.
+pub fn mark_installed(requirements: &mut [Requirement], missing: Installable) {
+    for requirement in requirements {
         let installed = match missing {
-            Installable::Package { package, .. } => need.install == environment::apt(package),
-            Installable::Grammar(_) => need.kind == Kind::Grammar,
-            Installable::Server(name) => need.name == name,
+            Installable::Package { package, .. } => {
+                requirement.install == environment::apt(package)
+            }
+            Installable::Grammar(_) => requirement.kind == Kind::Grammar,
+            Installable::Server(name) => requirement.name == name,
             Installable::Claude => false,
         };
         if installed {
-            need.found.get_or_insert_with(|| PathBuf::from(&need.name));
+            requirement
+                .found
+                .get_or_insert_with(|| PathBuf::from(&requirement.name));
         }
     }
 }

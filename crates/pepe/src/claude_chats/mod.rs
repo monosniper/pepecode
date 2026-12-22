@@ -219,10 +219,10 @@ impl ClaudeChats {
 impl ClaudeChats {
     /// Сохранённые чаты читаются, свежие сверху; без проекта - ничего.
     fn list(&mut self, cx: &mut Cx<Self>) {
-        let (Some(home), Some(_)) = (chat::transcripts_dir(), cx.read::<Project>(&())) else {
+        let (Some(dir), Some(_)) = (chat::transcripts_dir(), cx.read::<Project>(&())) else {
             return;
         };
-        let read = Query::new(WorkQueue::Reads, move |system| system.saved_chats(&home));
+        let read = Query::new(WorkQueue::Reads, move |system| system.saved_chats(&dir));
         cx.query(
             read.indicator(WorkIndicator::ReadingChats),
             ClaudeChatsMsg::SavedChatsRead,

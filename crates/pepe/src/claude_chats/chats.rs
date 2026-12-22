@@ -9,12 +9,12 @@ impl ClaudeChats {
     /// стенограмма создаётся и открывается вкладкой, и только когда она открыта, чат
     /// запускается - всё, что он напишет, дописывается к уже прочитанному тексту.
     pub(super) fn send_message(&mut self, text: String, cx: &mut Cx<Self>) {
-        let Some(home) = chat::transcripts_dir().filter(|_| !text.trim().is_empty()) else {
+        let Some(dir) = chat::transcripts_dir().filter(|_| !text.trim().is_empty()) else {
             return;
         };
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
-        if let Some(transcript) = shown.filter(|path| path.starts_with(&home)).cloned() {
+        if let Some(transcript) = shown.filter(|path| path.starts_with(&dir)).cloned() {
             let text_view = cx.read::<Text>(&transcript);
             let first = text_view.map(|it| it.snapshot.line(0));
             let named = first.and_then(|first| {
@@ -26,7 +26,7 @@ impl ClaudeChats {
         }
         let title = format!("{}{}\n", chat::TITLE, root.display());
         let made = Query::new(WorkQueue::FileOps, move |system| {
-            system.create_transcript(&home, &title)
+            system.create_transcript(&dir, &title)
         });
         cx.query(made, move |answer| ClaudeChatsMsg::TranscriptCreated {
             root: root.clone(),
