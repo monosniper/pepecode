@@ -1,5 +1,5 @@
-//! Куда идёт ввод: захваченный указатель, нажатие мимо строки ввода, список дополнения, область
-//! под окошком.
+//! Кому достаётся ввод: область, которая удерживает указатель, нажатие вне строки ввода, список
+//! дополнения и область под окошком.
 
 use pepe_lib::keymap::key_press::press;
 
@@ -30,6 +30,7 @@ const DRAG_PREVIEW: AreaKey = AreaKey {
     area: AreaId::DragPreview,
 };
 
+/// Тянет вкладку `name` на середину окна и возвращает точку указателя.
 fn drag_tab(h: &mut Harness, name: &str) -> Point {
     let from = h.tab(name);
     let to = Point {
@@ -44,17 +45,17 @@ fn drag_tab(h: &mut Harness, name: &str) -> Point {
     to
 }
 
-/// Вкладку перетаскивают из правой панели, а она единственная и ушла в левую клавишей: полосы
-/// вкладок, которая держала указатель, нет. Отпускание вкладку кладёт, над окном ничего не
+/// Вкладку правой панели тянут мышью, а клавиши уносят её в левую. Правая панель закрывается, и
+/// полосы вкладок, которая удерживала указатель, больше нет. После отпускания над окном ничего не
 /// остаётся.
 #[test]
 fn dragged_tab_does_not_hang_when_its_strip_is_closed() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("c.txt", true);
-        let at = drag_tab(h, "c.txt");
+        let release_point = drag_tab(h, "c.txt");
         h.key("Alt+Shift+Left");
-        h.exec.release(at, Button::Left);
+        h.exec.release(release_point, Button::Left);
         h.wait(3000);
         assert!(
             !h.visible(&DRAG_PREVIEW),
@@ -64,7 +65,8 @@ fn dragged_tab_does_not_hang_when_its_strip_is_closed() {
     });
 }
 
-/// Владелец узнаёт, что захвата нет, вводом, а не догадкой.
+/// Когда область, которая удерживала указатель, закрылась, её владелец узнаёт об этом событием
+/// ввода.
 #[test]
 fn owner_is_notified_when_the_grab_is_closed_with_its_area() {
     in_both_orders(FILES, |h| {
@@ -72,15 +74,15 @@ fn owner_is_notified_when_the_grab_is_closed_with_its_area() {
         h.open("c.txt", true);
         drag_tab(h, "c.txt");
         h.key("Alt+Shift+Left");
-        let told = |(area, input): &(AreaKey, Input)| {
+        let ends_drag = |(area, input): &(AreaKey, Input)| {
             area.component == ComponentId::Panes
                 && matches!(input, Input::Cancel(_) | Input::Release { .. })
         };
-        assert!(h.exec.counts.inputs.iter().any(told));
+        assert!(h.exec.counts.inputs.iter().any(ends_drag));
     });
 }
 
-/// Нажатие мимо строки файла её закрывает и срабатывает (`OUTSIDE`).
+/// Нажатие вне строки поиска файлов закрывает её (`OUTSIDE`).
 #[test]
 fn press_outside_closes_the_line_of_files() {
     in_both_orders(FILES, |h| {
@@ -92,16 +94,16 @@ fn press_outside_closes_the_line_of_files() {
     });
 }
 
-fn note(h: &Harness) -> ObserverLogView {
+fn observer_log(h: &Harness) -> ObserverLogView {
     h.see::<ObserverLog>(&()).cloned().unwrap_or_default()
 }
 
-/// Нажат один модификатор.
-fn lone(h: &mut Harness) {
+/// Нажимает один модификатор без другой клавиши.
+fn press_modifier(h: &mut Harness) {
     h.exec.key(&press::modifier());
 }
 
-/// Список дополнения - окошко поверх с `passes_through`, набор идёт в текст.
+/// Список дополнения пропускает набор в текст (`passes_through`).
 #[test]
 fn letter_passes_the_list_of_completion_to_the_text() {
     in_both_orders(FILES, |h| {
@@ -114,8 +116,7 @@ fn letter_passes_the_list_of_completion_to_the_text() {
     });
 }
 
-/// Сообщение убирает команда тексту, а не любая клавиша; одиночный Ctrl
-/// идёт тем же `Exec::key`.
+/// Сообщение убирает только команда тексту, а не любая клавиша.
 #[test]
 fn key_without_an_act_leaves_the_message() {
     in_both_orders(FILES, |h| {
@@ -136,33 +137,33 @@ fn retained_work_is_not_taken_off_by_its_slot() {
     });
 }
 
-/// Меню у места текста, которое ушло с экрана, стоит у верха текста и берёт фокус.
+/// Меню у места, которое прокрутили за верх экрана, стоит у верха текста и берёт фокус.
 #[test]
 fn menu_of_a_place_off_the_screen_is_seen() {
-    let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
-    in_both_orders(&[("a.txt", &long)], |h| {
+    let long_text: String = (0..200).map(|line| format!("строка {line}\n")).collect();
+    in_both_orders(&[("a.txt", &long_text)], |h| {
         h.open("a.txt", false);
-        let over = h.at(&h.text_area("a.txt"), 5, 5);
-        h.wheel(over, 10.0);
+        let point = h.at(&h.text_area("a.txt"), 5, 5);
+        h.wheel(point, 10.0);
         h.wait(3000);
         h.menu_at_caret("a.txt");
         let menu = AreaKey {
             component: ComponentId::Popup,
             area: AreaId::Menu,
         };
-        let seen = h.visible(&menu);
+        let is_menu_visible = h.visible(&menu);
         h.key("PageDown");
-        h.wheel(over, -1000.0);
+        h.wheel(point, -1000.0);
         h.wait(3000);
         assert!(
-            seen,
+            is_menu_visible,
             "меню не видно, клавиша ушла в текст, а сверху меню всплыло: {}",
             h.visible(&menu)
         );
     });
 }
 
-/// Под окошком текст указателю не отвечает.
+/// Текст под окошком не отвечает указателю.
 #[test]
 fn text_under_a_window_does_not_answer_the_pointer() {
     in_both_orders(FILES, |h| {
@@ -171,56 +172,58 @@ fn text_under_a_window_does_not_answer_the_pointer() {
         h.key("Ctrl+W");
         assert!(h.title().is_some());
         h.exec.counts.inputs.clear();
-        // Ниже окошка, над текстом.
+        // Точка ниже окошка, над текстом.
         let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
-        let at = Point {
+        let point = Point {
             x: place.x + 150.0,
             y: place.y + place.height - 5.0,
         };
-        h.exec.move_pointer(at);
+        h.exec.move_pointer(point);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
-        let text = |(area, _): &(AreaKey, Input)| area.component == ComponentId::Texts;
-        assert!(!h.exec.counts.inputs.iter().any(text));
+        let is_text_input = |(area, _): &(AreaKey, Input)| area.component == ComponentId::Texts;
+        assert!(!h.exec.counts.inputs.iter().any(is_text_input));
     });
 }
 
-/// Список дополнения решает по нажатию: слово и Backspace его не трогают, прочее снимает.
+/// Список дополнения сам решает, что делать по нажатию: набор буквы и Backspace его не закрывают,
+/// остальное закрывает.
 #[test]
 fn list_is_notified_what_the_passing_press_does() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec
             .send(ObserverProbeMsg::ShowCompletionList { shortcuts: false });
-        let mut told = |name: &str| {
+        let mut inputs_of_key = |name: &str| {
             h.exec.counts.inputs.clear();
             h.key(name);
 
             std::mem::take(&mut h.exec.counts.inputs)
         };
-        let passed = |act, text: Option<&str>| {
+        let unhandled_key = |action, text: Option<&str>| {
             let text = text.map(str::to_owned);
 
-            (LIST, Input::UnhandledKey { action: act, text })
+            (LIST, Input::UnhandledKey { action, text })
         };
-        let typed = told("x");
-        assert_eq!(typed[0], passed(None, Some("x")));
-        assert!(matches!(&typed[1].1, Input::Text(text) if text == "x"));
+        let letter_inputs = inputs_of_key("x");
+        assert_eq!(letter_inputs[0], unhandled_key(None, Some("x")));
+        assert!(matches!(&letter_inputs[1].1, Input::Text(text) if text == "x"));
         assert_eq!(
-            told("Backspace")[0],
-            passed(Some(KeyAction::EditBackspace), None)
+            inputs_of_key("Backspace")[0],
+            unhandled_key(Some(KeyAction::EditBackspace), None)
         );
-        assert_eq!(told("Home")[0].0, LIST);
+        assert_eq!(inputs_of_key("Home")[0].0, LIST);
         assert!(matches!(
-            &told("Down")[..],
+            &inputs_of_key("Down")[..],
             [(_, Input::Action(KeyAction::ListDown, _))]
         ));
         h.exec.counts.inputs.clear();
-        lone(h);
+        press_modifier(h);
         assert_eq!(h.exec.counts.inputs, []);
     });
 }
 
-/// Запись сочетания берёт нажатие раньше раскладки, окошко вопроса - раньше неё.
+/// Пока записывается сочетание, нажатия идут в запись, а не выполняют команды; окошко вопроса
+/// получает их раньше записи.
 #[test]
 fn recording_takes_strokes_instead_of_acts() {
     in_both_orders(FILES, |h| {
@@ -229,26 +232,30 @@ fn recording_takes_strokes_instead_of_acts() {
         h.exec
             .send(ObserverProbeMsg::ShowCompletionList { shortcuts: true });
         h.exec.counts.inputs.clear();
-        lone(h);
+        press_modifier(h);
         h.key("Ctrl+Z");
         h.key("Esc");
-        let heard = |name: &str| {
+        let shortcut_input = |name: &str| {
             let shortcut: Option<Shortcut> = pressed(name).shortcut();
             assert!(shortcut.is_some());
 
             (LIST, Input::Shortcut(shortcut))
         };
-        assert_eq!(h.exec.counts.inputs, [heard("Ctrl+Z"), heard("Esc")]);
+        assert_eq!(
+            h.exec.counts.inputs,
+            [shortcut_input("Ctrl+Z"), shortcut_input("Esc")]
+        );
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
         h.exec.send(ObserverProbeMsg::AskQuestion);
         h.exec.counts.inputs.clear();
         h.key("Esc");
-        let shortcuts = |(_, input): &(AreaKey, Input)| matches!(input, Input::Shortcut(_));
-        assert!(!h.exec.counts.inputs.iter().any(shortcuts));
+        let is_shortcut_input = |(_, input): &(AreaKey, Input)| matches!(input, Input::Shortcut(_));
+        assert!(!h.exec.counts.inputs.iter().any(is_shortcut_input));
     });
 }
 
-/// `OUTSIDE`: строку закрывает левая кнопка мимо неё, а поиск в файле - ничто.
+/// Строку поиска файлов закрывает только левая кнопка вне строки, а строку поиска в тексте нажатия
+/// не закрывают (`OUTSIDE`).
 #[test]
 fn line_is_closed_only_by_a_left_press_outside() {
     in_both_orders(FILES, |h| {
@@ -261,19 +268,19 @@ fn line_is_closed_only_by_a_left_press_outside() {
         assert!(h.visible(&prompt), "правая кнопка");
         h.click_at(h.at(&text, 12, 2), Button::Right);
         let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
-        let place = place_of(&h.exec, &menu).unwrap();
-        let row = Point {
-            x: place.x + 20.0,
-            y: place.y + 20.0,
+        let menu_place = place_of(&h.exec, &menu).unwrap();
+        let menu_row = Point {
+            x: menu_place.x + 20.0,
+            y: menu_place.y + 20.0,
         };
-        h.click_at(row, Button::Left);
+        h.click_at(menu_row, Button::Left);
         assert!(h.visible(&prompt), "строка меню");
-        let place = place_of(&h.exec, &prompt).unwrap();
-        let own = Point {
-            x: place.x + 30.0,
-            y: place.y + 25.0,
+        let prompt_place = place_of(&h.exec, &prompt).unwrap();
+        let prompt_point = Point {
+            x: prompt_place.x + 30.0,
+            y: prompt_place.y + 25.0,
         };
-        h.click_at(own, Button::Left);
+        h.click_at(prompt_point, Button::Left);
         assert!(h.visible(&prompt), "она сама");
         h.key("Esc");
         h.key("Ctrl+F");
@@ -282,17 +289,17 @@ fn line_is_closed_only_by_a_left_press_outside() {
     });
 }
 
-/// Масштаб вокруг точки: колесо и жест масштаба говорят, где указатель.
+/// Масштаб меняется вокруг точки, поэтому колесо и жест масштаба сообщают, где указатель.
 #[test]
 fn wheel_and_pinch_tell_where_the_pointer_is() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let over = h.at(&h.text_area("a.txt"), 1, 2);
-        h.exec.move_pointer(over);
+        let point = h.at(&h.text_area("a.txt"), 1, 2);
+        h.exec.move_pointer(point);
         h.exec.counts.inputs.clear();
-        h.wheel(over, 1.0);
+        h.wheel(point, 1.0);
         h.exec.pinch(0.1, winit::event::TouchPhase::Moved);
-        let at = h
+        let input_points = h
             .exec
             .counts
             .inputs
@@ -301,18 +308,18 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
                 Input::Wheel { at, .. } | Input::Pinch { at, .. } => Some(*at),
                 _ => None,
             });
-        assert_eq!(at.collect::<Vec<_>>(), [over, over]);
+        assert_eq!(input_points.collect::<Vec<_>>(), [point, point]);
     });
 }
 
-/// Отказ под вопросом о файле остаётся, что бы под ним ни нажимали.
+/// Сообщение остаётся, пока нажатия не дают команды тексту.
 #[test]
 fn message_outlives_keys_that_do_not_reach_the_text() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Shift+Right");
         h.exec.send(StatusMsg::Show("сказано".into()));
-        lone(h);
+        press_modifier(h);
         h.click_at(h.at(&h.text_area("a.txt"), 1, 2), Button::Right);
         assert!(h.notice().is_some(), "меню открыто, команды тексту нет");
         h.click_at(h.at(&h.text_area("a.txt"), 0, 1), Button::Left);
@@ -330,7 +337,7 @@ fn message_outlives_keys_that_do_not_reach_the_text() {
     });
 }
 
-/// Компонент, запаниковавший на правке, - от неё же и сказан.
+/// Сообщение о панике, которую вызвала правка, видно и после этой правки.
 #[test]
 fn failure_by_an_edit_is_seen_after_it() {
     in_both_orders(FILES, |h| {
@@ -344,74 +351,80 @@ fn failure_by_an_edit_is_seen_after_it() {
     });
 }
 
-/// Дополнение и подсказка параметров спрашиваются о наборе, а не о вставке, отмене и чужой правке.
+/// Дополнение и подсказку параметров вызывает только набор, а не вставка, отмена или правка другого
+/// компонента.
 #[test]
 fn text_tells_typing_from_other_commands() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let mut did = |act: &dyn Fn(&mut Harness)| {
-            let before = note(h).did.len();
-            act(h);
+        let mut commands_of = |action: &dyn Fn(&mut Harness)| {
+            let command_count = observer_log(h).did.len();
+            action(h);
 
-            note(h).did[before..].to_vec()
+            observer_log(h).did[command_count..].to_vec()
         };
-        assert_eq!(did(&|h| h.key("x")), [CommandKind::Typed("x".into())]);
-        assert_eq!(did(&|h| h.key("Backspace")), [CommandKind::Erased]);
-        assert_eq!(did(&|h| h.key("Ctrl+Z")), [CommandKind::Other]);
-        assert_eq!(did(&|h| h.key("F5")), []);
+        assert_eq!(
+            commands_of(&|h| h.key("x")),
+            [CommandKind::Typed("x".into())]
+        );
+        assert_eq!(commands_of(&|h| h.key("Backspace")), [CommandKind::Erased]);
+        assert_eq!(commands_of(&|h| h.key("Ctrl+Z")), [CommandKind::Other]);
+        assert_eq!(commands_of(&|h| h.key("F5")), []);
     });
 }
 
-/// Правка чужого владельца - о ревизии: текст сменился - её нет.
+/// Правка другого компонента относится к ревизии текста: если текст уже изменился, она не
+/// применяется.
 #[test]
 fn edit_of_another_owner_is_about_a_revision() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let path = h.path("a.txt");
-        let edit = |revision| TextsMsg::Edit {
+        let insert_message = |revision| TextsMsg::Edit {
             path: path.clone(),
             revision,
             command: pepe_core::Command::Insert("z".into()),
             reveal: false,
         };
         let revision = h.see::<crate::texts::view::Text>(&path).unwrap().revision();
-        h.exec.send(edit(revision));
+        h.exec.send(insert_message(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
-        assert_eq!(note(h).did.last(), Some(&CommandKind::Other));
-        h.exec.send(edit(revision));
+        assert_eq!(observer_log(h).did.last(), Some(&CommandKind::Other));
+        h.exec.send(insert_message(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
     });
 }
 
-/// Место ниже экрана: меню у нижнего края, целиком в тексте, и возвращается к своей строке.
+/// Меню у места, которое прокрутили за низ экрана, стоит у нижнего края текста, а потом
+/// возвращается к своей строке.
 #[test]
 fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
-    let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
-    in_both_orders(&[("a.txt", &long)], |h| {
+    let long_text: String = (0..200).map(|line| format!("строка {line}\n")).collect();
+    in_both_orders(&[("a.txt", &long_text)], |h| {
         h.open("a.txt", false);
-        let over = h.at(&h.text_area("a.txt"), 5, 5);
-        h.wheel(over, 30.0);
+        let point = h.at(&h.text_area("a.txt"), 5, 5);
+        h.wheel(point, 30.0);
         h.wait(3000);
         h.click(&h.text_area("a.txt"), 5, 1);
-        h.wheel(over, -1000.0);
+        h.wheel(point, -1000.0);
         h.wait(3000);
         h.menu_at_caret("a.txt");
         let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
-        let (text, place) = (
+        let (text_place, menu_place) = (
             place_of(&h.exec, &h.text_area("a.txt")).unwrap(),
             place_of(&h.exec, &menu).unwrap(),
         );
-        assert!((text.y + text.height - place.y - place.height).abs() < 1.0);
-        h.wheel(over, 30.0);
+        assert!((text_place.y + text_place.height - menu_place.y - menu_place.height).abs() < 1.0);
+        h.wheel(point, 30.0);
         h.wait(3000);
         assert!(
-            place_of(&h.exec, &menu).unwrap().y < place.y,
+            place_of(&h.exec, &menu).unwrap().y < menu_place.y,
             "встало у строки"
         );
     });
 }
 
-/// Повторная работа на том же месте начатое изменение системы не выбрасывает.
+/// Начатую работу с `must_finish` не вытесняет другая с тем же назначением.
 #[test]
 fn retained_work_is_not_taken_off_by_another_in_its_slot() {
     in_both_orders(FILES, |h| {
@@ -421,51 +434,54 @@ fn retained_work_is_not_taken_off_by_another_in_its_slot() {
     });
 }
 
-/// Память очереди работ старит её владелец и без процесса: команда git, изменение снаружи.
+/// Владелец может объявить сохранённые ответы очереди устаревшими и без запуска процесса, например
+/// после команды git или изменения снаружи.
 #[test]
 fn memory_of_a_queue_is_outdated_without_a_process() {
     in_both_orders(&[("a.rs", "fn a() {}\n")], |h| {
         let path = h.path("a.rs");
-        let ask = |h: &mut Harness| {
+        let known_color_count = |h: &mut Harness| {
             let (path, from_tabs) = (path.clone(), false);
             h.exec
                 .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
                     path,
                     from_tabs,
                 }));
-            let told = note(h).tints.len();
+            let count = observer_log(h).tints.len();
             h.settle();
 
-            told
+            count
         };
-        assert_eq!([ask(h), ask(h)], [0, 2], "второй ответ - из памяти");
+        assert_eq!(
+            [known_color_count(h), known_color_count(h)],
+            [0, 2],
+            "второй ответ - из памяти"
+        );
         h.exec.send(ObserverProbeMsg::Outdate(path.clone()));
-        assert_eq!(ask(h), 2, "память устарела");
-        assert_eq!(note(h).tints.len(), 3);
+        assert_eq!(known_color_count(h), 2, "память устарела");
+        assert_eq!(observer_log(h).tints.len(), 3);
     });
 }
 
-/// Меню под точкой - одно действие у всех: нажатие приходит владельцу области, а не обработчику
-/// по умолчанию.
+/// Правое нажатие приходит владельцу области, и у всех владельцев оно открывает меню одним и тем же
+/// действием.
 #[test]
 fn menu_under_the_pointer_is_asked_of_the_owner() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let places = [(h.tab("a.txt"), ComponentId::Panes), {
+        let targets = [(h.tab("a.txt"), ComponentId::Panes), {
             let text = h.text_area("a.txt");
 
             (h.at(&text, 1, 2), ComponentId::Texts)
         }];
-        for (at, part) in places {
+        for (point, component) in targets {
             h.exec.counts.inputs.clear();
-            h.click_at(at, Button::Right);
-            let right = |(area, input): &(AreaKey, Input)| {
-                let button = Button::Right;
-
-                area.component == part
-                    && matches!(input, Input::Pointer { button: it, .. } if *it == button)
+            h.click_at(point, Button::Right);
+            let is_right_press = |(area, input): &(AreaKey, Input)| {
+                area.component == component
+                    && matches!(input, Input::Pointer { button, .. } if *button == Button::Right)
             };
-            assert!(h.exec.counts.inputs.iter().any(right));
+            assert!(h.exec.counts.inputs.iter().any(is_right_press));
             let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
             let cause = h.see::<Area>(&menu).and_then(|it| it.cause.clone());
             assert_eq!(cause.map(|it| it.action), Some(Action::Menu));
@@ -474,7 +490,7 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
     });
 }
 
-/// Рамка окна под окошком не отвечает: окошко закрывает и её.
+/// Заголовок окна под окошком не отвечает указателю.
 #[test]
 fn title_does_not_answer_the_pointer_under_a_window() {
     in_both_orders(FILES, |h| {
@@ -490,52 +506,52 @@ fn title_does_not_answer_the_pointer_under_a_window() {
     });
 }
 
-/// Вкладку сменили, пока тянули ползунок: он отпущен, и взятый снова стоит под указателем.
+/// Вкладку сменили, пока тянули ползунок: он отпускается, и взятый заново не прыгает.
 #[test]
 fn thumb_is_let_go_when_its_text_is_hidden() {
-    let long = "строка\n".repeat(300);
-    in_both_orders(&[("a.txt", &long), ("b.txt", "b")], |h| {
+    let long_text = "строка\n".repeat(300);
+    in_both_orders(&[("a.txt", &long_text), ("b.txt", "b")], |h| {
         h.open("b.txt", false);
         h.open("a.txt", false);
         let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
-        let on = |y: f64| Point {
+        let thumb_point = |offset: f64| Point {
             x: place.x + place.width - 7.0,
-            y: place.y + y,
+            y: place.y + offset,
         };
-        h.exec.move_pointer(on(5.0));
-        h.exec.press(on(5.0), Button::Left);
-        h.exec.move_pointer(on(105.0));
+        h.exec.move_pointer(thumb_point(5.0));
+        h.exec.press(thumb_point(5.0), Button::Left);
+        h.exec.move_pointer(thumb_point(105.0));
         h.key("Ctrl+Tab");
         h.settle();
         assert!(!h.visible(&h.text_area("a.txt")));
-        h.exec.release(on(105.0), Button::Left);
+        h.exec.release(thumb_point(105.0), Button::Left);
         h.key("Ctrl+Tab");
         h.settle();
         let top = h.top("a.txt");
         assert!(top > 0.0);
-        h.exec.move_pointer(on(112.0));
-        h.exec.press(on(112.0), Button::Left);
+        h.exec.move_pointer(thumb_point(112.0));
+        h.exec.press(thumb_point(112.0), Button::Left);
         assert_eq!(h.top("a.txt"), top);
     });
 }
 
-/// Отпускание правой кнопки посреди перетаскивания левой его не кончает.
+/// Отпущенная правая кнопка не прерывает выделение левой.
 #[test]
 fn release_of_the_right_button_does_not_end_the_left_drag() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let area = h.text_area("a.txt");
-        let (from, mid, to) = (h.at(&area, 0, 0), h.at(&area, 0, 3), h.at(&area, 0, 8));
-        h.exec.move_pointer(from);
-        h.exec.press(from, Button::Left);
-        h.exec.move_pointer(mid);
-        h.exec.release(mid, Button::Right);
-        h.exec.move_pointer(to);
-        h.exec.release(to, Button::Left);
+        let (start, middle, target) = (h.at(&area, 0, 0), h.at(&area, 0, 3), h.at(&area, 0, 8));
+        h.exec.move_pointer(start);
+        h.exec.press(start, Button::Left);
+        h.exec.move_pointer(middle);
+        h.exec.release(middle, Button::Right);
+        h.exec.move_pointer(target);
+        h.exec.release(target, Button::Left);
         let caret = h
             .see::<crate::texts::view::Caret>(&h.path("a.txt"))
             .unwrap();
-        let end = caret.selection.map(|(_, end)| end.column);
-        assert_eq!(end, Some(8));
+        let end_column = caret.selection.map(|(_, end)| end.column);
+        assert_eq!(end_column, Some(8));
     });
 }
