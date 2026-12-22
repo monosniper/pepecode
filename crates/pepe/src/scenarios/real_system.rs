@@ -410,9 +410,12 @@ fn recreated_project_directory_is_still_watched() {
 fn directory_recreated_with_its_parents_is_still_watched() {
     let mut project = real_system_project("edge-deep", ("a.txt", "раз"));
     let (home, root) = (project.temp_dir.to_owned(), project.temp_dir.join("p"));
+    // Редактор пишет в этот же каталог состояние: удаление ждёт конца записи.
+    project.wait_until_idle();
     fs::remove_dir_all(&home).unwrap();
     project.turns(Duration::from_millis(200));
-    fs::create_dir(&home).unwrap();
+    // Каталог мог уже появиться вместе с каталогом состояния, который пишет редактор.
+    fs::create_dir_all(&home).unwrap();
     project.turns(Duration::from_millis(200));
     fs::create_dir(&root).unwrap();
     project.turns(Duration::from_millis(200));
