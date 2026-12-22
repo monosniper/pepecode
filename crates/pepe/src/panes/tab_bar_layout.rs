@@ -9,6 +9,7 @@ use pepe_lib::{
 use pepe_ui::draw::{
     Face, Fonts, PixelRect, Rect, UiStyle,
     parts::{TAB_ROWS, tab_rects, tab_row_top, tab_slot, tab_spread, tab_width},
+    work_counts::{CountedLayout, count_layout},
 };
 
 use crate::exec::view::Point;
@@ -50,6 +51,7 @@ impl TabBarLayout {
         style: &UiStyle,
         fonts: &Fonts,
     ) -> Self {
+        count_layout(CountedLayout::TabBar);
         let ui_scale = style.scale.ui;
         let widths = tab_widths(row, style, fonts);
 

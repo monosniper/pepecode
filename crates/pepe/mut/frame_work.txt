@@ -1,0 +1,34 @@
+## Объём работы кадра.
+
+# frame_work.01 набор буквы раскладывает заново номера всех видимых строк
+@ texts/paint.rs
+-        let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
++        let number = format!("{}{}", line + 1, self.editor().state());
++        let number = (self.layout.fonts).lay(Face::Code, &number, scale);
+
+# frame_work.02 прокрутка раскладывает и рисует ряды ниже видимых
+@ texts/grid.rs
+-        let last = first + (height + hidden).div_ceil(self.grid.line);
++        let last = first + (height + hidden).div_ceil(self.grid.line) + 20;
+
+# frame_work.03 кадр экрана настроек собирает таблицу клавиш трижды
+@ settings_screen/mod.rs
+-                let view: KeysView = keys::view(open, &inputs);
++                keys::view(open, &inputs);
++                keys::view(open, &inputs);
++                let view: KeysView = keys::view(open, &inputs);
+
+# frame_work.04 кадр окошка вопроса считает его раскладку трижды
+@ popup/mod.rs
+-        let place = view.layout((style, fonts), window(views));
+-        view.with(|dialog| {
++        view.layout((style, fonts), window(views));
++        view.layout((style, fonts), window(views));
++        let place = view.layout((style, fonts), window(views));
++        view.with(|dialog| {
+
+# frame_work.05 номера строк раскладываются заново от ширины текста
+@ texts/paint.rs
+-        let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
++        let number = format!("{}{}", line + 1, self.layout.width);
++        let number = (self.layout.fonts).lay(Face::Code, &number, scale);

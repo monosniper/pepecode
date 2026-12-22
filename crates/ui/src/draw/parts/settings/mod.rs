@@ -23,6 +23,7 @@ use crate::{
                 },
             },
         },
+        work_counts::{CountedLayout, count_layout},
     },
     text::{UiText, t},
 };
@@ -48,6 +49,7 @@ pub struct SettingsLayout {
 impl SettingsLayout {
     /// Экран настроек в окне `window` со сдвигом `shift` при виде `style`.
     pub fn new(style: &UiStyle, window: PixelRect, shift: (f32, f32)) -> Self {
+        count_layout(CountedLayout::Settings);
         let size = (window.width, window.height);
         let area = settings_area(size, style.scale.ui);
         let middle = Rect {

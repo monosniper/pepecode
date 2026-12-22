@@ -17,6 +17,7 @@ use super::{Face, FontDatabase, Scale};
 use crate::draw::{
     code::inlay::shift_for_inlays,
     fonts::glyphs::{LaidOutLine, add_system, own_fonts, shape_at},
+    work_counts::count_laid_line,
 };
 
 /// Сколько разложенных строк помнится; больше - уходят не нужные с прошлого кадра.
@@ -145,6 +146,7 @@ impl Fonts {
 
             return Arc::clone(line);
         }
+        count_laid_line();
         let line = Arc::new(Line {
             laid: shape_at(system, text, face, (scale.ui, scale.code)),
             text: text.into(),

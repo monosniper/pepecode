@@ -18,6 +18,7 @@ pub mod parts;
 mod raster;
 pub mod scrollbar;
 pub mod title;
+pub mod work_counts;
 
 /// База шрифтов системы: приложение собирает её в фоне.
 /// Набор шрифтов.

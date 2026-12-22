@@ -7,6 +7,7 @@ use pepe_ui::draw::{
         CheckTone, KeyChipView, KeyLineView, KeyRow, KeySearch, KeysView, RecordPopup,
         ShortcutCheckView,
     },
+    work_counts::{CountedLayout, count_layout},
 };
 use pepe_ui::keys::{Context, KeyAction, Mods};
 use pepe_ui::text::{Phrase, UiText, t};
@@ -49,6 +50,7 @@ fn chip(label: String, tooltip: Option<String>) -> KeyChipView {
 impl<F: SearchInput> KeysPage<F> {
     /// Вид вкладки; `held` - зажатые сейчас модификаторы (для записи).
     pub fn view(&self, facts: KeymapInfo, held: Mods) -> KeysView {
+        count_layout(CountedLayout::KeysTable);
         let lines = self.lines(facts);
         let selected = self.selected_line(&lines);
         let keymap = facts.keymap;

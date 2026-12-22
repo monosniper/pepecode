@@ -17,6 +17,7 @@ mod file_moves;
 mod files;
 mod focus;
 mod found_bugs;
+mod frame_work;
 pub mod harness;
 mod hints;
 mod history;

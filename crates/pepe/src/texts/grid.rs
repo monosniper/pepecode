@@ -9,6 +9,7 @@ use pepe_ui::draw::{
         NOTE_MIN, digits, folded_lines_label, grapheme_start, gutter_width, inlays_between,
         note_left, seek_line,
     },
+    work_counts::{CountedLayout, count_layout},
 };
 
 use super::view::{Grid, Row};
@@ -57,6 +58,8 @@ impl<'a> RowLayout<'a> {
         (style, fonts): (&'a UiStyle, &'a Fonts),
         width: usize,
     ) -> Self {
+        count_layout(CountedLayout::CodeRows);
+
         RowLayout {
             grid: Grid::new(editor, left, style, fonts),
             editor,

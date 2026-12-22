@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     draw::{
-        FILL_HOVER, Face, FloatingShape, Fonts, Icon, PixelRect, Rect, Size, UiStyle, canvas::blend,
+        FILL_HOVER, Face, FloatingShape, Fonts, Icon, PixelRect, Rect, Size, UiStyle,
+        canvas::blend,
+        work_counts::{CountedLayout, count_layout},
     },
     keys::KeyAction,
 };
@@ -42,6 +44,7 @@ impl ModalLayout {
         dialog: &ModalDialog,
         within: PixelRect,
     ) -> Self {
+        count_layout(CountedLayout::Dialog);
         let (scale, ui) = (style.scale, style.scale.ui);
         let width = (dialog.width * ui)
             .min(within.width as f32 - 16.0 * ui)
