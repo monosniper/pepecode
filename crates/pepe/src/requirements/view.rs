@@ -11,7 +11,7 @@ use crate::{
     system::Requirement,
 };
 
-/// Что из нужного редактору есть на машине; `None` - проверки ещё не было.
+/// Нужные редактору программы и какие из них нашлись; `None` - проверка ещё не закончилась.
 pub struct Environment;
 
 impl ViewType for Environment {
@@ -26,20 +26,20 @@ pub enum RequirementRowAction {
     Nothing,
     /// Проверить окружение заново.
     Recheck,
-    /// Путь или команду установки нужного с этим номером - в буфер обмена.
+    /// Скопировать путь или команду установки программы с этим номером.
     Copy(usize),
 }
 
-/// Строки раздела "Окружение" экрана настроек по итогу проверки `requirements`: итог, кнопка проверки
-/// и нужное по группам; `None` - проверки ещё не было.
+/// Строки раздела "Окружение" экрана настроек: итог, кнопка проверки и программы по группам. При
+/// `None` проверка ещё не закончилась.
 pub fn requirement_rows(
     requirements: Option<&[Requirement]>,
 ) -> Vec<SettingRow<RequirementRowAction>> {
-    let row = |label: &str, caption: &str, control, act| SettingRow {
+    let row = |label: &str, caption: &str, control, action| SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
         control,
-        action: act,
+        action,
     };
     let Some(requirements) = requirements else {
         return vec![row(
@@ -49,11 +49,11 @@ pub fn requirement_rows(
             RequirementRowAction::Nothing,
         )];
     };
-    let total = requirements
+    let missing_count = requirements
         .iter()
         .filter(|requirement| requirement.found.is_none())
         .count();
-    let summary = match total {
+    let summary = match missing_count {
         0 => t(UiText::AllInPlace).to_owned(),
         count => Phrase::Missing(count).to_string(),
     };

@@ -74,8 +74,8 @@ impl ComputeView<Area> for SignatureState {
 }
 
 impl ComputeView<Place> for SignatureState {
-    /// Подсказка стоит над строкой, о которой ответил сервер, пока её текст с фокусом, и прокручивается
-    /// вместе с ним.
+    /// Подсказка стоит над строкой, о которой ответил сервер, пока её текст с фокусом, и
+    /// прокручивается вместе с ним.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         let path = &self.position.path;
         if current_text(&views.views()) != Some(path) {
@@ -222,8 +222,8 @@ impl Hints {
         }
     }
 
-    /// Если у видимой подсказки сменились курсор или текст, спрашивает её заново; если текст закрыт,
-    /// убирает её.
+    /// Если у видимой подсказки сменились курсор или текст, спрашивает её заново; если текст
+    /// закрыт, убирает её.
     pub(super) fn update_signature(&mut self, path: &std::path::PathBuf, cx: &mut Cx<Self>) {
         let Some(signature) = self
             .signature

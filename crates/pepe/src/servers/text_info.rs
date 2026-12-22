@@ -74,8 +74,8 @@ impl FileProblems {
                 .any(|(_, server)| server.revision != Some(revision))
     }
 
-    /// Сдвигает места к тексту `text`. Замечание, чьё начало заменено, убирается; если журнал правок
-    /// не помнит, убираются все, и новые пришлёт сервер.
+    /// Сдвигает места к тексту `text`. Замечание, чьё начало заменено, убирается; если журнал
+    /// правок не помнит, убираются все, и новые пришлёт сервер.
     pub(super) fn follow(&mut self, text: &TextView, journal: Option<&JournalView>) {
         self.1 = Some(text.snapshot.clone());
         for (_, server) in &mut self.0 {

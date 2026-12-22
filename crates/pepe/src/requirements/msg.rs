@@ -15,18 +15,18 @@ pub enum RequirementQuestion {
         programs: Vec<&'static str>,
         purpose: Purpose,
     },
-    /// Можно ли готовить сервер языка: пакет, разрешение ставить, инструменты установки.
+    /// Можно ли готовить сервер языка: есть ли он сам, а если нет - разрешена ли установка и есть
+    /// ли чем его ставить.
     Server(Language),
 }
 
-/// Ответ; `Reply::Gone` - `Requirements` сброшен, вопрос забыт.
+/// Ответ; если `Requirements` сброшен, приходит `Reply::ServiceReset`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RequirementAnswer {
-    /// Есть или разрешено: делать сейчас.
+    /// Программа есть или её разрешено установить: можно продолжать.
     Present,
-    /// Поставлено: делать снова.
+    /// Программа только что установлена: действие можно повторить.
     Installed,
-    /// Отказ.
     Declined,
 }
 
@@ -35,18 +35,18 @@ pub enum RequirementsMsg {
     Ask(RequirementQuestion, Responder<super::Requirements>),
     /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
-    /// Раздел окружения показан: итога проверки нет - проверка.
+    /// Раздел "Окружение" показан: если итога проверки нет, она запускается.
     ShowReport,
     /// Проверить снова.
     Recheck,
-    /// Строка нужного с этим номером - в буфер обмена: найденный путь или команда установки.
+    /// Скопировать найденный путь или команду установки программы с этим номером.
     Copy(usize),
-    /// Нажата строка раздела "Окружение" с этим номером среди `view::requirement_rows`.
+    /// Нажата строка раздела "Окружение" с этим номером в `view::requirement_rows`.
     Row(usize),
     CheckResult(work::Answer<Vec<Requirement>>),
     /// Нажат вариант окошка.
     DialogAnswered(Reply<PopupAnswer>),
-    /// Установка с этим номером кончилась.
+    /// Установка с этим номером закончилась.
     Installed(u64, work::Answer<InstallResult>),
     Browsed(work::Answer<Result<(), String>>),
 }

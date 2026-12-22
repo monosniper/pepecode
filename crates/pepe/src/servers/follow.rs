@@ -112,7 +112,7 @@ impl Servers {
         }
     }
 
-    /// Текст закрыт или у него нет языка.
+    /// Текст закрыт или у него нет языка: забывает всё о нём и отказывает ждущим вопросам.
     fn forget(&mut self, path: &PathBuf, is_open: bool, cx: &mut Cx<Self>) {
         self.typing_deadlines.remove(path);
         self.prepared_for.remove(path);
@@ -159,7 +159,7 @@ impl Servers {
         }
     }
 
-    /// Сервер рассказал о тексте `revision`.
+    /// Сохраняет токены или структуру текста `revision` из ответа сервера.
     pub(super) fn text_info_received(
         &mut self,
         path: PathBuf,

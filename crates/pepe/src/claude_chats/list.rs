@@ -1,4 +1,4 @@
-//! Сохранённые чаты списком в панели файлов: первая реплика и стенограмма, свежие сверху.
+//! Список сохранённых чатов в панели файлов: строки с первой репликой, свежие сверху.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -20,7 +20,7 @@ use crate::{
     widget::list::{List, Rows},
 };
 
-pub(super) const ACTS: &[KeyAction] = &[
+pub(super) const ACTIONS: &[KeyAction] = &[
     KeyAction::ListUp,
     KeyAction::ListDown,
     KeyAction::ListPageUp,
@@ -32,8 +32,8 @@ pub(super) const ACTS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-/// Выбор строки удержанием не повторяется.
-const ONCE: &[KeyAction] = &[KeyAction::ListAccept, KeyAction::ListOpenAside];
+/// Удержание клавиши не повторяет эти действия.
+const NO_REPEAT_ACTIONS: &[KeyAction] = &[KeyAction::ListAccept, KeyAction::ListOpenAside];
 
 pub(super) struct SavedChats {
     /// Первая реплика и стенограмма.
@@ -58,15 +58,15 @@ impl ComputeView<Area> for SavedChats {
                 accepts_text: false,
                 sees_unhandled: false,
             }),
-            actions: ACTS,
-            no_repeat: ONCE,
+            actions: ACTIONS,
+            no_repeat: NO_REPEAT_ACTIONS,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-/// Место списка в окне.
-pub(super) fn area(views: &ViewReader) -> Option<PixelRect> {
+/// Прямоугольник списка в окне, если он виден.
+pub(super) fn list_rect(views: &ViewReader) -> Option<PixelRect> {
     let rect = views
         .place(&panel_list_area(crate::exec::ComponentId::ClaudeChats))?
         .1
@@ -76,8 +76,8 @@ pub(super) fn area(views: &ViewReader) -> Option<PixelRect> {
 }
 
 impl SavedChats {
-    /// Строки и сколько их видно в месте `area`.
-    pub(super) fn shape(&self, rect: Option<PixelRect>, style: &UiStyle) -> Rows<'static> {
+    /// Число строк и сколько их помещается в прямоугольник `rect`.
+    pub(super) fn list_rows(&self, rect: Option<PixelRect>, style: &UiStyle) -> Rows<'static> {
         let height = rect.map_or(0, |area| area.height);
         let page = (height as f64 / row_height(style.scale.ui) as f64).floor();
 
@@ -88,16 +88,16 @@ impl SavedChats {
     }
 
     /// Строка под точкой окна.
-    pub(super) fn row(&self, at: Point, now: Instant, views: &ViewReader) -> Option<usize> {
-        let area = area(views)?;
-        let y = at.y - area.top as f64;
-        let size = (row_height(views.style().scale.ui), area.height);
+    pub(super) fn row(&self, point: Point, now: Instant, views: &ViewReader) -> Option<usize> {
+        let list_rect = list_rect(views)?;
+        let y = point.y - list_rect.top as f64;
+        let size = (row_height(views.style().scale.ui), list_rect.height);
 
         self.list.row_at(y, size, self.rows.len(), now)
     }
 
-    pub(super) fn under(&self, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
-        match self.row(at, now, views) {
+    pub(super) fn hit_test(&self, point: Point, now: Instant, views: &ViewReader) -> HitInfo {
+        match self.row(point, now, views) {
             Some(row) => HitInfo {
                 spot: HitSpot::Row(row),
                 click_group: (0, row),
@@ -113,7 +113,7 @@ impl SavedChats {
         (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let Some(area) = area(views) else {
+        let Some(list_rect) = list_rect(views) else {
             return;
         };
         let hovered =
@@ -126,13 +126,13 @@ impl SavedChats {
             .iter()
             .map(|(text, path)| (text.as_str(), path.as_path()));
         let top = self.list.drawn_top(now);
-        out.part(area, |out| {
+        out.part(list_rect, |out| {
             let mut painter = Painter {
                 out,
                 style,
                 fonts: views.fonts(),
             };
-            painter.files_list(area, rows, (self.list.selected(), hovered), top);
+            painter.files_list(list_rect, rows, (self.list.selected(), hovered), top);
         });
     }
 }

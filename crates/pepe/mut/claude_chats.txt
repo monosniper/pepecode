@@ -27,15 +27,17 @@
 # claude_chats.22.05 переименованная стенограмма сверяется с диском, пока чат идёт
 @ claude_chats/chats.rs
 -            cx.send(DiskMsg::ChatTranscript {
--                path: to,
+-                path: new_path,
 -                live: true,
 -            });
-+            drop(to);
++            drop(new_path);
 
 # claude_chats.22.06 чат переименованной стенограммы остаётся под прежним путём
 @ claude_chats/chats.rs
--        let under = |chats: &RunningChats| chats.by_transcript.keys().any(|it| to(it).is_some());
-+        let under = |_: &RunningChats| false;
+-        let has_moved = |chats: &RunningChats| {
+-            (chats.by_transcript.keys()).any(|path| path_after(path).is_some())
+-        };
++        let has_moved = |_: &RunningChats| false;
 
 # claude_chats.22.07 стенограмма правится с клавиатуры
 @ texts/visibility.rs
@@ -50,31 +52,33 @@
 
 # claude_chats.22.09 сообщение в показанную стенограмму начинает новый чат
 @ claude_chats/chats.rs
--        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
-+        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active()).filter(|_| false);
+-        let shown = cx
+-            .read::<ShownFiles>(&())
+-            .and_then(|shown_files| shown_files.active());
++        let shown = cx.read::<ShownFiles>(&()).and_then(|shown_files| shown_files.active()).filter(|_| false);
 
 # claude_chats.22.10 чат работает в каталоге проекта, а не первой строки стенограммы
 @ claude_chats/chats.rs
--                let named = first.trim_end().strip_prefix(chat::TITLE)?;
-+                let named = first.trim_end().strip_prefix(chat::TITLE).filter(|_| false)?;
+-                let title_path = first_line.trim_end().strip_prefix(chat::TITLE)?;
++                let title_path = first_line.trim_end().strip_prefix(chat::TITLE).filter(|_| false)?;
 
 # claude_chats.22.11 сообщение не уходит процессу
 @ claude_chats/chats.rs
--        cx.notify(&chat.sub, Invalidation::Nothing, move |system| {
--            system.send_to_chat(id, &text)
+-        cx.notify(&chat.subscription, Invalidation::Nothing, move |system| {
+-            system.send_to_chat(chat_id, &text)
 -        });
-+        drop((id, text));
++        drop((chat_id, text));
 
 # claude_chats.22.12 ответ на запрос разрешения не уходит процессу
 @ claude_chats/chats.rs
--                system.answer_permission(sub, &id, input);
-+                drop((system, sub, id, input));
+-                system.answer_permission(chat_id, &request_id, input);
++                drop((system, chat_id, request_id, input));
 
 # claude_chats.22.13 запрос разрешения кончившегося чата остаётся в строке статуса
 @ claude_chats/chats.rs
 -        chats
--            .permission_asks
--            .retain(|ask| ask.transcript != transcript);
+-            .pending_permissions
+-            .retain(|permission| permission.transcript != transcript);
 
 # claude_chats.22.14 запрос разрешения не виден в строке статуса
 @ status/bar.rs

@@ -311,27 +311,27 @@
 
 # servers.9.54 окошек о том, что не хватает программы, сразу несколько
 @ requirements/mod.rs
--                Availability::Lack(lack) if self.open_dialog.is_none() => {
-+                Availability::Lack(lack)  => {
+-                Availability::Missing(missing_requirement) if self.open_dialog.is_none() => {
++                Availability::Missing(missing_requirement)  => {
 
 # servers.9.55 отказ не помнится
 @ requirements/mod.rs
--                self.declined.insert(lack);
-+                let _ = lack;
+-                self.declined.insert(missing_requirement);
++                let _ = missing_requirement;
 
 # servers.9.56 разрешение ставить не помнится
 @ requirements/mod.rs
--                self.allowed.insert(name);
+-                self.allowed_servers.insert(name);
 +                let _ = name;
 
 # servers.9.57 поставленное до проверки не найдено
 @ requirements/mod.rs
--                    requirements::mark_installed(&mut now, lack.missing);
+-                    requirements::mark_installed(&mut updated, missing_requirement.missing);
 
 # servers.9.58 после установки окружение не проверяется
 @ requirements/mod.rs
 -                self.check(cx);
-                 if let Installable::Grammar(_) = lack.missing {
+                 if let Installable::Grammar(_) = missing_requirement.missing {
 
 # servers.9.59 поставленная грамматика разбору не сказана
 @ requirements/mod.rs
@@ -343,18 +343,21 @@
 
 # servers.9.61 отказ установки молчит
 @ requirements/mod.rs
--                cx.send(StatusMsg::Fail(failed));
-+                let _ = failed;
+-                cx.send(StatusMsg::Fail(message));
++                let _ = message;
 
 # servers.9.62 вторая проверка рядом с первой
 @ requirements/mod.rs
--        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| !self.check_running) else {
+-        let Some(tools) = cx
+-            .read::<ToolCommands>(&())
+-            .filter(|_| !self.is_check_running)
+-        else {
 +        let Some(tools) = cx.read::<ToolCommands>(&()) else {
 
 # servers.9.63 проверка о прежних командах
 @ requirements/mod.rs
--            ViewId::ToolCommands(()) if self.check_running => {
-+            ViewId::ToolCommands(()) if self.check_running && self.install_number > 99 => {
+-            ViewId::ToolCommands(()) if self.is_check_running => {
++            ViewId::ToolCommands(()) if self.is_check_running && self.install_number > 99 => {
 
 # servers.9.64 грамматику открытого файла не спрашивают
 @ requirements/mod.rs
@@ -368,7 +371,7 @@
 
 # servers.9.66 ушедшему отвечают установкой, окошко снятое вопрос теряет
 @ requirements/mod.rs
--            return self.pending.push_front(wait);
+-            return self.pending_questions.push_front(question);
 +            return ;
 
 # servers.9.67 сброс Requirements забывает отказ
@@ -386,15 +389,15 @@
 
 # servers.9.70 значка проверки нет
 @ requirements/mod.rs
-         let survey = survey
+         let query = query
              .in_slot(ENVIRONMENT_CHECK)
 -            .indicator(WorkIndicator::CheckingEnvironment);
 +            ;
 
 # servers.9.71 значка установки нет
 @ requirements/mod.rs
--                cx.query(install.indicator(WorkIndicator::Installing), move |done| {
-+                cx.query(install, move |done| {
+-                cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
++                cx.query(query, move |answer| {
 
 # servers.9.72 правка уходит целиком
 @ servers/mod.rs

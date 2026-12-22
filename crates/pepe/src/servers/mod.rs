@@ -114,7 +114,7 @@ struct SentText {
     unchanged: bool,
 }
 
-/// Вопрос, который ждёт сервера или текста у него.
+/// Вопрос, который ждёт, пока сервер запустится или узнает текст.
 struct WaitingQuestion {
     question: ServerQuestion,
     responder: Responder<Servers>,
@@ -139,7 +139,7 @@ pub struct Servers {
     tokens: TrackedMap<Tokens>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
-    /// Открыт чужой код.
+    /// Окно открыто для просмотра чужого кода.
     review: bool,
 }
 
@@ -192,8 +192,8 @@ impl ComputeView<ServerActivity> for RunningServer {
 }
 
 impl ComputeView<Activity> for WaitingQuestions {
-    /// Первое чтение проекта важнее вопроса о местах, а вопрос важнее последующей индексации. Вопрос,
-    /// который уже ушёл серверу, показывает свой значок сам.
+    /// Первое чтение проекта важнее вопроса о местах, а вопрос важнее последующей индексации.
+    /// Вопрос, который уже ушёл серверу, показывает свой значок сам.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<ActivityView> {
         let servers: Vec<_> = views.ids::<ServerActivity>().collect();
         let activities = servers

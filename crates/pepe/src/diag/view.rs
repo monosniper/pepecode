@@ -4,7 +4,8 @@ use pepe_lib::diag::Problem;
 
 use crate::exec::{SinglePublisher, ViewType, view::Point};
 
-/// Замечания своих проверок к файлу; места - в символах, у открытого - к нынешнему тексту.
+/// Замечания своих проверок к файлу. Места - в символах; у открытого файла они относятся к
+/// нынешнему тексту.
 pub struct CheckProblems;
 
 impl ViewType for CheckProblems {
@@ -17,11 +18,11 @@ impl ViewType for CheckProblems {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoveredProblemView {
     pub path: PathBuf,
-    /// Точка окна, у которой встаёт подсказка.
+    /// Точка окна, у которой показывается подсказка.
     pub at: Point,
     /// Тексты замечаний через " · ".
     pub text: String,
-    /// Среди них есть ошибка: текст красный.
+    /// Есть ли среди них ошибка; тогда текст красный.
     pub is_error: bool,
 }
 

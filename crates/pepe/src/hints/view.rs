@@ -29,8 +29,8 @@ impl ViewType for Hover {
     type Value = HoverView;
 }
 
-/// Подсказка параметров у места `at` текста `path`: выбранная сигнатура, диапазон текущего параметра
-/// в ней и надпись с номером перегрузки.
+/// Подсказка параметров у места `at` текста `path`: выбранная сигнатура, диапазон текущего
+/// параметра в ней и надпись с номером перегрузки.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignatureHintView {
     pub path: PathBuf,

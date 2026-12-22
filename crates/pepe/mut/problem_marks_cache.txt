@@ -2,13 +2,13 @@
 
 # problem_marks_cache.03 отметки замечаний сервера сводятся по опубликованному тексту, а не по сдвинутому
 @ diag/mod.rs
--        let snapshot = match served.and_then(ProblemsView::text) {
-+        let snapshot = match served.and_then(ProblemsView::text).filter(|_| false) {
+-        let snapshot = match server_problems.and_then(ProblemsView::text) {
++        let snapshot = match server_problems.and_then(ProblemsView::text).filter(|_| false) {
 
 # problem_marks_cache.04 отметки замечаний трогаются с каждой ревизией текста
 @ diag/mod.rs
 -        if self.decorations.get(path).is_none() {
-+        if self.decorations.get(path).is_none() || fresh {
++        if self.decorations.get(path).is_none() || is_new_version {
 
 # problem_marks_cache.05 журнал не помнит ревизию - места замечаний остаются прежними
 @ servers/text_info.rs

@@ -8,10 +8,11 @@ use pepe_lib::{diag::Problem, hints::breadcrumbs::Symbol, lsp::Program};
 
 use crate::exec::{SinglePublisher, ViewType};
 
-/// Замечания одного сервера: места нынешнего текста рядом с общими замечаниями.
+/// Замечания одного сервера и их места в нынешнем тексте. Сами замечания не меняются, поэтому у
+/// копий вида они общие.
 #[derive(Clone, Debug)]
 pub struct ServerProblems {
-    /// Начало, конец и номер замечания.
+    /// Начало, конец и номер замечания в `problems`.
     pub(super) ranges: Vec<(TextPosition, TextPosition, usize)>,
     pub(super) problems: Arc<[Problem]>,
 }
@@ -23,8 +24,9 @@ impl PartialEq for ServerProblems {
     }
 }
 
-/// Замечания серверов к файлу; у открытого файла их места сдвигаются за правками. Позиции в строке
-/// - в единицах UTF-16; `start` и `end` самого замечания остаются местами присланного текста.
+/// Замечания серверов к файлу; у открытого файла их места сдвигаются за правками. Позиции в
+/// строке - в единицах UTF-16; `start` и `end` самого замечания остаются местами присланного
+/// текста.
 #[derive(Clone, Debug)]
 pub struct ProblemsView {
     pub(super) server_problems: Vec<ServerProblems>,

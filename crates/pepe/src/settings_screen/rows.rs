@@ -348,7 +348,7 @@ pub(super) enum RowEffect {
     /// Открыть поле узла GitLab с нынешним значением.
     EditGitlab(String),
     Connectors,
-    /// Открыть код проверки: путь сценария, `None` - команда без сценария.
+    /// Открыть скрипт проверки по этому пути; `None` - в команде нет скрипта.
     CheckCode(Option<String>),
     AddCheck,
     Nothing,

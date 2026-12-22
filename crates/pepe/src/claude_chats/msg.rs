@@ -10,26 +10,27 @@ use crate::{
 
 #[derive(Debug)]
 pub enum ClaudeChatsMsg {
-    /// Строка сообщения Claude; есть ли Claude Code, сначала спрашивается `Requirements`.
+    /// Открыть строку сообщения Claude, если `Requirements` подтвердит, что Claude Code установлен.
     OpenMessageLine,
     /// Ответ `Requirements` о Claude Code.
     RequirementAnswered(Reply<RequirementAnswer>),
-    /// Буфер обмена прочитан для строки `number`.
+    /// Содержимое буфера обмена для строки сообщения с этим номером.
     Pasted(u64, ClipboardRead),
-    /// Стенограмма нового чата в каталоге `root` создана или нет; `text` - его первое сообщение.
+    /// Создалась ли стенограмма нового чата в каталоге `root`; `text` - его первое сообщение.
     TranscriptCreated {
         root: PathBuf,
         text: String,
         answer: Answer<Result<PathBuf, String>>,
     },
-    /// Процесс чата `chat` сказал.
+    /// Событие процесса чата с этим номером.
     ProcessEvent(u64, ChatEvent),
     /// Ответ на первый в очереди запрос разрешения.
     PermissionAnswered(bool),
-    /// Сохранённые чаты списком в панели файлов.
+    /// Показать сохранённые чаты списком в панели файлов.
     List,
     /// Сохранённые чаты прочитаны: стенограмма и первая реплика, свежие сверху.
     SavedChatsRead(Answer<Vec<(PathBuf, String)>>),
-    /// Колесо над шапкой или подвалом панели файлов: листает список чатов, как над ним.
+    /// Колесо над шапкой или подвалом панели файлов прокручивает список чатов, как и над самим
+    /// списком.
     Wheel((MouseScrollDelta, TouchPhase)),
 }

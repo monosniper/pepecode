@@ -7,22 +7,22 @@ use crate::{
     system::CheckResults,
 };
 
-/// Исправления, спрошенные о месте текста.
+/// Место текста, об исправлениях у которого спросили.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FixRequest {
     pub path: PathBuf,
     pub revision: u64,
-    /// Курсор, у которого спросили.
+    /// Место курсора в момент вопроса.
     pub at: (usize, usize),
 }
 
 #[derive(Debug)]
 pub enum DiagMsg {
-    /// Быстрые исправления у курсора текста (Alt+Enter).
+    /// Показать быстрые исправления у курсора текста (Alt+Enter).
     Fixes { path: PathBuf },
-    /// Нажата отметка замечаний строки `line` у полосы: курсор - к её первому замечанию.
+    /// Нажата отметка замечаний строки `line` у полосы прокрутки.
     Mark { path: PathBuf, line: usize },
-    /// Итог своих проверок задания с номером `generation`.
+    /// Итог задания проверок с номером `generation`.
     ChecksFinished {
         generation: u64,
         answer: Answer<CheckResults>,
@@ -31,6 +31,6 @@ pub enum DiagMsg {
     FixesReceived(FixRequest, Reply<ServerResponse>),
     /// Выбрана строка списка исправлений.
     FixChosen(FixRequest, Reply<PopupAnswer>),
-    /// Правки исправления от сервера.
+    /// Сервер прислал правки выбранного исправления.
     FixResolved(FixRequest, Reply<ServerResponse>),
 }

@@ -1,5 +1,5 @@
-//! Быстрые исправления сервера у курсора по Alt+Enter: вопрос `Servers`, список выбора `Popup`
-//! с лампочкой, даже из одного; правка действия (без неё - `codeAction/resolve`) - тексту.
+//! Быстрые исправления по Alt+Enter: спрашивает сервер об исправлениях у курсора, показывает их
+//! списком и применяет выбранное к тексту.
 
 use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
 
@@ -34,16 +34,13 @@ use crate::{
     },
 };
 
-/// Место вопроса об исправлениях у курсора.
 const FIXES: RequestSlot = RequestSlot::new("fixes");
-/// Место списка исправлений.
 const FIXES_MENU: RequestSlot = RequestSlot::new("fixes menu");
-/// Место вопроса о правках исправления.
 const RESOLVE: RequestSlot = RequestSlot::new("resolve");
 
 impl Diag {
-    /// Alt+Enter: исправления у курсора текста `path` с замечаниями сервера у курсора - вопрос
-    /// серверу; языка нет - исправлять нечего.
+    /// Alt+Enter: спрашивает сервер об исправлениях у курсора и передаёт ему замечания в этом
+    /// месте. В тексте без языка сразу сообщает, что исправлять нечего.
     pub(super) fn request_fixes(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let (Some(text), Some(caret)) = (cx.read::<Text>(path), cx.read::<Caret>(path)) else {
             return;
@@ -54,54 +51,59 @@ impl Diag {
         if text.parsed_as().is_none() {
             return Self::report_no_fixes(cx);
         }
-        let at = caret.position;
-        let asked = FixRequest {
+        let caret_position = caret.position;
+        let request = FixRequest {
             path: path.clone(),
             revision: text.revision(),
-            at: (at.line, at.column),
+            at: (caret_position.line, caret_position.column),
         };
         let question = ServerQuestion {
             path: path.clone(),
-            revision: asked.revision,
-            kind: QuestionKind::Fixes(server_problems_at(path, at, &cx.views()), at),
+            revision: request.revision,
+            kind: QuestionKind::Fixes(
+                server_problems_at(path, caret_position, &cx.views()),
+                caret_position,
+            ),
         };
-        self.fix_request = Some(asked.clone());
+        self.fix_request = Some(request.clone());
         self.shown_fixes = Vec::new();
         cx.ask::<Servers>(question, FIXES, move |reply| {
-            DiagMsg::FixesReceived(asked.clone(), reply)
+            DiagMsg::FixesReceived(request.clone(), reply)
         });
     }
 
-    /// Показан файл вопроса `asked` с тем же текстом, а курсор (если `at`) - на том же месте.
-    fn is_current(asked: &FixRequest, revision: u64, at: bool, cx: &Cx<Self>) -> bool {
-        let shown =
-            cx.read::<ShownFiles>(&()).and_then(|shown| shown.active()) == Some(&asked.path);
-        let text = cx.read::<Text>(&asked.path);
-        let caret = cx.read::<Caret>(&asked.path).map(|caret| caret.position);
-        let here = TextPosition {
-            line: asked.at.0,
-            column: asked.at.1,
+    /// Показан ли файл вопроса `request` с текстом `revision`; при `checks_caret` проверяет ещё,
+    /// что курсор на прежнем месте.
+    fn is_current(request: &FixRequest, revision: u64, checks_caret: bool, cx: &Cx<Self>) -> bool {
+        let is_shown = cx
+            .read::<ShownFiles>(&())
+            .and_then(|shown_files| shown_files.active())
+            == Some(&request.path);
+        let text = cx.read::<Text>(&request.path);
+        let caret = cx.read::<Caret>(&request.path).map(|caret| caret.position);
+        let request_position = TextPosition {
+            line: request.at.0,
+            column: request.at.1,
         };
 
-        shown
+        is_shown
             && text.is_some_and(|text| text.revision() == revision)
-            && (!at || caret == Some(here))
+            && (!checks_caret || caret == Some(request_position))
     }
 
-    /// Исправления у места `asked`: курсор ушёл или текст другой - отброшены; нет - исправлять
-    /// нечего; иначе список выбора у места, даже из одного.
-    pub(super) fn receive_fixes(
+    /// Принимает исправления, если вопрос о них последний.
+    pub(super) fn fixes_received(
         &mut self,
-        asked: FixRequest,
+        request: FixRequest,
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
-        if self.fix_request.as_ref() != Some(&asked) {
+        if self.fix_request.as_ref() != Some(&request) {
             return;
         }
         let actions = match reply {
-            Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) => {
-                match &*said.found {
+            Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) => {
+                match &*answer.found {
                     ServerAnswer::Fixes(actions) => actions.clone(),
                     _ => Vec::new(),
                 }
@@ -109,116 +111,121 @@ impl Diag {
             Reply::Answered(ServerResponse::Refused(_)) => Vec::new(),
             Reply::Withdrawn | Reply::ServiceReset => return,
         };
-        self.show_fixes(asked, actions, cx);
+        self.show_fixes(request, actions, cx);
     }
 
+    /// Показывает исправления списком, даже если оно одно. Если курсор ушёл или текст сменился, не
+    /// делает ничего.
     fn show_fixes(
         &mut self,
-        asked: FixRequest,
+        request: FixRequest,
         actions: Vec<CodeActionOrCommand>,
         cx: &mut Cx<Self>,
     ) {
-        if !Self::is_current(&asked, asked.revision, true, cx) {
+        if !Self::is_current(&request, request.revision, true, cx) {
             return;
         }
-        let list = fixes(actions);
-        if list.is_empty() {
+        let fixes = fixes(actions);
+        if fixes.is_empty() {
             return Self::report_no_fixes(cx);
         }
-        let items = (list.iter())
+        let items = (fixes.iter())
             .map(|fix| Item {
                 text: fix.title.clone(),
                 icon: Some(ItemIcon::Fix),
                 ..Item::default()
             })
             .collect();
-        self.shown_fixes = list;
-        let listing = MenuRequest {
+        self.shown_fixes = fixes;
+        let menu_request = MenuRequest {
             cause: None,
-            anchor: Anchor::Text(asked.path.clone(), asked.at),
+            anchor: Anchor::Text(request.path.clone(), request.at),
             items,
             two_line_rows: false,
             locations_header: None,
         };
-        cx.ask::<Popup>(PopupRequest::Menu(listing), FIXES_MENU, move |reply| {
-            DiagMsg::FixChosen(asked.clone(), reply)
+        cx.ask::<Popup>(PopupRequest::Menu(menu_request), FIXES_MENU, move |reply| {
+            DiagMsg::FixChosen(request.clone(), reply)
         });
     }
 
-    /// Выбрано исправление из списка у места `asked`: правка в действии - тексту; нет - сервер
-    /// достраивает действие.
-    pub(super) fn chosen(
+    /// Применяет выбранное исправление, а если в нём нет правок, запрашивает их у сервера.
+    pub(super) fn fix_chosen(
         &mut self,
-        asked: FixRequest,
+        request: FixRequest,
         reply: Reply<PopupAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let Reply::Answered(PopupAnswer::Item { item, .. }) = reply else {
             return;
         };
-        if self.fix_request.as_ref() != Some(&asked) || item >= self.shown_fixes.len() {
+        if self.fix_request.as_ref() != Some(&request) || item >= self.shown_fixes.len() {
             return;
         }
         let Fix { action, .. } = self.shown_fixes.swap_remove(item);
         if let Some(edit) = &action.edit {
-            return Self::apply_fix(&asked, asked.revision, edit, cx);
+            return Self::apply_fix(&request, request.revision, edit, cx);
         }
         let Some(text) = cx
-            .read::<Text>(&asked.path)
+            .read::<Text>(&request.path)
             .filter(|text| text.parsed_as().is_some())
         else {
             return;
         };
         let question = ServerQuestion {
-            path: asked.path.clone(),
+            path: request.path.clone(),
             revision: text.revision(),
             kind: QuestionKind::Resolve(Box::new(action)),
         };
         cx.ask::<Servers>(question, RESOLVE, move |reply| {
-            DiagMsg::FixResolved(asked.clone(), reply)
+            DiagMsg::FixResolved(request.clone(), reply)
         });
     }
 
-    /// Правки исправления, достроенного сервером.
-    pub(super) fn resolved(asked: &FixRequest, reply: Reply<ServerResponse>, cx: &mut Cx<Self>) {
-        let Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) = reply
+    /// Применяет исправление, правки которого прислал сервер.
+    pub(super) fn fix_resolved(
+        request: &FixRequest,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) = reply
         else {
             return;
         };
-        if let ServerAnswer::ResolvedFix(Some(action)) = &*said.found
+        if let ServerAnswer::ResolvedFix(Some(action)) = &*answer.found
             && let Some(edit) = &action.edit
         {
-            Self::apply_fix(asked, said.revision, edit, cx);
+            Self::apply_fix(request, answer.revision, edit, cx);
         }
     }
 
-    /// Правки `edit` показанного файла вопроса `asked` с текстом `revision` - одним шагом
-    /// отмены; правки других файлов не применяются.
-    fn apply_fix(asked: &FixRequest, revision: u64, edit: &WorkspaceEdit, cx: &mut Cx<Self>) {
-        if !Self::is_current(asked, revision, false, cx) {
+    /// Применяет правки `edit` к файлу вопроса `request` одним шагом отмены. Правки других файлов
+    /// пропускаются.
+    fn apply_fix(request: &FixRequest, revision: u64, edit: &WorkspaceEdit, cx: &mut Cx<Self>) {
+        if !Self::is_current(request, revision, false, cx) {
             return;
         }
-        let Some(text) = cx.read::<Text>(&asked.path) else {
+        let Some(text) = cx.read::<Text>(&request.path) else {
             return;
         };
         let mut lines = HashMap::new();
-        let mut at = |at: TextPosition| chars(&text.snapshot, at, &mut lines);
-        let edits = text_edits(edit, &lsp::uri(&asked.path)).into_iter();
-        let edits = edits.map(|(start, end, text)| (at(start), at(end), text));
+        let mut to_chars = |position: TextPosition| chars(&text.snapshot, position, &mut lines);
+        let edits = text_edits(edit, &lsp::uri(&request.path)).into_iter();
+        let edits = edits.map(|(start, end, text)| (to_chars(start), to_chars(end), text));
         let mut edits: Vec<(usize, (TextPosition, TextPosition, String))> =
             edits.enumerate().collect();
-        // С конца к началу: правки на одном месте идут в порядке сервера.
-        edits.sort_by_key(|(order, (start, ..))| Reverse((*start, *order)));
+        // Правки применяются с конца текста, а стоящие на одном месте - в порядке сервера.
+        edits.sort_by_key(|(index, (start, ..))| Reverse((*start, *index)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
         cx.send(TextsMsg::Edit {
-            path: asked.path.clone(),
+            path: request.path.clone(),
             revision,
             command: Command::ReplaceElsewhere(edits),
             reveal: false,
         });
     }
 
-    /// Исправлять нечего: подсказка у курсора - у переходов.
+    /// Показывает у курсора, что исправлять нечего.
     fn report_no_fixes(cx: &mut Cx<Self>) {
         cx.send(NavMsg::ShowHint(t(UiText::NothingToFix).into()));
     }

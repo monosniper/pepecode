@@ -3,8 +3,8 @@
 use super::*;
 
 impl SettingsScreen {
-    /// Выполняет действие вне поля: Esc закрывает экран, Tab переключает разделы, стрелки и страницы
-    /// выбирают строку, влево, вправо, Enter и пробел меняют значение или нажимают строку.
+    /// Выполняет действие вне поля: Esc закрывает экран, Tab переключает разделы, стрелки и
+    /// страницы выбирают строку, влево, вправо, Enter и пробел меняют значение или нажимают строку.
     pub(super) fn screen_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let Some((section, row)) = self
             .screen
@@ -149,7 +149,8 @@ impl SettingsScreen {
         self.sync_field(cx);
     }
 
-    /// Обрабатывает щелчок в поле. Если это поле GitLab и его ещё не правят, щелчок начинает правку.
+    /// Обрабатывает щелчок в поле. Если это поле GitLab и его ещё не правят, щелчок начинает
+    /// правку.
     fn press_field(&mut self, (index, point, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;

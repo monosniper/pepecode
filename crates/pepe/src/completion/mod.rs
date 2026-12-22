@@ -174,8 +174,8 @@ fn is_covered(cx: &Cx<Completion>) -> bool {
 }
 
 impl Completion {
-    /// После набора или стирания сужает список по набранному или закрывает его и спрашивает сервер о
-    /// вариантах. В тексте без языка предлагает слова файла.
+    /// После набора или стирания сужает список по набранному или закрывает его и спрашивает сервер
+    /// о вариантах. В тексте без языка предлагает слова файла.
     fn handle_typing(&mut self, path: &PathBuf, typed: Option<&str>, cx: &mut Cx<Self>) {
         let (views, open_list) = (cx.views(), self.open_list.get(&()));
         let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
@@ -223,8 +223,8 @@ impl Completion {
     }
 
     /// Показывает фразы кода и варианты `items` для слова перед курсором; если их нет, убирает
-    /// список. Возвращает `false`, если список показывать нельзя: текст закрыт или открыто окошко либо
-    /// меню.
+    /// список. Возвращает `false`, если список показывать нельзя: текст закрыт или открыто окошко
+    /// либо меню.
     fn try_show_candidates(
         &mut self,
         path: &PathBuf,
@@ -319,8 +319,8 @@ impl Completion {
         self.try_show_candidates(path, items, cx);
     }
 
-    /// Закрывает список и вставляет вариант `index`, если текст не менялся мимо списка. Когда правка
-    /// сервера задевает набираемое слово, отказывает.
+    /// Закрывает список и вставляет вариант `index`, если текст не менялся мимо списка. Когда
+    /// правка сервера задевает набираемое слово, отказывает.
     fn insert(&mut self, index: usize, cx: &mut Cx<Self>) {
         cx.cancel(COMPLETION_REQUEST);
         let Some(open_list) = self.open_list.remove(&(), cx) else {

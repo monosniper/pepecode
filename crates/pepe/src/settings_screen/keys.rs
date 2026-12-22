@@ -189,8 +189,8 @@ impl SettingsScreen {
         (visible / (f64::from(pepe_ui::draw::parts::SETTING_ROW_HEIGHT) * ui)).max(1.0) as usize
     }
 
-    /// Выполняет действие в поле. В поле GitLab Enter и Esc записывают набранное, остальное - правка
-    /// текста. На вкладке "Клавиши" Tab переключает разделы, прочее решает `list_action`.
+    /// Выполняет действие в поле. В поле GitLab Enter и Esc записывают набранное, остальное -
+    /// правка текста. На вкладке "Клавиши" Tab переключает разделы, прочее решает `list_action`.
     pub(super) fn field_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let Some(screen) = self.screen.get(&()) else {
             return;
@@ -224,8 +224,8 @@ impl SettingsScreen {
         self.apply_keys_outcome(outcome, cx);
     }
 
-    /// Выполняет действие над списком и полем поиска: стрелки выбирают строку, Enter открывает окошко
-    /// записи, Esc очищает поиск, а при пустом закрывает экран.
+    /// Выполняет действие над списком и полем поиска: стрелки выбирают строку, Enter открывает
+    /// окошко записи, Esc очищает поиск, а при пустом закрывает экран.
     fn list_action(
         &mut self,
         action: KeyAction,
