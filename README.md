@@ -36,7 +36,7 @@
 
 ## Сборка и установка
 
-Нужны Rust (stable), компилятор C и `python3` (для грамматик).
+Нужны Rust, компилятор C и `python3` (для грамматик). Версия Rust закреплена в `rust-toolchain.toml`: `rustup` ставит её сам при первой сборке.
 
 ```
 cargo build --release -p pepe

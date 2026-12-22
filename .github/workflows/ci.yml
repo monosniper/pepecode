@@ -18,9 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Компилятор C для грамматик tree-sitter в тестах - в образе; Wayland грузится dlopen.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # Версия Rust и составляющие - из rust-toolchain.toml.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # Запасные шрифты записей replay/ (tools/replay): эмодзи и широкие знаки.
       - run: >-

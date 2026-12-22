@@ -4,6 +4,7 @@ members = ["crates/*", "tools/arch", "tools/replay"]
 
 [workspace.package]
 edition = "2024"
+rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
 
 # Отладочные сведения - только место строки в следе паники: полные занимают 90% тестового бинарника.
