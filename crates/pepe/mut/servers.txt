@@ -124,13 +124,15 @@
 
 # servers.9.22 значок индексации спорит со значком вопроса
 @ servers/mod.rs
--        activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
-+        activity(WorkIndicator::IndexingUsages, false).filter(|_| is_query_shown || !is_query_shown)
+-        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
++        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| is_query_shown || !is_query_shown)
 
 # servers.9.23 ждущий вопрос без значка
 @ servers/mod.rs
--        if let Some(activity) = activity(WorkIndicator::ScanningProject, true).or(location_query) {
-+        if let Some(activity) = activity(WorkIndicator::ScanningProject, true).or(location_query.filter(|_| false)) {
+-        if let Some(activity) =
+-            busy_activity(WorkIndicator::ScanningProject, true).or(location_query)
+-        {
++        if let Some(activity) = busy_activity(WorkIndicator::ScanningProject, true).or(location_query.filter(|_| false)) {
 
 # servers.9.24 отказ сервера запомнен ответом
 @ exec/work/cache.rs

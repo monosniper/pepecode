@@ -202,7 +202,7 @@ impl ComputeView<Activity> for WaitingQuestions {
         let busy_servers: Vec<_> = activities
             .filter_map(|activity| Some((activity.busy?, activity.percent)))
             .collect();
-        let activity = |indicator, is_first_scan| {
+        let busy_activity = |indicator, is_first_scan| {
             let matching = busy_servers
                 .iter()
                 .filter(|((_, is_scan), _)| *is_scan == is_first_scan);
@@ -230,7 +230,9 @@ impl ComputeView<Activity> for WaitingQuestions {
                 since: waiting_question.since,
                 percent: None,
             });
-        if let Some(activity) = activity(WorkIndicator::ScanningProject, true).or(location_query) {
+        if let Some(activity) =
+            busy_activity(WorkIndicator::ScanningProject, true).or(location_query)
+        {
             return Some(activity);
         }
         let indicators = views.read::<WorkIndicators>(&()).into_iter().flatten();
@@ -238,7 +240,7 @@ impl ComputeView<Activity> for WaitingQuestions {
             .into_iter()
             .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer);
 
-        activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
+        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
     }
 }
 
