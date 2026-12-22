@@ -1,5 +1,5 @@
-//! Цвета кусков строк: строки найденного по проекту окрашены по разбору всего своего файла с
-//! места куска в строке.
+//! Сценарии цветов найденного по проекту: показанная часть строки раскрашена так же, как при
+//! разборе всего файла.
 
 use pepe_lib::lang::syntax::parse;
 use pepe_ui::{
@@ -10,17 +10,17 @@ use pepe_ui::{
 use super::harness::{Harness, in_both_orders};
 use crate::{config::view::Language, search::view::INPUT_LINE};
 
-/// Вид подсветки класса: имя захвата.
-fn scope(class: HighlightKind) -> &'static str {
+/// Имя захвата, которому соответствует вид подсветки.
+fn capture_name(kind: HighlightKind) -> &'static str {
     SCOPES
-        .get(usize::from(class.0))
+        .get(usize::from(kind.0))
         .map_or("text", |(name, _)| name)
 }
 
-/// Нарисованная строка найденного с текстом `text`: куски её текста одного цвета и их виды.
-fn painted(h: &Harness, text: &str) -> Option<Vec<(String, &'static str)>> {
-    let list = h.exec.drawn(&INPUT_LINE).next()?;
-    let tint = list.items().iter().find_map(|item| match item {
+/// Цвета нарисованной строки найденного `text`: её части и имена их захватов.
+fn line_colors(h: &Harness, text: &str) -> Option<Vec<(String, &'static str)>> {
+    let draw_list = h.exec.drawn(&INPUT_LINE).next()?;
+    let tint = draw_list.items().iter().find_map(|item| match item {
         Item::Text {
             line,
             tint: Some(tint),
@@ -28,18 +28,21 @@ fn painted(h: &Harness, text: &str) -> Option<Vec<(String, &'static str)>> {
         } if line.text() == text => Some(tint.clone()),
         _ => None,
     })?;
-    let shown = |byte: u32| (byte as usize).checked_sub(tint.base);
-    let spans = tint.spans.iter().filter_map(|&(from, to, class)| {
-        let (from, to) = (shown(from).unwrap_or(0), shown(to)?.min(text.len()));
+    let text_offset = |byte: u32| (byte as usize).checked_sub(tint.base);
+    let spans = tint.spans.iter().filter_map(|&(start, end, kind)| {
+        let (start, end) = (
+            text_offset(start).unwrap_or(0),
+            text_offset(end)?.min(text.len()),
+        );
 
-        (from < to).then(|| (text[from..to].to_owned(), scope(class)))
+        (start < end).then(|| (text[start..end].to_owned(), capture_name(kind)))
     });
 
     Some(spans.collect())
 }
 
-/// Поиск по проекту нашёл `text`, цвета строк пришли; PHP включён.
-fn found(h: &mut Harness, text: &str) {
+/// Включает PHP, ищет `text` по проекту и ждёт цветов найденных строк.
+fn search_project(h: &mut Harness, text: &str) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.languages[module] = true;
@@ -50,87 +53,93 @@ fn found(h: &mut Harness, text: &str) {
     h.settle();
 }
 
-/// Цвета строки `line` всего текста `spot`, разобранного отдельно, с байта `from` строки.
-fn whole(language: Language, spot: &str, line: usize, from: usize) -> Vec<(String, &'static str)> {
-    let parsed = parse(&mut Default::default(), language, spot.as_bytes()).unwrap();
-    let text = spot.lines().nth(line).unwrap();
+/// Цвета строки `line` файла `source`, начиная с байта `from`, по разбору всего файла.
+fn file_line_colors(
+    language: Language,
+    source: &str,
+    line: usize,
+    from: usize,
+) -> Vec<(String, &'static str)> {
+    let parsed = parse(&mut Default::default(), language, source.as_bytes()).unwrap();
+    let text = source.lines().nth(line).unwrap();
     let spans = parsed.colors[line]
         .iter()
-        .filter_map(|&(start, end, class)| {
+        .filter_map(|&(start, end, kind)| {
             let (start, end) = ((start as usize).max(from), end as usize);
 
-            (start < end).then(|| (text[start..end].to_owned(), scope(class)))
+            (start < end).then(|| (text[start..end].to_owned(), capture_name(kind)))
         });
 
     spans.collect()
 }
 
-/// Строка с отступом показана без него: цвета куска - цвета этой части строки по разбору файла.
+/// Строка показана без отступа, а цвета у неё те же, что в этом месте файла.
 #[test]
 fn piece_takes_the_colours_of_its_place_in_the_line() {
-    let rust = "fn f() {\n    let s = \"ab\"; // c\n}\n";
-    in_both_orders(&[("a.rs", rust), ("c.txt", "shown\n")], |h| {
-        found(h, "let s");
-        let piece = painted(h, "let s = \"ab\"; // c").expect("строка найденного");
-        assert_eq!(piece, whole(Language::Rust, rust, 1, 4));
-        let kind = |text: &str| piece.iter().find(|it| it.0 == text).map(|it| it.1);
+    let source = "fn f() {\n    let s = \"ab\"; // c\n}\n";
+    in_both_orders(&[("a.rs", source), ("c.txt", "shown\n")], |h| {
+        search_project(h, "let s");
+        let colors = line_colors(h, "let s = \"ab\"; // c").expect("строка найденного");
+        assert_eq!(colors, file_line_colors(Language::Rust, source, 1, 4));
+        let capture_of = |text: &str| colors.iter().find(|it| it.0 == text).map(|it| it.1);
         assert!(
-            kind("let").is_some_and(|it| it.starts_with("keyword")),
-            "{piece:?}"
+            capture_of("let").is_some_and(|it| it.starts_with("keyword")),
+            "{colors:?}"
         );
         assert!(
-            kind("\"ab\"").is_some_and(|it| it.starts_with("string")),
-            "{piece:?}"
+            capture_of("\"ab\"").is_some_and(|it| it.starts_with("string")),
+            "{colors:?}"
         );
         assert!(
-            kind("// c").is_some_and(|it| it.starts_with("comment")),
-            "{piece:?}"
+            capture_of("// c").is_some_and(|it| it.starts_with("comment")),
+            "{colors:?}"
         );
     });
 }
 
-/// Строка PHP без своего `<?php` окрашена как PHP: разбирается весь файл.
+/// Строка PHP без своего `<?php` раскрашена как PHP, потому что разбирается весь файл.
 #[test]
 fn php_line_without_its_own_tag_is_coloured_as_php() {
-    let php = "<?php\n\nfunction f()\n{\n    $y = 'b';\n}\n";
-    in_both_orders(&[("a.php", php), ("c.txt", "shown\n")], |h| {
-        found(h, "$y");
-        let piece = painted(h, "$y = 'b';").expect("строка найденного");
+    let source = "<?php\n\nfunction f()\n{\n    $y = 'b';\n}\n";
+    in_both_orders(&[("a.php", source), ("c.txt", "shown\n")], |h| {
+        search_project(h, "$y");
+        let colors = line_colors(h, "$y = 'b';").expect("строка найденного");
         assert!(
-            piece
+            colors
                 .iter()
-                .any(|(text, kind)| text == "$y" && kind.starts_with("variable")),
-            "{piece:?}"
+                .any(|(text, capture)| text == "$y" && capture.starts_with("variable")),
+            "{colors:?}"
         );
-        let string = |(text, kind): &(String, &str)| text == "'b'" && kind.starts_with("string");
-        assert!(piece.iter().any(string), "{piece:?}");
+        let is_string =
+            |(text, capture): &(String, &str)| text == "'b'" && capture.starts_with("string");
+        assert!(colors.iter().any(is_string), "{colors:?}");
     });
 }
 
-/// Кусок из середины блочного комментария - комментарий целиком.
+/// Строка внутри блочного комментария целиком раскрашена как комментарий.
 #[test]
 fn piece_inside_a_block_comment_is_a_comment() {
-    let php = "<?php\n/*\n * $x = 'a';\n */\n$y = 1;\n";
-    in_both_orders(&[("a.php", php), ("c.txt", "shown\n")], |h| {
-        found(h, "$x");
-        let piece = painted(h, "* $x = 'a';").expect("строка найденного");
-        let text: String = piece.iter().map(|it| it.0.as_str()).collect();
-        assert_eq!(text, "* $x = 'a';", "{piece:?}");
+    let source = "<?php\n/*\n * $x = 'a';\n */\n$y = 1;\n";
+    in_both_orders(&[("a.php", source), ("c.txt", "shown\n")], |h| {
+        search_project(h, "$x");
+        let colors = line_colors(h, "* $x = 'a';").expect("строка найденного");
+        let joined_text: String = colors.iter().map(|it| it.0.as_str()).collect();
+        assert_eq!(joined_text, "* $x = 'a';", "{colors:?}");
         assert!(
-            piece.iter().all(|it| it.1.starts_with("comment")),
-            "{piece:?}"
+            colors.iter().all(|it| it.1.starts_with("comment")),
+            "{colors:?}"
         );
     });
 }
 
-/// Кусок второй строки многострочной строки Rust - строка: `// c` в ней не комментарий.
+/// Вторая строка многострочного литерала Rust раскрашена как строка, хотя в ней есть `//`.
 #[test]
 fn piece_inside_a_multiline_string_is_a_string() {
-    let rust = "fn f() {\n    let s = \"a\n    b // c\";\n}\n";
-    in_both_orders(&[("a.rs", rust), ("c.txt", "shown\n")], |h| {
-        found(h, "b // c");
-        let piece = painted(h, "b // c\";").expect("строка найденного");
-        assert_eq!(piece[0].0, "b // c\"", "{piece:?}");
-        assert!(piece[0].1.starts_with("string"), "{piece:?}");
+    let source = "fn f() {\n    let s = \"a\n    b // c\";\n}\n";
+    in_both_orders(&[("a.rs", source), ("c.txt", "shown\n")], |h| {
+        search_project(h, "b // c");
+        let colors = line_colors(h, "b // c\";").expect("строка найденного");
+        assert_eq!(colors[0].0, "b // c\"", "{colors:?}");
+        assert!(colors[0].1.starts_with("string"), "{colors:?}");
     });
 }

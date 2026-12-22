@@ -1,4 +1,5 @@
-//! Сеанс: запись по сроку и на выходе, окно, недавние, смена проекта с вопросом, аварийная копия.
+//! Сценарии сеанса: когда он записан и как восстановлен, размер окна, недавние проекты и стартовый
+//! экран, смена проекта с вопросом о правках, аварийная копия.
 
 use std::{fs, path::Path, time::Duration};
 
@@ -16,33 +17,33 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
 
-/// Текст файла каталога состояния; нет его - `None`.
-fn state(h: &Harness, name: &str) -> Option<String> {
+/// Текст файла из каталога состояния или `None`, если файла нет.
+fn read_state(h: &Harness, name: &str) -> Option<String> {
     fs::read_to_string(h.state_file(name)).ok()
 }
 
-/// Файл сеанса проекта `root`.
-fn session_of(h: &Harness, root: &Path) -> Option<String> {
+/// Текст файла сеанса проекта `root`.
+fn read_session_of(h: &Harness, root: &Path) -> Option<String> {
     let name = Path::new("sessions").join(session_name(root));
 
-    state(h, name.to_str().unwrap())
+    read_state(h, name.to_str().unwrap())
 }
 
-/// Файл сеанса открытого проекта.
-fn session(h: &Harness) -> Option<String> {
+/// Текст файла сеанса открытого проекта.
+fn read_session(h: &Harness) -> Option<String> {
     let root = h.see::<Project>(&()).unwrap().clone();
 
-    session_of(h, &root)
+    read_session_of(h, &root)
 }
 
-/// Срок записи после действия прошёл.
-fn due(h: &mut Harness) {
+/// Ждёт, пока после действия пройдёт срок записи сеанса, и доводит запись до конца.
+fn pass_save_deadline(h: &mut Harness) {
     h.advance_and_wake(SAVE_INTERVAL);
     h.settle();
 }
 
-/// Другой проект рядом.
-fn other(h: &Harness) -> std::path::PathBuf {
+/// Создаёт ещё один проект внутри каталога сценария.
+fn create_other_project(h: &Harness) -> std::path::PathBuf {
     let root = h.path("другой");
     fs::create_dir_all(&root).unwrap();
 
@@ -57,14 +58,20 @@ fn session_is_written_on_its_deadline_after_an_action() {
         h.settle();
         h.advance_and_wake(SAVE_INTERVAL - Duration::from_millis(1));
         h.settle();
-        assert_eq!(session(h), None, "срок ещё не пришёл");
+        assert_eq!(read_session(h), None, "срок ещё не пришёл");
         h.advance_and_wake(Duration::from_millis(1));
         h.settle();
-        let text = session(h).expect("сеанс записан");
-        let a = h.path("a.rs").display().to_string();
-        assert!(text.contains(&format!("tab {a}\n")), "{text}");
-        assert!(text.contains(&format!("shown {a}\n")), "{text}");
-        assert_eq!(state(h, "window").as_deref(), Some("800 400"));
+        let session_text = read_session(h).expect("сеанс записан");
+        let file_path = h.path("a.rs").display().to_string();
+        assert!(
+            session_text.contains(&format!("tab {file_path}\n")),
+            "{session_text}"
+        );
+        assert!(
+            session_text.contains(&format!("shown {file_path}\n")),
+            "{session_text}"
+        );
+        assert_eq!(read_state(h, "window").as_deref(), Some("800 400"));
     });
 }
 
@@ -73,7 +80,7 @@ fn idle_window_writes_nothing() {
     in_both_orders(FILES, |h| {
         h.wait(5000);
         h.settle();
-        assert_eq!(state(h, "window"), None);
+        assert_eq!(read_state(h, "window"), None);
         assert!(h.exec.sleep_until().is_none());
     });
 }
@@ -82,13 +89,13 @@ fn idle_window_writes_nothing() {
 fn window_that_changed_only_its_size_is_remembered_and_survives_a_crash() {
     in_both_orders(FILES, |h| {
         h.resize(600.0, 300.0);
-        due(h);
-        assert_eq!(state(h, "window").as_deref(), Some("600 300"));
+        pass_save_deadline(h);
+        assert_eq!(read_state(h, "window").as_deref(), Some("600 300"));
         for _ in 0..3 {
             h.exec.handle_internal_panic();
         }
         assert!(h.exec.has_crashed());
-        assert_eq!(state(h, "window").as_deref(), Some("600 300"));
+        assert_eq!(read_state(h, "window").as_deref(), Some("600 300"));
     });
 }
 
@@ -99,11 +106,15 @@ fn exit_waits_for_the_write_of_the_session() {
         h.settle();
         h.close_button();
         assert!(!h.exec.should_close(), "запись сеанса ещё идёт");
-        assert_eq!(session(h), None);
+        assert_eq!(read_session(h), None);
         h.settle();
         assert!(h.exec.should_close());
-        let a = h.path("a.rs").display().to_string();
-        assert!(session(h).unwrap().contains(&format!("tab {a}\n")));
+        let file_path = h.path("a.rs").display().to_string();
+        assert!(
+            read_session(h)
+                .unwrap()
+                .contains(&format!("tab {file_path}\n"))
+        );
     });
 }
 
@@ -113,19 +124,22 @@ fn project_change_keeps_the_session_of_the_previous_project_under_its_own_name()
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.settle();
-        let other = other(h);
-        h.exec.send(SessionMsg::Open(other.clone()));
+        let other_root = create_other_project(h);
+        h.exec.send(SessionMsg::Open(other_root.clone()));
         h.settle();
-        assert_eq!(h.see::<Project>(&()), Some(&other));
+        assert_eq!(h.see::<Project>(&()), Some(&other_root));
         assert_eq!(h.tabs(), "!|", "тексты прежнего закрыты");
-        let a = h.path("a.rs").display().to_string();
-        let kept = session_of(h, &root).expect("сеанс прежнего");
-        assert!(kept.contains(&format!("tab {a}\n")), "{kept}");
-        due(h);
-        let new = session_of(h, &other).unwrap_or_default();
-        assert!(!new.contains("a.rs"), "{new}");
-        let recent = parse(state(h, "recent").unwrap().as_bytes());
-        assert_eq!(recent, [other, root]);
+        let file_path = h.path("a.rs").display().to_string();
+        let old_session = read_session_of(h, &root).expect("сеанс прежнего");
+        assert!(
+            old_session.contains(&format!("tab {file_path}\n")),
+            "{old_session}"
+        );
+        pass_save_deadline(h);
+        let new_session = read_session_of(h, &other_root).unwrap_or_default();
+        assert!(!new_session.contains("a.rs"), "{new_session}");
+        let recent_roots = parse(read_state(h, "recent").unwrap().as_bytes());
+        assert_eq!(recent_roots, [other_root, root]);
     });
 }
 
@@ -135,21 +149,21 @@ fn project_does_not_change_without_the_answer_about_the_edits() {
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.key("x");
-        h.exec.send(SessionMsg::Open(other(h)));
+        h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
         assert!(h.title().is_some(), "вопрос о правках");
         h.key("Esc");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert_eq!(h.text("a.rs"), "xalpha\n");
-        // "Не сохранять" - проект другой, правки брошены.
-        h.exec.send(SessionMsg::Open(other(h)));
+        // "Не сохранять" меняет проект, а правки отбрасывает.
+        h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
         h.key("Left");
         h.key("Left");
         h.key("Enter");
         h.settle();
-        assert_eq!(h.see::<Project>(&()), Some(&other(h)));
+        assert_eq!(h.see::<Project>(&()), Some(&create_other_project(h)));
         assert_eq!(h.on_disk("a.rs"), "alpha\n");
     });
 }
@@ -160,7 +174,7 @@ fn panic_of_unsaved_changes_keeps_the_project() {
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.key("x");
-        h.exec.send(SessionMsg::Open(other(h)));
+        h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
         h.exec.panic_component(ComponentId::UnsavedChanges);
         h.settle();
@@ -169,15 +183,15 @@ fn panic_of_unsaved_changes_keeps_the_project() {
     });
 }
 
-/// Аварийная копия файла `name` проекта сценария.
-fn rescue(h: &Harness, name: &str, text: &str) {
+/// Записывает аварийную копию файла `name` открытого проекта.
+fn write_rescue(h: &Harness, name: &str, text: &str) {
     let root = h.see::<Project>(&()).unwrap();
     let dir = h.state_file("recovery").join(session_name(root));
     rescue_files::write(&dir, &h.path(name), text).unwrap();
 }
 
-/// Окно с найденной аварийной копией `правка` для `a.rs`.
-fn rescued(reversed: bool) -> Harness {
+/// Окно проекта, у которого для `a.rs` есть аварийная копия с текстом `правка`.
+fn window_with_rescue(reversed: bool) -> Harness {
     let mut h = Harness::not_started(FILES, reversed);
     let root = h.see::<Project>(&()).unwrap().clone();
     let dir = h.state_file("recovery").join(session_name(&root));
@@ -190,7 +204,7 @@ fn rescued(reversed: bool) -> Harness {
 #[test]
 fn rescued_text_is_asked_about_and_restored() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         assert!(h.title().is_some(), "вопрос о спасённом");
         h.key("Enter");
         h.settle();
@@ -209,7 +223,7 @@ fn rescued_text_is_asked_about_and_restored() {
 fn rescued_text_restored_into_an_open_text_replaces_it() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        rescue(h, "a.rs", "правка\n");
+        write_rescue(h, "a.rs", "правка\n");
         let root = h.see::<Project>(&()).unwrap().clone();
         let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
             &h.state_file("recovery").join(session_name(&root)),
@@ -226,7 +240,7 @@ fn rescued_text_restored_into_an_open_text_replaces_it() {
 #[test]
 fn discarded_rescue_is_forgotten() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.key("Left");
         h.key("Enter");
         h.settle();
@@ -238,7 +252,7 @@ fn discarded_rescue_is_forgotten() {
 #[test]
 fn rescued_is_retained_while_the_question_is_not_answered() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
@@ -252,12 +266,12 @@ fn places_of_closed_files_are_remembered_in_the_session() {
         h.key("End");
         h.close("a.rs");
         h.settle();
-        due(h);
-        let text = session(h).unwrap();
-        let kept = file_view_states(text.as_bytes());
-        assert_eq!(kept.len(), 1, "{text}");
-        assert_eq!(kept[0].0, h.path("a.rs"));
-        assert_eq!(kept[0].1.carets[0].position.column, 5);
+        pass_save_deadline(h);
+        let session_text = read_session(h).unwrap();
+        let view_states = file_view_states(session_text.as_bytes());
+        assert_eq!(view_states.len(), 1, "{session_text}");
+        assert_eq!(view_states[0].0, h.path("a.rs"));
+        assert_eq!(view_states[0].1.carets[0].position.column, 5);
     });
 }
 
@@ -267,13 +281,13 @@ fn closed_places_of_the_previous_project_are_not_its_successors() {
         h.open("a.rs", false);
         h.key("End");
         h.settle();
-        let other = other(h);
-        h.exec.send(SessionMsg::Open(other.clone()));
+        let other_root = create_other_project(h);
+        h.exec.send(SessionMsg::Open(other_root.clone()));
         h.settle();
         h.key("F9");
-        due(h);
-        let new = session_of(h, &other).unwrap_or_default();
-        assert!(!new.contains("place"), "{new}");
+        pass_save_deadline(h);
+        let new_session = read_session_of(h, &other_root).unwrap_or_default();
+        assert!(!new_session.contains("place"), "{new_session}");
     });
 }
 
@@ -282,25 +296,29 @@ fn session_of_the_previous_root_read_late_is_dropped() {
     in_both_orders(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         let name = Path::new("sessions").join(session_name(&root));
-        let file = h.state_file(name.to_str().unwrap());
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let a = h.path("a.rs").display().to_string();
-        fs::write(&file, format!("place 0.0-0.3;0.0;0;0; {a}\n")).unwrap();
-        let other = other(h);
-        let file_view_states = file_view_states(&fs::read(&file).unwrap());
+        let session_file = h.state_file(name.to_str().unwrap());
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let file_path = h.path("a.rs").display().to_string();
+        fs::write(
+            &session_file,
+            format!("place 0.0-0.3;0.0;0;0; {file_path}\n"),
+        )
+        .unwrap();
+        let other_root = create_other_project(h);
+        let file_view_states = file_view_states(&fs::read(&session_file).unwrap());
         let answer =
             crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
                 file_view_states,
                 ..Default::default()
             }));
-        // Сеанс нового корня ещё не прочитан, а прежний дочитан.
-        h.exec.send(SessionMsg::Open(other));
+        // Сеанс нового проекта ещё не прочитан, а чтение прежнего уже закончено.
+        h.exec.send(SessionMsg::Open(other_root));
         h.exec.send(SessionMsg::Read { root, answer });
         h.settle();
         h.key("F9");
-        due(h);
-        let kept = session(h).expect("сеанс нового корня прочитан и записан");
-        assert!(!kept.contains("place"), "{kept}");
+        pass_save_deadline(h);
+        let saved_session = read_session(h).expect("сеанс нового корня прочитан и записан");
+        assert!(!saved_session.contains("place"), "{saved_session}");
     });
 }
 
@@ -314,7 +332,7 @@ fn write_of_the_session_survives_a_panic_of_its_owner() {
         h.exec.wake();
         h.exec.panic_component(ComponentId::Session);
         h.settle();
-        assert!(session(h).is_some());
+        assert!(read_session(h).is_some());
     });
 }
 
@@ -324,12 +342,12 @@ fn panicked_write_of_the_state_leaves_the_editor_whole() {
         h.open("a.rs", false);
         h.make_state_panic(false, true);
         h.key("Right");
-        due(h);
-        assert_eq!(session(h), None);
+        pass_save_deadline(h);
+        assert_eq!(read_session(h), None);
         h.make_state_panic(false, false);
         h.key("Right");
-        due(h);
-        assert!(session(h).is_some());
+        pass_save_deadline(h);
+        assert!(read_session(h).is_some());
         h.check();
     });
 }
@@ -350,25 +368,25 @@ fn panicked_read_of_the_session_reads_an_empty_one() {
             },
         });
         h.key("Right");
-        due(&mut h);
-        assert!(session(&h).is_some(), "сеанс пишется поверх");
+        pass_save_deadline(&mut h);
+        assert!(read_session(&h).is_some(), "сеанс пишется поверх");
     }
 }
 
-/// Окно проекта `files`, у которого есть файл сеанса `text` (`<проект>` - корень).
-fn resumed(files: &[(&str, &str)], text: &str, reversed: bool) -> Harness {
+/// Окно проекта `files`, для которого записан сеанс `text`. На месте `<проект>` в тексте - корень.
+fn window_with_session(files: &[(&str, &str)], text: &str, reversed: bool) -> Harness {
     let mut h = Harness::not_started(files, reversed);
     let root = h.see::<Project>(&()).unwrap().clone();
     let text = text.replace("<проект>", root.to_str().unwrap());
-    let file = h.state_file("sessions").join(session_name(&root));
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, text).unwrap();
+    let session_file = h.state_file("sessions").join(session_name(&root));
+    fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+    fs::write(session_file, text).unwrap();
     h.begin();
 
     h
 }
 
-const PROJECT: &[(&str, &str)] = &[
+const PROJECT_FILES: &[(&str, &str)] = &[
     ("a.rs", "alpha\n"),
     ("b.rs", "beta\n"),
     ("c.rs", "строка 1\nстрока 2\nстрока 3\n"),
@@ -376,9 +394,9 @@ const PROJECT: &[(&str, &str)] = &[
     ("w.txt", "\u{0}"),
 ];
 
-/// Записанный сеанс: каталог, две панели, доля, спрятанная панель файлов, кодировка,
-/// перенос, место и файл, которого уже нет.
-const MAIN: &str = "dir <проект>/sub
+/// Записанный сеанс: раскрытый каталог, две панели и их доля, спрятанная панель файлов, кодировка,
+/// перенос строк, место курсора и файл, которого уже нет.
+const SAVED_SESSION: &str = "dir <проект>/sub
 tab <проект>/a.rs
 tab <проект>/c.rs
 tab <проект>/нет.rs
@@ -392,46 +410,51 @@ encoding windows-1251 <проект>/a.rs
 wrap on <проект>/c.rs
 ";
 
-/// Окно просмотра ветки сеанс проекта не читает и не пишет; размер окна пишется.
+/// Окно просмотра ветки не читает и не пишет сеанс проекта, но размер окна записывает.
 #[test]
 fn review_window_neither_reads_nor_writes_the_session() {
     for reversed in [false, true] {
-        let mut h = Harness::not_started(PROJECT, reversed);
+        let mut h = Harness::not_started(PROJECT_FILES, reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
-        let text = MAIN.replace("<проект>", root.to_str().unwrap());
-        let file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, &text).unwrap();
+        let session_text = SAVED_SESSION.replace("<проект>", root.to_str().unwrap());
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        fs::write(&session_file, &session_text).unwrap();
         h.begin_review();
         h.settle();
         assert_eq!(h.tabs(), "!|", "сеанс не прочитан");
         h.open("a.rs", false);
         h.key("Right");
-        due(&mut h);
-        assert_eq!(fs::read_to_string(&file).unwrap(), text, "сеанс не записан");
-        assert_eq!(state(&h, "window").as_deref(), Some("800 400"));
-        // Другой проект в окне просмотра - и после сброса `Session` его сеанс не читается.
+        pass_save_deadline(&mut h);
+        assert_eq!(
+            fs::read_to_string(&session_file).unwrap(),
+            session_text,
+            "сеанс не записан"
+        );
+        assert_eq!(read_state(&h, "window").as_deref(), Some("800 400"));
+        // Другой проект, открытый в окне просмотра, свой сеанс тоже не читает, даже после сброса
+        // `Session`.
         h.exec.panic_component(ComponentId::Session);
         h.settle();
-        let other = other(&h);
-        fs::write(other.join("x.rs"), "x\n").unwrap();
-        let theirs = format!(
+        let other_root = create_other_project(&h);
+        fs::write(other_root.join("x.rs"), "x\n").unwrap();
+        let other_session = format!(
             "tab {}\nshown {}\n",
-            other.join("x.rs").display(),
-            other.join("x.rs").display()
+            other_root.join("x.rs").display(),
+            other_root.join("x.rs").display()
         );
-        let file = h.state_file("sessions").join(session_name(&other));
-        fs::write(&file, &theirs).unwrap();
+        let other_session_file = h.state_file("sessions").join(session_name(&other_root));
+        fs::write(&other_session_file, &other_session).unwrap();
         h.exec
-            .send(crate::session::msg::SessionMsg::Open(other.clone()));
+            .send(crate::session::msg::SessionMsg::Open(other_root.clone()));
         h.settle();
-        assert_eq!(h.see::<Project>(&()), Some(&other));
+        assert_eq!(h.see::<Project>(&()), Some(&other_root));
         assert_eq!(h.tabs(), "!|", "сеанс другого проекта не прочитан");
         h.check();
     }
 }
 
-/// Меню проекта без точки нажатия - у левого края окна под заголовком (точка 0).
+/// Меню проекта, открытое без точки нажатия, стоит у левого края окна под заголовком.
 #[test]
 fn project_menu_without_a_point_stands_at_the_left_edge() {
     in_both_orders(FILES, |h| {
@@ -444,17 +467,20 @@ fn project_menu_without_a_point_stands_at_the_left_edge() {
             at: None,
         });
         h.settle();
-        let menu = crate::exec::view::AreaKey {
+        let menu_area = crate::exec::view::AreaKey {
             component: ComponentId::Popup,
             area: crate::exec::view::AreaId::Menu,
         };
-        let menu = crate::exec::place_of(&h.exec, &menu).expect("меню");
-        let head = crate::layout::view::project_menu_point(&h.exec.views()).unwrap();
-        assert!(head.x > 0.0, "кнопка проекта не у края: {head:?}");
-        assert_eq!(menu.y, head.y, "под заголовком");
+        let menu_place = crate::exec::place_of(&h.exec, &menu_area).expect("меню");
+        let button_point = crate::layout::view::project_menu_point(&h.exec.views()).unwrap();
         assert!(
-            menu.x < head.x,
-            "у левого края окна, а не у кнопки: {menu:?} {head:?}"
+            button_point.x > 0.0,
+            "кнопка проекта не у края: {button_point:?}"
+        );
+        assert_eq!(menu_place.y, button_point.y, "под заголовком");
+        assert!(
+            menu_place.x < button_point.x,
+            "у левого края окна, а не у кнопки: {menu_place:?} {button_point:?}"
         );
     });
 }
@@ -462,22 +488,25 @@ fn project_menu_without_a_point_stands_at_the_left_edge() {
 #[test]
 fn session_written_by_main_is_read() {
     for reversed in [false, true] {
-        let mut h = resumed(PROJECT, MAIN, reversed);
+        let mut h = window_with_session(PROJECT_FILES, SAVED_SESSION, reversed);
         h.settle();
         assert_eq!(h.tabs(), "!a.rs *c.rs|*b.rs");
         let split = h.see::<crate::layout::view::Split>(&()).unwrap();
         assert_eq!((split.panel, split.left_share), (0.0, 0.3));
-        let c = h.path("c.rs");
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
+        let file_path = h.path("c.rs");
+        let caret = h
+            .see::<crate::texts::view::Caret>(&file_path)
+            .unwrap()
+            .position;
         assert_eq!((caret.line, caret.column), (2, 3));
         assert_eq!(
-            h.see::<crate::texts::view::Text>(&c).unwrap().wraps,
+            h.see::<crate::texts::view::Text>(&file_path).unwrap().wraps,
             Some(true)
         );
-        let a = h.see::<crate::texts::view::Text>(&h.path("a.rs")).unwrap();
-        assert_eq!(a.snapshot.encoding().name(), "windows-1251");
-        let open = h.see::<crate::files::view::ExpandedFolders>(&()).unwrap();
-        assert!(open.contains(&h.path("sub")), "{open:?}");
+        let text = h.see::<crate::texts::view::Text>(&h.path("a.rs")).unwrap();
+        assert_eq!(text.snapshot.encoding().name(), "windows-1251");
+        let expanded = h.see::<crate::files::view::ExpandedFolders>(&()).unwrap();
+        assert!(expanded.contains(&h.path("sub")), "{expanded:?}");
         h.check();
     }
 }
@@ -485,11 +514,12 @@ fn session_written_by_main_is_read() {
 #[test]
 fn shown_file_of_the_session_is_read_first() {
     for reversed in [false, true] {
-        let text = "tab <проект>/a.rs\ntab <проект>/b.rs\ntab <проект>/c.rs\nshown <проект>/c.rs\n";
-        let mut h = resumed(PROJECT, text, reversed);
+        let session_text =
+            "tab <проект>/a.rs\ntab <проект>/b.rs\ntab <проект>/c.rs\nshown <проект>/c.rs\n";
+        let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
         h.settle();
-        let read = h.read_files();
-        assert_eq!(read.first(), Some(&h.path("c.rs")), "{read:?}");
+        let read_files = h.read_files();
+        assert_eq!(read_files.first(), Some(&h.path("c.rs")), "{read_files:?}");
         assert_eq!(h.tabs(), "!a.rs b.rs *c.rs|");
     }
 }
@@ -497,13 +527,17 @@ fn shown_file_of_the_session_is_read_first() {
 #[test]
 fn session_read_into_an_open_window_keeps_its_layout() {
     for reversed in [false, true] {
-        let mut h = Harness::not_started(PROJECT, reversed);
+        let mut h = Harness::not_started(PROJECT_FILES, reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
-        let file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let a = h.path("a.rs").display().to_string();
-        let b = h.path("b.rs").display().to_string();
-        fs::write(file, format!("tab {a}\nside {b}\nshown {a}\nshare 0.2\n")).unwrap();
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let a_path = h.path("a.rs").display().to_string();
+        let b_path = h.path("b.rs").display().to_string();
+        fs::write(
+            session_file,
+            format!("tab {a_path}\nside {b_path}\nshown {a_path}\nshare 0.2\n"),
+        )
+        .unwrap();
         h.exec.start();
         h.open("c.rs", false);
         h.settle();
@@ -516,7 +550,7 @@ fn session_read_into_an_open_window_keeps_its_layout() {
 #[test]
 fn written_session_is_read_back_the_same() {
     for reversed in [false, true] {
-        let mut h = Harness::new(PROJECT, reversed);
+        let mut h = Harness::new(PROJECT_FILES, reversed);
         h.open("a.rs", false);
         h.open("c.rs", false);
         h.open("b.rs", true);
@@ -525,29 +559,42 @@ fn written_session_is_read_back_the_same() {
         h.close_button();
         h.settle();
         assert!(h.exec.should_close());
-        let text = session(&h).unwrap();
+        let session_text = read_session(&h).unwrap();
         let dir = h.path("");
-        let mut again = Harness::with_project(
+        let mut reopened = Harness::with_project(
             dir.components().collect(),
             super::harness::window(super::harness::WIDTH, super::harness::HEIGHT),
             reversed,
         );
-        again.begin();
-        assert_eq!(again.tabs(), h.tabs(), "{text}");
-        let c = again.path("c.rs");
-        let caret = again.see::<crate::texts::view::Caret>(&c).unwrap().position;
-        assert_eq!(caret.line, 1, "{text}");
-        let wraps = again.see::<crate::texts::view::Text>(&c).unwrap().wraps;
-        assert_eq!(wraps, h.see::<crate::texts::view::Text>(&c).unwrap().wraps);
-        again.close_button();
-        again.settle();
-        assert_eq!(session(&again).unwrap(), text, "записанное тем же текстом");
+        reopened.begin();
+        assert_eq!(reopened.tabs(), h.tabs(), "{session_text}");
+        let file_path = reopened.path("c.rs");
+        let caret = reopened
+            .see::<crate::texts::view::Caret>(&file_path)
+            .unwrap()
+            .position;
+        assert_eq!(caret.line, 1, "{session_text}");
+        let wraps = reopened
+            .see::<crate::texts::view::Text>(&file_path)
+            .unwrap()
+            .wraps;
+        assert_eq!(
+            wraps,
+            h.see::<crate::texts::view::Text>(&file_path).unwrap().wraps
+        );
+        reopened.close_button();
+        reopened.settle();
+        assert_eq!(
+            read_session(&reopened).unwrap(),
+            session_text,
+            "записанное тем же текстом"
+        );
     }
 }
 
 #[test]
 fn place_of_a_closed_file_comes_back_when_it_is_opened() {
-    in_both_orders(PROJECT, |h| {
+    in_both_orders(PROJECT_FILES, |h| {
         h.open("c.rs", false);
         h.key("Down");
         h.key("Down");
@@ -555,33 +602,42 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
         h.close("c.rs");
         h.settle();
         h.open("c.rs", false);
-        let c = h.path("c.rs");
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
+        let file_path = h.path("c.rs");
+        let caret = h
+            .see::<crate::texts::view::Caret>(&file_path)
+            .unwrap()
+            .position;
         assert_eq!((caret.line, caret.column), (2, 8));
-        // Цель перехода важнее места.
+        // Место, к которому переходят, важнее запомненного.
         h.close("c.rs");
         h.settle();
-        let (path, at) = (c.clone(), Some((1, 0).into()));
-        let how = crate::texts::msg::OpenParams {
+        let (path, position) = (file_path.clone(), Some((1, 0).into()));
+        let params = crate::texts::msg::OpenParams {
             show: true,
             ..Default::default()
         };
-        h.exec
-            .send(crate::texts::msg::TextsMsg::Open { path, at, how });
+        h.exec.send(crate::texts::msg::TextsMsg::Open {
+            path,
+            at: position,
+            how: params,
+        });
         h.settle();
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
+        let caret = h
+            .see::<crate::texts::view::Caret>(&file_path)
+            .unwrap()
+            .position;
         assert_eq!((caret.line, caret.column), (1, 0));
     });
 }
 
-/// Окно без проекта с недавними `p2`, исчезнувшим и `p1`.
-fn welcomed(reversed: bool) -> Harness {
+/// Окно без проекта. В списке недавних `p2`, исчезнувший каталог и `p1`.
+fn window_without_project(reversed: bool) -> Harness {
     let files = [("p1/a.rs", "alpha\n"), ("p2/b.rs", "beta\n")];
     let dir = Harness::folder(&files);
-    let listed = ["p2", "нет", "p1"].map(|name| format!("{}\n", dir.join(name).display()));
-    let state = dir.with_extension("state");
-    fs::create_dir_all(&state).unwrap();
-    fs::write(state.join("recent"), listed.concat()).unwrap();
+    let recent_lines = ["p2", "нет", "p1"].map(|name| format!("{}\n", dir.join(name).display()));
+    let state_dir = dir.with_extension("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    fs::write(state_dir.join("recent"), recent_lines.concat()).unwrap();
     let window = super::harness::window(super::harness::WIDTH, 700.0);
     let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
     h.begin();
@@ -589,14 +645,14 @@ fn welcomed(reversed: bool) -> Harness {
     h
 }
 
-fn recent(h: &Harness) -> (Vec<String>, usize) {
-    let view = h.see::<crate::session::view::RecentProjects>(&()).unwrap();
-    let names = view
+fn recent_projects(h: &Harness) -> (Vec<String>, usize) {
+    let recent = h.see::<crate::session::view::RecentProjects>(&()).unwrap();
+    let names = recent
         .projects
         .iter()
         .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned());
 
-    (names.collect(), view.selected)
+    (names.collect(), recent.selected)
 }
 
 const WELCOME: crate::exec::view::AreaKey = crate::session::view::WELCOME;
@@ -604,10 +660,10 @@ const WELCOME: crate::exec::view::AreaKey = crate::session::view::WELCOME;
 #[test]
 fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
     for reversed in [false, true] {
-        let h = welcomed(reversed);
+        let h = window_without_project(reversed);
         assert!(h.visible(&WELCOME));
         assert_eq!(h.focus(), WELCOME);
-        assert_eq!(recent(&h), (vec!["p2".into(), "p1".into()], 0));
+        assert_eq!(recent_projects(&h), (vec!["p2".into(), "p1".into()], 0));
         assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == "p2"));
     }
 }
@@ -615,51 +671,51 @@ fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
 #[test]
 fn welcome_keys_pick_open_and_forget() {
     for reversed in [false, true] {
-        let mut h = welcomed(reversed);
+        let mut h = window_without_project(reversed);
         for key in ["Down", "Down", "Down"] {
             h.key(key);
         }
-        assert_eq!(recent(&h).1, 2, "упирается в последнюю");
+        assert_eq!(recent_projects(&h).1, 2, "упирается в последнюю");
         h.key("Up");
         h.key("Delete");
         h.settle();
-        assert_eq!(recent(&h), (vec!["p1".into()], 1));
-        let listed = parse(state(&h, "recent").unwrap().as_bytes());
-        assert_eq!(listed, [h.path("нет"), h.path("p1")]);
+        assert_eq!(recent_projects(&h), (vec!["p1".into()], 1));
+        let saved_projects = parse(read_state(&h, "recent").unwrap().as_bytes());
+        assert_eq!(saved_projects, [h.path("нет"), h.path("p1")]);
         h.key("Enter");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
         assert!(!h.visible(&WELCOME));
-        let listed = parse(state(&h, "recent").unwrap().as_bytes());
-        assert_eq!(listed[0], h.path("p1"));
+        let saved_projects = parse(read_state(&h, "recent").unwrap().as_bytes());
+        assert_eq!(saved_projects[0], h.path("p1"));
     }
 }
 
 #[test]
 fn held_delete_forgets_one_project() {
     for reversed in [false, true] {
-        let mut h = welcomed(reversed);
+        let mut h = window_without_project(reversed);
         h.key("Down");
         h.key("Delete");
         h.repeat("Delete");
         h.settle();
-        assert_eq!(recent(&h).0, ["p1"]);
+        assert_eq!(recent_projects(&h).0, ["p1"]);
     }
 }
 
 #[test]
 fn welcome_rows_are_pressed_and_forgotten_by_the_pointer() {
     for reversed in [false, true] {
-        let mut h = welcomed(reversed);
-        let p1 = h.label(&WELCOME, "p1");
-        h.click_at(p1, crate::exec::input::Button::Right);
+        let mut h = window_without_project(reversed);
+        let row_point = h.label(&WELCOME, "p1");
+        h.click_at(row_point, crate::exec::input::Button::Right);
         h.settle();
-        assert_eq!(recent(&h).1, 2, "правая кнопка выбирает строку");
+        assert_eq!(recent_projects(&h).1, 2, "правая кнопка выбирает строку");
         h.key("Enter");
         h.settle();
-        assert_eq!(recent(&h).0, ["p2"], "пункт меню убирает проект");
-        let p2 = h.label(&WELCOME, "p2");
-        h.click_at(p2, crate::exec::input::Button::Left);
+        assert_eq!(recent_projects(&h).0, ["p2"], "пункт меню убирает проект");
+        let row_point = h.label(&WELCOME, "p2");
+        h.click_at(row_point, crate::exec::input::Button::Left);
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
     }
@@ -668,7 +724,7 @@ fn welcome_rows_are_pressed_and_forgotten_by_the_pointer() {
 #[test]
 fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
     for reversed in [false, true] {
-        let mut h = welcomed(reversed);
+        let mut h = window_without_project(reversed);
         h.choose_folder(Some(h.path("p2")));
         h.key("Enter");
         h.settle();
@@ -689,41 +745,41 @@ fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
 #[test]
 fn second_folder_choice_waits_for_the_first() {
     for reversed in [false, true] {
-        let mut h = welcomed(reversed);
+        let mut h = window_without_project(reversed);
         h.key("Ctrl+O");
-        let indicators = |h: &Harness| {
-            let working = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
-            let choosing = working.iter().filter(|(indicator, _)| {
+        let choosing_count = |h: &Harness| {
+            let indicators = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
+            let choosing = indicators.iter().filter(|(indicator, _)| {
                 *indicator == crate::registry::WorkIndicator::ChoosingFolder
             });
 
             choosing.count()
         };
-        assert_eq!(indicators(&h), 1);
-        let first = h.run_works();
-        assert_eq!(first.len(), 1);
+        assert_eq!(choosing_count(&h), 1);
+        let finished_choices = h.run_works();
+        assert_eq!(finished_choices.len(), 1);
         h.key("Ctrl+O");
         assert!(
             h.run_works().is_empty(),
             "второго окошка, пока открыто первое, нет"
         );
-        h.finish(first);
+        h.finish(finished_choices);
         h.settle();
-        assert_eq!(indicators(&h), 0);
+        assert_eq!(choosing_count(&h), 0);
     }
 }
 
 #[test]
 fn project_menu_opens_a_recent_project_and_forgets_one() {
     for reversed in [false, true] {
-        let mut h = welcomed(reversed);
+        let mut h = window_without_project(reversed);
         h.choose_folder(Some(h.path("p1")));
         h.key("Enter");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
         h.menu_button();
         h.settle();
-        let items = |h: &Harness| {
+        let item_texts = |h: &Harness| {
             let menu = h.see::<crate::popup::view::OpenMenu>(&()).unwrap();
 
             menu.items
@@ -731,18 +787,18 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
                 .map(|item| item.text.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(items(&h).first().map(String::as_str), Some("p2"));
-        assert_eq!(items(&h).len(), 2);
+        assert_eq!(item_texts(&h).first().map(String::as_str), Some("p2"));
+        assert_eq!(item_texts(&h).len(), 2);
         h.key("Enter");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
         h.menu_button();
         h.settle();
-        assert_eq!(items(&h).first().map(String::as_str), Some("p1"));
+        assert_eq!(item_texts(&h).first().map(String::as_str), Some("p1"));
         h.key("Delete");
         h.settle();
-        assert_eq!(items(&h).len(), 1, "меню - с новыми строками");
-        assert_eq!(recent(&h).0, ["p2"]);
+        assert_eq!(item_texts(&h).len(), 1, "меню - с новыми строками");
+        assert_eq!(recent_projects(&h).0, ["p2"]);
         h.key("Esc");
         h.menu_button();
         h.settle();
@@ -755,24 +811,24 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
 #[test]
 fn welcome_survives_its_panics() {
     use crate::exec::ComponentCall;
-    for at in [
+    for call in [
         ComponentCall::Input,
         ComponentCall::HitTest,
         ComponentCall::Paint,
         ComponentCall::ComputeView,
     ] {
         for reversed in [false, true] {
-            let mut h = welcomed(reversed);
+            let mut h = window_without_project(reversed);
             h.key("Down");
-            h.panic_at(ComponentId::Session, at, 0);
-            let p1 = h.label(&WELCOME, "p1");
-            h.exec.move_pointer(p1);
+            h.panic_at(ComponentId::Session, call, 0);
+            let row_point = h.label(&WELCOME, "p1");
+            h.exec.move_pointer(row_point);
             h.key("Down");
             h.settle();
             h.assert_panicked();
             h.check();
-            assert!(h.visible(&WELCOME), "{at:?}");
-            assert_eq!(recent(&h).0, ["p2", "p1"], "{at:?}");
+            assert!(h.visible(&WELCOME), "{call:?}");
+            assert_eq!(recent_projects(&h).0, ["p2", "p1"], "{call:?}");
             h.key("Down");
             h.key("Enter");
             h.settle();
@@ -787,7 +843,7 @@ fn welcome_survives_its_panics() {
 #[test]
 fn rescued_stays_when_the_write_fails() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.key("Enter");
         h.settle();
         h.no_writes(true);
@@ -804,28 +860,28 @@ fn rescued_stays_when_the_write_fails() {
 #[test]
 fn session_is_not_written_over_before_it_is_read() {
     for reversed in [false, true] {
-        let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
-        let mut h = Harness::not_started(PROJECT, reversed);
+        let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+        let mut h = Harness::not_started(PROJECT_FILES, reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
-        let file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let text = text.replace("<проект>", root.to_str().unwrap());
-        fs::write(&file, &text).unwrap();
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let session_text = session_text.replace("<проект>", root.to_str().unwrap());
+        fs::write(&session_file, &session_text).unwrap();
         h.exec.start();
         h.key("Right");
         h.advance_clock(Duration::from_secs(3));
         h.exec.wake();
-        // Чтение ещё не исполнено, а срок записи пришёл: пишется только окно.
-        let works = h.run_works();
-        h.finish(works);
+        // Сеанс ещё не прочитан, а срок записи уже пришёл: записывается только размер окна.
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         h.settle();
-        assert!(fs::read_to_string(&file).unwrap().contains("tab "));
+        assert!(fs::read_to_string(&session_file).unwrap().contains("tab "));
     }
 }
 
 #[test]
 fn places_survive_a_panic_of_the_session() {
-    in_both_orders(PROJECT, |h| {
+    in_both_orders(PROJECT_FILES, |h| {
         h.open("c.rs", false);
         h.key("Down");
         h.close("c.rs");
@@ -833,52 +889,59 @@ fn places_survive_a_panic_of_the_session() {
         h.exec.panic_component(ComponentId::Session);
         h.settle();
         h.open("c.rs", false);
-        let c = h.path("c.rs");
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
+        let file_path = h.path("c.rs");
+        let caret = h
+            .see::<crate::texts::view::Caret>(&file_path)
+            .unwrap()
+            .position;
         assert_eq!(caret.line, 1);
     });
 }
 
-/// Аварийная копия после записи файла: забывание прежней копии, которое эта запись поставила
-/// в очередь работ записи, не стирает копию, сделанную позже.
+/// После записи файла его прежняя аварийная копия должна быть забыта, и эта работа ждёт в очереди.
+/// Копия, сделанная тем временем, при этом не стирается.
 #[test]
 fn rescue_after_a_save_outlives_the_forget_of_that_save() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
-        // Запись исполнена и доставлена; забывание аварийной копии ещё в очереди работ.
-        let works = h.run_works();
-        h.finish(works);
+        // Файл записан, а работа, которая забудет аварийную копию, ещё в очереди.
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         assert!(!h.dirty("a.rs"));
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
         h.key("x");
-        let text = h.text("a.rs");
+        let edited_text = h.text("a.rs");
         for _ in 0..3 {
             h.exec.handle_internal_panic();
         }
         assert!(h.exec.has_crashed());
-        assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()), "спасено");
+        assert_eq!(
+            h.rescued("a.rs").as_deref(),
+            Some(edited_text.as_str()),
+            "спасено"
+        );
         h.settle();
         assert!(h.exec.should_close());
         assert_eq!(
             h.rescued("a.rs").as_deref(),
-            Some(text.as_str()),
+            Some(edited_text.as_str()),
             "и не забыто"
         );
     }
 }
 
-/// Аварийная копия после ответа "Отбросить": забывание отброшенного не стирает правки,
-/// попавшие в аварийную копию позже.
+/// После ответа "Отбросить" забыта только отброшенная аварийная копия, а правки, спасённые позже,
+/// остаются.
 #[test]
 fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.settle();
-        rescue(h, "b.rs", "правка\n");
+        write_rescue(h, "b.rs", "правка\n");
         let root = h.see::<Project>(&()).unwrap().clone();
         let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
             &h.state_file("recovery").join(session_name(&root)),
@@ -901,12 +964,12 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
     });
 }
 
-/// Вопрос об аварийной копии отменён сбросом окошка, файл правлен с диска и записан: копию не
-/// восстанавливали, запись её не содержит.
+/// Вопрос об аварийной копии закрыт сбросом `Popup`, и файл правят с того, что на диске. Запись
+/// такого текста копию не забывает: в нём нет её правок.
 #[test]
 fn rescue_not_restored_outlives_a_write_of_the_file() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!(h.title(), None);
@@ -920,8 +983,8 @@ fn rescue_not_restored_outlives_a_write_of_the_file() {
     }
 }
 
-/// Под вопросом о смене проекта сочетания не правят текст: правки, о которых не спросили, под
-/// ним не появляются.
+/// Пока на экране вопрос о смене проекта, сочетания клавиш не правят текст, иначе появились бы
+/// правки, о которых не спросили.
 #[test]
 fn shortcuts_under_the_leave_question_do_not_edit() {
     in_both_orders(FILES, |h| {
@@ -934,9 +997,9 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
         h.settle();
         assert!(!h.dirty("b.rs"));
         h.copy_from_outside("вставка ");
-        h.exec.send(SessionMsg::Open(other(h)));
+        h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
-        for combo in [
+        for shortcut in [
             "Ctrl+V",
             "Ctrl+X",
             "Ctrl+D",
@@ -944,10 +1007,10 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
             "Alt+Up",
             "Ctrl+Shift+K",
         ] {
-            h.key(combo);
+            h.key(shortcut);
             h.settle();
-            assert!(h.title().is_some(), "{combo}: вопрос о правках стоит");
-            assert_eq!(h.text("b.rs"), "beta\n", "{combo}");
+            assert!(h.title().is_some(), "{shortcut}: вопрос о правках стоит");
+            assert_eq!(h.text("b.rs"), "beta\n", "{shortcut}");
         }
         h.key("Esc");
         h.settle();
@@ -956,13 +1019,14 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
     });
 }
 
-/// Правки файла, открытого без проекта, из аварийной копии предлагаются в окне без проекта.
+/// Правки файла, открытого без проекта, предлагаются из аварийной копии в следующем окне без
+/// проекта.
 #[test]
 fn rescue_without_a_project_is_asked_about_again() {
     for reversed in [false, true] {
         let dir = Harness::folder(FILES);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let open = |h: &mut Harness| {
+        let open_file = |h: &mut Harness| {
             h.exec.send(crate::texts::msg::TextsMsg::Open {
                 path: h.path("a.rs"),
                 at: None,
@@ -975,7 +1039,7 @@ fn rescue_without_a_project_is_asked_about_again() {
         };
         let mut h = Harness::with_root(dir.clone(), std::path::PathBuf::new(), window, reversed);
         h.begin();
-        open(&mut h);
+        open_file(&mut h);
         h.key("x");
         for _ in 0..3 {
             h.exec.handle_internal_panic();
@@ -983,25 +1047,25 @@ fn rescue_without_a_project_is_asked_about_again() {
         h.settle();
         assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
-        let mut again = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
-        again.begin();
-        assert!(again.title().is_some(), "вопрос о спасённом");
+        let mut reopened = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
+        reopened.begin();
+        assert!(reopened.title().is_some(), "вопрос о спасённом");
     }
 }
 
-/// Аварийная копия окна без проекта восстанавливается на стартовом экране и забывается записью;
+/// Аварийная копия окна без проекта восстанавливается в таком же окне и забывается после записи, а
 /// в окне проекта о ней не спрашивают.
 #[test]
 fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
     for reversed in [false, true] {
         let dir = Harness::folder(FILES);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let mut project = Harness::with_project(dir.clone(), window, reversed);
-        let lost = project.path("a.rs");
-        let loose = project.state_file("recovery").join("no-project");
-        rescue_files::write(&loose, &lost, "правка\n").unwrap();
-        project.begin();
-        assert_eq!(project.title(), None, "у проекта - не его спасённое");
+        let mut project_window = Harness::with_project(dir.clone(), window, reversed);
+        let file_path = project_window.path("a.rs");
+        let rescue_dir = project_window.state_file("recovery").join("no-project");
+        rescue_files::write(&rescue_dir, &file_path, "правка\n").unwrap();
+        project_window.begin();
+        assert_eq!(project_window.title(), None, "у проекта - не его спасённое");
         let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
         h.begin();
         assert!(h.title().is_some(), "вопрос о спасённом");
@@ -1016,23 +1080,27 @@ fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
     }
 }
 
-/// Паника `Session` в любом месте восстановления прочитанного сеанса: вкладки прошлого сеанса либо
-/// открыты, либо остались в его файле - запись по сроку не затирает их пустым сеансом.
+/// `Session` запаниковал в любом месте, пока восстанавливал сеанс: вкладки либо открыты, либо
+/// остались в файле сеанса, и запись по сроку не заменяет их пустым сеансом.
 #[test]
 fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
     use crate::exec::{
         ComponentCall,
         panic_injection::{self, InjectedPanic},
     };
-    let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
     for reversed in [false, true] {
         for call in 0..6 {
             for step in 0..12 {
-                let mut h = Harness::not_started(PROJECT, reversed);
+                let mut h = Harness::not_started(PROJECT_FILES, reversed);
                 let root = h.see::<Project>(&()).unwrap().clone();
-                let file = h.state_file("sessions").join(session_name(&root));
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
+                let session_file = h.state_file("sessions").join(session_name(&root));
+                fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+                fs::write(
+                    &session_file,
+                    session_text.replace("<проект>", root.to_str().unwrap()),
+                )
+                .unwrap();
                 panic_injection::inject(Some(InjectedPanic {
                     component: ComponentId::Session,
                     method: ComponentCall::Handle,
@@ -1041,40 +1109,44 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
                     times: 1,
                 }));
                 h.begin();
-                let blown = panic_injection::pending().is_none();
+                let has_panicked = panic_injection::pending().is_none();
                 panic_injection::inject(None);
                 h.key("F9");
-                due(&mut h);
-                let open = h.tabs().contains("a.rs");
-                let kept = fs::read_to_string(&file).unwrap().contains("tab ");
+                pass_save_deadline(&mut h);
+                let is_open = h.tabs().contains("a.rs");
+                let is_saved = fs::read_to_string(&session_file).unwrap().contains("tab ");
                 assert!(
-                    open || kept,
-                    "вызов {call}, шаг {step}, паника {blown}: {} / {}",
+                    is_open || is_saved,
+                    "вызов {call}, шаг {step}, паника {has_panicked}: {} / {}",
                     h.tabs(),
-                    fs::read_to_string(&file).unwrap()
+                    fs::read_to_string(&session_file).unwrap()
                 );
             }
         }
     }
 }
 
-/// Паника `Session` в любом месте восстановления прочитанного сеанса или до неё: сеанс читается снова,
-/// его вкладки открыты.
+/// `Session` запаниковал в любом месте, пока восстанавливал сеанс, или до этого: сеанс читается
+/// снова, и его вкладки открыты.
 #[test]
 fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
     use crate::exec::{
         ComponentCall,
         panic_injection::{self, InjectedPanic},
     };
-    let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
     for reversed in [false, true] {
         for call in 0..6 {
             for step in 0..12 {
-                let mut h = Harness::not_started(PROJECT, reversed);
+                let mut h = Harness::not_started(PROJECT_FILES, reversed);
                 let root = h.see::<Project>(&()).unwrap().clone();
-                let file = h.state_file("sessions").join(session_name(&root));
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
+                let session_file = h.state_file("sessions").join(session_name(&root));
+                fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+                fs::write(
+                    &session_file,
+                    session_text.replace("<проект>", root.to_str().unwrap()),
+                )
+                .unwrap();
                 panic_injection::inject(Some(InjectedPanic {
                     component: ComponentId::Session,
                     method: ComponentCall::Handle,
@@ -1095,8 +1167,8 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
     }
 }
 
-/// Второе окно того же проекта записывает файл, для которого первое сделало аварийную копию:
-/// копия первого не забыта, пока о ней не спросили.
+/// Второе окно того же проекта записывает файл, для которого первое оставило аварийную копию: копия
+/// остаётся, пока о ней не спросили.
 #[test]
 fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
     for reversed in [false, true] {
@@ -1124,7 +1196,7 @@ fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
     }
 }
 
-/// Туда и сразу обратно: сеанс проекта читается после того, как записан при уходе из него.
+/// Из проекта ушли и сразу вернулись: его сеанс читается после того, как записан при уходе.
 #[test]
 fn project_left_and_reopened_at_once_reads_its_saved_session() {
     for reversed in [false, true] {
@@ -1132,7 +1204,7 @@ fn project_left_and_reopened_at_once_reads_its_saved_session() {
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.settle();
-        h.exec.send(SessionMsg::Open(other(&h)));
+        h.exec.send(SessionMsg::Open(create_other_project(&h)));
         h.exec.send(SessionMsg::Open(root.clone()));
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
@@ -1140,8 +1212,8 @@ fn project_left_and_reopened_at_once_reads_its_saved_session() {
     }
 }
 
-/// Паника `Session` в любом месте записи по сроку: записанным не считается то, что не ушло в
-/// очередь работ записи, - сеанс с открытой вкладкой записан на выходе.
+/// `Session` запаниковал в любом месте записи по сроку: сеанс, который не попал в очередь работ, не
+/// считается записанным и записывается при выходе.
 #[test]
 fn panic_while_the_session_is_saved_does_not_count_it_written() {
     use crate::exec::{
@@ -1162,24 +1234,24 @@ fn panic_while_the_session_is_saved_does_not_count_it_written() {
                 checkpoint: step,
                 times: 1,
             }));
-            due(&mut h);
-            let blown = panic_injection::pending().is_none();
+            pass_save_deadline(&mut h);
+            let has_panicked = panic_injection::pending().is_none();
             panic_injection::inject(None);
             h.close_button();
             h.settle();
             assert!(h.exec.should_close());
-            let a = h.path("a.rs").display().to_string();
-            let kept = session_of(&h, &root).unwrap_or_default();
+            let file_path = h.path("a.rs").display().to_string();
+            let saved_session = read_session_of(&h, &root).unwrap_or_default();
             assert!(
-                kept.contains(&format!("tab {a}\n")),
-                "шаг {step}, паника {blown}: {kept:?}"
+                saved_session.contains(&format!("tab {file_path}\n")),
+                "шаг {step}, паника {has_panicked}: {saved_session:?}"
             );
         }
     }
 }
 
-/// Паника `Session` в любом месте записи по сроку: не ушедшая запись повторяется по следующему
-/// сроку, без выхода и новых действий.
+/// `Session` запаниковал в любом месте записи по сроку: запись, не попавшая в очередь, повторяется
+/// на следующем сроке без выхода и новых действий.
 #[test]
 fn panic_while_the_session_is_saved_writes_it_on_the_next_deadline() {
     use crate::exec::{
@@ -1199,33 +1271,36 @@ fn panic_while_the_session_is_saved_writes_it_on_the_next_deadline() {
                 checkpoint: step,
                 times: 1,
             }));
-            due(&mut h);
+            pass_save_deadline(&mut h);
             panic_injection::inject(None);
-            due(&mut h);
-            let a = h.path("a.rs").display().to_string();
-            let kept = session(&h).unwrap_or_default();
-            assert!(kept.contains(&format!("tab {a}\n")), "шаг {step}: {kept:?}");
+            pass_save_deadline(&mut h);
+            let file_path = h.path("a.rs").display().to_string();
+            let saved_session = read_session(&h).unwrap_or_default();
+            assert!(
+                saved_session.contains(&format!("tab {file_path}\n")),
+                "шаг {step}: {saved_session:?}"
+            );
         }
     }
 }
 
-/// Поиск аварийных копий прежнего проекта кончился после смены: в новом о них не спрашивают.
+/// Аварийные копии прежнего проекта найдены уже после смены: в новом проекте о них не спрашивают.
 #[test]
 fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
     in_both_orders(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
-        rescue(h, "a.rs", "правка\n");
-        let found = rescue_files::read(&h.state_file("recovery").join(session_name(&root)));
-        h.exec.send(SessionMsg::Open(other(h)));
+        write_rescue(h, "a.rs", "правка\n");
+        let rescued_files = rescue_files::read(&h.state_file("recovery").join(session_name(&root)));
+        h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
-        let answer = crate::exec::work::Answer::Fresh(found);
+        let answer = crate::exec::work::Answer::Fresh(rescued_files);
         h.exec.send(SessionMsg::Rescued { root, answer });
         h.settle();
         assert_eq!(h.title(), None);
     });
 }
 
-/// Записан один восстановленный файл: забыта аварийная копия только его.
+/// Записан один из двух восстановленных файлов: забыта только его аварийная копия.
 #[test]
 fn write_of_one_restored_file_keeps_the_rescue_of_another() {
     for reversed in [false, true] {
@@ -1246,34 +1321,35 @@ fn write_of_one_restored_file_keeps_the_rescue_of_another() {
     }
 }
 
-/// Текст правлен, пока шла запись: записанное его не содержит, аварийная копия остаётся.
+/// Текст правили во время записи: в записанном этих правок нет, поэтому аварийная копия остаётся.
 #[test]
 fn rescue_stays_when_the_text_is_edited_during_its_write() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
-        let works = h.run_works();
+        let finished_works = h.run_works();
         h.key("x");
-        h.finish(works);
+        h.finish(finished_works);
         h.settle();
         assert!(h.dirty("a.rs"));
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
     }
 }
 
-/// Восстановленный текст правлен и записан, в том числе после паники `Session`: аварийная копия
-/// забыта, хоть записанное с ней и не совпадает.
+/// Восстановленный текст правили и записали: аварийная копия забыта, хотя записанное от неё
+/// отличается, даже если перед этим паниковал `Session`.
 #[test]
 fn restored_rescue_edited_before_its_write_is_forgotten() {
     for reversed in [false, true] {
-        for fall in [false, true] {
-            let mut h = rescued(reversed);
+        for has_panic in [false, true] {
+            let mut h = window_with_rescue(reversed);
             h.key("Enter");
             h.settle();
-            // Паника переписывает аварийную копию нынешним текстом: правка - после неё.
-            if fall {
+            // При панике аварийная копия переписывается нынешним текстом, поэтому правка сделана
+            // после неё.
+            if has_panic {
                 h.exec.panic_component(ComponentId::Session);
                 h.settle();
             }
@@ -1281,32 +1357,32 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             h.key("Ctrl+S");
             h.settle();
             assert_eq!(h.on_disk("a.rs"), "xправка\n");
-            assert_eq!(h.rescued("a.rs"), None, "паника {fall}");
+            assert_eq!(h.rescued("a.rs"), None, "паника {has_panic}");
         }
     }
 }
 
-/// Текст правлен, пока шла запись, и попал в аварийную копию при панике до её итога:
-/// копия с правкой остаётся.
+/// Текст правили во время записи, и паника до её итога сохранила эту правку в аварийной копии:
+/// копия остаётся.
 #[test]
 fn rescue_of_the_edit_made_during_the_write_stays() {
     for reversed in [false, true] {
-        let mut h = rescued(reversed);
+        let mut h = window_with_rescue(reversed);
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
-        let works = h.run_works();
+        let finished_works = h.run_works();
         h.key("x");
-        let text = h.text("a.rs");
+        let edited_text = h.text("a.rs");
         h.exec.handle_internal_panic();
-        h.finish(works);
+        h.finish(finished_works);
         h.settle();
         assert!(h.dirty("a.rs"));
-        assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some(edited_text.as_str()));
     }
 }
 
-/// Сеанс раздаётся один раз: повторный ответ чтения его вкладок не открывает.
+/// Сеанс восстанавливается один раз: вкладки из повторного ответа не открываются.
 #[test]
 fn second_answer_of_the_session_read_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -1322,26 +1398,26 @@ fn second_answer_of_the_session_read_is_dropped() {
     });
 }
 
-/// Спрятанная панель файлов, доля двух панелей и кодировка текста - в записанном сеансе.
+/// В сеанс записаны спрятанная панель файлов, доля двух панелей и кодировка текста.
 #[test]
 fn hidden_panel_share_and_encoding_are_written() {
     for reversed in [false, true] {
-        let text = "tab <проект>/a.rs\nside <проект>/b.rs\nshown <проект>/a.rs\n\
+        let session_text = "tab <проект>/a.rs\nside <проект>/b.rs\nshown <проект>/a.rs\n\
                     other <проект>/b.rs\nshare 0.3\nencoding windows-1251 <проект>/a.rs\n";
-        let mut h = resumed(PROJECT, text, reversed);
+        let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
         h.settle();
         h.key("Alt+1");
         h.key("Alt+1");
         h.settle();
         assert_eq!(h.see::<crate::layout::view::Split>(&()).unwrap().panel, 0.0);
-        due(&mut h);
-        let kept = session(&h).unwrap();
-        let a = h.path("a.rs").display().to_string();
-        assert!(kept.contains("\nhidden\n"), "{kept}");
-        assert!(kept.contains("\nshare 0.3\n"), "{kept}");
+        pass_save_deadline(&mut h);
+        let saved_session = read_session(&h).unwrap();
+        let file_path = h.path("a.rs").display().to_string();
+        assert!(saved_session.contains("\nhidden\n"), "{saved_session}");
+        assert!(saved_session.contains("\nshare 0.3\n"), "{saved_session}");
         assert!(
-            kept.contains(&format!("\nencoding windows-1251 {a}\n")),
-            "{kept}"
+            saved_session.contains(&format!("\nencoding windows-1251 {file_path}\n")),
+            "{saved_session}"
         );
     }
 }

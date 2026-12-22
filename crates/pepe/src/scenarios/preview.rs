@@ -1,5 +1,5 @@
-//! Предпросмотр справа: Markdown, таблица, SVG; разбор по ревизии, выделение и копия, ссылки,
-//! картинки, масштаб SVG, доля места.
+//! Сценарии предпросмотра справа от текста (Markdown, таблица, SVG): разбор после правок, выделение
+//! и копирование, ссылки, картинки, масштаб SVG и граница, которой меняют ширину.
 
 use pepe_lib::viewers::preview::MAX_PREVIEW_SIZE;
 use pepe_ui::{
@@ -39,18 +39,18 @@ fn area(h: &Harness, name: &str) -> AreaKey {
     preview_area(h.path(name))
 }
 
-fn aside(h: &Harness) -> Option<PreviewPaneView> {
+fn preview_view(h: &Harness) -> Option<PreviewPaneView> {
     h.see::<PreviewPane>(&()).cloned().flatten()
 }
 
-fn place(h: &Harness, area: &AreaKey) -> Rect {
+fn area_place(h: &Harness, area: &AreaKey) -> Rect {
     let views = h.exec.views();
 
     views.place(area).map_or(Rect::default(), |(_, it)| it.rect)
 }
 
 /// Подписи, нарисованные в предпросмотре.
-fn words(h: &Harness, name: &str) -> Vec<String> {
+fn preview_texts(h: &Harness, name: &str) -> Vec<String> {
     h.rows(&area(h, name))
         .into_iter()
         .map(|(_, text)| text)
@@ -58,15 +58,15 @@ fn words(h: &Harness, name: &str) -> Vec<String> {
 }
 
 /// Примитивы предпросмотра.
-fn items(h: &Harness, name: &str) -> Vec<Item> {
+fn preview_items(h: &Harness, name: &str) -> Vec<Item> {
     let area = area(h, name);
     let list = h.exec.drawn(&area).next().cloned().unwrap_or_default();
 
     list.items().to_vec()
 }
 
-/// Точка у левого (`x` = 0) или правого (1) края подписи `text` предпросмотра.
-fn at(h: &Harness, name: &str, text: &str, x: f64) -> Point {
+/// Точка на подписи `text` предпросмотра: `ratio` 0 - левый край, 1 - правый.
+fn label_point(h: &Harness, name: &str, text: &str, ratio: f64) -> Point {
     let rows = h.rows(&area(h, name));
     let (rect, _) = rows
         .iter()
@@ -74,53 +74,57 @@ fn at(h: &Harness, name: &str, text: &str, x: f64) -> Point {
         .unwrap_or_else(|| panic!("{text}: {rows:?}"));
 
     Point {
-        x: rect.x + 1.0 + (rect.width - 2.0) * x,
+        x: rect.x + 1.0 + (rect.width - 2.0) * ratio,
         y: rect.y + rect.height / 2.0,
     }
 }
 
-/// Markdown разобран и нарисован справа от текста, место текста уже; Ctrl+Shift+V прячет и
-/// возвращает его.
+/// Разобранный Markdown нарисован справа от текста, и текст из-за этого уже. Ctrl+Shift+V прячет
+/// предпросмотр и показывает снова.
 #[test]
 fn markdown_stands_right_of_the_text_and_toggles() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let text = place_of_text(h, "a.md");
+        let narrow_text = text_place(h, "a.md");
         assert!(h.visible(&area(h, "a.md")));
-        let preview = drawn(h);
-        assert_eq!(preview.x, text.x + text.width, "справа вплотную");
-        assert!(words(h, "a.md").contains(&"Заголовок".to_owned()));
+        let pane_rect = pane_rect(h);
+        assert_eq!(
+            pane_rect.x,
+            narrow_text.x + narrow_text.width,
+            "справа вплотную"
+        );
+        assert!(preview_texts(h, "a.md").contains(&"Заголовок".to_owned()));
         h.key("Ctrl+Shift+V");
-        assert_eq!(aside(h), None);
+        assert_eq!(preview_view(h), None);
         assert!(!h.visible(&area(h, "a.md")));
-        let wide = place_of_text(h, "a.md");
-        assert_eq!(wide.width, text.width + preview.width);
+        let wide_text = text_place(h, "a.md");
+        assert_eq!(wide_text.width, narrow_text.width + pane_rect.width);
         h.key("Ctrl+Shift+V");
         assert!(h.visible(&area(h, "a.md")));
     });
 }
 
-fn place_of_text(h: &Harness, name: &str) -> Rect {
-    let text = h.text_area(name);
-    let id = PlaceId {
-        area: text,
+fn text_place(h: &Harness, name: &str) -> Rect {
+    let text_area = h.text_area(name);
+    let place_id = PlaceId {
+        area: text_area,
         parent: EDITOR,
     };
 
-    h.see::<Place>(&id).unwrap().rect
+    h.see::<Place>(&place_id).unwrap().rect
 }
 
-/// Предпросмотр - только у Markdown, таблицы и SVG, только в активной панели и не под окошком
-/// поиска по проекту.
+/// Предпросмотр есть только у Markdown, таблицы и SVG и только в активной панели. Окошко поиска по
+/// проекту его закрывает.
 #[test]
 fn preview_is_for_the_shown_text_of_the_active_pane_only() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        assert_eq!(aside(h), None);
+        assert_eq!(preview_view(h), None);
         h.open("a.md", false);
-        assert_eq!(aside(h).map(|it| it.is_separate_pane), Some(false));
+        assert_eq!(preview_view(h).map(|it| it.is_separate_pane), Some(false));
         h.open("a.rs", true);
-        assert_eq!(aside(h), None, "активна другая панель");
+        assert_eq!(preview_view(h), None, "активна другая панель");
         assert!(!h.visible(&area(h, "a.md")));
         h.key("Ctrl+1");
         assert!(h.visible(&area(h, "a.md")));
@@ -128,29 +132,30 @@ fn preview_is_for_the_shown_text_of_the_active_pane_only() {
         assert!(h.visible(&area(h, "a.svg")));
         assert!(!h.visible(&area(h, "a.md")), "место - только у показанного");
         h.key("Ctrl+Shift+F");
-        assert_eq!(aside(h), None, "окошко поиска по проекту");
+        assert_eq!(preview_view(h), None, "окошко поиска по проекту");
     });
 }
 
-/// Правка во время разбора: ответ о прежней ревизии показан, за ним разбирается последняя.
+/// Пока шёл разбор, текст правили: показан итог для прежней ревизии, затем разбирается последняя.
 #[test]
 fn parse_follows_the_text_typed_while_it_ran() {
     in_both_orders(&[("a.md", "текст\n")], |h| {
         h.open("a.md", false);
         h.key("а");
-        let ran = h.run_works();
+        let finished_parses = h.run_works();
         h.key("б");
-        h.finish(ran);
+        h.finish(finished_parses);
         h.settle();
         assert!(
-            words(h, "a.md").contains(&"абтекст".to_owned()),
+            preview_texts(h, "a.md").contains(&"абтекст".to_owned()),
             "{:?}",
-            words(h, "a.md")
+            preview_texts(h, "a.md")
         );
     });
 }
 
-/// Разбор, пришедший после закрытия вкладки, отброшен; вновь открытый файл разбирается заново.
+/// Итог разбора, пришедший после закрытия вкладки, отброшен, а вновь открытый файл разбирается
+/// заново.
 #[test]
 fn parse_of_a_closed_text_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -163,83 +168,87 @@ fn parse_of_a_closed_text_is_dropped() {
         h.settle();
         h.open("a.md", false);
         h.key("х");
-        let ran = h.run_works();
+        let finished_parses = h.run_works();
         h.key("Ctrl+Z");
         h.key("Ctrl+W");
-        h.finish(ran);
+        h.finish(finished_parses);
         h.settle();
-        assert_eq!(aside(h), None);
+        assert_eq!(preview_view(h), None);
         assert!(!h.visible(&area(h, "a.md")));
         h.open("a.md", false);
-        assert!(words(h, "a.md").contains(&"Заголовок".to_owned()));
+        assert!(preview_texts(h, "a.md").contains(&"Заголовок".to_owned()));
     });
 }
 
-/// Крупный файл не разбирается: на месте предпросмотра - надпись.
+/// Слишком большой файл не разбирается: на месте предпросмотра показано сообщение об этом.
 #[test]
 fn large_file_says_it_is_too_large() {
-    let big = "строка\n".repeat(MAX_PREVIEW_SIZE / "строка\n".len() + 1);
-    in_both_orders(&[("a.md", &big)], |h| {
+    let large_text = "строка\n".repeat(MAX_PREVIEW_SIZE / "строка\n".len() + 1);
+    in_both_orders(&[("a.md", &large_text)], |h| {
         h.open("a.md", false);
-        let note = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
-        let shown = words(h, "a.md");
+        let message = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
+        let texts = preview_texts(h, "a.md");
         assert!(
-            !shown.is_empty() && shown.iter().all(|it| note.contains(it.trim())),
-            "{shown:?}"
+            !texts.is_empty() && texts.iter().all(|it| message.contains(it.trim())),
+            "{texts:?}"
         );
     });
 }
 
-/// Выделение мышью от заголовка до конца, Ctrl+C копирует видимый текст; двойное нажатие -
+/// Ctrl+C копирует видимый текст, выделенный мышью от заголовка до конца. Двойное нажатие выделяет
 /// слово, тройное - абзац.
 #[test]
 fn drag_selects_and_ctrl_c_copies_the_shown_text() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let from = at(h, "a.md", "Заголовок", 0.0);
-        let to = at(h, "a.md", "пункт", 1.0);
-        h.exec.press(from, Button::Left);
-        h.exec.move_pointer(to);
-        h.exec.release(to, Button::Left);
+        let drag_start = label_point(h, "a.md", "Заголовок", 0.0);
+        let drag_end = label_point(h, "a.md", "пункт", 1.0);
+        h.exec.press(drag_start, Button::Left);
+        h.exec.move_pointer(drag_end);
+        h.exec.release(drag_end, Button::Left);
         h.settle();
         assert_eq!(h.focus(), area(h, "a.md"));
         h.key("Ctrl+C");
-        let all = "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт";
-        assert_eq!(h.copied().as_deref(), Some(all));
-        let word = at(h, "a.md", " и словом.", 0.6);
-        h.click_times(word, Button::Left, 2);
+        let whole_text = "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт";
+        assert_eq!(h.copied().as_deref(), Some(whole_text));
+        let word_point = label_point(h, "a.md", " и словом.", 0.6);
+        h.click_times(word_point, Button::Left, 2);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
         h.advance_and_wake(DOUBLE_CLICK_TIME);
-        h.click_times(word, Button::Left, 3);
+        h.click_times(word_point, Button::Left, 3);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
-        // Одиночное нажатие - пустое выделение: копировать нечего.
-        h.click_at(word, Button::Left);
+        // Одиночное нажатие оставляет пустое выделение: копировать нечего.
+        h.click_at(word_point, Button::Left);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
     });
 }
 
-/// Ctrl+C - того, у кого фокус: предпросмотра, текста, дерева; выделение невыбранного
-/// предпросмотра его не берёт.
+/// Ctrl+C копирует из того, у кого фокус: из предпросмотра, текста или дерева. Выделение в
+/// предпросмотре без фокуса на копирование не влияет.
 #[test]
 fn ctrl_c_copies_what_has_the_keys() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let word = at(h, "a.md", " и словом.", 0.6);
-        h.click_times(word, Button::Left, 2);
+        let word_point = label_point(h, "a.md", " и словом.", 0.6);
+        h.click_times(word_point, Button::Left, 2);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
         h.click(&h.text_area("a.md"), 0, 1);
-        assert_eq!(selected(h, "a.md"), None, "клавиши ушли - выделение снято");
+        assert_eq!(
+            selection_top(h, "a.md"),
+            None,
+            "клавиши ушли - выделение снято"
+        );
         h.key("Ctrl+C");
-        assert_eq!(line(h), "# Заголовок", "клавиши у текста");
-        h.click_times(word, Button::Left, 2);
+        assert_eq!(copied_line(h), "# Заголовок", "клавиши у текста");
+        h.click_times(word_point, Button::Left, 2);
         h.key("Alt+1");
         h.key("Ctrl+C");
-        assert_eq!(line(h), "# Заголовок", "дерево свой файл не кладёт");
-        assert!(selected(h, "a.md").is_some(), "выделение держится");
+        assert_eq!(copied_line(h), "# Заголовок", "дерево свой файл не кладёт");
+        assert!(selection_top(h, "a.md").is_some(), "выделение держится");
         h.key("Esc");
         assert_eq!(h.focus(), area(h, "a.md"), "клавиши снова у предпросмотра");
         h.key("Ctrl+C");
@@ -251,18 +260,18 @@ fn ctrl_c_copies_what_has_the_keys() {
     });
 }
 
-/// Фокус у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса: выделение в
-/// предпросмотре фокус у редактора не берёт; у дерева - приглушённая.
+/// Пока фокус у предпросмотра рядом с текстом, черта показанной вкладки остаётся цвета фокуса,
+/// будто он у редактора. Когда фокус у дерева, черта приглушённая.
 #[test]
 fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let hovered = |h: &Harness| {
+        let tab_line_colors = |h: &Harness| {
             let theme = h.exec.views().style().theme;
-            let strip = crate::panes::view::tab_bar_area(false);
+            let tab_bar = crate::panes::view::tab_bar_area(false);
             let fills: Vec<u32> = h
                 .exec
-                .drawn(&strip)
+                .drawn(&tab_bar)
                 .flat_map(|it| it.items().to_vec())
                 .filter_map(|it| match it {
                     Item::Fill { color, .. } => Some(color),
@@ -271,26 +280,27 @@ fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
                 .collect();
             (fills.contains(&theme.accent), fills.contains(&theme.dim))
         };
-        assert_eq!(hovered(h), (true, false), "клавиши у текста");
-        let word = at(h, "a.md", " и словом.", 0.6);
-        h.click_times(word, Button::Left, 2);
+        assert_eq!(tab_line_colors(h), (true, false), "клавиши у текста");
+        let word_point = label_point(h, "a.md", " и словом.", 0.6);
+        h.click_times(word_point, Button::Left, 2);
         assert_eq!(h.focus(), area(h, "a.md"));
-        assert_eq!(hovered(h), (true, false), "клавиши у предпросмотра");
+        assert_eq!(tab_line_colors(h), (true, false), "клавиши у предпросмотра");
         h.key("Alt+1");
-        assert_eq!(hovered(h), (false, true), "клавиши у дерева");
+        assert_eq!(tab_line_colors(h), (false, true), "клавиши у дерева");
     });
 }
 
-/// Выделение - место в тексте документа, не точка: прокрутка текста его не сдвигает.
+/// Выделение хранит место в тексте документа, а не точку окна, поэтому прокрутка текста его не
+/// сдвигает.
 #[test]
 fn selection_stays_while_the_text_scrolls() {
-    let long = format!("{MD}{}", "\nабзац\n".repeat(80));
-    in_both_orders(&[("a.md", &long)], |h| {
+    let long_text = format!("{MD}{}", "\nабзац\n".repeat(80));
+    in_both_orders(&[("a.md", &long_text)], |h| {
         h.open("a.md", false);
-        let word = at(h, "a.md", " и словом.", 0.6);
-        h.click_times(word, Button::Left, 2);
-        let before = selected(h, "a.md");
-        let text = place_of_text(h, "a.md");
+        let word_point = label_point(h, "a.md", " и словом.", 0.6);
+        h.click_times(word_point, Button::Left, 2);
+        let initial_top = selection_top(h, "a.md");
+        let text = text_place(h, "a.md");
         let middle = Point {
             x: text.x + text.width / 2.0,
             y: text.y + text.height / 2.0,
@@ -298,108 +308,112 @@ fn selection_stays_while_the_text_scrolls() {
         h.wheel(middle, 3.0);
         h.wait(1000);
         assert_eq!(h.focus(), area(h, "a.md"));
-        let chosen = h.see::<PreviewSelection>(&()).cloned().flatten();
+        let selection = h.see::<PreviewSelection>(&()).cloned().flatten();
         assert!(
-            chosen.is_some_and(|it| it.1 != it.2),
+            selection.is_some_and(|it| it.1 != it.2),
             "выделение уехало вместе с текстом"
         );
         h.wheel(middle, -3.0);
         h.wait(1000);
-        assert_eq!(selected(h, "a.md"), before);
-        assert!(before.is_some());
+        assert_eq!(selection_top(h, "a.md"), initial_top);
+        assert!(initial_top.is_some());
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
     });
 }
 
-/// Markdown движется за текстом долей его прокрутки по всем рядам: верх в четверти текста - не
-/// конец документа.
+/// Markdown прокручивается на ту же долю, что и текст, считая все ряды: если текст прокручен на
+/// четверть, конца документа ещё не видно.
 #[test]
 fn markdown_follows_the_share_of_the_text_scroll() {
-    let long = format!("{MD}{}\nконец\n", "\nабзац\n".repeat(80));
-    in_both_orders(&[("a.md", &long)], |h| {
+    let long_text = format!("{MD}{}\nконец\n", "\nабзац\n".repeat(80));
+    in_both_orders(&[("a.md", &long_text)], |h| {
         h.open("a.md", false);
-        let text = place_of_text(h, "a.md");
+        let text = text_place(h, "a.md");
         let middle = Point {
             x: text.x + text.width / 2.0,
             y: text.y + text.height / 2.0,
         };
         h.wheel(middle, 10.0);
         h.wait(1000);
-        let top = scrolled(h);
-        assert!(top > 20.0 && top < 100.0, "{top}");
-        assert!(!words(h, "a.md").contains(&"конец".to_owned()));
+        let scroll_top = text_scroll_top(h);
+        assert!(scroll_top > 20.0 && scroll_top < 100.0, "{scroll_top}");
+        assert!(!preview_texts(h, "a.md").contains(&"конец".to_owned()));
         h.wheel(middle, 1000.0);
         h.wait(1000);
-        assert!(words(h, "a.md").contains(&"конец".to_owned()));
+        assert!(preview_texts(h, "a.md").contains(&"конец".to_owned()));
     });
 }
 
-/// Выключенный предпросмотр и доля места переживают панику `Preview`.
+/// Выключенный предпросмотр и его доля ширины переживают панику `Preview`.
 #[test]
 fn toggle_and_share_survive_a_panic() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let divider = place(h, &area(h, "a.md"));
-        let at = Point {
-            x: divider.x + 1.0,
-            y: divider.y + divider.height / 2.0,
+        let preview_place = area_place(h, &area(h, "a.md"));
+        let divider_point = Point {
+            x: preview_place.x + 1.0,
+            y: preview_place.y + preview_place.height / 2.0,
         };
-        h.exec.press(at, Button::Left);
-        let to = Point { x: 0.0, ..at };
-        h.exec.move_pointer(to);
-        h.exec.release(to, Button::Left);
+        h.exec.press(divider_point, Button::Left);
+        let drag_end = Point {
+            x: 0.0,
+            ..divider_point
+        };
+        h.exec.move_pointer(drag_end);
+        h.exec.release(drag_end, Button::Left);
         h.settle();
         h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_panicked();
-        assert_eq!(aside(h).map(|it| it.share), Some(MAX_SHARE));
+        assert_eq!(preview_view(h).map(|it| it.share), Some(MAX_SHARE));
         h.key("Ctrl+Shift+V");
-        assert_eq!(aside(h), None);
+        assert_eq!(preview_view(h), None);
         h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_panicked();
-        assert_eq!(aside(h), None);
+        assert_eq!(preview_view(h), None);
     });
 }
 
 /// Скопированная строка без перевода строки.
-fn line(h: &Harness) -> String {
+fn copied_line(h: &Harness) -> String {
     h.copied().unwrap_or_default().trim_end().to_owned()
 }
 
 /// Верх текста `a.md` в рядах.
-fn scrolled(h: &Harness) -> f64 {
+fn text_scroll_top(h: &Harness) -> f64 {
     h.see::<Viewport>(&h.path("a.md")).map_or(0.0, |it| it.top)
 }
 
 /// Верх подложки выделения в предпросмотре.
-fn selected(h: &Harness, name: &str) -> Option<i32> {
+fn selection_top(h: &Harness, name: &str) -> Option<i32> {
     let theme = DEFAULT_STYLE.theme;
-    items(h, name).iter().find_map(|item| match item {
+    preview_items(h, name).iter().find_map(|item| match item {
         Item::Fill { top, color, .. } if *color == theme.selection => Some(*top),
         _ => None,
     })
 }
 
-/// Нажатие на ссылку без перетаскивания открывает её браузером; перетаскивание от ссылки выделяет.
+/// Нажатие на ссылку без перетаскивания открывает её в браузере, а перетаскивание от ссылки
+/// выделяет текст.
 #[test]
 fn press_on_a_link_opens_it_only_without_a_drag() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let link = at(h, "a.md", "ссылкой", 0.5);
-        h.click_at(link, Button::Left);
+        let link_point = label_point(h, "a.md", "ссылкой", 0.5);
+        h.click_at(link_point, Button::Left);
         h.settle();
         assert_eq!(h.browsed(), ["https://example.org"]);
-        let said = Phrase::Opening(&"https://example.org").to_string();
-        assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(said));
-        let to = at(h, "a.md", " и словом.", 0.5);
+        let opening_message = Phrase::Opening(&"https://example.org").to_string();
+        assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(opening_message));
+        let drag_end = label_point(h, "a.md", " и словом.", 0.5);
         h.advance_and_wake(DOUBLE_CLICK_TIME);
-        h.exec.press(link, Button::Left);
-        h.exec.move_pointer(to);
-        h.exec.release(to, Button::Left);
+        h.exec.press(link_point, Button::Left);
+        h.exec.move_pointer(drag_end);
+        h.exec.release(drag_end, Button::Left);
         h.settle();
         assert_eq!(
             h.browsed(),
@@ -409,185 +423,192 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
     });
 }
 
-/// Нажатие в пустой документ - мимо текста: фокус остаётся у текста, Ctrl+C - о нём.
+/// Нажатие в пустой документ не попадает в его текст: фокус остаётся у редактора.
 #[test]
 fn press_into_an_empty_document_leaves_the_keys_to_the_text() {
     in_both_orders(&[("a.md", "\n")], |h| {
         h.open("a.md", false);
-        let preview = place(h, &area(h, "a.md"));
+        let preview_place = area_place(h, &area(h, "a.md"));
         let middle = Point {
-            x: preview.x + preview.width / 2.0,
-            y: preview.y + preview.height / 2.0,
+            x: preview_place.x + preview_place.width / 2.0,
+            y: preview_place.y + preview_place.height / 2.0,
         };
         h.click_at(middle, Button::Left);
         assert_eq!(h.focus(), h.text_area("a.md"));
     });
 }
 
-/// Картинка из папки файла и картинка вне проекта - растром в документе, недостающая -
-/// заглушкой с подписью.
+/// Картинки из папки файла и из каталога вне проекта нарисованы в документе, а вместо недостающей
+/// показана заглушка с подписью.
 #[test]
 fn pictures_come_from_the_folder_and_from_outside_the_project() {
     in_both_orders(&[("a.md", "")], |h| {
         std::fs::create_dir_all(h.path("img")).unwrap();
         std::fs::write(h.path("img/a.png"), PNG).unwrap();
-        let outside = h.path("").with_extension("png");
-        std::fs::write(&outside, PNG).unwrap();
+        let outside_path = h.path("").with_extension("png");
+        std::fs::write(&outside_path, PNG).unwrap();
         let text = format!(
             "![a](img/a.png)\n\n![b]({})\n\n![Схема](нет.png)\n",
-            outside.display()
+            outside_path.display()
         );
         std::fs::write(h.path("a.md"), text).unwrap();
         h.open("a.md", false);
-        let shrunk = (items(h, "a.md").iter())
+        let picture_count = (preview_items(h, "a.md").iter())
             .filter(|item| matches!(item, Item::ScaledPicture { .. }))
             .count();
-        assert_eq!(shrunk, 2);
-        assert!(words(h, "a.md").contains(&"Схема".to_owned()));
+        assert_eq!(picture_count, 2);
+        assert!(preview_texts(h, "a.md").contains(&"Схема".to_owned()));
     });
 }
 
-/// Таблица - отдельной панелью: полоса вкладок уже, в предпросмотре шапка и ячейки.
+/// Таблица стоит отдельной панелью: полоса вкладок из-за неё уже, в предпросмотре видны шапка и
+/// ячейки.
 #[test]
 fn table_is_an_island_with_its_cells() {
     in_both_orders(FILES, |h| {
         h.open("a.csv", false);
-        assert_eq!(aside(h).map(|it| it.is_separate_pane), Some(true));
-        let cells = words(h, "a.csv");
+        assert_eq!(preview_view(h).map(|it| it.is_separate_pane), Some(true));
+        let cells = preview_texts(h, "a.csv");
         for cell in ["id", "имя", "Иванов", "10.5"] {
             assert!(cells.contains(&cell.to_owned()), "{cell}: {cells:?}");
         }
-        // Полоса вкладок - над страницей панели, а не над всей панелью.
-        let text = place_of_text(h, "a.csv");
-        let id = PlaceId {
+        // Полоса вкладок тянется над страницей панели, а не над всей панелью.
+        let text = text_place(h, "a.csv");
+        let place_id = PlaceId {
             area: crate::panes::view::tab_bar_area(false),
             parent: EDITOR,
         };
-        let tabs = h.see::<Place>(&id).unwrap().rect;
-        assert_eq!(tabs.width, text.width);
-        assert_eq!(place(h, &area(h, "a.csv")).x, text.x + text.width);
+        let tab_bar = h.see::<Place>(&place_id).unwrap().rect;
+        assert_eq!(tab_bar.width, text.width);
+        assert_eq!(area_place(h, &area(h, "a.csv")).x, text.x + text.width);
     });
 }
 
-/// SVG - картинкой с масштабом: кнопка и колесо его меняют; кривой - надпись.
+/// SVG показан картинкой, масштаб которой меняет колесо. Вместо SVG с ошибкой показано сообщение.
 #[test]
 fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
     in_both_orders(FILES, |h| {
         h.open("a.svg", false);
         let zoom = |h: &Harness| {
-            items(h, "a.svg").iter().find_map(|item| match item {
-                Item::ZoomedPicture { zoom, .. } => Some(*zoom),
-                _ => None,
-            })
+            preview_items(h, "a.svg")
+                .iter()
+                .find_map(|item| match item {
+                    Item::ZoomedPicture { zoom, .. } => Some(*zoom),
+                    _ => None,
+                })
         };
-        let fit: ZoomState = zoom(h).expect("картинка");
-        let preview = place(h, &area(h, "a.svg"));
-        let middle = Point {
-            x: preview.x + preview.width / 2.0,
-            y: preview.y + preview.height / 3.0,
+        let initial_zoom: ZoomState = zoom(h).expect("картинка");
+        let preview_place = area_place(h, &area(h, "a.svg"));
+        let wheel_point = Point {
+            x: preview_place.x + preview_place.width / 2.0,
+            y: preview_place.y + preview_place.height / 3.0,
         };
-        h.wheel(middle, 1.0);
-        let wheeled = zoom(h).unwrap();
-        assert_ne!(wheeled.scale, fit.scale);
+        h.wheel(wheel_point, 1.0);
+        let changed_zoom = zoom(h).unwrap();
+        assert_ne!(changed_zoom.scale, initial_zoom.scale);
         h.open("bad.svg", false);
-        assert!(words(h, "bad.svg").contains(&t(UiText::SvgNotParsed).to_owned()));
+        assert!(preview_texts(h, "bad.svg").contains(&t(UiText::SvgNotParsed).to_owned()));
     });
 }
 
-/// Границу тянут: доля места меняется в пределах, двойной щелчок её возвращает.
+/// Перетаскивание границы меняет долю предпросмотра в допустимых пределах, а двойное нажатие на
+/// границу ничего не меняет.
 #[test]
 fn grip_pulls_the_share_and_double_press_keeps_it() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let preview = place(h, &area(h, "a.md"));
+        let preview_place = area_place(h, &area(h, "a.md"));
         let divider = Point {
-            x: preview.x + 1.0,
-            y: preview.y + preview.height / 2.0,
+            x: preview_place.x + 1.0,
+            y: preview_place.y + preview_place.height / 2.0,
         };
-        let share = |h: &Harness| aside(h).unwrap().share;
+        let share = |h: &Harness| preview_view(h).unwrap().share;
         h.exec.press(divider, Button::Left);
-        let to = Point {
-            x: preview.x - 100.0,
+        let drag_end = Point {
+            x: preview_place.x - 100.0,
             ..divider
         };
-        h.exec.move_pointer(to);
-        h.exec.release(to, Button::Left);
+        h.exec.move_pointer(drag_end);
+        h.exec.release(drag_end, Button::Left);
         h.settle();
         assert!(share(h) > DEFAULT_SHARE);
-        let far = Point { x: 0.0, ..divider };
+        let window_edge = Point { x: 0.0, ..divider };
         h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.exec.press(
             Point {
-                x: place(h, &area(h, "a.md")).x + 1.0,
+                x: area_place(h, &area(h, "a.md")).x + 1.0,
                 ..divider
             },
             Button::Left,
         );
-        h.exec.move_pointer(far);
-        h.exec.release(far, Button::Left);
+        h.exec.move_pointer(window_edge);
+        h.exec.release(window_edge, Button::Left);
         h.settle();
         assert_eq!(share(h), MAX_SHARE);
-        let divider = Point {
-            x: place(h, &area(h, "a.md")).x + 1.0,
+        let moved_divider = Point {
+            x: area_place(h, &area(h, "a.md")).x + 1.0,
             ..divider
         };
         h.advance_and_wake(DOUBLE_CLICK_TIME);
-        h.click_times(divider, Button::Left, 2);
+        h.click_times(moved_divider, Button::Left, 2);
         assert_eq!(
             share(h),
             MAX_SHARE,
             "двойного нажатия на границе предпросмотра нет"
         );
-        // Граница - и половина зазора над текстом, и над полосой вкладок.
-        let drawn = drawn(h);
-        for at in [
+        // За границу можно взяться и в половине зазора над текстом, и рядом с полосой вкладок.
+        let pane_rect = pane_rect(h);
+        for divider_point in [
             Point {
-                x: drawn.x - 2.0,
-                ..divider
+                x: pane_rect.x - 2.0,
+                ..moved_divider
             },
             Point {
-                x: drawn.x + 1.0,
-                y: drawn.y - 10.0,
+                x: pane_rect.x + 1.0,
+                y: pane_rect.y - 10.0,
             },
         ] {
             h.advance_and_wake(DOUBLE_CLICK_TIME);
-            h.exec.move_pointer(at);
+            h.exec.move_pointer(divider_point);
             assert_eq!(
                 h.exec.cursor_icon(),
                 crate::exec::input::CursorIcon::EwResize,
-                "{at:?}"
+                "{divider_point:?}"
             );
-            h.exec.press(at, Button::Left);
-            h.exec.move_pointer(far);
-            h.exec.release(far, Button::Left);
+            h.exec.press(divider_point, Button::Left);
+            h.exec.move_pointer(window_edge);
+            h.exec.release(window_edge, Button::Left);
             h.settle();
-            assert_eq!(share(h), MAX_SHARE, "{at:?}");
+            assert_eq!(share(h), MAX_SHARE, "{divider_point:?}");
             h.advance_and_wake(DOUBLE_CLICK_TIME);
-            h.click_times(divider, Button::Left, 2);
+            h.click_times(moved_divider, Button::Left, 2);
         }
-        // Над предпросмотром вне границы - не он: указатель и нажатие идут ниже.
-        let above = Point {
-            x: drawn.x + drawn.width / 2.0,
-            y: drawn.y - 10.0,
+        // Точка над предпросмотром в стороне от границы ему не принадлежит: указатель и нажатие
+        // достаются области под ним.
+        let point_above = Point {
+            x: pane_rect.x + pane_rect.width / 2.0,
+            y: pane_rect.y - 10.0,
         };
-        h.exec.move_pointer(above);
+        h.exec.move_pointer(point_above);
         assert_eq!(h.exec.views().hovered_spot(&area(h, "a.md")), None);
     });
 }
 
-/// Нарисованное место предпросмотра: без границы над текстом и над вкладками.
-fn drawn(h: &Harness) -> Rect {
-    let panes = h.see::<crate::panes::view::PaneRects>(&()).unwrap();
+/// Прямоугольник самого предпросмотра: без границы рядом с текстом и полосы вкладок сверху.
+fn pane_rect(h: &Harness) -> Rect {
+    let pane_rects = h.see::<crate::panes::view::PaneRects>(&()).unwrap();
 
-    panes.1.map_or(Rect::default(), |(area, _)| area.into())
+    pane_rects
+        .1
+        .map_or(Rect::default(), |(pixel_rect, _)| pixel_rect.into())
 }
 
-/// Набор после щелчка в предпросмотр правит текст под ним.
+/// После нажатия в предпросмотр набор правит текст, который он показывает.
 #[test]
 fn typing_after_a_press_in_the_preview_edits_the_text() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        h.click_at(at(h, "a.md", "Заголовок", 0.5), Button::Left);
+        h.click_at(label_point(h, "a.md", "Заголовок", 0.5), Button::Left);
         assert_eq!(h.focus(), area(h, "a.md"));
         h.key("x");
         assert!(h.text("a.md").starts_with('x'));
@@ -603,32 +624,32 @@ fn typing_after_a_press_in_the_preview_edits_the_text() {
     });
 }
 
-/// Колесо над Markdown листает текст, предпросмотр движется за ним.
+/// Колесо над предпросмотром прокручивает текст, а предпросмотр движется за ним.
 #[test]
 fn wheel_over_the_markdown_scrolls_the_text() {
-    let long = format!("{MD}{}", "\nабзац\n".repeat(80));
-    in_both_orders(&[("a.md", &long)], |h| {
+    let long_markdown = format!("{MD}{}", "\nабзац\n".repeat(80));
+    in_both_orders(&[("a.md", &long_markdown)], |h| {
         h.open("a.md", false);
-        let preview = place(h, &area(h, "a.md"));
+        let preview_place = area_place(h, &area(h, "a.md"));
         let middle = Point {
-            x: preview.x + preview.width / 2.0,
-            y: preview.y + preview.height / 2.0,
+            x: preview_place.x + preview_place.width / 2.0,
+            y: preview_place.y + preview_place.height / 2.0,
         };
         h.wheel(middle, 3.0);
         h.wait(1000);
-        assert!(scrolled(h) > 0.0);
+        assert!(text_scroll_top(h) > 0.0);
     });
-    let long = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80));
-    in_both_orders(&[("a.csv", &long)], |h| {
+    let long_table = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80));
+    in_both_orders(&[("a.csv", &long_table)], |h| {
         h.open("a.csv", false);
-        let preview = place(h, &area(h, "a.csv"));
+        let preview_place = area_place(h, &area(h, "a.csv"));
         let middle = Point {
-            x: preview.x + preview.width / 2.0,
-            y: preview.y + preview.height / 2.0,
+            x: preview_place.x + preview_place.width / 2.0,
+            y: preview_place.y + preview_place.height / 2.0,
         };
         h.wheel(middle, 3.0);
         h.wait(1000);
-        let top = h.see::<Viewport>(&h.path("a.csv")).unwrap().top;
-        assert!(top > 0.0, "колесо над таблицей листает текст");
+        let scroll_top = h.see::<Viewport>(&h.path("a.csv")).unwrap().top;
+        assert!(scroll_top > 0.0, "колесо над таблицей листает текст");
     });
 }

@@ -1,6 +1,6 @@
-//! Списки в панели и сбросы владельцев: строка со своим списком и сброс спросившего закрывают
-//! список в панели; сброс посреди работы - авторы строк, чтение каталога прежнего проекта,
-//! перечитывание настроек, проверка окружения.
+//! Сценарии сбросов: что закрывает список в панели файлов и что остаётся от работ, начатых до
+//! сброса или смены проекта: авторов строк, чтения каталога, перечитывания настроек, проверки
+//! окружения.
 
 use std::fs;
 
@@ -25,11 +25,11 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n")];
 
-/// Сохранённый чат есть; список чатов показан в панели файлов.
-fn listed(h: &mut Harness) {
-    let home = chat::transcripts_dir().unwrap();
-    fs::create_dir_all(&home).unwrap();
-    fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+/// Сохраняет один чат и показывает список чатов в панели файлов.
+fn show_chat_list(h: &mut Harness) {
+    let chats_dir = chat::transcripts_dir().unwrap();
+    fs::create_dir_all(&chats_dir).unwrap();
+    fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
     h.exec.send(ClaudeChatsMsg::List);
     h.settle();
     assert!(
@@ -38,12 +38,12 @@ fn listed(h: &mut Harness) {
     );
 }
 
-/// Строка со своим списком, открытая поверх списка в панели, закрывает его; после неё - дерево.
+/// Строка поиска со своим списком закрывает список в панели, а после себя оставляет дерево.
 #[test]
 fn line_with_its_own_list_closes_the_shown_listing() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        listed(h);
+        show_chat_list(h);
         h.key("Ctrl+Shift+N");
         h.settle();
         assert!(
@@ -61,12 +61,12 @@ fn line_with_its_own_list_closes_the_shown_listing() {
     });
 }
 
-/// Сброс `ClaudeChats`, чей список в панели: список закрыт, фокус - у текста.
+/// Сброс `ClaudeChats` закрывает его список в панели и возвращает фокус тексту.
 #[test]
 fn reset_of_claude_chats_closes_its_listing() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        listed(h);
+        show_chat_list(h);
         h.exec.panic_component(ComponentId::ClaudeChats);
         h.settle();
         assert!(!h.visible(&panel_list_area(ComponentId::ClaudeChats)));
@@ -76,50 +76,53 @@ fn reset_of_claude_chats_closes_its_listing() {
     });
 }
 
-/// Подпись строки курсора текста `name`: строка и слова.
-fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
-    let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path(name)))?;
+/// Подпись в конце строки, на которой стоит курсор: номер строки и текст.
+fn caret_line_note(h: &Harness, name: &str) -> Option<(usize, String)> {
+    let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path(name)))?;
 
-    decor.line_end_note.clone()
+    decorations.line_end_note.clone()
 }
 
-/// `Vcs` запаниковал на ответе об авторах строк показанного текста: авторы спрошены
-/// заново, подпись есть.
+/// `Vcs` запаниковал на ответе об авторах строк показанного текста: авторов спрашивают заново, и
+/// подпись появляется.
 #[test]
 fn panic_on_the_authors_asks_them_again() {
     both_repo(&[("a.txt", "один\nдва\n")], |h| {
         h.ask_open("a.txt", false);
-        let mut blame = None;
+        let mut blame_work = None;
         for _ in 0..20 {
             let works = h.exec.take_works();
-            let (asked, rest): (Vec<_>, Vec<_>) =
+            let (blame_works, other_works): (Vec<_>, Vec<_>) =
                 works.into_iter().partition(|it| it.name() == Some("blame"));
-            blame = blame.or(asked.into_iter().next());
-            let done: Vec<_> = rest.into_iter().map(|it| it.run(&*h.system)).collect();
-            let idle = done.is_empty();
-            h.finish(done);
-            if !h.exec.receive_background() && idle && blame.is_some() {
+            blame_work = blame_work.or(blame_works.into_iter().next());
+            let finished_works: Vec<_> = other_works
+                .into_iter()
+                .map(|it| it.run(&*h.system))
+                .collect();
+            let is_idle = finished_works.is_empty();
+            h.finish(finished_works);
+            if !h.exec.receive_background() && is_idle && blame_work.is_some() {
                 break;
             }
         }
-        let blame = blame.expect("вопрос об авторах");
-        assert_eq!(note(h, "a.txt"), None);
+        let blame_work = blame_work.expect("вопрос об авторах");
+        assert_eq!(caret_line_note(h, "a.txt"), None);
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
-        let done = blame.run(&*h.system);
-        h.exec.work_finished(done);
+        let finished_blame = blame_work.run(&*h.system);
+        h.exec.work_finished(finished_blame);
         while h.exec.receive_background() {}
         h.assert_panicked();
         h.settle();
         assert!(
-            note(h, "a.txt").is_some_and(|(line, _)| line == 0),
+            caret_line_note(h, "a.txt").is_some_and(|(line, _)| line == 0),
             "{:?}",
-            note(h, "a.txt")
+            caret_line_note(h, "a.txt")
         );
     });
 }
 
-/// Чтение каталога прежнего проекта кончилось после смены проекта: строки отброшены, новое
-/// дерево - только своего корня.
+/// Каталог прежнего проекта дочитан уже после смены проекта: его строки отброшены, в дереве только
+/// новый корень.
 #[test]
 fn listing_of_the_former_project_is_dropped() {
     let files = &[("a.txt", "а"), ("src/c.txt", "в"), ("src/in/d.txt", "г")];
@@ -130,17 +133,17 @@ fn listing_of_the_former_project_is_dropped() {
         fs::write(h.path("f.txt"), "е").unwrap();
         h.watched(&["src/e.txt", "f.txt"]);
         while h.exec.receive_background() {}
-        let read = h.run_works();
-        assert!(!read.is_empty(), "чтений нет");
+        let finished_reads = h.run_works();
+        assert!(!finished_reads.is_empty(), "чтений нет");
         h.exec.set_project(h.path("src/in"));
-        h.finish(read);
+        h.finish(finished_reads);
         h.settle();
         assert_eq!(h.tree(), ["d.txt"]);
         assert_eq!(h.indicator(), "");
     });
 }
 
-/// То же, прежний корень - внутри нового: его строки не встают под свёрнутый каталог.
+/// То же, когда прежний корень лежит внутри нового: его строки не попадают под свёрнутый каталог.
 #[test]
 fn listing_of_the_former_inner_root_is_dropped() {
     let files = &[("a.txt", "а"), ("src/c.txt", "в")];
@@ -154,10 +157,10 @@ fn listing_of_the_former_inner_root_is_dropped() {
         fs::write(h.path("src/e.txt"), "д").unwrap();
         h.watched(&["src/e.txt"]);
         while h.exec.receive_background() {}
-        let read = h.run_works();
-        assert!(!read.is_empty(), "чтений нет");
+        let finished_reads = h.run_works();
+        assert!(!finished_reads.is_empty(), "чтений нет");
         h.exec.set_project(dir.clone());
-        h.finish(read);
+        h.finish(finished_reads);
         h.settle();
         assert_eq!(h.tree(), ["src>", "a.txt"]);
         assert_eq!(h.indicator(), "");
@@ -165,13 +168,13 @@ fn listing_of_the_former_inner_root_is_dropped() {
     }
 }
 
-fn written(h: &Harness, text: &str) {
+fn write_settings(h: &Harness, text: &str) {
     let file = h.settings_file();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, text).unwrap();
 }
 
-fn theme(h: &Harness) -> String {
+fn theme_name(h: &Harness) -> String {
     h.see::<CurrentSettings>(&())
         .unwrap()
         .settings
@@ -179,42 +182,42 @@ fn theme(h: &Harness) -> String {
         .clone()
 }
 
-/// После сброса `Config` перечитывание файла обогнала запись новой темы: прочитанное устарело,
-/// тема - записанная.
+/// После сброса `Config` файл настроек перечитывался, а тем временем записалась новая тема:
+/// прочитанное устарело, и остаётся записанная тема.
 #[test]
 fn reread_overtaken_by_a_write_is_dropped() {
     in_both_orders(&[], |h| {
-        written(h, "theme = forest\n");
+        write_settings(h, "theme = forest\n");
         h.configure(|settings| settings.theme_name = "forest".into());
         h.panic_at(ComponentId::Config, ComponentCall::Handle, 0);
         h.key("Ctrl+Comma");
         h.key("Right");
         h.assert_panicked();
-        let read = h.run_works();
-        assert!(!read.is_empty(), "перечитывания нет");
+        let finished_reads = h.run_works();
+        assert!(!finished_reads.is_empty(), "перечитывания нет");
         h.key("Right");
         h.work();
-        let chosen = theme(h);
-        assert_ne!(chosen, "forest");
+        let chosen_theme = theme_name(h);
+        assert_ne!(chosen_theme, "forest");
         assert!(
             fs::read_to_string(h.settings_file())
                 .unwrap()
-                .contains(&chosen)
+                .contains(&chosen_theme)
         );
-        h.finish(read);
+        h.finish(finished_reads);
         h.settle();
-        assert_eq!(theme(h), chosen);
+        assert_eq!(theme_name(h), chosen_theme);
     });
 }
 
-fn signs(h: &Harness) -> Vec<WorkIndicator> {
+fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
     let indicators = h.see::<WorkIndicators>(&()).unwrap();
 
     indicators.iter().map(|(indicator, _)| *indicator).collect()
 }
 
-/// `Requirements` запаниковал, пока шла проверка окружения: её значок работы исчез, поздний итог отброшен,
-/// вторая проверка не начата.
+/// `Requirements` запаниковал во время проверки окружения: её значок работы исчез, поздний итог
+/// отброшен, вторая проверка не начата.
 #[test]
 fn survey_answered_after_the_reset_of_requirements_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -222,30 +225,30 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
         h.settle();
-        let before = h.see::<Environment>(&()).cloned();
+        let initial_environment = h.see::<Environment>(&()).cloned();
         assert!(
-            before.as_ref().is_some_and(Option::is_some),
+            initial_environment.as_ref().is_some_and(Option::is_some),
             "окружение проверено"
         );
         let surveys = h.surveys();
         h.set_missing_programs(&["git"]);
         h.key("Enter");
-        assert!(signs(h).contains(&WorkIndicator::CheckingEnvironment));
-        let going = h.run_works();
+        assert!(work_indicators(h).contains(&WorkIndicator::CheckingEnvironment));
+        let finished_checks = h.run_works();
         assert_eq!(h.surveys(), surveys + 1, "проверка начата");
         h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
         h.key("Enter");
         h.assert_panicked();
         h.settle();
         assert!(
-            !signs(h).contains(&WorkIndicator::CheckingEnvironment),
+            !work_indicators(h).contains(&WorkIndicator::CheckingEnvironment),
             "знак горит"
         );
-        h.finish(going);
+        h.finish(finished_checks);
         h.settle();
         assert_eq!(
             h.see::<Environment>(&()).cloned(),
-            before,
+            initial_environment,
             "поздний итог принят"
         );
         assert_eq!(h.surveys(), surveys + 1);

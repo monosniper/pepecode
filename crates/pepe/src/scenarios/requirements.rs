@@ -1,5 +1,5 @@
-//! Когда не хватает программ: вопросы по одному, установка, команда для терминала, проверка
-//! окружения.
+//! Сценарии нехватки программ: вопросы об установке по одному, сама установка, команда для
+//! терминала, проверка окружения.
 
 use pepe_lib::platform::requirements::CLAUDE_SETUP;
 
@@ -24,18 +24,18 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.php", "<?php\n"), ("b.php", "<?php\n"), ("a.rs", "a\n")];
 
-/// Без сервера PHP: и в каталоге серверов, и в `PATH`.
+/// Имена, под которыми сервер PHP ищут в каталоге серверов и в `PATH`.
 const NO_PHP: &[&str] = &["phpantom_lsp", "PHPantom"];
 
-fn programs(names: &[&'static str], purpose: Purpose) -> RequirementQuestion {
+fn programs_question(programs: &[&'static str], purpose: Purpose) -> RequirementQuestion {
     RequirementQuestion::Programs {
-        programs: names.to_vec(),
+        programs: programs.to_vec(),
         purpose,
     }
 }
 
-fn video() -> RequirementQuestion {
-    programs(&["ffmpeg"], Purpose::Video)
+fn video_question() -> RequirementQuestion {
+    programs_question(&["ffmpeg"], Purpose::Video)
 }
 
 fn ask(h: &mut Harness, question: RequirementQuestion) {
@@ -48,55 +48,61 @@ fn requirement_answers(h: &Harness) -> Vec<Reply<RequirementAnswer>> {
         .map_or(Vec::new(), |it| it.requirement_answers.clone())
 }
 
-fn title(h: &Harness) -> String {
+fn dialog_text(h: &Harness) -> String {
     let dialog = h.see::<Dialog>(&AreaId::Modal);
 
-    dialog.map_or(String::new(), |it| {
-        format!("{}\n{}\n{}", it.title, it.name, it.text)
+    dialog.map_or(String::new(), |dialog_view| {
+        format!(
+            "{}\n{}\n{}",
+            dialog_view.title, dialog_view.name, dialog_view.text
+        )
     })
 }
 
-fn signs(h: &Harness) -> Vec<WorkIndicator> {
+fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
     let indicators = h.see::<WorkIndicators>(&()).unwrap();
 
     indicators.iter().map(|(indicator, _)| *indicator).collect()
 }
 
-/// Окружение проверено снова: этих программ нет.
-fn without(h: &mut Harness, names: &[&str]) {
+/// Проверяет окружение заново так, будто программ `names` нет.
+fn recheck_without(h: &mut Harness, names: &[&str]) {
     h.set_missing_programs(names);
     h.exec.send(RequirementsMsg::Recheck);
     h.settle();
 }
 
-/// Все языки включены, программ `names` нет.
-fn php(h: &mut Harness, names: &[&str]) {
+/// Включает все языки и проверяет окружение без программ `names`.
+fn configure_without(h: &mut Harness, names: &[&str]) {
     h.configure(|_| {});
-    without(h, names);
+    recheck_without(h, names);
 }
 
-fn state(h: &Harness) -> Option<ServerState> {
-    let served = h.see::<LanguageServer>(&Language::Php.module())?;
+fn php_server_state(h: &Harness) -> Option<ServerState> {
+    let server = h.see::<LanguageServer>(&Language::Php.module())?;
 
-    Some(served.state)
+    Some(server.state)
 }
 
 const PRESENT: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Present);
 const INSTALLED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Installed);
-const DROPPED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Declined);
+const DECLINED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Declined);
 
-/// Отмена: сервера нет, и о нём до перезапуска не спрашивают.
+/// Пользователь отказался ставить сервер: сервера нет, и до перезапуска о нём не спрашивают.
 #[test]
 fn missing_server_is_asked_about_and_the_refusal_is_remembered() {
     in_both_orders(FILES, |h| {
-        php(h, NO_PHP);
+        configure_without(h, NO_PHP);
         h.open("a.php", false);
-        let title = title(h);
+        let dialog_text = dialog_text(h);
         assert!(
-            title.starts_with("Для подсказок PHP нужен PHPantom\n"),
-            "{title}"
+            dialog_text.starts_with("Для подсказок PHP нужен PHPantom\n"),
+            "{dialog_text}"
         );
-        assert_eq!((h.provided(), state(h)), (vec![], Some(ServerState::Waits)));
+        assert_eq!(
+            (h.provided(), php_server_state(h)),
+            (vec![], Some(ServerState::Waits))
+        );
         h.key("Esc");
         h.settle();
         assert_eq!(h.title(), None);
@@ -110,41 +116,44 @@ fn missing_server_is_asked_about_and_the_refusal_is_remembered() {
 #[test]
 fn allowed_server_is_installed_and_started() {
     in_both_orders(FILES, |h| {
-        php(h, NO_PHP);
+        configure_without(h, NO_PHP);
         h.open("a.php", false);
         h.key("Enter");
-        assert_eq!(state(h), Some(ServerState::Preparing));
-        assert_eq!(signs(h), [WorkIndicator::InstallingServer]);
+        assert_eq!(php_server_state(h), Some(ServerState::Preparing));
+        assert_eq!(work_indicators(h), [WorkIndicator::InstallingServer]);
         h.settle();
         assert_eq!(h.provided(), ["PHPantom"]);
-        assert_eq!((state(h), signs(h)), (Some(ServerState::Running), vec![]));
+        assert_eq!(
+            (php_server_state(h), work_indicators(h)),
+            (Some(ServerState::Running), vec![])
+        );
         h.set_missing_programs(&[]);
     });
 }
 
-/// Ставить сервер нечем: сперва инструмент, затем сервер.
+/// Для установки сервера нужна программа, которой тоже нет: сначала ставится она, затем сервер.
 #[test]
 fn tool_of_the_installation_is_asked_about_after_the_permission() {
     in_both_orders(FILES, |h| {
-        php(h, &["phpantom_lsp", "PHPantom", "curl"]);
+        configure_without(h, &["phpantom_lsp", "PHPantom", "curl"]);
         h.open("a.php", false);
         h.key("Enter");
         assert!(
-            title(h).contains("нужен curl\nпакет curl\n"),
+            dialog_text(h).contains("нужен curl\nпакет curl\n"),
             "{}",
-            title(h)
+            dialog_text(h)
         );
         h.set_missing_programs(NO_PHP);
         h.key("Enter");
-        assert_eq!(signs(h), [WorkIndicator::Installing]);
+        assert_eq!(work_indicators(h), [WorkIndicator::Installing]);
         h.settle();
-        let curl = Installable::Package {
+        let curl_package = Installable::Package {
             program: "curl",
             package: "curl",
         };
-        assert_eq!(h.installs(), [curl]);
+        assert_eq!(h.installs(), [curl_package]);
         assert_eq!(
-            (h.provided().len(), state(h)),
+            (h.provided().len(), php_server_state(h)),
             (1, Some(ServerState::Running))
         );
         h.set_missing_programs(&[]);
@@ -154,91 +163,95 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
 #[test]
 fn present_program_is_reported_at_once_and_the_absent_one_asked_about() {
     in_both_orders(FILES, |h| {
-        ask(h, video());
+        ask(h, video_question());
         assert_eq!((requirement_answers(h), h.title()), (vec![PRESENT], None));
-        without(h, &["ffprobe"]);
-        ask(h, programs(&["ffmpeg", "ffprobe"], Purpose::Video));
+        recheck_without(h, &["ffprobe"]);
+        ask(h, programs_question(&["ffmpeg", "ffprobe"], Purpose::Video));
         assert!(
-            title(h).starts_with("Для видео нужен ffprobe\n"),
+            dialog_text(h).starts_with("Для видео нужен ffprobe\n"),
             "{}",
-            title(h)
+            dialog_text(h)
         );
         assert_eq!(requirement_answers(h).len(), 1);
         h.key("Enter");
-        let done = h.run_works();
-        h.finish(done);
+        let finished_installs = h.run_works();
+        h.finish(finished_installs);
         assert_eq!(requirement_answers(h), [PRESENT, INSTALLED]);
-        ask(h, programs(&["ffprobe"], Purpose::Video));
+        ask(h, programs_question(&["ffprobe"], Purpose::Video));
         assert_eq!(
             (requirement_answers(h).last(), h.title()),
             (Some(&PRESENT), None)
         );
         h.settle();
-        // До новой проверки поставленное считается найденным, и она идёт.
+        // До новой проверки установленная программа считается найденной, а сама проверка уже идёт.
         assert_eq!(h.surveys(), 3);
-        ask(h, programs(&["ffprobe"], Purpose::Video));
+        ask(h, programs_question(&["ffprobe"], Purpose::Video));
         assert!(h.title().is_some(), "проверка не нашла");
     });
 }
 
-/// Отказано для одного действия: для другого спрашивают.
+/// Отказ относится к одному действию: ради другого о той же программе спрашивают снова.
 #[test]
 fn refusal_is_about_the_action() {
     in_both_orders(FILES, |h| {
-        without(h, &["tar"]);
-        let archive = |extension| programs(&["tar"], Purpose::Archive(extension));
-        ask(h, archive("tgz"));
+        recheck_without(h, &["tar"]);
+        let archive_question = |extension| programs_question(&["tar"], Purpose::Archive(extension));
+        ask(h, archive_question("tgz"));
         h.key("Esc");
-        assert_eq!(requirement_answers(h), [DROPPED]);
-        ask(h, archive("tgz"));
+        assert_eq!(requirement_answers(h), [DECLINED]);
+        ask(h, archive_question("tgz"));
         assert_eq!(
             (requirement_answers(h), h.title()),
-            (vec![DROPPED; 2], None)
+            (vec![DECLINED; 2], None)
         );
-        ask(h, archive("txz"));
+        ask(h, archive_question("txz"));
         assert!(h.title().is_some());
     });
 }
 
-/// Окошко одно за раз, в порядке вопросов; первый отменён - встаёт следующий.
+/// Вопросы показаны по одному в том порядке, в каком заданы. Когда вопрос отменён, показан
+/// следующий.
 #[test]
 fn questions_are_shown_one_by_one() {
     in_both_orders(FILES, |h| {
-        without(h, &["ffmpeg", "git", "tar"]);
-        ask(h, video());
+        recheck_without(h, &["ffmpeg", "git", "tar"]);
+        ask(h, video_question());
         h.exec.send(ObserverProbeMsg::AskRequirements(
             "вторая",
-            programs(&["git"], Purpose::Git),
+            programs_question(&["git"], Purpose::Git),
         ));
-        let third = programs(&["tar"], Purpose::Archive("tgz"));
+        let third_question = programs_question(&["tar"], Purpose::Archive("tgz"));
         h.exec
-            .send(ObserverProbeMsg::AskRequirements("третья", third));
-        assert!(title(h).contains("нужен ffmpeg"));
+            .send(ObserverProbeMsg::AskRequirements("третья", third_question));
+        assert!(dialog_text(h).contains("нужен ffmpeg"));
         h.key("Esc");
-        assert!(title(h).contains("нужен git"));
+        assert!(dialog_text(h).contains("нужен git"));
         h.exec.send(ObserverProbeMsg::CancelWork("вторая"));
-        assert!(title(h).contains("нужен tar"), "вопрос снят - окошко тоже");
+        assert!(
+            dialog_text(h).contains("нужен tar"),
+            "вопрос снят - окошко тоже"
+        );
         h.exec.send(ObserverProbeMsg::CancelWork("третья"));
-        assert_eq!((h.title(), requirement_answers(h)), (None, vec![DROPPED]));
+        assert_eq!((h.title(), requirement_answers(h)), (None, vec![DECLINED]));
     });
 }
 
-/// Без `pkexec` команда кладётся в буфер обмена, и окошко говорит, что с ней делать.
+/// Без `pkexec` команда установки копируется в буфер обмена, а окошко говорит, что с ней делать.
 #[test]
 fn command_for_the_terminal_is_copied_and_reported() {
     in_both_orders(FILES, |h| {
-        without(h, &["ffmpeg"]);
+        recheck_without(h, &["ffmpeg"]);
         let command = "sudo apt install ffmpeg";
         h.install_ends(InstallResult::Terminal(command.into()));
-        ask(h, video());
+        ask(h, video_question());
         h.key("Enter");
         h.settle();
         assert_eq!(h.copied().as_deref(), Some(command));
-        assert!(title(h).contains(command));
+        assert!(dialog_text(h).contains(command));
         assert_eq!((h.notice(), requirement_answers(h)), (None, vec![]));
         h.key("Enter");
-        assert_eq!((h.title(), requirement_answers(h)), (None, vec![DROPPED]));
-        ask(h, video());
+        assert_eq!((h.title(), requirement_answers(h)), (None, vec![DECLINED]));
+        ask(h, video_question());
         assert_eq!(h.title(), None, "до перезапуска не спрашивает");
     });
 }
@@ -246,30 +259,31 @@ fn command_for_the_terminal_is_copied_and_reported() {
 #[test]
 fn failed_installation_tells_why_and_asks_again_next_time() {
     in_both_orders(FILES, |h| {
-        without(h, &["ffmpeg"]);
+        recheck_without(h, &["ffmpeg"]);
         h.install_ends(InstallResult::Failed("нет сети".into()));
-        ask(h, video());
+        ask(h, video_question());
         h.key("Enter");
         h.settle();
         assert_eq!(h.notice().unwrap().0, "не установлено: нет сети");
-        assert_eq!(requirement_answers(h), [DROPPED]);
-        ask(h, video());
+        assert_eq!(requirement_answers(h), [DECLINED]);
+        ask(h, video_question());
         assert!(h.title().is_some());
     });
 }
 
-/// Спросивший ушёл, пока ставилось: поставленное найдено, отвечать некому.
+/// Спросивший отменил вопрос во время установки: установленная программа найдена, но ответа никто
+/// не получает.
 #[test]
 fn installation_goes_on_without_the_one_who_asked() {
     in_both_orders(FILES, |h| {
-        without(h, &["ffmpeg"]);
-        ask(h, video());
+        recheck_without(h, &["ffmpeg"]);
+        ask(h, video_question());
         h.key("Enter");
         h.set_missing_programs(&[]);
         h.exec.send(ObserverProbeMsg::CancelWork("проба"));
         h.settle();
         assert_eq!((h.installs().len(), requirement_answers(h)), (1, vec![]));
-        ask(h, video());
+        ask(h, video_question());
         assert_eq!(requirement_answers(h), [PRESENT]);
     });
 }
@@ -277,31 +291,32 @@ fn installation_goes_on_without_the_one_who_asked() {
 #[test]
 fn claude_is_only_a_link() {
     in_both_orders(FILES, |h| {
-        without(h, &["claude"]);
-        ask(h, programs(&[], Purpose::Chat));
-        assert!(title(h).contains(CLAUDE_SETUP));
+        recheck_without(h, &["claude"]);
+        ask(h, programs_question(&[], Purpose::Chat));
+        assert!(dialog_text(h).contains(CLAUDE_SETUP));
         h.key("Enter");
         h.settle();
         assert_eq!(h.browsed(), [CLAUDE_SETUP]);
-        assert_eq!(requirement_answers(h), [DROPPED]);
-        // Команда чата - из настроек.
+        assert_eq!(requirement_answers(h), [DECLINED]);
+        // Команда чата берётся из настроек.
         h.configure(|it| it.claude = "другой --ключ".into());
-        ask(h, programs(&[], Purpose::Chat));
+        ask(h, programs_question(&[], Purpose::Chat));
         assert_eq!(requirement_answers(h).last(), Some(&PRESENT));
     });
 }
 
-/// Грамматику открытого текста спрашивают сами; поставлена - текст разобран заново.
+/// О недостающей грамматике открытого текста спрашивают без запроса, а после её установки текст
+/// разбирается заново.
 #[test]
 fn missing_grammar_of_the_open_text_is_asked_about() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.parsed();
-        without(h, &["rust"]);
+        recheck_without(h, &["rust"]);
         assert!(
-            title(h).starts_with("Для подсветки Rust нужен файл грамматики rust.so"),
+            dialog_text(h).starts_with("Для подсветки Rust нужен файл грамматики rust.so"),
             "{}",
-            title(h)
+            dialog_text(h)
         );
         h.set_missing_programs(&[]);
         h.key("Enter");
@@ -311,7 +326,7 @@ fn missing_grammar_of_the_open_text_is_asked_about() {
         assert_eq!(h.title(), None);
     });
     in_both_orders(FILES, |h| {
-        without(h, &["rust"]);
+        recheck_without(h, &["rust"]);
         assert_eq!(h.title(), None, "таких текстов нет");
         h.open("a.rs", false);
         assert!(h.title().is_some());
@@ -322,36 +337,37 @@ fn missing_grammar_of_the_open_text_is_asked_about() {
     });
 }
 
-/// Вопрос ждёт первой проверки; её значок работы показан, пока она идёт, вторая рядом не заводится.
+/// Вопрос ждёт конца первой проверки. Пока она идёт, показан её значок работы, а вторая рядом с ней
+/// не начинается.
 #[test]
 fn question_waits_for_the_survey() {
     for reversed in [false, true] {
         let mut h = Harness::not_started(FILES, reversed);
         h.exec.start();
-        assert!(signs(&h).contains(&WorkIndicator::CheckingEnvironment));
+        assert!(work_indicators(&h).contains(&WorkIndicator::CheckingEnvironment));
         assert_eq!(h.see::<Environment>(&()), Some(&None));
-        ask(&mut h, video());
+        ask(&mut h, video_question());
         h.exec.send(RequirementsMsg::ShowReport);
         h.exec.send(RequirementsMsg::Recheck);
         assert_eq!(requirement_answers(&h), []);
         h.settle();
         assert_eq!(
-            (requirement_answers(&h), signs(&h), h.surveys()),
+            (requirement_answers(&h), work_indicators(&h), h.surveys()),
             (vec![PRESENT], vec![], 1)
         );
         h.exec.send(RequirementsMsg::ShowReport);
         h.settle();
         assert_eq!(h.surveys(), 1, "итог уже есть");
         h.exec.send(RequirementsMsg::Recheck);
-        let going = h.run_works();
+        let finished_checks = h.run_works();
         h.exec.send(RequirementsMsg::Recheck);
-        h.finish(going);
+        h.finish(finished_checks);
         h.settle();
         assert_eq!(h.surveys(), 2);
     }
 }
 
-/// Команды сменились, пока шла проверка: её итог - о новых.
+/// Команды сменились, пока шла проверка: её итог относится к новым.
 #[test]
 fn survey_is_about_the_commands_of_now() {
     in_both_orders(FILES, |h| {
@@ -365,17 +381,17 @@ fn survey_is_about_the_commands_of_now() {
 #[test]
 fn row_of_the_environment_is_copied() {
     in_both_orders(FILES, |h| {
-        without(h, &["ffmpeg"]);
-        let row = |h: &Harness, name: &str| {
+        recheck_without(h, &["ffmpeg"]);
+        let row_index = |h: &Harness, name: &str| {
             let requirements = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
 
             requirements.iter().position(|it| it.name == name).unwrap()
         };
-        for (name, text) in [("git", "/bin/git"), ("ffmpeg", "sudo apt install ffmpeg")] {
-            h.exec.send(RequirementsMsg::Copy(row(h, name)));
+        for (name, copied) in [("git", "/bin/git"), ("ffmpeg", "sudo apt install ffmpeg")] {
+            h.exec.send(RequirementsMsg::Copy(row_index(h, name)));
             h.settle();
-            assert_eq!(h.copied().as_deref(), Some(text));
-            assert_eq!(h.notice().unwrap().0, format!("скопировано: {text}"));
+            assert_eq!(h.copied().as_deref(), Some(copied));
+            assert_eq!(h.notice().unwrap().0, format!("скопировано: {copied}"));
         }
         h.exec.send(RequirementsMsg::Copy(1000));
         h.settle();
@@ -387,45 +403,46 @@ fn row_of_the_environment_is_copied() {
     });
 }
 
-/// Сброс: отказ и итог проверки остаются, спросившему - `Gone`, окошка нет, сервер языка не
-/// потерян.
+/// Сброс не теряет отказа и итога проверки. Окошко закрывается, спросивший получает `Gone`, а о
+/// сервере языка спрашивают снова.
 #[test]
 fn reset_keeps_what_was_decided() {
     in_both_orders(FILES, |h| {
-        php(h, &["ffmpeg", "phpantom_lsp", "PHPantom"]);
-        ask(h, video());
+        configure_without(h, &["ffmpeg", "phpantom_lsp", "PHPantom"]);
+        ask(h, video_question());
         h.key("Esc");
         h.open("a.php", false);
         assert!(h.title().is_some());
         let surveys = h.surveys();
         h.exec.panic_component(ComponentId::Requirements);
         h.settle();
-        assert!(title(h).contains("PHPantom"), "спрошено снова");
-        ask(h, video());
-        assert_eq!(requirement_answers(h), [DROPPED, DROPPED]);
+        assert!(dialog_text(h).contains("PHPantom"), "спрошено снова");
+        ask(h, video_question());
+        assert_eq!(requirement_answers(h), [DECLINED, DECLINED]);
         assert_eq!(h.surveys(), surveys);
         h.key("Enter");
         h.settle();
-        assert_eq!(state(h), Some(ServerState::Running));
+        assert_eq!(php_server_state(h), Some(ServerState::Running));
         h.set_missing_programs(&[]);
     });
 }
 
-/// Окошко закрыли не мы: вопрос ждёт следующего повода, а не пропадает.
+/// Окошко закрылось не ответом, а паникой `Popup`: вопрос не пропадает и показывается после
+/// следующей проверки.
 #[test]
 fn question_outlives_the_panicked_popup() {
     in_both_orders(FILES, |h| {
-        without(h, &["ffmpeg"]);
-        ask(h, video());
+        recheck_without(h, &["ffmpeg"]);
+        ask(h, video_question());
         h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!(
             (h.popup(AreaId::Modal), requirement_answers(h)),
             (false, vec![])
         );
-        without(h, &["ffmpeg"]);
-        assert!(title(h).contains("ffmpeg"));
+        recheck_without(h, &["ffmpeg"]);
+        assert!(dialog_text(h).contains("ffmpeg"));
         h.key("Esc");
-        assert_eq!(requirement_answers(h), [DROPPED]);
+        assert_eq!(requirement_answers(h), [DECLINED]);
     });
 }

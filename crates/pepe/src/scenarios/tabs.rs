@@ -1,5 +1,5 @@
-//! Вкладки и панели: ряды, прокрутка, перетаскивание, перенос, закрытие, меню, границы,
-//! пустой редактор.
+//! Сценарии вкладок и панелей: ряды вкладок и их прокрутка, перетаскивание и перенос, закрытие,
+//! меню, граница между панелями, пустой редактор.
 
 use pepe_lib::editor::tabs::tab_row;
 use pepe_ui::{
@@ -27,15 +27,15 @@ use crate::{
     popup::view::{OpenMenu, OpenMenuView},
 };
 
-const ABC: &[(&str, &str)] = &[("a.txt", "а\nб\n"), ("b.txt", "б"), ("c.txt", "в")];
+const FILES: &[(&str, &str)] = &[("a.txt", "а\nб\n"), ("b.txt", "б"), ("c.txt", "в")];
 
 const DRAG_PREVIEW: AreaKey = AreaKey {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
 };
 
-/// Файлы открыты по порядку; с символом "|" в начале - в соседней панели.
-fn opened(h: &mut Harness, names: &[&str]) {
+/// Открывает файлы по порядку. Файл, перед именем которого стоит "|", открыт в соседней панели.
+fn open_files(h: &mut Harness, names: &[&str]) {
     for name in names {
         match name.strip_prefix('|') {
             Some(name) => h.open(name, true),
@@ -44,9 +44,9 @@ fn opened(h: &mut Harness, names: &[&str]) {
     }
 }
 
-/// Крестик вкладки `name`.
-fn cross(h: &Harness, name: &str) -> Point {
-    let at = h.tab(name);
+/// Точка крестика вкладки `name`.
+fn close_icon_point(h: &Harness, name: &str) -> Point {
+    let label_point = h.tab(name);
     let (rect, _) = [false, true]
         .iter()
         .flat_map(|right| h.rows(&tab_bar_area(*right)))
@@ -54,56 +54,61 @@ fn cross(h: &Harness, name: &str) -> Point {
         .unwrap();
 
     Point {
-        x: at.x + rect.width + 12.0,
-        ..at
+        x: label_point.x + rect.width + 12.0,
+        ..label_point
     }
 }
 
-/// Вкладку `name` перетаскивают в точку `to`; кнопка нажата.
-fn drag_tab(h: &mut Harness, name: &str, to: Point) {
-    let from = h.tab(name);
-    h.exec.move_pointer(from);
-    h.exec.press(from, Button::Left);
-    h.exec.move_pointer(to);
+/// Берёт вкладку `name` и ведёт её в точку `end`, не отпуская кнопку.
+fn drag_tab(h: &mut Harness, name: &str, end: Point) {
+    let start = h.tab(name);
+    h.exec.move_pointer(start);
+    h.exec.press(start, Button::Left);
+    h.exec.move_pointer(end);
 }
 
-fn place(h: &Harness, area: &AreaKey) -> Rect {
+fn area_place(h: &Harness, area: &AreaKey) -> Rect {
     place_of(&h.exec, area).unwrap_or_default()
 }
 
-/// Имена вкладок левой или правой полосы, как они нарисованы, слева направо по рядам.
-fn drawn(h: &Harness, right: bool) -> Vec<String> {
-    let mut rows = h.rows(&tab_bar_area(right));
-    rows.sort_by(|(a, _), (b, _)| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap());
+/// Имена вкладок левой или правой полосы в том порядке, в каком они нарисованы: слева направо по
+/// рядам.
+fn tab_names(h: &Harness, is_right: bool) -> Vec<String> {
+    let mut rows = h.rows(&tab_bar_area(is_right));
+    rows.sort_by(|(first, _), (second, _)| {
+        (first.y, first.x)
+            .partial_cmp(&(second.y, second.x))
+            .unwrap()
+    });
 
     rows.into_iter().map(|(_, name)| name).collect()
 }
 
 #[test]
 fn press_shows_the_tab_and_its_cross_closes_it() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "|c.txt"]);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "|c.txt"]);
         assert_eq!(h.tabs(), "a.txt *b.txt|!*c.txt");
-        let at = h.tab("a.txt");
-        h.click_at(at, Button::Left);
+        let tab_point = h.tab("a.txt");
+        h.click_at(tab_point, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt b.txt|*c.txt");
         assert_eq!(h.focus(), h.text_area("a.txt"));
-        // Мимо вкладок - фокус у панели полосы.
-        let band = place(h, &tab_bar_area(true));
-        let free = Point {
-            x: band.x + band.width - 3.0,
-            y: band.y + 10.0,
+        // Нажатие мимо вкладок отдаёт фокус панели этой полосы.
+        let tab_bar = area_place(h, &tab_bar_area(true));
+        let empty_point = Point {
+            x: tab_bar.x + tab_bar.width - 3.0,
+            y: tab_bar.y + 10.0,
         };
-        h.click_at(free, Button::Left);
+        h.click_at(empty_point, Button::Left);
         assert_eq!(h.tabs(), "*a.txt b.txt|!*c.txt");
-        // Крестик закрывает и не показанную.
-        let at = cross(h, "b.txt");
-        h.click_at(at, Button::Left);
+        // Крестик закрывает и ту вкладку, которая не показана.
+        let close_point = close_icon_point(h, "b.txt");
+        h.click_at(close_point, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt|*c.txt");
-        // Правленая спрашивает.
+        // О вкладке с правками крестик спрашивает.
         h.key("x");
-        let at = cross(h, "a.txt");
-        h.click_at(at, Button::Left);
+        let close_point = close_icon_point(h, "a.txt");
+        h.click_at(close_point, Button::Left);
         assert!(h.title().is_some());
         h.key("Esc");
         assert_eq!(h.tabs(), "!*a.txt|*c.txt");
@@ -112,11 +117,11 @@ fn press_shows_the_tab_and_its_cross_closes_it() {
 
 #[test]
 fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt"]);
-        let icons = |h: &Harness| {
-            let lists = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
-            let crosses = lists.items().iter().filter(|item| {
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt"]);
+        let close_icon_count = |h: &Harness| {
+            let draw_list = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
+            let close_icons = draw_list.items().iter().filter(|item| {
                 matches!(
                     item,
                     Item::Icon {
@@ -126,13 +131,13 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
                 )
             });
 
-            crosses.count()
+            close_icons.count()
         };
         h.exec.move_pointer(Point { x: 5.0, y: 5.0 });
-        assert_eq!(icons(h), 1, "крестик - у показанной");
-        let at = h.tab("a.txt");
-        h.exec.move_pointer(at);
-        assert_eq!(icons(h), 2);
+        assert_eq!(close_icon_count(h), 1, "крестик - у показанной");
+        let tab_point = h.tab("a.txt");
+        h.exec.move_pointer(tab_point);
+        assert_eq!(close_icon_count(h), 2);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         assert_eq!(
             h.see::<Tooltip>(&()),
@@ -140,20 +145,20 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
             "подсказка - после паузы"
         );
         h.advance_and_wake(TOOLTIP_DELAY);
-        let tip = h.see::<Tooltip>(&()).cloned().flatten().unwrap();
+        let tooltip = h.see::<Tooltip>(&()).cloned().flatten().unwrap();
         assert_eq!(
-            tip.text,
+            tooltip.text,
             crate::exec::input::TooltipText::Text("a.txt".into())
         );
-        // У крестика её нет.
-        let at = cross(h, "a.txt");
-        h.exec.move_pointer(at);
+        // У крестика подсказки нет.
+        let close_point = close_icon_point(h, "a.txt");
+        h.exec.move_pointer(close_point);
         h.advance_and_wake(TOOLTIP_DELAY);
         assert_eq!(h.see::<Tooltip>(&()), Some(&None));
         let views = h.exec.views();
-        let hovered = views.hovered_spot(&tab_bar_area(false));
+        let hovered_spot = views.hovered_spot(&tab_bar_area(false));
         assert!(matches!(
-            hovered,
+            hovered_spot,
             Some(HitSpot::Tab {
                 index: 0,
                 cross: true,
@@ -165,9 +170,9 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
 
 #[test]
 fn edited_tab_has_a_dot_instead_of_the_cross() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt"]);
-        let signs = |h: &Harness| {
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt"]);
+        let item_count = |h: &Harness| {
             h.exec
                 .drawn(&tab_bar_area(false))
                 .next()
@@ -176,10 +181,10 @@ fn edited_tab_has_a_dot_instead_of_the_cross() {
                 .len()
         };
         h.exec.move_pointer(Point { x: 5.0, y: 5.0 });
-        let cross = |h: &Harness| {
-            let list = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
+        let has_close_icon = |h: &Harness| {
+            let draw_list = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
 
-            list.items().iter().any(|it| {
+            draw_list.items().iter().any(|it| {
                 matches!(
                     it,
                     Item::Icon {
@@ -189,207 +194,226 @@ fn edited_tab_has_a_dot_instead_of_the_cross() {
                 )
             })
         };
-        let before = signs(h);
-        assert!(cross(h));
+        let initial_count = item_count(h);
+        assert!(has_close_icon(h));
         h.key("x");
-        assert!(!cross(h));
-        assert_eq!(signs(h), before);
-        let at = h.tab("a.txt");
-        h.exec.move_pointer(at);
-        assert!(cross(h), "под указателем - крестик");
+        assert!(!has_close_icon(h));
+        assert_eq!(item_count(h), initial_count);
+        let tab_point = h.tab("a.txt");
+        h.exec.move_pointer(tab_point);
+        assert!(has_close_icon(h), "под указателем - крестик");
         h.key("Ctrl+Z");
     });
 }
 
-const MANY: [&str; 18] = [
+const MANY_NAMES: [&str; 18] = [
     "01.txt", "02.txt", "03.txt", "04.txt", "05.txt", "06.txt", "07.txt", "08.txt", "09.txt",
     "10.txt", "11.txt", "12.txt", "13.txt", "14.txt", "15.txt", "16.txt", "17.txt", "18.txt",
 ];
 
-fn many() -> Vec<(&'static str, &'static str)> {
-    MANY.iter().map(|name| (*name, "x")).collect()
+fn many_files() -> Vec<(&'static str, &'static str)> {
+    MANY_NAMES.iter().map(|name| (*name, "x")).collect()
 }
 
-fn tops(h: &Harness) -> [usize; 2] {
+fn first_visible_rows(h: &Harness) -> [usize; 2] {
     h.see::<Tabs>(&()).unwrap().first_visible_rows
 }
 
 #[test]
 fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
-    in_both_orders(&many(), |h| {
-        let height = |h: &Harness| place(h, &tab_bar_area(false)).height;
-        h.open(MANY[0], false);
-        let one = height(h);
-        opened(h, &MANY[1..]);
-        let tall = height(h);
+    in_both_orders(&many_files(), |h| {
+        let tab_bar_height = |h: &Harness| area_place(h, &tab_bar_area(false)).height;
+        h.open(MANY_NAMES[0], false);
+        let one_row_height = tab_bar_height(h);
+        open_files(h, &MANY_NAMES[1..]);
+        let full_height = tab_bar_height(h);
         assert_eq!(
-            tall - one,
+            full_height - one_row_height,
             (TAB_ROWS - 1) as f64 * 30.0,
             "рядов на экране - три"
         );
-        assert_eq!(place(h, &h.text_area(MANY[17])).y, 38.0 + tall + 6.0);
-        // Показанная - последняя, её ряд виден.
-        let last = tops(h)[0];
-        assert!(last > 0);
-        assert!(drawn(h, false).contains(&MANY[17].to_owned()));
-        assert!(!drawn(h, false).contains(&MANY[0].to_owned()));
-        // Щелчок колеса - ряд, сразу и без плавной прокрутки.
-        let band = place(h, &tab_bar_area(false));
-        let at = Point {
-            x: band.x + 50.0,
-            y: band.y + 20.0,
+        assert_eq!(
+            area_place(h, &h.text_area(MANY_NAMES[17])).y,
+            38.0 + full_height + 6.0
+        );
+        // Показана последняя вкладка, поэтому виден её ряд.
+        let last_top_row = first_visible_rows(h)[0];
+        assert!(last_top_row > 0);
+        assert!(tab_names(h, false).contains(&MANY_NAMES[17].to_owned()));
+        assert!(!tab_names(h, false).contains(&MANY_NAMES[0].to_owned()));
+        // Щелчок колеса прокручивает на один ряд, сразу и без анимации.
+        let tab_bar = area_place(h, &tab_bar_area(false));
+        let point = Point {
+            x: tab_bar.x + 50.0,
+            y: tab_bar.y + 20.0,
         };
-        h.wheel(at, -1.0);
-        assert_eq!(tops(h)[0], last - 1);
+        h.wheel(point, -1.0);
+        assert_eq!(first_visible_rows(h)[0], last_top_row - 1);
         assert!(!h.exec.is_animating());
-        h.wheel(at, -9.0);
-        h.wheel(at, -1.0);
-        h.wheel(at, -1.0);
-        assert_eq!(tops(h)[0], 0);
-        // Пальцы копят путь до ряда.
-        h.touch(at, Some((0.0, -12.0)));
-        assert_eq!(tops(h)[0], 0);
-        h.touch(at, Some((0.0, -12.0)));
-        assert_eq!(tops(h)[0], 1);
-        // Переход к вкладке показывает её ряд.
+        h.wheel(point, -9.0);
+        h.wheel(point, -1.0);
+        h.wheel(point, -1.0);
+        assert_eq!(first_visible_rows(h)[0], 0);
+        // Движения пальцев складываются, пока не наберётся целый ряд.
+        h.touch(point, Some((0.0, -12.0)));
+        assert_eq!(first_visible_rows(h)[0], 0);
+        h.touch(point, Some((0.0, -12.0)));
+        assert_eq!(first_visible_rows(h)[0], 1);
+        // Переход к вкладке прокручивает полосу к её ряду.
         h.key("Ctrl+Tab");
-        assert!(drawn(h, false).contains(&MANY[0].to_owned()));
-        assert_eq!(tops(h)[0], 0);
-        // Шире окно - меньше рядов, прокрутка в их пределах.
+        assert!(tab_names(h, false).contains(&MANY_NAMES[0].to_owned()));
+        assert_eq!(first_visible_rows(h)[0], 0);
+        // В более широком окне рядов меньше, и прокрутка не выходит за их число.
         h.key("Ctrl+Shift+Tab");
-        assert_eq!(tops(h)[0], last);
+        assert_eq!(first_visible_rows(h)[0], last_top_row);
         h.resize(2400.0, 400.0);
-        assert_eq!(tops(h)[0], 0);
-        assert_eq!(height(h), one);
+        assert_eq!(first_visible_rows(h)[0], 0);
+        assert_eq!(tab_bar_height(h), one_row_height);
     });
 }
 
 #[test]
 fn only_the_panel_with_the_keys_rolls_and_the_other_shows_its_tab() {
-    in_both_orders(&many(), |h| {
-        opened(h, &MANY[..17]);
-        h.open(MANY[17], true);
+    in_both_orders(&many_files(), |h| {
+        open_files(h, &MANY_NAMES[..17]);
+        h.open(MANY_NAMES[17], true);
         assert!(h.tabs().ends_with("|!*18.txt"));
-        let before = tops(h);
-        let band = place(h, &tab_bar_area(false));
-        let at = Point {
-            x: band.x + 50.0,
-            y: band.y + 20.0,
+        let initial_rows = first_visible_rows(h);
+        let tab_bar = area_place(h, &tab_bar_area(false));
+        let point = Point {
+            x: tab_bar.x + 50.0,
+            y: tab_bar.y + 20.0,
         };
-        h.wheel(at, -1.0);
-        assert_eq!(tops(h), before, "полоса без клавиш не листается");
-        assert!(drawn(h, false).contains(&MANY[16].to_owned()));
-        // Уже - рядов больше, а показанная другой панели видна.
+        h.wheel(point, -1.0);
+        assert_eq!(
+            first_visible_rows(h),
+            initial_rows,
+            "полоса без клавиш не листается"
+        );
+        assert!(tab_names(h, false).contains(&MANY_NAMES[16].to_owned()));
+        // В более узком окне рядов больше, а показанная вкладка другой панели остаётся видна.
         h.resize(700.0, 400.0);
-        assert!(tops(h)[0] > before[0]);
-        assert!(drawn(h, false).contains(&MANY[16].to_owned()));
+        assert!(first_visible_rows(h)[0] > initial_rows[0]);
+        assert!(tab_names(h, false).contains(&MANY_NAMES[16].to_owned()));
     });
 }
 
 #[test]
 fn rolled_rows_stay_when_the_tab_goes_to_the_other_panel() {
-    in_both_orders(&many(), |h| {
-        opened(h, &MANY);
-        let last = tops(h)[0];
+    in_both_orders(&many_files(), |h| {
+        open_files(h, &MANY_NAMES);
+        let last_top_row = first_visible_rows(h)[0];
         h.key("Alt+Shift+Right");
         assert!(h.tabs().ends_with("*17.txt|!*18.txt"));
-        assert!(tops(h)[0] >= last, "{:?}", tops(h));
-        assert_eq!(tops(h)[1], 0);
-        assert!(drawn(h, false).contains(&MANY[16].to_owned()));
+        assert!(
+            first_visible_rows(h)[0] >= last_top_row,
+            "{:?}",
+            first_visible_rows(h)
+        );
+        assert_eq!(first_visible_rows(h)[1], 0);
+        assert!(tab_names(h, false).contains(&MANY_NAMES[16].to_owned()));
     });
 }
 
 #[test]
 fn neighbours_make_room_and_the_dropped_tab_takes_it() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "c.txt"]);
-        let (a, b) = (h.tab("a.txt"), h.tab("b.txt"));
-        // Ближе порога - не перетаскивание.
-        let near = Point {
-            x: b.x + DRAG_THRESHOLD - 1.0,
-            ..b
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "c.txt"]);
+        let (first_tab, second_tab) = (h.tab("a.txt"), h.tab("b.txt"));
+        // Сдвиг меньше порога ещё не перетаскивание.
+        let point_within_threshold = Point {
+            x: second_tab.x + DRAG_THRESHOLD - 1.0,
+            ..second_tab
         };
-        drag_tab(h, "b.txt", near);
+        drag_tab(h, "b.txt", point_within_threshold);
         assert!(!h.visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
-        h.exec.move_pointer(a);
+        h.exec.move_pointer(first_tab);
         assert!(h.visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
-        assert_eq!(drawn(h, false), ["a.txt", "c.txt"], "b.txt - над окном");
-        // "a.txt" плавно движется на место "b.txt" и доходит.
-        let on_the_way = h.tab("a.txt").x;
-        assert!(a.x < on_the_way && on_the_way < b.x, "{on_the_way}");
+        assert_eq!(tab_names(h, false), ["a.txt", "c.txt"], "b.txt - над окном");
+        // `a.txt` плавно движется на место `b.txt` и доходит до него.
+        let moving_x = h.tab("a.txt").x;
+        assert!(
+            first_tab.x < moving_x && moving_x < second_tab.x,
+            "{moving_x}"
+        );
         h.wait(1000);
-        let there = h.tab("a.txt").x;
-        assert!((there - b.x).abs() < 1.0, "{there} {}", b.x);
-        // Перетаскиваемое - там же относительно указателя, где его взяли.
-        assert!((place(h, &DRAG_PREVIEW).x - (a.x - 2.0 - 34.0)).abs() < 1.0);
-        h.exec.release(a, Button::Left);
+        let final_x = h.tab("a.txt").x;
+        assert!(
+            (final_x - second_tab.x).abs() < 1.0,
+            "{final_x} {}",
+            second_tab.x
+        );
+        // Перетаскиваемая вкладка держится под указателем той же точкой, за которую её взяли.
+        assert!((area_place(h, &DRAG_PREVIEW).x - (first_tab.x - 2.0 - 34.0)).abs() < 1.0);
+        h.exec.release(first_tab, Button::Left);
         assert_eq!(h.tabs(), "!*b.txt a.txt c.txt|");
         assert_eq!(h.focus(), h.text_area("b.txt"));
-        // Отпущенная плавно доходит до места, соседи уже на местах.
+        // Отпущенная вкладка плавно движется к своему месту, а соседние уже стоят.
         assert!(h.visible(&DRAG_PREVIEW) && h.exec.is_animating());
-        assert_eq!(drawn(h, false), ["a.txt", "c.txt"]);
+        assert_eq!(tab_names(h, false), ["a.txt", "c.txt"]);
         h.wait(1000);
         assert!(!h.visible(&DRAG_PREVIEW) && !h.exec.is_animating());
-        assert_eq!(drawn(h, false), ["b.txt", "a.txt", "c.txt"]);
+        assert_eq!(tab_names(h, false), ["b.txt", "a.txt", "c.txt"]);
     });
 }
 
-/// Место броска - по рядам без перетаскиваемой вкладки; отпущенная плавно движется от точки броска.
+/// Место, куда попадёт вкладка, считается по рядам без неё самой. Отпущенная вкладка плавно
+/// движется туда от точки, где её отпустили.
 #[test]
 fn drop_slot_is_counted_without_the_dragged_tab() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "c.txt"]);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "c.txt"]);
         let (rect, _) = h
             .rows(&tab_bar_area(false))
             .into_iter()
             .find(|(_, name)| name == "b.txt")
             .unwrap();
-        let to = Point {
+        let drop_point = Point {
             x: rect.x + rect.width,
             y: rect.y + rect.height / 2.0,
         };
-        drag_tab(h, "a.txt", to);
+        drag_tab(h, "a.txt", drop_point);
         h.wait(1000);
-        let flying = place(h, &DRAG_PREVIEW);
-        h.exec.release(to, Button::Left);
+        let dragged_rect = area_place(h, &DRAG_PREVIEW);
+        h.exec.release(drop_point, Button::Left);
         assert_eq!(h.tabs(), "!b.txt c.txt *a.txt|");
         assert!(
-            (place(h, &DRAG_PREVIEW).x - flying.x).abs() < 1.0,
+            (area_place(h, &DRAG_PREVIEW).x - dragged_rect.x).abs() < 1.0,
             "доезжает от точки броска"
         );
         assert!(h.exec.is_animating());
         h.wait(1000);
         assert!(!h.visible(&DRAG_PREVIEW));
-        assert_eq!(drawn(h, false), ["b.txt", "c.txt", "a.txt"]);
+        assert_eq!(tab_names(h, false), ["b.txt", "c.txt", "a.txt"]);
     });
 }
 
-/// Колесо над полосой панели без фокуса не листает и полосу с фокусом.
+/// Колесо над полосой панели без фокуса не прокручивает ни её, ни полосу панели с фокусом.
 #[test]
 fn wheel_over_the_other_strip_leaves_the_own_rows() {
-    in_both_orders(&many(), |h| {
-        opened(h, &MANY[..17]);
-        h.open(MANY[17], true);
-        h.click(&h.text_area(MANY[16]), 0, 0);
+    in_both_orders(&many_files(), |h| {
+        open_files(h, &MANY_NAMES[..17]);
+        h.open(MANY_NAMES[17], true);
+        h.click(&h.text_area(MANY_NAMES[16]), 0, 0);
         assert!(h.tabs().starts_with('!'), "{}", h.tabs());
-        let before = tops(h);
-        assert!(before[0] > 0, "{before:?}");
-        let band = place(h, &tab_bar_area(true));
-        let at = Point {
-            x: band.x + 30.0,
-            y: band.y + 10.0,
+        let initial_rows = first_visible_rows(h);
+        assert!(initial_rows[0] > 0, "{initial_rows:?}");
+        let tab_bar = area_place(h, &tab_bar_area(true));
+        let point = Point {
+            x: tab_bar.x + 30.0,
+            y: tab_bar.y + 10.0,
         };
-        h.wheel(at, -1.0);
-        assert_eq!(tops(h), before);
+        h.wheel(point, -1.0);
+        assert_eq!(first_visible_rows(h), initial_rows);
     });
 }
 
-/// Ctrl+2 при одной панели фокус не уводит.
+/// Ctrl+2 при одной панели оставляет фокус на месте.
 #[test]
 fn keys_stay_when_there_is_no_right_panel() {
-    in_both_orders(ABC, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+2");
         h.key("x");
@@ -400,87 +424,88 @@ fn keys_stay_when_there_is_no_right_panel() {
 
 #[test]
 fn cancelled_tab_goes_back_home() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "c.txt"]);
-        for way in ["Esc", "окно", "мимо"] {
-            let (a, home) = (h.tab("a.txt"), h.tab("c.txt"));
-            drag_tab(h, "c.txt", a);
-            match way {
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "c.txt"]);
+        for cancellation in ["Esc", "окно", "мимо"] {
+            let (first_tab, initial_point) = (h.tab("a.txt"), h.tab("c.txt"));
+            drag_tab(h, "c.txt", first_tab);
+            match cancellation {
                 "Esc" => h.key("Esc"),
                 "окно" => h.exec.pointer_left(),
                 _ => {
-                    let text = Point { x: 300.0, y: 300.0 };
-                    h.exec.move_pointer(text);
-                    h.exec.release(text, Button::Left);
+                    let text_point = Point { x: 300.0, y: 300.0 };
+                    h.exec.move_pointer(text_point);
+                    h.exec.release(text_point, Button::Left);
                 }
             }
-            assert_eq!(h.tabs(), "!a.txt b.txt *c.txt|", "{way}");
-            assert!(h.exec.is_animating(), "{way}");
+            assert_eq!(h.tabs(), "!a.txt b.txt *c.txt|", "{cancellation}");
+            assert!(h.exec.is_animating(), "{cancellation}");
             h.wait(1000);
-            assert!(!h.visible(&DRAG_PREVIEW), "{way}");
-            assert_eq!(h.tab("c.txt"), home, "{way}");
-            assert_eq!(h.tab("a.txt"), a, "{way}");
-            h.exec.release(a, Button::Left);
+            assert!(!h.visible(&DRAG_PREVIEW), "{cancellation}");
+            assert_eq!(h.tab("c.txt"), initial_point, "{cancellation}");
+            assert_eq!(h.tab("a.txt"), first_tab, "{cancellation}");
+            h.exec.release(first_tab, Button::Left);
         }
     });
 }
 
 #[test]
 fn tab_dropped_on_the_right_half_opens_a_panel() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt"]);
-        let sheet = h.see::<PaneRects>(&()).unwrap().0[0].unwrap().page;
-        let left = sheet.left as f64;
-        let at = |share: f64| Point {
-            x: left + sheet.width as f64 * share,
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt"]);
+        let page_place = h.see::<PaneRects>(&()).unwrap().0[0].unwrap().page;
+        let page_left = page_place.left as f64;
+        let point_at = |page_share: f64| Point {
+            x: page_left + page_place.width as f64 * page_share,
             y: 250.0,
         };
-        let hovered = |h: &Harness| {
-            let list = h.exec.drawn(&PANE_CORNERS).next().unwrap();
+        let is_target_shown = |h: &Harness| {
+            let draw_list = h.exec.drawn(&PANE_CORNERS).next().unwrap();
 
-            list.items()
+            draw_list
+                .items()
                 .iter()
                 .any(|it| matches!(it, Item::FillAlpha { .. }))
         };
-        drag_tab(h, "b.txt", at(0.4));
-        assert!(!hovered(h), "левая половина - не цель");
-        h.exec.move_pointer(at(0.6));
-        assert!(hovered(h));
-        h.exec.release(at(0.6), Button::Left);
-        assert!(!hovered(h));
+        drag_tab(h, "b.txt", point_at(0.4));
+        assert!(!is_target_shown(h), "левая половина - не цель");
+        h.exec.move_pointer(point_at(0.6));
+        assert!(is_target_shown(h));
+        h.exec.release(point_at(0.6), Button::Left);
+        assert!(!is_target_shown(h));
         assert_eq!(h.tabs(), "*a.txt|!*b.txt");
         h.wait(1000);
-        // В другую полосу - перед вкладкой под указателем.
-        let to = h.tab("b.txt");
-        drag_tab(h, "a.txt", to);
-        assert!(!hovered(h));
-        h.exec.release(to, Button::Left);
+        // Вкладка, брошенная в другую полосу, встаёт перед той, что под указателем.
+        let drop_point = h.tab("b.txt");
+        drag_tab(h, "a.txt", drop_point);
+        assert!(!is_target_shown(h));
+        h.exec.release(drop_point, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt b.txt|", "левая опустела и закрыта");
         h.wait(1000);
-        // Одной вкладке новая панель не нужна.
+        // Единственную вкладку в новую панель не перенести.
         h.close("b.txt");
         h.settle();
-        drag_tab(h, "a.txt", at(0.6));
-        assert!(!hovered(h));
-        h.exec.release(at(0.6), Button::Left);
+        drag_tab(h, "a.txt", point_at(0.6));
+        assert!(!is_target_shown(h));
+        h.exec.release(point_at(0.6), Button::Left);
         assert_eq!(h.tabs(), "!*a.txt|");
     });
 }
 
 #[test]
 fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt"]);
-        let a = h.tab("a.txt");
-        drag_tab(h, "b.txt", a);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt"]);
+        let first_tab = h.tab("a.txt");
+        drag_tab(h, "b.txt", first_tab);
         h.rename("b.txt", "d.txt");
         h.settle();
         assert!(h.visible(&DRAG_PREVIEW));
-        h.exec.release(a, Button::Left);
+        h.exec.release(first_tab, Button::Left);
         assert_eq!(h.tabs(), "!*d.txt a.txt|");
         h.wait(1000);
-        let d = h.tab("d.txt");
-        drag_tab(h, "a.txt", d);
+        let renamed_tab = h.tab("d.txt");
+        drag_tab(h, "a.txt", renamed_tab);
         h.close("a.txt");
         h.settle();
         assert!(!h.visible(&DRAG_PREVIEW));
@@ -495,8 +520,8 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
 
 #[test]
 fn keys_move_tabs_between_the_panels() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "c.txt"]);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "c.txt"]);
         h.key("Alt+Shift+Left");
         assert_eq!(h.tabs(), "!*c.txt|a.txt *b.txt");
         h.key("Alt+Shift+Left");
@@ -518,34 +543,34 @@ fn keys_move_tabs_between_the_panels() {
 
 #[test]
 fn acts_close_the_tabs_of_their_panel() {
-    let acts = [
+    let expected_tabs = [
         (KeyAction::TabsCloseOthers, "!*b.txt|*d.txt"),
         (KeyAction::TabsCloseRight, "!a.txt *b.txt|*d.txt"),
         (KeyAction::TabsClosePane, "!*d.txt|"),
         (KeyAction::TabsClose, "!a.txt *c.txt|*d.txt"),
     ];
-    let files = [ABC, &[("d.txt", "г")]].concat();
-    for (act, after) in acts {
+    let files = [FILES, &[("d.txt", "г")]].concat();
+    for (action, expected) in expected_tabs {
         in_both_orders(&files, |h| {
-            opened(h, &["a.txt", "b.txt", "c.txt", "|d.txt"]);
-            let b = h.tab("b.txt");
-            h.click_at(b, Button::Left);
-            h.bind(act);
+            open_files(h, &["a.txt", "b.txt", "c.txt", "|d.txt"]);
+            let second_tab = h.tab("b.txt");
+            h.click_at(second_tab, Button::Left);
+            h.bind(action);
             h.key("Ctrl+Alt+K");
             h.settle();
-            assert_eq!(h.tabs(), after, "{act:?}");
+            assert_eq!(h.tabs(), expected, "{action:?}");
         });
     }
 }
 
-fn menu(h: &Harness) -> Option<&OpenMenuView> {
+fn open_menu(h: &Harness) -> Option<&OpenMenuView> {
     h.see::<OpenMenu>(&())
 }
 
 #[test]
 fn menu_of_a_tab_acts_on_that_tab() {
-    let root = |h: &Harness| h.path("a.txt").display().to_string();
-    let items = [
+    let full_path = |h: &Harness| h.path("a.txt").display().to_string();
+    let expected_tabs = [
         (UiText::CloseItem, "!b.txt *c.txt|"),
         (UiText::CloseOthers, "!*a.txt|"),
         (UiText::CloseRight, "!*a.txt|"),
@@ -555,34 +580,34 @@ fn menu_of_a_tab_acts_on_that_tab() {
         (UiText::CopyPathFromRoot, "!a.txt b.txt *c.txt|"),
         (UiText::CopyName, "!a.txt b.txt *c.txt|"),
     ];
-    for (row, (label, after)) in items.into_iter().enumerate() {
-        in_both_orders(ABC, |h| {
-            opened(h, &["a.txt", "b.txt", "c.txt"]);
-            let at = h.tab("a.txt");
-            h.click_at(at, Button::Right);
+    for (row, (label, expected)) in expected_tabs.into_iter().enumerate() {
+        in_both_orders(FILES, |h| {
+            open_files(h, &["a.txt", "b.txt", "c.txt"]);
+            let tab_point = h.tab("a.txt");
+            h.click_at(tab_point, Button::Right);
             assert_eq!(
                 h.tabs(),
                 "!a.txt b.txt *c.txt|",
                 "меню вкладку не показывает"
             );
-            assert_eq!(menu(h).unwrap().items.len(), 8);
-            assert_eq!(menu(h).unwrap().items[row].text, t(label));
+            assert_eq!(open_menu(h).unwrap().items.len(), 8);
+            assert_eq!(open_menu(h).unwrap().items[row].text, t(label));
             for _ in 0..row {
                 h.key("Down");
             }
             h.key("Enter");
             h.settle();
-            assert!(menu(h).is_none());
-            assert_eq!(h.tabs(), after, "{label:?}");
+            assert!(open_menu(h).is_none());
+            assert_eq!(h.tabs(), expected, "{label:?}");
             let copied = match label {
-                UiText::CopyPath => Some(root(h)),
+                UiText::CopyPath => Some(full_path(h)),
                 UiText::CopyPathFromRoot | UiText::CopyName => Some("a.txt".to_owned()),
                 _ => None,
             };
             assert_eq!(h.copied(), copied);
-            if let Some(text) = copied {
-                let said = Phrase::CopiedText(&text).to_string();
-                assert_eq!(h.notice(), Some((&*said, Tone::Done)));
+            if let Some(copied_text) = copied {
+                let expected_message = Phrase::CopiedText(&copied_text).to_string();
+                assert_eq!(h.notice(), Some((&*expected_message, Tone::Done)));
             }
         });
     }
@@ -590,22 +615,28 @@ fn menu_of_a_tab_acts_on_that_tab() {
 
 #[test]
 fn second_press_closes_the_menu_and_another_tab_opens_its_own() {
-    in_both_orders(ABC, |h| {
+    in_both_orders(FILES, |h| {
         h.resize(1600.0, 400.0);
-        opened(h, &["a.txt", "b.txt", "|c.txt"]);
-        let (a, b, c) = (h.tab("a.txt"), h.tab("b.txt"), h.tab("c.txt"));
-        h.click_at(a, Button::Right);
+        open_files(h, &["a.txt", "b.txt", "|c.txt"]);
+        let (first_tab, second_tab, third_tab) = (h.tab("a.txt"), h.tab("b.txt"), h.tab("c.txt"));
+        h.click_at(first_tab, Button::Right);
         assert_eq!(h.tabs(), "!a.txt *b.txt|*c.txt", "клавиши - панели вкладки");
-        assert!(menu(h).is_some());
-        // Меню встало под указателем: вкладка видна левее.
-        h.click_at(Point { x: a.x - 10.0, ..a }, Button::Right);
-        assert!(menu(h).is_none());
-        h.click_at(a, Button::Right);
-        h.click_at(c, Button::Right);
-        assert!(menu(h).is_some(), "такая же первая, но правой панели");
+        assert!(open_menu(h).is_some());
+        // Меню открылось под указателем, поэтому вкладку нажимают левее него.
+        h.click_at(
+            Point {
+                x: first_tab.x - 10.0,
+                ..first_tab
+            },
+            Button::Right,
+        );
+        assert!(open_menu(h).is_none());
+        h.click_at(first_tab, Button::Right);
+        h.click_at(third_tab, Button::Right);
+        assert!(open_menu(h).is_some(), "такая же первая, но правой панели");
         assert_eq!(h.tabs(), "a.txt *b.txt|!*c.txt");
-        // Вкладка под меню закрыта: выбирать не о чем.
-        h.click_at(b, Button::Right);
+        // Вкладка, для которой открыто меню, закрыта: выбор пункта ничего не делает.
+        h.click_at(second_tab, Button::Right);
         h.close("b.txt");
         h.settle();
         h.key("Enter");
@@ -616,102 +647,120 @@ fn second_press_closes_the_menu_and_another_tab_opens_its_own() {
 
 #[test]
 fn delete_closes_a_menu_without_forget() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt"]);
-        let at = h.tab("a.txt");
-        h.click_at(at, Button::Right);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt"]);
+        let tab_point = h.tab("a.txt");
+        h.click_at(tab_point, Button::Right);
         h.key("Delete");
-        assert!(menu(h).is_none());
+        assert!(open_menu(h).is_none());
         assert_eq!(h.tabs(), "!a.txt *b.txt|");
     });
 }
 
 #[test]
 fn path_of_the_shown_file_is_copied_by_its_keys() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt"]);
-        for (act, text) in [
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt"]);
+        for (action, text) in [
             (KeyAction::PathCopy, h.path("b.txt").display().to_string()),
             (KeyAction::PathCopyFromRoot, "b.txt".into()),
             (KeyAction::PathCopyName, "b.txt".into()),
         ] {
-            h.bind(act);
+            h.bind(action);
             h.key("Ctrl+Alt+K");
-            assert_eq!(h.copied(), Some(text), "{act:?}");
+            assert_eq!(h.copied(), Some(text), "{action:?}");
         }
     });
 }
 
-fn share(h: &Harness) -> f32 {
+fn left_share(h: &Harness) -> f32 {
     h.see::<Split>(&()).unwrap().left_share
 }
 
 #[test]
 fn border_between_the_panels_is_dragged_within_its_limits() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "|b.txt"]);
-        let gap = |h: &Harness| {
-            let gap = h.see::<WindowLayout>(&()).unwrap().dividers[1].unwrap();
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "|b.txt"]);
+        let divider_point = |h: &Harness| {
+            let divider = h.see::<WindowLayout>(&()).unwrap().dividers[1].unwrap();
 
             Point {
-                x: gap.left as f64 + 3.0,
+                x: divider.left as f64 + 3.0,
                 y: 200.0,
             }
         };
-        let at = gap(h);
-        h.exec.move_pointer(at);
+        let drag_start = divider_point(h);
+        h.exec.move_pointer(drag_start);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::EwResize);
-        h.exec.press(at, Button::Left);
-        let to = Point {
-            x: at.x + 100.0,
-            ..at
+        h.exec.press(drag_start, Button::Left);
+        let drag_end = Point {
+            x: drag_start.x + 100.0,
+            ..drag_start
         };
-        h.exec.move_pointer(to);
-        assert!((gap(h).x - to.x).abs() <= 1.0);
-        let left = h.see::<WindowLayout>(&()).unwrap().columns[0].width;
-        let words: Vec<String> = h
+        h.exec.move_pointer(drag_end);
+        assert!((divider_point(h).x - drag_end.x).abs() <= 1.0);
+        let left_width = h.see::<WindowLayout>(&()).unwrap().columns[0].width;
+        let labels: Vec<String> = h
             .rows(&PANE_CORNERS)
             .into_iter()
             .map(|(_, text)| text)
             .collect();
-        assert_eq!(words, [format!("{left} px"), t(UiText::SplitEven).into()]);
-        assert_eq!(place(h, &h.text_area("a.txt")).width, left as f64);
+        assert_eq!(
+            labels,
+            [format!("{left_width} px"), t(UiText::SplitEven).into()]
+        );
+        assert_eq!(
+            area_place(h, &h.text_area("a.txt")).width,
+            left_width as f64
+        );
         for (x, limit) in [(0.0, MIN_LEFT_SHARE), (800.0, 1.0 - MIN_LEFT_SHARE)] {
-            h.exec.move_pointer(Point { x, ..at });
-            assert_eq!(share(h), limit);
+            h.exec.move_pointer(Point { x, ..drag_start });
+            assert_eq!(left_share(h), limit);
         }
-        h.exec.release(to, Button::Left);
-        // Второе нажатие подряд делит поровну; доля переживает закрытие панели.
-        let at = gap(h);
-        h.exec.move_pointer(at);
-        h.click_times(at, Button::Left, 2);
-        assert_eq!(share(h), 0.5);
+        h.exec.release(drag_end, Button::Left);
+        // Второе нажатие подряд делит панели поровну.
+        let point = divider_point(h);
+        h.exec.move_pointer(point);
+        h.click_times(point, Button::Left, 2);
+        assert_eq!(left_share(h), 0.5);
     });
 }
 
 #[test]
 fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt"]);
-        let rooms = |h: &Harness| *h.see::<WindowLayout>(&()).unwrap();
-        let before = rooms(h);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt"]);
+        let window_layout = |h: &Harness| *h.see::<WindowLayout>(&()).unwrap();
+        let initial_layout = window_layout(h);
         assert_eq!(
-            (before.panel.width, before.collapsed_panel.width),
+            (
+                initial_layout.panel.width,
+                initial_layout.collapsed_panel.width
+            ),
             (DEFAULT_PANEL_WIDTH as usize, 0)
         );
         h.exec.send(LayoutMsg::ExpandPanel);
-        assert_eq!(rooms(h), before, "показанная показана");
+        assert_eq!(window_layout(h), initial_layout, "показанная показана");
         h.exec.send(LayoutMsg::TogglePanel);
-        let hidden = rooms(h);
-        assert_eq!((hidden.panel.width, hidden.collapsed_panel.width), (0, 30));
-        assert_eq!(hidden.dividers[0], None);
-        assert_eq!(place(h, &EDITOR).x, 30.0);
+        let collapsed_layout = window_layout(h);
+        assert_eq!(
+            (
+                collapsed_layout.panel.width,
+                collapsed_layout.collapsed_panel.width
+            ),
+            (0, 30)
+        );
+        assert_eq!(collapsed_layout.dividers[0], None);
+        assert_eq!(area_place(h, &EDITOR).x, 30.0);
         h.exec.send(LayoutMsg::ExpandPanel);
-        assert_eq!(rooms(h), before);
-        // Проекта нет - нет ни её, ни свёрнутой панели.
+        assert_eq!(window_layout(h), initial_layout);
+        // Без проекта нет ни панели файлов, ни её свёрнутой полоски.
         h.exec.set_project("".into());
         assert_eq!(
-            (rooms(h).panel.width, rooms(h).collapsed_panel.width),
+            (
+                window_layout(h).panel.width,
+                window_layout(h).collapsed_panel.width
+            ),
             (0, 0)
         );
         let root = h.path("");
@@ -721,40 +770,43 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
 
 #[test]
 fn empty_editor_offers_the_searches() {
-    in_both_orders(ABC, |h| {
-        let words = |h: &Harness| -> Vec<String> {
+    in_both_orders(FILES, |h| {
+        let editor_texts = |h: &Harness| -> Vec<String> {
             h.rows(&EDITOR).into_iter().map(|(_, text)| text).collect()
         };
-        assert_eq!(words(h)[0], t(UiText::NoOpenFiles));
+        assert_eq!(editor_texts(h)[0], t(UiText::NoOpenFiles));
         let (rect, _) = h
             .rows(&EDITOR)
             .into_iter()
             .find(|(_, text)| text == t(UiText::FindFile))
             .unwrap();
-        let at = Point {
+        let find_file_point = Point {
             x: rect.x + 3.0,
             y: rect.y + 5.0,
         };
-        h.exec.move_pointer(at);
+        h.exec.move_pointer(find_file_point);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
-        h.click_at(at, Button::Left);
-        let line = h.see::<crate::search::view::Prompt>(&());
+        h.click_at(find_file_point, Button::Left);
+        let prompt = h.see::<crate::search::view::Prompt>(&());
         assert_eq!(
-            line.map(|it| it.kind),
+            prompt.map(|it| it.kind),
             Some(crate::search::view::SearchKind::File)
         );
         h.key("Esc");
         h.open("a.txt", false);
-        assert_eq!(words(h), [] as [String; 0], "есть вкладка");
+        assert_eq!(editor_texts(h), [] as [String; 0], "есть вкладка");
         h.key("Ctrl+W");
-        assert_eq!(words(h)[0], t(UiText::NoOpenFiles));
+        assert_eq!(editor_texts(h)[0], t(UiText::NoOpenFiles));
     });
 }
 
-/// Имена символами, которых в своих шрифтах нет, ждут шрифтов системы.
+/// Когда приходят системные шрифты, имена с символами, которых нет в своих шрифтах, меняют ширину,
+/// и вкладки раскладываются заново.
 #[test]
 fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
-    let names: Vec<String> = (0..6).map(|at| format!("漢字漢字漢字漢字{at}")).collect();
+    let names: Vec<String> = (0..6)
+        .map(|number| format!("漢字漢字漢字漢字{number}"))
+        .collect();
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, "x")).collect();
     in_both_orders(&files, |h| {
         for name in &names {
@@ -767,12 +819,12 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
         h.exec.system_fonts(&fonts);
         let views = h.exec.views();
         let pane = h.see::<PaneRects>(&()).unwrap().0[0].unwrap();
-        let wide = |name: &String| {
-            let name = views.fonts().width(Face::Body, name, views.style().scale);
+        let tab_width_of = |name: &String| {
+            let name_width = views.fonts().width(Face::Body, name, views.style().scale);
 
-            tab_width(name, 1.0)
+            tab_width(name_width, 1.0)
         };
-        let widths: Vec<f32> = names.iter().map(wide).collect();
+        let widths: Vec<f32> = names.iter().map(tab_width_of).collect();
         let (rows, _) = tab_row(1.0, &widths, pane.tabs.width, 0);
         assert_eq!(pane.tabs.height, tab_row_top(rows.min(3), 1.0));
     });
@@ -780,25 +832,25 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
 
 #[test]
 fn renamed_files_keep_their_places_in_both_panels() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "|c.txt"]);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "|c.txt"]);
         h.rename("b.txt", "e.txt");
         h.rename("c.txt", "f.txt");
         h.settle();
         assert_eq!(h.tabs(), "a.txt *e.txt|!*f.txt");
-        assert_eq!(drawn(h, false), ["a.txt", "e.txt"]);
+        assert_eq!(tab_names(h, false), ["a.txt", "e.txt"]);
         assert_eq!(h.focus(), h.text_area("f.txt"));
         assert!(h.visible(&h.text_area("e.txt")));
     });
 }
 
-/// Другая вкладка закрыта посреди перетаскивания: перетаскиваемая остаётся в руке.
+/// Во время перетаскивания закрыта другая вкладка: перетаскиваемая остаётся под указателем.
 #[test]
 fn dragged_tab_outlives_another_closed() {
-    in_both_orders(ABC, |h| {
-        opened(h, &["a.txt", "b.txt", "c.txt"]);
-        let a = h.tab("a.txt");
-        drag_tab(h, "b.txt", a);
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "c.txt"]);
+        let first_tab = h.tab("a.txt");
+        drag_tab(h, "b.txt", first_tab);
         assert!(h.visible(&DRAG_PREVIEW));
         h.exec.send(crate::texts::msg::TextsMsg::Close {
             paths: vec![h.path("c.txt")],

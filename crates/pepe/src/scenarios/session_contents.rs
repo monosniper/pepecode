@@ -1,5 +1,5 @@
-//! Сеанс хранит: места закрытых и открытых файлов, перенос строк, недавние проекты, ширину
-//! панели.
+//! Сценарии о том, что хранит сеанс: места в открытых и закрытых файлах, перенос строк, недавние
+//! проекты, ширину панели файлов.
 
 use std::{
     fs,
@@ -33,80 +33,83 @@ const MENU: AreaKey = AreaKey {
     area: AreaId::Menu,
 };
 
-/// Файл сеанса открытого проекта.
-fn session(h: &Harness) -> Option<String> {
+/// Текст файла сеанса открытого проекта.
+fn read_session(h: &Harness) -> Option<String> {
     let root = h.see::<Project>(&()).unwrap().clone();
     let name = Path::new("sessions").join(session_name(&root));
 
     fs::read_to_string(h.state_file(name.to_str().unwrap())).ok()
 }
 
-/// Срок записи после действия прошёл.
-fn due(h: &mut Harness) {
+/// Ждёт, пока после действия пройдёт срок записи сеанса, и доводит запись до конца.
+fn pass_save_deadline(h: &mut Harness) {
     h.advance_and_wake(SAVE_INTERVAL);
     h.settle();
 }
 
-/// Файл сеанса `text` проекта окна, ещё не открытого (`<проект>` - корень).
+/// Записывает сеанс `text` для проекта ещё не открытого окна. На месте `<проект>` в тексте -
+/// корень.
 fn write_session(h: &Harness, text: &str) {
     let root = h.see::<Project>(&()).unwrap().clone();
     let text = text.replace("<проект>", root.to_str().unwrap());
-    let file = h.state_file("sessions").join(session_name(&root));
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, text).unwrap();
+    let session_file = h.state_file("sessions").join(session_name(&root));
+    fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+    fs::write(session_file, text).unwrap();
 }
 
-fn caret(h: &Harness, name: &str) -> (usize, usize) {
+fn caret_position(h: &Harness, name: &str) -> (usize, usize) {
     let position = h.see::<Caret>(&h.path(name)).unwrap().position;
 
     (position.line, position.column)
 }
 
-/// Строки `count` с номером.
-fn numbered(count: usize, line: impl Fn(usize) -> String) -> String {
-    (0..count).map(|at| format!("{}\n", line(at))).collect()
+/// `count` строк, каждую из которых по её номеру даёт `line`.
+fn numbered_lines(count: usize, line: impl Fn(usize) -> String) -> String {
+    (0..count)
+        .map(|number| format!("{}\n", line(number)))
+        .collect()
 }
 
-/// Места закрытых файлов - не больше `MAX_REMEMBERED_FILES`: самые давние, прочитанные из сеанса,
-/// забыты первыми; строка места с мусором не читается и не мешает остальным.
+/// Сеанс помнит места не больше чем `MAX_REMEMBERED_FILES` закрытых файлов и первыми забывает самые
+/// давние из прочитанных. Испорченная строка места пропускается и не мешает остальным.
 #[test]
 fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
     let text = "строка 1\nстрока 2\n";
     for reversed in [false, true] {
         let mut h = Harness::not_started(&[("a.txt", text)], reversed);
-        let mut kept = numbered(MAX_REMEMBERED_FILES, |at| {
-            format!("place 0.0-1.2;0.0;0;0; <проект>/f{at}")
+        let mut session_text = numbered_lines(MAX_REMEMBERED_FILES, |number| {
+            format!("place 0.0-1.2;0.0;0;0; <проект>/f{number}")
         });
-        kept.push_str("place мусор <проект>/x\n");
-        write_session(&h, &kept);
+        session_text.push_str("place мусор <проект>/x\n");
+        write_session(&h, &session_text);
         h.exec.start();
-        let read = h.run_works();
+        let finished_reads = h.run_works();
         h.configure(|_| {});
         h.open("a.txt", false);
         h.key("End");
         h.close("a.txt");
         h.settle();
-        h.finish(read);
+        h.finish(finished_reads);
         h.settle();
         h.resize(700.0, 400.0);
-        due(&mut h);
-        let written = session(&h).expect("сеанс записан");
-        let kept = file_view_states(written.as_bytes());
-        let has = |name: &str| kept.iter().any(|(path, _)| *path == h.path(name));
-        assert_eq!(kept.len(), MAX_REMEMBERED_FILES);
-        assert!(has("a.txt"), "место закрытого");
-        assert!(!has("f0"), "самое давнее из сеанса");
-        assert!(has("f1") && has(&format!("f{}", MAX_REMEMBERED_FILES - 1)));
-        assert!(!has("x"));
+        pass_save_deadline(&mut h);
+        let saved_session = read_session(&h).expect("сеанс записан");
+        let view_states = file_view_states(saved_session.as_bytes());
+        let is_remembered = |name: &str| view_states.iter().any(|(path, _)| *path == h.path(name));
+        assert_eq!(view_states.len(), MAX_REMEMBERED_FILES);
+        assert!(is_remembered("a.txt"), "место закрытого");
+        assert!(!is_remembered("f0"), "самое давнее из сеанса");
+        assert!(is_remembered("f1") && is_remembered(&format!("f{}", MAX_REMEMBERED_FILES - 1)));
+        assert!(!is_remembered("x"));
     }
 }
 
-/// Место закрытого файла, укороченного с тех пор, прижато к его концу; курсор в начале не
-/// помнится.
+/// Файл, укороченный после закрытия, открывается с курсором у нового конца. Место в самом начале
+/// файла не запоминается.
 #[test]
 fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
-    let long = numbered(40, |at| format!("строка {at}"));
-    in_both_orders(&[("a.txt", &long), ("b.txt", "b\n")], |h| {
+    let long_text = numbered_lines(40, |number| format!("строка {number}"));
+    in_both_orders(&[("a.txt", &long_text), ("b.txt", "b\n")], |h| {
         h.open("a.txt", false);
         for _ in 0..30 {
             h.key("Down");
@@ -114,104 +117,123 @@ fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
         for _ in 0..4 {
             h.key("Right");
         }
-        assert_eq!(caret(h, "a.txt"), (30, 4));
+        assert_eq!(caret_position(h, "a.txt"), (30, 4));
         h.close("a.txt");
         h.settle();
         h.open("a.txt", false);
-        assert_eq!(caret(h, "a.txt"), (30, 4));
+        assert_eq!(caret_position(h, "a.txt"), (30, 4));
         h.close("a.txt");
         h.settle();
         h.rewrite("a.txt", "один\nдва");
         h.open("a.txt", false);
-        assert_eq!(caret(h, "a.txt"), (1, 3));
+        assert_eq!(caret_position(h, "a.txt"), (1, 3));
         h.key("Ctrl+Home");
         h.settle();
         h.close("a.txt");
         h.settle();
         h.open("b.txt", false);
         h.key("Right");
-        due(h);
-        let written = session(h).expect("сеанс записан");
-        let a = h.path("a.txt");
+        pass_save_deadline(h);
+        let saved_session = read_session(h).expect("сеанс записан");
+        let file_path = h.path("a.txt");
         assert!(
-            file_view_states(written.as_bytes())
+            file_view_states(saved_session.as_bytes())
                 .iter()
-                .all(|(path, _)| *path != a),
-            "{written}"
+                .all(|(path, _)| *path != file_path),
+            "{saved_session}"
         );
     });
 }
 
-/// Значок свёртки строки `row` текста `name`.
-fn fold_sign(h: &Harness, name: &str, row: f64) -> Point {
-    let place = place_of(&h.exec, &h.text_area(name)).unwrap();
+/// Точка на значке свёртки у ряда `row` текста `name`.
+fn fold_marker_point(h: &Harness, name: &str, row: f64) -> Point {
+    let area_place = place_of(&h.exec, &h.text_area(name)).unwrap();
     let grid = h.see::<Viewport>(&h.path(name)).unwrap().grid;
 
     Point {
-        x: place.x + f64::from(grid.gutter) - 14.0,
-        y: place.y + (row + 0.5) * grid.line as f64,
+        x: area_place.x + f64::from(grid.gutter) - 14.0,
+        y: area_place.y + (row + 0.5) * grid.line as f64,
     }
 }
 
-/// Курсоры (начало выделения и место), верх, левый край, рядов всего.
-type Placed = (Vec<(usize, usize, usize, usize)>, f64, f64, usize);
+/// Состояние вкладки: курсоры (начало выделения и место), верх, левый край и число рядов.
+type TabState = (Vec<(usize, usize, usize, usize)>, f64, f64, usize);
 
-/// Место вкладки словами.
-fn placed(h: &Harness, name: &str) -> Placed {
+fn tab_state(h: &Harness, name: &str) -> TabState {
     let path = h.path(name);
     let carets = h.see::<Caret>(&path).unwrap().carets.iter();
     let carets = carets.map(|CaretRange { anchor, position }| {
         (anchor.line, anchor.column, position.line, position.column)
     });
-    let view = h.see::<Viewport>(&path).unwrap();
+    let viewport = h.see::<Viewport>(&path).unwrap();
 
-    (carets.collect(), view.top, view.left, view.total)
+    (
+        carets.collect(),
+        viewport.top,
+        viewport.left,
+        viewport.total,
+    )
 }
 
-/// В сеансе - все курсоры с выделениями, свёртка и прокрутка вниз и вбок; новый запуск ставит
-/// вкладку на это место.
+/// Сеанс хранит все курсоры с выделениями, свёрнутые строки и прокрутку вниз и вбок, а новый запуск
+/// их возвращает.
 #[test]
 fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
-    let wide = "x".repeat(150);
+    let long_line = "x".repeat(150);
     let mut code = String::from("fn a() {\n    b();\n    c();\n    d();\n}\n");
-    code.push_str(&numbered(35, |at| format!("// {at} {wide}")));
+    code.push_str(&numbered_lines(35, |number| {
+        format!("// {number} {long_line}")
+    }));
     let files = [("a.rs", code.as_str())];
     for reversed in [false, true] {
         let mut h = Harness::new(&files, reversed);
         h.open("a.rs", false);
-        let total = placed(&h, "a.rs").3;
-        h.click_times(fold_sign(&h, "a.rs", 0.0), Button::Left, 1);
-        assert!(placed(&h, "a.rs").3 < total, "свёрнуто");
-        let area = h.text_area("a.rs");
-        h.click(&area, 3, 2);
+        let unfolded_rows = tab_state(&h, "a.rs").3;
+        h.click_times(fold_marker_point(&h, "a.rs", 0.0), Button::Left, 1);
+        assert!(tab_state(&h, "a.rs").3 < unfolded_rows, "свёрнуто");
+        let text_area = h.text_area("a.rs");
+        h.click(&text_area, 3, 2);
         h.key("Ctrl+Alt+Down");
         h.key("Shift+Right");
         h.key("Shift+Right");
-        let at = h.at(&area, 2, 2);
-        h.wheel(at, 1.0);
-        h.sideways(at, 1.0);
+        let point = h.at(&text_area, 2, 2);
+        h.wheel(point, 1.0);
+        h.sideways(point, 1.0);
         h.advance_and_wake(Duration::from_secs(2));
         h.settle();
-        let before = placed(&h, "a.rs");
-        assert_eq!(before.0.len(), 2, "{before:?}");
+        let initial_state = tab_state(&h, "a.rs");
+        assert_eq!(initial_state.0.len(), 2, "{initial_state:?}");
         assert!(
-            before.0.iter().all(|(_, from, _, to)| from != to),
+            initial_state
+                .0
+                .iter()
+                .all(|(_, start, _, end)| start != end),
             "выделено"
         );
-        assert!(before.1 > 0.0 && before.2 > 0.0, "{before:?}");
+        assert!(
+            initial_state.1 > 0.0 && initial_state.2 > 0.0,
+            "{initial_state:?}"
+        );
         h.close_button();
         h.settle();
         assert!(h.exec.should_close());
-        let text = session(&h).unwrap();
-        let mut again = Harness::with_project(
+        let session_text = read_session(&h).unwrap();
+        let mut reopened = Harness::with_project(
             h.path("").components().collect(),
             harness::window(harness::WIDTH, harness::HEIGHT),
             reversed,
         );
-        again.begin();
-        again.settle();
-        assert_eq!(placed(&again, "a.rs"), before, "{text}");
-        let selection = again.see::<Caret>(&again.path("a.rs")).unwrap().selection;
+        reopened.begin();
+        reopened.settle();
+        assert_eq!(
+            tab_state(&reopened, "a.rs"),
+            initial_state,
+            "{session_text}"
+        );
+        let selection = reopened
+            .see::<Caret>(&reopened.path("a.rs"))
+            .unwrap()
+            .selection;
         assert_eq!(
             selection,
             h.see::<Caret>(&h.path("a.rs")).unwrap().selection
@@ -219,7 +241,8 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
     }
 }
 
-/// `wrap off` в сеансе сильнее настройки `wrap = true`; второй Alt+Z пишет `wrap off`.
+/// `wrap off` в сеансе сильнее настройки `wrap = true`. Alt+Z меняет и перенос, и запись о нём в
+/// сеансе.
 #[test]
 fn wrap_off_of_the_session_beats_the_setting_and_is_written_back() {
     for reversed in [false, true] {
@@ -231,25 +254,25 @@ fn wrap_off_of_the_session_beats_the_setting_and_is_written_back() {
         h.begin();
         h.configure(|settings| settings.wrap = true);
         h.settle();
-        let a = h.path("a.rs");
-        assert_eq!(h.see::<Text>(&a).unwrap().wraps, Some(false));
+        let file_path = h.path("a.rs");
+        assert_eq!(h.see::<Text>(&file_path).unwrap().wraps, Some(false));
         assert!(!h.wrapped());
-        let line = |on| format!("\nwrap {on} {}\n", a.display());
+        let wrap_line = |state| format!("\nwrap {state} {}\n", file_path.display());
         h.key("Alt+Z");
-        due(&mut h);
+        pass_save_deadline(&mut h);
         assert!(h.wrapped());
-        let written = session(&h).unwrap();
-        assert!(written.contains(&line("on")), "{written}");
+        let saved_session = read_session(&h).unwrap();
+        assert!(saved_session.contains(&wrap_line("on")), "{saved_session}");
         h.key("Alt+Z");
-        due(&mut h);
+        pass_save_deadline(&mut h);
         assert!(!h.wrapped());
-        let written = session(&h).unwrap();
-        assert!(written.contains(&line("off")), "{written}");
+        let saved_session = read_session(&h).unwrap();
+        assert!(saved_session.contains(&wrap_line("off")), "{saved_session}");
     }
 }
 
-/// Окно без проекта с недавними `names` по порядку.
-fn welcomed(names: &[&str], reversed: bool) -> Harness {
+/// Окно без проекта, в списке недавних которого стоят `names`.
+fn window_without_project(names: &[&str], reversed: bool) -> Harness {
     let files: Vec<(String, &str)> = names
         .iter()
         .map(|name| (format!("{name}/a.rs"), "a\n"))
@@ -259,13 +282,13 @@ fn welcomed(names: &[&str], reversed: bool) -> Harness {
         .map(|(name, text)| (name.as_str(), *text))
         .collect();
     let dir = Harness::folder(&files);
-    let listed: Vec<String> = names
+    let recent_lines: Vec<String> = names
         .iter()
         .map(|name| format!("{}\n", dir.join(name).display()))
         .collect();
-    let state = dir.with_extension("state");
-    fs::create_dir_all(&state).unwrap();
-    fs::write(state.join("recent"), listed.concat()).unwrap();
+    let state_dir = dir.with_extension("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    fs::write(state_dir.join("recent"), recent_lines.concat()).unwrap();
     let window = harness::window(harness::WIDTH, 700.0);
     let mut h = Harness::with_root(dir, PathBuf::new(), window, reversed);
     h.begin();
@@ -273,179 +296,184 @@ fn welcomed(names: &[&str], reversed: bool) -> Harness {
     h
 }
 
-fn recent(h: &Harness) -> (Vec<String>, usize) {
-    let view = h.see::<RecentProjects>(&()).unwrap();
-    let names = view
+fn recent_projects(h: &Harness) -> (Vec<String>, usize) {
+    let recent = h.see::<RecentProjects>(&()).unwrap();
+    let names = recent
         .projects
         .iter()
         .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned());
 
-    (names.collect(), view.selected)
+    (names.collect(), recent.selected)
 }
 
-/// Файл недавних.
-fn listed(h: &Harness) -> Vec<PathBuf> {
+/// Недавние проекты, записанные в файле.
+fn saved_projects(h: &Harness) -> Vec<PathBuf> {
     parse(&fs::read(h.state_file("recent")).unwrap_or_default())
 }
 
-fn items(h: &Harness) -> Vec<String> {
+fn menu_texts(h: &Harness) -> Vec<String> {
     let menu = h.see::<OpenMenu>(&()).unwrap();
 
     menu.items.iter().map(|item| item.text.clone()).collect()
 }
 
-/// Убрана последняя строка с выбором - выбор на строке выше; убраны все - на первой. Открытый
-/// проект из недавних не убирается.
+/// Когда убирают последнюю строку, выбор переходит на строку выше, а когда убраны все - на первую.
+/// Открытый проект из недавних не убирается.
 #[test]
 fn last_row_passes_the_pick_up_and_the_open_project_stays() {
     for reversed in [false, true] {
-        let mut h = welcomed(&["p1", "p2", "p3"], reversed);
+        let mut h = window_without_project(&["p1", "p2", "p3"], reversed);
         for key in ["Down", "Down", "Down"] {
             h.key(key);
         }
-        assert_eq!(recent(&h).1, 3);
+        assert_eq!(recent_projects(&h).1, 3);
         h.key("Delete");
         h.settle();
-        assert_eq!(recent(&h), (vec!["p1".into(), "p2".into()], 2));
+        assert_eq!(recent_projects(&h), (vec!["p1".into(), "p2".into()], 2));
         h.key("Delete");
         h.key("Delete");
         h.settle();
-        assert_eq!(recent(&h), (vec![], 0));
-        assert_eq!(listed(&h), Vec::<PathBuf>::new());
+        assert_eq!(recent_projects(&h), (vec![], 0));
+        assert_eq!(saved_projects(&h), Vec::<PathBuf>::new());
     }
     for reversed in [false, true] {
-        let mut h = welcomed(&["p1", "p2"], reversed);
+        let mut h = window_without_project(&["p1", "p2"], reversed);
         h.choose_folder(Some(h.path("p1")));
         h.key("Enter");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
         h.menu_button();
         h.settle();
-        assert_eq!(items(&h)[0], "p2", "открытого в меню нет");
+        assert_eq!(menu_texts(&h)[0], "p2", "открытого в меню нет");
         h.key("Delete");
         h.settle();
         h.key("Delete");
         h.settle();
-        assert_eq!(listed(&h), [h.path("p1")]);
+        assert_eq!(saved_projects(&h), [h.path("p1")]);
     }
 }
 
-/// Точка крестика строки `text` области `area`: справа от подписи, с подсказкой "убрать".
-fn cross(h: &mut Harness, area: &AreaKey, text: &str) -> Point {
-    let row = h.label(area, text);
-    let place = place_of(&h.exec, area).unwrap();
-    let mut at = Point {
-        x: place.x + place.width - 2.0,
-        y: row.y,
+/// Точка крестика в строке `text` области `area`: правее подписи, с подсказкой "убрать".
+fn remove_button_point(h: &mut Harness, area: &AreaKey, text: &str) -> Point {
+    let label_point = h.label(area, text);
+    let area_place = place_of(&h.exec, area).unwrap();
+    let mut point = Point {
+        x: area_place.x + area_place.width - 2.0,
+        y: label_point.y,
     };
-    while at.x > row.x {
-        h.exec.move_pointer(at);
+    while point.x > label_point.x {
+        h.exec.move_pointer(point);
         h.settle();
-        let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
-        if matches!(tip, Some(TooltipText::Button { name, .. }) if name == t(UiText::ForgetRecent))
+        let tooltip = h
+            .see::<Tooltip>(&())
+            .cloned()
+            .flatten()
+            .map(|tooltip| tooltip.text);
+        if matches!(tooltip, Some(TooltipText::Button { name, .. }) if name == t(UiText::ForgetRecent))
         {
-            return at;
+            return point;
         }
-        at.x -= 4.0;
+        point.x -= 4.0;
     }
 
     panic!("крестика у {text} нет")
 }
 
-/// Недавний убирается крестиком строки стартового экрана: выбор - на соседней; в меню проекта
-/// Delete и крестик оставляют меню открытым, строку "Открыть папку…" не убрать.
+/// Крестик в строке стартового экрана убирает недавний проект, и выбор переходит на соседний. В
+/// меню проекта Delete и крестик оставляют меню открытым, а строку "Открыть папку…" убрать нельзя.
 #[test]
 fn recent_project_is_forgotten_by_the_cross_of_its_row() {
     for reversed in [false, true] {
-        let mut h = welcomed(&["p1", "p2", "p3"], reversed);
+        let mut h = window_without_project(&["p1", "p2", "p3"], reversed);
         h.key("Down");
         h.key("Down");
-        let at = cross(&mut h, &WELCOME, "p2");
-        h.click_at(at, Button::Left);
+        let button_point = remove_button_point(&mut h, &WELCOME, "p2");
+        h.click_at(button_point, Button::Left);
         h.settle();
-        assert_eq!(recent(&h), (vec!["p1".into(), "p3".into()], 2));
+        assert_eq!(recent_projects(&h), (vec!["p1".into(), "p3".into()], 2));
         assert_eq!(
             h.see::<Project>(&()),
             Some(&PathBuf::new()),
             "проект не открыт"
         );
         assert!(!h.popup(AreaId::Menu));
-        assert_eq!(listed(&h), [h.path("p1"), h.path("p3")]);
+        assert_eq!(saved_projects(&h), [h.path("p1"), h.path("p3")]);
     }
     for reversed in [false, true] {
-        let mut h = welcomed(&["p1", "p2", "p3", "p4"], reversed);
+        let mut h = window_without_project(&["p1", "p2", "p3", "p4"], reversed);
         h.choose_folder(Some(h.path("p4")));
         h.key("Enter");
         h.settle();
         h.menu_button();
         h.settle();
-        assert_eq!(items(&h)[..3], ["p1", "p2", "p3"]);
+        assert_eq!(menu_texts(&h)[..3], ["p1", "p2", "p3"]);
         h.key("Down");
         h.key("Delete");
         h.settle();
         assert!(h.popup(AreaId::Menu));
-        assert_eq!(items(&h)[..2], ["p1", "p3"]);
+        assert_eq!(menu_texts(&h)[..2], ["p1", "p3"]);
         assert_eq!(h.see::<OpenMenu>(&()).unwrap().selected, 1);
-        let at = cross(&mut h, &MENU, "p1");
-        h.click_at(at, Button::Left);
+        let button_point = remove_button_point(&mut h, &MENU, "p1");
+        h.click_at(button_point, Button::Left);
         h.settle();
         assert!(h.popup(AreaId::Menu));
-        assert_eq!(items(&h).len(), 2);
-        assert_eq!(listed(&h), [h.path("p4"), h.path("p3")]);
+        assert_eq!(menu_texts(&h).len(), 2);
+        assert_eq!(saved_projects(&h), [h.path("p4"), h.path("p3")]);
         h.key("Down");
         h.key("Delete");
         h.settle();
-        assert_eq!(listed(&h).len(), 2);
+        assert_eq!(saved_projects(&h).len(), 2);
     }
 }
 
-/// Delete в меню строки стартового экрана убирает проект, как пункт меню: выбор - на соседней,
-/// меню закрыто.
+/// Delete в меню строки на стартовом экране убирает проект, как и пункт этого меню: выбор переходит
+/// на соседний, меню закрывается.
 #[test]
 fn delete_in_the_row_menu_of_the_welcome_forgets_the_project() {
     for reversed in [false, true] {
-        let mut h = welcomed(&["p1", "p2", "p3"], reversed);
-        let p2 = h.label(&WELCOME, "p2");
-        h.click_at(p2, Button::Right);
+        let mut h = window_without_project(&["p1", "p2", "p3"], reversed);
+        let row_point = h.label(&WELCOME, "p2");
+        h.click_at(row_point, Button::Right);
         h.settle();
         assert!(h.popup(AreaId::Menu));
         h.key("Delete");
         h.settle();
-        assert_eq!(recent(&h), (vec!["p1".into(), "p3".into()], 2));
+        assert_eq!(recent_projects(&h), (vec!["p1".into(), "p3".into()], 2));
         assert!(!h.popup(AreaId::Menu));
     }
 }
 
-/// Смена проекта не меняет ширину панели файлов, и спрятанная показывается той же ширины.
+/// Смена проекта не меняет ширину панели файлов, а спрятанная панель появляется снова с той же
+/// шириной.
 #[test]
 fn project_switch_keeps_the_width_of_the_files_panel() {
     in_both_orders(
         &[("a.txt", "а"), ("src/c.txt", "в"), ("lib/d.txt", "г")],
         |h| {
             h.open("a.txt", false);
-            let editor = place_of(&h.exec, &EDITOR).unwrap().x;
-            let divider = Point {
-                x: editor - 3.0,
+            let editor_left = place_of(&h.exec, &EDITOR).unwrap().x;
+            let divider_point = Point {
+                x: editor_left - 3.0,
                 y: 200.0,
             };
-            h.exec.move_pointer(divider);
-            h.exec.press(divider, Button::Left);
-            let to = Point { x: 209.0, y: 200.0 };
-            h.exec.move_pointer(to);
-            h.exec.release(to, Button::Left);
-            let panel = |h: &Harness| h.see::<Split>(&()).unwrap().panel;
-            assert_eq!(panel(h), 200.0);
+            h.exec.move_pointer(divider_point);
+            h.exec.press(divider_point, Button::Left);
+            let drag_end = Point { x: 209.0, y: 200.0 };
+            h.exec.move_pointer(drag_end);
+            h.exec.release(drag_end, Button::Left);
+            let panel_width = |h: &Harness| h.see::<Split>(&()).unwrap().panel;
+            assert_eq!(panel_width(h), 200.0);
             h.exec.set_project(h.path("src"));
             h.settle();
-            assert_eq!(panel(h), 200.0);
+            assert_eq!(panel_width(h), 200.0);
             h.choose("src/c.txt");
             h.key("Alt+1");
             h.settle();
-            assert_eq!(panel(h), 0.0);
+            assert_eq!(panel_width(h), 0.0);
             h.exec.set_project(h.path("lib"));
             h.settle();
             assert_eq!(h.see::<Project>(&()), Some(&h.path("lib")));
-            assert_eq!(panel(h), 200.0);
+            assert_eq!(panel_width(h), 200.0);
         },
     );
 }
