@@ -1,4 +1,5 @@
-//! Чем файл показывается во вкладке: текстом, картинкой, кадром видео, PDF, архивом.
+//! Определяет по расширению, чем файл показывается во вкладке: текстом, картинкой, кадром видео,
+//! страницами PDF или списком архива.
 
 use std::path::Path;
 
@@ -9,7 +10,7 @@ pub fn format_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Чем файл показывается во вкладке: по расширению.
+/// Чем файл показывается во вкладке.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ContentKind {
     Text,
@@ -32,21 +33,21 @@ impl ContentKind {
         }
     }
 
-    /// Читает файл `path` для вкладки: текст - только у текстового вида, в кодировке `wanted`,
-    /// если байты в ней читаются (`Buffer::open_in`).
+    /// Читает файл `path` для вкладки. Текст читается только у текстового вида, в кодировке
+    /// `encoding`, если байты к ней подходят (`Buffer::open_in`).
     pub fn read(
         path: &Path,
-        wanted: Option<pepe_core::FileEncoding>,
+        encoding: Option<pepe_core::FileEncoding>,
     ) -> std::io::Result<pepe_core::Buffer> {
         crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
         match Self::of(path) {
-            Self::Text => pepe_core::Buffer::open_in(path, wanted),
+            Self::Text => pepe_core::Buffer::open_in(path, encoding),
             _ => Ok(pepe_core::Buffer::without_text(path)),
         }
     }
 
-    /// Текст вкладки показан и правится: у PDF и архива на его месте страницы и список,
-    /// у картинки и видео текста нет.
+    /// Показан ли во вкладке текст, который можно править. У остальных видов на его месте страницы,
+    /// список или картинка.
     pub fn edits_text(self) -> bool {
         self == Self::Text
     }

@@ -1,6 +1,6 @@
-//! Грамматики tree-sitter - разделяемые библиотеки в `~/.local/share/pepe/grammars`
-//! (`<имя>.so` с символом `tree_sitter_<имя>` и правила подсветки грамматики `<имя>.scm`),
-//! их собирает и ставит `tools/grammars.py`. В тестах грамматики вкомпилированы.
+//! Загружает грамматики tree-sitter из каталога `~/.local/share/pepe/grammars`: библиотеку
+//! `<имя>.so` с символом `tree_sitter_<имя>` и правила подсветки `<имя>.scm`. Их собирает и ставит
+//! `tools/grammars.py`. В тестах грамматики вкомпилированы.
 
 use crate::text::Phrase;
 use std::{
@@ -11,29 +11,30 @@ use std::{
 
 type GrammarLoad = Result<(tree_sitter::Language, String), String>;
 
-/// Грамматика `name` и её собственные правила подсветки; загруженная помнится до конца
-/// запуска, отказ - нет: поставленная после него грамматика грузится.
+/// Грамматика `name` и её собственные правила подсветки. Загруженная хранится до конца запуска, а
+/// отказ - нет, чтобы грамматику можно было поставить и загрузить без перезапуска.
 pub fn load(name: &str) -> GrammarLoad {
     static LOADED: Mutex<Option<HashMap<String, GrammarLoad>>> = Mutex::new(None);
-    let mut loaded = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
-    let loaded = loaded.get_or_insert_with(HashMap::new);
-    if let Some(found) = loaded.get(name) {
-        return found.clone();
+    let mut loaded_grammars = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let loaded_grammars = loaded_grammars.get_or_insert_with(HashMap::new);
+    if let Some(grammar_load) = loaded_grammars.get(name) {
+        return grammar_load.clone();
     }
-    let found = {
+    let grammar_load = {
         #[cfg(not(feature = "tests"))]
         {
-            let dir = crate::platform::data().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
-            installed(&dir.join("grammars"), name)
+            let data_directory =
+                crate::platform::data().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
+            installed(&data_directory.join("grammars"), name)
         }
         #[cfg(feature = "tests")]
         Ok(bundled(name))
     };
-    if found.is_ok() {
-        loaded.insert(name.to_owned(), found.clone());
+    if grammar_load.is_ok() {
+        loaded_grammars.insert(name.to_owned(), grammar_load.clone());
     }
 
-    found
+    grammar_load
 }
 
 /// Файл грамматики `name`, если `load` её найдёт.
@@ -42,28 +43,29 @@ pub fn available(name: &str) -> Option<PathBuf> {
         .join("grammars")
         .join(format!("{name}.so"));
     #[cfg(not(feature = "tests"))]
-    let found = path.is_file();
+    let is_available = path.is_file();
     #[cfg(feature = "tests")]
-    let found = true;
+    let is_available = true;
 
-    found.then_some(path)
+    is_available.then_some(path)
 }
 
-/// Грамматика `name` из каталога `dir`. Библиотека не выгружается: язык ссылается на её данные.
+/// Грамматика `name` из каталога `directory`. Библиотека не выгружается: язык ссылается на её
+/// данные.
 #[cfg_attr(feature = "tests", allow(dead_code))]
-pub fn installed(dir: &Path, name: &str) -> GrammarLoad {
-    let path = dir.join(format!("{name}.so"));
-    let shown = crate::platform::home().map_or_else(
+pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
+    let path = directory.join(format!("{name}.so"));
+    let shown_path = crate::platform::home().map_or_else(
         || path.display().to_string(),
         |home| crate::infra::dirs::shorten_home(&path, &home),
     );
     if !path.is_file() {
-        return Err(Phrase::NoGrammarFile(&shown).to_string());
+        return Err(Phrase::NoGrammarFile(&shown_path).to_string());
     }
     // SAFETY: библиотека - грамматика tree-sitter, её код при загрузке ничего не делает.
     let library = unsafe { libloading::Library::new(&path) }.map_err(|error| {
         Phrase::GrammarFailed {
-            name: &shown,
+            name: &shown_path,
             error: &error,
         }
         .to_string()
@@ -71,28 +73,31 @@ pub fn installed(dir: &Path, name: &str) -> GrammarLoad {
     let library = Box::leak(Box::new(library));
     let symbol = format!("tree_sitter_{name}");
     // SAFETY: символ грамматики - функция без аргументов, возвращающая `TSLanguage`.
-    let function = unsafe { library.get::<unsafe extern "C" fn() -> *const ()>(symbol.as_bytes()) }
-        .map_err(|error| {
-            Phrase::GrammarFailed {
-                name: &shown,
-                error: &error,
-            }
-            .to_string()
-        })?;
+    let language_function =
+        unsafe { library.get::<unsafe extern "C" fn() -> *const ()>(symbol.as_bytes()) }.map_err(
+            |error| {
+                Phrase::GrammarFailed {
+                    name: &shown_path,
+                    error: &error,
+                }
+                .to_string()
+            },
+        )?;
     // SAFETY: указатель на статические данные загруженной и не выгружаемой библиотеки.
-    let language = unsafe { tree_sitter::Language::from_raw(function().cast()) };
+    let language = unsafe { tree_sitter::Language::from_raw(language_function().cast()) };
     let abi = language.abi_version();
-    let fits = tree_sitter::MIN_COMPATIBLE_LANGUAGE_VERSION..=tree_sitter::LANGUAGE_VERSION;
-    if !fits.contains(&abi) {
+    let supported_versions =
+        tree_sitter::MIN_COMPATIBLE_LANGUAGE_VERSION..=tree_sitter::LANGUAGE_VERSION;
+    if !supported_versions.contains(&abi) {
         return Err(Phrase::GrammarAbi {
-            name: &shown,
+            name: &shown_path,
             abi,
-            min: *fits.start(),
-            max: *fits.end(),
+            min: *supported_versions.start(),
+            max: *supported_versions.end(),
         }
         .to_string());
     }
-    let rules = crate::infra::util::read_text(&dir.join(format!("{name}.scm")));
+    let rules = crate::infra::util::read_text(&directory.join(format!("{name}.scm")));
     let rules = rules.unwrap_or_default();
 
     Ok((language, rules))

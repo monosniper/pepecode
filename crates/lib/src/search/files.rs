@@ -1,5 +1,5 @@
-//! Файлы проекта: список по git или обходом каталогов, место в набранном пути, поиск по хвосту
-//! пути.
+//! Собирает список файлов проекта по git или обходом каталогов, ищет в нём файл по концу пути и
+//! отделяет от набранного пути место в файле.
 
 use std::{
     fs,
@@ -16,47 +16,50 @@ const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
 /// Больше стольких файлов обход проекта без git не собирает.
 pub const MAX_FILES: usize = 200_000;
 
-/// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
-/// и каталогов из `IGNORED_DIRS`, но не больше `MAX_FILES`, по порядку имён; `stale` - обход больше не
-/// нужен.
-pub fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() -> bool) {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
+/// Собирает файлы каталога `directory` (путь от корня `root`) и его подкаталогов по порядку имён,
+/// но не больше `MAX_FILES`. Скрытые каталоги и каталоги из `IGNORED_DIRS` пропускаются. Обход
+/// прекращается, как только `is_stale` скажет, что он больше не нужен.
+pub fn walk(root: &Path, directory: &Path, files: &mut Vec<PathBuf>, is_stale: &dyn Fn() -> bool) {
+    let Ok(entries) = fs::read_dir(root.join(directory)) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
-        if files.len() >= MAX_FILES || stale() {
+        if files.len() >= MAX_FILES || is_stale() {
             return;
         }
         let name = entry.file_name();
-        let known = name
+        let is_searched = name
             .to_str()
             .is_some_and(|name| !name.starts_with('.') && !IGNORED_DIRS.contains(&name));
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() && known => walk(root, &dir.join(name), files, stale),
-            Ok(kind) if kind.is_file() => files.push(dir.join(name)),
+            Ok(kind) if kind.is_dir() && is_searched => {
+                walk(root, &directory.join(name), files, is_stale)
+            }
+            Ok(kind) if kind.is_file() => files.push(directory.join(name)),
             _ => {}
         }
     }
 }
 
-/// Файлы проекта `root`, пути от корня: в репозитории git - отслеживаемые и неотслеживаемые не
-/// из `.gitignore`, без git - обход каталогов; обрезан ли обход.
-pub fn project_files(root: &Path, stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
-    let listed = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
-    let Ok(listed) = git::output(root, &listed, LOCAL_TIMEOUT) else {
+/// Файлы проекта `root` путями от корня и признак, что список обрезан. В репозитории git это
+/// отслеживаемые файлы и неотслеживаемые, которых нет в `.gitignore`; без git каталоги обходит
+/// `walk`.
+pub fn project_files(root: &Path, is_stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+    let arguments = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
+    let Ok(output) = git::output(root, &arguments, LOCAL_TIMEOUT) else {
         let mut files = Vec::new();
-        walk(root, Path::new(""), &mut files, stale);
-        let cut = files.len() >= MAX_FILES;
+        walk(root, Path::new(""), &mut files, is_stale);
+        let is_truncated = files.len() >= MAX_FILES;
 
-        return (files, cut);
+        return (files, is_truncated);
     };
-    let mut files: Vec<PathBuf> = (listed.split(|&byte| byte == 0))
+    let mut files: Vec<PathBuf> = (output.split(|&byte| byte == 0))
         .filter(|path| !path.is_empty())
         .map(|file| PathBuf::from(crate::platform::os_str(file)))
         .collect();
-    // Файл с конфликтом слияния git перечисляет по разу на каждую сторону.
+    // Файл с конфликтом слияния git перечисляет несколько раз - по разу на каждую сторону.
     files.dedup();
 
     (files, false)
@@ -65,69 +68,76 @@ pub fn project_files(root: &Path, stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bo
 /// Наибольшее число файлов в списке быстрого открытия.
 pub const MAX_RESULTS: usize = 200;
 
-/// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
-/// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
-/// короче и раньше по алфавиту; не больше `FILES`.
+/// Файлы из `names`, у которых конец пути совпадает с концом набранного `typed`, хотя бы одно имя:
+/// так находится путь с другой машины или из стектрейса. Чем длиннее совпавший хвост каталогов,
+/// тем файл выше; при равном выше тот, чей путь короче и раньше по алфавиту. Не больше
+/// `MAX_RESULTS`.
 pub fn by_path_suffix<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
-    let typed: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
-    let tail = |file: &String| {
-        let parts = file.split('/').rev().zip(typed.iter().rev());
-        parts.take_while(|(part, typed)| part == *typed).count()
+    let typed_parts: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
+    let matched_parts = |file: &String| {
+        let parts = file.split('/').rev().zip(typed_parts.iter().rev());
+        parts
+            .take_while(|(file_part, typed_part)| file_part == *typed_part)
+            .count()
     };
-    let mut found: Vec<_> = (names.iter())
-        .map(|file| (tail(file), file))
-        .filter(|(tail, _)| *tail > 0)
+    let mut matches: Vec<_> = (names.iter())
+        .map(|file| (matched_parts(file), file))
+        .filter(|(part_count, _)| *part_count > 0)
         .collect();
-    found.sort_by(|a, b| {
+    matches.sort_by(|a, b| {
         (b.0.cmp(&a.0))
             .then_with(|| a.1.len().cmp(&b.1.len()))
             .then_with(|| a.1.cmp(b.1))
     });
-    found.truncate(MAX_RESULTS);
+    matches.truncate(MAX_RESULTS);
 
-    found.into_iter().map(|(_, file)| file).collect()
+    matches.into_iter().map(|(_, file)| file).collect()
 }
 
-/// Набранное в поиске файла без хвоста места (`путь:строка`, `путь:строка:колонка`,
-/// `путь(строка)`, `путь#Lстрока`; строка и колонка с единицы) и место с нуля. Путь внутри
-/// проекта `root` и путь от его корня с `/` в начале - от корня.
+/// Отделяет от набранного в поиске файла место: `путь:строка`, `путь:строка:колонка`,
+/// `путь(строка)`, `путь#Lстрока`. Набирают строку и колонку с единицы, возвращаются они с нуля.
+/// Абсолютный путь внутри проекта `root` и путь с `/` в начале становятся путями от корня проекта.
 pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextPosition>) {
     let typed = typed.trim();
-    let number = |text: &str| {
-        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
-        digits
+    // Переводит номер с единицы в номер с нуля.
+    let parse_index = |text: &str| {
+        let is_number = text.bytes().all(|byte| byte.is_ascii_digit());
+        is_number
             .then(|| text.parse::<usize>().ok())?
             .map(|n| n.saturating_sub(1))
     };
-    let tail = |rest: &'a str, line: Option<usize>, column| Some((rest, line?, column));
-    let split = typed
+    let position_after_path =
+        |rest: &'a str, line: Option<usize>, column| Some((rest, line?, column));
+    let path_and_position = typed
         .strip_suffix(')')
         .and_then(|head| head.rsplit_once('('))
-        .and_then(|(rest, line)| tail(rest, number(line), 0))
+        .and_then(|(rest, line)| position_after_path(rest, parse_index(line), 0))
         .or_else(|| {
             let (rest, line) = typed.rsplit_once("#L")?;
-            tail(rest, number(line), 0)
+            position_after_path(rest, parse_index(line), 0)
         })
         .or_else(|| {
-            let (rest, last) = typed.rsplit_once(':')?;
+            let (rest, last_number) = typed.rsplit_once(':')?;
             match rest
                 .rsplit_once(':')
-                .map(|(path, line)| (path, number(line)))
+                .map(|(path, line)| (path, parse_index(line)))
             {
-                Some((path, Some(line))) => tail(path, Some(line), number(last)?),
-                _ => tail(rest, number(last), 0),
+                Some((path, Some(line))) => {
+                    position_after_path(path, Some(line), parse_index(last_number)?)
+                }
+                _ => position_after_path(rest, parse_index(last_number), 0),
             }
         });
-    let (path, place) = match split {
+    let (path, position) = match path_and_position {
         Some((path, line, column)) => (path, Some(TextPosition { line, column })),
         None => (typed, None),
     };
-    let inside = (root.to_str())
+    let path_in_project = (root.to_str())
         .and_then(|root| path.strip_prefix(root.trim_end_matches('/')))
         .filter(|rest| rest.starts_with('/'));
-    let path = inside.unwrap_or(path).trim_start_matches('/');
+    let path = path_in_project.unwrap_or(path).trim_start_matches('/');
 
-    (path, place)
+    (path, position)
 }
 
 #[cfg(test)]
@@ -138,15 +148,18 @@ mod tests {
     #[test]
     fn place_tail_is_split_off_the_typed_path() {
         let root = Path::new("/home/me/proj");
-        let at = |line, column| Some(TextPosition { line, column });
+        let position = |line, column| Some(TextPosition { line, column });
         let split = |typed| split_position(typed, root);
-        assert_eq!(split("app/x.php:158"), ("app/x.php", at(157, 0)));
-        assert_eq!(split(" x.php:3:7 "), ("x.php", at(2, 6)));
-        assert_eq!(split("x.php(12)"), ("x.php", at(11, 0)));
-        assert_eq!(split("x.php#L5"), ("x.php", at(4, 0)));
-        assert_eq!(split("x.php:0"), ("x.php", at(0, 0)));
+        assert_eq!(split("app/x.php:158"), ("app/x.php", position(157, 0)));
+        assert_eq!(split(" x.php:3:7 "), ("x.php", position(2, 6)));
+        assert_eq!(split("x.php(12)"), ("x.php", position(11, 0)));
+        assert_eq!(split("x.php#L5"), ("x.php", position(4, 0)));
+        assert_eq!(split("x.php:0"), ("x.php", position(0, 0)));
         // Абсолютный путь внутри проекта и путь от корня с `/` - от корня проекта.
-        assert_eq!(split("/home/me/proj/app/x.php:2"), ("app/x.php", at(1, 0)));
+        assert_eq!(
+            split("/home/me/proj/app/x.php:2"),
+            ("app/x.php", position(1, 0))
+        );
         assert_eq!(split("/app/x.php"), ("app/x.php", None));
         assert_eq!(
             split("/home/me/project/x.php"),
@@ -168,15 +181,15 @@ mod tests {
             "app/libs/y.php",
         ]
         .map(String::from);
-        let tail = |typed| by_path_suffix(&names, typed);
+        let find = |typed| by_path_suffix(&names, typed);
         // Однозначный хвост: файл первым.
-        assert_eq!(tail("var/www/project/app/libs/x.php")[0], "app/libs/x.php");
+        assert_eq!(find("var/www/project/app/libs/x.php")[0], "app/libs/x.php");
         // Одинаковый хвост у нескольких: все первыми, дальше - по длине совпадения.
         assert_eq!(
-            tail("var/www/libs/x.php"),
+            find("var/www/libs/x.php"),
             ["app/libs/x.php", "old/libs/x.php", "x.php", "src/x.php"]
         );
-        assert!(tail("var/www/z.php").is_empty());
+        assert!(find("var/www/z.php").is_empty());
     }
 
     #[test]

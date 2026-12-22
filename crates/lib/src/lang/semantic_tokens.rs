@@ -29,29 +29,30 @@ pub fn highlight_kind(kind: &str) -> Option<HighlightKind> {
     })
 }
 
-/// Токены из сжатого ответа сервера: сдвиг строки, сдвиг начала (от прошлого токена в той же
-/// строке), длина, вид и модификаторы. Виды без класса цвета пропускаются.
+/// Разбирает сжатый ответ сервера: место каждого токена записано сдвигом от прошлого - на сколько
+/// строк ниже и на сколько правее, если строка та же. Токены, виду которых в `legend` не
+/// сопоставлена подсветка, пропускаются.
 pub fn decode(data: &[SemanticToken], legend: &[Option<HighlightKind>]) -> Vec<Token> {
     let (mut line, mut start) = (0usize, 0usize);
     let mut tokens = Vec::with_capacity(data.len());
     for token in data {
-        let (shift, step, length, kind) = (
+        let (line_shift, start_shift, length, kind_index) = (
             token.delta_line as usize,
             token.delta_start as usize,
             token.length as usize,
             token.token_type as usize,
         );
-        if shift > 0 {
-            (line, start) = (line.saturating_add(shift), step);
+        if line_shift > 0 {
+            (line, start) = (line.saturating_add(line_shift), start_shift);
         } else {
-            start = start.saturating_add(step);
+            start = start.saturating_add(start_shift);
         }
-        if let Some(Some(class)) = legend.get(kind) {
+        if let Some(Some(highlight)) = legend.get(kind_index) {
             tokens.push(Token {
                 line,
                 start,
                 length,
-                class: *class,
+                class: *highlight,
             });
         }
     }

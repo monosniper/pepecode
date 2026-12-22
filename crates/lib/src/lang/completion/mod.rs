@@ -1,4 +1,5 @@
-//! Варианты дополнения: слова и фразы файла (`words`), ответ сервера (`server`), вставка (`insert`).
+//! Варианты дополнения: собираются из слов и фраз файла (`words`) и ответа сервера (`server`),
+//! сужаются по набранному (`typed`) и вставляются в текст (`insert`).
 
 use std::path::PathBuf;
 
@@ -27,7 +28,7 @@ pub struct Candidate {
     pub keyword: bool,
     /// Фраза кода, развёрнутая из сокращения.
     pub phrase: bool,
-    /// Вид по языковому серверу; у слов файла его нет.
+    /// Вид, который назвал языковой сервер; у слов файла его нет.
     pub kind: Option<CompletionItemKind>,
     /// Правки в других местах файла (импорт класса): начало, конец и текст.
     pub edits: Vec<(TextPosition, TextPosition, String)>,
@@ -52,38 +53,38 @@ fn word_end(line: &str, column: usize) -> usize {
             .count()
 }
 
-/// Место `at` после правки `edit` (начало, конец и новый текст), которая кончается не позже
+/// Место `position` после правки `edit` (начало, конец и новый текст), которая кончается не позже
 /// него; правка после места его не сдвигает.
 fn position_after_replacement(
-    at: TextPosition,
+    position: TextPosition,
     (start, end, text): &(TextPosition, TextPosition, String),
 ) -> TextPosition {
-    if (at.line, at.column) < (end.line, end.column) {
-        return at;
+    if (position.line, position.column) < (end.line, end.column) {
+        return position;
     }
-    let after = shifted(*start, text);
-    match at.line == end.line {
+    let new_end = shifted(*start, text);
+    match position.line == end.line {
         true => TextPosition {
-            line: after.line,
-            column: after.column + at.column - end.column,
+            line: new_end.line,
+            column: new_end.column + position.column - end.column,
         },
         false => TextPosition {
-            line: at.line + after.line - end.line,
-            column: at.column,
+            line: position.line + new_end.line - end.line,
+            column: position.column,
         },
     }
 }
 
-/// Место после вставки текста `text` в место `at`.
-pub fn shifted(at: TextPosition, text: &str) -> TextPosition {
+/// Место после вставки текста `text` в место `position`.
+pub fn shifted(position: TextPosition, text: &str) -> TextPosition {
     match text.rsplit_once('\n') {
         Some((head, tail)) => TextPosition {
-            line: at.line + head.matches('\n').count() + 1,
+            line: position.line + head.matches('\n').count() + 1,
             column: tail.chars().count(),
         },
         None => TextPosition {
-            line: at.line,
-            column: at.column + text.chars().count(),
+            line: position.line,
+            column: position.column + text.chars().count(),
         },
     }
 }

@@ -291,5 +291,5 @@
 
 # search.14.52 нечего заменять, а файл записан
 @ system/project.rs
--    !matches!(swapped(path, swap.query_and_replacement()), Ok(None))
-+    swapped(path, swap.query_and_replacement()).is_ok()
+-    !matches!(replaced_text(path, swap.query_and_replacement()), Ok(None))
++    replaced_text(path, swap.query_and_replacement()).is_ok()

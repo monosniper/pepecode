@@ -1,6 +1,6 @@
-//! Нечёткий поиск набранного в строке - один на весь редактор: поиск файла, быстрый
-//! поиск в списках, ветки, автодополнение, подсказка об опечатке. Без учёта регистра; набранное
-//! с заглавными ставит выше строки с тем же регистром.
+//! Нечёткий поиск набранного в строке. Он один на весь редактор: им ищут файлы, ветки и строки
+//! списков, сужают автодополнение и находят опечатки. Регистр не учитывается, но если в набранном
+//! есть заглавные, строки с тем же регистром стоят выше.
 
 pub use pepe_ui::util::byte;
 
@@ -12,13 +12,16 @@ pub struct Match {
 }
 
 impl Match {
-    /// Номера совпавших символов: участки `marks` по одному символу.
+    /// Номера совпавших символов.
     pub fn letters(&self) -> Vec<usize> {
-        self.marks.iter().flat_map(|&(from, to)| from..to).collect()
+        self.marks
+            .iter()
+            .flat_map(|&(start, end)| start..end)
+            .collect()
     }
 }
 
-/// Набранное, подготовленное один раз на запрос: строчными и с признаком заглавных.
+/// Набранное, подготовленное один раз на весь запрос; `upper` - в нём есть заглавные.
 #[derive(Debug)]
 pub struct FuzzyQuery<'a> {
     typed: &'a str,
@@ -44,78 +47,81 @@ impl<'a> FuzzyQuery<'a> {
     /// в каталогах.
     pub fn path(&self, path: &str) -> Option<i32> {
         let name = path.rsplit('/').next().unwrap_or(path);
-        if let Some(found) = self.find(name) {
-            return Some(found.score);
+        if let Some(fuzzy_match) = self.find(name) {
+            return Some(fuzzy_match.score);
         }
 
-        self.find(path).map(|found| found.score - 3000)
+        self.find(path).map(|fuzzy_match| fuzzy_match.score - 3000)
     }
 }
 
-/// Находит `typed` в `text`. По убыванию: начало строки, подстрока, куски с начал слов
-/// (`TOTPServ` - `TOTPSomethingService`, меньше кусков - выше), буквы по порядку. Внутри
-/// ступени короче строка - выше. Пустое набранное подходит ко всему.
+/// Находит `typed` в `text`. Выше всего ценится совпадение с начала строки, затем подстрока, затем
+/// куски с начал слов (`TOTPServ` - `TOTPSomethingService`; чем меньше кусков, тем выше), ниже
+/// всего - буквы, идущие по порядку. При совпадении одного вида выше короткая строка. Пустое
+/// набранное подходит ко всему.
 pub fn find(typed: &str, text: &str) -> Option<Match> {
     FuzzyQuery::new(typed).find(text)
 }
 
 fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
-    let wanted = &query.typed_letters;
-    // Дешёвый отсев: буквы набранного должны идти в строке по порядку - иначе ни одна ступень
-    // не подойдёт.
-    if !subsequence(wanted, text) {
+    let query_letters = &query.typed_letters;
+    // Дешёвый отсев: если буквы набранного не идут в строке по порядку, не подойдёт ни один вид
+    // совпадения.
+    if !is_subsequence(query_letters, text) {
         return None;
     }
-    let letters = lower(text);
-    let short = -(letters.len() as i32);
-    let exact = match query.upper && text.contains(query.typed) {
+    let text_letters = lower(text);
+    let length_penalty = -(text_letters.len() as i32);
+    let case_bonus = match query.upper && text.contains(query.typed) {
         true => 500,
         false => 0,
     };
-    let found = |score: i32, marks| {
+    let match_with = |score: i32, marks| {
         Some(Match {
-            score: score + short + exact,
+            score: score + length_penalty + case_bonus,
             marks,
         })
     };
-    if wanted.is_empty() {
-        return found(0, Vec::new());
+    if query_letters.is_empty() {
+        return match_with(0, Vec::new());
     }
-    if letters.starts_with(wanted) {
-        return found(5000, vec![(0, wanted.len())]);
+    if text_letters.starts_with(query_letters) {
+        return match_with(5000, vec![(0, query_letters.len())]);
     }
-    if let Some(at) = (letters.windows(wanted.len())).position(|window| window == wanted.as_slice())
+    if let Some(start) = (text_letters.windows(query_letters.len()))
+        .position(|window| window == query_letters.as_slice())
     {
-        return found(4000, vec![(at, at + wanted.len())]);
+        return match_with(4000, vec![(start, start + query_letters.len())]);
     }
-    let raw: Vec<char> = text.chars().collect();
-    if let Some(pieces) = camel_case_parts(wanted, &raw, &letters) {
-        return found(3500 - 10 * pieces.len() as i32, pieces);
+    let original: Vec<char> = text.chars().collect();
+    if let Some(pieces) = camel_case_parts(query_letters, &original, &text_letters) {
+        return match_with(3500 - 10 * pieces.len() as i32, pieces);
     }
-    let (letters_score, marks) = in_order(wanted, &letters)?;
+    let (letters_score, marks) = match_in_order(query_letters, &text_letters)?;
 
-    found(3000 + letters_score, marks)
+    match_with(3000 + letters_score, marks)
 }
 
-/// Идут ли символы `wanted` в `text` строчными по порядку: без выделения памяти.
-fn subsequence(wanted: &[char], text: &str) -> bool {
-    let mut letters = text.chars().map(lowercase);
+/// Идут ли символы `query_letters` по порядку в `text`, приведённом к строчным. Памяти не выделяет.
+fn is_subsequence(query_letters: &[char], text: &str) -> bool {
+    let mut text_letters = text.chars().map(lowercase);
 
-    wanted
+    query_letters
         .iter()
-        .all(|sign| letters.any(|letter| letter == *sign))
+        .all(|sign| text_letters.any(|letter| letter == *sign))
 }
 
 fn lowercase(sign: char) -> char {
     sign.to_lowercase().next().unwrap_or(sign)
 }
+
 /// Сколько правок (вставка, удаление, замена, перестановка соседних символов) отделяет `typed`
-/// от начала `name`; `None` - больше допустимого: одна правка на каждые четыре символа, не
-/// меньше одной.
+/// от начала `name`. `None` - правок больше, чем допустимо: по одной на каждые четыре символа, но
+/// не меньше одной.
 pub fn typo_distance(typed: &str, name: &str) -> Option<usize> {
     let (typed, name) = (lower(typed), lower(name));
     let limit = (typed.len() / 4).max(1);
-    // Начало имени длиной с набранное плюс-минус допуск: набранное - начало имени.
+    // Набранное сравнивается с началом имени, длина которого отличается не больше чем на допуск.
     let lengths = typed.len().saturating_sub(limit)..=(typed.len() + limit).min(name.len());
 
     lengths
@@ -154,128 +160,149 @@ pub fn lower(text: &str) -> Vec<char> {
     text.chars().map(lowercase).collect()
 }
 
-/// Куски `wanted` (строчными) в строке `raw` (`text` - она же строчными), каждый новый - с начала
-/// слова: горб CamelCase, после разделителя или на границе цифр. Кусков как можно меньше;
-/// `None` - так не складывается.
-fn camel_case_parts(wanted: &[char], raw: &[char], text: &[char]) -> Option<Vec<(usize, usize)>> {
-    let start = |at: usize| {
-        let Some(&before) = at.checked_sub(1).and_then(|at| raw.get(at)) else {
+/// Раскладывает `query` на куски, которые стоят в строке `original` с начал слов: с горба
+/// CamelCase, после разделителя или на границе цифр. Кусков берётся как можно меньше; `None` - так
+/// не раскладывается. `query` и `text` (та же строка) - строчными.
+fn camel_case_parts(
+    query: &[char],
+    original: &[char],
+    text: &[char],
+) -> Option<Vec<(usize, usize)>> {
+    let is_word_start = |index: usize| {
+        let Some(&previous) = index.checked_sub(1).and_then(|index| original.get(index)) else {
             return true;
         };
-        let sign = raw[at];
-        let next_lower = raw.get(at + 1).is_some_and(|next| next.is_lowercase());
-        !before.is_alphanumeric()
-            || (before.is_numeric() != sign.is_numeric())
-            || (sign.is_uppercase() && (before.is_lowercase() || next_lower))
+        let current = original[index];
+        let is_next_lowercase = original
+            .get(index + 1)
+            .is_some_and(|next| next.is_lowercase());
+        !previous.is_alphanumeric()
+            || (previous.is_numeric() != current.is_numeric())
+            || (current.is_uppercase() && (previous.is_lowercase() || is_next_lowercase))
     };
-    // best(i, j): меньше всего кусков, чтобы уложить wanted[i..], когда wanted[i] стоит на
-    // text[j]; usize::MAX - нельзя. Строка i таблицы - m + 1 клеток.
-    let (n, m) = (wanted.len(), text.len());
-    let mut best = vec![usize::MAX; n * (m + 1)];
-    let at = |i: usize, j: usize| i * (m + 1) + j;
-    let starts: Vec<bool> = (0..m).map(start).collect();
-    // after[k]: лучший новый кусок для wanted[i + 1] с начала слова не раньше k.
-    let mut after = vec![usize::MAX; m + 2];
-    for i in (0..n).rev() {
-        if i + 1 < n {
-            for k in (0..m).rev() {
-                let here = match starts[k] {
-                    true => best[at(i + 1, k)].saturating_add(1),
+    // `fewest_pieces[cell(i, j)]` - сколько ещё кусков нужно начать, чтобы уложить `query[i..]`,
+    // когда `query[i]` стоит на `text[j]`; `usize::MAX` - уложить нельзя.
+    let (query_length, text_length) = (query.len(), text.len());
+    let mut fewest_pieces = vec![usize::MAX; query_length * (text_length + 1)];
+    let cell = |query_index: usize, text_index: usize| query_index * (text_length + 1) + text_index;
+    let word_starts: Vec<bool> = (0..text_length).map(is_word_start).collect();
+    // `fewest_in_rest[k]` - то же для следующего символа `query`, если он начинает новый кусок на
+    // `text[k]` или дальше.
+    let mut fewest_in_rest = vec![usize::MAX; text_length + 2];
+    for query_index in (0..query_length).rev() {
+        if query_index + 1 < query_length {
+            for start_index in (0..text_length).rev() {
+                let from_here = match word_starts[start_index] {
+                    true => fewest_pieces[cell(query_index + 1, start_index)].saturating_add(1),
                     false => usize::MAX,
                 };
-                after[k] = here.min(after[k + 1]);
+                fewest_in_rest[start_index] = from_here.min(fewest_in_rest[start_index + 1]);
             }
         }
-        for j in (0..m).rev() {
-            if text[j] != wanted[i] {
+        for text_index in (0..text_length).rev() {
+            if text[text_index] != query[query_index] {
                 continue;
             }
-            // Следующий символ - сразу за этим (тот же кусок) или с начала слова дальше.
-            best[at(i, j)] = match i + 1 == n {
+            // Следующий символ стоит либо сразу за этим, в том же куске, либо дальше, в начале
+            // слова.
+            fewest_pieces[cell(query_index, text_index)] = match query_index + 1 == query_length {
                 true => 0,
-                false => best[at(i + 1, j + 1)].min(after[j + 2]),
+                false => fewest_pieces[cell(query_index + 1, text_index + 1)]
+                    .min(fewest_in_rest[text_index + 2]),
             };
         }
     }
-    let first = (0..m)
-        .filter(|&j| starts[j] && best[at(0, j)] != usize::MAX)
-        .min_by_key(|&j| best[at(0, j)])?;
-    let mut pieces = vec![(first, first + 1)];
-    let (mut i, mut j) = (0, first);
-    while i + 1 < n {
-        let left = best[at(i, j)];
-        let next = match best[at(i + 1, j + 1)] {
-            cost if cost == left => j + 1,
-            _ => {
-                ((j + 2)..m).find(|&k| starts[k] && best[at(i + 1, k)].saturating_add(1) == left)?
-            }
+    let first_index = (0..text_length)
+        .filter(|&text_index| {
+            word_starts[text_index] && fewest_pieces[cell(0, text_index)] != usize::MAX
+        })
+        .min_by_key(|&text_index| fewest_pieces[cell(0, text_index)])?;
+    let mut pieces = vec![(first_index, first_index + 1)];
+    let (mut query_index, mut text_index) = (0, first_index);
+    while query_index + 1 < query_length {
+        let pieces_left = fewest_pieces[cell(query_index, text_index)];
+        let next_index = match fewest_pieces[cell(query_index + 1, text_index + 1)] {
+            cost if cost == pieces_left => text_index + 1,
+            _ => ((text_index + 2)..text_length).find(|&start_index| {
+                word_starts[start_index]
+                    && fewest_pieces[cell(query_index + 1, start_index)].saturating_add(1)
+                        == pieces_left
+            })?,
         };
         match pieces.last_mut() {
-            Some(piece) if piece.1 == next => piece.1 += 1,
-            _ => pieces.push((next, next + 1)),
+            Some(piece) if piece.1 == next_index => piece.1 += 1,
+            _ => pieces.push((next_index, next_index + 1)),
         }
-        (i, j) = (i + 1, next);
+        (query_index, text_index) = (query_index + 1, next_index);
     }
 
     Some(pieces)
 }
 
-/// Символы `wanted` в `text` по порядку (обе строчными): очки за плотность (подряд и с начала
-/// слова - выше) и совпавшие участки.
-fn in_order(wanted: &[char], text: &[char]) -> Option<(i32, Vec<(usize, usize)>)> {
-    let mut next = wanted.iter().peekable();
+/// Находит символы `query_letters` по порядку в `text_letters` (обе строчными). Возвращает
+/// совпавшие участки и очки: больше даётся символам, идущим подряд и стоящим в начале слова.
+fn match_in_order(
+    query_letters: &[char],
+    text_letters: &[char],
+) -> Option<(i32, Vec<(usize, usize)>)> {
+    let mut remaining_letters = query_letters.iter().peekable();
     let (mut score, mut marks) = (0, Vec::<(usize, usize)>::new());
-    for (at, sign) in text.iter().enumerate() {
-        if next.peek() != Some(&sign) {
+    for (index, sign) in text_letters.iter().enumerate() {
+        if remaining_letters.peek() != Some(&sign) {
             continue;
         }
         match marks.last_mut() {
-            Some(mark) if mark.1 == at => {
+            Some(mark) if mark.1 == index => {
                 mark.1 += 1;
                 score += 5;
             }
             _ => {
-                marks.push((at, at + 1));
+                marks.push((index, index + 1));
                 score += 1;
             }
         }
-        if at == 0 || !text[at - 1].is_alphanumeric() {
+        if index == 0 || !text_letters[index - 1].is_alphanumeric() {
             score += 3;
         }
-        next.next();
+        remaining_letters.next();
     }
 
-    next.peek().is_none().then_some((score, marks))
+    remaining_letters.peek().is_none().then_some((score, marks))
 }
 
-/// Не больше `limit` имён из `names`, подходящих к набранному `typed`, лучшие первыми; при
-/// равных - короче и раньше по алфавиту. Если буквы по порядку не нашлись нигде, а `typos`, -
-/// имена файлов, близкие к набранному: возможно, в нём опечатка.
-pub fn rank<'a>(names: &'a [String], typed: &str, typos: bool, limit: usize) -> Vec<&'a String> {
+/// Не больше `limit` имён из `names`, подходящих к набранному `typed`: лучшие первыми, при равных
+/// очках выше короткое и раннее по алфавиту. Если не подошло ни одно, а `allow_typos` включён,
+/// возвращает имена файлов, близкие к набранному: возможно, в нём опечатка.
+pub fn rank<'a>(
+    names: &'a [String],
+    typed: &str,
+    allow_typos: bool,
+    limit: usize,
+) -> Vec<&'a String> {
     let query = FuzzyQuery::new(typed);
     let scored = names
         .iter()
         .filter_map(|file| Some((query.path(file)?, file)));
     let mut scored: Vec<_> = scored.collect();
-    if scored.is_empty() && typed.chars().count() >= 3 && typos {
-        let close = names.iter().filter_map(|file| {
+    if scored.is_empty() && typed.chars().count() >= 3 && allow_typos {
+        let similar_names = names.iter().filter_map(|file| {
             let name = file.rsplit('/').next().unwrap_or(file);
             let distance = typo_distance(typed, name)?;
 
             Some((-(distance as i32), file))
         });
-        scored = close.collect();
+        scored = similar_names.collect();
     }
-    let order = |a: &(i32, &String), b: &(i32, &String)| {
+    let by_score = |a: &(i32, &String), b: &(i32, &String)| {
         (b.0.cmp(&a.0))
             .then_with(|| a.1.len().cmp(&b.1.len()))
             .then_with(|| a.1.cmp(b.1))
     };
     if scored.len() > limit {
-        scored.select_nth_unstable_by(limit, order);
+        scored.select_nth_unstable_by(limit, by_score);
         scored.truncate(limit);
     }
-    scored.sort_by(order);
+    scored.sort_by(by_score);
 
     scored.into_iter().map(|(_, file)| file).collect()
 }
@@ -290,12 +317,12 @@ mod tests {
 
     #[test]
     fn steps_go_from_prefix_to_scattered_letters() {
-        let score = |typed, text| find(typed, text).map(|found| found.score);
+        let score = |typed, text| find(typed, text).map(|fuzzy_match| fuzzy_match.score);
         assert!(score("Serv", "ServiceA") > score("Serv", "UserService"));
         assert!(score("serv", "xServiceA") > score("serv", "SomethingEvaluator"));
         // Куски с начал слов: TOTPServ - TOTP и Serv, без Something.
-        let found = find("TOTPServ", "TOTPSomethingService.php").unwrap();
-        assert_eq!(found.marks, [(0, 4), (13, 17)]);
+        let fuzzy_match = find("TOTPServ", "TOTPSomethingService.php").unwrap();
+        assert_eq!(fuzzy_match.marks, [(0, 4), (13, 17)]);
         assert_eq!(find("ab", "xaxb").unwrap().letters(), [1, 3]);
         assert!(score("TOTPServ", "TOTPSomethingService") > score("TOTPServ", "TOTPxSxexrxv"));
         assert!(score("TOTPServ", "TOTPService.php") > score("TOTPServ", "TOTPSomethingService"));
@@ -306,7 +333,7 @@ mod tests {
         assert!(score("TOTP", "TOTPService") > score("TOTP", "TotpService"));
         assert_eq!(score("totp", "TOTPService"), score("totp", "TotpService"));
         assert_eq!(
-            find("ABC", "abc").map(|found| found.letters()),
+            find("ABC", "abc").map(|fuzzy_match| fuzzy_match.letters()),
             Some(vec![0, 1, 2])
         );
         assert_eq!(score("аб", "аб"), score("ab", "ab"));
@@ -314,9 +341,9 @@ mod tests {
 
     #[test]
     fn file_name_beats_directories() {
-        let deep = "app/src/Security/src/Service/MFA/TOTPSecretEncryptor.php";
-        assert!(path("TOTP", deep) > path("TOTP", "app/src/tests/output/ping.php"));
-        assert!(path("TOTP", deep) > path("TOTP", "app/totp/Service.php"));
+        let deep_path = "app/src/Security/src/Service/MFA/TOTPSecretEncryptor.php";
+        assert!(path("TOTP", deep_path) > path("TOTP", "app/src/tests/output/ping.php"));
+        assert!(path("TOTP", deep_path) > path("TOTP", "app/totp/Service.php"));
         assert!(path("app", "src/app.rs") > path("app", "assets/pepe.desktop"));
         assert!(path("paint", "src/paint.rs") > path("paint", "src/paint/chrome.rs"));
         assert!(path("отчёт", "доки/отчёт.md") > path("отчёт", "о/т/ч/ё/т.md"));

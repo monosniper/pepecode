@@ -244,7 +244,7 @@ impl Nav {
             if places.is_empty() {
                 return;
             }
-            let method = match mark.up {
+            let method = match mark.to_parent {
                 true => LocationKind::Definition,
                 false => LocationKind::Implementation,
             };

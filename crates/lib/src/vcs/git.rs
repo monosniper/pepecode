@@ -1,6 +1,6 @@
-//! Git: запуск служебных команд без программ из настроек репозитория и разбор их вывода - чья строка
-//! (blame), ссылки на merge request и pull request, изменённые строки и переход между ними,
-//! сброс ответов git в общем кэше. Команды запускают фоновые потоки окна.
+//! Запускает команды git и разбирает их вывод: авторов строк (blame), изменённые файлы и строки,
+//! адрес origin. Программы из настроек репозитория служебные вызовы не запускают. Здесь же разбор
+//! ссылок на merge request и pull request. Команды запускаются из фоновых потоков.
 
 use std::{
     collections::HashMap, ffi::OsString, path::Path, process::Command, sync::Arc, time::Duration,
@@ -11,118 +11,130 @@ use crate::infra::process::{self, ProcessOutput};
 
 pub use pepe_ui::blame::{Blame, Blames, date};
 
-/// Настройки репозитория, область каждой - перед ней.
+/// Команда git, которая печатает все настройки, перед каждой - откуда она взята.
 const LIST_SETTINGS: [&str; 4] = ["config", "--list", "--show-scope", "-z"];
 
-/// Аргументы служебного вызова `arguments` в каталоге `directory`: программы из настроек
-/// репозитория в нём не запускаются (`config_overrides`).
-fn guarded(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<OsString>, String> {
-    let listed = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
-    let mut all = config_overrides::arguments(&listed)?;
-    let command = command_index(arguments);
-    all.extend(arguments[..command].iter().map(OsString::from));
-    if let Some(name) = arguments.get(command) {
-        all.push(name.into());
-        all.extend(config_overrides::options(name).iter().map(OsString::from));
-        all.extend(arguments[command + 1..].iter().map(OsString::from));
+/// Дополняет `arguments` служебного вызова в каталоге `directory` так, чтобы программы из настроек
+/// репозитория не запускались (`config_overrides`).
+fn guarded_arguments(
+    directory: &Path,
+    arguments: &[&str],
+    limit: Duration,
+) -> Result<Vec<OsString>, String> {
+    let config_list = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
+    let mut all_arguments = config_overrides::arguments(&config_list)?;
+    let name_index = command_index(arguments);
+    all_arguments.extend(arguments[..name_index].iter().map(OsString::from));
+    if let Some(name) = arguments.get(name_index) {
+        all_arguments.push(name.into());
+        all_arguments.extend(config_overrides::options(name).iter().map(OsString::from));
+        all_arguments.extend(arguments[name_index + 1..].iter().map(OsString::from));
     }
 
-    Ok(all)
+    Ok(all_arguments)
 }
 
-/// Место имени команды в аргументах git: за общими ключами.
+/// Номер аргумента с именем команды git: перед ним стоят общие ключи.
 fn command_index(arguments: &[&str]) -> usize {
-    let mut at = 0;
-    while let Some(key) = arguments.get(at).filter(|word| word.starts_with('-')) {
-        at += if matches!(*key, "-c" | "-C") { 2 } else { 1 };
+    let mut index = 0;
+    while let Some(option) = arguments
+        .get(index)
+        .filter(|argument| argument.starts_with('-'))
+    {
+        index += if matches!(*option, "-c" | "-C") { 2 } else { 1 };
     }
 
-    at.min(arguments.len())
+    index.min(arguments.len())
 }
 
-/// Запускает служебную команду git `arguments` в каталоге `directory` со сроком `limit`: код
-/// выхода и вывод разбирает тот, кто звал.
+/// Запускает служебную команду git `arguments` в каталоге `directory` со сроком `limit` и
+/// возвращает код выхода и вывод, не проверяя их.
 pub fn launch(
     directory: &Path,
     arguments: &[&str],
     limit: Duration,
 ) -> Result<ProcessOutput, String> {
-    let arguments = guarded(directory, arguments, limit)?;
+    let arguments = guarded_arguments(directory, arguments, limit)?;
 
     process::run("git", &arguments, Some(directory), None, limit)
 }
 
-/// Вывод `git` с аргументами `arguments` в каталоге `directory` текстом, со сроком `limit`.
+/// Текстовый вывод служебной команды git `arguments` в каталоге `directory` со сроком `limit`.
 pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let output = guarded(directory, arguments, limit)
-        .and_then(|guarded| process::call("git", &guarded, Some(directory), None, limit));
+    let output = guarded_arguments(directory, arguments, limit).and_then(|guarded_arguments| {
+        process::call("git", &guarded_arguments, Some(directory), None, limit)
+    });
     let name = arguments.get(command_index(arguments)).unwrap_or(&"");
 
     output.map_err(|error| format!("git {name}: {error}"))
 }
 
-/// Вывод `git` байтами, как `run`.
+/// То же, что `run`, но вывод возвращается байтами.
 pub fn output(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
-    let arguments = guarded(directory, arguments, limit)?;
+    let arguments = guarded_arguments(directory, arguments, limit)?;
 
     process::output("git", &arguments, Some(directory), limit)
 }
 
-/// Служебная команда git для чтения её вывода по мере поступления.
+/// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления.
 pub fn command(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Command, String> {
     let mut command = Command::new("git");
     command
-        .args(guarded(directory, arguments, limit)?)
+        .args(guarded_arguments(directory, arguments, limit)?)
         .current_dir(directory);
 
     Ok(command)
 }
 
-/// Команда git, о которой попросил пользователь, - переключение ветки: хуки, фильтры и программы
-/// доступа репозитория работают, как в терминале, кроме `core.fsmonitor`.
+/// Запускает команду git, о которой попросил пользователь, например переключение ветки. Хуки,
+/// фильтры и программы доступа репозитория работают в ней, как в терминале, выключен только
+/// `core.fsmonitor`.
 pub fn run_for_user(
     directory: &Path,
     arguments: &[&str],
     limit: Duration,
 ) -> Result<String, String> {
-    let without_monitor = ["-c", "core.fsmonitor=false"];
-    let arguments: Vec<&str> = without_monitor.iter().chain(arguments).copied().collect();
+    let monitor_off = ["-c", "core.fsmonitor=false"];
+    let arguments: Vec<&str> = monitor_off.iter().chain(arguments).copied().collect();
 
     process::call("git", &arguments, Some(directory), None, limit)
 }
 
 /// Разбирает вывод `git blame --porcelain`.
 pub fn blame(porcelain: &str) -> Blames {
-    // Запись о коммите заполняется его заголовком и делится, начиная с первой его строки.
+    // Поля коммита git печатает один раз, перед первой его строкой. Готовая запись общая для всех
+    // его строк.
     let mut commits: HashMap<&str, (Blame, Option<Arc<Blame>>)> = HashMap::new();
     let mut lines = Vec::new();
-    let mut current = "";
+    let mut current_hash = "";
     for line in porcelain.lines() {
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
-        match (key, commits.get_mut(current)) {
-            // Строка с текстом файла завершает запись о строке.
-            (_, known) if line.starts_with('\t') => {
-                let committed = !current.bytes().all(|byte| byte == b'0');
-                let shared = known.filter(|_| committed).map(|(blame, shared)| {
-                    Arc::clone(shared.get_or_insert_with(|| {
-                        let label = short_author(&blame.author);
-                        Arc::new(Blame {
-                            label,
-                            ..blame.clone()
-                        })
-                    }))
-                });
-                lines.push(shared);
+        match (key, commits.get_mut(current_hash)) {
+            // Строкой с текстом файла кончаются сведения о ней.
+            (_, commit) if line.starts_with('\t') => {
+                let is_committed = !current_hash.bytes().all(|byte| byte == b'0');
+                let shared_blame = commit
+                    .filter(|_| is_committed)
+                    .map(|(blame, shared_blame)| {
+                        Arc::clone(shared_blame.get_or_insert_with(|| {
+                            let label = short_author(&blame.author);
+                            Arc::new(Blame {
+                                label,
+                                ..blame.clone()
+                            })
+                        }))
+                    });
+                lines.push(shared_blame);
             }
             ("author", Some((blame, _))) => blame.author = value.to_owned(),
             ("author-time", Some((blame, _))) => blame.time = value.parse().unwrap_or(0),
             ("summary", Some((blame, _))) => blame.summary = value.to_owned(),
-            // Заголовок записи: хеш (SHA-1 или SHA-256) и номера строк.
+            // Сведения о строке начинаются с хеша коммита (SHA-1 или SHA-256) и номеров строк.
             (hash, _)
                 if matches!(hash.len(), 40 | 64)
                     && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
             {
-                current = hash;
+                current_hash = hash;
                 let empty = Blame {
                     author: String::new(),
                     time: 0,
@@ -148,7 +160,8 @@ fn short_author(author: &str) -> String {
         _ => author.to_owned(),
     }
 }
-/// Запрос на слияние по ссылке: где лежит репозиторий и какую ссылку git в нём забирать.
+
+/// Запрос на слияние, разобранный из адреса: где лежит репозиторий и какую ссылку git забирать.
 #[derive(Debug, PartialEq)]
 pub struct MergeRequest {
     /// Узел, например `github.com`.
@@ -156,7 +169,7 @@ pub struct MergeRequest {
     /// Путь репозитория на узле, например `owner/repo`.
     pub repository: String,
     pub number: u64,
-    /// Ссылка git с головой запроса на сервере.
+    /// Ссылка git на сервере, которая указывает на последний коммит запроса.
     pub reference: String,
 }
 
@@ -178,21 +191,23 @@ pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
     };
     // За номером в ссылке может идти вкладка: `/diffs`, `/files`.
     let number = number.split('/').next()?.parse().ok()?;
-    // Узел и части пути становятся каталогами кэша и аргументами git: в них нет ни выхода
-    // из каталога, ни начала опции, ни пробелов.
-    let plain = |part: &str| {
-        let signs = part
+    // Узел и части пути становятся каталогами кэша и аргументами git, поэтому в них недопустимы
+    // выход из каталога, начало опции и пробелы.
+    let is_safe_name = |part: &str| {
+        let has_safe_chars = part
             .chars()
             .all(|sign| sign.is_alphanumeric() || "._-".contains(sign));
 
-        signs && !part.is_empty() && part != "." && part != ".." && !part.starts_with('-')
+        has_safe_chars && !part.is_empty() && part != "." && part != ".." && !part.starts_with('-')
     };
-    // После двоеточия в узле - только порт: `узел:имя@другой` увёл бы запрос на другой узел.
+    // После двоеточия в узле может стоять только порт: `узел:имя@другой` увёл бы запрос на
+    // другой узел.
     let (name, port) = host.split_once(':').unwrap_or((host, "0"));
-    let port = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
-    let named = plain(name) && port && repository.split('/').all(plain);
+    let is_port_valid = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+    let is_address_safe =
+        is_safe_name(name) && is_port_valid && repository.split('/').all(is_safe_name);
 
-    named.then(|| MergeRequest {
+    is_address_safe.then(|| MergeRequest {
         host: host.to_owned(),
         repository: repository.to_owned(),
         number,
@@ -200,18 +215,17 @@ pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
     })
 }
 
-/// Годится ли строка как имя ветки для `git fetch origin refs/heads/<имя>`: без двоеточия
-/// (оно превратило бы имя в указание, куда писать ссылку), без начала опции, шаблонов
-/// и пробелов.
+/// Годится ли строка как имя ветки для `git fetch origin refs/heads/<имя>`. В имени недопустимы
+/// двоеточие (после него git прочёл бы, куда писать ссылку), начало опции, шаблоны и пробелы.
 pub fn is_branch(name: &str) -> bool {
-    let banned = |sign: char| sign.is_control() || " :*?[\\^~".contains(sign);
+    let is_banned = |sign: char| sign.is_control() || " :*?[\\^~".contains(sign);
 
     !name.is_empty()
         && !name.starts_with(['-', '/'])
         && !name.ends_with(['/', '.'])
         && !name.contains("..")
         && !name.contains("//")
-        && !name.contains(banned)
+        && !name.contains(is_banned)
 }
 
 /// Узел и путь репозитория из адреса origin: `git@узел:путь.git`, `ssh://git@узел:порт/путь`,
@@ -239,24 +253,24 @@ pub fn origin(address: &str) -> Option<(&str, &str)> {
     (!host.is_empty() && !path.is_empty()).then_some((host, path))
 }
 
-/// Изменённые файлы по выводу `git diff --name-status -z`: статус и путь от корня репозитория;
-/// у переименования и копии - новый путь.
-pub fn statuses(listed: &str) -> Vec<(&str, &str)> {
-    let mut parts = listed.split('\0').filter(|part| !part.is_empty());
+/// Изменённые файлы из вывода `git diff --name-status -z`: буква состояния и путь от корня
+/// репозитория. У переименования и копии берётся новый путь.
+pub fn statuses(output: &str) -> Vec<(&str, &str)> {
+    let mut parts = output.split('\0').filter(|part| !part.is_empty());
     let mut files = Vec::new();
-    while let (Some(status), Some(mut file)) = (parts.next(), parts.next()) {
+    while let (Some(status), Some(mut path)) = (parts.next(), parts.next()) {
         if status.starts_with(['R', 'C']) {
-            let Some(new) = parts.next() else { break };
-            file = new;
+            let Some(new_path) = parts.next() else { break };
+            path = new_path;
         }
-        files.push((status, file));
+        files.push((status, path));
     }
 
     files
 }
 
-/// Строки, добавленные или изменённые в новой версии файла, по выводу `git diff -U0`: номера
-/// с нуля, по порядку.
+/// Номера строк, добавленных или изменённых в новой версии файла, из вывода `git diff -U0`: с нуля,
+/// по порядку.
 pub fn changed(diff: &str) -> Vec<usize> {
     let hunks =
         hunks(diff).map(|(start, count)| start.saturating_sub(1)..start.saturating_sub(1) + count);
@@ -264,9 +278,9 @@ pub fn changed(diff: &str) -> Vec<usize> {
     hunks.flatten().collect()
 }
 
-/// Строки нового текста из `count` строк, которых коснулась правка по выводу `git diff -U0`:
-/// изменённые и добавленные, а у чистого удаления после строки `c` - соседние `c` и `c + 1`
-/// (с единицы), в начале файла - первая. Для проверок только изменённого.
+/// Номера строк нового текста, которых коснулась правка, из вывода `git diff -U0`; `count` - число
+/// строк текста. Кроме изменённых и добавленных это соседи удалённого: строки до и после него,
+/// а при удалении в начале файла - первая. Нужны проверкам, которые смотрят только изменённое.
 pub fn changed_lines(diff: &str, count: usize) -> Vec<usize> {
     let lines = hunks(diff).flat_map(|(start, added)| match added {
         0 => start.saturating_sub(1)..start + 1,
@@ -278,50 +292,53 @@ pub fn changed_lines(diff: &str, count: usize) -> Vec<usize> {
     lines
 }
 
-/// Участки вывода `git diff -U0`: начало (с единицы) и число строк в новом тексте.
+/// Участки из вывода `git diff -U0`: первая строка (с единицы) и число строк в новом тексте.
 fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     diff.lines().filter_map(|line| {
         // Заголовок участка: `@@ -старое +начало,число @@`; число 1, если его нет.
-        let new = line
+        let new_range = line
             .strip_prefix("@@ ")?
             .split(' ')
             .nth(1)?
             .strip_prefix('+')?;
-        let (start, count) = new.split_once(',').unwrap_or((new, "1"));
+        let (start, count) = new_range.split_once(',').unwrap_or((new_range, "1"));
 
         Some((start.parse::<usize>().ok()?, count.parse::<usize>().ok()?))
     })
 }
 
-/// Начало следующего (`step > 0`) или предыдущего изменённого места от строки `line`, по
-/// кругу. Место - подряд идущие строки из отсортированного списка `changed`; переход ведёт
-/// к его первой строке.
-pub fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize> {
-    let starts = changed
+/// Первая строка следующего (`step > 0`) или предыдущего изменённого участка от строки `line`, по
+/// кругу. Участок - идущие подряд строки из отсортированного списка `changed_lines`.
+pub fn next_change(changed_lines: &[usize], line: usize, step: isize) -> Option<usize> {
+    let run_starts = changed_lines
         .iter()
         .enumerate()
-        .filter(|&(index, &start)| index == 0 || changed[index - 1] + 1 != start)
+        .filter(|&(index, &start)| index == 0 || changed_lines[index - 1] + 1 != start)
         .map(|(_, &start)| start);
-    let mut starts = starts.peekable();
-    let first = *starts.peek()?;
+    let mut run_starts = run_starts.peekable();
+    let first_start = *run_starts.peek()?;
     match step > 0 {
-        true => Some(starts.find(|&start| start > line).unwrap_or(first)),
+        true => Some(
+            run_starts
+                .find(|&start| start > line)
+                .unwrap_or(first_start),
+        ),
         false => {
-            let (mut before, mut last) = (None, first);
-            for start in starts {
+            let (mut previous, mut last_start) = (None, first_start);
+            for start in run_starts {
                 if start < line {
-                    before = Some(start);
+                    previous = Some(start);
                 }
-                last = start;
+                last_start = start;
             }
 
-            Some(before.unwrap_or(last))
+            Some(previous.unwrap_or(last_start))
         }
     }
 }
 
-/// Изменённые строки `changes` и авторы строк `blame` после правок `edits`; `lines` - число
-/// строк после них.
+/// Сдвигает вслед за правками `edits` номера изменённых строк `changes` и авторов строк `blame`;
+/// `lines` - число строк текста после правок.
 pub fn shift(
     changes: &mut Arc<Vec<usize>>,
     blame: &mut Option<Arc<Blames>>,
@@ -331,20 +348,22 @@ pub fn shift(
     if edits.is_empty() {
         return;
     }
-    let line = |line| crate::lang::syntax::edit_tracking::moved_line(line, edits);
-    let mut moved_changes: Vec<usize> = (changes.iter()).filter_map(|&at| line(at)).collect();
-    moved_changes.dedup();
-    *changes = Arc::new(moved_changes);
+    let new_line = |line| crate::lang::syntax::edit_tracking::moved_line(line, edits);
+    let mut shifted_changes: Vec<usize> = (changes.iter())
+        .filter_map(|&index| new_line(index))
+        .collect();
+    shifted_changes.dedup();
+    *changes = Arc::new(shifted_changes);
     if let Some(blame) = blame.as_mut().filter(|blame| !blame.is_empty()) {
-        let mut moved = vec![None; lines];
-        for (at, author) in blame.iter().enumerate() {
-            if let Some(slot) = line(at).and_then(|at| moved.get_mut(at))
+        let mut shifted_blame = vec![None; lines];
+        for (index, author) in blame.iter().enumerate() {
+            if let Some(slot) = new_line(index).and_then(|index| shifted_blame.get_mut(index))
                 && slot.is_none()
             {
                 slot.clone_from(author);
             }
         }
-        *blame = Arc::new(moved);
+        *blame = Arc::new(shifted_blame);
     }
 }
 
@@ -354,34 +373,34 @@ mod tests {
 
     #[test]
     fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {
-        let changed = [2, 3, 4, 10, 11, 20];
-        assert_eq!(next_change(&changed, 0, 1), Some(2));
+        let changed_lines = [2, 3, 4, 10, 11, 20];
+        assert_eq!(next_change(&changed_lines, 0, 1), Some(2));
         // Курсор внутри места: следующее - начало следующего места.
-        assert_eq!(next_change(&changed, 3, 1), Some(10));
-        assert_eq!(next_change(&changed, 20, 1), Some(2));
-        assert_eq!(next_change(&changed, 11, -1), Some(10));
-        assert_eq!(next_change(&changed, 2, -1), Some(20));
+        assert_eq!(next_change(&changed_lines, 3, 1), Some(10));
+        assert_eq!(next_change(&changed_lines, 20, 1), Some(2));
+        assert_eq!(next_change(&changed_lines, 11, -1), Some(10));
+        assert_eq!(next_change(&changed_lines, 2, -1), Some(20));
         assert_eq!(next_change(&[], 5, 1), None);
     }
 
-    /// Репозиторий с одним коммитом: файл `a` под фильтром `f` и драйвером сравнения `d`, на
-    /// диске он правлен. Второй - программа: пишет в файл-метку, что её запустили, и пропускает
-    /// через себя ввод.
+    /// Каталог с двумя репозиториями, `server` и `project`. В каждом один коммит с файлом `a` под
+    /// фильтром `f` и драйвером сравнения `d`, на диске файл правлен. Рядом лежит программа
+    /// `program`: она отмечает в файле `marker`, что её запустили, и пропускает через себя ввод.
     struct Hostile {
-        place: crate::infra::util::TempDir,
+        directory: crate::infra::util::TempDir,
     }
 
     impl Hostile {
         fn new(name: &str) -> Self {
-            let place = crate::infra::util::TempDir::new(name);
-            let hostile = Self { place };
+            let directory = crate::infra::util::TempDir::new(name);
+            let hostile = Self { directory };
             let script = format!(
                 "#!/bin/sh\necho >> '{}'\ncase \"$1\" in\ncat) cat ;;\npack) shift; \
                  exec git-upload-pack \"$@\" ;;\nesac\n",
                 hostile.marker().display()
             );
-            std::fs::write(hostile.place.join("program"), script).unwrap();
-            crate::platform::set_mode(&hostile.place.join("program"), 0o755).unwrap();
+            std::fs::write(hostile.directory.join("program"), script).unwrap();
+            crate::platform::set_mode(&hostile.directory.join("program"), 0o755).unwrap();
             hostile.repository("server");
             hostile.repository("project");
             hostile.set("project", "remote.origin.url", &hostile.path("server"));
@@ -390,48 +409,54 @@ mod tests {
         }
 
         fn path(&self, name: &str) -> String {
-            self.place.join(name).display().to_string()
+            self.directory.join(name).display().to_string()
         }
 
         fn marker(&self) -> std::path::PathBuf {
-            self.place.join("marker")
+            self.directory.join("marker")
         }
 
-        /// Команда git теста, без защиты.
-        fn plain(&self, directory: &str, arguments: &[&str]) {
-            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
-            all.extend(["-c", "protocol.file.allow=always"]);
-            all.extend(arguments);
-            let directory = self.place.join(directory);
-            let made = process::call("git", &all, Some(&directory), None, process::LOCAL_TIMEOUT);
-            made.unwrap();
+        /// Запускает git без защиты от программ репозитория: так тест готовит каталоги.
+        fn run_unguarded(&self, directory: &str, arguments: &[&str]) {
+            let mut all_arguments = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all_arguments.extend(["-c", "protocol.file.allow=always"]);
+            all_arguments.extend(arguments);
+            let directory = self.directory.join(directory);
+            let output = process::call(
+                "git",
+                &all_arguments,
+                Some(&directory),
+                None,
+                process::LOCAL_TIMEOUT,
+            );
+            output.unwrap();
         }
 
         fn repository(&self, name: &str) {
-            std::fs::create_dir(self.place.join(name)).unwrap();
-            self.plain(name, &["init", "-q", "-b", "main"]);
-            let file = |file: &str, text| {
-                std::fs::write(self.place.join(name).join(file), text).unwrap();
+            std::fs::create_dir(self.directory.join(name)).unwrap();
+            self.run_unguarded(name, &["init", "-q", "-b", "main"]);
+            let write_file = |file: &str, text| {
+                std::fs::write(self.directory.join(name).join(file), text).unwrap();
             };
-            file(".gitattributes", "* filter=f diff=d\n");
-            file("a", "раз\n");
-            self.plain(name, &["add", "-A"]);
-            self.plain(name, &["commit", "-q", "-m", "a"]);
-            file("a", "два\n");
+            write_file(".gitattributes", "* filter=f diff=d\n");
+            write_file("a", "раз\n");
+            self.run_unguarded(name, &["add", "-A"]);
+            self.run_unguarded(name, &["commit", "-q", "-m", "a"]);
+            write_file("a", "два\n");
         }
 
         fn set(&self, repository: &str, key: &str, value: &str) {
-            self.plain(repository, &["config", key, value]);
+            self.run_unguarded(repository, &["config", key, value]);
         }
 
-        /// Запускалась ли программа с прошлого вопроса.
-        fn fired(&self) -> bool {
+        /// Запускалась ли программа с прошлого вызова этой функции.
+        fn has_program_run(&self) -> bool {
             std::fs::remove_file(self.marker()).is_ok()
         }
 
-        /// Все виды служебных вызовов редактора в проекте.
+        /// Делает в проекте все виды служебных вызовов редактора.
         fn call_everything(&self) {
-            let project = self.place.join("project");
+            let project = self.directory.join("project");
             let review = self.path("review");
             let calls: [&[&str]; 14] = [
                 &crate::vcs::status::STATUS_COMMAND,
@@ -456,8 +481,8 @@ mod tests {
         }
     }
 
-    /// Программы из `.git/config` проекта: ключ, значение (`@` - программа) и адрес origin, при
-    /// котором она нужна.
+    /// Настройки `.git/config`, которые запускают программы: ключ, значение (`@` - путь программы)
+    /// и адрес origin, если настройка действует только с ним.
     const PROGRAMS: [(&str, &str, &str); 11] = [
         ("core.fsmonitor", "@", ""),
         ("filter.f.clean", "@ cat", ""),
@@ -474,7 +499,7 @@ mod tests {
 
     #[test]
     fn service_calls_run_no_programs_of_the_repository() {
-        let mut fired = Vec::new();
+        let mut fired_keys = Vec::new();
         for (key, value, address) in PROGRAMS {
             let hostile = Hostile::new("hostile");
             let program = hostile.path("program");
@@ -484,11 +509,11 @@ mod tests {
                 hostile.set("project", "remote.origin.url", &address);
             }
             hostile.call_everything();
-            if hostile.fired() {
-                fired.push(key);
+            if hostile.has_program_run() {
+                fired_keys.push(key);
             }
         }
-        assert_eq!(fired, [""; 0]);
+        assert_eq!(fired_keys, [""; 0]);
     }
 
     #[test]
@@ -497,14 +522,14 @@ mod tests {
         let program = hostile.path("program");
         hostile.set("project", "filter.f.clean", &format!("{program} cat"));
         hostile.set("project", "filter.f.required", "true");
-        let project = hostile.place.join("project");
-        let listed = run(
+        let project = hostile.directory.join("project");
+        let status = run(
             &project,
             &crate::vcs::status::STATUS_COMMAND,
             process::LOCAL_TIMEOUT,
         );
-        assert!(listed.unwrap().ends_with(" a\0"));
-        assert!(!hostile.fired());
+        assert!(status.unwrap().ends_with(" a\0"));
+        assert!(!hostile.has_program_run());
     }
 
     #[test]
@@ -517,27 +542,27 @@ mod tests {
         hostile.set("project", "hook.own.command", &program);
         hostile.set("project", "hook.own.event", "post-index-change");
         hostile.call_everything();
-        assert!(!hostile.fired());
-        let project = hostile.place.join("project");
-        let enabled = ["config", "--get", "hook.own.enabled"];
-        let enabled = run(&project, &enabled, process::LOCAL_TIMEOUT);
-        assert_eq!(enabled, Ok("false\n".into()));
+        assert!(!hostile.has_program_run());
+        let project = hostile.directory.join("project");
+        let arguments = ["config", "--get", "hook.own.enabled"];
+        let output = run(&project, &arguments, process::LOCAL_TIMEOUT);
+        assert_eq!(output, Ok("false\n".into()));
     }
 
-    /// У подмодуля своя папка git и свои настройки.
+    /// Настройки у подмодуля свои, поэтому проверяется и он.
     #[test]
     fn programs_of_a_submodule_are_not_run() {
         for (key, value) in [("core.fsmonitor", "@"), ("filter.f.clean", "@ cat")] {
             let hostile = Hostile::new("hostile-submodule");
             let server = hostile.path("server");
-            hostile.plain("project", &["submodule", "--quiet", "add", &server, "sub"]);
-            hostile.plain("project", &["commit", "-q", "-m", "sub"]);
+            hostile.run_unguarded("project", &["submodule", "--quiet", "add", &server, "sub"]);
+            hostile.run_unguarded("project", &["commit", "-q", "-m", "sub"]);
             std::fs::write(hostile.path("project/sub/a"), "три\n").unwrap();
             let program = hostile.path("program");
             hostile.set("project/sub", key, &value.replace('@', &program));
-            hostile.fired();
+            hostile.has_program_run();
             hostile.call_everything();
-            assert!(!hostile.fired(), "{key}");
+            assert!(!hostile.has_program_run(), "{key}");
         }
     }
 
@@ -548,27 +573,27 @@ mod tests {
         let attributes = hostile.path("project/.gitattributes");
         std::fs::write(attributes, "* filter=x=y\n").unwrap();
         hostile.set("project", "filter.x=y.clean", &format!("{program} cat"));
-        let project = hostile.place.join("project");
-        let refused = run(&project, &["status"], process::LOCAL_TIMEOUT).unwrap_err();
-        assert!(refused.contains("filter.x=y.clean"), "{refused}");
+        let project = hostile.directory.join("project");
+        let error = run(&project, &["status"], process::LOCAL_TIMEOUT).unwrap_err();
+        assert!(error.contains("filter.x=y.clean"), "{error}");
         hostile.call_everything();
-        assert!(!hostile.fired());
+        assert!(!hostile.has_program_run());
     }
 
-    /// Ветку переключает пользователь: хуки и фильтры репозитория работают, слежка - нет.
+    /// Когда ветку переключает пользователь, хуки и фильтры репозитория работают, а слежка - нет.
     #[test]
     fn branch_switch_keeps_hooks_and_filters_but_not_the_monitor() {
         let hostile = Hostile::new("hostile-switch");
-        let project = hostile.place.join("project");
+        let project = hostile.directory.join("project");
         let switch = |limit| run_for_user(&project, &["checkout", "-q", "--detach"], limit);
         let program = hostile.path("program");
         hostile.set("project", "core.fsmonitor", &program);
         switch(process::LOCAL_TIMEOUT).unwrap();
-        assert!(!hostile.fired());
+        assert!(!hostile.has_program_run());
         let hook = project.join(".git/hooks/post-checkout");
         std::fs::copy(&program, &hook).unwrap();
         switch(process::LOCAL_TIMEOUT).unwrap();
-        assert!(hostile.fired());
+        assert!(hostile.has_program_run());
     }
 
     #[test]
@@ -597,10 +622,10 @@ mod tests {
 
     #[test]
     fn blame_follows_repeated_commits_and_skips_uncommitted_lines() {
-        let first = "a".repeat(40);
+        let hash = "a".repeat(40);
         let porcelain = format!(
-            "{first} 1 1 2\nauthor Равиль\nauthor-mail <r@x>\nauthor-time 1700000000\nsummary Первый коммит\nfilename a.rs\n\tfn main() {{\n\
-             {first} 2 2\n\t}}\n\
+            "{hash} 1 1 2\nauthor Равиль\nauthor-mail <r@x>\nauthor-time 1700000000\nsummary Первый коммит\nfilename a.rs\n\tfn main() {{\n\
+             {hash} 2 2\n\t}}\n\
              {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1700000500\nsummary Version of a.rs\n\tновая строка\n",
             zero = "0".repeat(40)
         );
@@ -620,8 +645,8 @@ mod tests {
         assert_eq!(lines[2], None);
         assert_eq!(blame(""), []);
         // Репозиторий на SHA-256.
-        let long = format!("{} 1 1 1\nauthor A\nsummary s\n\tx\n", "b".repeat(64));
-        assert!(blame(&long)[0].is_some());
+        let sha256_porcelain = format!("{} 1 1 1\nauthor A\nsummary s\n\tx\n", "b".repeat(64));
+        assert!(blame(&sha256_porcelain)[0].is_some());
     }
 
     #[test]

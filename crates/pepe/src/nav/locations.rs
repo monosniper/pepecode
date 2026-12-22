@@ -12,7 +12,7 @@ use pepe_lib::{
     lang::syntax::{edit_tracking, snippets},
     lsp::LocationKind,
     nav::{
-        NOTHING_FOUND, after_new, is_own_definition,
+        NOTHING_FOUND, is_after_new, is_own_definition,
         locations::{LocationLine, read_lines},
         project_locations,
     },
@@ -193,7 +193,7 @@ impl Nav {
         // он в ответе первый.
         let line = text.snapshot.line(asked.from.line);
         let before: String = line.chars().take(asked.from.column).collect();
-        if after_new(&before) {
+        if is_after_new(&before) {
             locations.truncate(1);
         }
         let root = root(cx);

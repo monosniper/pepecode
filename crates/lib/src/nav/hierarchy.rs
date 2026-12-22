@@ -1,6 +1,6 @@
-//! Иерархия типов от языкового сервера ради значков у методов: типы файлов с методами
-//! (`textDocument/documentSymbol`), родители и наследники классов (`prepareTypeHierarchy`,
-//! `typeHierarchy/supertypes`, `typeHierarchy/subtypes`).
+//! Собирает из ответов языкового сервера иерархию типов, по которой ставятся значки у методов.
+//! О типах файла и их методах спрашивает `textDocument/documentSymbol`, о родителях и наследниках -
+//! `prepareTypeHierarchy`, `typeHierarchy/supertypes` и `typeHierarchy/subtypes`.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -12,8 +12,8 @@ use pepe_core::TextPosition;
 
 use crate::lsp;
 
-/// Глубже стольких звеньев иерархия не проходится: защита от петли.
-pub const DEPTH: usize = 32;
+/// Глубже стольких звеньев иерархия не проходится, чтобы не зациклиться на петле.
+pub const MAX_DEPTH: usize = 32;
 
 /// Тип в ответе сервера: файл и место имени (строка и позиция в единицах UTF-16).
 pub type TypeKey = (PathBuf, TextPosition);
@@ -38,21 +38,22 @@ pub fn add_step(steps: &mut Vec<HierarchyStep>, step: HierarchyStep) {
     }
 }
 
-/// Что известно об иерархии типов; `None` - вопрос задан, ответа ещё нет.
+/// Известное об иерархии типов. Значение `None` - вопрос задан, ответа ещё нет.
 #[derive(Debug, Default)]
 pub struct Hierarchy {
-    /// Типы файлов: у вкладок - из ответа о структуре для хлебных крошек, у остальных - свой
-    /// вопрос.
+    /// Типы файлов. О вкладках их даёт ответ о структуре для хлебных крошек, об остальных файлах
+    /// задаётся отдельный вопрос.
     pub files: HashMap<PathBuf, Option<Vec<Type>>>,
-    /// Элементы сервера: классов вкладок - по месту имени из структуры, родителей и
-    /// наследников - из ответов о них.
+    /// Элементы иерархии, которые прислал сервер: о классах вкладок спрашивают по месту имени из
+    /// структуры, родители и наследники приходят в ответах о них.
     pub items: BTreeMap<TypeKey, Option<TypeHierarchyItem>>,
     pub supers: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
     pub subs: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
 }
 
-/// Тип файла из структуры от сервера: имя, класс ли (иначе интерфейс), место от начала до конца,
-/// место имени и методы с местами имён. Места - в единицах UTF-16.
+/// Тип файла из структуры от сервера. `class` - это класс, иначе интерфейс; `range` - весь тип
+/// в тексте, `at` - место его имени, `methods` - имена методов и их места. Места - в единицах
+/// UTF-16.
 #[derive(Debug, PartialEq)]
 pub struct Type {
     pub name: String,
@@ -62,8 +63,9 @@ pub struct Type {
     pub methods: Vec<(String, TextPosition)>,
 }
 
-/// Виды частей структуры файла: типы с методами и методы.
+/// Виды частей структуры файла, которые считаются типами с методами.
 const TYPES: [SymbolKind; 2] = [SymbolKind::CLASS, SymbolKind::INTERFACE];
+/// Виды частей структуры файла, которые считаются методами.
 const METHODS: [SymbolKind; 3] = [
     SymbolKind::METHOD,
     SymbolKind::CONSTRUCTOR,
@@ -71,26 +73,29 @@ const METHODS: [SymbolKind; 3] = [
 ];
 
 impl Type {
-    /// Типы с методами из ответа `result` на `documentSymbol`. Плоский список
-    /// (`SymbolInformation`) не подчиняет методы типам: из него типов нет.
-    pub fn all(result: Option<&DocumentSymbolResponse>) -> Vec<Type> {
-        let mut found = Vec::new();
-        if let Some(DocumentSymbolResponse::Nested(tree)) = result {
-            collect(tree, &mut found);
+    /// Типы с методами из ответа `response` на `documentSymbol`. В плоском списке
+    /// (`SymbolInformation`) не видно, чей метод, поэтому из него типы не берутся.
+    pub fn all(response: Option<&DocumentSymbolResponse>) -> Vec<Type> {
+        let mut types = Vec::new();
+        if let Some(DocumentSymbolResponse::Nested(tree)) = response {
+            collect_types(tree, &mut types);
         }
 
-        found
+        types
     }
 
     /// Место имени метода `name`.
     pub fn method(&self, name: &str) -> Option<TextPosition> {
-        let (_, at) = self.methods.iter().find(|(known, _)| known == name)?;
+        let (_, position) = self
+            .methods
+            .iter()
+            .find(|(method_name, _)| method_name == name)?;
 
-        Some(*at)
+        Some(*position)
     }
 }
 
-fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
+fn collect_types(symbols: &[DocumentSymbol], types: &mut Vec<Type>) {
     for symbol in symbols {
         let children = symbol.children.as_deref().unwrap_or_default();
         if TYPES.contains(&symbol.kind) {
@@ -102,7 +107,7 @@ fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
                         crate::lsp::utf16_position(method.selection_range.start),
                     )
                 });
-            found.push(Type {
+            types.push(Type {
                 name: symbol.name.clone(),
                 class: symbol.kind == SymbolKind::CLASS,
                 range: (
@@ -113,7 +118,7 @@ fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
                 methods: methods.collect(),
             });
         }
-        collect(children, found);
+        collect_types(children, types);
     }
 }
 
@@ -122,7 +127,6 @@ fn without_parameters(name: &str) -> String {
     name.split('(').next().unwrap_or_default().trim().to_owned()
 }
 
-/// Ответ сервера о шаге иерархии: типы файла или элементы иерархии.
 #[derive(Debug)]
 pub enum HierarchyAnswer {
     Outline(Vec<Type>),
@@ -130,63 +134,64 @@ pub enum HierarchyAnswer {
 }
 
 impl Hierarchy {
-    /// Ответ `said` на вопрос `step`; ошибка - пустой ответ.
-    pub fn record_answer(&mut self, step: HierarchyStep, said: HierarchyAnswer) {
-        match (step, said) {
+    /// Записывает ответ `answer` на вопрос `step`; ошибка сервера приходит пустым ответом.
+    pub fn record_answer(&mut self, step: HierarchyStep, answer: HierarchyAnswer) {
+        match (step, answer) {
             (HierarchyStep::Outline(file), HierarchyAnswer::Outline(types)) => {
                 self.files.insert(file, Some(types));
             }
-            (HierarchyStep::Prepare(file, at), HierarchyAnswer::Items(answer)) => {
-                let key = (file, at);
-                match answer.and_then(|items| items.into_iter().next()) {
+            (HierarchyStep::Prepare(file, position), HierarchyAnswer::Items(items)) => {
+                let key = (file, position);
+                match items.and_then(|items| items.into_iter().next()) {
                     Some(item) => {
                         self.items.insert(key, Some(item));
                     }
-                    // Для сервера здесь не тип: ни родителей, ни наследников.
+                    // Сервер не видит здесь типа: ни родителей, ни наследников у него нет.
                     None => {
                         self.supers.insert(key.clone(), Some(Vec::new()));
                         self.subs.insert(key, Some(Vec::new()));
                     }
                 }
             }
-            (HierarchyStep::Supers(key), HierarchyAnswer::Items(answer)) => {
-                let linked = self.remember(answer);
-                self.supers.insert(key, Some(linked));
+            (HierarchyStep::Supers(key), HierarchyAnswer::Items(items)) => {
+                let type_keys = self.store_items(items);
+                self.supers.insert(key, Some(type_keys));
             }
-            (HierarchyStep::Subs(key), HierarchyAnswer::Items(answer)) => {
-                let linked = self.remember(answer);
-                self.subs.insert(key, Some(linked));
+            (HierarchyStep::Subs(key), HierarchyAnswer::Items(items)) => {
+                let type_keys = self.store_items(items);
+                self.subs.insert(key, Some(type_keys));
             }
             _ => {}
         }
     }
 
-    /// Наследники (`down`) или родители типа `key`; не известны - в `steps` встаёт вопрос.
+    /// Наследники (`to_subtypes`) или родители типа `key`. Если они не известны, в `steps`
+    /// добавляется вопрос о них.
     pub fn related_types(
         &self,
         key: &TypeKey,
-        down: bool,
+        to_subtypes: bool,
         steps: &mut Vec<HierarchyStep>,
     ) -> &[TypeKey] {
-        let links = match down {
+        let links = match to_subtypes {
             true => &self.subs,
             false => &self.supers,
         };
-        if let Some(known) = links.get(key) {
-            return known.as_deref().unwrap_or_default();
+        if let Some(type_keys) = links.get(key) {
+            return type_keys.as_deref().unwrap_or_default();
         }
         match self.items.get(key) {
             None => add_step(steps, HierarchyStep::Prepare(key.0.clone(), key.1)),
             Some(None) => {}
-            Some(Some(_)) if down => add_step(steps, HierarchyStep::Subs(key.clone())),
+            Some(Some(_)) if to_subtypes => add_step(steps, HierarchyStep::Subs(key.clone())),
             Some(Some(_)) => add_step(steps, HierarchyStep::Supers(key.clone())),
         }
 
         &[]
     }
 
-    /// Тип `key` в структуре его файла: самый внутренний тип, в котором лежит место имени.
-    /// Структура не известна - в `steps` встаёт вопрос.
+    /// Тип `key` в структуре его файла: самый внутренний тип, в котором лежит место имени. Если
+    /// структура не известна, в `steps` добавляется вопрос о ней.
     pub fn type_of(&self, key: &TypeKey, steps: &mut Vec<HierarchyStep>) -> Option<&Type> {
         let Some(types) = self.files.get(&key.0) else {
             add_step(steps, HierarchyStep::Outline(key.0.clone()));
@@ -194,16 +199,15 @@ impl Hierarchy {
         };
 
         (types.as_ref()?.iter().rev())
-            .find(|known| known.range.0 <= key.1 && key.1 <= known.range.1)
+            .find(|file_type| file_type.range.0 <= key.1 && key.1 <= file_type.range.1)
     }
 
-    /// Тип `key` - интерфейс.
-    pub fn interface(&self, key: &TypeKey) -> bool {
+    pub fn is_interface(&self, key: &TypeKey) -> bool {
         matches!(self.items.get(key), Some(Some(item)) if item.kind == SymbolKind::INTERFACE)
     }
 
     /// Запоминает элементы `items` из ответа сервера и возвращает их ключи.
-    fn remember(&mut self, items: Option<Vec<TypeHierarchyItem>>) -> Vec<TypeKey> {
+    fn store_items(&mut self, items: Option<Vec<TypeHierarchyItem>>) -> Vec<TypeKey> {
         let keys = items.into_iter().flatten().filter_map(|item| {
             let key = (
                 lsp::path(item.uri.as_str())?,
@@ -217,21 +221,21 @@ impl Hierarchy {
         keys.collect()
     }
 
-    /// Вопросы `steps` отмечены заданными; у вопросов о родителях и наследниках - элемент
-    /// иерархии типа, без известного элемента вопрос пропускается.
+    /// Отмечает вопросы `steps` заданными. К вопросу о родителях или наследниках прилагается
+    /// элемент иерархии типа; если он не известен, вопрос пропускается.
     pub fn mark_asked(
         &mut self,
         steps: Vec<HierarchyStep>,
     ) -> Vec<(HierarchyStep, Option<TypeHierarchyItem>)> {
-        let mut asks = Vec::new();
+        let mut questions = Vec::new();
         for step in steps {
             let item = match &step {
                 HierarchyStep::Outline(file) => {
                     self.files.insert(file.clone(), None);
                     None
                 }
-                HierarchyStep::Prepare(file, at) => {
-                    self.items.insert((file.clone(), *at), None);
+                HierarchyStep::Prepare(file, position) => {
+                    self.items.insert((file.clone(), *position), None);
                     None
                 }
                 HierarchyStep::Supers(key) | HierarchyStep::Subs(key) => {
@@ -245,13 +249,13 @@ impl Hierarchy {
                     Some(item)
                 }
             };
-            asks.push((step, item));
+            questions.push((step, item));
         }
 
-        asks
+        questions
     }
 
-    /// Вопрос `step` без ответа забыт: его зададут снова.
+    /// Забывает вопрос `step`, если ответа на него нет: его зададут снова.
     pub fn forget_step(&mut self, step: &HierarchyStep) {
         match step {
             HierarchyStep::Outline(file) => {
@@ -259,8 +263,8 @@ impl Hierarchy {
                     self.files.remove(file);
                 }
             }
-            HierarchyStep::Prepare(file, at) => {
-                let key = (file.clone(), *at);
+            HierarchyStep::Prepare(file, position) => {
+                let key = (file.clone(), *position);
                 if matches!(self.items.get(&key), Some(None)) {
                     self.items.remove(&key);
                 }
@@ -278,45 +282,46 @@ impl Hierarchy {
         }
     }
 
-    /// Вопросы без ответа забываются: их зададут снова.
+    /// Забывает все вопросы без ответа: их зададут снова.
     pub fn forget_unanswered(&mut self) {
-        self.files.retain(|_, known| known.is_some());
-        self.items.retain(|_, known| known.is_some());
-        self.supers.retain(|_, known| known.is_some());
-        self.subs.retain(|_, known| known.is_some());
+        self.files.retain(|_, answer| answer.is_some());
+        self.items.retain(|_, answer| answer.is_some());
+        self.supers.retain(|_, answer| answer.is_some());
+        self.subs.retain(|_, answer| answer.is_some());
     }
 
-    /// Всё известное о типах файла `file` забывается.
+    /// Забывает всё, что известно о типах файла `file`.
     pub fn forget_file(&mut self, file: &Path) {
         self.files.remove(file);
-        self.items.retain(|(known, _), _| known != file);
-        self.supers.retain(|(known, _), _| known != file);
-        self.subs.retain(|(known, _), _| known != file);
+        self.items.retain(|(type_file, _), _| type_file != file);
+        self.supers.retain(|(type_file, _), _| type_file != file);
+        self.subs.retain(|(type_file, _), _| type_file != file);
     }
 
-    /// Файлы `paths` изменились на диске, `lost` - события потеряны и изменилось что угодно:
-    /// типы файлов, которые не открыты (`open`), и вся иерархия забываются; `true` - было что.
+    /// Файлы `paths` изменились на диске; при `are_events_lost` события потеряны, и измениться
+    /// могло что угодно. Забывает типы изменившихся файлов, кроме открытых (`is_open`), а если
+    /// такие были - и всю иерархию. Возвращает, было ли что забыть.
     pub fn forget_changed(
         &mut self,
         paths: &[PathBuf],
-        lost: bool,
-        open: impl Fn(&Path) -> bool,
+        are_events_lost: bool,
+        is_open: impl Fn(&Path) -> bool,
     ) -> bool {
-        let known = self;
-        let declared: Vec<PathBuf> = match lost {
-            true => known.files.keys().cloned().collect(),
+        let hierarchy = self;
+        let changed_files: Vec<PathBuf> = match are_events_lost {
+            true => hierarchy.files.keys().cloned().collect(),
             false => paths.to_vec(),
         };
-        let stale = (declared.iter())
-            .filter(|path| !open(path))
-            .filter(|path| known.files.remove(*path).is_some())
+        let forgotten_count = (changed_files.iter())
+            .filter(|path| !is_open(path))
+            .filter(|path| hierarchy.files.remove(*path).is_some())
             .count();
-        if stale == 0 {
+        if forgotten_count == 0 {
             return false;
         }
-        known.items.clear();
-        known.supers.clear();
-        known.subs.clear();
+        hierarchy.items.clear();
+        hierarchy.supers.clear();
+        hierarchy.subs.clear();
 
         true
     }

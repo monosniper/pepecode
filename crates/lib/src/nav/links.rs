@@ -1,15 +1,15 @@
-//! Ссылки под указателем с Ctrl: адрес в тексте.
+//! Находит в тексте адрес под указателем, чтобы открыть его щелчком с Ctrl.
 
 use pepe_core::TextPosition;
 
-/// Ссылка в тексте `text` на месте `position`: границы в символах строки и адрес.
+/// Ссылка в тексте `text` на месте `position`: её границы в символах строки и адрес.
 pub fn link_at(
     text: &pepe_core::Snapshot,
     position: TextPosition,
 ) -> Option<((usize, usize), String)> {
-    let text = text.line(position.line);
-    let (start, end) = crate::infra::url::url_at(&text, position.column)?;
-    let address = text.chars().skip(start).take(end - start).collect();
+    let line = text.line(position.line);
+    let (start, end) = crate::infra::url::url_at(&line, position.column)?;
+    let address = line.chars().skip(start).take(end - start).collect();
 
     Some(((start, end), address))
 }

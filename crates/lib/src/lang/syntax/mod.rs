@@ -16,16 +16,17 @@ mod structure;
 use custom_parsers::{po, twig};
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
-use structure::{LineStarts, folds, interface_names, parts};
+use structure::{LineStarts, collect_folds, find_interface_names, node_ranges};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
 pub const MAX_HIGHLIGHTED_SIZE: usize = 1 << 20;
-/// Порог для языков со своим разбором без дерева (Markdown, переводы gettext): байт классов
-/// на байт текста.
+/// Предел размера файла у языков со своим разбором без дерева (Markdown, переводы gettext):
+/// на байт текста им нужен только байт классов.
 const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
 
-/// Дополнение запроса подсветки PHP: класс перед `::` у константы класса.
+/// Дополнение запроса подсветки PHP. Запросы PHP не красят обращение через `::` к константе класса
+/// (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
 const PHP_SCOPES: &str = r#"
 (class_constant_access_expression
   . [(name) @type (qualified_name (name) @type) (relative_name (name) @type)])
@@ -77,7 +78,7 @@ macro_rules! helix {
 }
 
 impl Language {
-    /// Модули языков в настройках: номер модуля - место в таблице. TSX входит в модуль
+    /// Языки и имена их модулей в настройках; номер модуля - место в таблице. TSX входит в модуль
     /// TypeScript.
     pub const TABLE: [(Self, &'static str); 26] = [
         (Self::Php, "php"),
@@ -166,7 +167,7 @@ impl Language {
         })
     }
 
-    /// Название языка для людей: в строке статуса.
+    /// Название языка для строки статуса.
     pub fn title(self) -> &'static str {
         match self {
             Self::Php => "PHP",
@@ -223,13 +224,15 @@ impl Language {
             Self::Tsx => Self::TypeScript,
             other => other,
         };
-        let found = Self::TABLE.iter().position(|&(known, _)| known == language);
+        let index = Self::TABLE
+            .iter()
+            .position(|&(table_language, _)| table_language == language);
 
-        found.expect("каждый язык, кроме TSX, есть в таблице модулей")
+        index.expect("каждый язык, кроме TSX, есть в таблице модулей")
     }
 
-    /// Имя грамматики (`grammars::load`) и правила Helix языка. У Markdown и переводов gettext
-    /// свой разбор, грамматики нет.
+    /// Имя грамматики языка (`grammars::load`) и правила подсветки Helix для неё. `None` - у языка
+    /// свой разбор без грамматики.
     pub fn grammar_name(self) -> Option<(&'static str, &'static str)> {
         Some(match self {
             Self::Php => ("php", helix!("php")),
@@ -261,30 +264,31 @@ impl Language {
         })
     }
 
-    /// Грамматики подсветки и языки, которые их берут.
+    /// Имена грамматик и языки, которые ими пользуются.
     pub fn grammars() -> Vec<(&'static str, Vec<Self>)> {
-        let mut found: Vec<(&str, Vec<Self>)> = Vec::new();
+        let mut grammars: Vec<(&str, Vec<Self>)> = Vec::new();
         let languages = Self::TABLE.iter().map(|(language, _)| *language);
         for language in languages.chain([Self::Tsx]) {
             let Some((name, _)) = language.grammar_name() else {
                 continue;
             };
-            match found.iter_mut().find(|(known, _)| *known == name) {
+            match grammars
+                .iter_mut()
+                .find(|(grammar_name, _)| *grammar_name == name)
+            {
                 Some((_, languages)) => languages.push(language),
-                None => found.push((name, vec![language])),
+                None => grammars.push((name, vec![language])),
             }
         }
 
-        found
+        grammars
     }
 
-    /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
-    /// самой грамматики.
-    fn grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {
-        let (name, helix) = self.grammar_name().ok_or(t(UiText::NoGrammar))?;
-        let (grammar, own) = crate::lang::grammars::load(name)?;
-        // Запросы PHP не красят обращение через `::` к константе класса
-        // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
+    /// Грамматика языка и её запросы подсветки по порядку предпочтения: сначала правила Helix,
+    /// затем правила самой грамматики.
+    fn load_grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {
+        let (name, helix_rules) = self.grammar_name().ok_or(t(UiText::NoGrammar))?;
+        let (grammar, grammar_rules) = crate::lang::grammars::load(name)?;
         let scopes = match self {
             Self::Php => PHP_SCOPES,
             _ => "",
@@ -292,18 +296,20 @@ impl Language {
 
         Ok((
             grammar,
-            [format!("{helix}\n{scopes}"), format!("{own}\n{scopes}")],
+            [
+                format!("{helix_rules}\n{scopes}"),
+                format!("{grammar_rules}\n{scopes}"),
+            ],
         ))
     }
 }
 
-/// Просьба подсветить текст: язык файла и снимок его текста.
 pub struct HighlightRequest {
     pub language: Language,
     pub text: Snapshot,
 }
 
-/// Грамматика языка, готовая к работе: разборщик, запрос и класс цвета каждого его захвата.
+/// Грамматика языка, готовая к работе; `classes` - класс цвета каждого захвата запроса `query`.
 pub struct Grammar {
     parser: Parser,
     query: Query,
@@ -312,12 +318,12 @@ pub struct Grammar {
 
 impl Grammar {
     fn new(language: Language) -> Result<Self, String> {
-        let (grammar, sources) = language.grammar()?;
+        let (grammar, sources) = language.load_grammar()?;
         let mut parser = Parser::new();
         parser
             .set_language(&grammar)
             .map_err(|error| error.to_string())?;
-        // Первый запрос, который собирается к этой версии грамматики.
+        // Берётся первый запрос, который собирается к этой версии грамматики.
         let mut failure = String::new();
         let query = sources.iter().find_map(|source| {
             Query::new(&grammar, source)
@@ -350,21 +356,22 @@ impl Grammar {
     ) -> Option<Tree> {
         self.parser.set_included_ranges(ranges).ok()?;
         let tree = self.parser.parse(text, None)?;
-        let mut position = QueryCursor::new();
-        let mut captures = position.captures(&self.query, tree.root_node(), text);
-        let mut found = Vec::new();
-        while let Some((matched, index)) = captures.next() {
-            let capture = matched.captures()[*index];
+        let mut cursor = QueryCursor::new();
+        let mut captures = cursor.captures(&self.query, tree.root_node(), text);
+        let mut class_ranges = Vec::new();
+        while let Some((query_match, index)) = captures.next() {
+            let capture = query_match.captures()[*index];
             if let Some(class) = self.classes[capture.index as usize] {
                 let range = capture.node.byte_range();
-                found.push((range.start, range.end, matched.pattern_index, class));
+                class_ranges.push((range.start, range.end, query_match.pattern_index, class));
             }
         }
         // Внешние узлы раньше вложенных; у одного узла первым идёт захват, записанный в запросе
         // последним: запросы грамматик ставят общие правила выше частных.
-        found.sort_by_key(|&(start, end, pattern, _)| (start, Reverse(end), Reverse(pattern)));
-        found.dedup_by_key(|&mut (start, end, ..)| (start, end));
-        for (start, end, _, class) in found {
+        class_ranges
+            .sort_by_key(|&(start, end, pattern, _)| (start, Reverse(end), Reverse(pattern)));
+        class_ranges.dedup_by_key(|&mut (start, end, ..)| (start, end));
+        for (start, end, _, class) in class_ranges {
             classes[start..end].fill(Some(class));
         }
 
@@ -372,7 +379,7 @@ impl Grammar {
     }
 }
 
-/// Грамматики языков: каждая готовится при первом тексте на своём языке.
+/// Грамматики языков; каждая готовится, когда встретился первый текст на её языке.
 pub type Grammars = HashMap<Language, Result<Grammar, String>>;
 
 /// Итог разбора текста для окна.
@@ -392,12 +399,12 @@ pub fn parse(
 ) -> Result<ParseResult, String> {
     // Markdown размечается своим разборщиком: у его грамматики tree-sitter два вложенных
     // разбора, а подсветке хватает разметки CommonMark.
-    let own = match language {
+    let custom_classes = match language {
         Language::Markdown => Some(crate::markdown::classes(text)),
         Language::Po => Some(po(text)),
         _ => None,
     };
-    if let Some(classes) = own {
+    if let Some(classes) = custom_classes {
         return Ok(ParseResult {
             colors: lines(text)
                 .map(|line| spans(&classes[line]).into())
@@ -406,69 +413,79 @@ pub fn parse(
             interface_names: Vec::new(),
         });
     }
-    let starts = LineStarts::new(text);
+    let line_starts = LineStarts::new(text);
     let mut classes = vec![None; text.len()];
-    // Грамматика, которая не готовится, - ошибка только в первый раз: дальше текст без цветов.
-    let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<HighlightKind>]| {
-        let first = !grammars.contains_key(&language);
-        let grammar = grammars
-            .entry(language)
-            .or_insert_with(|| Grammar::new(language));
-        match grammar {
-            Ok(grammar) => Ok(grammar.mark(text, ranges, classes)),
-            Err(error) if first => Err(Phrase::HighlightFailed {
-                language: &language.title(),
-                error: &error,
+    // Если грамматику не удалось подготовить, ошибка возвращается только в первый раз, дальше
+    // текст остаётся без цветов.
+    let mut mark_language =
+        |language: Language, ranges: &[Range], classes: &mut [Option<HighlightKind>]| {
+            let is_first_use = !grammars.contains_key(&language);
+            let grammar = grammars
+                .entry(language)
+                .or_insert_with(|| Grammar::new(language));
+            match grammar {
+                Ok(grammar) => Ok(grammar.mark(text, ranges, classes)),
+                Err(error) if is_first_use => Err(Phrase::HighlightFailed {
+                    language: &language.title(),
+                    error: &error,
+                }
+                .to_string()),
+                Err(_) => Ok(None),
             }
-            .to_string()),
-            Err(_) => Ok(None),
-        }
-    };
-    let tree = mark(language, &[], &mut classes)?;
-    let mut found = Vec::new();
-    folds(tree.as_ref(), &starts, &mut found);
+        };
+    let tree = mark_language(language, &[], &mut classes)?;
+    let mut folds = Vec::new();
+    collect_folds(tree.as_ref(), &line_starts, &mut folds);
     // Интерфейсы есть только в этих языках: в остальных обход не нужен.
-    let interfaces = matches!(
+    let has_interfaces = matches!(
         language,
         Language::Php | Language::TypeScript | Language::Tsx | Language::Rust
     );
-    let declared = tree
+    let interface_names = tree
         .as_ref()
-        .filter(|_| interfaces)
-        .map_or(Vec::new(), |tree| interface_names(tree, text, &starts));
+        .filter(|_| has_interfaces)
+        .map_or(Vec::new(), |tree| {
+            find_interface_names(tree, text, &line_starts)
+        });
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
-    let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<HighlightKind>]| {
+    let mut parse_nested = |language, ranges: Vec<Range>, classes: &mut [Option<HighlightKind>]| {
         let tree = match ranges.is_empty() {
             true => None,
-            false => mark(language, &ranges, classes).ok().flatten(),
+            false => mark_language(language, &ranges, classes).ok().flatten(),
         };
-        folds(tree.as_ref(), &starts, &mut found);
+        collect_folds(tree.as_ref(), &line_starts, &mut folds);
 
         tree
     };
     let html = match (language, &tree) {
         (Language::Html | Language::Twig, _) => tree,
-        (Language::Php, Some(tree)) => {
-            nested(Language::Html, parts(tree, "text", None), &mut classes)
-        }
+        (Language::Php, Some(tree)) => parse_nested(
+            Language::Html,
+            node_ranges(tree, "text", None),
+            &mut classes,
+        ),
         _ => None,
     };
     if let Some(html) = &html {
-        for (element, inner) in [
+        for (parent_kind, inner_language) in [
             ("script_element", Language::JavaScript),
             ("style_element", Language::Css),
         ] {
-            nested(inner, parts(html, "raw_text", Some(element)), &mut classes);
+            parse_nested(
+                inner_language,
+                node_ranges(html, "raw_text", Some(parent_kind)),
+                &mut classes,
+            );
         }
     }
     // У строки одна свёртка: самая внешняя из начинающихся на ней. Из свёрток, кончающихся на
     // одной строке, остаётся начинающаяся раньше: объявление со скобкой на следующей строке
     // сворачивается вместе со скобкой.
-    found.sort_by_key(|&(head, last)| (head, Reverse(last)));
-    found.dedup_by_key(|fold| fold.0);
-    found.sort_by_key(|&(head, last)| (last, head));
-    found.dedup_by_key(|fold| fold.1);
-    found.sort_unstable();
+    folds.sort_by_key(|&(head, last)| (head, Reverse(last)));
+    folds.dedup_by_key(|fold| fold.0);
+    folds.sort_by_key(|&(head, last)| (last, head));
+    folds.dedup_by_key(|fold| fold.1);
+    folds.sort_unstable();
     if language == Language::Twig {
         twig(text, &mut classes);
     }
@@ -477,54 +494,55 @@ pub fn parse(
         colors: lines(text)
             .map(|line| spans(&classes[line]).into())
             .collect(),
-        folds: found,
-        interface_names: declared,
+        folds,
+        interface_names,
     })
 }
 
-/// Байты каждой строки текста без перевода строки: строки делят `\n`, `\r` и `\r\n`, как в ядре.
+/// Байты каждой строки текста без перевода строки. Строки делят `\n`, `\r` и `\r\n`, как в ядре.
 pub fn lines(text: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     let mut start = Some(0);
     std::iter::from_fn(move || {
-        let from = start?;
-        let end = text[from..]
+        let line_start = start?;
+        let end = text[line_start..]
             .iter()
             .position(|byte| matches!(byte, b'\n' | b'\r'));
         start = end.map(|end| {
-            let crlf = text[from + end..].starts_with(b"\r\n");
+            let crlf = text[line_start + end..].starts_with(b"\r\n");
 
-            from + end + 1 + usize::from(crlf)
+            line_start + end + 1 + usize::from(crlf)
         });
 
-        Some(from..end.map_or(text.len(), |end| from + end))
+        Some(line_start..end.map_or(text.len(), |end| line_start + end))
     })
 }
 
-/// Участки одного класса в строке по классу каждого её байта.
+/// Собирает из класса каждого байта строки участки одного класса.
 fn spans(classes: &[Option<HighlightKind>]) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
-    for (at, class) in classes.iter().enumerate() {
-        let (Some(class), at) = (*class, at as u32) else {
+    for (byte, class) in classes.iter().enumerate() {
+        let (Some(class), byte) = (*class, byte as u32) else {
             continue;
         };
         match spans.last_mut() {
-            Some((_, end, last)) if *end == at && *last == class => *end += 1,
-            _ => spans.push((at, at + 1, class)),
+            Some((_, end, last_class)) if *end == byte && *last_class == class => *end += 1,
+            _ => spans.push((byte, byte + 1, class)),
         }
     }
 
     spans
 }
 
-/// Цвета строк текста `text` языка `language`, разобранного целиком (код подсказки сервера);
-/// вызывать не из UI-потока. Грамматики общие для всех вызовов: собираются один раз.
+/// Цвета строк текста `text` на языке `language`, который разбирается целиком: так красится код
+/// подсказки сервера. Разбор долгий, вызывать не из UI-потока. Грамматики общие для всех вызовов и
+/// готовятся один раз.
 pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
     static GRAMMARS: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
     let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
     let grammars = grammars.get_or_insert_with(HashMap::new);
 
     (parse(grammars, language, text.as_bytes()).ok())
-        .map(|parsed| parsed.colors)
+        .map(|parse_result| parse_result.colors)
         .unwrap_or_default()
 }
 
@@ -537,7 +555,7 @@ mod tests {
 
     use super::*;
 
-    /// Текст участков строки `line` с их классами.
+    /// Участки строки `line`: текст каждого и его класс.
     fn colored(language: Language, text: &str, line: usize) -> Vec<(String, HighlightKind)> {
         let colors = parse(&mut HashMap::new(), language, text.as_bytes())
             .unwrap()
@@ -551,11 +569,11 @@ mod tests {
     }
 
     /// Есть ли участок `text` вида `class` или вида с базовым классом `class`.
-    fn has(colored: &[(String, HighlightKind)], text: &str, class: HighlightKind) -> bool {
-        let base = |kind: HighlightKind| SCOPES[kind.index()].1;
+    fn has_span(colored: &[(String, HighlightKind)], text: &str, class: HighlightKind) -> bool {
+        let base_class = |kind: HighlightKind| SCOPES[kind.index()].1;
 
         (colored.iter())
-            .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
+            .any(|(part, kind)| part == text && (*kind == class || base_class(*kind) == class.0))
     }
 
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
@@ -563,15 +581,15 @@ mod tests {
 
     #[test]
     fn every_language_has_a_working_query_and_helix_rules_fit() {
-        let all = Language::TABLE.iter().map(|&(language, _)| language);
+        let languages = Language::TABLE.iter().map(|&(language, _)| language);
         let mut unfit = Vec::new();
-        for language in all.chain([Language::Tsx]) {
-            let Ok((grammar, [helix, _])) = language.grammar() else {
+        for language in languages.chain([Language::Tsx]) {
+            let Ok((grammar, [helix_rules, _])) = language.load_grammar() else {
                 assert!(matches!(language, Language::Markdown | Language::Po));
                 continue;
             };
             assert!(Grammar::new(language).is_ok(), "{language:?}");
-            if Query::new(&grammar, &helix).is_err() {
+            if Query::new(&grammar, &helix_rules).is_err() {
                 unfit.push(language);
             }
         }
@@ -596,12 +614,15 @@ mod tests {
     fn twig_inserts_are_colored_over_html() {
         let text = "<p>{{ user.name|upper }}</p>\n{% if items %}{# заметка #}{% endif %}\n";
         let line = colored(Language::Twig, text, 0);
-        assert!(has(&line, "{{", HighlightKind::Tag), "{line:?}");
-        assert!(has(&line, "upper", HighlightKind::Function), "{line:?}");
-        let line = colored(Language::Twig, text, 1);
-        assert!(has(&line, "if", HighlightKind::Keyword), "{line:?}");
+        assert!(has_span(&line, "{{", HighlightKind::Tag), "{line:?}");
         assert!(
-            has(&line, "{# заметка #}", HighlightKind::Comment),
+            has_span(&line, "upper", HighlightKind::Function),
+            "{line:?}"
+        );
+        let line = colored(Language::Twig, text, 1);
+        assert!(has_span(&line, "if", HighlightKind::Keyword), "{line:?}");
+        assert!(
+            has_span(&line, "{# заметка #}", HighlightKind::Comment),
             "{line:?}"
         );
     }
@@ -624,13 +645,13 @@ mod tests {
         let text = "# заметка\nmsgid \"a\\nb\"\nmsgstr[1] \"с\"\n";
         let comment = colored(Language::Po, text, 0);
         assert!(
-            has(&comment, "# заметка", HighlightKind::Comment),
+            has_span(&comment, "# заметка", HighlightKind::Comment),
             "{comment:?}"
         );
         let id = colored(Language::Po, text, 1);
-        assert!(has(&id, "msgid", HighlightKind::Keyword), "{id:?}");
+        assert!(has_span(&id, "msgid", HighlightKind::Keyword), "{id:?}");
         assert!(
-            has(
+            has_span(
                 &id,
                 "\\n",
                 HighlightKind::of("constant.character.escape").unwrap()
@@ -638,20 +659,26 @@ mod tests {
             "{id:?}"
         );
         let plural = colored(Language::Po, text, 2);
-        assert!(has(&plural, "msgstr", HighlightKind::Keyword), "{plural:?}");
         assert!(
-            has(&plural, "1", HighlightKind::of("constant.numeric").unwrap()),
+            has_span(&plural, "msgstr", HighlightKind::Keyword),
             "{plural:?}"
         );
-        assert!(has(&plural, "\"с\"", HighlightKind::String), "{plural:?}");
+        assert!(
+            has_span(&plural, "1", HighlightKind::of("constant.numeric").unwrap()),
+            "{plural:?}"
+        );
+        assert!(
+            has_span(&plural, "\"с\"", HighlightKind::String),
+            "{plural:?}"
+        );
     }
 
     #[test]
     fn php_variable_is_one_color_with_its_dollar() {
         let line = colored(Language::Php, "<?php\n$cookieName = $this->name;\n", 1);
         let variable = HighlightKind::of("variable").unwrap();
-        assert!(has(&line, "$cookieName", variable), "{line:?}");
-        assert!(has(&line, "$this", variable), "{line:?}");
+        assert!(has_span(&line, "$cookieName", variable), "{line:?}");
+        assert!(has_span(&line, "$this", variable), "{line:?}");
     }
 
     #[test]
@@ -661,11 +688,14 @@ mod tests {
             "<?php\n$a = [Handler::class => [Factory::class], Status::ACTIVE];\n",
             1,
         );
-        assert!(has(&line, "Handler", HighlightKind::Type), "{line:?}");
-        assert!(has(&line, "Factory", HighlightKind::Type), "{line:?}");
-        assert!(has(&line, "class", HighlightKind::Keyword), "{line:?}");
-        assert!(has(&line, "Status", HighlightKind::Type), "{line:?}");
-        assert!(has(&line, "ACTIVE", HighlightKind::Constant), "{line:?}");
+        assert!(has_span(&line, "Handler", HighlightKind::Type), "{line:?}");
+        assert!(has_span(&line, "Factory", HighlightKind::Type), "{line:?}");
+        assert!(has_span(&line, "class", HighlightKind::Keyword), "{line:?}");
+        assert!(has_span(&line, "Status", HighlightKind::Type), "{line:?}");
+        assert!(
+            has_span(&line, "ACTIVE", HighlightKind::Constant),
+            "{line:?}"
+        );
     }
 
     #[test]
@@ -681,20 +711,20 @@ mod tests {
         );
 
         assert!(
-            has(&first, "$a", HighlightKind::of("variable").unwrap()),
+            has_span(&first, "$a", HighlightKind::of("variable").unwrap()),
             "{first:?}"
         );
         assert!(
-            has(&markup, "div", HighlightKind::Tag)
-                && has(&markup, "class", HighlightKind::Property)
+            has_span(&markup, "div", HighlightKind::Tag)
+                && has_span(&markup, "class", HighlightKind::Property)
         );
         assert!(
-            has(&script, "const", HighlightKind::Keyword)
-                && has(&script, "script", HighlightKind::Tag)
+            has_span(&script, "const", HighlightKind::Keyword)
+                && has_span(&script, "script", HighlightKind::Tag)
         );
         assert!(
-            has(&style, "color", HighlightKind::Property)
-                && has(&style, "style", HighlightKind::Tag)
+            has_span(&style, "color", HighlightKind::Property)
+                && has_span(&style, "style", HighlightKind::Tag)
         );
     }
 
@@ -735,17 +765,17 @@ mod tests {
     #[test]
     fn interfaces_and_their_methods_are_marked() {
         let php = "<?php\ninterface Имя\n{\n    public function go(): void;\n}\nclass A { function b() {} }\n";
-        let marks = parse(&mut HashMap::new(), Language::Php, php.as_bytes())
+        let interface_names = parse(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
             .interface_names;
         let at = |line, column| CharPosition { line, column };
-        assert_eq!(marks, [at(1, 10), at(3, 20)]);
+        assert_eq!(interface_names, [at(1, 10), at(3, 20)]);
 
         let rust = "trait T {\n    fn a(&self);\n}\nfn b() {}\n";
-        let marks = parse(&mut HashMap::new(), Language::Rust, rust.as_bytes())
+        let interface_names = parse(&mut HashMap::new(), Language::Rust, rust.as_bytes())
             .unwrap()
             .interface_names;
-        assert_eq!(marks, [at(0, 6), at(1, 7)]);
+        assert_eq!(interface_names, [at(0, 6), at(1, 7)]);
     }
 
     #[test]
@@ -762,7 +792,8 @@ mod tests {
         let sql = colored(Language::Sql, "SELECT id FROM users WHERE name = 'a';\n", 0);
 
         assert!(
-            has(&sql, "SELECT", HighlightKind::Keyword) && has(&sql, "'a'", HighlightKind::String)
+            has_span(&sql, "SELECT", HighlightKind::Keyword)
+                && has_span(&sql, "'a'", HighlightKind::String)
         );
     }
 
@@ -772,31 +803,31 @@ mod tests {
             INSERT INTO `t` (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a);\n\
             CREATE TABLE t (d DATETIME NOT NULL, n INT(11) UNSIGNED) ENGINE=InnoDB;\n\
             SELECT COUNT(*) FROM t WHERE f = TRUE LIMIT 5;\n";
-        assert!(has(
+        assert!(has_span(
             &colored(Language::Sql, text, 0),
             "-- заметка",
             HighlightKind::Comment
         ));
         let insert = colored(Language::Sql, text, 1);
         assert!(
-            has(&insert, "DUPLICATE", HighlightKind::Keyword)
-                && has(&insert, "UPDATE", HighlightKind::Keyword)
+            has_span(&insert, "DUPLICATE", HighlightKind::Keyword)
+                && has_span(&insert, "UPDATE", HighlightKind::Keyword)
         );
-        assert!(has(&insert, "1", HighlightKind::Constant));
+        assert!(has_span(&insert, "1", HighlightKind::Constant));
         let create = colored(Language::Sql, text, 2);
         assert!(
-            has(&create, "DATETIME", HighlightKind::Type)
-                && has(&create, "INT", HighlightKind::Type)
+            has_span(&create, "DATETIME", HighlightKind::Type)
+                && has_span(&create, "INT", HighlightKind::Type)
         );
-        assert!(has(&create, "UNSIGNED", HighlightKind::Property));
+        assert!(has_span(&create, "UNSIGNED", HighlightKind::Property));
         let select = colored(Language::Sql, text, 3);
         assert!(
-            has(&select, "COUNT", HighlightKind::Function)
-                && has(&select, "TRUE", HighlightKind::Constant)
+            has_span(&select, "COUNT", HighlightKind::Function)
+                && has_span(&select, "TRUE", HighlightKind::Constant)
         );
         assert!(
-            has(&select, "LIMIT", HighlightKind::Keyword)
-                && has(&select, "5", HighlightKind::Constant)
+            has_span(&select, "LIMIT", HighlightKind::Keyword)
+                && has_span(&select, "5", HighlightKind::Constant)
         );
     }
 
@@ -806,18 +837,18 @@ mod tests {
             "// заметка\nfn main() {\n    let s: &'static str = r#\"a\"b\"#;\n    let n = 42;\n}\n";
         let first = colored(Language::Rust, text, 0);
         assert_eq!(first.len(), 1);
-        assert!(has(&first, "// заметка", HighlightKind::Comment));
+        assert!(has_span(&first, "// заметка", HighlightKind::Comment));
         let second = colored(Language::Rust, text, 1);
         assert!(
-            has(&second, "fn", HighlightKind::Keyword)
-                && has(&second, "main", HighlightKind::Function)
+            has_span(&second, "fn", HighlightKind::Keyword)
+                && has_span(&second, "main", HighlightKind::Function)
         );
         let third = colored(Language::Rust, text, 2);
         assert!(
-            has(&third, "r#\"a\"b\"#", HighlightKind::String)
-                && has(&third, "str", HighlightKind::Type)
+            has_span(&third, "r#\"a\"b\"#", HighlightKind::String)
+                && has_span(&third, "str", HighlightKind::Type)
         );
-        assert!(has(
+        assert!(has_span(
             &colored(Language::Rust, text, 3),
             "42",
             HighlightKind::Constant
@@ -829,7 +860,8 @@ mod tests {
             0,
         );
         assert!(
-            has(&call, "len", HighlightKind::Function) && has(&call, "Vec", HighlightKind::Type)
+            has_span(&call, "len", HighlightKind::Function)
+                && has_span(&call, "Vec", HighlightKind::Type)
         );
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
         let colors = parse(&mut HashMap::new(), Language::Rust, text.as_bytes())
@@ -842,20 +874,27 @@ mod tests {
     fn php_javascript_typescript_and_html_are_colored() {
         let php = colored(Language::Php, "<?php\nfunction f() { return \"x\"; }\n", 1);
         assert!(
-            has(&php, "function", HighlightKind::Keyword)
-                && has(&php, "\"x\"", HighlightKind::String)
+            has_span(&php, "function", HighlightKind::Keyword)
+                && has_span(&php, "\"x\"", HighlightKind::String)
         );
         let js = colored(Language::JavaScript, "const a = `b ${1} c`; // к\n", 0);
         assert!(
-            has(&js, "const", HighlightKind::Keyword) && has(&js, "// к", HighlightKind::Comment)
+            has_span(&js, "const", HighlightKind::Keyword)
+                && has_span(&js, "// к", HighlightKind::Comment)
         );
-        assert!(has(&js, "1", HighlightKind::Constant));
+        assert!(has_span(&js, "1", HighlightKind::Constant));
         let call = colored(Language::JavaScript, "console.log(1);\n", 0);
-        assert!(has(&call, "log", HighlightKind::Function));
+        assert!(has_span(&call, "log", HighlightKind::Function));
         let ts = colored(Language::TypeScript, "let a: number = 1;\n", 0);
-        assert!(has(&ts, "let", HighlightKind::Keyword) && has(&ts, "number", HighlightKind::Type));
+        assert!(
+            has_span(&ts, "let", HighlightKind::Keyword)
+                && has_span(&ts, "number", HighlightKind::Type)
+        );
         let html = colored(Language::Html, "<a href=\"x\">т</a>\n", 0);
-        assert!(has(&html, "a", HighlightKind::Tag) && has(&html, "href", HighlightKind::Property));
+        assert!(
+            has_span(&html, "a", HighlightKind::Tag)
+                && has_span(&html, "href", HighlightKind::Property)
+        );
     }
 
     #[test]
