@@ -181,4 +181,10 @@ Linux с Wayland.
 
 ## Лицензия
 
-MIT OR Apache-2.0.
+Код PepeCode - MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
+
+Сторонние части - под своими лицензиями:
+
+- правила подсветки `crates/lib/queries/*.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `crates/lib/queries/LICENSE`;
+- шрифты JetBrains Mono и Onest в `crates/ui/assets/` - SIL Open Font License 1.1, тексты рядом со шрифтами;
+- логотипы языков в `crates/ui/assets/icons/` - CC0 1.0 и товарные знаки владельцев, подробно в `crates/ui/assets/icons/LICENSES.md`.
