@@ -277,8 +277,8 @@ language.sql = on
 # программа {dir}/путь берётся из PATH по имени файла, если она там есть. Своя команда ничего
 # не ставит, пока не задан способ установки:
 # server.php.install = download адрес-архива-tar.gz sha256 версия
-# server.php.install = npm пакеты
-# server.php.install = cargo крейт
+# server.php.install = npm пакет@версия пакет@версия
+# server.php.install = cargo крейт@версия
 # server.php.install = rustup компонент
 # server.php.install = package системный-пакет
 # Имя сервера в окошке установки и проверке окружения:

@@ -288,13 +288,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::InstallNpm { place, packages } => {
             write!(f, "npm install --prefix {place} {packages}")
         }
-        Phrase::InstallCargo { place, name } => {
-            write!(f, "cargo install --root {place} {name}")
-        }
+        Phrase::InstallCargo {
+            place,
+            name,
+            version,
+        } => write!(f, "cargo install --root {place} --version {version} {name}"),
         Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
         Phrase::BadServerInstall(value) => write!(
             f,
-            "способ установки сервера \"{value}\" - не download адрес sha256 версия, npm пакеты, cargo крейт, rustup компонент или package пакет"
+            "способ установки сервера \"{value}\" - не download адрес sha256 версия, npm пакет@версия, cargo крейт@версия, rustup компонент или package пакет"
+        ),
+        Phrase::ServerPackageNeedsVersion(package) => write!(
+            f,
+            "у пакета сервера \"{package}\" нет точной версии: нужно имя@версия, например taplo-cli@0.10.0"
         ),
         Phrase::WalkLimit(limit) => write!(
             f,

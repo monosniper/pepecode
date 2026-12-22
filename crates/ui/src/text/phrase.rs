@@ -230,9 +230,11 @@ pub enum Phrase<'a> {
     InstallCargo {
         place: &'a dyn Display,
         name: &'a dyn Display,
+        version: &'a dyn Display,
     },
     InstallRustup(&'a dyn Display),
     BadServerInstall(&'a dyn Display),
+    ServerPackageNeedsVersion(&'a dyn Display),
     WalkLimit(usize),
     OfFiles {
         found: usize,

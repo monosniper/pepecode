@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Install, ServerEntry};
+use super::{Install, ServerEntry, VersionedPackage};
 use crate::infra::process::{call, quoted};
 use crate::lsp::Program;
 use crate::platform::environment;
@@ -185,22 +185,25 @@ fn install_files(
                 "--prefix".as_ref(),
                 dir.as_ref(),
             ];
+            let packages: Vec<String> = packages.iter().map(ToString::to_string).collect();
             let packages = packages.iter().map(OsStr::new);
             let install: Vec<&OsStr> = install.into_iter().chain(packages).collect();
 
             run(Path::new("env"), &install).map(drop)
         }
-        Install::Cargo(name) => {
+        Install::Cargo(VersionedPackage { name, version }) => {
             let cargo = required_program("cargo")?;
             made(dir)?;
-            let root: [&OsStr; 4] = [
+            let install: [&OsStr; 6] = [
                 "install".as_ref(),
                 "--root".as_ref(),
                 dir.as_ref(),
+                "--version".as_ref(),
+                version.as_ref(),
                 name.as_ref(),
             ];
 
-            run(&cargo, &root).map(drop)
+            run(&cargo, &install).map(drop)
         }
     }
 }
@@ -253,7 +256,10 @@ impl ServerEntry {
                 .to_string()
             }
             Install::Npm(packages) => {
-                let packages: Vec<String> = packages.iter().map(|name| quoted(name)).collect();
+                let packages: Vec<String> = packages
+                    .iter()
+                    .map(|package| quoted(&package.to_string()))
+                    .collect();
 
                 Phrase::InstallNpm {
                     place: &place,
@@ -261,9 +267,10 @@ impl ServerEntry {
                 }
                 .to_string()
             }
-            Install::Cargo(name) => Phrase::InstallCargo {
+            Install::Cargo(VersionedPackage { name, version }) => Phrase::InstallCargo {
                 place: &place,
                 name: &quoted(name),
+                version: &quoted(version),
             }
             .to_string(),
             Install::Rustup(component) => Phrase::InstallRustup(&quoted(component)).to_string(),
@@ -308,6 +315,18 @@ mod tests {
             install,
             review: None,
         }
+    }
+
+    fn npm_install(packages: &[&str]) -> Install {
+        let packages = packages
+            .iter()
+            .map(|it| VersionedPackage::parse(it).unwrap());
+
+        Install::Npm(packages.collect())
+    }
+
+    fn cargo_install(package: &str) -> Install {
+        Install::Cargo(VersionedPackage::parse(package).unwrap())
     }
 
     fn words(command: Program) -> Vec<String> {
@@ -408,11 +427,11 @@ mod tests {
         fake(&bin, "npm", &npm);
         for (install, folder) in [
             (download(&url, &sum), "own/1.0"),
-            (Install::Npm(vec!["own".into()]), "own"),
+            (npm_install(&["own@2.0.0"]), "own/2.0.0"),
         ] {
             let _ = fs::remove_file(&died);
             let own = entry("{dir}/own-lsp", install);
-            let servers = place.join("servers");
+            let servers = place.join("servers").join(folder.replace('/', "-"));
             assert!(prepare(&own, &place, &servers, &style).is_err());
             let binary = servers.join(folder).join("own-lsp");
             assert!(!binary.exists());
@@ -431,7 +450,7 @@ mod tests {
         fake(&place.join("bin"), "cargo", "true");
         fs::write(place.join("kept"), "").unwrap();
         for name in ["..", ".", "../x"] {
-            let mut own = entry("{dir}/own-lsp", Install::Cargo("own".into()));
+            let mut own = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
             own.name = name.into();
             assert!(prepare(&own, &place, &place.join("servers"), &style).is_err());
         }
@@ -473,7 +492,7 @@ mod tests {
         fake(&bin, "cargo", &slow);
         fake(&bin, "rustup", "echo own-analyzer");
         fake(&bin, "own-analyzer", "true");
-        let mut slow = entry("{dir}/slow", Install::Cargo("slow".into()));
+        let mut slow = entry("{dir}/slow", cargo_install("slow@1.0.0"));
         slow.name = "slow".into();
         let quick = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
         let servers = place.join("servers");
@@ -522,10 +541,10 @@ mod tests {
         )
         .unwrap();
         assert!(servers.join("own/1.0/own-lsp").is_file());
-        let npm = entry("x", Install::Npm(vec!["a@^1".into()]));
+        let npm = entry("x", npm_install(&["@own/a@1.0.0"]));
         assert_eq!(
             npm.install_command(Path::new("/мой d")),
-            "npm install --prefix '/мой d/own' 'a@^1'"
+            "npm install --prefix '/мой d/own/1.0.0' @own/a@1.0.0"
         );
     }
 
@@ -535,32 +554,46 @@ mod tests {
         let bin = place.join("bin");
         fake(&bin, "node", "true");
         let script = "while [ \"$1\" != --prefix ]; do shift; done; \
-                      mkdir -p \"$2/node_modules/own\" && touch \"$2/node_modules/own/cli.js\"";
+                      mkdir -p \"$2/node_modules/own\" && echo \"$3 $4\" > \"$2/node_modules/own/cli.js\"";
         fake(&bin, "npm", script);
         let own = entry(
             "node {dir}/node_modules/own/cli.js --stdio",
-            Install::Npm(vec!["own".into(), "typescript".into()]),
+            npm_install(&["own@1.0.0", "typescript@6.0.3"]),
         );
         let servers = place.join("servers");
         let command = prepare(&own, &place, &servers, &style).unwrap();
-        let script = servers.join("own/node_modules/own/cli.js");
+        let script = servers.join("own/1.0.0_6.0.3/node_modules/own/cli.js");
         let node = bin.join("node").display().to_string();
         assert_eq!(
             words(command),
             [node, script.display().to_string(), "--stdio".into()]
+        );
+        assert_eq!(
+            fs::read_to_string(&script).unwrap(),
+            "own@1.0.0 typescript@6.0.3\n"
         );
     }
 
     #[test]
     fn cargo_installs_the_crate_under_its_root() {
         let (place, style) = bench("cargo");
-        let script = "mkdir -p \"$3/bin\" && echo > \"$3/bin/$4\"";
+        let script = "mkdir -p \"$3/bin\" && echo \"$4 $5\" > \"$3/bin/$6\"";
         fake(&place.join("bin"), "cargo", script);
-        let own = entry("{dir}/bin/own-lsp", Install::Cargo("own-lsp".into()));
         let servers = place.join("servers");
-        let command = prepare(&own, &place, &servers, &style).unwrap();
-        let binary = servers.join("own/bin/own-lsp").display().to_string();
-        assert_eq!(words(command), [binary]);
+        // Другая версия ставится в свой каталог, а не берётся прежняя.
+        for version in ["1.0.0", "1.1.0"] {
+            let own = entry(
+                "{dir}/bin/own-lsp",
+                cargo_install(&format!("own-lsp@{version}")),
+            );
+            let command = prepare(&own, &place, &servers, &style).unwrap();
+            let binary = servers.join("own").join(version).join("bin/own-lsp");
+            assert_eq!(words(command), [binary.display().to_string()]);
+            assert_eq!(
+                fs::read_to_string(&binary).unwrap(),
+                format!("--version {version}\n")
+            );
+        }
     }
 
     #[test]
@@ -595,7 +628,7 @@ mod tests {
         assert_eq!(missing, Phrase::NoProgram(&"own-absent-lsp").to_string());
         fake(&place.join("bin"), "own-absent-lsp", "true");
         assert!(prepare(&own, &place, &servers, &style).is_ok());
-        let without = entry("{dir}/x", Install::Cargo("x".into()));
+        let without = entry("{dir}/x", cargo_install("x@1.0.0"));
         let failed = prepare(&without, &place, &servers, &|_| None).unwrap_err();
         assert!(failed.contains(&Phrase::ServerNeeds(&"cargo").to_string()));
     }
@@ -603,10 +636,15 @@ mod tests {
     #[test]
     fn install_command_tells_each_way() {
         let servers = Path::new("/d/servers");
-        let npm = entry("x", Install::Npm(vec!["a".into(), "b".into()]));
+        let npm = entry("x", npm_install(&["a@1.0.0", "b@2.0.0"]));
         assert_eq!(
             npm.install_command(servers),
-            "npm install --prefix /d/servers/own a b"
+            "npm install --prefix /d/servers/own/1.0.0_2.0.0 a@1.0.0 b@2.0.0"
+        );
+        let own_crate = entry("x", cargo_install("own-lsp@1.0.0"));
+        assert_eq!(
+            own_crate.install_command(servers),
+            "cargo install --root /d/servers/own/1.0.0 --version 1.0.0 own-lsp"
         );
         let apt = entry("x", Install::Package("clangd".into()));
         assert_eq!(apt.install_command(servers), "sudo apt install clangd");

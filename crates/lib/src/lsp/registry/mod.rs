@@ -7,6 +7,7 @@ mod install;
 
 use std::{
     ffi::OsString,
+    fmt,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
@@ -27,14 +28,57 @@ pub enum Install {
     /// Архив `.tar.gz` готовой сборки под эту систему распаковывается в каталог сервера
     /// `<имя>/<версия>` после проверки SHA-256.
     Download { version: String, builds: Vec<Build> },
-    /// Пакеты npm в каталог сервера (`npm install --prefix`).
-    Npm(Vec<String>),
-    /// Крейт в каталог сервера (`cargo install --root`).
-    Cargo(String),
-    /// Компонент rustup.
+    /// Пакеты npm в каталог сервера `<имя>/<версии>` (`npm install --prefix`).
+    Npm(Vec<VersionedPackage>),
+    /// Крейт в каталог сервера `<имя>/<версия>` (`cargo install --root`).
+    Cargo(VersionedPackage),
+    /// Компонент rustup; своей версии у него нет - она та же, что у набора инструментов Rust.
     Rustup(String),
-    /// Системный пакет: ставится из окошка "не хватает программы".
+    /// Системный пакет: ставится из окошка "не хватает программы". Его версию выбирает
+    /// дистрибутив.
     Package(String),
+}
+
+/// Пакет npm или крейт с точной версией; пишется `имя@версия`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VersionedPackage {
+    pub name: String,
+    pub version: String,
+}
+
+impl VersionedPackage {
+    pub fn new(name: &str, version: &str) -> Self {
+        Self {
+            name: name.into(),
+            version: version.into(),
+        }
+    }
+
+    /// Разбирает `имя@версия`; диапазон (`^1`), метка (`latest`) и неполная версия - не версия.
+    fn parse(text: &str) -> Option<Self> {
+        let (name, version) = text.rsplit_once('@')?;
+
+        (!name.is_empty() && is_exact_version(version)).then(|| Self::new(name, version))
+    }
+}
+
+impl fmt::Display for VersionedPackage {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}@{}", self.name, self.version)
+    }
+}
+
+/// Три числа через точку, за ними может идти метка выпуска или сборки: `1.2.3`, `1.2.3-rc.1`.
+fn is_exact_version(version: &str) -> bool {
+    let end = version.find(['-', '+']).unwrap_or(version.len());
+    let (numbers, label) = version.split_at(end);
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let is_label_char = |sign: char| sign.is_ascii_alphanumeric() || ".-+".contains(sign);
+
+    numbers.split('.').count() == 3
+        && numbers.split('.').all(is_number)
+        && label.len() != 1
+        && label.chars().all(is_label_char)
 }
 
 /// Готовая сборка под систему `system` (`platform::SYSTEM`): адрес и SHA-256 архива.
@@ -93,9 +137,10 @@ fn builtin() -> Vec<ServerEntry> {
             modules: modules(&["javascript", "typescript"]),
             command: "node {dir}/node_modules/typescript-language-server/lib/cli.mjs --stdio"
                 .into(),
+            // Серверу нужен `tsserver.js`: в typescript 7 его нет.
             install: Install::Npm(vec![
-                "typescript-language-server".into(),
-                "typescript".into(),
+                VersionedPackage::new("typescript-language-server", "6.1.0"),
+                VersionedPackage::new("typescript", "6.0.3"),
             ]),
             review: None,
         },
@@ -188,10 +233,15 @@ pub fn interned(name: &str) -> &'static str {
 
 impl Install {
     /// Разбирает способ установки из настроек: `download <адрес> <sha256> <версия>`,
-    /// `npm <пакеты>`, `cargo <крейт>`, `rustup <компонент>`, `package <пакет>`.
+    /// `npm <пакет>@<версия> ...`, `cargo <крейт>@<версия>`, `rustup <компонент>`,
+    /// `package <пакет>`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let own = |word: &&str| (*word).to_owned();
+        let versioned = |word: &&str| {
+            VersionedPackage::parse(word)
+                .ok_or_else(|| Phrase::ServerPackageNeedsVersion(word).to_string())
+        };
 
         Ok(match words.as_slice() {
             ["download", url, sha256, version] => Self::Download {
@@ -203,9 +253,9 @@ impl Install {
                 }],
             },
             ["npm", packages @ ..] if !packages.is_empty() => {
-                Self::Npm(packages.iter().map(own).collect())
+                Self::Npm(packages.iter().map(versioned).collect::<Result<_, _>>()?)
             }
-            ["cargo", name] => Self::Cargo(own(name)),
+            ["cargo", name] => Self::Cargo(versioned(name)?),
             ["rustup", name] => Self::Rustup(own(name)),
             ["package", name] => Self::Package(own(name)),
             _ => return Err(Phrase::BadServerInstall(&text).to_string()),
@@ -225,13 +275,19 @@ impl Install {
 }
 
 impl ServerEntry {
-    /// Каталог сервера в каталоге серверов `servers`; у скачанного - с версией.
+    /// Каталог сервера в каталоге серверов `servers`; смена версии меняет каталог.
     pub fn dir(&self, servers: &Path) -> PathBuf {
         let dir = servers.join(&self.name);
 
         match &self.install {
             Install::Download { version, .. } => dir.join(version),
-            _ => dir,
+            Install::Npm(packages) => {
+                let versions: Vec<&str> = packages.iter().map(|it| it.version.as_str()).collect();
+
+                dir.join(versions.join("_"))
+            }
+            Install::Cargo(package) => dir.join(&package.version),
+            Install::Nothing | Install::Rustup(_) | Install::Package(_) => dir,
         }
     }
 
@@ -333,10 +389,11 @@ mod tests {
         assert_eq!(entries(&custom).len(), 4);
 
         let rust = module("rust").unwrap();
-        custom[rust].install = Some(Install::Cargo("ra".into()));
+        let own_crate = Install::Cargo(VersionedPackage::new("ra", "0.3.1"));
+        custom[rust].install = Some(own_crate.clone());
         let rust = entry(rust, &custom).unwrap();
         assert_eq!(rust.command, "rust-analyzer");
-        assert_eq!(rust.install, Install::Cargo("ra".into()));
+        assert_eq!(rust.install, own_crate);
         assert!(rust.review.is_some());
 
         let python = module("python").unwrap();
@@ -350,7 +407,7 @@ mod tests {
         assert_eq!(python.name, "pylsp");
         // Установка без команды языку без встроенного сервера его не даёт.
         let go = module("go").unwrap();
-        custom[go].install = Some(Install::Npm(vec!["x".into()]));
+        custom[go].install = Some(Install::Npm(vec![VersionedPackage::new("x", "1.0.0")]));
         assert_eq!(entry(go, &custom), None);
     }
 
@@ -358,12 +415,15 @@ mod tests {
     fn install_is_parsed_from_its_words() {
         let parse = Install::parse;
         assert_eq!(
-            parse("npm a b"),
-            Ok(Install::Npm(vec!["a".into(), "b".into()]))
+            parse("npm a@1.2.3 @own/b@2.0.0-rc.1"),
+            Ok(Install::Npm(vec![
+                VersionedPackage::new("a", "1.2.3"),
+                VersionedPackage::new("@own/b", "2.0.0-rc.1")
+            ]))
         );
         assert_eq!(
-            parse("cargo taplo-cli"),
-            Ok(Install::Cargo("taplo-cli".into()))
+            parse("cargo taplo-cli@0.10.0"),
+            Ok(Install::Cargo(VersionedPackage::new("taplo-cli", "0.10.0")))
         );
         assert_eq!(parse("rustup ra"), Ok(Install::Rustup("ra".into())));
         assert_eq!(
@@ -379,6 +439,52 @@ mod tests {
             ("2.0", "https://x/a.tar.gz")
         );
         assert!(parse("npm").is_err() && parse("pip x").is_err() && parse("").is_err());
+    }
+
+    #[test]
+    fn install_without_an_exact_version_is_refused_with_a_hint() {
+        for package in [
+            "a",
+            "@own/a",
+            "a@",
+            "@1.2.3",
+            "a@latest",
+            "a@^1.2.3",
+            "a@1",
+            "a@1.2",
+            "a@1.2.x",
+            "a@1.2.3-",
+            "a@1.2.3/..",
+        ] {
+            let hint = Err(Phrase::ServerPackageNeedsVersion(&package).to_string());
+            assert_eq!(Install::parse(&format!("npm b@1.0.0 {package}")), hint);
+            assert_eq!(Install::parse(&format!("cargo {package}")), hint);
+        }
+        let download = "download https://x/a.tar.gz 00";
+        let hint = Err(Phrase::BadServerInstall(&download).to_string());
+        assert_eq!(Install::parse(download), hint);
+    }
+
+    #[test]
+    fn server_folder_changes_with_any_version() {
+        let folder = |install: &str| {
+            let entry = ServerEntry {
+                name: "own".into(),
+                modules: Vec::new(),
+                command: "own".into(),
+                install: Install::parse(install).unwrap(),
+                review: None,
+            };
+
+            entry.dir(Path::new("/s"))
+        };
+        assert_eq!(folder("cargo a@1.0.0"), Path::new("/s/own/1.0.0"));
+        assert_eq!(
+            folder("npm a@1.0.0 b@2.0.0"),
+            Path::new("/s/own/1.0.0_2.0.0")
+        );
+        assert_ne!(folder("npm a@1.0.0 b@2.0.1"), folder("npm a@1.0.0 b@2.0.0"));
+        assert_eq!(folder("rustup a"), Path::new("/s/own"));
     }
 
     #[test]
