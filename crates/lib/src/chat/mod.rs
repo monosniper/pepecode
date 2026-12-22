@@ -1,5 +1,5 @@
-//! Протокол чата с Claude Code: запуск процесса `claude` в потоковом режиме, сообщения ему и разбор
-//! его событий в текст стенограммы.
+//! Протокол чата с Claude Code: запускает процесс `claude` в потоковом режиме, шлёт ему сообщения и
+//! переводит его события в текст стенограммы.
 
 use std::{
     ffi::OsString,
@@ -24,17 +24,16 @@ pub enum ChatUpdate {
     Appended(String),
     /// Claude изменил файл по этому пути.
     FileEdited(PathBuf),
-    /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки статуса
-    /// и входные данные вызова, которые возвращаются с согласием.
+    /// Claude просит разрешения вызвать инструмент: номер запроса, вопрос для строки статуса и
+    /// входные данные вызова, которые при согласии возвращаются обратно.
     PermissionAsked(String, String, Value),
-    /// Ход окончен.
     Done,
-    /// Процесс завершился.
+    /// Процесс `claude` завершился.
     Ended,
 }
 
-/// Готовый запуск чата: команда из настроек, её слова с полным путём программы и продолжается
-/// ли записанная сессия.
+/// Всё нужное для запуска чата: команда из настроек, её слова с полным путём программы и признак,
+/// что продолжается уже записанная сессия.
 #[derive(Debug)]
 pub struct ChatCommand {
     pub command: String,
@@ -42,31 +41,31 @@ pub struct ChatCommand {
     pub resume: bool,
 }
 
-/// Начало первой строки стенограммы: за ним каталог, в котором работает чат.
+/// Начало первой строки стенограммы; после него стоит каталог, в котором работает чат.
 pub const TITLE: &str = "# Claude: ";
 
 /// Наибольшая длина пояснения к вызову инструмента, в символах.
 const MAX_TOOL_SUMMARY: usize = 160;
 
-/// Предел строки вывода claude (одного события JSON), байт: длиннее - пропускается с пометкой
-/// в стенограмме.
+/// Предел строки вывода claude (одного события JSON) в байтах. Более длинная строка пропускается, а
+/// в стенограмме остаётся пометка.
 pub const MAX_OUTPUT_LINE: u64 = 64 << 20;
 
-/// Чат у `ClaudeChats`: ввод процесса и сам процесс, который завершается вместе с чатом.
+/// Чат, которым владеет `ClaudeChats`: очередь ввода и сам процесс. Процесс завершается вместе с
+/// чатом.
 pub struct Chat {
-    /// Строки для ввода процесса: их пишет отдельный поток.
     input: Sender<String>,
     process: Arc<Mutex<Process>>,
 }
 
-/// Процесс чата: поток его ещё запускает, он идёт, чат закрыт.
+/// Состояние процесса чата: поток его ещё запускает, он работает или чат уже закрыт.
 pub enum Process {
     Starting,
     Running(Child),
     Closed,
 }
 
-/// Что получает поток чата: строки ввода и место процесса.
+/// Что получает поток чата: строки для ввода процесса и ячейка, куда он положит запущенный процесс.
 pub struct ChatThreadInput {
     pub lines: Receiver<String>,
     pub process: Arc<Mutex<Process>>,
@@ -85,9 +84,8 @@ impl fmt::Debug for Chat {
     }
 }
 
-/// Готовит запуск `claude` командой `command` (`process::command`) в каталоге `root`
-/// для сессии `session`: ищет программу и запись сессии на диске, поэтому вызывается из фонового
-/// потока.
+/// Готовит запуск `claude` командой `command` в каталоге `root` для сессии `session`. Ищет на диске
+/// программу и запись сессии, поэтому вызывается из фонового потока.
 pub fn prepare(command: &str, root: &Path, session: &str) -> Result<ChatCommand, String> {
     let home = crate::platform::home().ok_or(t(UiText::NoHome))?;
     let words = crate::infra::process::command(command, &home)?;
@@ -100,35 +98,36 @@ pub fn prepare(command: &str, root: &Path, session: &str) -> Result<ChatCommand,
     })
 }
 
-/// Запускает готовый `launch` в каталоге `root`. Сессия `session` продолжается, если Claude Code
-/// её уже записал, иначе начинается.
+/// Запускает `chat_command` в каталоге `root`. Сессия `session` продолжается, если Claude Code её
+/// уже записал, иначе начинается новая.
 pub fn spawn(
-    launch: &ChatCommand,
+    chat_command: &ChatCommand,
     root: &Path,
     session: &str,
 ) -> Result<(Child, ChildStdin, ChildStdout, ChildStderr), String> {
-    let mut words = launch.words.iter();
+    let mut words = chat_command.words.iter();
     let program = words.next().ok_or(t(UiText::EmptyClaudeCommand))?;
-    let stream = [
+    let stream_arguments = [
         "--input-format",
         "stream-json",
         "--output-format",
         "stream-json",
     ];
-    let shown = [
+    let event_arguments = [
         "--include-partial-messages",
         "--include-hook-events",
         "--replay-user-messages",
     ];
-    let mut process = Command::new(program);
-    // Своя группа процессов: с чатом завершаются и программы, запущенные им.
-    let mut process = crate::platform::own_group(&mut process)
+    let mut command = Command::new(program);
+    // Процесс запускается в своей группе, чтобы вместе с чатом завершались и запущенные им
+    // программы.
+    let mut process = crate::platform::own_group(&mut command)
         .args(words)
         .args(["-p", "--verbose", "--permission-prompt-tool", "stdio"])
-        .args(stream)
-        .args(shown)
+        .args(stream_arguments)
+        .args(event_arguments)
         .args([
-            if launch.resume {
+            if chat_command.resume {
                 "--resume"
             } else {
                 "--session-id"
@@ -136,7 +135,7 @@ pub fn spawn(
             session,
         ])
         .current_dir(root)
-        // С ключом API чат шёл бы мимо подписки.
+        // С ключом API чат оплачивался бы по ключу, а не по подписке.
         .env_remove("ANTHROPIC_API_KEY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -144,7 +143,7 @@ pub fn spawn(
         .spawn()
         .map_err(|error| {
             Phrase::NotStarted {
-                program: &launch.command,
+                program: &chat_command.command,
                 error: &error,
             }
             .to_string()
@@ -154,29 +153,28 @@ pub fn spawn(
         process.stdout.take(),
         process.stderr.take(),
     );
-    let (Some(input), Some(output), Some(errors)) = pipes else {
+    let (Some(input), Some(output), Some(error_output)) = pipes else {
         crate::infra::process::end(process);
 
         return Err(t(UiText::ClaudeNoPipes).into());
     };
 
-    Ok((process, input, output, errors))
+    Ok((process, input, output, error_output))
 }
 
 impl Chat {
-    /// Чат и то, что получает его поток.
+    /// Создаёт чат и данные для его потока.
     pub fn new() -> (Chat, ChatThreadInput) {
         let (input, lines) = mpsc::channel();
         let process = Arc::new(Mutex::new(Process::Starting));
-        let feed = ChatThreadInput {
+        let thread_input = ChatThreadInput {
             lines,
             process: process.clone(),
         };
 
-        (Chat { input, process }, feed)
+        (Chat { input, process }, thread_input)
     }
 
-    /// Отправляет сообщение пользователя.
     pub fn send_user_message(&self, text: &str) {
         let message = json!({"role": "user", "content": text});
         self.send(json!({"type": "user", "message": message, "parent_tool_use_id": null, "session_id": ""}));
@@ -210,27 +208,29 @@ impl Drop for Chat {
     }
 }
 
-/// Строки `lines` уходят во ввод процесса отдельным потоком: запись прекращается, когда чат
+/// Запускает поток, который пишет строки `lines` во ввод процесса. Он прекращает писать, когда чат
 /// закрыт или процесс перестал читать.
 pub fn write(mut input: ChildStdin, lines: Receiver<String>) {
     crate::infra::panics::spawn("ввод чата", move || {
-        let sent = |line: String| {
+        let send_line = |line: String| {
             writeln!(input, "{line}")
                 .and_then(|()| input.flush())
                 .is_ok()
         };
-        lines.into_iter().all(sent);
+        lines.into_iter().all(send_line);
     });
 }
 
-/// Вывод ошибок процесса: первые 64 КБ; остальное дочитывается в никуда - закрытый канал уронил
-/// бы claude на записи.
-pub fn read_stderr(mut errors: ChildStderr) -> String {
-    let mut said = Vec::new();
-    let _ = (&mut errors).take(64 << 10).read_to_end(&mut said);
-    let _ = std::io::copy(&mut errors, &mut std::io::sink());
+/// Возвращает первые 64 КБ вывода ошибок процесса. Остальное читается до конца и отбрасывается:
+/// если закрыть канал раньше, claude упадёт на записи.
+pub fn read_stderr(mut error_output: ChildStderr) -> String {
+    let mut first_bytes = Vec::new();
+    let _ = (&mut error_output)
+        .take(64 << 10)
+        .read_to_end(&mut first_bytes);
+    let _ = std::io::copy(&mut error_output, &mut std::io::sink());
 
-    String::from_utf8_lossy(&said).into_owned()
+    String::from_utf8_lossy(&first_bytes).into_owned()
 }
 
 /// Файл, в который Claude Code записывает сессию `session`, начатую в каталоге `root`:
@@ -238,7 +238,7 @@ pub fn read_stderr(mut errors: ChildStderr) -> String {
 fn session_file(root: &Path, session: &str) -> Option<PathBuf> {
     let project = root
         .to_string_lossy()
-        .replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
+        .replace(|char: char| !char.is_ascii_alphanumeric(), "-");
     let sessions = crate::platform::home()?
         .join(".claude/projects")
         .join(project);
@@ -256,17 +256,19 @@ pub fn new_session_id() -> Result<String, String> {
     crate::platform::uuid()
 }
 
-/// Каталог стенограмм: `$XDG_STATE_HOME/pepe/chats`; считается один раз.
+/// Каталог стенограмм `$XDG_STATE_HOME/pepe/chats`; вычисляется один раз.
 #[cfg(not(feature = "tests"))]
 pub fn transcripts_dir() -> Option<PathBuf> {
-    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    static TRANSCRIPTS_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
-    HOME.get_or_init(|| Some(crate::platform::state()?.join("chats")))
+    TRANSCRIPTS_DIR
+        .get_or_init(|| Some(crate::platform::state()?.join("chats")))
         .clone()
 }
 
-/// В тестах стенограммы - во временном каталоге потока теста, номера сессий - по порядку с 1;
-/// `fresh` (начальное состояние сценария) начинает их заново.
+/// В тестах стенограммы лежат во временном каталоге потока теста, а номера сессий начинаются с 1 и
+/// идут по порядку. `fresh` готовит начальное состояние сценария: удаляет стенограммы и начинает
+/// номера заново.
 #[cfg(feature = "tests")]
 pub use bench::{fresh, transcripts_dir};
 
@@ -279,10 +281,10 @@ mod bench {
     }
 
     pub fn transcripts_dir() -> Option<PathBuf> {
-        let thread = format!("{:?}", std::thread::current().id());
-        let thread: String = thread.chars().filter(char::is_ascii_digit).collect();
+        let thread_id = format!("{:?}", std::thread::current().id());
+        let thread_id: String = thread_id.chars().filter(char::is_ascii_digit).collect();
 
-        Some(std::env::temp_dir().join(format!("pepe-chats-{}-{thread}", std::process::id())))
+        Some(std::env::temp_dir().join(format!("pepe-chats-{}-{thread_id}", std::process::id())))
     }
 
     pub fn session() -> Option<String> {
@@ -291,7 +293,6 @@ mod bench {
         Some(SESSIONS.get().to_string())
     }
 
-    /// Стенограммы и номера сессий потока теста - заново.
     pub fn fresh() {
         SESSIONS.set(0);
         if let Some(dir) = transcripts_dir() {
@@ -300,33 +301,34 @@ mod bench {
     }
 }
 
-/// Предел начала стенограммы, где ищется первая реплика, байт.
+/// Сколько первых байтов стенограммы просматривается в поисках первой реплики.
 pub const MAX_FIRST_LINE_SEARCH: u64 = 64 << 10;
 
-/// Первая реплика стенограммы `path`: строка `> ` в первых `MAX_FIRST_LINE_SEARCH` байтах.
+/// Первая реплика пользователя в стенограмме `path`: строка, которая начинается с `> `, в первых
+/// `MAX_FIRST_LINE_SEARCH` байтах.
 pub fn first_line(path: &Path) -> Option<String> {
     let head = BufReader::new(fs::File::open(path).ok()?.take(MAX_FIRST_LINE_SEARCH));
 
     (head.lines().map_while(Result::ok)).find_map(|line| line.strip_prefix("> ").map(str::to_owned))
 }
 
-/// Текст для стенограммы и событие для окна из события `claude`. `open` - набирается ли
-/// текст ответа: строка стенограммы тогда не закончена.
-pub fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
+/// Переводит событие `claude` в текст для стенограммы и событие для окна. `is_answer_open` - текст
+/// ответа ещё набирается, и последняя строка стенограммы не закончена.
+pub fn read(is_answer_open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    // Сообщения субагентов в стенограмму не идут: видны их вызов и итог.
-    let nested = !event["parent_tool_use_id"].is_null();
-    let (mut lines, mut told) = (String::new(), None);
+    // Сообщения субагентов в стенограмму не попадают, видны только их вызов и итог.
+    let is_from_subagent = !event["parent_tool_use_id"].is_null();
+    let (mut lines, mut update) = (String::new(), None);
     match (event["type"].as_str(), event["subtype"].as_str()) {
-        (Some("stream_event"), _) if !nested => {
+        (Some("stream_event"), _) if !is_from_subagent => {
             let delta = &event["event"]["delta"];
             if delta["type"] == "text_delta" {
-                *open = true;
+                *is_answer_open = true;
 
                 return (text(&delta["text"]), None);
             }
         }
-        (Some("assistant"), _) if !nested => {
+        (Some("assistant"), _) if !is_from_subagent => {
             let blocks = event["message"]["content"].as_array();
             let calls = blocks
                 .into_iter()
@@ -342,16 +344,16 @@ pub fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
         }
         (Some("user"), _) => {
             if let Some(path) = event["tool_use_result"]["filePath"].as_str() {
-                told = Some(ChatUpdate::FileEdited(path.into()));
+                update = Some(ChatUpdate::FileEdited(path.into()));
             }
             let content = &event["message"]["content"];
             // Реплика, которую написал не пользователь, в стенограмму не идёт.
-            let own = !nested && event["isSynthetic"] != true;
-            if let (Some(said), true) = (content.as_str(), own) {
-                lines += &format!("\n> {}\n\n", said.replace('\n', "\n> "));
+            let is_from_user = !is_from_subagent && event["isSynthetic"] != true;
+            if let (Some(user_text), true) = (content.as_str(), is_from_user) {
+                lines += &format!("\n> {}\n\n", user_text.replace('\n', "\n> "));
             }
-            let failed = content.as_array().into_iter().flatten();
-            for failure in failed.filter(|block| block["is_error"] == true && !nested) {
+            let blocks = content.as_array().into_iter().flatten();
+            for failure in blocks.filter(|block| block["is_error"] == true && !is_from_subagent) {
                 lines += &format!(
                     "{}\n",
                     Phrase::ChatRefusal(&tool_summary(&failure["content"]))
@@ -359,37 +361,36 @@ pub fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
             }
         }
         (Some("system"), Some("hook_response")) => {
-            let said = [&event["stderr"], &event["stdout"]].map(tool_summary);
-            let said = said
+            let outputs = [&event["stderr"], &event["stdout"]].map(tool_summary);
+            let output = outputs
                 .into_iter()
-                .find(|said| !said.is_empty())
+                .find(|output| !output.is_empty())
                 .unwrap_or_default();
             let code = event["exit_code"].as_i64().unwrap_or(0);
-            // В стенограмму идёт только отказ хука: успешные срабатывают на каждый вызов.
+            // В стенограмму попадает только отказ хука: успешные хуки срабатывают на каждый вызов.
             if code != 0 {
                 let hook = text(&event["hook_name"]);
-                let said = &said;
                 lines += &format!(
                     "{}\n",
                     Phrase::ChatHook {
                         hook: &hook,
                         code,
-                        said
+                        said: &output,
                     }
                 );
             }
         }
         (Some("control_request"), _) if event["request"]["subtype"] == "can_use_tool" => {
             let request = &event["request"];
-            let about = format!(
+            let question = format!(
                 "{}: {}",
                 text(&request["tool_name"]),
                 tool_summary(&request["input"])
             );
-            lines += &format!("{}\n", Phrase::ChatPermission(&about));
-            told = Some(ChatUpdate::PermissionAsked(
+            lines += &format!("{}\n", Phrase::ChatPermission(&question));
+            update = Some(ChatUpdate::PermissionAsked(
                 text(&event["request_id"]),
-                about,
+                question,
                 request["input"].clone(),
             ));
         }
@@ -407,18 +408,19 @@ pub fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
                 lines += &format!("{}\n", Phrase::ChatError(&cause.unwrap_or_default()));
             }
             lines += "\n";
-            told = Some(ChatUpdate::Done);
+            update = Some(ChatUpdate::Done);
         }
         _ => {}
     }
-    if !lines.is_empty() && std::mem::take(open) {
+    if !lines.is_empty() && std::mem::take(is_answer_open) {
         lines.insert(0, '\n');
     }
 
-    (lines, told)
+    (lines, update)
 }
 
-/// Короткое пояснение: главное поле входных данных инструмента либо сам текст, одной строкой.
+/// Короткое пояснение в одну строку: главное поле входных данных инструмента, а если его нет - сам
+/// текст.
 fn tool_summary(value: &Value) -> String {
     let keys = [
         "file_path",
@@ -429,8 +431,8 @@ fn tool_summary(value: &Value) -> String {
         "query",
         "prompt",
     ];
-    let main = keys.iter().find_map(|key| value.get(key)?.as_str());
-    let text = match (main.or(value.as_str()), value) {
+    let main_field = keys.iter().find_map(|key| value.get(key)?.as_str());
+    let text = match (main_field.or(value.as_str()), value) {
         (Some(text), _) => text.to_owned(),
         // Итог инструмента бывает списком блоков текста.
         (None, Value::Array(blocks)) => blocks
@@ -453,9 +455,9 @@ mod tests {
 
     #[test]
     fn events_become_transcript_lines() {
-        let mut open = false;
+        let mut is_answer_open = false;
         let mut transcript = String::new();
-        let mut told = Vec::new();
+        let mut updates = Vec::new();
         let events = [
             json!({"type": "system", "subtype": "init", "session_id": "s"}),
             json!({"type": "user", "message": {"content": "сделай\nэто"}, "parent_tool_use_id": null}),
@@ -485,9 +487,9 @@ mod tests {
             json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "errors": []}),
         ];
         for event in &events {
-            let (text, event) = read(&mut open, event);
+            let (text, event) = read(&mut is_answer_open, event);
             transcript += &text;
-            told.extend(event);
+            updates.extend(event);
         }
 
         assert_eq!(
@@ -496,11 +498,13 @@ mod tests {
              [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n[ошибка] error_max_turns\n\n"
         );
         assert!(
-            matches!(&told[0], ChatUpdate::PermissionAsked(id, about, input)
-            if id == "r1" && about == "Bash: ls" && input["command"] == "ls\n-la")
+            matches!(&updates[0], ChatUpdate::PermissionAsked(id, question, input)
+            if id == "r1" && question == "Bash: ls" && input["command"] == "ls\n-la")
         );
-        assert!(matches!(&told[1], ChatUpdate::FileEdited(path) if path == Path::new("/p/a.rs")));
-        assert!(matches!(told[2], ChatUpdate::Done) && told.len() == 3);
+        assert!(
+            matches!(&updates[1], ChatUpdate::FileEdited(path) if path == Path::new("/p/a.rs"))
+        );
+        assert!(matches!(updates[2], ChatUpdate::Done) && updates.len() == 3);
     }
 
     #[test]
@@ -517,12 +521,12 @@ mod tests {
 
     #[test]
     fn first_line_is_looked_for_only_near_the_start() {
-        let place = crate::infra::util::TempDir::new("chathead");
-        let transcript = place.join("a.md");
+        let dir = crate::infra::util::TempDir::new("chathead");
+        let transcript = dir.join("a.md");
         fs::write(&transcript, "# Claude: a\n\n> привет\n").unwrap();
         assert_eq!(first_line(&transcript).as_deref(), Some("привет"));
-        let far = format!("{}\n> поздно\n", "x".repeat(MAX_FIRST_LINE_SEARCH as usize));
-        fs::write(&transcript, far).unwrap();
+        let late_text = format!("{}\n> поздно\n", "x".repeat(MAX_FIRST_LINE_SEARCH as usize));
+        fs::write(&transcript, late_text).unwrap();
         assert_eq!(first_line(&transcript), None);
     }
 

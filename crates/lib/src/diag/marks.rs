@@ -1,5 +1,5 @@
-//! Замечания для показа: подчёркивания, отметки у полосы, файлы с замечаниями, места сервера
-//! в символах.
+//! Готовит замечания к показу: подчёркивания в тексте и отметки у полосы прокрутки; переводит
+//! позиции сервера в символы.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -9,83 +9,87 @@ use pepe_ui::draw::ProblemLine;
 use super::Problem;
 use crate::lsp;
 
-/// Места ошибок файла для отрисовки: строка, начало и конец в символах, ошибка ли это.
+/// Подчёркивания файла: строка, начало и конец в символах, ошибка ли это.
 pub type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
 
-/// Строки начал замечаний: отметки у полосы прокрутки.
+/// Строки, в которых начинаются замечания: для отметок у полосы прокрутки.
 pub type ProblemLines = Arc<Vec<ProblemLine>>;
 
-/// Место `at` (строка и позиция в единицах UTF-16) текста `snapshot` в символах; строки
-/// текста `lines` читаются по разу.
+/// Переводит `position` в тексте `snapshot` из единиц UTF-16 в символы. Прочитанные строки
+/// запоминаются в `lines`, чтобы не читать их повторно.
 pub fn chars(
     snapshot: &Snapshot,
-    at: TextPosition,
+    position: TextPosition,
     lines: &mut HashMap<usize, String>,
 ) -> TextPosition {
-    if at.line >= snapshot.line_count() {
-        return at;
+    if position.line >= snapshot.line_count() {
+        return position;
     }
     let line = lines
-        .entry(at.line)
-        .or_insert_with(|| snapshot.line(at.line));
+        .entry(position.line)
+        .or_insert_with(|| snapshot.line(position.line));
 
     TextPosition {
-        line: at.line,
-        column: lsp::column(line, at.column),
+        line: position.line,
+        column: lsp::column(line, position.column),
     }
 }
 
-/// Строки начал замечаний `problems`, не дальше последней строки `last`, по одной на строку:
-/// ошибка ли среди них есть и их тексты, ошибки первыми.
+/// Отметки замечаний `problems`, по одной на строку: есть ли среди начатых в ней замечаний ошибка и
+/// их тексты, ошибки первыми. Замечание за последней строкой `last` относится к ней.
 pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
     let mut sorted: Vec<&Problem> = problems.iter().collect();
     sorted.sort_by_key(|problem| (problem.start.line.min(last), !problem.is_error));
-    let starts = sorted.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
-    let starts = starts.map(|line| {
-        let texts: Vec<&str> = line
+    let line_groups = sorted.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
+    let problem_lines = line_groups.map(|group| {
+        let texts: Vec<&str> = group
             .iter()
             .map(|problem| problem.message.as_str())
             .collect();
         ProblemLine {
-            line: line[0].start.line.min(last),
-            is_error: line[0].is_error,
+            line: group[0].start.line.min(last),
+            is_error: group[0].is_error,
             text: texts.join(" · ").into(),
         }
     });
 
-    Arc::new(starts.collect())
+    Arc::new(problem_lines.collect())
 }
 
-/// Ячейка `at` под подчёркиванием места: то же правило, что в `underlines`.
-pub fn covers(problem: &Problem, at: TextPosition) -> bool {
+/// Стоит ли `position` под подчёркиванием замечания; правило то же, что в `underlines`.
+pub fn covers(problem: &Problem, position: TextPosition) -> bool {
     let (start, end) = (problem.start, problem.end);
-    let from = if at.line == start.line {
+    let start_column = if position.line == start.line {
         start.column
     } else {
         0
     };
-    let to = end.column.max(from.saturating_add(1));
+    let end_column = end.column.max(start_column.saturating_add(1));
 
-    (start.line, start.column) <= (at.line, at.column)
-        && (at.line < end.line || (at.line == end.line && at.column < to))
+    (start.line, start.column) <= (position.line, position.column)
+        && (position.line < end.line || (position.line == end.line && position.column < end_column))
 }
 
-/// Места ошибок `problems` файла для отрисовки: строка, начало и конец в символах и
-/// ошибка ли это; по порядку строк. Сервер может указать конец "до конца файла" огромным
-/// числом: строки берутся не дальше последней `last`.
+/// Подчёркивания замечаний `problems` по порядку строк. Сервер может указать конец "до конца файла"
+/// огромным числом, поэтому строки берутся не дальше последней `last`.
 pub fn underlines(problems: &[Problem], last: usize) -> Underlines {
     let mut lines = Vec::new();
     for problem in problems {
         let (start, end) = (problem.start, problem.end);
         for line in start.line.min(last)..=end.line.min(last) {
-            let from = if line == start.line { start.column } else { 0 };
-            let to = if line == end.line {
+            let start_column = if line == start.line { start.column } else { 0 };
+            let end_column = if line == end.line {
                 end.column
             } else {
                 usize::MAX
             };
-            // Пустое место ошибки (пропущен символ) подчёркивается на ширину символа.
-            lines.push((line, from, to.max(from.saturating_add(1)), problem.is_error));
+            // Замечание нулевой ширины (пропущен символ) подчёркивается на ширину символа.
+            lines.push((
+                line,
+                start_column,
+                end_column.max(start_column.saturating_add(1)),
+                problem.is_error,
+            ));
         }
     }
     lines.sort_by_key(|line| line.0);
@@ -109,38 +113,38 @@ mod tests {
 
     #[test]
     fn tip_covers_only_the_underlined_cells() {
-        let at = |line, column| TextPosition { line, column };
+        let position = |line, column| TextPosition { line, column };
         let problem = |start, end| Problem {
             start,
             end,
             ..error(0)
         };
-        let wide = problem(at(1, 40), at(3, 2));
-        assert!(covers(&wide, at(1, 40)));
-        assert!(!covers(&wide, at(1, 39)));
-        assert!(covers(&wide, at(2, 0)));
-        assert!(covers(&wide, at(3, 1)));
-        assert!(!covers(&wide, at(3, 2)));
-        assert!(!covers(&wide, at(3, 40)));
-        let empty = problem(at(0, 5), at(0, 5));
-        assert!(covers(&empty, at(0, 5)));
-        assert!(!covers(&empty, at(0, 6)));
-        let to_start = problem(at(0, 5), at(1, 0));
-        assert!(covers(&to_start, at(1, 0)));
-        assert!(!covers(&to_start, at(1, 1)));
+        let multiline = problem(position(1, 40), position(3, 2));
+        assert!(covers(&multiline, position(1, 40)));
+        assert!(!covers(&multiline, position(1, 39)));
+        assert!(covers(&multiline, position(2, 0)));
+        assert!(covers(&multiline, position(3, 1)));
+        assert!(!covers(&multiline, position(3, 2)));
+        assert!(!covers(&multiline, position(3, 40)));
+        let empty = problem(position(0, 5), position(0, 5));
+        assert!(covers(&empty, position(0, 5)));
+        assert!(!covers(&empty, position(0, 6)));
+        let to_line_start = problem(position(0, 5), position(1, 0));
+        assert!(covers(&to_line_start, position(1, 0)));
+        assert!(!covers(&to_line_start, position(1, 1)));
     }
 
     #[test]
     fn problem_over_several_lines_is_underlined_on_each() {
-        let at = |line, column| TextPosition { line, column };
+        let position = |line, column| TextPosition { line, column };
         let problem = Problem {
-            start: at(1, 4),
-            end: at(3, 2),
+            start: position(1, 4),
+            end: position(3, 2),
             ..error(0)
         };
         let empty = Problem {
-            start: at(5, 7),
-            end: at(5, 7),
+            start: position(5, 7),
+            end: position(5, 7),
             is_error: false,
             ..error(0)
         };
@@ -154,27 +158,27 @@ mod tests {
                 (5, 7, 8, false)
             ]
         );
-        let far = Problem {
-            start: at(1, 0),
-            end: at(1 << 24, 1 << 24),
+        let endless = Problem {
+            start: position(1, 0),
+            end: position(1 << 24, 1 << 24),
             ..error(0)
         };
-        assert_eq!(underlines(std::slice::from_ref(&far), 2).len(), 2);
-        // Отметка у полосы - одна на строку, по началу замечаний; ошибки первыми.
+        assert_eq!(underlines(std::slice::from_ref(&endless), 2).len(), 2);
+        // На строку приходится одна отметка - по началу замечаний, ошибки первыми.
         let warning = Problem {
             is_error: false,
             message: "вторая".into(),
-            ..far.clone()
+            ..endless.clone()
         };
-        let far = Problem {
+        let endless = Problem {
             message: "первая".into(),
-            ..far
+            ..endless
         };
         let start = ProblemLine {
             line: 1,
             is_error: true,
             text: "первая · первая · вторая".into(),
         };
-        assert_eq!(*starts(&[warning, far.clone(), far], 2), [start]);
+        assert_eq!(*starts(&[warning, endless.clone(), endless], 2), [start]);
     }
 }

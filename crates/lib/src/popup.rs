@@ -1,4 +1,5 @@
-//! Всплывающее: клавиши окошка, подпись кнопки сохранения, подписи пунктов меню действий.
+//! Всплывающие окошки и меню: что делает клавиша в окошке, как подписаны кнопка сохранения и пункты
+//! меню действий.
 
 use std::path::Path;
 
@@ -14,47 +15,46 @@ use crate::editor::list::next_selected;
 #[derive(Debug, PartialEq)]
 pub enum ModalAction {
     Stay,
-    /// Выбор сдвинулся.
     Moved(Focus),
     Press(usize),
     Toggle(usize),
 }
 
-/// Действие `act` в окошке со строками `rows` и кнопками `buttons`; `cancel` - кнопка Esc.
-/// Tab ходит по списку и кнопкам, стрелки - внутри списка или ряда кнопок, Enter нажимает
-/// выбранную кнопку, пробел - кнопку или флажок.
+/// Что делает `action` в окошке со строками `rows` и кнопками `buttons`; `cancel` - номер кнопки,
+/// которую нажимает Esc. Tab ходит по списку и кнопкам, стрелки двигают выбор внутри списка или
+/// ряда кнопок, Enter нажимает выбранную кнопку, пробел - кнопку или флажок.
 pub fn key(
     focus: Focus,
-    act: Option<KeyAction>,
+    action: Option<KeyAction>,
     (rows, buttons, cancel): (usize, usize, Option<usize>),
 ) -> ModalAction {
-    let list = usize::from(rows > 0);
-    let stops = buttons + list;
+    let list_stops = usize::from(rows > 0);
+    let stop_count = buttons + list_stops;
     let stop = match focus {
         Focus::Row(_) => 0,
-        Focus::Button(index) => index + list,
+        Focus::Button(index) => index + list_stops,
     };
-    let to_stop = |stop: usize| match stop < list {
+    let focus_at = |stop: usize| match stop < list_stops {
         true => Focus::Row(0),
-        false => Focus::Button(stop - list),
+        false => Focus::Button(stop - list_stops),
     };
     if let Focus::Row(row) = focus
-        && let Some(row) = next_selected(act, row, (rows, rows), true, |_| false)
+        && let Some(row) = next_selected(action, row, (rows, rows), true, |_| false)
     {
         return ModalAction::Moved(Focus::Row(row));
     }
-    let Some(act) = act else {
+    let Some(action) = action else {
         return ModalAction::Stay;
     };
-    match (act, focus) {
+    match (action, focus) {
         (KeyAction::CommonCancel, _) => cancel.map_or(ModalAction::Stay, ModalAction::Press),
-        (KeyAction::FocusNext | KeyAction::FocusPrev, _) if stops > 0 => {
-            let step = if act == KeyAction::FocusPrev {
-                stops - 1
+        (KeyAction::FocusNext | KeyAction::FocusPrev, _) if stop_count > 0 => {
+            let step = if action == KeyAction::FocusPrev {
+                stop_count - 1
             } else {
                 1
             };
-            ModalAction::Moved(to_stop((stop + step) % stops))
+            ModalAction::Moved(focus_at((stop + step) % stop_count))
         }
         (KeyAction::ChoicePrev, Focus::Button(index)) if buttons > 0 => {
             ModalAction::Moved(Focus::Button((index + buttons - 1) % buttons))
@@ -70,17 +70,21 @@ pub fn key(
     }
 }
 
-/// Надпись основной кнопки окошка несохранённых правок по флажкам строк-путей `rows`.
+/// Надпись основной кнопки в окошке несохранённых правок: зависит от того, у каких файлов из `rows`
+/// стоит флажок.
 pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
     let total = rows.len();
-    let on = rows.iter().filter(|(_, on)| *on).count();
-    match (on, total - on) {
+    let checked_count = rows.iter().filter(|(_, is_checked)| *is_checked).count();
+    match (checked_count, total - checked_count) {
         (0, _) if exit => t(UiText::QuitWithoutSaving).into(),
         (0, _) => t(UiText::CloseWithoutSaving).into(),
         (count, 0) => Phrase::SaveAnd { count, exit }.to_string(),
         (count, 1) => {
-            let skipped = rows.iter().find(|(_, on)| !on).map(|(path, _)| path);
-            let skipped = skipped
+            let skipped_path = rows
+                .iter()
+                .find(|(_, is_checked)| !is_checked)
+                .map(|(path, _)| path);
+            let skipped = skipped_path
                 .map(|path| crate::infra::util::name(Path::new(path)))
                 .unwrap_or_default();
 
@@ -94,30 +98,30 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
     }
 }
 
-/// Подпись пункта меню действия `act` и действие раскладки, клавиша которого при нём; `on` -
-/// переключатель включён.
-pub fn menu_label(act: KeyAction, on: bool) -> (&'static str, KeyAction) {
-    match act {
-        KeyAction::ViewWrap if on => (t(UiText::NoWrapLines), act),
-        KeyAction::ViewWrap => (t(UiText::WrapLines), act),
-        KeyAction::GitBlame => ("Git Blame", act),
-        KeyAction::EditCut => (t(UiText::Cut), act),
-        KeyAction::EditCopy => (t(UiText::Copy), act),
-        KeyAction::EditPaste => (t(UiText::Paste), act),
-        KeyAction::DocsRaw => (t(UiText::DocsAsText), act),
-        KeyAction::DocsRendered => (t(UiText::DocsRendered), act),
-        KeyAction::CaretSelectNext => (t(UiText::SelectNextOccurrence), act),
-        KeyAction::CaretSelectEvery => (t(UiText::SelectEveryOccurrence), act),
+/// Подпись пункта меню для `action` и действие, чьё сочетание клавиш показывается рядом с ней;
+/// `is_on` - переключатель включён.
+pub fn menu_label(action: KeyAction, is_on: bool) -> (&'static str, KeyAction) {
+    match action {
+        KeyAction::ViewWrap if is_on => (t(UiText::NoWrapLines), action),
+        KeyAction::ViewWrap => (t(UiText::WrapLines), action),
+        KeyAction::GitBlame => ("Git Blame", action),
+        KeyAction::EditCut => (t(UiText::Cut), action),
+        KeyAction::EditCopy => (t(UiText::Copy), action),
+        KeyAction::EditPaste => (t(UiText::Paste), action),
+        KeyAction::DocsRaw => (t(UiText::DocsAsText), action),
+        KeyAction::DocsRendered => (t(UiText::DocsRendered), action),
+        KeyAction::CaretSelectNext => (t(UiText::SelectNextOccurrence), action),
+        KeyAction::CaretSelectEvery => (t(UiText::SelectEveryOccurrence), action),
         KeyAction::CaretSingle => (t(UiText::SingleCaret), KeyAction::CommonCancel),
-        KeyAction::ListOpenAside => (t(UiText::OpenInOtherPane), act),
-        KeyAction::TreeNewFile => (t(UiText::NewFile), act),
-        KeyAction::TreeNewFolder => (t(UiText::NewFolder), act),
-        KeyAction::TreeRename => (t(UiText::Rename), act),
-        KeyAction::TreeDelete => (t(UiText::Delete), act),
-        KeyAction::PathCopy => (t(UiText::CopyPath), act),
-        KeyAction::PathCopyFromRoot => (t(UiText::CopyPathFromRoot), act),
-        KeyAction::PathCopyName => (t(UiText::CopyName), act),
-        _ => (act.name(), act),
+        KeyAction::ListOpenAside => (t(UiText::OpenInOtherPane), action),
+        KeyAction::TreeNewFile => (t(UiText::NewFile), action),
+        KeyAction::TreeNewFolder => (t(UiText::NewFolder), action),
+        KeyAction::TreeRename => (t(UiText::Rename), action),
+        KeyAction::TreeDelete => (t(UiText::Delete), action),
+        KeyAction::PathCopy => (t(UiText::CopyPath), action),
+        KeyAction::PathCopyFromRoot => (t(UiText::CopyPathFromRoot), action),
+        KeyAction::PathCopyName => (t(UiText::CopyName), action),
+        _ => (action.name(), action),
     }
 }
 
@@ -131,16 +135,16 @@ mod tests {
     const CANCEL: usize = 1;
     const SAVE: usize = 2;
 
-    fn files(marks: &[bool]) -> Vec<(PathBuf, bool)> {
+    fn files(checked: &[bool]) -> Vec<(PathBuf, bool)> {
         let names = ["a.php", "b.php", "sessions.md"];
-        (names.iter().zip(marks))
-            .map(|(name, on)| (PathBuf::from(name), *on))
+        (names.iter().zip(checked))
+            .map(|(name, is_checked)| (PathBuf::from(name), *is_checked))
             .collect()
     }
 
-    fn rows(marks: &[bool]) -> Vec<(String, bool)> {
-        (files(marks).into_iter())
-            .map(|(path, on)| (path.to_string_lossy().into_owned(), on))
+    fn rows(checked: &[bool]) -> Vec<(String, bool)> {
+        (files(checked).into_iter())
+            .map(|(path, is_checked)| (path.to_string_lossy().into_owned(), is_checked))
             .collect()
     }
 
@@ -168,47 +172,47 @@ mod tests {
 
     #[test]
     fn keys_walk_the_list_and_buttons() {
-        let (tab, back) = (Some(KeyAction::FocusNext), Some(KeyAction::FocusPrev));
+        let (tab, back_tab) = (Some(KeyAction::FocusNext), Some(KeyAction::FocusPrev));
         let (enter, escape, space) = (
             Some(KeyAction::ListAccept),
             Some(KeyAction::CommonCancel),
             Some(KeyAction::ButtonPress),
         );
-        let shape = (3, 3, Some(CANCEL));
-        // Enter нажимает выбранную кнопку, Esc - отмену.
+        let dialog = (3, 3, Some(CANCEL));
+        // Enter нажимает выбранную кнопку, Esc - кнопку отмены.
         assert_eq!(
-            key(Focus::Button(SAVE), enter, shape),
+            key(Focus::Button(SAVE), enter, dialog),
             ModalAction::Press(SAVE)
         );
         assert_eq!(
-            key(Focus::Row(1), escape, shape),
+            key(Focus::Row(1), escape, dialog),
             ModalAction::Press(CANCEL)
         );
-        // Tab: последняя кнопка - к списку, список - к первой кнопке; Shift+Tab - обратно.
+        // Tab идёт с последней кнопки к списку, со списка - к первой кнопке, Shift+Tab - обратно.
         assert_eq!(
-            key(Focus::Button(SAVE), tab, shape),
+            key(Focus::Button(SAVE), tab, dialog),
             ModalAction::Moved(Focus::Row(0))
         );
         assert_eq!(
-            key(Focus::Row(2), tab, shape),
+            key(Focus::Row(2), tab, dialog),
             ModalAction::Moved(Focus::Button(0))
         );
         assert_eq!(
-            key(Focus::Row(0), back, shape),
+            key(Focus::Row(0), back_tab, dialog),
             ModalAction::Moved(Focus::Button(SAVE))
         );
-        // В списке Enter кнопку не нажимает, пробел переключает флажок.
-        assert_eq!(key(Focus::Row(1), enter, shape), ModalAction::Stay);
-        assert_eq!(key(Focus::Row(1), space, shape), ModalAction::Toggle(1));
-        // Без списка Tab ходит по кнопкам по кругу, без кнопки отмены Esc ничего не делает.
-        let shape = (0, 2, None);
+        // В списке Enter не нажимает кнопку, а пробел переключает флажок.
+        assert_eq!(key(Focus::Row(1), enter, dialog), ModalAction::Stay);
+        assert_eq!(key(Focus::Row(1), space, dialog), ModalAction::Toggle(1));
+        // Без списка Tab ходит по кнопкам по кругу. Без кнопки отмены Esc ничего не делает.
+        let dialog = (0, 2, None);
         assert_eq!(
-            key(Focus::Button(1), tab, shape),
+            key(Focus::Button(1), tab, dialog),
             ModalAction::Moved(Focus::Button(0))
         );
-        assert_eq!(key(Focus::Button(1), escape, shape), ModalAction::Stay);
+        assert_eq!(key(Focus::Button(1), escape, dialog), ModalAction::Stay);
         assert_eq!(
-            key(Focus::Button(0), Some(KeyAction::ChoicePrev), shape),
+            key(Focus::Button(0), Some(KeyAction::ChoicePrev), dialog),
             ModalAction::Moved(Focus::Button(1))
         );
     }
