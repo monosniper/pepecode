@@ -20,9 +20,23 @@ impl LineStarts {
         let is_lone_return =
             |(index, &byte): (usize, &u8)| byte == b'\r' && text.get(index + 1) != Some(&b'\n');
 
+        let after_break = |(index, &byte): (usize, &u8)| (byte == b'\n').then_some(index + 1);
+        // Без `\r` строки делит один знак: так большой текст проходится в несколько раз быстрее.
+        let (starts, has_lone_returns) = match text.contains(&b'\r') {
+            true => (
+                lines(text).map(|line| line.start).collect(),
+                text.iter().enumerate().any(is_lone_return),
+            ),
+            false => {
+                let breaks = text.iter().enumerate().filter_map(after_break);
+
+                (std::iter::once(0).chain(breaks).collect(), false)
+            }
+        };
+
         Self {
-            starts: lines(text).map(|line| line.start).collect(),
-            has_lone_returns: text.iter().enumerate().any(is_lone_return),
+            starts,
+            has_lone_returns,
         }
     }
 

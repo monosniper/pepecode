@@ -8,7 +8,7 @@ use crate::texts::view::Viewport;
 
 const SIZE: (usize, usize) = (1920, 1013);
 /// Сколько букв набирается в каждом файле.
-const KEYS: usize = 100;
+const KEYS: usize = 300;
 
 /// Набирает буквы в середине файла. После каждой ждёт конца работ: цвета к этому времени свежие.
 pub(super) fn rows() -> Vec<Measure> {
