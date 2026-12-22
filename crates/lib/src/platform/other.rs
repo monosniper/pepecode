@@ -3,7 +3,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fs::OpenOptions,
+    fs::{File, Metadata, OpenOptions},
     io,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -100,12 +100,33 @@ pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
     Err(unsupported())
 }
 
+#[cfg(feature = "tests")]
+pub fn socket(_: &Path) -> io::Result<()> {
+    Err(unsupported())
+}
+
 pub fn is_read_only(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly())
 }
 
 pub fn create_private_dir(_: &Path) -> io::Result<()> {
     Err(unsupported())
+}
+
+pub fn ensure_private_dir(_: &Path) -> io::Result<()> {
+    Err(unsupported())
+}
+
+pub fn has_other_names(_: &Metadata) -> bool {
+    false
+}
+
+pub fn copy_attributes(_: &Path, metadata: &Metadata, file: &File) -> io::Result<()> {
+    file.set_permissions(metadata.permissions())
+}
+
+pub fn open_in_place(path: &Path, _: &Metadata, _: bool) -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(path)
 }
 
 pub fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {

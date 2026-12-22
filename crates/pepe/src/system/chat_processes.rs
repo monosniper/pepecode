@@ -11,6 +11,7 @@ use std::{
 use pepe_lib::{
     chat::{self, Chat, ChatThreadInput, ChatUpdate, MAX_OUTPUT_LINE, prepare, read, read_stderr},
     infra::{panics, process, util},
+    platform::ensure_private_dir,
 };
 use pepe_ui::text::Phrase;
 use serde_json::Value;
@@ -153,16 +154,11 @@ fn append(file: &mut Option<fs::File>, transcript: &Path, text: &str) {
 /// строка - `title`.
 pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, String> {
     let transcript = home.join(format!("{}.md", chat::new_session_id()?));
-    let result = fs::create_dir_all(home).and_then(|()| {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&transcript)
-        {
-            Ok(mut file) => file.write_all(title.as_bytes()),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            Err(error) => Err(error),
-        }
+    // Переписка доступна только владельцу.
+    let result = ensure_private_dir(home).and_then(|()| match util::create_private(&transcript) {
+        Ok(mut file) => file.write_all(title.as_bytes()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
     });
 
     result
@@ -181,4 +177,26 @@ pub(crate) fn saved_chats(home: &Path) -> Vec<(PathBuf, String)> {
     (chats.into_iter())
         .filter_map(|(_, path)| Some((path.clone(), chat::first_line(&path)?)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use pepe_lib::{
+        infra::util::TempDir,
+        platform::{mode, set_mode},
+    };
+
+    use super::*;
+
+    #[test]
+    fn transcript_is_closed_to_other_users() {
+        let state = TempDir::new("chat-private");
+        let home = state.join("chats");
+        fs::create_dir(&home).unwrap();
+        set_mode(&home, 0o755).unwrap();
+        let transcript = create_transcript(&home, "привет").unwrap();
+        assert_eq!(mode(&home).unwrap() & 0o777, 0o700);
+        assert_eq!(mode(&transcript).unwrap() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&transcript).unwrap(), "привет");
+    }
 }

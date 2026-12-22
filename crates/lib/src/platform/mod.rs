@@ -18,7 +18,9 @@
 //! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
 //! - закрыт ли файл для записи, проверяет `access` (`is_read_only`);
 //! - права файлов и каталогов и символьные ссылки задаются средствами Unix (`mode`, `set_mode`,
-//!   `owner_only`, `create_private_dir`, `symlink`);
+//!   `owner_only`, `create_private_dir`, `ensure_private_dir`, `symlink`);
+//! - владельца, права и расширенные атрибуты файла при записи сохраняют `copy_attributes`,
+//!   `has_other_names`, `open_in_place`;
 //! - путь переводится в байты и обратно без потерь (`bytes`, `os_str`, `os_string`);
 //! - готовая сборка языкового сервера выбирается по имени системы (`SYSTEM`), а её архив проверяет
 //!   `sha256sum` (`sha256`).
@@ -46,12 +48,12 @@ use std::path::PathBuf;
 
 pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use system::{
-    SYSTEM, Watcher, bytes, cache, config, create_private_dir, data, data_home, home, is_read_only,
-    kill_group, low_priority, os_str, os_string, own_group, owner_only, sha256, state, symlink,
-    uuid,
+    SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
+    ensure_private_dir, has_other_names, home, is_read_only, kill_group, low_priority,
+    open_in_place, os_str, os_string, own_group, owner_only, sha256, state, symlink, uuid,
 };
 #[cfg(feature = "tests")]
-pub use system::{mode, set_mode};
+pub use system::{mode, set_mode, socket};
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]

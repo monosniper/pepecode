@@ -4,12 +4,12 @@ mod watch;
 
 use std::{
     env,
-    ffi::{OsStr, OsString},
-    fs::{self, OpenOptions},
+    ffi::{CStr, CString, OsStr, OsString},
+    fs::{self, File, OpenOptions},
     io,
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
-        fs::{DirBuilderExt, OpenOptionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -17,6 +17,13 @@ use std::{
     time::Duration,
 };
 
+use rustix::{
+    fs::{
+        Access, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr, flistxattr_query,
+        fsetxattr,
+    },
+    io::Errno,
+};
 pub use watch::Watcher;
 
 use crate::infra::process;
@@ -32,12 +39,17 @@ pub fn home() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)
 }
 
-/// Каталог `$<variable>/pepe`; если переменная не задана - `~/<fallback>/pepe`.
-fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
+/// Каталог из переменной `variable`; если она не задана, пуста или путь в ней относительный -
+/// `~/<fallback>`.
+fn xdg_base(variable: &str, fallback: &str) -> Option<PathBuf> {
     let base = env::var_os(variable).map(PathBuf::from);
-    let base = base.or_else(|| Some(home()?.join(fallback)))?;
 
-    Some(base.join("pepe"))
+    base.filter(|base| base.is_absolute())
+        .or_else(|| Some(home()?.join(fallback)))
+}
+
+fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
+    Some(xdg_base(variable, fallback)?.join("pepe"))
 }
 
 /// Каталог состояния, где хранятся сеансы, недавние проекты, окно, чаты и лог.
@@ -55,9 +67,7 @@ pub fn config() -> Option<PathBuf> {
 
 /// Общий каталог данных `$XDG_DATA_HOME`, по умолчанию `~/.local/share`, без подкаталога редактора.
 pub fn data_home() -> Option<PathBuf> {
-    let data = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-
-    data.or_else(|| Some(home()?.join(".local/share")))
+    xdg_base("XDG_DATA_HOME", ".local/share")
 }
 
 pub fn data() -> Option<PathBuf> {
@@ -108,26 +118,23 @@ pub fn sha256(file: &Path, timeout: Duration) -> Result<String, String> {
 
 #[cfg(feature = "tests")]
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 #[cfg(feature = "tests")]
 pub fn mode(path: &Path) -> io::Result<u32> {
-    use std::os::unix::fs::PermissionsExt;
-
     Ok(fs::metadata(path)?.permissions().mode())
+}
+
+/// Создаёт сокет `path`: файл, который нельзя скопировать.
+#[cfg(feature = "tests")]
+pub fn socket(path: &Path) -> io::Result<()> {
+    std::os::unix::net::UnixListener::bind(path).map(drop)
 }
 
 /// Закрыт ли файл `path` для записи. Суперпользователю система разрешает писать в любой файл,
 /// поэтому отдельно проверяются права: если они не дают писать никому, файл закрыт и для него.
 pub fn is_read_only(path: &Path) -> bool {
-    use rustix::{
-        fs::{Access, access},
-        io::Errno,
-    };
-
     fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly())
         || matches!(
             access(path, Access::WRITE_OK),
@@ -138,6 +145,85 @@ pub fn is_read_only(path: &Path) -> bool {
 /// Создаёт каталог `path`, доступный только владельцу. Если имя занято, возвращает ошибку.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Создаёт каталог `path` вместе с родителями и закрывает его от других пользователей, даже если он
+/// уже был.
+pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+/// Есть ли у файла другие имена, жёсткие ссылки: переименование поверх него отвязало бы это имя.
+pub fn has_other_names(metadata: &fs::Metadata) -> bool {
+    metadata.nlink() > 1
+}
+
+/// Передаёт файлу `file` владельца, права и расширенные атрибуты (в том числе ACL) файла `path` с
+/// метаданными `metadata`. Ошибка - что-то передать нельзя.
+pub fn copy_attributes(path: &Path, metadata: &fs::Metadata, file: &File) -> io::Result<()> {
+    let own_metadata = file.metadata()?;
+    let is_other = |own: u32, wanted: u32| (own != wanted).then_some(wanted);
+    let owner = is_other(own_metadata.uid(), metadata.uid());
+    let group = is_other(own_metadata.gid(), metadata.gid());
+    if owner.or(group).is_some() {
+        std::os::unix::fs::fchown(file, owner, group)?;
+    }
+    file.set_permissions(metadata.permissions())?;
+    let source = File::open(path)?;
+    for name in attribute_names(&source)? {
+        let value = attribute(&source, &name)?;
+        if attribute(file, &name).ok().as_ref() != Some(&value) {
+            fsetxattr(file, &*name, &value, XattrFlags::empty())?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Имена расширенных атрибутов файла. Если файловая система их не хранит, список пуст.
+fn attribute_names(file: &File) -> io::Result<Vec<CString>> {
+    let mut names = match flistxattr_query(file) {
+        Err(Errno::NOTSUP) => return Ok(Vec::new()),
+        length => vec![0; length?],
+    };
+    let length = flistxattr(file, &mut *names)?;
+    names.truncate(length);
+
+    Ok(names
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| CString::new(name).ok())
+        .collect())
+}
+
+fn attribute(file: &File, name: &CStr) -> io::Result<Vec<u8>> {
+    let mut value = vec![0; fgetxattr_query(file, name)?];
+    let length = fgetxattr(file, name, &mut *value)?;
+    value.truncate(length);
+
+    Ok(value)
+}
+
+/// Открывает файл `path` для записи на месте. Файл только для чтения на время открытия получает
+/// право записи, если `overwrite_read_only`.
+pub fn open_in_place(
+    path: &Path,
+    metadata: &fs::Metadata,
+    overwrite_read_only: bool,
+) -> io::Result<File> {
+    let open = || OpenOptions::new().read(true).write(true).open(path);
+    match open() {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && overwrite_read_only => {}
+        result => return result,
+    }
+    let mode = metadata.permissions().mode();
+    fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o600))?;
+    let file = open();
+    fs::set_permissions(path, metadata.permissions())?;
+
+    file
 }
 
 /// Делает создаваемый файл доступным только владельцу.
@@ -162,4 +248,56 @@ pub fn os_str(bytes: &[u8]) -> &OsStr {
 
 pub fn os_string(bytes: Vec<u8>) -> OsString {
     OsString::from_vec(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+
+    use rustix::fs::{getxattr, setxattr};
+
+    use super::*;
+    use crate::{
+        files::disk::save,
+        infra::util::{TempDir, is_rerun},
+    };
+
+    #[test]
+    fn empty_and_relative_directory_variables_are_ignored() {
+        let name = "platform::linux::tests::empty_and_relative_directory_variables_are_ignored";
+        let variables = "HOME=/home/u XDG_STATE_HOME= XDG_CONFIG_HOME=conf XDG_CACHE_HOME=/c \\
+                         XDG_DATA_HOME=./d";
+        if !is_rerun(variables, name) {
+            return;
+        }
+        assert_eq!(state(), Some("/home/u/.local/state/pepe".into()));
+        assert_eq!(config(), Some("/home/u/.config/pepe".into()));
+        assert_eq!(cache(), Some("/c/pepe".into()));
+        assert_eq!(data(), Some("/home/u/.local/share/pepe".into()));
+    }
+
+    #[test]
+    fn owner_and_extended_attributes_are_kept() {
+        let directory = TempDir::new("save-attributes");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "текст").unwrap();
+        let attribute = "user.pepe.test";
+        if setxattr(&path, attribute, b"v", XattrFlags::empty()).is_err() {
+            // Файловая система каталога для временных файлов атрибутов не хранит.
+            return;
+        }
+        // Чужой файл может сделать только суперпользователь.
+        let _ = std::os::unix::fs::chown(&path, Some(12345), Some(12346));
+        let owner = |path: &Path| {
+            let metadata = fs::metadata(path).unwrap();
+
+            (metadata.uid(), metadata.gid(), metadata.mode())
+        };
+        let old_owner = owner(&path);
+        save::replace(&path, |writer| writer.write_all(b"new")).unwrap();
+        let mut value = [0; 8];
+        let length = getxattr(&path, attribute, &mut value).unwrap();
+        assert_eq!(&value[..length], b"v");
+        assert_eq!(owner(&path), old_owner);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    }
 }

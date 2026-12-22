@@ -108,3 +108,14 @@
 +                    self.send_message(line.field.text().to_owned(), cx);
 +                }
 +            },
+
+# claude_chats.22.19 каталог стенограмм открыт другим пользователям
+@ system/chat_processes.rs
+-    let result = ensure_private_dir(home).and_then(|()| match util::create_private(&transcript) {
++    let _ = ensure_private_dir;
++    let result = fs::create_dir_all(home).and_then(|()| match util::create_private(&transcript) {
+
+# claude_chats.22.20 стенограмма открыта другим пользователям
+@ system/chat_processes.rs
+-    let result = ensure_private_dir(home).and_then(|()| match util::create_private(&transcript) {
++    let result = ensure_private_dir(home).and_then(|()| match fs::File::create_new(&transcript) {

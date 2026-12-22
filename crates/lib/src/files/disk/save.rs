@@ -4,7 +4,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
@@ -87,7 +87,9 @@ impl From<WriteError> for io::Error {
 
 /// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного: при сбое
 /// посреди записи исходный файл остаётся целым. Файл только для чтения заменяется лишь с
-/// `overwrite_read_only`; права у файла сохраняются. Возвращает отметку записанного файла.
+/// `overwrite_read_only`; права, владелец и расширенные атрибуты сохраняются. Файл с жёсткими
+/// ссылками и файл, чьи атрибуты новому не передать, переписывается на месте. Возвращает отметку
+/// записанного файла.
 pub fn write(snapshot: &Snapshot, overwrite_read_only: bool) -> Result<FileStamp, WriteError> {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
 
@@ -151,12 +153,25 @@ fn replace_numbered(
         io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
     })?;
     let result: io::Result<FileStamp> = (|| {
-        if let Ok(metadata) = fs::metadata(&target) {
-            file.set_permissions(metadata.permissions())?;
-        }
         let mut writer = BufWriter::new(&file);
         fill(&mut writer)?;
         writer.flush()?;
+        if let Ok(metadata) = fs::metadata(&target)
+            && (crate::platform::has_other_names(&metadata)
+                || crate::platform::copy_attributes(&target, &metadata, &file).is_err())
+        {
+            let in_place = crate::platform::open_in_place(&target, &metadata, overwrite_read_only);
+            if let Ok(target_file) = in_place {
+                file.sync_all()?;
+                rewrite(&target_file, &fs::read(&temporary)?)?;
+                let _ = fs::remove_file(&temporary);
+                let new_metadata = target_file.metadata()?;
+
+                return Ok((new_metadata.modified().ok(), new_metadata.len()));
+            }
+            // Сам файл не открыть, но каталог может разрешать замену.
+            file.set_permissions(metadata.permissions())?;
+        }
         file.sync_all()?;
         let new_metadata = file.metadata()?;
         fs::rename(&temporary, &target)?;
@@ -178,6 +193,25 @@ fn replace_numbered(
     }
 
     Ok(result?)
+}
+
+/// Заменяет содержимое открытого файла `file` на `text`. При ошибке возвращает прежнее содержимое.
+fn rewrite(mut file: &File, text: &[u8]) -> io::Result<()> {
+    let mut old_text = Vec::new();
+    file.read_to_end(&mut old_text)?;
+    let mut put = |text: &[u8]| {
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(text)?;
+        file.set_len(text.len() as u64)?;
+
+        file.sync_all()
+    };
+
+    put(text).inspect_err(|_| {
+        if let Err(error) = put(&old_text) {
+            crate::log!("прежнее содержимое файла не возвращено: {error}");
+        }
+    })
 }
 
 #[cfg(test)]
@@ -345,6 +379,40 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "!текст");
         assert_eq!(crate::platform::mode(&path).unwrap() & 0o777, 0o400);
         assert_eq!(names(&directory), ["ссылка.txt", "файл.txt"]);
+    }
+
+    #[test]
+    fn hard_links_stay_together() {
+        let directory = crate::infra::util::TempDir::new("save-hard-link");
+        let (path, twin) = (directory.join("а.txt"), directory.join("б.txt"));
+        fs::write(&path, "длинный прежний текст").unwrap();
+        fs::hard_link(&path, &twin).unwrap();
+        crate::platform::set_mode(&path, 0o400).unwrap();
+        let snapshot = edited(&path);
+        assert!(matches!(write(&snapshot, false), Err(WriteError::ReadOnly)));
+        let new_stamp = write(&snapshot, true).unwrap();
+        assert_eq!(fs::read_to_string(&twin).unwrap(), "!длинный прежний текст");
+        assert_eq!(stamp(&path), Some(new_stamp));
+        assert_eq!(crate::platform::mode(&twin).unwrap() & 0o777, 0o400);
+        crate::platform::set_mode(&path, 0o600).unwrap();
+        replace(&path, |writer| writer.write_all(b"new")).unwrap();
+        assert_eq!(fs::read_to_string(&twin).unwrap(), "new");
+        assert_eq!(names(&directory), ["а.txt", "б.txt"]);
+    }
+
+    /// Предел размера файла изображает полный диск.
+    #[test]
+    fn text_that_does_not_fit_in_place_leaves_the_old_one() {
+        let name = "files::disk::save::tests::text_that_does_not_fit_in_place_leaves_the_old_one";
+        if !crate::infra::util::is_rerun("trap '' XFSZ; ulimit -f 16; exec", name) {
+            return;
+        }
+        let directory = crate::infra::util::TempDir::new("save-in-place-full");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "текст").unwrap();
+        let file = (File::options().read(true).write(true).open(&path)).unwrap();
+        assert!(rewrite(&file, &[b'x'; 1 << 20]).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "текст");
     }
 
     #[test]
