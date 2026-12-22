@@ -15,5 +15,5 @@
 
 # window_background.03 фон окна не доходит до правого края
 @ layout/geometry.rs
--        if from < width {
-+        if from < width && false {
+-        if free_left < width {
++        if free_left < width && false {

@@ -1,4 +1,4 @@
-//! Компонент, его доставки и эффекты.
+//! Типаж `Component` и то, что вокруг него: доставки, шаги исполнителя и заказы компонента.
 
 mod context;
 mod delivery;
@@ -25,7 +25,6 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-/// Срок владельца.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Deadline {
     pub at: Instant,
@@ -33,20 +32,20 @@ pub struct Deadline {
     pub name: &'static str,
 }
 
-/// Кадры, которых хочет срок.
+/// Какие кадры нужны компоненту до срока.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RedrawNeed {
-    /// К сроку нужна доставка `deadline`.
+    /// Только доставка `deadline` в срок.
     Nothing,
-    /// Один кадр в срок: нарисованное к нему сменится само.
+    /// Один кадр в срок: к этому времени нарисованное сменится само.
     AtDeadline,
-    /// Кадры всё время до срока и один после: нарисованное плавно движется.
+    /// Кадры один за другим до срока и ещё один после него: идёт анимация.
     UntilDeadline,
 }
 
 pub trait Component: ViewSource + Sized + 'static {
     const ID: ComponentId;
-    /// Роды видов, за которыми следит.
+    /// Типы видов, за которыми компонент следит.
     const WATCHES: &'static [ViewTypeId];
     type Msg: Debug + Send + Into<Msg> + 'static;
     type Event: Debug + Into<Event> + 'static;
@@ -56,45 +55,46 @@ pub trait Component: ViewSource + Sized + 'static {
     fn on(&mut self, _event: &Event, _cx: &mut Cx<Self>) {}
 
     /// Вид сменился, появился или исчез.
-    fn changed(&mut self, _key: &ViewId, _cx: &mut Cx<Self>) {}
+    fn changed(&mut self, _view_id: &ViewId, _cx: &mut Cx<Self>) {}
 
     fn input(&mut self, _area: &AreaId, _input: Input, _cx: &mut Cx<Self>) {}
 
     fn deadline(&mut self, _cx: &mut Cx<Self>) {}
 
-    /// Что под точкой места области; `None` - точка мимо неё, ищется ниже.
+    /// Что в области под точкой; `None` - точка мимо неё, ищут в области ниже.
     fn hit_test(
         &self,
         _area: &AreaId,
         _at: Point,
         _now: Instant,
-        _seen: &ViewReader,
+        _views: &ViewReader,
     ) -> Option<HitInfo> {
         Some(HitInfo::default())
     }
 
-    /// Нарисованное области в месте `rect` окна; у области с несколькими местами - по разу на
-    /// каждое. Обрезает по `rect` сам владелец: тень окошка выходит за его место.
+    /// Рисует область в прямоугольнике `rect` окна. Область с несколькими местами рисуется в
+    /// каждом. Обрезает по `rect` сам компонент: тень окошка выходит за его место.
     fn paint(
         &self,
         _area: &AreaId,
         _rect: Rect,
         _now: Instant,
-        _look: &UiStyle,
-        _seen: &ViewReader,
+        _style: &UiStyle,
+        _views: &ViewReader,
         _out: &mut DrawList,
     ) {
     }
 
-    /// Ближайший срок; кадры до срока важнее ближнего срока без них.
-    fn next_deadline(&self, _now: Instant, _seen: &ViewReader) -> Option<Deadline> {
+    /// Ближайший срок. Если до одного из сроков нужна анимация, возвращается он, даже когда другой
+    /// ближе.
+    fn next_deadline(&self, _now: Instant, _views: &ViewReader) -> Option<Deadline> {
         None
     }
 
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>);
 }
 
-/// Событий или сообщений у владельца нет.
+/// Тип событий или сообщений компонента, у которого их нет.
 #[derive(Debug)]
 pub enum Never {}
 
@@ -113,16 +113,14 @@ pub enum UserInputKind {
 
 #[derive(Debug)]
 pub enum ExecEvent {
-    /// Действие пользователя.
     UserInput(UserInputKind),
-    /// Действия не сделать: почему.
+    /// Действие невозможно, с причиной для пользователя.
     ActionRefused(UiText),
     ComponentPanicked(ComponentId),
     /// Паника в коде вне компонентов или бесконечный цикл сообщений.
     InternalError,
 }
 
-/// Просьба к окну.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowOp {
     /// Окно идёт за указателем, пока кнопка зажата.
@@ -134,43 +132,40 @@ pub enum WindowOp {
     ToggleMaximize,
 }
 
-/// Шаг стека исполнителя.
+/// То, что исполнитель должен сделать дальше; шаги лежат на его стеке.
 pub(super) enum Step {
     Msg(Msg),
     Event(Event),
-    /// Опубликованное сменилось: наблюдателям.
+    /// Виды сменились: `changed` компонентам, которые за ними следят.
     Changed(Vec<ViewId>),
-    /// Живые виды и виды прерванной доставки - сброшенному.
+    /// Сброшенный компонент заново получает `changed` по этим видам.
     ResendViews(ComponentId, Vec<ViewId>),
     Input(AreaKey, Input),
     Focus {
         area: AreaKey,
-        pointer: bool,
+        from_pointer: bool,
     },
-    /// Выбор в окошке вопроса о файле - владельцу вопроса.
+    /// Владелец вопроса о файле получает выбор, сделанный в окошке.
     FileQuestionAnswered {
         key: FileQuestionId,
         choice: usize,
     },
     Action(Action, HitSpot, AreaKey),
-    /// Нажатая область компонента захватывает указатель.
     CapturePointer(ComponentId, PointerCapture),
-    /// Компоненту захваченный указатель не нужен.
     ReleasePointer(ComponentId),
     Window(WindowOp),
-    /// Текст - в буфер обмена.
     Copy(ClipboardText),
-    /// Вопрос службе; отменённый до доставки - не доставляется.
+    /// Вопрос службе. Если его отменили до доставки, он не доставляется.
     Ask {
         id: QuestionId,
         msg: Msg,
     },
-    /// Сохранённый ответ; отменённому запросу - не доставляется.
+    /// Сохранённый ответ. Если запрос отменили, он не доставляется.
     CachedAnswer {
         id: RequestId,
         msg: Msg,
     },
-    /// Не последний ответ спросившему.
+    /// Ответ, за которым будут ещё.
     PartialReply {
         id: QuestionId,
         msg: Msg,
@@ -180,11 +175,10 @@ pub(super) enum Step {
         msg: Msg,
     },
     Exit,
-    /// Открыт другой проект.
     Project(std::path::PathBuf),
 }
 
-/// Что доставка сделала: изменённое, работа, шаги.
+/// Что компонент заказал за одну доставку.
 pub(super) struct Effects {
     pub(super) touched_views: BTreeSet<ViewId>,
     pub(super) works: Vec<WorkOp>,
@@ -203,14 +197,14 @@ impl Effects {
         }
     }
 
-    /// Начатые подписки; остальное, что просили, выброшено.
+    /// Оставляет от заказанного только новые подписки.
     pub(super) fn new_subscriptions(self) -> Vec<NewSubscription> {
-        let opens = self.works.into_iter().filter_map(|op| match op {
-            WorkOp::Subscribe(open) => Some(open),
+        let new_subscriptions = self.works.into_iter().filter_map(|op| match op {
+            WorkOp::Subscribe(subscription) => Some(subscription),
             _ => None,
         });
 
-        opens.collect()
+        new_subscriptions.collect()
     }
 
     fn next_number(&mut self) -> u64 {
@@ -220,16 +214,16 @@ impl Effects {
     }
 }
 
-/// Что осталось от прерванной доставки.
+/// Что осталось от доставки, прерванной паникой.
 #[derive(Default)]
 pub(super) struct InterruptedDelivery {
-    /// Виды, о которых она говорила.
+    /// Виды, о смене которых она сообщала.
     pub(super) view_ids: Vec<ViewId>,
     /// Заказанные в ней подписки.
     pub(super) new_subscriptions: Vec<NewSubscription>,
 }
 
-/// Чтение чужого и эффекты одной доставки компонента `C`.
+/// Контекст одной доставки компоненту `C`: чтение опубликованного и заказ всего остального.
 pub struct Cx<'a, C> {
     pub now: Instant,
     views: ViewReader<'a>,
@@ -268,25 +262,25 @@ macro_rules! declare {
             pub(super) fn deliver(
                 &mut self,
                 component: ComponentId,
-                what: Delivery,
+                delivery: Delivery,
                 (now, views): (Instant, ViewReader),
-                out: &mut Effects,
+                effects: &mut Effects,
             ) {
                 match component {
                     $($(#[$on])? ComponentId::$name => {
-                        let (it, cx) = (&mut self.$field, &mut Cx::new(now, views, out));
-                        match what {
-                            Delivery::Msg(Msg::$name(msg)) => it.handle(msg, cx),
+                        let (recipient, cx) = (&mut self.$field, &mut Cx::new(now, views, effects));
+                        match delivery {
+                            Delivery::Msg(Msg::$name(msg)) => recipient.handle(msg, cx),
                             Delivery::Msg(msg) => unreachable!("{msg:?} не для {component:?}"),
-                            Delivery::Event(event) => it.on(event, cx),
-                            Delivery::Changed(keys) => {
-                                for key in keys.iter().filter(|key| watches(component, key)) {
-                                    it.changed(key, cx);
+                            Delivery::Event(event) => recipient.on(event, cx),
+                            Delivery::Changed(view_ids) => {
+                                for view_id in view_ids.iter().filter(|view_id| watches(component, view_id)) {
+                                    recipient.changed(view_id, cx);
                                 }
                             }
-                            Delivery::Input(area, input) => it.input(area, input, cx),
-                            Delivery::Deadline => it.deadline(cx),
-                            Delivery::Reset => it.reset_after_panic(cx),
+                            Delivery::Input(area, input) => recipient.input(area, input, cx),
+                            Delivery::Deadline => recipient.deadline(cx),
+                            Delivery::Reset => recipient.reset_after_panic(cx),
                         }
                     })+
                 }
@@ -317,10 +311,10 @@ macro_rules! declare {
             pub(super) fn compute_view(
                 &self,
                 component: ComponentId,
-                key: &ViewId,
+                view_id: &ViewId,
                 views: &mut super::published::TrackingReader,
             ) -> Option<super::published::ViewValue> {
-                match component { $($(#[$on])? ComponentId::$name => self.$field.compute_view(key, views),)+ }
+                match component { $($(#[$on])? ComponentId::$name => self.$field.compute_view(view_id, views),)+ }
             }
 
             pub(super) fn view_ids(&self, component: ComponentId, out: &mut dyn FnMut(ViewId)) {
@@ -328,10 +322,10 @@ macro_rules! declare {
             }
         }
 
-        pub(super) fn watches(component: ComponentId, key: &ViewId) -> bool {
+        pub(super) fn watches(component: ComponentId, view_id: &ViewId) -> bool {
             let view_types = match component { $($(#[$on])? ComponentId::$name => <$path as Component>::WATCHES,)+ };
 
-            view_types.contains(&key.view_type())
+            view_types.contains(&view_id.view_type())
         }
     };
 }
@@ -340,7 +334,7 @@ crate::registry::components!(declare);
 
 #[cfg(test)]
 impl Components {
-    /// Вкладки: файл и открытие, за которым вкладка следует.
+    /// Файл каждой вкладки и номер открытия, к которому она относится.
     pub(super) fn tabs(&self) -> Vec<(std::path::PathBuf, u64)> {
         self.panes.opened()
     }
@@ -352,7 +346,7 @@ impl Components {
 
 macro_rules! declare_events {
     ($($name:ident = $path:path;)+) => {
-        /// События всех владельцев.
+        /// События всех компонентов.
         #[derive(Debug)]
         pub enum Event {
             Exec(ExecEvent),
@@ -371,9 +365,10 @@ crate::registry::events!(declare_events);
 
 macro_rules! declare_services {
     ($($name:ident = $path:path;)+) => {
-        /// Вопрос `id` к службе `part` отменён; `None` - это не служба.
-        pub(super) fn withdrawn_msg(part: ComponentId, id: QuestionId) -> Option<Msg> {
-            match part {
+        /// Сообщение службе `component` о том, что вопрос `id` отменён; `None` - компонент не
+        /// служба.
+        pub(super) fn withdrawn_msg(component: ComponentId, id: QuestionId) -> Option<Msg> {
+            match component {
                 $(ComponentId::$name => Some(<$path as Service>::withdrawn_msg(id).into()),)+
                 _ => None,
             }

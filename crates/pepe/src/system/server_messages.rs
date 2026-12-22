@@ -1,4 +1,4 @@
-//! Разговор с сервером языка: что ему говорят и что он отвечает.
+//! Сообщения сервера языка и ему: уведомления, ответы на вопросы и события.
 
 use std::{
     ffi::OsString,
@@ -30,12 +30,12 @@ use pepe_lib::{
 use pepe_ui::text::{Phrase, UiText, t};
 use serde_json::{Value, json};
 
-/// Каким запустить сервер языка.
+/// Как запустить сервер языка.
 #[derive(Clone, Debug)]
 pub struct ServerStart {
     pub root: PathBuf,
     pub command: Vec<OsString>,
-    /// Настройки сервера в приветствии.
+    /// Настройки, которые сервер получает в приветствии.
     pub options: Option<Value>,
 }
 
@@ -44,12 +44,12 @@ pub struct ServerStart {
 pub enum DocumentNotice {
     Open {
         text: Snapshot,
-        /// Имя языка по протоколу.
+        /// Имя языка, принятое в протоколе.
         language: &'static str,
     },
     Change {
         text: Snapshot,
-        /// Правка от прошлого присланного текста; `None` - текст уходит целиком.
+        /// Правка прошлого отправленного текста; `None` - текст отправляется целиком.
         part: Option<TextDocumentContentChangeEvent>,
     },
     Close(PathBuf),
@@ -63,7 +63,8 @@ impl DocumentNotice {
         }
     }
 
-    /// Письмо серверу; `version` - номер текста у него. Большой текст собирается здесь.
+    /// Сообщение серверу; `version` - номер версии текста у него. Большой текст собирается здесь, а
+    /// не при создании уведомления.
     pub fn into_message(self, version: i32) -> Value {
         let uri = lsp::uri(self.path());
         match self {
@@ -74,7 +75,7 @@ impl DocumentNotice {
                 notification::<DidOpenTextDocument>(&DidOpenTextDocumentParams { text_document })
             }
             DocumentNotice::Change { text, part } => {
-                let whole = || TextDocumentContentChangeEvent {
+                let full_text = || TextDocumentContentChangeEvent {
                     range: None,
                     range_length: None,
                     text: text.text(),
@@ -82,7 +83,7 @@ impl DocumentNotice {
 
                 notification::<DidChangeTextDocument>(&DidChangeTextDocumentParams {
                     text_document: VersionedTextDocumentIdentifier::new(uri, version),
-                    content_changes: vec![part.unwrap_or_else(whole)],
+                    content_changes: vec![part.unwrap_or_else(full_text)],
                 })
             }
             DocumentNotice::Close(_) => {
@@ -94,12 +95,12 @@ impl DocumentNotice {
     }
 }
 
-/// Письмо с уведомлением `N`.
+/// Сообщение с уведомлением `N`.
 pub fn notification<N: Notification>(params: &N::Params) -> Value {
     json!({"jsonrpc": "2.0", "method": N::METHOD, "params": params})
 }
 
-/// Ответ сервера языка, разобранный по виду вопроса; позиции в строках - в единицах UTF-16.
+/// Ответ сервера языка, разобранный по типу вопроса. Позиции в строках считаются в единицах UTF-16.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerAnswer {
     /// Файл, строка и позиция.
@@ -115,7 +116,7 @@ pub enum ServerAnswer {
     Tokens(Arc<[Token]>),
 }
 
-/// Подсказки в коде; типы протокола сравнивать их не умеют.
+/// Подсказки в коде. Обёртка нужна, чтобы их сравнивать: типы протокола этого не умеют.
 #[derive(Clone, Debug)]
 pub struct Inlays(pub Vec<InlayHint>);
 
@@ -125,48 +126,46 @@ impl PartialEq for Inlays {
     }
 }
 
-/// Ответ сервера языка; отказ - его слова. Очередь работ помнит только ответы.
+/// Ответ сервера языка или его текст отказа. Очередь работ сохраняет только ответы.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
 
-/// Что сервер объявил о себе.
+/// Возможности, которые объявил сервер.
 #[derive(Debug, Default)]
 pub struct KnownServerFeatures {
     pub features: ServerFeatures,
-    /// Класс цвета каждого вида токенов; пусто - токенов он не даёт.
+    /// Класс цвета каждого типа токенов. Пусто - сервер токенов не даёт.
     pub legend: Arc<[Option<HighlightKind>]>,
 }
 
-/// Что прислал процесс сервера сам.
+/// Что приходит от процесса сервера без вопроса.
 #[derive(Debug)]
 pub enum ServerEvent {
-    /// Сервер готов к вопросам.
+    /// Сервер ответил на приветствие и готов к вопросам.
     Ready(Box<KnownServerFeatures>),
     /// Сервер ответил на приветствие отказом.
     InitializeFailed(String),
-    /// Процесс не запустился.
     NotStarted(String),
-    /// Ход работы с меткой и её доля в процентах.
+    /// Ход работы, её метка и выполненная доля в процентах.
     Progress(Progress, String, Option<u64>),
-    /// Замечания к файлу; `None` - сервер читал его с диска.
+    /// Замечания к файлу; без ревизии - сервер читал файл с диска.
     Problems {
         path: PathBuf,
         revision: Option<u64>,
         problems: Vec<Problem>,
     },
-    /// Процесс кончился.
     Exited,
 }
 
-/// Слова сервера об отказе в ответе `message`.
+/// Текст отказа из ответа `message`.
 pub fn refusal(message: &Value) -> Option<String> {
-    let said = message.get("error")?.get("message").and_then(Value::as_str);
+    let reason = message.get("error")?.get("message").and_then(Value::as_str);
 
-    Some(Phrase::ServerSays(&said.unwrap_or(t(UiText::NoExplanation))).to_string())
+    Some(Phrase::ServerSays(&reason.unwrap_or(t(UiText::NoExplanation))).to_string())
 }
 
 impl ServerEvent {
-    /// Ответ `message` на приветствие.
+    /// Разбирает ответ на приветствие.
     pub fn from_initialize(message: &mut Value) -> ServerEvent {
         if let Some(refusal) = refusal(message) {
             return ServerEvent::InitializeFailed(refusal);
@@ -175,30 +174,28 @@ impl ServerEvent {
         let result = result.unwrap_or_default();
         let hierarchy = offers_hierarchy(&result);
         let answer = lsp::parse::<lsp_types::request::Initialize>(result);
-        let said = answer.map(|answer| answer.capabilities).unwrap_or_default();
-        let own = ServerFeatures {
+        let capabilities = answer.map(|answer| answer.capabilities).unwrap_or_default();
+        let features = ServerFeatures {
             hierarchy,
-            ..ServerFeatures::of(&said)
+            ..ServerFeatures::of(&capabilities)
         };
-        let legend = token_kinds(&said).into();
+        let legend = token_kinds(&capabilities).into();
 
-        ServerEvent::Ready(Box::new(KnownServerFeatures {
-            features: own,
-            legend,
-        }))
+        ServerEvent::Ready(Box::new(KnownServerFeatures { features, legend }))
     }
 
-    /// Уведомление `message`, если оно нужно редактору. `known` - какой текст сервер держит под
-    /// этим путём и версией; `Break` - версия другая, замечания к ней не нужны.
+    /// Разбирает уведомление; `None` - редактору оно не нужно. `document_revision` говорит, какой
+    /// текст открыт у сервера под этим путём; `Break` - версия уже другая, и замечания к ней не
+    /// нужны.
     pub fn from_notification(
         message: &mut Value,
-        known: impl FnOnce(&Path, Option<i32>) -> ControlFlow<(), Option<u64>>,
+        document_revision: impl FnOnce(&Path, Option<i32>) -> ControlFlow<(), Option<u64>>,
     ) -> Option<ServerEvent> {
-        if let Some((kind, done)) = lsp::progress(message) {
+        if let Some((kind, percent)) = lsp::progress(message) {
             return Some(ServerEvent::Progress(
                 kind,
                 lsp::progress_token(message),
-                done,
+                percent,
             ));
         }
         if message.get("method")? != PublishDiagnostics::METHOD {
@@ -209,7 +206,7 @@ impl ServerEvent {
             .inspect_err(|error| log!("замечания не по протоколу: {error}"))
             .ok()?;
         let path = lsp::path(params.uri.as_str())?;
-        let ControlFlow::Continue(revision) = known(&path, params.version) else {
+        let ControlFlow::Continue(revision) = document_revision(&path, params.version) else {
             return None;
         };
         let problems = problems(params.diagnostics);

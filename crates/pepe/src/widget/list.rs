@@ -1,4 +1,5 @@
-//! Список с выбором: шаг клавишей, прокрутка за выбором и колесом, строка под указателем.
+//! Список с выбранной строкой: шаги клавишами, прокрутка к выбранной и колесом, строка под
+//! указателем.
 
 use std::time::Instant;
 
@@ -11,15 +12,15 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::scroll::{MoveAnimation, Scroll, ScrollRange};
 
-/// Строки списка и окно, в которое они видны.
+/// Строки списка и сколько из них видно.
 #[derive(Clone, Copy, Debug)]
 pub enum Rows<'a> {
-    /// Одной высоты: сколько всего и сколько видно сразу. Место меряется в строках.
+    /// Строки одной высоты: сколько их всего и сколько видно сразу. Место измеряется в строках.
     Even { count: usize, page: usize },
-    /// То же, а видно сразу нецелое число: нижняя строка обрезана.
+    /// То же, но видно нецелое число строк: нижняя обрезана.
     PartialLast { count: usize, page: f64 },
-    /// Разной высоты: верх и низ каждой, высота окна и наибольшее место - в точках экрана;
-    /// `page` - на сколько строк шагает страница.
+    /// Строки разной высоты: верх и низ каждой, высота окна и наибольшее место - в пикселях.
+    /// `page` - на сколько строк переходит страница.
     Uneven {
         edges: &'a [(f64, f64)],
         page: usize,
@@ -37,16 +38,14 @@ impl Rows<'_> {
         }
     }
 
-    /// Наибольшее место.
     fn max_top(&self) -> f64 {
         match *self {
             Rows::Even { count, page } => count.saturating_sub(page) as f64,
             Rows::PartialLast { count, page } => (count as f64 - page).max(0.0),
-            Rows::Uneven { max_top: last, .. } => last,
+            Rows::Uneven { max_top, .. } => max_top,
         }
     }
 
-    /// Верх и низ строки и высота окна.
     fn row_span(&self, row: usize) -> ((f64, f64), f64) {
         match *self {
             Rows::Even { page, .. } => ((row as f64, row as f64 + 1.0), page.max(1) as f64),
@@ -56,72 +55,84 @@ impl Rows<'_> {
     }
 }
 
-/// Шаг клавиши `act` по строкам `rows` от строки `from`: на строку, страницу, к краю; `None` - не
-/// шаг. Края берёт список, у которого нет строки ввода (`ends`); строки `skip` переступаются.
+/// На какую строку переходит выбор от `start_row` по действию `action`: соседнюю, через страницу
+/// или крайнюю; `None` - действие не о списке. Переход к краям работает, только если
+/// `accepts_ends`: в списке со строкой ввода эти клавиши двигают курсор в ней. Строки, для которых
+/// `is_skipped`, пропускаются.
 pub fn step(
-    act: KeyAction,
-    from: usize,
+    action: KeyAction,
+    start_row: usize,
     rows: Rows,
-    ends: bool,
-    skip: impl Fn(usize) -> bool,
+    accepts_ends: bool,
+    is_skipped: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    next_selected(Some(act), from, rows.counts(), ends, skip)
+    next_selected(
+        Some(action),
+        start_row,
+        rows.counts(),
+        accepts_ends,
+        is_skipped,
+    )
 }
 
-/// Что из строк видно: место и прокрутка. Выбор - у владельца.
+/// Место и прокрутка строк. Какая строка выбрана, знает владелец.
 #[derive(Debug, Default)]
 pub struct ListScroll {
-    /// Место: верх видимого.
+    /// Верх видимой части.
     position: f64,
     scroll: Scroll,
 }
 
 impl ListScroll {
-    fn span(&self, rows: Rows) -> ScrollRange {
+    fn range(&self, rows: Rows) -> ScrollRange {
         ScrollRange {
             position: self.position,
             max: rows.max_top(),
         }
     }
 
-    /// Строка `row` видна, плавная прокрутка прервана.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
-        let (edges, view) = rows.row_span(row);
+        let (edges, viewport_height) = rows.row_span(row);
         self.position += self
             .scroll
-            .scroll_into_view(edges, view, self.position, now);
+            .scroll_into_view(edges, viewport_height, self.position, now);
         self.position = self.position.min(rows.max_top());
     }
 
-    /// То же, а невидимая встаёт на долю `lead` высоты от верха, а не у ближнего края.
-    pub fn show_below(&mut self, row: usize, lead: f64, rows: Rows, now: Instant) {
+    /// Показывает строку `row`. Если её не было видно, она встаёт не у ближнего края, а на доле
+    /// `top_share` высоты от верха.
+    pub fn show_below(&mut self, row: usize, top_share: f64, rows: Rows, now: Instant) {
         self.stop_animation(now);
-        let ((from, to), view) = rows.row_span(row);
-        if from < self.position || to > self.position + view {
-            self.scroll_by(from - (view * lead).floor() - self.position, rows, now);
+        let ((row_top, row_bottom), viewport_height) = rows.row_span(row);
+        if row_top < self.position || row_bottom > self.position + viewport_height {
+            self.scroll_by(
+                row_top - (viewport_height * top_share).floor() - self.position,
+                rows,
+                now,
+            );
         }
     }
 
-    /// Сдвиг на `path` сразу, плавная прокрутка прервана.
-    pub fn scroll_by(&mut self, path: f64, rows: Rows, now: Instant) {
-        let to = self.scroll.drawn(self.position, now) + path;
+    /// Сдвигает строки на `distance` сразу и прерывает плавную прокрутку.
+    pub fn scroll_by(&mut self, distance: f64, rows: Rows, now: Instant) {
+        let target = self.scroll.drawn(self.position, now) + distance;
         self.stop_animation(now);
-        self.position = to.clamp(0.0, rows.max_top());
+        self.position = target.clamp(0.0, rows.max_top());
     }
 
-    /// Шаг клавишей на `lines` строк: с плавной прокруткой, как щелчок колеса.
+    /// Плавно прокручивает на `lines` строк, как щелчок колеса.
     pub fn scroll_smoothly(&mut self, lines: f64, rows: Rows, now: Instant) {
         self.position += self
             .scroll
-            .wheel(WheelInput::Notch(lines), self.span(rows), now);
+            .wheel(WheelInput::Notch(lines), self.range(rows), now);
     }
 
-    /// Плавная прокрутка прервана на нарисованном.
+    /// Останавливает плавную прокрутку там, где она нарисована.
     pub fn stop_animation(&mut self, now: Instant) {
         self.position += self.scroll.stop(self.position, now);
     }
 
-    /// Колесо или тачпад; `line` - высота строки кода, в которой меряется их путь.
+    /// Колесо или тачпад; `line` - высота строки кода: в таких строках измеряется их движение.
     pub fn wheel(
         &mut self,
         (delta, phase): (MouseScrollDelta, TouchPhase),
@@ -133,10 +144,10 @@ impl ListScroll {
             Rows::Even { .. } | Rows::PartialLast { .. } => wheel_of(delta, phase, line),
             Rows::Uneven { .. } => wheel_of(delta, phase, line).times(line),
         };
-        self.position += self.scroll.wheel(wheel, self.span(rows), now);
+        self.position += self.scroll.wheel(wheel, self.range(rows), now);
     }
 
-    /// Место, в котором строки встанут.
+    /// Место, где строки остановятся.
     pub fn top(&self) -> f64 {
         self.position
     }
@@ -150,36 +161,39 @@ impl ListScroll {
         self.scroll.drawn(self.position, now)
     }
 
-    /// До какого времени строки движутся и кадр нужен каждый; стоят - `None`.
+    /// До какого времени идёт прокрутка и нужен каждый кадр; `None` - строки стоят.
     pub fn animation_end(&self, now: Instant) -> Option<Instant> {
-        let glide = self.animation().map(|glide| glide.end());
+        let end = self.animation().map(|animation| animation.end());
 
-        glide.filter(|&end| now < end)
+        end.filter(|&end| now < end)
     }
 
-    /// Видимые строки одной высоты `row` в полосе высотой `height`: номер и верх от её верха.
+    /// Видимые строки высотой `row_height` в области высотой `height`: номер и верх относительно
+    /// верха области.
     pub fn visible(
         &self,
-        (row, height): (usize, usize),
+        (row_height, height): (usize, usize),
         count: usize,
         now: Instant,
     ) -> impl Iterator<Item = (usize, i32)> + use<> {
-        visible_rows(self.drawn_top(now), row, height, count)
+        visible_rows(self.drawn_top(now), row_height, height, count)
     }
 
-    /// Строка под точкой на высоте `y` полосы - та, что там нарисована.
+    /// Строка, которая нарисована на высоте `y` области.
     pub fn row_at(
         &self,
         y: f64,
-        (row, height): (usize, usize),
+        (row_height, height): (usize, usize),
         count: usize,
         now: Instant,
     ) -> Option<usize> {
-        let mut rows = self.visible((row, height), count, now);
-        let inside = (0.0..height as f64).contains(&y);
-        let hit = |top: i32| (f64::from(top)..f64::from(top) + row as f64).contains(&y);
+        let mut rows = self.visible((row_height, height), count, now);
+        let is_inside = (0.0..height as f64).contains(&y);
+        let is_on_row =
+            |top: i32| (f64::from(top)..f64::from(top) + row_height as f64).contains(&y);
 
-        rows.find(|&(_, top)| inside && hit(top)).map(|(at, _)| at)
+        rows.find(|&(_, top)| is_inside && is_on_row(top))
+            .map(|(index, _)| index)
     }
 }
 
@@ -191,7 +205,7 @@ pub struct List {
 }
 
 impl List {
-    /// Список с начала, выбрана строка `selected`.
+    /// Список, прокрученный к началу, с выбранной строкой `selected`.
     pub fn new(selected: usize) -> Self {
         List {
             selected,
@@ -203,35 +217,34 @@ impl List {
         self.selected
     }
 
-    /// Куда действие `act` ведёт выбор: `step` от выбранной.
+    /// То же, что функция `step`, от выбранной строки.
     pub fn step(
         &self,
-        act: KeyAction,
+        action: KeyAction,
         rows: Rows,
-        ends: bool,
-        skip: impl Fn(usize) -> bool,
+        accepts_ends: bool,
+        is_skipped: impl Fn(usize) -> bool,
     ) -> Option<usize> {
-        step(act, self.selected, rows, ends, skip)
+        step(action, self.selected, rows, accepts_ends, is_skipped)
     }
 
-    /// Выбрана строка `row`, за последней - последняя; она видна, плавная прокрутка прервана.
+    /// Выбирает строку `row` или последнюю, если такой нет, и показывает её.
     pub fn select(&mut self, row: usize, rows: Rows, now: Instant) {
         self.selected = row.min(rows.counts().0.saturating_sub(1));
         self.show(self.selected, rows, now);
     }
 
-    /// Выбрана строка `row`, список стоит: по ней щёлкнули, или её место среди нарисованных -
-    /// другое (найденное под именем файла), и его показывает `show`.
+    /// Выбирает строку `row` и не прокручивает список. Так делают, когда по строке щёлкнули или
+    /// когда её номер отличается от номера нарисованной строки (найденное под именами файлов);
+    /// нарисованную тогда показывает `show`.
     pub fn select_without_scroll(&mut self, row: usize) {
         self.selected = row;
     }
 
-    /// Строка `row` видна, плавная прокрутка прервана.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
         self.scroll.show(row, rows, now);
     }
 
-    /// `ListScroll::wheel`.
     pub fn wheel(
         &mut self,
         wheel: (MouseScrollDelta, TouchPhase),
@@ -242,7 +255,7 @@ impl List {
         self.scroll.wheel(wheel, line, rows, now);
     }
 
-    /// Место, в котором список встанет.
+    /// Место, где список остановится.
     pub fn top(&self) -> f64 {
         self.scroll.top()
     }
@@ -252,12 +265,11 @@ impl List {
         self.scroll.drawn_top(now)
     }
 
-    /// До какого времени список движется и кадр нужен каждый; стоит - `None`.
+    /// До какого времени идёт прокрутка и нужен каждый кадр; `None` - список стоит.
     pub fn animation_end(&self, now: Instant) -> Option<Instant> {
         self.scroll.animation_end(now)
     }
 
-    /// `ListScroll::visible`.
     pub fn visible(
         &self,
         size: (usize, usize),
@@ -267,7 +279,6 @@ impl List {
         self.scroll.visible(size, count, now)
     }
 
-    /// `ListScroll::row_at`.
     pub fn row_at(
         &self,
         y: f64,
@@ -298,14 +309,14 @@ mod tests {
         (MouseScrollDelta::LineDelta(0.0, -lines), TouchPhase::Moved)
     }
 
-    fn fingers(path: f64) -> (MouseScrollDelta, TouchPhase) {
-        let by = PhysicalPosition::new(0.0, -path);
+    fn fingers(distance: f64) -> (MouseScrollDelta, TouchPhase) {
+        let delta = PhysicalPosition::new(0.0, -distance);
 
-        (MouseScrollDelta::PixelDelta(by), TouchPhase::Moved)
+        (MouseScrollDelta::PixelDelta(delta), TouchPhase::Moved)
     }
 
-    fn walk(list: &mut List, act: KeyAction, rows: Rows, now: Instant) {
-        let row = list.step(act, rows, true, |_| false).unwrap();
+    fn walk(list: &mut List, action: KeyAction, rows: Rows, now: Instant) {
+        let row = list.step(action, rows, true, |_| false).unwrap();
         list.select(row, rows, now);
     }
 
@@ -319,7 +330,8 @@ mod tests {
         walk(&mut list, KeyAction::ListDown, ROWS, now);
         walk(&mut list, KeyAction::ListUp, ROWS, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (38, 30.0));
-        // Края строки ввода - не списка, заголовки переступаются, остальное - не о списке.
+        // Без `accepts_ends` края не берутся, заголовки пропускаются, а чужое действие ничего не
+        // меняет.
         assert_eq!(
             list.step(KeyAction::ListFirst, ROWS, false, |_| false),
             None
@@ -350,17 +362,17 @@ mod tests {
         list.wheel(fingers(10.0), LINE, ROWS, end);
         assert_eq!(list.drawn_top(end), 6.75, "путь пальцев - в строках кода");
         list.wheel(click(100.0), LINE, ROWS, end);
-        let late = end + Duration::from_secs(9);
-        assert_eq!(list.drawn_top(late), 30.0);
-        walk(&mut list, KeyAction::ListDown, ROWS, late);
-        assert_eq!((list.selected(), list.drawn_top(late)), (1, 1.0));
+        let later = end + Duration::from_secs(9);
+        assert_eq!(list.drawn_top(later), 30.0);
+        walk(&mut list, KeyAction::ListDown, ROWS, later);
+        assert_eq!((list.selected(), list.drawn_top(later)), (1, 1.0));
     }
 
-    /// Найденное под именами файлов: шагают по найденному, показывают нарисованную строку.
+    /// Найденное под именами файлов: выбор ходит по найденному, а показывается нарисованная строка.
     #[test]
     fn choice_may_stand_at_another_row_than_it_is_drawn() {
         let (now, mut list) = (Instant::now(), List::default());
-        let (found, drawn) = (
+        let (found_rows, drawn_rows) = (
             Rows::Even {
                 count: 30,
                 page: 10,
@@ -368,11 +380,11 @@ mod tests {
             ROWS,
         );
         let selected = list
-            .step(KeyAction::ListPageDown, found, false, |_| false)
+            .step(KeyAction::ListPageDown, found_rows, false, |_| false)
             .unwrap();
         list.select_without_scroll(selected);
         assert_eq!((list.selected(), list.drawn_top(now)), (10, 0.0));
-        list.show(selected + 3, drawn, now);
+        list.show(selected + 3, drawn_rows, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (10, 4.0));
     }
 
@@ -398,13 +410,13 @@ mod tests {
     fn row_under_the_point_is_the_drawn_one() {
         let (now, mut list) = (Instant::now(), List::default());
         list.wheel(fingers(10.0), LINE, ROWS, now);
-        let under = |y| list.row_at(y, (24, 240), 40, now);
+        let row_at = |y| list.row_at(y, (24, 240), 40, now);
         assert_eq!(
-            (under(0.0), under(5.9), under(6.0)),
+            (row_at(0.0), row_at(5.9), row_at(6.0)),
             (Some(0), Some(0), Some(1))
         );
         assert_eq!(
-            (under(239.0), under(240.0), under(-1.0)),
+            (row_at(239.0), row_at(240.0), row_at(-1.0)),
             (Some(10), None, None)
         );
         assert_eq!(list.row_at(30.0, (24, 240), 1, now), None);

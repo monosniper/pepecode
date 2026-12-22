@@ -72,8 +72,13 @@
 
 # viewers.19.11 Shift+0 у вида - масштаб, а не набор тексту
 @ exec/input/keys.rs
--                    None => reading(own().filter(|act| !text(act) && !stray(act))),
-+                    None => reading(own().filter(|act| !text(act) && (stray(act) || !stray(act)))),
+-                    None => to_meaning(
+-                        context_action()
+-                            .filter(|action| !is_text_action(action) && !has_extra(action)),
+-                    ),
++                    None => to_meaning(context_action().filter(|action| {
++                        !is_text_action(action) && (has_extra(action) || !has_extra(action))
++                    })),
 
 # viewers.19.12 полоса над видом встаёт на место текста, а не на отступ страницы панели
 @ viewers/paint.rs

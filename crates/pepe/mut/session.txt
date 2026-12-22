@@ -211,8 +211,8 @@
 
 # session.23.44 забывание после записи стирает и аварийную копию, записанную при сбое позже
 @ system/store.rs
--        rescue_files::forget_same(&recovery(state, root), files);
-+        let dir = recovery(state, root);
+-        rescue_files::forget_same(&recovery_dir(state, root), files);
++        let dir = recovery_dir(state, root);
 +        let written = rescue_files::read(&dir);
 +        let same_path = |it: &RescuedFile| files.iter().any(|file| file.path == it.path);
 +        let written: Vec<_> = written.into_iter().filter(same_path).collect();

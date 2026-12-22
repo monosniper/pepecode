@@ -1,12 +1,11 @@
-//! Буфер обмена: запись и чтение по порядку просьб, метка строк, скопированных без выделения.
+//! Буфер обмена: запись, чтение и память о том, что скопированы целые строки.
 
 use pepe_lib::infra::clipboard::{Clipboard, ClipboardHandle};
 
-/// Текст буфера обмена.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipboardText {
     pub text: String,
-    /// Строки курсоров, скопированные без выделения: вставляются целыми строками.
+    /// Скопировано без выделения, целыми строками: так же и вставляется.
     pub whole_lines: bool,
 }
 
@@ -19,42 +18,35 @@ impl From<String> for ClipboardText {
     }
 }
 
-/// Итог чтения: `None` - вставлять нечего, отказ - словами системы.
+/// Итог чтения; `None` - вставлять нечего, ошибка - текст отказа системы.
 pub type ClipboardRead = Result<Option<ClipboardText>, String>;
-/// Ожидание ответа на просьбу прочитать буфер; на любом потоке.
+/// Ждёт ответа на просьбу прочитать буфер. Вызывать можно на любом потоке.
 pub type ClipboardReadFn = Box<dyn FnOnce() -> ClipboardRead + Send>;
 
 #[derive(Default)]
 pub(crate) struct SystemClipboard {
     clipboard: Clipboard,
-    /// Последние скопированные строки: то же в буфере - значит, в нём они.
-    lines: Option<String>,
+    /// Последнее, что скопировано целыми строками. Если в буфере тот же текст, значит, это оно и
+    /// есть.
+    copied_lines: Option<String>,
 }
 
 impl SystemClipboard {
-    pub(crate) fn copy(
-        &mut self,
-        ClipboardText {
-            text,
-            whole_lines: lines,
-        }: ClipboardText,
-    ) {
-        self.lines = lines.then(|| text.clone());
+    pub(crate) fn copy(&mut self, ClipboardText { text, whole_lines }: ClipboardText) {
+        self.copied_lines = whole_lines.then(|| text.clone());
         self.clipboard.copy(text);
     }
 
-    /// Просьба прочитать встаёт за прежними записями сразу, следующие записи её не обгонят.
+    /// Просит прочитать буфер. Просьба встаёт в очередь сразу за прежними записями, и следующие
+    /// записи её не обгонят.
     pub(crate) fn paste(&self) -> ClipboardReadFn {
-        let (reader, known) = (self.clipboard.reader(), self.lines.clone());
+        let (reader, copied_lines) = (self.clipboard.reader(), self.copied_lines.clone());
 
         Box::new(move || {
             let text = reader.read()?;
-            let lines = text.is_some() && text == known;
+            let whole_lines = text.is_some() && text == copied_lines;
 
-            Ok(text.map(|text| ClipboardText {
-                text,
-                whole_lines: lines,
-            }))
+            Ok(text.map(|text| ClipboardText { text, whole_lines }))
         })
     }
 
@@ -62,7 +54,7 @@ impl SystemClipboard {
         self.clipboard.link()
     }
 
-    /// Другая программа положила в буфер `text`.
+    /// Изображает, что другая программа положила в буфер `text`.
     #[cfg(test)]
     pub(crate) fn set_from_outside(&mut self, text: &str) {
         self.clipboard.copy(text.to_owned());

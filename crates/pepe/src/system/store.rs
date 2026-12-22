@@ -1,4 +1,4 @@
-//! Файлы: отметка, чтение, запись, аварийные копии.
+//! Файлы: отметка, чтение и запись, аварийные копии и каталог состояния.
 
 use std::{
     fs, io,
@@ -18,7 +18,7 @@ use pepe_lib::{
 
 use super::FileStamp;
 
-/// Файла нет: нет его самого или каталога на пути к нему.
+/// Значит ли ошибка, что файла нет: нет его самого или каталога на пути к нему.
 fn is_not_found(error: &io::Error) -> bool {
     use io::ErrorKind::{NotADirectory, NotFound};
 
@@ -33,18 +33,17 @@ pub(super) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
     }
 }
 
-pub(super) fn read(path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
+pub(super) fn read(path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
     let stamp = stamp(path)?.ok_or(io::ErrorKind::NotFound)?;
 
-    Ok((ContentKind::read(path, wanted)?, stamp))
+    Ok((ContentKind::read(path, encoding)?, stamp))
 }
 
 /// Имя каталога восстановления окна без проекта: у сеансов проектов имя начинается с `%`.
 const NO_PROJECT_DIR: &str = "no-project";
 
-/// Каталог восстановления проекта `root` в каталоге состояния `state`; пустой корень - окно
-/// без проекта.
-fn recovery(state: &Path, root: &Path) -> PathBuf {
+/// Каталог восстановления проекта `root`; пустой корень - окно без проекта.
+fn recovery_dir(state: &Path, root: &Path) -> PathBuf {
     let name = match root.as_os_str().is_empty() {
         true => NO_PROJECT_DIR.into(),
         false => session_name(root),
@@ -54,70 +53,69 @@ fn recovery(state: &Path, root: &Path) -> PathBuf {
 }
 
 pub(crate) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
-    let saved = match state {
-        Some(state) => rescue_files::write(&recovery(state, root), text.path(), &text.text()),
+    let result = match state {
+        Some(state) => rescue_files::write(&recovery_dir(state, root), text.path(), &text.text()),
         None => Err(io::ErrorKind::NotFound.into()),
     };
-    match saved {
+    match result {
         Ok(()) => log!("спасён {}", text.path().display()),
         Err(error) => log!("не спасён {}: {error}", text.path().display()),
     }
 }
 
-/// Аварийные копии проекта `root`.
 pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> Vec<RescuedFile> {
-    state.map_or_else(Vec::new, |state| rescue_files::read(&recovery(state, root)))
+    state.map_or_else(Vec::new, |state| {
+        rescue_files::read(&recovery_dir(state, root))
+    })
 }
 
-/// Аварийные копии проекта `root` файлов `files` убраны, если они те же.
+/// Удаляет аварийные копии `files` проекта `root`, если они не изменились.
 pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[RescuedFile]) {
     if let Some(state) = state {
-        rescue_files::forget_same(&recovery(state, root), files);
+        rescue_files::forget_same(&recovery_dir(state, root), files);
     }
 }
 
-/// Файл каталога состояния `name`.
 pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
     read_regular(&state?.join(name), MAX_STATE_FILE_SIZE).ok()
 }
 
-/// Файлы каталога состояния - заменой, каталоги на пути создаются; отказ - в журнал.
+/// Заменяет файлы каталога состояния и создаёт каталоги на пути к ним; об ошибке сообщает журналу.
 pub(crate) fn write_state(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
     let Some(state) = state else {
         return;
     };
     for (name, text) in files {
         let file = state.join(name);
-        let written = file
+        let result = file
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| save::replace(&file, |writer| writer.write_all(text)));
-        if let Err(error) = written {
+        if let Err(error) = result {
             log!("не записан {}: {error}", file.display());
         }
     }
 }
 
-/// Окно, каким его закрыли: развёрнутое или размер.
+/// Каким закрыли окно: развёрнутым или с размером.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SavedWindow {
     Maximized,
     Size(u32, u32),
 }
 
-/// Окно из файла `window` каталога состояния.
 pub(crate) fn saved_window(state: Option<&Path>) -> Option<SavedWindow> {
-    let kept = read_state(state, Path::new(WINDOW))?;
-    let kept = String::from_utf8_lossy(&kept);
-    if kept.trim() == "maximized" {
+    let saved = read_state(state, Path::new(WINDOW))?;
+    let saved = String::from_utf8_lossy(&saved);
+    if saved.trim() == "maximized" {
         return Some(SavedWindow::Maximized);
     }
-    let (width, height) = kept.trim().split_once(' ')?;
+    let (width, height) = saved.trim().split_once(' ')?;
 
     Some(SavedWindow::Size(width.parse().ok()?, height.parse().ok()?))
 }
 
-/// Файл окна в каталоге состояния.
+/// Имя файла, в котором хранится размер окна.
 pub(crate) const WINDOW: &str = "window";
 
 #[cfg(test)]
@@ -138,10 +136,10 @@ mod tests {
         fs::create_dir(&closed).unwrap();
         fs::write(closed.join("a"), "").unwrap();
         set_mode(&closed, 0).unwrap();
-        let unknown = (stamp(&closed.join("a")), stamp(&closed.join("b")));
+        let stamps = (stamp(&closed.join("a")), stamp(&closed.join("b")));
         set_mode(&closed, 0o700).unwrap();
-        for unknown in [unknown.0, unknown.1] {
-            let error = unknown.unwrap_err();
+        for stamp in [stamps.0, stamps.1] {
+            let error = stamp.unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         }
     }

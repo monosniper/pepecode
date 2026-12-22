@@ -1,4 +1,4 @@
-//! Настоящая система: часы, диск, слежка и процессы этой машины.
+//! Настоящая реализация `System`: часы, диск, слежка за ним и процессы этой машины.
 
 use std::{
     env,
@@ -48,12 +48,11 @@ use super::{
 };
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
-/// Грамматики общие у процесса, как библиотеки, из которых они загружены: каждая готовится один
-/// раз за запуск, а не у каждой системы.
+/// Грамматики одни на весь процесс, как и библиотеки, из которых они загружены: иначе каждая
+/// система готовила бы их заново.
 static GRAMMAR_POOL: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
 
 pub struct RealSystem {
-    /// Каталог состояния.
     state: Option<PathBuf>,
     watcher: FolderWatcher,
     servers: ServerProcesses,
@@ -72,7 +71,7 @@ impl RealSystem {
         }
     }
 
-    /// Ядро потеряло часть событий слежки.
+    /// Изображает потерю событий слежки ядром.
     #[cfg(test)]
     pub(super) fn report_lost_events(&self) {
         self.watcher.report_lost_events();
@@ -84,17 +83,16 @@ impl RealSystem {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Буфер обмена для окна: дисплей и остановка.
+    /// Доступ окна к буферу обмена: подключить дисплей и остановить.
     pub(super) fn clipboard(&self) -> ClipboardHandle {
         self.lock_clipboard().link()
     }
 
-    /// Окно, каким его закрыли.
     pub(super) fn saved_window(&self) -> Option<store::SavedWindow> {
         store::saved_window(self.state.as_deref())
     }
 
-    /// Окно закрыто: процессы редактора не переживают.
+    /// Окно закрыто: останавливает процессы редактора.
     pub fn close(&self) {
         self.servers.close();
         self.chats.close();
@@ -124,8 +122,8 @@ impl System for RealSystem {
         store::stamp(path)
     }
 
-    fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
-        store::read(path, wanted)
+    fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
+        store::read(path, encoding)
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
@@ -180,48 +178,56 @@ impl System for RealSystem {
         platform::choose_folder()
     }
 
-    fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String> {
-        GRAMMAR_POOL.parse(request, installed)
+    fn highlight(
+        &self,
+        request: &HighlightRequest,
+        install_number: u64,
+    ) -> Result<ParseResult, String> {
+        GRAMMAR_POOL.parse(request, install_number)
     }
 
-    fn copy(&self, clip: ClipboardText) {
-        self.lock_clipboard().copy(clip);
+    fn copy(&self, text: ClipboardText) {
+        self.lock_clipboard().copy(text);
     }
 
     fn paste(&self) -> ClipboardReadFn {
         self.lock_clipboard().paste()
     }
 
-    fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
-        project_files(root, &|| !still())
+    fn list_project_files(
+        &self,
+        root: &Path,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Vec<PathBuf>, bool) {
+        project_files(root, &|| !is_needed())
     }
 
     fn search_project(
         &self,
-        grep: &ProjectQuery,
-        still: &(dyn Fn() -> bool + Sync),
+        query: &ProjectQuery,
+        is_needed: &(dyn Fn() -> bool + Sync),
     ) -> ProjectMatches {
-        project::search_project(grep, still)
+        project::search_project(query, is_needed)
     }
 
-    fn has_matches(&self, path: &Path, swap: &Replacement) -> bool {
-        project::has_matches(path, swap)
+    fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool {
+        project::has_matches(path, replacement)
     }
 
-    fn replace_in_file(&self, path: &Path, swap: &Replacement) -> Result<usize, String> {
-        project::replace_in_file(path, swap, || {})
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String> {
+        project::replace_in_file(path, replacement, || {})
     }
 
-    fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
-        self.watcher.watch(root, feed);
+    fn watch(&self, root: PathBuf, sender: SubscriptionSender<WatchEvent>) {
+        self.watcher.watch(root, sender);
     }
 
-    fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
-        self.servers.start_server(start, feed);
+    fn start_server(&self, start: ServerStart, sender: SubscriptionSender<ServerEvent>) {
+        self.servers.start_server(start, sender);
     }
 
-    fn notify_server(&self, server: SubscriptionId, note: DocumentNotice) {
-        self.servers.notify_server(server, note);
+    fn notify_server(&self, server: SubscriptionId, notice: DocumentNotice) {
+        self.servers.notify_server(server, notice);
     }
 
     fn ask_server(
@@ -229,9 +235,9 @@ impl System for RealSystem {
         server: SubscriptionId,
         method: &'static str,
         params: Value,
-        answer: PendingReply<Result<Value, String>>,
+        reply: PendingReply<Result<Value, String>>,
     ) {
-        self.servers.ask(server, (method, params), answer);
+        self.servers.ask(server, (method, params), reply);
     }
 
     fn cancel_request(&self, server: SubscriptionId, request: RequestId) {
@@ -242,8 +248,8 @@ impl System for RealSystem {
         chat_processes::create_transcript(home, title)
     }
 
-    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
-        self.chats.start_chat(start, feed);
+    fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>) {
+        self.chats.start_chat(start, sender);
     }
 
     fn send_to_chat(&self, chat: SubscriptionId, text: &str) {
@@ -265,10 +271,17 @@ impl System for RealSystem {
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
-        let style = |name: &str| process::tool(name, &home);
-        let has = |path: &Path| path.is_file();
+        let find_program = |name: &str| process::tool(name, &home);
+        let is_file = |path: &Path| path.is_file();
 
-        environment::check_environment(claude, servers, style, has, grammars::available, &data)
+        environment::check_environment(
+            claude,
+            servers,
+            find_program,
+            is_file,
+            grammars::available,
+            &data,
+        )
     }
 
     fn install(&self, missing: Installable) -> InstallResult {
@@ -293,9 +306,9 @@ impl System for RealSystem {
 
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
         let target = archive::target(path);
-        let done = archive::extract(path, format, &target).map(|()| target);
+        let result = archive::extract(path, format, &target).map(|()| target);
 
-        (done, archive::target_name(path))
+        (result, archive::target_name(path))
     }
 
     fn open_externally(&self, path: &Path) -> Result<(), String> {
@@ -308,27 +321,27 @@ impl System for RealSystem {
 
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
         let run = |arguments: &[&str]| git::run_for_user(root, arguments, GIT_NETWORK_TIMEOUT);
-        let tracked = format!("origin/{name}");
-        let done = match remote {
+        let remote_branch = format!("origin/{name}");
+        let result = match remote {
             true => {
                 let reference = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
 
                 run(&["fetch", "--no-tags", "origin", &reference])
-                    .and_then(|_| run(&["checkout", "-b", name, "--track", &tracked]))
+                    .and_then(|_| run(&["checkout", "-b", name, "--track", &remote_branch]))
             }
             false => run(&["checkout", name]),
         };
 
-        done.map(drop)
+        result.map(drop)
     }
 
     fn prepare_review(
         &self,
         root: Option<&Path>,
         target: &ReviewTarget,
-        step: &dyn Fn(usize),
+        report_step: &dyn Fn(usize),
     ) -> PreparedReview {
-        branch_review::prepare(root, target, step)
+        branch_review::prepare(root, target, report_step)
     }
 
     fn open_window(
@@ -337,17 +350,18 @@ impl System for RealSystem {
         base: Option<&str>,
         label: Option<&str>,
     ) -> Result<(), String> {
-        // Команда - из запуска этого окна: путь к своему файлу пропадает после пересборки.
+        // Берём команду, которой запущено это окно: путь к собственному файлу после пересборки уже
+        // не действует.
         let command = env::args_os().next().unwrap_or_default();
-        // Подпись - третьим аргументом: без ревизии она встала бы на её место.
+        // Подпись - третий аргумент. Без ревизии она заняла бы её место.
         let label = label.filter(|_| base.is_some());
-        let run = Command::new(command)
+        let window = Command::new(command)
             .arg(root)
             .args(base)
             .args(label)
             .spawn();
 
-        match run.and_then(|mut window| window.wait()) {
+        match window.and_then(|mut window| window.wait()) {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => Err(Phrase::SecondWindowFailed(&status).to_string()),
             Err(error) => Err(Phrase::WindowNotOpened(&error).to_string()),

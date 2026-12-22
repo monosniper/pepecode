@@ -2,8 +2,8 @@
 
 # highlighting.5.01 очередь разбора: старое первым
 @ exec/work/works.rs
--            true => waiting.push_front(item),
-+            true => waiting.push_back(item),
+-            true => waiting.push_front(work),
++            true => waiting.push_back(work),
 
 # highlighting.5.02 показанная вкладка не поднимает свой разбор
 @ highlighting/mod.rs
@@ -31,13 +31,14 @@
 
 # highlighting.5.07 начатый разбор отменён новым вопросом
 @ exec/work/works.rs
--            let going = |it: &Request| it.is_running && it.queue == queue && queue.newest_first();
-+            let going = |it: &Request| it.is_running && it.queue == queue && false;
+-            let is_already_running =
+-                |it: &Request| it.is_running && it.queue == queue && queue.is_newest_first();
++            let is_already_running = |it: &Request| it.is_running && it.queue == queue && false;
 
 # highlighting.5.08 два разбора одного текста сразу
 @ exec/work/works.rs
--            .any(|it| it.is_running && place(it) == place(request))
-+            .any(|it| it.is_running && false && place(it) == place(request))
+-            .any(|other| other.is_running && slot_key(other) == slot_key(request))
++            .any(|other| other.is_running && false && slot_key(other) == slot_key(request))
 
 # highlighting.5.09 пула нет
 @ exec/work.rs
@@ -99,8 +100,8 @@
 
 # highlighting.5.21 сохранённые цвета кусков работе не видны
 @ exec/work.rs
--            ([known.clone(), known], Box::new(remember))
-+            ([known, None], Box::new(remember))
+-            ([cached.clone(), cached], Box::new(store))
++            ([cached, None], Box::new(store))
 
 # highlighting.5.22 цвета кусков без поставленных грамматик
 @ highlighting/mod.rs
@@ -120,12 +121,12 @@
 
 # highlighting.5.25 набор грамматик прежней установки в ходу
 @ system/grammar_pool.rs
--            if ready.installed < installed {
-+            if ready.installed < installed && false {
+-            if state.install_number < install_number {
++            if state.install_number < install_number && false {
 
 # highlighting.5.26 набор грамматик не возвращён
 @ system/grammar_pool.rs
--            ready.free.push(grammars);
+-            state.free.push(grammars);
 +            drop(grammars);
 
 # highlighting.5.27 свернуть - ехать к курсору

@@ -1,4 +1,4 @@
-//! Контекст доставки `Cx`: чтение опубликованного, сообщения, ввод, работы, вопросы службам.
+//! Методы `Cx`: чтение опубликованного, сообщения, управление вводом, работы и вопросы службам.
 
 use super::*;
 
@@ -16,8 +16,8 @@ impl<'a, C: Component> Cx<'a, C> {
         }
     }
 
-    pub(in crate::exec) fn touch(&mut self, key: ViewId) {
-        self.effects.touched_views.insert(key);
+    pub(in crate::exec) fn touch(&mut self, view_id: ViewId) {
+        self.effects.touched_views.insert(view_id);
     }
 
     pub fn views(&self) -> ViewReader<'a> {
@@ -51,26 +51,30 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::Event(event.into()));
     }
 
-    /// Фокус - области `area`; у строки, которая его взяла, просьба его не отнимает.
+    /// Переводит фокус в область `area`. Если фокус взяла строка ввода, он остаётся у неё, а в
+    /// `area` вернётся, когда она закроется.
     pub fn focus(&mut self, area: AreaKey) {
         panic_injection::checkpoint();
-        let pointer = false;
-        self.effects.steps.push(Step::Focus { area, pointer });
+        let from_pointer = false;
+        self.effects.steps.push(Step::Focus { area, from_pointer });
     }
 
-    /// Действие - области `at` или её предку, затем обработчику по умолчанию.
-    pub fn act(&mut self, act: Action, spot: HitSpot, at: AreaKey) {
+    /// Отдаёт действие области `area` или её предку, а если никто из них его не берёт - обработчику
+    /// по умолчанию.
+    pub fn act(&mut self, action: Action, spot: HitSpot, area: AreaKey) {
         panic_injection::checkpoint();
-        self.effects.steps.push(Step::Action(act, spot, at));
+        self.effects.steps.push(Step::Action(action, spot, area));
     }
 
-    /// Нажатая область захватывает указатель до отпускания: зовётся в доставке нажатия.
-    pub fn capture_pointer(&mut self, grab: PointerCapture) {
+    /// Захватывает указатель нажатой областью до отпускания. Вызывать в доставке нажатия.
+    pub fn capture_pointer(&mut self, capture: PointerCapture) {
         panic_injection::checkpoint();
-        self.effects.steps.push(Step::CapturePointer(C::ID, grab));
+        self.effects
+            .steps
+            .push(Step::CapturePointer(C::ID, capture));
     }
 
-    /// Захваченный указатель больше не нужен: шагов перетаскивания и отпускания не будет.
+    /// Отпускает захваченный указатель: перетаскивание и отпускание компоненту больше не приходят.
     pub fn release_pointer(&mut self) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::ReleasePointer(C::ID));
@@ -81,13 +85,15 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::Window(op));
     }
 
-    /// Текст - в буфер обмена: его ждать не надо, а прежнее чтение буфера запись не обгонит.
-    pub fn copy(&mut self, clip: impl Into<ClipboardText>) {
+    /// Кладёт текст в буфер обмена. Ждать конца не надо: чтения буфера, начатые раньше, получат
+    /// прежнее.
+    pub fn copy(&mut self, text: impl Into<ClipboardText>) {
         panic_injection::checkpoint();
-        self.effects.steps.push(Step::Copy(clip.into()));
+        self.effects.steps.push(Step::Copy(text.into()));
     }
 
-    /// Чтение буфера обмена: несколько идут по порядку просьб, копия за ними их не меняет.
+    /// Читает буфер обмена. Несколько чтений отвечают по порядку, и копирование после них их
+    /// ответов не меняет.
     pub fn paste(&mut self, reply: impl Fn(ClipboardRead) -> C::Msg + Send + Sync + 'static) {
         self.query(Query::paste(), move |answer| {
             reply(match answer {
@@ -97,12 +103,12 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Действия не сделать: причина - пользователю.
-    pub fn refuse(&mut self, why: UiText) {
+    /// Сообщает пользователю, почему действие невозможно.
+    pub fn refuse(&mut self, reason: UiText) {
         panic_injection::checkpoint();
         self.effects
             .steps
-            .push(Step::Event(Event::Exec(ExecEvent::ActionRefused(why))));
+            .push(Step::Event(Event::Exec(ExecEvent::ActionRefused(reason))));
     }
 
     pub fn answer_file_question(&mut self, key: FileQuestionId, choice: usize) {
@@ -112,20 +118,20 @@ impl<'a, C: Component> Cx<'a, C> {
             .push(Step::FileQuestionAnswered { key, choice });
     }
 
-    /// Окно закрывается: ввода нет, начатое доходит до конца.
+    /// Закрывает окно: ввод больше не принимается, а начатые работы доходят до конца.
     pub fn exit(&mut self) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::Exit);
     }
 
-    /// Открыт проект `root`: корень публикует исполнитель, просит один `Session`, когда
-    /// `UnsavedChanges` согласился.
+    /// Открывает проект `root`. Вызывает только `Session`, когда `UnsavedChanges` согласился.
     pub fn set_project(&mut self, root: std::path::PathBuf) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::Project(root));
     }
 
-    /// Запрос очереди работ: сохранённый ответ, если очередь его помнит, затем свежий или отказ.
+    /// Ставит запрос в очередь работ. Если очередь помнит ответ, он приходит сразу, а за ним свежий
+    /// или отказ.
     pub fn query<V: Send + 'static>(
         &mut self,
         query: Query<V>,
@@ -134,15 +140,16 @@ impl<'a, C: Component> Cx<'a, C> {
         panic_injection::checkpoint();
         let reply = Arc::new(move |answer| reply(answer).into());
         let (id, owner) = (RequestId(self.effects.next_number()), C::ID);
-        let start = PreparedQuery::new(query, reply);
+        let prepared = PreparedQuery::new(query, reply);
         self.effects.works.push(WorkOp::Start {
             id,
             owner,
-            query: start,
+            query: prepared,
         });
     }
 
-    /// Запрос работы с ходом (`Query::with_progress`): номера шагов - сообщениями `step` до ответа.
+    /// Ставит запрос `Query::with_progress`: номера начатых шагов приходят сообщениями `step` до
+    /// ответа.
     pub fn query_with_progress<V: Send + 'static>(
         &mut self,
         query: Query<V>,
@@ -153,23 +160,24 @@ impl<'a, C: Component> Cx<'a, C> {
         let reply = Arc::new(move |answer| reply(answer).into());
         let step: ProgressReplyFn = Arc::new(move |number| step(number).into());
         let (id, owner) = (RequestId(self.effects.next_number()), C::ID);
-        let start = PreparedQuery::with_progress(query, Some(step), reply);
+        let prepared = PreparedQuery::with_progress(query, Some(step), reply);
         self.effects.works.push(WorkOp::Start {
             id,
             owner,
-            query: start,
+            query: prepared,
         });
     }
 
-    /// Уведомление процессу `sub` и что оно сменило для его ответов.
+    /// Отправляет уведомление процессу подписки; `invalidation` - какие его ответы оно делает
+    /// устаревшими.
     pub fn notify(
         &mut self,
-        sub: &Subscription,
+        subscription: &Subscription,
         invalidation: Invalidation,
         run: impl FnOnce(&dyn System) + Send + 'static,
     ) {
         panic_injection::checkpoint();
-        let (queue, run) = (sub.queue(), Box::new(run));
+        let (queue, run) = (subscription.queue(), Box::new(run));
         self.effects.works.push(WorkOp::Notify {
             queue,
             invalidation,
@@ -177,9 +185,8 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Снаружи что-то сменилось не нашей работой или нашей командой: сохранённые ответы очереди
-    /// работ `queue` о том, что назвал `invalidation`, устарели. Уведомление процесса старит их само:
-    /// `notify`.
+    /// Объявляет устаревшими сохранённые ответы очереди `queue`, которые назвал `invalidation`:
+    /// файлы сменил кто-то другой или наша команда. Для уведомлений процессу это делает `notify`.
     pub fn invalidate_answers(&mut self, queue: WorkQueue, invalidation: Invalidation) {
         panic_injection::checkpoint();
         self.effects.works.push(WorkOp::Invalidate {
@@ -188,8 +195,7 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Запрос или вопрос с местом `slot` не нужен; работу, которая должна дойти до конца, это не
-    /// отменяет.
+    /// Отменяет запрос или вопрос с местом `slot`, кроме работы, которая должна дойти до конца.
     pub fn cancel(&mut self, slot: RequestSlot) {
         panic_injection::checkpoint();
         let owner = C::ID;
@@ -198,20 +204,21 @@ impl<'a, C: Component> Cx<'a, C> {
 
     pub fn subscribe<S: SubscriptionSource>(
         &mut self,
-        stream: S,
-        item: impl Fn(S::Item) -> C::Msg + Send + Sync + 'static,
+        source: S,
+        make_msg: impl Fn(S::Item) -> C::Msg + Send + Sync + 'static,
     ) -> Subscription {
         panic_injection::checkpoint();
-        let (sub, open) = Subscription::open(self.effects.next_number(), stream, move |it| {
-            item(it).into()
-        });
-        self.effects.works.push(WorkOp::Subscribe(open));
+        let (subscription, new_subscription) =
+            Subscription::open(self.effects.next_number(), source, move |item| {
+                make_msg(item).into()
+            });
+        self.effects.works.push(WorkOp::Subscribe(new_subscription));
         panic_injection::checkpoint_at(C::ID, ComponentCall::Subscribed);
 
-        sub
+        subscription
     }
 
-    /// Вопрос службе `S`; ответ - сообщением `reply`.
+    /// Задаёт вопрос службе `S`; ответ приходит сообщением `reply`.
     pub fn ask<S: Service>(
         &mut self,
         question: S::Question,
@@ -220,7 +227,7 @@ impl<'a, C: Component> Cx<'a, C> {
     ) {
         panic_injection::checkpoint();
         let id = QuestionId(self.effects.next_number());
-        let asked = OpenQuestion {
+        let open_question = OpenQuestion {
             owner: C::ID,
             service: S::ID,
             slot,
@@ -230,12 +237,12 @@ impl<'a, C: Component> Cx<'a, C> {
         let msg = S::question_msg(question, responder).into();
         self.effects.works.push(WorkOp::Ask {
             id,
-            question: asked,
+            question: open_question,
         });
         self.effects.steps.push(Step::Ask { id, msg });
     }
 
-    /// Последний ответ спросившему.
+    /// Даёт последний ответ на вопрос.
     pub fn answer(&mut self, responder: Responder<C>, reply: Reply<C::Reply>)
     where
         C: Service,
@@ -245,7 +252,7 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::FinalReply { id, msg });
     }
 
-    /// Ответ, за которым будут ещё: вопрос остаётся.
+    /// Даёт ответ, за которым будут ещё: вопрос остаётся открытым.
     pub fn answer_partially(&mut self, responder: &Responder<C>, reply: C::Reply)
     where
         C: Service,
@@ -255,7 +262,8 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::PartialReply { id, msg });
     }
 
-    /// Вместо своего ответа - запрос от имени спросившего: его место, его ответы.
+    /// Вместо ответа ставит запрос от имени спросившего: он занимает место вопроса, а его ответы
+    /// уходят спросившему.
     pub fn answer_with_query<V: Send + 'static>(
         &mut self,
         responder: Responder<C>,
@@ -265,11 +273,18 @@ impl<'a, C: Component> Cx<'a, C> {
         C: Service,
     {
         panic_injection::checkpoint();
-        let Responder { id, reply: to, .. } = responder;
-        let start = PreparedQuery::new(query, Arc::new(move |it| to(Reply::Answered(reply(it)))));
+        let Responder {
+            id,
+            reply: send_reply,
+            ..
+        } = responder;
+        let prepared = PreparedQuery::new(
+            query,
+            Arc::new(move |answer| send_reply(Reply::Answered(reply(answer)))),
+        );
         self.effects.works.push(WorkOp::AnswerWithQuery {
             question: id,
-            query: start,
+            query: prepared,
         });
     }
 }

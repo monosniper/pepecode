@@ -1,6 +1,6 @@
 //! Редактор: исполнитель, система и компоненты.
 
-// Макрос `log!`.
+// Отсюда макрос `log!`.
 #[macro_use]
 extern crate pepe_lib;
 
@@ -33,16 +33,16 @@ pub mod vcs;
 pub mod viewers;
 pub mod widget;
 
-// Инструмент замеров: часы и ожидание настоящие.
+// Замеры идут по настоящим часам и ждут настоящих работ.
 #[cfg(feature = "measure")]
 #[expect(clippy::disallowed_methods)]
 pub mod measure;
 
-// Система сценариев - настоящие файлы, часы и потоки.
+// Сценарии работают с настоящими файлами, часами и потоками.
 #[cfg(test)]
 #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 mod scenarios;
 
-// Система: файлы, часы, процессы и потоки живут здесь.
+// Только здесь можно обращаться к файлам, часам, процессам и потокам напрямую.
 #[expect(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod system;

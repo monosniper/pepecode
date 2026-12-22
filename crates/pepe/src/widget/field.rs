@@ -1,5 +1,5 @@
-//! Поле ввода: правка, выделение, отмена, буфер обмена, место под указателем. Прочитанное из
-//! буфера приходит владельцу, он отдаёт его полю.
+//! Поле ввода: правка, выделение, отмена, буфер обмена и указатель. Прочитанный буфер обмена
+//! получает владелец поля и передаёт его полю.
 
 use pepe_lib::editor::input_field::{self, KeyOutcome};
 use pepe_ui::{
@@ -38,20 +38,20 @@ pub const ACTS: &[KeyAction] = &[
     KeyAction::EditPaste,
 ];
 
-/// Что ввод сделал с полем.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldOutcome {
-    /// Действие не поля.
+    /// Поле такого действия не берёт.
     NotHandled,
-    /// Текст прежний.
+    /// Действие исполнено, но текст не изменился.
     Unchanged,
     Edited,
-    /// Положить `text` в буфер обмена; `cut` - положено, и выделенное стирает `delete_cut_text`.
+    /// Владелец должен положить `text` в буфер обмена. Если `cut`, после этого он стирает
+    /// выделенное через `delete_cut_text`.
     Copy {
         text: String,
         cut: bool,
     },
-    /// Прочитать буфер обмена и отдать `paste`.
+    /// Владелец должен прочитать буфер обмена и передать текст в `paste`.
     Paste,
 }
 
@@ -72,20 +72,20 @@ impl Field {
         self.0.input()
     }
 
-    /// Текст вместо прежнего, курсор в конце; отменяется как правка.
+    /// Заменяет весь текст, курсор ставит в конец. Отменяется как обычная правка.
     pub fn set(&mut self, text: impl Into<String>) {
         self.0.set(text.into());
     }
 
-    /// Выделены символы от `from` до `to`, курсор в `to`.
-    pub fn select(&mut self, from: usize, to: usize) {
-        self.0.place(from, false);
-        self.0.place(to, true);
+    /// Выделяет символы от `start` до `end`, курсор ставит в `end`.
+    pub fn select(&mut self, start: usize, end: usize) {
+        self.0.place(start, false);
+        self.0.place(end, true);
     }
 
-    pub fn act(&mut self, act: KeyAction) -> FieldOutcome {
-        let select = matches!(
-            act,
+    pub fn act(&mut self, action: KeyAction) -> FieldOutcome {
+        let is_selecting = matches!(
+            action,
             KeyAction::CaretLeftSelect
                 | KeyAction::CaretRightSelect
                 | KeyAction::CaretWordLeftSelect
@@ -93,19 +93,24 @@ impl Field {
                 | KeyAction::CaretLineStartSelect
                 | KeyAction::CaretLineEndSelect
         );
-        let mods = if select { Mods::SHIFT } else { Mods::NONE };
+        let mods = if is_selecting {
+            Mods::SHIFT
+        } else {
+            Mods::NONE
+        };
 
-        self.key(Some(act), None, mods)
+        self.key(Some(action), None, mods)
     }
 
-    /// Действие вместе с буфером обмена; прочитанное из него придёт владельцу сообщением `pasted`.
+    /// Исполняет действие и сам работает с буфером обмена. Прочитанное из буфера придёт владельцу
+    /// сообщением `make_msg`.
     pub fn act_with_clipboard<C: Component>(
         &mut self,
-        act: KeyAction,
-        pasted: impl Fn(ClipboardRead) -> C::Msg + Send + Sync + 'static,
+        action: KeyAction,
+        make_msg: impl Fn(ClipboardRead) -> C::Msg + Send + Sync + 'static,
         cx: &mut Cx<C>,
     ) -> FieldOutcome {
-        match self.act(act) {
+        match self.act(action) {
             FieldOutcome::Copy { text, cut } => {
                 cx.copy(text);
                 if !cut {
@@ -116,7 +121,7 @@ impl Field {
                 FieldOutcome::Edited
             }
             FieldOutcome::Paste => {
-                cx.paste(pasted);
+                cx.paste(make_msg);
 
                 FieldOutcome::Unchanged
             }
@@ -128,8 +133,8 @@ impl Field {
         self.key(None, Some(text), Mods::NONE)
     }
 
-    fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> FieldOutcome {
-        match self.0.key(act, text, mods) {
+    fn key(&mut self, action: Option<KeyAction>, text: Option<&str>, mods: Mods) -> FieldOutcome {
+        match self.0.key(action, text, mods) {
             KeyOutcome::NotHandled => FieldOutcome::NotHandled,
             KeyOutcome::Moved => FieldOutcome::Unchanged,
             KeyOutcome::Edited => FieldOutcome::Edited,
@@ -141,35 +146,39 @@ impl Field {
         }
     }
 
-    /// Вырезанное легло в буфер обмена: выделенное стёрто.
+    /// Стирает выделенное, когда вырезанный текст уже в буфере обмена.
     pub fn delete_cut_text(&mut self) {
         if self.0.selection().is_some() {
             self.0.erase(true, false);
         }
     }
 
-    /// Прочитанное из буфера обмена: встаёт первая строка без пробелов по краям.
+    /// Вставляет текст из буфера обмена: только первую строку, без пробелов по краям.
     pub fn paste(&mut self, text: &str) {
         self.0
             .insert(text.lines().next().unwrap_or_default().trim());
     }
 
-    /// Нажатие в колонке `x` поля на месте `spot`, `clicks`-е подряд: курсор (с `extend` -
-    /// выделение от прежнего места), слово, всё.
+    /// Нажатие указателем на горизонтали `x` поля, `clicks`-е подряд. Первое ставит курсор или, с
+    /// `extends_selection`, выделяет от прежнего места, второе выделяет слово, третье - весь текст.
     pub fn press(
         &mut self,
-        (x, spot): (f64, FieldLayout),
-        (clicks, extend): (usize, bool),
-        by: (&Fonts, Scale),
+        (x, field_layout): (f64, FieldLayout),
+        (clicks, extends_selection): (usize, bool),
+        fonts_and_scale: (&Fonts, Scale),
     ) {
-        let at = char_at_x(by, spot, self.input(), x);
-        self.0.press(at, clicks, extend);
+        let char_index = char_at_x(fonts_and_scale, field_layout, self.input(), x);
+        self.0.press(char_index, clicks, extends_selection);
     }
 
-    /// Нажатый указатель тянут над колонкой `x`: выделение тянется за ним.
-    pub fn drag_selection(&mut self, (x, spot): (f64, FieldLayout), by: (&Fonts, Scale)) {
-        let at = char_at_x(by, spot, self.input(), x);
-        self.0.place(at, true);
+    /// Нажатый указатель сдвинули на горизонталь `x`: выделение тянется за ним.
+    pub fn drag_selection(
+        &mut self,
+        (x, field_layout): (f64, FieldLayout),
+        fonts_and_scale: (&Fonts, Scale),
+    ) {
+        let char_index = char_at_x(fonts_and_scale, field_layout, self.input(), x);
+        self.0.place(char_index, true);
     }
 }
 
@@ -195,20 +204,20 @@ mod tests {
         frame: None,
     };
 
-    /// Нажатие `shortcut` в строке ввода: действие по раскладке, иначе набранное.
+    /// Исполняет действие, которое сочетание `shortcut` значит в строке ввода.
     fn key(field: &mut Field, shortcut: &str) -> FieldOutcome {
-        let pressed = pressed(shortcut);
-        let act = (pressed.shortcut())
-            .and_then(|recorded| Bindings::default().find(recorded, &[Context::Prompt]));
+        let key_press = pressed(shortcut);
+        let action = (key_press.shortcut())
+            .and_then(|shortcut| Bindings::default().find(shortcut, &[Context::Prompt]));
 
-        field.act(act.unwrap())
+        field.act(action.unwrap())
     }
 
     #[test]
     fn every_listed_act_is_taken_and_no_other() {
-        for &act in KeyAction::ALL {
-            let taken = Field::new("раз два").act(act) != FieldOutcome::NotHandled;
-            assert_eq!(taken, ACTS.contains(&act), "{act:?}");
+        for &action in KeyAction::ALL {
+            let is_taken = Field::new("раз два").act(action) != FieldOutcome::NotHandled;
+            assert_eq!(is_taken, ACTS.contains(&action), "{action:?}");
         }
     }
 
@@ -247,7 +256,7 @@ mod tests {
         assert_eq!(field.text(), "раз два", "не записано - не стёрто");
         field.delete_cut_text();
         assert_eq!(field.text(), " два");
-        // Пока писали в буфер, выделение сняли: стирать нечего.
+        // Пока текст записывался в буфер, выделение сняли: стирать нечего.
         key(&mut field, "End");
         field.delete_cut_text();
         assert_eq!(field.text(), " два");
@@ -265,21 +274,21 @@ mod tests {
     #[test]
     fn pointer_places_selects_and_drags() {
         let (fonts, scale) = (Fonts::new(), Scale::DEFAULT);
-        let by = (&fonts, scale);
-        let cell = f64::from(fonts.width(Face::Mono, "0", scale));
-        let at = |sign: f64| (20.0 + sign * cell, FIELD_LAYOUT);
+        let fonts_and_scale = (&fonts, scale);
+        let char_width = f64::from(fonts.width(Face::Mono, "0", scale));
+        let point_at = |column: f64| (20.0 + column * char_width, FIELD_LAYOUT);
         let mut field = Field::new("раз два");
-        field.press(at(2.2), (1, false), by);
+        field.press(point_at(2.2), (1, false), fonts_and_scale);
         assert_eq!(field.input().caret, Some(2));
-        field.drag_selection(at(5.8), by);
+        field.drag_selection(point_at(5.8), fonts_and_scale);
         assert_eq!(field.input().selection, Some((2, 6)));
-        field.drag_selection((-500.0, FIELD_LAYOUT), by);
+        field.drag_selection((-500.0, FIELD_LAYOUT), fonts_and_scale);
         assert_eq!(field.input().selection, Some((0, 2)), "за краем поля");
-        field.press(at(5.0), (1, true), by);
+        field.press(point_at(5.0), (1, true), fonts_and_scale);
         assert_eq!(field.input().selection, Some((2, 5)), "с Shift");
-        field.press(at(5.0), (2, false), by);
+        field.press(point_at(5.0), (2, false), fonts_and_scale);
         assert_eq!(field.input().selection, Some((4, 7)));
-        field.press(at(5.0), (3, false), by);
+        field.press(point_at(5.0), (3, false), fonts_and_scale);
         assert_eq!(field.input().selection, Some((0, 7)));
     }
 }

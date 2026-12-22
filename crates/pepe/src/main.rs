@@ -1,6 +1,6 @@
-//! Команда `pepe`: запуск окна.
+//! Команда `pepe`: разбирает аргументы, читает настройки и открывает окно.
 
-// Макрос `log!`.
+// Отсюда макрос `log!`.
 #[macro_use]
 extern crate pepe_lib;
 
@@ -24,19 +24,22 @@ use pepe_lib::{
     viewers::picture,
 };
 
-/// Запасные шрифты системы (эмодзи, CJK): до них такие символы рисуются заглушкой.
+/// Ищет запасные шрифты системы (эмодзи, CJK). Пока их нет, вместо таких символов рисуется
+/// заглушка.
 fn fonts() -> StartupTask {
     Box::new(|_| -> ApplyFn {
-        let base = platform::system_fonts();
+        let font_database = platform::system_fonts();
 
-        Box::new(move |exec| exec.system_fonts(&base))
+        Box::new(move |exec| exec.system_fonts(&font_database))
     })
 }
 
-/// Значок приложения - установленный, из темы значков пользователя; нет его - заголовок без него.
+/// Читает значок приложения из установленной темы значков. Если его нет, заголовок остаётся без
+/// значка.
 fn favicon() -> StartupTask {
     Box::new(|scale| -> ApplyFn {
-        // С запасом: уменьшение усредняет участки, большой источник даёт чёткий край.
+        // Берём картинку крупнее нужного: при уменьшении соседние точки усредняются, и край выходит
+        // чётким.
         let size = if scale > 1.5 { 512 } else { 256 };
         let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
         let picture = platform::data_home().and_then(|data| picture::open(&data.join(path)).ok());
@@ -62,26 +65,32 @@ fn main() -> ExitCode {
     panics::install();
     let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
         Ok(launch) => launch,
-        Err(refused) => {
-            eprintln!("{}", refused.0);
+        Err(error) => {
+            eprintln!("{}", error.0);
 
-            return ExitCode::from(refused.1);
+            return ExitCode::from(error.1);
         }
     };
     log!("запуск {}: {launch:?}", env!("CARGO_PKG_VERSION"));
-    let file = config.map(|config| config.join("settings.conf"));
-    let (settings, problems) = settings::load(file.as_deref());
+    let settings_file = config.map(|config| config.join("settings.conf"));
+    let (settings, problems) = settings::load(settings_file.as_deref());
     for problem in &problems {
         log!("{problem}");
     }
-    let journal = state.as_ref().map(|state| state.join("pepe.log"));
+    let log_path = state.as_ref().map(|state| state.join("pepe.log"));
     let home = pepe_lib::platform::home();
-    let shown = (file.as_deref())
-        .map(|file| pepe_lib::infra::dirs::shorten_home(file, &home.clone().unwrap_or_default()))
+    let display_path = (settings_file.as_deref())
+        .map(|settings_file| {
+            pepe_lib::infra::dirs::shorten_home(settings_file, &home.clone().unwrap_or_default())
+        })
         .unwrap_or_default();
-    let run = system::run(launch.root, state, vec![favicon(), fonts()], |exec| {
+    let result = system::run(launch.root, state, vec![favicon(), fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
-        exec.send(ConfigMsg::SettingsPath { file, home, shown });
+        exec.send(ConfigMsg::SettingsPath {
+            file: settings_file,
+            home,
+            shown: display_path,
+        });
         if let Some(problem) = problems.into_iter().next() {
             exec.send(StatusMsg::Show(problem));
         }
@@ -91,28 +100,28 @@ fn main() -> ExitCode {
             let label = launch.label;
             exec.send(VcsMsg::ReviewWindow { base, label });
         }
-        if let Some(path) = journal {
+        if let Some(path) = log_path {
             exec.send(StatusMsg::Journal(path));
         }
         if let Some(path) = launch.file {
-            let how = OpenParams {
+            let params = OpenParams {
                 show: true,
                 ..OpenParams::default()
             };
             exec.send(TextsMsg::Open {
                 path,
                 at: None,
-                how,
+                how: params,
             });
         }
     });
-    if let Err(error) = &run {
+    if let Err(error) = &result {
         eprintln!("pepe: {error}");
         log!("завершение с ошибкой: {error}");
     }
     log::flush();
 
-    if run.is_ok() {
+    if result.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

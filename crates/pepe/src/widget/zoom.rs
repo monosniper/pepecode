@@ -1,4 +1,5 @@
-//! Размер кода колесом с Ctrl и жестом масштаба: путь копится до целого шага.
+//! Размер кода колесом с Ctrl и жестом масштаба. Движение накапливается, пока не наберётся целый
+//! шаг.
 
 use pepe_lib::editor::scroll::{PINCH_STEP, WheelInput, ZOOM_LINES};
 use winit::event::TouchPhase;
@@ -7,21 +8,21 @@ use super::scroll;
 
 #[derive(Debug, Default)]
 pub struct Zoom {
-    /// Путь колеса в строках, ещё не набравший на шаг.
+    /// Накопленное движение колеса в строках, меньше шага.
     wheel: f64,
-    /// Доля жеста масштаба, ещё не набравшая на шаг.
+    /// Накопленный жест масштаба, меньше шага.
     pinch: f64,
 }
 
-/// Целые шаги, если набрались.
-fn take_whole_steps(path: &mut f64, unit: f64) -> Option<i32> {
-    let steps = scroll::take_whole_steps(path, unit) as i32;
+/// Вычитает из `distance` целые шаги и возвращает их; `None` - на шаг ещё не набралось.
+fn take_whole_steps(distance: &mut f64, unit: f64) -> Option<i32> {
+    let steps = scroll::take_whole_steps(distance, unit) as i32;
 
     (steps != 0).then_some(steps)
 }
 
 impl Zoom {
-    /// Колесо: щелчок - шаг, пальцы копят; от себя - крупнее.
+    /// Один щелчок колеса - один шаг, движение пальцев накапливается. От себя - крупнее.
     pub fn wheel(&mut self, wheel: WheelInput) -> Option<i32> {
         match wheel {
             WheelInput::Notch(lines) => self.wheel -= lines.signum() * ZOOM_LINES,

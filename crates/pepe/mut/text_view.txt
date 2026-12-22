@@ -72,8 +72,13 @@
 
 # text_view.3a.16 фон окна берёт ввод
 @ layout/mod.rs
--                if let Some(gap) = rooms.dividers.iter().position(on) {
-+                if let Some(gap) = rooms.dividers.iter().position(on).or(Some(0)) {
+-                if let Some(gap) = window_layout.dividers.iter().position(is_under_pointer) {
++                if let Some(gap) = window_layout
++                    .dividers
++                    .iter()
++                    .position(is_under_pointer)
++                    .or(Some(0))
++                {
 
 # text_view.3a.17 углы панелей под текстом
 @ exec/area_stack.rs
@@ -104,8 +109,8 @@
 
 # text_view.3a.22 место окошка округляется не туда, куда ряды
 @ exec/view.rs
--        let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
-+        let whole = |side: f64| side.round().max(0.0) as usize;
+-        let to_pixels = |coordinate: f64| (coordinate - 0.5).ceil().max(0.0) as usize;
++        let to_pixels = |coordinate: f64| coordinate.round().max(0.0) as usize;
 
 # text_view.3a.35 окошко у строки едет не точка в точку с ней
 @ texts/view.rs
@@ -114,8 +119,8 @@
 
 # text_view.3a.23 масштаб окна не входит в вид
 @ config/mod.rs
--                ui: window as f32 * self.settings.zoom,
-+                ui: window.min(1.0) as f32 * self.settings.zoom,
+-                ui: window_scale as f32 * self.settings.zoom,
++                ui: window_scale.min(1.0) as f32 * self.settings.zoom,
 
 # text_view.3a.24 конец ряда переноса - место в нём, а не в следующем
 @ texts/view.rs
@@ -163,8 +168,8 @@
 
 # text_view.3a.32 кнопка заголовка нажимается мимо своего круга
 @ layout/title.rs
--            within(center - half, center + half, round).then_some(button)
-+            within(center - 3.0 * half, center + half, round).then_some(button)
+-            contains(center - radius, center + radius, window_button_span).then_some(button)
++            contains(center - 3.0 * radius, center + radius, window_button_span).then_some(button)
 
 # text_view.3a.33 мигание начинает прокрутка любого текста
 @ texts/mod.rs

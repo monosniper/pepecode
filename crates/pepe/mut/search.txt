@@ -17,15 +17,16 @@
 
 # search.14.04 файл, сменившийся между чтением и записью замены, затёрт
 @ system/project.rs
--        ready.map_or(Ok(0), |ready| ready.write())
-+        let _ = ready;
-+
-+        ready_again(path, swap)
-@ system/project.rs
- /// Есть ли в файле что менять; символ не его кодировки - есть: о нём скажет запись.
-+fn ready_again(path: &Path, swap: &Replacement) -> Result<usize, ReplaceError> {
-+    prepare_replacement(path, swap.query_and_replacement())?.map_or(Ok(0), |ready| ready.write())
+ /// этом сообщит сама запись.
++fn ready_again(path: &Path, replacement: &Replacement) -> Result<usize, ReplaceError> {
++    prepare_replacement(path, replacement.query_and_replacement())?
++        .map_or(Ok(0), |prepared| prepared.write())
 +}
+@ system/project.rs
+-            prepared.map_or(Ok(0), |prepared| prepared.write())
++            let _ = prepared;
++
++            ready_again(path, replacement)
 
 # search.14.05 временный текст остаётся после закрытия окошка
 @ search/grep.rs
@@ -99,10 +100,10 @@
 
 # search.14.17 кнопка отнимает фокус
 @ exec/input/pointer.rs
-         if let Some(area) = (self.focus_target(&area))
--            .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
-+            .filter(|it| !self.input_keeps_focus(it))
-         {
+-        if let Some(area) = (self.focus_target(&area))
+-            .filter(|target| !hit.keeps_focus && !self.input_keeps_focus(target))
++        if let Some(area) =
++            (self.focus_target(&area)).filter(|target| !self.input_keeps_focus(target))
 
 # search.14.18 колесо над окошком поиска в тексте - ему
 @ search/paint.rs
@@ -185,8 +186,8 @@
 
 # search.14.32 удержание Enter открывает найденное
 @ exec/input/keys.rs
--                        once = view.no_repeat;
-+                        once = NO_REPEAT;
+-                        no_repeat = view.no_repeat;
++                        no_repeat = NO_REPEAT;
 
 # search.14.33 снятый флажок не снимает файл с замены
 @ search/replace.rs
@@ -291,5 +292,5 @@
 
 # search.14.52 нечего заменять, а файл записан
 @ system/project.rs
--    !matches!(swapped(path, swap.query_and_replacement()), Ok(None))
-+    swapped(path, swap.query_and_replacement()).is_ok()
+-    !matches!(swapped(path, replacement.query_and_replacement()), Ok(None))
++    swapped(path, replacement.query_and_replacement()).is_ok()

@@ -1,4 +1,4 @@
-//! Полоса прокрутки: место, рисование и отметки у неё.
+//! Полоса прокрутки: где она стоит, как рисуется и какие отметки у неё есть.
 
 use pepe_ui::draw::{
     DrawList, Item, Scale, UiStyle,
@@ -17,8 +17,8 @@ pub fn left_edge(width: usize, scale: Scale) -> usize {
     pepe_ui::draw::scrollbar::bar_left(width, scale.ui)
 }
 
-/// Черта у левого края полосы и ползунок `thumb` (верх и длина) посередине неё в области `width`
-/// на `height`; `alpha` - видимость от 0 до 255.
+/// Рисует черту у левого края полосы и ползунок `thumb` (верх и длина) посередине полосы. Размер
+/// области - `width` на `height`, `alpha` - видимость от 0 до 255.
 pub fn paint(
     out: &mut DrawList,
     style: &UiStyle,
@@ -26,10 +26,10 @@ pub fn paint(
     thumb: (f64, f64),
     alpha: u32,
 ) {
-    let track = left_edge(width, style.scale);
+    let bar_left = left_edge(width, style.scale);
     let (top, bottom) = (thumb.0 as usize, (thumb.0 + thumb.1) as usize);
     out.push(Item::FillAlpha {
-        edges: (track, (track + style.scale.size(1.0)).min(width)),
+        edges: (bar_left, (bar_left + style.scale.size(1.0)).min(width)),
         top: 0,
         height,
         color: style.theme.hair,
@@ -44,7 +44,7 @@ pub fn paint(
     });
 }
 
-/// Отметка ряда `row` из `rows` у правого края области `width` на `height`.
+/// Рисует отметку у правого края области `width` на `height`; `row` - ряд и число рядов.
 pub fn mark(
     out: &mut DrawList,
     style: &UiStyle,
@@ -57,9 +57,9 @@ pub fn mark(
     let (edges, color) = match mark {
         ScrollbarMark::Caret => {
             let inset = CARET_MARK_INSET * ui;
-            let track = left_edge(width, style.scale) as f32;
+            let bar_left = left_edge(width, style.scale) as f32;
 
-            ((track + inset, right - inset), theme.accent)
+            ((bar_left + inset, right - inset), theme.accent)
         }
         ScrollbarMark::Problem { error } => {
             let color = if error { theme.error } else { theme.warning };
@@ -71,8 +71,8 @@ pub fn mark(
     out.fill(edges, top, style.scale.size(MARK_THICK), color);
 }
 
-/// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний ряда `row` из
-/// `rows`: отметка ловит указатель на полосу шире себя.
+/// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний; `row` - ряд и число
+/// рядов. Указатель попадает и чуть выше и ниже самой отметки.
 pub fn is_on_mark(
     style: &UiStyle,
     (width, height): (usize, usize),
@@ -82,9 +82,9 @@ pub fn is_on_mark(
     let ui = style.scale.ui;
     let top = pepe_ui::draw::scrollbar::mark_at(row, (height, style.line()), ui);
     let reach = style.scale.size(MARK_REACH) as i32;
-    let thick = style.scale.size(MARK_THICK) as i32;
+    let thickness = style.scale.size(MARK_THICK) as i32;
 
     x >= width as f32 - PROBLEM_MARK * ui
         && x < width as f32
-        && (top - reach..top + thick + reach).contains(&y)
+        && (top - reach..top + thickness + reach).contains(&y)
 }

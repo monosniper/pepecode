@@ -1,4 +1,5 @@
-//! Отслеживаемое состояние: `&mut` к нему метит виды, которые от него зависят.
+//! Отслеживаемое состояние: взятый на изменение `&mut` помечает виды, которые от состояния зависят,
+//! на пересчёт.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +8,7 @@ use super::{
     published::{TrackingReader, ViewId, ViewType, ViewValue},
 };
 
-/// Чьё состояние и какие виды от него зависят; выводит `views_from_state!`.
+/// Состояние компонента, от которого зависят его виды. Реализацию выводит `views_from_state!`.
 pub trait TrackedState: Sized + 'static {
     type Owner: Component;
     type Id: Ord + Clone;
@@ -15,15 +16,15 @@ pub trait TrackedState: Sized + 'static {
     fn affected_views(id: &Self::Id, out: &mut dyn FnMut(ViewId));
 }
 
-/// Значение вида рода `K`: функция отслеживаемого состояния и прочитанного чужого.
+/// Вычисляет вид типа `K` по отслеживаемому состоянию и чужим видам.
 pub trait ComputeView<K: ViewType>: TrackedState {
     fn compute_view(&self, id: &Self::Id, views: &mut TrackingReader) -> K::Value;
 }
 
-/// Значения видов компонента по `ViewId`; выводит `views_from_state!`.
+/// Вычисляет виды компонента по их `ViewId`. Реализацию выводит `views_from_state!`.
 pub trait ViewSource {
-    /// Значение вида `key`; `None` - такого отслеживаемого состояния нет.
-    fn compute_view(&self, key: &ViewId, views: &mut TrackingReader) -> Option<ViewValue>;
+    /// Значение вида `view_id`; `None` - состояния для него нет.
+    fn compute_view(&self, view_id: &ViewId, views: &mut TrackingReader) -> Option<ViewValue>;
     /// Виды всех отслеживаемых состояний.
     fn view_ids(&self, out: &mut dyn FnMut(ViewId));
 }
@@ -37,8 +38,7 @@ impl<T: TrackedState> Default for TrackedMap<T> {
 }
 
 impl<T: TrackedState> TrackedMap<T> {
-    /// Отслеживаемые состояния, которые есть у компонента с начала: их виды публикует старт
-    /// исполнителя.
+    /// Таблица с начальными состояниями. Их виды публикует запуск исполнителя.
     pub fn with_initial(entries: impl IntoIterator<Item = (T::Id, T)>) -> Self {
         TrackedMap(entries.into_iter().collect())
     }
@@ -47,7 +47,7 @@ impl<T: TrackedState> TrackedMap<T> {
         self.0.get(id)
     }
 
-    /// Id всех отслеживаемых состояний - копией: перебор с правкой.
+    /// Копия всех id: по ней можно идти и менять таблицу.
     pub fn ids(&self) -> Vec<T::Id> {
         self.0.keys().cloned().collect()
     }
@@ -59,14 +59,14 @@ impl<T: TrackedState> TrackedMap<T> {
     pub fn get_mut(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
         panic_injection::checkpoint();
         let state = self.0.get_mut(id)?;
-        T::affected_views(id, &mut |key| cx.touch(key));
+        T::affected_views(id, &mut |view_id| cx.touch(view_id));
 
         Some(state)
     }
 
     pub fn insert(&mut self, id: T::Id, state: T, cx: &mut Cx<T::Owner>) -> Option<T> {
         panic_injection::checkpoint();
-        T::affected_views(&id, &mut |key| cx.touch(key));
+        T::affected_views(&id, &mut |view_id| cx.touch(view_id));
 
         self.0.insert(id, state)
     }
@@ -74,25 +74,25 @@ impl<T: TrackedState> TrackedMap<T> {
     pub fn remove(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<T> {
         panic_injection::checkpoint();
         let state = self.0.remove(id)?;
-        T::affected_views(id, &mut |key| cx.touch(key));
+        T::affected_views(id, &mut |view_id| cx.touch(view_id));
 
         Some(state)
     }
 
-    /// То же состояние под id `new`; прежнее состояние `new` выброшено. `None` - состояния `old`
+    /// Переносит состояние под id `new`, а то, что там было, выбрасывает. `None` - состояния `old`
     /// нет.
     pub fn rename(&mut self, old: &T::Id, new: T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
         panic_injection::checkpoint();
         let state = self.0.remove(old)?;
-        T::affected_views(old, &mut |key| cx.touch(key));
-        T::affected_views(&new, &mut |key| cx.touch(key));
+        T::affected_views(old, &mut |view_id| cx.touch(view_id));
+        T::affected_views(&new, &mut |view_id| cx.touch(view_id));
 
         Some(self.0.entry(new).insert_entry(state).into_mut())
     }
 }
 
-/// От каких отслеживаемых состояний компонента зависят какие виды. Запись вида - и образец, и
-/// значение: `id` в ней - id состояния; значение, которое образцом не написать, - после `=`.
+/// Объявляет, какие виды от какого состояния компонента зависят. Запись вида служит и образцом, и
+/// значением: `id` в ней - id состояния. Если значение образцом не записать, оно пишется после `=`.
 macro_rules! views_from_state {
     (@value ($($shape:tt)+) $value:expr) => { $value };
     (@value ($($shape:tt)+)) => { $($shape)+ };
@@ -128,16 +128,16 @@ macro_rules! views_from_state {
         impl $crate::exec::ViewSource for $owner {
             fn compute_view(
                 &self,
-                key: &$crate::exec::ViewId,
+                view_id: &$crate::exec::ViewId,
                 views: &mut $crate::exec::TrackingReader,
             ) -> Option<$crate::exec::ViewValue> {
                 let _ = &views;
-                // Виду с id `()` образец его не даёт.
+                // Если id вида `()`, образец ниже не связывает `$id`.
                 $(
                     let $id = &();
                     let _ = $id;
                 )*
-                match key {
+                match view_id {
                     $($(
                         $crate::exec::ViewId::$view_type($($shape)+) => {
                             let state = self.$field.get($id)?;

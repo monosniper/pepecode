@@ -1,5 +1,5 @@
-//! Точки паники сценариев: до кода компонента, перед каждым его обращением к исполнителю, при
-//! возврате. Вне тестов - пусто.
+//! Паники, которые подстраивают сценарии: до кода компонента, перед каждым его обращением к
+//! исполнителю и при возврате. Вне тестов функции ничего не делают.
 
 use super::{ComponentCall, ComponentId};
 
@@ -23,8 +23,9 @@ mod enabled {
 
     use super::{ComponentCall, ComponentId};
 
-    /// Паника в `call_number`-м по счёту вызове `method` компонента: 0 - до его кода, `n` - перед `n`-м
-    /// обращением, на единицу больше обращений - при возврате.
+    /// Паника в вызове `method` компонента, `call_number`-м по счёту с нуля. Точка `checkpoint`
+    /// стоит до кода компонента (0), перед `n`-м обращением к исполнителю (`n`) или при возврате
+    /// (на единицу больше числа обращений).
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct InjectedPanic {
         pub component: ComponentId,
@@ -41,8 +42,8 @@ mod enabled {
         static CHECKPOINTS_LEFT: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
-    pub fn inject(bomb: Option<InjectedPanic>) {
-        INJECTED.set(bomb);
+    pub fn inject(injected: Option<InjectedPanic>) {
+        INJECTED.set(injected);
         CALLS.set(0);
         CHECKPOINTS_LEFT.set(None);
     }
@@ -52,7 +53,7 @@ mod enabled {
         INJECTED.get()
     }
 
-    /// Сколько вызовов пары подстроенной паники было.
+    /// Сколько раз вызван метод, для которого подстроена паника.
     pub fn calls() -> usize {
         CALLS.get()
     }
@@ -67,17 +68,17 @@ mod enabled {
 
     pub(in crate::exec) fn call<R>(
         component: ComponentId,
-        at: ComponentCall,
+        method: ComponentCall,
         run: impl FnOnce() -> R,
     ) -> R {
-        let _off = ResetOnDrop;
-        if let Some(bomb) = INJECTED
+        let _reset = ResetOnDrop;
+        if let Some(injected) = INJECTED
             .get()
-            .filter(|it| (it.component, it.method) == (component, at))
+            .filter(|it| (it.component, it.method) == (component, method))
         {
-            let call = CALLS.replace(CALLS.get() + 1);
-            if call == bomb.call_number {
-                CHECKPOINTS_LEFT.set(Some(bomb.checkpoint));
+            let call_number = CALLS.replace(CALLS.get() + 1);
+            if call_number == injected.call_number {
+                CHECKPOINTS_LEFT.set(Some(injected.checkpoint));
             }
         }
         if CHECKPOINTS_LEFT.get() == Some(0) {
@@ -92,28 +93,30 @@ mod enabled {
     pub(in crate::exec) fn checkpoint() {
         match CHECKPOINTS_LEFT.get() {
             Some(1) => panic_now(),
-            left => CHECKPOINTS_LEFT.set(left.map(|left| left - 1)),
+            checkpoints_left => {
+                CHECKPOINTS_LEFT.set(checkpoints_left.map(|checkpoints_left| checkpoints_left - 1))
+            }
         }
     }
 
-    /// Именованная точка посреди доставки.
-    pub(in crate::exec) fn checkpoint_at(component: ComponentId, at: ComponentCall) {
-        if let Some(bomb) = INJECTED
+    /// Точка посреди доставки, у которой своё имя в `ComponentCall`.
+    pub(in crate::exec) fn checkpoint_at(component: ComponentId, method: ComponentCall) {
+        if let Some(injected) = INJECTED
             .get()
-            .filter(|it| (it.component, it.method) == (component, at))
+            .filter(|it| (it.component, it.method) == (component, method))
         {
-            let call = CALLS.replace(CALLS.get() + 1);
-            if (call, 0) == (bomb.call_number, bomb.checkpoint) {
+            let call_number = CALLS.replace(CALLS.get() + 1);
+            if (call_number, 0) == (injected.call_number, injected.checkpoint) {
                 panic_now();
             }
         }
     }
 
     fn panic_now() -> ! {
-        let again = INJECTED.get().filter(|bomb| bomb.times > 1);
-        inject(again.map(|bomb| InjectedPanic {
-            times: bomb.times - 1,
-            ..bomb
+        let next_panic = INJECTED.get().filter(|injected| injected.times > 1);
+        inject(next_panic.map(|injected| InjectedPanic {
+            times: injected.times - 1,
+            ..injected
         }));
         // Без сообщения в поток ошибок: перебор точек паникует тысячи раз.
         std::panic::resume_unwind(Box::new("паника сценария"));

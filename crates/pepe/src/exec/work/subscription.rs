@@ -1,4 +1,4 @@
-//! Подписки: источник, конец у `System`, открытие.
+//! Подписки: источник значений, отправка их владельцу и открытие подписки.
 
 use std::sync::{Arc, Weak, mpsc::Sender};
 
@@ -8,14 +8,14 @@ use crate::{exec::Msg, system::System};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SubscriptionId(u64);
 
-/// Источник подписки.
+/// Откуда подписка берёт значения.
 pub trait SubscriptionSource: Send + 'static {
     type Item: Send + 'static;
 
-    fn open(self, system: &dyn System, feed: SubscriptionSender<Self::Item>);
+    fn open(self, system: &dyn System, sender: SubscriptionSender<Self::Item>);
 }
 
-/// Конец подписки у `System`: каждое значение уходит владельцу сообщением.
+/// Отправитель значений подписки у `System`: каждое приходит владельцу сообщением.
 pub struct SubscriptionSender<T> {
     id: SubscriptionId,
     send: Arc<dyn Fn(T) + Send + Sync>,
@@ -40,17 +40,18 @@ impl<T> SubscriptionSender<T> {
     }
 }
 
-/// Пришедшее от `System` само.
+/// То, что приходит от `System` не как итог работы.
 pub(in crate::exec) enum BackgroundMessage {
     /// Значение подписки: сообщение владельцу.
     Item(SubscriptionId, Msg),
     /// Ответ на отправленный вопрос.
     Reply(RequestId, FinishFn),
-    /// Шаг работы с ходом: сообщение владельцу, пока работа не отменена и не кончена.
+    /// Шаг работы `Query::with_progress`: сообщение владельцу, пока работа не отменена и не
+    /// кончена.
     Progress(RequestId, Msg),
 }
 
-/// Подписка: живёт, пока живо значение.
+/// Подписка. Действует, пока владелец хранит это значение.
 #[derive(Debug)]
 pub struct Subscription {
     id: SubscriptionId,
@@ -70,31 +71,31 @@ impl Subscription {
         self.id
     }
 
-    /// Очередь работ процесса.
+    /// Очередь вопросов и уведомлений процессу подписки.
     pub fn queue(&self) -> WorkQueue {
         WorkQueue::Process(ProcessQueue(self.id))
     }
 
     pub(in crate::exec) fn open<S: SubscriptionSource>(
         number: u64,
-        stream: S,
-        item: impl Fn(S::Item) -> Msg + Send + Sync + 'static,
+        source: S,
+        make_msg: impl Fn(S::Item) -> Msg + Send + Sync + 'static,
     ) -> (Subscription, NewSubscription) {
         let (id, alive) = (SubscriptionId(number), Arc::new(()));
-        let weak = Arc::downgrade(&alive);
+        let weak_alive = Arc::downgrade(&alive);
         let open = move |system: &dyn System, sender: Sender<BackgroundMessage>| {
-            let send = Arc::new(move |it| {
-                // Исполнителя нет: слушать некому.
-                let _ = sender.send(BackgroundMessage::Item(id, item(it)));
+            let send = Arc::new(move |item| {
+                // Ошибка значит, что исполнителя уже нет.
+                let _ = sender.send(BackgroundMessage::Item(id, make_msg(item)));
             });
-            stream.open(system, SubscriptionSender { id, send });
+            source.open(system, SubscriptionSender { id, send });
         };
 
         (
             Subscription { id, _alive: alive },
             NewSubscription {
                 id,
-                alive: weak,
+                alive: weak_alive,
                 open: Box::new(open),
             },
         )

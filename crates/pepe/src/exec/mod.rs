@@ -44,7 +44,7 @@ use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
 /// Шагов стека за одно событие; больше - бесконечный цикл сообщений.
 pub(crate) const MAX_STEPS: usize = 100_000;
 
-/// Столько паник за `PANIC_WINDOW` - несколько паник подряд: выход.
+/// После стольких паник за `PANIC_WINDOW` редактор закрывается.
 const MAX_PANICS: usize = 3;
 pub(crate) const PANIC_WINDOW: Duration = Duration::from_secs(10);
 
@@ -120,13 +120,13 @@ pub struct Exec {
     last_number: u64,
     /// Когда паниковали за `PANIC_WINDOW`.
     recent_panics: Vec<Instant>,
-    /// Просили выйти: ввода нет, начатое доходит до конца.
+    /// Редактор закрывается: ввода больше нет, а начатые работы доходят до конца.
     exit_requested: bool,
-    /// Несколько паник подряд: стек не исполняется.
+    /// После нескольких паник подряд шаги больше не исполняются.
     crashed: bool,
-    /// Версия опубликованного, по которой нарисован кадр; `None` - кадр не целый.
+    /// Версия опубликованного, по которой нарисован кадр; `None` - кадр надо рисовать заново.
     painted_version: Option<u64>,
-    /// В прошлой обработке события что-то плавно двигалось.
+    /// В прошлой обработке события шла анимация.
     was_animating: bool,
     /// Когда нарисованное сменится само.
     next_frame_at: Option<Instant>,
@@ -134,7 +134,7 @@ pub struct Exec {
     frame_count: usize,
     #[cfg(test)]
     pub counts: Counts,
-    /// Порядок получателей обратный.
+    /// Компоненты получают доставки в обратном порядке: так сценарии проверяют, что он ничего не меняет.
     reverse_order: bool,
 }
 
@@ -194,8 +194,7 @@ impl Exec {
         }
     }
 
-    /// Первая обработка события: начальное состояние опубликовано, наблюдатели видят всё как
-    /// появление.
+    /// Публикует начальное состояние. Для наблюдателей все виды появляются.
     pub fn start(&mut self) {
         self.begin();
         self.push(Step::Changed(vec![ViewId::Window(()), ViewId::Project(())]));
@@ -595,7 +594,7 @@ impl Exec {
                 self.counts.inputs.push((area.clone(), input.clone()));
                 self.deliver(area.component, Delivery::Input(&area.area, input));
             }
-            Step::Focus { area, pointer } => self.set_focus(&area, pointer),
+            Step::Focus { area, from_pointer } => self.set_focus(&area, from_pointer),
             Step::FileQuestionAnswered { key, choice } => {
                 let area = view::AreaId::FileQuestion(key.clone());
                 let component = key.0;
@@ -625,7 +624,7 @@ impl Exec {
                 }
             }
             Step::FinalReply { id, msg } => {
-                if self.works.close_question(id) {
+                if self.works.close_question(id).is_some() {
                     self.push(Step::Msg(msg));
                 }
             }
@@ -849,7 +848,7 @@ pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
 
 #[cfg(test)]
 impl Exec {
-    /// Вкладки: файл и открытие, за которым вкладка следует.
+    /// Файл каждой вкладки и номер открытия, к которому она относится.
     pub fn tabs(&self) -> Vec<(PathBuf, u64)> {
         self.components.tabs()
     }
@@ -859,7 +858,7 @@ impl Exec {
         self.components.rows()
     }
 
-    /// Компонент запаниковал в покое.
+    /// Сбрасывает компонент так, будто он запаниковал между событиями.
     pub fn panic_component(&mut self, component: ComponentId) {
         self.begin();
         self.reset_panicked(component, InterruptedDelivery::default());
@@ -871,7 +870,7 @@ impl Exec {
         self.works.subscriptions()
     }
 
-    /// Ближайший срок компонентов и указателя, кадры плавного движения не в счёт.
+    /// Ближайший срок компонентов и указателя без кадров анимации.
     pub fn next_deadline(&mut self) -> Option<Instant> {
         let pointer_deadline = self.pointer.next_deadline();
         let deadlines: Vec<Deadline> = ComponentId::ALL

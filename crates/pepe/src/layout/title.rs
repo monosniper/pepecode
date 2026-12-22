@@ -11,7 +11,6 @@ use pepe_ui::{
 
 use crate::exec::input::HitSpot;
 
-/// Заголовок в области `area`.
 pub(super) struct TitleBar<'a> {
     pub(super) heading: Heading<'a>,
     pub(super) maximized: bool,
@@ -21,7 +20,7 @@ pub(super) struct TitleBar<'a> {
 }
 
 impl TitleBar<'_> {
-    /// Края кнопок проекта и ветки.
+    /// Левый и правый край кнопок проекта и ветки, считая от левого края заголовка.
     fn button_edges(&self) -> [(f32, f32); 2] {
         let scale = self.style.scale;
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
@@ -29,38 +28,39 @@ impl TitleBar<'_> {
         TitleBarLayout::button_edges(&mut measure, scale.ui, self.heading)
     }
 
-    /// Края кнопок проекта и ветки от левого края заголовка.
     pub(super) fn project_button_edges(&self) -> [(f32, f32); 2] {
         self.button_edges()
     }
 
-    /// Кнопка под точкой области.
     pub(super) fn button_at(&self, (x, y): (f32, f32)) -> Option<TitleButton> {
-        let (ui, height) = (self.style.scale.ui, self.area.height);
-        let within = |from: f32, to: f32, (top, side): (i32, usize)| {
-            (from..to).contains(&x) && (top as f32..(top as usize + side) as f32).contains(&y)
+        let (ui, title_height) = (self.style.scale.ui, self.area.height);
+        let contains = |left: f32, right: f32, (top, height): (i32, usize)| {
+            (left..right).contains(&x) && (top as f32..(top as usize + height) as f32).contains(&y)
         };
-        let heads = self
+        let project_buttons = self
             .button_edges()
             .into_iter()
             .zip([TitleButton::Project, TitleButton::Branch]);
-        let mut heads = heads.map(|((from, to), button)| (from, to, button));
-        let wide = TitleBarLayout::button(height, ui);
-        if let Some((.., button)) = heads.find(|&(from, to, _)| within(from, to, wide)) {
+        let mut project_buttons =
+            project_buttons.map(|((left, right), button)| (left, right, button));
+        let button_span = TitleBarLayout::button(title_height, ui);
+        if let Some((.., button)) =
+            project_buttons.find(|&(left, right, _)| contains(left, right, button_span))
+        {
             return Some(button);
         }
-        let round = TitleBarLayout::window_button(height, ui);
+        let window_button_span = TitleBarLayout::window_button(title_height, ui);
         let mut buttons = TitleBarLayout::WINDOW.into_iter().enumerate();
 
         buttons.find_map(|(index, button)| {
             let center = TitleBarLayout::center(index, self.area.width, ui);
-            let half = round.1 as f32 / 2.0;
+            let radius = window_button_span.1 as f32 / 2.0;
 
-            within(center - half, center + half, round).then_some(button)
+            contains(center - radius, center + radius, window_button_span).then_some(button)
         })
     }
 
-    /// Весь заголовок; `hovered` - что в нём под указателем.
+    /// Рисует заголовок; `hovered` - что в нём под указателем.
     pub(super) fn paint(
         &self,
         favicon: Option<&Picture>,
@@ -73,17 +73,27 @@ impl TitleBar<'_> {
             let [project, branch] = self.button_edges();
             if project.1 > project.0 {
                 if hovered == Some(HitSpot::MenuButton) {
-                    let place = TitleBarLayout::button(height, self.style.scale.ui);
+                    let vertical_span = TitleBarLayout::button(height, self.style.scale.ui);
                     let radius = 6.0 * self.style.scale.ui;
-                    out.round(project, place, radius, self.style.on_chrome(FILL_HOVER));
+                    out.round(
+                        project,
+                        vertical_span,
+                        radius,
+                        self.style.on_chrome(FILL_HOVER),
+                    );
                 }
                 self.project(project.0, favicon, out);
             }
             if branch.1 > branch.0 {
                 if hovered == Some(HitSpot::Branch) {
-                    let place = TitleBarLayout::button(height, self.style.scale.ui);
+                    let vertical_span = TitleBarLayout::button(height, self.style.scale.ui);
                     let radius = 6.0 * self.style.scale.ui;
-                    out.round(branch, place, radius, self.style.on_chrome(FILL_HOVER));
+                    out.round(
+                        branch,
+                        vertical_span,
+                        radius,
+                        self.style.on_chrome(FILL_HOVER),
+                    );
                 }
                 self.branch(branch.0, out);
             }
@@ -95,24 +105,29 @@ impl TitleBar<'_> {
     fn project(&self, left: f32, favicon: Option<&Picture>, out: &mut DrawList) {
         let (style, height) = (self.style, self.area.height);
         let (scale, ui) = (style.scale, style.scale.ui);
-        let left = left + TitleBarLayout::PAD * ui;
-        let side = (TitleBarLayout::ICON * ui).round() as usize;
+        let icon_left = left + TitleBarLayout::PAD * ui;
+        let icon_size = (TitleBarLayout::ICON * ui).round() as usize;
         if let Some(picture) = favicon {
             out.push(Item::Picture {
-                pixels: shrink(picture, (side, side)).into(),
-                width: side,
-                at: (left as usize, height.saturating_sub(side) / 2),
+                pixels: shrink(picture, (icon_size, icon_size)).into(),
+                width: icon_size,
+                at: (icon_left as usize, height.saturating_sub(icon_size) / 2),
             });
         }
         let name = self.fonts.lay(Face::Strong, self.heading.project, scale);
-        let left = left + (TitleBarLayout::ICON + TitleBarLayout::GAP) * ui;
+        let name_left = icon_left + (TitleBarLayout::ICON + TitleBarLayout::GAP) * ui;
         let top = scale.centered(Face::Strong, 0, height);
-        out.text(&name, (left, top), style.theme.text);
-        let at = (
-            left + name.width() + TitleBarLayout::GAP * ui,
+        out.text(&name, (name_left, top), style.theme.text);
+        let arrow_position = (
+            name_left + name.width() + TitleBarLayout::GAP * ui,
             scale.icon_top(Size::S16, 0, height),
         );
-        out.icon(Icon::ChevronDown, Size::S16, at, style.theme.muted);
+        out.icon(
+            Icon::ChevronDown,
+            Size::S16,
+            arrow_position,
+            style.theme.muted,
+        );
     }
 
     /// Кнопка ветки: значок, имя, стрелка.
@@ -123,25 +138,29 @@ impl TitleBar<'_> {
             TitleBarLayout::GAP * style.scale.ui,
             style.theme.muted,
         );
-        let icon = scale.icon_top(Size::S16, 0, height);
-        let left = left + TitleBarLayout::PAD * scale.ui;
-        out.icon(Icon::Branch, Size::S16, (left, icon), muted);
+        let icon_top = scale.icon_top(Size::S16, 0, height);
+        let icon_left = left + TitleBarLayout::PAD * scale.ui;
+        out.icon(Icon::Branch, Size::S16, (icon_left, icon_top), muted);
         let name = self.fonts.lay(Face::Body, self.heading.branch, scale);
-        let left = left + scale.icon(Size::S16) + gap;
-        out.text(&name, (left, scale.centered(Face::Body, 0, height)), muted);
-        let at = (left + name.width() + gap, icon);
-        out.icon(Icon::ChevronDown, Size::S16, at, muted);
+        let name_left = icon_left + scale.icon(Size::S16) + gap;
+        out.text(
+            &name,
+            (name_left, scale.centered(Face::Body, 0, height)),
+            muted,
+        );
+        let arrow_position = (name_left + name.width() + gap, icon_top);
+        out.icon(Icon::ChevronDown, Size::S16, arrow_position, muted);
     }
 
     /// Круглые кнопки окна.
     fn window(&self, hovered: Option<HitSpot>, out: &mut DrawList) {
         let (style, PixelRect { width, height, .. }) = (self.style, self.area);
         let (scale, theme) = (style.scale, &style.theme);
-        let (top, round) = TitleBarLayout::window_button(height, scale.ui);
+        let (top, diameter) = TitleBarLayout::window_button(height, scale.ui);
         for (index, button) in TitleBarLayout::WINDOW.into_iter().enumerate() {
             let center = TitleBarLayout::center(index, width, scale.ui);
-            let half = round as f32 / 2.0;
-            let edges = (center - half, center + half);
+            let radius = diameter as f32 / 2.0;
+            let edges = (center - radius, center + radius);
             let (spot, icon) = match button {
                 TitleButton::Minimize => (HitSpot::Minimize, Icon::WinMin),
                 TitleButton::Maximize if self.maximized => (HitSpot::Maximize, Icon::WinRestore),
@@ -152,10 +171,10 @@ impl TitleBar<'_> {
                 true => (FILL_ACTIVE, theme.text),
                 false => (FILL_HOVER, theme.muted),
             };
-            out.round(edges, (top, round), half, style.on_chrome(fill));
+            out.round(edges, (top, diameter), radius, style.on_chrome(fill));
             let left = center - scale.icon(Size::S16) / 2.0;
-            let at = (left, scale.icon_top(Size::S16, top, round));
-            out.icon(icon, Size::S16, at, color);
+            let icon_position = (left, scale.icon_top(Size::S16, top, diameter));
+            out.icon(icon, Size::S16, icon_position, color);
         }
     }
 }

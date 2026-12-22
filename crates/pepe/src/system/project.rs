@@ -16,50 +16,51 @@ use pepe_lib::{
 };
 use pepe_ui::text::{Phrase, UiText, t};
 
-/// Поиск по проекту.
+/// Что искать по проекту.
 pub struct ProjectQuery {
     pub root: PathBuf,
     pub query: Arc<Query>,
-    /// Искомое, каким его набрали.
+    /// Искомое в том виде, в каком его набрали.
     pub text: String,
     /// Кодировки открытых файлов не в UTF-8.
     pub encodings: scan::Encodings,
 }
 
-/// Найденное по проекту.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectMatches {
     /// Искомое и переключатели.
     pub query: (String, SearchFlags),
     pub lines: Arc<[FoundLine]>,
-    /// Найдено больше, чем в `lines`.
+    /// Нашлось больше, чем в `lines`.
     pub is_truncated: bool,
-    /// Не нашлось ничего, а в проекте есть близкое имя.
+    /// Похожее имя из проекта, если ничего не нашлось.
     pub suggestion: Option<String>,
 }
 
-pub fn search_project(grep: &ProjectQuery, still: &(dyn Fn() -> bool + Sync)) -> ProjectMatches {
+pub fn search_project(
+    project_query: &ProjectQuery,
+    is_needed: &(dyn Fn() -> bool + Sync),
+) -> ProjectMatches {
     let ProjectQuery {
         root,
         query,
         text,
         encodings,
-    } = grep;
-    let stale = || !still();
-    let (lines, more) = scan::search(root, query, encodings, &stale);
-    let guesses = lines.is_empty() && still() && !query.flags().regex;
+    } = project_query;
+    let is_cancelled = || !is_needed();
+    let (lines, is_truncated) = scan::search(root, query, encodings, &is_cancelled);
+    let needs_suggestion = lines.is_empty() && is_needed() && !query.flags().regex;
 
     ProjectMatches {
         query: (text.clone(), query.flags()),
         lines: lines.into(),
-        is_truncated: more,
-        suggestion: guesses
-            .then(|| scan::suggest_name(root, text, &stale))
+        is_truncated,
+        suggestion: needs_suggestion
+            .then(|| scan::suggest_name(root, text, &is_cancelled))
             .flatten(),
     }
 }
 
-/// Что чем заменять.
 #[derive(Debug)]
 pub struct Replacement {
     pub root: PathBuf,
@@ -72,36 +73,38 @@ impl Replacement {
         (&self.query, &self.new_text)
     }
 
-    /// Файл `path` и почему он не заменён.
-    pub fn failure_message(&self, path: &Path, why: &str) -> String {
-        format!("{}: {why}", relative(path, &self.root).display())
+    pub fn failure_message(&self, path: &Path, reason: &str) -> String {
+        format!("{}: {reason}", relative(path, &self.root).display())
     }
 }
 
-/// Есть ли в файле что менять; символ не его кодировки - есть: о нём скажет запись.
-pub fn has_matches(path: &Path, swap: &Replacement) -> bool {
-    !matches!(swapped(path, swap.query_and_replacement()), Ok(None))
+/// Есть ли в файле что менять. Если замену нельзя записать в кодировке файла, ответ тоже "да": об
+/// этом сообщит сама запись.
+pub fn has_matches(path: &Path, replacement: &Replacement) -> bool {
+    !matches!(swapped(path, replacement.query_and_replacement()), Ok(None))
 }
 
-/// Меняет файл; итог - сколько замен или отказ словами. `meanwhile` - между чтением и записью.
+/// Заменяет найденное в файле и возвращает число замен или текст отказа. `before_write` вызывается
+/// между чтением и записью.
 pub fn replace_in_file(
     path: &Path,
-    swap: &Replacement,
-    meanwhile: impl FnOnce(),
+    replacement: &Replacement,
+    before_write: impl FnOnce(),
 ) -> Result<usize, String> {
-    let done = prepare_replacement(path, swap.query_and_replacement()).and_then(|ready| {
-        meanwhile();
+    let result =
+        prepare_replacement(path, replacement.query_and_replacement()).and_then(|prepared| {
+            before_write();
 
-        ready.map_or(Ok(0), |ready| ready.write())
-    });
+            prepared.map_or(Ok(0), |prepared| prepared.write())
+        });
 
-    done.map_err(|refusal| match refusal {
-        ReplaceError::Changed => swap.failure_message(path, t(UiText::ChangedMeanwhile)),
-        ReplaceError::Unencodable(sign) => {
-            let name = relative(path, &swap.root).display();
+    result.map_err(|error| match error {
+        ReplaceError::Changed => replacement.failure_message(path, t(UiText::ChangedMeanwhile)),
+        ReplaceError::Unencodable(unencodable) => {
+            let name = relative(path, &replacement.root).display();
 
-            Phrase::Unencodable(&name, sign).to_string()
+            Phrase::Unencodable(&name, unencodable).to_string()
         }
-        ReplaceError::Failed(error) => swap.failure_message(path, &error.to_string()),
+        ReplaceError::Failed(error) => replacement.failure_message(path, &error.to_string()),
     })
 }

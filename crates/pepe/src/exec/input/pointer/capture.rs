@@ -10,128 +10,131 @@ use crate::exec::{
     view::Point,
 };
 
-/// Захват и перетаскивание.
 impl Exec {
-    /// Нажатая область компонента `component` захватывает указатель до отпускания.
+    /// Захватывает указатель до отпускания, если нажата область компонента `component`.
     pub(in crate::exec) fn capture_pointer(
         &mut self,
         component: ComponentId,
-        grab: PointerCapture,
+        capture: PointerCapture,
     ) {
         let pressed = self
             .pointer
             .pressed
             .take_if(|(area, ..)| area.component == component);
-        if let Some((area, spot, from)) = pressed {
+        if let Some((area, spot, press_point)) = pressed {
             self.pointer.captured = Some(CapturedPointer {
                 area,
                 spot,
-                capture: grab,
-                press_point: from,
+                capture,
+                press_point,
                 moved: false,
                 last_autoscroll: None,
             });
         }
     }
 
-    /// Захваченный указатель тянут в точку `at`.
+    /// Захваченный указатель сдвинули в точку `at`.
     pub(super) fn drag(&mut self, at: Point) {
-        let far = DRAG_THRESHOLD
+        let threshold = DRAG_THRESHOLD
             * self
                 .read::<crate::exec::view::Window>(&())
-                .map_or(1.0, |it| it.scale);
-        let Some(held) = &mut self.pointer.captured else {
+                .map_or(1.0, |window| window.scale);
+        let Some(captured) = &mut self.pointer.captured else {
             return;
         };
-        let path = (at.x - held.press_point.x).hypot(at.y - held.press_point.y);
-        held.moved |= held.capture != PointerCapture::DragItem || path > far;
-        if held.moved {
+        let distance = (at.x - captured.press_point.x).hypot(at.y - captured.press_point.y);
+        captured.moved |= captured.capture != PointerCapture::DragItem || distance > threshold;
+        if captured.moved {
             self.drag_step(at, None);
         }
     }
 
-    /// Шаг перетаскивания в точку `at`; `since` - прошлый шаг автопрокрутки, если указатель стоит.
-    pub(super) fn drag_step(&mut self, at: Point, since: Option<Instant>) {
+    /// Отправляет шаг перетаскивания в точку `at`. `previous_step` есть, только если это
+    /// автопрокрутка: когда был прошлый её шаг.
+    pub(super) fn drag_step(&mut self, at: Point, previous_step: Option<Instant>) {
         let Some(area) = self.pointer.captured.as_ref().map(|it| it.area.clone()) else {
             return;
         };
-        let beyond = matches!(self.hit_test(&area, at), Ok(Some(under)) if under.autoscrolls);
-        // Владелец мог запаниковать: захвата нет.
+        let is_beyond_edge = matches!(self.hit_test(&area, at), Ok(Some(hit)) if hit.autoscrolls);
+        // Если владелец запаниковал, захвата уже нет.
         let now = self.now;
-        let Some(held) = &mut self.pointer.captured else {
+        let Some(captured) = &mut self.pointer.captured else {
             return;
         };
-        let spot = held.spot;
-        let pull = since.map(|since| (now - since).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
-        held.last_autoscroll = match since {
-            Some(_) => beyond.then_some(now),
-            None => beyond.then(|| held.last_autoscroll.unwrap_or(now)),
+        let spot = captured.spot;
+        let autoscroll_seconds = previous_step
+            .map(|previous_step| (now - previous_step).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
+        captured.last_autoscroll = match previous_step {
+            Some(_) => is_beyond_edge.then_some(now),
+            None => is_beyond_edge.then(|| captured.last_autoscroll.unwrap_or(now)),
         };
-        if since.is_none() || beyond {
+        if previous_step.is_none() || is_beyond_edge {
             self.push(Step::Input(
                 area,
                 Input::Drag {
                     at,
                     spot,
-                    autoscroll_seconds: pull,
+                    autoscroll_seconds,
                 },
             ));
         }
     }
 
-    /// Автопрокрутка: указатель стоит за краем, перетаскивание идёт к нему по времени.
+    /// Делает шаг автопрокрутки, если указатель стоит за краем и время шага пришло.
     pub(in crate::exec) fn autoscroll_step(&mut self) {
-        let since = self
+        let previous_step = self
             .pointer
             .captured
             .as_ref()
             .and_then(|it| it.last_autoscroll);
-        if let Some((since, at)) = since.zip(self.pointer.position)
-            && since + AUTOSCROLL_INTERVAL <= self.now
+        if let Some((previous_step, at)) = previous_step.zip(self.pointer.position)
+            && previous_step + AUTOSCROLL_INTERVAL <= self.now
         {
-            self.drag_step(at, Some(since));
+            self.drag_step(at, Some(previous_step));
             self.run();
         }
     }
 
-    /// Захват кончен в точке `at`: после шагов автопрокрутки - ещё шаг туда, где отпустили.
+    /// Кончает захват в точке `at`. Если шла автопрокрутка, область получает ещё один шаг
+    /// перетаскивания - туда, где указатель отпустили.
     pub(super) fn finish_drag(&mut self, at: Point) {
         self.pointer.pressed = None;
-        let Some(held) = self.pointer.captured.take() else {
+        let Some(captured) = self.pointer.captured.take() else {
             return;
         };
         let CapturedPointer {
             area,
             spot,
             moved,
-            last_autoscroll: beyond,
+            last_autoscroll,
             ..
-        } = held;
+        } = captured;
         self.push(Step::Input(
             area.clone(),
             Input::Release { at, spot, moved },
         ));
-        if beyond.is_some() && self.is_on_screen(&area) {
-            let pull = None;
+        if last_autoscroll.is_some() && self.is_on_screen(&area) {
+            let autoscroll_seconds = None;
             self.push(Step::Input(
                 area,
                 Input::Drag {
                     at,
                     spot,
-                    autoscroll_seconds: pull,
+                    autoscroll_seconds,
                 },
             ));
         }
     }
 
-    /// Отпускания не было и не будет: захват кончен там, где указатель был последним.
+    /// Кончает захват в последней точке указателя, не дожидаясь отпускания.
     pub(super) fn finish_drag_in_place(&mut self) {
         if let Some(at) = self.pointer.position {
             self.finish_drag(at);
         }
     }
 
-    /// Указатель отняли: перетаскиваемое возвращается, прочее кончено там, где указатель был.
+    /// Указатель пропал: перетаскивание предмета отменяется, остальные кончаются в последней его
+    /// точке.
     pub(super) fn handle_pointer_lost(&mut self) {
         match self.pointer.is_dragging_item() {
             true => self.cancel_drag(),

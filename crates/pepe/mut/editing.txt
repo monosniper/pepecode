@@ -15,13 +15,14 @@
 
 # editing.11.03 метка строк переживает чужую копию
 @ system/clipboard.rs
--            let lines = text.is_some() && text == known;
-+            let lines = text.is_some() && known.is_some();
+-            let whole_lines = text.is_some() && text == copied_lines;
++            let whole_lines = text.is_some() && copied_lines.is_some();
 
 # editing.11.04 метка строк переживает свою копию выделенного
 @ system/clipboard.rs
--        self.lines = lines.then(|| text.clone());
-+        self.lines = Some(text.clone()).filter(|_| lines || self.lines.is_some());
+-        self.copied_lines = whole_lines.then(|| text.clone());
++        self.copied_lines =
++            Some(text.clone()).filter(|_| whole_lines || self.copied_lines.is_some());
 
 # editing.11.05 перенос не идёт за шириной места
 @ texts/open.rs

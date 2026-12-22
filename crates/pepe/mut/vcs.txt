@@ -82,7 +82,7 @@
 
 # vcs.18.16 заголовок без ветки
 @ layout/geometry.rs
--            branch: branch.map_or("", |it| it.branch.as_str()),
+-            branch: branch.map_or("", |label| label.branch.as_str()),
 +            branch: "",
 
 # vcs.18.17 найденный репозиторий не спрашивает состояний сразу
@@ -140,9 +140,8 @@
 
 # vcs.18.27 кнопка ветки работает в окне просмотра
 @ layout/mod.rs
--                    Some(TitleButton::Branch) if head.heading.checkout => {
-+                    Some(TitleButton::Branch)  => {
-                         hand(Some(Action::Key(KeyAction::GitCheckout)), HitSpot::Branch)
+-                    Some(TitleButton::Branch) if title.heading.checkout => {
++                    Some(TitleButton::Branch) => {
 
 # vcs.18.28 колонку авторов тянут без пределов
 @ vcs/mod.rs

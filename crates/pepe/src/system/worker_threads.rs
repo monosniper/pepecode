@@ -1,4 +1,4 @@
-//! Потоки очередей работ: каждой взятой работе - свой, итог - исполнителю.
+//! Потоки работ: каждая работа идёт в своём потоке, а итог забирает цикл окна.
 
 use std::{
     sync::{
@@ -14,33 +14,40 @@ use crate::exec::work::{FinishedWork, RunnableWork};
 pub(super) struct WorkerThreads {
     system: Arc<dyn System>,
     wake: WakeFn,
-    done: Sender<FinishedWork>,
-    finished: Receiver<FinishedWork>,
+    finished_sender: Sender<FinishedWork>,
+    finished_works: Receiver<FinishedWork>,
 }
 
 impl WorkerThreads {
     pub(super) fn new(system: Arc<dyn System>, wake: WakeFn) -> Self {
-        let (done, finished) = mpsc::channel();
+        let (finished_sender, finished_works) = mpsc::channel();
 
         WorkerThreads {
             system,
             wake,
-            done,
-            finished,
+            finished_sender,
+            finished_works,
         }
     }
 
-    /// Исполняет работу своим потоком; потока не дали - здесь же: пропавшая работа держала бы
-    /// очередь работ и окно.
+    /// Исполняет работу в новом потоке. Если его не создать, исполняет здесь же: пропавшая работа
+    /// навсегда заняла бы очередь и не дала бы окну закрыться.
     pub(super) fn start(&self, work: RunnableWork) {
         let name = format!("{:?}", work.queue());
-        let work = Arc::new(Mutex::new(Some(work)));
-        let (system, done, wake) = (self.system.clone(), self.done.clone(), self.wake.clone());
+        let shared_work = Arc::new(Mutex::new(Some(work)));
+        let (system, finished_sender, wake) = (
+            self.system.clone(),
+            self.finished_sender.clone(),
+            self.wake.clone(),
+        );
         let run = move || {
-            let taken = work.lock().unwrap_or_else(PoisonError::into_inner).take();
-            if let Some(taken) = taken {
-                // Цикла нет: слушать некому.
-                let _ = done.send(taken.run(&*system));
+            let work = shared_work
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(work) = work {
+                // Ошибка значит, что цикла окна уже нет.
+                let _ = finished_sender.send(work.run(&*system));
                 wake();
             }
         };
@@ -50,19 +57,16 @@ impl WorkerThreads {
         }
     }
 
-    /// Итог, если он уже есть.
     pub(super) fn try_finished(&self) -> Option<FinishedWork> {
-        self.finished.try_recv().ok()
+        self.finished_works.try_recv().ok()
     }
 
-    /// Ждёт итога.
     pub(super) fn wait(&self) -> Option<FinishedWork> {
-        self.finished.recv().ok()
+        self.finished_works.recv().ok()
     }
 
-    /// Ждёт итога не дольше `limit`.
     #[cfg(feature = "measure")]
     pub(super) fn wait_for(&self, limit: std::time::Duration) -> Option<FinishedWork> {
-        self.finished.recv_timeout(limit).ok()
+        self.finished_works.recv_timeout(limit).ok()
     }
 }

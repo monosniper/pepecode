@@ -32,10 +32,9 @@
 
 # focus_and_preview.06 молчащее до выбора место после выбора панели нажимается
 @ exec/input/pointer.rs
-             if under.spot == HitSpot::Unnamed && self.focused_area() != before {
+             if hit.spot == HitSpot::Unnamed && self.focused_area() != previous_focus {
 -                return;
 +                log!("выбрана");
-             }
 
 # focus_and_preview.07 текст, не тот, что пишется, в опубликованном - сохранён
 @ texts/open.rs

@@ -14,11 +14,11 @@
 
 # exec_and_disk.1.03 паника вида снимает опубликованное
 @ exec/publish.rs
--                    Err(_) => _ = fallen.insert(component),
+-                    Err(_) => _ = panicked.insert(component),
 +                    Err(_) => {
-+                        self.put(&key, None, &mut round);
-+                        fallen.insert(component);
-+                    },
++                        self.put(&view_id, None, &mut publication);
++                        panicked.insert(component);
++                    }
 
 # exec_and_disk.1.04 наведение не перепроверяется после обработки события
 @ exec/mod.rs
@@ -32,12 +32,12 @@
 
 # exec_and_disk.1.06 повтор с тем же местом запроса не отменяет прежний
 @ exec/work/works.rs
--            self.cancel_slot(owner, slot, going, system, steps);
-+            let _ = (slot, going);
+-            self.cancel_slot(owner, slot, is_already_running, system, steps);
++            let _ = (slot, is_already_running);
 
 # exec_and_disk.1.07 виды, прочитавшие сменившееся, не пересчитываются
 @ exec/publish.rs
--                .dependents_of(&Dependency::View(key.clone()))
+-                .dependents_of(&Dependency::View(view_id.clone()))
 +                .dependents_of(&Dependency::View(ViewId::Stack(())))
 
 # exec_and_disk.1.08 сброшенному не повторяют живые виды
@@ -79,8 +79,8 @@
 
 # exec_and_disk.1.15 открывается и мёртвая подписка
 @ exec/work/works.rs
--                if open.alive.strong_count() > 0 {
-+                if open.alive.strong_count() < 9 {
+-                if new_subscription.alive.strong_count() > 0 {
++                if new_subscription.alive.strong_count() < 9 {
 
 # exec_and_disk.1.16 Exit бросает остаток стека
 @ exec/mod.rs
@@ -88,7 +88,7 @@
 +            Step::Exit => {
 +                self.exit_requested = true;
 +                self.step_stack.clear();
-+            },
++            }
 
 # exec_and_disk.1.17 окно не ждёт работ с keep
 @ exec/mod.rs
@@ -103,9 +103,9 @@
 
 # exec_and_disk.1.19 исчезновение не двигает счётчик
 @ exec/published.rs
--            *next += 1;
+             }
+-            *last_version += 1;
  
-             return PutResult::AddedOrRemoved;
 
 # exec_and_disk.1.20 вопрос с тем же местом запроса не отменяет прежний у службы
 @ exec/work/works.rs
@@ -125,48 +125,48 @@
 
 # exec_and_disk.1.23 смена места не будит виды, спросившие место
 @ exec/publish.rs
--        if let ViewId::Place(id) = key {
-+        if let (ViewId::Place(id), false) = (key, true) {
+-        if let ViewId::Place(id) = view_id {
++        if let (ViewId::Place(id), false) = (view_id, true) {
 
 # exec_and_disk.1.24 место поверх не прежде остальных
 @ exec/published.rs
--            if slot.value.on_top {
-+            if slot.value.on_top && false {
+-            if versioned.value.on_top {
++            if versioned.value.on_top && false {
 
 # exec_and_disk.1.25 место не едет с текстом
 @ exec/view.rs
--            y: self.rect.y + left(self.animation.y),
-+            y: self.rect.y + left(self.animation.y) * 0.0,
+-            y: self.rect.y + offset(self.animation.y),
++            y: self.rect.y + offset(self.animation.y) * 0.0,
 
 # exec_and_disk.1.26 рисуется одно место из двух
 @ exec/area_stack.rs
--                    .filter(|_| under)
-+                    .filter(|_| under && false)
+-                child_place
+-                    .filter(|_| is_extra_place)
++                child_place
++                    .filter(|_| is_extra_place && false)
 
 # exec_and_disk.1.27 просьба отнимает фокус у строки
 @ exec/area_stack.rs
--        if !pointer
-+        if false && !pointer
-             && takes(&self.focused_root_child)
-             && self.open_order.contains_key(&self.focused_root_child)
-         {
+-        if !from_pointer
++        if false
++            && !from_pointer
 
 # exec_and_disk.1.28 'вернуть к' не запоминается при выборе
 @ exec/area_stack.rs
--        if takes(&area) {
--            self.focus_return.insert(area, before);
+-        if takes_focus(&area) {
+-            self.focus_return.insert(area, previous_child);
 -        }
-+        let _ = before;
++        let _ = previous_child;
 
 # exec_and_disk.1.29 действия окна не находятся, когда нажатия никто не взял
 @ exec/input/keys.rs
--            let act = table.find(&table.context_chain(Context::Editor))?;
-+            let act = table.find(&[Context::Editor])?;
+-            let action = key_lookup.find(&key_lookup.context_chain(Context::Editor))?;
++            let action = key_lookup.find(&[Context::Editor])?;
 
 # exec_and_disk.1.30 действие меню идёт от фокуса
 @ exec/input/keys.rs
--            if let Some(area) = area_stack::ancestors(&views, &at).into_iter().find(takes) {
-+            if let Some(area) = area_stack::ancestors(&views, &self.focused_area()).into_iter().find(takes) {
+-            if let Some(area) = area_stack::ancestors(&views, &area)
++            if let Some(area) = area_stack::ancestors(&views, &self.focused_area())
 
 # exec_and_disk.1.31 читаемый файл читается снова
 @ texts/files.rs
@@ -311,15 +311,20 @@
 
 # exec_and_disk.1.62 передача отменённого вопроса ставит работу
 @ exec/work/works.rs
--                    start.slot = Some(asked.slot);
-+                    start.slot = None;
+-                    query.slot = Some(question.slot);
++                    query.slot = None;
 
 # exec_and_disk.1.63 очередь работ процесса занята до ответа
 @ exec/work/works.rs
--        if let Some(queue) = self.queues.get_mut(&done.queue) {
-+        if let (Some(queue), false) = (
-+            self.queues.get_mut(&done.queue),
-+            done.id.is_some() && matches!(done.outcome, Some(WorkOutcome::Sent)),) {
+-        if let Some(queue_state) = self.queues.get_mut(&finished.queue) {
+-            queue_state.running_count -= 1;
+-            queue_state.running_must_finish_count -= usize::from(finished.must_finish);
++        if let (Some(queue_state), false) = (
++            self.queues.get_mut(&finished.queue),
++            finished.id.is_some() && matches!(finished.outcome, Some(WorkOutcome::Sent)),
++        ) {
++            queue_state.running_count -= 1;
++            queue_state.running_must_finish_count -= usize::from(finished.must_finish);
 
 # exec_and_disk.1.64 вопрос отменён, а перечитывания нет
 @ disk/mod.rs
@@ -370,8 +375,10 @@
 
 # exec_and_disk.1.71 одинаковый ответ не помнится: сохранённого нет
 @ exec/work.rs
--                    memory.cache.put(key, fresh.clone(), V::CACHE_LIMIT);
-+                    let _ = (memory, key);
+-                    answer_cache
+-                        .cache
+-                        .put(cache_key, fresh.clone(), V::CACHE_LIMIT);
++                    let _ = (answer_cache, cache_key);
 
 # exec_and_disk.1.72 отмена места запроса не отменяет работу
 @ exec/work/works.rs
@@ -380,13 +387,13 @@
 
 # exec_and_disk.1.73 исчезнувшая строка не возвращает фокус
 @ exec/area_stack.rs
--            self.focused_root_child = back.cloned().unwrap_or(EDITOR);
-+            let _ = back;
+-            self.focused_root_child = return_area.cloned().unwrap_or(EDITOR);
++            let _ = return_area;
 
 # exec_and_disk.1.74 модальное окошко пропускает нажатие мышью
 @ exec/input/pointer.rs
--        let passes = missed.iter().all(|(_, (_, passes))| *passes);
-+        let passes = true;
+-        let is_passed_through = overlays.iter().all(|overlay| overlay.is_click_through);
++        let is_passed_through = true;
 
 # exec_and_disk.2.01 проверка файлов на диске после своего изменения не делается
 @ disk/mod.rs
@@ -428,8 +435,8 @@
 
 # exec_and_disk.2.09 запросам в остановленную очередь работ нет отказа
 @ exec/work/works.rs
--            steps.extend(gone.map(|(_, it)| Step::Msg((it.on_failure)())));
-+            gone.for_each(drop);
+-            steps.extend(failed_requests.map(|(_, it)| Step::Msg((it.on_failure)())));
++            failed_requests.for_each(drop);
 
 # exec_and_disk.2.10 сохранённый ответ доставляется и отменённому
 @ exec/mod.rs
@@ -438,8 +445,8 @@
 
 # exec_and_disk.2.11 отменённая работа остаётся в очереди
 @ exec/work/works.rs
--                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id)));
-+                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id) || true));
+-                .retain(|it| it.id.is_none_or(|id| requests.contains_key(&id)));
++                .retain(|it| it.id.is_none_or(|id| requests.contains_key(&id) || true));
 
 # exec_and_disk.2.12 ждущее окошко другого спросившего не открывается
 @ popup/mod.rs
@@ -464,8 +471,8 @@
 
 # exec_and_disk.2.16 фокус после закрытия меню уходит в уехавшую область
 @ exec/input/pointer.rs
-         // Закрытое могло сдвинуть области: под точкой - нынешняя.
--        let Some((area, under)) = self.area_at(at, pressed) else {
+         // Закрывшиеся области могли сдвинуть остальные: что под точкой, надо узнать заново.
+-        let Some((area, hit)) = self.area_at(at, is_ignored) else {
 -            return;
 -        };
 
@@ -581,8 +588,8 @@
 
 # exec_and_disk.3.16 правила одной строки ввода нет
 @ exec/publish.rs
--            self.push(Step::Input(line, Input::Close));
-+            drop(line);
+-            self.push(Step::Input(input_line, Input::Close));
++            drop(input_line);
 
 # exec_and_disk.3.17 бесконечный цикл сообщений не рвётся
 @ exec/mod.rs
@@ -860,13 +867,14 @@
 
 # exec_and_disk.3.68 подписка, чьё значение не дошло до поля, видна системе
 @ exec/work/works.rs
--                if open.alive.strong_count() > 0 {
-+                if open.alive.strong_count() < 9 {
+-                if new_subscription.alive.strong_count() > 0 {
++                if new_subscription.alive.strong_count() < 9 {
 
 # exec_and_disk.3.69 выключенная строка ввода закрывает и новую
 @ exec/area_stack.rs
--        let newest = lines.pop().filter(|(_, number)| **number > last);
-+        let newest = lines.last().copied().filter(|(_, number)| **number > last);
+-            .pop()
++            .last()
++            .copied()
 
 # exec_and_disk.3.73 окошко того же спросившего встаёт в очередь
 @ popup/mod.rs
@@ -967,16 +975,14 @@
 
 # exec_and_disk.4.17 строка вместо строки вернёт фокус ей самой
 @ exec/area_stack.rs
-                 let back = self
-                     .focus_return
-                     .get(&before)
--                    .filter(|_| line(area) && gone);
-+                    .filter(|_| line(area) && gone && false);
+-                    .filter(|_| is_input_line(area) && is_replaced);
++                    .filter(|_| is_input_line(area) && is_replaced && false);
 
 # exec_and_disk.4.18 место прежнего владельца фокуса берёт любая область
 @ exec/area_stack.rs
--                let gone = line(&before) || !self.open_order.contains_key(&before);
-+                let gone = true;
+-                let is_replaced = is_input_line(&previous_child)
+-                    || !self.open_order.contains_key(&previous_child);
++                let is_replaced = true;
 
 # exec_and_disk.5.01 конец записи не продлевает "своё": медленная запись - изменение снаружи
 @ disk/mod.rs

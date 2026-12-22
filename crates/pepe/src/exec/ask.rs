@@ -1,4 +1,4 @@
-//! Запрос ответа у компонента-службы: вопрос, спрашивающий, ответ.
+//! Вопросы компонентам-службам: вопрос, ответ и право на него ответить.
 
 use std::{fmt::Debug, marker::PhantomData, sync::Arc};
 
@@ -13,23 +13,23 @@ pub trait Service: Component {
     type Reply: 'static;
 
     fn question_msg(question: Self::Question, responder: Responder<Self>) -> Self::Msg;
-    /// Вопрос отменён: отвечать некому.
+    /// Сообщение о том, что вопрос отменён и ответа на него не ждут.
     fn withdrawn_msg(id: QuestionId) -> Self::Msg;
 }
 
-/// Ответ службы; согласие - только `Answered`.
+/// Чем кончился вопрос. Согласие - только `Answered`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply<R> {
     Answered(R),
     /// Вопрос отменён без ответа.
     Withdrawn,
-    /// Отвечающий сброшен.
+    /// Отвечающий компонент запаниковал и сброшен.
     ServiceReset,
 }
 
 pub(super) type ReplyFn<R> = Arc<dyn Fn(Reply<R>) -> Msg + Send + Sync>;
 
-/// Право ответить на вопрос; не копируется, последний ответ его поглощает.
+/// Право ответить на вопрос. Не копируется: последний ответ его забирает.
 pub struct Responder<S: Service> {
     pub(super) id: QuestionId,
     component: ComponentId,

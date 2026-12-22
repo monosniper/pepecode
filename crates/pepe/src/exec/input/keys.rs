@@ -1,5 +1,5 @@
-//! Клавиши: цепочка обработчиков нажатия, что обработчик читает в нажатии, путь действия до
-//! владельца.
+//! Клавиши: какие области и в каком порядке получают нажатие, что оно значит для каждой и как
+//! действие доходит до владельца.
 
 use pepe_lib::keymap::{Bindings, key_press::KeyPress, parent};
 use pepe_ui::{
@@ -18,7 +18,7 @@ use crate::{
     registry::{Keymap, default_handler},
 };
 
-/// Удержание клавиши этих действий не повторяет.
+/// Действия, которые не повторяются, пока клавишу держат.
 const NO_REPEAT: &[KeyAction] = &[
     KeyAction::ProjectOpen,
     KeyAction::FileSave,
@@ -34,7 +34,7 @@ const NO_REPEAT: &[KeyAction] = &[
     KeyAction::RecentForget,
 ];
 
-/// Правка текста: поверх экрана с фокусом её не делают.
+/// Действия правки текста: пока фокус у экрана над текстом, они невозможны.
 const EDIT_ACTIONS: &[KeyAction] = &[
     KeyAction::EditUndo,
     KeyAction::EditRedo,
@@ -44,10 +44,11 @@ const EDIT_ACTIONS: &[KeyAction] = &[
     KeyAction::EditDuplicate,
 ];
 
-/// Действие с модификатором, которого в его сочетании нет, - не оно.
-fn has_extra_modifier(act: KeyAction, mods: Mods) -> bool {
+/// Есть ли среди зажатых модификаторов такой, которого нет в сочетании действия: тогда нажатие его
+/// не вызывает.
+fn has_extra_modifier(action: KeyAction, mods: Mods) -> bool {
     let (ctrl, shift) = (mods.has(Mods::CTRL), mods.has(Mods::SHIFT));
-    match act {
+    match action {
         KeyAction::CodeSizeReset | KeyAction::PaneLeft | KeyAction::PaneRight => shift,
         KeyAction::ViewWrap => ctrl || shift,
         KeyAction::ViewZoomToggle => shift,
@@ -60,7 +61,7 @@ fn has_extra_modifier(act: KeyAction, mods: Mods) -> bool {
     }
 }
 
-/// Место обработчика нажатия в цепочке клавиш сверху вниз.
+/// Очередь обработчика при нажатии: меньше - раньше.
 fn context_priority(context: Context) -> usize {
     const ORDER: [Context; 16] = [
         Context::Drag,
@@ -87,14 +88,15 @@ fn context_priority(context: Context) -> usize {
         .unwrap_or(ORDER.len())
 }
 
-/// Сочетания окна, которые экран настроек берёт молча: вкладку и поиск под ним не трогают.
+/// Сочетания окна, которые экран настроек берёт и не исполняет: вкладка и поиск под ним не
+/// меняются.
 const SETTINGS_IGNORED: &[KeyAction] = &[
     KeyAction::TabsClose,
     KeyAction::FindInFile,
     KeyAction::ReplaceInFile,
 ];
 
-/// Чем экран с фокусом отказывает правке текста под ним и что он пропускает молча.
+/// Что экран с фокусом отвечает на правку текста под ним и какие действия он не пропускает молча.
 fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
     match context {
         Context::Settings => Some((
@@ -114,27 +116,26 @@ fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
     }
 }
 
-/// Нажатие, прочитанное обработчиком.
+/// Что нажатие значит для обработчика.
 #[derive(Debug, PartialEq)]
 enum KeyMeaning {
-    /// Действие обработчика.
     ContextAction(KeyAction),
-    /// Сочетание окна: оно мимо обработчика, если обработчик не держит его сам.
+    /// Сочетание окна. Действует, если обработчик не берёт его сам.
     GlobalAction(KeyAction),
-    /// Действия нет.
+    /// Нажатие обработчика ничего не значит.
     Nothing,
-    /// Нажатие не этому обработчику.
+    /// Обработчик пропускает это нажатие.
     NotForContext,
 }
 
-/// Куда нажатие идёт от обработчика, который его не взял.
+/// Что делать с нажатием, которого обработчик не взял.
 #[derive(Debug, PartialEq)]
 enum Unhandled {
-    /// К обработчику ниже.
+    /// Отдать обработчику ниже.
     Down,
-    /// Никуда.
+    /// Никому не отдавать.
     Stop,
-    /// К тексту под экраном.
+    /// Отдать действие тексту под экраном.
     Text(KeyAction),
     Refuse(UiText),
 }
@@ -145,7 +146,7 @@ struct KeyLookup<'a> {
 }
 
 impl KeyLookup<'_> {
-    /// Действие нажатия в контекстах `chain`.
+    /// Действие нажатия в первом из контекстов `chain`, где оно есть.
     fn find(&self, chain: &[Context]) -> Option<KeyAction> {
         self.bindings.find(self.shortcut?, chain)
     }
@@ -155,41 +156,46 @@ impl KeyLookup<'_> {
             .is_some_and(|shortcut| shortcut.mods.has(mods))
     }
 
-    /// Контекст и его предки для этого нажатия.
+    /// Контекст и его предки, в которых ищется это нажатие.
     fn context_chain(&self, context: Context) -> Vec<Context> {
-        let up = |it: &Context| parent(*it, self.shortcut?);
+        let parent_context = |it: &Context| parent(*it, self.shortcut?);
 
-        std::iter::successors(Some(context), up).collect()
+        std::iter::successors(Some(context), parent_context).collect()
     }
 
     fn interpret(&self, context: Context) -> KeyMeaning {
         let ctrl = self.are_modifiers_held(Mods::CTRL);
         let global = self.find(&[Context::Global]);
-        let own = || self.find(&[context]);
-        let reading =
-            |act: Option<KeyAction>| act.map_or(KeyMeaning::Nothing, KeyMeaning::ContextAction);
+        let context_action = || self.find(&[context]);
+        let to_meaning = |action: Option<KeyAction>| {
+            action.map_or(KeyMeaning::Nothing, KeyMeaning::ContextAction)
+        };
         match context {
             Context::Prompt | Context::PromptList => {
-                let global = global.filter(|act| ctrl || *act == KeyAction::PanelFiles);
-                // Сочетание, которым строку открыли, - раньше сочетаний её поля.
-                let opens = |act: &KeyAction| {
+                let global = global.filter(|action| ctrl || *action == KeyAction::PanelFiles);
+                // Сочетания, которыми открывают строки ввода, действуют раньше, чем сочетания поля.
+                let opens_input = |action: &KeyAction| {
                     matches!(
-                        act,
+                        action,
                         KeyAction::FindInFile
                             | KeyAction::ReplaceInFile
                             | KeyAction::FindProject
                             | KeyAction::ReplaceProject
                     )
                 };
-                let switch = matches!(
-                    own(),
+                let is_search_option = matches!(
+                    context_action(),
                     Some(KeyAction::FindCase | KeyAction::FindWord | KeyAction::FindRegex)
                 );
                 match global {
-                    Some(act) if opens(&act) || own().is_none() || switch => {
-                        KeyMeaning::GlobalAction(act)
+                    Some(action)
+                        if opens_input(&action)
+                            || context_action().is_none()
+                            || is_search_option =>
+                    {
+                        KeyMeaning::GlobalAction(action)
                     }
-                    _ => reading(own()),
+                    _ => to_meaning(context_action()),
                 }
             }
             Context::Settings
@@ -197,196 +203,227 @@ impl KeyLookup<'_> {
             | Context::Opening
             | Context::Tree
             | Context::Viewer => {
-                let shortcuts = |act: &KeyAction| self.bindings.shortcuts(*act);
-                let chord =
-                    |act: &KeyAction| shortcuts(act).iter().any(|it| it.mods.has(Mods::CTRL));
-                let window = |act: &KeyAction| ctrl && chord(act) || *act == KeyAction::PanelFiles;
-                // С Shift файлы дерева не копируются и не вырезаются: это о тексте под ним.
-                let shift = context == Context::Tree && self.are_modifiers_held(Mods::SHIFT);
-                let text = |act: &KeyAction| {
-                    shift && matches!(act, KeyAction::EditCopy | KeyAction::EditCut)
+                let shortcuts_of = |action: &KeyAction| self.bindings.shortcuts(*action);
+                let has_ctrl_shortcut = |action: &KeyAction| {
+                    shortcuts_of(action)
+                        .iter()
+                        .any(|shortcut| shortcut.mods.has(Mods::CTRL))
                 };
-                // Сочетание с лишним модификатором - не действие обработчика: оно идёт ниже,
-                // к тексту.
-                let stray = |act: &KeyAction| {
+                let is_global = |action: &KeyAction| {
+                    ctrl && has_ctrl_shortcut(action) || *action == KeyAction::PanelFiles
+                };
+                // Копирование и вырезание с Shift относятся не к файлам дерева, а к тексту под ним.
+                let is_shifted = context == Context::Tree && self.are_modifiers_held(Mods::SHIFT);
+                let is_text_action = |action: &KeyAction| {
+                    is_shifted && matches!(action, KeyAction::EditCopy | KeyAction::EditCut)
+                };
+                // Сочетание с лишним модификатором обработчик не берёт: оно идёт ниже, к тексту.
+                let has_extra = |action: &KeyAction| {
                     self.shortcut
-                        .is_some_and(|it| has_extra_modifier(*act, it.mods))
+                        .is_some_and(|shortcut| has_extra_modifier(*action, shortcut.mods))
                 };
-                match global.filter(window) {
-                    Some(act)
-                        if context == Context::Settings && SETTINGS_IGNORED.contains(&act) =>
+                match global.filter(is_global) {
+                    Some(action)
+                        if context == Context::Settings && SETTINGS_IGNORED.contains(&action) =>
                     {
-                        KeyMeaning::ContextAction(act)
+                        KeyMeaning::ContextAction(action)
                     }
-                    Some(act) => KeyMeaning::GlobalAction(act),
-                    None => reading(own().filter(|act| !text(act) && !stray(act))),
+                    Some(action) => KeyMeaning::GlobalAction(action),
+                    None => to_meaning(
+                        context_action()
+                            .filter(|action| !is_text_action(action) && !has_extra(action)),
+                    ),
                 }
             }
             Context::Question if ctrl => KeyMeaning::NotForContext,
-            // Стрелки подсказки параметров - с любыми модификаторами, кроме курсора выше и ниже.
+            // Подсказка параметров берёт стрелки с любыми модификаторами, кроме сочетаний, которые
+            // добавляют курсоры.
             Context::Signature => {
-                let own = own().filter(|_| {
+                let signature_action = context_action().filter(|_| {
                     let caret = self.find(&self.context_chain(Context::Editor));
                     !matches!(
                         caret,
                         Some(KeyAction::CaretAddAbove | KeyAction::CaretAddBelow)
                     )
                 });
-                reading(own.or_else(|| self.find(&self.context_chain(context))))
+                to_meaning(signature_action.or_else(|| self.find(&self.context_chain(context))))
             }
-            Context::Editor | Context::Peek => reading(self.find(&self.context_chain(context))),
-            _ => reading(own()),
+            Context::Editor | Context::Peek => to_meaning(self.find(&self.context_chain(context))),
+            _ => to_meaning(context_action()),
         }
     }
 
-    /// Путь нажатия от обработчика `context`, который прочёл `reading` и не взял его.
-    fn route_unhandled(&self, context: Context, reading: &KeyMeaning) -> Unhandled {
+    /// Что делать с нажатием, которое для обработчика `context` значит `meaning`, но им не взято.
+    fn route_unhandled(&self, context: Context, meaning: &KeyMeaning) -> Unhandled {
         match context {
             Context::Drag
             | Context::Modal
             | Context::Menu
             | Context::Prompt
             | Context::PromptList => Unhandled::Stop,
-            Context::Question if *reading != KeyMeaning::NotForContext => Unhandled::Stop,
+            Context::Question if *meaning != KeyMeaning::NotForContext => Unhandled::Stop,
             Context::Welcome => Unhandled::Stop,
             _ => match refusal(context) {
-                Some((text, silent)) => self.pass_to_text_below(context, reading, (text, silent)),
+                Some((refusal_text, ignored_actions)) => {
+                    self.pass_to_text_below(context, meaning, (refusal_text, ignored_actions))
+                }
                 None => Unhandled::Down,
             },
         }
     }
 
-    /// Нажатие над текстом под экраном с фокусом.
+    /// Что экран с фокусом делает с нажатием, которое относится к тексту под ним.
     fn pass_to_text_below(
         &self,
         context: Context,
-        reading: &KeyMeaning,
-        (text, silent): (UiText, &[KeyAction]),
+        meaning: &KeyMeaning,
+        (refusal_text, ignored_actions): (UiText, &[KeyAction]),
     ) -> Unhandled {
-        let opening = context == Context::Opening;
-        // Правка, которой список на месте дерева не берёт, - о тексте под ним.
-        let edit = |act: &KeyAction| EDIT_ACTIONS.contains(act) || *act == KeyAction::EditCopy;
-        let passed = matches!(reading, KeyMeaning::ContextAction(act) if context == Context::Tree && edit(act));
-        if *reading != KeyMeaning::Nothing && !opening && !passed {
+        let is_opening = context == Context::Opening;
+        // Правка, которую не берёт список на месте дерева, относится к тексту под ним.
+        let is_edit =
+            |action: &KeyAction| EDIT_ACTIONS.contains(action) || *action == KeyAction::EditCopy;
+        let is_text_edit = matches!(meaning, KeyMeaning::ContextAction(action) if context == Context::Tree && is_edit(action));
+        if *meaning != KeyMeaning::Nothing && !is_opening && !is_text_edit {
             return Unhandled::Stop;
         }
         let (ctrl, shift) = (
             self.are_modifiers_held(Mods::CTRL),
             self.are_modifiers_held(Mods::SHIFT),
         );
-        let letter = (self.shortcut).is_some_and(|it| matches!(it.key, KeyName::Letter(_)));
+        let is_letter =
+            (self.shortcut).is_some_and(|shortcut| matches!(shortcut.key, KeyName::Letter(_)));
         match self.find(&[Context::Editor]) {
-            Some(act) if EDIT_ACTIONS.contains(&act) => Unhandled::Refuse(text),
-            Some(act @ KeyAction::EditCopy) if shift => Unhandled::Text(act),
-            Some(act) if silent.contains(&act) => Unhandled::Stop,
-            Some(act @ KeyAction::ViewWrap) if !ctrl && !shift => Unhandled::Text(act),
+            Some(action) if EDIT_ACTIONS.contains(&action) => Unhandled::Refuse(refusal_text),
+            Some(action @ KeyAction::EditCopy) if shift => Unhandled::Text(action),
+            Some(action) if ignored_actions.contains(&action) => Unhandled::Stop,
+            Some(action @ KeyAction::ViewWrap) if !ctrl && !shift => Unhandled::Text(action),
             Some(
-                act @ (KeyAction::CodeSignature
+                action @ (KeyAction::CodeSignature
                 | KeyAction::EditCopy
                 | KeyAction::CodeDefinition
                 | KeyAction::CodeImplementation),
-            ) => Unhandled::Text(act),
-            _ if ctrl && letter => Unhandled::Stop,
-            _ if opening => Unhandled::Refuse(text),
+            ) => Unhandled::Text(action),
+            _ if ctrl && is_letter => Unhandled::Stop,
+            _ if is_opening => Unhandled::Refuse(refusal_text),
             _ => Unhandled::Stop,
         }
     }
 }
 
-/// Enter строки ввода, которого она не берёт (Alt+Enter, Shift+Enter, с лишними модификаторами),
-/// - её ввод.
-fn normalize_enter(reading: KeyMeaning, context: Context, view: &AreaView) -> KeyMeaning {
-    let line = matches!(context, Context::Prompt | Context::PromptList);
-    let enter =
-        |act: &KeyAction| matches!(act, KeyAction::FindSelectFound | KeyAction::ListOpenAside);
-    match reading {
-        KeyMeaning::ContextAction(act) if line && enter(&act) && !view.actions.contains(&act) => {
+/// Enter с модификаторами, для которого у строки ввода нет действия (Alt+Enter, Shift+Enter),
+/// считается обычным Enter.
+fn normalize_enter(meaning: KeyMeaning, context: Context, view: &AreaView) -> KeyMeaning {
+    let is_input_line = matches!(context, Context::Prompt | Context::PromptList);
+    let is_enter = |action: &KeyAction| {
+        matches!(
+            action,
+            KeyAction::FindSelectFound | KeyAction::ListOpenAside
+        )
+    };
+    match meaning {
+        KeyMeaning::ContextAction(action)
+            if is_input_line && is_enter(&action) && !view.actions.contains(&action) =>
+        {
             KeyMeaning::ContextAction(KeyAction::ListAccept)
         }
-        reading => reading,
+        meaning => meaning,
     }
 }
 
-/// Набранное: без Ctrl и Alt, вне меню и без Super, и без управляющих символов.
-fn typed(press: &KeyPress, context: Context) -> Option<&str> {
-    let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
-    let held = held
+/// Текст, который набрало нажатие. Его нет с Ctrl, Alt и Super (в меню Super не мешает) и у
+/// управляющих символов.
+fn typed_text(press: &KeyPress, context: Context) -> Option<&str> {
+    let blocking_modifiers = [Mods::CTRL, Mods::ALT, Mods::SUPER];
+    let blocking_modifiers = blocking_modifiers
         .into_iter()
         .filter(|&it| it != Mods::SUPER || context != Context::Menu);
-    let plain = !{ held }.any(|it| press.mods.has(it));
+    let is_plain = !{ blocking_modifiers }.any(|it| press.mods.has(it));
     let text = press.text.as_deref();
 
-    text.filter(|text| plain && !text.chars().any(char::is_control))
+    text.filter(|text| is_plain && !text.chars().any(char::is_control))
 }
 
-/// Кто дал области место; у корня и окошка поверх - никто.
+/// Область, которая дала место этой; `None` - она поставила себя сама: корень или окошко поверх.
 pub(super) fn parent_area<'a>(views: &ViewReader<'a>, area: &AreaKey) -> Option<&'a AreaKey> {
-    views.place(area).map(|(by, _)| by).filter(|by| *by != area)
+    views
+        .place(area)
+        .map(|(parent, _)| parent)
+        .filter(|parent| *parent != area)
 }
 
-/// Обработчики нажатия сверху вниз: область с фокусом с предками и окошки поверх по своим слоям.
+/// Обработчики нажатия в порядке очереди: область с фокусом с предками, а до и после неё окошки
+/// поверх, смотря по их месту в `context_priority`.
 fn key_handlers<'a>(views: &ViewReader<'a>) -> Vec<(&'a AreaKey, &'a AreaView)> {
     let Some(stack) = views.read::<Stack>(&()) else {
         return Vec::new();
     };
-    let view = |area: &'a AreaKey| views.read::<Area>(area).map(|view| (area, view));
-    let place = |view: &AreaView| {
+    let with_view = |area: &'a AreaKey| views.read::<Area>(area).map(|view| (area, view));
+    let priority = |view: &AreaView| {
         view.key_handling
-            .map_or(0, |keys| context_priority(keys.context))
+            .map_or(0, |key_handling| context_priority(key_handling.context))
     };
-    let overlay = |view: &AreaView| matches!(view.kind, AreaKind::Overlay { .. });
-    let mut over: Vec<_> = (stack.order.iter().filter_map(view))
-        .filter(|(_, view)| overlay(view) && view.key_handling.is_some())
+    let is_overlay = |view: &AreaView| matches!(view.kind, AreaKind::Overlay { .. });
+    let mut overlays: Vec<_> = (stack.order.iter().filter_map(with_view))
+        .filter(|(_, view)| is_overlay(view) && view.key_handling.is_some())
         .collect();
-    over.sort_by_key(|(_, view)| place(view));
+    overlays.sort_by_key(|(_, view)| priority(view));
     let mut path = Vec::new();
-    let mut next = Some(&stack.focused_area);
-    while let Some((area, view)) = next.and_then(view) {
+    let mut next_area = Some(&stack.focused_area);
+    while let Some((area, view)) = next_area.and_then(with_view) {
         path.push((area, view));
-        next = parent_area(views, area);
+        next_area = parent_area(views, area);
     }
-    let leaf = path.iter().find(|(_, view)| view.key_handling.is_some());
-    let leaf = leaf.map_or(usize::MAX, |(_, view)| place(view));
-    let below = over.split_off(over.partition_point(|(_, view)| place(view) < leaf));
+    let focused_handler = path.iter().find(|(_, view)| view.key_handling.is_some());
+    let focused_priority = focused_handler.map_or(usize::MAX, |(_, view)| priority(view));
+    let lower_overlays =
+        overlays.split_off(overlays.partition_point(|(_, view)| priority(view) < focused_priority));
 
-    over.into_iter().chain(path).chain(below).collect()
+    overlays
+        .into_iter()
+        .chain(path)
+        .chain(lower_overlays)
+        .collect()
 }
 
-/// Обработчик, который берёт все нажатия сочетаниями; под окошком вопроса его нет.
-fn shortcut_capturer<'a>(links: &[(&'a AreaKey, &'a AreaView)]) -> Option<&'a AreaKey> {
-    let modal = |view: &AreaView| {
+/// Область, которая получает все нажатия сочетаниями. Под модальным окошком её нет.
+fn shortcut_capturer<'a>(handlers: &[(&'a AreaKey, &'a AreaView)]) -> Option<&'a AreaKey> {
+    let is_modal = |view: &AreaView| {
         view.key_handling
-            .is_some_and(|keys| keys.context == Context::Modal)
+            .is_some_and(|key_handling| key_handling.context == Context::Modal)
     };
-    if links.iter().any(|(_, view)| modal(view)) {
+    if handlers.iter().any(|(_, view)| is_modal(view)) {
         return None;
     }
 
-    links
+    handlers
         .iter()
         .find(|(_, view)| view.captures_shortcuts)
         .map(|(area, _)| *area)
 }
 
-/// Есть ли у действия `act` у области `at` владелец: она сама, предок или обработчик по
+/// Возьмёт ли кто-нибудь действие, вызванное в области `area`: она сама, предок или обработчик по
 /// умолчанию.
-pub fn has_handler(views: &mut TrackingReader, act: KeyAction, at: &AreaKey) -> bool {
-    let mut next = Some(at);
-    while let Some(area) = next {
+pub fn has_handler(views: &mut TrackingReader, action: KeyAction, area: &AreaKey) -> bool {
+    let mut next_area = Some(area);
+    while let Some(area) = next_area {
         if views
             .read::<Area>(area)
-            .is_some_and(|view| view.actions.contains(&act))
+            .is_some_and(|view| view.actions.contains(&action))
         {
             return true;
         }
-        next = views.place(area).map(|(by, _)| by).filter(|by| *by != area);
+        next_area = views
+            .place(area)
+            .map(|(parent, _)| parent)
+            .filter(|parent| *parent != area);
     }
 
-    default_handler(Action::Key(act), HitSpot::Keyboard, at.clone()).is_some()
+    default_handler(Action::Key(action), HitSpot::Keyboard, area.clone()).is_some()
 }
 
 impl Exec {
-    /// Нажатие клавиши, в том числе одного модификатора.
+    /// Нажата клавиша, в том числе один модификатор.
     pub fn key(&mut self, press: &KeyPress) {
         if !self.takes_input() {
             return;
@@ -398,7 +435,6 @@ impl Exec {
         self.finish();
     }
 
-    /// Зажатые модификаторы другие.
     pub fn modifiers(&mut self, mods: Mods) {
         use crate::exec::published::{ViewId, ViewValue};
 
@@ -411,112 +447,122 @@ impl Exec {
     }
 
     fn press_key(&mut self, press: &KeyPress) {
-        let usual = Bindings::default();
+        let default_bindings = Bindings::default();
         let views = self.views();
-        let table = KeyLookup {
-            bindings: views.read::<Keymap>(&()).map_or(&usual, |it| it),
+        let key_lookup = KeyLookup {
+            bindings: views.read::<Keymap>(&()).map_or(&default_bindings, |it| it),
             shortcut: press.shortcut(),
         };
-        let links = key_handlers(&views);
-        if let Some(area) = shortcut_capturer(&links).cloned() {
+        let handlers = key_handlers(&views);
+        if let Some(area) = shortcut_capturer(&handlers).cloned() {
             if !press.is_modifier() {
                 self.push(Step::Input(area, Input::Shortcut(press.shortcut())));
             }
             return;
         }
-        if self.pointer.is_dragging_item() && table.find(&[Context::Drag]).is_some() {
+        if self.pointer.is_dragging_item() && key_lookup.find(&[Context::Drag]).is_some() {
             return self.cancel_drag();
         }
-        let (spot, leaf) = (HitSpot::Keyboard, self.focused_area());
-        let (mut step, mut passed, mut stopped) = (None, Vec::new(), false);
-        let mut once = NO_REPEAT;
-        for (area, view) in links {
-            let Some(keys) = view.key_handling else {
+        let (spot, focused_area) = (HitSpot::Keyboard, self.focused_area());
+        let (mut handled, mut observers, mut is_stopped) = (None, Vec::new(), false);
+        let mut no_repeat = NO_REPEAT;
+        for (area, view) in handlers {
+            let Some(key_handling) = view.key_handling else {
                 continue;
             };
-            let reading = normalize_enter(table.interpret(keys.context), keys.context, view);
-            let to = |input| Step::Input(area.clone(), input);
-            let text = typed(press, keys.context);
-            step = match (&reading, text) {
-                (KeyMeaning::ContextAction(act) | KeyMeaning::GlobalAction(act), _)
-                    if view.actions.contains(act) =>
+            let meaning = normalize_enter(
+                key_lookup.interpret(key_handling.context),
+                key_handling.context,
+                view,
+            );
+            let to_area = |input| Step::Input(area.clone(), input);
+            let text = typed_text(press, key_handling.context);
+            handled = match (&meaning, text) {
+                (KeyMeaning::ContextAction(action) | KeyMeaning::GlobalAction(action), _)
+                    if view.actions.contains(action) =>
                 {
-                    if view.no_repeat.contains(act) {
-                        once = view.no_repeat;
+                    if view.no_repeat.contains(action) {
+                        no_repeat = view.no_repeat;
                     }
-                    Some((Some(*act), to(Input::Action(*act, spot))))
+                    Some((Some(*action), to_area(Input::Action(*action, spot))))
                 }
-                (KeyMeaning::GlobalAction(act), _) => Some((
-                    Some(*act),
-                    Step::Action(Action::Key(*act), spot, leaf.clone()),
+                (KeyMeaning::GlobalAction(action), _) => Some((
+                    Some(*action),
+                    Step::Action(Action::Key(*action), spot, focused_area.clone()),
                 )),
                 (KeyMeaning::Nothing | KeyMeaning::ContextAction(_), Some(text))
-                    if keys.accepts_text =>
+                    if key_handling.accepts_text =>
                 {
-                    Some((None, to(Input::Text(text.to_owned()))))
+                    Some((None, to_area(Input::Text(text.to_owned()))))
                 }
                 _ => {
-                    if keys.sees_unhandled && !press.is_modifier() {
-                        passed.push((area.clone(), text.map(str::to_owned)));
+                    if key_handling.sees_unhandled && !press.is_modifier() {
+                        observers.push((area.clone(), text.map(str::to_owned)));
                     }
-                    match table.route_unhandled(keys.context, &reading) {
+                    match key_lookup.route_unhandled(key_handling.context, &meaning) {
                         Unhandled::Down => continue,
                         Unhandled::Stop => {
-                            stopped = true;
+                            is_stopped = true;
 
                             None
                         }
-                        Unhandled::Text(act) => {
-                            let to = self.text_area();
+                        Unhandled::Text(action) => {
+                            let text_area = self.text_area();
 
-                            Some((Some(act), Step::Action(Action::Key(act), spot, to)))
+                            Some((
+                                Some(action),
+                                Step::Action(Action::Key(action), spot, text_area),
+                            ))
                         }
                         Unhandled::Refuse(text) => {
-                            let refused = Event::Exec(ExecEvent::ActionRefused(text));
+                            let refusal = Event::Exec(ExecEvent::ActionRefused(text));
 
-                            Some((None, Step::Event(refused)))
+                            Some((None, Step::Event(refusal)))
                         }
                     }
                 }
             };
             break;
         }
-        let last = || {
-            if stopped {
+        let editor_step = || {
+            if is_stopped {
                 return None;
             }
-            let act = table.find(&table.context_chain(Context::Editor))?;
+            let action = key_lookup.find(&key_lookup.context_chain(Context::Editor))?;
 
             Some((
-                Some(act),
-                Step::Action(Action::Key(act), spot, leaf.clone()),
+                Some(action),
+                Step::Action(Action::Key(action), spot, focused_area.clone()),
             ))
         };
-        let silent =
-            |act| press.repeat && once.contains(&act) || has_extra_modifier(act, press.mods);
-        let done = (step.or_else(last)).filter(|(act, _)| !act.is_some_and(silent));
-        let act = done.as_ref().and_then(|(act, _)| *act);
-        if let Some((_, step)) = done {
+        let is_ignored = |action| {
+            press.repeat && no_repeat.contains(&action) || has_extra_modifier(action, press.mods)
+        };
+        let outcome =
+            (handled.or_else(editor_step)).filter(|(action, _)| !action.is_some_and(is_ignored));
+        let action = outcome.as_ref().and_then(|(action, _)| *action);
+        if let Some((_, step)) = outcome {
             self.push(step);
         }
-        // Стек отдаёт последний шаг первым: о нажатии узнают до того, как оно исполнено.
-        for (area, text) in passed.into_iter().rev() {
-            self.push(Step::Input(area, Input::UnhandledKey { action: act, text }));
+        // Стек исполняет последний шаг первым: `UnhandledKey` приходит до того, как нажатие
+        // сработает.
+        for (area, text) in observers.into_iter().rev() {
+            self.push(Step::Input(area, Input::UnhandledKey { action, text }));
         }
     }
 
     /// Область, куда идут клавиши редактора, у кого бы ни был фокус.
     pub(super) fn text_area(&self) -> AreaKey {
         let views = self.views();
-        let mut leaf = &EDITOR;
+        let mut focused_area = &EDITOR;
         while let Some(child) = views
-            .read::<Area>(leaf)
+            .read::<Area>(focused_area)
             .and_then(|view| view.focused_child.as_ref())
         {
-            leaf = child;
+            focused_area = child;
         }
 
-        leaf.clone()
+        focused_area.clone()
     }
 
     pub(super) fn announce_user_input(&mut self, action: UserInputKind) {
@@ -524,8 +570,8 @@ impl Exec {
         self.run();
     }
 
-    pub(super) fn send_to_default_handler(&mut self, act: Action, spot: HitSpot, at: AreaKey) {
-        if let Some(msg) = default_handler(act, spot, at) {
+    pub(super) fn send_to_default_handler(&mut self, action: Action, spot: HitSpot, area: AreaKey) {
+        if let Some(msg) = default_handler(action, spot, area) {
             self.push(Step::Msg(msg));
         }
     }
@@ -536,20 +582,24 @@ impl Exec {
         stack.map_or(crate::exec::view::ROOT, |stack| stack.focused_area.clone())
     }
 
-    /// Действие мимо цепочки клавиш: области `at` или ближайшему предку, у которого оно есть,
-    /// иначе обработчику по умолчанию. Окошек поверх в этом пути нет.
-    pub(in crate::exec) fn route(&mut self, act: Action, spot: HitSpot, at: AreaKey) {
+    /// Отдаёт действие, которое вызвано не клавишей, области `area` или ближайшему предку, у
+    /// которого оно есть, а если такого нет - обработчику по умолчанию. Окошки поверх его не
+    /// получают.
+    pub(in crate::exec) fn route(&mut self, action: Action, spot: HitSpot, area: AreaKey) {
         let views = self.views();
-        if let Action::Key(act) = act {
-            let takes = |area: &AreaKey| {
+        if let Action::Key(key_action) = action {
+            let has_action = |area: &AreaKey| {
                 let view = views.read::<Area>(area);
 
-                view.is_some_and(|view| view.actions.contains(&act))
+                view.is_some_and(|view| view.actions.contains(&key_action))
             };
-            if let Some(area) = area_stack::ancestors(&views, &at).into_iter().find(takes) {
-                return self.push(Step::Input(area, Input::Action(act, spot)));
+            if let Some(area) = area_stack::ancestors(&views, &area)
+                .into_iter()
+                .find(has_action)
+            {
+                return self.push(Step::Input(area, Input::Action(key_action, spot)));
             }
         }
-        self.send_to_default_handler(act, spot, at);
+        self.send_to_default_handler(action, spot, area);
     }
 }
