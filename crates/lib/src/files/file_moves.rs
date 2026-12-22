@@ -70,6 +70,14 @@ impl Transfer {
     }
 }
 
+/// Отказ положить папку в неё саму.
+fn into_itself(copy: bool) -> &'static str {
+    match copy {
+        true => t(UiText::CannotCopyIntoItself),
+        false => t(UiText::CannotMoveIntoItself),
+    }
+}
+
 /// Места назначения для `paths` при переносе или копировании (`copy`) в папку `dir`. Путь внутри
 /// другого из `paths` идёт вместе с ним. Перенос в ту же папку пропускается, а копия в той же папке
 /// получает имя копии. `Err` - папку пытаются положить в неё саму или в её подпапку.
@@ -82,10 +90,7 @@ pub fn plan(paths: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferIte
     let mut jobs = Vec::new();
     for path in top_paths {
         if dir.starts_with(path) {
-            return Err(match copy {
-                true => t(UiText::CannotCopyIntoItself),
-                false => t(UiText::CannotMoveIntoItself),
-            });
+            return Err(into_itself(copy));
         }
         let Some(name) = path.file_name() else {
             continue;
@@ -140,22 +145,40 @@ pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
     jobs
 }
 
-/// Копирует `from` в `to` со всем содержимым; ссылка копируется ссылкой.
+/// Копирует `from` в свободное место `to` со всем содержимым; ссылка копируется ссылкой. При ошибке
+/// созданное в `to` удаляется.
 fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
     let file_type = from.symlink_metadata()?.file_type();
     if file_type.is_symlink() {
         return crate::platform::symlink(fs::read_link(from)?, to);
     }
     if !file_type.is_dir() {
-        return fs::copy(from, to).map(|_| ());
+        // Занятое место не затирается: удалить при ошибке можно только созданное здесь.
+        fs::File::create_new(to)?;
+
+        return (fs::copy(from, to).map(|_| ())).inspect_err(|_| _ = fs::remove_file(to));
     }
     fs::create_dir(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        copy_all(&entry.path(), &to.join(entry.file_name()))?;
-    }
+    let copy_entries = || {
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_all(&entry.path(), &to.join(entry.file_name()))?;
+        }
 
-    Ok(())
+        Ok(())
+    };
+
+    copy_entries().inspect_err(|_| _ = fs::remove_dir_all(to))
+}
+
+/// Путь `path` без символьных ссылок в каталогах, которые к нему ведут; ссылка в самом конце пути
+/// не раскрывается.
+fn real_path(path: &Path) -> Option<PathBuf> {
+    Some(
+        fs::canonicalize(path.parent()?)
+            .ok()?
+            .join(path.file_name()?),
+    )
 }
 
 /// Переносит `from` в `to` переименованием, а между файловыми системами - копированием и удалением.
@@ -181,8 +204,21 @@ pub fn transfer_one(
     trash: &dyn Trash,
 ) -> Result<Option<PathBuf>, String> {
     let is_dir = job.from.is_dir();
+    let (real_from, real_to) = (real_path(&job.from), real_path(&job.to));
+    // Папка назначения может лежать внутри копируемой и под другим именем, через ссылку.
+    let is_into_itself = real_from
+        .as_ref()
+        .zip(real_to.as_ref())
+        .is_some_and(|(from, to)| to.parent().is_some_and(|dir| dir.starts_with(from)));
+    if is_into_itself && job.policy != CollisionPolicy::Skip {
+        return Err(into_itself(copy).to_owned());
+    }
     // Переносимое лежит внутри того, что занимает место: вместе с ним оно ушло бы в корзину.
-    if job.policy == CollisionPolicy::Replace && job.from.starts_with(&job.to) {
+    let is_inside_taken = job.from.starts_with(&job.to)
+        || real_from
+            .zip(real_to)
+            .is_some_and(|(from, to)| from.starts_with(to));
+    if job.policy == CollisionPolicy::Replace && is_inside_taken {
         return Err(Phrase::Exists(&crate::infra::util::name(&job.to)).to_string());
     }
     let destination = match job.policy {
@@ -319,6 +355,82 @@ mod tests {
         transfer.answer(CollisionPolicy::Replace, true);
         assert_eq!(transfer.first_collision(), None);
         assert_eq!(transfer.jobs[2].policy, CollisionPolicy::Replace);
+    }
+
+    /// Корзина-каталог: метка убранного - имя файла в нём.
+    struct FolderTrash {
+        folder: TempDir,
+        place: PathBuf,
+    }
+
+    impl Trash for FolderTrash {
+        fn trash(&self, path: &Path) -> Result<Option<std::ffi::OsString>, String> {
+            let name = path.file_name().unwrap().to_owned();
+            fs::rename(path, self.folder.join(&name)).unwrap();
+
+            Ok(Some(name))
+        }
+
+        fn restore(&self, id: &std::ffi::OsStr) -> Result<(), String> {
+            fs::rename(self.folder.join(id), &self.place).map_err(|error| error.to_string())
+        }
+    }
+
+    /// Сокет среди файлов папки скопировать нельзя.
+    #[test]
+    fn failed_copy_leaves_nothing_and_the_replaced_file_comes_back() {
+        let dir = TempDir::new("moves-failed");
+        let (source, place) = (dir.join("src"), dir.join("dst"));
+        fs::create_dir_all(source.join("inner")).unwrap();
+        fs::write(source.join("inner/a.rs"), "a").unwrap();
+        crate::platform::socket(&source.join("inner/s")).unwrap();
+        fs::write(&place, "old").unwrap();
+        let trash = FolderTrash {
+            folder: TempDir::new("moves-failed-trash"),
+            place: place.clone(),
+        };
+        let job = TransferItem {
+            from: source,
+            to: place.clone(),
+            policy: CollisionPolicy::Replace,
+        };
+        let mut steps = Vec::new();
+        assert!(transfer_one(&job, true, &mut steps, &trash).is_err());
+        assert!(!place.exists(), "остаток копии удалён");
+        let record = crate::files::file_undo::UndoRecord {
+            what: "копирование".into(),
+            steps,
+        };
+        let outcome = crate::files::file_undo::run(record, true, &trash);
+        assert_eq!(outcome.failed, None);
+        assert_eq!(fs::read_to_string(&place).unwrap(), "old");
+    }
+
+    #[test]
+    fn folder_does_not_go_into_itself_through_a_link() {
+        let dir = TempDir::new("moves-link");
+        let (source, link) = (dir.join("src"), dir.join("link"));
+        fs::create_dir_all(source.join("inner")).unwrap();
+        fs::write(source.join("a.rs"), "a").unwrap();
+        crate::platform::symlink(source.join("inner"), &link).unwrap();
+        for copy in [true, false] {
+            let jobs = check(plan(std::slice::from_ref(&source), &link, copy).unwrap());
+            let result = transfer_one(&jobs[0], copy, &mut Vec::new(), &SystemTrash);
+            assert_eq!(result, Err(into_itself(copy).to_owned()));
+            assert_eq!(fs::read_dir(source.join("inner")).unwrap().count(), 0);
+        }
+        // Ссылку на папку можно положить в саму папку: копируется ссылка, а не содержимое.
+        let jobs = check(plan(std::slice::from_ref(&link), &source, true).unwrap());
+        assert!(transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash).is_ok());
+        // Файл, который занимает своё же место под другим именем, в корзину не уходит.
+        crate::platform::symlink(&source, dir.join("alias")).unwrap();
+        let itself = TransferItem {
+            from: source.join("a.rs"),
+            to: dir.join("alias/a.rs"),
+            policy: CollisionPolicy::Replace,
+        };
+        assert!(transfer_one(&itself, true, &mut Vec::new(), &SystemTrash).is_err());
+        assert_eq!(fs::read_to_string(source.join("a.rs")).unwrap(), "a");
     }
 
     #[test]

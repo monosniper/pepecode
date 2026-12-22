@@ -7,6 +7,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     fs,
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -112,9 +113,12 @@ fn install(
     let unfinished = dir.with_file_name(unfinished_name);
     let result = install_files(install, &unfinished, find_program).and_then(|()| {
         fs::rename(&unfinished, dir)
-            .or_else(|_| {
-                fs::remove_dir_all(dir)?;
-                fs::rename(&unfinished, dir)
+            .or_else(|error| match error.kind() {
+                ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists => {
+                    fs::remove_dir_all(dir)?;
+                    fs::rename(&unfinished, dir)
+                }
+                _ => Err(error),
             })
             .map_err(|error| error.to_string())
     });
@@ -457,6 +461,22 @@ mod tests {
             let installed = fs::read_dir(binary.parent().unwrap().parent().unwrap()).unwrap();
             assert_eq!(installed.count(), 1);
         }
+    }
+
+    /// Сборка оставила вместо каталога файл: переименовать его нельзя, и прежнее не удаляется.
+    #[test]
+    fn failed_rename_tells_its_reason_and_keeps_the_old_folder() {
+        let (dir, find_program) = bench("rename");
+        fake(&dir.join("bin"), "cargo", "rm -r \"$3\"; echo x > \"$3\"");
+        let servers = dir.join("servers");
+        let old_file = servers.join("own/1.0.0/прежнее");
+        fs::create_dir_all(old_file.parent().unwrap()).unwrap();
+        fs::write(&old_file, "").unwrap();
+        let server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
+        let error = prepare(&server, &dir, &servers, &find_program).unwrap_err();
+        let reason = fs::File::create(&servers).unwrap_err().to_string();
+        assert!(error.contains(&reason), "{error}");
+        assert!(old_file.exists());
     }
 
     /// Имя сервера из настроек не может увести удаление прежнего каталога за пределы каталога

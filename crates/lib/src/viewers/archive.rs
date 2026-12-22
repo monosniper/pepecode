@@ -401,8 +401,9 @@ fn sizes<'a>(listing: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
 
 fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let error_text = |error: std::io::Error| error.to_string();
-    let run_program = |program: &str, arguments: &[&std::ffi::OsStr]| {
-        let output = process::run(program, arguments, None, None, UNPACK_TIMEOUT)?;
+    let run_program = |(program, package): (&str, &str), arguments: &[&std::ffi::OsStr]| {
+        let output = process::run(program, arguments, None, None, UNPACK_TIMEOUT)
+            .map_err(|error| program_error(error, program, package))?;
         match output.success {
             true => Ok(output.output),
             false => Err(output
@@ -436,10 +437,8 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
         }
         Format::Gz => gunzip(path, target, &mut counts),
         Format::SevenZ => {
-            let run_7z = |arguments: &[&std::ffi::OsStr]| {
-                run_program("7z", arguments)
-                    .map_err(|error| missing_program_message(&error, "p7zip-full"))
-            };
+            let run_7z =
+                |arguments: &[&std::ffi::OsStr]| run_program(("7z", "p7zip-full"), arguments);
             let listing = run_7z(&["l".as_ref(), "-slt".as_ref(), path.as_os_str()])?;
             sizes(&listing, "Size = ").try_for_each(|size| counts.add(size))?;
             let directory_option = format!("-o{}", target.display());
@@ -452,10 +451,8 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
             .map(drop)
         }
         Format::Rar => {
-            let run_unrar = |arguments: &[&std::ffi::OsStr]| {
-                run_program("unrar", arguments)
-                    .map_err(|error| missing_program_message(&error, "unrar"))
-            };
+            let run_unrar =
+                |arguments: &[&std::ffi::OsStr]| run_program(("unrar", "unrar"), arguments);
             let listing = run_unrar(&["lt".as_ref(), "-p-".as_ref(), path.as_os_str()])?;
             sizes(&listing, "Size: ").try_for_each(|size| counts.add(size))?;
             let arguments = ["x", "-o-", "-p-"].map(std::ffi::OsStr::new);
@@ -479,8 +476,13 @@ fn gunzip(path: &Path, target: &Path, counts: &mut ArchiveCounts) -> Result<(), 
     counts.add(unpacked_size)
 }
 
-/// Дополняет ошибку внешней программы названием пакета, который её ставит.
-fn missing_program_message(error: &str, package: &str) -> String {
+/// Ошибка запуска внешней программы `program`. Если программы нет, дополняется названием пакета,
+/// который её ставит.
+fn program_error(error: String, program: &str, package: &str) -> String {
+    if process::tool(program, Path::new("")).is_some() {
+        return error;
+    }
+
     Phrase::NeedPackage {
         error: &error,
         package,
@@ -491,6 +493,24 @@ fn missing_program_message(error: &str, package: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_is_named_only_for_a_missing_program() {
+        let name = "viewers::archive::tests::package_is_named_only_for_a_missing_program";
+        let programs = crate::infra::util::TempDir::new("unpack-programs");
+        let fake = programs.join("7z");
+        fs::write(&fake, "#!/bin/sh\necho 'архив повреждён' >&2\nexit 2\n").unwrap();
+        crate::platform::set_mode(&fake, 0o755).unwrap();
+        let prefix = format!("PATH={}", programs.display());
+        if !crate::infra::util::is_rerun(&prefix, name) {
+            return;
+        }
+        let archive = programs.join("a.7z");
+        fs::write(&archive, "не архив").unwrap();
+        let error = |format| unpack(&archive, format, &programs.join("out")).unwrap_err();
+        assert_eq!(error(Format::SevenZ), "архив повреждён");
+        assert!(error(Format::Rar).contains("(пакет unrar)"));
+    }
 
     #[test]
     fn failed_unpack_leaves_no_empty_folder() {

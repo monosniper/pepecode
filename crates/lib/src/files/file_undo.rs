@@ -42,7 +42,8 @@ pub enum UndoStep {
         from: PathBuf,
         to: PathBuf,
     },
-    /// Убрать в корзину, если отпечаток пути всё ещё равен `mark`.
+    /// Убрать в корзину, если отпечаток пути всё ещё равен `mark`. Без `mark` неизвестно, менялся ли
+    /// путь, и он остаётся.
     Trash {
         path: PathBuf,
         mark: Option<Fingerprint>,
@@ -160,7 +161,7 @@ fn run_step(
             if !exists(path) {
                 return Err(Phrase::Gone(&name(path)).to_string());
             }
-            if fingerprint(path) != *saved_mark {
+            if saved_mark.is_none() || fingerprint(path) != *saved_mark {
                 return Err(Phrase::ChangedSince(&name(path)).to_string());
             }
             let id = trash.trash(path)?;
@@ -243,5 +244,34 @@ mod tests {
         assert_eq!(outcome.inverse, vec![step("b", "a")]);
         assert_eq!(outcome.remaining, vec![step("x", "y"), step("b", "c")]);
         assert_eq!(outcome.failed.as_deref(), Some("x уже не на месте"));
+    }
+
+    #[test]
+    fn path_without_a_fingerprint_is_not_trashed() {
+        struct NoTrash;
+
+        impl Trash for NoTrash {
+            fn trash(&self, path: &Path) -> Result<Option<std::ffi::OsString>, String> {
+                panic!("в корзину: {}", path.display())
+            }
+
+            fn restore(&self, _: &std::ffi::OsStr) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        // Время правки раньше начала отсчёта системы или нечитаемый каталог отпечатка не дают.
+        let dir = TempDir::new("undo-unmarked");
+        fs::create_dir(dir.join("closed")).unwrap();
+        let record = UndoRecord {
+            what: "копирование".into(),
+            steps: vec![UndoStep::Trash {
+                path: dir.join("closed"),
+                mark: None,
+            }],
+        };
+        let outcome = run(record, true, &NoTrash);
+        assert_eq!(outcome.failed.as_deref(), Some("closed изменён с тех пор"));
+        assert_eq!(outcome.remaining.len(), 1);
     }
 }

@@ -11,13 +11,14 @@ use super::MAX_SEARCHED_FILE_SIZE;
 use crate::files::disk::save::{self, FileStamp};
 
 /// Заменяет в тексте файла `path` искомое по шаблону. Возвращает новый текст, кодировку файла и
-/// число замен; `None` - менять нечего: файл не читается, велик, не похож на текст или искомого
-/// в нём нет. Ошибка - символ замены, которого нет в кодировке файла.
+/// число замен; `None` - менять нечего: файл не похож на текст или искомого в нём нет. Ошибка - файл
+/// не читается или велик либо символа замены нет в его кодировке.
 pub fn replaced_text(
     path: &Path,
     (query, template): (&Query, &str),
-) -> Result<Option<(String, FileEncoding, usize)>, char> {
-    let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE).unwrap_or_default();
+) -> Result<Option<(String, FileEncoding, usize)>, ReplaceError> {
+    let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE)
+        .map_err(ReplaceError::Failed)?;
     if bytes.contains(&0) {
         return Ok(None);
     }
@@ -32,7 +33,7 @@ pub fn replaced_text(
         return Ok(None);
     }
     match encoding.unencodable(std::iter::once(text.as_str())) {
-        Some(sign) => Err(sign),
+        Some(sign) => Err(ReplaceError::Unencodable(sign)),
         None => Ok(Some((text, encoding, count))),
     }
 }
@@ -63,7 +64,7 @@ pub fn prepare_replacement(
     query_and_template: (&Query, &str),
 ) -> Result<Option<PreparedReplacement>, ReplaceError> {
     let stamp = save::stamp(path);
-    let replacement = replaced_text(path, query_and_template).map_err(ReplaceError::Unencodable)?;
+    let replacement = replaced_text(path, query_and_template)?;
 
     Ok(
         replacement.map(|(text, encoding, count)| PreparedReplacement {
@@ -118,11 +119,8 @@ mod tests {
         fs::write(&path, "чужое id").unwrap();
         assert!(matches!(second.write(), Err(ReplaceError::Changed)));
         assert_eq!(fs::read_to_string(&path).unwrap(), "чужое id");
-        assert!(
-            prepare_replacement(&directory.join("нет"), query_and_template)
-                .unwrap()
-                .is_none()
-        );
+        let missing = prepare_replacement(&directory.join("нет"), query_and_template);
+        assert!(matches!(missing, Err(ReplaceError::Failed(_))));
     }
 
     #[test]
