@@ -604,7 +604,7 @@ fn outline_of_a_former_text_raises_no_signs() {
         h.work();
         caret_here(h, "h/a.rs");
         h.key("Enter");
-        h.reply();
+        h.work_on_replies();
         assert_eq!(signs(h, "h/a.rs"), []);
     });
 }

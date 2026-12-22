@@ -1,4 +1,5 @@
-//! Помощники сценариев: настоящий исполнитель, поддельная система, сырой ввод.
+//! Помощники сценариев: окно с настоящим исполнителем и поддельной системой, которое получает сырой
+//! ввод, как от пользователя.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -97,17 +98,17 @@ use crate::{
 };
 
 pub const ROW_HEIGHT: f64 = 20.0;
-/// Кругов работы до тишины больше этого не бывает.
+/// Если работа не кончилась за столько кругов, она порождает сама себя.
 const MAX_WORK_ROUNDS: usize = 5000;
-/// Высота середины заголовка: в ней его кнопки.
+/// Высота середины заголовка окна: на ней стоят его кнопки.
 pub const TITLE_BUTTON_Y: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
-/// Имя сервера из записей прогонов.
+/// Так начинаются имена серверов, которые отвечают по записи.
 const RECORDED_SERVER_PREFIX: &str = "подложной сервер ";
 
-/// Начальное состояние записи: отвечает только оно.
+/// Машина, на которой сделана запись: пока она задана, система отвечает только по ней.
 #[derive(Default)]
 pub struct RecordedMachine {
     /// Программы, которые есть на машине.
@@ -118,19 +119,19 @@ pub struct RecordedMachine {
 
 struct Server {
     start: ServerStart,
-    since: Instant,
-    docs: BTreeMap<PathBuf, Snapshot>,
+    started_at: Instant,
+    documents: BTreeMap<PathBuf, Snapshot>,
     feed: SubscriptionSender<ServerEvent>,
 }
 
 impl Server {
     fn language(&self) -> Language {
-        server_of(&self.start)
+        first_language(&self.start)
     }
 }
 
-/// Первый язык сервера с командой поддельной системы.
-fn server_of(start: &ServerStart) -> Language {
+/// Первый язык сервера, которого запустили командой поддельной системы.
+fn first_language(start: &ServerStart) -> Language {
     let name = lsp::server_name(&start.command).unwrap();
     let module = match name.strip_prefix(RECORDED_SERVER_PREFIX) {
         Some(module) => module.parse().ok(),
@@ -140,21 +141,21 @@ fn server_of(start: &ServerStart) -> Language {
     Language::TABLE[module.expect("команду дал поддельная система")].0
 }
 
-/// Ответ сервера по параметрам вопроса.
-type Computed = Box<dyn Fn(&Value) -> Value + Send>;
+/// Считает ответ сервера по параметрам вопроса.
+type ComputeReply = Box<dyn Fn(&Value) -> Value + Send>;
 
-/// Ответ сервера, посчитанный и ещё не посланный.
+/// Готовый ответ сервера, который ещё не послан.
 struct DelayedReply {
     id: RequestId,
     send: Box<dyn FnOnce() + Send>,
 }
 
-/// Процесс чата: запуск, сказанное ему, ответы на запросы разрешений.
+/// Процесс чата: с чем он запущен, что ему сказали и как ответили на его запросы разрешений.
 struct Chat {
     start: ChatStart,
     feed: SubscriptionSender<ChatEvent>,
-    said: Vec<String>,
-    permits: Vec<(String, bool)>,
+    messages: Vec<String>,
+    permission_answers: Vec<(String, bool)>,
 }
 
 struct FakeState {
@@ -162,88 +163,90 @@ struct FakeState {
     watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
     chats: BTreeMap<SubscriptionId, Chat>,
     /// Номер последней сессии чата.
-    sessions: u64,
-    /// Запуски чатов по порядку.
+    last_session: u64,
+    /// С чем запускали чаты, по порядку.
     started_chats: Vec<ChatStart>,
-    services: BTreeMap<SubscriptionId, Server>,
+    servers: BTreeMap<SubscriptionId, Server>,
     delayed_replies: Vec<DelayedReply>,
-    /// Отменённые вопросы, ответ на которые ещё держался.
+    /// Сколько вопросов отменили, пока сервер держал ответ на них.
     cancelled_requests: usize,
     /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
     notices: Vec<String>,
-    started: usize,
-    /// Языки, чей сервер упал при запуске: его не поднимает ничто.
+    started_server_count: usize,
+    /// Языки, чей сервер упал при запуске: второй раз его не запускают.
     failed_servers: BTreeSet<Language>,
     /// Сколько слежек открыто за всё время.
     watches_opened_total: usize,
     hover_requests: usize,
-    reads: usize,
-    /// Записи отказывают.
-    no_writes: bool,
-    /// Чтения отказывают.
-    no_reads: bool,
+    read_count: usize,
+    /// Запись файлов отказывает.
+    writes_fail: bool,
+    /// Чтение файлов отказывает.
+    reads_fail: bool,
     /// Файл исчезнет перед следующим чтением.
     delete_before_read: bool,
-    /// Язык, чьей грамматики нет, и установка, с которой её не нашли.
-    missing: Option<(Language, Option<u64>)>,
-    /// Разобранные тексты по порядку.
-    parsed: Vec<String>,
-    /// Программ с этими именами на машине нет.
+    /// Язык, чьей грамматики нет, и номер установки, при которой её не нашли.
+    missing_grammar: Option<(Language, Option<u64>)>,
+    /// Имена разобранных файлов по порядку.
+    parsed_files: Vec<String>,
+    /// Имена программ, которых на машине нет.
     missing_programs: Vec<String>,
-    /// Проверок окружения было.
-    surveys: usize,
+    /// Сколько раз проверяли окружение.
+    environment_check_count: usize,
     /// Чем кончится установка программы.
-    install: InstallResult,
+    install_result: InstallResult,
     installs: Vec<Installable>,
-    /// Отказ поиска команды сервера.
-    no_server: Option<String>,
-    /// Запуски серверов по порядку.
-    starts: Vec<ServerStart>,
-    /// Правки серверам: диапазоном ли каждая.
-    ranges: Vec<bool>,
-    /// Команды, которые искались.
-    provided: Vec<String>,
-    /// Что сервер говорит о себе; `None` - на приветствие молчит.
+    /// Отказ, которым кончается поиск команды сервера.
+    server_lookup_error: Option<String>,
+    /// С чем запускали серверы, по порядку.
+    server_starts: Vec<ServerStart>,
+    /// По каждой правке, посланной серверам: послана ли она диапазоном.
+    changes_by_range: Vec<bool>,
+    /// Серверы, чьи команды искали.
+    server_lookups: Vec<String>,
+    /// Что сервер отвечает на приветствие; `None` - молчит.
     capabilities: Option<Value>,
-    /// Ответы сервера из сценария: метод и ответ или слова отказа.
-    replies: Vec<(String, Result<Value, String>)>,
-    /// Ответы сервера из сценария, посчитанные по параметрам вопроса.
-    computed: Vec<(String, Computed)>,
+    /// Ответы, которые задал сценарий: метод и ответ или текст отказа.
+    scripted_replies: Vec<(String, Result<Value, String>)>,
+    /// Ответы, которые сценарий считает по параметрам вопроса.
+    computed_replies: Vec<(String, ComputeReply)>,
     /// Вопросы серверам: метод и параметры.
-    requests: Vec<(String, Value)>,
-    browsed: Vec<String>,
-    /// Файлы, отданные программе системы.
-    played: Vec<PathBuf>,
-    /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` паникует.
-    inspected: usize,
+    server_requests: Vec<(String, Value)>,
+    opened_urls: Vec<String>,
+    /// Файлы, которые открыли программой системы.
+    externally_opened: Vec<PathBuf>,
+    /// Сколько заданий проверок выполнено; задание с файлом `упадёт.rs` паникует.
+    check_job_count: usize,
     /// Нарисованные страницы PDF: номер и ширина.
-    pages: Vec<(usize, usize)>,
-    recorded: Option<RecordedMachine>,
-    /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
-    mark: &'static str,
+    rendered_pages: Vec<(usize, usize)>,
+    recording: Option<RecordedMachine>,
+    /// Приписка к ответам сервера: сменив её, сценарий отличает новый ответ от прежнего.
+    reply_mark: &'static str,
     clipboard: SystemClipboard,
-    /// Отказ буфера обмена.
+    /// Отказ чтения буфера обмена.
     clipboard_error: Option<String>,
-    /// Файл, который сменят снаружи между чтением и записью замены, и его текст.
+    /// Файл, который изменят снаружи между чтением и записью замены, и его новый текст.
     changed_during_replace: Option<(PathBuf, String)>,
-    /// Обходов проекта и поисков по нему было.
-    walks: usize,
-    greps: usize,
-    /// Поисков, которые начались уже ненужными.
-    stale_searches: usize,
-    /// Обход говорит, что его обрезали.
+    /// Сколько раз обходили проект и сколько раз искали по нему.
+    project_scan_count: usize,
+    project_search_count: usize,
+    /// Сколько поисков началось, когда их уже отменили.
+    stale_search_count: usize,
+    /// Обход проекта сообщает, что показал не всё.
     scan_is_truncated: bool,
     /// Прочитанные каталоги по порядку.
-    listed: Vec<PathBuf>,
-    /// Сколько убрано в корзину; `no_bin` - она отказывает.
+    listed_dirs: Vec<PathBuf>,
+    /// Сколько файлов убрано в корзину.
     trashed_count: usize,
-    no_bin: bool,
-    bin_panics: bool,
+    /// Корзина отказывает.
+    trash_fails: bool,
+    /// Возврат из корзины паникует.
+    restore_panics: bool,
     git: super::vcs::Git,
     /// Прочитанные файлы по порядку.
-    read: Vec<PathBuf>,
-    /// Каталог, который выберут в окошке системы.
-    chosen: Option<PathBuf>,
+    read_files: Vec<PathBuf>,
+    /// Каталог, который пользователь выберет в окошке системы.
+    chosen_folder: Option<PathBuf>,
     /// Чтение и запись каталога состояния паникуют.
     read_state_panics: bool,
     write_state_panics: bool,
@@ -251,7 +254,7 @@ struct FakeState {
 
 pub struct FakeSystem {
     dir: PathBuf,
-    /// Каталог состояния: аварийные копии.
+    /// Каталог состояния: в нём лежат аварийные копии.
     state_dir: PathBuf,
     state: Mutex<FakeState>,
 }
@@ -260,67 +263,72 @@ impl FakeSystem {
     fn state(&self) -> MutexGuard<'_, FakeState> {
         self.state
             .lock()
-            .unwrap_or_else(|broken| broken.into_inner())
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Байт во всём, что знает сервер: открытые им тексты и остальное с диска.
-    fn known_bytes(&self, server: SubscriptionId) -> u64 {
+    /// Сколько байт во всех файлах проекта, какими их видит сервер: открытые - по присланным
+    /// текстам, остальные - с диска.
+    fn visible_bytes(&self, server_id: SubscriptionId) -> u64 {
         let state = self.state();
-        let docs = state.services.get(&server).map(|service| &service.docs);
-        let size = |path: &PathBuf| match docs.and_then(|docs| docs.get(path)) {
-            Some(doc) => doc.len_bytes() as u64,
-            None => fs::metadata(path).map_or(0, |file| file.len()),
+        let documents = state
+            .servers
+            .get(&server_id)
+            .map(|server| &server.documents);
+        let file_size = |path: &PathBuf| match documents.and_then(|documents| documents.get(path)) {
+            Some(document) => document.len_bytes() as u64,
+            None => fs::metadata(path).map_or(0, |metadata| metadata.len()),
         };
 
-        files(&self.dir).iter().map(size).sum()
+        dir_entries(&self.dir).iter().map(file_size).sum()
     }
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
+fn dir_entries(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .map(|file| file.path())
+        .map(|entry| entry.path())
         .collect()
 }
 
-fn stamp(file: &fs::Metadata) -> FileStamp {
-    (file.modified().ok(), file.len())
+fn file_stamp(metadata: &fs::Metadata) -> FileStamp {
+    (metadata.modified().ok(), metadata.len())
 }
 
 impl FakeSystem {
-    /// Каталог корзины: в нём по каталогу на метку.
-    fn bin(&self) -> PathBuf {
+    /// Каталог корзины: для каждого убранного файла в нём свой каталог, названный меткой.
+    fn trash_dir(&self) -> PathBuf {
         self.state_dir.join("корзина")
     }
 }
 
-/// Корзина рядом с проектом: в каталоге метки лежат прежний путь и само убранное.
+/// Корзина лежит рядом с проектом: в каталоге метки хранятся прежний путь и сам убранный файл.
 impl Trash for FakeSystem {
     fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
         let mut state = self.state();
-        if state.no_bin {
+        if state.trash_fails {
             return Err("корзина отказала".into());
         }
         state.trashed_count += 1;
         let id = state.trashed_count.to_string();
-        let place = self.bin().join(&id);
-        fs::create_dir_all(&place).unwrap();
-        fs::write(place.join("откуда"), path.to_str().unwrap()).unwrap();
-        fs::rename(path, place.join("что")).map_err(|error| error.to_string())?;
+        let entry_dir = self.trash_dir().join(&id);
+        fs::create_dir_all(&entry_dir).unwrap();
+        fs::write(entry_dir.join("откуда"), path.to_str().unwrap()).unwrap();
+        fs::rename(path, entry_dir.join("что")).map_err(|error| error.to_string())?;
 
         Ok(Some(id.into()))
     }
 
     fn restore(&self, id: &OsStr) -> Result<(), String> {
-        let falls = self.state().bin_panics;
-        assert!(!falls, "корзина упала");
-        let place = self.bin().join(id);
-        let from = fs::read_to_string(place.join("откуда")).map_err(|it| it.to_string())?;
-        fs::rename(place.join("что"), from).map_err(|it| it.to_string())?;
+        let must_panic = self.state().restore_panics;
+        assert!(!must_panic, "корзина упала");
+        let entry_dir = self.trash_dir().join(id);
+        let original_path =
+            fs::read_to_string(entry_dir.join("откуда")).map_err(|it| it.to_string())?;
+        fs::rename(entry_dir.join("что"), original_path).map_err(|it| it.to_string())?;
 
-        fs::remove_dir_all(place).map_err(|it| it.to_string())
+        fs::remove_dir_all(entry_dir).map_err(|it| it.to_string())
     }
 }
 
@@ -331,34 +339,34 @@ impl System for FakeSystem {
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::DiskEntry>> {
         assert!(!dir.ends_with("упадёт"), "чтение каталога упало");
-        self.state().listed.push(dir.to_owned());
+        self.state().listed_dirs.push(dir.to_owned());
 
         file_ops::read(dir)
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
         match fs::metadata(path) {
-            Ok(file) => Ok(Some(stamp(&file))),
+            Ok(metadata) => Ok(Some(file_stamp(&metadata))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
+    fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
         assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
-        state.reads += 1;
-        state.read.push(path.to_owned());
+        state.read_count += 1;
+        state.read_files.push(path.to_owned());
         if std::mem::take(&mut state.delete_before_read) {
             fs::remove_file(path)?;
         }
-        if state.no_reads {
+        if state.reads_fail {
             return Err(io::Error::other("нет прав"));
         }
         drop(state);
-        let stamp = stamp(&fs::metadata(path)?);
+        let stamp = file_stamp(&fs::metadata(path)?);
 
-        Ok((ContentKind::read(path, wanted)?, stamp))
+        Ok((ContentKind::read(path, encoding)?, stamp))
     }
 
     fn write_settings(
@@ -367,7 +375,7 @@ impl System for FakeSystem {
         values: &[(String, Option<String>)],
     ) -> Result<String, String> {
         assert!(!file.ends_with("упадёт.conf"), "запись настроек упала");
-        if self.state().no_writes {
+        if self.state().writes_fail {
             return Err("нет прав".into());
         }
 
@@ -405,11 +413,11 @@ impl System for FakeSystem {
     }
 
     fn choose_folder(&self) -> Option<PathBuf> {
-        self.state().chosen.clone()
+        self.state().chosen_folder.clone()
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
-        if self.state().no_writes {
+        if self.state().writes_fail {
             return Err(io::Error::other("нет прав"));
         }
         pepe_lib::editor::tabs::create(path, text)
@@ -421,43 +429,47 @@ impl System for FakeSystem {
         overwrite_read_only: bool,
     ) -> Result<FileStamp, WriteError> {
         assert!(!snapshot.text().contains('§'), "запись упала");
-        // Файл с "нельзя" в имени не пишется и у root, которому права не помеха.
-        let barred = snapshot.path().to_string_lossy().contains("нельзя");
-        if self.state().no_writes || barred {
+        // Файл с "нельзя" в имени не пишется даже у root, которому права не помеха.
+        let is_forbidden = snapshot.path().to_string_lossy().contains("нельзя");
+        if self.state().writes_fail || is_forbidden {
             return Err(io::Error::other("нет прав").into());
         }
 
         save::write(snapshot, overwrite_read_only)
     }
 
-    /// Грамматики общие у всех сценариев: готовить их долго.
-    fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String> {
+    /// Набор грамматик один на все сценарии: готовить его долго.
+    fn highlight(
+        &self,
+        request: &HighlightRequest,
+        installation: u64,
+    ) -> Result<ParseResult, String> {
         static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
-        let name = request.text.path().file_name().unwrap().to_string_lossy();
+        let file_name = request.text.path().file_name().unwrap().to_string_lossy();
         assert!(!request.text.text().contains('¶'), "разбор упал");
         let mut state = self.state();
-        state.parsed.push(name.into_owned());
-        if let Some((language, tried)) = &mut state.missing
+        state.parsed_files.push(file_name.into_owned());
+        if let Some((language, missing_since)) = &mut state.missing_grammar
             && *language == request.language
-            && *tried.get_or_insert(installed) == installed
+            && *missing_since.get_or_insert(installation) == installation
         {
             return Err("грамматики нет".into());
         }
         drop(state);
 
-        // Разборов разом - не больше потоков сценариев; лишний набор готовится долго, и разбор
-        // падает до него.
-        let made = HIGHLIGHTING.created_count();
+        // Разборов разом бывает не больше, чем потоков у сценариев. Лишний набор готовится долго, и
+        // проверка срабатывает раньше.
+        let pool_count = HIGHLIGHTING.created_count();
         assert!(
-            made <= 64,
-            "наборов грамматик приготовлено {made}: разобравший свой не вернул"
+            pool_count <= 64,
+            "наборов грамматик приготовлено {pool_count}: разобравший свой не вернул"
         );
 
         HIGHLIGHTING.parse(request, 0)
     }
 
-    fn copy(&self, clip: ClipboardText) {
-        self.state().clipboard.copy(clip);
+    fn copy(&self, text: ClipboardText) {
+        self.state().clipboard.copy(text);
     }
 
     fn paste(&self) -> ClipboardReadFn {
@@ -469,46 +481,50 @@ impl System for FakeSystem {
         }
     }
 
-    fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+    fn list_project_files(
+        &self,
+        root: &Path,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Vec<PathBuf>, bool) {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
         let mut state = self.state();
-        state.walks += 1;
-        let cut = state.scan_is_truncated;
+        state.project_scan_count += 1;
+        let is_truncated = state.scan_is_truncated;
         drop(state);
-        let (files, _) = project_files(root, &|| !still());
+        let (files, _) = project_files(root, &|| !is_needed());
 
-        (files, cut)
+        (files, is_truncated)
     }
 
     fn search_project(
         &self,
-        grep: &ProjectQuery,
-        still: &(dyn Fn() -> bool + Sync),
+        query: &ProjectQuery,
+        is_needed: &(dyn Fn() -> bool + Sync),
     ) -> ProjectMatches {
-        assert!(!grep.text.contains('¶'), "поиск упал");
+        assert!(!query.text.contains('¶'), "поиск упал");
         let mut state = self.state();
-        state.greps += 1;
-        state.stale_searches += usize::from(!still());
+        state.project_search_count += 1;
+        state.stale_search_count += usize::from(!is_needed());
         drop(state);
-        system::search_project(grep, still)
+        system::search_project(query, is_needed)
     }
 
-    fn has_matches(&self, path: &Path, swap: &Replacement) -> bool {
-        system::has_matches(path, swap)
+    fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool {
+        system::has_matches(path, replacement)
     }
 
-    fn replace_in_file(&self, path: &Path, swap: &Replacement) -> Result<usize, String> {
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String> {
         let text = fs::read_to_string(path).unwrap_or_default();
         assert!(!text.contains('§'), "запись упала");
         let mut state = self.state();
-        if state.no_writes {
-            return Err(swap.failure_message(path, "нет прав"));
+        if state.writes_fail {
+            return Err(replacement.failure_message(path, "нет прав"));
         }
-        let meddled = state.changed_during_replace.take_if(|(it, _)| it == path);
+        let outside_change = state.changed_during_replace.take_if(|(it, _)| it == path);
         drop(state);
 
-        system::replace_in_file(path, swap, || {
-            if let Some((path, text)) = meddled {
+        system::replace_in_file(path, replacement, || {
+            if let Some((path, text)) = outside_change {
                 fs::write(path, text).unwrap();
             }
         })
@@ -522,150 +538,175 @@ impl System for FakeSystem {
 
     fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
         let mut state = self.state();
-        state.started += 1;
-        state.starts.push(start.clone());
-        let able = match &state.recorded {
-            Some(recorded) => {
-                let module = server_of(&start).module();
+        state.started_server_count += 1;
+        state.server_starts.push(start.clone());
+        let capabilities = match &state.recording {
+            Some(recording) => {
+                let module = first_language(&start).module();
 
-                Some(json!({"result": recorded.servers[&module]["initialize"]}))
+                Some(json!({"result": recording.servers[&module]["initialize"]}))
             }
             None => state.capabilities.clone(),
         };
-        if let Some(able) = able {
-            feed.send(ServerEvent::from_initialize(&mut able.clone()));
+        if let Some(capabilities) = capabilities {
+            feed.send(ServerEvent::from_initialize(&mut capabilities.clone()));
         }
         let server = Server {
             start,
-            since: state.now,
-            docs: BTreeMap::new(),
+            started_at: state.now,
+            documents: BTreeMap::new(),
             feed: feed.clone(),
         };
-        state.services.insert(feed.id(), server);
+        state.servers.insert(feed.id(), server);
     }
 
-    /// Правка диапазоном обязана давать тот же текст, что и целиком.
-    fn notify_server(&self, server: SubscriptionId, note: DocumentNotice) {
+    /// Текст после правки диапазоном обязан совпасть с целым текстом, присланным вместе с ней.
+    fn notify_server(&self, server_id: SubscriptionId, notice: DocumentNotice) {
         let mut state = self.state();
-        let what = match &note {
+        let notice_kind = match &notice {
             DocumentNotice::Open { .. } => "open",
             DocumentNotice::Change { .. } => "change",
             DocumentNotice::Close(_) => "close",
         };
-        let path = note.path().to_owned();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        state.notices.push(format!("{what} {name}"));
-        if let DocumentNotice::Change { part, .. } = &note {
-            state.ranges.push(part.is_some());
+        let path = notice.path().to_owned();
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        state.notices.push(format!("{notice_kind} {file_name}"));
+        if let DocumentNotice::Change { part, .. } = &notice {
+            state.changes_by_range.push(part.is_some());
         }
-        let Some(service) = state.services.get_mut(&server) else {
+        let Some(server) = state.servers.get_mut(&server_id) else {
             return;
         };
-        match note {
+        match notice {
             DocumentNotice::Open { text, .. } => {
-                assert!(service.docs.insert(path, text).is_none(), "второй didOpen");
+                assert!(
+                    server.documents.insert(path, text).is_none(),
+                    "второй didOpen"
+                );
             }
             DocumentNotice::Change { text, part } => {
-                let known = service.docs.insert(path, text.clone());
-                let known = known.expect("didChange закрытого").text();
+                let old_snapshot = server.documents.insert(path, text.clone());
+                let old_text = old_snapshot.expect("didChange закрытого").text();
                 if let Some((part, range)) = part.and_then(|it| Some((it.clone(), it.range?))) {
-                    let (from, to) = (offset(&known, range.start), offset(&known, range.end));
-                    let now = [&known[..from], &part.text, &known[to..]].concat();
-                    assert_eq!(now, text.text(), "правка диапазоном");
+                    let (start, end) =
+                        (offset(&old_text, range.start), offset(&old_text, range.end));
+                    let edited = [&old_text[..start], &part.text, &old_text[end..]].concat();
+                    assert_eq!(edited, text.text(), "правка диапазоном");
                 }
             }
             DocumentNotice::Close(_) => {
-                assert!(service.docs.remove(&path).is_some(), "didClose закрытого");
+                assert!(
+                    server.documents.remove(&path).is_some(),
+                    "didClose закрытого"
+                );
             }
         }
     }
 
     fn ask_server(
         &self,
-        server: SubscriptionId,
+        server_id: SubscriptionId,
         method: &'static str,
         params: Value,
         answer: PendingReply<Result<Value, String>>,
     ) {
-        let known = self.known_bytes(server);
+        let visible_bytes = self.visible_bytes(server_id);
         let mut state = self.state();
         state.hover_requests += usize::from(method == HoverRequest::METHOD);
-        state.requests.push((method.into(), params.clone()));
-        let computed = state.computed.iter().find(|(on, _)| on == method);
-        let scripted = state.replies.iter().find(|(on, _)| on == method);
-        let said = match scripted {
-            _ if computed.is_some() => Ok(computed.map(|(_, reply)| reply(&params)).unwrap()),
-            Some((_, said)) => said.clone(),
-            None if state.recorded.is_some() => match state.recorded(server, method) {
-                Some(said) => Ok(said),
-                // Без ответа в записи вопрос ждёт.
+        state.server_requests.push((method.into(), params.clone()));
+        let computed_reply = state
+            .computed_replies
+            .iter()
+            .find(|(reply_method, _)| reply_method == method);
+        let scripted_reply = state
+            .scripted_replies
+            .iter()
+            .find(|(reply_method, _)| reply_method == method);
+        let reply = match scripted_reply {
+            _ if computed_reply.is_some() => {
+                Ok(computed_reply.map(|(_, compute)| compute(&params)).unwrap())
+            }
+            Some((_, reply)) => reply.clone(),
+            None if state.recording.is_some() => match state.recorded_reply(server_id, method) {
+                Some(reply) => Ok(reply),
+                // Ответа в записи нет: сервер молчит.
                 None => return,
             },
-            None => Ok(state.said(server, (method, &params), known)),
+            None => Ok(state.default_reply(server_id, (method, &params), visible_bytes)),
         };
         state.delayed_replies.push(DelayedReply {
             id: answer.id(),
-            send: Box::new(move || answer.send(said)),
+            send: Box::new(move || answer.send(reply)),
         });
     }
 
     fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String> {
         let mut state = self.state();
-        state.provided.push(entry.name.clone());
-        if let Some(recorded) = &state.recorded {
+        state.server_lookups.push(entry.name.clone());
+        if let Some(recording) = &state.recording {
             let module = entry.modules[0];
             assert!(
-                recorded.servers.contains_key(&module),
+                recording.servers.contains_key(&module),
                 "сервера в записи нет"
             );
 
             return Ok(vec![format!("{RECORDED_SERVER_PREFIX}{module}").into()]);
         }
-        match &state.no_server {
+        match &state.server_lookup_error {
             Some(error) => Err(error.clone()),
-            // Модули одной записи делят одну команду.
+            // У модулей одной записи команда одна.
             None => Ok(vec![Language::MODULES[entry.modules[0]].into()]),
         }
     }
 
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let mut state = self.state();
-        state.surveys += 1;
-        if let Some(recorded) = &state.recorded {
-            let here = |name: &str| recorded.programs.iter().any(|it| it == name);
-            let ui_style = |name: &str| here(name).then(|| Path::new("/usr/bin").join(name));
-            let has = |path: &Path| path.extension().is_some_and(|it| it == "so");
-            let grammar = |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
+        state.environment_check_count += 1;
+        if let Some(recording) = &state.recording {
+            let is_installed = |name: &str| recording.programs.iter().any(|it| it == name);
+            let find_program =
+                |name: &str| is_installed(name).then(|| Path::new("/usr/bin").join(name));
+            let file_exists = |path: &Path| path.extension().is_some_and(|it| it == "so");
+            let grammar_path =
+                |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
 
             return environment::check_environment(
                 claude,
                 servers,
-                ui_style,
-                has,
-                grammar,
+                find_program,
+                file_exists,
+                grammar_path,
                 Path::new("/d"),
             );
         }
-        let absent = state.missing_programs.clone();
-        let here = |name: &str| !absent.iter().any(|it| it == name);
-        let style = |name: &str| here(name).then(|| Path::new("/bin").join(name));
-        // Файлы каталога данных - поставленные серверы.
-        let has = |path: &Path| here(&path.file_stem().unwrap().to_string_lossy());
-        let grammar =
-            |name: &str| here(name).then(|| Path::new("/data/grammars").join(format!("{name}.so")));
+        let missing_programs = state.missing_programs.clone();
+        let is_installed = |name: &str| !missing_programs.iter().any(|it| it == name);
+        let find_program = |name: &str| is_installed(name).then(|| Path::new("/bin").join(name));
+        // Файлы каталога данных - установленные серверы.
+        let file_exists = |path: &Path| is_installed(&path.file_stem().unwrap().to_string_lossy());
+        let grammar_path = |name: &str| {
+            is_installed(name).then(|| Path::new("/data/grammars").join(format!("{name}.so")))
+        };
 
-        environment::check_environment(claude, servers, style, has, grammar, Path::new("/data"))
+        environment::check_environment(
+            claude,
+            servers,
+            find_program,
+            file_exists,
+            grammar_path,
+            Path::new("/data"),
+        )
     }
 
-    fn install(&self, missing: Installable) -> InstallResult {
+    fn install(&self, installable: Installable) -> InstallResult {
         let mut state = self.state();
-        state.installs.push(missing);
+        state.installs.push(installable);
 
-        std::mem::replace(&mut state.install, InstallResult::Done)
+        std::mem::replace(&mut state.install_result, InstallResult::Done)
     }
 
     fn open_url(&self, address: &str) -> Result<(), String> {
-        self.state().browsed.push(address.to_owned());
+        self.state().opened_urls.push(address.to_owned());
 
         Ok(())
     }
@@ -676,12 +717,13 @@ impl System for FakeSystem {
         viewers::picture::open(path)
     }
 
-    /// Поддельные ffprobe и ffmpeg: кадр 2 на 1 и сведения; файл "битое" кадра не даёт.
+    /// Поддельные ffprobe и ffmpeg дают кадр 2 на 1 и сведения о видео, а из файла с текстом
+    /// "битое" кадра не получают.
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
-        let absent = self.state().missing_programs.clone();
+        let missing_programs = self.state().missing_programs.clone();
         if let Some(name) = ["ffprobe", "ffmpeg"]
             .iter()
-            .find(|it| absent.iter().any(|a| a == *it))
+            .find(|it| missing_programs.iter().any(|missing| missing == *it))
         {
             let error = format!("{name}: не найден");
             return Err(Phrase::NeedPackage {
@@ -709,36 +751,36 @@ impl System for FakeSystem {
 
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
         let target = archive::target(path);
-        let done = archive::extract(path, format, &target).map(|()| target);
+        let result = archive::extract(path, format, &target).map(|()| target);
 
-        (done, archive::target_name(path))
+        (result, archive::target_name(path))
     }
 
     fn open_externally(&self, path: &Path) -> Result<(), String> {
-        self.state().played.push(path.to_owned());
+        self.state().externally_opened.push(path.to_owned());
 
         Ok(())
     }
 
-    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+    fn git(&self, dir: &Path, arguments: &[&str], timeout: Duration) -> Result<String, String> {
         let state = &mut self.state();
-        let absent = state.missing_programs.iter().any(|name| name == "git");
+        let is_missing = state.missing_programs.iter().any(|name| name == "git");
 
-        state.git.run(absent, dir, arguments, limit)
+        state.git.run(is_missing, dir, arguments, timeout)
     }
 
-    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
-        self.state().git.checkout(root, name, remote)
+    fn checkout(&self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
+        self.state().git.checkout(root, name, is_remote)
     }
 
     fn prepare_review(
         &self,
         _: Option<&Path>,
         target: &crate::system::ReviewTarget,
-        step: &dyn Fn(usize),
+        report_step: &dyn Fn(usize),
     ) -> crate::system::PreparedReview {
         let prepared = self.state().git.prepare(target);
-        step(1);
+        report_step(1);
 
         prepared
     }
@@ -753,12 +795,12 @@ impl System for FakeSystem {
     }
 
     fn run_checks(&self, mut job: CheckJob) -> CheckResults {
-        let fall = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
-        assert!(!job.targets.iter().any(fall), "проверка упала");
+        let must_panic = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
+        assert!(!job.targets.iter().any(must_panic), "проверка упала");
         let mut state = self.state();
-        state.inspected += 1;
-        // В записях процессы проверок не запускаются: проверки молчат.
-        if state.recorded.is_some() {
+        state.check_job_count += 1;
+        // По записи программы не запускаются: вместо каждой проверки идёт команда, которая молчит.
+        if state.recording.is_some() {
             job.checks
                 .iter_mut()
                 .for_each(|check| check.command = "true".into());
@@ -779,10 +821,10 @@ impl System for FakeSystem {
         Document::open(path)
     }
 
-    /// Поддельная страница: квадрат цвета по номеру.
+    /// Поддельная страница - квадрат, цвет которого зависит от её номера.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
         let _ = document;
-        self.state().pages.push((page, width));
+        self.state().rendered_pages.push((page, width));
 
         Some(Picture {
             width,
@@ -800,15 +842,15 @@ impl System for FakeSystem {
 
     fn cancel_request(&self, _: SubscriptionId, request: RequestId) {
         let mut state = self.state();
-        let before = state.delayed_replies.len();
-        state.delayed_replies.retain(|held| held.id != request);
-        state.cancelled_requests += before - state.delayed_replies.len();
+        let count_before = state.delayed_replies.len();
+        state.delayed_replies.retain(|reply| reply.id != request);
+        state.cancelled_requests += count_before - state.delayed_replies.len();
     }
 
     fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
         let mut state = self.state();
-        state.sessions += 1;
-        let transcript = home.join(format!("{}.md", state.sessions));
+        state.last_session += 1;
+        let transcript = home.join(format!("{}.md", state.last_session));
         fs::create_dir_all(home).unwrap();
         if !transcript.exists() {
             fs::write(&transcript, title).unwrap();
@@ -823,21 +865,22 @@ impl System for FakeSystem {
         let chat = Chat {
             start,
             feed,
-            said: Vec::new(),
-            permits: Vec::new(),
+            messages: Vec::new(),
+            permission_answers: Vec::new(),
         };
         state.chats.insert(chat.feed.id(), chat);
     }
 
-    fn send_to_chat(&self, chat: SubscriptionId, text: &str) {
-        if let Some(chat) = self.state().chats.get_mut(&chat) {
-            chat.said.push(text.to_owned());
+    fn send_to_chat(&self, chat_id: SubscriptionId, text: &str) {
+        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
+            chat.messages.push(text.to_owned());
         }
     }
 
-    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
-        if let Some(chat) = self.state().chats.get_mut(&chat) {
-            chat.permits.push((id.to_owned(), input.is_some()));
+    fn answer_permission(&self, chat_id: SubscriptionId, id: &str, input: Option<Value>) {
+        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
+            chat.permission_answers
+                .push((id.to_owned(), input.is_some()));
         }
     }
 
@@ -848,7 +891,7 @@ impl System for FakeSystem {
     fn stop_subscription(&self, id: SubscriptionId) {
         let mut state = self.state();
         assert!(
-            state.services.remove(&id).is_some()
+            state.servers.remove(&id).is_some()
                 | state.watches.remove(&id).is_some()
                 | state.chats.remove(&id).is_some(),
             "погашено неоткрытое"
@@ -856,19 +899,21 @@ impl System for FakeSystem {
     }
 }
 
-/// Настройки сценариев: включены Rust и Python, у Python сервер `command`.
+/// Настройки сценариев: включены только Rust и Python, а сервер Python запускается командой
+/// `command`.
 fn scenario_settings(command: &str) -> Box<Settings> {
     let mut settings = Box::new(Settings::default());
     settings.servers[Language::Python.module()].command = command.into();
-    let on = [Language::Rust, Language::Python].map(Language::module);
-    settings.languages = std::array::from_fn(|module| on.contains(&module));
-    // Поддельной сервер ставит подсказку в начало каждого текста: она сдвигала бы точки сценариев.
+    let enabled_modules = [Language::Rust, Language::Python].map(Language::module);
+    settings.languages = std::array::from_fn(|module| enabled_modules.contains(&module));
+    // Поддельный сервер ставит подсказку в начало каждого текста: она сдвинула бы точки, в которые
+    // нажимают сценарии.
     settings.inlays = false;
 
     settings
 }
 
-/// Что поддельный сервер умеет по умолчанию.
+/// Что поддельный сервер отвечает на приветствие по умолчанию.
 pub fn default_capabilities() -> Value {
     json!({"result": {"capabilities": {
         "textDocumentSync": 2,
@@ -877,65 +922,74 @@ pub fn default_capabilities() -> Value {
     }}})
 }
 
-/// Байт места протокола в тексте.
-fn offset(text: &str, at: Position) -> usize {
-    let before = text.split_inclusive('\n').take(at.line as usize);
-    let start: usize = before.map(str::len).sum();
-    let line = text[start..].split('\n').next().unwrap();
-    let chars = line.chars().take(lsp::column(line, at.character as usize));
+/// Сколько байт в `text` до места `position` протокола.
+fn offset(text: &str, position: Position) -> usize {
+    let lines_before = text.split_inclusive('\n').take(position.line as usize);
+    let line_start: usize = lines_before.map(str::len).sum();
+    let line = text[line_start..].split('\n').next().unwrap();
+    let chars = line
+        .chars()
+        .take(lsp::column(line, position.character as usize));
 
-    start + chars.map(char::len_utf8).sum::<usize>()
+    line_start + chars.map(char::len_utf8).sum::<usize>()
 }
 
 impl FakeState {
-    /// Ответ записи на вопрос `method`.
-    fn recorded(&self, server: SubscriptionId, method: &str) -> Option<Value> {
-        let module = self.services.get(&server)?.language().module();
+    /// Записанный ответ сервера на вопрос `method`.
+    fn recorded_reply(&self, server: SubscriptionId, method: &str) -> Option<Value> {
+        let module = self.servers.get(&server)?.language().module();
 
-        self.recorded.as_ref()?.servers[&module]
+        self.recording.as_ref()?.servers[&module]
             .get(method)
             .cloned()
     }
 
-    /// Подсказка - слово и сколько байт во всём проекте видит сервер, структура файла и подсказки в
-    /// коде - сколько байт в тексте.
-    fn said(&self, server: SubscriptionId, (method, params): (&str, &Value), known: u64) -> Value {
-        let mark = self.mark;
-        let uri = params["textDocument"]["uri"].as_str().and_then(lsp::path);
-        let doc = uri.and_then(|path| self.services.get(&server)?.docs.get(&path));
-        let Some(doc) = doc else {
+    /// Ответ, который сценарий не задал. На вопрос о слове - само слово и сколько байт в проекте
+    /// видит сервер, на вопросы о структуре файла и о подсказках в коде - сколько байт в тексте.
+    fn default_reply(
+        &self,
+        server: SubscriptionId,
+        (method, params): (&str, &Value),
+        visible_bytes: u64,
+    ) -> Value {
+        let reply_mark = self.reply_mark;
+        let document_path = params["textDocument"]["uri"].as_str().and_then(lsp::path);
+        let document =
+            document_path.and_then(|path| self.servers.get(&server)?.documents.get(&path));
+        let Some(document) = document else {
             return Value::Null;
         };
         let zero = json!({"line": 0, "character": 0});
-        let size = format!("{} байт{mark}", doc.len_bytes());
+        let size_label = format!("{} байт{reply_mark}", document.len_bytes());
         match method {
             HoverRequest::METHOD => {
-                let at: Position = serde_json::from_value(params["position"].clone()).unwrap();
-                let line = doc.line(at.line as usize);
-                let column = lsp::column(&line, at.character as usize);
-                let Some((start, end)) = doc.word_at(at.line as usize, column) else {
+                let position: Position =
+                    serde_json::from_value(params["position"].clone()).unwrap();
+                let line = document.line(position.line as usize);
+                let column = lsp::column(&line, position.character as usize);
+                let Some((start, end)) = document.word_at(position.line as usize, column) else {
                     return Value::Null;
                 };
                 let word: String = line.chars().skip(start).take(end - start).collect();
 
-                json!({"contents": format!("{word}{mark} {known}")})
+                json!({"contents": format!("{word}{reply_mark} {visible_bytes}")})
             }
             DocumentSymbolRequest::METHOD => {
                 let range = json!({"start": zero, "end": zero});
 
-                json!([{"name": size, "kind": 5, "range": range, "selectionRange": range}])
+                json!([{"name": size_label, "kind": 5, "range": range, "selectionRange": range}])
             }
-            InlayHintRequest::METHOD => json!([{"position": zero, "label": size}]),
+            InlayHintRequest::METHOD => json!([{"position": zero, "label": size_label}]),
             _ => Value::Null,
         }
     }
 }
 
-/// Имя первой части структуры файла.
-pub fn outline(shape: &DocumentSymbolResponse) -> &str {
-    match shape {
-        DocumentSymbolResponse::Nested(parts) => &parts[0].name,
-        DocumentSymbolResponse::Flat(parts) => &parts[0].name,
+/// Имя первого символа в структуре файла.
+pub fn first_symbol_name(response: &DocumentSymbolResponse) -> &str {
+    match response {
+        DocumentSymbolResponse::Nested(symbols) => &symbols[0].name,
+        DocumentSymbolResponse::Flat(symbols) => &symbols[0].name,
     }
 }
 
@@ -950,11 +1004,11 @@ pub struct Harness {
     pub exec: Exec,
     pub system: Arc<FakeSystem>,
     reversed: bool,
-    /// Точка прошлого нажатия.
-    pressed: Option<Point>,
+    /// Точка прошлого щелчка.
+    last_press: Option<Point>,
 }
 
-/// Окно без фокуса при масштабе 1.
+/// Окно без фокуса, масштаб 1.
 pub fn window(width: f64, height: f64) -> WindowView {
     WindowView {
         width,
@@ -965,17 +1019,19 @@ pub fn window(width: f64, height: f64) -> WindowView {
     }
 }
 
-/// Строки списка: прямоугольник и текст.
+/// Надписи списка рисования без номеров строк: прямоугольник и текст.
 pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
     let texts = list.texts().into_iter();
-    // Номер строки рисуется тем же начертанием, что и код, но приглушённым или цветом курсора.
-    let numbers = [
+    // Номер строки отличается от кода только цветом: приглушённым или цветом курсора.
+    let number_colors = [
         pepe_ui::draw::DEFAULT_STYLE.theme.dim,
         pepe_ui::draw::DEFAULT_STYLE.theme.accent,
     ];
 
     texts
-        .filter(|it| !numbers.contains(&it.color) || !it.text.chars().all(|it| it.is_ascii_digit()))
+        .filter(|it| {
+            !number_colors.contains(&it.color) || !it.text.chars().all(|it| it.is_ascii_digit())
+        })
         .map(|it| {
             let rect = Rect::new(it.left.into(), it.top.into(), it.width.into(), ROW_HEIGHT);
 
@@ -984,19 +1040,20 @@ pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
         .collect()
 }
 
-/// Компоненты редактора, без тестовых.
-pub fn owners() -> impl Iterator<Item = ComponentId> {
-    let probe = |component: &ComponentId| {
+/// Компоненты редактора без тестовых.
+pub fn editor_components() -> impl Iterator<Item = ComponentId> {
+    let is_probe = |component: &ComponentId| {
         [ComponentId::EchoProbe, ComponentId::ObserverProbe].contains(component)
     };
 
     ComponentId::ALL
         .iter()
         .copied()
-        .filter(move |part| !probe(part))
+        .filter(move |component| !is_probe(component))
 }
 
-/// Сценарий в двух порядках получателей и итогов работы; после него - общая проверка.
+/// Играет сценарий дважды: получатели и итоги работ идут в прямом порядке, затем в обратном. После
+/// каждого раза проверяет `Harness::check`.
 pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
@@ -1006,10 +1063,10 @@ pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     }
 }
 
-/// Кнопка закрытия окна в списке действий.
+/// Имя закрытия окна для `Harness::act`.
 pub const CLOSE: &str = "закрыть";
 
-/// Нажатие по имени: символ набирается, остальное - сочетание на раскладке US.
+/// Нажатие по имени: один символ набирается, прочее - сочетание клавиш в раскладке US.
 pub fn pressed(name: &str) -> KeyPress {
     match name.chars().count() {
         1 => press::text(name),
@@ -1017,23 +1074,23 @@ pub fn pressed(name: &str) -> KeyPress {
     }
 }
 
-/// Модификаторы по именам через плюс.
+/// Модификаторы, названные через плюс.
 pub fn mods(names: &str) -> Mods {
-    let held = Mods::NAMES
+    let matching = Mods::NAMES
         .iter()
         .filter(|(_, name)| names.split('+').any(|it| it == *name));
 
-    held.fold(Mods::NONE, |all, (one, _)| all.with(*one))
+    matching.fold(Mods::NONE, |all, (one, _)| all.with(*one))
 }
 
-/// Точка области: ряд и ячейка.
-pub fn spot(exec: &Exec, area: &AreaKey, row: usize, cell: usize) -> Point {
+/// Точка внутри ячейки `cell` ряда `row` области.
+pub fn cell_point(exec: &Exec, area: &AreaKey, row: usize, cell: usize) -> Point {
     let place = place_of(exec, area).unwrap();
     assert!(!place.is_empty(), "область {area:?} скрыта");
 
     let views = exec.views();
     let width = f64::from(views.fonts().cell(views.style().scale));
-    let left = match &area.area {
+    let gutter = match &area.area {
         AreaId::Text(path) => views
             .read::<Viewport>(path)
             .map_or(0.0, |it| it.grid.gutter.into()),
@@ -1041,7 +1098,7 @@ pub fn spot(exec: &Exec, area: &AreaKey, row: usize, cell: usize) -> Point {
     };
 
     Point {
-        x: place.x + left + (cell as f64 + 0.25) * width,
+        x: place.x + gutter + (cell as f64 + 0.25) * width,
         y: place.y + (row as f64 + 0.5) * views.style().line() as f64,
     }
 }
@@ -1051,7 +1108,7 @@ impl Harness {
         Harness::with_dirs(files, &[], reversed)
     }
 
-    /// В проекте ещё пустые каталоги `dirs`.
+    /// Кроме файлов, в проекте есть пустые каталоги `dirs`.
     pub fn with_dirs(files: &[(&str, &str)], dirs: &[&str], reversed: bool) -> Self {
         let mut h = Harness::not_started(files, reversed);
         for dir in dirs {
@@ -1062,32 +1119,32 @@ impl Harness {
         h
     }
 
-    /// Окно открыто, настройки и их файл пришли.
+    /// Открывает окно; настройки и путь их файла приходят сразу.
     pub fn begin(&mut self) {
         self.exec.start();
-        self.configured();
+        self.send_settings();
     }
 
-    /// Окно просмотра ветки, как запуск с ревизией: `Session` знает о нём с начала.
+    /// Открывает окно просмотра ветки, как при запуске с ревизией: `Session` знает о нём с начала.
     pub fn begin_review(&mut self) {
         self.exec.start();
         self.exec.send(crate::session::msg::SessionMsg::Review);
-        self.configured();
+        self.send_settings();
     }
 
-    fn configured(&mut self) {
+    fn send_settings(&mut self) {
         self.exec
             .send(ConfigMsg::Settings(scenario_settings("pylsp")));
-        let file = self.settings_file();
+        let settings_file = self.settings_file();
         self.exec.send(ConfigMsg::SettingsPath {
-            shown: file.display().to_string(),
-            file: Some(file),
+            shown: settings_file.display().to_string(),
+            file: Some(settings_file),
             home: None,
         });
         self.settle();
     }
 
-    /// Файл настроек сценария: рядом с проектом, не в нём.
+    /// Файл настроек сценария. Он лежит рядом с проектом, а не внутри.
     pub fn settings_file(&self) -> PathBuf {
         self.system
             .dir
@@ -1095,17 +1152,18 @@ impl Harness {
             .join("settings.conf")
     }
 
-    /// Окно ещё не открыто.
+    /// Окно, которое ещё не открыли: его открывает `begin`.
     pub fn not_started(files: &[(&str, &str)], reversed: bool) -> Self {
         Harness::with_project(Harness::folder(files), window(WIDTH, HEIGHT), reversed)
     }
 
-    /// Свой каталог сценария с файлами `files`; каталог состояния - рядом, `.state`.
+    /// Создаёт сценарию свой каталог с файлами `files`. Каталог состояния - рядом, с расширением
+    /// `.state`.
     pub fn folder(files: &[(&str, &str)]) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("pepe-{}-{number}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
+        let dir_name = format!("pepe-{}-{number}", std::process::id());
+        let dir = std::env::temp_dir().join(dir_name);
         fs::create_dir_all(&dir).unwrap();
         for (name, text) in files {
             let path = dir.join(name);
@@ -1116,68 +1174,68 @@ impl Harness {
         dir
     }
 
-    /// Окно `window` проекта `dir`, ещё не открытое.
+    /// Окно `window` проекта `dir`. Его ещё не открыли.
     pub fn with_project(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
         Harness::with_root(dir.clone(), dir, window, reversed)
     }
 
-    /// Окно `window` с корнем проекта `root`, каталог сценария - `dir`.
+    /// Окно `window` с корнем проекта `root`; файлы сценария лежат в `dir`.
     pub fn with_root(dir: PathBuf, root: PathBuf, window: WindowView, reversed: bool) -> Self {
         panic_injection::inject(None);
-        // Стенограммы чатов потока теста - заново.
+        // У потока теста могли остаться стенограммы чатов прошлого сценария.
         pepe_lib::chat::fresh();
         let state = FakeState {
             now: Instant::now(),
             watches: BTreeMap::new(),
             chats: BTreeMap::new(),
-            sessions: 0,
+            last_session: 0,
             started_chats: Vec::new(),
-            services: BTreeMap::new(),
+            servers: BTreeMap::new(),
             delayed_replies: Vec::new(),
             cancelled_requests: 0,
             notices: Vec::new(),
-            started: 0,
+            started_server_count: 0,
             failed_servers: BTreeSet::new(),
             watches_opened_total: 0,
             hover_requests: 0,
-            reads: 0,
-            no_writes: false,
-            no_reads: false,
+            read_count: 0,
+            writes_fail: false,
+            reads_fail: false,
             delete_before_read: false,
-            missing: None,
-            parsed: Vec::new(),
+            missing_grammar: None,
+            parsed_files: Vec::new(),
             missing_programs: Vec::new(),
-            surveys: 0,
-            install: InstallResult::Done,
+            environment_check_count: 0,
+            install_result: InstallResult::Done,
             installs: Vec::new(),
-            no_server: None,
-            starts: Vec::new(),
-            ranges: Vec::new(),
-            provided: Vec::new(),
+            server_lookup_error: None,
+            server_starts: Vec::new(),
+            changes_by_range: Vec::new(),
+            server_lookups: Vec::new(),
             capabilities: Some(default_capabilities()),
-            replies: Vec::new(),
-            computed: Vec::new(),
-            requests: Vec::new(),
-            browsed: Vec::new(),
-            played: Vec::new(),
-            inspected: 0,
-            pages: Vec::new(),
-            recorded: None,
-            mark: "",
+            scripted_replies: Vec::new(),
+            computed_replies: Vec::new(),
+            server_requests: Vec::new(),
+            opened_urls: Vec::new(),
+            externally_opened: Vec::new(),
+            check_job_count: 0,
+            rendered_pages: Vec::new(),
+            recording: None,
+            reply_mark: "",
             clipboard: SystemClipboard::default(),
             clipboard_error: None,
             changed_during_replace: None,
-            walks: 0,
-            greps: 0,
-            stale_searches: 0,
+            project_scan_count: 0,
+            project_search_count: 0,
+            stale_search_count: 0,
             scan_is_truncated: false,
-            listed: Vec::new(),
+            listed_dirs: Vec::new(),
             trashed_count: 0,
-            no_bin: false,
-            bin_panics: false,
+            trash_fails: false,
+            restore_panics: false,
             git: super::vcs::Git::default(),
-            read: Vec::new(),
-            chosen: None,
+            read_files: Vec::new(),
+            chosen_folder: None,
             read_state_panics: false,
             write_state_panics: false,
         };
@@ -1192,31 +1250,32 @@ impl Harness {
             exec,
             system,
             reversed,
-            pressed: None,
+            last_press: None,
         }
     }
 
-    /// Правда одна у всех: вкладки и тексты, вопросы и тексты, подписки у исполнителя и у системы;
-    /// `changed` повторяем.
+    /// Проверяет, что компоненты, исполнитель и система согласны между собой: у каждой вкладки есть
+    /// текст, вопросы относятся к открытым файлам, подписки исполнителя совпадают с подписками
+    /// системы, а повторная доставка `changed` ничего не меняет.
     pub fn check(&mut self) {
         self.settle();
         if self.exec.should_close() {
             return;
         }
-        let parts: Vec<ComponentId> = owners().collect();
+        let components: Vec<ComponentId> = editor_components().collect();
         assert!(
-            self.exec.resend_changes_nothing(&parts),
+            self.exec.resend_changes_nothing(&components),
             "повтор changed сменил опубликованное"
         );
         self.settle();
 
         let views = self.exec.views();
         let texts: BTreeSet<&PathBuf> = views.ids::<Text>().collect();
-        let tab = |id: &PlaceId| match &id.area.area {
+        let tab_path = |id: &PlaceId| match &id.area.area {
             AreaId::Text(path) if id.parent == EDITOR => Some(path.clone()),
             _ => None,
         };
-        let tabs: BTreeSet<PathBuf> = views.ids::<Place>().filter_map(tab).collect();
+        let tabs: BTreeSet<PathBuf> = views.ids::<Place>().filter_map(tab_path).collect();
         assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
         for (path, opened) in self.exec.tabs() {
             assert_eq!(
@@ -1225,26 +1284,26 @@ impl Harness {
                 "{path:?}"
             );
         }
-        let peeked = |path: &PathBuf| {
+        let is_previewed = |path: &PathBuf| {
             let mut places = views.ids::<Place>();
-            let over = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|it| it.on_top);
+            let is_on_top = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|it| it.on_top);
 
-            places.any(|id| id.area == text_area(path.clone()) && over(&id))
+            places.any(|id| id.area == text_area(path.clone()) && is_on_top(&id))
         };
         for path in &texts {
-            let temporary = views.read::<Text>(path).unwrap().temporary;
+            let is_temporary = views.read::<Text>(path).unwrap().temporary;
             assert!(
-                !temporary || peeked(path),
+                !is_temporary || is_previewed(path),
                 "временный без предпросмотра {path:?}"
             );
         }
-        let shown = views
+        let shown_files = views
             .read::<ShownFiles>(&())
             .unwrap()
             .shown
             .iter()
             .flatten();
-        for path in shown {
+        for path in shown_files {
             assert!(texts.contains(path), "показан закрытый {path:?}");
         }
         for (_, path) in views.ids::<FileQuestion>() {
@@ -1256,52 +1315,55 @@ impl Harness {
         );
 
         let state = self.system.state();
-        let opened: BTreeSet<SubscriptionId> = state
+        let system_subscriptions: BTreeSet<SubscriptionId> = state
             .watches
             .keys()
-            .chain(state.services.keys())
+            .chain(state.servers.keys())
             .chain(state.chats.keys())
             .copied()
             .collect();
         assert!(
-            opened.iter().eq(self.exec.subscriptions().iter()),
+            system_subscriptions
+                .iter()
+                .eq(self.exec.subscriptions().iter()),
             "подписки"
         );
-        // Каталог `.git` репозитория слушает `Vcs`, когда узнал о нём.
-        let git = views.read::<Project>(&()).map(|root| root.join(".git"));
-        let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
-        heard.retain(|dir| Some(*dir) != git.as_deref());
-        heard.sort();
-        // Без проекта слушать нечего.
+        // За каталогом `.git` репозитория следит `Vcs`, когда узнаёт о нём.
+        let git_dir = views.read::<Project>(&()).map(|root| root.join(".git"));
+        let mut watched_dirs: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
+        watched_dirs.retain(|dir| Some(*dir) != git_dir.as_deref());
+        watched_dirs.sort();
+        // Без проекта следить не за чем.
         let root = views.read::<Project>(&()).into_iter();
         let root = root.filter(|root| !root.as_os_str().is_empty());
-        let shown = root.chain(views.read::<ExpandedFolders>(&()).unwrap());
-        let shown = shown.map(PathBuf::as_path);
-        let shown: BTreeSet<&Path> = shown
+        let expected_dirs = root.chain(views.read::<ExpandedFolders>(&()).unwrap());
+        let expected_dirs = expected_dirs.map(PathBuf::as_path);
+        let expected_dirs: BTreeSet<&Path> = expected_dirs
             .chain(texts.iter().filter_map(|it| it.parent()))
             .collect();
         assert!(
-            heard.iter().eq(shown.iter()),
-            "слежка {heard:?}, показано {shown:?}"
+            watched_dirs.iter().eq(expected_dirs.iter()),
+            "слежка {watched_dirs:?}, показано {expected_dirs:?}"
         );
-        let mut languages: Vec<Language> = state.services.values().map(Server::language).collect();
+        let mut languages: Vec<Language> = state.servers.values().map(Server::language).collect();
         languages.sort();
         let count = languages.len();
         languages.dedup();
         assert_eq!(languages.len(), count, "серверов языка больше одного");
         for path in texts {
             let language = views.read::<Text>(path).and_then(|text| text.language);
-            let Some(language) = language.filter(|_| state.no_server.is_none()) else {
+            let Some(language) = language.filter(|_| state.server_lookup_error.is_none()) else {
                 continue;
             };
-            let custom = &views.read::<ToolCommands>(&()).unwrap().servers;
-            let Some(entry) = registry::entry(language.module(), custom) else {
+            let custom_servers = &views.read::<ToolCommands>(&()).unwrap().servers;
+            let Some(entry) = registry::entry(language.module(), custom_servers) else {
                 continue;
             };
-            let first = Language::TABLE[entry.modules[0]].0;
+            let language_with_server = Language::TABLE[entry.modules[0]].0;
             if !state.missing_programs.contains(&entry.name) {
-                let up = languages.contains(&first) != state.failed_servers.contains(&first);
-                assert!(up, "нет сервера {path:?}");
+                let is_running_or_failed = languages.contains(&language_with_server)
+                    != state.failed_servers.contains(&language_with_server);
+                assert!(is_running_or_failed, "нет сервера {path:?}");
             }
         }
     }
@@ -1310,32 +1372,32 @@ impl Harness {
         self.system.dir.join(name)
     }
 
-    /// Настройки по умолчанию с правкой `change`.
+    /// Применяет настройки по умолчанию, изменённые в `change`.
     pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) {
         let mut settings = Box::new(Settings::default());
-        // Подсказки в коде в сценариях выключены, как в `scenario_settings`.
+        // Подсказки в коде выключены по той же причине, что и в `scenario_settings`.
         settings.inlays = false;
         change(&mut settings);
         self.exec.send(ConfigMsg::Settings(settings));
         self.settle();
     }
 
-    /// Сочетание Ctrl+Alt+K - действию `act`.
-    pub fn bind(&mut self, act: KeyAction) {
+    /// Назначает действию `action` сочетание Ctrl+Alt+K.
+    pub fn bind(&mut self, action: KeyAction) {
         let shortcut = Shortcut::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
-        self.configure(|settings| settings.keymap.set(act, vec![shortcut]).unwrap());
+        self.configure(|settings| settings.keymap.set(action, vec![shortcut]).unwrap());
     }
 
-    /// Размер окна.
+    /// Меняет размер окна.
     pub fn resize(&mut self, width: f64, height: f64) {
         self.exec.window(window(width, height));
     }
 
-    /// Точка внутри вкладки файла `name`: на её имени.
+    /// Точка на имени во вкладке файла `name`.
     pub fn tab(&self, name: &str) -> Point {
-        let names = [false, true].map(|right| self.rows(&tab_bar_area(right)));
-        let found = names.iter().flatten().find(|(_, text)| text == name);
-        let (rect, _) = found.unwrap_or_else(|| panic!("вкладки {name} не видно: {names:?}"));
+        let tab_rows = [false, true].map(|right| self.rows(&tab_bar_area(right)));
+        let found = tab_rows.iter().flatten().find(|(_, text)| text == name);
+        let (rect, _) = found.unwrap_or_else(|| panic!("вкладки {name} не видно: {tab_rows:?}"));
 
         Point {
             x: rect.x + 2.0,
@@ -1343,35 +1405,39 @@ impl Harness {
         }
     }
 
-    /// Вкладки панелей: "a *b|c" - показанные со звёздочкой, активная панель с "!".
+    /// Вкладки обеих панелей, например "!a *b|c": звёздочкой отмечены показанные, "!" - активная
+    /// панель.
     pub fn tabs(&self) -> String {
         let (tabs, shown) = self
             .see::<Tabs>(&())
             .zip(self.see::<ShownFiles>(&()))
             .unwrap();
-        let row = |side: usize| {
-            let names = tabs.tabs[side].iter().map(|path| {
-                let star = if shown.shown[side].as_ref() == Some(path) {
+        let pane_words = |pane: usize| {
+            let names = tabs.tabs[pane].iter().map(|path| {
+                let shown_mark = if shown.shown[pane].as_ref() == Some(path) {
                     "*"
                 } else {
                     ""
                 };
 
-                format!("{star}{}", path.file_name().unwrap().to_string_lossy())
+                format!(
+                    "{shown_mark}{}",
+                    path.file_name().unwrap().to_string_lossy()
+                )
             });
-            let own = if usize::from(shown.right_active) == side {
+            let active_mark = if usize::from(shown.right_active) == pane {
                 "!"
             } else {
                 ""
             };
 
-            format!("{own}{}", names.collect::<Vec<_>>().join(" "))
+            format!("{active_mark}{}", names.collect::<Vec<_>>().join(" "))
         };
 
-        [row(0), row(1)].join("|")
+        [pane_words(0), pane_words(1)].join("|")
     }
 
-    /// Строки, нарисованные в первом месте области: прямоугольник ряда и текст.
+    /// Надписи, нарисованные в первом месте области: прямоугольник ряда и текст.
     pub fn rows(&self, area: &AreaKey) -> Vec<(Rect, String)> {
         self.exec.drawn(area).next().map(lines).unwrap_or_default()
     }
@@ -1380,55 +1446,58 @@ impl Harness {
         text_area(self.path(name))
     }
 
-    /// Работа очередей работ и пришедшее до тишины; ответы сервера держатся до `reply`. Тишины нет
-    /// за `MAX_WORK_ROUNDS` кругов - работа порождает сама себя.
+    /// Исполняет работы очередей и принимает фоновые сообщения, пока они не кончатся. Ответы
+    /// сервера ждут `work_on_replies`. Паникует, если за `MAX_WORK_ROUNDS` кругов работа не
+    /// кончилась.
     pub fn work(&mut self) {
-        let mut last = Vec::new();
+        let mut last_works = Vec::new();
         for _ in 0..MAX_WORK_ROUNDS {
             let works = self.exec.take_works();
-            let names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
+            let work_names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
             let finished: Vec<_> = works
                 .into_iter()
                 .map(|work| work.run(&*self.system))
                 .collect();
-            let idle = finished.is_empty();
+            let is_idle = finished.is_empty();
             self.finish(finished);
-            if !self.exec.receive_background() && idle {
+            if !self.exec.receive_background() && is_idle {
                 return;
             }
-            last = names;
+            last_works = work_names;
         }
-        panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов, последние: {last:?}");
+        panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов, последние: {last_works:?}");
     }
 
-    /// Сервер отдаёт все ответы, что держал, и они доставлены; `false` - держать было нечего.
-    pub fn reply(&mut self) -> bool {
-        let any = self.release();
+    /// Доставляет ответы, которые держал сервер, и доводит начатое ими до конца. Возвращает,
+    /// сколько было ответов.
+    pub fn work_on_replies(&mut self) -> usize {
+        let count = self.deliver_replies();
         self.work();
 
-        any
+        count
     }
 
-    /// Ответы сервера доставлены, очереди работ стоят.
-    pub fn release(&mut self) -> bool {
-        let mut held = std::mem::take(&mut self.system.state().delayed_replies);
+    /// Доставляет ответы, которые держал сервер, но работ очередей не исполняет. Возвращает,
+    /// сколько было ответов.
+    pub fn deliver_replies(&mut self) -> usize {
+        let mut replies = std::mem::take(&mut self.system.state().delayed_replies);
         if self.reversed {
-            held.reverse();
+            replies.reverse();
         }
-        let any = !held.is_empty();
-        held.into_iter().for_each(|held| (held.send)());
+        let count = replies.len();
+        replies.into_iter().for_each(|reply| (reply.send)());
         while self.exec.receive_background() {}
 
-        any
+        count
     }
 
-    /// Всё начатое до тишины.
+    /// Доводит до конца всё начатое.
     pub fn settle(&mut self) {
         self.work();
-        while self.reply() {}
+        while self.work_on_replies() > 0 {}
     }
 
-    /// Работы очередей исполнены, итоги ещё не доставлены.
+    /// Исполняет работы очередей, но итоги исполнителю не отдаёт.
     pub fn run_works(&mut self) -> Vec<FinishedWork> {
         self.exec
             .take_works()
@@ -1441,36 +1510,36 @@ impl Harness {
         if self.reversed {
             finished.reverse();
         }
-        for done in finished {
-            self.exec.work_finished(done);
+        for work in finished {
+            self.exec.work_finished(work);
         }
     }
 
-    /// Просьба открыть файл в панели с фокусом, в соседней - с `aside`.
-    pub fn ask_open(&mut self, name: &str, aside: bool) {
+    /// Просит открыть файл в активной панели, а с `in_other_pane` - в соседней.
+    pub fn ask_open(&mut self, name: &str, in_other_pane: bool) {
         let (path, at) = (self.path(name), None);
         let how = OpenParams {
-            in_other_pane: aside,
+            in_other_pane,
             show: true,
             ..OpenParams::default()
         };
         self.exec.send(TextsMsg::Open { path, at, how });
     }
 
-    /// Файл или папка переехали: на диске, затем событием.
+    /// Переименовывает файл или папку на диске и сообщает об этом событием.
     pub fn rename(&mut self, old: &str, new: &str) {
         let (old, new) = (self.path(old), self.path(new));
         fs::rename(&old, &new).unwrap();
         self.exec.send(ObserverProbeMsg::Moved { old, new });
     }
 
-    /// Файл открыт, всё начатое кончено.
-    pub fn open(&mut self, name: &str, aside: bool) {
-        self.ask_open(name, aside);
+    /// Открывает файл и доводит до конца всё начатое.
+    pub fn open(&mut self, name: &str, in_other_pane: bool) {
+        self.ask_open(name, in_other_pane);
         self.settle();
     }
 
-    /// Файл открыт строкой "открыть файл"; его чтение ждёт `work`.
+    /// Открывает файл через строку "открыть файл". Чтение файла ждёт `work`.
     pub fn open_typed(&mut self, name: &str) {
         self.key("Ctrl+Shift+N");
         self.type_in(name);
@@ -1480,8 +1549,8 @@ impl Harness {
 
     /// Набирает `text` по символу.
     pub fn type_in(&mut self, text: &str) {
-        for sign in text.chars() {
-            self.key(&sign.to_string());
+        for letter in text.chars() {
+            self.key(&letter.to_string());
         }
     }
 
@@ -1490,10 +1559,11 @@ impl Harness {
         self.see::<Prompt>(&())
     }
 
-    /// Окошко поиска по проекту ищет `text`; найденное пришло, прочее начатое ждёт `work`.
+    /// Ищет `text` в окошке поиска по проекту. Найденное приходит сразу, прочее начатое ждёт
+    /// `work`.
     pub fn grep(&mut self, text: &str) {
-        let open = self.prompt().is_some_and(|it| it.kind == SearchKind::Grep);
-        if !open || self.focus() != INPUT_LINE {
+        let is_open = self.prompt().is_some_and(|it| it.kind == SearchKind::Grep);
+        if !is_open || self.focus() != INPUT_LINE {
             self.key("Ctrl+Shift+F");
         }
         self.key("Ctrl+A");
@@ -1503,11 +1573,11 @@ impl Harness {
         self.finish(found);
     }
 
-    /// Файл `name` - в предпросмотре окошка поиска по проекту: ищется его первое слово.
+    /// Показывает файл `name` в предпросмотре окошка поиска по проекту: ищет его первое слово.
     pub fn peek(&mut self, name: &str) {
         let (path, text) = (self.path(name), self.on_disk(name));
-        let word = |sign: char| !sign.is_alphanumeric();
-        let word = text.split(word).find(|it| !it.is_empty()).unwrap();
+        let is_separator = |character: char| !character.is_alphanumeric();
+        let word = text.split(is_separator).find(|it| !it.is_empty()).unwrap();
         self.grep(word);
         for _ in 0..self.prompt().unwrap().rows.unwrap().count {
             if search_preview_text(&self.exec.views()) == Some(&path) {
@@ -1522,73 +1592,84 @@ impl Harness {
         );
     }
 
-    /// Слова строки ввода и её списка для итогов записей; `was` - прежние слова списка: он
-    /// помнится и после закрытия строки.
-    pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
-        if let Some(words) = self.branches() {
+    /// Строка ввода и её список словами для итогов записей. Список помнится и после закрытия
+    /// строки, поэтому нужны его прежние слова `previous_list`.
+    pub fn prompted(&self, previous_list: &str) -> [(&'static str, String); 2] {
+        if let Some(words) = self.branch_popup_words() {
             return [("строка", words), ("список", String::new())];
         }
-        if let Some(asking) = crate::status::view::open_input_line(&self.exec.views()) {
-            let (label, text) = (&asking.label, &asking.text);
+        if let Some(input_line) = crate::status::view::open_input_line(&self.exec.views()) {
+            let (label, text) = (&input_line.label, &input_line.text);
             let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
 
-            return [("строка", words), ("список", was.into())];
+            return [("строка", words), ("список", previous_list.into())];
         }
-        let Some(line) = self.prompt() else {
-            // Поле имени в дереве - такая же строка.
-            let naming = self.see::<NameField>(&()).map(|naming| {
-                let (label, text) = (t(UiText::Name), &naming.text);
+        let Some(prompt) = self.prompt() else {
+            // Поле имени в дереве для итогов - такая же строка ввода.
+            let name_words = self.see::<NameField>(&()).map(|name_field| {
+                let (label, text) = (t(UiText::Name), &name_field.text);
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
-            // Поле узла GitLab - тоже строка.
+            // Поле узла GitLab - тоже.
             let screen = self.see::<crate::settings_screen::view::SettingsState>(&());
-            let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
+            let gitlab_words = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
                 let label = t(UiText::AskGitlab);
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
-            let naming = naming.or(gitlab);
+            let words = name_words.or(gitlab_words);
 
             return [
-                ("строка", naming.unwrap_or_default()),
-                ("список", was.into()),
+                ("строка", words.unwrap_or_default()),
+                ("список", previous_list.into()),
             ];
         };
-        let label = t(match line.kind {
+        let label = t(match prompt.kind {
             SearchKind::Find => UiText::AskFind,
             SearchKind::Grep => UiText::AskGrep,
             SearchKind::File => UiText::AskFile,
         });
-        let with = line
+        let replacement_words = prompt
             .replacement
             .as_ref()
-            .map(|with| format!(" -> {with:?}"));
-        let (text, switches, on) = (&line.text, line.switches, line.replace_focused);
-        let with = with.unwrap_or_default();
-        let words = format!("{label} {text:?}{with} {switches:?} замена в фокусе {on}");
-        let rows = line.rows.filter(|_| line.kind == SearchKind::File);
-        let listed = rows.map(|rows| match rows.count {
+            .map(|replacement| format!(" -> {replacement:?}"));
+        let (text, switches, replace_focused) =
+            (&prompt.text, prompt.switches, prompt.replace_focused);
+        let replacement_words = replacement_words.unwrap_or_default();
+        let words = format!(
+            "{label} {text:?}{replacement_words} {switches:?} замена в фокусе {replace_focused}"
+        );
+        let rows = prompt.rows.filter(|_| prompt.kind == SearchKind::File);
+        let list_words = rows.map(|rows| match rows.count {
             0 => String::new(),
             count => format!("{count} строк, выбрана {}, в панели false", rows.selected),
         });
 
-        [("строка", words), ("список", listed.unwrap_or(was.into()))]
+        [
+            ("строка", words),
+            ("список", list_words.unwrap_or(previous_list.into())),
+        ]
     }
 
-    /// Окошко веток словами строки ввода: вид и набранное; без git веток в нём нет.
-    fn branches(&self) -> Option<String> {
-        let line = AreaKey {
+    /// Окошко веток, описанное как строка ввода: подпись и набранное. Само оно веток без git не
+    /// знает.
+    fn branch_popup_words(&self) -> Option<String> {
+        let popup_area = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::InputLine,
         };
-        let cause = self.see::<Area>(&line)?.cause.as_ref()?;
+        let cause = self.see::<Area>(&popup_area)?.cause.as_ref()?;
         let label = match cause.action {
             Action::Key(KeyAction::GitBranches) => UiText::AskBranch,
             _ => UiText::AskCheckout,
         };
-        // Поле - первая надпись окошка; пустое показывает подсказку.
-        let typed = self.rows(&line).into_iter().next().map(|(_, text)| text);
+        // Поле ввода - первая надпись окошка; пустое показывает подсказку вместо текста.
+        let typed = self
+            .rows(&popup_area)
+            .into_iter()
+            .next()
+            .map(|(_, text)| text);
         let typed = typed
             .filter(|it| it != t(UiText::Branch))
             .unwrap_or_default();
@@ -1599,27 +1680,27 @@ impl Harness {
         ))
     }
 
-    /// Обходов проекта и поисков по нему с прошлого вызова.
+    /// Сколько раз с прошлого вызова обошли проект и сколько раз искали по нему.
     pub fn walks(&self) -> (usize, usize) {
         let mut state = self.system.state();
 
         (
-            std::mem::take(&mut state.walks),
-            std::mem::take(&mut state.greps),
+            std::mem::take(&mut state.project_scan_count),
+            std::mem::take(&mut state.project_search_count),
         )
     }
 
-    /// Поисков по проекту с прошлого вызова, которые взялись уже отменёнными.
+    /// Сколько поисков по проекту с прошлого вызова началось уже отменёнными.
     pub fn stale_searches(&self) -> usize {
-        std::mem::take(&mut self.system.state().stale_searches)
+        std::mem::take(&mut self.system.state().stale_search_count)
     }
 
-    /// Обход проекта говорит, что его обрезали.
+    /// Отныне обход проекта сообщает, что показал не всё.
     pub fn truncate_scans(&self) {
         self.system.state().scan_is_truncated = true;
     }
 
-    /// Файл `name` сменят снаружи на `text` посреди его замены.
+    /// Во время замены в файле `name` его текст снаружи изменят на `text`.
     pub fn change_during_replace(&self, name: &str, text: &str) {
         self.system.state().changed_during_replace = Some((self.path(name), text.into()));
     }
@@ -1643,25 +1724,26 @@ impl Harness {
             .is_some_and(|text| text.dirty)
     }
 
-    /// Видимые строки дерева: "src>" - свёрнут, "src<" - раскрыт, "*" - выделена; отступ - уровень.
+    /// Видимые строки дерева с отступом по уровню: "src>" - каталог свёрнут, "src<" - раскрыт, "*"
+    /// в конце - строка выделена.
     pub fn tree(&self) -> Vec<String> {
         let lines = self.see::<FileTree>(&()).expect("дерево").lines.iter();
-        let line = |line: &TreeRowView| {
-            let name = line.path.file_name().unwrap().to_string_lossy();
-            let sign = match (line.dir, line.open) {
+        let row_words = |row: &TreeRowView| {
+            let name = row.path.file_name().unwrap().to_string_lossy();
+            let arrow = match (row.dir, row.open) {
                 (false, _) => "",
                 (true, false) => ">",
                 (true, true) => "<",
             };
-            let mark = if line.marked { "*" } else { "" };
+            let mark = if row.marked { "*" } else { "" };
 
-            format!("{}{name}{sign}{mark}", " ".repeat(line.depth))
+            format!("{}{name}{arrow}{mark}", " ".repeat(row.depth))
         };
 
-        lines.map(line).collect()
+        lines.map(row_words).collect()
     }
 
-    /// Дерево и панель файлов словами итогов записей.
+    /// Дерево файлов словами для итогов записей.
     pub fn tree_words(&self) -> String {
         let tree = self.see::<FileTree>(&()).expect("дерево");
 
@@ -1671,12 +1753,12 @@ impl Harness {
         )
     }
 
-    /// Панель файлов и есть ли предпросмотр справа.
+    /// Показана ли панель файлов и есть ли справа предпросмотр.
     pub fn panel_words(&self) -> String {
-        let previewed = self.see::<PreviewPane>(&()).is_some_and(Option::is_some);
+        let has_preview = self.see::<PreviewPane>(&()).is_some_and(Option::is_some);
 
         format!(
-            "{} {previewed}",
+            "{} {has_preview}",
             self.see::<Split>(&()).expect("раскладка").panel
         )
     }
@@ -1685,23 +1767,24 @@ impl Harness {
     pub fn row(&self, name: &str) -> Point {
         let (tree, path) = (self.see::<FileTree>(&()).expect("дерево"), self.path(name));
         let place = place_of(&self.exec, &TREE).expect("место дерева");
-        let line = tree.lines.iter().position(|line| line.path == path);
-        let line = line.unwrap_or_else(|| panic!("{name}: {:?}", self.tree()));
-        let row = row_height(self.exec.views().style().scale.ui) as f64;
+        let index = tree.lines.iter().position(|line| line.path == path);
+        let index = index.unwrap_or_else(|| panic!("{name}: {:?}", self.tree()));
+        let height = row_height(self.exec.views().style().scale.ui) as f64;
 
         Point {
             x: place.x + 100.0,
-            y: place.y + (line as f64 - tree.top.fract() + 0.5) * row,
+            y: place.y + (index as f64 - tree.top.fract() + 0.5) * height,
         }
     }
 
-    /// Щелчок по строке дерева; начатое им кончено.
+    /// Щёлкает по строке дерева и доводит до конца всё начатое.
     pub fn click_row(&mut self, name: &str) {
         self.click_at(self.row(name), Button::Left);
         self.settle();
     }
 
-    /// Строка дерева выбрана одна, фокус у дерева; каталог не раскрывается, файл не открывается.
+    /// Выделяет одну строку дерева и отдаёт ему фокус: каталог не раскрывается, файл не
+    /// открывается.
     pub fn choose(&mut self, name: &str) {
         let at = self.row(name);
         self.exec.press(at, Button::Right);
@@ -1710,26 +1793,27 @@ impl Harness {
         assert_eq!(self.focus(), TREE);
     }
 
-    /// Строку `from` перетаскивают к `to` и отпускают.
+    /// Перетаскивает строку дерева `from` в точку `to` и отпускает.
     pub fn drag_row(&mut self, from: &str, to: Point) {
         self.exec.press(self.row(from), Button::Left);
         self.exec.move_pointer(to);
         self.exec.release(to, Button::Left);
     }
 
-    /// Нажатие: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая им работа ждёт `work`.
+    /// Нажимает клавишу или сочетание: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая работа ждёт
+    /// `work`.
     pub fn key(&mut self, name: &str) {
         self.exec.key(&pressed(name));
     }
 
-    /// Нажатие, которое повторяет удержание клавиши.
+    /// Повтор нажатия, который посылает удержанная клавиша.
     pub fn repeat(&mut self, name: &str) {
         let mut press = pressed(name);
         press.repeat = true;
         self.exec.key(&press);
     }
 
-    /// Зажатые модификаторы: "Ctrl+Shift"; пусто - отпущены.
+    /// Зажимает модификаторы, например "Ctrl+Shift"; с пустой строкой отпускает все.
     pub fn hold(&mut self, names: &str) {
         self.exec.modifiers(mods(names));
     }
@@ -1739,9 +1823,9 @@ impl Harness {
         crate::exec::place_of(&self.exec, &self.text_area(name)).map_or(0.0, |place| place.y)
     }
 
-    /// Точка области: ряд и ячейка.
+    /// Точка внутри ячейки `cell` ряда `row` области.
     pub fn at(&self, area: &AreaKey, row: usize, cell: usize) -> Point {
-        spot(&self.exec, area, row, cell)
+        cell_point(&self.exec, area, row, cell)
     }
 
     /// Середина подписи `text`, нарисованной в области.
@@ -1764,7 +1848,7 @@ impl Harness {
         }
     }
 
-    /// Щелчок по подписи `text` области.
+    /// Щёлкает по подписи `text` области.
     pub fn click_label(&mut self, area: &AreaKey, text: &str) {
         let at = self.label(area, text);
         self.click_at(at, Button::Left);
@@ -1775,7 +1859,7 @@ impl Harness {
         self.click_at(at, Button::Left);
     }
 
-    /// Фокус у текста `name` под строкой поиска, курсор - в его начале.
+    /// Щелчком в текст `name` под строкой поиска отдаёт ему фокус и ставит курсор в начало.
     pub fn focus_text_below(&mut self, name: &str) {
         let area = self.text_area(name);
         self.click(&area, 12, 0);
@@ -1783,16 +1867,16 @@ impl Harness {
         self.key("Ctrl+Home");
     }
 
-    /// Щелчок; повторный в той же точке - не двойной: между ними проходит время.
+    /// Щёлкает. Чтобы повторный щелчок в той же точке не стал двойным, перед ним проходит время.
     pub fn click_at(&mut self, at: Point, button: Button) {
-        if self.pressed == Some(at) {
+        if self.last_press == Some(at) {
             self.advance_and_wake(Duration::from_secs(1));
         }
-        self.pressed = Some(at);
+        self.last_press = Some(at);
         self.click_times(at, button, 1);
     }
 
-    /// `times` щелчков подряд.
+    /// Щёлкает `times` раз подряд.
     pub fn click_times(&mut self, at: Point, button: Button, times: usize) {
         for _ in 0..times {
             self.exec.press(at, button);
@@ -1800,7 +1884,7 @@ impl Harness {
         }
     }
 
-    /// Клавиша или кнопка окна `CLOSE`.
+    /// Нажимает клавишу `name`, а для `CLOSE` просит закрыть окно.
     pub fn act(&mut self, name: &str) {
         match name {
             CLOSE => self.quit(),
@@ -1808,34 +1892,34 @@ impl Harness {
         }
     }
 
-    /// Просьба закрыть окно.
+    /// Просит закрыть окно.
     pub fn quit(&mut self) {
         self.exec.close_requested();
     }
 
-    /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
+    /// Крутит колесо в точке `at`; каждый щелчок - три ряда вниз.
     pub fn wheel(&mut self, at: Point, clicks: f32) {
         let delta = MouseScrollDelta::LineDelta(0.0, -clicks);
         self.exec.wheel(at, delta, TouchPhase::Moved);
     }
 
-    /// Щелчки колеса вбок, по три ячейки вправо каждый.
+    /// Крутит колесо вбок; каждый щелчок - три ячейки вправо.
     pub fn sideways(&mut self, at: Point, clicks: f32) {
         let delta = MouseScrollDelta::LineDelta(-clicks, 0.0);
         self.exec.wheel(at, delta, TouchPhase::Moved);
     }
 
-    /// Пальцы на тачпаде прошли `by` точек; `None` - оторваны.
-    pub fn touch(&mut self, at: Point, by: Option<(f64, f64)>) {
-        let phase = match by {
+    /// Ведёт пальцы по тачпаду на `offset` точек; `None` - пальцы отрывают.
+    pub fn touch(&mut self, at: Point, offset: Option<(f64, f64)>) {
+        let phase = match offset {
             Some(_) => TouchPhase::Moved,
             None => TouchPhase::Ended,
         };
-        let delta = MouseScrollDelta::PixelDelta(by.unwrap_or_default().into());
+        let delta = MouseScrollDelta::PixelDelta(offset.unwrap_or_default().into());
         self.exec.wheel(at, delta, phase);
     }
 
-    /// Указатель над местом текста и постоял там, сколько ждёт подсказка о слове.
+    /// Наводит указатель на место текста и держит его там, пока не появится подсказка о слове.
     pub fn point(&mut self, name: &str, row: usize, cell: usize) {
         let at = self.at(&self.text_area(name), row, cell);
         self.exec.move_pointer(at);
@@ -1852,12 +1936,13 @@ impl Harness {
         );
     }
 
-    /// Сколько заданий своих проверок прогнано.
-    pub fn inspected(&self) -> usize {
-        self.system.state().inspected
+    /// Сколько заданий проверок выполнено.
+    pub fn check_job_count(&self) -> usize {
+        self.system.state().check_job_count
     }
 
-    /// Середина отметки замечаний строки `line` текста `name` без свёрток и переноса.
+    /// Середина отметки у строки с замечанием: `line` - номер строки в тексте без свёрток и
+    /// переноса.
     pub fn problem_mark(&self, name: &str, line: usize) -> Point {
         let place = place_of(&self.exec, &self.text_area(name)).unwrap();
         let rows = self
@@ -1870,15 +1955,15 @@ impl Harness {
         let height = place.area().height;
         let top =
             pepe_ui::draw::scrollbar::mark_at((line, rows), (height, style.line()), style.scale.ui);
-        let thick = style.scale.size(pepe_ui::draw::scrollbar::MARK_THICK) as f64;
+        let thickness = style.scale.size(pepe_ui::draw::scrollbar::MARK_THICK) as f64;
 
         Point {
             x: place.x + place.width - 1.0,
-            y: place.y + f64::from(top) + thick / 2.0,
+            y: place.y + f64::from(top) + thickness / 2.0,
         }
     }
 
-    /// Меню из двух действий у курсора текста `name`: открыто не кнопкой меню.
+    /// Открывает меню из двух действий у курсора текста `name`, как с клавиатуры.
     pub fn menu_at_caret(&mut self, name: &str) {
         let path = self.path(name);
         let caret = self.see::<Caret>(&path).unwrap().position;
@@ -1906,7 +1991,7 @@ impl Harness {
         );
     }
 
-    /// Часы системы ушли вперёд, исполнителя не будят.
+    /// Переводит часы системы вперёд, но исполнителя не будит.
     pub fn advance_clock(&self, time: Duration) {
         self.system.state().now += time;
     }
@@ -1916,89 +2001,89 @@ impl Harness {
         self.exec.wake();
     }
 
-    /// Прошло `ms` миллисекунд.
+    /// Проходит `ms` миллисекунд, и исполнитель просыпается.
     pub fn wait(&mut self, ms: u64) {
         self.advance_and_wake(Duration::from_millis(ms));
     }
 
-    /// Файл сменили снаружи, слежка ещё молчит.
+    /// Меняет файл на диске, но слежка об этом ещё не сообщает.
     pub fn rewrite(&self, name: &str, text: &str) {
         fs::write(self.path(name), text).unwrap();
     }
 
-    /// Слежка сказала об изменениях.
+    /// Слежка сообщает, что файлы `names` появились или исчезли.
     pub fn watched(&mut self, names: &[&str]) {
-        let names: Vec<(&str, bool)> = names.iter().map(|name| (*name, true)).collect();
-        self.watched_as(&names);
+        let changes: Vec<(&str, bool)> = names.iter().map(|name| (*name, true)).collect();
+        self.watched_as(&changes);
     }
 
-    /// То же; с каждым - появился ли он, пропал или только переписан. Слышат о пути только те, кто
-    /// следит за его каталогом.
+    /// Слежка сообщает об изменениях; у каждого имени указано, появился или пропал файл (`true`)
+    /// или только переписан. Сообщение получает лишь тот, кто следит за каталогом файла.
     pub fn watched_as(&mut self, names: &[(&str, bool)]) {
-        for (dir, feed) in self.feeds() {
+        for (dir, feed) in self.watchers() {
             let changes = names.iter().map(|&(name, presence)| FileChange {
                 path: self.path(name),
                 existence_changed: presence,
             });
-            let inside: Vec<FileChange> = changes
+            let dir_changes: Vec<FileChange> = changes
                 .filter(|change| change.path.parent() == Some(&dir))
                 .collect();
-            if !inside.is_empty() {
-                feed.send(WatchEvent::Paths(inside));
+            if !dir_changes.is_empty() {
+                feed.send(WatchEvent::Paths(dir_changes));
             }
         }
     }
 
-    /// Слежка потеряла часть событий.
+    /// Слежка сообщает, что потеряла часть событий.
     pub fn watch_lost(&mut self) {
-        let feeds = self.feeds();
-        feeds[0].1.send(WatchEvent::EventsLost);
+        let watchers = self.watchers();
+        watchers[0].1.send(WatchEvent::EventsLost);
     }
 
-    /// Слежки по каталогам.
-    fn feeds(&self) -> Vec<(PathBuf, SubscriptionSender<WatchEvent>)> {
+    /// Кто и за каким каталогом следит.
+    fn watchers(&self) -> Vec<(PathBuf, SubscriptionSender<WatchEvent>)> {
         self.system.state().watches.values().cloned().collect()
     }
 
-    /// Следующее чтение файла не застанет: он исчез после взятия отметки.
+    /// Файл исчезнет перед следующим чтением, уже после взятия отметки.
     pub fn delete_on_next_read(&mut self) {
         self.system.state().delete_before_read = true;
     }
 
-    /// Запись файлов отказывает (`off`) или удаётся.
-    pub fn no_writes(&self, off: bool) {
-        self.system.state().no_writes = off;
+    /// Запись файлов отказывает (`is_refused`) или снова удаётся.
+    pub fn no_writes(&self, is_refused: bool) {
+        self.system.state().writes_fail = is_refused;
     }
 
-    /// За сколькими каталогами следят сейчас.
-    pub fn heard_dirs(&self) -> usize {
+    /// За сколькими каталогами сейчас следят.
+    pub fn watched_dir_count(&self) -> usize {
         self.system.state().watches.len()
     }
 
-    /// Корзина отказывает (`off`) или берёт.
-    pub fn no_bin(&self, off: bool) {
-        self.system.state().no_bin = off;
+    /// Корзина отказывает (`is_refused`) или снова работает.
+    pub fn no_bin(&self, is_refused: bool) {
+        self.system.state().trash_fails = is_refused;
     }
 
-    /// Возврат из корзины паникует (`falls`) или удаётся.
-    pub fn make_bin_panic(&self, falls: bool) {
-        self.system.state().bin_panics = falls;
+    /// Возврат из корзины паникует (`must_panic`) или снова удаётся.
+    pub fn make_bin_panic(&self, must_panic: bool) {
+        self.system.state().restore_panics = must_panic;
     }
 
-    /// Каталоги, прочитанные с прошлого вопроса.
+    /// Каталоги, прочитанные с прошлого вызова.
     pub fn listed(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.system.state().listed)
+        std::mem::take(&mut self.system.state().listed_dirs)
     }
 
-    /// Окно получило фокус или потеряло его.
+    /// Окно получает фокус или теряет его.
     pub fn focus_window(&mut self, focused: bool) {
         let window = *self.see::<Window>(&()).expect("окно");
         self.exec.window(WindowView { focused, ..window });
     }
 
-    /// Чтение файлов отказывает (`off`) или удаётся; отметки видны.
-    pub fn no_reads(&self, off: bool) {
-        self.system.state().no_reads = off;
+    /// Чтение файлов отказывает (`is_refused`) или снова удаётся; отметки файлов видны всегда.
+    pub fn no_reads(&self, is_refused: bool) {
+        self.system.state().reads_fail = is_refused;
     }
 
     pub fn change_on_disk(&mut self, name: &str, text: &str) {
@@ -2007,7 +2092,7 @@ impl Harness {
         self.settle();
     }
 
-    /// Аварийная копия текста файла `name` в каталоге восстановления любого проекта.
+    /// Аварийная копия файла `name`: ищется в каталоге восстановления среди копий всех проектов.
     pub fn rescued(&self, name: &str) -> Option<String> {
         let path = self.path(name);
         let projects = fs::read_dir(self.system.state_dir.join("recovery")).ok()?;
@@ -2018,17 +2103,17 @@ impl Harness {
         found.find(|file| file.path == path).map(|file| file.text)
     }
 
-    /// Файл каталога состояния, путь от него.
+    /// Файл в каталоге состояния.
     pub fn state_file(&self, name: &str) -> PathBuf {
         self.system.state_dir.join(name)
     }
 
-    /// Каталог, который выберут в окошке системы.
+    /// Каталог, который пользователь выберет в окошке системы.
     pub fn choose_folder(&self, chosen: Option<PathBuf>) {
-        self.system.state().chosen = chosen;
+        self.system.state().chosen_folder = chosen;
     }
 
-    /// Проекты открытых вторых окон с прошлого вызова.
+    /// Проекты, открытые в новых окнах с прошлого вызова.
     pub fn launched(&self) -> Vec<PathBuf> {
         let launches = std::mem::take(&mut self.system.state().git.launches);
         let root = |(root, base, label): (PathBuf, Option<String>, Option<String>)| {
@@ -2038,10 +2123,10 @@ impl Harness {
         launches.into_iter().map(root).collect()
     }
 
-    /// Чтение (`recall`) или запись каталога состояния паникуют.
-    pub fn make_state_panic(&self, recall: bool, keep: bool) {
+    /// Чтение (`read_panics`) или запись (`write_panics`) каталога состояния паникуют.
+    pub fn make_state_panic(&self, read_panics: bool, write_panics: bool) {
         let mut state = self.system.state();
-        (state.read_state_panics, state.write_state_panics) = (recall, keep);
+        (state.read_state_panics, state.write_state_panics) = (read_panics, write_panics);
     }
 
     pub fn on_disk(&self, name: &str) -> String {
@@ -2063,13 +2148,13 @@ impl Harness {
         self.system.state().clipboard.text().map(str::to_owned)
     }
 
-    /// Переносятся ли строки показанного текста.
+    /// Переносятся ли строки в показанном тексте.
     pub fn wrapped(&self) -> bool {
         let path = self.see::<ShownFiles>(&()).and_then(|shown| shown.active());
         let text = path.and_then(|path| self.see::<Text>(path));
-        let usual = self.see::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
+        let default_wrap = self.see::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
 
-        text.is_some_and(|text| text.wraps.unwrap_or(usual))
+        text.is_some_and(|text| text.wraps.unwrap_or(default_wrap))
     }
 
     /// Другая программа положила в буфер обмена `text`.
@@ -2077,36 +2162,37 @@ impl Harness {
         self.system.state().clipboard.set_from_outside(text);
     }
 
-    /// Буфер обмена отказывает словами `error`; пусто - чтение паникует.
+    /// Чтение буфера обмена отказывает словами `error`, а с пустой строкой паникует.
     pub fn break_clipboard(&self, error: &str) {
         self.system.state().clipboard_error = Some(error.into());
     }
 
     /// Сколько раз прочитаны файлы.
     pub fn reads(&self) -> usize {
-        self.system.state().reads
+        self.system.state().read_count
     }
 
     /// Прочитанные файлы по порядку с прошлого вызова.
     pub fn read_files(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.system.state().read)
+        std::mem::take(&mut self.system.state().read_files)
     }
 
-    /// Грамматики языка нет, пока её не поставят.
+    /// Грамматики языка нет, пока её не установят.
     pub fn no_grammar(&self, language: Language) {
-        self.system.state().missing = Some((language, None));
+        self.system.state().missing_grammar = Some((language, None));
     }
 
-    /// Тексты, разобранные с прошлого вызова, по порядку.
+    /// Имена файлов, разобранных с прошлого вызова, по порядку.
     pub fn parsed(&self) -> Vec<String> {
-        std::mem::take(&mut self.system.state().parsed)
+        std::mem::take(&mut self.system.state().parsed_files)
     }
 
-    pub fn mark(&self, mark: &'static str) {
-        self.system.state().mark = mark;
+    /// Меняет приписку к ответам сервера, чтобы отличить новый ответ от прежнего.
+    pub fn set_reply_mark(&self, reply_mark: &'static str) {
+        self.system.state().reply_mark = reply_mark;
     }
 
-    /// Сколько раз серверы спрошены о слове.
+    /// Сколько раз у серверов спросили о слове.
     pub fn hover_requests(&self) -> usize {
         self.system.state().hover_requests
     }
@@ -2114,7 +2200,7 @@ impl Harness {
     pub fn servers(&self) -> Vec<Language> {
         self.system
             .state()
-            .services
+            .servers
             .values()
             .map(Server::language)
             .collect()
@@ -2125,11 +2211,12 @@ impl Harness {
         self.system.state().watches_opened_total
     }
 
-    pub fn started(&self) -> usize {
-        self.system.state().started
+    /// Сколько серверов запущено за всё время.
+    pub fn server_start_count(&self) -> usize {
+        self.system.state().started_server_count
     }
 
-    /// Замечания к строкам нынешнего текста.
+    /// Все серверы присылают по замечанию к строкам `lines` нынешнего текста.
     pub fn problems(&self, name: &str, lines: &[usize]) {
         let path = self.path(name);
         let revision = Some(self.see::<Text>(&path).unwrap().revision());
@@ -2152,7 +2239,7 @@ impl Harness {
         });
     }
 
-    /// Строки и слова опубликованных замечаний к файлу.
+    /// Опубликованные замечания к файлу: номер строки и слова.
     pub fn problem_messages(&self, name: &str) -> Vec<(usize, String)> {
         let problems = self.see::<Problems>(&self.path(name));
         let all = problems.into_iter().flat_map(ProblemsView::iter);
@@ -2161,85 +2248,88 @@ impl Harness {
             .collect()
     }
 
-    /// Структура открытого файла: ревизия и слова.
+    /// Структура открытого файла: ревизия и имя первого символа.
     pub fn outline(&self, name: &str) -> Option<(u64, String)> {
-        let shape = self.see::<Outline>(&self.path(name))?;
+        let outline = self.see::<Outline>(&self.path(name))?;
 
-        Some((shape.revision, outline(&shape.symbols).to_owned()))
+        Some((
+            outline.revision,
+            first_symbol_name(&outline.symbols).to_owned(),
+        ))
     }
 
-    /// Этих программ, грамматик и серверов на машине нет.
+    /// Каких программ, грамматик и серверов на машине нет.
     pub fn set_missing_programs(&self, names: &[&str]) {
         self.system.state().missing_programs = names.iter().map(|&name| name.into()).collect();
     }
 
-    /// Система отвечает по записи.
-    pub fn answer_from_recording(&self, recorded: RecordedMachine) {
-        self.system.state().recorded = Some(recorded);
+    /// Система отвечает по записи `recording`.
+    pub fn answer_from_recording(&self, recording: RecordedMachine) {
+        self.system.state().recording = Some(recording);
     }
 
     /// Чем кончится следующая установка.
-    pub fn install_ends(&self, how: InstallResult) {
-        self.system.state().install = how;
+    pub fn install_ends(&self, result: InstallResult) {
+        self.system.state().install_result = result;
     }
 
-    /// Поставленное с прошлого вызова.
+    /// Что устанавливали с прошлого вызова.
     pub fn installs(&self) -> Vec<Installable> {
         std::mem::take(&mut self.system.state().installs)
     }
 
     /// Сколько раз проверено окружение.
     pub fn surveys(&self) -> usize {
-        self.system.state().surveys
+        self.system.state().environment_check_count
     }
 
-    /// Файлы, отданные программе системы, с прошлого вызова.
-    pub fn played(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.system.state().played)
+    /// Файлы, которые с прошлого вызова открыли программой системы.
+    pub fn externally_opened(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.system.state().externally_opened)
     }
 
     /// Нарисованные страницы PDF (номер и ширина) с прошлого вызова.
     pub fn pages(&self) -> Vec<(usize, usize)> {
-        std::mem::take(&mut self.system.state().pages)
+        std::mem::take(&mut self.system.state().rendered_pages)
     }
 
-    /// Страницы, открытые браузером с прошлого вызова.
+    /// Адреса, открытые в браузере с прошлого вызова.
     pub fn browsed(&self) -> Vec<String> {
-        std::mem::take(&mut self.system.state().browsed)
+        std::mem::take(&mut self.system.state().opened_urls)
     }
 
-    /// Команда сервера не находится и почему.
-    pub fn no_server(&self, why: Option<&str>) {
-        self.system.state().no_server = why.map(Into::into);
+    /// Команда сервера не находится по причине `error`; `None` - снова находится.
+    pub fn no_server(&self, error: Option<&str>) {
+        self.system.state().server_lookup_error = error.map(Into::into);
     }
 
-    /// Чьи команды искались.
-    pub fn provided(&self) -> Vec<String> {
-        self.system.state().provided.clone()
+    /// Серверы, чьи команды искали.
+    pub fn server_lookups(&self) -> Vec<String> {
+        self.system.state().server_lookups.clone()
     }
 
     pub fn starts(&self) -> Vec<ServerStart> {
-        self.system.state().starts.clone()
+        self.system.state().server_starts.clone()
     }
 
-    /// Правки серверам с прошлого вызова: диапазоном ли каждая.
-    pub fn ranges(&self) -> Vec<bool> {
-        std::mem::take(&mut self.system.state().ranges)
+    /// По каждой правке, посланной серверам с прошлого вызова: послана ли она диапазоном.
+    pub fn changes_by_range(&self) -> Vec<bool> {
+        std::mem::take(&mut self.system.state().changes_by_range)
     }
 
-    /// Сервер языка упал при запуске: общая проверка его не ждёт.
+    /// Сервер языка считается упавшим при запуске: `check` не ждёт его работы.
     pub fn fail_server_start(&self, language: Language) {
         self.system.state().failed_servers.insert(language);
     }
 
-    /// Другая команда сервера Python, языки прежние.
+    /// Меняет команду сервера Python; языки остаются прежними.
     pub fn other_command(&mut self, command: &str) {
         self.system.state().failed_servers.remove(&Language::Python);
         self.exec
             .send(ConfigMsg::Settings(scenario_settings(command)));
     }
 
-    /// Запуски чатов по порядку.
+    /// С чем запускали чаты, по порядку.
     pub fn started_chats(&self) -> Vec<ChatStart> {
         self.system.state().started_chats.clone()
     }
@@ -2255,7 +2345,7 @@ impl Harness {
             .collect()
     }
 
-    /// Что сказано чату стенограммы `transcript` и ответы на его запросы разрешений.
+    /// Что сказали чату стенограммы `transcript` и как ответили на его запросы разрешений.
     pub fn chat_messages(&self, transcript: &Path) -> (Vec<String>, Vec<(String, bool)>) {
         let state = self.system.state();
         let chat = state
@@ -2263,19 +2353,21 @@ impl Harness {
             .values()
             .find(|it| it.start.transcript == transcript);
 
-        chat.map_or_else(Default::default, |it| (it.said.clone(), it.permits.clone()))
+        chat.map_or_else(Default::default, |it| {
+            (it.messages.clone(), it.permission_answers.clone())
+        })
     }
 
-    /// Процесс чата стенограммы `transcript` говорит; дописанное он, как настоящая
-    /// система, сначала пишет в файл.
-    pub fn claude(&mut self, transcript: &Path, signal: ChatEvent) {
-        if let ChatEvent::Update(ChatUpdate::Appended(text)) = &signal {
+    /// Процесс чата стенограммы `transcript` посылает событие. Дописанный текст сначала попадает в
+    /// файл, как у настоящей системы.
+    pub fn claude(&mut self, transcript: &Path, event: ChatEvent) {
+        if let ChatEvent::Update(ChatUpdate::Appended(text)) = &event {
             self.claude_wrote(transcript, text);
         }
-        self.claude_said(transcript, signal);
+        self.claude_said(transcript, event);
     }
 
-    /// Чат в системе дописал `text` в файл стенограммы; сказать об этом ещё не успел.
+    /// Процесс чата дописал `text` в файл стенограммы, но сообщить об этом ещё не успел.
     pub fn claude_wrote(&self, transcript: &Path, text: &str) {
         let mut file = fs::OpenOptions::new()
             .append(true)
@@ -2284,8 +2376,8 @@ impl Harness {
         std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
     }
 
-    /// Процесс чата стенограммы `transcript` говорит, сказанное доставлено.
-    pub fn claude_said(&mut self, transcript: &Path, signal: ChatEvent) {
+    /// Процесс чата стенограммы `transcript` посылает событие, и оно доставляется.
+    pub fn claude_said(&mut self, transcript: &Path, event: ChatEvent) {
         let feed = {
             let state = self.system.state();
             let chat = state
@@ -2294,14 +2386,14 @@ impl Harness {
                 .find(|it| it.start.transcript == transcript);
             chat.expect("чат идёт").feed.clone()
         };
-        feed.send(signal);
+        feed.send(event);
         self.settle();
     }
 
-    /// Все серверы говорят сами.
-    pub fn signal(&self, said: impl Fn() -> ServerEvent) {
-        for server in self.system.state().services.values() {
-            server.feed.send(said());
+    /// Все серверы посылают событие, о котором их не спрашивали.
+    pub fn signal(&self, event: impl Fn() -> ServerEvent) {
+        for server in self.system.state().servers.values() {
+            server.feed.send(event());
         }
     }
 
@@ -2312,7 +2404,7 @@ impl Harness {
         current.map_or(String::new(), |shown| format!("{:?}", shown.indicator))
     }
 
-    /// Значок работы словом принятых итогов.
+    /// Значок работы словом, которое стоит в принятых итогах.
     pub fn indicator_word(&self) -> String {
         let indicator = self.indicator();
         let word = match indicator.as_str() {
@@ -2325,89 +2417,91 @@ impl Harness {
             "ScanningProject" => "Indexing",
             "IndexingUsages" => "Referencing",
             "ReadingChats" => "Searching",
-            same => same,
+            other => other,
         };
 
         word.to_owned()
     }
 
-    /// Все серверы прислали уведомление `said`.
-    pub fn send_server_notification(&self, said: &Value) {
+    /// Все серверы присылают уведомление `notification`.
+    pub fn send_server_notification(&self, notification: &Value) {
         let state = self.system.state();
-        for server in state.services.values() {
-            let known = |path: &Path, _| {
-                ControlFlow::Continue(server.docs.get(path).map(Snapshot::revision))
+        for server in state.servers.values() {
+            let open_revision = |path: &Path, _| {
+                ControlFlow::Continue(server.documents.get(path).map(Snapshot::revision))
             };
-            let signal = ServerEvent::from_notification(&mut said.clone(), known);
+            let event = ServerEvent::from_notification(&mut notification.clone(), open_revision);
             server
                 .feed
-                .send(signal.expect("уведомление нужно редактору"));
+                .send(event.expect("уведомление нужно редактору"));
         }
     }
 
-    /// Серверы на приветствие отвечают сообщением `said`; `None` - молчат.
-    pub fn set_initialize_result(&self, said: Option<Value>) {
-        self.system.state().capabilities = said;
+    /// Отныне серверы отвечают на приветствие сообщением `response`; `None` - молчат.
+    pub fn set_initialize_result(&self, response: Option<Value>) {
+        self.system.state().capabilities = response;
     }
 
-    /// Все серверы ответили на приветствие.
+    /// Все серверы отвечают на приветствие.
     pub fn servers_ready(&self) {
         self.signal(|| ServerEvent::from_initialize(&mut default_capabilities()));
     }
 
-    /// На вопрос `method` сервер отвечает `said`.
-    pub fn answers(&self, method: &str, said: Result<Value, &str>) {
-        let replies = &mut self.system.state().replies;
-        replies.retain(|(on, _)| on != method);
-        replies.push((method.into(), said.map_err(Into::into)));
+    /// На вопрос `method` сервер отвечает `reply`.
+    pub fn answers(&self, method: &str, reply: Result<Value, &str>) {
+        let replies = &mut self.system.state().scripted_replies;
+        replies.retain(|(reply_method, _)| reply_method != method);
+        replies.push((method.into(), reply.map_err(Into::into)));
     }
 
-    /// На вопрос `method` сервер отвечает тем, что `reply` считает по параметрам.
-    pub fn answers_with(&self, method: &str, reply: impl Fn(&Value) -> Value + Send + 'static) {
-        let computed = &mut self.system.state().computed;
-        computed.retain(|(on, _)| on != method);
-        computed.push((method.into(), Box::new(reply)));
+    /// Ответ сервера на вопрос `method` считает `compute` по параметрам вопроса.
+    pub fn answers_with(&self, method: &str, compute: impl Fn(&Value) -> Value + Send + 'static) {
+        let computed = &mut self.system.state().computed_replies;
+        computed.retain(|(reply_method, _)| reply_method != method);
+        computed.push((method.into(), Box::new(compute)));
     }
 
-    /// Вопросы серверам методом `method` с прошлого вызова.
+    /// Параметры вопросов `method`, посланных серверам с прошлого вызова.
     pub fn take_requests(&self, method: &str) -> Vec<Value> {
-        let heard = &mut self.system.state().requests;
-        let asked = heard.extract_if(.., |(on, _)| on == method);
+        let requests = &mut self.system.state().server_requests;
+        let matching = requests.extract_if(.., |(asked_method, _)| asked_method == method);
 
-        asked.map(|(_, params)| params).collect()
+        matching.map(|(_, params)| params).collect()
     }
 
-    /// Процессы всех серверов кончились сами.
+    /// Процессы всех серверов завершаются сами.
     pub fn servers_die(&self) {
         let state = &mut *self.system.state();
-        for server in state.services.values() {
-            if state.now - server.since < Duration::from_secs(60) {
+        for server in state.servers.values() {
+            if state.now - server.started_at < Duration::from_secs(60) {
                 state.failed_servers.insert(server.language());
             }
             server.feed.send(ServerEvent::Exited);
         }
     }
 
-    /// Сообщение строки статуса.
-    /// Поддельный git: команды по порядку и запущенные окна.
-    pub fn git<R>(&self, read: impl FnOnce(&mut super::vcs::Git) -> R) -> R {
-        read(&mut self.system.state().git)
+    /// Доступ к поддельному git: командам, которые исполняли, и окнам, которые открыли.
+    pub fn git<R>(&self, access: impl FnOnce(&mut super::vcs::Git) -> R) -> R {
+        access(&mut self.system.state().git)
     }
 
+    /// Сообщение строки статуса.
     pub fn notice(&self) -> Option<(&str, Tone)> {
         let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
 
         Some((&notice.text, notice.tone))
     }
 
-    /// Подсказка параметров у текста с фокусом: подпись и номер перегрузки.
-    pub fn signed(&self) -> String {
-        let shown = self.see::<ShownFiles>(&()).and_then(|shown| shown.active());
-        let signed = self
+    /// Подсказка параметров у показанного текста: подпись и номер перегрузки.
+    pub fn signature_hint(&self) -> String {
+        let active_file = self
+            .see::<ShownFiles>(&())
+            .and_then(|active_file| active_file.active());
+        let hint = self
             .see::<SignatureHint>(&())
-            .filter(|it| Some(&it.path) == shown);
+            .filter(|it| Some(&it.path) == active_file);
 
-        signed.map_or(String::new(), |it| format!("{} {}", it.label, it.hint))
+        hint.map_or(String::new(), |it| format!("{} {}", it.label, it.hint))
     }
 
     pub fn hint(&self) -> Option<String> {
@@ -2426,7 +2520,7 @@ impl Harness {
         self.visible(&AreaKey::new(ComponentId::Popup, area))
     }
 
-    /// Окошко вопроса о диске у файла `name`.
+    /// Область окошка с вопросом о файле `name`.
     pub fn question(&self, name: &str) -> AreaKey {
         AreaKey::new(
             ComponentId::Popup,
@@ -2444,24 +2538,28 @@ impl Harness {
             .map(|dialog| dialog.title.clone())
     }
 
-    /// Меню, окошко и видимый вопрос о диске словами принятых итогов; чего нет - пусто.
+    /// Меню, окошко и видимый вопрос о файле словами для принятых итогов; чего нет - пустая строка.
     pub fn popups(&self) -> [(&'static str, String); 3] {
         let menu = self.see::<OpenMenu>(&()).map(|menu| {
             let first = menu.items.first().map_or("", |item| &item.text);
-            let (count, at, typed) = (menu.visible_items.len(), menu.selected, &menu.typed);
+            let (count, selected, typed) = (menu.visible_items.len(), menu.selected, &menu.typed);
 
-            format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
+            format!("{first:?} из {count} строк, выбрана {selected}, фильтр {typed:?}")
         });
-        // Список дополнения - тоже меню: набранное идёт в текст, а не в его фильтр.
-        let completion = self.see::<CompletionList>(&()).map(|offer| {
-            let first = offer.rows.first().map_or("", |row| &row.label);
-            let (count, at) = (offer.rows.len(), offer.selected);
+        // Список дополнения для итогов - тоже меню, но набранное идёт в текст, а не в фильтр.
+        let completion = self.see::<CompletionList>(&()).map(|list| {
+            let first = list.rows.first().map_or("", |row| &row.label);
+            let (count, selected) = (list.rows.len(), list.selected);
 
-            format!("{first:?} из {count} строк, выбрана {at}, фильтр \"\"")
+            format!("{first:?} из {count} строк, выбрана {selected}, фильтр \"\"")
         });
         let menu = menu.or(completion);
         let modal = self.see::<Dialog>(&AreaId::Modal).map(|dialog| {
-            let checks: Vec<bool> = dialog.checks.iter().map(|(.., on)| *on).collect();
+            let checks: Vec<bool> = dialog
+                .checks
+                .iter()
+                .map(|(.., is_checked)| *is_checked)
+                .collect();
 
             format!("{:?} {:?} {checks:?}", dialog.title, dialog.focus)
         });
@@ -2474,7 +2572,7 @@ impl Harness {
             _ => None,
         });
         let question = question.map(|it| match it.focus {
-            Focus::Button(at) => format!("{:?} кнопка {at}", it.title),
+            Focus::Button(index) => format!("{:?} кнопка {index}", it.title),
             Focus::Row(_) => panic!("строк у вопроса о файле нет"),
         });
 
@@ -2482,25 +2580,26 @@ impl Harness {
             .map(|(name, words)| (name, words.unwrap_or_default()))
     }
 
-    /// Кадр в точках.
+    /// Точки нынешнего кадра.
     pub fn pixels(&self) -> Vec<u32> {
         let size = (WIDTH as usize, HEIGHT as usize);
         let (mut pixels, mut raster) = (vec![0; size.0 * size.1], Raster::default());
         for list in self.exec.frame() {
-            let by = (&pepe_ui::draw::DEFAULT_STYLE, self.exec.views().fonts());
-            raster.draw(list, by, &mut pixels, size);
+            let style_and_fonts = (&pepe_ui::draw::DEFAULT_STYLE, self.exec.views().fonts());
+            raster.draw(list, style_and_fonts, &mut pixels, size);
         }
 
         pixels
     }
 
-    /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.
-    pub fn panic_at(&mut self, component: ComponentId, at: ComponentCall, step: usize) {
+    /// Компонент запаникует в первом же вызове `method`, перед обращением номер `checkpoint` к
+    /// исполнителю; 0 - раньше, чем начнётся его код.
+    pub fn panic_at(&mut self, component: ComponentId, method: ComponentCall, checkpoint: usize) {
         panic_injection::inject(Some(InjectedPanic {
             component,
-            method: at,
+            method,
             call_number: 0,
-            checkpoint: step,
+            checkpoint,
             times: 1,
         }));
     }

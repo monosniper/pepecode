@@ -552,7 +552,7 @@ fn video_frame_plays_from_its_buttons() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_at(player, Button::Left);
         h.settle();
-        assert_eq!(h.played(), [h.path("clip.mp4")]);
+        assert_eq!(h.externally_opened(), [h.path("clip.mp4")]);
         let area = viewer_area(h.path("clip.mp4"));
         let place = h.exec.views().place(&area).expect("место вида").1.rect;
         let middle = Point {
@@ -567,7 +567,7 @@ fn video_frame_plays_from_its_buttons() {
         );
         h.click_at(middle, Button::Left);
         h.settle();
-        assert_eq!(h.played(), [h.path("clip.mp4")]);
+        assert_eq!(h.externally_opened(), [h.path("clip.mp4")]);
     });
 }
 

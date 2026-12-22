@@ -169,7 +169,7 @@ fn fresh_answer_does_not_return_the_hint_over_the_typing() {
             h.point("a.rs", 0, 0);
             h.settle();
             h.point("a.rs", 0, 5);
-            h.mark("!");
+            h.set_reply_mark("!");
             h.point("a.rs", 0, 1);
             h.work();
             assert!(h.hint().is_some());

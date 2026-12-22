@@ -350,10 +350,10 @@ fn text_tells_typing_from_other_commands() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let mut did = |act: &dyn Fn(&mut Harness)| {
-            let before = note(h).did.len();
+            let before = note(h).commands.len();
             act(h);
 
-            note(h).did[before..].to_vec()
+            note(h).commands[before..].to_vec()
         };
         assert_eq!(did(&|h| h.key("x")), [CommandKind::Typed("x".into())]);
         assert_eq!(did(&|h| h.key("Backspace")), [CommandKind::Erased]);
@@ -377,7 +377,7 @@ fn edit_of_another_owner_is_about_a_revision() {
         let revision = h.see::<crate::texts::view::Text>(&path).unwrap().revision();
         h.exec.send(edit(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
-        assert_eq!(note(h).did.last(), Some(&CommandKind::Other));
+        assert_eq!(note(h).commands.last(), Some(&CommandKind::Other));
         h.exec.send(edit(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
     });

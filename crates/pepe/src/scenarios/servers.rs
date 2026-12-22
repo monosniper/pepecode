@@ -62,7 +62,7 @@ fn ask(h: &mut Harness, name: &str, kind: QuestionKind) {
 /// Пришедшие ответы по порядку.
 fn received_replies(h: &Harness) -> Vec<Reply<ServerResponse>> {
     h.see::<ObserverLog>(&())
-        .map_or(Vec::new(), |it| it.told.clone())
+        .map_or(Vec::new(), |it| it.responses.clone())
 }
 
 fn refused(h: &Harness) -> Option<NoAnswerReason> {
@@ -625,12 +625,15 @@ fn languages_of_one_server_share_the_process() {
         for name in ["a.js", "b.ts", "c.tsx"] {
             h.open(name, false);
         }
-        assert_eq!((h.started(), h.servers()), (1, vec![Language::JavaScript]));
+        assert_eq!(
+            (h.server_start_count(), h.servers()),
+            (1, vec![Language::JavaScript])
+        );
         let mut notes = h.take_notices();
         notes.sort();
         assert_eq!(notes, ["open a.js", "open b.ts", "open c.tsx"]);
         h.configure(|it| it.languages[Language::JavaScript.module()] = false);
-        assert_eq!(h.started(), 1, "TypeScript он ещё нужен");
+        assert_eq!(h.server_start_count(), 1, "TypeScript он ещё нужен");
         assert_eq!(h.take_notices(), ["close a.js"]);
     });
 }
@@ -651,7 +654,7 @@ fn other_command_replaces_the_server_and_raises_the_panicked() {
                 assert_eq!(h.servers(), []);
             }
             h.take_notices();
-            let before = h.started();
+            let before = h.server_start_count();
             h.other_command("другой");
             h.settle();
             let custom = &h
@@ -659,7 +662,7 @@ fn other_command_replaces_the_server_and_raises_the_panicked() {
                 .unwrap()
                 .servers;
             assert_eq!(custom[python].command, "другой");
-            assert_eq!(h.started(), before + 1, "Rust прежний");
+            assert_eq!(h.server_start_count(), before + 1, "Rust прежний");
             assert!(h.take_notices().contains(&"open a.py".into()));
             assert!(h.see::<Problems>(&h.path("a.py")).is_none());
             assert!(served(h, Language::Python).unwrap().name.is_some());
@@ -692,12 +695,16 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
             assert_eq!(state(&h), Some(ServerState::Waits));
             ask(&mut h, "a.rs", QuestionKind::Hover(at(0, 0)));
             assert_eq!(
-                (refused(&h), h.started()),
+                (refused(&h), h.server_start_count()),
                 (Some(NoAnswerReason::NotReady), 1)
             );
             raise(&mut h);
             h.settle();
-            assert_eq!((h.started(), h.servers().len()), (2, 1), "{case}");
+            assert_eq!(
+                (h.server_start_count(), h.servers().len()),
+                (2, 1),
+                "{case}"
+            );
             if case == 0 {
                 let last = received_replies(&h).last().cloned();
                 assert!(matches!(
@@ -718,7 +725,7 @@ fn other_project_puts_the_servers_out_and_starts_them_there() {
         std::fs::create_dir_all(&root).unwrap();
         h.exec.set_project(root.clone());
         h.settle();
-        assert_eq!((h.started(), h.servers().len()), (2, 1));
+        assert_eq!((h.server_start_count(), h.servers().len()), (2, 1));
         assert_eq!(h.starts().last().unwrap().root, root);
     }
 }
@@ -749,7 +756,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
             assert_eq!(refused(h), Some(NoAnswerReason::Died));
             h.key("x");
             h.open("b.rs", false);
-            assert_eq!((h.started(), h.servers().len()), (1, 0));
+            assert_eq!((h.server_start_count(), h.servers().len()), (1, 0));
         });
     }
 }
@@ -765,7 +772,10 @@ fn server_that_lived_long_comes_back_by_itself_and_tells_so() {
             h.notice().unwrap().0,
             "языковой сервер остановился и запущен заново"
         );
-        assert_eq!((h.started(), state(h)), (2, Some(ServerState::Running)));
+        assert_eq!(
+            (h.server_start_count(), state(h)),
+            (2, Some(ServerState::Running))
+        );
     });
 }
 
@@ -776,17 +786,20 @@ fn command_not_found_waits_for_the_request() {
         h.no_server(Some("нет сети"));
         text(h);
         assert_eq!(h.notice().unwrap().0, "нет сети");
-        assert_eq!((h.started(), state(h)), (0, Some(ServerState::Waits)));
+        assert_eq!(
+            (h.server_start_count(), state(h)),
+            (0, Some(ServerState::Waits))
+        );
         h.open("b.rs", false);
-        assert_eq!(h.provided().len(), 1, "открытие файла не ищет снова");
+        assert_eq!(h.server_lookups().len(), 1, "открытие файла не ищет снова");
         ask(h, "a.rs", PLACE());
         h.settle();
         assert_eq!(refused(h), Some(NoAnswerReason::NotReady));
         h.no_server(None);
         ask(h, "a.rs", PLACE());
         h.settle();
-        assert_eq!(h.provided().len(), 3);
-        assert_eq!((refused(h), h.started()), (None, 1));
+        assert_eq!(h.server_lookups().len(), 3);
+        assert_eq!((refused(h), h.server_start_count()), (None, 1));
     });
 }
 
@@ -837,7 +850,7 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
         }
         h.advance_and_wake(TYPING_DELAY);
         h.settle();
-        assert_eq!(h.ranges(), [true]);
+        assert_eq!(h.changes_by_range(), [true]);
         h.change_on_disk("a.rs", "другой\n");
         h.advance_and_wake(TYPING_DELAY);
         h.settle();
@@ -850,7 +863,7 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
         h.key("x");
         h.advance_and_wake(TYPING_DELAY);
         h.settle();
-        assert_eq!(h.ranges(), [false]);
+        assert_eq!(h.changes_by_range(), [false]);
     });
 }
 
@@ -970,9 +983,12 @@ fn language_turned_off_while_the_server_is_looked_for() {
         }
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
-        assert_eq!(h.started(), 0);
+        assert_eq!(h.server_start_count(), 0);
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
-        assert_eq!((h.started(), state(h)), (1, Some(ServerState::Running)));
+        assert_eq!(
+            (h.server_start_count(), state(h)),
+            (1, Some(ServerState::Running))
+        );
     });
 }

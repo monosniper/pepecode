@@ -1,5 +1,6 @@
-//! Каждое сочетание в состояниях окна - против принятой таблицы `keys_table/<состояние>.txt`:
-//! что сменило нажатие и какие работы начало. `PEPE_ACCEPT=1` - принять нынешние итоги.
+//! Нажимает каждое сочетание в каждом состоянии окна и сравнивает, что оно изменило и какие работы
+//! начало, с принятой таблицей `keys_table/<состояние>.txt`. С `PEPE_ACCEPT=1` принимает новые
+//! таблицы.
 
 use std::{
     collections::BTreeMap,
@@ -39,12 +40,12 @@ use crate::{
 
 const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 
-/// Состояния сцены языка: проект - один `a.php`.
+/// Состояния, в проекте которых один файл - `a.php`.
 const PHP_STATES: &[&str] = &["дополнение", "перегрузки"];
 
 type Fields = BTreeMap<String, String>;
 
-/// Строит окно в состоянии.
+/// Название состояния и функция, которая приводит в него окно.
 type State = (&'static str, fn(&mut Harness));
 
 const STATES: [State; 17] = [
@@ -115,8 +116,8 @@ const STATES: [State; 17] = [
         ]));
     }),
     ("дополнение", completion),
-    ("картинка", |h| viewing(h, "pic.png", PNG)),
-    ("архив", |h| viewing(h, "arc.zip", ZIP)),
+    ("картинка", |h| open_viewer(h, "pic.png", PNG)),
+    ("архив", |h| open_viewer(h, "arc.zip", ZIP)),
     ("перегрузки", overloads),
 ];
 
@@ -130,21 +131,21 @@ const PNG: &[u8] = &[
 ];
 const ZIP: &[u8] = include_bytes!("arc.zip");
 
-/// Файл вида открыт и прочитан.
-fn viewing(h: &mut Harness, name: &str, bytes: &[u8]) {
+/// Открывает файл, который показывается не текстом.
+fn open_viewer(h: &mut Harness, name: &str, bytes: &[u8]) {
     std::fs::write(h.path(name), bytes).unwrap();
     h.open(name, false);
 }
 
-/// Меню правой кнопки у одного курсора без выделения.
+/// Меню правой кнопки, когда курсор один и выделения нет.
 fn text_menu(h: &mut Harness) {
     editor(h);
     let at = h.at(&h.text_area("a.txt"), 1, 4);
     h.click_at(at, Button::Right);
 }
 
-/// Сервер PHP в `a.php`: курсор - на (1, `column`).
-fn php(h: &mut Harness, column: usize) {
+/// Включает сервер PHP, открывает `a.php` и ставит курсор на строку 1, столбец `column`.
+fn open_php(h: &mut Harness, column: usize) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.servers[module].command = "intelephense --stdio".into();
@@ -163,24 +164,24 @@ fn php(h: &mut Harness, column: usize) {
     });
 }
 
-/// Список дополнения "foo", "format" у набранного "fo" в `a.php`: набор "r" и ответ сервера,
-/// затем Backspace и ответ на него - текст снова как в файле.
+/// Открывает список дополнения из "foo" и "format" после "fo" в `a.php`. Для этого набирает "r",
+/// ждёт ответа сервера, стирает букву и снова ждёт: текст остаётся таким же, как в файле.
 fn completion(h: &mut Harness) {
     let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
     h.answers("textDocument/completion", Ok(items));
-    php(h, 2);
+    open_php(h, 2);
     h.key("r");
     h.settle();
     h.key("Backspace");
     h.settle();
 }
 
-/// Подсказка параметров с двумя перегрузками у курсора: ответ сервера на Ctrl+P.
+/// По Ctrl+P показывает у курсора подсказку параметров с двумя перегрузками.
 fn overloads(h: &mut Harness) {
     let signature = |label: &str| serde_json::json!({"label": label});
     let help = serde_json::json!({"signatures": [signature("baz(a)"), signature("baz(a, b)")]});
     h.answers("textDocument/signatureHelp", Ok(help));
-    php(h, 4);
+    open_php(h, 4);
     h.settle();
     h.key("Ctrl+P");
     h.settle();
@@ -200,9 +201,9 @@ fn editor(h: &mut Harness) {
     });
 }
 
-/// Вкладки, текст и курсоры показанного, строка ввода, строка статуса; `was` - прежние слова
-/// списка строки.
-fn observed(h: &Harness, was: &str) -> Fields {
+/// Что видно в окне, для сравнения до и после нажатия. `previous_list` - прежние слова списка
+/// строки ввода.
+fn observed(h: &Harness, previous_list: &str) -> Fields {
     let shown = h.see::<ShownFiles>(&()).expect("панели");
     let active = shown.active();
     let tabs = h.exec.rows().concat().into_iter().map(|path| {
@@ -211,30 +212,34 @@ fn observed(h: &Harness, was: &str) -> Fields {
             .expect("имя")
             .to_string_lossy()
             .into_owned();
-        let dirty = h.see::<Text>(&path).is_some_and(|text| text.dirty);
-        let signs = [(Some(&path) == active, "*"), (dirty, "+")];
-        let signs = signs
+        let is_dirty = h.see::<Text>(&path).is_some_and(|text| text.dirty);
+        let marks = [(Some(&path) == active, "*"), (is_dirty, "+")];
+        let marks = marks
             .into_iter()
-            .filter_map(|(on, sign)| on.then_some(sign));
+            .filter_map(|(is_set, mark)| is_set.then_some(mark));
 
-        name + &signs.collect::<String>()
+        name + &marks.collect::<String>()
     });
     let text = active.and_then(|path| h.see::<Text>(path));
     let text = text.map(|text| format!("{:?}", text.snapshot.text()));
-    let at = |it: pepe_core::TextPosition| format!("{}:{}", it.line, it.column);
+    let position_words = |it: pepe_core::TextPosition| format!("{}:{}", it.line, it.column);
     let carets = active.and_then(|path| h.see::<Caret>(path)).map(|caret| {
         let carets = caret
             .carets
             .iter()
             .map(|range| match range.has_selection() {
-                false => at(range.position),
-                true => format!("{}-{}", at(range.position), at(range.anchor)),
+                false => position_words(range.position),
+                true => format!(
+                    "{}-{}",
+                    position_words(range.position),
+                    position_words(range.anchor)
+                ),
             });
 
         carets.collect::<Vec<_>>().join(" ")
     });
 
-    let popups = h.popups().into_iter().chain(h.prompted(was));
+    let popups = h.popups().into_iter().chain(h.prompted(previous_list));
     let popups = popups.map(|(name, words)| (name.to_owned(), words));
     let mut fields = Fields::from([
         ("вкладки".into(), tabs.collect::<Vec<_>>().join(" ")),
@@ -253,48 +258,52 @@ fn observed(h: &Harness, was: &str) -> Fields {
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
-        ("распаковка".into(), format!("{:?}", unpacking(h, active))),
-        ("подсказка".into(), h.signed()),
+        (
+            "распаковка".into(),
+            format!("{:?}", is_unpacking(h, active)),
+        ),
+        ("подсказка".into(), h.signature_hint()),
     ]);
     fields.extend(popups);
 
     fields
 }
 
-/// Идёт ли распаковка архива показанной вкладки; не архив - `None`.
-fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
+/// Распаковывается ли архив показанной вкладки; `None` - показан не архив.
+fn is_unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
     match h.see::<ViewerContent>(active?)? {
         ViewerContentView::Archive { unpacking, .. } => Some(*unpacking),
         _ => None,
     }
 }
 
-/// Что сменило нажатие: поля и начатые работы, работа - своим полем.
-/// `highlight` - разбор текста считается потоком "подсветка".
-fn outcome(h: &mut Harness, shortcut: Shortcut, highlight: bool) -> Fields {
+/// Нажимает сочетание и возвращает, что изменилось: поля окна и начатые работы, по полю на работу.
+/// Разбор текста считается работой, только если `counts_highlighting`.
+fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fields {
     let before = observed(h, "");
     h.exec.key(&of(shortcut));
-    let note = h.see::<ObserverLog>(&());
-    if let Some(Reply::Answered(PopupAnswer::RemoveItem(row))) =
-        note.and_then(|it| it.chosen.last())
+    let log = h.see::<ObserverLog>(&());
+    if let Some(Reply::Answered(PopupAnswer::RemoveItem(row))) = log.and_then(|it| it.chosen.last())
     {
-        let mut rest = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
-        rest.remove(*row);
-        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(rest));
+        let mut items = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
+        items.remove(*row);
+        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(items));
     }
     let after = observed(h, &before["список"]);
-    let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
+    let changed = after
+        .into_iter()
+        .filter(|(name, value)| before[name] != *value);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
         let name = match (work.queue(), work.name()) {
             (WorkQueue::Process(_), _) => continue,
-            // Каталога состояния нет: сеанс и недавние не пишутся.
+            // Каталога состояния нет: сеанс и список недавних проектов не пишутся.
             (WorkQueue::Writes, Some("kept" | "recent-kept")) => {
                 h.exec.work_finished(work.run(&*h.system));
                 continue;
             }
-            // Разбор PHP состояния "дополнение" в таблицу не входит.
-            (WorkQueue::Highlight, _) if !highlight => continue,
+            // Разбор PHP в состоянии "дополнение" в таблицу не входит.
+            (WorkQueue::Highlight, _) if !counts_highlighting => continue,
             (WorkQueue::Highlight, _) => Some("подсветка"),
             (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
             (WorkQueue::Writes, _) => Some("запись файлов"),
@@ -311,7 +320,7 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, highlight: bool) -> Fields {
             (WorkQueue::Search, Some("rank")) => Some("ранжирование"),
             (WorkQueue::Git, Some("known")) => Some("ветки"),
             (WorkQueue::Git, Some("heads")) => Some("текущая ветка"),
-            // Ветки с сервера - та же работа, что известные локально.
+            // Спросить ветки у сервера и прочитать известные локально - для таблицы одна работа.
             (WorkQueue::Git, Some("served")) => None,
             (queue, name) => panic!("{queue:?} {name:?}: работы нет в таблице"),
         };
@@ -324,8 +333,8 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, highlight: bool) -> Fields {
     changed
 }
 
-/// Строка таблицы: поля через `; `, у начатой работы значения нет.
-fn line(fields: &Fields) -> String {
+/// Строка таблицы: поля через `; `. У начатой работы значения нет.
+fn table_line(fields: &Fields) -> String {
     let fields = fields.iter().map(|(name, value)| match value.is_empty() {
         true => format!("{name}:"),
         false => format!("{name}: {value}"),
@@ -334,68 +343,74 @@ fn line(fields: &Fields) -> String {
     fields.collect::<Vec<_>>().join("; ")
 }
 
-/// Сочетания состояния `name` - как в принятой таблице.
+/// Проверяет все сочетания в состоянии `name`.
 fn check(name: &str) {
-    let scene = PHP_STATES.contains(&name);
-    let files: &[(&str, &str)] = match scene {
+    let is_php = PHP_STATES.contains(&name);
+    let files: &[(&str, &str)] = match is_php {
         true => &[("a.php", TEXT)],
         false => &[("a.txt", TEXT), ("b.txt", "b\n")],
     };
-    let state = STATES.iter().find(|(of, _)| *of == name);
+    let state = STATES.iter().find(|(state_name, _)| *state_name == name);
     let (_, build) = state.expect("состояние");
-    let mut now = String::new();
-    let shortcuts = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
+    let mut table = String::new();
+    let shortcuts = KeyName::all().flat_map(|key| (0..16).map(move |bits| (Mods(bits), key)));
     for shortcut in shortcuts.map(|(mods, key)| Shortcut::new(mods, key)) {
-        let dirs: &[&str] = if scene { &[] } else { &["src"] };
+        let dirs: &[&str] = if is_php { &[] } else { &["src"] };
         let mut h = Harness::with_dirs(files, dirs, false);
         build(&mut h);
         let changed = outcome(&mut h, shortcut, name != "дополнение");
         if !changed.is_empty() {
-            now += &format!("{} | {}\n", shortcut.file_name(), line(&changed));
+            table += &format!("{} | {}\n", shortcut.file_name(), table_line(&changed));
         }
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
     let path = path.join(format!("{name}.txt"));
     if std::env::var_os("PEPE_ACCEPT").is_some() {
         fs::create_dir_all(path.parent().expect("каталог таблиц")).expect("каталог таблиц");
-        fs::write(&path, &now).expect("таблица принята");
+        fs::write(&path, &table).expect("таблица принята");
         return;
     }
     let accepted = fs::read_to_string(&path).unwrap_or_default();
-    let split = |text: &str| -> BTreeMap<String, String> {
+    let parse_rows = |text: &str| -> BTreeMap<String, String> {
         let lines = text.lines().filter_map(|line| line.split_once(" | "));
 
-        lines.map(|(a, b)| (a.to_owned(), b.to_owned())).collect()
+        lines
+            .map(|(shortcut, outcome)| (shortcut.to_owned(), outcome.to_owned()))
+            .collect()
     };
-    let (now, accepted) = (split(&now), split(&accepted));
+    let (new_rows, accepted_rows) = (parse_rows(&table), parse_rows(&accepted));
     assert!(
-        accepted.len() > 20,
+        accepted_rows.len() > 20,
         "{name}: таблицы нет, PEPE_ACCEPT=1 - принять"
     );
     let shortcuts: std::collections::BTreeSet<&String> =
-        now.keys().chain(accepted.keys()).collect();
-    let none = String::from("ничего");
-    let differ: Vec<String> = (shortcuts.into_iter())
-        .filter(|shortcut| now.get(*shortcut) != accepted.get(*shortcut))
+        new_rows.keys().chain(accepted_rows.keys()).collect();
+    let nothing = String::from("ничего");
+    let differences: Vec<String> = (shortcuts.into_iter())
+        .filter(|shortcut| new_rows.get(*shortcut) != accepted_rows.get(*shortcut))
         .map(|shortcut| {
-            let (now, was) = (now.get(shortcut), accepted.get(shortcut));
-            let (now, was) = (now.unwrap_or(&none), was.unwrap_or(&none));
+            let (new_outcome, accepted_outcome) =
+                (new_rows.get(shortcut), accepted_rows.get(shortcut));
+            let (new_outcome, accepted_outcome) = (
+                new_outcome.unwrap_or(&nothing),
+                accepted_outcome.unwrap_or(&nothing),
+            );
 
-            format!("{name} | {shortcut} | {now}\n  принято: {was}")
+            format!("{name} | {shortcut} | {new_outcome}\n  принято: {accepted_outcome}")
         })
         .collect();
     assert!(
-        differ.is_empty(),
+        differences.is_empty(),
         "расхождений с таблицей {}:\n{}",
-        differ.len(),
-        differ.join("\n")
+        differences.len(),
+        differences.join("\n")
     );
 }
 
 macro_rules! states {
-    ($($(#[$on:meta])* $test:ident = $name:literal;)*) => {
+    ($($(#[$attribute:meta])* $test:ident = $name:literal;)*) => {
         $(#[test]
-        $(#[$on])*
+        $(#[$attribute])*
         fn $test() {
             check($name);
         })*
@@ -428,10 +443,10 @@ states! {
     overloads_today = "перегрузки";
 }
 
-/// У каждого действия раскладки есть владелец: обработчик по умолчанию или область.
+/// У каждого действия раскладки есть исполнитель: обработчик по умолчанию или область с фокусом.
 #[test]
 fn every_action_has_an_owner() {
-    /// Действия, которые берут окошки, меню, список дополнения и подсказка параметров.
+    /// Действия, которые исполняют окошки, меню, список дополнения и подсказка параметров.
     const POPUP: &[KeyAction] = &[
         KeyAction::CompletionInsert,
         KeyAction::SignaturePrev,
@@ -454,16 +469,23 @@ fn every_action_has_an_owner() {
     ];
     let mut h = Harness::new(&[("a.txt", "a")], false);
     h.open("a.txt", false);
-    let acts = h
+    let text_actions = h
         .see::<Area>(&h.text_area("a.txt"))
         .expect("область")
         .actions;
-    let tree = h.see::<Area>(&TREE).expect("дерево").actions;
-    for &act in KeyAction::ALL {
-        let home = default_handler(Action::Key(act), HitSpot::Keyboard, EDITOR).is_some();
-        let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act))
-            || crate::viewers::view::ACTS.contains(&act);
-        let owned = [acts, tree, POPUP].iter().any(|of| of.contains(&act)) || home || finds;
-        assert!(owned, "{act:?}");
+    let tree_actions = h.see::<Area>(&TREE).expect("дерево").actions;
+    for &action in KeyAction::ALL {
+        let has_default_handler =
+            default_handler(Action::Key(action), HitSpot::Keyboard, EDITOR).is_some();
+        let is_search_or_viewer_action = crate::search::ACTS
+            .iter()
+            .any(|actions| actions.contains(&action))
+            || crate::viewers::view::ACTS.contains(&action);
+        let has_owner = [text_actions, tree_actions, POPUP]
+            .iter()
+            .any(|actions| actions.contains(&action))
+            || has_default_handler
+            || is_search_or_viewer_action;
+        assert!(has_owner, "{action:?}");
     }
 }

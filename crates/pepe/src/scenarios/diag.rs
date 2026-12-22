@@ -195,19 +195,19 @@ fn dead_server_takes_its_problems_away() {
 fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
     in_both_orders(FILES, |h| {
         checking(h, false);
-        assert_eq!(h.inspected(), 1, "область проекта");
+        assert_eq!(h.check_job_count(), 1, "область проекта");
         h.open("a.rs", false);
         checks_off(h);
         assert!(underlined(h, "a.rs").is_empty());
-        assert_eq!(h.inspected(), 2, "открытый файл проверен с диска");
+        assert_eq!(h.check_job_count(), 2, "открытый файл проверен с диска");
         h.key("Ctrl+Home");
         h.type_in("// TODO");
         h.key("Enter");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
-        assert_eq!(h.inspected(), 2, "набор не затих");
+        assert_eq!(h.check_job_count(), 2, "набор не затих");
         checks_off(h);
-        assert_eq!(h.inspected(), 3);
+        assert_eq!(h.check_job_count(), 3);
         assert_eq!(underlined(h, "a.rs"), [(0, 0, usize::MAX, false)]);
         let starts = decorations(h, "a.rs").problem_lines;
         assert_eq!(&*starts[0].text, "todo: // TODO");
@@ -608,13 +608,13 @@ fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
         checking(h, false);
         h.open("a.rs", false);
         checks_off(h);
-        let before = h.inspected();
+        let before = h.check_job_count();
         h.type_in("x");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.key("Alt+Z");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
-        assert_eq!(h.inspected(), before + 1);
+        assert_eq!(h.check_job_count(), before + 1);
     });
 }
 

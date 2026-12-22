@@ -96,14 +96,17 @@ fn missing_server_is_asked_about_and_the_refusal_is_remembered() {
             title.starts_with("Для подсказок PHP нужен PHPantom\n"),
             "{title}"
         );
-        assert_eq!((h.provided(), state(h)), (vec![], Some(ServerState::Waits)));
+        assert_eq!(
+            (h.server_lookups(), state(h)),
+            (vec![], Some(ServerState::Waits))
+        );
         h.key("Esc");
         h.settle();
         assert_eq!(h.title(), None);
         h.open("b.php", false);
         h.key("x");
         h.settle();
-        assert_eq!((h.title(), h.provided()), (None, vec![]));
+        assert_eq!((h.title(), h.server_lookups()), (None, vec![]));
     });
 }
 
@@ -116,7 +119,7 @@ fn allowed_server_is_installed_and_started() {
         assert_eq!(state(h), Some(ServerState::Preparing));
         assert_eq!(signs(h), [WorkIndicator::InstallingServer]);
         h.settle();
-        assert_eq!(h.provided(), ["PHPantom"]);
+        assert_eq!(h.server_lookups(), ["PHPantom"]);
         assert_eq!((state(h), signs(h)), (Some(ServerState::Running), vec![]));
         h.set_missing_programs(&[]);
     });
@@ -144,7 +147,7 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
         };
         assert_eq!(h.installs(), [curl]);
         assert_eq!(
-            (h.provided().len(), state(h)),
+            (h.server_lookups().len(), state(h)),
             (1, Some(ServerState::Running))
         );
         h.set_missing_programs(&[]);

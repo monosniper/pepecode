@@ -356,7 +356,7 @@ fn hover_inside_the_pause_sends_the_text_first_and_the_pause_is_over() {
         h.point("a.rs", 0, 0);
         h.work();
         assert_eq!(h.take_notices(), ["change a.rs"]);
-        h.reply();
+        h.work_on_replies();
         assert!(h.hint().unwrap().starts_with("xalpha"));
         h.advance_and_wake(TYPING_DELAY);
         h.work();
@@ -397,7 +397,7 @@ fn long_answer_does_not_hold_the_next_edit() {
         h.work();
         assert_eq!(h.take_notices(), ["change a.rs"], "ответ ещё не пришёл");
         assert_eq!(h.hint(), None);
-        h.reply();
+        h.work_on_replies();
         assert_eq!(h.hint(), None, "набор снял и вопрос");
     });
 }
@@ -482,6 +482,6 @@ fn exit_lets_the_rest_of_the_receivers_finish() {
         h.settle();
         assert!(h.exec.should_close());
         assert_eq!(std::fs::read_to_string(trace).unwrap(), "след");
-        assert_eq!(h.see::<ObserverLog>(&()).unwrap().written, 1);
+        assert_eq!(h.see::<ObserverLog>(&()).unwrap().written_files, 1);
     });
 }

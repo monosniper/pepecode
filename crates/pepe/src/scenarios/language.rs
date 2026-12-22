@@ -146,12 +146,12 @@ fn each_edited_file_is_checked_after_its_own_pause() {
         h.open("a.txt", false);
         h.advance_and_wake(EDIT_PAUSE);
         h.settle();
-        let before = h.inspected();
+        let before = h.check_job_count();
         assert_eq!((checked(h, "a.rs"), checked(h, "b.rs")), (vec![], vec![0]));
         h.type_in("x");
         h.advance_and_wake(EDIT_PAUSE * 2);
         h.settle();
-        assert_eq!(h.inspected(), before, "a.txt не проверяется");
+        assert_eq!(h.check_job_count(), before, "a.txt не проверяется");
         h.open("a.rs", false);
         h.key("Ctrl+Home");
         h.type_in("// TODO\n");
@@ -164,19 +164,19 @@ fn each_edited_file_is_checked_after_its_own_pause() {
         h.type_in("TODO");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
-        assert_eq!(h.inspected(), before + 1, "срок a.rs не отодвинут");
+        assert_eq!(h.check_job_count(), before + 1, "срок a.rs не отодвинут");
         assert_eq!(checked(h, "a.rs"), [0]);
         assert_eq!(checked(h, "b.rs"), [1], "b.rs ещё не проверен");
         h.advance_and_wake(EDIT_PAUSE / 2 - Duration::from_millis(1));
         h.settle();
-        assert_eq!(h.inspected(), before + 1);
+        assert_eq!(h.check_job_count(), before + 1);
         h.wait(1);
         h.settle();
-        assert_eq!(h.inspected(), before + 2);
+        assert_eq!(h.check_job_count(), before + 2);
         assert_eq!(checked(h, "b.rs"), [0, 1]);
         h.advance_and_wake(EDIT_PAUSE * 2);
         h.settle();
-        assert_eq!(h.inspected(), before + 2, "сроков больше нет");
+        assert_eq!(h.check_job_count(), before + 2, "сроков больше нет");
     });
 }
 

@@ -37,7 +37,7 @@ fn learnt(h: &mut Harness) -> String {
 fn second_hover_is_answered_at_once_and_then_by_the_fresh_one() {
     in_both_orders(FILES, |h| {
         let first = learnt(h);
-        h.mark("!");
+        h.set_reply_mark("!");
         h.point("a.rs", 0, 1);
         assert_eq!(h.hint(), Some(first.clone()), "сохранённый - тем же тактом");
         h.settle();
@@ -183,7 +183,7 @@ fn reopened_file_shows_the_saved_answers_at_once() {
         h.close("a.rs");
         h.settle();
         assert!(h.outline("a.rs").is_none());
-        h.mark("?");
+        h.set_reply_mark("?");
         // Чтение файла исполнено, сервер ещё не отвечал.
         h.ask_open("a.rs", false);
         let read = h.run_works();
@@ -269,7 +269,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
         },
         Harness::settle,
         |h| {
-            while h.reply() {}
+            while h.work_on_replies() > 0 {}
         },
     ];
     for (case, reload) in reloaded.into_iter().enumerate() {
@@ -294,7 +294,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
                 let sends = sends.into_iter().map(|work| work.run(&*h.system)).collect();
                 h.finish(sends);
             }
-            h.release();
+            h.deliver_replies();
             assert!(h.hint().unwrap().starts_with("alpha"));
             let checks: Vec<_> = checks
                 .into_iter()

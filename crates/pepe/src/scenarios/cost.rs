@@ -1,4 +1,4 @@
-//! Цена нажатия: большой текст с переносом и историей, триста открытых текстов.
+//! Сколько стоит одно нажатие в большом тексте и среди трёхсот открытых файлов.
 
 use std::{
     collections::BTreeSet,
@@ -15,28 +15,34 @@ use crate::{
 
 const LINES: usize = 300_000;
 
-/// Большой текст (`wide` - каждая строка с переносом) поверх `open` открытых; у всех есть
-/// язык, сервер поднят, у большого сто замечаний.
-fn opened(open: usize, wide: bool) -> Harness {
+/// Открывает `other_count` файлов и поверх них большой текст, в котором с `is_wide` каждая строка
+/// переносится. Сервер языка запущен, у большого текста сто замечаний.
+fn open_big_file(other_count: usize, is_wide: bool) -> Harness {
     pepe_core::local_revisions(1);
-    let line = "let value = compute(first, second, third); // ".repeat(if wide { 2 } else { 1 });
-    let big: String = (0..LINES).map(|at| format!("{line}{at}\n")).collect();
-    let mut h = Harness::new(&[("big.rs", &big)], false);
-    for at in 0..open {
-        h.rewrite(&format!("f{at}.rs"), "текст\n");
-        h.open(&format!("f{at}.rs"), false);
+    let line = "let value = compute(first, second, third); // ".repeat(if is_wide { 2 } else { 1 });
+    let text: String = (0..LINES).map(|index| format!("{line}{index}\n")).collect();
+    let mut h = Harness::new(&[("big.rs", &text)], false);
+    for index in 0..other_count {
+        h.rewrite(&format!("f{index}.rs"), "текст\n");
+        h.open(&format!("f{index}.rs"), false);
     }
     h.open("big.rs", false);
-    h.problems("big.rs", &(0..100).map(|at| at * 1000).collect::<Vec<_>>());
+    h.problems(
+        "big.rs",
+        &(0..100).map(|index| index * 1000).collect::<Vec<_>>(),
+    );
     h.settle();
-    assert_eq!((h.started(), h.focus()), (1, h.text_area("big.rs")));
+    assert_eq!(
+        (h.server_start_count(), h.focus()),
+        (1, h.text_area("big.rs"))
+    );
     h.take_notices();
 
     h
 }
 
-/// Середина и 99% времени тысячи вызовов `press` после пяти тысяч разогрева.
-fn timed(mut press: impl FnMut()) -> (Duration, Duration) {
+/// Медиана и 99-й процентиль времени тысячи нажатий, перед которыми было пять тысяч для разогрева.
+fn measure(mut press: impl FnMut()) -> (Duration, Duration) {
     for _ in 0..5_000 {
         press();
     }
@@ -57,35 +63,37 @@ fn timed(mut press: impl FnMut()) -> (Duration, Duration) {
 #[test]
 #[ignore = "замер"]
 fn measured_key_press() {
-    for wide in [false, true] {
-        for open in [0, 300] {
-            let mut h = opened(open, wide);
-            let whole = timed(|| h.key("x"));
+    for is_wide in [false, true] {
+        for other_count in [0, 300] {
+            let mut h = open_big_file(other_count, is_wide);
+            let editor_time = measure(|| h.key("x"));
             let buffer = pepe_core::Buffer::open(&h.path("big.rs")).unwrap();
             let mut editor = pepe_core::Editor::new(buffer);
             editor.apply(pepe_core::Command::Wrap(80));
-            let core = timed(|| _ = editor.apply(pepe_core::Command::Type("x".into())));
-            println!("замер: перенос {wide}, ещё открыто {open}: {whole:?}, pepe-core {core:?}");
+            let core_time = measure(|| _ = editor.apply(pepe_core::Command::Type("x".into())));
+            println!(
+                "замер: перенос {is_wide}, ещё открыто {other_count}: {editor_time:?}, pepe-core {core_time:?}"
+            );
         }
     }
 }
 
 #[test]
 fn key_press_touches_one_text_out_of_three_hundred() {
-    let mut h = opened(300, true);
+    let mut h = open_big_file(300, true);
     h.exec.counts = Default::default();
     h.key("x");
     assert!(h.exec.take_works().is_empty(), "в полосы ничего не легло");
     assert!(h.take_notices().is_empty());
     let path = h.path("big.rs");
     let counts = &h.exec.counts;
-    let views: usize = counts.views.values().sum();
-    let deliveries: usize = counts.deliveries.values().sum();
-    println!("пересчётов видов {views}: {:?}", counts.views);
-    println!("доставок {deliveries}: {:?}", counts.deliveries);
-    // Сам текст: снимок, видимое, курсор, журнал, область; его замечания; место подсказки - нет.
+    let view_count: usize = counts.views.values().sum();
+    let delivery_count: usize = counts.deliveries.values().sum();
+    println!("пересчётов видов {view_count}: {:?}", counts.views);
+    println!("доставок {delivery_count}: {:?}", counts.deliveries);
+    // Виды самого текста и его замечаний. Место подсказки не меняется.
     let area = ViewId::Area(h.text_area("big.rs"));
-    let own = [
+    let text_views = [
         ViewId::Text(path.clone()),
         ViewId::Viewport(path.clone()),
         ViewId::Caret(path.clone()),
@@ -94,9 +102,9 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         ViewId::Problems(path.clone()),
         area,
     ];
-    // Замечания большого сдвинулись: их отметки в тексте и список файлов с замечаниями (по
-    // файлу с замечаниями, а не по открытому тексту); значки переходов этого текста.
-    let marks = [
+    // Замечания сдвинулись вместе с текстом: пересчитаны их отметки, список файлов с замечаниями и
+    // значки переходов этого текста.
+    let mark_views = [
         ViewId::Decorations((ComponentId::Diag, path.clone())),
         ViewId::FileDecorations(ComponentId::Diag),
         ViewId::Decorations((ComponentId::Nav, path.clone())),
@@ -104,13 +112,13 @@ fn key_press_touches_one_text_out_of_three_hundred() {
     let recomputed: BTreeSet<&ViewId> = counts
         .views
         .keys()
-        .filter(|key| {
-            key.publisher() != Some(ComponentId::EchoProbe)
-                && key.publisher() != Some(ComponentId::ObserverProbe)
+        .filter(|view_id| {
+            view_id.publisher() != Some(ComponentId::EchoProbe)
+                && view_id.publisher() != Some(ComponentId::ObserverProbe)
         })
         .collect();
-    assert_eq!(recomputed, own.iter().chain(&marks).collect());
-    assert!(own.iter().all(|key| counts.views[key] == 1));
+    assert_eq!(recomputed, text_views.iter().chain(&mark_views).collect());
+    assert!(text_views.iter().all(|view_id| counts.views[view_id] == 1));
     assert!(h.see::<Viewport>(&path).unwrap().rows.len() <= 20);
     assert_eq!(
         h.see::<Text>(&path).unwrap().snapshot.line_count(),
@@ -127,15 +135,16 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
         h.exec.counts = Default::default();
         h.wheel(at, 3.0);
         assert_eq!(h.see::<Viewport>(&path).unwrap().top, 9.0);
-        let drawn = |h: &Harness| h.rows(&area)[0].0.y;
-        let first = drawn(h);
+        let row_top = |h: &Harness| h.rows(&area)[0].0.y;
+        let first_top = row_top(h);
         let version = |h: &Harness| h.exec.views().version::<Viewport>(&path);
-        let views = version(h);
+        let version_before = version(h);
         assert!(h.exec.sleep_until().is_some());
         h.advance_and_wake(Duration::from_millis(30));
-        assert_ne!(drawn(h), first, "кадр доезда");
-        assert_eq!(version(h), views, "наблюдателей будят один раз");
-        // Щелчок попадает в нарисованное, а не в конечное.
+        assert_ne!(row_top(h), first_top, "кадр доезда");
+        assert_eq!(version(h), version_before, "наблюдателей будят один раз");
+        // Щелчок попадает в строку, которая сейчас нарисована, а не в ту, которая будет в конце
+        // прокрутки.
         h.exec.press(at, crate::exec::input::Button::Left);
         let line = h
             .see::<crate::texts::view::Caret>(&path)
@@ -143,7 +152,7 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
             .position
             .line;
         assert!(0 < line && line < 9, "{line}");
-        // Нажатие остановило плавную прокрутку, полоса прокрутки исчезла - ждать нечего.
+        // Нажатие остановило прокрутку, её полоса исчезла: будить исполнителя незачем.
         h.advance_and_wake(BAR_VISIBLE_TIME);
         h.advance_and_wake(BAR_FADE);
         assert!(
@@ -154,7 +163,7 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
     });
 }
 
-/// Работа из очереди работ уходит на настоящий поток.
+/// Работы очередей исполняются на настоящих потоках.
 #[test]
 fn queue_works_run_on_threads() {
     let mut h = Harness::new(&[("a.rs", "a")], false);
@@ -165,25 +174,25 @@ fn queue_works_run_on_threads() {
         [WorkQueue::Reads]
     );
     let system = h.system.clone();
-    let done = std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         works
             .into_iter()
             .map(|work| work.run(&*system))
             .collect::<Vec<_>>()
     });
-    h.finish(done.join().unwrap());
+    h.finish(thread.join().unwrap());
     assert_eq!(h.text("a.rs"), "a");
 }
 
-/// Фон окна заливается один раз: он - вокруг страниц панелей, страницы - своим фоном;
-/// заливка под страницей, которую закроет её фон, - лишний проход кадра по всему окну.
+/// Фон окна закрашивает каждую точку один раз: корень рисует его только вокруг панелей, а под ними
+/// - нет, иначе кадр закрашивал бы всё окно дважды.
 #[test]
 fn window_backdrop_fills_each_point_once() {
     in_both_orders(&[("a.rs", "текст\n")], |h| {
         h.open("a.rs", false);
         let root = crate::exec::view::ROOT;
-        let window = crate::exec::place_of(&h.exec, &root).unwrap();
-        let filled: f64 = (h.exec.drawn(&root))
+        let rect = crate::exec::place_of(&h.exec, &root).unwrap();
+        let filled_area: f64 = (h.exec.drawn(&root))
             .flat_map(pepe_ui::draw::DrawList::items)
             .map(|item| match *item {
                 pepe_ui::draw::Item::Fill { edges, height, .. } => {
@@ -192,34 +201,37 @@ fn window_backdrop_fills_each_point_once() {
                 _ => 0.0,
             })
             .sum();
-        assert_eq!(filled, window.width * window.height);
+        assert_eq!(filled_area, rect.width * rect.height);
     });
 }
 
-/// Окно перед кадром не чистится: корень закрашивает каждую точку, прежних точек не видно.
+/// Перед кадром точки не стираются: корень окна закрашивает каждую, и прежнего кадра не видно.
 #[test]
 fn frame_covers_the_window_without_a_clear() {
     in_both_orders(&[("a.rs", "текст\n")], |h| {
         h.open("a.rs", false);
         let root = crate::exec::view::ROOT;
-        let window = crate::exec::place_of(&h.exec, &root).unwrap();
-        let size = (window.width as usize, window.height as usize);
-        let mut clean = vec![0; size.0 * size.1];
-        h.exec.raster(&mut clean, size);
-        let mut stale = vec![0x00ab_cdef; size.0 * size.1];
-        h.exec.raster(&mut stale, size);
-        assert!(clean == stale, "прежние точки видны");
+        let rect = crate::exec::place_of(&h.exec, &root).unwrap();
+        let size = (rect.width as usize, rect.height as usize);
+        let mut over_zeros = vec![0; size.0 * size.1];
+        h.exec.raster(&mut over_zeros, size);
+        let mut over_old_frame = vec![0x00ab_cdef; size.0 * size.1];
+        h.exec.raster(&mut over_old_frame, size);
+        assert!(over_zeros == over_old_frame, "прежние точки видны");
     });
 }
 
-/// Нажатие в тексте с замечаниями сервера: их отметки сводятся заново один раз - после текста и
-/// сдвинутых за ним мест, а не за каждым из них.
+/// Нажатие в тексте с замечаниями собирает их отметки один раз, после всех сдвигов, а не после
+/// каждого из них.
 #[test]
 fn key_press_merges_problem_marks_once() {
     let text = "строка\n".repeat(1000);
     in_both_orders(&[("a.rs", &text)], |h| {
         h.open("a.rs", false);
-        h.problems("a.rs", &(0..100).map(|at| at * 10).collect::<Vec<_>>());
+        h.problems(
+            "a.rs",
+            &(0..100).map(|index| index * 10).collect::<Vec<_>>(),
+        );
         h.settle();
         let path = h.path("a.rs");
         let marks = ViewId::Decorations((ComponentId::Diag, path.clone()));
@@ -234,7 +246,7 @@ fn key_press_merges_problem_marks_once() {
     });
 }
 
-/// Нажатие в тексте без замечаний их отметок не сводит.
+/// Нажатие в тексте без замечаний их отметок не пересчитывает.
 #[test]
 fn key_press_without_problems_leaves_their_marks_alone() {
     in_both_orders(&[("a.rs", "строка\n")], |h| {
