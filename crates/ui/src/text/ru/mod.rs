@@ -364,6 +364,7 @@ done
         UiText::StepWorktree => "раскладка файлов в отдельный каталог",
         UiText::StepDiff => "подсчёт изменений",
         UiText::NoCacheDir => "не найден каталог кэша: не задан HOME",
+        UiText::ProcessKilled => "программу прервал сигнал",
         UiText::BranchNeedsProject => "ветку показывает открытый проект",
         UiText::CacheNoParent => "у каталога кэша нет родителя",
         UiText::NotResponding => "не отвечает",

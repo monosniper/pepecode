@@ -11,8 +11,8 @@ use pepe_lib::{
     lsp,
 };
 use pepe_ui::{
-    draw::{Item, TextDecorations},
-    text::{UiText, t},
+    draw::{Item, TextDecorations, parts::Tone},
+    text::{Phrase, UiText, t},
 };
 use serde_json::{Value, json};
 
@@ -718,5 +718,86 @@ fn mark_of_the_line_is_a_part_of_the_bar_and_shows_it() {
         h.settle();
         h.wait(300);
         assert!(is_bar_drawn(h));
+    });
+}
+
+/// Включает проверку `failing`, которая ищет `TODO`, а при файле `broken` в проекте падает, и
+/// исправную проверку `other`.
+fn enable_failing_check(h: &mut Harness) {
+    let check = |name: &str, command: &str| Check {
+        name: name.into(),
+        command: command.into(),
+        extensions: vec!["rs".into()],
+        enabled: true,
+    };
+    h.configure(|settings| {
+        settings.checks = vec![
+            check(
+                "failing",
+                "if [ -e broken ]; then echo 'нет памяти' >&2; exit 255; fi; grep -Hn TODO",
+            ),
+            check("other", "grep -Hn FIXME"),
+        ];
+    });
+}
+
+#[test]
+fn broken_check_keeps_its_problems_and_says_why_once() {
+    in_both_orders(FILES, |h| {
+        enable_failing_check(h);
+        h.open("b.rs", false);
+        h.key("Ctrl+Home");
+        h.type_in("x");
+        finish_checks(h);
+        let messages = |h: &Harness| -> Vec<String> {
+            let problem_lines = decorations(h, "b.rs").problem_lines;
+            problem_lines.iter().map(|it| it.text.to_string()).collect()
+        };
+        assert_eq!(messages(h), ["failing: xTODO b"]);
+        h.rewrite("broken", "");
+        h.key("Ctrl+Home");
+        h.key("Enter");
+        h.key("Up");
+        h.type_in("FIXME");
+        finish_checks(h);
+        assert_eq!(messages(h), ["other: FIXME", "failing: xTODO b"]);
+        assert_eq!(
+            underlined_ranges(h, "b.rs")
+                .iter()
+                .map(|it| it.0)
+                .collect::<Vec<_>>(),
+            [0, 1],
+            "прежнее замечание едет за правками"
+        );
+        let (check, reason) = (&"failing", &"нет памяти");
+        let failure = Phrase::CheckNotRun { check, reason }.to_string();
+        assert_eq!(h.notice(), Some((failure.as_str(), Tone::Error)));
+        h.type_in("y");
+        finish_checks(h);
+        assert_eq!(h.notice(), None, "о том же сбое уже сказано");
+        std::fs::remove_file(h.path("broken")).unwrap();
+        h.type_in("y");
+        finish_checks(h);
+        h.rewrite("broken", "");
+        h.type_in("y");
+        finish_checks(h);
+        assert_eq!(h.notice(), Some((failure.as_str(), Tone::Error)));
+    });
+}
+
+#[test]
+fn remarks_about_the_text_edited_since_are_moved_to_their_lines() {
+    in_both_orders(FILES, |h| {
+        enable_todo_check(h, false);
+        h.open("b.rs", false);
+        h.key("Ctrl+Home");
+        h.type_in("x");
+        h.advance_and_wake(EDIT_PAUSE);
+        let finished = h.run_works();
+        h.key("Ctrl+Home");
+        h.key("Enter");
+        h.key("Enter");
+        h.finish(finished);
+        assert_eq!(underlined_ranges(h, "b.rs"), [(2, 0, usize::MAX, false)]);
     });
 }

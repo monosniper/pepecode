@@ -8,7 +8,7 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -35,6 +35,8 @@ pub fn end(mut process: Child) {
 /// Итог завершившейся программы: успешно ли она вышла, её stdout и stderr.
 pub struct ProcessOutput {
     pub success: bool,
+    /// Код выхода; `None` - программу прервал сигнал.
+    pub code: Option<i32>,
     pub output: String,
     pub error_output: String,
 }
@@ -60,11 +62,12 @@ pub fn run(
         timeout,
         OUTPUT,
     );
-    let (success, output, error_output) = result?;
+    let (status, output, error_output) = result?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
     Ok(ProcessOutput {
-        success,
+        success: status.success(),
+        code: status.code(),
         output: text(output),
         error_output: text(error_output),
     })
@@ -79,9 +82,9 @@ pub fn output(
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     let program = program.as_ref();
-    let (success, output, error_output) =
+    let (status, output, error_output) =
         launch(program, arguments, directory, None, timeout, OUTPUT)?;
-    match success {
+    match status.success() {
         true => Ok(output),
         false => Err(format!(
             "{}: {}",
@@ -93,14 +96,14 @@ pub fn output(
 
 /// Событие о завершении программы или конце одного из её каналов вывода.
 enum ProcessEnd {
-    Exited(std::io::Result<std::process::ExitStatus>),
+    Exited(std::io::Result<ExitStatus>),
     Closed,
     /// Канал дал больше предела, дальше его не читают.
     Overflow,
 }
 
-/// Общая часть `run` и `output`: возвращает успех, stdout и stderr байтами. Если канал даст больше
-/// `max_output` байт, возвращает ошибку.
+/// Общая часть `run` и `output`: возвращает код выхода, stdout и stderr байтами. Если канал даст
+/// больше `max_output` байт, возвращает ошибку.
 fn launch(
     program: &OsStr,
     arguments: &[impl AsRef<OsStr>],
@@ -108,7 +111,7 @@ fn launch(
     input: Option<&str>,
     timeout: Duration,
     max_output: usize,
-) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
     let mut command = Command::new(program);
     crate::platform::own_group(&mut command)
         .args(arguments)
@@ -218,7 +221,7 @@ fn launch(
     }
     let status = status.ok_or_else(|| Phrase::NoAnswerIn(&timeout.as_secs_f64()).to_string())?;
 
-    Ok((status.success(), output, error_output))
+    Ok((status, output, error_output))
 }
 
 fn lock(bytes: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
@@ -257,6 +260,23 @@ pub fn quoted(word: &str) -> String {
         true => word.to_owned(),
         false => format!("'{}'", word.replace('\'', "'\\''")),
     }
+}
+
+/// То же, что `quoted`, для пути: байты, которые не складываются в UTF-8, остаются прежними.
+pub fn quoted_path(path: &Path) -> OsString {
+    if let Some(path) = path.to_str() {
+        return quoted(path).into();
+    }
+    let mut quoted_bytes = vec![b'\''];
+    for &byte in crate::platform::bytes(path.as_os_str()) {
+        match byte {
+            b'\'' => quoted_bytes.extend(b"'\\''"),
+            _ => quoted_bytes.push(byte),
+        }
+    }
+    quoted_bytes.push(b'\'');
+
+    crate::platform::os_string(quoted_bytes)
 }
 
 /// Ищет программу `name` в PATH, в `~/.cargo/bin` и в каталогах node под nvm, начиная с самой новой

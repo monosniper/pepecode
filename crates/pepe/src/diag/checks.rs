@@ -8,10 +8,14 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::diag::{
-    CheckResults, Problem,
-    checks::{EDIT_PAUSE, applies_to, coalesce},
+use pepe_lib::{
+    diag::{
+        CheckProblem, CheckResults, CheckRun,
+        checks::{EDIT_PAUSE, applies_to, coalesce},
+    },
+    infra::panics::NOTICE,
 };
+use pepe_ui::text::Phrase;
 
 use super::{CheckProblemsState, Diag, msg::DiagMsg};
 use crate::{
@@ -20,8 +24,9 @@ use crate::{
         Cx,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    status::msg::StatusMsg,
     system::{CheckJob, CheckTarget},
-    texts::view::Text,
+    texts::view::{Journal, Text},
 };
 
 const CHECKS: RequestSlot = RequestSlot::new("checks");
@@ -40,6 +45,10 @@ pub(super) struct CheckQueue {
     stale_generation: u64,
     /// Когда проверить каждый правленый файл.
     check_deadlines: HashMap<PathBuf, Instant>,
+    /// Ревизии открытых текстов, к которым относится идущее задание.
+    checked_revisions: HashMap<PathBuf, u64>,
+    /// О каком сбое каждой проверки уже сказано: пока причина та же, сообщение не повторяется.
+    reported_failures: HashMap<String, String>,
 }
 
 impl CheckQueue {
@@ -51,6 +60,11 @@ impl CheckQueue {
             self.check_deadlines
                 .insert(path.to_owned(), cx.now + EDIT_PAUSE);
         }
+    }
+
+    /// Текст `path` закрыт: место в новом открытии по прежней ревизии не найти.
+    pub(super) fn forget_revision(&mut self, path: &Path) {
+        self.checked_revisions.remove(path);
     }
 
     pub(super) fn earliest_deadline(&self) -> Option<Instant> {
@@ -65,6 +79,7 @@ impl Diag {
         let queue = &mut self.queue;
         queue.shown_generations.clear();
         queue.pending_jobs.clear();
+        queue.reported_failures.clear();
         (queue.is_running, queue.stale_generation) = (false, queue.generation);
         let paths: Vec<PathBuf> = self
             .check_problems
@@ -133,6 +148,13 @@ impl Diag {
         };
         self.queue.pending_jobs.extend(remaining_job);
         self.queue.is_running = true;
+        // Файл без правок читается с диска: его текст - нынешний.
+        self.queue.checked_revisions = (cx.ids::<Text>())
+            .filter_map(|path| Some((path.clone(), cx.read::<Text>(path)?.revision())))
+            .collect();
+        let snapshots = (job.targets.iter())
+            .filter_map(|target| Some((target.path.clone(), target.text.as_ref()?.revision())));
+        self.queue.checked_revisions.extend(snapshots);
         let generation = job.generation;
         let query = Query::new(WorkQueue::Programs, move |system| system.run_checks(job));
         cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
@@ -190,8 +212,8 @@ impl Diag {
         }
     }
 
-    /// Принимает итог задания `generation` и запускает следующее. Итог задания, которое
-    /// запаниковало, считается пустым.
+    /// Принимает итог задания `generation` и запускает следующее. Задание, которое запаниковало,
+    /// замечаний не меняет.
     pub(super) fn checks_finished(
         &mut self,
         generation: u64,
@@ -202,28 +224,44 @@ impl Diag {
             return;
         }
         self.queue.is_running = false;
-        let results = match answer {
-            Answer::Cached(results) | Answer::Fresh(results) => results,
-            Answer::Failed => CheckResults {
-                generation,
-                ..CheckResults::default()
-            },
-        };
-        self.apply_results(results, cx);
+        match answer {
+            Answer::Cached(results) | Answer::Fresh(results) => {
+                self.report_failures(&results.runs, cx);
+                self.apply_results(results, cx);
+            }
+            Answer::Failed => cx.send(StatusMsg::Fail(NOTICE.into())),
+        }
         self.start_next_job(cx);
     }
 
+    /// Сообщает о проверках, которые не выполнены, если о том же сбое ещё не сказано.
+    fn report_failures(&mut self, runs: &[CheckRun], cx: &mut Cx<Self>) {
+        for CheckRun { check, failure, .. } in runs {
+            let reported_failures = &mut self.queue.reported_failures;
+            let Some(reason) = failure else {
+                reported_failures.remove(check);
+                continue;
+            };
+            let reported_reason = reported_failures.insert(check.clone(), reason.clone());
+            if reported_reason.as_ref() != Some(reason) {
+                let message = Phrase::CheckNotRun { check, reason };
+                cx.send(StatusMsg::Fail(message.to_string()));
+            }
+        }
+    }
+
     /// Заменяет замечания каждого проверенного файла, если для него ещё не показан более новый
-    /// итог. Итог проверки всей области убирает замечания с файлов, которые в неё больше не входят,
-    /// кроме открытых.
+    /// итог. Замечания проверки, которая по этому файлу не выполнена, остаются. Итог проверки всей
+    /// области убирает замечания с файлов, которые в неё больше не входят, кроме открытых.
     fn apply_results(&mut self, results: CheckResults, cx: &mut Cx<Self>) {
         let CheckResults {
             found: problems_by_file,
             checked: checked_files,
+            runs,
             whole: covers_scope,
             generation,
         } = results;
-        let mut problems_by_file: HashMap<PathBuf, Vec<Problem>> =
+        let mut problems_by_file: HashMap<PathBuf, Vec<CheckProblem>> =
             problems_by_file.into_iter().collect();
         let can_replace = |shown_generations: &HashMap<PathBuf, u64>, path: &PathBuf| {
             shown_generations
@@ -254,21 +292,33 @@ impl Diag {
             self.queue
                 .shown_generations
                 .insert(path.clone(), generation);
-            let problems = problems_by_file.remove(&path).unwrap_or_default();
+            let revision = cx.read::<Text>(&path).map(|text| text.revision());
+            let mut state = CheckProblemsState {
+                revision: self.queue.checked_revisions.get(&path).copied(),
+                problems: problems_by_file.remove(&path).unwrap_or_default(),
+            };
+            match revision {
+                // Проверен прежний текст: места едут за правками, сделанными с тех пор.
+                Some(revision) => state.follow_text(revision, cx.read::<Journal>(&path)),
+                None => state.revision = None,
+            }
             let old_problems = self
                 .check_problems
                 .get(&path)
                 .map_or(&[][..], |state| state.problems.as_slice());
-            if old_problems == problems.as_slice() {
+            let has_failed = |check: &str| {
+                (runs.iter()).any(|run| run.check == check && run.unchecked.contains(&path))
+            };
+            let kept_problems = old_problems.iter().filter(|it| has_failed(&it.check));
+            state.problems.extend(kept_problems.cloned());
+            if old_problems == state.problems.as_slice() {
                 continue;
             }
-            if problems.is_empty() {
+            if state.problems.is_empty() {
                 self.check_problems.remove(&path, cx);
                 continue;
             }
-            let revision = cx.read::<Text>(&path).map(|text| text.revision());
-            self.check_problems
-                .insert(path, CheckProblemsState { revision, problems }, cx);
+            self.check_problems.insert(path, state, cx);
         }
     }
 }

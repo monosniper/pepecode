@@ -94,6 +94,14 @@ pub enum Phrase<'a> {
     CopiedText(&'a dyn Display),
     CodeSizeIs(&'a dyn Display),
     SettingsNotWritten(&'a dyn Display),
+    /// Своя проверка не выполнена: её прежние замечания остаются.
+    CheckNotRun {
+        check: &'a dyn Display,
+        reason: &'a dyn Display,
+    },
+    ExitCode(i32),
+    /// Рабочие каталоги просмотра с правками, которые пора было удалить.
+    ReviewsKept(&'a dyn Display),
     Seconds(&'a dyn Display),
     ClaudeAsks(&'a dyn Display),
     PageOf {

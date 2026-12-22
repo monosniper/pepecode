@@ -19,11 +19,8 @@
 
 # diagnostics.15.04 свои замечания не едут за правками
 @ diag/mod.rs
-                 state.shift_with_edits(
-                     revision,
--                    journal.and_then(|journal| journal.changes_since(state.revision?)),
-+                    None,
-                 );
+-                state.follow_text(revision, journal);
++                state.follow_text(revision, journal.filter(|_| false));
 
 # diagnostics.15.05 повтор changed о проверках забывает свои замечания и проверяет заново
 @ diag/mod.rs
@@ -101,11 +98,8 @@
 
 # diagnostics.15.19 запаниковавший прогон держит очередь
 @ diag/checks.rs
--            Answer::Failed => CheckResults {
--                generation,
--                ..CheckResults::default()
--            },
-+            Answer::Failed => return,
+-            Answer::Failed => cx.send(StatusMsg::Fail(NOTICE.into())),
++            Answer::Failed => return cx.send(StatusMsg::Fail(NOTICE.into())),
 
 # diagnostics.15.20 волна не рисуется во вкладках
 @ panes/tab_bar.rs
@@ -148,3 +142,37 @@
 @ hints/mod.rs
 -        let is_visible = has_content && !is_menu_open;
 +        let is_visible = has_content ||is_menu_open;
+
+# diagnostics.15.28 сбой проверки стирает её прежние замечания
+@ diag/checks.rs
+-            state.problems.extend(kept_problems.cloned());
++            let _ = kept_problems;
+
+# diagnostics.15.29 сбой одной проверки оставляет прежние замечания всех
+@ diag/checks.rs
+-                (runs.iter()).any(|run| run.check == check && run.unchecked.contains(&path))
++                (runs.iter()).any(|run| !check.is_empty() && run.unchecked.contains(&path))
+
+# diagnostics.15.30 о сбое проверки не сказано
+@ diag/checks.rs
+-                self.report_failures(&results.runs, cx);
+
+# diagnostics.15.31 о том же сбое говорится на каждом прогоне
+@ diag/checks.rs
+-            if reported_reason.as_ref() != Some(reason) {
++            if reported_reason.is_none() || !reason.is_empty() {
+
+# diagnostics.15.32 о сбое после удачного прогона не говорится
+@ diag/checks.rs
+-                reported_failures.remove(check);
+
+# diagnostics.15.33 упавшая проверка считается выполненной
+@ ../../lib/src/diag/checks.rs
+-        Some(reason) => Err(reason),
+-        None => Ok(remarks),
++        Some(_) | None => Ok(remarks),
+
+# diagnostics.15.34 замечания встают по местам прежнего текста
+@ diag/checks.rs
+-                Some(revision) => state.follow_text(revision, cx.read::<Journal>(&path)),
++                Some(revision) => state.revision = Some(revision),

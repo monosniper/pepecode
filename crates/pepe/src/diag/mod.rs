@@ -14,7 +14,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::diag::{Problem, fixes::Fix};
+use pepe_lib::diag::{CheckProblem, Problem, fixes::Fix};
 use pepe_ui::draw::TextDecorations;
 
 use crate::{
@@ -31,7 +31,7 @@ use crate::{
     system::FileStamp,
     texts::{
         msg::{JumpCause, JumpTarget, TextPointer, TextsEvent, TextsMsg},
-        view::{Decorations, Journal, Text},
+        view::{Decorations, Journal, JournalView, Text},
     },
 };
 use checks::CheckQueue;
@@ -46,7 +46,7 @@ struct ProblemDecorations;
 struct CheckProblemsState {
     /// Ревизия текста, к которой относятся места; `None` - файл на диске.
     revision: Option<u64>,
-    problems: Vec<Problem>,
+    problems: Vec<CheckProblem>,
 }
 
 /// Волнистая черта под именами файлов с замечаниями.
@@ -116,7 +116,7 @@ impl ComputeView<Decorations> for ProblemDecorations {
 
 impl ComputeView<CheckProblems> for CheckProblemsState {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Arc<[Problem]> {
-        self.problems.as_slice().into()
+        self.problems.iter().map(|it| it.problem.clone()).collect()
     }
 }
 
@@ -180,6 +180,7 @@ impl Diag {
         let Some(text) = cx.read::<Text>(path) else {
             self.decorations.remove(path, cx);
             self.scheduled_revisions.remove(path);
+            self.queue.forget_revision(path);
             if let Some(state) = self.check_problems.get_mut(path, cx) {
                 state.revision = None;
             }
@@ -207,10 +208,7 @@ impl Diag {
         {
             let journal = cx.read::<Journal>(path);
             if let Some(state) = self.check_problems.get_mut(path, cx) {
-                state.shift_with_edits(
-                    revision,
-                    journal.and_then(|journal| journal.changes_since(state.revision?)),
-                );
+                state.follow_text(revision, journal);
             }
         }
         if is_new_version && text.supported {
@@ -304,14 +302,15 @@ impl Diag {
 }
 
 impl CheckProblemsState {
-    /// Сдвигает места по правкам `edits` к тексту `revision` и убирает замечания, чьё начало
-    /// заменено. Без `edits` (журнал не помнит прежнего текста) места остаются.
-    fn shift_with_edits(&mut self, revision: u64, edits: Option<Vec<pepe_core::TextChange>>) {
-        self.revision = Some(revision);
+    /// Сдвигает места по правкам из журнала `journal` к тексту `revision` и убирает замечания, чьё
+    /// начало заменено. Если журнал не помнит прежнего текста, места остаются.
+    fn follow_text(&mut self, revision: u64, journal: Option<&JournalView>) {
+        let old_revision = self.revision.replace(revision);
+        let edits = old_revision.and_then(|old_revision| journal?.changes_since(old_revision));
         let Some(edits) = edits else {
             return;
         };
-        self.problems.retain_mut(|problem| {
+        self.problems.retain_mut(|CheckProblem { problem, .. }| {
             let span = (problem.start, problem.end);
             let span =
                 pepe_lib::lang::syntax::edit_tracking::moved_span(span, &edits, |position| {

@@ -54,12 +54,30 @@ impl Problem {
     }
 }
 
-/// Итог проверки: файлы с замечаниями, все проверенные файлы, признак проверки всей области и номер
-/// задания.
+/// Замечание своей проверки `check`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckProblem {
+    pub check: String,
+    pub problem: Problem,
+}
+
+/// Чем кончились запуски проверки `check` по файлам одного задания.
+#[derive(Debug)]
+pub struct CheckRun {
+    pub check: String,
+    /// Почему проверка не выполнена; `None` - выполнена по всем файлам.
+    pub failure: Option<String>,
+    /// Файлы, о которых проверка из-за сбоя ничего не сказала.
+    pub unchecked: HashSet<PathBuf>,
+}
+
+/// Итог проверки: файлы с замечаниями, все файлы задания, запуски каждой проверки, признак проверки
+/// всей области и номер задания.
 #[derive(Debug, Default)]
 pub struct CheckResults {
-    pub found: Vec<(PathBuf, Vec<Problem>)>,
+    pub found: Vec<(PathBuf, Vec<CheckProblem>)>,
     pub checked: HashSet<PathBuf>,
+    pub runs: Vec<CheckRun>,
     pub whole: bool,
     pub generation: u64,
 }

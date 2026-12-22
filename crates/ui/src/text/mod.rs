@@ -267,6 +267,7 @@ pub enum UiText {
     StepWorktree,
     StepDiff,
     NoCacheDir,
+    ProcessKilled,
     BranchNeedsProject,
     CacheNoParent,
     NotResponding,

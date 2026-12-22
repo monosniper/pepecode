@@ -4,26 +4,34 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Write},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use pepe_core::Snapshot;
 
-use super::{COPY_PREFIX, CheckResults, Problem};
+use super::{COPY_PREFIX, CheckProblem, CheckResults, CheckRun, Problem};
 use crate::{
     config::settings::Check,
     infra::{
-        process::{self, LOCAL_TIMEOUT},
+        process::{self, LOCAL_TIMEOUT, ProcessOutput},
         util::create_private,
     },
+    text::{Phrase, UiText, t},
     vcs::git,
 };
 
 /// Срок одной команды проверки.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Коды, с которыми оболочка сообщает, что программу нельзя запустить или что её нет.
+const NOT_STARTED: RangeInclusive<i32> = 126..=127;
+/// Коды, с которыми оболочка сообщает, что программу прервал сигнал: 128 и номер сигнала.
+const KILLED: RangeInclusive<i32> = 129..=159;
 
 /// Сколько ждать после правки, прежде чем проверить файл.
 pub const EDIT_PAUSE: Duration = Duration::from_millis(800);
@@ -70,13 +78,10 @@ pub fn inspect_job(job: CheckJob) -> CheckResults {
             .filter(|path| !target_paths.contains(path));
         targets.extend(scope_paths.map(|path| CheckTarget { path, text: None }));
     }
-    let (problems, checked) = inspect(&root, &checks, targets, (lines_only, generation));
 
     CheckResults {
-        found: problems,
-        checked,
         whole: covers_all,
-        generation,
+        ..inspect(&root, &checks, targets, (lines_only, generation))
     }
 }
 
@@ -130,6 +135,13 @@ pub fn applies_to(check: &Check, path: &Path) -> bool {
             }))
 }
 
+/// Есть ли в репозитории `root` хоть один коммит. Если git не ответил, считается, что есть.
+fn has_commits(root: &Path) -> bool {
+    let arguments = ["rev-parse", "--verify", "--quiet", "HEAD"];
+
+    git::launch(root, &arguments, LOCAL_TIMEOUT).map_or(true, |result| result.success)
+}
+
 /// Файлы области проверки: изменённые и новые в git, а с `whole_project` - все отслеживаемые и
 /// новые. Без git список пуст, и проверяются только вкладки с правками.
 fn files_to_check(root: &Path, whole_project: bool) -> Vec<PathBuf> {
@@ -137,6 +149,8 @@ fn files_to_check(root: &Path, whole_project: bool) -> Vec<PathBuf> {
         |arguments: &[&str]| git::output(root, arguments, LOCAL_TIMEOUT).unwrap_or_default();
     let listing = match whole_project {
         true => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
+        // До первого коммита сравнивать не с чем, и новыми считаются все файлы.
+        false if !has_commits(root) => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
         false => {
             let mut changed_listing = output(&["diff", "--relative", "--name-only", "-z", "HEAD"]);
             changed_listing.extend(output(&["ls-files", "-o", "--exclude-standard", "-z"]));
@@ -157,16 +171,15 @@ fn files_to_check(root: &Path, whole_project: bool) -> Vec<PathBuf> {
 }
 
 /// Прогоняет проверки по файлам `targets`, к которым подходит хотя бы одна из них; файл с
-/// несохранёнными правками проверяется по копии рядом. Возвращает файлы с замечаниями и все
-/// проверенные файлы. Текст файла читается, только когда к нему есть замечание. С `lines_only`
-/// остаются замечания лишь к строкам, изменённым от `HEAD` (новый файл изменён весь); `generation`
-/// входит в имена копий и временных файлов.
+/// несохранёнными правками проверяется по копии рядом. Текст файла читается, только когда к нему
+/// есть замечание. С `lines_only` остаются замечания лишь к строкам, изменённым от `HEAD` (новый
+/// файл изменён весь); `generation` входит в имена копий и временных файлов.
 fn inspect(
     root: &Path,
     checks: &[Check],
     targets: Vec<CheckTarget>,
     (lines_only, generation): (bool, u64),
-) -> (Vec<(PathBuf, Vec<Problem>)>, HashSet<PathBuf>) {
+) -> CheckResults {
     let has_check = |path: &Path| checks.iter().any(|check| applies_to(check, path));
     let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
@@ -204,7 +217,8 @@ fn inspect(
         files.push((checked_path, target.path));
     }
     let checked: HashSet<PathBuf> = files.iter().map(|(_, original)| original.clone()).collect();
-    let mut problems: HashMap<PathBuf, Vec<Problem>> = HashMap::new();
+    let mut problems: HashMap<PathBuf, Vec<CheckProblem>> = HashMap::new();
+    let mut runs = Vec::new();
     let mut lines_by_file: HashMap<PathBuf, Option<HashSet<usize>>> = HashMap::new();
     // Отступ каждой строки файла в символах; считается один раз на файл, а не на каждое замечание.
     let mut indents_by_file: HashMap<PathBuf, Vec<usize>> = HashMap::new();
@@ -213,12 +227,27 @@ fn inspect(
             .iter()
             .filter(|(_, original)| applies_to(check, original))
             .collect();
+        let mut run = CheckRun {
+            check: check.name.clone(),
+            failure: None,
+            unchecked: HashSet::new(),
+        };
         for batch in check_files.chunks(BATCH) {
             let paths: Vec<&Path> = batch
                 .iter()
                 .map(|(checked_path, _)| checked_path.as_path())
                 .collect();
-            for (file, line, message) in run_check(root, check, &paths) {
+            let remarks = match run_check(root, check, &paths) {
+                Ok(remarks) => remarks,
+                Err(reason) => {
+                    crate::log!("проверка {}: {reason}", check.name);
+                    run.failure.get_or_insert(reason);
+                    let originals = batch.iter().map(|(_, original)| original.clone());
+                    run.unchecked.extend(originals);
+                    continue;
+                }
+            };
+            for (file, line, message) in remarks {
                 let file = copies.get(&file).cloned().unwrap_or(file);
                 if !checked.contains(&file) {
                     continue;
@@ -247,15 +276,27 @@ fn inspect(
                 });
                 let column = indents.get(line).copied().unwrap_or(0);
                 let problem = Problem::from_check(&check.name, line, column, &message);
-                problems.entry(file).or_default().push(problem);
+                problems.entry(file).or_default().push(CheckProblem {
+                    check: check.name.clone(),
+                    problem,
+                });
             }
+        }
+        if !check_files.is_empty() {
+            runs.push(run);
         }
     }
     for copy in copies.keys() {
         let _ = fs::remove_file(copy);
     }
 
-    (problems.into_iter().collect(), checked)
+    CheckResults {
+        found: problems.into_iter().collect(),
+        checked,
+        runs,
+        whole: false,
+        generation,
+    }
 }
 
 /// Пишет `text` в новый файл `copy` с правами файла `original`. При ошибке недописанная копия
@@ -316,29 +357,73 @@ fn changed_lines(root: &Path, file: &Path, text: &str, tag: &str) -> Option<Hash
 }
 
 /// Запускает проверку `check` по файлам `paths` и читает её замечания: файл, строка (от нуля) и
-/// сообщение. Команду выполняет `sh -c` с пониженным приоритетом в каталоге проекта.
-fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize, String)> {
-    let quoted_paths: Vec<String> = paths
+/// сообщение. Команду выполняет `sh -c` с пониженным приоритетом в каталоге проекта. `Err` -
+/// проверка не выполнена.
+fn run_check(
+    root: &Path,
+    check: &Check,
+    paths: &[&Path],
+) -> Result<Vec<(PathBuf, usize, String)>, String> {
+    let quoted_paths: Vec<OsString> = paths
         .iter()
-        .map(|path| process::quoted(&path.display().to_string()))
+        .map(|path| process::quoted_path(path))
         .collect();
-    let files = quoted_paths.join(" ");
+    let files = quoted_paths.join(OsStr::new(" "));
     let home = crate::platform::home().unwrap_or_default();
     let command = crate::infra::dirs::expand_home(&check.command, &home);
     let command = match command.contains("{files}") {
-        true => command.replace("{files}", &files),
-        false => format!("{command} {files}"),
+        true => command
+            .split("{files}")
+            .map(OsStr::new)
+            .collect::<Vec<_>>()
+            .join(&*files),
+        false => [OsStr::new(&command), &files].join(OsStr::new(" ")),
     };
     // Зависшая проверка по истечении срока убивается вместе с запущенными ею процессами.
-    let words = crate::platform::low_priority(&["sh", "-c", &command]);
-    let Ok(result) = process::run(&words[0], &words[1..], Some(root), None, CHECK_TIMEOUT) else {
-        return Vec::new();
+    let words = crate::platform::low_priority(&["sh".as_ref(), "-c".as_ref(), &*command]);
+    let result = process::run(&words[0], &words[1..], Some(root), None, CHECK_TIMEOUT)?;
+    // В выводе байты не из UTF-8 заменены, поэтому такие пути узнаются по записи с заменой.
+    let altered_paths: HashMap<PathBuf, &Path> = (paths.iter())
+        .filter(|path| path.to_str().is_none())
+        .map(|path| (PathBuf::from(&*path.to_string_lossy()), *path))
+        .collect();
+    let remarks: Vec<(PathBuf, usize, String)> =
+        (result.output.lines().chain(result.error_output.lines()))
+            .filter_map(|line| parse(root, line))
+            .map(|(path, line, message)| match altered_paths.get(&path) {
+                Some(&path) => (path.to_owned(), line, message),
+                None => (path, line, message),
+            })
+            .take(crate::diag::PROBLEMS)
+            .collect();
+
+    match failure(&result, &remarks) {
+        Some(reason) => Err(reason),
+        None => Ok(remarks),
+    }
+}
+
+/// Почему проверка с итогом `result` не выполнена; `None` - выполнена. Проверка вправе вернуть
+/// ненулевой код и из-за самих замечаний, поэтому такой код означает сбой, только если вывод есть,
+/// а замечаний к файлам в нём нет.
+fn failure(result: &ProcessOutput, remarks: &[(PathBuf, usize, String)]) -> Option<String> {
+    let first_line = [&result.error_output, &result.output]
+        .into_iter()
+        .flat_map(|text| text.lines())
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    let is_failed = match result.code {
+        Some(0) => false,
+        None => true,
+        Some(code) if NOT_STARTED.contains(&code) || KILLED.contains(&code) => true,
+        Some(_) => first_line.is_some() && !remarks.iter().any(|(path, ..)| path.is_file()),
     };
 
-    (result.output.lines().chain(result.error_output.lines()))
-        .filter_map(|line| parse(root, line))
-        .take(crate::diag::PROBLEMS)
-        .collect()
+    is_failed.then(|| match (first_line, result.code) {
+        (Some(line), _) => line.to_owned(),
+        (None, Some(code)) => Phrase::ExitCode(code).to_string(),
+        (None, None) => t(UiText::ProcessKilled).to_owned(),
+    })
 }
 
 /// Разбирает строку замечания `файл:строка: сообщение` или `файл:строка:столбец: сообщение`.
@@ -452,8 +537,11 @@ mod tests {
             let (root, target) = edited_file("check-mode", "<?php\n");
             crate::platform::set_mode(&target.path, mode).unwrap();
             let command = "for f in {files}; do echo \"$f:1: $(stat -c %a \"$f\")\"; done";
-            let (problems, _) = inspect(&root, &[php_check(command)], vec![target], (false, 1));
-            assert_eq!(problems[0].1[0].message, format!("тест: {mode:o}"));
+            let results = inspect(&root, &[php_check(command)], vec![target], (false, 1));
+            assert_eq!(
+                results.found[0].1[0].problem.message,
+                format!("тест: {mode:o}")
+            );
         }
     }
 
@@ -464,7 +552,7 @@ mod tests {
         let foreign_copy = root.join(format!("{COPY_PREFIX}1-0-a.php"));
         fs::write(&foreign_copy, "чужая").unwrap();
         let checks = [php_check("grep -n x")];
-        let (_, checked) = inspect(&root, &checks, vec![target], (false, 1));
+        let CheckResults { checked, .. } = inspect(&root, &checks, vec![target], (false, 1));
         assert_eq!(checked.len(), 1);
         assert_eq!(fs::read_to_string(&foreign_copy).unwrap(), "чужая");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
@@ -484,7 +572,7 @@ mod tests {
         let state_dir = crate::infra::util::TempDir::new("check-full-log");
         crate::infra::log::start(Some(state_dir.to_owned()));
         let checks = [php_check("grep -n x")];
-        let (_, checked) = inspect(&root, &checks, vec![target], (false, 1));
+        let CheckResults { checked, .. } = inspect(&root, &checks, vec![target], (false, 1));
         crate::infra::log::flush();
         assert!(checked.is_empty());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
@@ -538,13 +626,88 @@ mod tests {
                 text: None,
             },
         ];
-        let (problems, checked) = inspect(&root, &[check], targets, (false, 1));
-        assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].0, file);
+        let CheckResults { found, checked, .. } = inspect(&root, &[check], targets, (false, 1));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, file);
+        let problem = Problem::from_check("тест", 1, 4, "плохо");
         assert_eq!(
-            problems[0].1,
-            vec![Problem::from_check("тест", 1, 4, "плохо")]
+            found[0].1,
+            vec![CheckProblem {
+                check: "тест".into(),
+                problem
+            }]
         );
         assert_eq!(checked, HashSet::from([file]));
+    }
+
+    fn on_disk(path: &Path) -> CheckTarget {
+        CheckTarget {
+            path: path.to_owned(),
+            text: None,
+        }
+    }
+
+    #[test]
+    fn broken_check_names_the_reason_and_its_files() {
+        let root = crate::infra::util::TempDir::new("check-broken");
+        let file = root.join("a.php");
+        fs::write(&file, "<?php\n").unwrap();
+        let run = |command: &str| {
+            let targets = vec![on_disk(&file)];
+            let mut results = inspect(&root, &[php_check(command)], targets, (false, 1));
+
+            (results.runs.remove(0), results.found)
+        };
+        for (command, reason) in [
+            ("pepe-no-such-linter", "pepe-no-such-linter"),
+            ("echo 'нет памяти' >&2; exit 255; :", "нет памяти"),
+            ("kill -SEGV $$; :", t(UiText::ProcessKilled)),
+            ("echo {files}:1: x; sh -c 'kill -SEGV $$'; exit $?; :", ""),
+            ("exit 139; :", "139"),
+        ] {
+            let (check_run, found) = run(command);
+            let failure = check_run.failure.unwrap_or_else(|| panic!("{command}"));
+            assert!(failure.contains(reason), "{command}: {failure}");
+            assert_eq!(check_run.unchecked, HashSet::from([file.clone()]));
+            assert!(found.is_empty(), "{command}");
+        }
+        // Замечания дают ненулевой код, а `grep` без находок - код 1 без вывода.
+        for (command, count) in [
+            ("grep -Hn php", 1),
+            ("grep -Hn x", 0),
+            ("grep -Hn php {files}; exit 2; :", 1),
+        ] {
+            let (check_run, found) = run(command);
+            assert_eq!((check_run.failure, found.len()), (None, count), "{command}");
+        }
+    }
+
+    #[test]
+    fn staged_files_of_a_repository_without_commits_are_checked() {
+        let root = crate::infra::util::TempDir::new("check-no-head");
+        let run = |arguments: &[&str]| git::run(&root, arguments, LOCAL_TIMEOUT).unwrap();
+        run(&["init", "-q"]);
+        for name in ["staged.php", "new.php"] {
+            fs::write(root.join(name), "<?php\n").unwrap();
+        }
+        run(&["add", "staged.php"]);
+        let mut files = files_to_check(&root, false);
+        files.sort();
+        assert_eq!(files, [root.join("new.php"), root.join("staged.php")]);
+    }
+
+    #[test]
+    fn path_outside_utf8_is_checked() {
+        let root = crate::infra::util::TempDir::new("check-bytes");
+        let file = root.join(crate::platform::os_str(b"\xff it's.php"));
+        fs::write(&file, "<?php\n").unwrap();
+        let results = inspect(
+            &root,
+            &[php_check("grep -Hn php")],
+            vec![on_disk(&file)],
+            (false, 1),
+        );
+        assert_eq!(results.found.len(), 1);
+        assert_eq!(results.found[0].0, file);
     }
 }

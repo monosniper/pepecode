@@ -105,6 +105,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CopiedText(text) => write!(f, "скопировано: {text}"),
         Phrase::CodeSizeIs(size) => write!(f, "размер шрифта кода: {size}"),
         Phrase::SettingsNotWritten(error) => write!(f, "настройки не записаны: {error}"),
+        Phrase::CheckNotRun { check, reason } => write!(
+            f,
+            "проверка \"{check}\" не выполнена, прежние замечания оставлены: {reason}"
+        ),
+        Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
+        Phrase::ReviewsKept(paths) => write!(
+            f,
+            "старый просмотр не удалён, в нём есть незакоммиченные правки: {paths}"
+        ),
         Phrase::Seconds(spent) => write!(f, "{spent} с"),
         Phrase::ClaudeAsks(about) => write!(
             f,
