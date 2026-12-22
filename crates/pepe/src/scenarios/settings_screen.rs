@@ -11,7 +11,10 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
+use super::{
+    appearance,
+    harness::{HEIGHT, Harness, WIDTH, in_both_orders},
+};
 use crate::{
     config::view::{CurrentSettings, Keymap, WrapSetting},
     exec::{
@@ -415,6 +418,54 @@ fn screen_opened_from_the_tree_gives_the_keys_back_to_the_editor() {
         h.key("Esc");
         h.key("Z");
         assert_eq!(h.text("a.txt"), "Zодин\n");
+    });
+}
+
+/// За шапку экран движется с каждым движением указателя: кадр сразу, а не к чужому сроку; место
+/// помнится между открытиями, двойное нажатие возвращает экран посреди окна.
+#[test]
+fn head_drag_draws_the_screen_under_the_pointer_at_once() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        h.resize(1400.0, 900.0);
+        h.open("a.txt", false);
+        h.key("Ctrl+Comma");
+        let title = |h: &Harness| {
+            let drawn = appearance::drawn(h, &SCREEN);
+            let title = drawn
+                .iter()
+                .find(|it| it.text().is_some())
+                .expect("надпись");
+
+            (title.left, title.top)
+        };
+        let area = pepe_ui::draw::parts::settings_area((1400, 900), 1.0);
+        let head = |by: f64| Point {
+            x: area.left as f64 + 100.0 + by,
+            y: area.top as f64 + 10.0 + by,
+        };
+        for _ in 0..6 {
+            let middle = title(h);
+            h.exec.move_pointer(head(0.0));
+            h.exec.press(head(0.0), Button::Left);
+            for by in [3.0, 7.0, 20.0] {
+                let frames = h.exec.frame_count();
+                h.exec.move_pointer(head(by));
+                assert!(h.exec.frame_count() > frames, "кадр на движение");
+                assert_eq!(title(h), (middle.0 + by, middle.1 + by));
+            }
+            h.exec.release(head(20.0), Button::Left);
+            h.exec.move_pointer(head(0.0));
+            let moved = (middle.0 + 20.0, middle.1 + 20.0);
+            assert_eq!(title(h), moved, "отпущено");
+            h.key("Esc");
+            h.key("Ctrl+Comma");
+            assert_eq!(title(h), moved, "место помнится");
+            h.advance_and_wake(std::time::Duration::from_secs(1));
+            h.click_times(head(20.0), Button::Left, 2);
+            assert_eq!(title(h), middle, "посреди окна");
+            h.advance_and_wake(std::time::Duration::from_secs(1));
+            h.key("Tab");
+        }
     });
 }
 

@@ -172,6 +172,7 @@ macro_rules! view_types {
             PreviewState: preview_state = crate::preview::view::PreviewState;
             PreviewSelection: preview_selection = crate::preview::view::PreviewSelection;
             SettingsState: settings_state = crate::settings_screen::view::SettingsState;
+            SettingsOffset: settings_offset = crate::settings_screen::view::SettingsOffset;
             PermissionRequest: permission_request = crate::claude_chats::view::PermissionRequest;
             #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
             #[cfg(test)] ObserverLog: observer_log = crate::scenarios::probes::ObserverLog;

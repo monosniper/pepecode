@@ -67,3 +67,13 @@
 @ exec/input/keys.rs
 -            Some(act @ KeyAction::EditCopy) if shift => Unhandled::Text(act),
 +            Some(act @ KeyAction::EditCopy) if shift && !silent.contains(&act) => Unhandled::Text(act),
+
+# settings.21.15 сдвиг экрана за шапку не опубликован: кадр ждёт чужого срока
+@ settings_screen/mod.rs
+     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> (f32, f32) {
+-        self.0
++        Default::default()
+
+# settings.21.16 двойное нажатие по шапке не возвращает экран
+@ settings_screen/input.rs
+-                    self.dialog_offset.remove(&(), cx);

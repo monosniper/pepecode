@@ -77,7 +77,7 @@ impl SettingsScreen {
             scroll: open.list_scroll.drawn_top(now) as f32,
             file: &inputs.file,
             editing,
-            shift: self.dialog_offset,
+            shift: self.offset(),
         }
     }
 
@@ -89,7 +89,7 @@ impl SettingsScreen {
         at: Point,
     ) -> Option<SettingsSpot> {
         let fonts = inputs.views.fonts();
-        let place = SettingsLayout::new(inputs.style, window(&inputs.views), self.dialog_offset);
+        let place = SettingsLayout::new(inputs.style, window(&inputs.views), self.offset());
         let mut out = DrawList::default();
         let painter = Painter {
             out: &mut out,
@@ -122,7 +122,7 @@ impl SettingsScreen {
         now: Instant,
     ) -> Option<FieldLayout> {
         let fonts = inputs.views.fonts();
-        let place = SettingsLayout::new(inputs.style, window(&inputs.views), self.dialog_offset);
+        let place = SettingsLayout::new(inputs.style, window(&inputs.views), self.offset());
         let mut out = DrawList::default();
         let painter = Painter {
             out: &mut out,

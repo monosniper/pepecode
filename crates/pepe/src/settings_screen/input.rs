@@ -130,7 +130,7 @@ impl SettingsScreen {
             Some(SettingsSpot::Spot(SettingsPart::File)) => cx.send(ConfigMsg::OpenFile),
             Some(SettingsSpot::Spot(SettingsPart::Head)) => {
                 if clicks > 1 {
-                    self.dialog_offset = (0.0, 0.0);
+                    self.dialog_offset.remove(&(), cx);
                     if let Some(open) = self.open.get_mut(&(), cx) {
                         open.last_drag_point = None;
                     }
@@ -200,11 +200,13 @@ impl SettingsScreen {
         let Some(from) = open.last_drag_point.replace(at) else {
             return;
         };
+        let offset = self.offset();
         let shift = (
-            self.dialog_offset.0 + (at.x - from.x) as f32,
-            self.dialog_offset.1 + (at.y - from.y) as f32,
+            offset.0 + (at.x - from.x) as f32,
+            offset.1 + (at.y - from.y) as f32,
         );
-        self.dialog_offset = SettingsLayout::new(inputs.style, room, shift).shift;
+        let offset = DialogOffset(SettingsLayout::new(inputs.style, room, shift).shift);
+        self.dialog_offset.insert((), offset, cx);
     }
 
     /// Колесо над колонкой раздела: сдвиг с плавной прокруткой до края.

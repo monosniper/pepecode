@@ -18,6 +18,15 @@ pub struct SettingsStateView {
     pub keys_search: String,
 }
 
+/// Сдвиг экрана настроек от места посреди окна; пока его не двигали, вида нет.
+pub struct SettingsOffset;
+
+impl ViewType for SettingsOffset {
+    type Publisher = SinglePublisher<super::SettingsScreen>;
+    type Id = ();
+    type Value = (f32, f32);
+}
+
 /// Открытый экран настроек.
 pub struct SettingsState;
 

@@ -30,7 +30,7 @@ use rows::{
     CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, RowAction, RowEffect, RowInputs, SECTIONS,
     row_effect,
 };
-use view::{SCREEN, SettingsState, SettingsStateView};
+use view::{SCREEN, SettingsOffset, SettingsState, SettingsStateView};
 
 use crate::registry::AreaId;
 use crate::{
@@ -189,6 +189,15 @@ impl ComputeView<SettingsState> for OpenScreen {
     }
 }
 
+/// Сдвиг экрана от места посреди окна.
+struct DialogOffset((f32, f32));
+
+impl ComputeView<SettingsOffset> for DialogOffset {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> (f32, f32) {
+        self.0
+    }
+}
+
 /// Всё окно.
 fn full_window_place(views: &mut TrackingReader) -> PlaceView {
     let window = views.read::<Window>(&());
@@ -220,8 +229,8 @@ struct ScreenInputs<'a> {
 pub struct SettingsScreen {
     open: TrackedMap<OpenScreen>,
     focused_field: TrackedMap<FocusedField>,
-    /// Сдвиг экрана настроек от места посреди окна: помнится между открытиями.
-    dialog_offset: (f32, f32),
+    /// Помнится между открытиями.
+    dialog_offset: TrackedMap<DialogOffset>,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     cards: Option<(String, Vec<Card>)>,
     /// Строки последнего отчёта о подключениях.
@@ -233,9 +242,16 @@ pub struct SettingsScreen {
 views_from_state! { SettingsScreen {
     open: OpenScreen[id: ()] => { Area(SCREEN), Place(PlaceId { area: SCREEN, parent: SCREEN }), SettingsState(id) }
     focused_field: FocusedField[id: ()] => { Area(FIELD_AREA), Place(PlaceId { area: FIELD_AREA, parent: SCREEN }) }
+    dialog_offset: DialogOffset[id: ()] => { SettingsOffset(id) }
 } }
 
 impl SettingsScreen {
+    fn offset(&self) -> (f32, f32) {
+        self.dialog_offset
+            .get(&())
+            .map_or((0.0, 0.0), |offset| offset.0)
+    }
+
     fn screen_inputs<'a>(&self, views: &ViewReader<'a>) -> Option<ScreenInputs<'a>> {
         let tuning = views.read::<CurrentSettings>(&())?;
 
@@ -547,7 +563,7 @@ impl Component for SettingsScreen {
             _ => None,
         });
         let fonts = views.fonts();
-        let place = SettingsLayout::new(style, window(views), self.dialog_offset);
+        let place = SettingsLayout::new(style, window(views), self.offset());
         let mut painter = Painter { out, style, fonts };
         match open.section {
             KEYS => {
@@ -578,7 +594,7 @@ impl Component for SettingsScreen {
     /// и последний отчёт остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = SettingsScreen {
-            dialog_offset: self.dialog_offset,
+            dialog_offset: std::mem::take(&mut self.dialog_offset),
             cards: self.cards.take(),
             report: std::mem::take(&mut self.report),
             ..SettingsScreen::default()
