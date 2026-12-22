@@ -8,8 +8,8 @@
 
 # frame_work.02 прокрутка раскладывает и рисует ряды ниже видимых
 @ texts/grid.rs
--        let last = first + (height + hidden).div_ceil(self.grid.line);
-+        let last = first + (height + hidden).div_ceil(self.grid.line) + 20;
+-        let last = first + (height + hidden_height).div_ceil(self.grid.line);
++        let last = first + (height + hidden_height).div_ceil(self.grid.line) + 20;
 
 # frame_work.03 кадр экрана настроек собирает таблицу клавиш трижды
 @ settings_screen/mod.rs
@@ -20,11 +20,11 @@
 
 # frame_work.04 кадр окошка вопроса считает его раскладку трижды
 @ popup/mod.rs
--        let place = view.layout((style, fonts), window(views));
+-        let layout = view.layout((style, fonts), window(views));
 -        view.with(|dialog| {
 +        view.layout((style, fonts), window(views));
 +        view.layout((style, fonts), window(views));
-+        let place = view.layout((style, fonts), window(views));
++        let layout = view.layout((style, fonts), window(views));
 +        view.with(|dialog| {
 
 # frame_work.05 номера строк раскладываются заново от ширины текста

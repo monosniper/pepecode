@@ -1,4 +1,5 @@
-//! Места вида и предпросмотра вместо текста, слой открытия, место под указателем.
+//! Места, которые тексты отдают показу файла и предпросмотру, слой открытия и символ под
+//! указателем.
 
 use std::path::{Path, PathBuf};
 
@@ -22,13 +23,13 @@ use crate::{
     preview::view::PreviewPane,
 };
 
-/// Место текста под указателем.
+/// Символ текста под указателем.
 pub(super) struct HoveredCharState(pub(super) (PathBuf, (usize, usize)));
 
-/// Слой клавиш, пока файл открывается.
+/// Слой, который принимает клавиши, пока файл открывается.
 pub(super) struct OpeningLayer;
 
-/// Вид вкладки не текста стоит на месте текста.
+/// Место для показа файла, который открыт не как текст: оно совпадает с местом текста.
 pub(super) struct ViewerPlace;
 
 impl ComputeView<Place> for ViewerPlace {
@@ -39,33 +40,35 @@ impl ComputeView<Place> for ViewerPlace {
     }
 }
 
-/// Предпросмотр справа от текста: место его даёт текст, пока предпросмотр стоит у него.
+/// Место для предпросмотра справа от текста.
 pub(super) struct PreviewPlace;
 
 impl ComputeView<Place> for PreviewPlace {
-    /// Место предпросмотра с его границей: от заголовка окна до строки статуса, у Markdown - ещё
-    /// половина зазора над текстом.
+    /// Место предпросмотра вместе с его границей: по высоте - от заголовка окна до строки статуса,
+    /// у Markdown слева добавлена половина зазора между панелями. Пока предпросмотр показывает
+    /// другой файл, место пустое.
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
-        let aside = views.read::<PreviewPane>(&()).cloned().flatten();
+        let preview_pane = views.read::<PreviewPane>(&()).cloned().flatten();
         let place = (views.read::<PaneRects>(&()))
-            .and_then(|panes| panes.1)
-            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
+            .and_then(|pane_rects| pane_rects.1)
+            .filter(|_| preview_pane.is_some_and(|preview_pane| preview_pane.path == *path));
         let (Some((area, gap)), Some((_, editor))) = (place, views.place(&EDITOR)) else {
             return PlaceView::default();
         };
         let (rect, editor) = (Rect::from(area), editor.rect);
-        let half = match gap {
+        let half_gap = match gap {
             0 => f64::from(SPACE * views.style().scale.ui) / 2.0,
             _ => 0.0,
         };
-        let width = rect.width + half;
+        let width = rect.width + half_gap;
 
-        Rect::new(rect.x - half, editor.y, width, editor.height).into()
+        Rect::new(rect.x - half_gap, editor.y, width, editor.height).into()
     }
 }
 
 impl Texts {
-    /// Вид вместо текста `path` - у не текста, место предпросмотра - у текста с ним.
+    /// Публикует место для показа файла, который открыт не как текст, или место предпросмотра, если
+    /// он у файла есть.
     pub(super) fn add_places(&mut self, path: &Path, cx: &mut Cx<Self>) {
         if !ContentKind::of(path).edits_text() {
             self.viewer_places.insert(path.to_owned(), ViewerPlace, cx);
@@ -75,36 +78,38 @@ impl Texts {
         }
     }
 
-    /// Текст `path` закрыт или переехал: места вида и предпросмотра у него нет.
+    /// Убирает места показа и предпросмотра: текст `path` закрыт или переехал.
     pub(super) fn remove_places(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         self.viewer_places.remove(path, cx);
         self.preview_places.remove(path, cx);
     }
 
-    /// Клавиши - тексту, а не его предпросмотру; `path` - только у этого текста, иначе у всех.
+    /// Возвращает клавиши от предпросмотра тексту `path`; `None` - всем текстам.
     pub(super) fn focus_text(&mut self, path: Option<&PathBuf>, cx: &mut Cx<Self>) {
-        let aside = |(it, open): (&PathBuf, &OpenText)| {
-            (open.preview_focused && path.is_none_or(|path| path == it)).then(|| it.clone())
+        let preview_path = |(open_path, open_text): (&PathBuf, &OpenText)| {
+            (open_text.preview_focused && path.is_none_or(|path| path == open_path))
+                .then(|| open_path.clone())
         };
-        let paths: Vec<PathBuf> = self.open.iter().filter_map(aside).collect();
+        let paths: Vec<PathBuf> = self.open_texts.iter().filter_map(preview_path).collect();
         for path in paths {
-            if let Some(open) = self.open.get_mut(&path, cx) {
-                open.preview_focused = false;
+            if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
+                open_text.preview_focused = false;
             }
         }
     }
 
-    /// Колесо над текстом `path` или его предпросмотром: прокрутка, с Ctrl - размер кода.
+    /// Колесо над текстом `path` или его предпросмотром прокручивает текст, а с Ctrl меняет размер
+    /// кода.
     pub(super) fn wheel(&mut self, path: &PathBuf, (delta, phase): WheelEvent, cx: &mut Cx<Self>) {
         if cx.views().are_modifiers_held(Gesture::CodeSize.mods()) {
-            let line = cx.style().line() as f64;
-            return Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
+            let line_height = cx.style().line() as f64;
+            return Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line_height)), cx);
         }
-        let place = Self::text_rect(path, cx);
-        let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+        let rect = Self::text_rect(path, cx);
+        let Some((open_text, rect)) = self.open_texts.get_mut(path, cx).zip(rect) else {
             return;
         };
-        open.wheel((delta, phase), place, &cx.views(), cx.now);
+        open_text.wheel((delta, phase), rect, &cx.views(), cx.now);
         self.stop_animations(Some(path), cx);
     }
 }
@@ -124,8 +129,6 @@ pub(super) const OPENING: AreaKey = AreaKey {
 
 impl ComputeView<Area> for OpeningLayer {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
-        let (dismiss, passes) = (false, true);
-
         AreaView {
             key_handling: Some(KeyHandling {
                 context: Context::Opening,
@@ -133,15 +136,15 @@ impl ComputeView<Area> for OpeningLayer {
                 sees_unhandled: false,
             }),
             ..AreaView::without_keys(AreaKind::Overlay {
-                closes_on_outside_click: dismiss,
-                click_through: passes,
+                closes_on_outside_click: false,
+                click_through: true,
             })
         }
     }
 }
 
 impl ComputeView<Place> for OpeningLayer {
-    /// Над редактором; указателя не берёт.
+    /// Слой лежит над редактором, но указатель пропускает.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         let editor = views.place(&EDITOR);
 

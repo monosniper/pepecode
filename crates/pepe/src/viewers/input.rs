@@ -1,4 +1,4 @@
-//! Масштаб, перетаскивание, листание и действия вида.
+//! Ввод просмотрщиков: масштаб, перетаскивание, листание и клавиши.
 
 use std::path::PathBuf;
 
@@ -22,59 +22,60 @@ use crate::{
     widget::list::Rows,
 };
 
-/// Масштаб, перетаскивание, листание.
+/// Масштаб, перетаскивание и листание.
 impl Viewers {
-    /// Масштаб картинки `path` после `op` в её месте.
+    /// Меняет масштаб картинки `path`, как просит `op`.
     fn zoom(&mut self, path: &PathBuf, op: ZoomOp, cx: &mut Cx<Self>) {
         let Some(rect) = content_rect(path, &cx.views()) else {
             return;
         };
         let Some(ViewerTab {
-            content: TabContent::Picture(shot),
+            content: TabContent::Picture(picture_tab),
             ..
         }) = self.tabs.get_mut(path, cx)
         else {
             return;
         };
-        let room = (rect.width as usize, rect.height as usize);
-        shot.zoom = PictureZoom::new(&shot.picture, shot.zoom, room, (0.0, 0.0)).apply(op);
+        let size = (rect.width as usize, rect.height as usize);
+        picture_tab.zoom =
+            PictureZoom::new(&picture_tab.picture, picture_tab.zoom, size, (0.0, 0.0)).apply(op);
     }
 
-    /// Клавиша вида: масштаб картинки, распаковка и листание архива.
-    pub(super) fn act(&mut self, path: &PathBuf, act: KeyAction, cx: &mut Cx<Self>) {
-        let picture = matches!(
-            self.tabs.get(path).map(|sheet| &sheet.content),
+    /// Действие клавиши: масштаб картинки, распаковка архива, листание архива или PDF.
+    pub(super) fn act(&mut self, path: &PathBuf, action: KeyAction, cx: &mut Cx<Self>) {
+        let is_picture = matches!(
+            self.tabs.get(path).map(|tab| &tab.content),
             Some(TabContent::Picture(_))
         );
-        if let Some(op) = zoom_key(act).filter(|_| picture) {
+        if let Some(op) = zoom_key(action).filter(|_| is_picture) {
             return self.zoom(path, op, cx);
         }
-        if act == KeyAction::ArchiveUnpack {
+        if action == KeyAction::ArchiveUnpack {
             return self.unpack(path, cx);
         }
         if let Some(rect) = content_rect(path, &cx.views()) {
             let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
-            let page = (frame.view / frame.line).max(1) as f64;
-            let lines = scroll_lines(Some(act), ARROW, page);
-            if let Some((book, lines)) = self.pdf_tab_mut(path, cx).zip(lines) {
-                book.push(lines, frame, now);
+            let page_lines = (frame.view / frame.line).max(1) as f64;
+            let lines = scroll_lines(Some(action), ARROW, page_lines);
+            if let Some((pdf_tab, lines)) = self.pdf_tab_mut(path, cx).zip(lines) {
+                pdf_tab.scroll_smoothly(lines, frame, now);
                 return self.settle(path, cx);
             }
         }
         let (now, page) = (cx.now, archive_page(path, &cx.views()));
-        let Some(packed) = self.archive_tab_mut(path, cx) else {
+        let Some(archive_tab) = self.archive_tab_mut(path, cx) else {
             return;
         };
-        if let Some(lines) = scroll_lines(Some(act), 1.0, page as f64) {
+        if let Some(lines) = scroll_lines(Some(action), 1.0, page as f64) {
             let rows = Rows::Even {
-                count: packed.count(),
+                count: archive_tab.count(),
                 page,
             };
-            packed.list_scroll.scroll_smoothly(lines, rows, now);
+            archive_tab.list_scroll.scroll_smoothly(lines, rows, now);
         }
     }
 
-    /// Нажатие левой кнопкой на место вида.
+    /// Нажатие левой кнопкой в месте `spot` просмотрщика.
     pub(super) fn press(
         &mut self,
         path: &PathBuf,
@@ -93,8 +94,8 @@ impl Viewers {
                 self.zoom(path, op, cx);
             }
             ViewerSpot::Picture => {
-                if let Some(sheet) = self.tabs.get_mut(path, cx) {
-                    sheet.last_drag_point = Some(at);
+                if let Some(tab) = self.tabs.get_mut(path, cx) {
+                    tab.last_drag_point = Some(at);
                     cx.capture_pointer(PointerCapture::Drag);
                 }
             }
@@ -104,24 +105,23 @@ impl Viewers {
                     return;
                 };
                 let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
-                if let Some(book) = self.pdf_tab_mut(path, cx) {
-                    book.go_to(page, frame, now);
+                if let Some(pdf_tab) = self.pdf_tab_mut(path, cx) {
+                    pdf_tab.go_to(page, frame, now);
                     self.settle(path, cx);
                 }
             }
         }
     }
 
-    /// Перетаскивание картинки: середина идёт за указателем.
-    pub(super) fn pull(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
-        let from =
-            (self.tabs.get_mut(path, cx)).and_then(|sheet| sheet.last_drag_point.replace(at));
+    /// Картинку тянут: она движется вслед за указателем.
+    pub(super) fn drag_to(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
+        let from = (self.tabs.get_mut(path, cx)).and_then(|tab| tab.last_drag_point.replace(at));
         if let Some(from) = from {
             self.zoom(path, ZoomOp::Pan((at.x - from.x, at.y - from.y)), cx);
         }
     }
 
-    /// Колесо: картинка масштабируется вокруг точки `at`, архив листается.
+    /// Колесо меняет масштаб картинки вокруг точки `at`, а архив и PDF листает.
     pub(super) fn wheel(
         &mut self,
         path: &PathBuf,
@@ -133,7 +133,7 @@ impl Viewers {
             return;
         };
         let (now, page) = (cx.now, archive_page(path, &views));
-        match self.tabs.get(path).map(|sheet| &sheet.content) {
+        match self.tabs.get(path).map(|tab| &tab.content) {
             Some(TabContent::Picture(_)) => {
                 use pepe_lib::editor::scroll::WheelInput::{Fingers, Notch};
                 if let Notch(lines) | Fingers(lines) = wheel_of(wheel.0, wheel.1, line) {
@@ -142,18 +142,18 @@ impl Viewers {
                 }
             }
             Some(TabContent::Archive(_)) => {
-                if let Some(packed) = self.archive_tab_mut(path, cx) {
+                if let Some(archive_tab) = self.archive_tab_mut(path, cx) {
                     let rows = Rows::Even {
-                        count: packed.count(),
+                        count: archive_tab.count(),
                         page,
                     };
-                    packed.list_scroll.wheel(wheel, line, rows, now);
+                    archive_tab.list_scroll.wheel(wheel, line, rows, now);
                 }
             }
             Some(TabContent::Pdf(Some(_))) => {
                 let frame = frame_in(rect, &views);
-                if let Some(book) = self.pdf_tab_mut(path, cx) {
-                    book.wheel((at.x - rect.x, wheel), (frame, line), now);
+                if let Some(pdf_tab) = self.pdf_tab_mut(path, cx) {
+                    pdf_tab.wheel((at.x - rect.x, wheel), (frame, line), now);
                     self.settle(path, cx);
                 }
             }

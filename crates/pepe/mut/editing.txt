@@ -26,8 +26,8 @@
 
 # editing.11.05 перенос не идёт за шириной места
 @ texts/open.rs
--        if self.editor.wrap_width() != room.wrap {
-+        if (self.editor.wrap_width() > 0) != (room.wrap > 0) {
+-        if self.editor.wrap_width() != visible_size.wrap_width {
++        if (self.editor.wrap_width() > 0) != (visible_size.wrap_width > 0) {
 
 # editing.11.06 смена кодировки - правка текста
 @ texts/mod.rs
@@ -43,14 +43,14 @@
 @ texts/clip.rs
              return cx.refuse(UiText::CutNotEditable);
          }
-+        if !self.pasting.is_empty() {
++        if !self.pending_pastes.is_empty() {
 +            return cx.refuse(UiText::ClipboardBusy);
 +        }
 
 # editing.11.08 вторая вставка не знает места после первой
 @ texts/clip.rs
--            same.for_each(|next| *next = after.clone());
-+            same.for_each(|_| _ = after.clone());
+-            same_requests.for_each(|pending_target| *pending_target = new_target.clone());
++            same_requests.for_each(|_| _ = new_target.clone());
 
 # editing.11.09 вставка ложится, куда бы курсор ни ушёл
 @ texts/clip.rs
@@ -59,18 +59,17 @@
 
 # editing.11.10 вставка ложится в текст под вопросом
 @ texts/clip.rs
--        if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
-+        if here.as_ref() != Some(&spot)  {
+-        if current_target.as_ref() != Some(&requested_target) || Self::is_read_only(path, cx) {
++        if current_target.as_ref() != Some(&requested_target)  {
 
 # editing.11.11 вставка ложится в текст, с которого ушёл фокус
 @ texts/clip.rs
--        let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
-+        let here = caret_target(&cx.views());
+-            .filter(|target| target.path == path)
 
 # editing.11.12 вырезание под вопросом кладёт в буфер
 @ texts/clip.rs
--        if cut && Self::is_read_only(path, cx) {
-+        if cut && false && Self::is_read_only(path, cx) {
+-        if is_cut && Self::is_read_only(path, cx) {
++        if is_cut && false && Self::is_read_only(path, cx) {
 
 # editing.11.13 вставка под вопросом отказывает поздно
 @ texts/clip.rs
@@ -79,23 +78,23 @@
 
 # editing.11.14 скопированная строка не выделяется
 @ texts/clip.rs
--            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
-+            (false, true) if lone && line == usize::MAX => {
+-            (false, true) if is_single_caret && cx.read::<SettingsState>(&()).is_none() => {
++            (false, true) if is_single_caret && line == usize::MAX => {
 
 # editing.11.15 строки нескольких курсоров после копии сводятся к одному
 @ texts/clip.rs
--            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
+-            (false, true) if is_single_caret && cx.read::<SettingsState>(&()).is_none() => {
 +            (false, true) if  cx.read::<SettingsState>(&()).is_none() => {
 
 # editing.11.16 строка вставляется поверх выделенного целиком
 @ texts/clip.rs
--        let command = match spot.selection.is_none() && lines {
-+        let command = match  lines {
+-        let command = match requested_target.selection.is_none() && is_whole_lines {
++        let command = match  is_whole_lines {
 
 # editing.11.17 перенос переключается у всех
 @ texts/edit.rs
--            open.wraps = Some(!open.wrapped(&cx.views()));
-+            open.wraps = Some(true);
+-            open_text.wraps = Some(!open_text.is_wrapped(&cx.views()));
++            open_text.wraps = Some(true);
 
 # editing.11.18 перенос закрытого забыт
 @ texts/files.rs
@@ -108,8 +107,8 @@
 
 # editing.11.20 настройка важнее своего переключения
 @ texts/open.rs
--        self.wraps.unwrap_or_else(usual)
-+        self.wraps.unwrap_or_default() || usual()
+-        self.wraps.unwrap_or_else(is_wrapped_by_setting)
++        self.wraps.unwrap_or_default() || is_wrapped_by_setting()
 
 # editing.11.21 смена переноса не публикуется
 @ texts/view.rs
@@ -117,29 +116,31 @@
 
 # editing.11.22 меню уводит курсор и при выделенном
 @ texts/pointer.rs
--        if !selected && !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
-+        if !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
+-        if !has_selection && !open_text.has_multiple_carets() && spot != HitSpot::EditorMargin {
++        if !open_text.has_multiple_carets() && spot != HitSpot::EditorMargin {
 
 # editing.11.23 меню сводит курсоры
 @ texts/pointer.rs
--        if !selected && !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
-+        if !selected &&  spot != HitSpot::EditorMargin {
+-        if !has_selection && !open_text.has_multiple_carets() && spot != HitSpot::EditorMargin {
++        if !has_selection &&  spot != HitSpot::EditorMargin {
 
 # editing.11.24 меню под вопросом о диске
 = нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает
 @ texts/pointer.rs
--        if !open.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
-+        if !open.editor().buffer().is_supported()  {
+-        if !open_text.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
++        if !open_text.editor().buffer().is_supported()  {
 
 # editing.11.25 меню у нетекста
 @ texts/pointer.rs
--        if !open.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
+-        if !open_text.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
 +        if  Self::is_read_only(path, cx) {
 
 # editing.11.26 меню не знает о включённом переносе
 @ texts/pointer.rs
--        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
-+        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap).filter(|_| false);
+-        let wrap_action = open_text
+-            .is_wrapped(&cx.views())
+-            .then_some(KeyAction::ViewWrap);
++        let wrap_action = open_text.is_wrapped(&cx.views()).then_some(KeyAction::ViewWrap).filter(|_| false);
 
 # editing.11.27 переход к видимой строке стоит на месте
 @ texts/edit.rs
@@ -149,11 +150,11 @@
 # editing.11.28 шаг поиска всегда ставит строку в середину
 @ texts/edit.rs
 -                false => ScrollMode::JumpTo { center },
-+                false => ScrollMode::JumpTo { center: center || !peek },
++                false => ScrollMode::JumpTo { center: center || !for_preview },
 
 # editing.11.29 место скрытого текста забыто
 @ texts/open.rs
--                self.pending_scroll = Some(follow)
+-                self.pending_scroll = Some(scroll_mode)
 +                self.pending_scroll = Some(ScrollMode::Reveal)
 
 # editing.11.30 колонки сервера приняты за символы
@@ -180,12 +181,14 @@
 @ texts/mod.rs
              wraps: std::mem::take(&mut self.wraps),
 -            root: self.root.take(),
-+pasting: std::mem::take(&mut self.pasting),root: self.root.take(),
++pending_pastes: std::mem::take(&mut self.pending_pastes),root: self.root.take(),
 
 # editing.11.35 правая кнопка над значком меню не открывает
 @ texts/pointer.rs
--        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
+-        let wrap_action = open_text
+-            .is_wrapped(&cx.views())
+-            .then_some(KeyAction::ViewWrap);
 +        if spot != HitSpot::Text {
 +            return;
 +        }
-+        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
++        let wrap_action = open_text.is_wrapped(&cx.views()).then_some(KeyAction::ViewWrap);

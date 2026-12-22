@@ -8,7 +8,7 @@
 
 # completion.10.02 список не двигается с плавной прокруткой
 @ popup/view.rs
--            Some(PositionOnScreen::Visible(at, slide)) => (at, slide),
+-            Some(PositionOnScreen::Visible(at, animation)) => (at, animation),
 +            Some(PositionOnScreen::Visible(at, _)) => (at, MoveAnimationXY::default()),
 
 # completion.10.03 поздний ответ о прежнем тексте показан

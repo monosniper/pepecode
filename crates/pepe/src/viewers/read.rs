@@ -1,4 +1,5 @@
-//! Чтение вида файла: картинка, кадр видео, архив, PDF; переименование и забытые вкладки.
+//! Чтение файлов для просмотрщиков: картинка, кадр видео, архив, PDF. Здесь же вкладки следуют за
+//! переименованными и закрытыми файлами.
 
 use super::msg::{AfterInstall, ViewersMsg};
 use super::pdf::{PdfTab, frame_in};
@@ -32,13 +33,13 @@ use std::{
     sync::Arc,
 };
 
-/// Чтение вида.
+/// Чтение содержимого.
 impl Viewers {
-    /// Вид файла `path` текста `text` читается: картинка и архив - с нуля, у видео до кадра на
-    /// месте надпись о ходе. Перечитываемая картинка стоит, пока не придёт новая.
+    /// Читает файл `path` открытого текста `opened`. Старая картинка, кадр или PDF остаётся во
+    /// вкладке, пока не прочитается новое содержимое, а архив читается с пустого списка.
     fn read(&mut self, path: &Path, (opened, disk): (u64, Option<FileStamp>), cx: &mut Cx<Self>) {
         let kind = ContentKind::of(path);
-        let shows = match kind {
+        let content = match kind {
             ContentKind::Picture => TabContent::Reading,
             ContentKind::Video => TabContent::Frame(None),
             ContentKind::Archive(format) => TabContent::Archive(ArchiveTab {
@@ -51,32 +52,32 @@ impl Viewers {
             ContentKind::Pdf => TabContent::Pdf(None),
             ContentKind::Text => return,
         };
-        let keeps = matches!(
+        let keeps_content = matches!(
             kind,
             ContentKind::Picture | ContentKind::Video | ContentKind::Pdf
         );
         match self.tabs.get_mut(&path.to_owned(), cx) {
-            Some(sheet) => {
-                sheet.disk = disk;
-                if !keeps {
-                    sheet.content = shows;
+            Some(tab) => {
+                tab.disk = disk;
+                if !keeps_content {
+                    tab.content = content;
                 }
             }
             None => {
-                let pan = None;
-                let sheet = ViewerTab {
+                let last_drag_point = None;
+                let tab = ViewerTab {
                     opened,
                     disk,
-                    content: shows,
-                    last_drag_point: pan,
+                    content,
+                    last_drag_point,
                 };
-                self.tabs.insert(path.to_owned(), sheet, cx);
+                self.tabs.insert(path.to_owned(), tab, cx);
             }
         }
-        let (owned, slot) = (path.to_owned(), read_slot(path));
+        let (file_path, slot) = (path.to_owned(), read_slot(path));
         match kind {
             ContentKind::Picture => {
-                let query = Query::new(WorkQueue::Reads, move |system| system.picture(&owned));
+                let query = Query::new(WorkQueue::Reads, move |system| system.picture(&file_path));
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::Decoded {
                     path: path.clone(),
@@ -84,8 +85,9 @@ impl Viewers {
                 });
             }
             ContentKind::Video => {
-                let query =
-                    Query::new(WorkQueue::Reads, move |system| system.video_preview(&owned));
+                let query = Query::new(WorkQueue::Reads, move |system| {
+                    system.video_preview(&file_path)
+                });
                 let query = query
                     .in_slot(slot)
                     .indicator(WorkIndicator::ReadingVideoFrame);
@@ -97,7 +99,7 @@ impl Viewers {
             }
             ContentKind::Archive(format) => {
                 let query = Query::new(WorkQueue::Reads, move |system| {
-                    system.archive(&owned, format)
+                    system.archive(&file_path, format)
                 });
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::Listed {
@@ -106,7 +108,7 @@ impl Viewers {
                 });
             }
             ContentKind::Pdf => {
-                let query = Query::new(WorkQueue::Reads, move |system| system.pdf(&owned));
+                let query = Query::new(WorkQueue::Reads, move |system| system.pdf(&file_path));
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::PdfParsed {
                     path: path.clone(),
@@ -117,173 +119,176 @@ impl Viewers {
         }
     }
 
-    /// Текст `path` сменился, появился или исчез: вид встаёт, перечитывается со сменой файла
-    /// на диске, следует за переименованным, уходит с закрытым.
-    pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    /// Приводит вкладку к тексту `path`: заводит её, перечитывает, если файл на диске сменился,
+    /// убирает, если текст закрыт, а если он переименован - переносит под новое имя.
+    pub(super) fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let views = cx.views();
         let text = views.read::<Text>(path);
-        let viewed = text.filter(|_| ContentKind::of(path) != ContentKind::Text);
-        let Some(text) = viewed else {
-            // Тот же текст под другим именем - переедет туда, когда о нём скажут; если уже
-            // переехал - его вид на месте.
-            let moved = self
+        let shown_text = text.filter(|_| ContentKind::of(path) != ContentKind::Text);
+        let Some(text) = shown_text else {
+            // Возможно, текст не закрыт, а переименован. Если вкладка уже перенесена под новое имя,
+            // `rename` уберёт эту.
+            let new_path = self
                 .tabs
                 .get(path)
-                .and_then(|sheet| renamed(sheet.opened, &views));
-            if let Some(to) = moved {
-                return self.moved(path, to, cx);
+                .and_then(|tab| find_renamed(tab.opened, &views));
+            if let Some(to) = new_path {
+                return self.rename(path, to, cx);
             }
             self.forget(path, cx);
             return;
         };
-        let stamp = (text.opened, text.disk);
-        if let Some(sheet) = self.tabs.get(path) {
-            if sheet.disk != text.disk {
-                self.read(path, stamp, cx);
+        let read_params = (text.opened, text.disk);
+        if let Some(tab) = self.tabs.get(path) {
+            if tab.disk != text.disk {
+                self.read(path, read_params, cx);
             }
             return;
         }
-        let from = self.tabs.iter().find(|(from, sheet)| {
-            sheet.opened == text.opened && views.read::<Text>(*from).is_none()
-        });
+        let from = self
+            .tabs
+            .iter()
+            .find(|(from, tab)| tab.opened == text.opened && views.read::<Text>(*from).is_none());
         match from.map(|(from, _)| from.clone()) {
-            Some(from) => self.moved(&from, path.clone(), cx),
-            None => self.read(path, stamp, cx),
+            Some(from) => self.rename(&from, path.clone(), cx),
+            None => self.read(path, read_params, cx),
         }
     }
 
-    /// Вид `from` следует за текстом под имя `to` с масштабом и местом; другой вид файла - читается
-    /// заново.
-    fn moved(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
-        let text = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
+    /// Переносит вкладку `from` под имя `to`, сохраняя масштаб и прокрутку. Если по новому имени
+    /// это содержимое другого вида, оно читается заново.
+    fn rename(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
+        let read_params = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
         if self.tabs.get(&to).is_some() || ContentKind::of(from) != ContentKind::of(&to) {
             self.forget(from, cx);
-            if let Some(stamp) = text.filter(|_| self.tabs.get(&to).is_none()) {
-                self.read(&to, stamp, cx);
+            if let Some(params) = read_params.filter(|_| self.tabs.get(&to).is_none()) {
+                self.read(&to, params, cx);
             }
             return;
         }
         cx.cancel(read_slot(from));
-        if let Some(book) = self.pdf_tab_mut(from, cx) {
-            book.forget_requests(from, cx);
+        if let Some(pdf_tab) = self.pdf_tab_mut(from, cx) {
+            pdf_tab.forget_requests(from, cx);
         }
-        let Some(sheet) = self.tabs.rename(from, to.clone(), cx) else {
+        let Some(tab) = self.tabs.rename(from, to.clone(), cx) else {
             return;
         };
-        // Ответы идут по прежнему имени: недочитанное читается под новым.
-        let loading = match &mut sheet.content {
+        // Ответы придут под прежним именем и пропадут, поэтому недочитанное читается заново под
+        // новым.
+        let is_loading = match &mut tab.content {
             TabContent::Reading | TabContent::Frame(None) | TabContent::Pdf(None) => true,
-            TabContent::Archive(packed) => {
-                packed.unpacking = false;
-                packed.listing.is_none()
+            TabContent::Archive(archive_tab) => {
+                archive_tab.unpacking = false;
+                archive_tab.listing.is_none()
             }
             _ => false,
         };
-        match text {
-            Some(stamp) if loading => self.read(&to, stamp, cx),
-            Some((_, disk)) => sheet.disk = disk,
+        match read_params {
+            Some(params) if is_loading => self.read(&to, params, cx),
+            Some((_, disk)) => tab.disk = disk,
             None => {}
         }
         self.settle(&to, cx);
     }
 
-    /// Вид закрытой вкладки забыт, его чтение отменено.
+    /// Убирает вкладку закрытого текста и отменяет её чтение.
     fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if self.tabs.remove(path, cx).is_some() {
             cx.cancel(read_slot(path));
         }
     }
 
-    /// Картинка прочитана; вида нет - отброшена.
+    /// Картинка прочитана. Если вкладку уже закрыли, она отбрасывается.
     pub(super) fn decoded(
         &mut self,
         path: &PathBuf,
         answer: Answer<Result<Picture, String>>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(sheet) = self.tabs.get_mut(path, cx) else {
+        let Some(tab) = self.tabs.get_mut(path, cx) else {
             return;
         };
         match read_result(path, answer) {
             Ok(picture) => {
-                sheet.content = TabContent::Picture(PictureTab::new(picture, None, cx.now))
+                tab.content = TabContent::Picture(PictureTab::new(picture, None, cx.now))
             }
             Err(error) => {
-                sheet.content = TabContent::Broken(error.clone());
+                tab.content = TabContent::Broken(error.clone());
                 cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
             }
         }
     }
 
-    /// Кадр видео пришёл; отказ - в строку статуса и вопрос о недостающей программе.
-    pub(super) fn framed(
+    /// Прочитан кадр видео. Об ошибке говорит строка статуса, и задаётся вопрос о недостающей
+    /// программе.
+    pub(super) fn video_frame_ready(
         &mut self,
         path: &PathBuf,
         answer: Answer<Result<(Picture, String), String>>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(sheet) = self.tabs.get_mut(path, cx) else {
+        let Some(tab) = self.tabs.get_mut(path, cx) else {
             return;
         };
         let error = match read_result(path, answer) {
             Ok((frame, info)) => {
-                sheet.content = TabContent::Picture(PictureTab::new(frame, Some(info), cx.now));
+                tab.content = TabContent::Picture(PictureTab::new(frame, Some(info), cx.now));
                 return;
             }
             Err(error) => error,
         };
-        sheet.content = TabContent::Frame(Some(error.clone()));
+        tab.content = TabContent::Frame(Some(error.clone()));
         cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
         let programs = vec!["ffprobe", "ffmpeg"];
         self.ask_for_program(path, (programs, Purpose::Video), AfterInstall::Reread, cx);
     }
 
-    /// Список архива пришёл; не прочитан без нужной программы - вопрос о ней.
+    /// Прочитан список архива. Если для этого не хватило программы, задаётся вопрос о ней.
     pub(super) fn listed(
         &mut self,
         path: &PathBuf,
         answer: Answer<(Result<ArchiveContents, String>, String)>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(packed) = self.archive_tab_mut(path, cx) else {
+        let Some(archive_tab) = self.archive_tab_mut(path, cx) else {
             return;
         };
         let (listing, target) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
             Answer::Failed => (Err(failed(path)), String::new()),
         };
-        let failed = listing.is_err();
-        packed.listing = Some(listing.map(Arc::new));
-        packed.target = Some(target).filter(|name| !name.is_empty());
-        let program = archive::program(path, packed.format).filter(|_| failed);
+        let is_failed = listing.is_err();
+        archive_tab.listing = Some(listing.map(Arc::new));
+        archive_tab.target = Some(target).filter(|name| !name.is_empty());
+        let program = archive::program(path, archive_tab.format).filter(|_| is_failed);
         if let Some((program, extension)) = program {
             let purpose = Purpose::Archive(extension);
             self.ask_for_program(path, (vec![program], purpose), AfterInstall::Reread, cx);
         }
     }
 
-    /// PDF разобран: встаёт с начала; отказ - надпись и строка статуса.
-    pub(super) fn opened(
+    /// PDF разобран и показывается с начала. Об ошибке говорят надпись во вкладке и строка статуса.
+    pub(super) fn pdf_parsed(
         &mut self,
         path: &PathBuf,
         answer: Answer<msg::ParsedPdf>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(sheet) = self.tabs.get_mut(path, cx) else {
+        let Some(tab) = self.tabs.get_mut(path, cx) else {
             return;
         };
-        match pdf::opened(path, answer) {
-            Ok(book) => sheet.content = TabContent::Pdf(Some(Box::new(book))),
+        match pdf::parse_result(path, answer) {
+            Ok(pdf_tab) => tab.content = TabContent::Pdf(Some(Box::new(pdf_tab))),
             Err(error) => {
-                sheet.content = TabContent::Broken(error.clone());
+                tab.content = TabContent::Broken(error.clone());
                 cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
             }
         }
         self.settle(path, cx);
     }
 
-    /// Страница или миниатюра нарисована; вида нет - отброшена.
-    pub(super) fn paged(
+    /// Нарисована страница или миниатюра. Если вкладку уже закрыли, картинка отбрасывается.
+    pub(super) fn page_ready(
         &mut self,
         path: &PathBuf,
         (document, job): (&pepe_lib::viewers::pdf::Document, msg::PageRequest),
@@ -294,37 +299,37 @@ impl Viewers {
             Answer::Fresh(picture) | Answer::Cached(picture) => picture,
             Answer::Failed => None,
         };
-        if let Some((book, picture)) = self.pdf_tab_mut(path, cx).zip(picture) {
-            book.paged(document, job, picture);
+        if let Some((pdf_tab, picture)) = self.pdf_tab_mut(path, cx).zip(picture) {
+            pdf_tab.page_ready(document, job, picture);
         }
     }
 
     pub(super) fn pdf_tab_mut(&mut self, path: &PathBuf, cx: &mut Cx<Self>) -> Option<&mut PdfTab> {
-        let shows = &self.tabs.get(path)?.content;
-        if !matches!(shows, TabContent::Pdf(Some(_))) {
+        let content = &self.tabs.get(path)?.content;
+        if !matches!(content, TabContent::Pdf(Some(_))) {
             return None;
         }
         match &mut self.tabs.get_mut(path, cx)?.content {
-            TabContent::Pdf(Some(book)) => Some(book),
+            TabContent::Pdf(Some(pdf_tab)) => Some(pdf_tab),
             _ => None,
         }
     }
 
-    /// PDF файла `path` на экране: страница посередине, прокрутка полосы миниатюр, просьбы
-    /// видимого.
+    /// Обновляет PDF файла `path`, если он на экране: страницу в середине, прокрутку миниатюр и
+    /// список страниц, которые нужно нарисовать.
     pub(super) fn settle(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let frame = content_rect(path, &cx.views()).map(|rect| frame_in(rect, &cx.views()));
-        if let Some((book, frame)) =
+        if let Some((pdf_tab, frame)) =
             frame.and_then(|frame| Some((self.pdf_tab_mut(path, cx)?, frame)))
         {
-            book.settle(path, frame, cx);
+            pdf_tab.settle(path, frame, cx);
         }
     }
 
-    /// Открытые PDF.
+    /// Пути открытых PDF.
     pub(super) fn pdf_tabs(&self) -> Vec<PathBuf> {
         (self.tabs.iter())
-            .filter(|(_, sheet)| matches!(sheet.content, TabContent::Pdf(Some(_))))
+            .filter(|(_, tab)| matches!(tab.content, TabContent::Pdf(Some(_))))
             .map(|(path, _)| path.clone())
             .collect()
     }
@@ -335,12 +340,13 @@ impl Viewers {
         cx: &mut Cx<Self>,
     ) -> Option<&mut ArchiveTab> {
         match &mut self.tabs.get_mut(path, cx)?.content {
-            TabContent::Archive(packed) => Some(packed),
+            TabContent::Archive(archive_tab) => Some(archive_tab),
             _ => None,
         }
     }
 
-    /// Вопрос `Requirements` о первой недостающей из программ для `purpose`; ответ - `retry`.
+    /// Спрашивает о первой из программ `programs`, которой не хватает для `purpose`. `retry` - что
+    /// сделать, когда она будет.
     pub(super) fn ask_for_program(
         &mut self,
         path: &Path,
@@ -360,9 +366,9 @@ impl Viewers {
         });
     }
 
-    /// Программа есть или поставлена: распаковка начинается; вид перечитывается после
-    /// установки.
-    pub(super) fn needed(
+    /// Программа найдена или установлена: распаковка начинается сразу, а файл перечитывается только
+    /// после установки.
+    pub(super) fn requirement_answered(
         &mut self,
         path: &PathBuf,
         retry: AfterInstall,
@@ -378,8 +384,8 @@ impl Viewers {
                     .read::<Text>(path)
                     .filter(|_| self.tabs.get(path).is_some());
                 if let Some(text) = text {
-                    let stamp = (text.opened, text.disk);
-                    self.read(path, stamp, cx);
+                    let read_params = (text.opened, text.disk);
+                    self.read(path, read_params, cx);
                 }
             }
             _ => {}
@@ -387,8 +393,8 @@ impl Viewers {
     }
 }
 
-/// Тот же текст `opened` под другим именем.
-fn renamed(opened: u64, views: &ViewReader) -> Option<PathBuf> {
+/// Путь, под которым сейчас открыт текст с номером открытия `opened`.
+fn find_renamed(opened: u64, views: &ViewReader) -> Option<PathBuf> {
     let mut texts = views.ids::<Text>();
 
     texts

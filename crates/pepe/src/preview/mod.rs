@@ -1,6 +1,6 @@
-//! Предпросмотр справа от показанного текста: Markdown, таблица CSV, SVG. Разбор - работой по
-//! последней ревизии показанного, по одному сразу; выделение мышью и его копия, ссылки, масштаб
-//! SVG, доля места под предпросмотром.
+//! Предпросмотр справа от показанного текста: Markdown, таблица CSV, SVG. Разбирается последняя
+//! ревизия показанного текста, и одновременно идёт только один разбор. Текст предпросмотра можно
+//! выделить мышью и скопировать, по ссылкам - перейти, у SVG - менять масштаб, а границу - двигать.
 
 pub mod msg;
 mod paint;
@@ -55,16 +55,18 @@ struct Selection {
     path: PathBuf,
     from: MarkdownPosition,
     to: MarkdownPosition,
-    dragging: bool,
-    /// Адрес ссылки под нажатием: отпускание без перетаскивания открывает её.
+    is_dragging: bool,
+    /// Адрес ссылки, на которой нажали. Если отпустить кнопку, не сдвинув указатель, ссылка
+    /// откроется.
     link: Option<String>,
 }
 
-/// Общее: включён ли, доля места, идёт ли разбор, картинки разбора, выделение.
+/// Общее для всех предпросмотров. `images` - картинки последнего разбора: следующий возьмёт их
+/// готовыми.
 struct PreviewData {
-    enabled: bool,
+    is_enabled: bool,
     share: f32,
-    parsing: bool,
+    is_parsing: bool,
     images: Images,
     selection: Option<Selection>,
 }
@@ -72,17 +74,18 @@ struct PreviewData {
 impl Default for PreviewData {
     fn default() -> Self {
         PreviewData {
-            enabled: true,
+            is_enabled: true,
             share: DEFAULT_SHARE,
-            parsing: false,
+            is_parsing: false,
             images: Images::default(),
             selection: None,
         }
     }
 }
 
-/// Предпросмотр открытого текста: готовое и его ревизия, спрошенная ревизия, масштаб SVG,
-/// перетаскивание SVG.
+/// Предпросмотр одного открытого текста: `parsed` - содержимое, разобранное из ревизии `revision`,
+/// а `requested_revision` - последняя ревизия, отданная на разбор. `last_drag_point` есть, пока
+/// тянут SVG.
 #[derive(Debug, Default)]
 struct TextPreview {
     parsed: Option<PreviewContent>,
@@ -121,7 +124,7 @@ fn has_preview(path: &std::path::Path, views: &ViewReader) -> bool {
         && views.read::<Text>(&path.to_path_buf()).is_some()
 }
 
-/// Показанный текст активной панели с предпросмотром.
+/// Файл активной панели, если у него есть предпросмотр.
 fn active_preview_path(views: &ViewReader) -> Option<PathBuf> {
     let path = views.read::<ShownFiles>(&())?.active()?;
 
@@ -130,21 +133,26 @@ fn active_preview_path(views: &ViewReader) -> Option<PathBuf> {
 
 impl ComputeView<PreviewPane> for PreviewData {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<PreviewPaneView> {
-        let grepping = views
+        let is_grep_open = views
             .read::<Prompt>(&())
             .is_some_and(|it| it.kind == SearchKind::Grep);
         let path = views.read::<ShownFiles>(&())?.active()?.clone();
-        // Текст читается только у файла с предпросмотром: правка прочих вид не пересчитывает.
-        let has = preview::has(&path) && ContentKind::of(&path).edits_text();
-        if !has || !self.enabled || grepping || views.read::<Text>(&path).is_none() {
+        // Текст читается только у файла с предпросмотром: тогда правка остальных не пересчитывает
+        // вид.
+        let supports_preview = preview::has(&path) && ContentKind::of(&path).edits_text();
+        if !supports_preview
+            || !self.is_enabled
+            || is_grep_open
+            || views.read::<Text>(&path).is_none()
+        {
             return None;
         }
-        let apart = preview::is_table(&path);
+        let is_separate_pane = preview::is_table(&path);
 
         Some(PreviewPaneView {
             path,
             share: self.share,
-            is_separate_pane: apart,
+            is_separate_pane,
         })
     }
 }
@@ -155,9 +163,9 @@ impl ComputeView<PreviewSelection> for PreviewData {
         (): &(),
         _: &mut TrackingReader,
     ) -> Option<(PathBuf, MarkdownPosition, MarkdownPosition)> {
-        let chosen = self.selection.as_ref()?;
+        let selection = self.selection.as_ref()?;
 
-        Some((chosen.path.clone(), chosen.from, chosen.to))
+        Some((selection.path.clone(), selection.from, selection.to))
     }
 }
 
@@ -172,8 +180,8 @@ impl ComputeView<PreviewState> for TextPreview {
 
 impl ComputeView<Area> for TextPreview {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
-        // Клавиши - у Markdown: щелчок в нём - выделение, Ctrl+C - его копия.
-        let keys =
+        // Клавиши принимает только Markdown: в нём можно выделить текст и скопировать его.
+        let key_handling =
             matches!(self.parsed, Some(PreviewContent::Markdown(_))).then_some(KeyHandling {
                 context: Context::Viewer,
                 accepts_text: false,
@@ -181,16 +189,16 @@ impl ComputeView<Area> for TextPreview {
             });
 
         AreaView {
-            key_handling: keys,
+            key_handling,
             actions: ACTS,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-/// Разбор.
+/// Разбор текста.
 impl Preview {
-    /// Текст `path` появился, сменился или закрылся: предпросмотр встаёт или уходит.
+    /// Заводит предпросмотр текста `path`, если он ему нужен, или убирает его.
     fn update_text_preview(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if has_preview(path, &cx.views()) {
             if self.text_previews.get(path).is_none() {
@@ -200,45 +208,45 @@ impl Preview {
             return;
         }
         self.text_previews.remove(path, cx);
-        let board = self.state.get(&()).expect("одна доска");
-        if board.selection.as_ref().is_some_and(|it| it.path == *path) {
+        let state = self.state.get(&()).expect("одна доска");
+        if state.selection.as_ref().is_some_and(|it| it.path == *path) {
             self.state.get_mut(&(), cx).expect("одна доска").selection = None;
         }
     }
 
-    /// Предпросмотр показанного текста: ревизия ещё не спрошена - разбор работой (идёт разбор
-    /// другого - по его ответу), крупный файл - надпись вместо разбора.
+    /// Отдаёт на разбор показанный текст, если его ревизия ещё не спрошена. Если уже идёт разбор,
+    /// просьба повторится после ответа. Вместо слишком большого файла показывается надпись.
     fn request_parse(&mut self, cx: &mut Cx<Self>) {
-        let board = self.state.get(&()).expect("одна доска");
+        let state = self.state.get(&()).expect("одна доска");
         let views = cx.views();
-        let Some(path) = active_preview_path(&views).filter(|_| board.enabled) else {
+        let Some(path) = active_preview_path(&views).filter(|_| state.is_enabled) else {
             return;
         };
         let Some(snapshot) = views.read::<Text>(&path).map(|text| text.snapshot.clone()) else {
             return;
         };
         let revision = snapshot.revision();
-        let parsing = board.parsing;
-        let images = board.images.clone();
-        let Some(shot) = self.text_previews.get(&path) else {
+        let is_parsing = state.is_parsing;
+        let images = state.images.clone();
+        let Some(text_preview) = self.text_previews.get(&path) else {
             return;
         };
-        if shot.requested_revision == Some(revision) || parsing {
+        if text_preview.requested_revision == Some(revision) || is_parsing {
             return;
         }
-        let shot = self
+        let text_preview = self
             .text_previews
             .get_mut(&path, cx)
             .expect("предпросмотр есть");
-        shot.requested_revision = Some(revision);
+        text_preview.requested_revision = Some(revision);
         if snapshot.len_bytes() > MAX_PREVIEW_SIZE {
-            (shot.parsed, shot.revision) = (Some(too_large()), Some(revision));
+            (text_preview.parsed, text_preview.revision) = (Some(too_large()), Some(revision));
             return;
         }
-        self.state.get_mut(&(), cx).expect("одна доска").parsing = true;
-        let owned = path.clone();
+        self.state.get_mut(&(), cx).expect("одна доска").is_parsing = true;
+        let file_path = path.clone();
         let query = Query::new(WorkQueue::Highlight, move |system| {
-            system.preview(&owned, &snapshot.text(), images)
+            system.preview(&file_path, &snapshot.text(), images)
         });
         let query = query.in_slot(RequestSlot::new("preview"));
         cx.query(query, move |answer| PreviewMsg::Parsed {
@@ -248,80 +256,81 @@ impl Preview {
         });
     }
 
-    /// Разобран текст номер `revision` файла `path`: текста нет или ревизия не последняя
-    /// спрошенная - отброшен; дальше - разбор показанного, если он новее.
+    /// Разобран текст файла `path` ревизии `revision`. Если с тех пор спросили о другой ревизии или
+    /// предпросмотра уже нет, содержимое отбрасывается. Затем разбирается показанный текст, если он
+    /// успел смениться.
     fn parsed(
         &mut self,
         (path, revision): (PathBuf, u64),
         answer: Answer<(PreviewContent, Images)>,
         cx: &mut Cx<Self>,
     ) {
-        let (ready, images) = match answer {
+        let (content, images) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => (Some(it.0), it.1),
             Answer::Failed => (None, Images::default()),
         };
-        let board = self.state.get_mut(&(), cx).expect("одна доска");
-        (board.parsing, board.images) = (false, images);
-        let asked = self
+        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        (state.is_parsing, state.images) = (false, images);
+        let is_latest = self
             .text_previews
             .get(&path)
             .is_some_and(|it| it.requested_revision == Some(revision));
-        if let (true, Some(ready)) = (asked, ready) {
-            let shot = self
+        if let (true, Some(content)) = (is_latest, content) {
+            let text_preview = self
                 .text_previews
                 .get_mut(&path, cx)
                 .expect("предпросмотр есть");
-            shot.parsed = Some(keep_last(shot.parsed.as_ref(), ready));
-            shot.revision = Some(revision);
+            text_preview.parsed = Some(keep_last(text_preview.parsed.as_ref(), content));
+            text_preview.revision = Some(revision);
         }
         self.request_parse(cx);
     }
 
-    /// Ctrl+Shift+V: предпросмотр справа включается или выключается.
+    /// Включает или выключает предпросмотр справа.
     fn toggle(&mut self, cx: &mut Cx<Self>) {
-        let board = self.state.get_mut(&(), cx).expect("одна доска");
-        board.enabled = !board.enabled;
+        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        state.is_enabled = !state.is_enabled;
         self.request_parse(cx);
     }
 }
 
-/// Выделение, копия, ссылки.
+/// Выделение, копирование и ссылки.
 impl Preview {
-    /// Нажатие в Markdown в точке `at`: место по раскладке, слово (второе нажатие подряд) или
-    /// абзац (третье); с одиночного начинается выделение мышью, и ссылка под ним запоминается. Мимо
-    /// текста - как нажатие мимо предпросмотра: клавиши редактору.
+    /// Нажатие в точке `at` Markdown. Одиночное начинает выделение мышью и запоминает ссылку под
+    /// собой, второе подряд выделяет слово, третье - абзац. Нажатие мимо текста снимает выделение и
+    /// отдаёт клавиши редактору.
     fn select(
         &mut self,
         path: &PathBuf,
-        (at, clicks, link): (Point, usize, bool),
+        (at, clicks, has_link): (Point, usize, bool),
         cx: &mut Cx<Self>,
     ) {
         let views = cx.views();
-        let laid = self
+        let layout = self
             .text_previews
             .get(path)
-            .and_then(|shot| paint::markdown_layout(path, shot, (&views, cx.now)));
-        let selected = laid.and_then(|laid| {
-            let spot = laid.position_at(at, &views)?;
+            .and_then(|text_preview| paint::markdown_layout(path, text_preview, (&views, cx.now)));
+        let clicked = layout.and_then(|layout| {
+            let position = layout.position_at(at, &views)?;
             let (from, to) = match clicks {
-                1 => (spot, spot),
-                2 => laid.document.word(spot),
-                _ => laid.document.paragraph(spot),
+                1 => (position, position),
+                2 => layout.document.word(position),
+                _ => layout.document.paragraph(position),
             };
-            let link = laid.link(at, &views).filter(|_| link && clicks == 1);
+            let link = layout.link(at, &views).filter(|_| has_link && clicks == 1);
 
             Some((from, to, link))
         });
-        let board = self.state.get_mut(&(), cx).expect("одна доска");
-        let Some((from, to, link)) = selected else {
-            board.selection = None;
+        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let Some((from, to, link)) = clicked else {
+            state.selection = None;
             return cx.send(TextsMsg::Focus(path.clone()));
         };
-        board.selection = Some(Selection {
+        state.selection = Some(Selection {
             path: path.clone(),
             from,
             to,
-            dragging: clicks == 1,
+            is_dragging: clicks == 1,
             link,
         });
         if clicks == 1 {
@@ -329,42 +338,42 @@ impl Preview {
         }
     }
 
-    /// Выделение мышью: конец выделения идёт за указателем, ссылка под нажатием уже не откроется.
+    /// Тянет конец выделения за указателем. После этого ссылка под нажатием уже не откроется.
     fn drag_to(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
         let views = cx.views();
-        let laid = self
+        let layout = self
             .text_previews
             .get(path)
-            .and_then(|shot| paint::markdown_layout(path, shot, (&views, cx.now)));
-        let Some(spot) = laid.and_then(|laid| laid.position_at(at, &views)) else {
+            .and_then(|text_preview| paint::markdown_layout(path, text_preview, (&views, cx.now)));
+        let Some(position) = layout.and_then(|layout| layout.position_at(at, &views)) else {
             return;
         };
-        let board = self.state.get(&()).expect("одна доска");
-        let moves = board
+        let state = self.state.get(&()).expect("одна доска");
+        let is_end_moved = state
             .selection
             .as_ref()
-            .is_some_and(|it| it.dragging && it.to != spot);
-        if !moves {
+            .is_some_and(|it| it.is_dragging && it.to != position);
+        if !is_end_moved {
             return;
         }
-        let board = self.state.get_mut(&(), cx).expect("одна доска");
-        let chosen = board.selection.as_mut().expect("выделение есть");
-        chosen.to = spot;
-        if chosen.from != spot {
-            chosen.link = None;
+        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let selection = state.selection.as_mut().expect("выделение есть");
+        selection.to = position;
+        if selection.from != position {
+            selection.link = None;
         }
     }
 
-    /// Кнопка отпущена: нажатие на ссылке без перетаскивания открывает её браузером.
+    /// Кнопку мыши отпустили: если нажали на ссылке и не выделяли, она открывается в браузере.
     fn release(&mut self, cx: &mut Cx<Self>) {
-        let board = self.state.get(&()).expect("одна доска");
-        if !board.selection.as_ref().is_some_and(|it| it.dragging) {
+        let state = self.state.get(&()).expect("одна доска");
+        if !state.selection.as_ref().is_some_and(|it| it.is_dragging) {
             return;
         }
-        let board = self.state.get_mut(&(), cx).expect("одна доска");
-        let chosen = board.selection.as_mut().expect("выделение есть");
-        chosen.dragging = false;
-        let Some(url) = chosen.link.take() else {
+        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let selection = state.selection.as_mut().expect("выделение есть");
+        selection.is_dragging = false;
+        let Some(url) = selection.link.take() else {
             return;
         };
         let address = url.clone();
@@ -375,18 +384,18 @@ impl Preview {
         });
     }
 
-    /// Ctrl+C: выделенное у показанного текста - в буфер обмена; без выделения - ничего.
+    /// Копирует выделенное в предпросмотре текста `path`, если выделено что-нибудь.
     fn copy(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let views = cx.views();
-        let board = self.state.get(&()).expect("одна доска");
-        let chosen = board.selection.as_ref().filter(|it| it.path == *path);
-        let laid = self
+        let state = self.state.get(&()).expect("одна доска");
+        let selection = state.selection.as_ref().filter(|it| it.path == *path);
+        let layout = self
             .text_previews
             .get(path)
-            .and_then(|shot| paint::markdown_layout(path, shot, (&views, cx.now)));
-        let text = chosen
-            .zip(laid)
-            .map(|(chosen, laid)| laid.document.text(chosen.from, chosen.to));
+            .and_then(|text_preview| paint::markdown_layout(path, text_preview, (&views, cx.now)));
+        let text = selection
+            .zip(layout)
+            .map(|(selection, layout)| layout.document.text(selection.from, selection.to));
         if let Some(text) = text.filter(|text| !text.is_empty()) {
             cx.copy(ClipboardText {
                 text,
@@ -395,11 +404,11 @@ impl Preview {
         }
     }
 
-    /// Текст выбрал себя, а не предпросмотр (нажатие в текст): выделение снято.
-    /// Клавиши, ушедшие к дереву и вернувшиеся, его не снимают.
+    /// Снимает выделение, если клавиши перешли от предпросмотра к самому тексту. Если их на время
+    /// взяла другая область, например дерево файлов, выделение остаётся.
     fn clear_selection(&mut self, cx: &mut Cx<Self>) {
-        let board = self.state.get(&()).expect("одна доска");
-        let Some(path) = board.selection.as_ref().map(|it| it.path.clone()) else {
+        let state = self.state.get(&()).expect("одна доска");
+        let Some(path) = state.selection.as_ref().map(|it| it.path.clone()) else {
             return;
         };
         let views = cx.views();
@@ -439,8 +448,8 @@ impl Component for Preview {
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
             ViewId::Text(path) => self.update_text_preview(path, cx),
             ViewId::Area(_) => return self.clear_selection(cx),
             _ => {}
@@ -462,8 +471,8 @@ impl Component for Preview {
             } => self.press(path, (spot, at, clicks), cx),
             Input::Drag { at, spot, .. } => self.drag(path, (at, spot), cx),
             Input::Release { .. } | Input::Cancel(_) => {
-                if let Some(shot) = self.text_previews.get_mut(path, cx) {
-                    shot.last_drag_point = None;
+                if let Some(text_preview) = self.text_previews.get_mut(path, cx) {
+                    text_preview.last_drag_point = None;
                 }
                 self.release(cx);
             }
@@ -482,9 +491,9 @@ impl Component for Preview {
         let AreaId::Preview(path) = area else {
             return None;
         };
-        let shot = self.text_previews.get(path)?;
+        let text_preview = self.text_previews.get(path)?;
 
-        Some(paint::under(path, shot, (at, now), views))
+        Some(paint::hit_info(path, text_preview, (at, now), views))
     }
 
     fn paint(
@@ -499,28 +508,32 @@ impl Component for Preview {
         let AreaId::Preview(path) = area else {
             return;
         };
-        let (Some(shot), Some(board)) = (self.text_previews.get(path), self.state.get(&())) else {
+        let (Some(text_preview), Some(state)) = (self.text_previews.get(path), self.state.get(&()))
+        else {
             return;
         };
-        let chosen = (board.selection.as_ref())
+        let selection = (state.selection.as_ref())
             .filter(|it| it.path == *path)
             .map(|it| (it.from, it.to));
-        paint::paint(path, (shot, chosen), now, (style, views), out);
+        paint::paint(path, (text_preview, selection), now, (style, views), out);
     }
 
-    /// Разбор, перетаскивания и выделение забыты, готовое и масштаб остались: разбор показанного -
-    /// заново.
+    /// Разбор, перетаскивание и выделение забываются, а готовое содержимое и масштаб остаются.
+    /// Показанный текст разбирается заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Self {
             state: std::mem::take(&mut self.state),
             text_previews: std::mem::take(&mut self.text_previews),
         };
-        if let Some(board) = self.state.get_mut(&(), cx) {
-            (board.parsing, board.images, board.selection) = (false, Images::default(), None);
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            (state.is_parsing, state.images, state.selection) = (false, Images::default(), None);
         }
         for path in self.text_previews.ids() {
-            if let Some(shot) = self.text_previews.get_mut(&path, cx) {
-                (shot.requested_revision, shot.last_drag_point) = (None, None);
+            if let Some(text_preview) = self.text_previews.get_mut(&path, cx) {
+                (
+                    text_preview.requested_revision,
+                    text_preview.last_drag_point,
+                ) = (None, None);
             }
         }
     }

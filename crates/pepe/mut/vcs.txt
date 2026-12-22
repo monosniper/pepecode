@@ -92,8 +92,8 @@
 
 # vcs.18.18 колонка авторов текста не двигает
 @ panes/places.rs
--                pane.text.left += width;
--                pane.text.width -= width;
+-                parts.text.left += width;
+-                parts.text.width -= width;
 +                let _= width;
 
 # vcs.18.19 колонка остаётся после выключения

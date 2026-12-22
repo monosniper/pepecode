@@ -67,7 +67,7 @@
 
 # files.8.14 правленый текст замещён переехавшим
 @ texts/files.rs
--        let moves = moves.filter(|(_, to)| !kept(to));
+-        let moves = moves.filter(|(_, to)| !is_kept(to));
 
 # files.8.15 в корзину закрываются и правленые
 @ file_ops/mod.rs
@@ -264,15 +264,15 @@
 
 # files.8.51 курсор в тексте рисуется, когда фокус у дерева
 @ texts/edit.rs
--    typed.in_preview || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
-+    typed.in_preview || stack.is_some() || typed.in_preview
+-    target.in_preview || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
++    target.in_preview || stack.is_some() || target.in_preview
 
 # files.8.52 вернувшийся курсор мигает со старой фазы
 @ texts/mod.rs
--                if std::mem::replace(&mut self.focus_elsewhere, away) && !away {
+-                if std::mem::replace(&mut self.is_focus_elsewhere, is_elsewhere) && !is_elsewhere {
 -                    self.blink_start = Some(cx.now);
 -                }
-+                self.focus_elsewhere = away;
++                self.is_focus_elsewhere = is_elsewhere;
 
 # files.8.53 занявшая место папка уносит в корзину переносимое: правка в pepe-lib, здесь - выбор "заменить"
 @ file_ops/mod.rs

@@ -20,39 +20,39 @@ use crate::{
     texts::view::{PositionOnScreen, text_position},
 };
 
-/// Окошко вопроса.
+/// Окошко, которое задаёт вопрос.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DialogView {
     pub title: String,
     pub name: String,
     pub text: String,
-    /// Имя, папка, флажок.
+    /// Строки с флажками: имя, папка, стоит ли флажок.
     pub checks: Vec<(String, String, bool)>,
-    /// Подпись под строками.
+    /// Подсказка под строками с флажками.
     pub note: String,
     pub buttons: Vec<(String, ButtonKind)>,
-    /// Выбранное клавишами.
+    /// Кнопка или строка, выбранная клавишами.
     pub focus: Focus,
     pub width: f32,
     pub warning: bool,
-    /// Есть крестик.
+    /// Есть ли крестик.
     pub close: bool,
-    /// Сдвиг от места посреди окна.
+    /// Насколько окошко сдвинуто от середины окна.
     pub shift: (f32, f32),
 }
 
 impl DialogView {
-    pub(super) fn with<R>(&self, using: impl FnOnce(&ModalDialog) -> R) -> R {
+    pub(super) fn with<R>(&self, callback: impl FnOnce(&ModalDialog) -> R) -> R {
         let check = |(name, dir, on)| Check { name, dir, on };
         let checks = self
             .checks
             .iter()
             .map(|(name, dir, on)| (&name[..], &dir[..], *on));
         let checks: Vec<Check> = checks.map(check).collect();
-        let buttons = self.buttons.iter().map(|(label, role)| (&label[..], *role));
+        let buttons = self.buttons.iter().map(|(label, kind)| (&label[..], *kind));
         let buttons: Vec<(&str, ButtonKind)> = buttons.collect();
 
-        using(&ModalDialog {
+        callback(&ModalDialog {
             width: self.width,
             warning: self.warning,
             title: &self.title,
@@ -68,31 +68,32 @@ impl DialogView {
     }
 }
 
-/// Видимая строка меню: номер среди всех и совпавшие с набранным буквы текста и второй части.
+/// Видимая строка меню: её номер среди всех строк и буквы, которые совпали с набранным, - в самом
+/// тексте и в подписи.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VisibleItem {
     pub item: usize,
     pub marks: (Vec<usize>, Vec<usize>),
 }
 
-/// Меню.
+/// Открытое меню.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenMenuView {
     pub items: Arc<[Item]>,
     pub visible_items: Arc<[VisibleItem]>,
-    /// Видимые строки, которые сейчас не сработают.
+    /// Какие видимые строки сейчас нельзя выполнить.
     pub disabled: Vec<bool>,
-    /// Выбранная клавишами видимая строка.
+    /// Номер видимой строки, выбранной клавишами.
     pub selected: usize,
-    /// Верх видимого в строках, без плавной прокрутки.
+    /// Верх видимой части в строках, без учёта плавной прокрутки.
     pub top: f64,
     pub two_line_rows: bool,
-    /// Набранное.
+    /// Набранный текст: видны строки, которые с ним совпали.
     pub typed: String,
     pub places: Option<LocationsView>,
 }
 
-/// Шапка и счётчик списка мест.
+/// Шапка списка мест и счётчик в ней.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocationsView {
     pub title: String,
@@ -101,14 +102,15 @@ pub struct LocationsView {
     pub hidden: Option<u8>,
 }
 
-/// Список в своём окошке: меню и дополнение; место ему - `place_list`, раскладка - `lay_list`.
+/// Список в своём окошке: меню или дополнение. Место для него находит `place_list`, а раскладывает
+/// его `lay_list`.
 pub(crate) trait PopupContent {
-    /// Список у точки `at` с нарисованным верхом `scrolled`.
+    /// Строит список с углом в точке `at.0`, прокрученный до `at.1`, и передаёт его в `callback`.
     fn with<R>(
         &self,
         at: ((f64, f64), f64),
         style: &UiStyle,
-        using: impl FnOnce(&PopupView) -> R,
+        callback: impl FnOnce(&PopupView) -> R,
     ) -> R;
 }
 
@@ -117,43 +119,43 @@ impl PopupContent for OpenMenuView {
         &self,
         at: ((f64, f64), f64),
         style: &UiStyle,
-        using: impl FnOnce(&PopupView) -> R,
+        callback: impl FnOnce(&PopupView) -> R,
     ) -> R {
-        OpenMenuView::with(self, at, style, using)
+        OpenMenuView::with(self, at, style, callback)
     }
 }
 
 impl OpenMenuView {
-    /// Строка `item` серая.
+    /// Серая ли строка `item`.
     pub(super) fn is_disabled(&self, item: usize) -> bool {
         let mut rows = self.visible_items.iter().zip(&self.disabled);
 
-        rows.any(|(shown, &off)| off && shown.item == item)
+        rows.any(|(visible_item, &is_disabled)| is_disabled && visible_item.item == item)
     }
 
-    /// Подписи видимых строк.
+    /// Тексты видимых строк.
     pub fn texts(&self) -> Vec<&str> {
-        let text = |shown: &VisibleItem| &self.items[shown.item].text[..];
+        let text = |visible_item: &VisibleItem| &self.items[visible_item.item].text[..];
 
         self.visible_items.iter().map(text).collect()
     }
 
-    /// Список у точки `at` с нарисованным верхом `scrolled`.
+    /// Строит список с углом в точке `at`, прокрученный до `scrolled`, и передаёт его в `callback`.
     pub(super) fn with<R>(
         &self,
         (at, scrolled): ((f64, f64), f64),
         style: &UiStyle,
-        using: impl FnOnce(&PopupView) -> R,
+        callback: impl FnOnce(&PopupView) -> R,
     ) -> R {
         let rows: Vec<PopupRow> = (self.visible_items.iter().enumerate())
-            .map(|(row, shown)| {
-                let item = &self.items[shown.item];
+            .map(|(row, visible_item)| {
+                let item = &self.items[visible_item.item];
 
                 PopupRow {
                     text: &item.text,
                     sub: &item.detail,
-                    key: item.key.map_or("", |act| style.keys.get(act)),
-                    marks: (&shown.marks.0, &shown.marks.1),
+                    key: item.key.map_or("", |action| style.keys.get(action)),
+                    marks: (&visible_item.marks.0, &visible_item.marks.1),
                     icon: row_icon(item),
                     code: item.code.as_ref().map(|code| (&code.spans[..], code.found)),
                     forget: item.removable,
@@ -183,7 +185,7 @@ impl OpenMenuView {
             },
         };
 
-        using(&PopupView {
+        callback(&PopupView {
             at,
             scrolled,
             rows: &rows,
@@ -226,15 +228,14 @@ impl ViewType for OpenMenu {
     type Value = OpenMenuView;
 }
 
-/// Окно целиком.
+/// Прямоугольник всего окна.
 pub(super) fn window(views: &ViewReader) -> PixelRect {
-    let window = views.read::<Window>(&());
-
-    let window = window.map_or(Rect::default(), |it| {
-        Rect::new(0.0, 0.0, it.width, it.height)
+    let view = views.read::<Window>(&());
+    let rect = view.map_or(Rect::default(), |view| {
+        Rect::new(0.0, 0.0, view.width, view.height)
     });
 
-    window.area()
+    rect.area()
 }
 
 pub(super) fn offset_rect(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
@@ -243,7 +244,8 @@ pub(super) fn offset_rect(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
     Rect::new(x + left, y + top, f64::from(rect.width), rect.height as f64)
 }
 
-/// Область, в которой стоит меню: у места текста - его, над областью - её, иначе всё окно.
+/// Область, за которую список не выходит: область текста или та, над которой его открыли, а иначе
+/// всё окно.
 fn available_area(anchor: &Anchor, views: &ViewReader) -> Option<PixelRect> {
     match anchor {
         Anchor::Point(_) => Some(window(views)),
@@ -256,14 +258,14 @@ fn available_area(anchor: &Anchor, views: &ViewReader) -> Option<PixelRect> {
     }
 }
 
-/// Место списка `view` у якоря `anchor`: под своим местом текста и сдвигается с ним; место вне
-/// текста - у края текста.
+/// Место списка `content` у якоря `anchor`. Список у места текста стоит под ним и сдвигается вместе
+/// с текстом; если этого места не видно, он встаёт у края текста.
 pub(crate) fn place_list(
     anchor: &Anchor,
-    view: &impl PopupContent,
+    content: &impl PopupContent,
     views: &mut TrackingReader,
 ) -> PlaceView {
-    let (at, slide) = match anchor {
+    let (point, animation) = match anchor {
         Anchor::Point(at) => {
             views.read::<Window>(&());
             (*at, MoveAnimationXY::default())
@@ -273,48 +275,54 @@ pub(crate) fn place_list(
             (*at, MoveAnimationXY::default())
         }
         Anchor::Text(path, at) => match text_position(path, *at, views) {
-            Some(PositionOnScreen::Visible(at, slide)) => (at, slide),
+            Some(PositionOnScreen::Visible(at, animation)) => (at, animation),
             Some(PositionOnScreen::OutOfView(at)) => (at, MoveAnimationXY::default()),
             None => return PlaceView::default(),
         },
     };
-    let Some(room) = available_area(anchor, &views.views()) else {
+    let Some(available) = available_area(anchor, &views.views()) else {
         return PlaceView::default();
     };
-    let by = (views.style(), views.fonts());
-    let corner = (room.left as f64, room.top as f64);
-    let at = (at.x - corner.0, at.y - corner.1);
-    let place = view.with((at, 0.0), by.0, |it| PopupLayout::new(by, it, room));
+    let (style, fonts) = (views.style(), views.fonts());
+    let origin = (available.left as f64, available.top as f64);
+    let point = (point.x - origin.0, point.y - origin.1);
+    let layout = content.with((point, 0.0), style, |list| {
+        PopupLayout::new((style, fonts), list, available)
+    });
 
-    let mut rect = offset_rect(place.rect, corner);
-    rect.y += at.1.fract();
-    let last = (corner.0 + room.width as f64 - rect.width).max(corner.0);
+    let mut rect = offset_rect(layout.rect, origin);
+    rect.y += point.1.fract();
+    let max_left = (origin.0 + available.width as f64 - rect.width).max(origin.0);
 
     PlaceView {
-        animation: slide,
+        animation,
         clamp: Some(ClampedPosition {
-            left: corner.0 + at.0,
-            within: (corner.0, last),
+            left: origin.0 + point.0,
+            within: (origin.0, max_left),
         }),
         ..rect.into()
     }
 }
 
-/// Список `view` у якоря `anchor` с нарисованным верхом `scrolled` и его место `rect` в окне.
+/// Раскладывает список `content`, прокрученный до `scrolled`, на его месте `rect` в окне и передаёт
+/// раскладку в `callback`.
 pub(crate) fn lay_list<R>(
-    (anchor, view): (&Anchor, &impl PopupContent),
+    (anchor, content): (&Anchor, &impl PopupContent),
     (rect, scrolled): (Rect, f64),
     (style, views): (&UiStyle, &ViewReader),
-    using: impl FnOnce(&pepe_ui::draw::parts::PopupView, PopupLayout, PixelRect) -> R,
+    callback: impl FnOnce(&pepe_ui::draw::parts::PopupView, PopupLayout, PixelRect) -> R,
 ) -> Option<R> {
-    let room = available_area(anchor, views)?;
-    let at = (rect.x - room.left as f64, rect.y - room.top as f64);
+    let available = available_area(anchor, views)?;
+    let at = (
+        rect.x - available.left as f64,
+        rect.y - available.top as f64,
+    );
 
-    Some(view.with((at, scrolled), style, |list| {
-        let mut place = PopupLayout::new((style, views.fonts()), list, room);
-        place.rect.left = at.0 as f32;
-        place.rect.top = (at.1 - 0.5).ceil() as i32;
+    Some(content.with((at, scrolled), style, |list| {
+        let mut layout = PopupLayout::new((style, views.fonts()), list, available);
+        layout.rect.left = at.0 as f32;
+        layout.rect.top = (at.1 - 0.5).ceil() as i32;
 
-        using(list, place, room)
+        callback(list, layout, available)
     }))
 }

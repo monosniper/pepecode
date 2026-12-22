@@ -42,8 +42,8 @@
 
 # diagnostics.15.08 отметка предупреждения поверх ошибки рядом
 @ texts/pointer.rs
--        (level(true).chain(level(false)))
-+        (level(false).chain(level(true)))
+-        (marks_of(true).chain(marks_of(false)))
++        (marks_of(false).chain(marks_of(true)))
 
 # diagnostics.15.09 места сервера в единицах UTF-16 вместо символов
 @ diag/problems.rs

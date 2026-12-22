@@ -32,11 +32,11 @@
 
 # panes_and_history.12.7 шаг стоит на месте курсора
 @ history/mod.rs
--        while from
+-        while source
 -            .last()
--            .is_some_and(|place| Some(place) == here.as_ref())
+-            .is_some_and(|location| Some(location) == current.as_ref())
 -        {
--            from.pop();
+-            source.pop();
 -        }
 
 # panes_and_history.12.8 места не едут за переименованным
@@ -74,12 +74,12 @@
 
 # panes_and_history.12.14 закрыта показанная - показана первая, а не соседняя
 @ panes/state.rs
--            self.shown[side] = row.get(at).or(row.last()).cloned();
-+            self.shown[side] = row.first().cloned();
+-            self.shown[side] = tabs.get(index).or(tabs.last()).cloned();
++            self.shown[side] = tabs.first().cloned();
 
 # panes_and_history.12.15 перенос теряет прокрутку рядов
 @ panes/state.rs
-         self.tabs[to].push(path.clone());
+         self.tabs[to_side].push(path.clone());
 +        self.first_visible_rows = [0, 0];
          self.collapse_empty();
          self.show(path);
@@ -90,24 +90,24 @@
 
 # panes_and_history.12.17 перетаскивание бросает вкладку по старому ряду
 @ panes/state.rs
--        let slot = slot - usize::from(to == from && at < slot);
-+        let slot = slot .min(self.tabs[to].len() - usize::from(to == from));
+-        let drop_index = drop_index - usize::from(to_side == from_side && index < drop_index);
++        let drop_index = drop_index .min(self.tabs[to_side].len() - usize::from(to_side == from_side));
 
 # panes_and_history.12.18 место броска считается вместе с самой вкладкой
 @ panes/drag.rs
--                let slot = strip.drop_index(at, (side == from).then_some(index));
-+                let slot = strip.drop_index(at, None);
-+let _ = index;
+-                let drop_index = tab_bar.drop_index(point, (side == from_side).then_some(index));
++                let drop_index = tab_bar.drop_index(point, None);
++                let _ = index;
 
 # panes_and_history.12.19 одна вкладка уносится в новую панель
 @ panes/state.rs
--        if alone && self.tabs[0].len() < 2 || !alone && to == from {
-+        if  !alone && to == from {
+-        if is_single && self.tabs[0].len() < 2 || !is_single && to_side == from_side {
++        if !is_single && to_side == from_side {
 
 # panes_and_history.12.20 влево при одной панели - вправо
 @ panes/state.rs
--        if alone && to == 0 {
--            // Остальные - по другую сторону от перенесённой.
+-        if is_single && to_side == 0 {
+-            // Вкладка встанет в левую панель, поэтому остальные переходят в правую.
 -            self.swap_panes();
 -        }
 
@@ -119,8 +119,9 @@
 # panes_and_history.12.22 выбор той же панели отдаёт ей фокус заново
 = фокус и так у редактора: дерева ещё нет
 @ panes/mod.rs
--                let other = |sides: &PanesState| !sides.is_single() && sides.right_active != right;
-+                let other = |sides: &PanesState| !sides.is_single() ;
+-                let is_other_pane =
+-                    |state: &PanesState| !state.is_single() && state.right_active != right;
++                let is_other_pane = |state: &PanesState| !state.is_single() ;
 
 # panes_and_history.12.23 уход с вкладки не сказан
 @ panes/mod.rs
@@ -132,10 +133,10 @@
 
 # panes_and_history.12.24 щелчок в текст другой панели - не уход
 @ panes/mod.rs
--            ) => self.switch_tab(cx, |sides| sides.show(&path)),
+-            ) => self.switch_tab(cx, |state| state.show(&path)),
 +            ) => {
-+                if let Some(sides) = self.state.get_mut(&(), cx) {
-+                    sides.show(&path);
++                if let Some(state) = self.state.get_mut(&(), cx) {
++                    state.show(&path);
 +                }
 +            },
 
@@ -146,16 +147,19 @@
 
 # panes_and_history.12.26 показанная другой панели уходит с экрана
 @ panes/tab_bar.rs
--            tops[side] = strip.scrolled_top(shift, at.filter(|_| show || !own));
-+            tops[side] = strip.scrolled_top(shift, at.filter(|_| show &&own));
+-            first_rows[side] = tab_bar.scrolled_top(
+-                row_shift,
+-                shown_index.filter(|_| reveals_shown || !is_active),
+-            );
++            first_rows[side] = tab_bar.scrolled_top(row_shift, shown_index.filter(|_| reveals_shown &&is_active));
 
 # panes_and_history.12.27 колесо листает и полосу без фокуса
 @ panes/tab_bar.rs
--            let shift = if own { shift } else { 0 };
-+            let _ = own;
+-            let row_shift = if is_active { row_shift } else { 0 };
++            let _ = is_active;
 @ panes/mod.rs
--                if own {
-+                if own || !own {
+-                if is_active {
++                if is_active || !is_active {
 
 # panes_and_history.12.28 рядов на экране сколько угодно
 @ panes/tab_bar_layout.rs
@@ -174,14 +178,14 @@
 
 # panes_and_history.12.31 соседи встают сразу
 @ panes/drag.rs
--                let slide = shift_animation(from, to, start);
-+                let slide = MoveAnimationXY::default();
-+                let _ = (from, start);
+-                let animation = shift_animation(offset, target, start);
++                let animation = MoveAnimationXY::default();
++                let _ = (offset, start);
 
 # panes_and_history.12.32 отпущенная не доезжает
 @ panes/drag.rs
--            Some(start) => (home, shift_animation(self.corner, home, start)),
-+            Some(_) => (home, MoveAnimationXY::default()),
+-            Some(start) => (tab_corner, shift_animation(self.corner, tab_corner, start)),
++            Some(_) => (tab_corner, MoveAnimationXY::default()),
 
 # panes_and_history.12.33 перетаскиваемое остаётся над окном
 @ panes/mod.rs
@@ -196,18 +200,18 @@
 
 # panes_and_history.12.35 отменённая брошена в цель
 @ panes/drag.rs
--        let landing = ghost.drop_target.take().filter(|_| !cancelled);
-+        let landing = ghost.drop_target.take();
-+let _ = cancelled;
+-        let drop_target = dragged_tab.drop_target.take().filter(|_| !is_cancelled);
++        let drop_target = dragged_tab.drop_target.take();
++let _ = is_cancelled;
 
 # panes_and_history.12.36 новая панель - с любой половины
 @ panes/drag.rs
--        let half = at.x >= sheet.x + sheet.width / 2.0;
-+        let half = at.x >= sheet.x ;
+-        let is_right_half = at.x >= page.x + page.width / 2.0;
++        let is_right_half = at.x >= page.x ;
 
 # panes_and_history.12.37 перетаскивание забывает переименованную
 @ panes/mod.rs
--                    self.renamed(&path, now, cx);
+-                    self.renamed(&path, new_path, cx);
 
 # panes_and_history.12.38 закрытую всё несут
 @ panes/mod.rs
@@ -215,8 +219,8 @@
 
 # panes_and_history.12.39 протягиваемая осталась и в ряду
 @ panes/tab_bar.rs
--        let row = row.filter(|(_, path)| Some(*path) != hidden);
-+        let _ = hidden;
+-        let tabs = tabs.filter(|(_, path)| Some(*path) != dragged_path);
++        let _ = dragged_path;
 
 # panes_and_history.12.40 меню вкладки - о показанной
 @ panes/menu.rs
@@ -229,7 +233,7 @@
 @ panes/mod.rs
 -                    menu_action: Some(Action::Menu),
 +                    menu_action: None,
-                     click_group: (index, usize::from(cross)),
+                     click_group: (index, usize::from(is_cross)),
 
 # panes_and_history.12.42 меню левой и правой вкладки - одно место
 @ panes/mod.rs
@@ -239,18 +243,18 @@
 
 # panes_and_history.12.43 крестик показывает, а не закрывает
 @ panes/tab_bar.rs
--            Button::Left if cross => {
-+            Button::Left if cross && index > 9 => {
+-            Button::Left if is_cross => {
++            Button::Left if is_cross && index > 9 => {
 
 # panes_and_history.12.44 подсказка и у крестика
 @ panes/mod.rs
--                let tip = (!cross && !pulled).then(|| {
-+                let tip = (!pulled).then(|| {
+-                let tooltip = (!is_cross && !is_dragged).then(|| {
++                let tooltip = (!is_dragged).then(|| {
 
 # panes_and_history.12.45 черта вкладки яркая в обеих панелях
 @ panes/mod.rs
--                let focused = *right == sides.right_active && is_editor_focused(views);
-+                let focused =  is_editor_focused(views);
+-                let is_focused = *right == state.right_active && is_editor_focused(views);
++                let is_focused =  is_editor_focused(views);
 
 # panes_and_history.12.46 доля без пределов
 @ layout/mod.rs
@@ -291,8 +295,8 @@
 
 # panes_and_history.12.51 пустой редактор и с вкладкой
 @ panes/mod.rs
--        let there = none && !project.as_os_str().is_empty();
-+        let there = none || !project.as_os_str().is_empty();
+-        let is_shown = has_no_tabs && !project.as_os_str().is_empty();
++        let is_shown = has_no_tabs || !project.as_os_str().is_empty();
 
 # panes_and_history.12.52 сдвинутая вкладка нажимается на прежнем месте
 @ panes/tab_bar.rs

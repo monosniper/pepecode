@@ -1,5 +1,5 @@
-//! Рисование вида и места его кнопок: полоса над видом, картинка с панелью масштаба или кнопкой
-//! проигрывания, надписи, страницы PDF с миниатюрами, архив.
+//! Рисование просмотрщика и места его кнопок: полоса над содержимым, картинка с масштабом или
+//! кнопкой проигрывания, надписи, страницы PDF с миниатюрами, архив.
 
 use std::{path::Path, time::Instant};
 
@@ -33,38 +33,38 @@ use crate::{
     widget::with_measuring_pen,
 };
 
-/// Полоса над видом и сам вид места текста `rect`: полоса встаёт на отступ страницы
-/// панели над текстом.
+/// Делит место текста `rect` на полосу просмотрщика и содержимое. Полоса начинается от верха
+/// страницы панели, выше самого текста.
 pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::PixelRect) {
     let area = rect.area();
     let panes = views.read::<PaneRects>(&());
-    let sheet = panes.and_then(|panes| {
-        panes.pages().find(|sheet| {
-            let across = sheet.left <= area.left && area.left < sheet.left + sheet.width;
-            across && sheet.top <= area.top && area.top <= sheet.top + sheet.height
+    let page = panes.and_then(|panes| {
+        panes.pages().find(|page| {
+            let is_same_column = page.left <= area.left && area.left < page.left + page.width;
+            is_same_column && page.top <= area.top && area.top <= page.top + page.height
         })
     });
-    let top = sheet.map_or(area.top, |sheet| sheet.top);
-    let whole = draw::PixelRect {
+    let top = page.map_or(area.top, |page| page.top);
+    let full_rect = draw::PixelRect {
         top,
         height: area.top + area.height - top,
         ..area
     };
 
     with_measuring_pen(views.style(), views.fonts(), |painter| {
-        painter.viewer_parts(whole)
+        painter.viewer_parts(full_rect)
     })
 }
 
-/// Место вида файла `path` под полосой; нет места - вид не на экране.
-pub(super) fn pane(path: &Path, views: &ViewReader) -> Option<Rect> {
+/// Место содержимого файла `path` под полосой; `None` - его нет на экране.
+pub(super) fn content_rect(path: &Path, views: &ViewReader) -> Option<Rect> {
     let place = views.place(&viewer_area(path.to_owned()))?;
     let rect = Some(place.1.rect).filter(|rect| !rect.is_empty())?;
 
     Some(Rect::from(parts(rect, views).1)).filter(|rect| !rect.is_empty())
 }
 
-/// Подписи полосы над видом.
+/// Что написано на полосе просмотрщика.
 struct ViewerHeader {
     name: String,
     details: Vec<String>,
@@ -73,21 +73,22 @@ struct ViewerHeader {
 }
 
 impl ViewerHeader {
-    /// Имя, папка, у PDF - число страниц, объём и текущая страница, у видео - кнопка плеера.
-    fn new(path: &Path, sheet: &ViewerTab, views: &ViewReader) -> ViewerHeader {
+    /// На полосе всегда имя и папка файла. У PDF к ним добавляются число страниц, размер файла и
+    /// текущая страница, а у видео - кнопка плеера.
+    fn new(path: &Path, tab: &ViewerTab, views: &ViewReader) -> ViewerHeader {
         let root = views.read::<Project>(&()).cloned().unwrap_or_default();
-        let actions = match sheet.is_playable(path) {
+        let actions = match tab.is_playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(UiText::OpenInPlayer))],
             false => Vec::new(),
         };
         let mut details = vec![folder(path, &root)];
         let mut aside = String::new();
-        if let TabContent::Pdf(Some(book)) = &sheet.content {
-            let count = book.pages.len();
+        if let TabContent::Pdf(Some(pdf_tab)) = &tab.content {
+            let count = pdf_tab.pages.len();
             details.push(Phrase::Count(CountNoun::Pages, count).to_string());
             details.extend(bytes(path, views).map(size));
             aside = Phrase::PageOf {
-                page: book.current + 1,
+                page: pdf_tab.current + 1,
                 pages: count,
             }
             .to_string();
@@ -101,7 +102,7 @@ impl ViewerHeader {
         }
     }
 
-    fn paint(&self, rect: draw::PixelRect, hovered: bool, painter: &mut Painter) {
+    fn paint(&self, rect: draw::PixelRect, is_hovered: bool, painter: &mut Painter) {
         let details: Vec<&str> = self.details.iter().map(String::as_str).collect();
         let bar = ViewerBar {
             name: &self.name,
@@ -109,13 +110,13 @@ impl ViewerHeader {
             aside: &self.aside,
             actions: &self.actions,
         };
-        let hovered_spot = hovered.then_some(0);
+        let hovered_spot = is_hovered.then_some(0);
         painter.part(rect, |painter| {
             painter.view_bar((rect.width, rect.height), &bar, hovered_spot)
         });
     }
 
-    /// Кнопка полосы под точкой `at` от угла полосы.
+    /// Номер кнопки полосы под точкой `at` от её угла.
     fn button_at(&self, width: usize, at: (f64, f64), painter: &Painter) -> Option<usize> {
         let details: Vec<&str> = Vec::new();
         let bar = ViewerBar {
@@ -124,21 +125,21 @@ impl ViewerHeader {
             aside: "",
             actions: &self.actions,
         };
-        let places = painter.bar_button_rects(width, &bar);
+        let button_rects = painter.bar_button_rects(width, &bar);
 
-        places.iter().position(|place| place.contains(at))
+        button_rects.iter().position(|rect| rect.contains(at))
     }
 }
 
 impl ViewerTab {
-    /// Видео открывает программа системы.
+    /// Можно ли открыть файл проигрывателем: это видео.
     pub(super) fn is_playable(&self, path: &Path) -> bool {
-        matches!(&self.content, TabContent::Picture(shot) if shot.video.is_some())
+        matches!(&self.content, TabContent::Picture(picture_tab) if picture_tab.video.is_some())
             || ContentKind::of(path) == ContentKind::Video
     }
 }
 
-/// Размер файла `path` по отметке диска.
+/// Размер файла `path` в байтах.
 fn bytes(path: &Path, views: &ViewReader) -> Option<u64> {
     views
         .read::<Text>(&path.to_owned())?
@@ -146,11 +147,11 @@ fn bytes(path: &Path, views: &ViewReader) -> Option<u64> {
         .map(|(_, bytes)| bytes)
 }
 
-/// Сведения о картинке или кадре видео: размер, формат, кадры, объём.
-fn info_text(path: &Path, shot: &PictureTab, bytes: Option<u64>) -> String {
-    let picture = &shot.picture;
+/// Сведения о картинке или кадре видео: размер, формат, число кадров, размер файла.
+fn info_text(path: &Path, picture_tab: &PictureTab, bytes: Option<u64>) -> String {
+    let picture = &picture_tab.picture;
     let mut facts = vec![format!("{} × {}", picture.width, picture.height)];
-    match &shot.video {
+    match &picture_tab.video {
         Some(info) => facts.push(info.clone()),
         None => facts.push(format_of(path)),
     }
@@ -164,8 +165,8 @@ fn info_text(path: &Path, shot: &PictureTab, bytes: Option<u64>) -> String {
     facts.join(" · ")
 }
 
-/// Надпись посреди вида файла `path`: ход и отказы.
-fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
+/// Надпись посреди вкладки файла `path`, если содержимое не прочиталось или ещё готовится.
+fn note(path: &Path, content: &TabContent) -> Option<Notice> {
     let notice = |is_error, title: UiText, detail: &str| Notice {
         icon: Icon::Film,
         is_error,
@@ -173,7 +174,7 @@ fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
         detail: detail.into(),
     };
 
-    match shows {
+    match content {
         TabContent::Frame(None) => Some(notice(false, UiText::GettingFrame, "")),
         TabContent::Frame(Some(error)) => Some(notice(true, UiText::FrameFailed, error)),
         TabContent::Broken(error) => Some(notice(true, unreadable(path), error)),
@@ -182,7 +183,8 @@ fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
 }
 
 impl ArchiveTab {
-    /// Сведения об архиве объёмом `bytes`: формат, объём, число файлов, размер после распаковки.
+    /// Сведения об архиве: формат, размер файла `bytes`, число файлов в нём и размер после
+    /// распаковки.
     fn summary(&self, bytes: Option<u64>) -> String {
         let mut facts = vec![self.format.name().to_owned()];
         facts.extend(bytes.map(size));
@@ -194,7 +196,7 @@ impl ArchiveTab {
         facts.join(" · ")
     }
 
-    /// Надпись на месте таблицы: список читается или не прочитан.
+    /// Надпись вместо списка файлов: он ещё читается или не прочитался.
     fn notice(&self) -> Option<Notice> {
         let (is_error, title, detail) = match &self.listing {
             None => (false, t(UiText::ReadingContents), ""),
@@ -212,19 +214,19 @@ impl ArchiveTab {
 }
 
 impl PictureTab {
-    /// Картинка в месте `room` в кадре `frame`.
-    fn view(&self, room: (usize, usize), frame: usize) -> ImageView<'_> {
+    /// Кадр `frame` картинки в месте размером `size`.
+    fn view(&self, size: (usize, usize), frame: usize) -> ImageView<'_> {
         ImageView {
             picture: &self.picture,
-            zoom: zoom_in(&self.picture, self.zoom, room),
+            zoom: zoom_in(&self.picture, self.zoom, size),
             frame,
             video: self.video.is_some(),
         }
     }
 }
 
-/// Вид файла `path` показан в активной панели: только у него идёт анимация.
-pub(super) fn active(path: &Path, views: &ViewReader) -> bool {
+/// Показан ли файл `path` в активной панели: анимация идёт только в ней.
+pub(super) fn is_active(path: &Path, views: &ViewReader) -> bool {
     let shown = views.read::<ShownFiles>(&());
 
     shown
@@ -233,7 +235,7 @@ pub(super) fn active(path: &Path, views: &ViewReader) -> bool {
 }
 
 impl ViewerTab {
-    /// Вид в месте текста `rect`: полоса и под ней картинка, надпись или архив.
+    /// Рисует просмотрщик на месте текста `rect`: полосу и содержимое под ней.
     pub(super) fn paint(
         &self,
         path: &Path,
@@ -242,9 +244,9 @@ impl ViewerTab {
         out: &mut DrawList,
     ) {
         let (bar, area) = parts(rect, views);
-        let active = active(path, views);
+        let is_active = is_active(path, views);
         let hovered = match views.hovered_spot(&viewer_area(path.to_owned())) {
-            Some(HitSpot::Viewer(spot)) if active => Some(spot),
+            Some(HitSpot::Viewer(spot)) if is_active => Some(spot),
             _ => None,
         };
         let painter = &mut Painter {
@@ -257,99 +259,101 @@ impl ViewerTab {
             hovered == Some(ViewerSpot::Player),
             painter,
         );
-        let (room, bytes) = ((area.width, area.height), bytes(path, views));
+        let (size, bytes) = ((area.width, area.height), bytes(path, views));
         painter.part(area, |painter| {
             let background = painter.style.theme.background;
             painter
                 .out
                 .fill((0.0, area.width as f32), 0, area.height, background);
             match &self.content {
-                TabContent::Picture(shot) => {
-                    let frame = match active {
-                        true => shot.frame(now).map_or(0, |(frame, _)| frame),
+                TabContent::Picture(picture_tab) => {
+                    let frame = match is_active {
+                        true => picture_tab.frame(now).map_or(0, |(frame, _)| frame),
                         false => 0,
                     };
-                    painter.image(room, shot.view(room, frame), hovered);
-                    painter.view_pill(&info_text(path, shot, bytes));
+                    painter.image(size, picture_tab.view(size, frame), hovered);
+                    painter.view_pill(&info_text(path, picture_tab, bytes));
                 }
-                TabContent::Archive(packed) => {
+                TabContent::Archive(archive_tab) => {
                     let name = name(path);
-                    let (summary, button) = (packed.summary(bytes), packed.button());
-                    let notice = packed.notice();
-                    let entries = match &packed.listing {
+                    let (summary, button) = (archive_tab.summary(bytes), archive_tab.button());
+                    let notice = archive_tab.notice();
+                    let entries = match &archive_tab.listing {
                         Some(Ok(listing)) => &listing.entries[..],
                         _ => &[],
                     };
-                    let sheet = ArchiveView {
+                    let archive_view = ArchiveView {
                         name: &name,
                         summary: &summary,
                         button: &button,
-                        busy: packed.unpacking,
+                        busy: archive_tab.unpacking,
                         entries,
-                        top: packed.list_scroll.drawn_top(now),
+                        top: archive_tab.list_scroll.drawn_top(now),
                         notice: notice.as_ref(),
                     };
-                    painter.archive(room, sheet, hovered == Some(ViewerSpot::Unpack));
+                    painter.archive(size, archive_view, hovered == Some(ViewerSpot::Unpack));
                 }
-                TabContent::Pdf(Some(book)) => {
-                    let thumb = match hovered {
+                TabContent::Pdf(Some(pdf_tab)) => {
+                    let hovered_page = match hovered {
                         Some(ViewerSpot::Thumb(page)) => Some(page),
                         _ => None,
                     };
                     let frame = frame_in(area.into(), views);
-                    book.paint((room, frame), (now, thumb), painter);
+                    pdf_tab.paint((size, frame), (now, hovered_page), painter);
                 }
-                shows => {
-                    if let Some(notice) = note(path, shows) {
-                        painter.notice(room, &notice);
+                content => {
+                    if let Some(notice) = note(path, content) {
+                        painter.notice(size, &notice);
                     }
                 }
             }
         });
     }
 
-    /// Что под точкой `at` вида в месте текста `rect` в `now`: кнопки полосы, проигрывания,
-    /// масштаба, распаковки, миниатюры PDF, сама картинка.
-    pub(super) fn under(
+    /// Что под точкой `at` просмотрщика на месте текста `rect`: кнопка, миниатюра PDF или сама
+    /// картинка.
+    pub(super) fn hit_info(
         &self,
         path: &Path,
         (rect, at, now): (Rect, Point, Instant),
         views: &ViewReader,
     ) -> HitInfo {
-        // Кнопки другой панели не нажимаются и не подсвечиваются.
-        if !active(path, views) {
+        // В неактивной панели кнопки не нажимаются и не подсвечиваются.
+        if !is_active(path, views) {
             return HitInfo::default();
         }
         let (bar, area) = parts(rect, views);
-        let inside = |within: draw::PixelRect| {
-            let (x, y) = (at.x - within.left as f64, at.y - within.top as f64);
-            Rect::from(within).contains(at).then_some((x, y))
+        let inside = |rect: draw::PixelRect| {
+            let (x, y) = (at.x - rect.left as f64, at.y - rect.top as f64);
+            Rect::from(rect).contains(at).then_some((x, y))
         };
-        let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
+        let viewer_spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
             if let Some(at) = inside(bar) {
                 let button = ViewerHeader::new(path, self, views).button_at(bar.width, at, painter);
                 return button.map(|_| (ViewerSpot::Player, false));
             }
             let at = inside(area)?;
-            let room = (area.width, area.height);
+            let size = (area.width, area.height);
             match &self.content {
-                TabContent::Picture(shot) if shot.video.is_some() => {
-                    let ((x, y), radius) = painter.play_button_circle(room);
-                    let play = pepe_ui::draw::Rect {
+                TabContent::Picture(picture_tab) if picture_tab.video.is_some() => {
+                    let ((x, y), radius) = painter.play_button_circle(size);
+                    let play_button = pepe_ui::draw::Rect {
                         left: x - radius,
                         top: (y - radius) as i32,
                         width: 2.0 * radius,
                         height: (2.0 * radius) as usize,
                     };
-                    Some(match play.contains(at) {
+                    Some(match play_button.contains(at) {
                         true => (ViewerSpot::Play, false),
                         false => (ViewerSpot::Picture, false),
                     })
                 }
-                TabContent::Picture(shot) => {
-                    let zoom = shot.view(room, 0).zoom.scale;
-                    let (_, places) = painter.zoom_button_rects(room);
-                    let button = places.into_iter().find(|(_, place)| place.contains(at));
+                TabContent::Picture(picture_tab) => {
+                    let zoom = picture_tab.view(size, 0).zoom.scale;
+                    let (_, button_rects) = painter.zoom_button_rects(size);
+                    let button = button_rects
+                        .into_iter()
+                        .find(|(_, button_rect)| button_rect.contains(at));
                     Some(match button {
                         Some((button, _)) => {
                             (ViewerSpot::Zoom(button), is_zoom_disabled(button, zoom))
@@ -357,34 +361,37 @@ impl ViewerTab {
                         None => (ViewerSpot::Picture, false),
                     })
                 }
-                TabContent::Archive(packed) => {
-                    let place = painter.unpack_button_rect(area.width, &packed.button());
-                    place
+                TabContent::Archive(archive_tab) => {
+                    let button_rect = painter.unpack_button_rect(area.width, &archive_tab.button());
+                    button_rect
                         .contains(at)
-                        .then_some((ViewerSpot::Unpack, packed.unpacking))
+                        .then_some((ViewerSpot::Unpack, archive_tab.unpacking))
                 }
-                TabContent::Pdf(Some(book)) => {
+                TabContent::Pdf(Some(pdf_tab)) => {
                     let frame = frame_in(area.into(), views);
-                    let page = book.thumb_at((room, frame), (at, now), painter);
+                    let page = pdf_tab.thumb_at((size, frame), (at, now), painter);
                     page.map(|page| (ViewerSpot::Thumb(page), false))
                 }
                 _ => None,
             }
         });
-        let (hit_spot, cursor_icon) = match spot {
+        let (spot, cursor_icon) = match viewer_spot {
             None | Some((_, true)) => (HitSpot::Unnamed, CursorIcon::Default),
             Some((ViewerSpot::Picture, _)) => {
                 (HitSpot::Viewer(ViewerSpot::Picture), CursorIcon::Grab)
             }
-            Some((spot, _)) => (HitSpot::Viewer(spot), CursorIcon::Pointer),
+            Some((viewer_spot, _)) => (HitSpot::Viewer(viewer_spot), CursorIcon::Pointer),
         };
 
-        let deaf_under_menu = matches!(spot, Some((ViewerSpot::Play | ViewerSpot::Player, _)));
+        let click_only_closes_menu = matches!(
+            viewer_spot,
+            Some((ViewerSpot::Play | ViewerSpot::Player, _))
+        );
 
         HitInfo {
-            spot: hit_spot,
+            spot,
             cursor_icon,
-            click_only_closes_menu: deaf_under_menu,
+            click_only_closes_menu,
             ..HitInfo::default()
         }
     }

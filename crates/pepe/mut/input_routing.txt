@@ -101,12 +101,14 @@
 
 # input_routing.5.2 правка чужого владельца ложится на любой текст
 @ texts/mod.rs
--                let now = |open: &OpenText| open.editor().buffer().revision() == revision;
-+                let now = |open: &OpenText| open.editor().buffer().revision() >= revision;
+-                let is_current =
+-                    |open_text: &OpenText| open_text.editor().buffer().revision() == revision;
++                let is_current =
++                    |open_text: &OpenText| open_text.editor().buffer().revision() >= revision;
 
 # input_routing.11.1 место ниже края - у верха
 @ texts/view.rs
--                false => place.rect.y + place.rect.height + line,
+-                false => place.rect.y + place.rect.height + line_height,
 +                false => place.rect.y ,
 
 # input_routing.11.2 подсказка наведения встаёт и у места за краем
@@ -137,8 +139,8 @@
 
 # input_routing.6.3 ползунок спрятанного текста не отпущен
 @ texts/pointer.rs
-         let Some((at, place)) = at.zip(place) else {
--            return open.release_bar();
+         let Some((at, rect)) = at.zip(rect) else {
+-            return open_text.release_bar();
 +            return ;
 
 # input_routing.r.1 нажатие, закрывшее меню, идёт туда, что было под точкой до закрытия
@@ -168,7 +170,7 @@
 
 # input_routing.r.4 ждущее окошко открывается поверх открытого меню
 @ popup/mod.rs
-         if let Some(modal) = self.waiting.pop_front() {
+         if let Some(dialog) = self.waiting.pop_front() {
 -            self.close(cx);
 
 # input_routing.r.5 текст, которого не видно, не разбирается, пока его не покажут
@@ -214,5 +216,5 @@
 
 # input_routing.r.12 колесо над окошком не листает текст
 @ popup/mod.rs
-+            _ if *area != AreaId::Menu => under,
-             _ => under.with_wheel_to_text(),
++            _ if *area != AreaId::Menu => hit,
+             _ => hit.with_wheel_to_text(),

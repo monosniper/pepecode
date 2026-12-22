@@ -8,7 +8,7 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::PendingWrite,
     exec::{ComponentId, ViewId, ViewTypeId, input::Button},
-    texts::view::{CHUNK_SIZE, Caret, Journal, MAX_CHUNKS, Text},
+    texts::view::{Caret, JOURNAL_CHUNK_SIZE, Journal, MAX_JOURNAL_CHUNKS, Text},
 };
 
 #[test]
@@ -157,7 +157,7 @@ fn journal_of_two_hundred_carets_stays_within_its_limit() {
     assert_eq!(h.text("a.txt").matches('x').count(), 20_000);
     let chunk_total = h.see::<Journal>(&path).unwrap().remembered();
     assert!(
-        chunk_total <= (MAX_CHUNKS + 1) * CHUNK_SIZE,
+        chunk_total <= (MAX_JOURNAL_CHUNKS + 1) * JOURNAL_CHUNK_SIZE,
         "{chunk_total}"
     );
 }
