@@ -1,5 +1,5 @@
-//! Замечания, проверки, исправления: замечания серверов и своих проверок у текста и у имён,
-//! подсказка замечания под указателем, отметки у полосы, очередь проверок, Alt+Enter.
+//! Замечания серверов и своих проверок: где они показаны у текста и у имён файлов, подсказка под
+//! указателем, отметки у полосы прокрутки, очередь проверок и исправления по Alt+Enter.
 
 use std::time::Duration;
 
@@ -42,54 +42,57 @@ const FILES: &[(&str, &str)] = &[
 
 const ACTION: &str = "textDocument/codeAction";
 
-fn at(line: usize, column: usize) -> TextPosition {
+fn position(line: usize, column: usize) -> TextPosition {
     TextPosition { line, column }
 }
 
 /// Оформление замечаний текста `name`.
-fn decorations(h: &Harness, name: &str) -> TextDecorations {
-    let id = (ComponentId::Diag, h.path(name));
+fn decorations(h: &Harness, file_name: &str) -> TextDecorations {
+    let id = (ComponentId::Diag, h.path(file_name));
 
     h.see::<Decorations>(&id).cloned().unwrap_or_default()
 }
 
-/// Подчёркнутые места текста `name`: строка, начало, конец, ошибка ли.
-fn underlined(h: &Harness, name: &str) -> Vec<(usize, usize, usize, bool)> {
-    decorations(h, name).problems.to_vec()
+/// Подчёркнутые места текста `name`: строка, начало, конец и признак ошибки.
+fn underlined_ranges(h: &Harness, file_name: &str) -> Vec<(usize, usize, usize, bool)> {
+    decorations(h, file_name).problems.to_vec()
 }
 
-/// Файлы с волной под именем: имя и ошибка ли.
-fn flagged(h: &Harness) -> Vec<(String, bool)> {
-    let Some(FileDecorationsView::Problems(list)) = h.see::<FileDecorations>(&ComponentId::Diag)
+/// Файлы, под именем которых нарисована волна, и признак ошибки у каждого.
+fn flagged_files(h: &Harness) -> Vec<(String, bool)> {
+    let Some(FileDecorationsView::Problems(problems)) =
+        h.see::<FileDecorations>(&ComponentId::Diag)
     else {
         return Vec::new();
     };
-    let name = |path: &std::path::PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+    let file_name =
+        |path: &std::path::PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
 
-    list.iter()
-        .map(|(path, error)| (name(path), *error))
+    problems
+        .iter()
+        .map(|(path, is_error)| (file_name(path), *is_error))
         .collect()
 }
 
-fn fault(h: &Harness) -> Option<(String, bool)> {
+fn hovered_problem(h: &Harness) -> Option<(String, bool)> {
     h.see::<HoveredProblem>(&())
-        .map(|fault| (fault.text.clone(), fault.is_error))
+        .map(|problem| (problem.text.clone(), problem.is_error))
 }
 
-/// Ошибка сервера в строке `line` от `from` до `to` (в UTF-16).
+/// Ошибка сервера в строке `line`; начало и конец - в единицах UTF-16.
 fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
     Problem {
-        start: at(line, from),
-        end: at(line, to),
+        start: position(line, from),
+        end: position(line, to),
         is_error: true,
         message: message.into(),
         code: None,
     }
 }
 
-/// Сервер сказал замечания `problems` о нынешнем тексте `name`.
-fn say(h: &mut Harness, name: &str, problems: &[Problem]) {
-    let path = h.path(name);
+/// Сервер присылает замечания `problems` о нынешнем тексте `name`.
+fn send_problems(h: &mut Harness, file_name: &str, problems: &[Problem]) {
+    let path = h.path(file_name);
     let revision = h.see::<Text>(&path).map(|text| text.revision());
     h.signal(|| ServerEvent::Problems {
         path: path.clone(),
@@ -99,8 +102,8 @@ fn say(h: &mut Harness, name: &str, problems: &[Problem]) {
     while h.exec.receive_background() {}
 }
 
-/// Своя проверка `.rs`: строки с `TODO`.
-fn checking(h: &mut Harness, whole: bool) {
+/// Включает свою проверку, которая находит в файлах `.rs` строки с `TODO`.
+fn enable_todo_check(h: &mut Harness, is_whole_project: bool) {
     h.configure(|settings| {
         settings.checks.push(Check {
             name: "todo".into(),
@@ -108,12 +111,12 @@ fn checking(h: &mut Harness, whole: bool) {
             extensions: vec!["rs".into()],
             enabled: true,
         });
-        settings.whole_project = whole;
+        settings.whole_project = is_whole_project;
     });
 }
 
-/// Набор затих, проверка прошла.
-fn checks_off(h: &mut Harness) {
+/// Ждёт паузу после набора и выполняет начатые проверки.
+fn finish_checks(h: &mut Harness) {
     h.advance_and_wake(EDIT_PAUSE);
     h.settle();
 }
@@ -122,14 +125,17 @@ fn checks_off(h: &mut Harness) {
 fn problems_of_the_server_are_underlined_marked_and_flag_the_name() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
-        assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
-        let starts = decorations(h, "a.rs").problem_lines;
-        assert_eq!((starts[0].line, &*starts[0].text), (1, "не найдено b"));
-        assert_eq!(flagged(h), [("a.rs".into(), true)]);
-        say(h, "a.rs", &[]);
-        assert!(underlined(h, "a.rs").is_empty());
-        assert!(flagged(h).is_empty());
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        assert_eq!(underlined_ranges(h, "a.rs"), [(1, 4, 5, true)]);
+        let problem_lines = decorations(h, "a.rs").problem_lines;
+        assert_eq!(
+            (problem_lines[0].line, &*problem_lines[0].text),
+            (1, "не найдено b")
+        );
+        assert_eq!(flagged_files(h), [("a.rs".into(), true)]);
+        send_problems(h, "a.rs", &[]);
+        assert!(underlined_ranges(h, "a.rs").is_empty());
+        assert!(flagged_files(h).is_empty());
     });
 }
 
@@ -138,8 +144,8 @@ fn places_of_the_server_are_shown_in_characters() {
     in_both_orders(&[("a.rs", "let ё😀 = x;\n")], |h| {
         h.open("a.rs", false);
         // 😀 - две единицы UTF-16.
-        say(h, "a.rs", &[problem(0, (10, 11), "x")]);
-        assert_eq!(underlined(h, "a.rs"), [(0, 9, 10, true)]);
+        send_problems(h, "a.rs", &[problem(0, (10, 11), "x")]);
+        assert_eq!(underlined_ranges(h, "a.rs"), [(0, 9, 10, true)]);
     });
 }
 
@@ -147,35 +153,35 @@ fn places_of_the_server_are_shown_in_characters() {
 fn problems_follow_the_edits() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.key("Enter");
-        assert_eq!(underlined(h, "a.rs"), [(2, 4, 5, true)]);
+        assert_eq!(underlined_ranges(h, "a.rs"), [(2, 4, 5, true)]);
         h.key("Ctrl+Z");
-        assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
+        assert_eq!(underlined_ranges(h, "a.rs"), [(1, 4, 5, true)]);
     });
 }
 
-/// Замечания о прежнем открытии текста: журнал нынешнего их ревизию не помнит - мест нет, а не
-/// прежние места.
+/// Замечания относятся к прежнему открытию файла, и история правок нынешнего текста не знает их
+/// ревизии: подчёркивать нечего, пока сервер не пришлёт новые.
 #[test]
 fn problems_about_a_closed_opening_wait_for_fresh_ones() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         let path = h.path("a.rs");
-        let old = h.see::<Text>(&path).map(|text| text.revision());
+        let closed_revision = h.see::<Text>(&path).map(|text| text.revision());
         h.exec.send(TextsMsg::CloseDiscarding {
             paths: vec![path.clone()],
         });
         h.open("a.rs", false);
         h.signal(|| ServerEvent::Problems {
             path: path.clone(),
-            revision: old,
+            revision: closed_revision,
             problems: vec![problem(1, (4, 5), "не найдено b")],
         });
         while h.exec.receive_background() {}
-        assert!(underlined(h, "a.rs").is_empty());
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
-        assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
+        assert!(underlined_ranges(h, "a.rs").is_empty());
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        assert_eq!(underlined_ranges(h, "a.rs"), [(1, 4, 5, true)]);
     });
 }
 
@@ -183,22 +189,22 @@ fn problems_about_a_closed_opening_wait_for_fresh_ones() {
 fn dead_server_takes_its_problems_away() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.servers_die();
         h.settle();
-        assert!(underlined(h, "a.rs").is_empty());
-        assert!(flagged(h).is_empty());
+        assert!(underlined_ranges(h, "a.rs").is_empty());
+        assert!(flagged_files(h).is_empty());
     });
 }
 
 #[test]
 fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         assert_eq!(h.inspected(), 1, "область проекта");
         h.open("a.rs", false);
-        checks_off(h);
-        assert!(underlined(h, "a.rs").is_empty());
+        finish_checks(h);
+        assert!(underlined_ranges(h, "a.rs").is_empty());
         assert_eq!(h.inspected(), 2, "открытый файл проверен с диска");
         h.key("Ctrl+Home");
         h.type_in("// TODO");
@@ -206,27 +212,27 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
         assert_eq!(h.inspected(), 2, "набор не затих");
-        checks_off(h);
+        finish_checks(h);
         assert_eq!(h.inspected(), 3);
-        assert_eq!(underlined(h, "a.rs"), [(0, 0, usize::MAX, false)]);
-        let starts = decorations(h, "a.rs").problem_lines;
-        assert_eq!(&*starts[0].text, "todo: // TODO");
-        assert_eq!(flagged(h), [("a.rs".into(), false)]);
+        assert_eq!(underlined_ranges(h, "a.rs"), [(0, 0, usize::MAX, false)]);
+        let problem_lines = decorations(h, "a.rs").problem_lines;
+        assert_eq!(&*problem_lines[0].text, "todo: // TODO");
+        assert_eq!(flagged_files(h), [("a.rs".into(), false)]);
         h.key("Ctrl+Home");
         h.key("Enter");
-        assert_eq!(underlined(h, "a.rs")[0].0, 1, "едет за правкой");
+        assert_eq!(underlined_ranges(h, "a.rs")[0].0, 1, "едет за правкой");
     });
 }
 
 #[test]
 fn checks_of_former_settings_are_dropped() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         h.open("a.rs", false);
         h.key("Ctrl+Home");
         h.type_in("// TODO");
         h.advance_and_wake(EDIT_PAUSE);
-        let done = h.run_works();
+        let finished = h.run_works();
         // Новые проверки файлов `.rs` не берут.
         h.configure(|settings| {
             settings.checks.push(Check {
@@ -236,69 +242,72 @@ fn checks_of_former_settings_are_dropped() {
                 enabled: true,
             });
         });
-        h.finish(done);
+        h.finish(finished);
         h.settle();
-        assert!(underlined(h, "a.rs").is_empty());
-        assert!(flagged(h).is_empty());
+        assert!(underlined_ranges(h, "a.rs").is_empty());
+        assert!(flagged_files(h).is_empty());
     });
 }
 
 #[test]
 fn own_problems_of_a_closed_file_stay_in_the_tree_and_the_server_ones_go() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         h.open("b.rs", false);
         h.type_in(" ");
         h.key("Ctrl+S");
-        checks_off(h);
-        assert_eq!(flagged(h), [("b.rs".into(), false)]);
+        finish_checks(h);
+        assert_eq!(flagged_files(h), [("b.rs".into(), false)]);
         h.key("Ctrl+W");
         h.settle();
         assert_eq!(
-            flagged(h),
+            flagged_files(h),
             [("b.rs".into(), false)],
             "замечания о файле на диске"
         );
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
-        assert_eq!(flagged(h), [("a.rs".into(), true), ("b.rs".into(), false)]);
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        assert_eq!(
+            flagged_files(h),
+            [("a.rs".into(), true), ("b.rs".into(), false)]
+        );
         h.key("Ctrl+W");
         h.settle();
-        assert_eq!(flagged(h), [("b.rs".into(), false)]);
+        assert_eq!(flagged_files(h), [("b.rs".into(), false)]);
     });
 }
 
 #[test]
 fn foreign_change_on_the_disk_checks_the_changed_file() {
     in_both_orders(FILES, |h| {
-        checking(h, true);
+        enable_todo_check(h, true);
         h.settle();
         h.rewrite("b.rs", "x\nTODO c\n");
         h.watched(&["b.rs"]);
         h.settle();
-        assert_eq!(flagged(h), [("b.rs".into(), false)]);
+        assert_eq!(flagged_files(h), [("b.rs".into(), false)]);
         h.open("b.rs", false);
-        assert_eq!(underlined(h, "b.rs"), [(1, 0, usize::MAX, false)]);
+        assert_eq!(underlined_ranges(h, "b.rs"), [(1, 0, usize::MAX, false)]);
     });
 }
 
 #[test]
 fn lost_check_frees_the_queue() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         h.open("b.rs", false);
         h.open("упадёт.rs", false);
-        checks_off(h);
-        let step = Duration::from_millis(100);
+        finish_checks(h);
+        let typing_pause = Duration::from_millis(100);
         h.type_in("x");
-        h.advance_and_wake(step);
+        h.advance_and_wake(typing_pause);
         h.open("b.rs", false);
         h.type_in("y");
         // Прогон `упадёт.rs` начат, `b.rs` ждёт его.
-        h.advance_and_wake(EDIT_PAUSE - step / 2);
-        h.advance_and_wake(step);
+        h.advance_and_wake(EDIT_PAUSE - typing_pause / 2);
+        h.advance_and_wake(typing_pause);
         h.settle();
-        assert_eq!(flagged(h), [("b.rs".into(), false)]);
+        assert_eq!(flagged_files(h), [("b.rs".into(), false)]);
     });
 }
 
@@ -306,30 +315,30 @@ fn lost_check_frees_the_queue() {
 fn tip_shows_the_problems_under_the_pointer_and_a_key_takes_it_off() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.point("a.rs", 1, 4);
         h.settle();
-        assert_eq!(fault(h), Some(("не найдено b".into(), true)));
+        assert_eq!(hovered_problem(h), Some(("не найдено b".into(), true)));
         h.point("a.rs", 1, 6);
         h.settle();
-        assert_eq!(fault(h), None);
+        assert_eq!(hovered_problem(h), None);
         h.point("a.rs", 1, 4);
         h.settle();
         h.key("Right");
-        assert_eq!(fault(h), None);
+        assert_eq!(hovered_problem(h), None);
     });
 }
 
-/// Окошко замечания без подсказки о слове стоит под началом слова под указателем; не на
-/// слове - у указателя.
+/// Когда подсказки о слове нет, окошко замечания стоит под началом слова под указателем, а если
+/// указатель не на слове - у самого указателя.
 #[test]
 fn tip_stands_under_the_start_of_the_pointed_word() {
     in_both_orders(&[("a.rs", "fn a() {\n    beta(gamma);\n}\n")], |h| {
-        // Подсказки о слове нет: окошко - одно замечание.
+        // Сервер не даёт подсказки о слове, и в окошке будет только замечание.
         h.answers_with("textDocument/hover", |_| Value::Null);
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (0, 16), "не найдено beta")]);
-        let card = |h: &Harness| {
+        send_problems(h, "a.rs", &[problem(1, (0, 16), "не найдено beta")]);
+        let tip_place = |h: &Harness| {
             let tip = AreaKey {
                 component: ComponentId::Hints,
                 area: AreaId::InfoPopup,
@@ -337,81 +346,85 @@ fn tip_stands_under_the_start_of_the_pointed_word() {
             crate::exec::place_of(&h.exec, &tip).filter(|it| !it.is_empty())
         };
         let area = h.text_area("a.rs");
-        let (start, pointer) = (h.at(&area, 1, 4), h.at(&area, 1, 7));
+        let (beta_start, pointer) = (h.at(&area, 1, 4), h.at(&area, 1, 7));
         h.point("a.rs", 1, 7);
         h.settle();
-        assert!(fault(h).is_some());
-        let under_word = card(h).expect("окошко");
+        assert!(hovered_problem(h).is_some());
+        let beta_tip = tip_place(h).expect("окошко");
         assert!(
-            under_word.x <= start.x && start.x - under_word.x < 8.0,
-            "{under_word:?} {start:?}"
+            beta_tip.x <= beta_start.x && beta_start.x - beta_tip.x < 8.0,
+            "{beta_tip:?} {beta_start:?}"
         );
-        assert!(under_word.y > pointer.y);
-        // Другое слово того же замечания: окошко - под его началом.
-        let gamma = h.at(&area, 1, 9);
+        assert!(beta_tip.y > pointer.y);
+        // Указатель на другом слове того же замечания: окошко переходит под начало этого слова.
+        let gamma_start = h.at(&area, 1, 9);
         h.point("a.rs", 1, 11);
         h.settle();
-        let under_gamma = card(h).expect("окошко");
+        let gamma_tip = tip_place(h).expect("окошко");
         assert!(
-            under_gamma.x <= gamma.x && gamma.x - under_gamma.x < 8.0,
-            "{under_gamma:?} {gamma:?}"
+            gamma_tip.x <= gamma_start.x && gamma_start.x - gamma_tip.x < 8.0,
+            "{gamma_tip:?} {gamma_start:?}"
         );
-        // Тот же текст окошко не двигает: сперва указатель уходит с замечания.
+        // Пока текст окошка прежний, оно не двигается, поэтому сначала указатель уходит с
+        // замечания.
         h.point("a.rs", 2, 0);
         h.settle();
-        assert!(fault(h).is_none());
-        let space = h.at(&area, 1, 1);
+        assert!(hovered_problem(h).is_none());
+        let space_point = h.at(&area, 1, 1);
         h.point("a.rs", 1, 1);
         h.settle();
-        assert!(fault(h).is_some());
-        let at_pointer = card(h).expect("окошко");
+        assert!(hovered_problem(h).is_some());
+        let space_tip = tip_place(h).expect("окошко");
         assert!(
-            (at_pointer.x - space.x).abs() < 0.01,
-            "у указателя: {at_pointer:?} {space:?}"
+            (space_tip.x - space_point.x).abs() < 0.01,
+            "у указателя: {space_tip:?} {space_point:?}"
         );
     });
 }
 
 #[test]
 fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() {
-    let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
-    in_both_orders(&[("a.rs", &long)], |h| {
+    let long_text: String = (0..100).map(|line| format!("строка {line}\n")).collect();
+    in_both_orders(&[("a.rs", &long_text)], |h| {
         h.open("a.rs", false);
         let warning = Problem {
             is_error: false,
             ..problem(60, (1, 2), "второе")
         };
-        say(h, "a.rs", &[warning, problem(60, (3, 4), "первое")]);
+        send_problems(h, "a.rs", &[warning, problem(60, (3, 4), "первое")]);
         let mark = h.problem_mark("a.rs", 60);
         h.exec.move_pointer(mark);
         h.settle();
-        assert_eq!(fault(h), Some(("первое · второе".into(), true)));
+        assert_eq!(hovered_problem(h), Some(("первое · второе".into(), true)));
         h.click_at(mark, crate::exec::input::Button::Left);
         h.settle();
         let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
-        assert_eq!(caret, at(60, 3));
+        assert_eq!(caret, position(60, 3));
     });
 }
 
-/// Сервер Rust отдаёт исправления; курсор - у замечания.
-fn fixable(h: &mut Harness) {
-    let mut able = default_capabilities();
-    let all = able.pointer_mut("/result/capabilities").unwrap();
-    all["codeActionProvider"] = json!(true);
-    h.set_initialize_result(Some(able));
+/// Сервер Rust умеет исправлять, а курсор стоит на замечании.
+fn place_caret_at_fixable_problem(h: &mut Harness) {
+    let mut initialize_result = default_capabilities();
+    let capabilities = initialize_result
+        .pointer_mut("/result/capabilities")
+        .unwrap();
+    capabilities["codeActionProvider"] = json!(true);
+    h.set_initialize_result(Some(initialize_result));
     h.open("a.rs", false);
-    say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+    send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
     h.click(&h.text_area("a.rs"), 1, 4);
 }
 
-/// Исправление `title` вставляет `text` в начало файла `name`; `edit: false` - правки нет.
-fn fix(h: &Harness, title: &str, text: &str, edit: bool) -> Value {
+/// Исправление `title` вставляет `new_text` в начало файла `a.rs`. Без `has_edit` правки в ответе
+/// нет: её отдаёт `codeAction/resolve`.
+fn fix_json(h: &Harness, title: &str, new_text: &str, has_edit: bool) -> Value {
     let uri = lsp::uri(&h.path("a.rs"));
-    let at = json!({"line": 0, "character": 0});
-    let insert = json!({"range": {"start": at, "end": at}, "newText": text});
-    let changes = json!({"changes": {uri.as_str(): [insert]}});
+    let position = json!({"line": 0, "character": 0});
+    let text_edit = json!({"range": {"start": position, "end": position}, "newText": new_text});
+    let changes = json!({"changes": {uri.as_str(): [text_edit]}});
 
-    match edit {
+    match has_edit {
         true => json!({"title": title, "kind": "quickfix", "edit": changes}),
         false => json!({"title": title, "kind": "quickfix", "data": changes}),
     }
@@ -420,14 +433,14 @@ fn fix(h: &Harness, title: &str, text: &str, edit: bool) -> Value {
 #[test]
 fn alt_enter_asks_the_server_with_its_problems_and_the_selected_fix_edits_the_text() {
     in_both_orders(FILES, |h| {
-        fixable(h);
-        let answer = json!([fix(h, "Объявить b", "fn b() {}\n", true), {"title": "Другое", "kind": "refactor"}]);
+        place_caret_at_fixable_problem(h);
+        let answer = json!([fix_json(h, "Объявить b", "fn b() {}\n", true), {"title": "Другое", "kind": "refactor"}]);
         h.answers(ACTION, Ok(answer));
         h.key("Alt+Enter");
         h.settle();
-        let heard = h.take_requests(ACTION);
+        let requests = h.take_requests(ACTION);
         assert_eq!(
-            heard[0]["context"]["diagnostics"][0]["message"],
+            requests[0]["context"]["diagnostics"][0]["message"],
             "не найдено b"
         );
         assert!(h.popup(AreaId::Menu), "одно исправление - тоже список");
@@ -450,10 +463,11 @@ fn alt_enter_asks_the_server_with_its_problems_and_the_selected_fix_edits_the_te
 #[test]
 fn fix_without_its_edit_is_finished_by_the_server() {
     in_both_orders(FILES, |h| {
-        fixable(h);
-        h.answers(ACTION, Ok(json!([fix(h, "Объявить b", "", false)])));
-        let done = json!({"title": "Объявить b", "edit": fix(h, "", "fn b() {}\n", true)["edit"]});
-        h.answers("codeAction/resolve", Ok(done));
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
+        let resolved_action =
+            json!({"title": "Объявить b", "edit": fix_json(h, "", "fn b() {}\n", true)["edit"]});
+        h.answers("codeAction/resolve", Ok(resolved_action));
         h.key("Alt+Enter");
         h.settle();
         h.key("Enter");
@@ -466,10 +480,10 @@ fn fix_without_its_edit_is_finished_by_the_server() {
 #[test]
 fn fix_of_the_former_text_is_dropped() {
     in_both_orders(FILES, |h| {
-        fixable(h);
+        place_caret_at_fixable_problem(h);
         h.answers(
             ACTION,
-            Ok(json!([fix(h, "Объявить b", "fn b() {}\n", true)])),
+            Ok(json!([fix_json(h, "Объявить b", "fn b() {}\n", true)])),
         );
         h.key("Alt+Enter");
         h.type_in("y");
@@ -482,8 +496,8 @@ fn fix_of_the_former_text_is_dropped() {
 #[test]
 fn selected_fix_of_the_former_text_is_not_applied() {
     in_both_orders(FILES, |h| {
-        fixable(h);
-        h.answers(ACTION, Ok(json!([fix(h, "Объявить b", "", false)])));
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
         h.answers("codeAction/resolve", Err("занят"));
         h.key("Alt+Enter");
         h.settle();
@@ -504,62 +518,66 @@ fn alt_enter_without_a_language_asks_nobody() {
     });
 }
 
-/// Подсказка переходов у курсора: её строки.
-fn tip_at_the_caret(h: &Harness) -> Vec<String> {
+/// Строки подсказки компонента переходов у курсора.
+fn caret_tip_lines(h: &Harness) -> Vec<String> {
     let tip = AreaKey {
         component: ComponentId::Nav,
         area: AreaId::InfoPopup,
     };
-    let drawn = h.exec.drawn(&tip).flat_map(harness::lines);
+    let lines = h.exec.drawn(&tip).flat_map(harness::lines);
 
-    drawn.map(|(_, text)| text).collect()
+    lines.map(|(_, text)| text).collect()
 }
 
-/// Исправлять нечего - подсказка у курсора: у текста без языка и у пустого ответа
-/// сервера; клавиша её убирает.
+/// Когда исправлять нечего - у текста нет языка или ответ сервера пуст, - об этом говорит подсказка
+/// у курсора; клавиша её убирает.
 #[test]
 fn nothing_to_fix_is_reported_at_the_caret() {
     in_both_orders(FILES, |h| {
-        let nothing = vec![t(UiText::NothingToFix).to_owned()];
+        let nothing_to_fix = vec![t(UiText::NothingToFix).to_owned()];
         h.open("a.txt", false);
         h.key("Alt+Enter");
         h.settle();
-        assert_eq!(tip_at_the_caret(h), nothing);
+        assert_eq!(caret_tip_lines(h), nothing_to_fix);
         h.key("Right");
         h.settle();
-        assert!(tip_at_the_caret(h).is_empty(), "клавиша гасит");
-        fixable(h);
+        assert!(caret_tip_lines(h).is_empty(), "клавиша гасит");
+        place_caret_at_fixable_problem(h);
         h.answers(ACTION, Ok(json!([])));
         h.key("Alt+Enter");
         h.settle();
-        assert_eq!(tip_at_the_caret(h), nothing);
+        assert_eq!(caret_tip_lines(h), nothing_to_fix);
     });
 }
 
 #[test]
 fn reset_keeps_the_problems_and_the_queue() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         h.open("b.rs", false);
         h.type_in("x");
         h.advance_and_wake(EDIT_PAUSE);
         h.exec.panic_component(ComponentId::Diag);
         h.settle();
-        assert_eq!(flagged(h), [("b.rs".into(), false)], "итог прогона дошёл");
+        assert_eq!(
+            flagged_files(h),
+            [("b.rs".into(), false)],
+            "итог прогона дошёл"
+        );
         h.exec.send(ConfigMsg::Settings(Box::default()));
         h.settle();
-        assert!(flagged(h).is_empty());
+        assert!(flagged_files(h).is_empty());
     });
 }
 
-/// Волн под именами в полосе вкладок и в дереве.
-fn waves(h: &Harness) -> (usize, usize) {
+/// Сколько волн нарисовано под именами в полосе вкладок и в дереве.
+fn count_waves(h: &Harness) -> (usize, usize) {
     let count = |area| {
-        let wave = |item: &&Item| matches!(item, Item::Squiggle { .. });
-        let lists = h.exec.drawn(&area);
+        let is_wave = |item: &&Item| matches!(item, Item::Squiggle { .. });
+        let draw_lists = h.exec.drawn(&area);
 
-        lists
-            .map(|list| list.items().iter().filter(wave).count())
+        draw_lists
+            .map(|list| list.items().iter().filter(is_wave).count())
             .sum()
     };
 
@@ -572,102 +590,108 @@ fn names_with_problems_are_waved_in_the_tabs_and_the_tree() {
         h.open("a.rs", false);
         h.key("Alt+1");
         h.settle();
-        assert_eq!(waves(h), (0, 0));
-        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        assert_eq!(count_waves(h), (0, 0));
+        send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.settle();
-        assert_eq!(waves(h), (1, 1));
+        assert_eq!(count_waves(h), (1, 1));
     });
 }
 
 #[test]
 fn error_mark_is_over_the_warning_mark_next_to_it() {
-    let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
-    in_both_orders(&[("a.rs", &long)], |h| {
+    let long_text: String = (0..100).map(|line| format!("строка {line}\n")).collect();
+    in_both_orders(&[("a.rs", &long_text)], |h| {
         h.open("a.rs", false);
         let warning = Problem {
             is_error: false,
             ..problem(60, (1, 2), "предупреждение")
         };
-        say(h, "a.rs", &[warning, problem(61, (3, 4), "ошибка")]);
-        assert_eq!(flagged(h), [("a.rs".into(), true)]);
+        send_problems(h, "a.rs", &[warning, problem(61, (3, 4), "ошибка")]);
+        assert_eq!(flagged_files(h), [("a.rs".into(), true)]);
         let mark = h.problem_mark("a.rs", 60);
-        let both = crate::exec::view::Point {
+        let overlap_point = crate::exec::view::Point {
             y: mark.y + 2.0,
             ..mark
         };
-        h.click_at(both, crate::exec::input::Button::Left);
+        h.click_at(overlap_point, crate::exec::input::Button::Left);
         h.settle();
         let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
-        assert_eq!(caret, at(61, 3));
+        assert_eq!(caret, position(61, 3));
     });
 }
 
 #[test]
 fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         h.open("a.rs", false);
-        checks_off(h);
-        let before = h.inspected();
+        finish_checks(h);
+        let check_count = h.inspected();
         h.type_in("x");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.key("Alt+Z");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();
-        assert_eq!(h.inspected(), before + 1);
+        assert_eq!(h.inspected(), check_count + 1);
     });
 }
 
 #[test]
 fn fixes_are_asked_with_the_problems_under_the_cursor_in_the_units_of_the_server() {
     in_both_orders(&[("a.rs", "😀 b();\n")], |h| {
-        let mut able = default_capabilities();
-        let all = able.pointer_mut("/result/capabilities").unwrap();
-        all["codeActionProvider"] = json!(true);
-        h.set_initialize_result(Some(able));
+        let mut initialize_result = default_capabilities();
+        let capabilities = initialize_result
+            .pointer_mut("/result/capabilities")
+            .unwrap();
+        capabilities["codeActionProvider"] = json!(true);
+        h.set_initialize_result(Some(initialize_result));
         h.open("a.rs", false);
         // `b` - третья единица UTF-16 и второй символ.
-        say(h, "a.rs", &[problem(0, (3, 4), "нет b")]);
+        send_problems(h, "a.rs", &[problem(0, (3, 4), "нет b")]);
         h.key("Right");
         h.key("Right");
         h.answers(ACTION, Ok(json!([])));
         h.key("Alt+Enter");
         h.settle();
-        let heard = h.take_requests(ACTION);
-        assert_eq!(heard[0]["context"]["diagnostics"][0]["message"], "нет b");
+        let requests = h.take_requests(ACTION);
+        assert_eq!(requests[0]["context"]["diagnostics"][0]["message"], "нет b");
     });
 }
 
 #[test]
 fn tip_stays_where_it_came_while_its_text_is_the_same_and_not_past_the_line() {
     in_both_orders(FILES, |h| {
-        checking(h, false);
+        enable_todo_check(h, false);
         h.open("b.rs", false);
         h.type_in(" ");
-        checks_off(h);
+        finish_checks(h);
         h.point("b.rs", 0, 2);
         h.settle();
-        let first = h.see::<HoveredProblem>(&()).map(|fault| fault.at);
-        assert!(first.is_some());
+        let first_position = h.see::<HoveredProblem>(&()).map(|problem| problem.at);
+        assert!(first_position.is_some());
         h.point("b.rs", 0, 3);
         h.settle();
-        assert_eq!(h.see::<HoveredProblem>(&()).map(|fault| fault.at), first);
+        assert_eq!(
+            h.see::<HoveredProblem>(&()).map(|problem| problem.at),
+            first_position
+        );
         h.point("b.rs", 0, 7);
         h.settle();
-        assert_eq!(fault(h), None, "за концом строки");
+        assert_eq!(hovered_problem(h), None, "за концом строки");
     });
 }
 
 #[test]
 fn edits_of_one_place_go_in_the_order_of_the_server() {
     in_both_orders(FILES, |h| {
-        fixable(h);
+        place_caret_at_fixable_problem(h);
         let uri = lsp::uri(&h.path("a.rs"));
-        let at = json!({"line": 0, "character": 0});
-        let insert = |text: &str| json!({"range": {"start": at, "end": at}, "newText": text});
-        let changes = json!({"changes": {uri.as_str(): [insert("A\n"), insert("B\n")]}});
-        let fix = json!({"title": "Две строки", "kind": "quickfix", "edit": changes});
-        h.answers(ACTION, Ok(json!([fix])));
+        let position = json!({"line": 0, "character": 0});
+        let text_edit =
+            |text: &str| json!({"range": {"start": position, "end": position}, "newText": text});
+        let changes = json!({"changes": {uri.as_str(): [text_edit("A\n"), text_edit("B\n")]}});
+        let action = json!({"title": "Две строки", "kind": "quickfix", "edit": changes});
+        h.answers(ACTION, Ok(json!([action])));
         h.key("Alt+Enter");
         h.settle();
         h.key("Enter");
@@ -677,22 +701,22 @@ fn edits_of_one_place_go_in_the_order_of_the_server() {
 
 #[test]
 fn mark_of_the_line_is_a_part_of_the_bar_and_shows_it() {
-    let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
-    in_both_orders(&[("a.rs", &long)], |h| {
+    let long_text: String = (0..100).map(|line| format!("строка {line}\n")).collect();
+    in_both_orders(&[("a.rs", &long_text)], |h| {
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(60, (1, 2), "ошибка")]);
+        send_problems(h, "a.rs", &[problem(60, (1, 2), "ошибка")]);
         h.advance_and_wake(BAR_VISIBLE_TIME + BAR_FADE);
-        let bar = |h: &Harness| {
-            let pill = |item: &Item| matches!(item, Item::Pill { .. });
+        let is_bar_drawn = |h: &Harness| {
+            let is_pill = |item: &Item| matches!(item, Item::Pill { .. });
             let area = h.text_area("a.rs");
             let mut lists = h.exec.drawn(&area);
 
-            lists.any(|list| list.items().iter().any(pill))
+            lists.any(|list| list.items().iter().any(is_pill))
         };
-        assert!(!bar(h), "полоса спрятана");
+        assert!(!is_bar_drawn(h), "полоса спрятана");
         h.exec.move_pointer(h.problem_mark("a.rs", 60));
         h.settle();
         h.wait(300);
-        assert!(bar(h));
+        assert!(is_bar_drawn(h));
     });
 }

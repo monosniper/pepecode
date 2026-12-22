@@ -1,5 +1,5 @@
-//! Файлы на диске и в дереве: проверка изменённого на диске, вопрос об удалённом, перенос, имя,
-//! отмена.
+//! Файлы на диске и в дереве: изменённые и удалённые снаружи файлы, перетаскивание, переименование
+//! и отмена действий.
 
 use std::fs;
 
@@ -28,39 +28,39 @@ const FILES: &[(&str, &str)] = &[
     ("src/in/d.txt", "г"),
 ];
 
-/// Фокус у дерева, выбрана строка `name`.
-fn at(h: &mut Harness, name: &str) {
-    h.choose(name);
+/// Отдаёт фокус дереву и выбирает в нём строку `name`.
+fn select_row(h: &mut Harness, path: &str) {
+    h.choose(path);
     assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
 }
 
-/// Клавиша и всё, что она начала.
-fn key(h: &mut Harness, name: &str) {
-    h.key(name);
+/// Нажимает клавишу и выполняет всё, что она начала.
+fn press_key(h: &mut Harness, key_name: &str) {
+    h.key(key_name);
     h.settle();
 }
 
-/// Имя `text` вместо выделенного, Enter.
-fn name(h: &mut Harness, text: &str) {
+/// Набирает имя `text` вместо выделенного и нажимает Enter.
+fn enter_name(h: &mut Harness, text: &str) {
     h.type_in(text);
-    key(h, "Enter");
+    press_key(h, "Enter");
 }
 
-fn exists(h: &Harness, name: &str) -> bool {
-    h.path(name).exists()
+fn exists(h: &Harness, path: &str) -> bool {
+    h.path(path).exists()
 }
 
-fn said(h: &Harness) -> Option<&str> {
+fn notice_text(h: &Harness) -> Option<&str> {
     h.notice().map(|(text, _)| text)
 }
 
-fn question<'a>(h: &'a Harness, name: &str) -> &'a DialogView {
-    let id = AreaId::FileQuestion((ComponentId::Disk, h.path(name)));
+fn question<'a>(h: &'a Harness, path: &str) -> &'a DialogView {
+    let id = AreaId::FileQuestion((ComponentId::Disk, h.path(path)));
 
     h.see::<Dialog>(&id).expect("вопрос о файле")
 }
 
-fn buttons(dialog: &DialogView) -> Vec<&str> {
+fn button_names(dialog: &DialogView) -> Vec<&str> {
     dialog
         .buttons
         .iter()
@@ -68,15 +68,15 @@ fn buttons(dialog: &DialogView) -> Vec<&str> {
         .collect()
 }
 
-/// Изменённый на диске файл не читается: без правок - отказ в строке статуса один раз, с
-/// правками - вопрос.
+/// Изменённый на диске файл не читается: без правок об этом один раз сказано в строке статуса, а
+/// при правках появляется вопрос.
 #[test]
 fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
     in_both_orders(&[("a.rs", "alpha\n"), ("b.rs", "beta\n")], |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.key("x");
-        let reads = h.reads();
+        let read_count = h.reads();
         h.rewrite("a.rs", "с диска\n");
         h.no_reads(true);
         h.watched(&["a.rs"]);
@@ -88,12 +88,12 @@ fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
         };
         assert_eq!(h.notice(), Some((&*error.to_string(), Tone::Error)));
         assert_eq!((h.text("a.rs"), h.questions()), ("alpha\n".into(), 0));
-        assert_eq!(h.reads(), reads + 1);
+        assert_eq!(h.reads(), read_count + 1);
         h.key("Esc");
         h.watched(&["a.rs"]);
         h.settle();
-        assert_eq!(h.reads(), reads + 1, "отметка запомнена");
-        // С правками - вопрос, как об изменённом.
+        assert_eq!(h.reads(), read_count + 1, "отметка запомнена");
+        // При правках задаётся тот же вопрос, что и об изменённом файле.
         h.rewrite("b.rs", "с диска\n");
         h.watched(&["b.rs"]);
         h.settle();
@@ -105,14 +105,14 @@ fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
     });
 }
 
-/// Пояснение вопроса говорит о несохранённых правках тогда и только тогда, когда они есть;
-/// основная кнопка - последняя и выбрана сразу.
+/// Вопрос упоминает несохранённые правки только тогда, когда они есть; основная кнопка стоит
+/// последней и выбрана сразу.
 #[test]
 fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
     in_both_orders(
         &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")],
         |h| {
-            let edits = "несохранённые правки";
+            let edits_phrase = "несохранённые правки";
             h.open("a.rs", false);
             h.key("x");
             h.open("b.rs", false);
@@ -124,23 +124,23 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
             h.watched(&["a.rs", "b.rs", "c.rs"]);
             h.settle();
             assert_eq!(h.questions(), 3);
-            let deleted = question(h, "a.rs");
-            assert_eq!(deleted.title, t(UiText::FileDeletedFromDisk));
-            assert_eq!(deleted.text, t(UiText::DeletedWithEdits));
-            assert!(deleted.text.contains(edits));
+            let deleted_with_edits = question(h, "a.rs");
+            assert_eq!(deleted_with_edits.title, t(UiText::FileDeletedFromDisk));
+            assert_eq!(deleted_with_edits.text, t(UiText::DeletedWithEdits));
+            assert!(deleted_with_edits.text.contains(edits_phrase));
             assert_eq!(
-                buttons(deleted),
+                button_names(deleted_with_edits),
                 [t(UiText::SaveAgain), t(UiText::CloseTab)]
             );
-            assert_eq!(deleted.focus, Focus::Button(1));
-            let clean = question(h, "b.rs");
-            assert_eq!(clean.text, t(UiText::DeletedTabCloses));
-            assert!(!clean.text.contains(edits));
-            assert_eq!(buttons(clean), [t(UiText::CloseTab)]);
+            assert_eq!(deleted_with_edits.focus, Focus::Button(1));
+            let deleted_unedited = question(h, "b.rs");
+            assert_eq!(deleted_unedited.text, t(UiText::DeletedTabCloses));
+            assert!(!deleted_unedited.text.contains(edits_phrase));
+            assert_eq!(button_names(deleted_unedited), [t(UiText::CloseTab)]);
             let changed = question(h, "c.rs");
-            assert!(changed.text.contains(edits));
+            assert!(changed.text.contains(edits_phrase));
             assert_eq!(
-                buttons(changed),
+                button_names(changed),
                 [t(UiText::WriteOwn), t(UiText::TakeFromDisk)]
             );
             assert_eq!(changed.focus, Focus::Button(1));
@@ -148,29 +148,30 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
     );
 }
 
-/// Папка над собой и над своей вложенной папкой - не место сброса; отпущенная там, она на месте.
+/// Папку нельзя бросить ни в неё саму, ни в её вложенную папку: отпущенная там, она остаётся на
+/// месте.
 #[test]
 fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
     in_both_orders(FILES, |h| {
         h.click_row("src");
         h.click_row("src/in");
-        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
+        let drop_target = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
         h.exec.press(h.row("src"), Button::Left);
         h.exec.move_pointer(h.row("src/in"));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing, "протяжка идёт");
-        assert_eq!(drop(h), None, "во вложенную");
+        assert_eq!(drop_target(h), None, "во вложенную");
         h.exec.move_pointer(h.row("src"));
-        assert_eq!(drop(h), None, "в себя");
+        assert_eq!(drop_target(h), None, "в себя");
         h.exec.move_pointer(h.row("src/in/d.txt"));
-        assert_eq!(drop(h), None);
-        let inner = h.row("src/in");
-        h.exec.move_pointer(inner);
-        h.exec.release(inner, Button::Left);
+        assert_eq!(drop_target(h), None);
+        let inner_folder = h.row("src/in");
+        h.exec.move_pointer(inner_folder);
+        h.exec.release(inner_folder, Button::Left);
         h.settle();
         assert!(exists(h, "src/in/d.txt") && exists(h, "src/c.txt"));
         assert!(!exists(h, "src/in/src"));
         assert_eq!(h.tree()[0], "src<*");
-        // Esc отменяет перетаскивание: отпущенное над чужой папкой не переносится.
+        // Esc отменяет перетаскивание, и папка, отпущенная над чужой строкой, не переносится.
         h.exec.press(h.row("src/in"), Button::Left);
         h.exec.move_pointer(h.row("b.txt"));
         h.key("Esc");
@@ -180,8 +181,8 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
     });
 }
 
-/// Найдено по проекту и в поиске файла, затем папка `src` переименована в `lib`.
-fn found_and_renamed(h: &mut Harness) {
+/// Находит строку по всему проекту и файл по имени, затем переименовывает папку `src` в `lib`.
+fn find_and_rename(h: &mut Harness) {
     h.grep("foo");
     h.work();
     assert_eq!(h.prompt().unwrap().rows.unwrap().count, 1);
@@ -190,17 +191,18 @@ fn found_and_renamed(h: &mut Harness) {
     h.type_in("c.txt");
     h.work();
     h.key("Esc");
-    at(h, "src");
+    select_row(h, "src");
     h.key("Shift+F6");
-    name(h, "lib");
+    enter_name(h, "lib");
     assert!(exists(h, "lib/c.txt"));
 }
 
-/// Найденное открывается по новому пути переименованной папки: и по проекту, и поиском файла.
+/// После переименования папки найденное открывается по новому пути - и в поиске по проекту, и в
+/// поиске файла.
 #[test]
 fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
     in_both_orders(FILES, |h| {
-        found_and_renamed(h);
+        find_and_rename(h);
         h.watched_as(&[("src", false), ("lib", true)]);
         h.settle();
         h.key("Ctrl+Shift+F");
@@ -223,11 +225,11 @@ fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
     });
 }
 
-/// Строки найденного по проекту переезжают вместе с папкой сразу, до вести слежки.
+/// Найденные по проекту строки получают новый путь сразу, не дожидаясь события слежки за каталогом.
 #[test]
 fn found_lines_move_with_the_renamed_folder_at_once() {
     in_both_orders(FILES, |h| {
-        found_and_renamed(h);
+        find_and_rename(h);
         h.key("Ctrl+Shift+F");
         h.work();
         h.key("Enter");
@@ -237,36 +239,36 @@ fn found_lines_move_with_the_renamed_folder_at_once() {
     });
 }
 
-/// Поле имени выделяет основу без последнего расширения; у имени с точкой в начале - всё имя.
+/// Поле имени выделяет всё до последнего расширения, а имя, которое начинается с точки, - целиком.
 #[test]
 fn rename_field_selects_the_stem_before_the_last_dot() {
     in_both_orders(&[("archive.tar.gz", "а"), (".env", "б")], |h| {
         let selection = |h: &Harness| h.see::<NameField>(&()).unwrap().selection;
-        at(h, "archive.tar.gz");
+        select_row(h, "archive.tar.gz");
         h.key("Shift+F6");
         assert_eq!(selection(h), Some((0, 11)));
-        name(h, "x");
+        enter_name(h, "x");
         assert!(exists(h, "x.gz") && !exists(h, "archive.tar.gz"));
-        at(h, ".env");
+        select_row(h, ".env");
         h.key("Shift+F6");
         assert_eq!(selection(h), Some((0, 4)));
-        name(h, "y");
+        enter_name(h, "y");
         assert!(exists(h, "y") && !exists(h, ".env"));
     });
 }
 
-/// Повтор отменённой копии возвращает её из корзины с прежним текстом.
+/// Повтор отменённого копирования возвращает копию из корзины с прежним текстом.
 #[test]
 fn redo_brings_the_undone_copy_back() {
     in_both_orders(FILES, |h| {
-        at(h, "a.txt");
+        select_row(h, "a.txt");
         h.key("Ctrl+C");
-        key(h, "Ctrl+V");
+        press_key(h, "Ctrl+V");
         assert!(exists(h, "a копия.txt"));
-        at(h, "b.txt");
-        key(h, "Ctrl+Z");
+        select_row(h, "b.txt");
+        press_key(h, "Ctrl+Z");
         assert!(!exists(h, "a копия.txt"));
-        key(h, "Ctrl+Shift+Z");
+        press_key(h, "Ctrl+Shift+Z");
         assert_eq!(h.on_disk("a копия.txt"), "а");
         assert!(
             h.tree().iter().any(|row| row.starts_with("a копия.txt")),
@@ -276,18 +278,18 @@ fn redo_brings_the_undone_copy_back() {
     });
 }
 
-/// Отмена созданного файла убирает и созданные для него папки; повтор создаёт их снова.
+/// Отмена создания файла убирает и созданные для него папки, а повтор создаёт их снова.
 #[test]
 fn undone_creation_removes_the_new_folders_too() {
     in_both_orders(FILES, |h| {
-        at(h, "a.txt");
-        key(h, "Insert");
-        name(h, "new/b.txt");
+        select_row(h, "a.txt");
+        press_key(h, "Insert");
+        enter_name(h, "new/b.txt");
         assert!(exists(h, "new/b.txt"));
-        at(h, "a.txt");
-        key(h, "Ctrl+Z");
-        assert!(!exists(h, "new"), "{:?}", said(h));
-        key(h, "Ctrl+Shift+Z");
-        assert!(exists(h, "new/b.txt"), "{:?}", said(h));
+        select_row(h, "a.txt");
+        press_key(h, "Ctrl+Z");
+        assert!(!exists(h, "new"), "{:?}", notice_text(h));
+        press_key(h, "Ctrl+Shift+Z");
+        assert!(exists(h, "new/b.txt"), "{:?}", notice_text(h));
     });
 }
