@@ -588,8 +588,10 @@ fn third_panic_outside_components_closes_the_window() {
     project.cycle.exec.handle_internal_panic();
     assert!(!project.turn(Duration::ZERO).exit);
     project.cycle.exec.handle_internal_panic();
-    assert!(project.turn(Duration::ZERO).exit);
     assert!(project.cycle.exec.has_crashed());
+    // Начатая запись сеанса доходит до конца и после паники.
+    project.until("выход", Exec::should_close);
+    assert!(project.turn(Duration::ZERO).exit);
 }
 
 /// Движения указателя, пришедшие между кадрами, исполнитель видит одним, последним; нажатие,
