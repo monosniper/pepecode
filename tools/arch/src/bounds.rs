@@ -1,6 +1,6 @@
-//! Границы `crates/pepe`: видимость модулей компонентов, импорты, сброс после
-//! паники, состояние без ячеек, разбор сообщений, владелец каждого действия. Граф сообщений и
-//! чтений печатается для ревью и ошибкой не бывает.
+//! Правила границ `crates/pepe`. Проверяются видимость модулей компонентов, импорты, сброс после
+//! паники, состояние без ячеек, разбор сообщений и то, что у каждого действия есть владелец. Граф
+//! сообщений и чтений печатается для ревью и ошибок не даёт.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -15,88 +15,99 @@ use crate::Finding;
 
 const SRC: &str = "crates/pepe/src";
 
-/// Ячейки, которым можно лежать в модуле компонента: файл, тип, причина.
+/// Ячейки, разрешённые в модуле компонента: файл, тип, причина.
 const ALLOWED_CELLS: &[(&str, &str, &str)] = &[];
 
 pub const RULES: [&str; 6] = ["Н1", "Н2", "Н3", "Н4", "Н5", "Н6"];
 
 pub struct Report {
     pub errors: Vec<Finding>,
-    /// Кто кому шлёт, кто что читает, `must_finish`, `indicator`, `Invalidation`.
+    /// Связи компонентов: кто кому шлёт сообщения и что читает, а также `must_finish`, `indicator`
+    /// и `Invalidation`.
     pub graph: String,
 }
 
 struct Source {
     /// Путь от `src`.
-    local: String,
+    relative_path: String,
     syntax: syn::File,
     tokens: Vec<(String, usize)>,
 }
 
 impl Source {
-    /// Первый каталог пути.
-    fn dir(&self) -> &str {
-        self.local.split_once('/').map_or("", |(dir, _)| dir)
+    /// Первый каталог пути; у файла прямо в `src` - пустая строка.
+    fn directory(&self) -> &str {
+        self.relative_path
+            .split_once('/')
+            .map_or("", |(directory, _)| directory)
     }
 
     fn name(&self) -> &str {
-        self.local.rsplit('/').next().unwrap_or("")
+        self.relative_path.rsplit('/').next().unwrap_or("")
     }
 
-    fn finding(&self, k: &'static str, line: usize, text: impl Into<String>) -> Finding {
-        Finding::new(k, &format!("{SRC}/{}", self.local), line, text)
+    fn finding(&self, rule: &'static str, line: usize, text: impl Into<String>) -> Finding {
+        Finding::new(rule, &format!("{SRC}/{}", self.relative_path), line, text)
     }
 }
 
-/// Компонент: каталог и тип.
+/// Тип каждого компонента по имени его каталога.
 type Components = BTreeMap<String, String>;
 
-/// Проверка дерева `root`.
+/// Проверяет крейт `pepe` в дереве репозитория `root`.
 pub fn check(root: &Path) -> Result<Report, String> {
     let mut sources = Vec::new();
-    load(&root.join(SRC), "", &mut sources)?;
+    load_sources(&root.join(SRC), "", &mut sources)?;
     let components: Components = sources
         .iter()
         .filter(|source| source.name() == "mod.rs")
-        .filter_map(|source| Some((source.dir().to_owned(), component(&source.syntax)?)))
+        .filter_map(|source| {
+            Some((
+                source.directory().to_owned(),
+                component_type(&source.syntax)?,
+            ))
+        })
         .collect();
     let mut errors = Vec::new();
     for source in &sources {
-        if components.contains_key(source.dir()) {
-            visibility(source, &components, &mut errors);
-            cells(source, &mut errors);
-            message_matches(source, &mut errors);
-            reset_shape(source, &mut errors);
+        if components.contains_key(source.directory()) {
+            check_visibility(source, &components, &mut errors);
+            check_cells(source, &mut errors);
+            check_message_matches(source, &mut errors);
+            check_reset(source, &mut errors);
         }
-        imports(source, &components, &mut errors);
+        check_imports(source, &components, &mut errors);
     }
-    acts(&sources, &components, &mut errors);
+    check_action_owners(&sources, &components, &mut errors);
     errors.sort_by(|a, b| (a.rule, &a.file, a.line).cmp(&(b.rule, &b.file, b.line)));
     let graph = graph(&sources, &components);
 
     Ok(Report { errors, graph })
 }
 
-fn load(dir: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+fn load_sources(directory: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<(), String> {
+    let entries = std::fs::read_dir(directory)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
     let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
     for path in paths {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let local = format!("{prefix}{name}");
+        let relative_path = format!("{prefix}{name}");
         if path.is_dir() {
-            // Сценарии - тесты целиком.
-            if local != "scenarios" {
-                load(&path, &format!("{local}/"), out)?;
+            // Весь каталог сценариев - тесты.
+            if relative_path != "scenarios" {
+                load_sources(&path, &format!("{relative_path}/"), out)?;
             }
         } else if name.ends_with(".rs") {
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{local}: {e}"))?;
-            let mut syntax = syn::parse_file(&text).map_err(|e| format!("{local}: {e}"))?;
+            let text = std::fs::read_to_string(&path)
+                .map_err(|error| format!("{relative_path}: {error}"))?;
+            let mut syntax =
+                syn::parse_file(&text).map_err(|error| format!("{relative_path}: {error}"))?;
             strip_tests(&mut syntax.items);
             let mut tokens = Vec::new();
             flatten_tokens(syntax.to_token_stream(), &mut tokens);
             out.push(Source {
-                local,
+                relative_path,
                 syntax,
                 tokens,
             });
@@ -106,9 +117,9 @@ fn load(dir: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<(), String> {
     Ok(())
 }
 
-fn is_test(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        let text = attr.to_token_stream().to_string().replace(' ', "");
+fn is_test(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        let text = attribute.to_token_stream().to_string().replace(' ', "");
 
         text == "#[cfg(test)]" || text == "#[test]"
     })
@@ -117,7 +128,7 @@ fn is_test(attrs: &[Attribute]) -> bool {
 /// Убирает элементы и методы под `#[cfg(test)]`.
 fn strip_tests(items: &mut Vec<Item>) {
     items.retain_mut(|item| {
-        let attrs = match item {
+        let attributes = match item {
             Item::Mod(it) => &it.attrs,
             Item::Fn(it) => &it.attrs,
             Item::Struct(it) => &it.attrs,
@@ -137,43 +148,45 @@ fn strip_tests(items: &mut Vec<Item>) {
             _ => return true,
         };
 
-        !is_test(attrs)
+        !is_test(attributes)
     });
 }
 
-/// Лексемы подряд, скобки - тоже лексемы.
+/// Выписывает лексемы подряд с номерами их строк; скобки тоже становятся лексемами.
 fn flatten_tokens(stream: TokenStream, out: &mut Vec<(String, usize)>) {
     for token in stream {
         let line = token.span().start().line;
         match token {
             TokenTree::Group(group) => {
-                let (open, close) = match group.delimiter() {
+                let (opening, closing) = match group.delimiter() {
                     Delimiter::Parenthesis => ("(", ")"),
                     Delimiter::Brace => ("{", "}"),
                     Delimiter::Bracket => ("[", "]"),
                     Delimiter::None => ("", ""),
                 };
-                out.push((open.into(), line));
+                out.push((opening.into(), line));
                 flatten_tokens(group.stream(), out);
-                out.push((close.into(), line));
+                out.push((closing.into(), line));
             }
             other => out.push((other.to_string(), line)),
         }
     }
 }
 
-/// Места последовательности лексем `what`.
+/// Номера лексем, с которых начинается последовательность `pattern`.
 fn token_positions<'a>(
     tokens: &'a [(String, usize)],
-    what: &'a [&str],
+    pattern: &'a [&str],
 ) -> impl Iterator<Item = usize> + 'a {
-    let is = move |at: usize| (tokens[at..].iter().zip(what)).all(|((token, _), it)| token == it);
+    let matches_at = move |index: usize| {
+        (tokens[index..].iter().zip(pattern)).all(|((token, _), expected)| token == expected)
+    };
 
-    (0..(tokens.len() + 1).saturating_sub(what.len())).filter(move |&at| is(at))
+    (0..(tokens.len() + 1).saturating_sub(pattern.len())).filter(move |&index| matches_at(index))
 }
 
 /// Тип, которому файл реализует `Component`.
-fn component(syntax: &syn::File) -> Option<String> {
+fn component_type(syntax: &syn::File) -> Option<String> {
     syntax.items.iter().find_map(|item| match item {
         Item::Impl(it) if implements(it, "Component") => Some(self_type_name(it)),
         _ => None,
@@ -181,64 +194,77 @@ fn component(syntax: &syn::File) -> Option<String> {
 }
 
 fn implements(item: &syn::ItemImpl, name: &str) -> bool {
-    let of = item.trait_.as_ref().and_then(|it| it.0.segments.last());
+    let trait_name = item
+        .trait_
+        .as_ref()
+        .and_then(|trait_reference| trait_reference.0.segments.last());
 
-    of.is_some_and(|segment| segment.ident == name)
+    trait_name.is_some_and(|segment| segment.ident == name)
 }
 
 fn self_type_name(item: &syn::ItemImpl) -> String {
     item.self_ty.to_token_stream().to_string()
 }
 
-/// Видно ли снаружи файла; у `mod.rs` компонента `super` - весь крейт.
-fn is_visible_outside(visibility: &Visibility, top: bool) -> bool {
+/// Видно ли объявление снаружи файла. В `mod.rs` компонента (`is_component_root`) `super` - это
+/// весь крейт.
+fn is_visible_outside(visibility: &Visibility, is_component_root: bool) -> bool {
     match visibility {
         Visibility::Inherited => false,
         Visibility::Public(_) => true,
-        Visibility::Restricted(it) => top || !it.path.is_ident("super"),
+        Visibility::Restricted(restricted) => {
+            is_component_root || !restricted.path.is_ident("super")
+        }
     }
 }
 
-/// Правило 1: наружу - `msg.rs`, `view.rs`, тип компонента с конструктором; в `view.rs` нет
-/// `&mut`, кроме чтения `&mut TrackingReader`.
-fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
+/// Правило 1: наружу из компонента видны только `msg.rs`, `view.rs`, тип компонента и его
+/// конструктор. В `view.rs` нет `&mut`, кроме `&mut TrackingReader`, через который читают.
+fn check_visibility(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
     if source.name() == "view.rs" {
-        let word = |at: usize| source.tokens.get(at).map_or("", |(it, _)| it);
-        for at in token_positions(&source.tokens, &["&"]) {
-            // `&'a mut`: апостроф и имя - две лексемы.
-            let after = if word(at + 1) == "'" { at + 3 } else { at + 1 };
-            if word(after) == "mut" && word(after + 1) != "TrackingReader" {
-                errors.push(source.finding("Н1", source.tokens[at].1, "&mut в view.rs"));
+        let token_at = |index: usize| source.tokens.get(index).map_or("", |(token, _)| token);
+        for index in token_positions(&source.tokens, &["&"]) {
+            // В `&'a mut` между `&` и `mut` стоят две лексемы: апостроф и имя.
+            let mut_index = if token_at(index + 1) == "'" {
+                index + 3
+            } else {
+                index + 1
+            };
+            if token_at(mut_index) == "mut" && token_at(mut_index + 1) != "TrackingReader" {
+                errors.push(source.finding("Н1", source.tokens[index].1, "&mut в view.rs"));
             }
         }
     }
     if ["msg.rs", "view.rs"].contains(&source.name()) {
         return;
     }
-    let top = source.local == format!("{}/mod.rs", source.dir());
-    let owner = components.get(source.dir()).cloned().unwrap_or_default();
-    let mut found = |visibility: &Visibility, allowed: bool, what: String| {
-        if is_visible_outside(visibility, top) && !allowed {
+    let is_component_root = source.relative_path == format!("{}/mod.rs", source.directory());
+    let owner = components
+        .get(source.directory())
+        .cloned()
+        .unwrap_or_default();
+    let mut report_visible = |visibility: &Visibility, is_allowed: bool, item_name: String| {
+        if is_visible_outside(visibility, is_component_root) && !is_allowed {
             let line = visibility.span().start().line;
-            errors.push(source.finding("Н1", line, format!("открыто наружу: {what}")));
+            errors.push(source.finding("Н1", line, format!("открыто наружу: {item_name}")));
         }
     };
     for item in &source.syntax.items {
         match item {
             Item::Mod(it) => {
-                let allowed = top && (it.ident == "msg" || it.ident == "view");
-                found(&it.vis, allowed, format!("mod {}", it.ident));
+                let is_allowed = is_component_root && (it.ident == "msg" || it.ident == "view");
+                report_visible(&it.vis, is_allowed, format!("mod {}", it.ident));
             }
             Item::Struct(it) => {
-                let allowed = top && it.ident == owner;
-                found(&it.vis, allowed, format!("struct {}", it.ident));
+                let is_allowed = is_component_root && it.ident == owner;
+                report_visible(&it.vis, is_allowed, format!("struct {}", it.ident));
                 let fields = match &it.fields {
                     Fields::Named(fields) => fields.named.iter().collect::<Vec<_>>(),
                     Fields::Unnamed(fields) => fields.unnamed.iter().collect(),
                     Fields::Unit => Vec::new(),
                 };
                 for field in fields {
-                    found(&field.vis, false, format!("поле {}", it.ident));
+                    report_visible(&field.vis, false, format!("поле {}", it.ident));
                 }
             }
             Item::Impl(block) if block.trait_.is_none() => {
@@ -248,49 +274,50 @@ fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding
                         ImplItem::Const(it) => (&it.vis, it.ident.to_string()),
                         _ => continue,
                     };
-                    let allowed = top && self_type_name(block) == owner && name == "new";
-                    found(
+                    let is_allowed =
+                        is_component_root && self_type_name(block) == owner && name == "new";
+                    report_visible(
                         visibility,
-                        allowed,
+                        is_allowed,
                         format!("{}::{name}", self_type_name(block)),
                     );
                 }
             }
-            Item::Fn(it) => found(&it.vis, false, format!("fn {}", it.sig.ident)),
-            Item::Enum(it) => found(&it.vis, false, format!("enum {}", it.ident)),
-            Item::Const(it) => found(&it.vis, false, format!("const {}", it.ident)),
-            Item::Static(it) => found(&it.vis, false, format!("static {}", it.ident)),
-            Item::Type(it) => found(&it.vis, false, format!("type {}", it.ident)),
-            Item::Trait(it) => found(&it.vis, false, format!("trait {}", it.ident)),
-            Item::Use(it) => found(&it.vis, false, "use".into()),
+            Item::Fn(it) => report_visible(&it.vis, false, format!("fn {}", it.sig.ident)),
+            Item::Enum(it) => report_visible(&it.vis, false, format!("enum {}", it.ident)),
+            Item::Const(it) => report_visible(&it.vis, false, format!("const {}", it.ident)),
+            Item::Static(it) => report_visible(&it.vis, false, format!("static {}", it.ident)),
+            Item::Type(it) => report_visible(&it.vis, false, format!("type {}", it.ident)),
+            Item::Trait(it) => report_visible(&it.vis, false, format!("trait {}", it.ident)),
+            Item::Use(it) => report_visible(&it.vis, false, "use".into()),
             _ => {}
         }
     }
 }
 
-/// Модули, названные после `crate::` и `super::`: имя и строка.
-fn named(source: &Source) -> Vec<(String, usize)> {
+/// Модули, названные после `crate::` и `super::`: имя и номер строки.
+fn imported_modules(source: &Source) -> Vec<(String, usize)> {
     let tokens = &source.tokens;
-    let mut named = Vec::new();
+    let mut modules = Vec::new();
     let roots = ["crate", "super"];
-    for at in (roots.iter())
+    for index in (roots.iter())
         .flat_map(|root| token_positions(tokens, &[root, ":", ":"]).collect::<Vec<_>>())
     {
-        let Some((first, line)) = tokens.get(at + 3) else {
+        let Some((first_token, line)) = tokens.get(index + 3) else {
             continue;
         };
-        if first != "{" {
-            named.push((first.clone(), *line));
+        if first_token != "{" {
+            modules.push((first_token.clone(), *line));
             continue;
         }
-        let (mut depth, mut start) = (0, false);
-        for (token, line) in &tokens[at + 3..] {
+        let (mut depth, mut is_item_start) = (0, false);
+        for (token, line) in &tokens[index + 3..] {
             match token.as_str() {
-                "{" => (depth, start) = (depth + 1, true),
+                "{" => (depth, is_item_start) = (depth + 1, true),
                 "}" => depth -= 1,
-                "," => start = true,
-                _ if std::mem::take(&mut start) && depth == 1 => {
-                    named.push((token.clone(), *line));
+                "," => is_item_start = true,
+                _ if std::mem::take(&mut is_item_start) && depth == 1 => {
+                    modules.push((token.clone(), *line));
                 }
                 _ => {}
             }
@@ -300,24 +327,25 @@ fn named(source: &Source) -> Vec<(String, usize)> {
         }
     }
 
-    named
+    modules
 }
 
-/// Правило 2: `exec/`, `system/`, `widget/` компонентов не знают; списки - в `registry.rs`.
-fn imports(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
-    if !["exec", "system", "widget"].contains(&source.dir()) {
+/// Правило 2: `exec/`, `system/` и `widget/` не импортируют компоненты; их список держит
+/// `registry.rs`.
+fn check_imports(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
+    if !["exec", "system", "widget"].contains(&source.directory()) {
         return;
     }
-    for (name, line) in named(source) {
+    for (name, line) in imported_modules(source) {
         if components.contains_key(&name) {
             errors.push(source.finding("Н2", line, format!("импорт компонента {name}")));
         }
     }
 }
 
-/// Правило 4: состояние компонента без ячеек и статиков.
-fn cells(source: &Source, errors: &mut Vec<Finding>) {
-    const NAMES: &[&str] = &[
+/// Правило 4: в состоянии компонента нет ячеек и статиков.
+fn check_cells(source: &Source, errors: &mut Vec<Finding>) {
+    const CELL_TYPES: &[&str] = &[
         "Cell",
         "RefCell",
         "OnceCell",
@@ -329,31 +357,32 @@ fn cells(source: &Source, errors: &mut Vec<Finding>) {
         "LazyLock",
         "static",
     ];
-    for (at, (token, line)) in source.tokens.iter().enumerate() {
-        let lifetime = at > 0 && source.tokens[at - 1].0 == "'";
-        let cell = NAMES.contains(&token.as_str()) || token.starts_with("Atomic");
-        let exempt = |(file, name, _): &(&str, &str, &str)| *file == source.local && name == token;
-        if cell && !lifetime && !ALLOWED_CELLS.iter().any(exempt) {
+    for (index, (token, line)) in source.tokens.iter().enumerate() {
+        let is_lifetime = index > 0 && source.tokens[index - 1].0 == "'";
+        let is_cell = CELL_TYPES.contains(&token.as_str()) || token.starts_with("Atomic");
+        let is_allowed =
+            |(file, name, _): &(&str, &str, &str)| *file == source.relative_path && name == token;
+        if is_cell && !is_lifetime && !ALLOWED_CELLS.iter().any(is_allowed) {
             errors.push(source.finding("Н4", *line, format!("{token} в модуле компонента")));
         }
     }
 }
 
 /// Правило 5: сообщения разбираются поимённо, без `_`.
-fn message_matches(source: &Source, errors: &mut Vec<Finding>) {
-    let mut unnamed = |sig: &syn::Signature, block: &syn::Block| {
-        for line in WildcardFinder::find_lines(sig, block) {
-            let text = format!("сообщения в {} разобраны не поимённо", sig.ident);
+fn check_message_matches(source: &Source, errors: &mut Vec<Finding>) {
+    let mut report_wildcards = |signature: &syn::Signature, block: &syn::Block| {
+        for line in WildcardFinder::find_lines(signature, block) {
+            let text = format!("сообщения в {} разобраны не поимённо", signature.ident);
             errors.push(source.finding("Н5", line, text));
         }
     };
     for item in &source.syntax.items {
         match item {
-            Item::Fn(it) => unnamed(&it.sig, &it.block),
+            Item::Fn(it) => report_wildcards(&it.sig, &it.block),
             Item::Impl(it) => {
                 for item in &it.items {
                     if let ImplItem::Fn(it) = item {
-                        unnamed(&it.sig, &it.block);
+                        report_wildcards(&it.sig, &it.block);
                     }
                 }
             }
@@ -364,7 +393,7 @@ fn message_matches(source: &Source, errors: &mut Vec<Finding>) {
 
 /// Правило 3: сброс после паники пересобирает состояние целиком: `reset_after_panic` начинается
 /// с `*self = Self { .., ..Self::default() }`.
-fn reset_shape(source: &Source, errors: &mut Vec<Finding>) {
+fn check_reset(source: &Source, errors: &mut Vec<Finding>) {
     for item in &source.syntax.items {
         let Item::Impl(item) = item else {
             continue;
@@ -373,11 +402,12 @@ fn reset_shape(source: &Source, errors: &mut Vec<Finding>) {
             continue;
         }
         for item in &item.items {
-            let ImplItem::Fn(it) = item else {
+            let ImplItem::Fn(method) = item else {
                 continue;
             };
-            let line = it.sig.ident.span().start().line;
-            if it.sig.ident == "reset_after_panic" && !resets(it.block.stmts.first()) {
+            let line = method.sig.ident.span().start().line;
+            if method.sig.ident == "reset_after_panic" && !is_full_reset(method.block.stmts.first())
+            {
                 let text = "сброс начинается не с `*self = Self { .., ..Self::default() }`";
                 errors.push(source.finding("Н3", line, text));
             }
@@ -385,27 +415,36 @@ fn reset_shape(source: &Source, errors: &mut Vec<Finding>) {
     }
 }
 
-/// `*self = X { .. }` или `*self = X::default()`.
-fn resets(first: Option<&Stmt>) -> bool {
-    let Some(Stmt::Expr(Expr::Assign(assign), _)) = first else {
+/// Имеет ли инструкция вид `*self = X { .. }` или `*self = X::default()`.
+fn is_full_reset(first_statement: Option<&Stmt>) -> bool {
+    let Some(Stmt::Expr(Expr::Assign(assignment), _)) = first_statement else {
         return false;
     };
-    if assign.left.to_token_stream().to_string().replace(' ', "") != "*self" {
+    if assignment
+        .left
+        .to_token_stream()
+        .to_string()
+        .replace(' ', "")
+        != "*self"
+    {
         return false;
     }
-    let default = |expr: &Expr| {
+    let is_default_call = |expr: &Expr| {
         let text = expr.to_token_stream().to_string().replace(' ', "");
 
         text.ends_with("::default()")
     };
-    match &*assign.right {
-        // Без остатка перечислены все поля: забытое не соберётся.
-        Expr::Struct(it) => it.rest.as_ref().is_none_or(|rest| default(rest)),
-        other => default(other),
+    match &*assignment.right {
+        // Если `..` нет, перечислены все поля: иначе код не соберётся.
+        Expr::Struct(literal) => literal
+            .rest
+            .as_ref()
+            .is_none_or(|rest| is_default_call(rest)),
+        value => is_default_call(value),
     }
 }
 
-/// Что в выражении от сообщения.
+/// Есть ли в выражении сообщение и где именно.
 #[derive(Clone)]
 enum MessageShape {
     Other,
@@ -423,38 +462,45 @@ impl MessageShape {
     }
 }
 
-/// Пропускает ли образец сообщение, не назвав варианта.
-fn ignores_message(pat: &Pat, shape: &MessageShape) -> bool {
+/// Подходит ли образец сообщению, не называя его варианта.
+fn ignores_message(pattern: &Pat, shape: &MessageShape) -> bool {
     if !shape.has_message() {
         return false;
     }
-    match pat {
+    match pattern {
         Pat::Wild(_) | Pat::Rest(_) => true,
-        Pat::Ident(it) => (it.subpat.as_ref()).is_none_or(|(_, pat)| ignores_message(pat, shape)),
-        Pat::Or(it) => it.cases.iter().any(|pat| ignores_message(pat, shape)),
+        Pat::Ident(it) => {
+            (it.subpat.as_ref()).is_none_or(|(_, pattern)| ignores_message(pattern, shape))
+        }
+        Pat::Or(it) => it
+            .cases
+            .iter()
+            .any(|pattern| ignores_message(pattern, shape)),
         Pat::Paren(it) => ignores_message(&it.pat, shape),
         Pat::Reference(it) => ignores_message(&it.pat, shape),
         Pat::Tuple(it) => {
             let MessageShape::Tuple(shapes) = shape else {
                 return false;
             };
-            let pats: Vec<&Pat> = it.elems.iter().collect();
-            let rest = pats.iter().position(|pat| matches!(pat, Pat::Rest(_)));
-            let (front, back) = pats.split_at(rest.unwrap_or(pats.len()));
+            let patterns: Vec<&Pat> = it.elems.iter().collect();
+            let rest_index = patterns
+                .iter()
+                .position(|pattern| matches!(pattern, Pat::Rest(_)));
+            let (front, back) = patterns.split_at(rest_index.unwrap_or(patterns.len()));
             let back = back.get(1..).unwrap_or_default();
-            let hidden = front.len()..shapes.len().saturating_sub(back.len());
+            let hidden_shapes = front.len()..shapes.len().saturating_sub(back.len());
             let front = front.iter().zip(shapes);
             let back = back.iter().rev().zip(shapes.iter().rev());
 
-            (front.chain(back)).any(|(pat, shape)| ignores_message(pat, shape))
-                || shapes[hidden].iter().any(MessageShape::has_message)
+            (front.chain(back)).any(|(pattern, shape)| ignores_message(pattern, shape))
+                || shapes[hidden_shapes].iter().any(MessageShape::has_message)
         }
         _ => false,
     }
 }
 
-/// Строки функции, где её сообщение - аргумент типа `..Msg`, как бы он ни назывался, -
-/// разобрано с пропуском.
+/// Находит в функции строки, где её сообщение разобрано с пропуском вариантов. Сообщением считается
+/// аргумент типа `..Msg`, как бы он ни назывался.
 #[derive(Default)]
 struct WildcardFinder {
     names: BTreeMap<String, MessageShape>,
@@ -462,27 +508,27 @@ struct WildcardFinder {
 }
 
 impl WildcardFinder {
-    fn find_lines(sig: &syn::Signature, block: &syn::Block) -> Vec<usize> {
-        let mut wild = WildcardFinder::default();
-        for input in &sig.inputs {
-            if let syn::FnArg::Typed(it) = input
-                && it.ty.to_token_stream().to_string().ends_with("Msg")
+    fn find_lines(signature: &syn::Signature, block: &syn::Block) -> Vec<usize> {
+        let mut finder = WildcardFinder::default();
+        for input in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = input
+                && argument.ty.to_token_stream().to_string().ends_with("Msg")
             {
-                wild.bind(&it.pat, MessageShape::Msg);
+                finder.bind(&argument.pat, MessageShape::Msg);
             }
         }
-        wild.visit_block(block);
+        finder.visit_block(block);
 
-        wild.lines
+        finder.lines
     }
 
-    fn shape(&self, expr: &Expr) -> MessageShape {
-        match expr {
+    fn shape(&self, expression: &Expr) -> MessageShape {
+        match expression {
             Expr::Path(it) => {
                 let name = it.path.get_ident().map(ToString::to_string);
-                let known = name.and_then(|name| self.names.get(&name));
+                let shape = name.and_then(|name| self.names.get(&name));
 
-                known.cloned().unwrap_or(MessageShape::Other)
+                shape.cloned().unwrap_or(MessageShape::Other)
             }
             Expr::Tuple(it) => {
                 MessageShape::Tuple(it.elems.iter().map(|it| self.shape(it)).collect())
@@ -493,13 +539,13 @@ impl WildcardFinder {
         }
     }
 
-    fn bind(&mut self, pat: &Pat, shape: MessageShape) {
-        match (pat, shape) {
+    fn bind(&mut self, pattern: &Pat, shape: MessageShape) {
+        match (pattern, shape) {
             (Pat::Ident(it), shape) => _ = self.names.insert(it.ident.to_string(), shape),
             (Pat::Type(it), shape) => self.bind(&it.pat, shape),
             (Pat::Tuple(it), MessageShape::Tuple(shapes)) => {
-                for (pat, shape) in it.elems.iter().zip(shapes) {
-                    self.bind(pat, shape);
+                for (pattern, shape) in it.elems.iter().zip(shapes) {
+                    self.bind(pattern, shape);
                 }
             }
             _ => {}
@@ -508,40 +554,40 @@ impl WildcardFinder {
 }
 
 impl<'ast> Visit<'ast> for WildcardFinder {
-    fn visit_block(&mut self, it: &'ast syn::Block) {
+    fn visit_block(&mut self, block: &'ast syn::Block) {
         let names = self.names.clone();
-        visit::visit_block(self, it);
+        visit::visit_block(self, block);
         self.names = names;
     }
 
-    fn visit_expr_match(&mut self, it: &'ast syn::ExprMatch) {
-        let shape = self.shape(&it.expr);
-        let arms = it
+    fn visit_expr_match(&mut self, expression: &'ast syn::ExprMatch) {
+        let shape = self.shape(&expression.expr);
+        let arms = expression
             .arms
             .iter()
             .filter(|arm| ignores_message(&arm.pat, &shape));
         self.lines
             .extend(arms.map(|arm| arm.pat.span().start().line));
-        visit::visit_expr_match(self, it);
+        visit::visit_expr_match(self, expression);
     }
 
-    fn visit_expr_let(&mut self, it: &'ast syn::ExprLet) {
-        if self.shape(&it.expr).has_message() {
-            self.lines.push(it.span().start().line);
+    fn visit_expr_let(&mut self, expression: &'ast syn::ExprLet) {
+        if self.shape(&expression.expr).has_message() {
+            self.lines.push(expression.span().start().line);
         }
-        visit::visit_expr_let(self, it);
+        visit::visit_expr_let(self, expression);
     }
 
-    fn visit_local(&mut self, it: &'ast syn::Local) {
-        visit::visit_local(self, it);
-        let Some(init) = &it.init else {
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        visit::visit_local(self, local);
+        let Some(initializer) = &local.init else {
             return;
         };
-        let shape = self.shape(&init.expr);
-        if init.diverge.is_some() && shape.has_message() {
-            self.lines.push(it.span().start().line);
+        let shape = self.shape(&initializer.expr);
+        if initializer.diverge.is_some() && shape.has_message() {
+            self.lines.push(local.span().start().line);
         }
-        self.bind(&it.pat, shape);
+        self.bind(&local.pat, shape);
     }
 }
 
@@ -554,17 +600,17 @@ impl HandledActions {
         let names: Vec<String> = path
             .segments
             .iter()
-            .map(|it| it.ident.to_string())
+            .map(|segment| segment.ident.to_string())
             .collect();
-        if let [act, name] = names.as_slice()
-            && act == "Action"
+        if let [type_name, name] = names.as_slice()
+            && type_name == "Action"
         {
             self.0.insert(name.clone());
         }
     }
 
-    fn pattern(&mut self, pat: &Pat) {
-        match pat {
+    fn pattern(&mut self, pattern: &Pat) {
+        match pattern {
             Pat::Path(it) => self.add(&it.path),
             Pat::TupleStruct(it) => self.add(&it.path),
             Pat::Or(it) => it.cases.iter().for_each(|it| self.pattern(it)),
@@ -573,52 +619,53 @@ impl HandledActions {
     }
 }
 
-/// Действия, перечисленные массивом, - `actions` областей.
+/// Действия области перечислены массивом `actions`.
 impl<'ast> Visit<'ast> for HandledActions {
-    fn visit_expr_array(&mut self, it: &'ast syn::ExprArray) {
-        for element in &it.elems {
+    fn visit_expr_array(&mut self, array: &'ast syn::ExprArray) {
+        for element in &array.elems {
             if let Expr::Path(path) = element {
                 self.add(&path.path);
             }
         }
-        visit::visit_expr_array(self, it);
+        visit::visit_expr_array(self, array);
     }
 }
 
-/// Образцы разбора `act` в таблице обработчиков по умолчанию.
+/// Действия, названные образцами `match` в таблице обработчиков по умолчанию.
 struct DefaultHandlers<'a>(&'a mut HandledActions);
 
 impl<'ast> Visit<'ast> for DefaultHandlers<'_> {
-    fn visit_arm(&mut self, it: &'ast syn::Arm) {
-        self.0.pattern(&it.pat);
-        visit::visit_arm(self, it);
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.0.pattern(&arm.pat);
+        visit::visit_arm(self, arm);
     }
 }
 
 /// Правило 6: у каждого действия есть область, которая его берёт, или обработчик по умолчанию.
-fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) {
-    let mut owned = HandledActions::default();
+fn check_action_owners(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) {
+    let mut handled = HandledActions::default();
     for source in sources {
-        if components.contains_key(source.dir()) {
-            owned.visit_file(&source.syntax);
+        if components.contains_key(source.directory()) {
+            handled.visit_file(&source.syntax);
         }
         for item in &source.syntax.items {
-            if let Item::Fn(it) = item
-                && source.local == "registry.rs"
-                && it.sig.ident == "default_handler"
+            if let Item::Fn(function) = item
+                && source.relative_path == "registry.rs"
+                && function.sig.ident == "default_handler"
             {
-                DefaultHandlers(&mut owned).visit_block(&it.block);
+                DefaultHandlers(&mut handled).visit_block(&function.block);
             }
         }
     }
-    for source in sources.iter().filter(|source| source.dir() == "exec") {
+    for source in sources.iter().filter(|source| source.directory() == "exec") {
         for item in &source.syntax.items {
-            let Item::Enum(it) = item else {
+            let Item::Enum(actions) = item else {
                 continue;
             };
-            let without_handler = |it: &&syn::Variant| !owned.0.contains(&it.ident.to_string());
-            for variant in it.variants.iter().filter(without_handler) {
-                if it.ident == "Action" {
+            let is_unhandled =
+                |variant: &&syn::Variant| !handled.0.contains(&variant.ident.to_string());
+            for variant in actions.variants.iter().filter(is_unhandled) {
+                if actions.ident == "Action" {
                     let line = variant.ident.span().start().line;
                     let text = format!(
                         "у Action::{} нет ни области, ни обработчика по умолчанию",
@@ -631,48 +678,54 @@ fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) 
     }
 }
 
-/// Граф для ревью: строка на связь.
+/// Граф связей для ревью: каждая связь на своей строке.
 fn graph(sources: &[Source], components: &Components) -> String {
     let mut lines = BTreeSet::new();
     let owners = owners(sources, components);
     for source in sources {
-        let Some(name) = components.get(source.dir()) else {
+        let Some(name) = components.get(source.directory()) else {
             continue;
         };
         let tokens = &source.tokens;
-        let word = |at: usize| tokens.get(at).map_or("", |(token, _)| token);
-        for at in 0..tokens.len() {
-            let path = word(at + 1) == ":" && word(at + 2) == ":";
-            let generic = path && word(at + 3) == "<";
-            let to = owners.get(word(at)).filter(|to| path && *to != name);
-            let what = match word(at) {
-                _ if to.is_some() => format!("шлёт {}", to.map_or("", |it| it)),
-                "ask" if generic => format!("спрашивает {}", word(at + 4)),
-                "read" | "ids" | "version" if generic => format!("читает {}", word(at + 4)),
-                "place" if word(at + 1) == "(" => "читает Place".into(),
-                "ViewTypeId" if path => format!("следит за {}", word(at + 3)),
-                "Invalidation" if path => format!("Invalidation::{}", word(at + 3)),
+        let token_at = |index: usize| tokens.get(index).map_or("", |(token, _)| token);
+        for index in 0..tokens.len() {
+            let is_path = token_at(index + 1) == ":" && token_at(index + 2) == ":";
+            let is_generic = is_path && token_at(index + 3) == "<";
+            let message_owner = owners
+                .get(token_at(index))
+                .filter(|message_owner| is_path && *message_owner != name);
+            let relation = match token_at(index) {
+                _ if message_owner.is_some() => {
+                    format!("шлёт {}", message_owner.map_or("", |it| it))
+                }
+                "ask" if is_generic => format!("спрашивает {}", token_at(index + 4)),
+                "read" | "ids" | "version" if is_generic => {
+                    format!("читает {}", token_at(index + 4))
+                }
+                "place" if token_at(index + 1) == "(" => "читает Place".into(),
+                "ViewTypeId" if is_path => format!("следит за {}", token_at(index + 3)),
+                "Invalidation" if is_path => format!("Invalidation::{}", token_at(index + 3)),
                 "Writes" => "must_finish: очередь Writes".into(),
-                it @ ("must_finish" | "indicator") if word(at + 1) == "(" => it.to_owned(),
+                it @ ("must_finish" | "indicator") if token_at(index + 1) == "(" => it.to_owned(),
                 _ => continue,
             };
-            lines.insert(format!("{name} {what}\n"));
+            lines.insert(format!("{name} {relation}\n"));
         }
     }
 
     lines.into_iter().collect()
 }
 
-/// Тип сообщений - чей он.
+/// Компонент, которому принадлежит каждый тип сообщений.
 fn owners(sources: &[Source], components: &Components) -> BTreeMap<String, String> {
     let mut owners = BTreeMap::new();
     for source in sources.iter().filter(|source| source.name() == "msg.rs") {
         for item in &source.syntax.items {
-            if let Item::Enum(it) = item
-                && it.ident.to_string().ends_with("Msg")
-                && let Some(name) = components.get(source.dir())
+            if let Item::Enum(messages) = item
+                && messages.ident.to_string().ends_with("Msg")
+                && let Some(name) = components.get(source.directory())
             {
-                owners.insert(it.ident.to_string(), name.clone());
+                owners.insert(messages.ident.to_string(), name.clone());
             }
         }
     }

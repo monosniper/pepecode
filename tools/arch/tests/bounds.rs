@@ -1,5 +1,5 @@
-//! Отрицательные образцы `pepe-arch`: дерево без нарушений и по одной правке в нём на
-//! нарушение; проверка обязана назвать ровно его.
+//! Проверяет `pepe-arch` на образцах: берёт дерево без нарушений, вносит в него по одной правке, и
+//! проверка обязана назвать ровно то нарушение, которое эта правка создала.
 
 use std::fs;
 use std::path::PathBuf;
@@ -94,7 +94,7 @@ impl Component for UnsavedChanges {
     ),
 ];
 
-/// Правка дерева: файл, что, на что, ожидаемое нарушение.
+/// Правки дерева: файл, прежний текст, новый текст и ожидаемое нарушение.
 const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
     // Правило 1: видимость.
     ("src/texts/mod.rs", "mod open;", "pub mod open;", "Н1:2"),
@@ -251,15 +251,16 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// Нарушения дерева `VALID_SOURCES` с правкой `edit`: "Н1:строка файла" через пробел.
+/// Нарушения, которые проверка нашла в дереве `VALID_SOURCES` с правкой `edit`: "Н1:строка файла"
+/// через пробел.
 fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
     let root: PathBuf = std::env::temp_dir().join(name);
     for (file, text) in VALID_SOURCES {
         let text = match edit {
-            Some((of, from, to)) if of == *file => {
-                assert_eq!(text.matches(from).count(), 1, "{file}: {from}");
-                text.replace(from, to)
+            Some((edited_file, old_text, new_text)) if edited_file == *file => {
+                assert_eq!(text.matches(old_text).count(), 1, "{file}: {old_text}");
+                text.replace(old_text, new_text)
             }
             _ => (*text).to_owned(),
         };
@@ -271,7 +272,9 @@ fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     fs::remove_dir_all(&root).unwrap();
     let errors = report.unwrap().errors;
 
-    let lines = errors.iter().map(|it| format!("{}:{}", it.rule, it.line));
+    let lines = errors
+        .iter()
+        .map(|finding| format!("{}:{}", finding.rule, finding.line));
     lines.collect::<Vec<_>>().join(" ")
 }
 
@@ -282,19 +285,21 @@ fn ok_is_clean() {
 
 #[test]
 fn each_fixture_gives_its_error() {
-    for (number, (file, from, to, expected)) in VIOLATIONS.iter().enumerate() {
-        let got = errors(number + 1, Some((file, from, to)));
-        assert_eq!(got, *expected, "{file}: {to}");
+    for (number, (file, old_text, new_text, expected_violations)) in VIOLATIONS.iter().enumerate() {
+        let violations = errors(number + 1, Some((file, old_text, new_text)));
+        assert_eq!(violations, *expected_violations, "{file}: {new_text}");
     }
-    for k in RULES {
+    for rule in RULES {
         assert!(
-            VIOLATIONS.iter().any(|(.., it)| it.starts_with(k)),
-            "нет образца {k}"
+            VIOLATIONS
+                .iter()
+                .any(|(.., violation)| violation.starts_with(rule)),
+            "нет образца {rule}"
         );
     }
 }
 
-/// Граница нынешнего крейта цела.
+/// Сам крейт `pepe` границ не нарушает.
 #[test]
 fn crate_is_clean() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

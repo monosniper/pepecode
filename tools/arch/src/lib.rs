@@ -1,10 +1,11 @@
-//! `pepe-arch`: границы `crates/pepe` по исходникам, разбор `syn`.
+//! `pepe-arch` проверяет по исходникам, что `crates/pepe` не нарушает границ между модулями.
+//! Исходники разбирает `syn`.
 
 mod bounds;
 
 pub use bounds::{RULES, Report, check};
 
-/// Нарушение: правило, файл и строка, что не так.
+/// Нарушение правила `rule` в строке `line` файла `file`.
 #[derive(Clone, Debug)]
 pub struct Finding {
     pub rule: &'static str,

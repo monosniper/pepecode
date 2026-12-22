@@ -1,7 +1,8 @@
-//! Запись: начальное состояние и шаги ввода.
+//! Разбирает файл записи: начальное состояние и шаги ввода.
 //!
-//! Строка - одно слово-команда и её значения; строки с отступом в 4 пробела - её текст; `#` в
-//! начале строки - примечание. До строки `---` - начальное состояние:
+//! Строка записи начинается со слова-команды, за ним идут её значения. Строки с отступом в 4
+//! пробела - текст этой команды, строка с `#` в начале - примечание. До строки `---` описано
+//! начальное состояние:
 //!
 //! ```text
 //! окно 900x500 масштаб 1.5
@@ -18,8 +19,9 @@
 //!     initialize {"capabilities": {}}
 //! ```
 //!
-//! После `---` - шаги. Окно в фокусе, вся начальная работа сделана. Точка - в пикселях окна.
-//! После каждого события окна рисуется кадр: нажатие находит то, что нарисовано.
+//! После `---` идут шаги. К первому из них окно уже в фокусе, а вся начальная работа сделана. Точки
+//! заданы в пикселях окна. После каждого события окна рисуется кадр, поэтому нажатие попадает в то,
+//! что нарисовано.
 //!
 //! ```text
 //! клавиша Ctrl+D               сочетание на раскладке US
@@ -37,9 +39,9 @@
 //!                              `конец` - оторваны
 //! размер окна 800x600          окно стало такого размера
 //! время 16                     мс; кадр - один, в конце
-//!                              плавная прокрутка движется кадром: её конец, полоса и
-//!                              мигание после неё считаются от кадра, поэтому до
-//!                              проверки их - два шага
+//!                              плавную прокрутку двигает кадр, и от него считаются её
+//!                              конец, полоса и мигание после неё: чтобы их проверить,
+//!                              нужны два шага
 //! работа                       вся фоновая работа по порядку, пока не кончится
 //! работа "чтение файла"        первая такая
 //! упала работа "чтение файла"
@@ -50,15 +52,17 @@
 //! диск перенести a.txt b.txt
 //! фокус нет                    `фокус есть`
 //! закрыть                      закрыть окно
-//! окошко в-корзину             окошко-вопрос с этим именем; прежнее снимает сброс `Popup`,
-//!                              а частые сбросы закрывают окно: между шагами - больше 10 с
-//! меню места                   меню с данными с этим именем, так же
+//! окошко в-корзину             окошко-вопрос с этим именем; прежнее убирает сброс `Popup`, а
+//!                              частые сбросы закрывают окно, поэтому между такими
+//!                              шагами должно пройти больше 10 с
+//! меню места                   меню с данными с этим именем, по тем же правилам
 //! упал тексты                  часть редактора запаниковала и сброшена; имена сводят
 //!                              помощники сценариев
 //! кадр имя                     точки и список нарисованного в итог
 //! ```
 
-/// Запасные шрифты прогона: эмодзи и широкие символы. Код и интерфейс - встроенными.
+/// Запасные шрифты прогона для эмодзи и широких символов. Код и интерфейс рисуются встроенными
+/// шрифтами.
 pub const FONTS: [&str; 2] = [
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -78,7 +82,7 @@ pub struct Recording {
     pub programs: Option<Vec<String>>,
     pub clipboard: Option<String>,
     pub servers: Vec<Server>,
-    /// Шаги с их строками в записи.
+    /// Строка записи и шаг, который из неё прочитан.
     pub steps: Vec<(String, Step)>,
 }
 
@@ -101,7 +105,7 @@ pub enum RecordedButton {
 
 pub type Point = (f64, f64);
 
-/// Шаг; `mods` - имена модификаторов с плюсом: `Ctrl+Shift`, без них - пусто.
+/// Шаг; в `mods` имена модификаторов через плюс (`Ctrl+Shift`), без них строка пустая.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Key {
@@ -126,7 +130,8 @@ pub enum Step {
         mods: String,
         times: u32,
     },
-    /// Щелчки колеса, как их отдаёт окно: вправо и вверх - больше нуля у сдвига содержимого.
+    /// Щелчки колеса в том виде, в каком их отдаёт окно: больше нуля - содержимое сдвигается вправо
+    /// или вниз.
     Wheel {
         at: Point,
         across: f32,
@@ -168,16 +173,16 @@ pub enum Step {
     Frame(String),
 }
 
-/// Строка записи с её текстом.
+/// Команда записи и строки её текста.
 struct Line<'a> {
     number: usize,
     text: &'a str,
     body: Vec<&'a str>,
 }
 
-/// Разбор записи; ошибка - с номером строки.
+/// Разбирает запись; ошибка начинается с номера строки.
 pub fn parse(text: &str) -> Result<Recording, String> {
-    let mut record = Recording {
+    let mut recording = Recording {
         width: 1280,
         height: 800,
         scale: 1.0,
@@ -190,31 +195,31 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         servers: Vec::new(),
         steps: Vec::new(),
     };
-    let mut staged = false;
-    for line in lines(text)? {
-        let at = |error: String| format!("строка {}: {error}", line.number);
-        if line.text == "---" && !staged {
-            staged = true;
-        } else if staged {
-            let step = parse_step(&line).map_err(at)?;
+    let mut is_setup_done = false;
+    for line in parse_lines(text)? {
+        let with_line_number = |error: String| format!("строка {}: {error}", line.number);
+        if line.text == "---" && !is_setup_done {
+            is_setup_done = true;
+        } else if is_setup_done {
+            let step = parse_step(&line).map_err(with_line_number)?;
             if let Step::Frame(name) = &step
-                && (record.steps.iter())
-                    .any(|(_, known)| matches!(known, Step::Frame(other) if other == name))
+                && (recording.steps.iter())
+                    .any(|(_, recorded_step)| matches!(recorded_step, Step::Frame(recorded_name) if recorded_name == name))
             {
-                return Err(at(format!("кадр {name} уже есть")));
+                return Err(with_line_number(format!("кадр {name} уже есть")));
             }
-            record.steps.push((line.text.to_owned(), step));
+            recording.steps.push((line.text.to_owned(), step));
         } else {
-            parse_setup_line(&mut record, &line).map_err(at)?;
+            parse_setup_line(&mut recording, &line).map_err(with_line_number)?;
         }
     }
-    match staged {
-        true => Ok(record),
+    match is_setup_done {
+        true => Ok(recording),
         false => Err("нет строки ---: шагов нет".into()),
     }
 }
 
-fn lines(text: &str) -> Result<Vec<Line<'_>>, String> {
+fn parse_lines(text: &str) -> Result<Vec<Line<'_>>, String> {
     let mut lines: Vec<Line> = Vec::new();
     for (index, text) in text.lines().enumerate() {
         match (text.strip_prefix("    "), lines.last_mut()) {
@@ -240,65 +245,65 @@ fn lines(text: &str) -> Result<Vec<Line<'_>>, String> {
     Ok(lines)
 }
 
-fn parse_setup_line(record: &mut Recording, line: &Line) -> Result<(), String> {
-    let (word, rest) = split(line.text);
-    let bodied = matches!(word, "настройки" | "файл" | "сеанс" | "сервер");
-    if !bodied && !line.body.is_empty() {
-        return Err(format!("у `{word}` нет текста"));
+fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String> {
+    let (command, rest) = split_word(line.text);
+    let allows_body = matches!(command, "настройки" | "файл" | "сеанс" | "сервер");
+    if !allows_body && !line.body.is_empty() {
+        return Err(format!("у `{command}` нет текста"));
     }
-    match word {
+    match command {
         "окно" => {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             let [size, "масштаб", scale] = parts[..] else {
                 return Err("надо: окно 900x500 масштаб 1.5".into());
             };
             let (width, height) = size.split_once('x').ok_or("размер - 900x500")?;
-            (record.width, record.height) = (number(width)?, number(height)?);
-            record.scale = number(scale)?;
+            (recording.width, recording.height) = (parse_number(width)?, parse_number(height)?);
+            recording.scale = parse_number(scale)?;
         }
-        "настройки" => record.settings = body(line, ""),
-        "файл" => record.files.push(file(line, rest)?),
-        "сеанс" => record.session = body(line, ""),
-        "git" => record.git = true,
+        "настройки" => recording.settings = joined_body(line, ""),
+        "файл" => recording.files.push(parse_file(line, rest)?),
+        "сеанс" => recording.session = joined_body(line, ""),
+        "git" => recording.git = true,
         "программы" => {
-            record.programs = Some(rest.split_whitespace().map(Into::into).collect());
+            recording.programs = Some(rest.split_whitespace().map(Into::into).collect());
         }
-        "буфер" => record.clipboard = Some(quoted(rest)?),
+        "буфер" => recording.clipboard = Some(parse_quoted(rest)?),
         "сервер" => {
             let replies = line.body.iter().map(|line| {
-                let (method, reply) = split(line);
+                let (method, reply) = split_word(line);
                 match reply.is_empty() {
                     true => Err(format!("у метода {method} нет ответа")),
                     false => Ok((method.to_owned(), reply.to_owned())),
                 }
             });
-            record.servers.push(Server {
+            recording.servers.push(Server {
                 language: rest.to_owned(),
                 replies: replies.collect::<Result<_, _>>()?,
             });
         }
-        _ => return Err(format!("в обстановке нет команды `{word}`")),
+        _ => return Err(format!("в обстановке нет команды `{command}`")),
     }
 
     Ok(())
 }
 
 fn parse_step(line: &Line) -> Result<Step, String> {
-    let (word, rest) = split(line.text);
-    let writes = line.text.starts_with("диск записать ");
-    if !writes && !line.body.is_empty() {
-        return Err(format!("у `{word}` нет текста"));
+    let (command, rest) = split_word(line.text);
+    let allows_body = line.text.starts_with("диск записать ");
+    if !allows_body && !line.body.is_empty() {
+        return Err(format!("у `{command}` нет текста"));
     }
     let words: Vec<&str> = rest.split_whitespace().collect();
-    let step = match word {
+    let step = match command {
         "клавиша" | "клавиша-ru" if !rest.is_empty() => Step::Key {
             shortcut: rest.to_owned(),
-            russian: word == "клавиша-ru",
+            russian: command == "клавиша-ru",
         },
-        "набрать" => Step::Type(quoted(rest)?),
+        "набрать" => Step::Type(parse_quoted(rest)?),
         "держать" if rest == "-" => Step::HoldModifiers(String::new()),
         "держать" => {
-            Step::HoldModifiers(mods(rest).ok_or("надо: держать Ctrl+Shift или -")?)
+            Step::HoldModifiers(parse_modifiers(rest).ok_or("надо: держать Ctrl+Shift или -")?)
         }
         "указатель" if rest == "ушёл" => Step::Leave,
         "размер" => {
@@ -307,26 +312,26 @@ fn parse_step(line: &Line) -> Result<Step, String> {
                 .ok_or("надо: размер окна 800x600")?;
             let (width, height) = size.split_once('x').ok_or("размер - 800x600")?;
 
-            Step::Resize(number(width)?, number(height)?)
+            Step::Resize(parse_number(width)?, parse_number(height)?)
         }
         "щипок" => match words[..] {
-            [x, y, by] => Step::Pinch {
-                at: (number(x)?, number(y)?),
-                delta: match by {
+            [x, y, delta] => Step::Pinch {
+                at: (parse_number(x)?, parse_number(y)?),
+                delta: match delta {
                     "конец" => None,
-                    by => Some(number(by)?),
+                    delta => Some(parse_number(delta)?),
                 },
             },
             _ => return Err("надо: щипок 10 20 0.08".into()),
         },
         "указатель" | "нажать" | "отпустить" | "щелчок" | "колесо" | "тачпад" =>
         {
-            return pointer(word, &words);
+            return parse_pointer_step(command, &words);
         }
-        "время" => Step::Time(number(rest)?),
+        "время" => Step::Time(parse_number(rest)?),
         "работа" if rest.is_empty() => Step::Work(None),
-        "работа" => Step::Work(Some(quoted(rest)?)),
-        "упала" => Step::WorkPanics(quoted(
+        "работа" => Step::Work(Some(parse_quoted(rest)?)),
+        "упала" => Step::WorkPanics(parse_quoted(
             rest.strip_prefix("работа ")
                 .ok_or("надо: упала работа \"..\"")?,
         )?),
@@ -338,11 +343,13 @@ fn parse_step(line: &Line) -> Result<Step, String> {
         ),
         "диск" => match words[..] {
             ["записать", ..] => {
-                let (path, text) = file(line, split(rest).1)?;
+                let (path, text) = parse_file(line, split_word(rest).1)?;
                 Step::Write { path, text }
             }
             ["удалить", path] => Step::Remove(path.to_owned()),
-            ["перенести", from, to] => Step::Rename(from.to_owned(), to.to_owned()),
+            ["перенести", old_path, new_path] => {
+                Step::Rename(old_path.to_owned(), new_path.to_owned())
+            }
             _ => return Err("надо: диск записать, удалить или перенести".into()),
         },
         "фокус" if rest == "есть" => Step::Focus(true),
@@ -360,130 +367,137 @@ fn parse_step(line: &Line) -> Result<Step, String> {
     Ok(step)
 }
 
-fn pointer(word: &str, words: &[&str]) -> Result<Step, String> {
+fn parse_pointer_step(command: &str, words: &[&str]) -> Result<Step, String> {
     let [x, y, rest @ ..] = words else {
-        return Err(format!("надо: {word} x y"));
+        return Err(format!("надо: {command} x y"));
     };
-    let at = (number(x)?, number(y)?);
-    let (by, rest) = match (word, rest) {
-        ("колесо", [side, count, rest @ ..]) => {
-            let count: f64 = number(count)?;
-            let by = match *side {
+    let position = (parse_number(x)?, parse_number(y)?);
+    let (delta, rest) = match (command, rest) {
+        ("колесо", [direction, count, rest @ ..]) => {
+            let count: f64 = parse_number(count)?;
+            let delta = match *direction {
                 "вниз" => (0.0, -count),
                 "вверх" => (0.0, count),
                 "вправо" => (-count, 0.0),
                 "влево" => (count, 0.0),
                 _ => return Err("колесо: вниз, вверх, влево, вправо".into()),
             };
-            (Some(by), rest)
+            (Some(delta), rest)
         }
         ("тачпад", ["конец", rest @ ..]) => (None, rest),
-        ("тачпад", [x, y, rest @ ..]) => (Some((number(x)?, number(y)?)), rest),
-        ("колесо" | "тачпад", _) => return Err(format!("{word}: на сколько")),
+        ("тачпад", [x, y, rest @ ..]) => (Some((parse_number(x)?, parse_number(y)?)), rest),
+        ("колесо" | "тачпад", _) => return Err(format!("{command}: на сколько")),
         _ => (None, rest),
     };
-    let (mut button, mut held, mut times) = (RecordedButton::Left, String::new(), 1);
-    for word in rest {
-        match *word {
+    let (mut button, mut modifiers, mut click_count) = (RecordedButton::Left, String::new(), 1);
+    for option in rest {
+        match *option {
             "лево" => button = RecordedButton::Left,
             "право" => button = RecordedButton::Right,
             "середина" => button = RecordedButton::Middle,
             "назад" => button = RecordedButton::Back,
             "вперёд" => button = RecordedButton::Forward,
-            "дважды" => times = 2,
-            "трижды" => times = 3,
-            word => held = mods(word).ok_or_else(|| format!("лишнее: {word}"))?,
+            "дважды" => click_count = 2,
+            "трижды" => click_count = 3,
+            option => {
+                modifiers = parse_modifiers(option).ok_or_else(|| format!("лишнее: {option}"))?
+            }
         }
     }
 
-    Ok(match word {
-        "указатель" if rest.is_empty() => Step::Move(at),
+    Ok(match command {
+        "указатель" if rest.is_empty() => Step::Move(position),
         "нажать" => Step::Press {
-            at,
+            at: position,
             button,
-            mods: held,
+            mods: modifiers,
         },
-        "отпустить" => Step::Release { at, button },
-        "щелчок" => Step::Click {
-            at,
+        "отпустить" => Step::Release {
+            at: position,
             button,
-            mods: held,
-            times,
+        },
+        "щелчок" => Step::Click {
+            at: position,
+            button,
+            mods: modifiers,
+            times: click_count,
         },
         "колесо" => {
-            let (across, along) = by.unwrap_or_default();
+            let (across, along) = delta.unwrap_or_default();
             Step::Wheel {
-                at,
+                at: position,
                 across: across as f32,
                 along: along as f32,
-                mods: held,
+                mods: modifiers,
             }
         }
         "тачпад" => Step::Touchpad {
-            at,
-            delta: by,
-            mods: held,
+            at: position,
+            delta,
+            mods: modifiers,
         },
-        _ => return Err(format!("{word}: лишнее после точки")),
+        _ => return Err(format!("{command}: лишнее после точки")),
     })
 }
 
-/// `путь [повтор N] [без-перевода]` и текст строки.
-fn file(line: &Line, rest: &str) -> Result<(String, String), String> {
+/// Путь и текст файла из команды с хвостом `путь [повтор N] [без-перевода]`.
+fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
     let mut words = rest.split_whitespace();
     let path = words.next().ok_or("нет пути файла")?;
-    let (mut times, mut end) = (None, "\n");
-    while let Some(word) = words.next() {
-        match word {
+    let (mut repeat_count, mut ending) = (None, "\n");
+    while let Some(option) = words.next() {
+        match option {
             "повтор" => {
-                times = Some(number::<usize>(words.next().ok_or("повтор - сколько")?)?)
+                repeat_count = Some(parse_number::<usize>(
+                    words.next().ok_or("повтор - сколько")?,
+                )?)
             }
-            "без-перевода" => end = "",
-            _ => return Err(format!("лишнее после пути: {word}")),
+            "без-перевода" => ending = "",
+            _ => return Err(format!("лишнее после пути: {option}")),
         }
     }
-    let text = match times {
-        Some(times) => (1..=times)
-            .map(|at| body(line, "\n").replace("{n}", &at.to_string()))
+    let text = match repeat_count {
+        Some(repeat_count) => (1..=repeat_count)
+            .map(|number| joined_body(line, "\n").replace("{n}", &number.to_string()))
             .collect::<String>()
             .trim_end_matches('\n')
             .to_owned(),
-        None => body(line, ""),
+        None => joined_body(line, ""),
     };
 
     Ok((
         path.to_owned(),
-        text.trim_end_matches('\n').to_owned() + end,
+        text.trim_end_matches('\n').to_owned() + ending,
     ))
 }
 
-fn body(line: &Line, end: &str) -> String {
-    line.body.join("\n") + end
+fn joined_body(line: &Line, ending: &str) -> String {
+    line.body.join("\n") + ending
 }
 
-fn split(line: &str) -> (&str, &str) {
+fn split_word(line: &str) -> (&str, &str) {
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
 
     (word, rest.trim())
 }
 
-fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
+fn parse_number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
     word.parse().map_err(|_| format!("не число: {word}"))
 }
 
 /// `Ctrl+Shift`, если все части - модификаторы.
-fn mods(word: &str) -> Option<String> {
-    let known = |part| ["Ctrl", "Alt", "Shift", "Super"].contains(&part);
+fn parse_modifiers(word: &str) -> Option<String> {
+    let is_modifier = |part| ["Ctrl", "Alt", "Shift", "Super"].contains(&part);
 
-    word.split('+').all(known).then(|| word.to_owned())
+    word.split('+').all(is_modifier).then(|| word.to_owned())
 }
 
 /// Текст в прямых кавычках с `\n`, `\t`, `\"`, `\\`.
-fn quoted(word: &str) -> Result<String, String> {
-    let inner = (word.strip_prefix('"'))
+fn parse_quoted(word: &str) -> Result<String, String> {
+    let content = (word.strip_prefix('"'))
         .and_then(|rest| rest.strip_suffix('"'))
         .ok_or_else(|| format!("надо в кавычках: {word}"))?;
-    let (mut out, mut signs) = (String::new(), inner.chars());
+    let (mut out, mut signs) = (String::new(), content.chars());
     while let Some(sign) = signs.next() {
         out.push(match sign {
             '\\' => match signs.next() {
@@ -535,17 +549,20 @@ mod tests {
 
     #[test]
     fn record_is_read() {
-        let record = parse(RECORD).unwrap();
-        assert_eq!((record.width, record.height, record.scale), (900, 500, 1.5));
-        assert_eq!(record.settings, "theme = light");
+        let recording = parse(RECORD).unwrap();
+        assert_eq!(
+            (recording.width, recording.height, recording.scale),
+            (900, 500, 1.5)
+        );
+        assert_eq!(recording.settings, "theme = light");
         let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
         let files = [
             file("a.txt", "один\n\n  два\n"),
             file("b.txt", "строка 1\nстрока 2"),
         ];
-        assert_eq!(record.files, files);
-        assert_eq!(record.servers[0].replies[0].0, "initialize");
-        let steps: Vec<Step> = record.steps.into_iter().map(|(_, step)| step).collect();
+        assert_eq!(recording.files, files);
+        assert_eq!(recording.servers[0].replies[0].0, "initialize");
+        let steps: Vec<Step> = recording.steps.into_iter().map(|(_, step)| step).collect();
         assert_eq!(steps[1], Step::Type("a\n\"б".into()));
         let click = Step::Click {
             at: (10.0, 20.5),
@@ -557,9 +574,9 @@ mod tests {
         assert!(matches!(steps[3], Step::Wheel { along: -3.0, .. }));
         assert!(matches!(steps[4], Step::Touchpad { delta: None, .. }));
         let (path, text) = file("c.txt", "три\n");
-        let pinch = |by| Step::Pinch {
+        let pinch = |delta| Step::Pinch {
             at: (1.0, 2.0),
-            delta: by,
+            delta,
         };
         assert_eq!(steps[5..7], [pinch(Some(-0.08)), pinch(None)]);
         assert_eq!(steps[7..9], [Step::Leave, Step::Resize(800, 600)]);
@@ -582,8 +599,8 @@ mod tests {
             ("---\nразмер окна 800\n", "строка 2: размер - 800x600"),
             ("git\n", "нет строки ---"),
         ] {
-            let told = parse(text).unwrap_err();
-            assert!(told.starts_with(error), "{told}");
+            let message = parse(text).unwrap_err();
+            assert!(message.starts_with(error), "{message}");
         }
     }
 }

@@ -1,8 +1,9 @@
-//! Записи ввода `replay/*.txt`, итоги их прогона и сравнение словами с принятыми итогами. От редактора не
-//! зависит, от `pepe-ui` берёт список нарисованного; у редактора - только в тестах.
+//! Читает записи ввода `replay/*.txt`, пишет итоги их прогона и рассказывает словами, чем они
+//! отличаются от принятых. От редактора крейт не зависит, у `pepe-ui` берёт список нарисованного;
+//! сам редактор пользуется им только в тестах.
 //!
-//! Принятые итоги лежат рядом с записями (`replay/итоги/`, `replay/ошибки/итоги/`), тест `replay`
-//! крейта `pepe` сверяет с ними прогон; `PEPE_ACCEPT=1` - принять итоги нынешнего прогона.
+//! Принятые итоги лежат рядом с записями (`replay/итоги/`, `replay/ошибки/итоги/`), с ними сверяет
+//! прогон тест `replay` крейта `pepe`. Запуск с `PEPE_ACCEPT=1` принимает итоги нынешнего прогона.
 
 mod compare;
 mod outcome;
@@ -22,12 +23,13 @@ pub fn recordings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replay")
 }
 
-/// Записи каталога `dir` по имени файла без `.txt`; `dir` - файл: одна эта запись.
-pub fn read(dir: &Path) -> Result<Vec<(String, Recording)>, String> {
-    let shown = |error: std::io::Error| format!("{}: {error}", dir.display());
-    let mut paths: Vec<PathBuf> = match dir.is_file() {
-        true => vec![dir.to_owned()],
-        false => (fs::read_dir(dir).map_err(shown)?)
+/// Записи каталога `directory` и их имена - имена файлов без `.txt`. Если `directory` - файл,
+/// читает одну эту запись.
+pub fn read(directory: &Path) -> Result<Vec<(String, Recording)>, String> {
+    let read_error = |error: std::io::Error| format!("{}: {error}", directory.display());
+    let mut paths: Vec<PathBuf> = match directory.is_file() {
+        true => vec![directory.to_owned()],
+        false => (fs::read_dir(directory).map_err(read_error)?)
             .filter_map(|entry| Some(entry.ok()?.path()))
             .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
             .collect(),
@@ -37,37 +39,38 @@ pub fn read(dir: &Path) -> Result<Vec<(String, Recording)>, String> {
     (paths.iter())
         .map(|path| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            let text = fs::read_to_string(path).map_err(shown)?;
-            let record = parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+            let text = fs::read_to_string(path).map_err(read_error)?;
+            let recording = parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
 
-            Ok((name.into_owned(), record))
+            Ok((name.into_owned(), recording))
         })
         .collect()
 }
 
-/// Место прогонов: одно у всех, потому что путь проекта бывает виден в окне. Занято другим
-/// прогоном - ждёт.
+/// Каталог прогонов. Он у всех один, потому что путь проекта бывает виден в окне, поэтому прогон
+/// ждёт, пока его освободит другой.
 pub struct RunDir {
-    /// Каталог начального состояния одной записи, перед каждой пустой. Путь - латиницей: адреса
-    /// файлов в ответах серверов других символов без кодирования не терпят.
+    /// Каталог начального состояния одной записи, перед каждой пустой. В его пути только латиница:
+    /// в адресах файлов из ответов серверов другие символы пришлось бы кодировать.
     pub dir: PathBuf,
     _lock: File,
 }
 
 impl RunDir {
-    /// `name` - каталог во временном каталоге системы; обычный - `RunDir::SHARED_DIR_NAME`, вместо
-    /// него - `PEPE_REPLAY_DIR`, если задано: прогоны рядом не ждут друг друга.
+    /// Занимает каталог `name` во временном каталоге системы, обычно `RunDir::SHARED_DIR_NAME`.
+    /// Переменная `PEPE_REPLAY_DIR` заменяет обычный каталог другим, чтобы одновременные прогоны
+    /// не ждали друг друга.
     pub fn lock(name: &str) -> RunDir {
-        let own = std::env::var(Self::DIR_VARIABLE)
+        let custom_directory = std::env::var(Self::DIR_VARIABLE)
             .ok()
             .filter(|_| name == Self::SHARED_DIR_NAME);
-        let dir = std::env::temp_dir().join(own.as_deref().unwrap_or(name));
-        fs::create_dir_all(&dir).expect("каталог прогонов");
-        let lock = File::create(dir.join(".lock")).expect("замок прогонов");
+        let directory = std::env::temp_dir().join(custom_directory.as_deref().unwrap_or(name));
+        fs::create_dir_all(&directory).expect("каталог прогонов");
+        let lock = File::create(directory.join(".lock")).expect("замок прогонов");
         lock.lock().expect("замок прогонов");
 
         RunDir {
-            dir: dir.join("record"),
+            dir: directory.join("record"),
             _lock: lock,
         }
     }
@@ -78,45 +81,45 @@ impl RunDir {
 
 /// Запасные шрифты прогона с размерами файлов.
 pub fn fonts() -> String {
-    let named = FONTS.map(|path| {
+    let fonts = FONTS.map(|path| {
         let size = fs::metadata(path).map(|file| file.len());
         let size = size.unwrap_or_else(|error| panic!("шрифт записи {path}: {error}"));
 
         format!("{path} {size}")
     });
 
-    named.join(", ")
+    fonts.join(", ")
 }
 
-/// `git init` и коммит всех файлов каталога.
-pub fn init_git(dir: &Path) {
-    let git = |args: &[&str]| {
-        // Один и тот же коммит в каждом прогоне: время правки строк - в сводке `Vcs`.
-        let done = std::process::Command::new("git")
+/// Делает каталог репозиторием git с одним коммитом, в котором все его файлы.
+pub fn init_git(directory: &Path) {
+    let run_git = |arguments: &[&str]| {
+        // Время правки строк видно в сводке `Vcs`, поэтому коммит во всех прогонах один и тот же.
+        let output = std::process::Command::new("git")
             .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
             .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
             .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
-            .args(args)
-            .current_dir(dir)
+            .args(arguments)
+            .current_dir(directory)
             .output()
             .expect("git");
-        assert!(done.status.success(), "git {args:?}: {done:?}");
+        assert!(output.status.success(), "git {arguments:?}: {output:?}");
     };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "обстановка"]);
+    run_git(&["init", "-q", "-b", "main"]);
+    run_git(&["add", "-A"]);
+    run_git(&["commit", "-qm", "обстановка"]);
 }
 
-/// Файлы каталога `dir` с текстом, по порядку имён; внутренности git - мимо.
-pub fn files(dir: &Path) -> Vec<(String, String)> {
-    let mut observed = Vec::new();
-    walk(dir, dir, &mut observed);
+/// Файлы каталога `directory` и их тексты по порядку имён; каталог `.git` пропускается.
+pub fn files(directory: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    walk(directory, directory, &mut files);
 
-    observed
+    files
 }
 
-fn walk(root: &Path, dir: &Path, observed: &mut Vec<(String, String)>) {
-    let mut paths: Vec<_> = (fs::read_dir(dir).expect("каталог проекта"))
+fn walk(root: &Path, directory: &Path, files: &mut Vec<(String, String)>) {
+    let mut paths: Vec<_> = (fs::read_dir(directory).expect("каталог проекта"))
         .map(|entry| entry.expect("файл проекта").path())
         .filter(|path| !path.ends_with(".git"))
         .collect();
@@ -124,41 +127,44 @@ fn walk(root: &Path, dir: &Path, observed: &mut Vec<(String, String)>) {
     for path in paths {
         let name = path.strip_prefix(root).expect("файл проекта").display();
         if path.is_dir() {
-            observed.push((format!("каталог {name}"), "есть".into()));
-            walk(root, &path, observed);
+            files.push((format!("каталог {name}"), "есть".into()));
+            walk(root, &path, files);
         } else {
             let text = fs::read(&path).expect("файл проекта");
             let text = format!("{:?}", String::from_utf8_lossy(&text));
-            observed.push((format!("файл {name}"), text));
+            files.push((format!("файл {name}"), text));
         }
     }
 }
 
-/// Итоги `one` и `other` - одни и те же байты; иначе - паника с рассказом.
-pub fn assert_same(one: &Path, other: &Path) {
-    let first = bytes(one);
-    assert!(!first.is_empty(), "записей нет");
-    if first != bytes(other) {
-        let told = compare(one, other).expect("итоги прочитаны").lines;
-        panic!("прогоны разошлись:\n{}", told.join("\n"));
+/// Проверяет, что итоги в `first_root` и `second_root` совпадают побайтно; иначе паникует и
+/// рассказывает, чем они отличаются.
+pub fn assert_same(first_root: &Path, second_root: &Path) {
+    let first_files = read_files(first_root);
+    assert!(!first_files.is_empty(), "записей нет");
+    if first_files != read_files(second_root) {
+        let differences = compare(first_root, second_root)
+            .expect("итоги прочитаны")
+            .lines;
+        panic!("прогоны разошлись:\n{}", differences.join("\n"));
     }
 }
 
-fn bytes(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut all = Vec::new();
-    let mut dirs = vec![root.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(dir).expect("каталог итогов") {
+fn read_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut pending_directories = vec![root.to_owned()];
+    while let Some(directory) = pending_directories.pop() {
+        for entry in fs::read_dir(directory).expect("каталог итогов") {
             let path = entry.expect("итог").path();
             if path.is_dir() {
-                dirs.push(path);
+                pending_directories.push(path);
             } else {
-                let short = path.strip_prefix(root).expect("итог").to_owned();
-                all.push((short, fs::read(&path).expect("итог")));
+                let relative_path = path.strip_prefix(root).expect("итог").to_owned();
+                files.push((relative_path, fs::read(&path).expect("итог")));
             }
         }
     }
-    all.sort();
+    files.sort();
 
-    all
+    files
 }
