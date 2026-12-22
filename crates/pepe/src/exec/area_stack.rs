@@ -1,4 +1,5 @@
-//! `AreaStack`: порядок видимых областей и выбор на верхнем уровне; фокус - спуск по выборам.
+//! Порядок видимых областей и фокус. `AreaStack` хранит, какой ребёнок корня выбран, а до области с
+//! фокусом доходят от него по выбранным детям контейнеров.
 
 use std::{collections::BTreeMap, time::Instant};
 
@@ -9,10 +10,9 @@ use super::{
 };
 
 pub(super) struct AreaStack {
-    /// Номера открытия живых областей.
+    /// Номера, по порядку которых открывались видимые области.
     open_order: BTreeMap<AreaKey, u64>,
-    next: u64,
-    /// Выбранный ребёнок корня.
+    last_number: u64,
     pub(super) focused_root_child: AreaKey,
     /// Куда вернуть фокус, когда область, которая его взяла, исчезнет.
     focus_return: BTreeMap<AreaKey, AreaKey>,
@@ -22,52 +22,61 @@ impl Default for AreaStack {
     fn default() -> Self {
         AreaStack {
             open_order: BTreeMap::new(),
-            next: 0,
+            last_number: 0,
             focused_root_child: EDITOR,
             focus_return: BTreeMap::new(),
         }
     }
 }
 
-/// Путь от `area` до ребёнка корня включительно: родитель - кто дал место.
+/// Область `area` и её предки до ребёнка корня включительно. Родитель области - та, что дала ей
+/// место.
 pub(super) fn ancestors(views: &ViewReader, area: &AreaKey) -> Vec<AreaKey> {
-    let (mut path, mut next) = (Vec::new(), Some(area));
-    while let Some(area) = next.filter(|area| **area != ROOT) {
+    let (mut path, mut next_area) = (Vec::new(), Some(area));
+    while let Some(area) = next_area.filter(|area| **area != ROOT) {
         path.push(area.clone());
-        next = views.place(area).map(|(by, _)| by).filter(|by| *by != area);
+        next_area = views
+            .place(area)
+            .map(|(parent, _)| parent)
+            .filter(|parent| *parent != area);
     }
 
     path
 }
 
-/// Что рисуется в `now` снизу вверх: каждая видимая область в каждом её месте; место, которое
-/// не поверх, - сразу над давшей его областью. Фон окна нажимается поверх строк ввода, а
-/// рисуется под ними; строки ввода - под углами панелей: углы лежат поверх их теней.
+/// Что рисовать в момент `now`, снизу вверх: каждая видимая область в каждом своём месте. Место, у
+/// которого нет `on_top`, рисуется сразу над областью, которая его дала. Порядок рисования
+/// отличается от порядка нажатий: фон окна рисуется под строками ввода, а углы панелей - над ними,
+/// потому что лежат поверх их теней.
 pub(super) fn layers(views: &ViewReader, stack: &StackView, now: Instant) -> Vec<(AreaKey, Rect)> {
     let mut layers = Vec::new();
-    let drawn = |area: &&AreaKey| {
-        let top = ancestors(views, area).pop();
-        match top.map_or(0, |top| level(views, &top)) {
+    let paint_level = |area: &&AreaKey| {
+        let root_child = ancestors(views, area).pop();
+        match root_child.map_or(0, |root_child| level(views, &root_child)) {
             INPUT_LINE_LEVEL => CORNERS_LEVEL,
             CORNERS_LEVEL | FRAME_LEVEL | RESIZE_BORDER_LEVEL => INPUT_LINE_LEVEL,
             level => level,
         }
     };
-    let mut order: Vec<_> = stack.order.iter().rev().collect();
-    order.sort_by_key(drawn);
-    for area in order {
+    let mut areas: Vec<_> = stack.order.iter().rev().collect();
+    areas.sort_by_key(paint_level);
+    for area in areas {
         let Some((_, place)) = views.place(area) else {
             continue;
         };
         layers.push((area.clone(), place.at(now)));
-        let given = views.ids::<Place>().filter(|id| id.parent == *area);
-        for id in given.filter(|id| stack.order.contains(&id.area)) {
-            let under = views.place(&id.area).is_some_and(|(by, _)| by != area);
-            let place = views.read::<Place>(id).filter(|it| !it.rect.is_empty());
+        let child_places = views.ids::<Place>().filter(|id| id.parent == *area);
+        for id in child_places.filter(|id| stack.order.contains(&id.area)) {
+            let is_extra_place = views
+                .place(&id.area)
+                .is_some_and(|(parent, _)| parent != area);
+            let child_place = views
+                .read::<Place>(id)
+                .filter(|child_place| !child_place.rect.is_empty());
             layers.extend(
-                place
-                    .filter(|_| under)
-                    .map(|it| (id.area.clone(), it.at(now))),
+                child_place
+                    .filter(|_| is_extra_place)
+                    .map(|child_place| (id.area.clone(), child_place.at(now))),
             );
         }
     }
@@ -80,19 +89,19 @@ const INPUT_LINE_LEVEL: usize = 2;
 const FRAME_LEVEL: usize = 3;
 const RESIZE_BORDER_LEVEL: usize = 10;
 
-/// Уровень области в порядке поверх. Фон окна - под затемнением и окошками поверх: окошко и
-/// экран настроек закрывают и его.
+/// Уровень области в порядке наложения. Фон окна ниже затемнения и окошек: окошко и экран настроек
+/// закрывают и его.
 fn level(views: &ViewReader, area: &AreaKey) -> usize {
     let Some(view) = views.read::<Area>(area) else {
         return 0;
     };
-    let context = view.key_handling.map(|keys| keys.context);
+    let context = view.key_handling.map(|key_handling| key_handling.context);
     match view.kind {
         AreaKind::ResizeBorder => RESIZE_BORDER_LEVEL,
         AreaKind::WindowBackground => FRAME_LEVEL,
         AreaKind::Floating => 9,
         AreaKind::Overlay { .. } if context == Some(Context::Menu) => 6,
-        // Окошко - над вопросом о файле.
+        // Модальное окошко лежит над вопросом о файле.
         AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
         AreaKind::Overlay { .. } => 7,
         AreaKind::InputLine {
@@ -106,105 +115,118 @@ fn level(views: &ViewReader, area: &AreaKey) -> usize {
     }
 }
 
-/// Видна ли область: она и её предки опубликованы и на непустых местах.
+/// Видна ли область: и она, и её предки опубликованы и имеют непустые места.
 fn is_visible(views: &ViewReader, area: &AreaKey) -> bool {
-    let placed = |area: &AreaKey| views.read::<Area>(area).is_some() && views.place(area).is_some();
+    let is_placed =
+        |area: &AreaKey| views.read::<Area>(area).is_some() && views.place(area).is_some();
 
-    ancestors(views, area).iter().all(placed) && placed(&ROOT)
+    ancestors(views, area).iter().all(is_placed) && is_placed(&ROOT)
 }
 
 impl AreaStack {
-    /// Выбран ребёнок корня `area`; не указателем - область, которая взяла фокус, его держит и
-    /// запоминает, куда вернуть.
-    pub(super) fn select_root_child(&mut self, area: AreaKey, pointer: bool, views: &ViewReader) {
+    /// Выбирает ребёнка корня `area`. Если это сделал не указатель, а фокус держит область, которая
+    /// его взяла, фокус остаётся у неё, а `area` получит его, когда она закроется.
+    pub(super) fn select_root_child(
+        &mut self,
+        area: AreaKey,
+        from_pointer: bool,
+        views: &ViewReader,
+    ) {
         if area == self.focused_root_child || !self.open_order.contains_key(&area) {
             return;
         }
-        let takes = |area: &AreaKey| {
+        let takes_focus = |area: &AreaKey| {
             views
                 .read::<Area>(area)
                 .is_some_and(|view| view.takes_focus)
         };
-        if !pointer
-            && takes(&self.focused_root_child)
+        if !from_pointer
+            && takes_focus(&self.focused_root_child)
             && self.open_order.contains_key(&self.focused_root_child)
         {
             self.focus_return
                 .insert(self.focused_root_child.clone(), area);
             return;
         }
-        let before = std::mem::replace(&mut self.focused_root_child, area.clone());
-        if takes(&area) {
-            self.focus_return.insert(area, before);
+        let previous_child = std::mem::replace(&mut self.focused_root_child, area.clone());
+        if takes_focus(&area) {
+            self.focus_return.insert(area, previous_child);
         }
     }
 
-    /// Порядок и фокус по опубликованным областям и прежняя строка ввода, если появилась другая:
-    /// открыта одна.
+    /// Пересчитывает порядок и фокус по опубликованным областям. Открыта бывает одна строка ввода:
+    /// если появилась новая, возвращает прежние, чтобы их закрыли.
     pub(super) fn recompute(&mut self, views: &ViewReader) -> (StackView, Vec<AreaKey>) {
-        let last = self.next;
-        let line = |area: &AreaKey| {
+        let previous_last_number = self.last_number;
+        let is_input_line = |area: &AreaKey| {
             let view = views.read::<Area>(area);
 
             view.is_some_and(|view| matches!(view.kind, AreaKind::InputLine { .. }))
         };
-        let live: Vec<&AreaKey> = views
+        let visible_areas: Vec<&AreaKey> = views
             .ids::<Area>()
             .filter(|area| is_visible(views, area))
             .collect();
-        self.open_order.retain(|area, _| live.contains(&area));
-        for &area in &live {
+        self.open_order
+            .retain(|area, _| visible_areas.contains(&area));
+        for &area in &visible_areas {
             if self.open_order.contains_key(area) {
                 continue;
             }
-            self.next += 1;
-            self.open_order.insert(area.clone(), self.next);
+            self.last_number += 1;
+            self.open_order.insert(area.clone(), self.last_number);
             if views
                 .read::<Area>(area)
                 .is_some_and(|view| view.takes_focus)
             {
-                let before = std::mem::replace(&mut self.focused_root_child, area.clone());
-                // Строка вместо строки вернёт фокус туда, откуда его взяла прежняя.
-                let gone = line(&before) || !self.open_order.contains_key(&before);
-                let back = self
+                let previous_child = std::mem::replace(&mut self.focused_root_child, area.clone());
+                // Строка ввода, сменившая другую, вернёт фокус туда, откуда его взяла прежняя.
+                let is_replaced = is_input_line(&previous_child)
+                    || !self.open_order.contains_key(&previous_child);
+                let return_area = self
                     .focus_return
-                    .get(&before)
-                    .filter(|_| line(area) && gone);
-                let back = back.cloned().unwrap_or(before);
-                self.focus_return.insert(area.clone(), back);
+                    .get(&previous_child)
+                    .filter(|_| is_input_line(area) && is_replaced);
+                let return_area = return_area.cloned().unwrap_or(previous_child);
+                self.focus_return.insert(area.clone(), return_area);
             }
         }
         if !self.open_order.contains_key(&self.focused_root_child) {
-            let back = self
+            let return_area = self
                 .focus_return
                 .get(&self.focused_root_child)
                 .filter(|area| self.open_order.contains_key(area));
-            self.focused_root_child = back.cloned().unwrap_or(EDITOR);
+            self.focused_root_child = return_area.cloned().unwrap_or(EDITOR);
         }
         self.focus_return
             .retain(|area, _| self.open_order.contains_key(area));
-        let mut lines: Vec<(&AreaKey, &u64)> = self
+        let mut input_lines: Vec<(&AreaKey, &u64)> = self
             .open_order
             .iter()
-            .filter(|(area, _)| line(area))
+            .filter(|(area, _)| is_input_line(area))
             .collect();
-        lines.sort_by_key(|(_, number)| **number);
-        let newest = lines.pop().filter(|(_, number)| **number > last);
-        let former = newest.map_or(Vec::new(), |_| {
-            lines.into_iter().map(|(area, _)| area.clone()).collect()
+        input_lines.sort_by_key(|(_, number)| **number);
+        let new_input_line = input_lines
+            .pop()
+            .filter(|(_, number)| **number > previous_last_number);
+        let replaced_lines = new_input_line.map_or(Vec::new(), |_| {
+            input_lines
+                .into_iter()
+                .map(|(area, _)| area.clone())
+                .collect()
         });
 
-        // Ребёнок выше родителя, остальное - по уровню и номеру открытия.
-        let place = |area: &AreaKey| {
+        // Ребёнок лежит выше родителя, остальные области упорядочены по уровню и номеру открытия.
+        let stack_position = |area: &AreaKey| {
             let path = ancestors(views, area);
 
             path.iter()
                 .rev()
-                .map(|it| (level(views, it), self.open_order[it]))
+                .map(|ancestor| (level(views, ancestor), self.open_order[ancestor]))
                 .collect::<Vec<_>>()
         };
         let mut order: Vec<&AreaKey> = self.open_order.keys().collect();
-        order.sort_by_cached_key(|area| std::cmp::Reverse(place(area)));
+        order.sort_by_cached_key(|area| std::cmp::Reverse(stack_position(area)));
 
         let view = StackView {
             order: order.into_iter().cloned().collect(),
@@ -213,21 +235,20 @@ impl AreaStack {
             focus_return: self.focus_return.get(&self.focused_root_child).cloned(),
         };
 
-        (view, former)
+        (view, replaced_lines)
     }
 
-    /// Область с фокусом: спуск от выбранного ребёнка корня по выборам контейнеров, пока ребёнок
-    /// виден.
+    /// Область с фокусом: от выбранного ребёнка корня идёт по `focused_child`, пока ребёнок виден.
     fn focused_area(&self, views: &ViewReader) -> AreaKey {
-        let mut leaf = &self.focused_root_child;
+        let mut focused_area = &self.focused_root_child;
         while let Some(child) = views
-            .read::<Area>(leaf)
+            .read::<Area>(focused_area)
             .and_then(|view| view.focused_child.as_ref())
             && self.open_order.contains_key(child)
         {
-            leaf = child;
+            focused_area = child;
         }
 
-        leaf.clone()
+        focused_area.clone()
     }
 }

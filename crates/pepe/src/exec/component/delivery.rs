@@ -1,9 +1,8 @@
-//! Что доставляется компоненту и каким вызовом.
+//! Доставка: с чем и каким вызовом исполнитель обращается к компоненту.
 
 use super::{ComponentId, Event, Msg, ViewId, watches};
 use crate::exec::{ComponentCall, Input, view::AreaId};
 
-/// Что доставляется компоненту.
 pub(in crate::exec) enum Delivery<'e> {
     Msg(Msg),
     Event(&'e Event),
@@ -14,7 +13,8 @@ pub(in crate::exec) enum Delivery<'e> {
 }
 
 impl Delivery<'_> {
-    /// Вызов, которым она доставляется; сброс точкой паники не бывает.
+    /// Вызов компонента, которым она доставляется. У сброса его нет: сценарии паник при нём не
+    /// вызывают.
     pub(in crate::exec) fn component_call(&self) -> Option<ComponentCall> {
         match self {
             Delivery::Msg(_) => Some(ComponentCall::Handle),
@@ -26,14 +26,15 @@ impl Delivery<'_> {
         }
     }
 
-    /// Экземпляры, о которых она говорит компоненту `component`.
+    /// Виды, о смене которых она сообщает компоненту `component`.
     pub(in crate::exec) fn view_ids(&self, component: ComponentId) -> Vec<ViewId> {
-        let Delivery::Changed(keys) = self else {
+        let Delivery::Changed(view_ids) = self else {
             return Vec::new();
         };
 
-        keys.iter()
-            .filter(|key| watches(component, key))
+        view_ids
+            .iter()
+            .filter(|view_id| watches(component, view_id))
             .cloned()
             .collect()
     }

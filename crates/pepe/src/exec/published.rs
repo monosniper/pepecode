@@ -1,4 +1,4 @@
-//! Опубликованное: роды видов, виды, их версии и чтение.
+//! Опубликованное компонентами: типы видов, их значения и версии, чтение видов.
 
 use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
 
@@ -11,16 +11,16 @@ use super::{
 use crate::registry::Style;
 use pepe_ui::draw::{DEFAULT_STYLE, Fonts, UiStyle};
 
-/// Виды рода публикует один компонент `C`.
+/// Виды типа публикует один компонент `C`.
 pub struct SinglePublisher<C>(PhantomData<fn(C)>);
 
-/// Виды рода публикуют многие; чей вид, говорит его id.
+/// Виды типа публикуют многие компоненты; кто именно, говорит id вида.
 pub struct AnyPublisher;
 
-/// Виды рода публикует исполнитель.
+/// Виды типа публикует исполнитель.
 pub struct ExecPublisher;
 
-/// Кто публикует вид `Id`; `None` - исполнитель.
+/// Кто публикует вид с данным id; `None` - исполнитель.
 pub trait PublisherKind<Id> {
     fn publisher(id: &Id) -> Option<ComponentId>;
 }
@@ -43,12 +43,12 @@ impl<Id> PublisherKind<Id> for ExecPublisher {
     }
 }
 
-/// Id вида рода, у которого много публикующих.
+/// Id вида, который публикуют многие компоненты.
 pub trait HasPublisher {
     fn publisher(&self) -> ComponentId;
 }
 
-/// Компоненту `C` можно публиковать виды рода.
+/// Разрешение компоненту `C` публиковать виды типа.
 pub trait CanBePublishedBy<C> {}
 
 impl<C> CanBePublishedBy<C> for SinglePublisher<C> {}
@@ -60,7 +60,7 @@ pub trait ViewType: Sized + 'static {
     type Value: PartialEq + Debug;
 }
 
-/// Место типа вида в опубликованном; выводит `registry::view_types!`.
+/// Связь типа вида с его таблицей в `Published`. Реализацию выводит `registry::view_types!`.
 pub trait StoredView: ViewType {
     fn table(published: &Published) -> &Table<Self>;
     fn view_id(id: &Self::Id) -> ViewId;
@@ -79,31 +79,31 @@ pub struct Table<K: ViewType>(BTreeMap<K::Id, VersionedValue<K::Value>>);
 pub(super) enum PutResult {
     Unchanged,
     Changed,
-    /// Вид появился или исчез: сменился и список видов рода.
+    /// Вид появился или исчез, то есть сменился и список видов типа.
     AddedOrRemoved,
 }
 
 impl<K: ViewType> Table<K> {
-    fn put(&mut self, id: &K::Id, value: Option<K::Value>, next: &mut u64) -> PutResult {
+    fn put(&mut self, id: &K::Id, value: Option<K::Value>, last_version: &mut u64) -> PutResult {
         let Some(value) = value else {
             if self.0.remove(id).is_none() {
                 return PutResult::Unchanged;
             }
-            *next += 1;
+            *last_version += 1;
 
             return PutResult::AddedOrRemoved;
         };
         match self.0.get_mut(id) {
-            Some(slot) if slot.value == value => return PutResult::Unchanged,
-            Some(slot) => {
-                *next += 1;
-                (slot.value, slot.version) = (value, *next);
+            Some(versioned) if versioned.value == value => return PutResult::Unchanged,
+            Some(versioned) => {
+                *last_version += 1;
+                (versioned.value, versioned.version) = (value, *last_version);
                 return PutResult::Changed;
             }
             None => {}
         }
-        *next += 1;
-        let version = *next;
+        *last_version += 1;
+        let version = *last_version;
         self.0.insert(id.clone(), VersionedValue { value, version });
 
         PutResult::AddedOrRemoved
@@ -122,11 +122,11 @@ macro_rules! declare {
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum ViewId { $($(#[$on])? $name(<$path as ViewType>::Id),)+ }
 
-        /// Посчитанное значение вида.
+        /// Значение вида любого типа.
         #[derive(Debug)]
         pub enum ViewValue { $($(#[$on])? $name(<$path as ViewType>::Value),)+ }
 
-        /// Всё опубликованное; версии всех видов - из одного счётчика.
+        /// Всё опубликованное. Версии всех видов берутся из одного счётчика.
         pub struct Published {
             $($(#[$on])? $field: Table<$path>,)+
             version: u64,
@@ -137,8 +137,8 @@ macro_rules! declare {
                 Published { $($(#[$on])? $field: Table(BTreeMap::new()),)+ version: 0 }
             }
 
-            pub(super) fn put(&mut self, key: &ViewId, value: Option<ViewValue>) -> PutResult {
-                match (key, value) {
+            pub(super) fn put(&mut self, view_id: &ViewId, value: Option<ViewValue>) -> PutResult {
+                match (view_id, value) {
                     $(
                         $(#[$on])?
                         (ViewId::$name(id), None) => self.$field.put(id, None, &mut self.version),
@@ -147,24 +147,23 @@ macro_rules! declare {
                             self.$field.put(id, Some(value), &mut self.version)
                         }
                     )+
-                    (key, _) => unreachable!("вид другого типа у {key:?}"),
+                    (view_id, _) => unreachable!("вид другого типа у {view_id:?}"),
                 }
             }
 
-            /// Живые виды типа.
+            /// Все опубликованные виды типа.
             pub(super) fn all(&self, view_type: ViewTypeId) -> Vec<ViewId> {
                 match view_type {
                     $($(#[$on])? ViewTypeId::$name => self.$field.0.keys().cloned().map(ViewId::$name).collect(),)+
                 }
             }
 
-            /// Живые виды, которые опубликовал `component`.
             pub(super) fn published_by(&self, component: ComponentId) -> Vec<ViewId> {
-                let mut all = Vec::new();
-                $($(#[$on])? all.extend(self.$field.0.keys().cloned().map(ViewId::$name));)+
-                all.retain(|key| key.publisher() == Some(component));
+                let mut view_ids = Vec::new();
+                $($(#[$on])? view_ids.extend(self.$field.0.keys().cloned().map(ViewId::$name));)+
+                view_ids.retain(|view_id| view_id.publisher() == Some(component));
 
-                all
+                view_ids
             }
         }
 
@@ -173,7 +172,7 @@ macro_rules! declare {
                 match self { $($(#[$on])? ViewId::$name(_) => ViewTypeId::$name,)+ }
             }
 
-            /// Кто публикует вид.
+            /// Компонент, который публикует вид; `None` - исполнитель.
             pub fn publisher(&self) -> Option<ComponentId> {
                 match self {
                     $($(#[$on])? ViewId::$name(id) => <<$path as ViewType>::Publisher as PublisherKind<_>>::publisher(id),)+
@@ -199,14 +198,13 @@ macro_rules! declare {
 crate::registry::view_types!(declare);
 
 impl Published {
-    /// Номер последней публикации: сменился - что-то опубликовано.
+    /// Номер последней перемены в опубликованном.
     pub(super) fn version(&self) -> u64 {
         self.version
     }
 }
 
-/// Чтение опубликованного. Ссылки живут столько, сколько доставка, а не столько, сколько сам
-/// `ViewReader`.
+/// Чтение опубликованного. Ссылки действуют до конца доставки, а не пока жив сам `ViewReader`.
 #[derive(Clone, Copy)]
 pub struct ViewReader<'a> {
     pub(super) published: &'a Published,
@@ -217,7 +215,10 @@ impl<'a> ViewReader<'a> {
     pub fn read<K: StoredView>(&self, id: &K::Id) -> Option<&'a K::Value> {
         panic_injection::checkpoint();
 
-        K::table(self.published).0.get(id).map(|slot| &slot.value)
+        K::table(self.published)
+            .0
+            .get(id)
+            .map(|versioned| &versioned.value)
     }
 
     pub fn ids<K: StoredView>(&self) -> impl Iterator<Item = &'a K::Id> + use<'a, K> {
@@ -229,7 +230,10 @@ impl<'a> ViewReader<'a> {
     pub fn version<K: StoredView>(&self, id: &K::Id) -> Option<u64> {
         panic_injection::checkpoint();
 
-        K::table(self.published).0.get(id).map(|slot| slot.version)
+        K::table(self.published)
+            .0
+            .get(id)
+            .map(|versioned| versioned.version)
     }
 
     pub fn fonts(&self) -> &'a Fonts {
@@ -242,50 +246,50 @@ impl<'a> ViewReader<'a> {
             .map_or(&DEFAULT_STYLE, |style| style)
     }
 
-    /// Место области `area` под указателем.
+    /// Что в области `area` под указателем.
     pub fn hovered_spot(&self, area: &AreaKey) -> Option<HitSpot> {
-        let (over, source) = self.read::<PointerTarget>(&())?.hovered.as_ref()?;
+        let (hovered_area, spot) = self.read::<PointerTarget>(&())?.hovered.as_ref()?;
 
-        (over == area).then_some(*source)
+        (hovered_area == area).then_some(*spot)
     }
 
-    /// Место области `area`, за которое её держит указатель.
+    /// Место области `area`, за которое указатель её держит.
     pub fn captured_source(&self, area: &AreaKey) -> Option<HitSpot> {
-        let (held, source) = self.read::<PointerTarget>(&())?.captured.as_ref()?;
+        let (captured_area, spot) = self.read::<PointerTarget>(&())?.captured.as_ref()?;
 
-        (held == area).then_some(*source)
+        (captured_area == area).then_some(*spot)
     }
 
-    /// Зажаты ли модификаторы `mods`.
     pub fn are_modifiers_held(&self, mods: Mods) -> bool {
         self.read::<HeldModifiers>(&())
-            .is_some_and(|held| held.has(mods))
+            .is_some_and(|held_modifiers| held_modifiers.has(mods))
     }
 
-    /// Непустое место области `area` и кто его дал; из нескольких - то, что поверх.
+    /// Непустое место области `area` и кто его дал. Из нескольких берётся то, у которого `on_top`,
+    /// а без него - первое по порядку.
     pub fn place(&self, area: &AreaKey) -> Option<(&'a AreaKey, &'a PlaceView)> {
         panic_injection::checkpoint();
-        let from = PlaceId {
+        let first_id = PlaceId {
             area: area.clone(),
             parent: MIN_AREA_KEY,
         };
-        let mut places = Place::table(self.published).0.range(from..);
-        let mut found = None;
-        while let Some((id, slot)) = places.next().filter(|(id, _)| id.area == *area) {
-            if slot.value.rect.is_empty() {
+        let mut places = Place::table(self.published).0.range(first_id..);
+        let mut first_place = None;
+        while let Some((id, versioned)) = places.next().filter(|(id, _)| id.area == *area) {
+            if versioned.value.rect.is_empty() {
                 continue;
             }
-            if slot.value.on_top {
-                return Some((&id.parent, &slot.value));
+            if versioned.value.on_top {
+                return Some((&id.parent, &versioned.value));
             }
-            found = found.or(Some((&id.parent, &slot.value)));
+            first_place = first_place.or(Some((&id.parent, &versioned.value)));
         }
 
-        found
+        first_place
     }
 }
 
-/// Что прочёл вид при пересчёте.
+/// Что вид прочёл при вычислении: когда оно сменится, вид надо вычислить заново.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Dependency {
     View(ViewId),
@@ -294,14 +298,14 @@ pub(super) enum Dependency {
     AreaPlace(AreaKey),
 }
 
-/// Чтение опубликованного видом: прочитанное записано.
+/// Чтение опубликованного при вычислении вида: запоминает прочитанное.
 pub struct TrackingReader<'a> {
     pub(super) views: ViewReader<'a>,
     pub(super) dependencies: Vec<Dependency>,
 }
 
 impl<'a> TrackingReader<'a> {
-    /// Чтение без записи: для того, что уже прочитано через `self`.
+    /// Чтение без запоминания: для того, что уже прочитано через `self`.
     pub fn views(&self) -> ViewReader<'a> {
         self.views
     }

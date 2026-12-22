@@ -1,4 +1,4 @@
-//! Работа: очереди работ, запросы, вопросы, подписки, кэш ответов.
+//! Работы вне потока исполнителя: очереди, запросы к ним, вопросы, подписки и сохранённые ответы.
 
 mod cache;
 mod subscription;
@@ -20,69 +20,67 @@ pub use works::{FinishedWork, RunnableWork};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum WorkQueue {
-    /// Чтение файлов.
     Reads,
-    /// Запись файлов: по порядку.
+    /// Запись файлов, по одной за раз.
     Writes,
     /// Разбор текстов.
     Highlight,
-    /// Поиск и установка программ, просьбы системе.
+    /// Поиск и установка программ, вызовы программ системы.
     Programs,
     /// Обход файлов проекта и поиск в них и в тексте.
     Search,
-    /// Создание, перенос, корзина: копия большой папки длится минутами и записи не держит.
+    /// Создание, перенос и удаление файлов. Очередь своя, потому что копия большой папки длится
+    /// минутами и не должна задерживать запись.
     FileOps,
-    /// Чтение буфера обмена: по порядку.
+    /// Чтение буфера обмена, по одному за раз.
     Clipboard,
-    /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
+    /// Отправка уведомлений и вопросов процессу сервера языка, по одному за раз.
     Process(ProcessQueue),
-    /// Команды git проекта.
     Git,
-    /// Рисование страниц PDF: свежие просьбы первыми, чтения файлов не ждут.
+    /// Рисование страниц PDF: новые просьбы идут первыми и не ждут чтения файлов.
     PdfPages,
 }
 
-/// Процесс очереди работ; строит только `Subscription`.
+/// Процесс, которому принадлежит очередь работ. Создаёт значение только `Subscription`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProcessQueue(SubscriptionId);
 
 impl WorkQueue {
-    /// Сколько работ очереди идёт сразу.
+    /// Сколько работ очереди выполняется одновременно.
     fn limit(self) -> usize {
         match self {
             WorkQueue::Reads | WorkQueue::Highlight => 4,
             WorkQueue::PdfPages => 2,
-            // Установка длится минутами и остальных не держит, отменённые поиски бросаются
-            // с полпути.
-            // Ветки с сервера читаются минутами и авторов строк не держат.
+            // Установка программы и чтение веток с сервера длятся минутами и не должны задерживать
+            // остальные работы. Отменённые поиски бросают работу на полпути.
             WorkQueue::Programs | WorkQueue::FileOps | WorkQueue::Search | WorkQueue::Git => 16,
             WorkQueue::Writes | WorkQueue::Clipboard | WorkQueue::Process(_) => 1,
         }
     }
 
-    /// Новое идёт первым, а повторный запрос вытесняет только стоящий в очереди: начатому дают
-    /// кончиться, и его ответ доходит. Два запроса одного места сразу не идут.
-    fn newest_first(self) -> bool {
+    /// Очередь, где новая работа идёт первой, а повторный запрос отменяет прежний, только если тот
+    /// ещё не начат: начатый доводят до конца, и его ответ приходит. Два запроса одного места
+    /// одновременно не выполняются.
+    fn is_newest_first(self) -> bool {
         matches!(self, WorkQueue::Highlight | WorkQueue::PdfPages)
     }
 }
 
-/// Ответ на запрос.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer<V> {
-    /// Сохранённый ответ; свежий, если он другой, - следом.
+    /// Сохранённый ответ. Если свежий от него отличается, он придёт следом.
     Cached(V),
     Fresh(V),
-    /// Поток запаниковал, очереди работ нет или отвечающий отказал.
+    /// Работа запаниковала, её очереди нет или отвечающий отказал.
     Failed,
 }
 
-/// Место запроса: повторный запрос или вопрос владельца с тем же местом отменяет прежний.
+/// Место запроса: новый запрос или вопрос владельца с тем же местом отменяет прежний.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestSlot {
     pub name: &'static str,
     pub path: Option<PathBuf>,
-    /// Номер места у файла: страница.
+    /// Номер места в файле, например страницы.
     pub index: usize,
 }
 
@@ -99,7 +97,6 @@ impl RequestSlot {
         Self::indexed(name, path, 0)
     }
 
-    /// Место номер `index` у файла `path`.
     pub fn indexed(name: &'static str, path: &Path, index: usize) -> Self {
         RequestSlot {
             name,
@@ -113,7 +110,7 @@ impl RequestSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestId(pub(super) u64);
 
-/// Место для ответа процесса на отправленный вопрос.
+/// Право дать ответ процесса на отправленный ему вопрос.
 pub struct PendingReply<V> {
     id: RequestId,
     send: Box<dyn FnOnce(V) + Send>,
@@ -128,8 +125,9 @@ impl<V> PendingReply<V> {
         (self.send)(value);
     }
 
-    /// То же место для ответа, который читает `read`: там, где ответ пришёл.
-    pub fn map<U>(self, read: impl FnOnce(U) -> V + Send + 'static) -> PendingReply<U>
+    /// То же право для ответа другого типа. Его переводит `convert` - на том потоке, где ответ
+    /// пришёл.
+    pub fn map<U>(self, convert: impl FnOnce(U) -> V + Send + 'static) -> PendingReply<U>
     where
         V: 'static,
     {
@@ -137,7 +135,7 @@ impl<V> PendingReply<V> {
 
         PendingReply {
             id: self.id,
-            send: Box::new(move |value| send(read(value))),
+            send: Box::new(move |value| send(convert(value))),
         }
     }
 }
@@ -146,32 +144,33 @@ type WorkFn<T> = Box<dyn FnOnce(&dyn System) -> T + Send>;
 
 type RevalidateFn<V> = Box<dyn FnOnce(&dyn System, Option<V>) -> V + Send>;
 
-/// Ожидание ответа на поданную просьбу.
+/// Ждёт ответа на уже отправленную просьбу.
 type WaitFn<V> = Box<dyn FnOnce() -> V + Send>;
 type StartThenWaitFn<V> = Box<dyn FnOnce(&dyn System) -> WaitFn<V>>;
 type AskProcessFn<V> = Box<dyn FnOnce(&dyn System, PendingReply<V>) + Send>;
 type ProgressFn<V> = Box<dyn FnOnce(&dyn System, &dyn Fn(usize)) -> V + Send>;
 
 enum QueryJob<V> {
-    /// Ответ - итог работы.
+    /// Ответ - то, что вернула работа.
     Run(WorkFn<V>),
-    /// То же, но работа видит сохранённый ответ.
+    /// То же, но работа получает и сохранённый ответ.
     Revalidate(RevalidateFn<V>),
-    /// Просьба уходит системе, когда работа встаёт в очередь, поток ждёт ответа.
+    /// Просьба уходит системе, когда работа встаёт в очередь, а поток работы ждёт ответа.
     StartThenWait(StartThenWaitFn<V>),
-    /// Работа - отправка, ответ придёт позже.
+    /// Работа только отправляет вопрос, ответ придёт позже.
     AskProcess(AskProcessFn<V>),
-    /// Ответ - итог работы, номера шагов по ходу приходят владельцу раньше него.
+    /// Ответ - то, что вернула работа, а до него владельцу приходят номера начатых шагов.
     WithProgress(ProgressFn<V>),
 }
 
-/// Сохранённый ответ - спросившему и работе - и запоминание свежего.
+/// Ищет сохранённый ответ: один экземпляр для спросившего, другой для работы. Возвращает и то, чем
+/// сохранить свежий.
 type LookupCacheFn<V> =
     Box<dyn FnOnce(&mut AnswerCaches, WorkQueue) -> ([Option<V>; 2], StoreInCacheFn<V>)>;
-/// Свежий ответ запомнен; `None` - он совпал с показанным сохранённым.
+/// Сохраняет свежий ответ; `None` - спросивший уже получил такой же сохранённый.
 type StoreInCacheFn<V> = Box<dyn FnOnce(&mut AnswerCaches, V) -> Option<V> + Send>;
 
-/// Нужен ли ещё ответ: запрос отменён или заменён - работа бросается на полпути.
+/// Говорит работе, нужен ли ещё её ответ. Если запрос отменён или заменён, работу можно бросить.
 pub struct CancelToken(Weak<()>);
 
 impl CancelToken {
@@ -182,8 +181,8 @@ impl CancelToken {
 
 pub struct Query<V> {
     queue: WorkQueue,
-    /// Живо, пока запрос в таблице работ: по нему работа узнаёт, что её отменили.
-    needed: Arc<()>,
+    /// Живо, пока запрос не отменён: по нему об отмене узнаёт `CancelToken`.
+    cancel_guard: Arc<()>,
     slot: Option<RequestSlot>,
     must_finish: bool,
     indicator: Option<WorkIndicator>,
@@ -196,23 +195,26 @@ impl<V> Query<V> {
         Self::with(queue, QueryJob::Run(Box::new(run)))
     }
 
-    /// Долгая работа, которая бросается, когда её ответ больше не нужен.
+    /// Долгая работа, которая прекращается, когда её ответ больше не нужен.
     pub fn cancellable(
         queue: WorkQueue,
         run: impl FnOnce(&dyn System, &CancelToken) -> V + Send + 'static,
     ) -> Self {
-        let needed = Arc::new(());
-        let wanted = CancelToken(Arc::downgrade(&needed));
-        let job = QueryJob::Run(Box::new(move |system: &dyn System| run(system, &wanted)));
+        let cancel_guard = Arc::new(());
+        let cancel_token = CancelToken(Arc::downgrade(&cancel_guard));
+        let job = QueryJob::Run(Box::new(move |system: &dyn System| {
+            run(system, &cancel_token)
+        }));
 
         Query {
-            needed,
+            cancel_guard,
             ..Self::with(queue, job)
         }
     }
 
-    /// Работа с ходом: номер каждого начатого шага она отдаёт в `step`, номера приходят владельцу
-    /// сообщениями до ответа (`Cx::query_with_progress`); у отменённой работы - не приходят.
+    /// Работа из нескольких шагов. Номер каждого начатого шага она отдаёт в свой второй аргумент, и
+    /// он приходит владельцу сообщением до ответа (`Cx::query_with_progress`), если работу не
+    /// отменили.
     pub fn with_progress(
         queue: WorkQueue,
         run: impl FnOnce(&dyn System, &dyn Fn(usize)) -> V + Send + 'static,
@@ -220,31 +222,31 @@ impl<V> Query<V> {
         Self::with(queue, QueryJob::WithProgress(Box::new(run)))
     }
 
-    /// Вопрос процессу подписки `sub`.
+    /// Вопрос процессу подписки.
     pub fn to_process(
-        sub: &Subscription,
+        subscription: &Subscription,
         send: impl FnOnce(&dyn System, PendingReply<V>) + Send + 'static,
     ) -> Self {
-        Self::with(sub.queue(), QueryJob::AskProcess(Box::new(send)))
+        Self::with(subscription.queue(), QueryJob::AskProcess(Box::new(send)))
     }
 
-    /// Вопрос `question` о `about`, ответ на который помнит очередь работ `queue`; годится ли
-    /// сохранённый, решает работа: она отдаёт его же или новый.
+    /// Вопрос `question`, сохранённый ответ на который годится, пока не сменилось `depends_on`.
+    /// Работа получает сохранённый ответ и возвращает его же или новый.
     pub fn revalidating(
         queue: WorkQueue,
-        (about, question): (DependsOn, String),
+        (depends_on, question): (DependsOn, String),
         run: impl FnOnce(&dyn System, Option<V>) -> V + Send + 'static,
     ) -> Self
     where
         V: CacheableAnswer,
     {
-        Self::with(queue, QueryJob::Revalidate(Box::new(run))).cached_for(about, question)
+        Self::with(queue, QueryJob::Revalidate(Box::new(run))).cached_for(depends_on, question)
     }
 
     fn with(queue: WorkQueue, job: QueryJob<V>) -> Self {
         Query {
             queue,
-            needed: Arc::new(()),
+            cancel_guard: Arc::new(()),
             slot: None,
             must_finish: queue == WorkQueue::Writes,
             indicator: None,
@@ -260,8 +262,9 @@ impl<V> Query<V> {
         }
     }
 
-    /// Работа должна дойти до конца: ни отмена, ни повтор на её месте, ни сброс владельца её не
-    /// отменяют, итог приходит, окно ждёт её конца. У очереди записи - всегда.
+    /// Делает работу обязательной: её не отменяют ни `cancel`, ни новый запрос на её месте, ни
+    /// сброс владельца, итог всегда приходит, а окно ждёт её конца. В очереди записи обязательны
+    /// все работы.
     pub fn must_finish(self) -> Self {
         Query {
             must_finish: true,
@@ -269,7 +272,7 @@ impl<V> Query<V> {
         }
     }
 
-    /// Пока работа не кончена и не отменена, показан значок `indicator`.
+    /// Показывает значок `indicator`, пока работа не кончена и не отменена.
     pub fn indicator(self, indicator: WorkIndicator) -> Self {
         Query {
             indicator: Some(indicator),
@@ -277,42 +280,43 @@ impl<V> Query<V> {
         }
     }
 
-    /// Ответ на `question` о `about` помнит очередь работ.
-    pub fn cached_for(self, about: DependsOn, question: String) -> Self
+    /// Сохраняет ответ на `question` в очереди работ; он годится, пока не сменилось `depends_on`.
+    pub fn cached_for(self, depends_on: DependsOn, question: String) -> Self
     where
         V: CacheableAnswer,
     {
-        let recall: LookupCacheFn<V> = Box::new(move |caches, queue| {
-            let Some(memory) = V::answer_cache(caches, queue) else {
+        let lookup_cache: LookupCacheFn<V> = Box::new(move |caches, queue| {
+            let Some(answer_cache) = V::answer_cache(caches, queue) else {
                 return ([None, None], Box::new(|_, fresh| Some(fresh)));
             };
-            let version = memory.version(&about);
-            let key = (question, about, version);
-            let known = memory.cache.get(&key);
-            let shown = known.clone();
-            let remember = move |caches: &mut AnswerCaches, fresh: V| {
+            let version = answer_cache.version(&depends_on);
+            let cache_key = (question, depends_on, version);
+            let cached = answer_cache.cache.get(&cache_key);
+            let shown_answer = cached.clone();
+            let store = move |caches: &mut AnswerCaches, fresh: V| {
                 if !fresh.is_cacheable() {
-                    return shown.is_none().then_some(fresh);
+                    return shown_answer.is_none().then_some(fresh);
                 }
-                if let Some(memory) = V::answer_cache(caches, queue) {
-                    memory.cache.put(key, fresh.clone(), V::CACHE_LIMIT);
+                if let Some(answer_cache) = V::answer_cache(caches, queue) {
+                    answer_cache
+                        .cache
+                        .put(cache_key, fresh.clone(), V::CACHE_LIMIT);
                 }
 
-                (shown.as_ref() != Some(&fresh)).then_some(fresh)
+                (shown_answer.as_ref() != Some(&fresh)).then_some(fresh)
             };
 
-            ([known.clone(), known], Box::new(remember))
+            ([cached.clone(), cached], Box::new(store))
         });
 
         Query {
-            cache_lookup: Some(recall),
+            cache_lookup: Some(lookup_cache),
             ..self
         }
     }
 }
 
 impl Query<ClipboardRead> {
-    /// Чтение буфера обмена.
     pub fn paste() -> Self {
         Self::with(
             WorkQueue::Clipboard,
@@ -322,19 +326,19 @@ impl Query<ClipboardRead> {
 }
 
 type ReplyFn<V> = Arc<dyn Fn(Answer<V>) -> Msg + Send + Sync>;
-/// Шаг работы с ходом - сообщение владельцу.
+/// Делает из номера шага сообщение владельцу.
 pub(super) type ProgressReplyFn = Arc<dyn Fn(usize) -> Msg + Send + Sync>;
-/// Итог работы на потоке исполнителя: сообщение владельцу.
+/// Исполняется на потоке исполнителя: сохраняет ответ и делает из него сообщение владельцу.
 type FinishFn = Box<dyn FnOnce(&mut AnswerCaches) -> Option<Msg> + Send>;
 
 enum WorkOutcome {
     Answer(FinishFn),
-    /// Вопрос отправлен, ответ придёт подпиской.
+    /// Вопрос отправлен, ответ придёт как `BackgroundMessage::Reply`.
     Sent,
 }
 
 type RunFn = WorkFn<WorkOutcome>;
-/// Сохранённый ответ и работа.
+/// Возвращает сообщение с сохранённым ответом, если он есть, и саму работу.
 type BeginFn = Box<
     dyn FnOnce(
         &mut AnswerCaches,
@@ -344,15 +348,15 @@ type BeginFn = Box<
     ) -> (Option<Msg>, RunFn),
 >;
 
-/// Запрос до постановки в очередь работ.
+/// Запрос, готовый встать в очередь работ.
 pub struct PreparedQuery {
     queue: WorkQueue,
-    needed: Arc<()>,
+    cancel_guard: Arc<()>,
     slot: Option<RequestSlot>,
     must_finish: bool,
     indicator: Option<WorkIndicator>,
     begin: BeginFn,
-    /// Отказ владельцу.
+    /// Сообщение владельцу об отказе.
     on_failure: Box<dyn FnOnce() -> Msg + Send>,
 }
 
@@ -361,33 +365,33 @@ impl PreparedQuery {
         Self::with_progress(query, None, reply)
     }
 
-    /// Запрос, шаги которого приходят владельцу сообщениями `step`.
+    /// Запрос, номера шагов которого приходят владельцу сообщениями `step_msg`.
     pub(super) fn with_progress<V: Send + 'static>(
         query: Query<V>,
-        step: Option<ProgressReplyFn>,
+        step_msg: Option<ProgressReplyFn>,
         reply: ReplyFn<V>,
     ) -> Self {
         let Query {
             queue,
-            needed,
+            cancel_guard,
             slot,
             must_finish,
             indicator,
             job,
-            cache_lookup: recall,
+            cache_lookup,
         } = query;
-        let lost = reply.clone();
+        let failure_reply = reply.clone();
         let begin: BeginFn = Box::new(move |caches, id, sender, system| {
-            let ([shown, known], remember) = recall
-                .map(|recall| recall(caches, queue))
-                .map_or(([None, None], None), |(known, remember)| {
-                    (known, Some(remember))
+            let ([shown_answer, cached], store) = cache_lookup
+                .map(|cache_lookup| cache_lookup(caches, queue))
+                .map_or(([None, None], None), |(answers, store)| {
+                    (answers, Some(store))
                 });
-            let first = shown.map(|value| reply(Answer::Cached(value)));
+            let cached_msg = shown_answer.map(|value| reply(Answer::Cached(value)));
             let finish = move |value: V| -> FinishFn {
                 Box::new(move |caches| {
-                    let fresh = match remember {
-                        Some(remember) => remember(caches, value)?,
+                    let fresh = match store {
+                        Some(store) => store(caches, value)?,
                         None => value,
                     };
 
@@ -399,33 +403,33 @@ impl PreparedQuery {
                     Box::new(move |system| WorkOutcome::Answer(finish(job(system))))
                 }
                 QueryJob::Revalidate(job) => {
-                    Box::new(move |system| WorkOutcome::Answer(finish(job(system, known))))
+                    Box::new(move |system| WorkOutcome::Answer(finish(job(system, cached))))
                 }
-                QueryJob::StartThenWait(ask) => {
-                    let wait = ask(system);
+                QueryJob::StartThenWait(start) => {
+                    let wait = start(system);
 
                     Box::new(move |_| WorkOutcome::Answer(finish(wait())))
                 }
                 QueryJob::WithProgress(job) => Box::new(move |system| {
-                    let step = |number| {
-                        if let Some(step) = &step {
-                            // Исполнителя нет: слушать некому.
-                            let _ = sender.send(BackgroundMessage::Progress(id, step(number)));
+                    let report_step = |number| {
+                        if let Some(step_msg) = &step_msg {
+                            // Ошибка значит, что исполнителя уже нет.
+                            let _ = sender.send(BackgroundMessage::Progress(id, step_msg(number)));
                         }
                     };
 
-                    WorkOutcome::Answer(finish(job(system, &step)))
+                    WorkOutcome::Answer(finish(job(system, &report_step)))
                 }),
-                QueryJob::AskProcess(send) => Box::new(move |system| {
-                    let answer = move |value| {
-                        // Исполнителя нет: слушать некому.
+                QueryJob::AskProcess(send_question) => Box::new(move |system| {
+                    let send_reply = move |value| {
+                        // Ошибка значит, что исполнителя уже нет.
                         let _ = sender.send(BackgroundMessage::Reply(id, finish(value)));
                     };
-                    send(
+                    send_question(
                         system,
                         PendingReply {
                             id,
-                            send: Box::new(answer),
+                            send: Box::new(send_reply),
                         },
                     );
 
@@ -433,22 +437,22 @@ impl PreparedQuery {
                 }),
             };
 
-            (first, run)
+            (cached_msg, run)
         });
 
         PreparedQuery {
             queue,
-            needed,
+            cancel_guard,
             slot,
             must_finish,
             indicator,
             begin,
-            on_failure: Box::new(move || lost(Answer::Failed)),
+            on_failure: Box::new(move || failure_reply(Answer::Failed)),
         }
     }
 }
 
-/// Вопрос службе: кто спросил и с каким местом, кто отвечает, отказ спросившему.
+/// Вопрос службе, на который ещё не ответили.
 pub(super) struct OpenQuestion {
     pub(super) owner: ComponentId,
     pub(super) service: ComponentId,
@@ -467,7 +471,7 @@ pub(super) enum WorkOp {
         invalidation: Invalidation,
         run: WorkFn<()>,
     },
-    /// Ответы в кэше очереди `queue` о том, что назвал `invalidation`, устарели.
+    /// Сохранённые ответы очереди `queue`, названные `invalidation`, устарели.
     Invalidate {
         queue: WorkQueue,
         invalidation: Invalidation,
@@ -476,7 +480,7 @@ pub(super) enum WorkOp {
         id: QuestionId,
         question: OpenQuestion,
     },
-    /// Вопрос, который ждёт у службы, - работой от имени спросившего.
+    /// На вопрос службе отвечает запрос от имени спросившего.
     AnswerWithQuery {
         question: QuestionId,
         query: PreparedQuery,

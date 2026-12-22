@@ -1,11 +1,12 @@
-//! Память очередей работ: ответы по версиям того, о чём они.
+//! Сохранённые ответы очередей работ. Ответ годится, пока не сменилась версия того, от чего он
+//! зависит.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{ProcessQueue, SubscriptionId, WorkQueue};
 use crate::system::{FileColors, GitOutput, ProjectMatches, ServerReply};
 
-/// Что уведомление сменило для отвечающего.
+/// Какие сохранённые ответы устарели.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invalidation {
     Nothing,
@@ -23,10 +24,10 @@ pub enum DependsOn {
 type Version = (u64, u64);
 type CacheKey = (String, DependsOn, Version);
 
-/// Сколько ответов помнит очередь работ, если их вид не говорит иного.
+/// Сколько ответов помнит очередь работ, если тип ответа не задаёт своего предела.
 const DEFAULT_CACHE_LIMIT: usize = 256;
 
-/// Ответы очереди работ; лишние вытесняются по давности.
+/// Сохранённые ответы. Когда их больше предела, выбрасывается тот, что дольше всех не нужен.
 pub(super) struct Cache<V> {
     entries: BTreeMap<CacheKey, (V, u64)>,
     use_counter: u64,
@@ -35,8 +36,8 @@ pub(super) struct Cache<V> {
 impl<V: Clone> Cache<V> {
     pub(super) fn get(&mut self, key: &CacheKey) -> Option<V> {
         self.use_counter += 1;
-        let (value, used) = self.entries.get_mut(key)?;
-        *used = self.use_counter;
+        let (value, last_used) = self.entries.get_mut(key)?;
+        *last_used = self.use_counter;
 
         Some(value.clone())
     }
@@ -45,15 +46,18 @@ impl<V: Clone> Cache<V> {
         self.use_counter += 1;
         self.entries.insert(key, (value, self.use_counter));
         if self.entries.len() > limit {
-            let oldest = self.entries.iter().min_by_key(|(_, (_, used))| *used);
-            if let Some(key) = oldest.map(|(key, _)| key.clone()) {
+            let least_used = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, last_used))| *last_used);
+            if let Some(key) = least_used.map(|(key, _)| key.clone()) {
                 self.entries.remove(&key);
             }
         }
     }
 }
 
-/// Память очереди работ: ответы и версии того, что отвечающему отправлено.
+/// Ответы одной очереди работ и версии того, от чего они зависят.
 pub struct AnswerCache<V> {
     pub(super) cache: Cache<V>,
     global_version: u64,
@@ -76,8 +80,8 @@ impl<V> Default for AnswerCache<V> {
 }
 
 impl<V> AnswerCache<V> {
-    pub(super) fn version(&self, about: &DependsOn) -> Version {
-        match about {
+    pub(super) fn version(&self, depends_on: &DependsOn) -> Version {
+        match depends_on {
             DependsOn::File(path) => (
                 self.global_version,
                 self.file_versions.get(path).copied().unwrap_or(0),
@@ -98,25 +102,26 @@ impl<V> AnswerCache<V> {
     }
 }
 
-/// Память очередей работ по типу ответа; у процесса - пока жива его подписка.
+/// Сохранённые ответы всех очередей работ по типу ответа. Ответы процесса живут, пока жива его
+/// подписка.
 #[derive(Default)]
 pub struct AnswerCaches {
-    pub(super) server: BTreeMap<SubscriptionId, AnswerCache<ServerReply>>,
+    pub(super) processes: BTreeMap<SubscriptionId, AnswerCache<ServerReply>>,
     colors: AnswerCache<FileColors>,
-    found: AnswerCache<ProjectMatches>,
+    project_matches: AnswerCache<ProjectMatches>,
     git: AnswerCache<GitOutput>,
 }
 
 impl AnswerCaches {
     pub(super) fn invalidate(&mut self, queue: WorkQueue, invalidation: Invalidation) {
         match queue {
-            WorkQueue::Process(ProcessQueue(server)) => self
-                .server
-                .entry(server)
+            WorkQueue::Process(ProcessQueue(process)) => self
+                .processes
+                .entry(process)
                 .or_default()
                 .invalidate(invalidation),
             WorkQueue::Highlight => self.colors.invalidate(invalidation),
-            WorkQueue::Search => self.found.invalidate(invalidation),
+            WorkQueue::Search => self.project_matches.invalidate(invalidation),
             WorkQueue::Git => self.git.invalidate(invalidation),
             WorkQueue::Reads
             | WorkQueue::Writes
@@ -128,15 +133,15 @@ impl AnswerCaches {
     }
 }
 
-/// Ответ, который помнит очередь работ.
+/// Ответ, который очередь работ может сохранить.
 pub trait CacheableAnswer: Clone + PartialEq + Send + 'static {
-    /// Сколько таких ответов помнит очередь работ.
     const CACHE_LIMIT: usize = DEFAULT_CACHE_LIMIT;
 
-    /// Память очереди работ `queue`; `None` - эта очередь таких ответов не помнит.
+    /// Где очередь `queue` хранит такие ответы; `None` - она их не хранит.
     fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>>;
 
-    /// Помнить ли ответ; отказ не помнится и показанного сохранённого не сменяет.
+    /// Сохранять ли ответ. Отказ не сохраняется и не заменяет сохранённый ответ, который уже
+    /// показан.
     fn is_cacheable(&self) -> bool {
         true
     }
@@ -145,8 +150,8 @@ pub trait CacheableAnswer: Clone + PartialEq + Send + 'static {
 impl CacheableAnswer for ServerReply {
     fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
         match queue {
-            WorkQueue::Process(ProcessQueue(server)) => {
-                Some(caches.server.entry(server).or_default())
+            WorkQueue::Process(ProcessQueue(process)) => {
+                Some(caches.processes.entry(process).or_default())
             }
             _ => None,
         }
@@ -167,7 +172,7 @@ impl CacheableAnswer for ProjectMatches {
     const CACHE_LIMIT: usize = 32;
 
     fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
-        (queue == WorkQueue::Search).then_some(&mut caches.found)
+        (queue == WorkQueue::Search).then_some(&mut caches.project_matches)
     }
 }
 

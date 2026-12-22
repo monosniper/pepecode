@@ -1,4 +1,5 @@
-//! Роды видов исполнителя и многих публикующих: области, места, вопросы о файлах.
+//! Типы видов исполнителя и видов, которые публикуют многие компоненты: области, места, вопросы о
+//! файлах.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -43,16 +44,16 @@ impl Rect {
             && (self.y..self.y + self.height).contains(&at.y)
     }
 
-    /// Область списка рисования: целые точки. Половина точки - вверх, как у рядов текста: их сдвиг
-    /// округлён вниз, и окошко у строки движется вместе с ней.
+    /// Прямоугольник в целых пикселях для списка рисования. Половина пикселя округляется вверх, как
+    /// у рядов текста: их сдвиг округлён вниз, и окошко у строки движется вместе с ней.
     pub fn area(&self) -> pepe_ui::draw::PixelRect {
-        let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
+        let to_pixels = |coordinate: f64| (coordinate - 0.5).ceil().max(0.0) as usize;
 
         pepe_ui::draw::PixelRect {
-            left: whole(self.x),
-            top: whole(self.y),
-            width: whole(self.width),
-            height: whole(self.height),
+            left: to_pixels(self.x),
+            top: to_pixels(self.y),
+            width: to_pixels(self.width),
+            height: to_pixels(self.height),
         }
     }
 
@@ -97,13 +98,13 @@ pub const ROOT: AreaKey = AreaKey {
     area: AreaId::Root,
 };
 
-/// Наименьшая по порядку: с неё начинается перебор мест области.
+/// Наименьший по порядку ключ: с него начинается перебор мест области.
 pub(super) const MIN_AREA_KEY: AreaKey = AreaKey {
     component: ComponentId::ALL[0],
     area: AreaId::Root,
 };
 
-/// Область редактора: сюда фокус возвращается, когда некуда больше.
+/// Область редактора: сюда фокус возвращается, если больше некуда.
 pub const EDITOR: AreaKey = AreaKey {
     component: ComponentId::Panes,
     area: AreaId::Editor,
@@ -111,44 +112,42 @@ pub const EDITOR: AreaKey = AreaKey {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AreaKind {
-    /// Фон окна: нажимается поверх строк ввода, под затемнением и окошками поверх; окошко, которое
-    /// не пропускает нажатий, держит и его.
+    /// Фон окна. Нажатия берёт раньше строк ввода, но после затемнения и окошек; окошко, которое не
+    /// пропускает нажатий, закрывает и его.
     WindowBackground,
-    /// Граница окна: поверх всего, модальность её не держит.
+    /// Граница окна. Лежит поверх всего и работает и при модальном окошке.
     ResizeBorder,
     Pane,
     /// Строка ввода; `closes_on_outside_click` - её закрывает нажатие левой кнопкой мимо неё и её
     /// детей.
     InputLine {
         closes_on_outside_click: bool,
-        /// Нажатие мимо фокус у неё не отнимает: строки ссылки и сообщения.
+        /// Нажатие мимо не отнимает у неё фокус: так у строк ссылки и сообщения.
         keeps_focus: bool,
-        /// Над затемнением и экраном настроек: окошко веток.
+        /// Лежит над затемнением и экраном настроек: так у окошка веток.
         above_backdrop: bool,
     },
     Overlay {
-        /// Нажатие мимо закрывает.
         closes_on_outside_click: bool,
-        /// Нажатие мимо идёт дальше.
+        /// Нажатие мимо достаётся области под точкой.
         click_through: bool,
     },
     Floating,
-    /// Рисуется поверх обычных областей и строк ввода и под остальными: углы панелей.
+    /// Углы панелей: рисуются поверх обычных областей и строк ввода, но под остальными.
     PaneCorners,
-    /// Затемнение окна вместе с его фоном, под меню и окошками; указателя не берёт.
+    /// Затемнение окна вместе с его фоном под меню и окошками. Указателя не берёт.
     Backdrop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeyHandling {
     pub context: Context,
-    /// Принимает набор текста.
     pub accepts_text: bool,
-    /// Видит нажатия, которых не берёт, кроме одних модификаторов (`Input::UnhandledKey`).
+    /// Получает `Input::UnhandledKey` о нажатиях, которых не берёт, кроме одних модификаторов.
     pub sees_unhandled: bool,
 }
 
-/// Каким действием и откуда открыта область.
+/// Каким действием и из какого места открыта область.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenCause {
     pub action: Action,
@@ -160,18 +159,18 @@ pub struct AreaView {
     pub kind: AreaKind,
     pub cause: Option<OpenCause>,
     pub key_handling: Option<KeyHandling>,
-    /// Появившись, область берёт фокус.
+    /// Область берёт фокус, когда появляется.
     pub takes_focus: bool,
     /// Ребёнок контейнера, у которого фокус.
     pub focused_child: Option<AreaKey>,
-    /// Действия раскладки, которые область берёт сейчас.
+    /// Действия раскладки, которые область сейчас берёт.
     pub actions: &'static [KeyAction],
-    /// Какие из них удержание клавиши не повторяет.
+    /// Те из них, которые не повторяются, пока клавишу держат.
     pub no_repeat: &'static [KeyAction],
-    /// Область берёт все нажатия сочетаниями (`Input::Shortcut`), раскладка не работает; под
-    /// окошком вопроса молчит.
+    /// Область получает все нажатия как `Input::Shortcut`, раскладка не действует. Под окошком
+    /// вопроса нажатий не получает.
     pub captures_shortcuts: bool,
-    /// Левое нажатие мимо открытого меню в область и её детей только закрывает меню: панель
+    /// Левое нажатие в область и её детей при открытом меню только закрывает меню: так у панели
     /// файлов.
     pub click_only_closes_menu: bool,
 }
@@ -201,15 +200,15 @@ impl ViewType for Area {
     type Value = AreaView;
 }
 
-/// Плавная прокрутка текста, с которой движется место, в точках.
+/// Анимация прокрутки текста, вместе с которым движется место, в пикселях.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveAnimationXY {
     pub x: Option<MoveAnimation>,
     pub y: Option<MoveAnimation>,
 }
 
-/// Чьё место и какая область его дала: она и есть родитель; у корня, окошка поверх и подсказки -
-/// сама.
+/// Чьё это место и какая область его дала. Она и есть родитель; корень, окошко поверх и подсказка
+/// ставят себя сами.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlaceId {
     pub area: AreaKey,
@@ -217,7 +216,7 @@ pub struct PlaceId {
 }
 
 impl PlaceId {
-    /// Область ставит себя сама.
+    /// Место, которое область дала себе сама.
     pub fn self_placed(area: AreaKey) -> Self {
         let parent = area.clone();
 
@@ -230,13 +229,11 @@ pub struct PlaceView {
     pub rect: Rect,
     /// Место поверх остальных мест той же области.
     pub on_top: bool,
-    /// Движется вместе с текстом.
     pub animation: MoveAnimationXY,
     pub clamp: Option<ClampedPosition>,
 }
 
-/// Место, которое держат края: без них его левый край был бы в `left`, с ними он не выходит из
-/// `within`.
+/// Место, которое не выходит за края: его левый край стоял бы в `left`, но удержан в `within`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClampedPosition {
     pub left: f64,
@@ -244,18 +241,20 @@ pub struct ClampedPosition {
 }
 
 impl PlaceView {
-    /// Прямоугольник в `now`.
+    /// Прямоугольник в момент `now`, с учётом анимации.
     pub fn at(&self, now: Instant) -> Rect {
-        let left = |glide: Option<MoveAnimation>| glide.map_or(0.0, |glide| glide.offset(now));
-        let across = left(self.animation.x);
+        let offset = |animation: Option<MoveAnimation>| {
+            animation.map_or(0.0, |animation| animation.offset(now))
+        };
+        let offset_x = offset(self.animation.x);
         let x = match self.clamp {
-            Some(ClampedPosition { left, within }) => (left + across).clamp(within.0, within.1),
-            None => self.rect.x + across,
+            Some(ClampedPosition { left, within }) => (left + offset_x).clamp(within.0, within.1),
+            None => self.rect.x + offset_x,
         };
 
         Rect {
             x,
-            y: self.rect.y + left(self.animation.y),
+            y: self.rect.y + offset(self.animation.y),
             ..self.rect
         }
     }
@@ -270,7 +269,6 @@ impl From<Rect> for PlaceView {
     }
 }
 
-/// Место области.
 pub struct Place;
 
 impl ViewType for Place {
@@ -294,19 +292,19 @@ impl HasPublisher for FileQuestionId {
     }
 }
 
-/// Вопрос, который ждёт решения, пока на вопрос о файле не ответили.
+/// Вопрос о файле, который ждёт решения пользователя.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileQuestionView {
     pub title: String,
-    /// Имя подписью на фоне в начале пояснения.
+    /// Имя файла: им начинается пояснение, и оно выделено фоном.
     pub name: String,
     pub text: String,
     pub options: Vec<String>,
-    /// Выбранный сначала вариант.
+    /// Вариант, выбранный при открытии.
     pub primary: usize,
-    /// Вариант, который выбирает Esc.
+    /// Вариант, который Esc выбирает.
     pub cancel: Option<usize>,
-    /// Виден, пока в активной панели показан этот файл.
+    /// Вопрос виден, пока в активной панели показан этот файл.
     pub shown: PathBuf,
 }
 
@@ -322,7 +320,7 @@ impl ViewType for FileQuestion {
 pub struct WindowView {
     pub width: f64,
     pub height: f64,
-    /// Масштаб окна от системы.
+    /// Масштаб экрана, который сообщила система.
     pub scale: f64,
     pub maximized: bool,
     pub focused: bool,
@@ -336,7 +334,7 @@ impl ViewType for Window {
     type Value = WindowView;
 }
 
-/// Что под указателем и что он захватил: область и место в ней.
+/// Область и место в ней: под указателем и захватившие его.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PointerTargetView {
     pub hovered: Option<(AreaKey, HitSpot)>,
@@ -351,7 +349,7 @@ impl ViewType for PointerTarget {
     type Value = PointerTargetView;
 }
 
-/// Подсказка места под указателем; `None` - её нет.
+/// Показанная подсказка; `None` - её нет.
 pub type TooltipView = Option<TooltipContent>;
 
 pub struct Tooltip;
@@ -362,7 +360,6 @@ impl ViewType for Tooltip {
     type Value = TooltipView;
 }
 
-/// Зажатые модификаторы.
 pub struct HeldModifiers;
 
 impl ViewType for HeldModifiers {
@@ -380,7 +377,7 @@ impl ViewType for Project {
     type Value = PathBuf;
 }
 
-/// Значки наших работ: значок и с какого времени он показан.
+/// Значки идущих работ редактора и с какого времени каждый показан.
 pub struct WorkIndicators;
 
 impl ViewType for WorkIndicators {
@@ -389,16 +386,16 @@ impl ViewType for WorkIndicators {
     type Value = Vec<(WorkIndicator, Instant)>;
 }
 
-/// Что делают чужие процессы, за которыми следит компонент.
+/// Чем занят процесс, за которым следит компонент.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActivityView {
     pub indicator: WorkIndicator,
     pub since: Instant,
-    /// Сделанная доля в процентах, если процесс её сказал.
+    /// Выполненная доля в процентах, если процесс её сообщил.
     pub percent: Option<u64>,
 }
 
-/// Значок чужих процессов компонента; `None` - они стоят.
+/// Занятость процессов компонента; `None` - они простаивают.
 pub struct Activity;
 
 impl ViewType for Activity {
@@ -419,14 +416,14 @@ pub struct StackView {
     pub order: Vec<AreaKey>,
     /// Выбранный ребёнок корня.
     pub focused_root_child: AreaKey,
-    /// Область с фокусом: конец спуска от выбранного ребёнка корня.
+    /// Область с фокусом: до неё доходят от выбранного ребёнка корня по `focused_child`.
     pub focused_area: AreaKey,
-    /// Куда фокус вернётся от выбранного ребёнка корня, который его взял.
+    /// Куда вернётся фокус, если его взял нынешний выбранный ребёнок корня.
     pub focus_return: Option<AreaKey>,
 }
 
 impl StackView {
-    /// У кого фокус, если не считать строки ввода, которая его взяла.
+    /// Ребёнок корня с фокусом, если не считать строки ввода, которая его взяла.
     pub fn focus_without_input(&self) -> &AreaKey {
         self.focus_return
             .as_ref()
@@ -449,9 +446,9 @@ mod tests {
     /// Половина точки - вверх и влево, как сдвиг рядов текста.
     #[test]
     fn half_point_goes_up() {
-        let area = Rect::new(2.5, 10.5, 4.5, 2.0).area();
+        let rect = Rect::new(2.5, 10.5, 4.5, 2.0).area();
         assert_eq!(
-            (area.left, area.top, area.width, area.height),
+            (rect.left, rect.top, rect.width, rect.height),
             (2, 10, 4, 2)
         );
     }

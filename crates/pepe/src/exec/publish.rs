@@ -1,4 +1,4 @@
-//! Публикация: пересчёт изменённых видов и тех, кто прочёл сменившееся.
+//! Публикация: вычисляет заново изменённые виды и все, что прочли сменившееся.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,10 +14,11 @@ use super::{
     view::{Area, AreaKey, Place, StackView},
 };
 
-/// Пересчётов одного вида за публикацию; больше - бесконечный цикл.
+/// Предел пересчётов одного вида за публикацию. Больше бывает, только если виды зависят друг от
+/// друга по кругу.
 const MAX_RECOMPUTES: usize = 64;
 
-/// Кто из видов что прочёл.
+/// Какой вид что прочёл при вычислении.
 #[derive(Default)]
 pub(super) struct DependencyGraph {
     dependents: BTreeMap<Dependency, BTreeSet<ViewId>>,
@@ -25,117 +26,126 @@ pub(super) struct DependencyGraph {
 }
 
 impl DependencyGraph {
-    /// Вид `key` прочёл `reads`; пусто - вида нет.
-    fn set(&mut self, key: &ViewId, mut reads: Vec<Dependency>) {
-        reads.sort();
-        reads.dedup();
+    /// Запоминает, что вид `view_id` прочёл `dependencies`. Пустой список - вида больше нет.
+    fn set(&mut self, view_id: &ViewId, mut dependencies: Vec<Dependency>) {
+        dependencies.sort();
+        dependencies.dedup();
         if self
             .dependencies
-            .get(key)
-            .is_some_and(|before| *before == reads)
+            .get(view_id)
+            .is_some_and(|old_dependencies| *old_dependencies == dependencies)
         {
             return;
         }
-        for read in self.dependencies.remove(key).unwrap_or_default() {
-            if let Some(readers) = self.dependents.get_mut(&read) {
-                readers.remove(key);
-                if readers.is_empty() {
-                    self.dependents.remove(&read);
+        for dependency in self.dependencies.remove(view_id).unwrap_or_default() {
+            if let Some(dependents) = self.dependents.get_mut(&dependency) {
+                dependents.remove(view_id);
+                if dependents.is_empty() {
+                    self.dependents.remove(&dependency);
                 }
             }
         }
-        for read in &reads {
+        for dependency in &dependencies {
             self.dependents
-                .entry(read.clone())
+                .entry(dependency.clone())
                 .or_default()
-                .insert(key.clone());
+                .insert(view_id.clone());
         }
-        if !reads.is_empty() {
-            self.dependencies.insert(key.clone(), reads);
+        if !dependencies.is_empty() {
+            self.dependencies.insert(view_id.clone(), dependencies);
         }
     }
 
-    fn dependents_of(&self, read: &Dependency) -> impl Iterator<Item = &ViewId> {
-        self.dependents.get(read).into_iter().flatten()
+    fn dependents_of(&self, dependency: &Dependency) -> impl Iterator<Item = &ViewId> {
+        self.dependents.get(dependency).into_iter().flatten()
     }
 }
 
-/// Одна публикация.
+/// Ход одной публикации.
 #[derive(Default)]
 struct Publication {
     queue: BTreeSet<ViewId>,
     changed: BTreeSet<ViewId>,
     recomputes: BTreeMap<ViewId, usize>,
     stack_changed: bool,
-    /// Строки ввода, вместо которых появилась другая.
+    /// Строки ввода, на смену которым появилась другая.
     replaced_inputs: Vec<AreaKey>,
 }
 
 impl Exec {
-    /// Публикует изменённое `touched` и своё `own`; наблюдателям - один шаг на публикацию.
+    /// Вычисляет заново виды `touched_views` и публикует готовые виды исполнителя `exec_views`.
+    /// Наблюдатели получают одно `changed` на всю публикацию.
     pub(super) fn publish(
         &mut self,
-        touched: impl IntoIterator<Item = ViewId>,
-        own: Vec<(ViewId, ViewValue)>,
+        touched_views: impl IntoIterator<Item = ViewId>,
+        exec_views: Vec<(ViewId, ViewValue)>,
     ) {
-        let mut round = Publication {
-            queue: touched.into_iter().collect(),
+        let mut publication = Publication {
+            queue: touched_views.into_iter().collect(),
             ..Publication::default()
         };
-        let mut fallen = BTreeSet::new();
-        for (key, value) in own {
-            self.put(&key, Some(value), &mut round);
+        let mut panicked = BTreeSet::new();
+        for (view_id, value) in exec_views {
+            self.put(&view_id, Some(value), &mut publication);
         }
         loop {
-            while let Some(key) = round.queue.pop_first() {
-                let Some(component) = key.publisher() else {
+            while let Some(view_id) = publication.queue.pop_first() {
+                let Some(component) = view_id.publisher() else {
                     continue;
                 };
-                let times = round.recomputes.entry(key.clone()).or_default();
-                *times += 1;
-                assert!(*times < MAX_RECOMPUTES, "круг видов у {key:?}");
+                let recompute_count = publication.recomputes.entry(view_id.clone()).or_default();
+                *recompute_count += 1;
+                assert!(
+                    *recompute_count < MAX_RECOMPUTES,
+                    "круг видов у {view_id:?}"
+                );
                 #[cfg(test)]
                 {
-                    *self.counts.views.entry(key.clone()).or_default() += 1;
+                    *self.counts.views.entry(view_id.clone()).or_default() += 1;
                 }
                 let mut reader = TrackingReader {
                     views: self.views(),
                     dependencies: Vec::new(),
                 };
-                let view = catch_unwind(AssertUnwindSafe(|| {
+                let computed = catch_unwind(AssertUnwindSafe(|| {
                     panic_injection::call(component, ComponentCall::ComputeView, || {
-                        self.components.compute_view(component, &key, &mut reader)
+                        self.components
+                            .compute_view(component, &view_id, &mut reader)
                     })
                 }));
-                let reads = reader.dependencies;
-                match view {
-                    Ok(view) => {
-                        self.dependency_graph.set(&key, reads);
-                        self.put(&key, view, &mut round);
+                let dependencies = reader.dependencies;
+                match computed {
+                    Ok(value) => {
+                        self.dependency_graph.set(&view_id, dependencies);
+                        self.put(&view_id, value, &mut publication);
                     }
-                    // Прошлое опубликованное остаётся до пересчёта после сброса.
-                    Err(_) => _ = fallen.insert(component),
+                    // До сброса компонента остаётся прежнее значение вида.
+                    Err(_) => _ = panicked.insert(component),
                 }
             }
-            if !std::mem::take(&mut round.stack_changed) {
+            if !std::mem::take(&mut publication.stack_changed) {
                 break;
             }
-            let (view, lines) = self.stack_view();
-            round.replaced_inputs.extend(lines);
-            self.put(&ViewId::Stack(()), Some(ViewValue::Stack(view)), &mut round);
+            let (stack_view, replaced_inputs) = self.stack_view();
+            publication.replaced_inputs.extend(replaced_inputs);
+            self.put(
+                &ViewId::Stack(()),
+                Some(ViewValue::Stack(stack_view)),
+                &mut publication,
+            );
         }
-        if !round.changed.is_empty() {
-            self.push(Step::Changed(round.changed.into_iter().collect()));
+        if !publication.changed.is_empty() {
+            self.push(Step::Changed(publication.changed.into_iter().collect()));
         }
-        for line in round.replaced_inputs {
-            self.push(Step::Input(line, Input::Close));
+        for input_line in publication.replaced_inputs {
+            self.push(Step::Input(input_line, Input::Close));
         }
-        for component in fallen {
+        for component in panicked {
             self.reset_panicked(component, InterruptedDelivery::default());
         }
     }
 
-    /// `Stack` после выбора верхнего уровня.
+    /// Публикует `Stack` заново после выбора ребёнка корня.
     pub(super) fn republish_stack(&mut self) {
         let (view, _) = self.stack_view();
         self.publish([], vec![(ViewId::Stack(()), ViewValue::Stack(view))]);
@@ -151,32 +161,32 @@ impl Exec {
         self.area_stack.recompute(&views)
     }
 
-    fn put(&mut self, key: &ViewId, value: Option<ViewValue>, round: &mut Publication) {
-        let put = self.published.put(key, value);
-        if put == PutResult::Unchanged {
+    fn put(&mut self, view_id: &ViewId, value: Option<ViewValue>, publication: &mut Publication) {
+        let put_result = self.published.put(view_id, value);
+        if put_result == PutResult::Unchanged {
             return;
         }
-        round.changed.insert(key.clone());
-        round.queue.extend(
+        publication.changed.insert(view_id.clone());
+        publication.queue.extend(
             self.dependency_graph
-                .dependents_of(&Dependency::View(key.clone()))
+                .dependents_of(&Dependency::View(view_id.clone()))
                 .cloned(),
         );
-        if let ViewId::Place(id) = key {
-            round.queue.extend(
+        if let ViewId::Place(id) = view_id {
+            publication.queue.extend(
                 self.dependency_graph
                     .dependents_of(&Dependency::AreaPlace(id.area.clone()))
                     .cloned(),
             );
         }
-        let view_type: ViewTypeId = key.view_type();
-        if put == PutResult::AddedOrRemoved {
-            round.queue.extend(
+        let view_type: ViewTypeId = view_id.view_type();
+        if put_result == PutResult::AddedOrRemoved {
+            publication.queue.extend(
                 self.dependency_graph
                     .dependents_of(&Dependency::ViewList(view_type))
                     .cloned(),
             );
         }
-        round.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&view_type);
+        publication.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&view_type);
     }
 }
