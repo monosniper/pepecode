@@ -1,14 +1,19 @@
 //! Холст кадра: рисует в точки области прямоугольники, скругления, дуги, картинки, тени и волну.
 
+use std::ops::Range;
+
 use crate::draw::PixelRect;
 
 /// Область кадра, в которую рисуют: координаты отсчитываются от её левого верхнего угла,
-/// за её края рисунок не выходит.
+/// за её края рисунок не выходит. Точки вне `clip` остаются прежними, а остальные от `clip` не
+/// зависят: кадр, нарисованный по частям, равен нарисованному целиком.
 pub struct Canvas<'a> {
     pub(crate) pixels: &'a mut [u32],
     /// Ширина кадра.
     pub(crate) stride: usize,
     pub(crate) rect: PixelRect,
+    /// Часть кадра, в которой меняются точки; лежит внутри `rect`.
+    clip: PixelRect,
 }
 
 impl<'a> Canvas<'a> {
@@ -20,25 +25,15 @@ impl<'a> Canvas<'a> {
             pixels,
             stride,
             rect,
+            clip: rect,
         }
     }
 
-    /// Часть области: прямоугольник от `left`, `top` размером `width` на `height` внутри неё.
-    /// Рисунок в части не выходит за её края.
-    pub fn sub_area(&mut self, left: usize, top: usize, width: usize, height: usize) -> Canvas<'_> {
-        let (left, top) = (left.min(self.rect.width), top.min(self.rect.height));
-        let rect = PixelRect {
-            left: self.rect.left + left,
-            top: self.rect.top + top,
-            width: width.min(self.rect.width - left),
-            height: height.min(self.rect.height - top),
-        };
+    /// Тот же холст, на котором меняются только точки прямоугольника кадра `clip`.
+    pub(crate) fn clipped(self, clip: PixelRect) -> Self {
+        let clip = self.clip.intersection(clip);
 
-        Canvas {
-            pixels: &mut *self.pixels,
-            stride: self.stride,
-            rect,
-        }
+        Self { clip, ..self }
     }
 
     /// Записывает заливку или растр (`is_picture`) в список нарисованного; в обычной сборке ничего
@@ -69,14 +64,29 @@ impl<'a> Canvas<'a> {
         self.log_shape(false, edges, top, height, color);
     }
 
-    /// Пиксели строки `y` области. Ниже её края - пустой срез.
-    pub(crate) fn row(&mut self, y: usize) -> &mut [u32] {
-        if y >= self.rect.height {
-            return &mut [];
-        }
+    /// Строки области из `rows`, в которых меняются точки.
+    pub(crate) fn rows(&self, rows: Range<i32>) -> Range<usize> {
+        let start = rows.start.max(0) as usize;
+
+        overlap(
+            start..rows.end.max(0) as usize,
+            self.clip.top - self.rect.top..self.clip.bottom() - self.rect.top,
+        )
+    }
+
+    /// Столбцы области из `columns`, в которых меняются точки.
+    pub(crate) fn columns(&self, columns: Range<usize>) -> Range<usize> {
+        let left = self.rect.left;
+
+        overlap(columns, self.clip.left - left..self.clip.right() - left)
+    }
+
+    /// Точки строки `y` области в столбцах `columns`. То и другое - из `rows` и `columns`: там, где
+    /// точки не меняются, строк холст не отдаёт.
+    pub(crate) fn row(&mut self, y: usize, columns: Range<usize>) -> &mut [u32] {
         let start = (self.rect.top + y) * self.stride + self.rect.left;
 
-        &mut self.pixels[start..start + self.rect.width]
+        &mut self.pixels[start + columns.start..start + columns.end]
     }
 
     /// Копирует первые `rows` строк картинки `pixels` шириной `width` так, что её левый верхний
@@ -90,14 +100,15 @@ impl<'a> Canvas<'a> {
     ) {
         let edges = (left as f32, (left + width) as f32);
         self.log_shape(true, edges, top as i32, rows, 0);
-        let columns = width.min(self.rect.width.saturating_sub(left));
-        for (row, source) in pixels.chunks_exact(width).take(rows).enumerate() {
-            let Ok(y) = usize::try_from(top + row as i64) else {
-                continue;
-            };
-            if let Some(target) = self.row(y).get_mut(left..left + columns) {
-                target.copy_from_slice(&source[..columns]);
-            }
+        let columns = self.columns(left..left + width);
+        if columns.is_empty() {
+            return;
+        }
+        let rows = rows.min(pixels.len() / width);
+        for y in self.rows(top as i32..top as i32 + rows as i32) {
+            let source = &pixels[(y as i64 - top) as usize * width..][..width];
+            let source = &source[columns.start - left..columns.end - left];
+            self.row(y, columns.clone()).copy_from_slice(source);
         }
     }
 
@@ -110,12 +121,9 @@ impl<'a> Canvas<'a> {
         color: u32,
         alpha: u32,
     ) {
-        for y in top..top + height {
-            if let Some(pixels) = self.row(y).get_mut(left..right) {
-                for pixel in pixels {
-                    *pixel = blend(*pixel, color, alpha);
-                }
-            }
+        let columns = self.columns(left..right);
+        for y in self.rows(top as i32..(top + height) as i32) {
+            shade(self.row(y, columns.clone()), color, alpha);
         }
     }
 
@@ -130,15 +138,14 @@ impl<'a> Canvas<'a> {
     ) {
         let bottom = top + height;
         let radius = (right - left) as f32 / 2.0;
-        for y in top..bottom {
+        let columns = self.columns(left..right);
+        for y in self.rows(top as i32..bottom as i32) {
             // Расстояние по вертикали от центра пикселя до ближнего конца.
             let end_distance = (y - top).min(bottom - 1 - y) as f32 + 0.5;
             let dy = (radius - end_distance).max(0.0);
-            let Some(pixels) = self.row(y).get_mut(left..right) else {
-                continue;
-            };
-            for (x, pixel) in pixels.iter_mut().enumerate() {
-                let dx = x as f32 + 0.5 - radius;
+            let pixels = self.row(y, columns.clone());
+            for (column, pixel) in columns.clone().zip(pixels) {
+                let dx = (column - left) as f32 + 0.5 - radius;
                 // Какая доля пикселя лежит внутри скругления: край сглажен на ширину пикселя.
                 let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
                 *pixel = blend(*pixel, color, (alpha * (coverage * 256.0) as u32) >> 8);
@@ -152,12 +159,16 @@ impl<'a> Canvas<'a> {
         (pixels, width): (&[u32], usize),
         (left, top): (usize, usize),
     ) {
-        for (y, source) in pixels.chunks_exact(width).enumerate() {
-            let row = self.row(top + y);
-            for (column, &pixel) in source.iter().enumerate() {
-                if let Some(target) = row.get_mut(left + column) {
-                    *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
-                }
+        let columns = self.columns(left..left + width);
+        if columns.is_empty() {
+            return;
+        }
+        let height = pixels.len() / width;
+        for y in self.rows(top as i32..(top + height) as i32) {
+            let source = &pixels[(y - top) * width..][..width];
+            let source = &source[columns.start - left..columns.end - left];
+            for (target, &pixel) in self.row(y, columns.clone()).iter_mut().zip(source) {
+                *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
             }
         }
     }
@@ -166,11 +177,9 @@ impl<'a> Canvas<'a> {
     pub(crate) fn fill(&mut self, left: f32, right: f32, top: i32, height: usize, color: u32) {
         self.log_fill((left.round(), right.round()), top, height, color);
         let pixel_column = |x: f32| (x.round().max(0.0) as usize).min(self.rect.width);
-        let columns = pixel_column(left)..pixel_column(right);
-        for y in top.max(0)..top + height as i32 {
-            if let Some(pixels) = self.row(y as usize).get_mut(columns.clone()) {
-                pixels.fill(color);
-            }
+        let columns = self.columns(pixel_column(left)..pixel_column(right));
+        for y in self.rows(top..top + height as i32) {
+            self.row(y, columns.clone()).fill(color);
         }
     }
 
@@ -191,7 +200,8 @@ impl<'a> Canvas<'a> {
             (right.ceil() as usize).min(self.rect.width),
         );
         let bottom = top as f32 + height as f32;
-        for y in top.max(0)..top + height as i32 {
+        let columns = self.columns(first..last);
+        for y in self.rows(top..top + height as i32) {
             let center_y = y as f32 + 0.5;
             let dy = (top as f32 + radius - center_y)
                 .max(center_y - (bottom - radius))
@@ -209,13 +219,12 @@ impl<'a> Canvas<'a> {
                 let solid_end = (right - radius + half_width + 0.5).floor().max(0.0) as usize;
                 (solid_start, solid_end.min(last).max(solid_start))
             });
-            let Some(pixels) = self.row(y as usize).get_mut(first..last) else {
-                continue;
-            };
+            let pixels = self.row(y, columns.clone());
+            let clamp = |column: usize| column.clamp(columns.start, columns.end);
             let (solid_start, solid_end) = solid_columns.unwrap_or((last, last));
-            let edge_columns = (first..solid_start).chain(solid_end.max(solid_start)..last);
-            for column in edge_columns {
-                let pixel = &mut pixels[column - first];
+            let (solid_start, solid_end) = (clamp(solid_start), clamp(solid_end));
+            for column in (columns.start..solid_start).chain(solid_end..columns.end) {
+                let pixel = &mut pixels[column - columns.start];
                 let center_x = column as f32 + 0.5;
                 let dx = (left + radius - center_x)
                     .max(center_x - (right - radius))
@@ -223,9 +232,7 @@ impl<'a> Canvas<'a> {
                 let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
                 *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
             }
-            if let Some((solid_start, solid_end)) = solid_columns {
-                pixels[solid_start - first..solid_end - first].fill(color);
-            }
+            pixels[solid_start - columns.start..solid_end - columns.start].fill(color);
         }
     }
 
@@ -244,20 +251,23 @@ impl<'a> Canvas<'a> {
         let (corner_x, corner_y) = (x + toward.0 * radius, y + toward.1 * radius);
         let first = x.min(corner_x).floor().max(0.0) as usize;
         let last = (x.max(corner_x).ceil().max(0.0) as usize).min(self.rect.width);
-        for row in
-            y.min(corner_y).floor().max(0.0) as usize..y.max(corner_y).ceil().max(0.0) as usize
-        {
-            let Some(pixels) = self.row(row).get_mut(first..last.max(first)) else {
-                continue;
-            };
+        let columns = self.columns(first..last);
+        for row in self.rows(y.min(corner_y).floor() as i32..y.max(corner_y).ceil() as i32) {
+            let pixels = self.row(row, columns.clone());
             let dy = row as f32 + 0.5 - y;
-            for (column, pixel) in pixels.iter_mut().enumerate() {
-                let dx = (first + column) as f32 + 0.5 - x;
+            for (column, pixel) in columns.clone().zip(pixels) {
+                let dx = column as f32 + 0.5 - x;
                 let coverage = (dx.hypot(dy) - radius + 0.5).clamp(0.0, 1.0);
                 *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
             }
         }
     }
+}
+
+/// Общая часть отрезков; у отрезков, которые не пересекаются, - пустой в нуле.
+fn overlap(a: Range<usize>, b: Range<usize>) -> Range<usize> {
+    let common = a.start.max(b.start)..a.end.min(b.end);
+    if common.is_empty() { 0..0 } else { common }
 }
 
 /// Скруглённый прямоугольник: левый и правый край, верх, высота, радиус.
@@ -371,18 +381,21 @@ impl ShadowMask {
 
     /// Накладывает маску на холст цветом `color`, сдвинув её на `(dx, dy)`.
     pub(crate) fn apply(&self, canvas: &mut Canvas, color: u32, (dx, dy): (i32, i32)) {
+        let (Some(first), Some(last)) = (self.row_pieces.first(), self.row_pieces.last()) else {
+            return;
+        };
+        let rows = canvas.rows(first.0 + dy..last.0 + dy + 1);
         for (y, start, alphas) in &self.row_pieces {
-            let (y, start) = (y + dy, start + dx);
-            let Ok(row) = usize::try_from(y) else {
+            let (Ok(y), start) = (usize::try_from(y + dy), start + dx) else {
                 continue;
             };
-            let pixels = canvas.row(row);
-            let hidden_count = (-start).max(0) as usize;
-            let first_column = start.max(0) as usize;
-            let Some(pixels) = pixels.get_mut(first_column.min(pixels.len())..) else {
+            if !rows.contains(&y) {
                 continue;
-            };
-            for (pixel, &alpha) in pixels.iter_mut().zip(alphas.iter().skip(hidden_count)) {
+            }
+            let end = (start + alphas.len() as i32).max(0) as usize;
+            let columns = canvas.columns(start.max(0) as usize..end);
+            let alphas = alphas.iter().skip((columns.start as i32 - start) as usize);
+            for (pixel, &alpha) in canvas.row(y, columns).iter_mut().zip(alphas) {
                 if alpha != 0 {
                     *pixel = blend(*pixel, color, u32::from(alpha));
                 }
@@ -403,25 +416,22 @@ impl Canvas<'_> {
         color: u32,
     ) {
         let outer_radius = radius + thickness;
-        let (top, bottom) = (
-            (y - outer_radius).floor().max(0.0) as usize,
-            (y + outer_radius).ceil().max(0.0) as usize,
-        );
+        let rows = (y - outer_radius).floor() as i32..(y + outer_radius).ceil() as i32;
         let (left, right) = (
             (x - outer_radius).floor().max(0.0) as usize,
             (x + outer_radius).ceil().max(0.0) as usize,
         );
-        for row in top..bottom {
-            let pixels = self.row(row);
+        let columns = self.columns(left..right);
+        for row in self.rows(rows) {
+            let pixels = self.row(row, columns.clone());
             let dy = row as f32 + 0.5 - y;
-            for column in left..right.min(pixels.len()) {
+            for (column, pixel) in columns.clone().zip(pixels) {
                 let dx = column as f32 + 0.5 - x;
                 let coverage = (thickness / 2.0 - ((dx * dx + dy * dy).sqrt() - radius).abs()
                     + 0.5)
                     .clamp(0.0, 1.0);
                 let turn = dx.atan2(-dy) / std::f32::consts::TAU;
                 if coverage > 0.0 && (turn - from).rem_euclid(1.0) <= sweep {
-                    let pixel = &mut pixels[column];
                     *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
                 }
             }
@@ -438,10 +448,11 @@ impl Canvas<'_> {
                 radius,
             )
         });
-        for y in 0..self.rect.height {
+        let columns = self.columns(0..self.rect.width);
+        for y in self.rows(0..self.rect.height as i32) {
             let center_y = y as f32 + 0.5;
             let hole_edges = hole.and_then(|hole| Some((hole, hole.edges_at(center_y)?)));
-            let row = self.row(y);
+            let row = self.row(y, columns.clone());
             let Some((hole, (hole_left, hole_right))) = hole_edges else {
                 shade(row, color, alpha);
                 continue;
@@ -457,15 +468,17 @@ impl Canvas<'_> {
                 ),
             );
             // Сглаживать нужно только точки у краёв выреза; дальше от него затемнение ровное.
-            let (outside_start, outside_end) = (outside.0.min(row.len()), outside.1.min(row.len()));
+            let in_row = |column: usize| column.clamp(columns.start, columns.end) - columns.start;
+            let (outside_start, outside_end) = (in_row(outside.0), in_row(outside.1));
             let edges = [
-                outside_start..inside.0.clamp(outside_start, outside_end),
-                inside.1.max(inside.0).clamp(outside_start, outside_end)..outside_end,
+                outside_start..in_row(inside.0).clamp(outside_start, outside_end),
+                in_row(inside.1.max(inside.0)).clamp(outside_start, outside_end)..outside_end,
             ];
             shade(&mut row[..outside_start], color, alpha);
             shade(&mut row[outside_end..], color, alpha);
             for x in edges.into_iter().flatten() {
-                let coverage = (0.5 - hole.distance((x as f32 + 0.5, center_y))).clamp(0.0, 1.0);
+                let center = ((columns.start + x) as f32 + 0.5, center_y);
+                let coverage = (0.5 - hole.distance(center)).clamp(0.0, 1.0);
                 row[x] = blend(row[x], color, ((1.0 - coverage) * alpha as f32) as u32);
             }
         }
@@ -540,6 +553,21 @@ pub fn blend(background: u32, foreground: u32, alpha: u32) -> u32 {
     mix_channels(0xff00ff) | mix_channels(0x00ff00)
 }
 
+/// Полвысоты зигзага и толщина волнистой черты при масштабе `scale`.
+fn squiggle_size(scale: f32) -> (i32, usize) {
+    (
+        (2.0 * scale).round().max(2.0) as i32,
+        scale.round().max(1.0) as usize,
+    )
+}
+
+/// На сколько строк волнистая черта поднимается над своим нижним краем.
+pub(crate) fn squiggle_height(scale: f32) -> i32 {
+    let (height, thickness) = squiggle_size(scale);
+
+    height + thickness as i32
+}
+
 /// Рисует волнистую черту от `left` до `right` над нижним краем строки `bottom`. Это зигзаг: каждый
 /// столбец сдвинут на пиксель, и за половину периода черта проходит `height` вверх или вниз.
 pub(crate) fn squiggle(
@@ -550,8 +578,7 @@ pub(crate) fn squiggle(
     scale: f32,
     color: u32,
 ) {
-    let height = (2.0 * scale).round().max(2.0) as i32;
-    let thickness = scale.round().max(1.0) as usize;
+    let (height, thickness) = squiggle_size(scale);
     let (left, right) = (left.round() as i32, right.round() as i32);
     for x in left..right {
         let phase = (x - left) % (2 * height);

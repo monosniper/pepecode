@@ -109,7 +109,7 @@ impl Theme {
         }
         .with_file_colors()
     };
-    pub(super) const LIGHT: Self = {
+    pub(crate) const LIGHT: Self = {
         const BG: u32 = 0xfbfbfa;
         Self {
             background: 0xfbfbfa,

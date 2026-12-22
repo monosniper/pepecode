@@ -15,7 +15,10 @@ use pepe_lib::{
     infra::{clipboard::StopOutcome, log, panics},
     keymap::key_press::KeyPress,
 };
-use pepe_ui::text::{UiText, t};
+use pepe_ui::{
+    draw::PixelRect,
+    text::{UiText, t},
+};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
@@ -80,6 +83,16 @@ fn apply_window_op(window: &Window, op: WindowOp) {
         WindowOp::Minimize => window.set_minimized(true),
         WindowOp::ToggleMaximize => window.set_maximized(!window.is_maximized()),
     }
+}
+
+/// Прямоугольник кадра для композитора; `None` - он пустой.
+fn damaged_rect(part: PixelRect) -> Option<softbuffer::Rect> {
+    Some(softbuffer::Rect {
+        x: part.left as u32,
+        y: part.top as u32,
+        width: NonZeroU32::new(part.width as u32)?,
+        height: NonZeroU32::new(part.height as u32)?,
+    })
 }
 
 impl<F: FnOnce(&mut Exec)> WindowApp<F> {
@@ -153,8 +166,12 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         surface.window().pre_present_notify();
         let mut buffer = surface.buffer_mut()?;
         let size = (size.width as usize, size.height as usize);
-        window_loop.exec.raster(&mut buffer, size);
-        buffer.present()?;
+        let age = usize::from(buffer.age());
+        let damage = window_loop.exec.redraw(&mut buffer, size, age);
+        // Кадр без изменений тоже отправляется: на отправку композитор отвечает, когда рисовать
+        // следующий.
+        let damage: Vec<_> = damage.into_iter().filter_map(damaged_rect).collect();
+        buffer.present_with_damage(&damage)?;
 
         Ok(())
     }

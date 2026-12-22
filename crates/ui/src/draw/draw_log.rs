@@ -1,7 +1,8 @@
 //! Журнал нарисованного за кадр: тесты проверяют по нему, что показано, без картинок и эталонов.
 //! Есть только в тестовой сборке (`cfg(test)` или фича `drawn`). Общие примитивы (`Canvas::fill`,
 //! `Canvas::round`, `Canvas::blit`, глифы текста, `IconCache::draw`) записывают в него, что
-//! нарисовали, где и каким цветом. У каждого потока свой журнал; `clear` начинает его заново.
+//! нарисовали, где и каким цветом. У каждого потока свой журнал; ведётся он только
+//! внутри `drawn_by`.
 
 use std::cell::RefCell;
 
@@ -53,7 +54,8 @@ pub struct DrawnItem {
 }
 
 thread_local! {
-    static LIST: RefCell<Vec<DrawnItem>> = const { RefCell::new(Vec::new()) };
+    /// `None` - кадр рисуют не ради журнала.
+    static LIST: RefCell<Option<Vec<DrawnItem>>> = const { RefCell::new(None) };
 }
 
 /// Записывает нарисованное в области `area` холста. Место `bounds` дано от её угла, а в журнал
@@ -69,21 +71,27 @@ pub(super) fn log_drawn(kind: Kind, area: PixelRect, bounds: (f32, f32, f32, f32
         bottom: y + bottom.min(area.height as f32),
     };
     if visible.left < visible.right && visible.top < visible.bottom {
-        LIST.with(|list| {
-            list.borrow_mut().push(DrawnItem {
-                kind,
-                bounds: visible,
-                color,
-            })
+        LIST.with_borrow_mut(|list| {
+            if let Some(list) = list {
+                list.push(DrawnItem {
+                    kind,
+                    bounds: visible,
+                    color,
+                });
+            }
         });
     }
 }
 
-pub fn clear() {
-    LIST.with(|list| list.borrow_mut().clear());
+/// Рисует через `draw` и возвращает нарисованное, по порядку рисования.
+pub fn drawn_by(draw: impl FnOnce()) -> Vec<DrawnItem> {
+    LIST.set(Some(Vec::new()));
+    draw();
+
+    LIST.take().unwrap_or_default()
 }
 
-/// Нарисованное с начала кадра, по порядку рисования.
-pub fn list() -> Vec<DrawnItem> {
-    LIST.with(|list| list.borrow().clone())
+/// Записывается ли нарисованное.
+pub(super) fn is_recording() -> bool {
+    LIST.with_borrow(Option::is_some)
 }

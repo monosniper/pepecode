@@ -597,14 +597,13 @@ impl Player {
     fn picture(&mut self) -> Frame {
         let (width, height) = self.size;
         let mut points = vec![0; width * height];
-        draw_log::clear();
-        self.harness.exec.raster(&mut points, self.size);
+        let drawn = draw_log::drawn_by(|| self.harness.exec.raster(&mut points, self.size));
 
         Frame {
             width,
             height,
             points,
-            list: draw_log::list().into_iter().map(DrawnEntry::from).collect(),
+            list: drawn.into_iter().map(DrawnEntry::from).collect(),
         }
     }
 

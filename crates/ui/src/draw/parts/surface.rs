@@ -62,16 +62,6 @@ impl Painter<'_> {
             .round(edges, (inner_top, inner_height), radius, theme.raised);
     }
 
-    /// Затемняет всю область, кроме окошка `hole` вида `shape`.
-    pub fn scrim(&mut self, hole: Rect, shape: FloatingShape) {
-        self.out.push(Item::Scrim {
-            edges: (hole.left, hole.right()),
-            top: hole.top,
-            height: hole.height,
-            shape,
-        });
-    }
-
     /// Рисует кольцо фокуса вокруг элемента `rect` со скруглением `radius` в пикселях, который
     /// стоит на поверхности цвета `surface`. Само кольцо рисуется до элемента.
     pub fn focus_ring(&mut self, rect: Rect, radius: f32, surface: u32) {

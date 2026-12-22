@@ -104,30 +104,15 @@ impl IconCache {
         }
         let raster = self.get(icon, size, scale);
         let left = left.round() as i32;
-        let width = canvas.rect.width as i32;
-        let (first_column, last_column) = (
-            (-left).clamp(0, side as i32),
-            (width - left).clamp(0, side as i32),
-        );
-        if first_column >= last_column {
+        let columns = canvas.columns(left.max(0) as usize..(left + side as i32).max(0) as usize);
+        if columns.is_empty() {
             return;
         }
-        for (row, row_coverage) in raster.chunks_exact(side).enumerate() {
-            let y = top + row as i32;
-            if y < 0 {
-                continue;
-            }
-            let start = (left + first_column) as usize;
-            let Some(pixels) = canvas
-                .row(y as usize)
-                .get_mut(start..start + (last_column - first_column) as usize)
-            else {
-                break;
-            };
-            for (pixel, &coverage) in pixels
-                .iter_mut()
-                .zip(&row_coverage[first_column as usize..])
-            {
+        let first_column = (columns.start as i32 - left) as usize;
+        for y in canvas.rows(top..top + side as i32) {
+            let row_coverage = &raster[(y as i32 - top) as usize * side..][..side];
+            let pixels = canvas.row(y, columns.clone());
+            for (pixel, &coverage) in pixels.iter_mut().zip(&row_coverage[first_column..]) {
                 *pixel = blend(*pixel, color, coverage as u32);
             }
         }

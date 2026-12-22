@@ -44,6 +44,39 @@ impl PixelRect {
     pub fn right(&self) -> usize {
         self.left + self.width
     }
+
+    pub fn bottom(&self) -> usize {
+        self.top + self.height
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// Общая часть; у прямоугольников, которые не пересекаются, она пустая и лежит внутри `self`.
+    pub fn intersection(self, other: PixelRect) -> PixelRect {
+        let left = other.left.clamp(self.left, self.right());
+        let top = other.top.clamp(self.top, self.bottom());
+
+        PixelRect {
+            left,
+            top,
+            width: other.right().clamp(left, self.right()) - left,
+            height: other.bottom().clamp(top, self.bottom()) - top,
+        }
+    }
+
+    /// Наименьший прямоугольник, в котором лежат оба.
+    pub fn union(self, other: PixelRect) -> PixelRect {
+        let (left, top) = (self.left.min(other.left), self.top.min(other.top));
+
+        PixelRect {
+            left,
+            top,
+            width: self.right().max(other.right()) - left,
+            height: self.bottom().max(other.bottom()) - top,
+        }
+    }
 }
 
 impl From<PixelRect> for Rect {

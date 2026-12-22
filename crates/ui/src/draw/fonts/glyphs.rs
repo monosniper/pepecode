@@ -32,9 +32,72 @@ pub(crate) struct LaidOutLine {
     pub width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
     pub(crate) char_edges: Vec<f32>,
+    pub(in crate::draw) ink: InkExtent,
     /// Текст, семейство, вес и высота строки: они нужны журналу нарисованного.
     #[cfg(any(test, feature = "drawn"))]
     drawn: (String, &'static str, u16, f32),
+}
+
+/// Насколько рисунок глифов выходит за место строки: влево от начала и вправо от конца, вверх и вниз
+/// от базовой линии.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::draw) struct InkExtent {
+    pub(in crate::draw) left: f32,
+    pub(in crate::draw) right: f32,
+    pub(in crate::draw) above: f32,
+    pub(in crate::draw) below: f32,
+}
+
+/// Подъём и спуск самых высоких глифов в долях кегля: у встроенных шрифтов - из их таблицы `head`, у
+/// шрифтов системы - с запасом.
+const OWN_FONT_INK: (f32, f32) = (1.02, 0.305);
+const SYSTEM_FONT_INK: (f32, f32) = (2.0, 1.0);
+/// Сглаживание и округление места глифа, в пикселях.
+const INK_MARGIN: f32 = 2.0;
+
+impl InkExtent {
+    /// Измеряет рисунок глифов `glyphs` строки шириной `width`.
+    fn of(fonts: &FontSystem, glyphs: &[LayoutGlyph], width: f32) -> Self {
+        let mut extent = InkExtent::default();
+        let mut last_font = None;
+        for glyph in glyphs {
+            let (_, (above, below)) = match last_font {
+                Some(known @ (font_id, _)) if font_id == glyph.font_id => known,
+                _ => {
+                    let ink = match is_own_font(fonts, glyph.font_id) {
+                        true => OWN_FONT_INK,
+                        false => SYSTEM_FONT_INK,
+                    };
+
+                    *last_font.insert((glyph.font_id, ink))
+                }
+            };
+            let size = glyph.font_size;
+            let rise = glyph.y_offset * size - glyph.y;
+            let side = size.max(glyph.w) + (glyph.x_offset * size).abs();
+            extent.above = extent.above.max(above * size + rise);
+            extent.below = extent.below.max(below * size - rise);
+            extent.left = extent.left.max(side - glyph.x);
+            extent.right = extent.right.max(glyph.x + glyph.w + side - width);
+        }
+
+        InkExtent {
+            left: extent.left + INK_MARGIN,
+            right: extent.right + INK_MARGIN,
+            above: extent.above + INK_MARGIN,
+            below: extent.below + INK_MARGIN,
+        }
+    }
+}
+
+fn is_own_font(fonts: &FontSystem, font_id: fontdb::ID) -> bool {
+    let face = fonts.db().face(font_id);
+
+    face.is_some_and(|face| is_own_family(&face.families[0].0))
+}
+
+fn is_own_family(name: &str) -> bool {
+    matches!(name, "JetBrains Mono" | "Onest")
 }
 
 /// Встроенные шрифты: JetBrains Mono и Onest.
@@ -121,6 +184,7 @@ pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
 
     LaidOutLine {
+        ink: InkExtent::of(fonts, &glyphs, width),
         glyphs,
         baseline: (font.line + ascent_and_descent.0 - ascent_and_descent.1) / 2.0,
         width,
@@ -269,8 +333,7 @@ fn push_centered(
 pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontDatabase) {
     let database = fonts.db_mut();
     for face in system.faces() {
-        let is_built_in = (face.families.iter())
-            .any(|(name, _)| matches!(name.as_str(), "JetBrains Mono" | "Onest"));
+        let is_built_in = (face.families.iter()).any(|(name, _)| is_own_family(name));
         if !is_built_in {
             database.push_face_info(face.clone());
         }
@@ -286,7 +349,7 @@ pub(crate) fn draw_glyphs(
     tint: Option<(&[Span], usize, &Theme)>,
 ) {
     #[cfg(any(test, feature = "drawn"))]
-    {
+    if crate::draw::draw_log::is_recording() {
         let (text, family, weight, line_height) = line_layout.drawn.clone();
         let kind = crate::draw::draw_log::Kind::Text {
             text,
@@ -345,10 +408,8 @@ pub(crate) fn draw_glyphs(
         let width = image.placement.width as usize;
         let left = physical.x + image.placement.left;
         let top = physical.y - image.placement.top;
-        // Видимые колонки глифа.
-        let first_column = (-left).clamp(0, width as i32) as usize;
-        let last_column = (canvas.rect.width as i32 - left).clamp(0, width as i32) as usize;
-        if first_column == last_column || width == 0 {
+        let columns = left.max(0) as usize..(left + width as i32).max(0) as usize;
+        if columns.is_empty() || columns.start >= canvas.rect.width {
             continue;
         }
         #[cfg(any(test, feature = "drawn"))]
@@ -363,19 +424,17 @@ pub(crate) fn draw_glyphs(
                 0,
             );
         }
-        for (row, coverage) in image.data.chunks_exact(width * bytes_per_pixel).enumerate() {
-            let y = top + row as i32;
-            if y < 0 {
-                continue;
-            }
-            let start = (left + first_column as i32) as usize;
-            let Some(pixels) = canvas
-                .row(y as usize)
-                .get_mut(start..start + last_column - first_column)
-            else {
-                break;
-            };
-            let coverage = &coverage[first_column * bytes_per_pixel..last_column * bytes_per_pixel];
+        let columns = canvas.columns(columns);
+        if columns.is_empty() {
+            continue;
+        }
+        let first_column = (columns.start as i32 - left) as usize;
+        let bytes_per_row = width * bytes_per_pixel;
+        for y in canvas.rows(top..top + image.placement.height as i32) {
+            let row_start = (y as i32 - top) as usize * bytes_per_row;
+            let coverage =
+                &image.data[row_start..][..bytes_per_row][first_column * bytes_per_pixel..];
+            let pixels = canvas.row(y, columns.clone());
             match image.content {
                 SwashContent::Mask => {
                     for (pixel, &alpha) in pixels.iter_mut().zip(coverage) {

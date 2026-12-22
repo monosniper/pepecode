@@ -1,0 +1,611 @@
+//! Кадр по частям: сравнивает примитивы нынешнего кадра и прошлого и рисует заново только те
+//! прямоугольники, где они различаются.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    ops::Range,
+    sync::Arc,
+};
+
+use super::{
+    DrawList, Fonts, Item, PixelRect, Raster, Scale, UiStyle,
+    canvas::Canvas,
+    placed::{PlacedItem, placed_items},
+    work_counts::count_redrawn,
+};
+use crate::theme::Theme;
+
+/// За сколько кадров помнятся изменения: буфер старше рисуется целиком.
+const MAX_AGE: usize = 4;
+/// Прямоугольники, между которыми строк не больше, рисуются одним.
+const JOINED_GAP: usize = 4;
+/// Закрывать другие примитивы может тот, чья площадь не меньше этой доли кадра: мелкие проверять
+/// дороже, чем рисовать под ними.
+const COVER_SHARE: usize = 200;
+
+/// Растр кадра, который помнит, что нарисовал в прошлый раз.
+#[derive(Default)]
+pub struct FrameRaster {
+    raster: Raster,
+    /// Последний нарисованный кадр; `None` - следующий рисуется целиком.
+    last: Option<LastFrame>,
+    /// Изменения последних кадров, начиная с нового.
+    damage: VecDeque<Vec<PixelRect>>,
+    /// Готовые точки кадра под последним затемнением и вместе с ним; пуст, пока затемнения нет.
+    dimmed: Vec<u32>,
+}
+
+struct LastFrame {
+    size: (usize, usize),
+    theme: Theme,
+    scale: Scale,
+    stamps: Vec<Stamp>,
+    /// Сколько первых примитивов нарисовано в `dimmed`.
+    dimmed_count: usize,
+    /// Держит строки и картинки, по указателям которых сняты отпечатки.
+    _lists: Vec<Arc<DrawList>>,
+}
+
+/// Примитив показанного кадра: отпечаток и место.
+#[derive(Clone, Copy)]
+struct Stamp {
+    fingerprint: u64,
+    bounds: PixelRect,
+}
+
+impl FrameRaster {
+    /// Рисует списки `lists` в точки `pixels` поверх того, что в них есть.
+    pub fn draw_whole<'a>(
+        &mut self,
+        lists: impl IntoIterator<Item = &'a DrawList>,
+        look: (&UiStyle, &Fonts),
+        pixels: &mut [u32],
+        size: (usize, usize),
+    ) {
+        for list in lists {
+            self.raster.draw(list, look, pixels, size);
+        }
+    }
+
+    /// Следующий кадр рисуется целиком: сменилось то, чего в списках нет.
+    pub fn forget(&mut self) {
+        self.last = None;
+        self.dimmed = Vec::new();
+    }
+
+    /// Рисует кадр из списков `lists` в точки `pixels`, где лежит кадр, показанный `age` кадров
+    /// назад; ноль - там не кадр. Первый список закрашивает всё окно. Возвращает, чем этот кадр
+    /// отличается от прошлого.
+    pub fn redraw(
+        &mut self,
+        lists: Vec<Arc<DrawList>>,
+        (style, fonts): (&UiStyle, &Fonts),
+        pixels: &mut [u32],
+        size: (usize, usize),
+        age: usize,
+    ) -> Vec<PixelRect> {
+        // Пока кадр не дорисован, прошлого нет: паника оставит буфер испорченным.
+        let last = self.last.take().filter(|last| {
+            last.size == size && last.theme == style.theme && last.scale == style.scale
+        });
+        let window = PixelRect {
+            width: size.0,
+            height: size.1,
+            ..PixelRect::default()
+        };
+        let items = placed_items(lists.iter().map(|list| &**list), style, size);
+        let stamps: Vec<Stamp> = (items.iter())
+            .map(|item| Stamp {
+                fingerprint: item.fingerprint(),
+                bounds: item.bounds,
+            })
+            .collect();
+        let dimmed_count = (items.iter())
+            .rposition(|placed| matches!(placed.item, Item::Scrim(None)))
+            .map_or(0, |index| index + 1);
+        // Затемнённое и то, что над ним, сравниваются порознь: окошко движется, а под ним всё
+        // прежнее.
+        let [dimmed_damage, damage] = match &last {
+            Some(last) if (last.dimmed_count > 0) == (dimmed_count > 0) => {
+                let (last_dimmed, last_above) = last.stamps.split_at(last.dimmed_count);
+                let (dimmed, above) = stamps.split_at(dimmed_count);
+                let dimmed_damage = changed_places(last_dimmed, dimmed);
+                let above_damage = changed_places(last_above, above);
+                let damage = joined([&dimmed_damage[..], &above_damage].concat());
+
+                [joined(dimmed_damage), damage]
+            }
+            _ => [vec![window], vec![window]],
+        };
+        self.damage.push_front(damage.clone());
+        self.damage.truncate(MAX_AGE);
+        let stale = match age {
+            0 => vec![window],
+            _ if age > self.damage.len() => vec![window],
+            _ => joined(self.damage.range(..age).flatten().copied().collect()),
+        };
+
+        let covers = covers(&items, window);
+        fonts.with_font_system(|fonts| {
+            let mut painter = PartPainter {
+                raster: &mut self.raster,
+                look: (style, fonts),
+                items: &items,
+                covers: &covers,
+                stride: size.0,
+            };
+            if dimmed_count == 0 {
+                self.dimmed = Vec::new();
+            } else {
+                self.dimmed.resize(size.0 * size.1, 0);
+                for &part in &dimmed_damage {
+                    painter.paint(&mut self.dimmed, part, 0..dimmed_count, &[]);
+                }
+            }
+            for &part in &stale {
+                count_redrawn(part);
+                painter.paint(pixels, part, dimmed_count..items.len(), &self.dimmed);
+            }
+        });
+        self.last = Some(LastFrame {
+            size,
+            theme: style.theme,
+            scale: style.scale,
+            stamps,
+            dimmed_count,
+            _lists: lists,
+        });
+
+        damage
+    }
+}
+
+/// Рисует части кадра из примитивов `items`.
+struct PartPainter<'a, 'f> {
+    raster: &'a mut Raster,
+    look: (&'a UiStyle, &'f mut cosmic_text::FontSystem),
+    items: &'a [PlacedItem<'a>],
+    /// Номера больших непрозрачных примитивов и что они закрывают.
+    covers: &'a [(usize, PixelRect)],
+    stride: usize,
+}
+
+impl PartPainter<'_, '_> {
+    /// Рисует в прямоугольнике `part` примитивы с номерами `range` поверх точек `under` или, если их
+    /// нет, поверх прежних. Того, что закроет примитив из того же `range`, не рисует.
+    fn paint(&mut self, pixels: &mut [u32], part: PixelRect, range: Range<usize>, under: &[u32]) {
+        let covers = |from: usize| {
+            let covers = self.covers.iter();
+
+            covers.filter(move |(index, _)| (from..range.end).contains(index))
+        };
+        if !under.is_empty() {
+            for rows in visible_rows(part, covers(range.start).map(|(_, cover)| *cover)) {
+                for y in rows {
+                    let row = y * self.stride + part.left..y * self.stride + part.right();
+                    pixels[row.clone()].copy_from_slice(&under[row]);
+                }
+            }
+        }
+        for index in range.clone() {
+            let placed = &self.items[index];
+            let visible = placed.bounds.intersection(part);
+            if visible.is_empty() {
+                continue;
+            }
+            for rows in visible_rows(visible, covers(index + 1).map(|(_, cover)| *cover)) {
+                let clip = PixelRect {
+                    top: rows.start,
+                    height: rows.len(),
+                    ..visible
+                };
+                let mut canvas = Canvas::new(pixels, self.stride, placed.area).clipped(clip);
+                let (style, fonts) = (self.look.0, &mut *self.look.1);
+                self.raster
+                    .draw_item(placed.item, &mut canvas, style, fonts);
+            }
+        }
+    }
+}
+
+/// Большие непрозрачные примитивы: номер и что закрыто.
+fn covers(items: &[PlacedItem], window: PixelRect) -> Vec<(usize, PixelRect)> {
+    let min_area = window.width * window.height / COVER_SHARE;
+
+    (items.iter().enumerate())
+        .filter_map(|(index, item)| Some((index, item.opaque()?)))
+        .filter(|(_, cover)| cover.width * cover.height > min_area)
+        .collect()
+}
+
+/// Строки прямоугольника `rect`, которые прямоугольники `covers` не закрывают по всей его ширине.
+fn visible_rows(rect: PixelRect, covers: impl Iterator<Item = PixelRect>) -> Vec<Range<usize>> {
+    let mut visible: Vec<_> = std::iter::once(rect.top..rect.bottom()).collect();
+    for cover in covers {
+        if cover.left > rect.left || cover.right() < rect.right() {
+            continue;
+        }
+        visible = (visible.into_iter())
+            .flat_map(|rows| {
+                [
+                    rows.start..rows.end.min(cover.top),
+                    rows.start.max(cover.bottom())..rows.end,
+                ]
+            })
+            .filter(|rows| !rows.is_empty())
+            .collect();
+    }
+
+    visible
+}
+
+/// Места примитивов, которые появились, исчезли или сменили порядок.
+fn changed_places(old: &[Stamp], new: &[Stamp]) -> Vec<PixelRect> {
+    let is_same = |(a, b): &(&Stamp, &Stamp)| a.fingerprint == b.fingerprint;
+    let same_head = old.iter().zip(new).take_while(is_same).count();
+    let (old, new) = (&old[same_head..], &new[same_head..]);
+    let same_tail = (old.iter().rev().zip(new.iter().rev()))
+        .take_while(is_same)
+        .count();
+    let (old, new) = (&old[..old.len() - same_tail], &new[..new.len() - same_tail]);
+    let mut unmatched: HashMap<u64, usize> = HashMap::new();
+    for stamp in old {
+        *unmatched.entry(stamp.fingerprint).or_default() += 1;
+    }
+    let mut take_unmatched = |stamp: &&Stamp| {
+        let count = unmatched
+            .get_mut(&stamp.fingerprint)
+            .filter(|count| **count > 0);
+
+        count.map(|count| *count -= 1).is_some()
+    };
+    let (kept_new, appeared): (Vec<&Stamp>, Vec<&Stamp>) =
+        new.iter().partition(&mut take_unmatched);
+    // В счётчиках осталось то, чего в новом кадре нет.
+    let (gone, kept_old): (Vec<&Stamp>, Vec<&Stamp>) = old.iter().partition(&mut take_unmatched);
+    let is_order_same = (kept_old.iter().map(|stamp| stamp.fingerprint))
+        .eq(kept_new.iter().map(|stamp| stamp.fingerprint));
+    let reordered = if is_order_same { Vec::new() } else { kept_new };
+
+    ([appeared, gone, reordered].into_iter().flatten())
+        .map(|stamp| stamp.bounds)
+        .filter(|bounds| !bounds.is_empty())
+        .collect()
+}
+
+/// Объединяет прямоугольники, которые соседствуют по строкам: остаются прямоугольники в разных
+/// строках, сверху вниз.
+fn joined(mut parts: Vec<PixelRect>) -> Vec<PixelRect> {
+    parts.sort_unstable_by_key(|part| part.top);
+    let mut joined: Vec<PixelRect> = Vec::new();
+    for part in parts {
+        match joined.last_mut() {
+            Some(last) if part.top <= last.bottom() + JOINED_GAP => *last = last.union(part),
+            _ => joined.push(part),
+        }
+    }
+
+    joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, Face, FloatingShape, Icon, Rect, Size, parts::Painter};
+
+    const SIZE: (usize, usize) = (160, 120);
+    const FRAMES: usize = 400;
+
+    /// Числа, одинаковые в каждом прогоне.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+
+            (self.0 >> 33) as usize % limit
+        }
+
+        fn place(&mut self) -> (f32, i32) {
+            let quarter = self.below(4) as f32 / 4.0;
+
+            (
+                self.below(200) as f32 - 20.0 + quarter,
+                self.below(150) as i32 - 15,
+            )
+        }
+
+        /// Случайный примитив каждого вида, в том числе у краёв и за ними.
+        fn item(&mut self, fonts: &Fonts) -> Item {
+            let ((left, top), color) = (self.place(), self.below(0x100_0000) as u32);
+            let (width, height) = (self.below(60) as f32 + 1.5, self.below(40) + 1);
+            let edges = (left, left + width);
+            let whole_edges = (left.max(0.0) as usize, left.max(0.0) as usize + height);
+            let shape = [FloatingShape::Popup, FloatingShape::Dialog][self.below(2)];
+            match self.below(12) {
+                0 => Item::Fill {
+                    edges,
+                    top,
+                    height,
+                    color,
+                },
+                1 => Item::FillAlpha {
+                    edges: whole_edges,
+                    top: top.max(0) as usize,
+                    height,
+                    color,
+                    alpha: 100,
+                },
+                2 => Item::Round {
+                    edges,
+                    top,
+                    height,
+                    radius: 7.5,
+                    color,
+                },
+                3 => Item::Pill {
+                    edges: whole_edges,
+                    top: top.max(0) as usize,
+                    height,
+                    color,
+                    alpha: 200,
+                },
+                4 => Item::Fillet {
+                    center: (left, top as f32),
+                    radius: 9.5,
+                    toward: [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)][self.below(3)],
+                    color,
+                },
+                5 => Item::Ring {
+                    center: (left, top as f32),
+                    radius: 8.0,
+                    thick: 2.5,
+                    from: 0.1,
+                    sweep: 0.7,
+                    color,
+                },
+                6 => Item::Squiggle {
+                    edges,
+                    bottom: top,
+                    color,
+                },
+                7 | 8 => {
+                    let text = ["qЙÅ|_", "g\u{301}\u{301}", "код {}"][self.below(3)];
+                    let face = [Face::Code, Face::Title][self.below(2)];
+
+                    Item::Text {
+                        line: fonts.lay(face, text, Scale::DEFAULT),
+                        at: (left, top),
+                        color,
+                        font_style: self.below(3) as u8,
+                        tint: None,
+                    }
+                }
+                9 => Item::Icon {
+                    icon: Icon::Folder,
+                    size: Size::S16,
+                    at: (left, top),
+                    color,
+                },
+                10 => Item::Shadow {
+                    edges,
+                    top,
+                    height,
+                    shape,
+                },
+                _ => {
+                    let hole = Rect {
+                        left,
+                        top,
+                        width,
+                        height,
+                    };
+
+                    Item::Scrim(Some((hole, shape)))
+                }
+            }
+        }
+    }
+
+    fn list_of(items: &[Item]) -> Arc<DrawList> {
+        let mut list = DrawList::default();
+        for item in items {
+            list.push(item.clone());
+        }
+
+        Arc::new(list)
+    }
+
+    fn background(color: u32) -> Item {
+        Item::Fill {
+            edges: (0.0, SIZE.0 as f32),
+            top: 0,
+            height: SIZE.1,
+            color,
+        }
+    }
+
+    fn whole(lists: &[Arc<DrawList>], look: (&UiStyle, &Fonts), size: (usize, usize)) -> Vec<u32> {
+        let mut pixels = vec![0; size.0 * size.1];
+        let mut raster = Raster::default();
+        for list in lists {
+            raster.draw(list, look, &mut pixels, size);
+        }
+
+        pixels
+    }
+
+    /// Случайные списки меняются понемногу, а буферов то один, то три: кадр по частям в каждом
+    /// равен целому, а вне названных изменений равен прошлому.
+    #[test]
+    fn redrawn_frame_equals_the_whole_one_at_any_age() {
+        let (fonts, mut numbers) = (Fonts::new(), Numbers(7));
+        let look = (&DEFAULT_STYLE, &fonts);
+        let mut raster = FrameRaster::default();
+        let mut items: Vec<Item> = (0..12).map(|_| numbers.item(&fonts)).collect();
+        let mut buffers = vec![(vec![1; SIZE.0 * SIZE.1], None); 5];
+        let mut shown = vec![2; SIZE.0 * SIZE.1];
+        for frame in 0..FRAMES {
+            for _ in 0..numbers.below(3) {
+                let index = numbers.below(items.len());
+                match numbers.below(5) {
+                    0 => items.insert(index, numbers.item(&fonts)),
+                    1 if items.len() > 4 => _ = items.remove(index),
+                    2 => items.swap(index, 0),
+                    // Окошко с затемнением под ним - то есть, то нет.
+                    3 => match items.iter().position(|it| matches!(it, Item::Scrim(None))) {
+                        Some(scrim) => _ = items.remove(scrim),
+                        None => items.insert(index, Item::Scrim(None)),
+                    },
+                    _ => items[index] = numbers.item(&fonts),
+                }
+            }
+            let part = PixelRect {
+                left: 13,
+                top: 17,
+                width: 90,
+                height: 70,
+            };
+            let lists = [
+                list_of(&[background(0x33_4455)]),
+                list_of(
+                    &[
+                        &items[..4],
+                        &[Item::BeginClip(part)],
+                        &items[4..],
+                        &[Item::EndClip],
+                    ]
+                    .concat(),
+                ),
+            ];
+            let count = buffers.len();
+            let (pixels, shown_at) = &mut buffers[numbers.below(count)];
+            let age = shown_at.map_or(0, |shown_at| frame - shown_at);
+            let damage = raster.redraw(lists.to_vec(), look, pixels, SIZE, age);
+            *shown_at = Some(frame);
+            let expected = whole(&lists, look, SIZE);
+            assert!(*pixels == expected, "кадр {frame}, возраст {age}");
+            let is_damaged = |x: usize, y: usize| {
+                (damage.iter()).any(|part| {
+                    (part.left..part.right()).contains(&x) && (part.top..part.bottom()).contains(&y)
+                })
+            };
+            for (index, (old, new)) in shown.iter().zip(&expected).enumerate() {
+                let (x, y) = (index % SIZE.0, index / SIZE.0);
+                assert!(old == new || is_damaged(x, y), "кадр {frame}: {x} {y}");
+            }
+            shown = expected;
+        }
+    }
+
+    /// Прошлый кадр не годится после смены размера, темы и масштаба и после `forget`: буфер прежнего
+    /// возраста рисуется целиком. Прежний кадр не меняет ничего.
+    #[test]
+    fn frame_is_whole_after_a_change_that_lists_do_not_show() {
+        let fonts = Fonts::new();
+        let icon = Item::Icon {
+            icon: Icon::Folder,
+            size: Size::S16,
+            at: (5.0, 5),
+            color: 0xff_ffff,
+        };
+        let lists = [list_of(&[background(0x33_4455), icon])];
+        let mut light = DEFAULT_STYLE.clone();
+        light.theme = Theme::LIGHT;
+        let mut large = light.clone();
+        large.scale.ui = 2.0;
+        let narrow = (SIZE.0 / 2, SIZE.1 * 2);
+        let mut raster = FrameRaster::default();
+        let mut pixels = vec![1; SIZE.0 * SIZE.1];
+        let steps = [
+            (&DEFAULT_STYLE, SIZE),
+            (&light, SIZE),
+            (&large, SIZE),
+            (&large, narrow),
+        ];
+        for (index, (style, size)) in steps.into_iter().enumerate() {
+            let mut redraw = |pixels: &mut Vec<u32>| {
+                raster.redraw(lists.to_vec(), (style, &fonts), pixels, size, 1)
+            };
+            let everything = PixelRect {
+                width: size.0,
+                height: size.1,
+                ..PixelRect::default()
+            };
+            assert_eq!(redraw(&mut pixels), [everything], "шаг {index}");
+            if size == SIZE {
+                assert!(
+                    pixels == whole(&lists, (style, &fonts), size),
+                    "шаг {index}"
+                );
+            }
+            assert_eq!(redraw(&mut pixels), []);
+        }
+        raster.forget();
+        pixels.fill(1);
+        raster.redraw(lists.to_vec(), (&large, &fonts), &mut pixels, SIZE, 1);
+        assert!(pixels == whole(&lists, (&large, &fonts), SIZE));
+    }
+
+    /// Окошко закрывает затемнение без выреза так же, как затемнение с вырезом: на его краях нет
+    /// лишней тени.
+    #[test]
+    fn dialog_hides_the_dimmed_points_under_it() {
+        let fonts = Fonts::new();
+        for theme in [Theme::DARK, Theme::LIGHT] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                for left in [40.0, 40.3, 40.5, 40.9] {
+                    let mut style = DEFAULT_STYLE.clone();
+                    (style.theme, style.scale.ui) = (theme, scale);
+                    let rect = Rect {
+                        left,
+                        top: 30,
+                        width: 70.6,
+                        height: 50,
+                    };
+                    let frame = |hole| {
+                        let mut list = DrawList::default();
+                        list.push(background(0xc0_8040));
+                        list.push(Item::Scrim(hole));
+                        let mut painter = Painter {
+                            out: &mut list,
+                            style: &style,
+                            fonts: &fonts,
+                        };
+                        painter.float(rect, FloatingShape::Dialog);
+
+                        whole(&[Arc::new(list)], (&style, &fonts), SIZE)
+                    };
+                    let with_hole = frame(Some((rect, FloatingShape::Dialog)));
+                    assert!(frame(None) == with_hole, "{scale} {left}");
+                }
+            }
+        }
+    }
+
+    /// Закрытое по всей ширине не рисуется, а закрытое частью ширины - рисуется целиком.
+    #[test]
+    fn covered_rows_are_skipped() {
+        let rect = |left, top, width, height| PixelRect {
+            left,
+            top,
+            width,
+            height,
+        };
+        let rows = |covers: &[PixelRect]| -> Vec<(usize, usize)> {
+            let rows = visible_rows(rect(10, 10, 20, 100), covers.iter().copied());
+
+            rows.into_iter()
+                .map(|rows| (rows.start, rows.end))
+                .collect()
+        };
+        assert_eq!(rows(&[]), [(10, 110)]);
+        assert_eq!(rows(&[rect(11, 0, 50, 200)]), [(10, 110)]);
+        assert_eq!(rows(&[rect(10, 30, 20, 10)]), [(10, 30), (40, 110)]);
+        assert_eq!(
+            rows(&[rect(0, 30, 90, 10), rect(0, 0, 90, 35)]),
+            [(40, 110)]
+        );
+        assert!(rows(&[rect(0, 0, 90, 200)]).is_empty());
+    }
+}

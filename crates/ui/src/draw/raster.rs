@@ -6,8 +6,9 @@ mod zoomed_image;
 use cosmic_text::{FontSystem, SwashCache};
 
 use super::{
-    DrawList, Fonts, PixelRect, UiStyle,
+    DrawList, Fonts, UiStyle,
     display::{Item, LineColors},
+    placed::{PlacedItem, placed_items},
 };
 use crate::draw::{
     Rect,
@@ -56,167 +57,145 @@ impl Raster {
         pixels: &mut [u32],
         (width, height): (usize, usize),
     ) {
-        let rect = PixelRect {
-            left: 0,
-            top: 0,
-            width,
-            height,
-        };
-        let mut canvas = Canvas::new(pixels, width, rect);
-        let items = &mut display.items().iter();
-        fonts.with_font_system(|fonts| self.draw_items(items, &mut canvas, style, fonts));
+        fonts.with_font_system(|fonts| {
+            for PlacedItem { item, area, bounds } in placed_items([display], style, (width, height))
+            {
+                let mut canvas = Canvas::new(pixels, width, area).clipped(bounds);
+                self.draw_item(item, &mut canvas, style, fonts);
+            }
+        });
     }
 
-    /// Рисует примитивы до конца вложенной области или до конца списка.
-    fn draw_items<'a>(
+    /// Рисует примитив `item` на холсте его области.
+    pub(super) fn draw_item(
         &mut self,
-        items: &mut impl Iterator<Item = &'a Item>,
+        item: &Item,
         canvas: &mut Canvas,
         style: &UiStyle,
         fonts: &mut FontSystem,
     ) {
-        while let Some(item) = items.next() {
-            match *item {
-                Item::BeginClip(area) => {
-                    let part = &mut canvas.sub_area(area.left, area.top, area.width, area.height);
-                    self.draw_items(&mut *items, part, style, fonts);
-                }
-                Item::EndClip => return,
-                Item::Fill {
-                    edges,
+        match *item {
+            Item::BeginClip(_) | Item::EndClip => {}
+            Item::Fill {
+                edges,
+                top,
+                height,
+                color,
+            } => canvas.fill(edges.0, edges.1, top, height, color),
+            Item::FillAlpha {
+                edges,
+                top,
+                height,
+                color,
+                alpha,
+            } => canvas.fill_alpha(edges, (top, height), color, alpha),
+            Item::Round {
+                edges,
+                top,
+                height,
+                radius,
+                color,
+            } => canvas.round(edges, top, height, radius, color),
+            Item::Pill {
+                edges,
+                top,
+                height,
+                color,
+                alpha,
+            } => canvas.pill(edges, (top, height), color, alpha),
+            Item::Fillet {
+                center,
+                radius,
+                toward,
+                color,
+            } => canvas.fillet(center, radius, toward, color),
+            Item::Ring {
+                center,
+                radius,
+                thick,
+                from,
+                sweep,
+                color,
+            } => canvas.ring(center, (radius, thick), (from, sweep), color),
+            Item::Squiggle {
+                edges,
+                bottom,
+                color,
+            } => squiggle(canvas, edges.0, edges.1, bottom, style.scale.ui, color),
+            Item::Text {
+                ref line,
+                at,
+                color,
+                font_style,
+                ref tint,
+            } => {
+                let tint = tint.as_ref();
+                let tint = tint.map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
+                let glyphs = (&mut *fonts, &mut self.glyphs);
+                draw_glyphs(canvas, glyphs, &line.laid, at, (color, font_style), tint);
+            }
+            Item::Icon {
+                icon,
+                size,
+                at,
+                color,
+            } => (self.icons).draw(canvas, style.scale.ui, icon, size, at, color),
+            Item::Shadow {
+                edges: (left, right),
+                top,
+                height,
+                shape,
+            } => {
+                let rect = Rect {
+                    left,
                     top,
+                    width: right - left,
                     height,
-                    color,
-                } => canvas.fill(edges.0, edges.1, top, height, color),
-                Item::FillAlpha {
-                    edges,
-                    top,
-                    height,
-                    color,
-                    alpha,
-                } => canvas.fill_alpha(edges, (top, height), color, alpha),
-                Item::Round {
-                    edges,
-                    top,
-                    height,
-                    radius,
-                    color,
-                } => canvas.round(edges, top, height, radius, color),
-                Item::Pill {
-                    edges,
-                    top,
-                    height,
-                    color,
-                    alpha,
-                } => canvas.pill(edges, (top, height), color, alpha),
-                Item::Fillet {
-                    center,
-                    radius,
-                    toward,
-                    color,
-                } => canvas.fillet(center, radius, toward, color),
-                Item::Ring {
-                    center,
-                    radius,
-                    thick,
-                    from,
-                    sweep,
-                    color,
-                } => canvas.ring(center, (radius, thick), (from, sweep), color),
-                Item::Squiggle {
-                    edges,
-                    bottom,
-                    color,
-                } => squiggle(canvas, edges.0, edges.1, bottom, style.scale.ui, color),
-                Item::Text {
-                    ref line,
-                    at,
-                    color,
-                    font_style,
-                    ref tint,
-                } => {
-                    let tint = tint.as_ref();
-                    let tint =
-                        tint.map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
-                    let glyphs = (&mut *fonts, &mut self.glyphs);
-                    draw_glyphs(canvas, glyphs, &line.laid, at, (color, font_style), tint);
-                }
-                Item::Icon {
-                    icon,
-                    size,
-                    at,
-                    color,
-                } => (self.icons).draw(canvas, style.scale.ui, icon, size, at, color),
-                Item::Shadow {
-                    edges: (left, right),
-                    top,
-                    height,
-                    shape,
-                } => {
-                    let rect = Rect {
-                        left,
-                        top,
-                        width: right - left,
-                        height,
-                    };
-                    let is_dark_theme = is_dark(style.theme.background);
-                    (self.shadows).draw(canvas, style.scale.ui, (rect, shape), is_dark_theme);
-                }
-                Item::Scrim {
-                    edges: (left, right),
-                    top,
-                    height,
-                    shape: floating_shape,
-                } => {
-                    let rect = Rect {
-                        left,
-                        top,
-                        width: right - left,
-                        height,
-                    };
-                    let alpha = scrim(style.theme.background);
-                    let hole = (
-                        (left, right),
-                        top,
-                        height,
-                        floating_shape.radius_of(rect, style.scale.ui),
-                    );
-                    canvas.scrim((0, alpha), Some(hole));
-                }
-                Item::Picture {
-                    ref pixels,
-                    width,
-                    at,
-                } => canvas.draw_image((pixels, width), at),
-                Item::Page {
-                    ref picture,
-                    rows,
-                    at: (left, top),
-                } => canvas.blit((&picture.pixels, picture.width), rows, left, top),
-                Item::ZoomedPicture {
-                    ref picture,
+                };
+                let is_dark_theme = is_dark(style.theme.background);
+                (self.shadows).draw(canvas, style.scale.ui, (rect, shape), is_dark_theme);
+            }
+            Item::Scrim(hole) => {
+                let hole = hole.map(|(rect, shape)| {
+                    let radius = shape.radius_of(rect, style.scale.ui);
+
+                    ((rect.left, rect.right()), rect.top, rect.height, radius)
+                });
+                canvas.scrim((0, scrim(style.theme.background)), hole);
+            }
+            Item::Picture {
+                ref pixels,
+                width,
+                at,
+            } => canvas.draw_image((pixels, width), at),
+            Item::Page {
+                ref picture,
+                rows,
+                at: (left, top),
+            } => canvas.blit((&picture.pixels, picture.width), rows, left, top),
+            Item::ZoomedPicture {
+                ref picture,
+                zoom,
+                frame,
+                room: size,
+            } => {
+                let image = ImageView {
+                    picture,
                     zoom,
                     frame,
-                    room: size,
-                } => {
-                    let image = ImageView {
-                        picture,
-                        zoom,
-                        frame,
-                        video: false,
-                    };
-                    let pixels = self.zoomed_image.render(image, size, style.theme.inset);
-                    canvas.blit((pixels, size.0), size.1, 0, 0);
-                }
-                Item::ScaledPicture {
-                    ref picture,
-                    size,
-                    at,
-                } => {
-                    let key = (size.0, size.1, style.theme.background);
-                    let pixels = self.scaled_images.get(picture, key);
-                    canvas.blit((pixels, size.0), size.1, at.0, at.1);
-                }
+                    video: false,
+                };
+                let pixels = self.zoomed_image.render(image, size, style.theme.inset);
+                canvas.blit((pixels, size.0), size.1, 0, 0);
+            }
+            Item::ScaledPicture {
+                ref picture,
+                size,
+                at,
+            } => {
+                let key = (size.0, size.1, style.theme.background);
+                let pixels = self.scaled_images.get(picture, key);
+                canvas.blit((pixels, size.0), size.1, at.0, at.1);
             }
         }
     }
@@ -225,7 +204,7 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, FloatingShape, Icon, Size};
+    use crate::draw::{DEFAULT_STYLE, FloatingShape, Icon, PixelRect, Size};
 
     const SIDE: usize = 60;
 

@@ -243,6 +243,17 @@ impl FloatingShape {
         }
     }
 
+    /// Насколько тени при масштабе `scale` сдвинуты вниз и размыты за край, с запасом.
+    pub(crate) fn shadow_reach(self, scale: f32) -> (f32, f32) {
+        let farthest = |values: [f32; 2]| values[0].max(values[1]) * scale;
+        let shadows = self.shadows();
+
+        (
+            farthest(shadows.map(|shadow| shadow.0)),
+            farthest(shadows.map(|shadow| shadow.1)) + 1.0,
+        )
+    }
+
     /// Тени этого вида: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
     fn shadows(self) -> [(f32, f32, u32, u32); 2] {
         match self {

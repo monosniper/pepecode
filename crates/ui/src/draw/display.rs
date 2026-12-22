@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{FloatingShape, Icon, Line, PixelRect, Size};
+use super::{FloatingShape, Icon, Line, PixelRect, Rect, Size};
 use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Span, theme::ROMAN};
 
 /// Примитив. Места даны в пикселях от левого верхнего угла области, в которой он лежит.
@@ -87,13 +87,9 @@ pub enum Item {
         height: usize,
         shape: FloatingShape,
     },
-    /// Затемнение всей области, кроме окошка вида `shape`.
-    Scrim {
-        edges: (f32, f32),
-        top: i32,
-        height: usize,
-        shape: FloatingShape,
-    },
+    /// Затемнение всей области. `None` - без выреза: окошко рисуют поверх. У окошка, которое лежит
+    /// под затемнением, вырез по его месту и виду.
+    Scrim(Option<(Rect, FloatingShape)>),
     /// Картинка из точек 0xAARRGGBB в строках шириной `width`.
     Picture {
         pixels: Arc<[u32]>,

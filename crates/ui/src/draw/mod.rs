@@ -16,7 +16,9 @@ mod icons;
 pub mod layout;
 mod overlays;
 pub mod parts;
+mod placed;
 mod raster;
+mod redraw;
 pub mod scrollbar;
 pub mod title;
 pub mod work_counts;
@@ -36,6 +38,7 @@ pub use icons::{Icon, Size, file_icon};
 pub use overlays::{FloatingShape, Signature, TooltipLabel, divider};
 pub use parts::{ChipState, FieldLayout, InputView, NameColors, name_color};
 pub use raster::Raster;
+pub use redraw::FrameRaster;
 
 use crate::{keys::ShortcutLabels, theme::Theme};
 

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     draw::{
-        FILL_HOVER, Face, FloatingShape, Fonts, Icon, PixelRect, Rect, Size, UiStyle,
+        FILL_HOVER, Face, FloatingShape, Fonts, Icon, Item, PixelRect, Rect, Size, UiStyle,
         canvas::blend,
         work_counts::{CountedLayout, count_layout},
     },
@@ -147,7 +147,7 @@ impl ModalLayout {
 
     /// Рисует окошко и затемнение вокруг него; `hovered` - что под указателем.
     pub fn paint(&self, painter: &mut Painter, dialog: &ModalDialog, hovered: Option<ModalSpot>) {
-        painter.scrim(self.rect, FloatingShape::Dialog);
+        painter.out.push(Item::Scrim(None));
         painter.float(self.rect, FloatingShape::Dialog);
         self.paint_head(painter, dialog, hovered == Some(ModalSpot::Close));
         self.paint_text(painter, dialog);

@@ -181,7 +181,7 @@ impl SettingsLayout {
                 top: rect.top - self.window.top as i32,
                 ..rect
             };
-            painter.scrim(rect_in_window, FloatingShape::Dialog);
+            painter.out.push(Item::Scrim(None));
             let theme = &painter.style.theme;
             let (edges, top, height) = (
                 (rect_in_window.left, rect_in_window.right()),

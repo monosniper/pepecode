@@ -17,6 +17,10 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# Тесты сверяют точки каждого кадра: без оптимизации растр занял бы большую часть прогона.
+[profile.dev.package.pepe-ui]
+opt-level = 2
+
 # Сборка инструмента замеров (`pepe --measure`): как release, в своём каталоге, чтобы не
 # подменять бинарник редактора.
 [profile.measure]

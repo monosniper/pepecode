@@ -8,7 +8,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        self, DrawList, FloatingShape, Fonts, PixelRect, UiStyle,
+        self, DrawList, FloatingShape, Fonts, Item, PixelRect, UiStyle,
         parts::{
             FileFinderLayout, FileFinderView, FindLayout, FindSpot, FindView, FinderSpot,
             GrepLayout, GrepView, Painter, char_at_x, files_rows, grep_rows,
@@ -450,13 +450,13 @@ impl Search {
         let Some(line) = self.line.get(&()).filter(|_| has_room(area)) else {
             return;
         };
-        let mut painter = Painter { out, style, fonts };
+        let painter = Painter { out, style, fonts };
         let rect = GrepLayout::new(&painter, area, line.replacement_field.is_some()).rect;
         let popup_rect = draw::Rect {
             left: rect.left + area.left as f32,
             top: rect.top + area.top as i32,
             ..rect
         };
-        painter.scrim(popup_rect, FloatingShape::Dialog);
+        (painter.out).push(Item::Scrim(Some((popup_rect, FloatingShape::Dialog))));
     }
 }

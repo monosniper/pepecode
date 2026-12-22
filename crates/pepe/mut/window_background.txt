@@ -7,11 +7,10 @@
 -                }
 +                out.fill((0.0, width as f32), 0, height, theme.chrome);
 
-# window_background.02 кадр без корня окна чистится
-= кадра без корня не бывает: запаниковавший корень рисуется следующим же кадром той же обработки события
+# window_background.02 кадр без корня окна рисуется поверх прежнего
 @ exec/mod.rs
--        if self
-+        if false && self
+-        let has_root = self.has_root();
++        let has_root = true;
 
 # window_background.03 фон окна не доходит до правого края
 @ layout/geometry.rs

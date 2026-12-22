@@ -8,6 +8,8 @@ pub mod input;
 pub mod panic_injection;
 mod publish;
 mod published;
+#[cfg(any(test, feature = "measure"))]
+pub mod screen;
 mod tracked;
 pub mod view;
 pub mod work;
@@ -37,7 +39,7 @@ use crate::system::System;
 use area_stack::AreaStack;
 use component::{Components, Delivery, Effects, InterruptedDelivery, Step};
 use input::{CursorIcon, HitInfo, Input, Mods, PointerState};
-use pepe_ui::draw::{DrawList, FontDatabase, Fonts, Raster};
+use pepe_ui::draw::{DrawList, FontDatabase, Fonts, FrameRaster, PixelRect};
 use view::{AreaKey, Point, PointerTargetView, Rect, WindowView};
 use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
 
@@ -104,7 +106,7 @@ enum CallOutcome {
 pub struct Exec {
     system: Arc<dyn System>,
     fonts: Fonts,
-    raster: Raster,
+    raster: FrameRaster,
     components: Components,
     published: Published,
     dependency_graph: publish::DependencyGraph,
@@ -130,10 +132,13 @@ pub struct Exec {
     was_animating: bool,
     /// Когда нарисованное сменится само.
     next_frame_at: Option<Instant>,
-    frame: Vec<(AreaKey, DrawList)>,
+    frame: Vec<(AreaKey, Arc<DrawList>)>,
     frame_count: usize,
     #[cfg(test)]
     pub counts: Counts,
+    /// На нём сверяется с целым каждый кадр, нарисованный по частям.
+    #[cfg(test)]
+    screen: screen::Screen,
     /// Компоненты получают доставки в обратном порядке: так сценарии проверяют, что он ничего не меняет.
     reverse_order: bool,
 }
@@ -168,7 +173,7 @@ impl Exec {
         Exec {
             system,
             fonts: Fonts::new(),
-            raster: Raster::default(),
+            raster: FrameRaster::default(),
             components: Components::default(),
             published,
             dependency_graph: Default::default(),
@@ -190,6 +195,8 @@ impl Exec {
             frame_count: 0,
             #[cfg(test)]
             counts: Counts::default(),
+            #[cfg(test)]
+            screen: screen::Screen::checked(),
             reverse_order,
         }
     }
@@ -225,6 +232,7 @@ impl Exec {
         self.begin();
         self.fonts.system(font_database);
         self.painted_version = None;
+        self.raster.forget();
         self.publish(self.all_view_ids(), Vec::new());
         self.finish();
     }
@@ -365,14 +373,14 @@ impl Exec {
 
     /// Нарисованное области в каждом её месте, снизу вверх.
     pub fn drawn(&self, area: &AreaKey) -> impl Iterator<Item = &DrawList> {
-        let is_same_area = move |(painted, _): &&(AreaKey, DrawList)| painted == area;
+        let is_same_area = move |(painted, _): &&(AreaKey, Arc<DrawList>)| painted == area;
 
-        self.frame.iter().filter(is_same_area).map(|(_, list)| list)
+        (self.frame.iter().filter(is_same_area)).map(|(_, list)| &**list)
     }
 
     /// Нарисованное по порядку, снизу вверх.
     pub fn frame(&self) -> impl Iterator<Item = &DrawList> {
-        self.frame.iter().map(|(_, list)| list)
+        self.frame.iter().map(|(_, list)| &**list)
     }
 
     /// Сколько кадров нарисовано.
@@ -390,23 +398,54 @@ impl Exec {
         self.now
     }
 
-    /// Рисует кадр в точки 0x00RRGGBB окна размером `size`. Прежние точки не стираются: корень окна
-    /// закрашивает каждую. Стираются они, только если корня в кадре нет.
+    /// Рисует кадр в точки 0x00RRGGBB окна размером `size`, в которых лежит кадр, показанный `age`
+    /// кадров назад; ноль - там не кадр. Заново рисуется только изменившееся. Возвращает, чем этот
+    /// кадр отличается от нарисованного прошлым вызовом.
+    pub fn redraw(
+        &mut self,
+        pixels: &mut [u32],
+        size: (usize, usize),
+        age: usize,
+    ) -> Vec<PixelRect> {
+        // Прежних точек не видно, потому что корень окна закрашивает каждую. Без корня они
+        // стираются, и кадр рисуется целиком.
+        let has_root = self.has_root();
+        if !has_root {
+            pixels.fill(0);
+            self.raster.forget();
+        }
+        let lists = self.frame.iter().map(|(_, list)| Arc::clone(list));
+        let views = ViewReader {
+            published: &self.published,
+            fonts: &self.fonts,
+        };
+        let look = (views.style(), &self.fonts);
+        let damage = (self.raster).redraw(lists.collect(), look, pixels, size, age);
+        if !has_root {
+            self.raster.forget();
+        }
+
+        damage
+    }
+
+    /// Рисует кадр целиком, ничего не пропуская: с ним сверяется нарисованное по частям.
+    #[cfg(any(test, feature = "measure"))]
     pub fn raster(&mut self, pixels: &mut [u32], size: (usize, usize)) {
-        if self
-            .frame
-            .first()
-            .is_none_or(|(area, _)| *area != view::ROOT)
-        {
+        if !self.has_root() {
             pixels.fill(0);
         }
         let views = ViewReader {
             published: &self.published,
             fonts: &self.fonts,
         };
-        for (_, list) in &self.frame {
-            (self.raster).draw(list, (views.style(), &self.fonts), pixels, size);
-        }
+        let lists = self.frame.iter().map(|(_, list)| &**list);
+        (self.raster).draw_whole(lists, (views.style(), &self.fonts), pixels, size);
+    }
+
+    fn has_root(&self) -> bool {
+        let bottom = self.frame.first();
+
+        bottom.is_some_and(|(area, _)| *area == view::ROOT)
     }
 
     pub fn cursor_icon(&self) -> CursorIcon {
@@ -493,7 +532,7 @@ impl Exec {
                 });
             });
             match catch_unwind(paint) {
-                Ok(()) => frame.push((area, list)),
+                Ok(()) => frame.push((area, Arc::new(list))),
                 Err(_) => {
                     self.reset_panicked(area.component, InterruptedDelivery::default());
                     self.painted_version = None;
@@ -501,6 +540,8 @@ impl Exec {
             }
         }
         self.frame = frame;
+        #[cfg(test)]
+        self.show_on_screen();
     }
 
     /// Что в области `area` под точкой `at`; `None` - точка мимо. Если владелец области
@@ -848,6 +889,17 @@ pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
 
 #[cfg(test)]
 impl Exec {
+    /// Показывает нарисованный кадр на экране в памяти: он сверит его с целым.
+    fn show_on_screen(&mut self) {
+        let Some(window) = self.read::<view::Window>(&()) else {
+            return;
+        };
+        let size = (window.width as usize, window.height as usize);
+        let mut screen = std::mem::take(&mut self.screen);
+        screen.show(self, size);
+        self.screen = screen;
+    }
+
     /// Файл каждой вкладки и номер открытия, к которому она относится.
     pub fn tabs(&self) -> Vec<(PathBuf, u64)> {
         self.components.tabs()

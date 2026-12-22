@@ -1,6 +1,8 @@
 //! Счётчики работы для тестов: сколько раз построена каждая раскладка и сколько строк текста
-//! разложено заново. У каждого потока свой счёт. Они есть только в тестовой сборке (`cfg(test)` или
-//! фича `drawn`); в самом редакторе вызовы ничего не делают.
+//! разложено, какие части кадра нарисованы заново. У каждого потока свой счёт. Они есть только в
+//! тестовой сборке (`cfg(test)` или фича `drawn`); в самом редакторе вызовы ничего не делают.
+
+use super::PixelRect;
 
 /// Раскладка, построения которой считаются.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,6 +31,14 @@ pub(super) fn count_laid_line() {
     counts::update(|counts| counts.laid_lines += 1);
 }
 
+/// Записывает прямоугольник кадра, нарисованный заново.
+#[cfg_attr(not(any(test, feature = "drawn")), allow(unused_variables))]
+#[inline(always)]
+pub(super) fn count_redrawn(part: PixelRect) {
+    #[cfg(any(test, feature = "drawn"))]
+    counts::update(|counts| counts.redrawn.push(part));
+}
+
 #[cfg(any(test, feature = "drawn"))]
 pub use counts::{WorkCounts, take_work_counts};
 
@@ -36,12 +46,14 @@ pub use counts::{WorkCounts, take_work_counts};
 mod counts {
     use std::{cell::RefCell, collections::BTreeMap};
 
-    use super::CountedLayout;
+    use super::{CountedLayout, PixelRect};
 
     #[derive(Debug, Default)]
     pub struct WorkCounts {
         pub layouts: BTreeMap<CountedLayout, usize>,
         pub laid_lines: usize,
+        /// Нарисованные заново прямоугольники кадров.
+        pub redrawn: Vec<PixelRect>,
     }
 
     thread_local! {
