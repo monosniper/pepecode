@@ -1,47 +1,56 @@
-//! Область просмотра за курсором после команды: плавная прокрутка, страница, сдвиг вбок;
-//! автопрокрутка при выделении мышью.
+//! Сдвиги области просмотра: как она следует за курсором после команды и как быстро прокручивается,
+//! когда выделение мышью выходит за край текста.
 
-/// Сдвиг области просмотра размером `size` с началом `left`, после которого отрезок
-/// от `start` до `end` виден целиком; отрезок длиннее области виден с начала.
-pub fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
-    if start < left {
-        start - left
-    } else if end > left + size {
-        (end - size).min(start) - left
+/// Насколько сдвинуть область просмотра размером `view_size` с началом `view_start`, чтобы отрезок
+/// от `start` до `end` был виден целиком. Если он длиннее области, видно его начало.
+pub fn reveal(start: f64, end: f64, view_start: f64, view_size: f64) -> f64 {
+    if start < view_start {
+        start - view_start
+    } else if end > view_start + view_size {
+        (end - view_size).min(start) - view_start
     } else {
         0.0
     }
 }
 
-/// Сдвиг области просмотра из `rows` строк с верхом `top`: на `glide` строк, но не дальше
-/// границ файла (последняя строка - `last`), и ещё настолько, чтобы строка `line` была видна
-/// целиком.
-pub fn follow_caret(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
-    let target = (top + glide).clamp(0.0, last);
-    let reveal = if line < target {
-        line - target
-    } else if line + 1.0 > target + rows {
-        line + 1.0 - rows - target
+/// Насколько сдвинуть область из `visible_rows` строк с верхом `top`: на `page_shift` строк, но не
+/// за границы файла (последняя строка - `last_line`), и ещё настолько, чтобы строка `line` была
+/// видна целиком.
+pub fn follow_caret(
+    line: f64,
+    top: f64,
+    last_line: f64,
+    visible_rows: f64,
+    page_shift: f64,
+) -> f64 {
+    let shifted_top = (top + page_shift).clamp(0.0, last_line);
+    let reveal_shift = if line < shifted_top {
+        line - shifted_top
+    } else if line + 1.0 > shifted_top + visible_rows {
+        line + 1.0 - visible_rows - shifted_top
     } else {
         0.0
     };
 
-    target + reveal - top
+    shifted_top + reveal_shift - top
 }
-/// Скорость автопрокрутки в строках или символах в секунду для указателя в точке `at` оси, вдоль
-/// которой текст занимает отрезок от `from` до `to`, при строке или символе размером `unit`:
-/// ноль внутри текста, вне его растёт с расстоянием до него.
-pub fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
-    let over = if at < from {
-        at - from
+
+/// Скорость автопрокрутки в строках или символах в секунду. `pointer` - место указателя на оси,
+/// вдоль которой текст занимает отрезок от `start` до `end`, `unit` - размер строки или символа.
+/// Внутри текста скорость нулевая, снаружи растёт с расстоянием до него.
+pub fn drag_speed(pointer: f64, start: f64, end: f64, unit: f64) -> f64 {
+    let distance = if pointer < start {
+        pointer - start
     } else {
-        (at - to).max(0.0)
+        (pointer - end).max(0.0)
     };
-    if over == 0.0 {
+    if distance == 0.0 {
         return 0.0;
     }
 
-    (10.0 + over.abs() / unit * 15.0).min(300.0).copysign(over)
+    (10.0 + distance.abs() / unit * 15.0)
+        .min(300.0)
+        .copysign(distance)
 }
 
 #[cfg(test)]
@@ -89,7 +98,8 @@ mod tests {
         assert_eq!(speed(-22.0), -25.0);
         assert_eq!(speed(-44.0), -40.0);
         assert_eq!(speed(1e6), 300.0);
-        // Вбок: текст от номеров строк (60) до полосы прокрутки (700), символ 8 пикселей.
+        // Прокрутка вбок: текст лежит между номерами строк (60) и полосой прокрутки (700), символ -
+        // 8 пикселей.
         assert_eq!(drag_speed(52.0, 60.0, 700.0, 8.0), -25.0);
         assert_eq!(drag_speed(60.0, 60.0, 700.0, 8.0), 0.0);
         assert_eq!(drag_speed(708.0, 60.0, 700.0, 8.0), 25.0);

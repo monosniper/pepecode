@@ -1,5 +1,5 @@
-//! Шаги отмены действий с файлами на диске: перенос, копирование, переименование, создание,
-//! удаление в корзину.
+//! Отмена действий с файлами на диске: переноса, копирования, переименования, создания, удаления в
+//! корзину.
 
 use std::{
     fs,
@@ -14,34 +14,35 @@ use crate::text::{Phrase, UiText};
 /// Что сделано с файлом или каталогом на диске.
 #[derive(Debug)]
 pub enum FileOpResult {
-    /// Создан файл или каталог (`true`); шаги отмены.
+    /// Создан файл или каталог (`true`); третье поле - шаги отмены.
     Created(PathBuf, bool, Vec<UndoStep>),
     /// Места назначения переноса или копирования проверены.
     DestinationsChecked(Transfer),
-    /// Перенесено или скопировано (`copy`): пары прежнего и нового пути, отказы.
+    /// Пути перенесены или скопированы (`copy`): пары прежнего и нового пути, ошибки, шаги отмены.
     Transferred {
         copy: bool,
         pairs: Vec<(PathBuf, PathBuf)>,
         failed: Vec<String>,
         undo: Vec<UndoStep>,
     },
-    /// Убран в корзину; шаги отмены.
+    /// Путь убран в корзину; второе поле - шаги отмены.
     Trashed(PathBuf, Vec<UndoStep>),
-    /// Отмена или повтор сделаны.
+    /// Отмена или повтор выполнены.
     Undone(UndoOutcome),
 }
 
-/// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
+/// Отпечаток файла или папки со всем содержимым: время последней правки, число путей, размер в
+/// байтах.
 pub type Fingerprint = (SystemTime, u64, u64);
 
-/// Шаг на диске; сделанный, он даёт обратный себе шаг.
+/// Шаг отмены или повтора на диске. Выполненный шаг даёт обратный себе.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UndoStep {
     Move {
         from: PathBuf,
         to: PathBuf,
     },
-    /// Убрать в корзину, если отпечаток пути всё ещё `mark`.
+    /// Убрать в корзину, если отпечаток пути всё ещё равен `mark`.
     Trash {
         path: PathBuf,
         mark: Option<Fingerprint>,
@@ -53,8 +54,8 @@ pub enum UndoStep {
     },
 }
 
-/// Итог отмены (`is_undo`) или повтора: сделанное для дерева и вкладок, обратные шаги, несделанные
-/// шаги и отказ.
+/// Итог отмены (`is_undo`) или повтора: что изменилось на диске, обратные шаги, невыполненные шаги
+/// и ошибка.
 #[derive(Debug)]
 pub struct UndoOutcome {
     pub what: String,
@@ -65,7 +66,7 @@ pub struct UndoOutcome {
     pub failed: Option<String>,
 }
 
-/// Одно действие: как оно называется и шаги его отмены по порядку.
+/// Действие, которое можно отменить: его название и шаги отмены по порядку.
 #[derive(Clone, Debug)]
 pub struct UndoRecord {
     pub what: String,
@@ -77,12 +78,13 @@ pub struct UndoRecord {
 pub struct FileUndoHistory {
     pub undo: Vec<UndoRecord>,
     pub redo: Vec<UndoRecord>,
-    /// Отмена или повтор идут на диске.
+    /// Отмена или повтор сейчас выполняются на диске.
     pub busy: bool,
 }
 
 impl FileUndoHistory {
-    /// Сделано новое действие `what` с шагами отмены `steps`: повторять больше нечего.
+    /// Записывает новое действие `what` с шагами отмены `steps`. Прежние отменённые действия
+    /// повторить уже нельзя.
     pub fn record(&mut self, what: String, steps: Vec<UndoStep>) {
         if steps.is_empty() {
             return;
@@ -92,9 +94,9 @@ impl FileUndoHistory {
     }
 }
 
-/// Делает шаги записи по порядку до первого отказа.
-pub fn run(record: UndoRecord, is_undo: bool, bin: &dyn Trash) -> UndoOutcome {
-    let mut ran = UndoOutcome {
+/// Выполняет шаги записи по порядку до первой ошибки.
+pub fn run(record: UndoRecord, is_undo: bool, trash: &dyn Trash) -> UndoOutcome {
+    let mut outcome = UndoOutcome {
         what: record.what,
         is_undo,
         effects: Vec::new(),
@@ -104,26 +106,29 @@ pub fn run(record: UndoRecord, is_undo: bool, bin: &dyn Trash) -> UndoOutcome {
     };
     let mut steps = record.steps.into_iter();
     for step in steps.by_ref() {
-        match run_step(&step, bin) {
+        match run_step(&step, trash) {
             Ok((effect, inverse)) => {
-                ran.effects.push(effect);
-                ran.inverse.splice(0..0, inverse);
+                outcome.effects.push(effect);
+                outcome.inverse.splice(0..0, inverse);
             }
             Err(reason) => {
-                ran.failed = Some(reason);
-                ran.remaining.push(step);
+                outcome.failed = Some(reason);
+                outcome.remaining.push(step);
                 break;
             }
         }
     }
-    ran.remaining.extend(steps);
+    outcome.remaining.extend(steps);
 
-    ran
+    outcome
 }
 
-/// Делает шаг: что сделано для дерева и вкладок и обратный шаг. Путь, изменённый или занятый
-/// с тех пор, не трогается.
-fn run_step(step: &UndoStep, bin: &dyn Trash) -> Result<(FileOpResult, Option<UndoStep>), String> {
+/// Выполняет шаг и возвращает, что изменилось на диске, и обратный шаг. Путь, который с тех пор
+/// изменили или заняли, не трогает.
+fn run_step(
+    step: &UndoStep,
+    trash: &dyn Trash,
+) -> Result<(FileOpResult, Option<UndoStep>), String> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
         UndoStep::Move { from, to } => {
@@ -148,14 +153,17 @@ fn run_step(step: &UndoStep, bin: &dyn Trash) -> Result<(FileOpResult, Option<Un
 
             Ok((effect, Some(inverse)))
         }
-        UndoStep::Trash { path, mark: was } => {
+        UndoStep::Trash {
+            path,
+            mark: saved_mark,
+        } => {
             if !exists(path) {
                 return Err(Phrase::Gone(&name(path)).to_string());
             }
-            if fingerprint(path) != *was {
+            if fingerprint(path) != *saved_mark {
                 return Err(Phrase::ChangedSince(&name(path)).to_string());
             }
-            let id = bin.trash(path)?;
+            let id = trash.trash(path)?;
             let inverse = id.map(|id| UndoStep::Restore {
                 path: path.clone(),
                 id,
@@ -167,7 +175,8 @@ fn run_step(step: &UndoStep, bin: &dyn Trash) -> Result<(FileOpResult, Option<Un
             if exists(path) {
                 return Err(Phrase::PlaceTaken(&name(path)).to_string());
             }
-            bin.restore(id)
+            trash
+                .restore(id)
                 .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
             let inverse = UndoStep::Trash {
                 path: path.clone(),
@@ -182,30 +191,30 @@ fn run_step(step: &UndoStep, bin: &dyn Trash) -> Result<(FileOpResult, Option<Un
     }
 }
 
-/// Отпечаток `path` со всем содержимым; ссылки не раскрываются.
+/// Отпечаток `path` со всем содержимым. По символическим ссылкам не ходит.
 pub fn fingerprint(path: &Path) -> Option<Fingerprint> {
-    let meta = path.symlink_metadata().ok()?;
-    let mut sum = (meta.modified().ok()?, 1, meta.len());
-    if meta.is_dir() {
+    let metadata = path.symlink_metadata().ok()?;
+    let mut total = (metadata.modified().ok()?, 1, metadata.len());
+    if metadata.is_dir() {
         for entry in fs::read_dir(path).ok()? {
             let (time, count, bytes) = fingerprint(&entry.ok()?.path())?;
-            sum = (sum.0.max(time), sum.1 + count, sum.2 + bytes);
+            total = (total.0.max(time), total.1 + count, total.2 + bytes);
         }
     }
 
-    Some(sum)
+    Some(total)
 }
 
 /// Название действия над парами путей для строки статуса.
-pub fn describe(act: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
+pub fn describe(action: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
     match pairs {
-        [(from, _)] => Phrase::Act {
-            act,
-            name: &name(from),
+        [(old_path, _)] => Phrase::Act {
+            act: action,
+            name: &name(old_path),
         }
         .to_string(),
         _ => Phrase::ActCount {
-            act,
+            act: action,
             count: pairs.len(),
         }
         .to_string(),
@@ -229,10 +238,10 @@ mod tests {
             what: "перенос".into(),
             steps: vec![step("a", "b"), step("x", "y"), step("b", "c")],
         };
-        let ran = run(record, true, &SystemTrash);
+        let outcome = run(record, true, &SystemTrash);
         assert!(dir.join("b").exists());
-        assert_eq!(ran.inverse, vec![step("b", "a")]);
-        assert_eq!(ran.remaining, vec![step("x", "y"), step("b", "c")]);
-        assert_eq!(ran.failed.as_deref(), Some("x уже не на месте"));
+        assert_eq!(outcome.inverse, vec![step("b", "a")]);
+        assert_eq!(outcome.remaining, vec![step("x", "y"), step("b", "c")]);
+        assert_eq!(outcome.failed.as_deref(), Some("x уже не на месте"));
     }
 }

@@ -3,10 +3,10 @@
 use lsp_types::{InlayHint, InlayHintLabel};
 use pepe_core::{Inlay, Snapshot, TextPosition};
 
-/// Подсказка из ответа сервера `hint` о тексте `text`: место в единицах UTF-16 становится
-/// местом в символах, подпись из частей - одной строкой.
+/// Подсказка в тексте `text` из ответа сервера `hint`: позиция UTF-16 переводится в символы, части
+/// подписи склеиваются.
 pub fn inlay(text: &Snapshot, hint: InlayHint) -> Option<Inlay> {
-    let (line, unit) = (
+    let (line, utf16_column) = (
         hint.position.line as usize,
         hint.position.character as usize,
     );
@@ -22,7 +22,7 @@ pub fn inlay(text: &Snapshot, hint: InlayHint) -> Option<Inlay> {
     Some(Inlay {
         at: TextPosition {
             line,
-            column: crate::lsp::column(&text.line(line), unit),
+            column: crate::lsp::column(&text.line(line), utf16_column),
         },
         label: label.into(),
     })

@@ -1,4 +1,5 @@
-//! Вкладки редактора: ряды и их прокрутка, пункты меню вкладки, виды копируемого пути.
+//! Вкладки редактора: ряды вкладок и их прокрутка, пункты меню вкладки, виды копируемого пути,
+//! создание файла.
 
 use std::{
     fs::{self, OpenOptions},
@@ -14,23 +15,38 @@ use pepe_ui::{
 use super::caret_tracking::reveal;
 use crate::infra::util;
 
-/// Число рядов вкладок шириной `sizes` в полосе шириной `width` и ряд вкладки `shown` из них.
-pub fn tab_row(scale: f32, sizes: &[f32], width: usize, shown: usize) -> (usize, Option<usize>) {
-    let placed = pepe_ui::draw::parts::tab_rects(scale, sizes, width);
-    let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
+/// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе шириной `width` и в каком ряду
+/// лежит вкладка `shown_tab`.
+pub fn tab_row(
+    scale: f32,
+    tab_widths: &[f32],
+    width: usize,
+    shown_tab: usize,
+) -> (usize, Option<usize>) {
+    let tab_rects = pepe_ui::draw::parts::tab_rects(scale, tab_widths, width);
+    let rows = (tab_rects.iter())
+        .map(|&(row, ..)| row + 1)
+        .max()
+        .unwrap_or(1);
 
-    (rows, placed.get(shown).map(|&(row, ..)| row))
+    (rows, tab_rects.get(shown_tab).map(|&(row, ..)| row))
 }
 
-/// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
-/// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
-pub fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usize>) -> usize {
+/// Верхний видимый ряд после прокрутки на `shift` рядов, когда всего рядов `rows`, а видно
+/// `visible_rows`. Прокрутка не уходит за последний ряд и оставляет на экране ряд `shown_row`.
+pub fn tab_top(
+    top: usize,
+    shift: isize,
+    rows: usize,
+    visible_rows: usize,
+    shown_row: Option<usize>,
+) -> usize {
     let mut top = top.saturating_add_signed(shift) as f64;
-    if let Some(row) = show.map(|row| row as f64) {
-        top += reveal(row, row + 1.0, top, page as f64);
+    if let Some(row) = shown_row.map(|row| row as f64) {
+        top += reveal(row, row + 1.0, top, visible_rows as f64);
     }
 
-    (top as usize).min(rows - page)
+    (top as usize).min(rows - visible_rows)
 }
 
 /// Какие вкладки панели закрывает пункт меню вкладки.
@@ -57,7 +73,6 @@ impl TabsToClose {
 /// Вид копируемого пути.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PathForm {
-    /// Абсолютный путь.
     Full,
     /// От корня проекта; вне проекта - абсолютный.
     FromRoot,
@@ -66,9 +81,9 @@ pub enum PathForm {
 }
 
 impl PathForm {
-    /// Вид пути пункта копирования пути `act`.
-    pub fn of_act(act: KeyAction) -> Option<Self> {
-        match act {
+    /// Какой вид пути копирует действие `action`.
+    pub fn of_act(action: KeyAction) -> Option<Self> {
+        match action {
             KeyAction::PathCopy => Some(Self::Full),
             KeyAction::PathCopyFromRoot => Some(Self::FromRoot),
             KeyAction::PathCopyName => Some(Self::Name),
@@ -102,7 +117,6 @@ pub enum TabAction {
     All,
     /// Перенести в соседнюю панель редактора.
     MoveToOtherPane,
-    /// Копировать путь файла вкладки.
     Path(PathForm),
 }
 
@@ -118,14 +132,15 @@ impl TabAction {
         Self::Path(PathForm::Name),
     ];
 
-    /// Подпись и действие раскладки; `right` - вкладка в правой панели.
-    pub fn label(self, right: bool) -> (&'static str, KeyAction) {
+    /// Подпись пункта и действие, чьё сочетание показывается рядом; `is_right_pane` - вкладка лежит
+    /// в правой панели.
+    pub fn label(self, is_right_pane: bool) -> (&'static str, KeyAction) {
         match self {
             Self::Close => (t(UiText::CloseItem), KeyAction::TabsClose),
             Self::Others => (t(UiText::CloseOthers), KeyAction::TabsCloseOthers),
             Self::Right => (t(UiText::CloseRight), KeyAction::TabsCloseRight),
             Self::All => (t(UiText::CloseAll), KeyAction::TabsClosePane),
-            Self::MoveToOtherPane if right => {
+            Self::MoveToOtherPane if is_right_pane => {
                 (t(UiText::MoveToOtherPane), KeyAction::TabsToLeftPane)
             }
             Self::MoveToOtherPane => (t(UiText::MoveToOtherPane), KeyAction::TabsToRightPane),
@@ -133,7 +148,7 @@ impl TabAction {
         }
     }
 
-    /// Какие вкладки закрывает действие; не закрывает - `None`.
+    /// Какие вкладки закрывает пункт; `None` - он ничего не закрывает.
     pub fn close(self) -> Option<TabsToClose> {
         match self {
             Self::Close => Some(TabsToClose::This),
@@ -163,22 +178,24 @@ mod tests {
 
     #[test]
     fn tab_menu_closes_the_right_tabs() {
-        let closed = |action: TabAction| -> Vec<usize> {
-            let close = action.close();
+        let closed_tabs = |action: TabAction| -> Vec<usize> {
+            let tabs_to_close = action.close();
             (0..4)
-                .filter(|&other| close.is_some_and(|close| close.closes(1, other)))
+                .filter(|&other| {
+                    tabs_to_close.is_some_and(|tabs_to_close| tabs_to_close.closes(1, other))
+                })
                 .collect()
         };
-        assert_eq!(closed(TabAction::Close), [1]);
-        assert_eq!(closed(TabAction::Others), [0, 2, 3]);
-        assert_eq!(closed(TabAction::Right), [2, 3]);
-        assert_eq!(closed(TabAction::All), [0, 1, 2, 3]);
-        assert!(closed(TabAction::MoveToOtherPane).is_empty());
+        assert_eq!(closed_tabs(TabAction::Close), [1]);
+        assert_eq!(closed_tabs(TabAction::Others), [0, 2, 3]);
+        assert_eq!(closed_tabs(TabAction::Right), [2, 3]);
+        assert_eq!(closed_tabs(TabAction::All), [0, 1, 2, 3]);
+        assert!(closed_tabs(TabAction::MoveToOtherPane).is_empty());
     }
 
     #[test]
     fn tab_rows_scroll_within_their_count_and_keep_the_shown_row_visible() {
-        // Пять рядов, на экране три.
+        // Всего пять рядов, на экране помещаются три.
         assert_eq!(tab_top(0, 1, 5, 3, None), 1);
         assert_eq!(tab_top(1, 9, 5, 3, None), 2);
         assert_eq!(tab_top(1, -9, 5, 3, None), 0);
