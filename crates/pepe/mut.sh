@@ -1,161 +1,172 @@
 #!/bin/sh
 # Мутационное тестирование: mut.sh [--check] [--only <часть имени>] <список>...
-# Каждая мутация списка вносится одна в отдельную копию дерева, тесты крейта обязаны покраснеть.
-# Печатает итог каждой и незамеченные. Выход: 0 - замечены все, 1 - есть незамеченная, 2 - ошибка
-# прогона: без мутаций красно, мутация не наложилась или не собралась.
-# --check - только накладываются ли мутации на нынешний код: без копии и сборки.
+# Вносит мутации списка по одной в отдельную копию дерева: на каждой тесты крейта обязаны покраснеть.
+# Печатает итог каждой мутации и в конце незамеченные. Код выхода: 0 - замечены все, 1 - есть
+# незамеченная, 2 - ошибка прогона: тесты красны и без мутаций, мутация не наложилась или не
+# собралась.
+# С --check только проверяет, накладываются ли мутации на нынешний код: без копии и сборки.
 #
-# Список - любой файл mut/*.txt, тема - в первой строке `## ...`:
+# Список - любой файл mut/*.txt; его первая строка `## ...` называет тему:
 #   # имя мутации
-#   = причина            - эквивалентная: поведение то же, тесты обязаны остаться зелёными
-#   @ exec/mod.rs        - файл от src крейта; у мутации их может быть несколько
-#    строка              - (пробел) есть и до, и после
-#   -строка              - убрана
-#   +строка              - добавлена
-# Отступы при поиске не важны, место в файле обязано быть одно.
+#   = причина            - эквивалентная: поведение не меняется, тесты обязаны остаться зелёными
+#   @ exec/mod.rs        - файл, путь от src крейта; у мутации их может быть несколько
+#    строка              - (пробел) не меняется, нужна, чтобы найти место
+#   -строка              - убирается
+#   +строка              - добавляется
+# Отступы при поиске места не важны, но в файле оно обязано быть одно.
 #
-# MUT_DIR - копия (по умолчанию target/mut, её target остаётся между прогонами), MUT_CARGO - чем
-# звать cargo, MUT_WRAP - команда, через которую идут сборка и тесты каждой мутации,
-# MUT_TESTS - фильтры тестов через пробел (незамеченные ими - прогнать всеми),
-# MUT_TIMEOUT - предел прогона тестов с мутацией в секундах; по умолчанию - втрое дольше прогона без
-# мутаций, который идёт без предела.
+# Переменные окружения:
+#   MUT_DIR      - каталог копии, по умолчанию target/mut; её target остаётся между прогонами
+#   MUT_CARGO    - команда вместо cargo
+#   MUT_WRAP     - команда, через которую запускаются сборка и тесты каждой мутации
+#   MUT_TESTS    - фильтры тестов через пробел; незамеченные с ними мутации надо прогнать без них
+#   MUT_TIMEOUT  - предел прогона тестов с мутацией в секундах; по умолчанию втрое дольше прогона
+#                  без мутаций, у которого предела нет
 exec python3 - "$(dirname "$(readlink -f "$0")")" "$@" <<'PY'
 import os, re, shlex, subprocess, sys, time
 
-crate, args = sys.argv[1], sys.argv[2:]
-check = args[:1] == ['--check']
-if check:
-    args = args[1:]
-only = None
-if args[:1] == ['--only']:
-    only, args = args[1], args[2:]
-if not args:
+crate_directory, arguments = sys.argv[1], sys.argv[2:]
+check_only = arguments[:1] == ['--check']
+if check_only:
+    arguments = arguments[1:]
+name_filter = None
+if arguments[:1] == ['--only']:
+    name_filter, arguments = arguments[1], arguments[2:]
+if not arguments:
     sys.exit('mut.sh [--check] [--only <часть имени>] <список>...')
-root = os.path.dirname(os.path.dirname(crate))
-copy = os.environ.get('MUT_DIR', os.path.join(root, 'target', 'mut'))
-cargo = os.environ.get('MUT_CARGO', 'cargo')
-filters = os.environ.get('MUT_TESTS', '').split()
-limit = 0
-wrap = shlex.split(os.environ.get('MUT_WRAP', ''))
-env = dict(os.environ, PEPE_DIR=copy, RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
-src = os.path.join(crate if check else os.path.join(copy, os.path.relpath(crate, root)), 'src')
+repository = os.path.dirname(os.path.dirname(crate_directory))
+copy_directory = os.environ.get('MUT_DIR', os.path.join(repository, 'target', 'mut'))
+cargo_command = os.environ.get('MUT_CARGO', 'cargo')
+test_filters = os.environ.get('MUT_TESTS', '').split()
+timeout = 0
+wrapper = shlex.split(os.environ.get('MUT_WRAP', ''))
+environment = dict(os.environ, PEPE_DIR=copy_directory,
+                   RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
+copied_crate = os.path.join(copy_directory, os.path.relpath(crate_directory, repository))
+source_directory = os.path.join(crate_directory if check_only else copied_crate, 'src')
 
 
-def parse(path):
-    found = []
+def parse_list(path):
+    mutations = []
     for number, line in enumerate(open(path, encoding='utf-8').read().split('\n'), 1):
-        mark, rest = line[:1], line[1:]
+        sign, text = line[:1], line[1:]
         if line.startswith('##'):
             continue
-        if mark == '#':
-            found.append({'name': rest.strip(), 'same': None, 'edits': []})
-        elif mark == '=':
-            found[-1]['same'] = rest.strip()
-        elif mark == '@':
-            found[-1]['edits'].append((rest.strip(), []))
-        elif mark in ('-', '+') or line == ' ' or line.strip() and mark == ' ':
-            found[-1]['edits'][-1][1].append((mark, rest))
+        if sign == '#':
+            mutations.append({'name': text.strip(), 'equivalence': None, 'edits': []})
+        elif sign == '=':
+            mutations[-1]['equivalence'] = text.strip()
+        elif sign == '@':
+            mutations[-1]['edits'].append((text.strip(), []))
+        elif sign in ('-', '+') or line == ' ' or line.strip() and sign == ' ':
+            mutations[-1]['edits'][-1][1].append((sign, text))
         elif line.strip():
             sys.exit(f'{path}:{number}: не разобрано: {line}')
-    return found
+    return mutations
 
 
-def edited(edits):
-    """Тексты файлов до и после мутации; ValueError - место не одно."""
-    before, after = {}, {}
+def apply_edits(edits):
+    """Тексты файлов до и после мутации. ValueError - место мутации не нашлось или оно не одно."""
+    original_texts, mutated_texts = {}, {}
     for file, lines in edits:
-        path = os.path.join(src, file)
-        if path not in before:
+        path = os.path.join(source_directory, file)
+        if path not in original_texts:
             if not os.path.exists(path):
                 raise ValueError(f'{file}: файла нет')
-            before[path] = after[path] = open(path, encoding='utf-8').read()
-        rows = after[path].split('\n')
-        old = [row.strip() for mark, row in lines if mark != '+']
-        new = [row for mark, row in lines if mark != '-']
+            original_texts[path] = mutated_texts[path] = open(path, encoding='utf-8').read()
+        rows = mutated_texts[path].split('\n')
+        old_rows = [row.strip() for sign, row in lines if sign != '+']
+        new_rows = [row for sign, row in lines if sign != '-']
         stripped = [row.strip() for row in rows]
-        at = [i for i in range(len(rows)) if stripped[i:i + len(old)] == old]
-        if len(at) != 1 or not old:
-            raise ValueError(f'{file}: мест {len(at)}: {old[:1]}')
-        rows[at[0]:at[0] + len(old)] = new
-        after[path] = '\n'.join(rows)
-    return before, after
+        positions = [index for index in range(len(rows))
+                     if stripped[index:index + len(old_rows)] == old_rows]
+        if len(positions) != 1 or not old_rows:
+            raise ValueError(f'{file}: мест {len(positions)}: {old_rows[:1]}')
+        rows[positions[0]:positions[0] + len(old_rows)] = new_rows
+        mutated_texts[path] = '\n'.join(rows)
+    return original_texts, mutated_texts
 
 
-def write(texts):
+def write_texts(texts):
     for path, text in texts.items():
         open(path, 'w', encoding='utf-8').write(text)
 
 
-def tests():
-    """('ok' | 'red' | 'build', подробности); `spent` - сколько секунд шли тесты."""
-    global spent
-    build = subprocess.run(wrap + [cargo, 'test', '-p', 'pepe', '--lib', '--no-run'], cwd=copy,
-                           env=env, capture_output=True, text=True)
+def run_tests():
+    """Собирает копию и прогоняет тесты: ('ok' | 'red' | 'build', подробности).
+
+    `red` - есть упавшие, `build` - не собралось. Время тестов остаётся в `test_seconds`."""
+    global test_seconds
+    build = subprocess.run(wrapper + [cargo_command, 'test', '-p', 'pepe', '--lib', '--no-run'],
+                           cwd=copy_directory, env=environment, capture_output=True, text=True)
     binary = re.search(r'Executable .*\((.*)\)', build.stderr)
     if build.returncode or not binary:
         return 'build', '; '.join(re.findall(r'^error.*', build.stderr, re.M)[:3]) or build.stderr[-300:]
     start = time.monotonic()
-    run = subprocess.run(wrap + ['timeout', '-k', '10', str(limit), 'nice', '-n', '19',
-                                 os.path.join(copy, binary[1]), *filters], cwd=copy,
-                         env=env, capture_output=True, text=True)
-    spent = time.monotonic() - start
+    run = subprocess.run(wrapper + ['timeout', '-k', '10', str(timeout), 'nice', '-n', '19',
+                                 os.path.join(copy_directory, binary[1]), *test_filters], cwd=copy_directory,
+                         env=environment, capture_output=True, text=True)
+    test_seconds = time.monotonic() - start
     if run.returncode in (124, 137):
         return 'red', 'зависание'
-    red = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)
+    failed_tests = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)
     if run.returncode == 0:
         return 'ok', ''
-    return 'red', f'{len(red)}: ' + ', '.join(red[:3]) if red else f'выход {run.returncode}'
+    if failed_tests:
+        return 'red', f'{len(failed_tests)}: ' + ', '.join(failed_tests[:3])
+    return 'red', f'выход {run.returncode}'
 
 
-if not check:
-    os.makedirs(copy, exist_ok=True)
-    # Время файлов - своё: с прежним временем cargo счёл бы свежей сборку с последней мутацией.
+if not check_only:
+    os.makedirs(copy_directory, exist_ok=True)
+    # Времена файлов не копируются: по прежнему времени cargo счёл бы свежей сборку с последней
+    # мутацией.
     subprocess.run(['rsync', '-a', '--no-times', '--checksum', '--delete', '--exclude', '/target', '--exclude', '/.git',
-                    root + '/', copy + '/'], check=True)
-    state, what = tests()
-    if state != 'ok':
-        sys.exit(print('без мутаций:', state, what) or 2)
-    limit = int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * spent))
-total, missed, same, broken = 0, [], [], []
-for path in args:
-    for it in parse(path):
-        if only and only not in it['name']:
+                    repository + '/', copy_directory + '/'], check=True)
+    outcome, details = run_tests()
+    if outcome != 'ok':
+        sys.exit(print('без мутаций:', outcome, details) or 2)
+    timeout = int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * test_seconds))
+total, unnoticed, equivalent, broken = 0, [], [], []
+for path in arguments:
+    for mutation in parse_list(path):
+        if name_filter and name_filter not in mutation['name']:
             continue
         total += 1
         try:
-            before, after = edited(it['edits'])
+            original_texts, mutated_texts = apply_edits(mutation['edits'])
         except ValueError as error:
-            broken.append(it['name'])
-            print(f"{it['name']} | НЕ НАЛОЖИЛАСЬ: {error}", flush=True)
+            broken.append(mutation['name'])
+            print(f"{mutation['name']} | НЕ НАЛОЖИЛАСЬ: {error}", flush=True)
             continue
-        if check:
+        if check_only:
             continue
         try:
-            write(after)
-            state, what = tests()
+            write_texts(mutated_texts)
+            outcome, details = run_tests()
         finally:
-            write(before)
-        if state == 'build':
-            broken.append(it['name'])
-            verdict = 'НЕ СОБРАЛАСЬ: ' + what
-        elif state == 'red':
-            verdict = what
-            if it['same']:
-                broken.append(it['name'])
-                verdict = 'НЕ ЭКВИВАЛЕНТНА: ' + what
-        elif it['same']:
-            same.append(it['name'])
-            verdict = 'эквивалентна: ' + it['same']
+            write_texts(original_texts)
+        if outcome == 'build':
+            broken.append(mutation['name'])
+            verdict = 'НЕ СОБРАЛАСЬ: ' + details
+        elif outcome == 'red':
+            verdict = details
+            if mutation['equivalence']:
+                broken.append(mutation['name'])
+                verdict = 'НЕ ЭКВИВАЛЕНТНА: ' + details
+        elif mutation['equivalence']:
+            equivalent.append(mutation['name'])
+            verdict = 'эквивалентна: ' + mutation['equivalence']
         else:
-            missed.append(it['name'])
+            unnoticed.append(mutation['name'])
             verdict = 'НЕ ЗАМЕЧЕНА'
-        print(f"{it['name']} | {verdict}", flush=True)
-if check:
+        print(f"{mutation['name']} | {verdict}", flush=True)
+if check_only:
     print(f'мутаций {total}, не накладываются {len(broken)}')
     sys.exit(2 if broken else 0)
-print(f'внесено {total}, замечено {total - len(missed) - len(same) - len(broken)}, '
-      f'эквивалентных {len(same)}, незамеченных {len(missed)}, ошибок {len(broken)}')
-for name in missed:
+print(f'внесено {total}, замечено {total - len(unnoticed) - len(equivalent) - len(broken)}, '
+      f'эквивалентных {len(equivalent)}, незамеченных {len(unnoticed)}, ошибок {len(broken)}')
+for name in unnoticed:
     print('незамечена:', name)
-sys.exit(2 if broken else 1 if missed else 0)
+sys.exit(2 if broken else 1 if unnoticed else 0)
 PY
