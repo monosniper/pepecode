@@ -63,11 +63,26 @@ pub fn graphemes(text: &str, cell: usize) -> impl Iterator<Item = Grapheme<'_>> 
 
 /// Ячейка за текстом `text`, начатым в ячейке `cell`.
 pub fn advance(text: &str, cell: usize) -> usize {
-    if text.is_ascii() && !text.contains('\t') {
-        return cell + text.len();
+    if let Some(count) = count_single_cells(text) {
+        return cell + count;
     }
 
     graphemes(text, cell).last().map_or(cell, |sign| sign.end)
+}
+
+/// Число символов текста `text`, если каждый из них заведомо отдельная графема в одну ячейку:
+/// ASCII без табов или печатный ASCII вместе с буквами U+0400-U+047F.
+fn count_single_cells(text: &str) -> Option<usize> {
+    if text.is_ascii() {
+        return (!text.contains('\t')).then_some(text.len());
+    }
+    // Буквы U+0400-U+047F - ровно те символы UTF-8, что начинаются с байта D0 или D1. Проверка по
+    // байтам без ветвлений векторизуется, а по символам - нет.
+    let is_continuation = |byte: u8| byte & 0xc0 == 0x80;
+    let is_allowed = |byte: u8| matches!(byte, b' '..=b'~' | 0xd0 | 0xd1) || is_continuation(byte);
+    let all_allowed = (text.bytes()).fold(true, |all, byte| all & is_allowed(byte));
+
+    all_allowed.then(|| text.bytes().filter(|&byte| !is_continuation(byte)).count())
 }
 
 /// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
@@ -80,9 +95,9 @@ pub fn column_at_cell<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) ->
         if at.1 >= cell {
             break;
         }
-        // Кусок из ASCII без табов проходится счётом байтов, без шага по графемам.
-        if chunk.is_ascii() && !chunk.contains('\t') {
-            let step = chunk.len().min(cell - at.1);
+        // Место в длинной строке ищется на каждый её показ, а разбор на графемы на порядок дольше.
+        if let Some(count) = count_single_cells(chunk) {
+            let step = count.min(cell - at.1);
             at = (at.0 + step, at.1 + step);
             continue;
         }
@@ -160,6 +175,33 @@ mod tests {
         assert_eq!(column_at_cell(["a", "漢b"].into_iter(), 1), (1, 1));
         assert_eq!(column_at_cell(["e\u{301}x"].into_iter(), 1), (2, 1));
         assert_eq!(column_at_cell(["ab"].into_iter(), 9), (2, 2));
+    }
+
+    #[test]
+    fn counted_text_has_the_cells_of_its_graphemes() {
+        for text in [
+            "let x; // Ёж",
+            "е\u{301}ж",
+            "漢 да",
+            "й\tй",
+            "а\u{0}б",
+            "№ «а»",
+        ] {
+            let last = graphemes(text, 0).last().unwrap();
+            assert_eq!(advance(text, 0), last.end, "{text:?}");
+            let found = column_at_cell([text].into_iter(), usize::MAX);
+            assert_eq!(found, (last.next(), last.end), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn cyrillic_letters_are_counted_as_single_cells() {
+        for letter in '\u{400}'..='\u{47f}' {
+            let text = format!("{letter}x{letter}");
+            assert_eq!(count_single_cells(&text), Some(3), "{letter:?}");
+            assert_eq!(graphemes(&text, 0).last().unwrap().end, 3, "{letter:?}");
+        }
+        assert_eq!(count_single_cells("а\u{483}"), None);
     }
 
     #[test]
