@@ -82,8 +82,8 @@
 
 # window_loop.3c.20 окно с фокусом тексты на диске не проверяет
 @ disk/mod.rs
--                if focused && !was {
-+                if focused && was {
+-                if focused && !was_focused {
++                if focused && was_focused {
 
 # window_loop.3c.21 правки пропавшего окна не записаны в аварийную копию
 @ exec/mod.rs

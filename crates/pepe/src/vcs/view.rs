@@ -8,11 +8,11 @@ use crate::{
     files::view::{FileDecorations, FileDecorationsView},
 };
 
-/// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
+/// Подпись кнопки ветки в заголовке: текущая ветка, а в окне просмотра - его название.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BranchLabelView {
     pub branch: String,
-    /// Окно просмотра: ветку не сменить.
+    /// Это окно просмотра: ветку в нём не сменить.
     pub review: bool,
 }
 
@@ -24,27 +24,27 @@ impl ViewType for BranchLabel {
     type Value = BranchLabelView;
 }
 
-/// Чем красить имена файлов; `None` - красить некому.
+/// Корень проекта, состояния его файлов и красить ли папки; `None`, если состояний нет.
 pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
-    let painted = views
+    let decorations = views
         .ids::<FileDecorations>()
         .filter_map(|id| views.read::<FileDecorations>(id));
-    let (root, statuses) = painted
-        .filter_map(|paint| match paint {
+    let (root, statuses) = decorations
+        .filter_map(|decorations| match decorations {
             FileDecorationsView::Git { root, statuses } => Some((root, statuses)),
             FileDecorationsView::Problems(_) => None,
         })
         .next()?;
 
-    let folders = views
+    let colors_folders = views
         .read::<ChangedFoldersSetting>(&())
         .copied()
         .unwrap_or(true);
 
-    Some((root.as_path(), &**statuses, folders))
+    Some((root.as_path(), &**statuses, colors_folders))
 }
 
-/// Колонка авторов строк у показанного текста: её ширина при масштабе 1.
+/// Ширина колонки авторов строк у показанного текста, при масштабе 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlameColumnView {
     pub width: f32,
@@ -58,12 +58,13 @@ impl ViewType for BlameColumn {
     type Value = BlameColumnView;
 }
 
-/// Ширина колонки в пикселях в панели шириной `room`: не больше её половины.
-pub fn blame_column_width(authors: BlameColumnView, ui: f32, room: usize) -> usize {
-    ((authors.width * ui) as usize).min(room / 2)
+/// Ширина колонки в пикселях: не больше половины ширины панели `pane_width`.
+pub fn blame_column_width(column: BlameColumnView, ui: f32, pane_width: usize) -> usize {
+    ((column.width * ui) as usize).min(pane_width / 2)
 }
 
-/// Идущий шаг подготовки окна просмотра (`branch_review::STEPS`); нет - она не идёт.
+/// Номер идущего шага подготовки окна просмотра (`branch_review::STEPS`); вида нет - подготовка не
+/// идёт.
 pub struct ReviewStep;
 
 impl ViewType for ReviewStep {

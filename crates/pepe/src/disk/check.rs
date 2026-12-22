@@ -1,4 +1,4 @@
-//! Проверка открытых файлов на диске, слежка за изменениями и чтение сменившегося.
+//! Сверка открытых файлов с диском, слежка за каталогами и чтение изменённых снаружи файлов.
 
 use super::msg::{DiskEvent, DiskMsg, DiskState};
 use super::{
@@ -27,16 +27,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Читает файл и сравнивает с `contents`.
+/// Читает файл и сравнивает его с содержимым, которое писали мы: `contents`.
 pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent]) -> DiskState {
     let stamp = match system.stamp(path) {
         Ok(Some(stamp)) => stamp,
         Ok(None) => return DiskState::Gone,
         Err(_) => return DiskState::Unknown,
     };
-    let wanted = contents.first().map(|it| it.snapshot.encoding());
-    let (buffer, stamp) = match system.read(path, wanted) {
-        Ok(read) => read,
+    let encoding = contents.first().map(|it| it.snapshot.encoding());
+    let (buffer, stamp) = match system.read(path, encoding) {
+        Ok(content) => content,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return DiskState::Gone,
         Err(error) => {
             let error = Some(error.to_string());
@@ -44,8 +44,8 @@ pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent
             return DiskState::Unreadable { stamp, error };
         }
     };
-    let mut ours = contents.iter();
-    match ours.find(|it| buffer.same_as(&it.snapshot)) {
+    let mut candidates = contents.iter();
+    match candidates.find(|it| buffer.same_as(&it.snapshot)) {
         Some(SavedContent { snapshot, state }) => DiskState::OurContent {
             revision: snapshot.revision(),
             state: *state,
@@ -56,25 +56,25 @@ pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent
 }
 
 impl Disk {
-    /// Нынешний текст и последнее записанное файла.
+    /// Содержимое, которое считается нашим: нынешний текст и последнее, что записали в файл.
     fn contents(&self, path: &PathBuf, text: &TextView) -> Vec<SavedContent> {
-        let now = SavedContent {
+        let current = SavedContent {
             snapshot: text.snapshot.clone(),
             state: text.state,
         };
-        let own = self
+        let last_written = self
             .last_writes
             .get(path)
-            .and_then(|own| own.content.clone());
+            .and_then(|last_write| last_write.content.clone());
 
-        [now]
+        [current]
             .into_iter()
-            .chain(own.filter(same_history(text)))
+            .chain(last_written.filter(same_history(text)))
             .collect()
     }
 
-    /// Проверяет открытый файл на диске; пишущийся проверит конец записи. Файл, который с этой
-    /// отметкой не прочесть, снова не читается.
+    /// Сверяет открытый файл с диском. Файл, который сейчас пишется, сверится после записи. Если с
+    /// этой отметкой файл уже не удалось прочесть, он не читается снова.
     pub(super) fn check(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
             return;
@@ -82,13 +82,13 @@ impl Disk {
         if self.pending_writes.get(path).is_some() || self.active_transcripts.contains(path) {
             return;
         }
-        let (known, unread) = (text.disk, self.unreadable.get(path).copied());
+        let (known_stamp, unreadable_stamp) = (text.disk, self.unreadable.get(path).copied());
         let (contents, revision) = (self.contents(path, text), text.revision());
         let (path, file) = (path.clone(), path.clone());
         let slot = RequestSlot::for_file(CHECK, &path);
         let query = Query::new(WorkQueue::Reads, move |system| match system.stamp(&file) {
-            Ok(stamp) if stamp == known => DiskState::Same(stamp),
-            Ok(Some(stamp)) if Some(stamp) == unread => {
+            Ok(stamp) if stamp == known_stamp => DiskState::Same(stamp),
+            Ok(Some(stamp)) if Some(stamp) == unreadable_stamp => {
                 DiskState::Unreadable { stamp, error: None }
             }
             _ => compare(system, &file, &contents),
@@ -100,23 +100,24 @@ impl Disk {
         });
     }
 
-    /// Пути сменились: об изменённых снаружи - событие; проверка открытых.
+    /// Слежка сообщила об изменениях: событие получают только те, что сделаны не нами, а сверяются
+    /// все открытые файлы из списка.
     pub(super) fn handle_changes(&mut self, mut changes: Vec<FileChange>, cx: &mut Cx<Self>) {
-        let transient = |name: &std::ffi::OsStr| {
+        let is_transient = |name: &std::ffi::OsStr| {
             is_temporary(name) || name.as_encoded_bytes().starts_with(COPY_PREFIX.as_bytes())
         };
-        changes.retain(|it| !it.path.file_name().is_some_and(transient));
+        changes.retain(|it| !it.path.file_name().is_some_and(is_transient));
         let now = cx.now;
-        let recent = |own: &LastWrite| now - own.at < OWN_CHANGE_PERIOD;
+        let is_recent = |last_write: &LastWrite| now - last_write.at < OWN_CHANGE_PERIOD;
         self.last_writes
-            .retain(|_, own| recent(own) || own.content.is_some());
-        let foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(recent);
-        let foreign: Vec<&FileChange> = changes.iter().filter(foreign).collect();
+            .retain(|_, last_write| is_recent(last_write) || last_write.content.is_some());
+        let is_foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(is_recent);
+        let foreign: Vec<&FileChange> = changes.iter().filter(is_foreign).collect();
         if !foreign.is_empty() {
-            let moved = foreign.iter().filter(|it| it.existence_changed);
+            let existence_changed = foreign.iter().filter(|it| it.existence_changed);
             cx.emit(DiskEvent::Changed {
                 paths: foreign.iter().map(|it| it.path.clone()).collect(),
-                moved: moved.map(|it| it.path.clone()).collect(),
+                moved: existence_changed.map(|it| it.path.clone()).collect(),
                 all: false,
             });
         }
@@ -125,8 +126,8 @@ impl Disk {
         }
     }
 
-    /// Слежка - за каждым каталогом, чьё содержимое показано или открыто. Прежние не
-    /// перезапускаются: сказанное ими и ещё не услышанное не теряется.
+    /// Следит за каждым каталогом, чьё содержимое показано или открыто. Слежка, которая ещё нужна,
+    /// не перезапускается: иначе потерялись бы её ещё не разобранные события.
     pub(super) fn update_watches(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&());
         let folders = cx.read::<ExpandedFolders>(&()).into_iter().flatten();
@@ -135,17 +136,18 @@ impl Disk {
         let dirs = dirs
             .chain(parents)
             .filter(|dir| !dir.as_os_str().is_empty());
-        let wanted: BTreeSet<&Path> = dirs.collect();
-        self.folder_watches.retain(|dir, _| wanted.contains(&**dir));
-        for dir in wanted {
+        let watched_dirs: BTreeSet<&Path> = dirs.collect();
+        self.folder_watches
+            .retain(|dir, _| watched_dirs.contains(&**dir));
+        for dir in watched_dirs {
             if !self.folder_watches.contains_key(dir) {
-                let sub = cx.subscribe(FolderWatch(dir.to_owned()), DiskMsg::WatchEvent);
-                self.folder_watches.insert(dir.to_owned(), sub);
+                let subscription = cx.subscribe(FolderWatch(dir.to_owned()), DiskMsg::WatchEvent);
+                self.folder_watches.insert(dir.to_owned(), subscription);
             }
         }
     }
 
-    /// Сменилось что угодно: об этом - событие; проверка всех открытых.
+    /// Могло измениться что угодно: сообщает об этом событием и сверяет все открытые файлы.
     pub(super) fn check_everything(&mut self, cx: &mut Cx<Self>) {
         cx.emit(DiskEvent::Changed {
             paths: Vec::new(),
@@ -161,13 +163,13 @@ impl Disk {
         }
     }
 
-    /// Итог проверки - против нынешней отметки текста, а не той, с которой проверяли. Не узнать,
-    /// есть ли файл, - всё остаётся как есть.
-    pub(super) fn checked(
+    /// Сверка кончилась. Её итог сравнивается с нынешней отметкой текста: она могла смениться, пока
+    /// шла сверка. Если неизвестно, есть ли файл, ничего не меняется.
+    pub(super) fn state_checked(
         &mut self,
         path: PathBuf,
         revision: u64,
-        check: DiskState,
+        disk_state: DiskState,
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(&path) else {
@@ -176,7 +178,7 @@ impl Disk {
         if self.pending_writes.get(&path).is_some() {
             return;
         }
-        let views = match &check {
+        let disk_stamp = match &disk_state {
             DiskState::Unknown => return,
             DiskState::Same(stamp) => *stamp,
             DiskState::Gone => None,
@@ -184,36 +186,38 @@ impl Disk {
             | DiskState::ForeignContent { stamp, .. }
             | DiskState::Unreadable { stamp, .. } => Some(*stamp),
         };
-        // Вопрос о файле только для чтения - о том файле, которому отказала запись: сменился
-        // файл - вопрос о нём заново.
-        let read_only =
-            |asked: &DiskConflict| matches!(asked.cause, ConflictCause::ReadOnly { .. });
-        if let Some(asked) = self.conflicts.get(&path).filter(|it| read_only(it)) {
-            if asked.disk_stamp == views {
+        // Вопрос о файле только для чтения относится к тому файлу, который не дал себя записать.
+        // Если файл с тех пор сменился, вопрос задаётся заново.
+        let is_read_only =
+            |conflict: &DiskConflict| matches!(conflict.cause, ConflictCause::ReadOnly { .. });
+        if let Some(conflict) = self.conflicts.get(&path).filter(|it| is_read_only(it)) {
+            if conflict.disk_stamp == disk_stamp {
                 return;
             }
             self.conflicts.remove(&path, cx);
         }
-        if views == text.disk {
+        if disk_stamp == text.disk {
             self.conflicts.remove(&path, cx);
             return;
         }
-        if let Some(asked) = self.conflicts.get_mut(&path, cx) {
-            asked.disk_stamp = views;
+        if let Some(conflict) = self.conflicts.get_mut(&path, cx) {
+            conflict.disk_stamp = disk_stamp;
         }
-        match check {
-            // Текст с тех пор взял другую отметку.
+        match disk_state {
+            // Пока шла сверка, текст запомнил другую отметку.
             DiskState::Same(_) => self.check(&path, cx),
             DiskState::Unknown => {}
-            DiskState::Gone => self.open_conflict(path, views, cx),
-            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, views, cx),
+            DiskState::Gone => self.open_conflict(path, disk_stamp, cx),
+            DiskState::ForeignContent { .. } if text.dirty => {
+                self.open_conflict(path, disk_stamp, cx)
+            }
             DiskState::OurContent { .. } | DiskState::ForeignContent { .. } => {
-                self.apply_disk_state(path, revision, check, cx)
+                self.apply_disk_state(path, revision, disk_state, cx)
             }
             DiskState::Unreadable { stamp, error } => {
                 self.unreadable.insert(path.clone(), stamp);
                 if text.dirty {
-                    return self.open_conflict(path, views, cx);
+                    return self.open_conflict(path, disk_stamp, cx);
                 }
                 self.conflicts.remove(&path, cx);
                 if let Some(error) = error {
@@ -224,12 +228,19 @@ impl Disk {
         }
     }
 
-    /// Прочитанное - тексту; о другом тексте - проверка заново, как и о том, чего не прочесть.
-    fn apply_disk_state(&mut self, path: PathBuf, asked: u64, check: DiskState, cx: &mut Cx<Self>) {
+    /// Передаёт тексту прочитанное с диска. Если сверяли другую ревизию текста или файл не
+    /// прочесть, сверяет заново.
+    fn apply_disk_state(
+        &mut self,
+        path: PathBuf,
+        checked_revision: u64,
+        disk_state: DiskState,
+        cx: &mut Cx<Self>,
+    ) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        match check {
+        match disk_state {
             DiskState::OurContent {
                 revision,
                 state,
@@ -240,18 +251,18 @@ impl Disk {
                 state,
                 stamp: Some(stamp),
             }),
-            // Текст остаётся: в файле больше не текст.
+            // Файл перестал быть текстовым: вкладка остаётся с прежним текстом.
             DiskState::ForeignContent { buffer, stamp }
                 if text.supported && !buffer.is_supported() =>
             {
-                let said = Phrase::NoLongerText(&path.display()).to_string();
+                let message = Phrase::NoLongerText(&path.display()).to_string();
                 self.unreadable.insert(path, stamp);
-                cx.send(StatusMsg::Show(said));
+                cx.send(StatusMsg::Show(message));
             }
-            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked => {
+            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision => {
                 cx.send(TextsMsg::Reload {
                     path,
-                    revision: asked,
+                    revision: checked_revision,
                     buffer,
                     stamp: Some(stamp),
                 });
@@ -260,32 +271,32 @@ impl Disk {
         }
     }
 
-    /// Вопрос о файле есть.
-    fn open_conflict(&mut self, path: PathBuf, views: Option<FileStamp>, cx: &mut Cx<Self>) {
+    /// Задаёт вопрос о файле, если он ещё не задан.
+    fn open_conflict(&mut self, path: PathBuf, disk_stamp: Option<FileStamp>, cx: &mut Cx<Self>) {
         if self.conflicts.get(&path).is_none() {
-            let question = DiskConflict {
+            let conflict = DiskConflict {
                 cause: ConflictCause::ForeignChange,
-                disk_stamp: views,
+                disk_stamp,
                 reload_revision: None,
             };
-            self.conflicts.insert(path, question, cx);
+            self.conflicts.insert(path, conflict, cx);
         }
     }
 
-    /// Читает файл, чтобы заменить им текст; вопрос о файле остаётся, пока текст не взял
-    /// прочитанное, а чтение одно.
+    /// Читает файл, чтобы заменить им текст. Второе чтение не начинается, пока идёт первое. Вопрос
+    /// о файле остаётся, пока текст не возьмёт прочитанное.
     pub(super) fn reload_from_disk(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let (contents, revision) = (self.contents(&path, text), text.revision());
-        let Some(asked) = self.conflicts.get_mut(&path, cx) else {
+        let Some(conflict) = self.conflicts.get_mut(&path, cx) else {
             return;
         };
-        if asked.reload_revision.is_some() {
+        if conflict.reload_revision.is_some() {
             return;
         }
-        asked.reload_revision = Some(revision);
+        conflict.reload_revision = Some(revision);
         let file = path.clone();
         let slot = RequestSlot::for_file(RELOAD, &path);
         let query = Query::new(WorkQueue::Reads, move |system| {
@@ -298,39 +309,39 @@ impl Disk {
         });
     }
 
-    /// Чтение вместо текста кончилось, чем бы ни кончилось.
-    pub(super) fn reloaded(
+    /// Чтение, начатое в `reload_from_disk`, кончилось.
+    pub(super) fn file_reloaded(
         &mut self,
         path: PathBuf,
         revision: u64,
         answer: Answer<DiskState>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(asked) = self.conflicts.get_mut(&path, cx) else {
+        let Some(conflict) = self.conflicts.get_mut(&path, cx) else {
             return;
         };
-        if asked.reload_revision.take() != Some(revision)
+        if conflict.reload_revision.take() != Some(revision)
             || self.pending_writes.get(&path).is_some()
         {
             return;
         }
-        let Answer::Fresh(check) = answer else {
+        let Answer::Fresh(disk_state) = answer else {
             return cx.send(StatusMsg::Fail(NOTICE.into()));
         };
         if let DiskState::Unreadable {
             error: Some(error), ..
-        } = &check
+        } = &disk_state
         {
             cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
         }
-        self.apply_disk_state(path, revision, check, cx);
+        self.apply_disk_state(path, revision, disk_state, cx);
     }
 
-    /// Прочитанного вместо текста никто не ждёт.
+    /// Забывает о чтениях, начатых в `reload_from_disk`: их итог уже никто не ждёт.
     pub(super) fn forget_reloads(&mut self, cx: &mut Cx<Self>) {
         for path in self.conflicts.ids() {
-            if let Some(asked) = self.conflicts.get_mut(&path, cx) {
-                asked.reload_revision = None;
+            if let Some(conflict) = self.conflicts.get_mut(&path, cx) {
+                conflict.reload_revision = None;
             }
         }
     }

@@ -1,4 +1,5 @@
-//! Список изменённых файлов окна просмотра в панели файлов, сегмент "Изменения".
+//! Список изменённых файлов окна просмотра: занимает панель файлов вместо дерева, открывается её
+//! сегментом "Изменения".
 
 use std::{path::PathBuf, time::Instant};
 
@@ -24,7 +25,7 @@ use crate::{
     widget::list::{List, Rows},
 };
 
-const ACTS: &[KeyAction] = &[
+const ACTIONS: &[KeyAction] = &[
     KeyAction::ListUp,
     KeyAction::ListDown,
     KeyAction::ListPageUp,
@@ -36,7 +37,7 @@ const ACTS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-/// Изменённые от ревизии просмотра файлы: подпись строки и путь.
+/// Файлы, изменённые от ревизии просмотра: подпись строки и путь.
 pub(super) struct Changes {
     pub(super) rows: Vec<(String, PathBuf)>,
     list: List,
@@ -60,14 +61,13 @@ impl ComputeView<Area> for Changes {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            actions: ACTS,
+            actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-/// Строк списка видно сразу.
-fn page(views: &ViewReader) -> usize {
+fn page_rows(views: &ViewReader) -> usize {
     let height = views
         .place(&panel_list_area(ComponentId::Vcs))
         .map_or(0.0, |it| it.1.rect.height);
@@ -78,7 +78,8 @@ fn page(views: &ViewReader) -> usize {
 }
 
 impl Vcs {
-    /// Файлы просмотра встали списком в панель; файлов нет - так и сказано.
+    /// Показывает изменённые файлы списком в панели, а если их нет - сообщает об этом в строке
+    /// статуса.
     pub(super) fn list_changes(&mut self, rows: Vec<(String, PathBuf)>, cx: &mut Cx<Self>) {
         if rows.is_empty() {
             self.changes.remove(&(), cx);
@@ -96,17 +97,17 @@ impl Vcs {
 
         Rows::Even {
             count,
-            page: page(views),
+            page: page_rows(views),
         }
     }
 
-    /// Выбранный файл открыт (`aside` - в соседней панели).
+    /// Открывает выбранный файл; `aside` - в соседней панели.
     fn open_change(&mut self, aside: bool, cx: &mut Cx<Self>) {
         let changes = self.changes.get(&());
         let Some((_, path)) = changes.and_then(|it| it.rows.get(it.list.selected())) else {
             return;
         };
-        let how = OpenParams {
+        let params = OpenParams {
             in_other_pane: aside,
             show: true,
             cause: JumpCause::Jump,
@@ -116,21 +117,21 @@ impl Vcs {
         cx.send(TextsMsg::Open {
             path,
             at: None,
-            how,
+            how: params,
         });
     }
 
-    fn change_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
+    fn change_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let (rows, now) = (self.rows(&cx.views()), cx.now);
-        match act {
+        match action {
             KeyAction::CommonCancel => _ = self.changes.remove(&(), cx),
             KeyAction::ListAccept | KeyAction::ListOpenAside => {
-                self.open_change(act == KeyAction::ListOpenAside, cx)
+                self.open_change(action == KeyAction::ListOpenAside, cx)
             }
             _ => {
-                let to =
-                    (self.changes.get(&())).and_then(|it| it.list.step(act, rows, true, |_| false));
-                if let Some(row) = to
+                let target =
+                    (self.changes.get(&())).and_then(|it| it.list.step(action, rows, true, |_| false));
+                if let Some(row) = target
                     && let Some(changes) = self.changes.get_mut(&(), cx)
                 {
                     changes.list.select(row, rows, now);
@@ -141,29 +142,32 @@ impl Vcs {
 
     fn change_row(&self, at: Point, now: Instant, views: &ViewReader) -> Option<usize> {
         let changes = self.changes.get(&())?;
-        let place = views.place(&panel_list_area(ComponentId::Vcs))?.1.rect;
-        let size = (row_height(views.style().scale.ui), place.height as usize);
+        let list_rect = views.place(&panel_list_area(ComponentId::Vcs))?.1.rect;
+        let sizes = (
+            row_height(views.style().scale.ui),
+            list_rect.height as usize,
+        );
 
         changes
             .list
-            .row_at(at.y - place.y, size, changes.rows.len(), now)
+            .row_at(at.y - list_rect.y, sizes, changes.rows.len(), now)
     }
 
     pub(super) fn change_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Action(act, _) => self.change_act(act, cx),
+            Input::Action(action, _) => self.change_action(action, cx),
             Input::Pointer {
                 button: Button::Left,
                 spot: HitSpot::Row(row),
                 ..
             } => {
-                let shift = cx
+                let aside = cx
                     .views()
                     .are_modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
                 if let Some(changes) = self.changes.get_mut(&(), cx) {
                     changes.list.select_without_scroll(row);
                 }
-                self.open_change(shift, cx);
+                self.open_change(aside, cx);
             }
             Input::Wheel { delta, phase, .. } => self.change_wheel((delta, phase), cx),
             _ => {}
@@ -182,7 +186,7 @@ impl Vcs {
         }
     }
 
-    pub(super) fn change_under(&self, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
+    pub(super) fn change_hit_test(&self, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
         match self.change_row(at, now, views) {
             Some(row) => HitInfo {
                 spot: HitSpot::Row(row),
@@ -219,14 +223,14 @@ impl Vcs {
             style,
             fonts: views.fonts(),
         };
-        let area = place.rect.area();
+        let list_area = place.rect.area();
         let top = changes.list.drawn_top(now);
-        painter.part(area, |painter| {
-            painter.files_list(area, rows, (changes.list.selected(), hovered), top)
+        painter.part(list_area, |painter| {
+            painter.files_list(list_area, rows, (changes.list.selected(), hovered), top)
         });
     }
 
-    pub(super) fn change_due(&self, now: Instant) -> Option<Instant> {
+    pub(super) fn change_deadline(&self, now: Instant) -> Option<Instant> {
         self.changes.get(&())?.list.animation_end(now)
     }
 }

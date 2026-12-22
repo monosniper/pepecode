@@ -8,12 +8,12 @@
 @ files/choose.rs
      pub(super) fn tree_for_selection(&mut self, cx: &mut Cx<Self>) -> Option<&mut TreeState> {
          self.pending_selection.clear();
-+if let Some(shelf) = self.tree.get_mut(&(), cx) { shelf.revealed_path = None; }
++if let Some(tree_state) = self.tree.get_mut(&(), cx) { tree_state.revealed_path = None; }
 
 # files.8.03 показанный путь не исчезает с уходом фокуса
 @ files/mod.rs
--            if !keys {
--                shelf.revealed_path = None;
+-            if !has_focus {
+-                tree_state.revealed_path = None;
 -            }
 
 # files.8.04 Esc не прокручивает к выбранной
@@ -24,13 +24,13 @@
 
 # files.8.05 в корзину - и файл с правками
 @ file_ops/mod.rs
-     fn ask_trash(&mut self, path: PathBuf, dir: bool, cx: &mut Cx<Self>) {
+     fn ask_trash(&mut self, path: PathBuf, is_dir: bool, cx: &mut Cx<Self>) {
 -        if has_unsaved_edits(&path, cx) {
 +        if false {
 
 # files.8.06 перенос поверх правленого
 @ file_ops/mod.rs
-         if let Some(job) = replaced
+         if let Some(job) = replacing_jobs
              .into_iter()
 -            .find(|job| has_unsaved_edits(&job.to, cx))
 +            .find(|_| false)
@@ -38,8 +38,8 @@
 
 # files.8.08 выбор встаёт на копию, которой в дереве ещё нет
 @ files/mod.rs
--                    self.pending_selection = chosen;
-+                    if let Some(shelf) = self.tree.get_mut(&(), cx) { shelf.tree.choose_all(chosen); }
+-                    self.pending_selection = paths_to_select;
++                    if let Some(tree_state) = self.tree.get_mut(&(), cx) { tree_state.tree.choose_all(paths_to_select); }
 
 # files.8.09 ждущий выбор перебивает выбор пользователя
 @ files/choose.rs
@@ -58,11 +58,13 @@
 
 # files.8.12 слежка за закрытым остаётся
 @ disk/check.rs
--        self.folder_watches.retain(|dir, _| wanted.contains(&**dir));
+-        self.folder_watches
+-            .retain(|dir, _| watched_dirs.contains(&**dir));
 
 # files.8.13 каждая смена каталогов заводит все слежки заново
 @ disk/check.rs
--        self.folder_watches.retain(|dir, _| wanted.contains(&**dir));
+-        self.folder_watches
+-            .retain(|dir, _| watched_dirs.contains(&**dir));
 +        self.folder_watches.clear();
 
 # files.8.14 правленый текст замещён переехавшим
@@ -71,8 +73,8 @@
 
 # files.8.15 в корзину закрываются и правленые
 @ file_ops/mod.rs
--                    open.starts_with(&path) && cx.read::<Text>(open).is_some_and(|it| !it.dirty)
-+                    open.starts_with(&path) 
+-                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.dirty)
++                    file.starts_with(&path) 
 @ file_ops/mod.rs
 -                    cx.send(TextsMsg::Close { paths });
 +                    cx.send(TextsMsg::CloseDiscarding { paths });
@@ -100,8 +102,8 @@
 
 # files.8.21 отказ переноса - не под тем полем
 @ file_ops/field.rs
-         let same = |name: &NameFieldState| Some(name.number) == number;
--        if !self.name_field.get(&()).is_some_and(same) {
+         let is_same = |name_field: &NameFieldState| Some(name_field.number) == number;
+-        if !self.name_field.get(&()).is_some_and(is_same) {
 +        if !self.name_field.get(&()).is_some_and(|name| same(name) || number.is_some()) {
 
 # files.8.22 вырезанное после вставки не забыто
@@ -117,13 +119,13 @@
 
 # files.8.24 правка не снимает отказ под полем
 @ file_ops/field.rs
-             && edit(&mut name.field) == FieldOutcome::Edited
+             && edit(&mut name_field.field) == FieldOutcome::Edited
          {
--            name.error = None;
+-            name_field.error = None;
 
 # files.8.25 имя при переименовании выделено целиком
 @ file_ops/name_field.rs
--        field.select(0, stem(&name, dir));
+-        field.select(0, stem(&name, is_dir));
 +        field.select(0, name.chars().count());
 
 # files.8.26 поле имени не едет с деревом
@@ -131,14 +133,14 @@
 -                y: self
 -                    .scroll
 -                    .animation()
--                    .map(|glide| glide.reversed_in_units(row)),
+-                    .map(|animation| animation.reversed_in_units(row_height)),
 +                y: None,
 
 # files.8.27 поле имени нажимается и за шапкой
 @ file_ops/name_field.rs
--        let spot = field_layout(now, views).filter(|_| tree.rect.contains(at))?;
+-        let layout = field_layout(now, views).filter(|_| tree.rect.contains(at))?;
 +        let _ = tree;
-+        let spot = field_layout(now, views)?;
++        let layout = field_layout(now, views)?;
 
 # files.8.28 нажатие мимо поля имени его не закрывает
 @ file_ops/name_field.rs
@@ -161,28 +163,29 @@
 
 # files.8.32 отпущенное мимо панели ложится в корень
 @ files/drag.rs
--        let dir = drop_dir(&shelf.tree, row, over_panel).filter(|_| !listed);
-+        let dir = drop_dir(&shelf.tree, row, true).filter(|_| !listed);
+-        let dir = drop_dir(&tree_state.tree, row, is_over_panel).filter(|_| !has_list);
++        let dir = drop_dir(&tree_state.tree, row, true).filter(|_| !has_list);
 
 # files.8.33 Ctrl при отпускании не смотрится
 @ files/drag.rs
--                let (paths, copy) = (held.paths, is_copy(cx));
-+                let (paths, copy) = (held.paths, false);
+-                let (paths, copy) = (pressed.paths, is_copy(cx));
++                let (paths, copy) = (pressed.paths, false);
 
 # files.8.34 нажатая среди выделенных сразу выбирается одна
 @ files/choose.rs
--        let keep = shelf.tree.is_marked(row) && shelf.tree.marked_nodes().len() > 1;
-+        let keep = false;
+-        let keeps_marks =
+-            tree_state.tree.is_marked(row) && tree_state.tree.marked_nodes().len() > 1;
++        let keeps_marks = false;
 
 # files.8.35 раскрытые каталоги не едут за переименованной папкой
 @ files/mod.rs
--            .chain(open)
+-            .chain(open_folders)
              .collect();
 +        let _ = open;
 
 # files.8.36 пустое место дерева забирает фокус
 @ files/mod.rs
--                    return beyond.then(|| HitInfo {
+-                    return autoscrolls.then(|| HitInfo {
 +                    return Some( HitInfo {
 
 # files.8.37 Alt+1 не прячет панель, у которой фокус
@@ -192,7 +195,7 @@
 
 # files.8.38 меню предлагает вставить, когда нечего
 @ files/acts.rs
--            KeyAction::EditPaste => clip,
+-            KeyAction::EditPaste => has_clipboard,
 +            KeyAction::EditPaste => true,
 
 # files.8.39 появившийся список панель не показывает
@@ -216,8 +219,8 @@
 
 # files.8.42 переписанный файл перечитывает каталог
 @ disk/check.rs
--            let moved = foreign.iter().filter(|it| it.existence_changed);
-+            let moved = foreign.iter();
+-            let existence_changed = foreign.iter().filter(|it| it.existence_changed);
++            let existence_changed = foreign.iter();
 
 # files.8.43 фокус окна дерево не сверяет
 @ files/mod.rs
@@ -227,11 +230,11 @@
 
 # files.8.44 о нечитаемом каталоге молчат
 @ files/dirs.rs
--            Err(error) if loud => return cx.send(StatusMsg::Fail(error)),
+-            Err(error) if report_errors => return cx.send(StatusMsg::Fail(error)),
 
 # files.8.45 показанная строка - у края, а не ниже верха
 @ files/dirs.rs
-             shelf
+             tree_state
                  .scroll
 -                .show_below(row, SPACE_ABOVE_SHARE, rows, cx.now);
 +                .show(row, rows, cx.now);
@@ -252,7 +255,7 @@
 
 # files.8.49 создание оставляет каталог свёрнутым
 @ files/acts.rs
--                if !self.tree.get(&()).is_some_and(open) {
+-                if !self.tree.get(&()).is_some_and(is_open) {
 -                    self.toggle(row, cx);
 -                }
 +                let _ = open;

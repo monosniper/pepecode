@@ -220,8 +220,8 @@
 # popups.6.37 флажок снят - файл всё равно пишется
 @ unsaved_changes/mod.rs
                  .zip(checks)
--                .any(|(row, &on)| on && row == known)
-+                .any(|(row, _)| row == known)
+-                .any(|(row_revision, &is_row_checked)| is_row_checked && row_revision == revision)
++                .any(|(row_revision, _)| row_revision == revision)
 
 # popups.6.38 поле: Shift не выделяет
 @ widget/field.rs

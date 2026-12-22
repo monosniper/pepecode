@@ -237,8 +237,8 @@
 
 # exec_and_disk.1.44 проверка файлов на диске не сравнивается с нынешней отметкой
 @ disk/check.rs
--        if views == text.disk {
-+        if views == text.disk && path.as_os_str().is_empty() {
+-        if disk_stamp == text.disk {
++        if disk_stamp == text.disk && path.as_os_str().is_empty() {
 
 # exec_and_disk.1.45 проверка файлов на диске посреди записи судит о файле
 @ disk/check.rs
@@ -247,7 +247,7 @@
 +        if path.as_os_str().is_empty() {
              return;
          }
-         let views = match &check {
+         let disk_stamp = match &disk_state {
 
 # exec_and_disk.1.46 вторая запись не ждёт первой
 @ texts/files.rs
@@ -333,11 +333,11 @@
 
 # exec_and_disk.1.66 переключатель действует и для клавиши Ctrl+F
 @ search/find.rs
--        let (text, with, stepped) = open.unwrap_or_default();
-+        if open.is_some() {
+-        let (query_text, replacement, has_stepped) = previous.unwrap_or_default();
++        if previous.is_some() {
 +            return self.close(cx);
 +        }
-+        let (text, with, stepped) = open.unwrap_or_default();
++        let (query_text, replacement, has_stepped) = previous.unwrap_or_default();
 
 # exec_and_disk.1.67 вид места текста у Viewport от одной вкладки
 @ texts/visibility.rs
@@ -357,7 +357,7 @@
 
 # exec_and_disk.1.69 взятое по прежнему вопросу снимает новый
 @ disk/check.rs
--        if asked.reload_revision.take() != Some(revision)
+-        if conflict.reload_revision.take() != Some(revision)
 -            || self.pending_writes.get(&path).is_some()
 +        asked.reload_revision = None;
 +if self.pending_writes.get(&path).is_some()
@@ -413,7 +413,7 @@
 
 # exec_and_disk.2.05 файл вернулся прежним, а вопрос стоит
 @ disk/check.rs
-         if views == text.disk {
+         if disk_stamp == text.disk {
 -            self.conflicts.remove(&path, cx);
              return;
 
@@ -488,23 +488,23 @@
 
 # exec_and_disk.3.01 проверка файлов на диске не обновляет увиденную отметку вопроса
 @ disk/check.rs
--            asked.disk_stamp = views;
-+            let _ = &asked;
+-            conflict.disk_stamp = disk_stamp;
++            let _ = &conflict;
 
 # exec_and_disk.3.02 проверка файлов на диске не узнаёт своего изменения
 @ disk/check.rs
-         [now]
+         [current]
              .into_iter()
--            .chain(own.filter(same_history(text)))
-+            .chain(own.filter(|_| false))
+-            .chain(last_written.filter(same_history(text)))
++            .chain(last_written.filter(|_| false))
              .collect()
 
 # exec_and_disk.3.03 запись не узнаёт своей прежней
 @ disk/mod.rs
--                Some((known, Ok(Some(now)))) if now != known && !ours() => {
--                    return WriteResult::Refused;
--                }
-+                Some((known, Ok(Some(now)))) if now != known && (!ours() || true) => return WriteResult::Refused,
+-                Some((known_stamp, Ok(Some(current_stamp))))
+-                    if current_stamp != known_stamp && !is_own_content() =>
+-                {
++                Some((known, Ok(Some(now)))) if now != known && (!ours() || true) => {
 
 # exec_and_disk.3.04 просьба записать ещё раз забыта
 @ texts/files.rs
@@ -519,13 +519,13 @@
 
 # exec_and_disk.3.06 содержимое сравнивается без кодировки
 @ disk/check.rs
--    match ours.find(|it| buffer.same_as(&it.snapshot)) {
-+    match ours.find(|it| buffer.snapshot().text() == it.snapshot.text()) {
+-    match candidates.find(|it| buffer.same_as(&it.snapshot)) {
++    match candidates.find(|it| buffer.snapshot().text() == it.snapshot.text()) {
 
 # exec_and_disk.3.07 файл читается без оглядки на кодировку текста
 @ disk/check.rs
--    let wanted = contents.first().map(|it| it.snapshot.encoding());
-+    let wanted = None;
+-    let encoding = contents.first().map(|it| it.snapshot.encoding());
++    let encoding = None;
 
 # exec_and_disk.3.08 вкладка узнаёт текст по пути
 @ panes/mod.rs
@@ -660,37 +660,37 @@
 
 # exec_and_disk.3.29 итог прежней записи кончает следующую
 @ disk/mod.rs
--        let this = |it: &PendingWriteState| it.revision == revision;
-+        let this = |it: &PendingWriteState| it.revision > 0;
+-        let is_same_write = |pending_write: &PendingWriteState| pending_write.revision == revision;
++        let is_same_write = |pending_write: &PendingWriteState| pending_write.revision > 0;
 
 # exec_and_disk.3.30 перечитанный текст помнит свою запись
 @ disk/mod.rs
--    move |it| it.snapshot.revision() >= loaded
-+    move |it| it.snapshot.revision() >= loaded || true
+-    move |content| content.snapshot.revision() >= loaded_revision
++    move |content| content.snapshot.revision() >= loaded_revision || true
 
 # exec_and_disk.3.31 закрытый текст помнит свою запись
 = новому открытию она не годится по ревизии; забыта ради памяти
 @ disk/mod.rs
                      self.unreadable.remove(path);
--                    if let Some(own) = self.last_writes.get_mut(path) {
-+                    if let Some(own) = self.last_writes.get_mut(path).filter(|_| false) {
+-                    if let Some(last_write) = self.last_writes.get_mut(path) {
++                    if let Some(last_write) = self.last_writes.get_mut(path).filter(|_| false) {
 
 # exec_and_disk.3.32 запись закрытого файла - изменение снаружи
 @ disk/mod.rs
--                    if let Some(own) = self.last_writes.get_mut(path) {
--                        own.content = None;
+-                    if let Some(last_write) = self.last_writes.get_mut(path) {
+-                        last_write.content = None;
 -                    }
 +                    self.last_writes.remove(path);
 
 # exec_and_disk.3.33 своё не стареет
 @ disk/check.rs
--        let recent = |own: &LastWrite| now - own.at < OWN_CHANGE_PERIOD;
-+        let recent = |own: &LastWrite| now - own.at < OWN_CHANGE_PERIOD * 1_000;
+-        let is_recent = |last_write: &LastWrite| now - last_write.at < OWN_CHANGE_PERIOD;
++        let is_recent = |last_write: &LastWrite| now - last_write.at < OWN_CHANGE_PERIOD * 1_000;
 
 # exec_and_disk.3.34 второе "взять с диска" заменяет первое
 @ disk/check.rs
--        if asked.reload_revision.is_some() {
-+        if asked.reload_revision.is_some() && false {
+-        if conflict.reload_revision.is_some() {
++        if conflict.reload_revision.is_some() && false {
 
 # exec_and_disk.3.35 "Записать мой" чтения не отменяет
 = прочитанное и так отброшено: вопроса, который его ждал, нет
@@ -699,10 +699,10 @@
 
 # exec_and_disk.3.36 взятое принимается без вопроса
 @ disk/check.rs
--        let Some(asked) = self.conflicts.get_mut(&path, cx) else {
+-        let Some(conflict) = self.conflicts.get_mut(&path, cx) else {
 -            return;
 -        };
--        if asked.reload_revision.take() != Some(revision)
+-        if conflict.reload_revision.take() != Some(revision)
 -            || self.pending_writes.get(&path).is_some()
 -        {
 -            return;
@@ -728,20 +728,20 @@
 
 # exec_and_disk.3.40 вопрос не уходит с новой отметкой текста
 @ disk/mod.rs
--                        ConflictCause::ForeignChange => text.disk == asked.disk_stamp,
+-                        ConflictCause::ForeignChange => text.disk == conflict.disk_stamp,
 +                        ConflictCause::ForeignChange => false,
 
 # exec_and_disk.3.41 вопрос об удалённом держит чистый текст
 @ disk/check.rs
--            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, views, cx),
-+            DiskState::ForeignContent { .. } if text.dirty || self.conflicts.get(&path).is_some() => {
-+self.open_conflict(path, views, cx)
-+},
+-            DiskState::ForeignContent { .. } if text.dirty => {
++            DiskState::ForeignContent { .. }
++                if text.dirty || self.conflicts.get(&path).is_some() =>
++            {
 
 # exec_and_disk.3.42 у вопроса об удалённом без правок две кнопки
 @ disk/mod.rs
--        let dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
-+        let dirty = views.read::<Text>(path).is_some();
+-        let is_dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
++        let is_dirty = views.read::<Text>(path).is_some();
 
 # exec_and_disk.3.43 нечитаемый чистый файл оставляет вопрос
 @ disk/check.rs
@@ -751,7 +751,7 @@
 
 # exec_and_disk.3.44 прочитанное о прежнем тексте перечитывается поверх
 @ disk/check.rs
--            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked => {
+-            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision => {
 +            DiskState::ForeignContent { buffer, stamp }  => {
 
 # exec_and_disk.3.45 сброс Texts не снимает отложенное закрытие
@@ -764,28 +764,29 @@
              Event::Exec(ExecEvent::UserInput(_)) => {
                  self.exit_wait.remove(&(), cx);
 -                self.cancel_waiting_switch(cx);
-+                self.closing.clear();
++                self.files_to_close.clear();
 +self.cancel_waiting_switch(cx);
 
 # exec_and_disk.3.47 вопрос без правок стоит
 @ unsaved_changes/mod.rs
--            .all(|(path, known)| same(path, known) && !is_dirty(path, cx))
-+            .all(|(path, known)| same(path, known) && path.as_os_str().is_empty())
+-            .all(|(path, revision)| is_same_revision(path, revision) && !is_dirty(path, cx))
++            .all(|(path, revision)| is_same_revision(path, revision) && path.as_os_str().is_empty())
 
 # exec_and_disk.3.48 ждущее закрытие не следует за переименованным
 @ unsaved_changes/mod.rs
--            None => moved().cloned(),
-+            None => moved().cloned().filter(|_| false),
+-            None => find_moved().cloned(),
++            None => find_moved().cloned().filter(|_| false),
 
 # exec_and_disk.3.49 правленая после ответа вкладка закрывается
 @ unsaved_changes/mod.rs
--            .retain(|path, known| revision(path, cx) == Some(*known));
-+            .retain(|path, _| revision(path, cx).is_some());
+-            .retain(|path, revision| text_revision(path, cx) == Some(*revision));
++            .retain(|path, _| text_revision(path, cx).is_some());
 
 # exec_and_disk.3.50 правленая после записи вкладка закрывается без вопроса
 @ unsaved_changes/mod.rs
--        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx);
-+        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).is_some();
+-        let is_being_written =
+-            |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == text_revision(path, cx);
++        let is_being_written = |path: &PathBuf| cx.read::<PendingWrite>(path).is_some();
 
 # exec_and_disk.3.51 ответ "Сохранить" исполняется до записи
 @ unsaved_changes/mod.rs
@@ -810,9 +811,10 @@
 
 # exec_and_disk.3.58 предпросмотр закрыт раньше, чем файл выбран
 @ search/grep.rs
-+        cx.send(SearchMsg::Cancel);
-         cx.send(TextsMsg::Open { path, at, how });
 -        cx.send(SearchMsg::Cancel);
+@ search/grep.rs
+         let target = Some(position.into());
++        cx.send(SearchMsg::Cancel);
 
 # exec_and_disk.3.60 переименованный пишется под прежним именем
 @ texts/files.rs
@@ -875,14 +877,14 @@
 
 # exec_and_disk.4.01 перечитанный с диска снимает вопрос о закрытии
 @ unsaved_changes/mod.rs
--            .all(|(path, known)| same(path, known) && !is_dirty(path, cx))
-+            .all(|(path, known)| (same(path, known) || true) && !is_dirty(path, cx))
+-            .all(|(path, revision)| is_same_revision(path, revision) && !is_dirty(path, cx))
++            .all(|(path, revision)| (is_same_revision(path, revision) || true) && !is_dirty(path, cx))
 
 # exec_and_disk.4.02 вопрос не следует за переименованным
 @ unsaved_changes/mod.rs
--        *asked = update_paths(std::mem::take(asked), cx);
-+        asked.retain(|path, _| revision(path, cx).is_some());
-         let same = |path, known: &u64| revision(path, cx) == Some(*known);
+-        *files = update_paths(std::mem::take(files), cx);
++        files.retain(|path, _| revision(path, cx).is_some());
+         let is_same_revision = |path, revision: &u64| text_revision(path, cx) == Some(*revision);
 
 # exec_and_disk.4.03 чистый текст пишется
 @ texts/files.rs
@@ -902,11 +904,11 @@
 
 # exec_and_disk.4.06 отказ чтения оставляет ожидание взятого
 @ disk/check.rs
--        if asked.reload_revision.take() != Some(revision)
+-        if conflict.reload_revision.take() != Some(revision)
 +        let gone = matches!(answer, Answer::Fresh(DiskState::Gone | DiskState::Unreadable { .. }));
-+let waited = asked.reload_revision;
++let waited = conflict.reload_revision;
 +if !gone {
-+asked.reload_revision = None;
++conflict.reload_revision = None;
 +}
 +if waited != Some(revision)
              || self.pending_writes.get(&path).is_some()
@@ -916,15 +918,15 @@
 @ disk/check.rs
              cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
          }
-+if let DiskState::ForeignContent { stamp, .. } = &check {
++if let DiskState::ForeignContent { stamp, .. } = &disk_state {
 +asked.disk_stamp = Some(*stamp);
 +}
-         self.apply_disk_state(path, revision, check, cx);
+         self.apply_disk_state(path, revision, disk_state, cx);
 
 # exec_and_disk.4.08 чистый текст с другой отметкой не сверяется
 @ disk/mod.rs
--                    asked.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
-+                    asked.disk_stamp.is_some() && text.is_none()
+-                    conflict.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
++                    conflict.disk_stamp.is_some() && text.is_none()
 
 # exec_and_disk.4.09 отказ взятого проверки файлов на диске не просит
 @ disk/check.rs
@@ -948,7 +950,8 @@
 
 # exec_and_disk.4.13 запись берёт за прежнюю свою любую
 @ disk/mod.rs
--        let before = before.filter(|it| text.is_some_and(|text| same_history(text)(it)));
+-        let previous_content =
+-            previous_content.filter(|it| text.is_some_and(|text| same_history(text)(it)));
 
 # exec_and_disk.4.14 бесконечный цикл сообщений бросает весь стек
 @ exec/mod.rs
@@ -980,8 +983,8 @@
 
 # exec_and_disk.5.01 конец записи не продлевает "своё": медленная запись - изменение снаружи
 @ disk/mod.rs
--            own.at = cx.now;
-+            let _ = own;
+-            last_write.at = cx.now;
++            let _ = last_write;
 
 # exec_and_disk.5.02 запаниковавшая работа записи молчит: запись не кончается
 @ exec/work/works.rs
@@ -1008,12 +1011,12 @@
 # exec_and_disk.5.06 отказ записи не снимает закрытие окна
 @ unsaved_changes/mod.rs
 -                self.exit_wait.remove(&(), cx);
-                 self.closing.clear();
+                 self.files_to_close.clear();
 
 # exec_and_disk.5.07 отказ записи не снимает закрытие вкладки
 @ unsaved_changes/mod.rs
                  self.exit_wait.remove(&(), cx);
--                self.closing.clear();
+-                self.files_to_close.clear();
 
 # exec_and_disk.5.08 читаемое из прежнего проекта не забывается
 @ texts/mod.rs
@@ -1081,18 +1084,20 @@
 
 # exec_and_disk.5.20 просьба записать ещё раз при закрытии вкладки забыта
 @ unsaved_changes/mod.rs
--                        cx.send(TextsMsg::SaveAnswered(save.clone()));
-+                        if save.iter().all(|path| cx.read::<PendingWrite>(path).is_none()) {
-+cx.send(TextsMsg::SaveAnswered(save.clone()));
+-                        cx.send(TextsMsg::SaveAnswered(paths_to_save.clone()));
++                        if paths_to_save.iter().all(|path| cx.read::<PendingWrite>(path).is_none()) {
++cx.send(TextsMsg::SaveAnswered(paths_to_save.clone()));
 +}
 
 # exec_and_disk.6.01 удалённый снаружи файл не пишется
 @ disk/mod.rs
--                Some((known, Ok(Some(now)))) if now != known && !ours() => {
--                    return WriteResult::Refused;
--                }
-+                Some((known, Ok(now))) if now != Some(known) && !ours() => return WriteResult::Refused,
-+Some((_, Ok(None))) => return WriteResult::Refused,
+-                Some((known_stamp, Ok(Some(current_stamp))))
+-                    if current_stamp != known_stamp && !is_own_content() =>
+-                {
++                Some((known, Ok(now))) if now != Some(known) && !ours() => {
+                     return WriteResult::Refused;
+                 }
++                Some((_, Ok(None))) => return WriteResult::Refused,
 
 # exec_and_disk.6.02 не узнать, есть ли файл, - он удалён
 @ disk/check.rs
@@ -1106,16 +1111,13 @@
 
 # exec_and_disk.6.04 файл, исчезнувший посреди проверки файлов на диске перед записью, не пишется
 @ disk/mod.rs
--                matches!(check, DiskState::OurContent { .. } | DiskState::Gone)
-+                matches!(check, DiskState::OurContent { .. } )
+-                matches!(disk_state, DiskState::OurContent { .. } | DiskState::Gone)
++                matches!(disk_state, DiskState::OurContent { .. } )
 
 # exec_and_disk.6.05 запись не глядя, когда не узнать, что на диске
 = где не взять отметку, там не создать и файла: отказ тот же
 @ disk/mod.rs
 -                Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
-                 Some((known, Ok(Some(now)))) if now != known && !ours() => {
-                     return WriteResult::Refused;
-                 }
 
 # exec_and_disk.6.06 потерянные события слежки забыты
 @ disk/mod.rs

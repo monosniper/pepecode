@@ -8,16 +8,16 @@ use crate::{
     system::ClipboardRead,
 };
 
-/// Строка имени по номеру: чей это итог.
+/// Номер поля имени: по нему итог работы находит поле, которое её просило.
 pub type NameFieldNumber = u64;
 
 #[derive(Debug)]
 pub enum FileOpsMsg {
-    /// Поле имени нового файла или папки (`folder`) в каталоге `base`.
+    /// Открыть поле имени нового файла или папки (`folder`) в каталоге `base`.
     Create { base: PathBuf, folder: bool },
-    /// Поле нового имени в строке пути `path`; папка ли он - `dir`.
+    /// Открыть поле нового имени в строке пути `path`; `dir` - это папка.
     Rename { path: PathBuf, dir: bool },
-    /// Убрать в корзину: вопрос, если правок под путём нет.
+    /// Убрать в корзину, спросив об этом; если под путём есть несохранённые правки - отказать.
     Trash { path: PathBuf, dir: bool },
     /// Перенести или скопировать (`copy`) пути в папку `dir`.
     Transfer {
@@ -25,15 +25,15 @@ pub enum FileOpsMsg {
         dir: PathBuf,
         copy: bool,
     },
-    /// Запомнить пути до вставки; `cut` - вырезать.
+    /// Запомнить пути до вставки; `cut` - они вырезаны, а не скопированы.
     Clip { paths: Vec<PathBuf>, cut: bool },
-    /// Запомненное - в папку `dir`.
+    /// Вставить запомненное в папку `dir`.
     Paste { dir: PathBuf },
     /// Отменить последнее действие с файлами.
     Undo,
     /// Повторить отменённое.
     Redo,
-    /// Места переноса проверены; переноса нет - отказ словами.
+    /// Места переноса проверены; вместо переноса может прийти причина отказа.
     TransferPlan {
         name: Option<NameFieldNumber>,
         answer: Answer<Result<Transfer, String>>,
@@ -48,12 +48,12 @@ pub enum FileOpsMsg {
         redo: bool,
         answer: Answer<FileOpResult>,
     },
-    /// Ответ, убрать ли путь в корзину.
+    /// Пользователь ответил, убирать ли путь в корзину.
     TrashAnswered {
         path: PathBuf,
         answer: Reply<PopupAnswer>,
     },
-    /// Ответ о занятом месте переноса с этим номером.
+    /// Пользователь ответил о занятом месте переноса с этим номером.
     CollisionAnswered {
         number: u64,
         answer: Reply<PopupAnswer>,

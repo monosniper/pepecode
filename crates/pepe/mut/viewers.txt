@@ -176,8 +176,8 @@
 
 # viewers.19.31 в строке статуса нет страницы PDF
 @ status/bar.rs
--            false => about.viewed(file, views),
-+            false => about,
+-            false => summary.with_viewer(file, views),
++            false => summary,
 
 # viewers.19.32 место вида сменилось - видимое не просится
 @ viewers/mod.rs

@@ -2,9 +2,9 @@
 
 # session.23.01 сеанс прежнего проекта пишется под новым
 @ session/storage.rs
--        if let Some(root) = self.project().filter(|_| self.read) {
+-        if let Some(root) = self.project().filter(|_| self.is_read) {
 +        let target = match &after { AfterSave::OpenProject(new) => Some(new), _ => None };
-+        if let Some(root) = target.or(self.project()).filter(|_| self.read) {
++        if let Some(root) = target.or(self.project()).filter(|_| self.is_read) {
 
 # session.23.02 выход не ждёт записи
 @ exec/mod.rs
@@ -17,7 +17,7 @@
 +let root = self.project().cloned().unwrap_or_default();
 +                let job = move |system: &dyn crate::system::System| system.forget_rescued(&root, &system.rescued(&root));
 +                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
-                 for RescuedFile { path, text } in found {
+                 for RescuedFile { path, text } in rescued_files {
 
 # session.23.04 аварийная копия забыта и при отказе записи
 = отказ записи оставляет правки, а забывается аварийная копия только текста без них
@@ -32,8 +32,8 @@
 
 # session.23.06 аварийная копия не забывается после записи (П2, В23)
 @ session/mod.rs
--                if let Some(text) = clean {
-+                if let Some(text) = clean.filter(|_| false) {
+-                if let Some(text) = clean_text {
++                if let Some(text) = clean_text.filter(|_| false) {
 
 # session.23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
 @ texts/files.rs
@@ -53,29 +53,33 @@
 
 # session.23.10 сеанс прежнего корня, дочитанный после смены, раздаётся
 @ session/storage.rs
--        if self.project() != Some(&root) || self.read || self.is_restoring {
-+        if self.read || self.is_restoring {
+-        if self.project() != Some(&root) || self.is_read || self.is_restoring {
++        if self.is_read || self.is_restoring {
 
 # session.23.11 сеанс пишется до прочтения прежнего
 @ session/storage.rs
--        if let Some(root) = self.project().filter(|_| self.read) {
+-        if let Some(root) = self.project().filter(|_| self.is_read) {
 +        if let Some(root) = self.project() {
 
 # session.23.12 окно, сменившее только размер, не пишется
 @ session/mod.rs
--                if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
-+                if false && was.as_ref().map(size) != window.as_ref().map(size) {
+-                if previous_window.is_some()
+-                    && previous_window.as_ref().map(size) != window.as_ref().map(size)
+-                {
++                if false && previous_window.as_ref().map(size) != window.as_ref().map(size) {
 
 # session.23.13 первое окно считается переменой: запись без действий
 @ session/mod.rs
--                if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
-+                if was.as_ref().map(size) != window.as_ref().map(size) {
+-                if previous_window.is_some()
+-                    && previous_window.as_ref().map(size) != window.as_ref().map(size)
+-                {
++                if previous_window.as_ref().map(size) != window.as_ref().map(size) {
 
 # session.23.14 то же записанное пишется снова
 = запись того же текста видна только числом работ очереди записи
 @ session/storage.rs
--        if files != self.written {
-+        if files != self.written || true {
+-        if files != self.saved_files {
++        if files != self.saved_files || true {
 
 # session.23.15 вкладки прошлого сеанса - не по его порядку
 @ panes/mod.rs
@@ -102,7 +106,7 @@
 
 # session.23.20 второе окошко выбора папки
 @ session/choose.rs
-         if working
+         if indicators
              .into_iter()
 -            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder)
 +            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder) && false
@@ -111,22 +115,22 @@
 # session.23.21 выбранная папка с открытым проектом открывается в этом окне
 @ session/mod.rs
 -                    Some(_) => {
--                        let launch = Query::new(WorkQueue::Programs, move |system| {
+-                        let query = Query::new(WorkQueue::Programs, move |system| {
 -                            system.open_window(&root, None, None)
 -                        });
--                        cx.query(launch.in_slot(LAUNCH), SessionMsg::LaunchFinished);
+-                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
 -                    }
 +                    Some(_) => self.open(root, cx),
 
 # session.23.22 меню проекта не следит за недавними
 @ session/choose.rs
--        if self.menu.is_some() {
-+        if self.menu.is_some() && false {
+-        if self.menu_projects.is_some() {
++        if self.menu_projects.is_some() && false {
 
 # session.23.23 сброс Session забывает места закрытых
 @ session/mod.rs
--            places: std::mem::take(&mut self.places),
-+            places: TrackedMap::default(),
+-            file_states: std::mem::take(&mut self.file_states),
++            file_states: TrackedMap::default(),
 
 # session.23.24 UnsavedChanges закрывает окно сам, сеанс не пишется
 @ unsaved_changes/mod.rs
@@ -137,24 +141,25 @@
 @ session/storage.rs
          let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
 -            return;
-+            return self.forget_rescued(found, cx);
++            return self.forget_rescued(rescued_files, cx);
          };
 
 # session.23.26 чтения каталога состояния - в пуле чтения файлов
 @ session/storage.rs
--        let read = Query::new(WorkQueue::Programs, move |system| {
-+        let read = Query::new(WorkQueue::Reads, move |system| {
+         let session = (session_file(&root), root.clone());
+-        let query = Query::new(WorkQueue::Programs, move |system| {
++        let query = Query::new(WorkQueue::Reads, move |system| {
 
 # session.23.27 открытый проект убирается из недавних
 = меню проекта открытого проекта не показывает, а стартовый экран бывает только без проекта
 @ session/choose.rs
--        if self.project().is_some_and(|open| open == root) {
+-        if self.project().is_some_and(|open_root| open_root == root) {
 +        if false {
 
 # session.23.30 аварийная копия другого проекта спрашивается в этом
 @ session/storage.rs
--        if self.root.as_ref() != Some(&root) || found.is_empty() {
-+        if  found.is_empty() {
+-        if self.root.as_ref() != Some(&root) || rescued_files.is_empty() {
++        if  rescued_files.is_empty() {
 
 # session.23.31 записанный файл забывает аварийную копию всех файлов проекта
 @ session/mod.rs
@@ -166,12 +171,12 @@
 
 # session.23.32 аварийная копия забывается записью, после которой текст снова правлен
 @ session/mod.rs
--                let clean = cx.read::<Text>(path).filter(|text| !text.dirty);
-+                let clean = cx.read::<Text>(path);
+-                let clean_text = cx.read::<Text>(path).filter(|text| !text.dirty);
++                let clean_text = cx.read::<Text>(path);
 
 # session.23.33 второй ответ чтения сеанса раздаётся снова
 @ session/storage.rs
--        if self.project() != Some(&root) || self.read || self.is_restoring {
+-        if self.project() != Some(&root) || self.is_read || self.is_restoring {
 +        if self.project() != Some(&root)  {
 
 # session.23.34 спрятанная панель файлов не пишется в сеанс
@@ -196,13 +201,13 @@
 
 # session.23.41 сброс Session не читает снова не розданный сеанс
 @ session/mod.rs
--        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
+-        if let Some(root) = self.project().filter(|_| !self.is_read).cloned() {
 +        if let Some(root) = self.project().filter(|_| false).cloned() {
 
 # session.23.42 сброс Session считает записанной запись, заказ которой отброшен паникой
 @ session/mod.rs
--            written: match self.is_saving {
-+            written: match false {
+-            saved_files: match self.is_saving {
++            saved_files: match false {
 
 # session.23.43 запись, отброшенная паникой, ждёт выхода или нового действия
 @ session/mod.rs
@@ -220,9 +225,9 @@
 
 # session.23.45 Отбросить забывает и аварийную копию, о которой не спрашивали
 @ session/storage.rs
--            DISCARD => self.forget_rescued(found, cx),
+-            DISCARD => self.forget_rescued(rescued_files, cx),
 +            DISCARD => {
-+                let _ = found;
++                let _ = rescued_files;
 +                let root = self.project().cloned().unwrap_or_default();
 +                let job = move |system: &dyn crate::system::System| system.forget_rescued(&root, &system.rescued(&root));
 +                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
@@ -230,12 +235,12 @@
 
 # session.23.46 восстановленное, правленное до записи, не забывается записью
 @ session/mod.rs
--                    let restored = self.restored.remove(path);
-+                    let restored = None::<String>;
+-                    let restored_text = self.restored_texts.remove(path);
++                    let restored_text = None::<String>;
 
 # session.23.47 сброс Session забывает, что восстановлено
 @ session/mod.rs
--            restored: std::mem::take(&mut self.restored),
+-            restored_texts: std::mem::take(&mut self.restored_texts),
 
 # session.23.48 аварийная копия окна без проекта ложится в сам каталог восстановления
 @ system/store.rs
@@ -244,13 +249,13 @@
 
 # session.23.49 без проекта аварийная копия не ищется
 @ session/storage.rs
-         let (lost, file) = (root.clone(), root.clone());
+         let (requested_root, rescued_root) = (root.clone(), root.clone());
 +if root.as_os_str().is_empty() { return; }
 
 # session.23.50 об аварийной копии спрашивает только окно проекта
 @ session/storage.rs
--        if self.root.as_ref() != Some(&root) || found.is_empty() {
-+        if self.project() != Some(&root) || found.is_empty() {
+-        if self.root.as_ref() != Some(&root) || rescued_files.is_empty() {
++        if self.project() != Some(&root) || rescued_files.is_empty() {
 
 # session.23.51 без проекта записанное не забывает аварийной копии
 @ session/storage.rs

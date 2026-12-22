@@ -47,8 +47,8 @@
 
 # pointer_and_drag.09 строка статуса колесо берёт себе
 @ status/mod.rs
--        Some(under.with_wheel_to_text())
-+        Some(under)
+-        Some(hit_info.with_wheel_to_text())
++        Some(hit_info)
 
 # pointer_and_drag.10 мигание начинает всякая перемена вида
 @ texts/mod.rs
@@ -188,7 +188,7 @@
 
 # pointer_and_drag.35 строка броска из дерева - по одной высоте и над текстом
 @ files/drag.rs
--        let row = over_panel.then(|| self.row_at(at, cx)).flatten();
+-        let row = is_over_panel.then(|| self.row_at(at, cx)).flatten();
 +        let row = self.row_at(at, cx);
 
 # pointer_and_drag.36 под окошком колесо - тому, что под точкой

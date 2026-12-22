@@ -3,13 +3,12 @@ use crate::exec::{
     view::{AreaId, AreaKey, Stack, StackView},
 };
 
-/// Строка ввода над редактором.
+/// Область строки поиска и её окошек.
 pub const INPUT_LINE: AreaKey = AreaKey {
     component: ComponentId::Search,
     area: AreaId::InputLine,
 };
 
-/// Что ищет строка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SearchKind {
     /// В тексте активной вкладки.
@@ -26,13 +25,13 @@ pub struct PromptView {
     pub text: String,
     /// Замена, если её поле открыто.
     pub replacement: Option<String>,
-    /// Клавиши строки - у поля замены.
+    /// Фокус в поле замены, а не в поле искомого.
     pub replace_focused: bool,
     /// Включены ли учёт регистра, целое слово, регулярное выражение.
     pub switches: [bool; 3],
-    /// Ошибка в выражении словами.
+    /// Описание ошибки в регулярном выражении.
     pub pattern_error: Option<String>,
-    /// Курсор и выделение поля с клавишами, в символах.
+    /// Курсор и выделение поля с фокусом, в символах.
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
     /// Список под строкой; у поиска в тексте его нет.
@@ -44,9 +43,9 @@ pub struct PromptView {
 pub struct ResultsView {
     pub count: usize,
     pub selected: usize,
-    /// Место, в котором список встанет.
+    /// Место, где список остановится после прокрутки.
     pub top: f64,
-    /// Номер перемены содержимого.
+    /// Увеличивается, когда меняется содержимое списка.
     pub version: u64,
 }
 
@@ -59,10 +58,11 @@ impl ViewType for Prompt {
     type Value = PromptView;
 }
 
-/// Ищут ли в тексте: открыта строка поиска в файле или окошко поиска по проекту.
+/// Открыта ли строка поиска в файле или окошко поиска по проекту.
 pub fn is_searching(views: &ViewReader) -> bool {
-    let finds = |line: &PromptView| line.kind != SearchKind::File;
-    let open = |stack: &StackView| stack.order.contains(&INPUT_LINE);
+    let searches_text = |line: &PromptView| line.kind != SearchKind::File;
+    let is_open = |stack: &StackView| stack.order.contains(&INPUT_LINE);
 
-    views.read::<Prompt>(&()).is_some_and(finds) && views.read::<Stack>(&()).is_some_and(open)
+    views.read::<Prompt>(&()).is_some_and(searches_text)
+        && views.read::<Stack>(&()).is_some_and(is_open)
 }

@@ -7,16 +7,15 @@ use crate::exec::{
     view::{AreaId, AreaKey},
 };
 
-/// Стартовый экран: на месте редактора, пока нет ни проекта, ни открытых файлов.
+/// Стартовый экран; виден на месте редактора, пока нет ни проекта, ни открытых файлов.
 pub const WELCOME: AreaKey = AreaKey {
     component: ComponentId::Session,
     area: AreaId::Welcome,
 };
 
-/// Недавние проекты и выбранная строка стартового экрана: ноль - "Открыть папку".
+/// Недавние проекты и номер выбранной строки стартового экрана; строка 0 - "Открыть папку".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecentProjectsView {
-    /// Каталог и его подпись.
     pub projects: Vec<(PathBuf, String)>,
     pub selected: usize,
 }
@@ -29,7 +28,7 @@ impl ViewType for RecentProjects {
     type Value = RecentProjectsView;
 }
 
-/// Место закрытого файла: с ним файл и открывается.
+/// Место, на котором закрыли файл: с ним он и откроется.
 pub struct ClosedFileState;
 
 impl ViewType for ClosedFileState {

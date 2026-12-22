@@ -78,8 +78,8 @@
 
 # claude_chats.22.14 запрос разрешения не виден в строке статуса
 @ status/bar.rs
--            self.write(out, Face::Caption, asks, left, theme.muted);
-+            drop(asks);
+-            self.write(out, Face::Caption, permission_text, left, theme.muted);
++            drop(permission_text);
 
 # claude_chats.22.15 открытая из списка стенограмма отнимает фокус у списка
 @ claude_chats/mod.rs

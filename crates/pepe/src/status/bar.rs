@@ -1,4 +1,4 @@
-//! Рисование строки статуса и места под указателем в ней.
+//! Рисует строку статуса и определяет, что в ней под указателем.
 
 use pepe_lib::infra::{panics::NOTICE, util::relative};
 use pepe_ui::{
@@ -25,19 +25,19 @@ use crate::{
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
-/// Место нажимаемого в строке: края, верх и высота.
+/// Нажимаемый участок строки: что это, левый и правый край, верх и высота.
 type ClickableItem = (HitSpot, (f32, f32), (i32, usize));
 
-/// Пункты показанного текста справа.
+/// Сведения о показанном тексте.
 #[derive(Default)]
 struct TextSummary {
     path: String,
     /// Ошибки и предупреждения.
     problems: (usize, usize),
     items: Vec<String>,
-    /// Номер пункта с кодировкой.
+    /// Номер кодировки среди `items`.
     encoding: Option<usize>,
-    /// Работает ли сервер языка: точка перед первым пунктом.
+    /// Работает ли сервер языка: тогда перед первым из `items` стоит точка.
     has_server: bool,
     position: String,
 }
@@ -46,19 +46,18 @@ pub(super) struct Bar<'a> {
     area: PixelRect,
     text_summary: TextSummary,
     notice: Option<&'a NoticeView>,
-    /// Значок работы и кадр его вращения.
+    /// Идущая работа и кадр вращения её значка.
     work_indicator: Option<(ActivityView, usize)>,
-    /// Запрос разрешения чата: следом за значком.
+    /// Запрос разрешения от чата; стоит после значка работы.
     permission_text: Option<&'a str>,
-    /// Место строки под указателем.
+    /// Что под указателем.
     hovered: Option<HitSpot>,
-    /// Строка ввода на месте сообщения.
+    /// Строка ввода, которая заняла место сообщения.
     input_line: Option<&'a StatusInputView>,
     style: &'a UiStyle,
     fonts: &'a Fonts,
 }
 
-/// Подпись значка.
 fn work_label(indicator: WorkIndicator) -> &'static str {
     t(match indicator {
         WorkIndicator::Chatting => return "Claude",
@@ -85,7 +84,8 @@ fn work_label(indicator: WorkIndicator) -> &'static str {
     })
 }
 
-/// Сколько курсоров или выделенного; выделенное при строке ввода не показано.
+/// Сколько стоит курсоров или сколько выделено; выделенное не показывается, пока открыта строка
+/// поиска.
 fn selection_text(caret: &CaretView, views: &ViewReader) -> Option<String> {
     let count = caret.carets.len();
     if count > 1 {
@@ -111,30 +111,30 @@ fn language_label(language: Language, server: Option<&String>) -> String {
 }
 
 impl TextSummary {
-    /// Сведения о тексте перед пользователем; у файла не с текстом - только путь.
-    fn shown(views: &ViewReader) -> Option<TextSummary> {
+    /// Сведения о показанном файле; если открыт не текст, только путь и сведения о просмотре.
+    fn for_shown_file(views: &ViewReader) -> Option<TextSummary> {
         let file = current_text(views)?;
         let (text, caret) = (views.read::<Text>(file)?, views.read::<Caret>(file)?);
         let path = views
             .read::<Project>(&())
             .map_or(&**file, |root| relative(file, root));
-        let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+        let path_parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         let problems = decorations(file, views).problems;
         let errors = problems.iter().filter(|problem| problem.3).count();
-        let about = TextSummary {
-            path: parts.join(" / "),
+        let summary = TextSummary {
+            path: path_parts.join(" / "),
             problems: (errors, problems.len() - errors),
             ..TextSummary::default()
         };
 
         Some(match text.supported {
-            true => about.text(text, caret, views),
-            false => about.viewed(file, views),
+            true => summary.with_text(text, caret, views),
+            false => summary.with_viewer(file, views),
         })
     }
 
-    /// Место во вкладке не текста: страница PDF, размер и масштаб картинки.
-    fn viewed(self, file: &std::path::PathBuf, views: &ViewReader) -> TextSummary {
+    /// Добавляет сведения о просмотре: страницу PDF или размер и масштаб картинки.
+    fn with_viewer(self, file: &std::path::PathBuf, views: &ViewReader) -> TextSummary {
         let position = match views.read::<ViewerContent>(file) {
             Some(ViewerContentView::Pdf {
                 pages: Some(pages),
@@ -166,7 +166,7 @@ impl TextSummary {
         TextSummary { position, ..self }
     }
 
-    fn text(self, text: &TextView, caret: &CaretView, views: &ViewReader) -> TextSummary {
+    fn with_text(self, text: &TextView, caret: &CaretView, views: &ViewReader) -> TextSummary {
         let server = text.language.map(Language::module);
         let server = server.and_then(|it| views.read::<LanguageServer>(&it)?.name.as_ref());
         let language = text
@@ -176,7 +176,7 @@ impl TextSummary {
             .into_iter()
             .chain(language)
             .collect();
-        let ending = match text.line_break {
+        let line_break = match text.line_break {
             "\r\n" => "CRLF",
             "\r" => "CR",
             _ => "LF",
@@ -188,7 +188,7 @@ impl TextSummary {
         let encoding = Some(items.len());
         items.extend([
             text.snapshot.encoding().name(),
-            format!("{ending} · {indent}"),
+            format!("{line_break} · {indent}"),
         ]);
 
         TextSummary {
@@ -205,15 +205,15 @@ impl<'a> Bar<'a> {
     pub(super) fn new(
         rect: PixelRect,
         notice: Option<&'a NoticeView>,
-        job: Option<(ActivityView, usize)>,
+        indicator: Option<(ActivityView, usize)>,
         views: &ViewReader<'a>,
     ) -> Self {
-        let about = TextSummary::shown(views).unwrap_or_default();
+        let summary = TextSummary::for_shown_file(views).unwrap_or_default();
         let input_line = open_input_line(views);
-        // При строке ввода - только счётчики замечаний, подпись и поле.
+        // Пока открыта строка ввода, кроме неё показаны только счётчики замечаний.
         let (text_summary, notice, work_indicator) = match input_line {
             Some(_) => {
-                let problems = about.problems;
+                let problems = summary.problems;
 
                 (
                     TextSummary {
@@ -224,7 +224,7 @@ impl<'a> Bar<'a> {
                     None,
                 )
             }
-            None => (about, notice, job),
+            None => (summary, notice, indicator),
         };
 
         Bar {
@@ -243,27 +243,27 @@ impl<'a> Bar<'a> {
     }
 
     pub(super) fn paint(&self, out: &mut DrawList) {
-        out.part(self.area, |out| _ = self.draw(out));
+        out.part(self.area, |out| _ = self.paint_all(out));
     }
 
-    /// Нажимаемое под точкой окна.
-    pub(super) fn under(&self, at: Point) -> Option<HitSpot> {
+    /// Нажимаемый участок под точкой окна `at`.
+    pub(super) fn hit_spot(&self, at: Point) -> Option<HitSpot> {
         let x = at.x as f32 - self.area.left as f32;
         let y = at.y - self.area.top as f64;
-        let places = self.draw(&mut DrawList::default());
-        let mut places = places.into_iter().flatten();
+        let items = self.paint_all(&mut DrawList::default());
+        let mut items = items.into_iter().flatten();
 
-        places.find_map(|(spot, (left, right), (top, height))| {
-            let down = f64::from(top)..f64::from(top) + height as f64;
+        items.find_map(|(spot, (left, right), (top, height))| {
+            let rows = f64::from(top)..f64::from(top) + height as f64;
 
-            ((left..right).contains(&x) && down.contains(&y)).then_some(spot)
+            ((left..right).contains(&x) && rows.contains(&y)).then_some(spot)
         })
     }
 
-    /// Левый верхний угол места `spot` в окне.
+    /// Левый верхний угол участка `spot` в координатах окна.
     pub(super) fn corner(&self, spot: HitSpot) -> Option<Point> {
-        let places = self.draw(&mut DrawList::default());
-        let (_, (left, _), (top, _)) = places.into_iter().flatten().find(|it| it.0 == spot)?;
+        let items = self.paint_all(&mut DrawList::default());
+        let (_, (left, _), (top, _)) = items.into_iter().flatten().find(|it| it.0 == spot)?;
 
         Some(Point {
             x: self.area.left as f64 + f64::from(left),
@@ -271,7 +271,7 @@ impl<'a> Bar<'a> {
         })
     }
 
-    /// Строка `text` с левого края `left`; итог - её ширина.
+    /// Рисует `text` от левого края `left` и возвращает его ширину.
     fn write(&self, out: &mut DrawList, face: Face, text: &str, left: f32, color: u32) -> f32 {
         let (scale, height) = (self.style.scale, self.area.height);
         let line = self.fonts.lay(face, text, scale);
@@ -288,9 +288,9 @@ impl<'a> Bar<'a> {
         scale.icon(Size::S16)
     }
 
-    /// Слева - путь, счётчики замечаний, сообщение и значок работы, справа - пункты и место
-    /// курсора. Итог - места нажимаемого.
-    fn draw(&self, out: &mut DrawList) -> [Option<ClickableItem>; 2] {
+    /// Рисует строку: слева путь, счётчики замечаний, сообщение и значок работы, справа сведения о
+    /// тексте и место курсора. Возвращает нажимаемые участки.
+    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 2] {
         let (theme, ui) = (&self.style.theme, self.style.scale.ui);
         let PixelRect { width, height, .. } = self.area;
         let gap = Status::GAP * ui;
@@ -304,69 +304,70 @@ impl<'a> Bar<'a> {
             (problems.0, Icon::Error, theme.error),
             (problems.1, Icon::Warning, theme.warning),
         ];
-        for (count, indicator, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
-            left += self.icon(out, indicator, left, color) + 4.0 * ui;
+        for (count, icon, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
+            left += self.icon(out, icon, left, color) + 4.0 * ui;
             let count = count.to_string();
             left += self.write(out, Face::Caption, &count, left, theme.muted) + gap;
         }
-        let mut link = None;
+        let mut notice_item = None;
         if let Some(NoticeView { text, tone }) = self.notice {
-            let start = left;
-            let (indicator, color) = match tone {
+            let notice_left = left;
+            let (icon, color) = match tone {
                 Tone::Plain => (None, theme.muted),
                 Tone::Error => (Some((Icon::Error, theme.error)), theme.error),
                 Tone::Done => (Some((Icon::Check, theme.success)), theme.muted),
             };
-            if let Some((indicator, color)) = indicator {
-                left += self.icon(out, indicator, left, color) + 6.0 * ui;
+            if let Some((icon, icon_color)) = icon {
+                left += self.icon(out, icon, left, icon_color) + 6.0 * ui;
             }
             left += self.write(out, Face::Caption, text, left, color);
-            link = (text == NOTICE).then_some((HitSpot::Notice, (start, left), (0, height)));
+            notice_item =
+                (text == NOTICE).then_some((HitSpot::Notice, (notice_left, left), (0, height)));
             left += gap;
         }
-        if let Some((hovered, turn)) = self.work_indicator {
-            left = self.paint_work_indicator(out, hovered, turn, left) + gap;
+        if let Some((activity, spinner_frame)) = self.work_indicator {
+            left = self.paint_work_indicator(out, activity, spinner_frame, left) + gap;
         }
-        if let Some(asks) = self.permission_text {
-            self.write(out, Face::Caption, asks, left, theme.muted);
+        if let Some(permission_text) = self.permission_text {
+            self.write(out, Face::Caption, permission_text, left, theme.muted);
         }
-        let encoding = self.items(out);
-        if let Some(asking) = self.input_line {
-            let label = format!("{}: ", asking.label);
+        let encoding_item = self.paint_items(out);
+        if let Some(input_line) = self.input_line {
+            let label = format!("{}: ", input_line.label);
             self.write(out, Face::Caption, &label, left, theme.muted);
             let (style, fonts) = (self.style, self.fonts);
             let input = InputView {
-                text: &asking.text,
-                caret: asking.caret,
-                selection: asking.selection,
+                text: &input_line.text,
+                caret: input_line.caret,
+                selection: input_line.selection,
             };
-            let focus = FieldState {
+            let field_state = FieldState {
                 focus: true,
                 ..FieldState::default()
             };
-            let spot = status_field((style, fonts), width, &label);
-            Painter { out, style, fonts }.field(spot, input, focus);
+            let layout = status_field((style, fonts), width, &label);
+            Painter { out, style, fonts }.field(layout, input, field_state);
         }
 
-        [link, encoding]
+        [notice_item, encoding_item]
     }
 
-    /// Кольцо хода, подпись и проценты с левого края `left`; без процентов кольцо вращается.
-    /// Итог - правый край.
+    /// Рисует кольцо хода работы, подпись и проценты от левого края `left` и возвращает правый
+    /// край. Если процентов нет, кольцо вращается.
     fn paint_work_indicator(
         &self,
         out: &mut DrawList,
-        hovered: ActivityView,
-        turn: usize,
+        activity: ActivityView,
+        spinner_frame: usize,
         left: f32,
     ) -> f32 {
         let (ui, muted) = (self.style.scale.ui, self.style.theme.muted);
-        let (from, sweep) = match hovered.percent {
+        let (from, sweep) = match activity.percent {
             Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
-            None => ((turn % 12) as f32 / 12.0, 0.25),
+            None => ((spinner_frame % 12) as f32 / 12.0, 0.25),
         };
-        let track = self.style.on_chrome(FILL_ACTIVE);
-        for (from, sweep, color) in [(0.0, 1.0, track), (from, sweep, muted)] {
+        let track_color = self.style.on_chrome(FILL_ACTIVE);
+        for (from, sweep, color) in [(0.0, 1.0, track_color), (from, sweep, muted)] {
             out.push(Item::Ring {
                 center: (left + 6.0 * ui, self.area.height as f32 / 2.0),
                 radius: 5.0 * ui,
@@ -376,16 +377,16 @@ impl<'a> Bar<'a> {
                 color,
             });
         }
-        let left = left + 12.0 * ui + 6.0 * ui;
-        let right = left
+        let label_left = left + 12.0 * ui + 6.0 * ui;
+        let right = label_left
             + self.write(
                 out,
                 Face::Caption,
-                work_label(hovered.indicator),
-                left,
+                work_label(activity.indicator),
+                label_left,
                 muted,
             );
-        match hovered.percent {
+        match activity.percent {
             Some(percent) => {
                 let percent = format!("{percent}%");
                 right + 4.0 * ui + self.write(out, Face::Small, &percent, right + 4.0 * ui, muted)
@@ -394,40 +395,46 @@ impl<'a> Bar<'a> {
         }
     }
 
-    /// Пункты справа; итог - место кодировки.
-    fn items(&self, out: &mut DrawList) -> Option<ClickableItem> {
+    /// Рисует справа сведения о тексте и место курсора; возвращает участок кодировки.
+    fn paint_items(&self, out: &mut DrawList) -> Option<ClickableItem> {
         let (theme, scale) = (&self.style.theme, self.style.scale);
-        let (height, about) = (self.area.height, &self.text_summary);
-        let measure = |text: &str| self.fonts.width(Face::Caption, text, scale);
+        let (height, summary) = (self.area.height, &self.text_summary);
+        let text_width = |text: &str| self.fonts.width(Face::Caption, text, scale);
         let mut right = self.area.width as f32 - Status::LEFT * scale.ui;
-        right -= measure(&about.position);
-        self.write(out, Face::Caption, &about.position, right, theme.accent);
-        let mut encoding = None;
-        for (index, item) in about.items.iter().enumerate().rev() {
-            let width = measure(item);
+        right -= text_width(&summary.position);
+        self.write(out, Face::Caption, &summary.position, right, theme.accent);
+        let mut encoding_item = None;
+        for (index, item) in summary.items.iter().enumerate().rev() {
+            let width = text_width(item);
             right -= Status::GAP * scale.ui + width;
             let mut color = theme.muted;
-            if about.encoding == Some(index) {
-                let (pad, tall) = (Status::ITEM_PAD * scale.ui, scale.size(Status::ITEM));
-                let top = (height as i32 - tall as i32) / 2;
-                let edges = (right - pad, right + width + pad);
+            if summary.encoding == Some(index) {
+                let (padding, item_height) =
+                    (Status::ITEM_PAD * scale.ui, scale.size(Status::ITEM));
+                let top = (height as i32 - item_height as i32) / 2;
+                let edges = (right - padding, right + width + padding);
                 if self.hovered == Some(HitSpot::Encoding) {
                     let radius = 4.0 * scale.ui;
-                    out.round(edges, (top, tall), radius, self.style.on_chrome(FILL_HOVER));
+                    out.round(
+                        edges,
+                        (top, item_height),
+                        radius,
+                        self.style.on_chrome(FILL_HOVER),
+                    );
                     color = theme.text;
                 }
-                encoding = Some((HitSpot::Encoding, edges, (top, tall)));
+                encoding_item = Some((HitSpot::Encoding, edges, (top, item_height)));
             }
             self.write(out, Face::Caption, item, right, color);
-            if index == 0 && about.has_server {
-                let side = scale.size(6.0);
-                let dot = right - 6.0 * scale.ui - side as f32;
-                let top = (height as i32 - side as i32) / 2;
-                let edges = (dot, dot + side as f32);
-                out.round(edges, (top, side), side as f32, theme.success);
+            if index == 0 && summary.has_server {
+                let dot_size = scale.size(6.0);
+                let dot_left = right - 6.0 * scale.ui - dot_size as f32;
+                let top = (height as i32 - dot_size as i32) / 2;
+                let edges = (dot_left, dot_left + dot_size as f32);
+                out.round(edges, (top, dot_size), dot_size as f32, theme.success);
             }
         }
 
-        encoding
+        encoding_item
     }
 }

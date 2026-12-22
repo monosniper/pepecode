@@ -1,5 +1,5 @@
-//! Перетаскивание строк дерева: что перетаскивают, папка броска, раскрытие свёрнутой под
-//! указателем, автопрокрутка у края, подпись у указателя.
+//! Перетаскивание строк дерева: что перетаскивают и в какую папку, подпись у указателя, раскрытие
+//! папки, над которой указатель стоит, прокрутка у края дерева.
 
 use std::{
     path::PathBuf,
@@ -33,17 +33,18 @@ use crate::{
 /// Сдвиг подписи от указателя при масштабе 1.
 const LABEL_OFFSET: f64 = 12.0;
 
-/// Сколько указатель стоит над свёрнутой папкой, пока она не раскроется.
+/// Сколько указатель должен простоять над свёрнутой папкой, чтобы она раскрылась.
 const EXPAND_DELAY: Duration = Duration::from_millis(600);
 
-/// Нажатые строки.
+/// Строки, нажатые левой кнопкой: их можно перетащить.
 #[derive(Debug)]
 pub(super) struct PressedRows {
     pub(super) row: usize,
-    /// Нажатая - среди нескольких выделенных: одна она выбирается, если её не перетащили.
+    /// Нажата одна из нескольких выделенных строк. Если её не перетащат, выбранной останется она
+    /// одна.
     pub(super) select_on_release: bool,
     pub(super) paths: Vec<PathBuf>,
-    /// Свёрнутая папка под указателем и с какого времени.
+    /// Свёрнутая папка под указателем и когда он на неё пришёл.
     hovered_folder: Option<(PathBuf, Instant)>,
 }
 
@@ -57,7 +58,6 @@ impl PressedRows {
         }
     }
 
-    /// Когда папка под указателем раскроется.
     pub(super) fn expands_at(&self) -> Option<Instant> {
         self.hovered_folder
             .as_ref()
@@ -65,10 +65,10 @@ impl PressedRows {
     }
 }
 
-/// Подпись перетаскиваемого у указателя.
+/// Подпись у указателя: что перетаскивают.
 pub(super) struct DragLabel {
     at: Point,
-    /// Имя первого и сколько ещё.
+    /// Имя первого файла; в `more` - сколько ещё.
     name: String,
     more: String,
 }
@@ -80,11 +80,11 @@ impl ComputeView<Area> for DragLabel {
 }
 
 impl ComputeView<Place> for DragLabel {
-    /// Левый верх; размер подписи - по её словам.
+    /// Левый верхний угол подписи: размер зависит от текста и нужен только при рисовании.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
-        let shift = LABEL_OFFSET * f64::from(views.style().scale.ui);
+        let offset = LABEL_OFFSET * f64::from(views.style().scale.ui);
 
-        Rect::new(self.at.x + shift, self.at.y + shift, 1.0, 1.0).into()
+        Rect::new(self.at.x + offset, self.at.y + offset, 1.0, 1.0).into()
     }
 }
 
@@ -96,98 +96,108 @@ impl DragLabel {
         views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let chip = TooltipLabel {
+        let label = TooltipLabel {
             face: Face::Body,
             text: &self.name,
             hint: &self.more,
         };
         let at = (rect.x as f32, (rect.y as f32).round() as i32);
-        chip.paint(out, style, views.fonts(), at);
+        label.paint(out, style, views.fonts(), at);
     }
 }
 
-/// Скорость прокрутки дерева, в строках в секунду, пока перетаскиваемое держат в точке `at`: у
-/// верхнего и нижнего края дерева, иначе ноль.
+/// С какой скоростью, в строках в секунду, прокручивать дерево, пока строки держат в точке `at`. Не
+/// ноль только у верхнего и нижнего края дерева.
 pub(super) fn autoscroll_speed(at: Point, views: &ViewReader) -> f64 {
     let (Some((_, panel)), Some((_, tree))) = (views.place(&PANEL), views.place(&TREE)) else {
         return 0.0;
     };
-    let (panel, tree) = (panel.rect, tree.rect);
-    if !(panel.x..panel.x + panel.width).contains(&at.x) {
+    let (panel_rect, tree_rect) = (panel.rect, tree.rect);
+    if !(panel_rect.x..panel_rect.x + panel_rect.width).contains(&at.x) {
         return 0.0;
     }
-    let row = row_height(views.style().scale.ui) as f64;
+    let row_height = row_height(views.style().scale.ui) as f64;
 
-    drag_speed(at.y - tree.y, row, tree.height - row, row)
+    drag_speed(
+        at.y - tree_rect.y,
+        row_height,
+        tree_rect.height - row_height,
+        row_height,
+    )
 }
 
 impl Files {
-    /// Перетаскиваемое - в точке `at`: папка броска - строки под ней, файла - его папка, остальной
-    /// панели - корень. `pull` - сколько секунд указатель стоит у края: автопрокрутка дерева.
-    pub(super) fn drag_to(&mut self, at: Point, pull: Option<f64>, cx: &mut Cx<Self>) {
+    /// Строки перетащены в точку `at`. Лягут они в папку под указателем, над файлом - в его папку,
+    /// над остальной панелью - в корень. `seconds` - сколько секунд указатель стоит у края: на
+    /// столько дерево прокручивается.
+    pub(super) fn drag_to(&mut self, at: Point, edge_seconds: Option<f64>, cx: &mut Cx<Self>) {
         let panel = cx.views().place(&PANEL);
-        let over_panel = panel.is_some_and(|(_, place)| place.rect.contains(at));
-        // Строка - только под указателем над панелью: над текстом на той же высоте папки нет.
-        let row = over_panel.then(|| self.row_at(at, cx)).flatten();
+        let is_over_panel = panel.is_some_and(|(_, place)| place.rect.contains(at));
+        // Строка ищется, только если указатель над панелью: правее неё, на той же высоте, папки
+        // нет.
+        let row = is_over_panel.then(|| self.row_at(at, cx)).flatten();
         let copy = is_copy(cx);
-        let (Some(shelf), Some(held)) = (self.tree.get_mut(&(), cx), &mut self.pressed_rows) else {
+        let (Some(tree_state), Some(pressed)) =
+            (self.tree.get_mut(&(), cx), &mut self.pressed_rows)
+        else {
             return;
         };
-        let listed = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
-        let dir = drop_dir(&shelf.tree, row, over_panel).filter(|_| !listed);
-        let dir = dir.filter(|dir| can_drop(&held.paths, dir, copy));
-        let folded = row
-            .and_then(|row| shelf.tree.nodes().get(row))
+        let has_list = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
+        let dir = drop_dir(&tree_state.tree, row, is_over_panel).filter(|_| !has_list);
+        let dir = dir.filter(|dir| can_drop(&pressed.paths, dir, copy));
+        let closed_folder = row
+            .and_then(|row| tree_state.tree.nodes().get(row))
             .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref());
-        held.hovered_folder = folded.map(|node| match held.hovered_folder.take() {
+        pressed.hovered_folder = closed_folder.map(|node| match pressed.hovered_folder.take() {
             Some((path, since)) if path == node.path => (path, since),
             _ => (node.path.clone(), cx.now),
         });
-        shelf.drop_target = dir;
-        if let Some(seconds) = pull {
+        tree_state.drop_target = dir;
+        if let Some(seconds) = edge_seconds {
             let page = cx
                 .views()
                 .place(&TREE)
                 .map_or(0.0, |(_, place)| page(place.rect.height, cx.style()));
-            let rows = shelf.rows(page);
-            shelf
+            let rows = tree_state.rows(page);
+            tree_state
                 .scroll
                 .scroll_by(autoscroll_speed(at, &cx.views()) * seconds, rows, cx.now);
         }
-        let more = match held.paths.len() {
+        let more = match pressed.paths.len() {
             0 | 1 => String::new(),
             count => Phrase::AndMore(count - 1).to_string(),
         };
-        let name = held
+        let name = pressed
             .paths
             .first()
             .map_or_else(String::new, |path| name(path));
         self.drag_label.insert((), DragLabel { at, name, more }, cx);
     }
 
-    /// Отпущено: перетаскиваемое ложится в папку под указателем, неперетащенная строка нажата.
-    pub(super) fn finish_drag(&mut self, at: Point, moved: bool, cx: &mut Cx<Self>) {
-        if moved {
+    /// Кнопка отпущена. Перетащенное ложится в папку под указателем; если строку не тащили, это
+    /// простое нажатие на неё.
+    pub(super) fn finish_drag(&mut self, at: Point, was_dragged: bool, cx: &mut Cx<Self>) {
+        if was_dragged {
             self.drag_to(at, None, cx);
         }
-        let Some(held) = self.pressed_rows.take() else {
+        let Some(pressed) = self.pressed_rows.take() else {
             return;
         };
         let dir = self.end_drag(cx);
-        if moved {
+        if was_dragged {
             if let Some(dir) = dir {
-                let (paths, copy) = (held.paths, is_copy(cx));
+                let (paths, copy) = (pressed.paths, is_copy(cx));
                 cx.send(FileOpsMsg::Transfer { paths, dir, copy });
             }
             return;
         }
-        if held.select_on_release {
-            self.select(held.row, cx);
+        if pressed.select_on_release {
+            self.select(pressed.row, cx);
         }
-        self.enter(held.row, cx);
+        self.activate_row(pressed.row, cx);
     }
 
-    /// Перетаскиваемого нет; итогом - папка, в которую оно легло бы.
+    /// Кончает перетаскивание и возвращает папку, в которую легли бы строки.
     pub(super) fn end_drag(&mut self, cx: &mut Cx<Self>) -> Option<PathBuf> {
         self.pressed_rows = None;
         self.drag_label.remove(&(), cx);
@@ -196,21 +206,26 @@ impl Files {
         self.tree.get_mut(&(), cx)?.drop_target.take()
     }
 
-    /// Указатель простоял над свёрнутой папкой: она раскрывается.
+    /// Раскрывает свёрнутую папку, над которой указатель простоял достаточно.
     pub(super) fn expand_hovered(&mut self, cx: &mut Cx<Self>) {
-        let held = self.pressed_rows.as_mut();
-        let due = held.filter(|held| held.expands_at().is_some_and(|at| at <= cx.now));
-        let Some((path, _)) = due.and_then(|held| held.hovered_folder.take()) else {
+        let pressed = self.pressed_rows.as_mut();
+        let expanding =
+            pressed.filter(|pressed| pressed.expands_at().is_some_and(|at| at <= cx.now));
+        let Some((path, _)) = expanding.and_then(|pressed| pressed.hovered_folder.take()) else {
             return;
         };
-        if let Some(row) = self.tree.get(&()).and_then(|shelf| shelf.row_of(&path)) {
+        if let Some(row) = self
+            .tree
+            .get(&())
+            .and_then(|tree_state| tree_state.row_of(&path))
+        {
             self.toggle(row, cx);
         }
     }
 }
 
-/// Перетаскивают копию: зажат Ctrl.
+/// Зажат ли Ctrl: перетаскивание копирует, а не переносит.
 fn is_copy(cx: &Cx<Files>) -> bool {
     cx.read::<HeldModifiers>(&())
-        .is_some_and(|mods| Gesture::TreeCopy.is_held(*mods))
+        .is_some_and(|modifiers| Gesture::TreeCopy.is_held(*modifiers))
 }

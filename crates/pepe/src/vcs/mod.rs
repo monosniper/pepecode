@@ -1,5 +1,6 @@
-//! Git: ветка проекта в заголовке, состояния файлов для цвета имён, авторы строк и подпись
-//! строки курсора. Команды git - очередь работ `WorkQueue::Git`, её кэш объявляет устаревшим только `Vcs`.
+//! Git в окне: показывает ветку проекта в заголовке, раздаёт состояния файлов для цвета имён,
+//! рисует авторов строк и подпись строки курсора. Команды git идут в очередь работ
+//! `WorkQueue::Git`; её сохранённые ответы объявляет устаревшими только `Vcs`.
 
 mod branches;
 mod changes;
@@ -50,7 +51,7 @@ use view::{
     BlameColumn, BlameColumnView, BranchLabel, BranchLabelView, ReviewStep, blame_column_width,
 };
 
-/// Изменения подряд за это время - один вопрос о состояниях файлов.
+/// Сколько ждать после изменения: изменения подряд дают один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
 const STATUS_DEADLINE: &str = "состояния файлов";
 const SCROLL_DEADLINE: &str = "движение списка";
@@ -66,14 +67,15 @@ const DIFF: &str = "diff";
 /// Сведения git о тексте: авторы строк и изменённые строки, сдвинутые до ревизии `revision`.
 struct LineInfo {
     revision: u64,
-    /// Первая ревизия истории правок, о которой они: перечитанный текст спрашивает заново.
-    loaded: u64,
-    /// `None` - не спрашивали; пусто - у строк авторов нет.
+    /// Ревизия, с которой текст загружен с диска: у перечитанного она другая, и git спрашивают
+    /// заново.
+    loaded_revision: u64,
+    /// `None` - git ещё не спрошен; пустой список - авторов у строк нет.
     blame: Option<Arc<Blames>>,
     changes: Arc<Vec<usize>>,
 }
 
-/// Подпись того, что окно просматривает: ревизия сравнения и что это.
+/// Что показывает окно просмотра: ревизия, с которой сравнивают, и название.
 struct Review {
     base: String,
     label: Option<String>,
@@ -86,46 +88,43 @@ pub struct Vcs {
     review: Option<Review>,
     local_branches: LocalBranches,
     heading: TrackedMap<BranchLabelView>,
-    names: TrackedMap<FileDecorationsView>,
+    file_decorations: TrackedMap<FileDecorationsView>,
     lines: TrackedMap<LineInfo>,
-    /// Колонка авторов строк включена.
     blame_enabled: bool,
     /// Когда спросить состояния файлов.
-    status_due: Option<Instant>,
+    status_deadline: Option<Instant>,
     /// Номер последнего вопроса о состояниях: ответы на прежние не нужны.
-    status_asked: u64,
-    /// Вопрос о программе git в этом проекте задан.
-    need_asked: bool,
+    status_request: u64,
+    /// Вопрос, установлена ли программа git, в этом проекте уже задан.
+    git_requirement_asked: bool,
     focused: bool,
-    /// Слежка за каталогом `.git` проекта.
-    watch: Option<Subscription>,
-    /// Тексты, о чьих изменённых строках git спрошен.
-    diffed: BTreeSet<PathBuf>,
-    columns: TrackedMap<BlameColumnState>,
+    git_watch: Option<Subscription>,
+    /// Тексты, об изменённых строках которых git уже спрошен.
+    diff_requested: BTreeSet<PathBuf>,
+    blame_columns: TrackedMap<BlameColumnState>,
     branches: TrackedMap<Branches>,
     /// Ветки origin для окошка веток.
     remote_branches: Vec<String>,
-    /// Ветки с сервера пришли этому окошку: известные локально их не заменяют.
+    /// Список веток с сервера уже пришёл: известные локально его не заменяют.
     has_remote_branches: bool,
-    /// Идёт чтение веток с сервера.
     is_fetching_branches: bool,
-    /// Сколько окошек веток и строк ссылки открыто за всё время.
-    opened: u64,
+    /// Сколько раз открывали окошко веток и строку ссылки: по этому числу они получают номера.
+    opened_count: u64,
     changes: TrackedMap<Changes>,
-    /// Файлы просмотра просили показать списком.
+    /// Список изменённых файлов просят показать в панели, когда он придёт.
     show_list_pending: bool,
-    /// Ширина колонки авторов, которую дотянули; `None` - обычная.
-    authors: Option<f32>,
+    /// Ширина колонки авторов, выбранная перетаскиванием; `None` - обычная.
+    authors_width: Option<f32>,
     /// Идущий шаг подготовки окна просмотра.
     steps: TrackedMap<CurrentStep>,
     /// Строка ссылки на запрос в строке статуса.
     link: TrackedMap<ReviewLinkLine>,
     /// Сегмент "Изменения" в шапке панели файлов окна просмотра.
-    segment: TrackedMap<PanelTabView>,
+    changes_tab: TrackedMap<PanelTabView>,
 }
 
 views_from_state! { Vcs {
-    columns: BlameColumnState[path: PathBuf] => {
+    blame_columns: BlameColumnState[path: PathBuf] => {
         BlameColumn(path),
         Area(AreaKey { component: ComponentId::Vcs, area: AreaId::Blame(path) }),
         Place(PlaceId { area: AreaKey { component: ComponentId::Vcs, area: AreaId::Blame(path) }, .. })
@@ -149,9 +148,9 @@ views_from_state! { Vcs {
         Area(STEPS_AREA),
         Place(PlaceId { area: STEPS_AREA, parent: STEPS_AREA }),
     }
-    segment: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
+    changes_tab: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
     heading: BranchLabelView[id: ()] => { BranchLabel(id) }
-    names: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
+    file_decorations: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
     lines: LineInfo[path: PathBuf] => { Decorations((ComponentId::Vcs, path)) }
 } }
 
@@ -173,15 +172,14 @@ impl ComputeView<FileDecorations> for FileDecorationsView {
     }
 }
 
-/// Ширина колонки авторов при масштабе 1 и пределы, в которых её тянут.
+/// Ширина колонки авторов при масштабе 1 и пределы, до которых её можно растянуть и сжать.
 const AUTHORS_WIDTH: f32 = 160.0;
 const AUTHORS_MIN: f32 = 80.0;
 const AUTHORS_MAX: f32 = 600.0;
-/// Место перетаскивания при масштабе 1 - по столько по обе стороны правого края колонки: половина
-/// зазора между страницами панелей. Место колонки берёт и его половину над текстом.
+/// Насколько в каждую сторону от правого края колонки её можно ухватить (при масштабе 1): половина
+/// зазора между панелями. Поэтому область колонки заходит на столько же на текст.
 const DIVIDER_GRAB_WIDTH: f32 = 3.0;
 
-/// Колонка авторов строк показанного текста: её ширина при масштабе 1.
 struct BlameColumnState(f32);
 
 fn column_area(path: PathBuf) -> AreaKey {
@@ -191,8 +189,8 @@ fn column_area(path: PathBuf) -> AreaKey {
     }
 }
 
-/// Место колонки ставит себе она сама - слева от текста, который `Panes` для неё подвинул, и
-/// половина места перетаскивания над текстом.
+/// Место колонки: слева от текста, который `Panes` для неё подвинул. Место задаёт она сама, и
+/// половина полосы перетаскивания в нём лежит над текстом.
 fn column_place(path: PathBuf) -> PlaceId {
     let area = column_area(path);
 
@@ -216,27 +214,34 @@ impl ComputeView<Area> for BlameColumnState {
 
 impl ComputeView<Place> for BlameColumnState {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
-        let shown = views.read::<ShownFiles>(&()).cloned();
-        let side = shown.and_then(|it| it.shown.iter().position(|it| it.as_ref() == Some(path)));
-        let room = side
+        let panes = views.read::<ShownFiles>(&()).cloned();
+        let pane_index =
+            panes.and_then(|it| it.shown.iter().position(|it| it.as_ref() == Some(path)));
+        let pane_width = pane_index
             .zip(views.read::<WindowLayout>(&()))
-            .map(|(side, rooms)| rooms.columns[side].width);
-        let text = views
+            .map(|(pane_index, layout)| layout.columns[pane_index].width);
+        let text_rect = views
             .place(&text_area(path.clone()))
             .map(|(_, place)| place.rect);
-        let (Some(room), Some(text)) = (room, text) else {
+        let (Some(pane_width), Some(text_rect)) = (pane_width, text_rect) else {
             return PlaceView::default();
         };
-        let authors = BlameColumnView { width: self.0 };
+        let column = BlameColumnView { width: self.0 };
         let ui = views.style().scale.ui;
-        let width = blame_column_width(authors, ui, room) as f64;
+        let width = blame_column_width(column, ui, pane_width) as f64;
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * ui);
 
-        Rect::new(text.x - width, text.y, width + grab_width, text.height).into()
+        Rect::new(
+            text_rect.x - width,
+            text_rect.y,
+            width + grab_width,
+            text_rect.height,
+        )
+        .into()
     }
 }
 
-/// Вывод команды git; отказ - пустой: каталог вне репозитория, программы нет.
+/// Вывод команды git. Если команда не удалась (каталог вне репозитория, программы нет), он пустой.
 fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
     GitOutput(Some(
         system
@@ -245,58 +250,58 @@ fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput 
     ))
 }
 
-/// Ответ git; отказ очереди работ - пусто.
+/// Вывод git; пустой, если работа не исполнена.
 fn output_or_empty(answer: Answer<GitOutput>) -> String {
     match answer {
-        Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => {
-            said.unwrap_or_default()
+        Answer::Cached(GitOutput(output)) | Answer::Fresh(GitOutput(output)) => {
+            output.unwrap_or_default()
         }
         Answer::Failed => String::new(),
     }
 }
 
 impl Vcs {
-    /// Колонка авторов - у показанного текста активной панели, пока она включена и у его
-    /// строк есть авторы.
-    fn columns(&mut self, cx: &mut Cx<Self>) {
-        let shown = Self::shown(cx).filter(|path| {
+    /// Оставляет колонку авторов одному тексту - показанному в активной панели, если колонка
+    /// включена и авторы его строк известны.
+    fn update_blame_columns(&mut self, cx: &mut Cx<Self>) {
+        let shown_path = Self::shown_path(cx).filter(|path| {
             let blame = self.lines.get(path).and_then(|it| it.blame.as_ref());
 
             self.blame_enabled && blame.is_some_and(|it| !it.is_empty())
         });
-        for path in self.columns.ids() {
-            if Some(&path) != shown.as_ref() {
-                self.columns.remove(&path, cx);
+        for path in self.blame_columns.ids() {
+            if Some(&path) != shown_path.as_ref() {
+                self.blame_columns.remove(&path, cx);
             }
         }
-        if let Some(path) = shown
-            && self.columns.get(&path).is_none()
+        if let Some(path) = shown_path
+            && self.blame_columns.get(&path).is_none()
         {
-            self.columns
-                .insert(path, BlameColumnState(self.width()), cx);
+            self.blame_columns
+                .insert(path, BlameColumnState(self.column_width()), cx);
         }
     }
 
     /// Ширина колонки авторов при масштабе 1.
-    fn width(&self) -> f32 {
-        self.authors.unwrap_or(AUTHORS_WIDTH)
+    fn column_width(&self) -> f32 {
+        self.authors_width.unwrap_or(AUTHORS_WIDTH)
     }
 
-    /// Граница колонки авторов `path` - к точке окна `x`, в своих пределах.
+    /// Двигает границу колонки авторов текста `path` в точку окна `x`, не дальше её пределов.
     fn drag_column(&mut self, path: &PathBuf, x: f64, cx: &mut Cx<Self>) {
         let Some((_, place)) = cx.views().place(&column_area(path.clone())) else {
             return;
         };
-        let width = ((x - place.rect.x) / f64::from(cx.style().scale.ui)) as f32;
-        let width = width.clamp(AUTHORS_MIN, AUTHORS_MAX);
-        self.authors = Some(width);
-        if let Some(column) = self.columns.get_mut(path, cx) {
+        let dragged_width = ((x - place.rect.x) / f64::from(cx.style().scale.ui)) as f32;
+        let width = dragged_width.clamp(AUTHORS_MIN, AUTHORS_MAX);
+        self.authors_width = Some(width);
+        if let Some(column) = self.blame_columns.get_mut(path, cx) {
             column.0 = width;
         }
     }
 
-    /// Место перетаскивания по обе стороны правого края колонки.
-    fn column_under(path: &Path, at: Point, views: &ViewReader) -> HitInfo {
+    /// Полоса у правого края колонки, за которую её тянут.
+    fn column_hit_test(path: &Path, at: Point, views: &ViewReader) -> HitInfo {
         let place = views.place(&column_area(path.to_owned()));
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * views.style().scale.ui);
         match place {
@@ -331,39 +336,39 @@ impl Component for Vcs {
                 self.publish_heading(cx);
                 self.review_files(cx);
             }
-            VcsMsg::ChangedFilesListed(answer) => self.reviewed(answer, cx),
+            VcsMsg::ChangedFilesListed(answer) => self.changed_files_received(answer, cx),
             VcsMsg::Blame => {
                 self.blame_enabled = !self.blame_enabled;
-                self.blame_shown(cx);
+                self.ask_shown_blame(cx);
             }
-            VcsMsg::LocalBranches(Answer::Cached(heads) | Answer::Fresh(heads)) => {
-                self.local_branches_received(heads, cx)
+            VcsMsg::LocalBranches(Answer::Cached(branches) | Answer::Fresh(branches)) => {
+                self.local_branches_received(branches, cx)
             }
             VcsMsg::LocalBranches(Answer::Failed) => {}
-            VcsMsg::Statuses(asked, answer) => self.statuses(asked, answer, cx),
+            VcsMsg::Statuses(request, answer) => self.statuses_received(request, answer, cx),
             VcsMsg::Blamed {
                 path,
                 revision,
                 answer,
-            } => self.blamed(path, revision, answer, cx),
-            VcsMsg::GitDirChanged(watched) => self.git_dir_changed(watched, cx),
+            } => self.blame_received(path, revision, answer, cx),
+            VcsMsg::GitDirChanged(watch_event) => self.git_dir_changed(watch_event, cx),
             VcsMsg::Diffed {
                 path,
                 revision,
                 answer,
-            } => self.diffed(path, revision, answer, cx),
+            } => self.diff_requested(path, revision, answer, cx),
             VcsMsg::Jump(step) => self.jump(step, cx),
-            VcsMsg::RequirementAnswered(reply) => self.needed(reply, cx),
-            VcsMsg::OpenReview if self.review.is_none() => self.ask_link(cx),
+            VcsMsg::RequirementAnswered(reply) => self.requirement_answered(reply, cx),
+            VcsMsg::OpenReview if self.review.is_none() => self.toggle_link(cx),
             VcsMsg::OpenReview => {
                 self.show_list_pending = true;
                 self.review_files(cx);
             }
-            VcsMsg::LinkPasted(number, pasted) => self.linked(number, pasted, cx),
+            VcsMsg::LinkPasted(number, pasted) => self.link_pasted(number, pasted, cx),
             VcsMsg::OpenBranches {
                 origin: cause,
                 checkout,
-            } => self.ask_branch(cause, checkout, cx),
+            } => self.toggle_branches(cause, checkout, cx),
             VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
             VcsMsg::RemoteBranches(answer) => self.remote_branches_received(answer, cx),
             VcsMsg::Switched { name, answer } => self.switched(&name, answer, cx),
@@ -374,15 +379,15 @@ impl Component for Vcs {
             }
             VcsMsg::Prepared(answer) => self.prepared(answer, cx),
             VcsMsg::Launched(answer) => self.launched(answer, cx),
-            VcsMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
+            VcsMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
         }
-        self.columns(cx);
+        self.update_blame_columns(cx);
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Disk(DiskEvent::Changed { paths, moved, all }) => {
-                // Файл появился или пропал - могло смениться всё, что знает git о проекте.
+                // Появление или пропажа файла могли изменить всё, что git знает о проекте.
                 self.outdate(paths, *all || !moved.is_empty(), cx);
                 if *all {
                     self.ask_local_branches(cx);
@@ -391,10 +396,10 @@ impl Component for Vcs {
             Event::Disk(DiskEvent::Written {
                 path,
                 failure: None,
-            }) => self.written(path, cx),
+            }) => self.text_written(path, cx),
             _ => {}
         }
-        self.columns(cx);
+        self.update_blame_columns(cx);
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
@@ -430,15 +435,14 @@ impl Component for Vcs {
         views: &ViewReader,
     ) -> Option<HitInfo> {
         match area {
-            AreaId::InputLine => self.branch_under(at, now, views),
-            AreaId::PanelList => Some(self.change_under(at, now, views)),
-            AreaId::Status => self.link_under(at, views),
-            AreaId::Blame(path) => Some(Self::column_under(path, at, views)),
+            AreaId::InputLine => self.branch_hit_test(at, now, views),
+            AreaId::PanelList => Some(self.change_hit_test(at, now, views)),
+            AreaId::Status => self.link_hit_test(at, views),
+            AreaId::Blame(path) => Some(Self::column_hit_test(path, at, views)),
             _ => None,
         }
     }
 
-    /// Окошко веток; колонка авторов - по ряду видимого текста.
     fn paint(
         &self,
         area: &AreaId,
@@ -470,90 +474,90 @@ impl Component for Vcs {
             style,
             fonts: views.fonts(),
         };
-        // Над текстом - только место перетаскивания.
+        // Правее колонки, над текстом, лежит только полоса перетаскивания.
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
-        let area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
-        painter.part(area, |painter| {
-            painter.authors(area, style.line(), blames, rows)
+        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
+        painter.part(column_area, |painter| {
+            painter.authors(column_area, style.line(), blames, rows)
         });
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
-            ViewId::Project(()) => self.project(cx),
-            // Окно получило фокус: в git могли что-то сделать вне редактора.
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
+            ViewId::Project(()) => self.project_changed(cx),
+            // Окно получило фокус: в репозитории могли что-то сделать вне редактора.
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
                     self.ask_local_branches(cx);
-                    self.status_soon(cx);
+                    self.schedule_statuses(cx);
                 }
                 self.focused = focused;
             }
-            ViewId::Text(path) => self.follow(path, cx),
-            ViewId::ShownFiles(()) => self.blame_shown(cx),
+            ViewId::Text(path) => self.text_changed(path, cx),
+            ViewId::ShownFiles(()) => self.ask_shown_blame(cx),
             _ => {}
         }
-        self.columns(cx);
+        self.update_blame_columns(cx);
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        if self.status_due.is_some_and(|at| at <= cx.now) {
+        if self.status_deadline.is_some_and(|at| at <= cx.now) {
             self.ask_statuses(cx);
         }
     }
 
-    /// Вопрос о состояниях файлов; список окошка веток плавно прокручивается и значок шага
-    /// подготовки вращается - кадры.
+    /// Когда спросить состояния файлов или нарисовать следующий кадр: плавной прокрутки списка либо
+    /// значка идущего шага подготовки.
     fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
-        let glide = self.branch_due(now).or(self.change_due(now));
-        let glide = glide.map(|at| Deadline {
+        let scroll_end = self.branch_deadline(now).or(self.change_deadline(now));
+        let scroll = scroll_end.map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
             name: SCROLL_DEADLINE,
         });
-        let status = self.status_due.map(|at| Deadline {
+        let status = self.status_deadline.map(|at| Deadline {
             at,
             redraw: RedrawNeed::Nothing,
             name: STATUS_DEADLINE,
         });
-        let steps = self.steps_due(now, views).map(|at| Deadline {
+        let steps = self.steps_deadline(now, views).map(|at| Deadline {
             at,
             redraw: RedrawNeed::AtDeadline,
             name: STEPS_DEADLINE,
         });
 
-        glide.or_else(|| {
+        scroll.or_else(|| {
             [status, steps]
                 .into_iter()
                 .flatten()
-                .min_by_key(|due| due.at)
+                .min_by_key(|deadline| deadline.at)
         })
     }
 
-    /// Ветки, корень, сведения о строках, состояния и слежка остаются; отложенный вопрос и окошко
-    /// веток - нет.
+    /// Сбрасывает отложенный вопрос и окошко веток. Ветки, корень, сведения о строках, состояния
+    /// файлов и слежка остаются.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Vcs {
             root: std::mem::take(&mut self.root),
             review: self.review.take(),
             local_branches: std::mem::take(&mut self.local_branches),
             heading: std::mem::take(&mut self.heading),
-            segment: std::mem::take(&mut self.segment),
-            names: std::mem::take(&mut self.names),
+            changes_tab: std::mem::take(&mut self.changes_tab),
+            file_decorations: std::mem::take(&mut self.file_decorations),
             lines: std::mem::take(&mut self.lines),
-            columns: std::mem::take(&mut self.columns),
+            blame_columns: std::mem::take(&mut self.blame_columns),
             blame_enabled: self.blame_enabled,
-            status_asked: self.status_asked,
-            need_asked: self.need_asked,
+            status_request: self.status_request,
+            git_requirement_asked: self.git_requirement_asked,
             focused: self.focused,
-            watch: self.watch.take(),
+            git_watch: self.git_watch.take(),
             remote_branches: std::mem::take(&mut self.remote_branches),
-            opened: self.opened,
-            authors: self.authors,
+            opened_count: self.opened_count,
+            authors_width: self.authors_width,
             steps: std::mem::take(&mut self.steps),
             ..Vcs::default()
         };
-        self.status_soon(cx);
+        self.schedule_statuses(cx);
     }
 }

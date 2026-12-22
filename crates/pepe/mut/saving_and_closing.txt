@@ -2,8 +2,8 @@
 
 # saving_and_closing.13.01 отказ одного файла закрывает окно
 @ unsaved_changes/mod.rs
--            if waiting.keys().all(|path| is_written(path, cx)) {
-+            if waiting.keys().any(|path| is_written(path, cx)) {
+-            if files.keys().all(|path| is_written(path, cx)) {
++            if files.keys().any(|path| is_written(path, cx)) {
                  self.exit_wait.remove(&(), cx);
 
 # saving_and_closing.13.02 настройки пишутся мимо очереди работ
@@ -19,13 +19,13 @@
 
 # saving_and_closing.13.04 символ вне кодировки не проверяется до записи
 @ disk/mod.rs
--            if let Some(sign) = snapshot.unencodable() {
--                return WriteResult::Unencodable(sign);
+-            if let Some(character) = snapshot.unencodable() {
+-                return WriteResult::Unencodable(character);
 -            }
 
 # saving_and_closing.13.05 о символе вне кодировки не спрашивают
 @ disk/mod.rs
--                self.ask_save_utf8(path.clone(), sign, cx);
+-                self.ask_save_utf8(path.clone(), character, cx);
 
 # saving_and_closing.13.06 "Сохранить в UTF-8" не пишет
 @ disk/encoding.rs
@@ -54,14 +54,14 @@
 # saving_and_closing.13.10 меню кодировки: пункты перепутаны
 @ disk/encoding.rs
 -            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => {
--                self.encodings(path, item == 0, cx)
+-                self.open_encoding_list(path, item == 0, cx)
 -            }
-+            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => self.encodings(path, item != 0, cx),
++            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => self.open_encoding_list(path, item != 0, cx),
 
 # saving_and_closing.13.11 нажатие кодировки не доходит до Disk
 @ status/mod.rs
--                cx.send(DiskMsg::Encoding { at });
-+                drop(at);
+-                cx.send(DiskMsg::Encoding { at: point });
++                drop(point);
 
 # saving_and_closing.13.12 копии проверок - перемены
 @ disk/check.rs
@@ -81,13 +81,13 @@
 
 # saving_and_closing.13.15 отказ записи не отменяет смену проекта
 @ unsaved_changes/mod.rs
-                 self.closing.clear();
+                 self.files_to_close.clear();
 -                self.cancel_waiting_switch(cx);
 
 # saving_and_closing.13.16 смена проекта с правками - без вопроса
 @ unsaved_changes/mod.rs
--        if dirty.is_empty() {
-+        if dirty.is_empty() || true {
+-        if unsaved_paths.is_empty() {
++        if unsaved_paths.is_empty() || true {
              return cx.answer(responder, Reply::Answered(true));
 
 # saving_and_closing.13.17 "не сохранять" при смене проекта - отказ
@@ -100,8 +100,8 @@
 
 # saving_and_closing.13.18 вопрос о смене проекта не отменён, когда правки записаны
 @ unsaved_changes/mod.rs
--            if asked.keys().all(|path| !is_dirty(path, cx)) {
-+            if asked.keys().all(|path| !is_dirty(path, cx)) && false {
+-            if files.keys().all(|path| !is_dirty(path, cx)) {
++            if files.keys().all(|path| !is_dirty(path, cx)) && false {
 
 # saving_and_closing.13.19 значок записи настроек не показан
 @ disk/mod.rs
@@ -121,24 +121,26 @@
 
 # saving_and_closing.13.r01 вопрос не узнаёт нынешнюю отметку файла (файл удалён и вернулся прежним)
 @ disk/check.rs
--        if let Some(asked) = self.conflicts.get_mut(&path, cx) {
--            asked.disk_stamp = views;
+-        if let Some(conflict) = self.conflicts.get_mut(&path, cx) {
+-            conflict.disk_stamp = disk_stamp;
 -        }
 
 # saving_and_closing.13.r02 запись не узнаёт свою прежнюю запись на диске
 @ disk/mod.rs
--                Some((known, Ok(Some(now)))) if now != known && !ours() => {
--                    return WriteResult::Refused;
--                }
-+                Some((known, Ok(Some(now)))) if now != known && !ours() && false => return WriteResult::Refused,
+-                Some((known_stamp, Ok(Some(current_stamp))))
+-                    if current_stamp != known_stamp && !is_own_content() =>
+-                {
++                Some((known, Ok(Some(now)))) if now != known && !ours() && false => {
+                     return WriteResult::Refused;
+                 }
 +                Some((known, Ok(Some(now)))) if now != known => return WriteResult::Refused,
 
 # saving_and_closing.13.r03 проверка файлов на диске не узнаёт своё прежнее изменение
 @ disk/check.rs
-         [now]
+         [current]
              .into_iter()
--            .chain(own.filter(same_history(text)))
-+            .chain(own.filter(|_| false))
+-            .chain(last_written.filter(same_history(text)))
++            .chain(last_written.filter(|_| false))
              .collect()
 
 # saving_and_closing.13.r04 просьба записать ещё раз не пишет
@@ -148,13 +150,13 @@
 
 # saving_and_closing.13.r05 на диске то же, что в правленом тексте, - вопрос
 @ disk/check.rs
--            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, views, cx),
-+            DiskState::ForeignContent { .. } | DiskState::OurContent { .. } if text.dirty => self.open_conflict(path, views, cx),
+-            DiskState::ForeignContent { .. } if text.dirty => {
++            DiskState::ForeignContent { .. } | DiskState::OurContent { .. } if text.dirty => {
 
 # saving_and_closing.13.r06 свои изменения - изменения снаружи
 @ disk/check.rs
--        let foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(recent);
-+        let foreign = |_: &&FileChange| true;
+-        let is_foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(is_recent);
++        let is_foreign = |_: &&FileChange| true;
 
 # saving_and_closing.13.r07 итог проверки файлов на диске во время записи не отброшен
 @ disk/check.rs
@@ -164,12 +166,12 @@
 -        if self.pending_writes.get(&path).is_some() {
 -            return;
 -        }
-         let views = match &check {
+         let disk_stamp = match &disk_state {
 
 # saving_and_closing.13.r08 вкладка закрывается после записи, хотя набрано ещё
 @ unsaved_changes/mod.rs
--        self.closing
--            .retain(|path, known| revision(path, cx) == Some(*known));
+-        self.files_to_close
+-            .retain(|path, revision| text_revision(path, cx) == Some(*revision));
 
 # saving_and_closing.13.r09 действие пользователя не отменяет отложенный выход
 @ unsaved_changes/mod.rs
@@ -179,8 +181,8 @@
 
 # saving_and_closing.13.r10 прочитанное кладётся поверх набранного за время проверки файлов на диске (Disk)
 @ disk/check.rs
--            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked => {
-+            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked || true => {
+-            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision => {
++            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision || true => {
 
 # saving_and_closing.13.r11 прочитанное кладётся поверх набранного (Texts)
 @ texts/mod.rs
@@ -200,7 +202,7 @@
 # saving_and_closing.13.r14 итог записи: событие раньше конца записи и у удавшейся
 @ disk/mod.rs
 +            cx.emit(DiskEvent::Written { path, failure });
-             cx.send(ended);
+             cx.send(write_ended);
 -            cx.emit(DiskEvent::Written { path, failure });
 
 # saving_and_closing.13.r15 каталоги открытых текстов не слышны
@@ -210,8 +212,8 @@
 
 # saving_and_closing.13.r16 фокус окна не сверяет
 @ disk/mod.rs
--                if focused && !was {
-+                if focused && !was && false {
+-                if focused && !was_focused {
++                if focused && !was_focused && false {
 
 # saving_and_closing.13.r17 в файле больше не текст - текст заменён
 @ disk/check.rs
@@ -228,12 +230,15 @@
 
 # saving_and_closing.13.r19 закрытие вкладки, чьё нынешнее пишется, - с вопросом
 @ unsaved_changes/mod.rs
--        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx);
-+        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx) && false;
+-        let is_being_written =
+-            |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == text_revision(path, cx);
++        let is_being_written = |path: &PathBuf| {
++            cx.read::<PendingWrite>(path).copied() == text_revision(path, cx) && false
++        };
 
 # saving_and_closing.13.r20 вопрос о выходе не снимается, когда всё записано
 @ unsaved_changes/mod.rs
--            self.open_question = None;
+-            self.unsaved_question = None;
 -            cx.cancel(UNSAVED_QUESTION);
 
 # saving_and_closing.6.01 файл только для чтения пишется без вопроса
@@ -266,15 +271,15 @@
 
 # saving_and_closing.6.06 проверка диска снимает вопрос о файле только для чтения
 @ disk/check.rs
--            if asked.disk_stamp == views {
+-            if conflict.disk_stamp == disk_stamp {
 +            if false {
                  return;
              }
 
 # saving_and_closing.6.07 изменение снаружи под вопросом о файле только для чтения не замечено
 @ disk/check.rs
--            if asked.disk_stamp == views {
-+            if true || asked.disk_stamp == views {
+-            if conflict.disk_stamp == disk_stamp {
++            if true || conflict.disk_stamp == disk_stamp {
                  return;
              }
 

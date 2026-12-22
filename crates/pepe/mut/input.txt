@@ -277,8 +277,8 @@
 
 # input.4.51 причина отказа не говорится
 @ status/mod.rs
--            Event::Exec(ExecEvent::ActionRefused(why)) => {
--                self.show_notice(t(*why).into(), Tone::Plain, cx)
+-            Event::Exec(ExecEvent::ActionRefused(reason)) => {
+-                self.show_notice(t(*reason).into(), Tone::Plain, cx)
 +            Event::Exec(ExecEvent::ActionRefused(_)) => {
              }
 

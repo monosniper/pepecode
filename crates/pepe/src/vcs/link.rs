@@ -1,5 +1,5 @@
-//! Строка ввода ссылки на запрос на слияние на месте строки статуса (Ctrl+Shift+M в окне
-//! проекта): Enter - просмотр запроса в новом окне. Подпись и поле рисует `Status`.
+//! Строка ввода ссылки на запрос на слияние; занимает место строки статуса (Ctrl+Shift+M в окне
+//! проекта). Enter открывает просмотр запроса в новом окне. Подпись и поле рисует `Status`.
 
 use pepe_lib::vcs::{branch_review::ReviewTarget, git};
 use pepe_ui::{
@@ -37,17 +37,16 @@ pub(super) const REVIEW_LINK_AREA: AreaKey = AreaKey {
     area: AreaId::Status,
 };
 
-const OWN: &[KeyAction] = &[
+const OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::ListAccept,
     KeyAction::GitReview,
 ];
-const ACTS: &[KeyAction] =
-    &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const ACTIONS: &[KeyAction] =
+    &concat_actions::<{ OWN_ACTIONS.len() + field::ACTS.len() }>(&[OWN_ACTIONS, field::ACTS]);
 
-/// Открытая строка ссылки.
 pub(super) struct ReviewLinkLine {
-    /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
+    /// Номер строки: по нему прочитанное из буфера обмена попадает в ту строку, что его просила.
     number: u64,
     field: Field,
 }
@@ -78,7 +77,7 @@ impl ComputeView<Area> for ReviewLinkLine {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            actions: ACTS,
+            actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
                 keeps_focus: true,
@@ -89,25 +88,25 @@ impl ComputeView<Area> for ReviewLinkLine {
 }
 
 impl ComputeView<Place> for ReviewLinkLine {
-    /// Поле - в строке статуса после подписи.
+    /// Поле стоит в строке статуса после подписи.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
-        let Some((_, status)) = views.place(&STATUS_AREA) else {
+        let Some((_, status_place)) = views.place(&STATUS_AREA) else {
             return PlaceView::default();
         };
-        let status = status.rect;
-        let spot = field_layout(&views.views(), status);
+        let status_rect = status_place.rect;
+        let layout = field_layout(&views.views(), status_rect);
 
         Rect::new(
-            status.x + f64::from(spot.rect.left),
-            status.y + f64::from(spot.rect.top),
-            f64::from(spot.rect.width),
-            spot.rect.height as f64,
+            status_rect.x + f64::from(layout.rect.left),
+            status_rect.y + f64::from(layout.rect.top),
+            f64::from(layout.rect.width),
+            layout.rect.height as f64,
         )
         .into()
     }
 }
 
-/// Поле в строке статуса на месте `status`, от его угла.
+/// Раскладка поля внутри строки статуса `status`, от её угла.
 fn field_layout(views: &ViewReader, status: Rect) -> FieldLayout {
     status_field(
         (views.style(), views.fonts()),
@@ -117,30 +116,30 @@ fn field_layout(views: &ViewReader, status: Rect) -> FieldLayout {
 }
 
 impl Vcs {
-    /// Ctrl+Shift+M в окне проекта: строка ссылки; открытую закрывает. Без проекта ничего.
-    pub(super) fn ask_link(&mut self, cx: &mut Cx<Self>) {
+    /// Открывает строку ссылки, а открытую закрывает. Без проекта ничего не делает.
+    pub(super) fn toggle_link(&mut self, cx: &mut Cx<Self>) {
         if self.link.remove(&(), cx).is_some() || !self.has_project() {
             return;
         }
-        self.opened += 1;
+        self.opened_count += 1;
         let link = ReviewLinkLine {
-            number: self.opened,
+            number: self.opened_count,
             field: Field::new(""),
         };
         self.link.insert((), link, cx);
     }
 
-    fn link_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
+    fn link_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let Some(number) = self.link.get(&()).map(|it| it.number) else {
             return;
         };
-        match act {
+        match action {
             KeyAction::CommonCancel | KeyAction::GitReview => _ = self.link.remove(&(), cx),
             KeyAction::ListAccept => self.submit_link(cx),
             _ => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
                     link.field.act_with_clipboard(
-                        act,
+                        action,
                         move |pasted| VcsMsg::LinkPasted(number, pasted),
                         cx,
                     );
@@ -149,7 +148,7 @@ impl Vcs {
         }
     }
 
-    /// Enter: строка закрыта; ссылка - просмотр запроса, иначе так и сказано.
+    /// Enter закрывает строку и открывает просмотр запроса; не ссылка - сообщение в строке статуса.
     fn submit_link(&mut self, cx: &mut Cx<Self>) {
         let Some(link) = self.link.remove(&(), cx) else {
             return;
@@ -160,8 +159,8 @@ impl Vcs {
         }
     }
 
-    pub(super) fn linked(&mut self, number: u64, pasted: ClipboardRead, cx: &mut Cx<Self>) {
-        match pasted {
+    pub(super) fn link_pasted(&mut self, number: u64, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
+        match clipboard {
             Ok(Some(clip)) if self.link.get(&()).is_some_and(|it| it.number == number) => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
                     link.field.paste(&clip.text);
@@ -172,27 +171,31 @@ impl Vcs {
         }
     }
 
-    /// Указатель в точке `at` - полю.
-    fn aim_link(
+    /// Вызывает `apply` с полем строки ссылки, точкой в нём и шрифтами, если строка открыта.
+    fn with_link_field(
         &mut self,
         at: Point,
         cx: &mut Cx<Self>,
-        give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
+        apply: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
-        let Some((_, status)) = cx.views().place(&STATUS_AREA) else {
+        let Some((_, status_place)) = cx.views().place(&STATUS_AREA) else {
             return;
         };
-        let status = status.rect;
-        let spot = field_layout(&cx.views(), status);
+        let status_rect = status_place.rect;
+        let layout = field_layout(&cx.views(), status_rect);
         let (fonts, scale) = (cx.fonts(), cx.style().scale);
         if let Some(link) = self.link.get_mut(&(), cx) {
-            give(&mut link.field, (at.x - status.x, spot), (fonts, scale));
+            apply(
+                &mut link.field,
+                (at.x - status_rect.x, layout),
+                (fonts, scale),
+            );
         }
     }
 
     pub(super) fn link_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Action(act, _) => self.link_act(act, cx),
+            Input::Action(action, _) => self.link_action(action, cx),
             Input::Text(text) => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
                     link.field.insert_typed(&text);
@@ -205,29 +208,36 @@ impl Vcs {
                 clicks,
                 ..
             } => {
-                let shift = cx
+                let is_shift_held = cx
                     .read::<HeldModifiers>(&())
-                    .is_some_and(|held| held.has(Mods::SHIFT));
-                self.aim_link(at, cx, |field, at, by| {
-                    field.press(at, (clicks, shift), by);
+                    .is_some_and(|modifiers| modifiers.has(Mods::SHIFT));
+                self.with_link_field(at, cx, |field, pointer, font_metrics| {
+                    field.press(pointer, (clicks, is_shift_held), font_metrics);
                 });
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
-            Input::Drag { at, .. } => self.aim_link(at, cx, Field::drag_selection),
+            Input::Drag { at, .. } => self.with_link_field(at, cx, Field::drag_selection),
             _ => {}
         }
     }
 
-    /// Нажатия подряд считаются в один символ поля.
-    pub(super) fn link_under(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {
+    pub(super) fn link_hit_test(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {
         let link = self.link.get(&())?;
-        let status = views.place(&STATUS_AREA)?.1.rect;
-        let by = (views.fonts(), views.style().scale);
-        let spot = field_layout(views, status);
+        let status_rect = views.place(&STATUS_AREA)?.1.rect;
+        let font_metrics = (views.fonts(), views.style().scale);
+        let layout = field_layout(views, status_rect);
 
         Some(HitInfo {
             cursor_icon: CursorIcon::Text,
-            click_group: (0, char_at_x(by, spot, link.field.input(), at.x - status.x)),
+            click_group: (
+                0,
+                char_at_x(
+                    font_metrics,
+                    layout,
+                    link.field.input(),
+                    at.x - status_rect.x,
+                ),
+            ),
             ..HitInfo::default()
         })
     }

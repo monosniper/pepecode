@@ -1,5 +1,5 @@
-//! Поиск по проекту: искомое после паузы набора, список найденного по файлам, предпросмотр
-//! выбранной строки.
+//! Поиск по проекту: ищет после паузы в наборе, показывает список найденного по файлам и
+//! предпросмотр выбранной строки.
 
 use std::{
     collections::{BTreeSet, HashSet},
@@ -49,39 +49,39 @@ use crate::{
 
 const GREP: RequestSlot = RequestSlot::new("grep");
 
-/// Место запроса цветов файла.
-const TINT: &str = "tint";
+/// Имя запроса цветов файла.
+const COLOR_REQUEST: &str = "tint";
 
-/// Пауза после набранной буквы: поиск начинается, когда набор затих.
+/// Сколько ждать после набранной буквы, прежде чем искать.
 const TYPING_DELAY: Duration = Duration::from_millis(120);
 
-/// Поиск по проекту; закрытое окошко оставляет его следующему.
+/// Поиск по проекту. Закрытое окошко отдаёт его следующему.
 #[derive(Default)]
 pub(super) struct ProjectSearch {
-    /// Найденные строки, строки одного файла подряд.
+    /// Найденные строки; строки одного файла стоят подряд.
     pub(super) lines: Vec<FoundLine>,
-    /// Строки списка: файлы и найденное под ними.
+    /// Строки списка: файлы и под каждым найденное в нём.
     pub(super) rows: Vec<ResultRow>,
     pub(super) list: List,
     /// Найдено больше, чем показано.
-    pub(super) more: bool,
-    /// Ничего не нашлось, а в проекте есть близкое имя.
-    pub(super) guess: Option<String>,
-    /// Файлы, снятые с замены.
+    pub(super) is_truncated: bool,
+    /// Близкое имя из проекта, если ничего не нашлось.
+    pub(super) suggestion: Option<String>,
+    /// Файлы, в которых заменять не нужно.
     pub(super) excluded_files: HashSet<PathBuf>,
-    /// Искомое и переключатели, к которым относится список.
-    of: Option<(String, SearchFlags)>,
-    /// Последнее найденное искомое: с ним окошко открывается снова.
-    last: String,
-    /// Поиск ждёт паузы или идёт.
-    pub(super) busy: bool,
-    /// Когда набор затихнет.
-    pub(super) due: Option<Instant>,
+    /// Искомое и переключатели, по которым составлен список.
+    listed_query: Option<(String, SearchFlags)>,
+    /// Последнее искомое, для которого пришёл ответ: с ним окошко открывается снова.
+    last_query: String,
+    /// Поиск идёт или ждёт паузы в наборе.
+    pub(super) is_searching: bool,
+    /// Когда начать поиск, если набор не продолжится.
+    pub(super) search_deadline: Option<Instant>,
     /// Диск менялся после поиска.
     pub(super) is_outdated: bool,
-    /// Чьи цвета спрошены.
+    /// Файлы, цвета которых уже запрошены.
     color_requests: Vec<PathBuf>,
-    /// Область текста предпросмотра, если клавиши у неё.
+    /// Область текста предпросмотра, если фокус в ней.
     pub(super) focused_preview: Option<AreaKey>,
     pub(super) version: u64,
 }
@@ -105,19 +105,18 @@ impl ComputeView<Place> for Backdrop {
     }
 }
 
-/// Файл в предпросмотре.
 pub(super) struct PreviewedFile;
 
 impl ComputeView<Place> for PreviewedFile {
-    /// В своей части окошка; список пуст - места нет, а предпросмотр остаётся.
+    /// Занимает свою часть окошка. Если список пуст, места нет, но предпросмотр остаётся открытым.
     fn compute_view(&self, _: &PathBuf, views: &mut TrackingReader) -> PlaceView {
         views.read::<crate::panes::view::PaneRects>(&());
         views.read::<crate::panes::view::ShownFiles>(&());
         let prompt = views.read::<Prompt>(&());
-        let full = prompt.filter(|it| it.rows.is_some_and(|rows| rows.count > 0));
+        let prompt_with_results = prompt.filter(|it| it.rows.is_some_and(|rows| rows.count > 0));
         let style = views.style();
-        let rect =
-            full.map(|it| paint::preview_rect(it.replacement.is_some(), style, &views.views()));
+        let rect = prompt_with_results
+            .map(|it| paint::preview_rect(it.replacement.is_some(), style, &views.views()));
 
         PlaceView {
             on_top: true,
@@ -127,16 +126,20 @@ impl ComputeView<Place> for PreviewedFile {
 }
 
 impl ProjectSearch {
-    /// Список пуст; выбор и прокрутка - заново.
+    /// Очищает список; выбор и прокрутка начинаются заново.
     fn clear(&mut self) {
-        (self.lines, self.rows, self.more) = (Vec::new(), Vec::new(), false);
-        (self.list, self.of, self.focused_preview) = (List::default(), None, None);
+        (self.lines, self.rows, self.is_truncated) = (Vec::new(), Vec::new(), false);
+        (self.list, self.listed_query, self.focused_preview) = (List::default(), None, None);
         self.version += 1;
     }
 
-    /// Окошко закрыто: список и выбор остаются.
+    /// Что остаётся от закрытого окошка: список и выбор, но не идущий поиск.
     pub(super) fn into_saved(mut self) -> Self {
-        (self.busy, self.due, self.focused_preview) = (false, None, None);
+        (
+            self.is_searching,
+            self.search_deadline,
+            self.focused_preview,
+        ) = (false, None, None);
 
         self
     }
@@ -159,14 +162,15 @@ impl Search {
         }
     }
 
-    /// Окошко поиска по проекту: с выделенным, без него - с прежним искомым и его списком.
+    /// Открывает окошко поиска по проекту с выделенным искомым, а без выделения - с прежним и его
+    /// списком.
     pub(super) fn open_grep(&mut self, cause: OpenCause, replace: bool, cx: &mut Cx<Self>) {
         if cx.read::<Project>(&()).is_none() {
             return;
         }
-        let selected = self.query_from_selection(cx);
+        let selected_text = self.query_from_selection(cx);
         let grep = match self.line.remove(&(), cx) {
-            // Предпросмотр остаётся: то же окошко открыто заново.
+            // То же окошко открывается заново, и предпросмотр остаётся.
             Some(SearchLine {
                 mode: SearchMode::Grep(grep),
                 flags,
@@ -183,54 +187,61 @@ impl Search {
             }
             None => std::mem::take(&mut self.saved.grep),
         };
-        let text = selected.unwrap_or_else(|| grep.last.clone());
+        let text = selected_text.unwrap_or_else(|| grep.last_query.clone());
         let grep = ProjectSearch {
             focused_preview: None,
             ..grep
         };
-        let with = replace.then(String::new);
-        self.open(cause, (text, with), SearchMode::Grep(Box::new(grep)), cx);
+        let replacement = replace.then(String::new);
+        self.open(
+            cause,
+            (text, replacement),
+            SearchMode::Grep(Box::new(grep)),
+            cx,
+        );
         self.schedule_project_search(cx);
     }
 
-    /// Набрано искомое: то же, что у списка, - предпросмотр выбранной строки, другое - поиск
-    /// после паузы набора. Список прежнего искомого к другому не относится.
+    /// Искомое набрано. Если список составлен по нему же, показывает предпросмотр выбранной строки,
+    /// иначе очищает список и назначает поиск после паузы в наборе.
     pub(super) fn schedule_project_search(&mut self, cx: &mut Cx<Self>) {
-        let due = cx.now + TYPING_DELAY;
+        let search_deadline = cx.now + TYPING_DELAY;
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
         line.update_query();
-        let (of, found) = (
+        let (query_key, has_query) = (
             (line.query_field.text().to_owned(), line.flags),
             line.query.is_some(),
         );
         let SearchMode::Grep(grep) = &mut line.mode else {
             return;
         };
-        grep.due = None;
-        if grep.of.as_ref() == Some(&of) && !grep.busy && !grep.is_outdated {
+        grep.search_deadline = None;
+        if grep.listed_query.as_ref() == Some(&query_key) && !grep.is_searching && !grep.is_outdated
+        {
             return self.show_preview(cx);
         }
-        grep.guess = None;
+        grep.suggestion = None;
         grep.excluded_files.clear();
         grep.clear();
-        grep.busy = found;
-        match found {
-            true => grep.due = Some(due),
-            false => grep.last.clear(),
+        grep.is_searching = has_query;
+        match has_query {
+            true => grep.search_deadline = Some(search_deadline),
+            false => grep.last_query.clear(),
         }
         cx.cancel(GREP);
     }
 
-    /// Набор затих: поиск по файлам на диске, тексты не в UTF-8 - в кодировках своих вкладок.
+    /// Набор затих: ищет по файлам на диске. Файлы открытых текстов не в UTF-8 читаются в
+    /// кодировках их вкладок.
     pub(super) fn run_project_search(&mut self, cx: &mut Cx<Self>) {
-        let due = self.grep().and_then(|(_, grep)| grep.due);
-        if due.is_none_or(|due| due > cx.now) {
+        let search_deadline = self.grep().and_then(|(_, grep)| grep.search_deadline);
+        if search_deadline.is_none_or(|search_deadline| search_deadline > cx.now) {
             return;
         }
         if let Some(grep) = self.grep_mut(cx) {
-            grep.due = None;
+            grep.search_deadline = None;
         }
         let Some((root, (line, _))) = cx.read::<Project>(&()).zip(self.grep()) else {
             return;
@@ -239,56 +250,61 @@ impl Search {
             return;
         };
         let text = line.query_field.text().to_owned();
-        let open = cx.ids::<Text>().filter_map(|path| {
+        let encodings = cx.ids::<Text>().filter_map(|path| {
             let encoding = cx.read::<Text>(path)?.snapshot.encoding();
 
             (encoding != FileEncoding::UTF8).then(|| (path.clone(), encoding))
         });
-        let question = format!("{} {:?} {text}", root.display(), line.flags);
-        let grep = system::ProjectQuery {
+        let cache_key = format!("{} {:?} {text}", root.display(), line.flags);
+        let project_query = system::ProjectQuery {
             root: root.clone(),
             query,
             text,
-            encodings: open.collect(),
+            encodings: encodings.collect(),
         };
-        let query = Query::cancellable(WorkQueue::Search, move |system, wanted| {
-            system.search_project(&grep, &|| wanted.is_needed())
+        let query = Query::cancellable(WorkQueue::Search, move |system, token| {
+            system.search_project(&project_query, &|| token.is_needed())
         });
         cx.query(
-            query.cached_for(DependsOn::Project, question).in_slot(GREP),
+            query
+                .cached_for(DependsOn::Project, cache_key)
+                .in_slot(GREP),
             SearchMsg::ProjectMatches,
         );
     }
 
-    /// Найдено: сохранённое, затем свежее, если оно другое. Выбор в списке того же искомого стоит.
+    /// Пришёл список найденного: сначала сохранённый, затем свежий, если он другой. Если искомое то
+    /// же, выбор в списке остаётся на месте.
     pub(super) fn results_received(&mut self, answer: Answer<ProjectMatches>, cx: &mut Cx<Self>) {
         let Some((line, _)) = self.grep() else {
             return;
         };
-        let nothing = || ProjectMatches {
+        let no_matches = || ProjectMatches {
             query: (line.query_field.text().to_owned(), line.flags),
             lines: Arc::default(),
             is_truncated: false,
             suggestion: None,
         };
-        let found = match answer {
-            Answer::Fresh(found) | Answer::Cached(found) => found,
-            Answer::Failed => nothing(),
+        let matches = match answer {
+            Answer::Fresh(matches) | Answer::Cached(matches) => matches,
+            Answer::Failed => no_matches(),
         };
         let Some(grep) = self.grep_mut(cx) else {
             return;
         };
-        let again = !grep.busy && grep.of.as_ref() == Some(&found.query);
-        grep.lines = found.lines.to_vec();
+        let keeps_selection =
+            !grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
+        grep.lines = matches.lines.to_vec();
         grep.rows = entries(grep.lines.iter().map(|line| line.path.as_path()));
-        (grep.more, grep.guess, grep.busy) = (found.is_truncated, found.suggestion, false);
-        grep.last.clone_from(&found.query.0);
-        (grep.of, grep.is_outdated) = (Some(found.query), false);
-        match again {
+        (grep.is_truncated, grep.suggestion, grep.is_searching) =
+            (matches.is_truncated, matches.suggestion, false);
+        grep.last_query.clone_from(&matches.query.0);
+        (grep.listed_query, grep.is_outdated) = (Some(matches.query), false);
+        match keeps_selection {
             true => {
-                let last = grep.lines.len().saturating_sub(1);
+                let last_index = grep.lines.len().saturating_sub(1);
                 grep.list
-                    .select_without_scroll(grep.list.selected().min(last));
+                    .select_without_scroll(grep.list.selected().min(last_index));
             }
             false => grep.list = List::default(),
         }
@@ -297,39 +313,40 @@ impl Search {
         self.show_preview(cx);
     }
 
-    /// Цвета найденных строк: последний спрошенный файл разбирается первым.
+    /// Запрашивает цвета найденных строк. Последним запрошен первый файл списка: он и разбирается
+    /// первым.
     fn request_colors(&mut self, cx: &mut Cx<Self>) {
         self.cancel_color_requests(cx);
         let Some(grep) = self.grep_mut(cx) else {
             return;
         };
-        let mut known = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         let files = grep.lines.iter().map(|line| &line.path);
-        let files = files.filter(|path| known.insert(*path)).cloned();
+        let files = files.filter(|path| seen.insert(*path)).cloned();
         grep.color_requests = files.collect();
         for path in grep.color_requests.iter().rev() {
-            let (question, slot) = (
+            let (request, slot) = (
                 FileColorsRequest {
                     path: path.clone(),
                     from_tabs: false,
                 },
-                RequestSlot::for_file(TINT, path),
+                RequestSlot::for_file(COLOR_REQUEST, path),
             );
             let path = path.clone();
-            cx.ask::<Highlighting>(question, slot, move |reply| SearchMsg::ColorsReceived {
+            cx.ask::<Highlighting>(request, slot, move |reply| SearchMsg::ColorsReceived {
                 path: path.clone(),
                 reply,
             });
         }
     }
 
-    /// Цвета прежнего списка не нужны.
+    /// Отменяет запросы цветов для прежнего списка.
     fn cancel_color_requests(&mut self, cx: &mut Cx<Self>) {
-        let tinted = self
+        let requested = self
             .grep_mut(cx)
             .map(|grep| std::mem::take(&mut grep.color_requests));
-        for path in tinted.unwrap_or_default() {
-            cx.cancel(RequestSlot::for_file(TINT, &path));
+        for path in requested.unwrap_or_default() {
+            cx.cancel(RequestSlot::for_file(COLOR_REQUEST, &path));
         }
     }
 
@@ -352,7 +369,7 @@ impl Search {
         grep.version += 1;
     }
 
-    /// Предпросмотр - на выбранной строке: её файл открыт ради неё, найденное в нём выделено.
+    /// Открывает файл выбранной строки в предпросмотре и выделяет в нём найденное.
     fn show_preview(&mut self, cx: &mut Cx<Self>) {
         let selected = self.grep().and_then(|(_, grep)| {
             let line = grep.lines.get(grep.list.selected())?;
@@ -370,77 +387,89 @@ impl Search {
             }
             self.previewed.insert(path.clone(), PreviewedFile, cx);
         }
-        let at = Some(JumpTarget {
+        let target = Some(JumpTarget {
             end: Some(TextPosition { line, column: end }),
             center: false,
             ..(line, column).into()
         });
-        let how = OpenParams {
+        let params = OpenParams {
             for_preview: true,
             cause: JumpCause::NoHistory,
             ..OpenParams::default()
         };
-        cx.send(TextsMsg::Open { path, at, how });
+        cx.send(TextsMsg::Open {
+            path,
+            at: target,
+            how: params,
+        });
     }
 
-    /// Предпросмотра нет: текст, открытый ради него, закроет его владелец.
+    /// Убирает предпросмотр. Текст, открытый ради него, закроет владелец текстов.
     pub(super) fn hide_preview(&mut self, cx: &mut Cx<Self>) {
         for path in self.previewed.ids() {
             self.previewed.remove(&path, cx);
         }
     }
 
-    /// Окошко закрыто: поиск и цвета не нужны.
+    /// Окошко закрыто: отменяет поиск и запросы цветов, сохраняет список.
     pub(super) fn close_project_search(&mut self, grep: ProjectSearch, cx: &mut Cx<Self>) {
         cx.cancel(GREP);
         for path in &grep.color_requests {
-            cx.cancel(RequestSlot::for_file(TINT, path));
+            cx.cancel(RequestSlot::for_file(COLOR_REQUEST, path));
         }
         self.hide_preview(cx);
         self.saved.grep = grep.into_saved();
     }
 
-    /// Колесо над окошком: список прокручивается.
+    /// Прокручивает список под колесом мыши.
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let (files, page) = (self.file_rows(cx), self.grep_page(cx));
-        let (height, now) = (cx.style().line() as f64, cx.now);
+        let (file_rows, grep_page) = (self.file_rows(cx), self.visible_grep_rows(cx));
+        let (line_height, now) = (cx.style().line() as f64, cx.now);
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
         match &mut line.mode {
             SearchMode::Find(_) => {}
-            SearchMode::File(it) => it.list.wheel(wheel, height, files, now),
-            SearchMode::Grep(it) => {
-                let count = it.rows.len();
-                it.list
-                    .wheel(wheel, height, Rows::Even { count, page }, now);
+            SearchMode::File(files) => files.list.wheel(wheel, line_height, file_rows, now),
+            SearchMode::Grep(grep) => {
+                let count = grep.rows.len();
+                grep.list.wheel(
+                    wheel,
+                    line_height,
+                    Rows::Even {
+                        count,
+                        page: grep_page,
+                    },
+                    now,
+                );
             }
         }
     }
 
-    fn grep_page(&self, cx: &Cx<Self>) -> usize {
-        paint::grep_page(cx.style(), &cx.views())
+    fn visible_grep_rows(&self, cx: &Cx<Self>) -> usize {
+        paint::visible_grep_rows(cx.style(), &cx.views())
     }
 
-    /// Действие списка: шаг и страница по найденному; `false` - оно не списка.
-    pub(super) fn grep_step(&mut self, act: KeyAction, cx: &mut Cx<Self>) -> bool {
-        let page = self.grep_page(cx);
-        let to = self.grep().and_then(|(_, grep)| {
+    /// Исполняет действие списка: шаг или страницу по найденному. Возвращает, относится ли действие
+    /// к списку.
+    pub(super) fn handle_grep_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) -> bool {
+        let page = self.visible_grep_rows(cx);
+        let target = self.grep().and_then(|(_, grep)| {
             let count = grep.lines.len();
 
             grep.list
-                .step(act, Rows::Even { count, page }, false, |_| false)
+                .step(action, Rows::Even { count, page }, false, |_| false)
         });
-        if let Some(index) = to {
-            self.pick(index, cx);
+        if let Some(index) = target {
+            self.select_match(index, cx);
         }
 
-        to.is_some()
+        target.is_some()
     }
 
-    /// Выбрана найденная строка `index`, она видна.
-    fn pick(&mut self, index: usize, cx: &mut Cx<Self>) {
-        let (now, page) = (cx.now, self.grep_page(cx));
+    /// Выбирает найденную строку `index` и прокручивает список к ней.
+    fn select_match(&mut self, index: usize, cx: &mut Cx<Self>) {
+        let (now, page) = (cx.now, self.visible_grep_rows(cx));
         if let Some(grep) = self.grep_mut(cx) {
             let count = grep.rows.len();
             grep.list.select_without_scroll(index);
@@ -450,9 +479,9 @@ impl Search {
         self.show_preview(cx);
     }
 
-    /// Нажатие на строку `row`, `clicks`-е подряд: выбрана найденная, у файла - первая; второе -
-    /// открыта. На месте пустого списка - подсказка о близком имени: ищется оно.
-    pub(super) fn press_row(
+    /// Нажатие на строку `row`, `clicks` раз подряд. Одно выбирает найденное (у файла - первое в
+    /// нём), второе открывает. В пустом списке на этом месте стоит близкое имя: нажатие ищет его.
+    pub(super) fn press_grep_row(
         &mut self,
         row: usize,
         (clicks, aside): (usize, bool),
@@ -462,63 +491,67 @@ impl Search {
             return;
         };
         if grep.lines.is_empty() {
-            return self.take_guess(cx);
+            return self.search_suggestion(cx);
         }
         let index = match grep.rows.get(row) {
             Some(ResultRow::File(first, _) | ResultRow::Hit(first)) => *first,
             None => return,
         };
         match clicks > 1 {
-            true => self.open_hit(index, aside, cx),
-            false => self.pick(index, cx),
+            true => self.open_match(index, aside, cx),
+            false => self.select_match(index, cx),
         }
     }
 
-    /// Выбранная строка открыта; в пустом списке ищется близкое имя.
-    pub(super) fn accept(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    /// Открывает выбранную строку, а в пустом списке ищет близкое имя.
+    pub(super) fn accept_selected(&mut self, aside: bool, cx: &mut Cx<Self>) {
         let Some((_, grep)) = self.grep() else {
             return;
         };
         match grep.lines.is_empty() {
-            true => self.take_guess(cx),
-            false => self.open_hit(grep.list.selected(), aside, cx),
+            true => self.search_suggestion(cx),
+            false => self.open_match(grep.list.selected(), aside, cx),
         }
     }
 
-    /// Близкое имя - в строку вместо набранного.
-    fn take_guess(&mut self, cx: &mut Cx<Self>) {
-        let guess = self.grep_mut(cx).and_then(|grep| grep.guess.take());
-        if let Some((guess, line)) = guess.zip(self.line.get_mut(&(), cx)) {
-            line.query_field = crate::widget::field::Field::new(guess);
+    /// Подставляет близкое имя вместо набранного и ищет его.
+    fn search_suggestion(&mut self, cx: &mut Cx<Self>) {
+        let suggestion = self.grep_mut(cx).and_then(|grep| grep.suggestion.take());
+        if let Some((suggestion, line)) = suggestion.zip(self.line.get_mut(&(), cx)) {
+            line.query_field = crate::widget::field::Field::new(suggestion);
             line.replace_focused = line
                 .replacement_field
                 .as_ref()
-                .is_some_and(|with| with.text().is_empty());
+                .is_some_and(|field| field.text().is_empty());
             self.schedule_project_search(cx);
         }
     }
 
-    /// Найденная строка `index` - во вкладке; окошко закрыто, когда её файл уже не временный.
-    fn open_hit(&mut self, index: usize, aside: bool, cx: &mut Cx<Self>) {
-        let Some((path, at)) = self.grep().and_then(|(_, grep)| {
+    /// Открывает найденную строку `index` во вкладке и закрывает окошко.
+    fn open_match(&mut self, index: usize, aside: bool, cx: &mut Cx<Self>) {
+        let Some((path, position)) = self.grep().and_then(|(_, grep)| {
             let line = grep.lines.get(index)?;
 
             Some((line.path.clone(), (line.line, line.column)))
         }) else {
             return;
         };
-        let how = OpenParams {
+        let params = OpenParams {
             in_other_pane: aside,
             show: true,
             cause: JumpCause::SearchResult,
             ..OpenParams::default()
         };
-        let at = Some(at.into());
-        cx.send(TextsMsg::Open { path, at, how });
+        let target = Some(position.into());
+        cx.send(TextsMsg::Open {
+            path,
+            at: target,
+            how: params,
+        });
         cx.send(SearchMsg::Cancel);
     }
 
-    /// Флажок замены у строки файла `row`.
+    /// Переключает флажок замены у строки файла `row`.
     pub(super) fn toggle_excluded(&mut self, row: usize, cx: &mut Cx<Self>) {
         let Some(grep) = self.grep_mut(cx) else {
             return;
@@ -532,30 +565,30 @@ impl Search {
         }
     }
 
-    /// Путь `old` переехал в `new`: найденное под ним - по новому пути.
-    pub(super) fn grep_moved(&mut self, (old, new): (&Path, &Path), cx: &mut Cx<Self>) {
+    /// Путь `old` стал `new`: найденное под ним переходит на новый путь.
+    pub(super) fn move_grep_paths(&mut self, (old, new): (&Path, &Path), cx: &mut Cx<Self>) {
         let root = self.root.clone().unwrap_or_default();
-        let shift = |grep: &mut ProjectSearch| {
+        let move_paths = |grep: &mut ProjectSearch| {
             for line in &mut grep.lines {
                 if let Some(path) = path_after_move(&line.path, old, new) {
                     line.name = relative(&path, &root).to_string_lossy().into_owned();
                     line.path = path;
                 }
             }
-            let skipped = std::mem::take(&mut grep.excluded_files).into_iter();
-            grep.excluded_files = skipped
+            let excluded_files = std::mem::take(&mut grep.excluded_files).into_iter();
+            grep.excluded_files = excluded_files
                 .map(|path| path_after_move(&path, old, new).unwrap_or(path))
                 .collect();
             grep.version += 1;
         };
-        shift(&mut self.saved.grep);
+        move_paths(&mut self.saved.grep);
         if let Some(grep) = self.grep_mut(cx) {
-            shift(grep);
+            move_paths(grep);
         }
     }
 
-    /// Диск сменился: найденное могло устареть. Показанный список остаётся, но то же искомое в
-    /// другой раз ищется заново.
+    /// Диск сменился, и найденное могло устареть. Показанный список остаётся, но при следующем
+    /// поиске того же искомого он составляется заново.
     pub(super) fn mark_outdated(&mut self, cx: &mut Cx<Self>) {
         cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
         self.saved.grep.is_outdated = true;

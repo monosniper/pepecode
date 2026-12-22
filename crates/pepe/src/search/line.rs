@@ -1,4 +1,4 @@
-//! Открытая строка: поля, переключатели, искомое и то, что под ней; её виды.
+//! Открытая строка поиска: её поля, переключатели, искомое, список под ней и её виды.
 
 use std::sync::Arc;
 
@@ -29,30 +29,29 @@ use crate::{
 };
 
 pub(super) struct SearchLine {
-    /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
+    /// Номер строки: по нему прочитанное из буфера обмена попадает в ту строку, что его просила.
     pub(super) number: u64,
     cause: OpenCause,
     pub(super) query_field: Field,
-    /// Поле замены, если открыто.
+    /// Поле замены; `None`, если оно закрыто.
     pub(super) replacement_field: Option<Field>,
-    /// Клавиши строки - у поля замены.
+    /// Фокус в поле замены, а не в поле искомого.
     pub(super) replace_focused: bool,
     pub(super) flags: SearchFlags,
-    /// Искомое; `None` - искать нечего.
+    /// Искомое; `None`, если набрано пусто или с ошибкой.
     pub(super) query: Option<Arc<Query>>,
     pub(super) pattern_error: Option<PatternError>,
     pub(super) mode: SearchMode,
 }
 
-/// Что ищет строка и что под ней.
 pub(super) enum SearchMode {
     Find(TextSearch),
     File(FileSearch),
     Grep(Box<ProjectSearch>),
 }
 
-/// Действия обеих строк с переключателями и полем замены, кроме действий поля.
-const SWITCHES: &[KeyAction] = &[
+/// Действия строк, у которых есть переключатели и поле замены, без действий самого поля.
+const COMMON_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::ListUp,
     KeyAction::ListDown,
@@ -65,15 +64,15 @@ const SWITCHES: &[KeyAction] = &[
     KeyAction::FindWord,
     KeyAction::FindRegex,
 ];
-const FIND: &[KeyAction] = &[
+const FIND_OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::FindInFile,
     KeyAction::ReplaceInFile,
     KeyAction::FindNext,
     KeyAction::FindPrev,
 ];
-const PAGES: &[KeyAction] = &[KeyAction::ListPageUp, KeyAction::ListPageDown];
-const GREP: &[KeyAction] = &[KeyAction::FindProject, KeyAction::ReplaceProject];
-const FILE: &[KeyAction] = &[
+const PAGE_ACTIONS: &[KeyAction] = &[KeyAction::ListPageUp, KeyAction::ListPageDown];
+const GREP_OWN_ACTIONS: &[KeyAction] = &[KeyAction::FindProject, KeyAction::ReplaceProject];
+const FILE_OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::FindFile,
     KeyAction::ListUp,
@@ -82,38 +81,36 @@ const FILE: &[KeyAction] = &[
     KeyAction::ListOpenAside,
     KeyAction::FindSelectFound,
 ];
-const FIND_ACTS: &[KeyAction] = &concat_actions::<
-    { FIND.len() + SWITCHES.len() + field::ACTS.len() },
->(&[FIND, SWITCHES, field::ACTS]);
-const GREP_ACTS: &[KeyAction] = &concat_actions::<
-    { GREP.len() + PAGES.len() + SWITCHES.len() + field::ACTS.len() },
->(&[GREP, PAGES, SWITCHES, field::ACTS]);
-const FILE_ACTS: &[KeyAction] =
-    &concat_actions::<{ FILE.len() + PAGES.len() + field::ACTS.len() }>(&[
-        FILE,
-        PAGES,
-        field::ACTS,
-    ]);
+const FIND_ACTIONS: &[KeyAction] = &concat_actions::<
+    { FIND_OWN_ACTIONS.len() + COMMON_ACTIONS.len() + field::ACTS.len() },
+>(&[FIND_OWN_ACTIONS, COMMON_ACTIONS, field::ACTS]);
+const GREP_ACTIONS: &[KeyAction] =
+    &concat_actions::<
+        { GREP_OWN_ACTIONS.len() + PAGE_ACTIONS.len() + COMMON_ACTIONS.len() + field::ACTS.len() },
+    >(&[GREP_OWN_ACTIONS, PAGE_ACTIONS, COMMON_ACTIONS, field::ACTS]);
+const FILE_ACTIONS: &[KeyAction] = &concat_actions::<
+    { FILE_OWN_ACTIONS.len() + PAGE_ACTIONS.len() + field::ACTS.len() },
+>(&[FILE_OWN_ACTIONS, PAGE_ACTIONS, field::ACTS]);
 
-/// Действия строки, пока клавиши у предпросмотра.
-const PREVIEW_ACTS: &[KeyAction] = &[KeyAction::CommonCancel];
+/// Действия строки, пока фокус в предпросмотре.
+const PREVIEW_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
 
-/// Выбор найденного по проекту: удержание Enter его не повторяет.
-const NO_REPEAT_ACTS: &[KeyAction] = &[
+/// Открытие найденного по проекту: удержание Enter его не повторяет.
+const NO_REPEAT_ACTIONS: &[KeyAction] = &[
     KeyAction::ListAccept,
     KeyAction::ListOpenAside,
     KeyAction::FindSelectFound,
 ];
 
-/// Какие действия раскладки берёт хоть одна строка.
+/// Действия всех видов строки: для теста раскладки клавиш.
 #[cfg(test)]
-pub(crate) const ACTS: [&[KeyAction]; 3] = [FIND_ACTS, GREP_ACTS, FILE_ACTS];
+pub(crate) const ACTS: [&[KeyAction]; 3] = [FIND_ACTIONS, GREP_ACTIONS, FILE_ACTIONS];
 
 impl SearchLine {
     pub(super) fn new(
         (number, cause): (u64, OpenCause),
         text: String,
-        with: Option<String>,
+        replacement: Option<String>,
         flags: SearchFlags,
         mode: SearchMode,
     ) -> Self {
@@ -121,9 +118,9 @@ impl SearchLine {
             number,
             cause,
             query_field: Field::new(text),
-            // Клавиши - пустому полю замены.
-            replace_focused: with.as_ref().is_some_and(String::is_empty),
-            replacement_field: with.map(Field::new),
+            // Пустое поле замены получает фокус сразу.
+            replace_focused: replacement.as_ref().is_some_and(String::is_empty),
+            replacement_field: replacement.map(Field::new),
             flags,
             query: None,
             pattern_error: None,
@@ -139,31 +136,30 @@ impl SearchLine {
         }
     }
 
-    /// Поле поиска или замены (`id` 1).
+    /// Поле искомого или замены (`id` 1).
     pub(super) fn field(&mut self, id: usize) -> &mut Field {
         match (id, &mut self.replacement_field) {
-            (1, Some(with)) => with,
+            (1, Some(field)) => field,
             _ => &mut self.query_field,
         }
     }
 
-    /// Поле, у которого клавиши.
     pub(super) fn focused_field(&mut self) -> &mut Field {
         self.field(usize::from(self.replace_focused))
     }
 
-    /// Искомое - по набранному и переключателям.
+    /// Составляет искомое по набранному и переключателям.
     pub(super) fn update_query(&mut self) {
         (self.query, self.pattern_error) = match self.query_field.text() {
             "" => (None, None),
             text => match Query::new(text, self.flags) {
                 Ok(query) => (Some(Arc::new(query)), None),
-                Err(bad) => (None, Some(bad)),
+                Err(error) => (None, Some(error)),
             },
         };
     }
 
-    /// Поле замены открыто, клавиши ему, или закрыто.
+    /// Открывает поле замены и ставит в него фокус либо закрывает его.
     pub(super) fn toggle_replace(&mut self) {
         self.replacement_field = match self.replacement_field.take() {
             Some(_) => None,
@@ -185,14 +181,13 @@ impl SearchLine {
         [self.flags.case, self.flags.word, self.flags.regex]
     }
 
-    /// Ошибка в выражении словами.
+    /// Описание ошибки в регулярном выражении.
     pub(super) fn error_text(&self) -> Option<String> {
         let PatternError { at, problem } = self.pattern_error?;
 
         Some(Phrase::PatternError { at, problem }.to_string())
     }
 
-    /// Клавиши у предпросмотра.
     pub(super) fn is_preview_focused(&self) -> bool {
         matches!(&self.mode, SearchMode::Grep(grep) if grep.focused_preview.is_some())
     }
@@ -200,13 +195,13 @@ impl SearchLine {
 
 impl ComputeView<Prompt> for SearchLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PromptView {
-        let typing = match &self.replacement_field {
-            Some(with) if self.replace_focused => with,
+        let focused_field = match &self.replacement_field {
+            Some(field) if self.replace_focused => field,
             _ => &self.query_field,
         };
         let InputView {
             caret, selection, ..
-        } = typing.input();
+        } = focused_field.input();
         let rows = match &self.mode {
             SearchMode::Find(_) => None,
             SearchMode::File(files) => Some((files.rows.len(), &files.list, files.version)),
@@ -219,7 +214,7 @@ impl ComputeView<Prompt> for SearchLine {
             replacement: self
                 .replacement_field
                 .as_ref()
-                .map(|with| with.text().to_owned()),
+                .map(|field| field.text().to_owned()),
             replace_focused: self.replace_focused,
             switches: self.switches(),
             pattern_error: self.error_text(),
@@ -237,17 +232,17 @@ impl ComputeView<Prompt> for SearchLine {
 
 impl ComputeView<Area> for SearchLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
-        let peeking = self.is_preview_focused();
+        let is_preview_focused = self.is_preview_focused();
 
         AreaView {
             cause: Some(self.cause.clone()),
             key_handling: Some(KeyHandling {
-                context: if peeking {
+                context: if is_preview_focused {
                     Context::Peek
                 } else {
                     Context::Prompt
                 },
-                accepts_text: !peeking,
+                accepts_text: !is_preview_focused,
                 sees_unhandled: false,
             }),
             takes_focus: true,
@@ -256,13 +251,13 @@ impl ComputeView<Area> for SearchLine {
                 _ => None,
             },
             actions: match self.mode {
-                _ if peeking => PREVIEW_ACTS,
-                SearchMode::Find(_) => FIND_ACTS,
-                SearchMode::File(_) => FILE_ACTS,
-                SearchMode::Grep(_) => GREP_ACTS,
+                _ if is_preview_focused => PREVIEW_ACTIONS,
+                SearchMode::Find(_) => FIND_ACTIONS,
+                SearchMode::File(_) => FILE_ACTIONS,
+                SearchMode::Grep(_) => GREP_ACTIONS,
             },
             no_repeat: match self.mode {
-                SearchMode::Grep(_) => NO_REPEAT_ACTS,
+                SearchMode::Grep(_) => NO_REPEAT_ACTIONS,
                 _ => &[],
             },
             ..AreaView::without_keys(AreaKind::InputLine {
@@ -275,7 +270,7 @@ impl ComputeView<Area> for SearchLine {
 }
 
 impl ComputeView<Place> for SearchLine {
-    /// Поиск в тексте - в углу текста активной панели, окошки - над всем её текстом.
+    /// Поиск в тексте стоит в углу активной панели, окошки - над всем её текстом.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<PaneRects>(&());
         views.read::<ShownFiles>(&());

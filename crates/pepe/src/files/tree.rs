@@ -1,4 +1,4 @@
-//! Дерево: строки, выбор, место, поле имени среди строк; виды его.
+//! Состояние дерева файлов: строки, выбор, прокрутка, место поля имени среди строк; виды дерева.
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
@@ -9,7 +9,7 @@ use pepe_ui::draw::{
 };
 
 use super::{
-    TREE_ACTS,
+    TREE_ACTIONS,
     view::{ExpandedFolders, FileTree, FileTreeView, NameFieldRect, TREE, TreeRowView},
 };
 use crate::{
@@ -48,7 +48,6 @@ impl TreeState {
         }
     }
 
-    /// Выбранная строка.
     pub(super) fn selected_node(&self) -> Option<&pepe_core::Node> {
         self.tree.nodes().get(self.tree.selected()?)
     }
@@ -57,20 +56,20 @@ impl TreeState {
         self.tree.nodes().iter().position(|node| node.path == path)
     }
 
-    /// Строка дерева, нарисованная в `now` в точке `at` его области.
-    pub(super) fn under(
+    /// Номер строки дерева, нарисованной в `now` под точкой `at` его области.
+    pub(super) fn row_at(
         &self,
         at: Point,
         area: PixelRect,
-        naming: Option<&NameFieldView>,
+        name_field: Option<&NameFieldView>,
         (style, now): (&UiStyle, Instant),
     ) -> Option<usize> {
-        let edit = tree_edit(&self.tree, naming);
-        let size = (row_height(style.scale.ui), area.height);
-        let count = tree_rows(self.tree.nodes().len(), edit);
-        let line = self.scroll.row_at(at.y, size, count, now)?;
+        let name_edit = tree_edit(&self.tree, name_field);
+        let sizes = (row_height(style.scale.ui), area.height);
+        let count = tree_rows(self.tree.nodes().len(), name_edit);
+        let line = self.scroll.row_at(at.y, sizes, count, now)?;
 
-        tree_node(edit, line)
+        tree_node(name_edit, line)
     }
 }
 
@@ -79,37 +78,38 @@ pub(super) fn page(height: f64, style: &UiStyle) -> f64 {
     height / row_height(style.scale.ui) as f64
 }
 
-/// Поле имени среди строк дерева; строки, которую переименовывают, нет - `None`.
+/// Поле имени и его место среди строк дерева; `None`, если поля нет или строка переименовываемого
+/// файла ещё не появилась.
 pub(super) fn tree_edit<'a>(
     tree: &Tree,
-    naming: Option<&'a NameFieldView>,
+    name_field: Option<&'a NameFieldView>,
 ) -> Option<TreeEdit<'a>> {
-    let naming = naming?;
-    let row = (tree.nodes().iter()).position(|node| node.path == naming.target);
-    let (at, depth) = match (naming.new_is_folder, row) {
+    let name_field = name_field?;
+    let row = (tree.nodes().iter()).position(|node| node.path == name_field.target);
+    let (row_index, depth) = match (name_field.new_is_folder, row) {
         (None, row) => (row?, tree.nodes()[row?].depth),
         (Some(_), Some(row)) => (row + 1, tree.nodes()[row].depth + 1),
         (Some(_), None) => (0, 0),
     };
 
     Some(TreeEdit {
-        at,
-        new: naming.new_is_folder,
+        at: row_index,
+        new: name_field.new_is_folder,
         depth,
         input: InputView {
-            text: &naming.text,
-            caret: naming.caret,
-            selection: naming.selection,
+            text: &name_field.text,
+            caret: name_field.caret,
+            selection: name_field.selection,
         },
-        error: naming.error.as_deref(),
+        error: name_field.error.as_deref(),
     })
 }
 
 impl ComputeView<ExpandedFolders> for TreeState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> BTreeSet<PathBuf> {
-        let open = self.tree.nodes().iter().filter(|node| node.open);
+        let open_folders = self.tree.nodes().iter().filter(|node| node.open);
 
-        open.map(|node| node.path.clone()).collect()
+        open_folders.map(|node| node.path.clone()).collect()
     }
 }
 
@@ -120,15 +120,15 @@ impl ComputeView<FileTree> for TreeState {
             .map_or(0.0, |(_, place)| place.rect.height);
         let page = page(height, views.style());
         let nodes = self.tree.nodes().iter().enumerate();
-        let shown = nodes.skip(self.scroll.top() as usize);
-        let shown = shown.take(page.ceil() as usize + 1);
+        let visible_nodes = nodes.skip(self.scroll.top() as usize);
+        let visible_nodes = visible_nodes.take(page.ceil() as usize + 1);
 
         FileTreeView {
             count: self.tree.nodes().len(),
             selected: self.tree.selected(),
             marked: self.tree.marked_nodes().len(),
             top: self.scroll.top(),
-            lines: shown
+            lines: visible_nodes
                 .map(|(row, node)| TreeRowView::new(node, self.tree.is_marked(row)))
                 .collect(),
             has_focus: self.has_focus,
@@ -146,26 +146,27 @@ impl ComputeView<Area> for TreeState {
                 accepts_text: false,
                 sees_unhandled: false,
             }),
-            actions: TREE_ACTS,
+            actions: TREE_ACTIONS,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
 impl ComputeView<NameFieldRect> for TreeState {
-    /// Едет вместе с деревом.
+    /// Поле стоит в своей строке дерева и прокручивается вместе с ним.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<PlaceView> {
-        let edit = tree_edit(&self.tree, views.read::<NameField>(&()))?;
+        let name_edit = tree_edit(&self.tree, views.read::<NameField>(&()))?;
         let (_, place) = views.place(&TREE)?;
-        let (area, scale) = (place.rect, views.style().scale);
-        let row = row_height(scale.ui) as f64;
-        let spot = tree_row_field_layout(scale, area.width as usize, (edit.depth, 0)).rect;
-        let y = (edit.at as f64 - self.scroll.top()) * row + f64::from(spot.top);
+        let (tree_rect, scale) = (place.rect, views.style().scale);
+        let row_height = row_height(scale.ui) as f64;
+        let field_rect =
+            tree_row_field_layout(scale, tree_rect.width as usize, (name_edit.depth, 0)).rect;
+        let y = (name_edit.at as f64 - self.scroll.top()) * row_height + f64::from(field_rect.top);
         let rect = Rect::new(
-            area.x + f64::from(spot.left),
-            area.y + y,
-            spot.width.into(),
-            spot.height as f64,
+            tree_rect.x + f64::from(field_rect.left),
+            tree_rect.y + y,
+            field_rect.width.into(),
+            field_rect.height as f64,
         );
 
         Some(PlaceView {
@@ -174,7 +175,7 @@ impl ComputeView<NameFieldRect> for TreeState {
                 y: self
                     .scroll
                     .animation()
-                    .map(|glide| glide.reversed_in_units(row)),
+                    .map(|animation| animation.reversed_in_units(row_height)),
             },
             ..rect.into()
         })

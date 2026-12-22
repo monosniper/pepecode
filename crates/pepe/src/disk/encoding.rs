@@ -1,5 +1,5 @@
-//! Кодировка текста: меню у строки статуса (перечитать в другой, сохранить в другой), окошко
-//! о символе, которого нет в кодировке файла.
+//! Кодировка текста: меню над строкой статуса, где файл можно перечитать или сохранить в другой
+//! кодировке, и окошко о символе, которого в кодировке файла нет.
 
 use std::path::{Path, PathBuf};
 
@@ -31,17 +31,15 @@ use crate::{
     texts::{msg::TextsMsg, view::Text},
 };
 
-/// Места запросов и чтения.
 const MENU: &str = "encoding";
 const DIALOG: &str = "encoding-asked";
 const REREAD: &str = "reread";
 
-/// Кнопки окошек: отмена и согласие.
 const CANCEL_BUTTON: usize = 0;
 const CONFIRM_BUTTON: usize = 1;
 
-/// Файл `path`, прочитанный в кодировке `encoding`; байты не в ней - отказ.
-fn read_in(
+/// Читает файл `path` в кодировке `encoding`; ошибка, если его байты ей не соответствуют.
+fn read_in_encoding(
     system: &dyn System,
     path: &Path,
     encoding: FileEncoding,
@@ -58,12 +56,12 @@ fn read_in(
     Ok((buffer, stamp))
 }
 
-/// Окошко с отменой и согласием `go` о файле `path`.
-fn question(
+/// Окошко с вопросом о файле `path`: отмена и согласие с надписью `confirm`.
+fn encoding_dialog(
     title: String,
     path: &Path,
     text: UiText,
-    go: UiText,
+    confirm: UiText,
     size: DialogWidth,
 ) -> PopupRequest {
     PopupRequest::Question(PopupQuestion {
@@ -72,7 +70,7 @@ fn question(
         text: t(text).into(),
         options: vec![
             QuestionOption::new(t(UiText::Cancel)),
-            QuestionOption::new(t(go)),
+            QuestionOption::new(t(confirm)),
         ],
         primary: CONFIRM_BUTTON,
         cancel: Some(CANCEL_BUTTON),
@@ -83,10 +81,10 @@ fn question(
 }
 
 impl Disk {
-    /// Меню у кодировки показанного текста: перечитать в другой, сохранить в другой.
+    /// Открывает меню кодировки показанного текста: перечитать или сохранить в другой.
     pub(super) fn encoding_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let shown = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
-        let Some(path) = shown
+        let active_path = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let Some(path) = active_path
             .filter(|path| cx.read::<Text>(path).is_some())
             .cloned()
         else {
@@ -97,90 +95,109 @@ impl Disk {
             text: t(label).into(),
             ..Item::default()
         });
-        self.menu(path, items.into(), EncodingQuestion::Menu, cx);
+        self.open_encoding_menu(path, items.into(), EncodingQuestion::Menu, cx);
     }
 
-    /// Кодировки, в которые текст `path` перечитывается (`reread`) или сохраняется; нынешняя
-    /// отмечена.
-    fn encodings(&mut self, path: PathBuf, reread: bool, cx: &mut Cx<Self>) {
+    /// Открывает список кодировок, в которых текст `path` можно перечитать (`reread`) или
+    /// сохранить; нынешняя отмечена.
+    fn open_encoding_list(&mut self, path: PathBuf, reread: bool, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let encoding = text.snapshot.encoding();
-        let (now, list): (FileEncoding, Vec<FileEncoding>) = match reread {
+        let (current, encodings): (FileEncoding, Vec<FileEncoding>) = match reread {
             true => (encoding.without_bom(), FileEncoding::readable().collect()),
             false => (encoding, FileEncoding::writable().collect()),
         };
         let item = |encoding: &FileEncoding| Item {
             text: encoding.name(),
-            icon: (*encoding == now).then_some(ItemIcon::Check),
+            icon: (*encoding == current).then_some(ItemIcon::Check),
             ..Item::default()
         };
-        let items = list.iter().map(item).collect();
-        self.menu(
+        let items = encodings.iter().map(item).collect();
+        self.open_encoding_menu(
             path,
             items,
-            EncodingQuestion::Encodings { reread, list },
+            EncodingQuestion::Encodings {
+                reread,
+                list: encodings,
+            },
             cx,
         );
     }
 
-    /// Меню над кодировкой; ответ - `pick`.
-    fn menu(&mut self, path: PathBuf, items: Vec<Item>, pick: EncodingQuestion, cx: &mut Cx<Self>) {
-        let Some(at) = self.anchor else {
+    /// Открывает над кодировкой меню; `encoding_question` говорит, о чём оно.
+    fn open_encoding_menu(
+        &mut self,
+        path: PathBuf,
+        items: Vec<Item>,
+        encoding_question: EncodingQuestion,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(point) = self.anchor else {
             return;
         };
-        let listing = MenuRequest {
+        let request = MenuRequest {
             cause: Some(OpenCause {
                 action: Action::Menu,
                 spot: HitSpot::Encoding,
             }),
-            anchor: Anchor::Point(at),
+            anchor: Anchor::Point(point),
             items,
             two_line_rows: false,
             locations_header: None,
         };
-        self.ask_encoding(path, PopupRequest::Menu(listing), MENU, pick, cx);
+        self.ask_about_encoding(
+            path,
+            PopupRequest::Menu(request),
+            MENU,
+            encoding_question,
+            cx,
+        );
     }
 
-    fn ask_encoding(
+    fn ask_about_encoding(
         &mut self,
         path: PathBuf,
-        ask: PopupRequest,
+        request: PopupRequest,
         slot: &'static str,
-        pick: EncodingQuestion,
+        encoding_question: EncodingQuestion,
         cx: &mut Cx<Self>,
     ) {
         let slot = RequestSlot::for_file(slot, &path);
-        cx.ask::<Popup>(ask, slot, move |answer| DiskMsg::EncodingAnswered {
+        cx.ask::<Popup>(request, slot, move |answer| DiskMsg::EncodingAnswered {
             path: path.clone(),
-            pick: pick.clone(),
+            pick: encoding_question.clone(),
             answer,
         });
     }
 
-    /// Ответ меню или окошка кодировки.
+    /// Пришёл ответ меню или окошка кодировки.
     pub(super) fn encoding_answered(
         &mut self,
         path: PathBuf,
-        pick: EncodingQuestion,
+        encoding_question: EncodingQuestion,
         answer: Reply<PopupAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let Reply::Answered(answer) = answer else {
             return;
         };
-        match (pick, answer) {
+        match (encoding_question, answer) {
             (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => {
-                self.encodings(path, item == 0, cx)
+                self.open_encoding_list(path, item == 0, cx)
             }
-            (EncodingQuestion::Encodings { reread, list }, PopupAnswer::Item { item, .. }) => {
-                match (list.get(item), reread) {
-                    (Some(&encoding), true) => self.reread_in(path, encoding, cx),
-                    (Some(&encoding), false) => save_in(path, encoding, cx),
-                    (None, _) => {}
-                }
-            }
+            (
+                EncodingQuestion::Encodings {
+                    reread,
+                    list: encodings,
+                },
+                PopupAnswer::Item { item, .. },
+            ) => match (encodings.get(item), reread) {
+                (Some(&encoding), true) => self.request_reread(path, encoding, cx),
+                (Some(&encoding), false) => save_in_encoding(path, encoding, cx),
+                (None, _) => {}
+            },
             (
                 EncodingQuestion::Unencodable,
                 PopupAnswer::Button {
@@ -188,7 +205,7 @@ impl Disk {
                     ..
                 },
             ) => {
-                save_in(path, FileEncoding::UTF8, cx);
+                save_in_encoding(path, FileEncoding::UTF8, cx);
             }
             (
                 EncodingQuestion::Reread(encoding),
@@ -203,8 +220,9 @@ impl Disk {
         }
     }
 
-    /// Перечитать текст `path` в `encoding`: с правками - после вопроса.
-    fn reread_in(&mut self, path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Self>) {
+    /// Перечитывает текст `path` в кодировке `encoding`; если в нём есть правки, сначала
+    /// спрашивает.
+    fn request_reread(&mut self, path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
@@ -212,24 +230,30 @@ impl Disk {
             return self.reread(path, encoding, cx);
         }
         let title = Phrase::RereadIn(&encoding.name()).to_string();
-        let ask = question(
+        let request = encoding_dialog(
             title,
             &path,
             UiText::RereadLosesEdits,
             UiText::Reread,
             DialogWidth::Medium,
         );
-        self.ask_encoding(path, ask, DIALOG, EncodingQuestion::Reread(encoding), cx);
+        self.ask_about_encoding(
+            path,
+            request,
+            DIALOG,
+            EncodingQuestion::Reread(encoding),
+            cx,
+        );
     }
 
-    /// Чтение файла `path` в `encoding` вместо нынешнего текста.
+    /// Читает файл `path` в кодировке `encoding`, чтобы заменить им текст.
     fn reread(&mut self, path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let (revision, file) = (text.revision(), path.clone());
         let query = Query::new(WorkQueue::Reads, move |system| {
-            read_in(system, &file, encoding)
+            read_in_encoding(system, &file, encoding)
         });
         let slot = RequestSlot::for_file(REREAD, &path);
         cx.query(query.in_slot(slot), move |answer| DiskMsg::Reread {
@@ -239,9 +263,9 @@ impl Disk {
         });
     }
 
-    /// Прочитанное в кодировке - тексту, если его не правили с тех пор; на диске то же - только
-    /// отметка.
-    pub(super) fn reread_done(
+    /// Файл прочитан в выбранной кодировке: заменяет им текст, если тот с тех пор не правили. Если
+    /// содержимое то же, меняется только отметка файла.
+    pub(super) fn reread_finished(
         &mut self,
         path: PathBuf,
         revision: u64,
@@ -249,7 +273,7 @@ impl Disk {
         cx: &mut Cx<Self>,
     ) {
         let (buffer, stamp) = match answer {
-            Answer::Fresh(Ok(read)) => read,
+            Answer::Fresh(Ok(content)) => content,
             Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
             Answer::Cached(_) | Answer::Failed => return cx.send(StatusMsg::Fail(NOTICE.into())),
         };
@@ -282,25 +306,25 @@ impl Disk {
         });
     }
 
-    /// Запись отказала: символа `sign` нет в кодировке текста `path` - окошко, сохранить ли в
-    /// UTF-8.
-    pub(super) fn ask_save_utf8(&mut self, path: PathBuf, sign: char, cx: &mut Cx<Self>) {
+    /// Записать не удалось: символа `character` нет в кодировке текста `path`. Спрашивает,
+    /// сохранить ли в UTF-8.
+    pub(super) fn ask_save_utf8(&mut self, path: PathBuf, character: char, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let encoding = text.snapshot.encoding().name();
         let title = Phrase::NotInEncoding {
-            sign,
+            sign: character,
             encoding: &encoding,
         };
-        let (hint, go) = (UiText::UnencodableHint, UiText::SaveInUtf8);
-        let ask = question(title.to_string(), &path, hint, go, DialogWidth::Wide);
-        self.ask_encoding(path, ask, DIALOG, EncodingQuestion::Unencodable, cx);
+        let (hint, confirm) = (UiText::UnencodableHint, UiText::SaveInUtf8);
+        let request = encoding_dialog(title.to_string(), &path, hint, confirm, DialogWidth::Wide);
+        self.ask_about_encoding(path, request, DIALOG, EncodingQuestion::Unencodable, cx);
     }
 }
 
-/// Текст `path` пишется в `encoding`: кодировка - правка текста, затем запись.
-fn save_in(path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Disk>) {
+/// Меняет кодировку текста `path` на `encoding` и записывает его.
+fn save_in_encoding(path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Disk>) {
     let paths = vec![path.clone()];
     cx.send(TextsMsg::SetEncoding { path, encoding });
     cx.send(TextsMsg::Save {
