@@ -14,6 +14,7 @@ use crate::{
     },
     hints::view::{InlayHints, SignatureHint},
     popup::view::OpenMenu,
+    servers::view::TYPING_DELAY,
     system::ServerEvent,
     texts::{
         msg::{JumpCause, TextsMsg},
@@ -271,7 +272,7 @@ fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
             "едет за правкой"
         );
         h.settle();
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(inlays(h, "a.rs"), [(0, 0, "20 байт".into())], "новый ответ");
         h.configure(|settings| {
@@ -413,13 +414,13 @@ fn inlays_of_the_former_text_are_not_shown() {
         h.open("a.rs", false);
         h.settle();
         h.type_in("x");
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         h.type_in("y");
         h.release();
         assert_eq!(inlays(h, "a.rs"), [(0, 2, "17 байт".into())]);
         h.settle();
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(inlays(h, "a.rs"), [(0, 0, "19 байт".into())]);
     });

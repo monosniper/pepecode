@@ -21,10 +21,7 @@ use crate::{
         view::Caret,
     },
 };
-use msg::HistoryMsg;
-
-/// Сколько мест помнит история.
-const MAX_LOCATIONS: usize = 100;
+use msg::{HistoryMsg, MAX_LOCATIONS};
 
 /// Место в файле.
 type Location = (PathBuf, TextPosition);

@@ -1705,7 +1705,6 @@ dependencies = [
  "cosmic-text",
  "pepe-core",
  "pulldown-cmark",
- "winit",
  "zeno",
 ]
 

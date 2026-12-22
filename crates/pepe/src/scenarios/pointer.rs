@@ -1,11 +1,15 @@
 //! Указатель: захват и перетаскивание, счёт щелчков, граница окна и границы панелей,
 //! размер кода, подсказка.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use pepe_core::TextPosition;
+use pepe_lib::{
+    config::settings::FONT_SIZES,
+    editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME, PINCH_STEP},
+};
 use pepe_ui::{
-    draw::{MethodIcon, TextDecorations},
+    draw::{FONT_SIZE, MethodIcon, TextDecorations},
     text::UiText,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -17,11 +21,14 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId, WindowOp,
-        input::{Button, CursorIcon, HitSpot, Input, ResizeDirection, TooltipText},
+        input::{
+            AUTOSCROLL_INTERVAL, AUTOSCROLL_MAX_STEP, Button, CursorIcon, DOUBLE_CLICK_TIME,
+            DRAG_THRESHOLD, HitSpot, Input, ResizeDirection, TOOLTIP_DELAY, TooltipText,
+        },
         place_of,
         view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip, WindowView},
     },
-    layout::view::{PANE_CORNERS, Split, WINDOW_BACKGROUND},
+    layout::view::{MIN_PANEL_WIDTH, PANE_CORNERS, RESIZE_BORDER_WIDTH, Split, WINDOW_BACKGROUND},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -175,12 +182,12 @@ fn text_rolls_to_the_pointer_beyond_its_edge() {
         // Дальше от края - быстрее.
         let step = tops[5] - tops[4];
         h.exec.move_pointer(Point { y: 2000.0, ..below });
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert!(top(h, "a.txt") - tops[5] > step);
-        // Долгий промежуток - не дальше 50 мс.
+        // Долгий промежуток - не дальше `AUTOSCROLL_MAX_STEP`.
         let before = top(h, "a.txt");
         h.wait(2000);
-        assert!(top(h, "a.txt") - before <= 300.0 * 0.05 + 1e-6);
+        assert!(top(h, "a.txt") - before <= 300.0 * AUTOSCROLL_MAX_STEP.as_secs_f64() + 1e-6);
         // Указатель за областью не стоит на месте - автопрокрутка идёт так же.
         let before = top(h, "a.txt");
         for x in 0..10 {
@@ -194,13 +201,13 @@ fn text_rolls_to_the_pointer_beyond_its_edge() {
 
         h.exec.move_pointer(cell(h, "a.txt", 3, 8));
         let still = top(h, "a.txt");
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert_eq!(top(h, "a.txt"), still);
         h.exec.move_pointer(below);
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         h.exec.release(below, Button::Left);
         let still = top(h, "a.txt");
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert_eq!(top(h, "a.txt"), still);
         // Выделено до места отпускания: последний целый ряд.
         let (_, end) = selected(h, "a.txt").unwrap();
@@ -222,19 +229,19 @@ fn text_rolls_sideways_to_the_end_of_the_longest_line() {
             x: area.x + area.width + 50.0,
             y,
         });
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         let first = left(h);
         assert!(first > 0.0);
         for _ in 0..400 {
-            h.wait(16);
+            h.advance_and_wake(AUTOSCROLL_INTERVAL);
         }
         let end = left(h);
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert!(end > first && left(h) == end);
         assert_eq!(caret(h, "a.txt").column, 300);
         // Левее первой колонки - назад.
         h.exec.move_pointer(Point { x: area.x + 1.0, y });
-        h.wait(16);
+        h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert!(left(h) < end);
         h.exec.release(Point { x: area.x, y }, Button::Left);
     });
@@ -262,7 +269,7 @@ fn text_rolls_sideways_under_the_bar_and_the_signs() {
             y,
         });
         for _ in 0..250 {
-            h.wait(16);
+            h.advance_and_wake(AUTOSCROLL_INTERVAL);
         }
         assert!(left(h) > 40.0);
         for x in 45..85 {
@@ -271,7 +278,7 @@ fn text_rolls_sideways_under_the_bar_and_the_signs() {
                 x: area.x + f64::from(x),
                 y,
             });
-            h.wait(16);
+            h.advance_and_wake(AUTOSCROLL_INTERVAL);
             assert!(left(h) < before, "{x}");
         }
         // Отпущен над полосой: она под указателем.
@@ -374,14 +381,14 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
         };
         h.exec.move_pointer(from);
         h.exec.press(from, Button::Left);
-        h.exec.move_pointer(by(5.0));
+        h.exec.move_pointer(by(DRAG_THRESHOLD));
         assert_eq!(steps(h), []);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
-        h.exec.move_pointer(by(6.0));
+        h.exec.move_pointer(by(DRAG_THRESHOLD + 1.0));
         h.exec.move_pointer(by(1.0));
         assert_eq!(
             steps(h),
-            [drag(by(6.0)), drag(by(1.0))],
+            [drag(by(DRAG_THRESHOLD + 1.0)), drag(by(1.0))],
             "начавшись, идёт и назад"
         );
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
@@ -458,20 +465,20 @@ fn clicks_are_counted_anew_after_a_pause_a_move_and_a_key() {
         h.open("a.txt", false);
         let (spot, other) = (cell(h, "a.txt", 1, 5), cell(h, "a.txt", 0, 2));
         let resets: [&dyn Fn(&mut Harness); 3] = [
-            &|h| h.wait(400),
+            &|h| h.advance_and_wake(DOUBLE_CLICK_TIME),
             &|h| h.click_times(other, Button::Left, 1),
             &|h| h.key("Esc"),
         ];
         for reset in resets {
-            h.wait(1000);
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.click_times(spot, Button::Left, 1);
             reset(h);
             h.click_times(spot, Button::Left, 1);
             assert_eq!(selected(h, "a.txt"), None);
         }
-        h.wait(1000);
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(spot, Button::Left, 1);
-        h.wait(399);
+        h.advance_and_wake(DOUBLE_CLICK_TIME - Duration::from_millis(1));
         h.click_times(spot, Button::Left, 1);
         assert!(selected(h, "a.txt").is_some());
     });
@@ -487,7 +494,7 @@ fn double_click_on_the_last_quarter_of_a_wide_letter() {
         let (gutter, place) = (view.grid.gutter, place(h, "a.txt"));
         let wide = stops[1] - stops[0];
         for part in [0.1, 0.5, 0.95] {
-            h.wait(1000);
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
             let spot = Point {
                 x: place.x + f64::from(gutter + stops[0] + wide * part),
                 y: place.y + 5.0,
@@ -515,7 +522,7 @@ fn modifiers_change_what_a_press_in_the_text_does() {
         assert_eq!(count(h), 2);
         assert_eq!(selected(h, "a.txt"), None);
         h.exec.release(cell(h, "a.txt", 1, 4), Button::Left);
-        h.wait(1000);
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(cell(h, "a.txt", 1, 1), Button::Left, 1);
         assert_eq!(count(h), 1, "тот же курсор убран");
         h.hold("Ctrl");
@@ -531,7 +538,7 @@ fn modifiers_change_what_a_press_in_the_text_does() {
 fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
     in_both_orders(&[("a.txt", &long())], |h| {
         h.open("a.txt", false);
-        h.wait(5000);
+        h.advance_and_wake(BAR_VISIBLE_TIME + BAR_FADE);
         let area = place(h, "a.txt");
         let on = |y: f64| Point {
             x: area.x + area.width - 7.0,
@@ -543,7 +550,7 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         assert!(frames(h) > before, "полоса показалась");
         let shown = frames(h);
-        h.wait(5000);
+        h.advance_and_wake(BAR_VISIBLE_TIME + BAR_FADE);
         assert_eq!((frames(h), h.exec.sleep_until()), (shown, None), "и стоит");
         let carets = caret(h, "a.txt");
         h.exec.press(on(5.0), Button::Left);
@@ -646,8 +653,8 @@ fn tip_of_a_sign_comes_after_a_pause() {
         h.exec.move_pointer(spot(h, 0));
         assert_eq!(told(h), None);
         let due = h.exec.sleep_until().expect("подсказка назначена");
-        assert_eq!((due - h.exec.now()).as_millis(), 500);
-        h.wait(499);
+        assert_eq!(due - h.exec.now(), TOOLTIP_DELAY);
+        h.advance_and_wake(TOOLTIP_DELAY - Duration::from_millis(1));
         assert!(!h.visible(&label));
         h.wait(1);
         assert_eq!(told(h), Some("к методу 0".into()));
@@ -658,7 +665,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
         assert_eq!(told(h), Some("к методу 1".into()));
         h.exec.move_pointer(cell(h, "a.txt", 0, 3));
         assert_eq!(told(h), None);
-        h.wait(1000);
+        h.advance_and_wake(TOOLTIP_DELAY);
         h.exec.move_pointer(spot(h, 0));
         assert_eq!(told(h), None, "пауза - заново");
     });
@@ -686,7 +693,7 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
         h.exec.move_pointer(Point { x: 209.0, y: 400.0 });
         assert_eq!((panel(h), editor(h)), (200.0, 212.0));
         h.exec.move_pointer(Point { x: 1.0, ..divider });
-        assert_eq!(panel(h), 120.0);
+        assert_eq!(panel(h), MIN_PANEL_WIDTH);
         h.exec.move_pointer(Point {
             x: 790.0,
             ..divider
@@ -752,11 +759,12 @@ fn title_moves_the_window_and_its_buttons_work() {
 fn window_edges_resize_it_unless_it_is_maximized() {
     use ResizeDirection::*;
     in_both_orders(FILES, |h| {
+        let border = f64::from(RESIZE_BORDER_WIDTH);
         let (right, bottom) = (WIDTH - 1.0, HEIGHT - 1.0);
         for (x, y, side) in [
             (0.0, 0.0, NorthWest),
-            (4.0, 300.0, West),
-            (300.0, 4.0, North),
+            (border - 1.0, 300.0, West),
+            (300.0, border - 1.0, North),
             (right, 0.0, NorthEast),
             (right, 300.0, East),
             (right, bottom, SouthEast),
@@ -768,7 +776,10 @@ fn window_edges_resize_it_unless_it_is_maximized() {
             h.click_times(Point { x, y }, Button::Left, 1);
             assert_eq!(h.exec.take_window_ops(), [WindowOp::DragResize(side)]);
         }
-        h.exec.move_pointer(Point { x: 5.0, y: 300.0 });
+        h.exec.move_pointer(Point {
+            x: border,
+            y: 300.0,
+        });
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         h.exec.window(WindowView {
             maximized: true,
@@ -783,36 +794,36 @@ fn window_edges_resize_it_unless_it_is_maximized() {
 fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
     in_both_orders(&[("a.txt", &long())], |h| {
         h.open("a.txt", false);
-        let size = |h: &Harness| (h.exec.views().style().scale.code * 13.0).round();
+        let size = |h: &Harness| (h.exec.views().style().scale.code * FONT_SIZE).round();
         let spot = cell(h, "a.txt", 1, 1);
         h.exec.move_pointer(spot);
         h.hold("Ctrl");
         h.wheel(spot, -1.0);
-        assert_eq!(size(h), 14.0, "от себя - крупнее");
+        assert_eq!(size(h), FONT_SIZE + 1.0, "от себя - крупнее");
         h.wheel(spot, 2.0);
-        assert_eq!(size(h), 13.0, "один шаг на событие");
+        assert_eq!(size(h), FONT_SIZE, "один шаг на событие");
         assert_eq!(top(h, "a.txt"), 0.0);
         h.hold("");
         h.exec.pinch(0.05, TouchPhase::Moved);
-        assert_eq!(size(h), 13.0);
+        assert_eq!(size(h), FONT_SIZE);
         h.exec.pinch(0.12, TouchPhase::Moved);
-        assert_eq!(size(h), 15.0);
+        assert_eq!(size(h), FONT_SIZE + 2.0);
         h.key("Ctrl+0");
-        assert_eq!(size(h), 13.0);
+        assert_eq!(size(h), FONT_SIZE);
         // Над заголовком жест масштаба - тоже размер кода: всё, что само не листается.
         h.exec.move_pointer(Point {
             x: 300.0,
             y: TITLE_BUTTON_Y,
         });
         h.exec.pinch(0.5, TouchPhase::Moved);
-        assert_eq!(size(h), 19.0);
+        assert_eq!(size(h), FONT_SIZE + 6.0);
         for _ in 0..40 {
             h.exec.move_pointer(spot);
-            h.exec.pinch(0.08, TouchPhase::Moved);
+            h.exec.pinch(PINCH_STEP, TouchPhase::Moved);
         }
-        assert_eq!(size(h), 40.0, "предел");
+        assert_eq!(size(h), *FONT_SIZES.end(), "предел");
         h.exec.send(StatusMsg::Show("сказано".into()));
-        h.exec.pinch(0.08, TouchPhase::Moved);
+        h.exec.pinch(PINCH_STEP, TouchPhase::Moved);
         assert_eq!(h.notice().unwrap().0, "сказано", "менять нечего");
     });
 }

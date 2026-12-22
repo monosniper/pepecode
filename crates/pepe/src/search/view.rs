@@ -1,7 +1,12 @@
+use std::time::Duration;
+
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
     view::{AreaId, AreaKey, Stack, StackView},
 };
+
+/// Пауза после набранной буквы: поиск начинается, когда набор затих.
+pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(120);
 
 /// Строка ввода над редактором.
 pub const INPUT_LINE: AreaKey = AreaKey {

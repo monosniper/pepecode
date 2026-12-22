@@ -22,7 +22,7 @@ use crate::{
             HierarchyRequest, NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse,
             ServersMsg,
         },
-        view::{LanguageServer, LanguageServerView, Problems, ServerState},
+        view::{LanguageServer, LanguageServerView, Problems, ServerState, TYPING_DELAY},
     },
     system::{ServerAnswer, ServerEvent},
     texts::{
@@ -531,7 +531,7 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
         h.key(" ");
         h.settle();
         assert_eq!(received_replies(h), []);
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         let all = received_replies(h);
@@ -835,11 +835,11 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
         for key in [" ", "Enter", " ", "Backspace", "Down", " "] {
             h.key(key);
         }
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(h.ranges(), [true]);
         h.change_on_disk("a.rs", "другой\n");
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
     });
     in_both_orders(FILES, |h| {
@@ -848,7 +848,7 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
         ));
         text(h);
         h.key("x");
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(h.ranges(), [false]);
     });
@@ -886,7 +886,7 @@ fn text_sent_by_the_question_is_coloured_after_the_pause() {
         assert!(h.take_requests(tokens).is_empty());
         h.key("x");
         h.work();
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(h.take_requests(tokens).len(), 1);
         // Ответ о прежнем тексте встаёт на места нынешнего.

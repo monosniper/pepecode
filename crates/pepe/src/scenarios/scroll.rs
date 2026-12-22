@@ -5,6 +5,9 @@ use crate::{
     exec::view::Point,
     texts::view::{Caret, Viewport},
 };
+use pepe_lib::editor::scroll::{
+    BAR_FADE, BAR_VISIBLE_TIME, INERTIA_DECAY, NOTCH_DECAY, VELOCITY_DECAY,
+};
 
 const COUNT: usize = 200;
 
@@ -37,9 +40,13 @@ fn view(h: &Harness, name: &str) -> (f64, f64) {
     (view.top, view.left)
 }
 
+fn fading(ms: f64, decay: f64) -> f64 {
+    (-ms / 1000.0 / decay).exp()
+}
+
 /// Остаток пути щелчков через `ms` миллисекунд.
 fn left(ms: f64) -> f64 {
-    (-ms / 50.0).exp()
+    fading(ms, NOTCH_DECAY)
 }
 
 #[test]
@@ -71,17 +78,17 @@ fn fingers_move_at_once_and_their_speed_fades() {
         near(drawn(h, "a.rs"), 3.0);
         h.wait(8);
         h.touch(at, None);
-        // Скорость - недавний путь, гаснущий за 40 мс; инерция гаснет за 325 мс.
-        let path = 3.0 * (-8.0f64 / 40.0).exp() / 0.04 * 0.325;
+        // Скорость - недавний путь, гаснущий за `VELOCITY_DECAY`; инерция гаснет за `INERTIA_DECAY`.
+        let path = 3.0 * fading(8.0, VELOCITY_DECAY) / VELOCITY_DECAY * INERTIA_DECAY;
         near(view(h, "a.rs").0, 3.0 + path);
         h.wait(100);
         near(
             drawn(h, "a.rs"),
-            3.0 + path * (1.0 - (-100.0f64 / 325.0).exp()),
+            3.0 + path * (1.0 - fading(100.0, INERTIA_DECAY)),
         );
         h.wheel(at, -1.0);
         h.wait(3000);
-        let inertia_taken_off = 3.0 + path * (1.0 - (-100.0f64 / 325.0).exp()) - 3.0;
+        let inertia_taken_off = 3.0 + path * (1.0 - fading(100.0, INERTIA_DECAY)) - 3.0;
         near(drawn(h, "a.rs"), inertia_taken_off);
 
         // Постояли - скорости нет.
@@ -270,11 +277,11 @@ fn bar_goes_out_after_the_scroll() {
         );
         h.touch(over(h, "a.rs"), Some((0.0, -40.0)));
         let before = h.exec.frame_count();
-        h.wait(900);
+        h.advance_and_wake(BAR_VISIBLE_TIME - BAR_FADE / 2);
         assert_eq!(h.exec.frame_count() - before, 0, "полоса ещё видна целиком");
-        h.wait(150);
+        h.advance_and_wake(BAR_FADE * 3 / 4);
         assert_eq!(h.exec.frame_count() - before, 1, "гаснет");
-        h.wait(200);
+        h.advance_and_wake(BAR_FADE);
         assert_eq!(h.exec.frame_count() - before, 2, "погасла");
         assert!(
             h.exec
@@ -445,7 +452,7 @@ fn speed_is_the_recent_way_and_is_spent_once() {
         h.wait(20);
         h.touch(at, Some((0.0, -40.0)));
         h.touch(at, None);
-        let path = 3.0 * (1.0 + (-20.0f64 / 40.0).exp()) / 0.04 * 0.325;
+        let path = 3.0 * (1.0 + fading(20.0, VELOCITY_DECAY)) / VELOCITY_DECAY * INERTIA_DECAY;
         near(view(h, "a.rs").0, 6.0 + path);
         h.wait(10);
         h.touch(at, None);

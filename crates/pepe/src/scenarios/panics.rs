@@ -1,7 +1,9 @@
 //! Паника в любом месте любого вызова кода компонента.
 
+use std::time::Duration;
+
 use pepe_core::TextPosition;
-use pepe_lib::config::settings::Check;
+use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
     claude_chats, completion,
@@ -11,21 +13,22 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
-        ComponentCall, ComponentId,
+        ComponentCall, ComponentId, PANIC_WINDOW,
         input::Button,
         panic_injection::{self, InjectedPanic},
         view::{AreaId, Point},
     },
     layout::msg::LayoutMsg,
     requirements::msg::RequirementsMsg,
-    search::view::INPUT_LINE,
-    search::view::Prompt,
-    servers::msg::QuestionKind,
+    search::view::{INPUT_LINE, Prompt},
+    servers::{msg::QuestionKind, view::TYPING_DELAY},
+    session::view::SAVE_INTERVAL,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Caret, Text, Viewport},
     },
+    vcs::view::STATUS_DELAY,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")];
@@ -83,7 +86,7 @@ fn checking(h: &mut Harness) {
 /// Набор затих.
 fn disable_checks(h: &mut Harness) {
     letter(h);
-    h.wait(1000);
+    h.advance_and_wake(EDIT_PAUSE);
 }
 
 fn fixing(h: &mut Harness) {
@@ -208,7 +211,7 @@ fn over_tip(h: &mut Harness) {
 }
 
 fn pause(h: &mut Harness) {
-    h.wait(300);
+    h.advance_and_wake(TYPING_DELAY);
     h.settle();
 }
 
@@ -496,7 +499,7 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         (ComponentId::Vcs, ComponentCall::Deadline) => (repo, |h| {
             h.focus_window(false);
             h.focus_window(true);
-            h.wait(400);
+            h.advance_and_wake(STATUS_DELAY);
         }),
         (ComponentId::Vcs, ComponentCall::Paint) => (repo, |h| {
             h.open("a.rs", false);
@@ -581,7 +584,7 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         (ComponentId::Disk, ComponentCall::Deadline) => (panicked_disk, pause),
         (ComponentId::Session, ComponentCall::Deadline) => (text, |h| {
             h.key("x");
-            h.wait(2100);
+            h.advance_and_wake(SAVE_INTERVAL);
         }),
         (ComponentId::Servers, ComponentCall::Deadline) => (edited, pause),
         (ComponentId::Diag, ComponentCall::Deadline) => (checking, disable_checks),
@@ -710,7 +713,7 @@ fn over_message_line(h: &mut Harness) {
 /// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.
 pub(super) fn check_editor_works(h: &mut Harness, name: &str) {
     h.settle();
-    h.wait(20_000);
+    h.advance_and_wake(PANIC_WINDOW);
     h.check();
     assert!(!h.exec.should_close(), "{name}");
     for _ in 0..3 {
@@ -1262,10 +1265,10 @@ fn second_panic_in_a_row_is_survived() {
     });
 }
 
-/// Счёт паник общий: три за десять секунд - выход, чьи бы они ни были.
+/// Счёт паник общий: `MAX_PANICS` за `PANIC_WINDOW` - выход, чьи бы они ни были.
 #[test]
 fn third_panic_of_anyone_is_the_exit() {
-    for (pause, exits) in [(0, true), (6_000, false)] {
+    for (pause, exits) in [(Duration::ZERO, true), (PANIC_WINDOW / 2, false)] {
         in_both_orders(FILES, |h| {
             text(h);
             for component in [
@@ -1274,7 +1277,7 @@ fn third_panic_of_anyone_is_the_exit() {
                 ComponentId::Servers,
             ] {
                 assert!(!h.exec.should_close());
-                h.wait(pause);
+                h.advance_and_wake(pause);
                 h.panic_at(component, ComponentCall::OnEvent, 0);
                 h.key("Left");
                 h.assert_panicked();

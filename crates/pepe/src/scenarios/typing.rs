@@ -8,7 +8,7 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::PendingWrite,
     exec::{ComponentId, ViewId, ViewTypeId, input::Button},
-    texts::view::{Caret, Journal, Text},
+    texts::view::{CHUNK_SIZE, Caret, Journal, MAX_CHUNKS, Text},
 };
 
 #[test]
@@ -156,7 +156,7 @@ fn journal_of_two_hundred_carets_stays_within_its_limit() {
     let path = h.path("a.txt");
     assert_eq!(h.text("a.txt").matches('x').count(), 20_000);
     let len = h.see::<Journal>(&path).unwrap().remembered();
-    assert!(len <= 65 * 64, "{len}");
+    assert!(len <= (MAX_CHUNKS + 1) * CHUNK_SIZE, "{len}");
 }
 
 /// Кадр просит и исчезновение вида: `Writing` пропал, ничего не появилось.

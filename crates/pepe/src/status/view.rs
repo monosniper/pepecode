@@ -1,9 +1,14 @@
+use std::time::Duration;
+
 use pepe_ui::draw::parts::Tone;
 
 use crate::exec::{
     AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
     view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicators},
 };
+
+/// Время одного кадра вращающегося значка работы.
+pub(crate) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 pub const STATUS_AREA: AreaKey = AreaKey {
     component: ComponentId::Status,

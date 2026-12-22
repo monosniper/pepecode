@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn budget_follows_the_packed_size_between_the_limits() {
         assert_eq!(budget(1), MIN_RATIO_CHECK_SIZE);
-        assert_eq!(budget(10 << 20), 2000 << 20);
+        assert_eq!(budget(10 << 20), (10 << 20) * MAX_COMPRESSION_RATIO);
         assert_eq!(budget(1 << 30), MAX_UNPACKED_SIZE);
         let mut tally = ArchiveCounts::with_budget(10);
         assert!(tally.add(10).is_ok());
@@ -523,7 +523,10 @@ mod tests {
         );
         let mut tally = ArchiveCounts::with_budget(u64::MAX);
         let counted = (0..=MAX_ENTRIES).try_for_each(|_| tally.add(0));
-        assert_eq!(counted.unwrap_err(), "в архиве больше 200000 файлов");
+        assert_eq!(
+            counted.unwrap_err(),
+            format!("в архиве больше {MAX_ENTRIES} файлов")
+        );
     }
 
     #[test]

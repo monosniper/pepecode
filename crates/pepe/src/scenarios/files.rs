@@ -2,6 +2,8 @@
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+use pepe_lib::editor::blink::BLINK_INTERVAL;
+
 use super::{
     harness::{Harness, in_both_orders, mods},
     probes::ObserverProbeMsg,
@@ -9,7 +11,7 @@ use super::{
 use crate::{
     disk::view::PendingWrite,
     exec::{
-        ComponentCall, ComponentId,
+        ComponentCall, ComponentId, PANIC_WINDOW,
         input::{Button, CursorIcon, KeyAction, TooltipText},
         place_of,
         view::{EDITOR, Point, Project, Tooltip},
@@ -17,7 +19,10 @@ use crate::{
     file_ops::view::{FileClipboard, NAME, NameField},
     files::{
         msg::FilesMsg,
-        view::{COLLAPSED_PANEL, ExpandedFolders, FileTree, PANEL, TREE, panel_list_area},
+        view::{
+            COLLAPSED_PANEL, ExpandedFolders, FileTree, PANEL, SPACE_ABOVE_SHARE, TREE,
+            panel_list_area,
+        },
     },
     layout::{msg::LayoutMsg, view::Split},
     panes::view::ShownFiles,
@@ -373,7 +378,7 @@ fn shown_row_stands_below_the_top() {
         h.exec.send(FilesMsg::Reveal(h.path("f50")));
         h.settle();
         let page = place_of(&h.exec, &TREE).unwrap().height / 24.0;
-        let lead = (page / 3.0).floor();
+        let lead = (page * SPACE_ABOVE_SHARE).floor();
         assert_eq!(top(h), (40.0 - lead).min(50.0 - page));
     });
 }
@@ -447,7 +452,7 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
             "клавиши у дерева - мигать нечему"
         );
         let hovered = drawn(h);
-        h.wait(700);
+        h.advance_and_wake(BLINK_INTERVAL);
         key(h, "Esc");
         assert!(!keys(h));
         assert_eq!(drawn(h), own);
@@ -1533,7 +1538,7 @@ fn panicked_tree_keeps_its_rows_and_drops_what_it_dragged() {
         key(h, "Ctrl+V");
         assert!(exists(h, "a копия.txt"));
         // Три паники подряд закрыли бы редактор.
-        h.wait(20_000);
+        h.advance_and_wake(PANIC_WINDOW);
         h.exec.panic_component(ComponentId::FileOps);
         key(h, "Ctrl+Z");
         assert!(!exists(h, "a копия.txt"), "история - тоже: {:?}", said(h));

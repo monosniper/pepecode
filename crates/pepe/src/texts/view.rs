@@ -18,6 +18,10 @@ use crate::{
     widget::scroll::MoveAnimation,
 };
 
+pub(crate) const CHUNK_SIZE: usize = 64;
+/// Кусков; вместе - столько же правок, сколько помнит буфер.
+pub(crate) const MAX_CHUNKS: usize = 64;
+
 #[derive(Clone, Debug)]
 pub struct TextView {
     pub snapshot: Snapshot,

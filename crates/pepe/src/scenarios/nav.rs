@@ -6,7 +6,7 @@ use pepe_ui::draw::code::{FOLD, GIT, MARK, TEXT_PAD};
 use std::time::Duration;
 
 use pepe_core::TextPosition;
-use pepe_lib::lsp;
+use pepe_lib::{lsp, nav::HINT_DURATION};
 use serde_json::{Value, json};
 
 use super::harness::{Harness, default_capabilities, in_both_orders};
@@ -179,7 +179,7 @@ fn nothing_found_is_reported_at_the_cursor_until_a_key_or_its_time() {
         h.key("Ctrl+B");
         h.settle();
         assert!(is_tip_shown(h));
-        h.advance_and_wake(Duration::from_millis(1400));
+        h.advance_and_wake(HINT_DURATION - Duration::from_millis(100));
         assert!(is_tip_shown(h));
         h.advance_and_wake(Duration::from_millis(200));
         assert!(!is_tip_shown(h));

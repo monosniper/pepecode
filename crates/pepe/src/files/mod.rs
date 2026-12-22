@@ -25,7 +25,10 @@ use pepe_ui::draw::{
     parts::{Painter, TreeMarks, TreeSpot},
 };
 use tree::{TreeState, tree_edit};
-use view::{ExpandedFolders, FileTree, NameFieldRect, PANEL, PanelList, TREE, panel_list_area};
+use view::{
+    ExpandedFolders, FileTree, NameFieldRect, PANEL, PanelList, SPACE_ABOVE_SHARE, TREE,
+    panel_list_area,
+};
 
 use crate::{
     disk::msg::DiskEvent,
@@ -76,9 +79,6 @@ const TREE_ACTS: &[KeyAction] = &[
     KeyAction::PathCopyName,
     KeyAction::CommonCancel,
 ];
-
-/// Доля высоты дерева над строкой, которую в нём показывают, если её не было видно.
-const SPACE_ABOVE_SHARE: f64 = 1.0 / 3.0;
 
 const EXPAND_DEADLINE: &str = "раскрытие папки при перетаскивании";
 const SCROLL_DEADLINE: &str = "движение дерева";

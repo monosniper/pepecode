@@ -50,7 +50,7 @@ fn decode(path: &Path) -> Result<Picture, String> {
 
 /// Длинная сторона растра SVG не меньше и не больше этого: мелкий значок, вписанный в
 /// предпросмотр, не рассыпается на пиксели.
-const SVG_SIDE: (f32, f32) = (1024.0, 4096.0);
+pub(super) const SVG_SIDE: (f32, f32) = (1024.0, 4096.0);
 
 /// Системные шрифты для `<text>`: читаются при первом тексте и живут до выхода.
 static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
@@ -333,10 +333,11 @@ mod tests {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">
             <rect x="0" y="0" width="10" height="10" fill="#f00"/></svg>"##;
         let picture = super::svg(svg).unwrap();
-        assert_eq!((picture.width, picture.height), (1024, 512));
+        let side = SVG_SIDE.0 as usize;
+        assert_eq!((picture.width, picture.height), (side, side / 2));
         // Левая половина - красная непрозрачная, правая - пустая.
-        assert_eq!(picture.pixels[256 * 1024 + 100], 0xffff_0000);
-        assert_eq!(picture.pixels[256 * 1024 + 900] >> 24, 0);
+        assert_eq!(picture.pixels[side / 4 * side + 100], 0xffff_0000);
+        assert_eq!(picture.pixels[side / 4 * side + side - 100] >> 24, 0);
     }
 
     #[test]
@@ -350,7 +351,8 @@ mod tests {
 
     #[test]
     fn too_large_pictures_are_refused() {
-        assert!(check(20_000, 10).is_err() && check(8000, 8000).is_err());
+        assert!(check(MAX_SIDE + 1, 1).is_err());
+        assert!(check(8000, MAX_PIXELS / 8000 + 1).is_err());
         assert!(check(6000, 4000).is_ok());
     }
 

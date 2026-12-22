@@ -1,6 +1,6 @@
 //! Строка статуса: сообщение, значок работы, сведения о показанном тексте, рисунок.
 
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, sync::Arc};
 
 use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
@@ -15,19 +15,19 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
-        ComponentCall, ComponentId,
+        ComponentCall, ComponentId, PANIC_WINDOW,
         input::CursorIcon,
         view::{ActivityView, Point, WorkIndicator, WorkIndicators},
     },
     panes::view::ShownFiles,
     registry::UNUSED_INDICATORS,
-    status::{msg::StatusMsg, view::STATUS_AREA},
+    status::{
+        msg::StatusMsg,
+        view::{SPINNER_INTERVAL, STATUS_AREA},
+    },
     texts::msg::{JumpCause, OpenParams, TextsMsg},
     unsaved_changes::view::ExitPending,
 };
-
-/// Кадр значка работы.
-const SPIN: Duration = Duration::from_millis(120);
 
 /// Нарисованные тексты строки слева направо.
 fn shown(h: &Harness) -> Vec<String> {
@@ -200,11 +200,11 @@ fn sign_turns_by_a_frame_at_a_time() {
             "работа",
         ));
         let (start, frames) = (h.exec.now(), h.exec.frame_count());
-        assert_eq!(h.exec.sleep_until(), Some(start + SPIN));
-        h.advance_and_wake(SPIN);
-        h.advance_and_wake(SPIN);
+        assert_eq!(h.exec.sleep_until(), Some(start + SPINNER_INTERVAL));
+        h.advance_and_wake(SPINNER_INTERVAL);
+        h.advance_and_wake(SPINNER_INTERVAL);
         assert_eq!(h.exec.frame_count(), frames + 2);
-        h.advance_and_wake(SPIN / 2);
+        h.advance_and_wake(SPINNER_INTERVAL / 2);
         assert_eq!(h.exec.frame_count(), frames + 2);
         // Работа сменилась без перерыва - вращение то же.
         h.exec.send(ObserverProbeMsg::StartWork(
@@ -212,7 +212,7 @@ fn sign_turns_by_a_frame_at_a_time() {
             "другая",
         ));
         h.exec.send(ObserverProbeMsg::CancelWork("работа"));
-        assert_eq!(h.exec.sleep_until(), Some(start + SPIN * 3));
+        assert_eq!(h.exec.sleep_until(), Some(start + SPINNER_INTERVAL * 3));
         h.exec.send(ObserverProbeMsg::CancelWork("другая"));
         assert_eq!(h.exec.sleep_until(), None);
 
@@ -225,7 +225,7 @@ fn sign_turns_by_a_frame_at_a_time() {
         let start = h.exec.now();
         assert_eq!(
             h.exec.sleep_until(),
-            Some(start + SPIN),
+            Some(start + SPINNER_INTERVAL),
             "вращение - заново"
         );
         busy.percent = Some(0);
@@ -506,7 +506,7 @@ fn failure_leads_to_the_journal() {
                 h.key("Down");
                 h.assert_panicked();
                 assert_eq!(h.notice(), Some((NOTICE, Tone::Error)), "{part:?}");
-                h.wait(20_000);
+                h.advance_and_wake(PANIC_WINDOW);
             }
             h.key("Down");
             assert_eq!(h.notice(), None);

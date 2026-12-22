@@ -9,6 +9,7 @@ use crate::{
         work::WorkQueue,
     },
     layout::view::WINDOW_BACKGROUND,
+    servers::view::TYPING_DELAY,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -262,7 +263,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
     let reloaded: [fn(&mut Harness); 3] = [
         |h| {
             h.settle();
-            h.wait(300);
+            h.advance_and_wake(TYPING_DELAY);
             h.settle();
         },
         Harness::settle,
@@ -334,7 +335,7 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
         h.open("b.rs", false);
         h.key("x");
         h.settle();
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         let hint = learnt(h);
         let again = |h: &mut Harness| {

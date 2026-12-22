@@ -8,6 +8,12 @@ use crate::exec::{
     view::{AreaId, AreaKey},
 };
 
+/// Доля места текста под предпросмотром: при запуске и после двойного щелчка по границе,
+/// ближайшие к краям.
+pub(crate) const DEFAULT_SHARE: f32 = 0.5;
+pub(super) const MIN_SHARE: f32 = 0.15;
+pub(crate) const MAX_SHARE: f32 = 0.85;
+
 /// Область предпросмотра файла `path`.
 pub fn preview_area(path: PathBuf) -> AreaKey {
     AreaKey::new(ComponentId::Preview, AreaId::Preview(path))

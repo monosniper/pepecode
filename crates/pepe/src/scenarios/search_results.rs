@@ -3,7 +3,10 @@
 
 use std::fs;
 
-use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
+use pepe_lib::{
+    files::disk::encodings::tests::{SAMPLE, encoded},
+    search::project_search::LINES,
+};
 use pepe_ui::{
     draw::{Item, parts::Tone},
     text::{Phrase, UiText, t},
@@ -12,8 +15,7 @@ use pepe_ui::{
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, input::Button, view::Project},
-    search::view::INPUT_LINE,
-    search::view::SearchKind,
+    search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
     texts::view::{Caret, Decorations},
 };
 
@@ -125,7 +127,7 @@ fn swap(h: &mut Harness, what: &str, with: &str) {
     h.key("Tab");
     h.key("Ctrl+A");
     h.type_in(what);
-    h.wait(120);
+    h.advance_and_wake(TYPING_DELAY);
     h.work();
     assert_eq!(h.prompt().unwrap().rows.unwrap().count, 2, "{:?}", words(h));
     h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
@@ -203,12 +205,12 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
 /// Список, обрезанный по пределу, - с "+" в сводке; пока поиск идёт - "поиск…".
 #[test]
 fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
-    let many = "x\n".repeat(1100);
+    let many = "x\n".repeat(LINES + 1);
     in_both_orders(&[("a.txt", &many), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
         h.type_in("x");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         assert!(says(h, t(UiText::Searching)), "{:?}", words(h));
         h.work();
         let rows = h.prompt().unwrap().rows.unwrap();
@@ -217,7 +219,7 @@ fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
             more: true,
             files: 1,
         };
-        assert!(rows.count < 1100, "{}", rows.count);
+        assert_eq!(rows.count, LINES);
         assert!(says(h, &status.to_string()), "{:?}", words(h));
     });
 }

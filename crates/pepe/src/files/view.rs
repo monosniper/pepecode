@@ -8,6 +8,9 @@ use crate::exec::{
     view::{AreaId, AreaKey, PlaceView},
 };
 
+/// Доля высоты дерева над строкой, которую в нём показывают, если её не было видно.
+pub(crate) const SPACE_ABOVE_SHARE: f64 = 1.0 / 3.0;
+
 const fn files_area(area: AreaId) -> AreaKey {
     AreaKey {
         component: ComponentId::Files,

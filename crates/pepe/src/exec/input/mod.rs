@@ -16,6 +16,12 @@ pub use winit::window::{CursorIcon, ResizeDirection};
 use super::view::{AreaKey, FileQuestionId, Point, Rect};
 pub use keys::has_handler;
 pub(super) use pointer::PointerState;
+#[cfg(test)]
+pub(crate) use pointer::{
+    AUTOSCROLL_INTERVAL, AUTOSCROLL_MAX_STEP, DOUBLE_CLICK_TIME, DRAG_THRESHOLD,
+};
+#[cfg(test)]
+pub(crate) use tooltip::TOOLTIP_DELAY;
 
 /// Действие.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

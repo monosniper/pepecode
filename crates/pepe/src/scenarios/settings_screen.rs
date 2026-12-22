@@ -19,7 +19,7 @@ use crate::{
     config::view::{CurrentSettings, Keymap, WrapSetting},
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, HitSpot},
+        input::{Button, DOUBLE_CLICK_TIME, HitSpot},
         view::{Point, PointerTarget},
     },
     settings_screen::view::{SCREEN, SettingsState},
@@ -460,10 +460,10 @@ fn head_drag_draws_the_screen_under_the_pointer_at_once() {
             h.key("Esc");
             h.key("Ctrl+Comma");
             assert_eq!(title(h), moved, "место помнится");
-            h.advance_and_wake(std::time::Duration::from_secs(1));
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.click_times(head(20.0), Button::Left, 2);
             assert_eq!(title(h), middle, "посреди окна");
-            h.advance_and_wake(std::time::Duration::from_secs(1));
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.key("Tab");
         }
     });

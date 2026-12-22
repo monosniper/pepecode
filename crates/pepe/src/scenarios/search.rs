@@ -18,14 +18,13 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, CursorIcon, HitSpot, KeyAction, TooltipText},
+        input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot, KeyAction, TooltipText},
         place_of,
         view::{AreaId, AreaKey, Point, PointerTarget, Rect, Tooltip, WorkIndicators},
         work::WorkIndicator,
     },
     panes::view::{ShownFiles, text_area},
-    search::view::INPUT_LINE,
-    search::view::SearchKind,
+    search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
     texts::{
         msg::TextsMsg,
         view::{Caret, Decorations, Text, Viewport, search_preview_text},
@@ -604,14 +603,15 @@ fn project_is_searched_once_after_a_pause() {
         h.key("Ctrl+Shift+F");
         assert!(says(h, t(UiText::WhatToSearch)), "{:?}", words(h));
         h.walks();
+        let step = Duration::from_millis(100);
         for key in ["f", "o", "o"] {
             h.key(key);
-            h.wait(100);
+            h.advance_and_wake(step);
             h.work();
         }
         assert_eq!(h.walks().1, 0, "набирают");
         assert!(says(h, t(UiText::Searching)));
-        h.wait(20);
+        h.advance_and_wake(TYPING_DELAY - step);
         h.work();
         assert_eq!(h.walks().1, 1);
         assert_eq!(selected_row(h), (3, 0));
@@ -652,7 +652,7 @@ fn window_opens_with_the_former_list_until_the_disk_changes() {
             (h.prompt().unwrap().text.as_str(), selected_row(h)),
             ("foo", (3, 1))
         );
-        h.wait(500);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(h.walks().1, 0, "найденное то же");
         assert_eq!(peek(h).as_deref(), Some("a.txt"));
@@ -662,7 +662,7 @@ fn window_opens_with_the_former_list_until_the_disk_changes() {
         assert_eq!(selected_row(h), (1, 0));
         h.key("Ctrl+A");
         h.type_in("foo");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         assert_eq!(selected_row(h), (3, 0), "сразу");
         h.key("Down");
         std::fs::write(h.path("d.txt"), "foo\n").unwrap();
@@ -674,7 +674,7 @@ fn window_opens_with_the_former_list_until_the_disk_changes() {
         h.walks();
         h.key("Ctrl+Shift+F");
         assert_eq!(selected_row(h).0, 0, "диск менялся");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         assert_eq!(selected_row(h).0, 0, "сохранённого ответа нет");
         h.work();
         assert_eq!((h.walks().1, selected_row(h).0), (1, 4));
@@ -687,12 +687,12 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
         h.type_in("foo");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         let former = h.run_works();
         h.type_in(" two");
         h.finish(former);
         assert_eq!(selected_row(h).0, 0);
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         // Отменённая работа бросается на полпути.
         let works = h.exec.take_works();
         assert_eq!(works.len(), 1);
@@ -705,7 +705,7 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
         assert_eq!(h.stale_searches(), 1);
         h.key("Ctrl+Shift+F");
         assert_eq!(selected_row(h).0, 0);
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         assert_eq!(selected_row(h).0, 0, "брошенное не сохранено");
         h.work();
     });
@@ -771,7 +771,7 @@ fn find_takes_the_selection_of_the_preview() {
         h.key("Esc");
         h.key("Ctrl+Shift+F");
         h.work();
-        h.advance_and_wake(Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(h.at(&h.text_area("a.txt"), 1, 2), Button::Left, 2);
         h.key("Ctrl+Shift+F");
         assert_eq!(h.focus(), INPUT_LINE);
@@ -825,7 +825,7 @@ fn rows_are_selected_by_one_press_and_opened_by_two() {
         );
         h.work();
         h.hold("Shift");
-        h.advance_and_wake(Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         // Имя файла и его первая найденная - одна и та же строка.
         h.click_times(file, Button::Left, 1);
         h.click_times(h.label(&INPUT_LINE, "foo two"), Button::Left, 1);
@@ -892,7 +892,7 @@ fn preview_stays_while_the_list_is_empty() {
         h.work();
         assert_eq!(peek(h).as_deref(), Some("a.txt"));
         h.type_in("zzz");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(selected_row(h).0, 0);
         assert_eq!(peek(h).as_deref(), Some("a.txt"));
@@ -946,14 +946,14 @@ fn near_name_is_searched_by_enter_but_not_by_its_holding() {
         assert_eq!(h.prompt().unwrap().text, "neddle", "удержание");
         h.key("Enter");
         assert_eq!(h.prompt().unwrap().text, "needle");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(selected_row(h), (1, 0));
         h.repeat("Enter");
         assert!(h.prompt().is_some(), "удержание не открывает");
         h.key("Ctrl+A");
         h.type_in("neddle");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert!(says(h, "needle"), "{:?}", words(h));
         h.click_at(h.label(&INPUT_LINE, "needle"), Button::Left);
@@ -1028,7 +1028,7 @@ fn swapping(h: &mut Harness) {
     h.key("Tab");
     h.key("Alt+R");
     h.type_in("id(\\d)");
-    h.wait(120);
+    h.advance_and_wake(TYPING_DELAY);
     h.work();
 }
 
@@ -1081,7 +1081,7 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         assert_eq!(h.on_disk("skipped.txt"), "id5\n");
         assert_eq!(h.notice(), Some((&*done(4, 2), Tone::Done)));
         // Ищется заново: на диске остались открытый и снятый.
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(selected_row(h).0, 2);
         let said = h.notice().map(|it| it.0.to_owned());
@@ -1152,7 +1152,7 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
         h.key("Tab");
         h.key("Ctrl+A");
         h.type_in("id(\\d)");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         swap(h);
         let planned = h.run_works();
@@ -1210,7 +1210,7 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
         h.no_writes(false);
         // Запись одного файла не удалась: остальные заменены.
         h.rewrite("closed.txt", "id3 §\n");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         swap(h);
         h.settle();
@@ -1271,7 +1271,7 @@ fn nothing_is_replaced_while_searching_or_found_nothing() {
         swapping(h);
         h.type_in("x");
         swap(h);
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(selected_row(h).0, 0);
         swap(h);
@@ -1309,7 +1309,7 @@ fn replaced_in_the_preview_stays_open() {
         h.type_in("z");
         h.key("Tab");
         h.type_in("id");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(peek(h).as_deref(), Some("closed.txt"));
         swap(h);

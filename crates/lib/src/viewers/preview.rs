@@ -141,6 +141,7 @@ fn separator(line: &str) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::viewers::picture::SVG_SIDE;
 
     #[test]
     fn cells_respect_quotes_and_separator_is_guessed() {
@@ -174,12 +175,13 @@ mod tests {
             _ => None,
         };
         let parse = |path, text: &str| parse(path, text, &mut Images::default());
+        let side = SVG_SIDE.0 as usize;
         let first = parse(path, &svg(10));
-        assert_eq!(size(&first), Some((1024, 1024)));
+        assert_eq!(size(&first), Some((side, side)));
         let edited = keep_last(Some(&first), parse(path, &svg(20)));
-        assert_eq!(size(&edited), Some((1024, 512)));
+        assert_eq!(size(&edited), Some((side, side / 2)));
         let broken = keep_last(Some(&edited), parse(path, "<svg"));
-        assert_eq!(size(&broken), Some((1024, 512)));
+        assert_eq!(size(&broken), Some((side, side / 2)));
         assert!(matches!(&broken, PreviewContent::Svg(svg) if svg.error.is_some()));
         let fixed = keep_last(Some(&broken), parse(path, &svg(10)));
         assert!(matches!(&fixed, PreviewContent::Svg(svg) if svg.error.is_none()));

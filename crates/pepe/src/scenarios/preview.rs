@@ -1,6 +1,7 @@
 //! Предпросмотр справа: Markdown, таблица, SVG; разбор по ревизии, выделение и копия, ссылки,
 //! картинки, масштаб SVG, доля места.
 
+use pepe_lib::viewers::preview::MAX_PREVIEW_SIZE;
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::ZoomState},
     text::{Phrase, UiText, t},
@@ -13,10 +14,12 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::Button,
+        input::{Button, DOUBLE_CLICK_TIME},
         view::{AreaKey, EDITOR, Place, PlaceId, Point, Rect},
     },
-    preview::view::{PreviewPane, PreviewPaneView, PreviewSelection, preview_area},
+    preview::view::{
+        DEFAULT_SHARE, MAX_SHARE, PreviewPane, PreviewPaneView, PreviewSelection, preview_area,
+    },
     texts::view::Viewport,
 };
 
@@ -175,10 +178,10 @@ fn parse_of_a_closed_text_is_dropped() {
 /// Крупный файл не разбирается: на месте предпросмотра - надпись.
 #[test]
 fn large_file_says_it_is_too_large() {
-    let big = "строка\n".repeat(40_000);
+    let big = "строка\n".repeat(MAX_PREVIEW_SIZE / "строка\n".len() + 1);
     in_both_orders(&[("a.md", &big)], |h| {
         h.open("a.md", false);
-        let note = Phrase::PreviewTooBig(256).to_string();
+        let note = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
         let shown = words(h, "a.md");
         assert!(
             !shown.is_empty() && shown.iter().all(|it| note.contains(it.trim())),
@@ -207,7 +210,7 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
         h.click_times(word, Button::Left, 2);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(word, Button::Left, 3);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
@@ -351,7 +354,7 @@ fn toggle_and_share_survive_a_panic() {
         h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_panicked();
-        assert_eq!(aside(h).map(|it| it.share), Some(0.85));
+        assert_eq!(aside(h).map(|it| it.share), Some(MAX_SHARE));
         h.key("Ctrl+Shift+V");
         assert_eq!(aside(h), None);
         h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
@@ -393,7 +396,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         let said = Phrase::Opening(&"https://example.org").to_string();
         assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(said));
         let to = at(h, "a.md", " и словом.", 0.5);
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.exec.press(link, Button::Left);
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
@@ -510,9 +513,9 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
-        assert!(share(h) > 0.5);
+        assert!(share(h) > DEFAULT_SHARE);
         let far = Point { x: 0.0, ..divider };
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.exec.press(
             Point {
                 x: place(h, &area(h, "a.md")).x + 1.0,
@@ -523,16 +526,16 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         h.exec.move_pointer(far);
         h.exec.release(far, Button::Left);
         h.settle();
-        assert_eq!(share(h), 0.85);
+        assert_eq!(share(h), MAX_SHARE);
         let divider = Point {
             x: place(h, &area(h, "a.md")).x + 1.0,
             ..divider
         };
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(divider, Button::Left, 2);
         assert_eq!(
             share(h),
-            0.85,
+            MAX_SHARE,
             "двойного нажатия на границе предпросмотра нет"
         );
         // Граница - и половина зазора над текстом, и над полосой вкладок.
@@ -547,7 +550,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
                 y: drawn.y - 10.0,
             },
         ] {
-            h.advance_and_wake(std::time::Duration::from_secs(1));
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.exec.move_pointer(at);
             assert_eq!(
                 h.exec.cursor_icon(),
@@ -558,8 +561,8 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             h.exec.move_pointer(far);
             h.exec.release(far, Button::Left);
             h.settle();
-            assert_eq!(share(h), 0.85, "{at:?}");
-            h.advance_and_wake(std::time::Duration::from_secs(1));
+            assert_eq!(share(h), MAX_SHARE, "{at:?}");
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.click_times(divider, Button::Left, 2);
         }
         // Над предпросмотром вне границы - не он: указатель и нажатие идут ниже.

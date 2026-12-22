@@ -206,7 +206,7 @@ pub(crate) const GUIDE: f32 = 2.0;
 pub(crate) const ARC: f32 = 5.0;
 /// Ширина блока от начала текста: ширина области текста в этих пределах
 /// (`DocRendererAppearanceSettings`).
-const WIDTH: (f32, f32) = (350.0, 680.0);
+pub const WIDTH: (f32, f32) = (350.0, 680.0);
 /// Наименьшая ширина текста блока.
 const NARROW: f32 = 160.0;
 /// Разметка блока (CSS `DocRenderer` и `JBHtmlPane`): до первого абзаца (`body` 2 и абзац 4),

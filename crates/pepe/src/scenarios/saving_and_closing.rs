@@ -2,6 +2,7 @@
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
+    disk::view::OWN_CHANGE_PERIOD,
     exec::{ComponentCall, ComponentId, view::AreaId},
     panes::view::ShownFiles,
     texts::view::Text,
@@ -38,7 +39,7 @@ fn same_content_keeps_the_undo() {
         h.key("x");
         h.key("Ctrl+S");
         h.settle();
-        h.wait(3000);
+        h.advance_and_wake(OWN_CHANGE_PERIOD);
         std::thread::sleep(std::time::Duration::from_millis(20));
         h.change_on_disk("a.rs", "xalpha\n");
         undo_all(h);

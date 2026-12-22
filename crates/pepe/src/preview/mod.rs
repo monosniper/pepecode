@@ -29,8 +29,8 @@ use pepe_ui::{
     text::Phrase,
 };
 use view::{
-    ACTS, PreviewPane, PreviewPaneView, PreviewSelection, PreviewState, PreviewStateView,
-    preview_area,
+    ACTS, DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, PreviewPane, PreviewPaneView, PreviewSelection,
+    PreviewState, PreviewStateView, preview_area,
 };
 
 use crate::{
@@ -48,12 +48,6 @@ use crate::{
     system::ClipboardText,
     texts::{msg::TextsMsg, view::Text},
 };
-
-/// Доля места текста под предпросмотром: при запуске и после двойного щелчка по границе,
-/// ближайшие к краям.
-const DEFAULT_SHARE: f32 = 0.5;
-const MIN_SHARE: f32 = 0.15;
-const MAX_SHARE: f32 = 0.85;
 
 /// Выделение в предпросмотре.
 #[derive(Debug)]

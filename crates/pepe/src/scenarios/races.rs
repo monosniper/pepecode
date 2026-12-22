@@ -1,5 +1,7 @@
 //! Итог работы, который пришёл не вовремя: чтение, запись, проверка файлов, ответ сервера, выход.
 
+use std::time::Duration;
+
 use pepe_core::TextPosition;
 
 use super::{
@@ -9,7 +11,7 @@ use super::{
 use crate::{
     exec::{view::AreaId, work::WorkQueue},
     panes::view::ShownFiles,
-    servers::msg::QuestionKind,
+    servers::{msg::QuestionKind, view::TYPING_DELAY},
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -176,12 +178,12 @@ fn waiting_question_is_withdrawn_from_the_service() {
             .send(ObserverProbeMsg::AskOnEdit(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.exec.send(ObserverProbeMsg::Cancel);
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(answers(h), []);
         h.key("y");
         h.key("z");
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(
             answers(h),
@@ -327,18 +329,19 @@ fn three_signs_go_to_the_server_at_once_after_the_pause() {
         h.open("a.rs", false);
         h.take_notices();
         // Пробелы: дополнение не спрашивает сервер и не досылает правку.
+        let step = Duration::from_millis(100);
         for sign in [" ", " ", " "] {
             h.key(sign);
-            h.wait(100);
+            h.advance_and_wake(step);
             h.work();
         }
-        h.wait(199);
+        h.advance_and_wake(TYPING_DELAY - step - Duration::from_millis(1));
         h.work();
         assert!(h.take_notices().is_empty());
         h.wait(1);
         h.work();
         assert_eq!(h.take_notices(), ["change a.rs"]);
-        h.wait(1000);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert!(h.take_notices().is_empty());
     });
@@ -355,7 +358,7 @@ fn hover_inside_the_pause_sends_the_text_first_and_the_pause_is_over() {
         assert_eq!(h.take_notices(), ["change a.rs"]);
         h.reply();
         assert!(h.hint().unwrap().starts_with("xalpha"));
-        h.wait(1000);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert!(h.take_notices().is_empty(), "второй раз не отправлен");
     });
@@ -374,7 +377,7 @@ fn question_about_the_file_waits_for_the_pause() {
         assert!(h.take_notices().is_empty());
         assert_eq!(answers(h), []);
         assert_eq!(h.outline("a.rs"), former);
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.settle();
         assert_eq!(answers(h), [Some("7 байт".into())]);
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
@@ -390,7 +393,7 @@ fn long_answer_does_not_hold_the_next_edit() {
         h.work();
         h.take_notices();
         h.key("x");
-        h.wait(300);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         assert_eq!(h.take_notices(), ["change a.rs"], "ответ ещё не пришёл");
         assert_eq!(h.hint(), None);

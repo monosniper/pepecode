@@ -18,6 +18,7 @@ use crate::{
     file_ops::view::NameField,
     files::view::FileTree,
     popup::view::{Dialog, DialogView},
+    search::view::TYPING_DELAY,
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -203,7 +204,7 @@ fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
         h.watched_as(&[("src", false), ("lib", true)]);
         h.settle();
         h.key("Ctrl+Shift+F");
-        h.wait(120);
+        h.advance_and_wake(TYPING_DELAY);
         h.work();
         h.key("Enter");
         h.work();

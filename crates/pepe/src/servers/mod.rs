@@ -61,11 +61,8 @@ use msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse, ServersM
 use text_info::{FileProblems, OutlineState, Tokens};
 use view::{
     LanguageServer, LanguageServerView, Outline, OutlineView, Problems, ServerActivity,
-    ServerActivityView, ServerState,
+    ServerActivityView, ServerState, TYPING_DELAY,
 };
-
-/// Пауза набора, после которой правка уходит серверу.
-const TYPING_DELAY: Duration = Duration::from_millis(300);
 
 /// Сервер, проживший меньше, падает при запуске: сам он не поднимается.
 const SHORT_LIFE: Duration = Duration::from_secs(60);

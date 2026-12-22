@@ -1,18 +1,19 @@
 //! Фокус, окошки поверх, меню, рамка.
 
-use super::harness::{HEIGHT, Harness, in_both_orders};
-use super::probes::{ObserverProbeMsg, TREE};
+use super::{
+    harness::{HEIGHT, Harness, in_both_orders},
+    probes::{ObserverProbeMsg, TREE},
+};
 use pepe_ui::draw::{Face, Scale};
 
 use crate::{
     disk::view::PendingWrite,
     exec::{
         ComponentCall, ComponentId,
-        input::Button,
+        input::{Button, DOUBLE_CLICK_TIME},
         view::{AreaId, EDITOR, Point},
     },
-    search::view::INPUT_LINE,
-    search::view::Prompt,
+    search::view::{INPUT_LINE, Prompt},
     texts::view::Caret,
 };
 
@@ -532,12 +533,12 @@ fn search_line_is_edited_as_a_field() {
         h.exec.move_pointer(cell(h, 4.0));
         h.exec.release(cell(h, 4.0), Button::Left);
         assert_eq!(typed(h).selection, Some((1, 4)));
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         // Подряд, но в разных местах - не двойное.
         h.click_times(cell(h, 1.0), Button::Left, 1);
         h.click_times(cell(h, 4.0), Button::Left, 1);
         assert_eq!((typed(h).caret, typed(h).selection), (Some(4), None));
-        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(cell(h, 3.0), Button::Left, 2);
         assert_eq!(typed(h).selection, Some((2, 5)));
         h.key("Delete");

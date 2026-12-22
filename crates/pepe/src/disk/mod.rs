@@ -9,7 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use pepe_core::Snapshot;
@@ -36,10 +36,7 @@ use crate::{
 };
 use check::compare;
 use msg::{DiskEvent, DiskMsg, DiskState, ReplaceSummary, SettingsWrite, WriteResult};
-use view::PendingWrite;
-
-/// Сколько после записи файла его изменения считаются своими.
-const OWN_CHANGE_PERIOD: Duration = Duration::from_secs(2);
+use view::{OWN_CHANGE_PERIOD, PendingWrite};
 
 const FULL_CHECK_DEADLINE: &str = "полная сверка";
 
