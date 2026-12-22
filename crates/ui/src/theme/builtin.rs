@@ -1,10 +1,12 @@
 //! Встроенные темы.
 
-use super::{BOLD, FILE_KINDS, ITALIC, ROMAN, Theme, blend_over, spread, table};
+use super::{
+    BOLD, FILE_KINDS, ITALIC, ROMAN, Theme, blend_over, colors_from_classes, values_by_rules,
+};
 use crate::syntax::SCOPES;
 
 impl Theme {
-    /// Графит: токены дизайн-системы.
+    /// Тема "Графит": цвета взяты из токенов дизайн-системы.
     pub const DARK: Self = {
         const BG: u32 = 0x1d1b18;
         const FRAME: u32 = 0x0e0c09;
@@ -55,7 +57,7 @@ impl Theme {
             conflict: 0xb48df4,
             foreign: 0xe8825a,
             files: [0; FILE_KINDS.len()],
-            syntax: table(
+            syntax: values_by_rules(
                 &[
                     ("keyword", 0xb8b5b1),
                     ("variable.builtin", 0xb8b5b1),
@@ -86,7 +88,7 @@ impl Theme {
                 0xece9e5,
             ),
             font_style: {
-                let slants = table(
+                let values = values_by_rules(
                     &[
                         ("comment", ITALIC as u32),
                         ("variable.parameter", ITALIC as u32),
@@ -96,16 +98,16 @@ impl Theme {
                     ],
                     ROMAN as u32,
                 );
-                let mut slant = [ROMAN; SCOPES.len()];
+                let mut styles = [ROMAN; SCOPES.len()];
                 let mut index = 0;
                 while index < SCOPES.len() {
-                    slant[index] = slants[index] as u8;
+                    styles[index] = values[index] as u8;
                     index += 1;
                 }
-                slant
+                styles
             },
         }
-        .with_files()
+        .with_file_colors()
     };
     pub(super) const LIGHT: Self = {
         const BG: u32 = 0xfbfbfa;
@@ -156,7 +158,7 @@ impl Theme {
             conflict: 0x7541b8,
             foreign: 0xb4532a,
             files: [0; FILE_KINDS.len()],
-            syntax: spread(
+            syntax: colors_from_classes(
                 [
                     0xb3371f, 0x22722f, 0x6a737d, 0x0550ae, 0x8a5a00, 0x7a3fb0, 0x0b6e99, 0x116329,
                 ],
@@ -164,7 +166,7 @@ impl Theme {
             ),
             font_style: [ROMAN; SCOPES.len()],
         }
-        .with_files()
+        .with_file_colors()
     };
     pub(super) const MIDNIGHT: Self = {
         const BG: u32 = 0x0b1020;
@@ -215,7 +217,7 @@ impl Theme {
             conflict: 0xa78ad9,
             foreign: 0xe8825a,
             files: [0; FILE_KINDS.len()],
-            syntax: spread(
+            syntax: colors_from_classes(
                 [
                     0xf5a97f, 0xa6da95, 0x6c7693, 0x8aadf4, 0xeed49f, 0xc6a0f6, 0x91d7e3, 0xed8796,
                 ],
@@ -223,7 +225,7 @@ impl Theme {
             ),
             font_style: [ROMAN; SCOPES.len()],
         }
-        .with_files()
+        .with_file_colors()
     };
     pub(super) const SAND: Self = {
         const BG: u32 = 0xf4ecd8;
@@ -274,7 +276,7 @@ impl Theme {
             conflict: 0x7234ba,
             foreign: 0xa4502a,
             files: [0; FILE_KINDS.len()],
-            syntax: spread(
+            syntax: colors_from_classes(
                 [
                     0xa3421c, 0x4f6b1f, 0x8c7d63, 0x1f5d8a, 0x8a5a00, 0x7b3f8a, 0x2a6f6f, 0x9c2f1c,
                 ],
@@ -282,7 +284,7 @@ impl Theme {
             ),
             font_style: [ROMAN; SCOPES.len()],
         }
-        .with_files()
+        .with_file_colors()
     };
     pub(super) const FOREST: Self = {
         const BG: u32 = 0x101a14;
@@ -333,7 +335,7 @@ impl Theme {
             conflict: 0xb793f5,
             foreign: 0xe8825a,
             files: [0; FILE_KINDS.len()],
-            syntax: spread(
+            syntax: colors_from_classes(
                 [
                     0xe6b673, 0xa6e3a1, 0x5f7560, 0x7fc8d8, 0xe3d38a, 0xd8a6e3, 0x9fd8c8, 0xe69a8a,
                 ],
@@ -341,6 +343,6 @@ impl Theme {
             ),
             font_style: [ROMAN; SCOPES.len()],
         }
-        .with_files()
+        .with_file_colors()
     };
 }

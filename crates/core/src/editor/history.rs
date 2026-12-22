@@ -1,25 +1,26 @@
-//! Отмена и возврат, состояние текста и признак несохранённых правок.
+//! Отмена и возврат правок, номер состояния текста и признак несохранённых правок.
 
 use super::{Editor, carets::Caret};
 use crate::buffer::TextPosition;
 
-/// Предел текста в истории правок одного файла, байт. Набранное руками за день - сотни килобайт;
-/// предела достигают только десятки замен или вставок по мегабайту и больше.
+/// Наибольший объём текста в истории правок одного файла, байт. За день руками набираются сотни
+/// килобайт; предела достигают только десятки замен или вставок по мегабайту и больше.
 const MAX_HISTORY_SIZE: usize = 64 << 20;
 
 /// Правка текста и то, что нужно для её отмены.
 pub(super) struct Edit {
     pub(super) id: u64,
     /// Номер первого затронутого символа.
-    pub(super) at: usize,
+    pub(super) start: usize,
     pub(super) removed: String,
     pub(super) inserted: String,
     /// Курсор и якорь до правки.
     pub(super) position: TextPosition,
     pub(super) anchor: TextPosition,
-    /// Остальные курсоры до правки: у первой правки команды, сделанной несколькими курсорами.
-    pub(super) others: Vec<Caret>,
-    /// Отменяется и возвращается вместе с правкой под ней в стопке.
+    /// Остальные курсоры до правки. Есть только у первой правки команды, которую сделали несколько
+    /// курсоров.
+    pub(super) other_carets: Vec<Caret>,
+    /// Отменяется и возвращается вместе с предыдущей правкой в стопке.
     pub(super) undone_with_previous: bool,
 }
 
@@ -36,17 +37,21 @@ impl Editor {
             return true;
         }
         let state = self.state();
-        if state == self.saved {
+        if state == self.saved_state {
             return false;
         }
-        if let Some((_, dirty)) = self.dirty_cache.get().filter(|&(known, _)| known == state) {
-            return dirty;
+        if let Some((_, is_dirty)) = self
+            .dirty_cache
+            .get()
+            .filter(|&(cached_state, _)| cached_state == state)
+        {
+            return is_dirty;
         }
-        // Сравнение `Rope` - сначала длина в байтах, потом куски.
-        let dirty = self.disk_text.as_ref() != Some(&self.buffer.text);
-        self.dirty_cache.set(Some((state, dirty)));
+        // `Rope` сначала сравнивает длину в байтах, потом куски.
+        let is_dirty = self.disk_text.as_ref() != Some(&self.buffer.text);
+        self.dirty_cache.set(Some((state, is_dirty)));
 
-        dirty
+        is_dirty
     }
 
     /// Состояние текста: меняется с каждой правкой и возвращается к прежнему при её отмене.
@@ -55,23 +60,23 @@ impl Editor {
     }
 
     /// Выбрасывает самые старые шаги отмены, пока текста в истории больше предела. Последний шаг
-    /// остаётся, какой бы он ни был. Повтору свой предел не нужен: его правки пришли из отмены, а
+    /// остаётся при любом размере. Повтору свой предел не нужен: его правки пришли из отмены, а
     /// новая правка его очищает.
     pub(super) fn trim_history(&mut self) {
-        let last_step = (self.undo.iter())
+        let last_step_start = (self.undo.iter())
             .rposition(|edit| !edit.undone_with_previous)
             .unwrap_or(0);
-        let mut dropped = 0;
-        while self.history_size > MAX_HISTORY_SIZE && dropped < last_step {
-            let step = self.undo[dropped + 1..]
+        let mut dropped_count = 0;
+        while self.history_size > MAX_HISTORY_SIZE && dropped_count < last_step_start {
+            let step_tail = self.undo[dropped_count + 1..]
                 .iter()
                 .take_while(|edit| edit.undone_with_previous);
-            let end = dropped + 1 + step.count();
-            let size: usize = self.undo[dropped..end].iter().map(Edit::size).sum();
+            let end = dropped_count + 1 + step_tail.count();
+            let size: usize = self.undo[dropped_count..end].iter().map(Edit::size).sum();
             self.history_size -= size;
-            dropped = end;
+            dropped_count = end;
         }
-        if let Some(edit) = self.undo.drain(..dropped).next_back() {
+        if let Some(edit) = self.undo.drain(..dropped_count).next_back() {
             self.oldest_state = edit.id;
         }
     }
@@ -82,58 +87,61 @@ impl Editor {
     }
 
     pub(super) fn undo(&mut self) -> bool {
-        let mut undone = false;
+        let mut has_undone = false;
         while let Some(edit) = self.undo.pop() {
-            let end = edit.at + edit.inserted.chars().count();
-            self.buffer.replace(edit.at..end, &edit.removed);
+            let end = edit.start + edit.inserted.chars().count();
+            self.buffer.replace(edit.start..end, &edit.removed);
             (self.caret_position, self.anchor) = (edit.position, edit.anchor);
             self.goal_column = edit.position.column;
-            self.other_carets.clone_from(&edit.others);
-            let joined = edit.undone_with_previous;
+            self.other_carets.clone_from(&edit.other_carets);
+            let has_previous = edit.undone_with_previous;
             self.redo.push(edit);
-            undone = true;
-            if !joined {
+            has_undone = true;
+            if !has_previous {
                 break;
             }
         }
 
-        undone
+        has_undone
     }
 
     pub(super) fn redo(&mut self) -> bool {
-        let mut redone = false;
+        let mut has_redone = false;
         while let Some(edit) = self
             .redo
-            .pop_if(|edit| !redone || edit.undone_with_previous)
+            .pop_if(|edit| !has_redone || edit.undone_with_previous)
         {
-            let end = edit.at + edit.removed.chars().count();
-            self.buffer.replace(edit.at..end, &edit.inserted);
-            self.collapse_to(edit.at + edit.inserted.chars().count());
+            let end = edit.start + edit.removed.chars().count();
+            self.buffer.replace(edit.start..end, &edit.inserted);
+            self.collapse_to(edit.start + edit.inserted.chars().count());
             self.other_carets.clear();
             self.undo.push(edit);
-            redone = true;
+            has_redone = true;
         }
 
-        redone
+        has_redone
     }
 
-    /// Записано состояние `state`; возвращает, сменилось ли записанное.
-    pub(super) fn saved(&mut self, state: u64) -> bool {
+    /// Отмечает, что на диск записано состояние `state`. Возвращает, сменилось ли записанное.
+    pub(super) fn mark_saved(&mut self, state: u64) -> bool {
         let encoding = self.buffer.encoding;
-        let (written, written_in) = match self.last_snapshot.take() {
-            Some((taken, text, encoding)) if taken == state => (Some(text), encoding),
+        let (written_text, written_encoding) = match self.last_snapshot.take() {
+            Some((snapshot_state, text, encoding)) if snapshot_state == state => {
+                (Some(text), encoding)
+            }
             _ if state == self.state() => (Some(self.buffer.text.clone()), encoding),
             _ => (None, encoding),
         };
-        self.disk_text = written;
+        self.disk_text = written_text;
         self.dirty_cache.set(None);
-        let recoded = std::mem::replace(&mut self.disk_encoding, written_in) != written_in;
+        let is_encoding_changed =
+            std::mem::replace(&mut self.disk_encoding, written_encoding) != written_encoding;
 
-        (std::mem::replace(&mut self.saved, state) != state) | recoded
+        (std::mem::replace(&mut self.saved_state, state) != state) | is_encoding_changed
     }
 
-    /// Было ли у этого текста состояние `state`: после одной из правок в стопках, под ними или
-    /// выброшенное - номера состояний растут.
+    /// Было ли у этого текста состояние `state`: после одной из правок в стопках или под ними.
+    /// Выброшенные из истории тоже считаются: номера состояний растут.
     pub(super) fn has_state(&self, state: u64) -> bool {
         state <= self.oldest_state
             || (self.undo.iter().chain(&self.redo)).any(|edit| edit.id == state)
@@ -148,11 +156,11 @@ mod tests {
     use super::*;
     use crate::buffer::tests::buffer;
 
-    /// Правка заменяет весь текст буквой `sign`, повторённой в четверть предела истории раз: в
-    /// предел входят два таких шага.
-    fn replace_all(editor: &mut Editor, sign: &str) -> u64 {
+    /// Заменяет весь текст буквой `letter`, повторённой столько раз, чтобы заполнить четверть
+    /// предела истории: в предел входят два таких шага.
+    fn replace_all(editor: &mut Editor, letter: &str) -> u64 {
         editor.apply(Command::SelectAll);
-        editor.apply(Command::Insert(sign.repeat(MAX_HISTORY_SIZE / 4)));
+        editor.apply(Command::Insert(letter.repeat(MAX_HISTORY_SIZE / 4)));
 
         editor.state()
     }
@@ -164,8 +172,8 @@ mod tests {
     #[test]
     fn oldest_steps_are_dropped_over_the_size_limit() {
         let mut editor = Editor::new(buffer("history-limit", ""));
-        for sign in ["a", "b"] {
-            replace_all(&mut editor, sign);
+        for letter in ["a", "b"] {
+            replace_all(&mut editor, letter);
         }
         assert_eq!(editor.undo.len(), 2, "предел не превышен");
         replace_all(&mut editor, "c");
@@ -201,10 +209,10 @@ mod tests {
         let mut editor = Editor::new(buffer("history-group", "a\na"));
         let start = |line| TextPosition { line, column: 0 };
         let end = |line| TextPosition { line, column: 1 };
-        let big = "b".repeat(MAX_HISTORY_SIZE / 2);
+        let long_text = "b".repeat(MAX_HISTORY_SIZE / 2);
         editor.apply(Command::Replace(vec![
             (start(1), end(1), "b".into()),
-            (start(0), end(0), big),
+            (start(0), end(0), long_text),
         ]));
         editor.apply(Command::Insert("c".repeat(MAX_HISTORY_SIZE / 2)));
         assert_eq!((editor.undo.len(), undo_all(&mut editor)), (1, 1));
@@ -214,17 +222,17 @@ mod tests {
     #[test]
     fn saved_state_dropped_from_the_history_is_never_reached_again() {
         let mut editor = Editor::new(buffer("history-saved", ""));
-        let first = replace_all(&mut editor, "a");
-        editor.apply(Command::Saved(first));
+        let saved_state = replace_all(&mut editor, "a");
+        editor.apply(Command::Saved(saved_state));
         assert!(!editor.is_dirty());
-        let kept = replace_all(&mut editor, "b");
+        let oldest_kept_state = replace_all(&mut editor, "b");
         replace_all(&mut editor, "c");
         undo_all(&mut editor);
         assert!(!editor.is_dirty(), "записанное - под самой старой правкой");
         while editor.apply(Command::Redo) {}
         replace_all(&mut editor, "d");
         undo_all(&mut editor);
-        assert_eq!(editor.state(), kept);
+        assert_eq!(editor.state(), oldest_kept_state);
         assert!(
             editor.is_dirty(),
             "на диске текст, которого в истории уже нет"
@@ -232,7 +240,7 @@ mod tests {
         while editor.apply(Command::Redo) {
             assert!(editor.is_dirty());
         }
-        // Исходное состояние выброшено: низ истории - уже не оно.
+        // Исходное состояние выброшено: под самой старой правкой в истории уже другое.
         editor.apply(Command::Saved(0));
         undo_all(&mut editor);
         assert!(editor.is_dirty());
@@ -241,12 +249,12 @@ mod tests {
     #[test]
     fn write_finished_after_its_state_was_dropped_is_counted() {
         let mut editor = Editor::new(buffer("history-late", ""));
-        let written = replace_all(&mut editor, "a");
+        let written_state = replace_all(&mut editor, "a");
         editor.take_snapshot();
-        for sign in ["b", "c", "d"] {
-            replace_all(&mut editor, sign);
+        for letter in ["b", "c", "d"] {
+            replace_all(&mut editor, letter);
         }
-        assert!(editor.apply(Command::Saved(written)));
+        assert!(editor.apply(Command::Saved(written_state)));
         assert!(editor.is_dirty());
         editor.apply(Command::SelectAll);
         editor.apply(Command::Insert("a".repeat(MAX_HISTORY_SIZE / 4)));
@@ -276,10 +284,10 @@ mod tests {
     fn replace_is_one_undo_step() {
         let mut editor = Editor::new(buffer("replace", "<?php\nnew Fo"));
         editor.apply(Command::Type("x".into()));
-        let at = |line, column| TextPosition { line, column };
+        let position = |line, column| TextPosition { line, column };
         let edits = vec![
-            (at(1, 4), at(1, 6), "Foo".to_owned()),
-            (at(0, 6), at(0, 6), "\nuse A\\Foo;".to_owned()),
+            (position(1, 4), position(1, 6), "Foo".to_owned()),
+            (position(0, 6), position(0, 6), "\nuse A\\Foo;".to_owned()),
         ];
         assert!(editor.apply(Command::Replace(edits)));
         assert_eq!(text(&editor), "x<?php\nuse A\\Foo;\nnew Foo");
@@ -363,7 +371,7 @@ mod tests {
         assert!(!second.is_dirty());
         assert!(first.apply(Command::Saved(first.state())));
         assert!(!first.is_dirty());
-        // Отменённое состояние остаётся своим.
+        // Отменённое состояние остаётся состоянием этого же текста.
         let state = first.state();
         first.apply(Command::Undo);
         first.apply(Command::Saved(0));
@@ -435,7 +443,7 @@ mod tests {
         editor.apply(Command::Delete(Motion::Left));
         editor.apply(Command::Type("б".into()));
         assert!(editor.is_dirty());
-        // Записанный текст подменён на текущий: признак берётся из кэша, без нового сравнения.
+        // Записанный текст подменён на текущий, но признак берётся из кэша, без нового сравнения.
         editor.disk_text = Some(editor.buffer.text.clone());
         assert!(editor.is_dirty());
     }
@@ -445,7 +453,7 @@ mod tests {
         let mut editor = Editor::new(buffer("fold-typing", "fn a() {\n    x\n}\n"));
         place(&mut editor, 1, 5, false);
         editor.apply(Command::Type("1".into()));
-        // Свёртка переносит курсор на строку заголовка; буква там - уже другая правка.
+        // Свёртка переносит курсор на первую строку свёрнутого, и буква там - уже другая правка.
         editor.apply(Command::Fold(0, 2));
         editor.apply(Command::Type("2".into()));
         editor.apply(Command::Undo);

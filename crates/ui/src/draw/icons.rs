@@ -1,5 +1,5 @@
-//! Значки интерфейса и типов файлов: значки `assets/icons` (`set`), растр со сглаживанием и его кэш; значок
-//! типа файла с цветом (`file_icon`), значок на фоне (`icon_badge`).
+//! Значки интерфейса и типов файлов: выбирает значок и цвет по имени файла (`file_icon`,
+//! `file_kind`), рисует значки со сглаживанием и хранит их растры в кэше. Сами значки - в `set`.
 
 mod set;
 
@@ -20,8 +20,8 @@ pub(crate) enum IconPath {
     Fill(&'static str),
 }
 
-/// Размер сетки значка: 12 - бейджи, пилюли, флажки; 16 - строки, кнопки, меню, заголовок;
-/// 20 - пустые состояния и крупные значки просмотра.
+/// Размер сетки значка: 12 - бейджи, пилюли и флажки; 16 - строки, кнопки, меню и заголовок; 20 -
+/// пустые состояния и крупные значки просмотра.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Size {
     S12,
@@ -44,41 +44,43 @@ impl Size {
         crate::draw::geom::scaled(self.spec().0, scale)
     }
 
-    /// Сторона значка в пикселях для раскладки рядом с текстом.
+    /// Сторона значка в пикселях как ширина: для раскладки рядом с текстом.
     pub(crate) fn width(self, scale: f32) -> f32 {
         self.side(scale) as f32
     }
 
-    /// Верх значка посередине полосы с верхом `top` и высотой `height`.
+    /// Верх значка, стоящего посередине полосы с верхом `top` и высотой `height`.
     pub(crate) fn top(self, top: i32, height: usize, scale: f32) -> i32 {
         top + (height as i32 - self.side(scale) as i32) / 2
     }
 }
 
-/// Растры значков при одном масштабе: доли покрытия по строкам квадрата со стороной значка.
+/// Растры значков при одном масштабе: степень покрытия каждого пикселя, по строкам квадрата со
+/// стороной значка.
 #[derive(Default)]
 pub(crate) struct IconCache {
     scale: f32,
-    cached: HashMap<(Icon, Size), Vec<u8>>,
+    rasters: HashMap<(Icon, Size), Vec<u8>>,
 }
 
 impl IconCache {
-    /// Растр значка `icon` размера сетки `size` при масштабе `scale`; масштаб сменился - кэш пустеет.
+    /// Растр значка `icon` размера сетки `size` при масштабе `scale`. Если масштаб сменился, кэш
+    /// сбрасывается.
     pub(crate) fn get(&mut self, icon: Icon, size: Size, scale: f32) -> &[u8] {
         if self.scale != scale {
             *self = Self {
                 scale,
-                cached: HashMap::new(),
+                rasters: HashMap::new(),
             };
         }
 
-        (self.cached.entry((icon, size))).or_insert_with(|| raster(icon, size, scale))
+        (self.rasters.entry((icon, size))).or_insert_with(|| raster(icon, size, scale))
     }
 }
 
 impl IconCache {
-    /// Единственное рисование значка: значок `icon` размера сетки `size` цветом `color` от точки `at`
-    /// (левый край округляется до пикселя: линии набора стоят на сетке).
+    /// Рисует значок `icon` размера сетки `size` цветом `color` от точки (`left`, `top`). Левый
+    /// край округляется до пикселя, потому что линии значка стоят на сетке.
     pub(crate) fn draw(
         &mut self,
         canvas: &mut Canvas,
@@ -92,78 +94,81 @@ impl IconCache {
         #[cfg(any(test, feature = "drawn"))]
         {
             let (x, y) = (left.round(), top as f32);
-            let place = (x, y, x + side as f32, y + side as f32);
+            let bounds = (x, y, x + side as f32, y + side as f32);
             crate::draw::draw_log::log_drawn(
                 crate::draw::draw_log::Kind::Icon(icon),
                 canvas.rect,
-                place,
+                bounds,
                 color,
             );
         }
-        let alpha = self.get(icon, size, scale);
+        let raster = self.get(icon, size, scale);
         let left = left.round() as i32;
         let width = canvas.rect.width as i32;
-        let (from, to) = (
+        let (first_column, last_column) = (
             (-left).clamp(0, side as i32),
             (width - left).clamp(0, side as i32),
         );
-        if from >= to {
+        if first_column >= last_column {
             return;
         }
-        for (row, coverage) in alpha.chunks_exact(side).enumerate() {
+        for (row, row_coverage) in raster.chunks_exact(side).enumerate() {
             let y = top + row as i32;
             if y < 0 {
                 continue;
             }
-            let start = (left + from) as usize;
+            let start = (left + first_column) as usize;
             let Some(pixels) = canvas
                 .row(y as usize)
-                .get_mut(start..start + (to - from) as usize)
+                .get_mut(start..start + (last_column - first_column) as usize)
             else {
                 break;
             };
-            for (pixel, &alpha) in pixels.iter_mut().zip(&coverage[from as usize..]) {
-                *pixel = blend(*pixel, color, alpha as u32);
+            for (pixel, &coverage) in pixels
+                .iter_mut()
+                .zip(&row_coverage[first_column as usize..])
+            {
+                *pixel = blend(*pixel, color, coverage as u32);
             }
         }
     }
 }
 
-/// Растр значка: части рисуются со сглаживанием и складываются как наложенные слои одного цвета.
+/// Рисует растр значка: каждая часть сглаживается, и части складываются как слои одного цвета.
 fn raster(icon: Icon, size: Size, scale: f32) -> Vec<u8> {
     let (_, grid, width) = size.spec();
     let side = size.side(scale);
-    let zoom = side as f32 / grid;
+    let grid_scale = side as f32 / grid;
     let mut alpha = vec![0u8; side * side];
     let mut layer = vec![0u8; side * side];
     for part in icon.art(size) {
         layer.fill(0);
         let mut stroke = Stroke::new(width * scale);
         stroke.cap(Cap::Butt).join(Join::Miter).scale(false);
-        let (path, line) = match *part {
+        let (path, is_line) = match *part {
             IconPath::Line(path) => (path, true),
             IconPath::Fill(path) => (path, false),
         };
         let mut mask = Mask::new(path);
-        if line {
+        if is_line {
             mask.style(stroke);
         }
-        mask.transform(Some(Transform::scale(zoom, zoom)))
+        mask.transform(Some(Transform::scale(grid_scale, grid_scale)))
             .size(side as u32, side as u32)
             .render_into(&mut layer, None);
-        for (under, &over) in alpha.iter_mut().zip(&layer) {
-            let (a, b) = (*under as u32, over as u32);
-            *under = (a + b - a * b / 255) as u8;
+        for (total, &layer_alpha) in alpha.iter_mut().zip(&layer) {
+            let (a, b) = (*total as u32, layer_alpha as u32);
+            *total = (a + b - a * b / 255) as u8;
         }
     }
 
     alpha
 }
 
-/// Имена или расширения, значок и тип файла со своим цветом.
+/// Имена или расширения, значок и тип файла, который задаёт цвет.
 type Entry = (&'static [&'static str], Icon, Option<FileKind>);
 
-/// Значки по имени файла целиком (без учёта регистра).
+/// Значки по полному имени файла (без учёта регистра).
 const BY_NAME: [Entry; 5] = [
     (&["dockerfile"], Icon::LogoDocker, None),
     (&["makefile"], Icon::Terminal, None),
@@ -180,7 +185,7 @@ const BY_NAME: [Entry; 5] = [
     (&[".editorconfig"], Icon::Sliders, Some(FileKind::Config)),
 ];
 
-/// Значки по расширению (без учёта регистра); языки - логотипами цвета своего типа.
+/// Значки по расширению (без учёта регистра). У языков это логотипы цвета своего типа.
 const BY_EXTENSION: [Entry; 37] = [
     (&["php"], Icon::LogoPhp, Some(FileKind::Php)),
     (&["rs"], Icon::LogoRust, Some(FileKind::Rust)),
@@ -245,31 +250,34 @@ const BY_EXTENSION: [Entry; 37] = [
     (&["txt", "log"], Icon::FileText, None),
 ];
 
-/// Значок файла с именем `name`: по имени целиком, иначе по расширению, иначе общий.
 pub fn file_icon(name: &str) -> Icon {
     entry(name).map_or(Icon::File, |&(_, icon, _)| icon)
 }
 
-/// Тип файла с именем `name` для цвета значка; `None` - значок цвета третичного текста.
+/// Тип файла с именем `name`, по которому выбирается цвет значка. `None` - значок цвета третичного
+/// текста.
 pub(crate) fn file_kind(name: &str) -> Option<FileKind> {
     entry(name).and_then(|&(.., kind)| kind)
 }
 
 fn entry(name: &str) -> Option<&'static Entry> {
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    // `Dockerfile.dev` - тот же Dockerfile.
-    let docker = name
+    // `Dockerfile.dev` считается тем же Dockerfile.
+    let is_dockerfile = name
         .get(..11)
-        .is_some_and(|start| start.eq_ignore_ascii_case("dockerfile."));
-    let whole = if docker { "dockerfile" } else { name };
-    let known =
-        |names: &[&str], name: &str| names.iter().any(|known| known.eq_ignore_ascii_case(name));
-    let by_name = BY_NAME.iter().find(|(names, ..)| known(names, whole));
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("dockerfile."));
+    let full_name = if is_dockerfile { "dockerfile" } else { name };
+    let has_name =
+        |names: &[&str], name: &str| names.iter().any(|listed| listed.eq_ignore_ascii_case(name));
+    let by_name = BY_NAME
+        .iter()
+        .find(|(names, ..)| has_name(names, full_name));
 
-    by_name.or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| known(extensions, extension)))
+    by_name
+        .or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| has_name(extensions, extension)))
 }
 
-/// Фон под значком (надпись посреди просмотра, карточка архива).
+/// Сторона фона под значком: им отмечены надпись посреди просмотра и карточка архива.
 pub(crate) const BADGE: f32 = 36.0;
 
 #[cfg(test)]
@@ -297,14 +305,17 @@ mod tests {
 
     #[test]
     fn every_icon_rasterizes_to_its_side_at_every_scale() {
-        let mut rasters = IconCache::default();
+        let mut icon_cache = IconCache::default();
         for scale in [1.0, 1.25, 2.0] {
             for icon in Icon::ALL {
                 for size in [Size::S12, Size::S16, Size::S20] {
                     let side = size.side(scale);
-                    let alpha = rasters.get(icon, size, scale);
-                    assert_eq!(alpha.len(), side * side, "{icon:?} {size:?} {scale}");
-                    assert!(alpha.iter().any(|&a| a > 128), "{icon:?} {size:?} {scale}");
+                    let raster = icon_cache.get(icon, size, scale);
+                    assert_eq!(raster.len(), side * side, "{icon:?} {size:?} {scale}");
+                    assert!(
+                        raster.iter().any(|&coverage| coverage > 128),
+                        "{icon:?} {size:?} {scale}"
+                    );
                 }
             }
         }
@@ -312,35 +323,37 @@ mod tests {
 
     #[test]
     fn line_of_the_16_master_is_one_crisp_pixel_at_scale_1_and_two_at_2() {
-        let mut rasters = IconCache::default();
-        // Минус - линия по y = 8.5 от x = 3.5 до 13.5.
-        let alpha = rasters.get(Icon::Minus, Size::S16, 1.0).to_vec();
-        let column = |alpha: &[u8], side: usize, x: usize| -> Vec<u8> {
-            (0..side).map(|y| alpha[y * side + x]).collect()
+        let mut icon_cache = IconCache::default();
+        // Минус - это линия по y = 8.5 от x = 3.5 до 13.5.
+        let raster = icon_cache.get(Icon::Minus, Size::S16, 1.0).to_vec();
+        let column = |raster: &[u8], side: usize, x: usize| -> Vec<u8> {
+            (0..side).map(|y| raster[y * side + x]).collect()
         };
-        let hovered = |column: Vec<u8>| column.iter().filter(|&&a| a > 0).count();
-        assert_eq!(column(&alpha, 16, 8)[8], 255);
-        assert_eq!(hovered(column(&alpha, 16, 8)), 1);
-        let alpha = rasters.get(Icon::Minus, Size::S16, 2.0).to_vec();
-        assert_eq!(hovered(column(&alpha, 32, 16)), 2);
-        assert_eq!(column(&alpha, 32, 16)[17], 255);
+        let painted_count =
+            |column: Vec<u8>| column.iter().filter(|&&coverage| coverage > 0).count();
+        assert_eq!(column(&raster, 16, 8)[8], 255);
+        assert_eq!(painted_count(column(&raster, 16, 8)), 1);
+        let raster = icon_cache.get(Icon::Minus, Size::S16, 2.0).to_vec();
+        assert_eq!(painted_count(column(&raster, 32, 16)), 2);
+        assert_eq!(column(&raster, 32, 16)[17], 255);
     }
 
     #[test]
     fn icon_is_tinted_by_its_coverage_and_clipped_by_the_canvas() {
-        let mut rasters = IconCache::default();
+        let mut icon_cache = IconCache::default();
         let (width, height) = (20, 20);
         let mut pixels = vec![0x10_10_10; width * height];
-        let mut canvas = crate::draw::canvas::tests::whole(&mut pixels, width);
+        let mut canvas = crate::draw::canvas::tests::whole_canvas(&mut pixels, width);
         let red = 0xff_00_00;
-        rasters.draw(&mut canvas, 1.0, Icon::Minus, Size::S16, (2.4, 1), red);
-        // Линия y = 8.5 от x = 3.5 до 13.5: строка 9 холста, полные столбцы 2 + 4..13.
+        icon_cache.draw(&mut canvas, 1.0, Icon::Minus, Size::S16, (2.4, 1), red);
+        // Линия y = 8.5 от x = 3.5 до 13.5 приходится на строку 9 холста и целиком покрывает
+        // столбцы 2 + 4..13.
         assert_eq!(pixels[9 * width + 10], red);
         assert_eq!(pixels[8 * width + 10], 0x10_10_10);
         assert_eq!(pixels[9 * width + 4], 0x10_10_10);
         // Значок за краем холста рисуется своей видимой частью.
-        let mut canvas = crate::draw::canvas::tests::whole(&mut pixels, width);
-        rasters.draw(
+        let mut canvas = crate::draw::canvas::tests::whole_canvas(&mut pixels, width);
+        icon_cache.draw(
             &mut canvas,
             1.0,
             Icon::Minus,

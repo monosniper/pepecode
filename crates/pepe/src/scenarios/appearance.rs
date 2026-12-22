@@ -618,7 +618,7 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
         let first = prose.iter().map(|it| it.top).fold(f64::MAX, f64::min);
         let last = prose.iter().map(|it| it.bottom()).fold(f64::MIN, f64::max);
         assert!(
-            right - left <= f64::from(docblock::WIDTH.1),
+            right - left <= f64::from(docblock::BLOCK_WIDTHS.1),
             "ширина текста {}",
             right - left
         );

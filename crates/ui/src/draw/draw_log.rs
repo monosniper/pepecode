@@ -1,7 +1,7 @@
-//! Список нарисованного за кадр - для проверок смысла вида в тестах, без картинок и эталонов.
-//! Есть только в тестовой сборке (`cfg(test)` или фича `drawn`): общие примитивы (`Canvas::fill`,
-//! `Canvas::round`, `Canvas::blit`, глифы текста, `IconCache::draw`) пишут в него, что нарисовали, где и каким
-//! цветом. Список свой у потока, начинается заново с `clear`.
+//! Журнал нарисованного за кадр: тесты проверяют по нему, что показано, без картинок и эталонов.
+//! Есть только в тестовой сборке (`cfg(test)` или фича `drawn`). Общие примитивы (`Canvas::fill`,
+//! `Canvas::round`, `Canvas::blit`, глифы текста, `IconCache::draw`) записывают в него, что
+//! нарисовали, где и каким цветом. У каждого потока свой журнал; `clear` начинает его заново.
 
 use std::cell::RefCell;
 
@@ -21,11 +21,11 @@ pub enum Kind {
     Icon(Icon),
     /// Растр картинки.
     Picture,
-    /// Цветной глиф (эмодзи): своими цветами, не маской цвета текста.
+    /// Цветной глиф (эмодзи): он рисуется своими цветами, а не цветом текста.
     ColorGlyph,
 }
 
-/// Место в кадре, в пикселях от его левого верхнего угла; правый и нижний края - снаружи.
+/// Место в кадре, в пикселях от его левого верхнего угла. Правый и нижний края в него не входят.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
     pub left: f32,
@@ -56,22 +56,23 @@ thread_local! {
     static LIST: RefCell<Vec<DrawnItem>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Записывает нарисованное в области `rect` холста: `bounds` - от её угла, запись - обрезанная
-/// по области, в координатах кадра; вне области - не пишется.
-pub(super) fn log_drawn(kind: Kind, rect: PixelRect, place_rect: (f32, f32, f32, f32), color: u32) {
-    let (left, top, right, bottom) = place_rect;
-    let (x, y) = (rect.left as f32, rect.top as f32);
-    let bounds = Bounds {
+/// Записывает нарисованное в области `area` холста. Место `bounds` дано от её угла, а в журнал
+/// попадает в координатах кадра и обрезанным по области. То, что целиком за её краями, не
+/// записывается.
+pub(super) fn log_drawn(kind: Kind, area: PixelRect, bounds: (f32, f32, f32, f32), color: u32) {
+    let (left, top, right, bottom) = bounds;
+    let (x, y) = (area.left as f32, area.top as f32);
+    let visible = Bounds {
         left: x + left.max(0.0),
         top: y + top.max(0.0),
-        right: x + right.min(rect.width as f32),
-        bottom: y + bottom.min(rect.height as f32),
+        right: x + right.min(area.width as f32),
+        bottom: y + bottom.min(area.height as f32),
     };
-    if bounds.left < bounds.right && bounds.top < bounds.bottom {
+    if visible.left < visible.right && visible.top < visible.bottom {
         LIST.with(|list| {
             list.borrow_mut().push(DrawnItem {
                 kind,
-                bounds,
+                bounds: visible,
                 color,
             })
         });

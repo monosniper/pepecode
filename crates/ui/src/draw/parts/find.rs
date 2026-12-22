@@ -1,4 +1,4 @@
-//! Окошко поиска в файле и переключатели поиска: места частей, что под точкой, рисование.
+//! Окошко поиска в файле и переключатели поиска: раскладка, что под точкой и рисование.
 
 pub(crate) mod switches;
 
@@ -13,7 +13,7 @@ use crate::{
     text::{Phrase, UiText, t},
 };
 
-/// Нажимаемое в окошке поиска.
+/// На что можно нажать в окошке поиска.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindSpot {
     /// Поле поиска (0) или замены (1).
@@ -23,54 +23,57 @@ pub enum FindSpot {
 }
 
 impl FindSpot {
-    /// Название и действие кнопки для подсказки; у полей и кнопок с надписью её нет.
+    /// Название и действие кнопки для подсказки. У полей и кнопок с надписью подсказки нет.
     pub fn tip(self) -> Option<(&'static str, Option<KeyAction>)> {
         match self {
             FindSpot::Switch(switch) => {
-                let found = SWITCHES.iter().find(|(it, ..)| *it == switch);
+                let entry = SWITCHES.iter().find(|(candidate, ..)| *candidate == switch);
 
-                found.map(|&(_, _, name, act)| (t(name), Some(act)))
+                entry.map(|&(_, _, name, action)| (t(name), Some(action)))
             }
             FindSpot::Button(FindButton::Expand) => {
                 Some((t(UiText::ReplaceRow), Some(KeyAction::ReplaceInFile)))
             }
             FindSpot::Button(button) => {
-                let &(_, _, act) = BUTTONS.iter().find(|(it, ..)| *it == button)?;
+                let &(_, _, action) = BUTTONS
+                    .iter()
+                    .find(|(candidate, ..)| *candidate == button)?;
                 let name = match button {
                     FindButton::Close => t(UiText::CloseFind),
-                    _ => act.name(),
+                    _ => action.name(),
                 };
 
-                Some((name, Some(act)))
+                Some((name, Some(action)))
             }
             FindSpot::Field(_) => None,
         }
     }
 }
 
-/// Места переключателей ряда с левым краем `left` посередине полосы (`top`, `height`).
+/// Места переключателей в ряду: он начинается от `left` и стоит посередине полосы (`top`,
+/// `height`).
 pub(super) fn switch_rects(
     painter: &Painter,
     (left, top, height): (f32, i32, usize),
 ) -> [(SearchToggle, Rect); 3] {
-    let side = painter.style.scale.size(SIDE);
-    let top = top + (height as i32 - side as i32) / 2;
+    let button_side = painter.style.scale.size(SIDE);
+    let top = top + (height as i32 - button_side as i32) / 2;
     let mut left = left;
 
     SWITCHES.map(|(switch, ..)| {
         let rect = Rect {
             left,
             top,
-            width: side as f32,
-            height: side,
+            width: button_side as f32,
+            height: button_side,
         };
-        left += side as f32 + painter.scaled(SWITCH_GAP);
+        left += button_side as f32 + painter.scaled(SWITCH_GAP);
 
         (switch, rect)
     })
 }
 
-/// Окошко поиска в файле в углу редактора; места - от угла его области.
+/// Раскладка окошка поиска в углу редактора. Места отсчитываются от угла его области.
 pub struct FindLayout {
     pub rect: Rect,
     expand: Rect,
@@ -78,96 +81,118 @@ pub struct FindLayout {
     switches: [(SearchToggle, Rect); 3],
     counter: (f32, f32),
     buttons: [Rect; 3],
-    /// Поле замены и кнопки "заменить все", "заменить".
+    /// Место поля замены и кнопок "заменить все" и "заменить".
     replace: Option<((f32, f32), [Rect; 2])>,
-    row: usize,
-    /// К соседнему вхождению и к замене не перейти.
+    row_height: usize,
+    /// Вхождений нет: перейти к соседнему или заменить нечего.
     has_no_matches: bool,
     text: String,
     has_error: bool,
 }
 
 impl FindLayout {
-    pub fn new(painter: &Painter, view: &FindView, within: PixelRect) -> Self {
+    pub fn new(painter: &Painter, view: &FindView, area: PixelRect) -> Self {
         let (text, has_error) = match (view.bad, view.counter) {
-            (Some(bad), _) => (bad.to_owned(), true),
+            (Some(error), _) => (error.to_owned(), true),
             (None, None) => (String::new(), false),
-            (None, Some((_, 0))) => (WIDEST.to_owned(), true),
-            (None, Some((Some(at), total))) => {
-                (Phrase::OfTotal { at: at + 1, total }.to_string(), false)
-            }
+            (None, Some((_, 0))) => (WIDEST_COUNTER.to_owned(), true),
+            (None, Some((Some(index), total))) => (
+                Phrase::OfTotal {
+                    at: index + 1,
+                    total,
+                }
+                .to_string(),
+                false,
+            ),
             (None, Some((None, count))) => (count.to_string(), false),
         };
         let scale = painter.style.scale;
-        let width = painter.scaled(WIDTH).min(within.width as f32);
-        let row = scale.size(HEIGHT);
-        let left = (within.width as f32 - width - painter.scaled(EDGE_GAP)).max(0.0);
-        let replacing = view.replace.is_some();
+        let width = painter.scaled(WIDTH).min(area.width as f32);
+        let row_height = scale.size(HEIGHT);
+        let left = (area.width as f32 - width - painter.scaled(EDGE_GAP)).max(0.0);
+        let has_replace_row = view.replace.is_some();
         let rect = Rect {
             left,
             top: painter.scaled(TOP) as i32,
             width,
-            height: if replacing { 2 * row } else { row },
+            height: if has_replace_row {
+                2 * row_height
+            } else {
+                row_height
+            },
         };
-        let side = scale.size(BUTTON);
-        let middle = |top: i32| top + (row as i32 - side as i32) / 2;
-        let square = |left: f32| Rect {
+        let button_side = scale.size(BUTTON);
+        let button_top = |top: i32| top + (row_height as i32 - button_side as i32) / 2;
+        let button_at = |left: f32| Rect {
             left,
-            top: middle(rect.top),
-            width: side as f32,
-            height: side,
+            top: button_top(rect.top),
+            width: button_side as f32,
+            height: button_side,
         };
         let mut right = rect.right() - painter.scaled(RIGHT);
         let mut buttons = [rect; 3];
         for button in buttons.iter_mut().rev() {
-            right -= side as f32;
-            *button = square(right);
+            right -= button_side as f32;
+            *button = button_at(right);
             right -= painter.scaled(GAP);
         }
-        let widest = painter.width(Face::Small, WIDEST);
-        let room = widest.max(painter.width(Face::Small, &text)) + painter.scaled(12.0);
-        let counter = (right - room, room);
-        let switches = counter.0 - painter.scaled(GAP) - switches_width(scale.ui);
-        let expand = square(left + painter.scaled(LEFT));
-        let from = expand.right() + painter.scaled(8.0);
-        let field = (from, (switches - painter.scaled(8.0) - from).max(0.0));
-        let replace = replacing.then(|| {
+        let min_counter_width = painter.width(Face::Small, WIDEST_COUNTER);
+        let counter_width =
+            min_counter_width.max(painter.width(Face::Small, &text)) + painter.scaled(12.0);
+        let counter = (right - counter_width, counter_width);
+        let switches_left = counter.0 - painter.scaled(GAP) - switches_width(scale.ui);
+        let expand = button_at(left + painter.scaled(LEFT));
+        let field_left = expand.right() + painter.scaled(8.0);
+        let field = (
+            field_left,
+            (switches_left - painter.scaled(8.0) - field_left).max(0.0),
+        );
+        let replace = has_replace_row.then(|| {
             let mut right = rect.right() - painter.scaled(RIGHT);
-            let mut solid = [rect; 2];
-            for (button, label) in solid.iter_mut().zip([UiText::ReplaceAll, UiText::Replace]) {
+            let mut replace_buttons = [rect; 2];
+            for (button, label) in replace_buttons
+                .iter_mut()
+                .zip([UiText::ReplaceAll, UiText::Replace])
+            {
                 let width = painter.solid_width(BUTTON, (None, t(label), None));
                 *button = Rect {
                     left: right - width,
-                    top: middle(rect.top + row as i32),
+                    top: button_top(rect.top + row_height as i32),
                     width,
-                    height: side,
+                    height: button_side,
                 };
                 right -= width + painter.scaled(GAP);
             }
 
-            ((from, (right - painter.scaled(8.0) - from).max(0.0)), solid)
+            (
+                (
+                    field_left,
+                    (right - painter.scaled(8.0) - field_left).max(0.0),
+                ),
+                replace_buttons,
+            )
         });
 
         FindLayout {
             rect,
             expand,
             field,
-            switches: switch_rects(painter, (switches, rect.top, row)),
+            switches: switch_rects(painter, (switches_left, rect.top, row_height)),
             counter,
             buttons,
             replace,
-            row,
+            row_height,
             has_no_matches: view.bad.is_some() || view.counter.is_none_or(|(_, count)| count == 0),
             text,
             has_error,
         }
     }
 
-    /// Поле поиска или замены (`replace`).
+    /// Поле поиска, а при `replace` - поле замены.
     pub fn field(&self, painter: &Painter, replace: bool) -> Option<FieldLayout> {
         let ((left, width), top) = match replace {
             false => (self.field, self.rect.top),
-            true => (self.replace?.0, self.rect.top + self.row as i32),
+            true => (self.replace?.0, self.rect.top + self.row_height as i32),
         };
 
         Some(FieldLayout {
@@ -175,7 +200,7 @@ impl FindLayout {
                 left: left - painter.scaled(4.0),
                 top,
                 width: width + painter.scaled(4.0),
-                height: self.row,
+                height: self.row_height,
             },
             text: (left, width),
             face: Face::Mono,
@@ -183,25 +208,31 @@ impl FindLayout {
         })
     }
 
-    /// Часть под точкой, её место и отключена ли она.
+    /// Что под точкой, место этой части и отключена ли она.
     pub fn under(&self, painter: &Painter, at: (f64, f64)) -> Option<(FindSpot, Rect, bool)> {
-        let button = |(button, rect)| (FindSpot::Button(button), rect, self.is_disabled(button));
+        let button_part = |(button_part, rect)| {
+            (
+                FindSpot::Button(button_part),
+                rect,
+                self.is_disabled(button_part),
+            )
+        };
         let fields = [false, true].into_iter().filter_map(|replace| {
-            let spot = self.field(painter, replace)?;
+            let layout = self.field(painter, replace)?;
 
-            Some((FindSpot::Field(usize::from(replace)), spot.rect, false))
+            Some((FindSpot::Field(usize::from(replace)), layout.rect, false))
         });
         let switches = self.switches.iter();
-        let replace = self.replace.iter().flat_map(|(_, solid)| {
+        let replace = self.replace.iter().flat_map(|(_, buttons)| {
             [FindButton::ReplaceAll, FindButton::Replace]
                 .into_iter()
-                .zip(*solid)
+                .zip(*buttons)
         });
         let mut parts = [(FindButton::Expand, self.expand)]
             .into_iter()
-            .chain(BUTTONS.iter().map(|it| it.0).zip(self.buttons))
+            .chain(BUTTONS.iter().map(|entry| entry.0).zip(self.buttons))
             .chain(replace)
-            .map(button)
+            .map(button_part)
             .chain(switches.map(|&(switch, rect)| (FindSpot::Switch(switch), rect, false)))
             .chain(fields);
 
@@ -214,9 +245,9 @@ impl FindLayout {
 
     pub fn paint(&self, painter: &mut Painter, view: &FindView, hovered: Option<FindSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (rect, row) = (self.rect, self.row);
+        let (rect, row_height) = (self.rect, self.row_height);
         painter.float(rect, FloatingShape::Popup);
-        let ghost = |button, rect| GhostButton {
+        let ghost_button = |button, rect| GhostButton {
             rect,
             radius: 4.0,
             surface: theme.raised,
@@ -228,23 +259,28 @@ impl FindLayout {
             Some(_) => Icon::ChevronDown,
             None => Icon::ChevronRight,
         };
-        painter.icon_button((chevron, theme.dim), ghost(FindButton::Expand, self.expand));
-        for (id, input) in [Some(view.input), view.replace].into_iter().enumerate() {
-            let replace = id == 1;
-            if let Some((input, spot)) = input.zip(self.field(painter, replace)) {
-                let style = FieldState {
-                    focus: view.focus && view.on_replace == replace,
-                    hovered: hovered == Some(FindSpot::Field(id)),
+        painter.icon_button(
+            (chevron, theme.dim),
+            ghost_button(FindButton::Expand, self.expand),
+        );
+        for (index, input) in [Some(view.input), view.replace].into_iter().enumerate() {
+            let is_replace = index == 1;
+            if let Some((input, layout)) = input.zip(self.field(painter, is_replace)) {
+                let state = FieldState {
+                    focus: view.focus && view.on_replace == is_replace,
+                    hovered: hovered == Some(FindSpot::Field(index)),
                     is_error: false,
                 };
-                painter.field(spot, input, style);
+                painter.field(layout, input, state);
             }
         }
         painter.switches(&self.switches, view.switches, hovered);
-        let (from, room) = self.counter;
+        let (counter_left, counter_width) = self.counter;
         let at = (
-            from + room - painter.scaled(6.0) - painter.width(Face::Small, &self.text),
-            scale.centered(Face::Small, rect.top, row),
+            counter_left + counter_width
+                - painter.scaled(6.0)
+                - painter.width(Face::Small, &self.text),
+            scale.centered(Face::Small, rect.top, row_height),
         );
         let color = if self.has_error {
             theme.error
@@ -252,29 +288,35 @@ impl FindLayout {
             theme.dim
         };
         painter.write(Face::Small, &self.text, at, color);
-        let ring = scale.size(1.0);
-        let rule = from + room + painter.scaled(2.0);
-        let tall = scale.size(24.0);
-        let top = rect.top + (row as i32 - tall as i32) / 2;
-        let hair = painter.raised_hair();
-        painter
-            .out
-            .fill((rule, rule + ring as f32), top, tall, hair);
-        for (&(button, sign, _), place) in BUTTONS.iter().zip(self.buttons) {
-            painter.icon_button((sign, theme.dim), ghost(button, place));
+        let border = scale.size(1.0);
+        let divider_left = counter_left + counter_width + painter.scaled(2.0);
+        let divider_height = scale.size(24.0);
+        let top = rect.top + (row_height as i32 - divider_height as i32) / 2;
+        let border_color = painter.raised_hair();
+        painter.out.fill(
+            (divider_left, divider_left + border as f32),
+            top,
+            divider_height,
+            border_color,
+        );
+        for (&(button, icon, _), rect) in BUTTONS.iter().zip(self.buttons) {
+            painter.icon_button((icon, theme.dim), ghost_button(button, rect));
         }
-        let Some((_, solid)) = self.replace else {
+        let Some((_, replace_buttons)) = self.replace else {
             return;
         };
-        let under = rect.top + row as i32;
-        painter
-            .out
-            .fill((rect.left, rect.right()), under, ring, hair);
+        let second_row_top = rect.top + row_height as i32;
+        painter.out.fill(
+            (rect.left, rect.right()),
+            second_row_top,
+            border,
+            border_color,
+        );
         let labels = [
             (FindButton::ReplaceAll, UiText::ReplaceAll),
             (FindButton::Replace, UiText::Replace),
         ];
-        for (rect, (button, label)) in solid.into_iter().zip(labels) {
+        for (rect, (button, label)) in replace_buttons.into_iter().zip(labels) {
             painter.solid(FilledButton {
                 rect,
                 kind: FilledButtonKind::Secondary,
@@ -291,30 +333,30 @@ impl FindLayout {
 }
 
 impl Painter<'_> {
-    /// Переключатели поиска в окошке; `on` - какие включены.
+    /// Рисует переключатели поиска; `states` - какие включены.
     pub(super) fn switches(
         &mut self,
-        places: &[(SearchToggle, Rect); 3],
-        on: [bool; 3],
+        rects: &[(SearchToggle, Rect); 3],
+        states: [bool; 3],
         hovered: Option<FindSpot>,
     ) {
         let theme = &self.style.theme;
-        for ((&(switch, rect), (_, sign, ..)), on) in places.iter().zip(SWITCHES).zip(on) {
+        for ((&(switch, rect), (_, icon, ..)), is_on) in rects.iter().zip(SWITCHES).zip(states) {
             let ghost = GhostButton {
                 rect,
                 radius: 4.0,
                 surface: theme.raised,
                 hovered: hovered == Some(FindSpot::Switch(switch)),
-                is_on: on,
+                is_on,
                 disabled: false,
             };
-            self.icon_button((sign, theme.dim), ghost);
+            self.icon_button((icon, theme.dim), ghost);
         }
     }
 }
 
-/// Размеры при масштабе 1 (`pc-search.is-floating`): ширина окошка и высота его строки, поля
-/// слева и справа, отступ от верха и от полосы прокрутки, кнопка-значок, промежуток.
+/// Размеры окошка при масштабе 1 (`pc-search.is-floating`): ширина, высота строки, поля слева и
+/// справа, отступы от верха и от полосы прокрутки, сторона кнопки-значка, промежуток.
 pub(crate) const WIDTH: f32 = 560.0;
 pub(crate) const HEIGHT: f32 = 36.0;
 pub(crate) const LEFT: f32 = 6.0;
@@ -323,8 +365,8 @@ pub(crate) const TOP: f32 = 8.0;
 pub(crate) const EDGE_GAP: f32 = 22.0;
 pub(crate) const BUTTON: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
-/// Самый широкий счётчик: место под него не зависит от числа найденного.
-pub(crate) const WIDEST: &str = t(UiText::NoMatchesTitle);
+/// Самая широкая надпись на месте счётчика: место под него не меняется от числа найденного.
+pub(crate) const WIDEST_COUNTER: &str = t(UiText::NoMatchesTitle);
 
 /// Кнопки окошка по порядку и их действия.
 pub(crate) const BUTTONS: [(FindButton, Icon, KeyAction); 3] = [
@@ -333,20 +375,20 @@ pub(crate) const BUTTONS: [(FindButton, Icon, KeyAction); 3] = [
     (FindButton::Close, Icon::X, KeyAction::CommonCancel),
 ];
 
-/// Окошко поиска по файлу для отрисовки.
+/// Что показывает окошко поиска по файлу.
 pub struct FindView<'a> {
     pub input: crate::draw::InputView<'a>,
-    /// Поле замены, если строка замены открыта; фокус у него, а не у поля поиска - `on_replace`.
+    /// Поле замены, если строка замены открыта. При `on_replace` фокус у него, а не у поля поиска.
     pub replace: Option<crate::draw::InputView<'a>>,
     pub on_replace: bool,
-    /// Фокус у окошка: у поля с фокусом - кольцо фокуса и курсор.
+    /// У окошка фокус: у поля с фокусом рисуются кольцо фокуса и курсор.
     pub focus: bool,
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
     pub switches: [bool; 3],
-    /// Номер выделенного вхождения от нуля, если оно выделено, и число вхождений; `None` -
-    /// искать нечего.
+    /// Номер выделенного вхождения от нуля, если оно выделено, и число вхождений; `None` - искать
+    /// нечего.
     pub counter: Option<(Option<usize>, usize)>,
-    /// Ошибка в выражении - на месте счётчика.
+    /// Ошибка в выражении: показывается на месте счётчика.
     pub bad: Option<&'a str>,
 }
 

@@ -1,4 +1,4 @@
-//! PDF: страницы и полоса миниатюр.
+//! Просмотр PDF: страницы и полоса миниатюр.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,84 +10,93 @@ use crate::{
 };
 
 impl Painter<'_> {
-    /// Страницы `pages` во всё место `(width, height)` на `inset` с чертой вокруг каждой.
-    /// Страница без картинки нужной ширины - белый лист с номером, пока она рисуется.
+    /// Рисует страницы `pages` во всё место `(width, height)` на фоне `inset`, обводя каждую
+    /// линией. Пока страница не нарисована в нужной ширине, вместо неё стоит белый лист с номером.
     pub fn pdf(&mut self, (width, height): (usize, usize), pages: PdfPages) {
         let PdfPages {
-            placed,
+            placed: rows,
             drawn,
             left,
-            width: wide,
+            width: page_width,
             top,
         } = pages;
         let (scale, theme) = (self.style.scale, &self.style.theme);
         let (inset, hair_color) = (theme.inset, theme.hair);
         self.out.fill((0.0, width as f32), 0, height, inset);
         let top = top.round() as i64;
-        let hair = scale.size(1.0);
-        for (page, &(at, tall)) in placed.iter().enumerate() {
-            let y = at as i64 - top;
-            if y + tall as i64 <= 0 || y >= height as i64 {
+        let border = scale.size(1.0);
+        for (page, &(page_top, page_height)) in rows.iter().enumerate() {
+            let row_top = page_top as i64 - top;
+            if row_top + page_height as i64 <= 0 || row_top >= height as i64 {
                 continue;
             }
             self.out.push(Item::Shadow {
-                edges: (left as f32, (left + wide) as f32),
-                top: y as i32,
-                height: tall,
+                edges: (left as f32, (left + page_width) as f32),
+                top: row_top as i32,
+                height: page_height,
                 shape: FloatingShape::Page,
             });
-            let ring = left.saturating_sub(hair) as f32;
-            let outer = (ring, (left + wide + hair) as f32);
-            self.out
-                .fill(outer, y as i32 - hair as i32, tall + 2 * hair, hair_color);
-            let picture = drawn.get(&page).filter(|(drawn, _)| *drawn == wide);
+            let border_left = left.saturating_sub(border) as f32;
+            let border_edges = (border_left, (left + page_width + border) as f32);
+            self.out.fill(
+                border_edges,
+                row_top as i32 - border as i32,
+                page_height + 2 * border,
+                hair_color,
+            );
+            let picture = drawn
+                .get(&page)
+                .filter(|(drawn_width, _)| *drawn_width == page_width);
             let Some((_, picture)) = picture else {
-                let sheet = (left as f32, (left + wide) as f32);
-                self.out.fill(sheet, y as i32, tall, 0xffffff);
+                let page_edges = (left as f32, (left + page_width) as f32);
+                self.out
+                    .fill(page_edges, row_top as i32, page_height, 0xffffff);
                 let label = Phrase::Page(page + 1).to_string();
-                let x = left as f32 + (wide as f32 - self.width(Face::Small, &label)) / 2.0;
-                let middle = scale.centered(Face::Small, y as i32, tall);
-                self.write(Face::Small, &label, (x, middle), 0x808080);
+                let label_left =
+                    left as f32 + (page_width as f32 - self.width(Face::Small, &label)) / 2.0;
+                let label_top = scale.centered(Face::Small, row_top as i32, page_height);
+                self.write(Face::Small, &label, (label_left, label_top), 0x808080);
                 continue;
             };
             self.out.push(Item::Page {
                 picture: Arc::clone(picture),
-                rows: picture.height.min(tall),
-                at: (left, y),
+                rows: picture.height.min(page_height),
+                at: (left, row_top),
             });
         }
     }
 
-    /// Места миниатюр полосы `strip`, которые видны в месте высотой `height` шириной `width`:
-    /// страница и место с номером под ней.
+    /// Места миниатюр полосы `strip`, которые видны в просмотре размера `(width, height)`. Каждое -
+    /// номер страницы и место миниатюры вместе с номером под ней.
     pub fn thumbnail_rects(
         &self,
         (width, height): (usize, usize),
         strip: &PdfStrip,
     ) -> Vec<(usize, Rect)> {
         let scale = self.style.scale;
-        let label = scale.line(Face::Small);
+        let label_height = scale.line(Face::Small);
         let gap = scale.size(4.0);
         let top = strip.top.round() as i64;
         let left = strip.left as f32;
         (strip.placed.iter().enumerate())
-            .filter_map(|(page, &(at, tall))| {
-                let y = at as i64 - top;
-                let hidden = y + (tall + gap + label) as i64 <= 0 || y >= height as i64;
-                let place = Rect {
+            .filter_map(|(page, &(thumb_top, thumb_height))| {
+                let y = thumb_top as i64 - top;
+                let is_hidden =
+                    y + (thumb_height + gap + label_height) as i64 <= 0 || y >= height as i64;
+                let rect = Rect {
                     left,
                     top: y as i32,
                     width: width as f32 - left,
-                    height: tall + gap + label,
+                    height: thumb_height + gap + label_height,
                 };
-                (!hidden).then_some((page, place))
+                (!is_hidden).then_some((page, rect))
             })
             .collect()
     }
 
-    /// Полоса миниатюр `strip` до правого края места `(width, height)` на фоне панели с чертой
-    /// слева: у каждой миниатюры черта, у текущей страницы - кольцо 2 `accent`, под указателем
-    /// (`hovered`) - черта ярче; номер под миниатюрой.
+    /// Рисует полосу миниатюр `strip` до правого края места `(width, height)`, на фоне панели и с
+    /// чертой слева. Каждая миниатюра обведена: текущая страница - линией толщиной 2 цвета
+    /// `accent`, та, что под указателем (`hovered`), - яркой линией. Под миниатюрой стоит номер.
     pub fn pdf_strip(
         &mut self,
         (width, height): (usize, usize),
@@ -98,65 +107,79 @@ impl Painter<'_> {
         let (background, hair_color) = (theme.background, theme.hair);
         let (accent, dim, text) = (theme.accent, theme.dim, theme.text);
         let gap = scale.size(4.0);
-        let places = self.thumbnail_rects((width, height), &strip);
+        let thumb_rects = self.thumbnail_rects((width, height), &strip);
         let PdfStrip {
-            placed,
+            placed: rows,
             thumbs,
             left,
-            width: wide,
-            pad,
+            width: thumb_width,
+            pad: padding,
             current,
             ..
         } = strip;
         self.out
             .fill((left as f32, width as f32), 0, height, background);
-        let hair = scale.size(1.0);
+        let border = scale.size(1.0);
         self.out
-            .fill((left as f32, (left + hair) as f32), 0, height, hair_color);
-        let x = left + pad;
-        for (page, place) in places {
-            let (y, tall) = (i64::from(place.top), placed[page].1);
-            let (ring, color) = match (page == current, hovered == Some(page)) {
+            .fill((left as f32, (left + border) as f32), 0, height, hair_color);
+        let thumb_left = left + padding;
+        for (page, rect) in thumb_rects {
+            let (thumb_top, thumb_height) = (i64::from(rect.top), rows[page].1);
+            let (outline, color) = match (page == current, hovered == Some(page)) {
                 (true, _) => (scale.size(2.0), accent),
-                (false, true) => (hair, dim),
-                _ => (hair, hair_color),
+                (false, true) => (border, dim),
+                _ => (border, hair_color),
             };
-            let edges = ((x - ring) as f32, (x + wide + ring) as f32);
-            self.out
-                .fill(edges, y as i32 - ring as i32, tall + 2 * ring, color);
+            let edges = (
+                (thumb_left - outline) as f32,
+                (thumb_left + thumb_width + outline) as f32,
+            );
+            self.out.fill(
+                edges,
+                thumb_top as i32 - outline as i32,
+                thumb_height + 2 * outline,
+                color,
+            );
             match thumbs.get(&page) {
                 Some(picture) => self.out.push(Item::Page {
                     picture: Arc::clone(picture),
-                    rows: picture.height.min(tall),
-                    at: (x, y),
+                    rows: picture.height.min(thumb_height),
+                    at: (thumb_left, thumb_top),
                 }),
-                None => self
-                    .out
-                    .fill((x as f32, (x + wide) as f32), y as i32, tall, 0xffffff),
+                None => self.out.fill(
+                    (thumb_left as f32, (thumb_left + thumb_width) as f32),
+                    thumb_top as i32,
+                    thumb_height,
+                    0xffffff,
+                ),
             }
             let number = (page + 1).to_string();
-            let middle = x as f32 + (wide as f32 - self.width(Face::Small, &number)) / 2.0;
+            let number_left =
+                thumb_left as f32 + (thumb_width as f32 - self.width(Face::Small, &number)) / 2.0;
             let color = if page == current { text } else { dim };
-            let at = (middle, (y + (tall + gap) as i64) as i32);
+            let at = (
+                number_left,
+                (thumb_top + (thumb_height + gap) as i64) as i32,
+            );
             self.write(Face::Small, &number, at, color);
         }
     }
 }
 
-/// Страницы PDF для отрисовки.
+/// Страницы PDF для рисования.
 pub struct PdfPages<'a> {
     /// Верх и высота каждой страницы в пикселях.
     pub placed: &'a [(usize, usize)],
-    /// Нарисованные страницы: ширина, в которую нарисована, и картинка.
+    /// Нарисованные страницы: в какой ширине нарисована и её картинка.
     pub drawn: &'a HashMap<usize, (usize, Arc<Picture>)>,
     /// Левый край и ширина страниц.
     pub left: usize,
     pub width: usize,
-    /// Прокрутка в пикселях.
+    /// На сколько пикселей прокручены страницы.
     pub top: f64,
 }
 
-/// Полоса миниатюр PDF для отрисовки.
+/// Полоса миниатюр PDF для рисования.
 pub struct PdfStrip<'a> {
     /// Верх и высота каждой миниатюры в пикселях.
     pub placed: &'a [(usize, usize)],
@@ -165,7 +188,7 @@ pub struct PdfStrip<'a> {
     pub left: usize,
     pub width: usize,
     pub pad: usize,
-    /// Прокрутка в пикселях.
+    /// На сколько пикселей прокручена полоса.
     pub top: f64,
     pub current: usize,
 }

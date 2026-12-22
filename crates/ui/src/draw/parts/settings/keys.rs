@@ -1,5 +1,5 @@
-//! Вкладка "Клавиши": закреплённый верх (поле поиска, поиск по нажатию, сегменты, "Сбросить
-//! все"), действия группами с плашками и кнопками строки, окошко записи.
+//! Вкладка "Клавиши": закреплённый верх с полем поиска, поиском по нажатию, сегментами и кнопкой
+//! "Сбросить все", под ним - действия группами с плашками и кнопками, а поверх - окошко записи.
 
 pub(crate) mod view;
 
@@ -18,7 +18,8 @@ use crate::{
             settings::{
                 keys::view::{
                     BUTTON, BUTTONS, CHIP_GAP, EMPTY_TOP, KeyLineView, KeyRow, KeySearch, KeySpot,
-                    KeysView, SEARCH, SEARCH_GAP, SEARCH_PAD, SEGMENTS_GAP, column, pinned, plan,
+                    KeysView, SEARCH, SEARCH_GAP, SEARCH_PAD, SEGMENTS_GAP, column_edges,
+                    header_height, line_rows,
                 },
                 layout::SettingsColumns,
                 view::{
@@ -34,8 +35,8 @@ pub(crate) mod popup;
 
 use popup::{anchor, paint_popup};
 
-/// Строка списка, к которой относится место.
-fn line_of(spot: KeySpot) -> Option<usize> {
+/// Номер строки списка, к которой относится место.
+fn line_index(spot: KeySpot) -> Option<usize> {
     match spot {
         KeySpot::Row(line)
         | KeySpot::Problem(line)
@@ -47,35 +48,41 @@ fn line_of(spot: KeySpot) -> Option<usize> {
     }
 }
 
-/// Места закреплённого верха: поле, переключатель, ряд сегментов, "Сбросить все".
+/// Раскладка закреплённого верха: поле, переключатель поиска по нажатию, ряд сегментов, кнопка
+/// "Сбросить все".
 struct KeysHeader {
     field: FieldLayout,
     toggle: Rect,
     segments: Vec<(f32, f32)>,
-    row: i32,
-    from: f32,
-    to: f32,
+    segments_top: i32,
+    segments_left: f32,
+    segments_right: f32,
     reset: Rect,
 }
 
-fn top(painter: &Painter, frame: SettingsColumns, view: &KeysView, body: usize) -> KeysHeader {
+fn header_layout(
+    painter: &Painter,
+    frame: SettingsColumns,
+    view: &KeysView,
+    body: usize,
+) -> KeysHeader {
     let theme = &painter.style.theme;
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
-    let (left, wide) = column(frame, ui);
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
+    let (left, width) = column_edges(frame, ui);
     let top = body as i32 + (BODY_TOP * ui) as i32;
-    let tall = sc.size(SEARCH);
+    let field_height = scale.size(SEARCH);
     let rect = Rect {
         left,
         top,
-        width: (wide - (SEARCH + SEARCH_GAP) * ui).max(0.0),
-        height: tall,
+        width: (width - (SEARCH + SEARCH_GAP) * ui).max(0.0),
+        height: field_height,
     };
-    let pad = SEARCH_PAD * ui;
-    let icon = sc.icon(Size::S16);
-    let text_left = left + pad + icon + 8.0 * ui;
+    let padding = SEARCH_PAD * ui;
+    let icon_width = scale.icon(Size::S16);
+    let text_left = left + padding + icon_width + 8.0 * ui;
     let field = FieldLayout {
         rect,
-        text: (text_left, (rect.right() - pad - text_left).max(0.0)),
+        text: (text_left, (rect.right() - padding - text_left).max(0.0)),
         face: Face::Body,
         frame: Some(FieldBorder {
             radius: 6.0,
@@ -83,60 +90,60 @@ fn top(painter: &Painter, frame: SettingsColumns, view: &KeysView, body: usize) 
         }),
     };
     let toggle = Rect {
-        left: left + wide - SEARCH * ui,
+        left: left + width - SEARCH * ui,
         top,
         width: SEARCH * ui,
-        height: tall,
+        height: field_height,
     };
-    let row = top + tall as i32 + (SEGMENTS_GAP * ui) as i32;
+    let segments_top = top + field_height as i32 + (SEGMENTS_GAP * ui) as i32;
     let segments = Control::Segments(view.segments.clone(), view.segment);
-    let (from, to) = control_edges(painter, &segments, left);
-    let (from, to) = (left, left + (to - from));
-    let high = sc.size(CONTROL);
+    let (segments_left, segments_right) = control_edges(painter, &segments, left);
+    let (segments_left, segments_right) = (left, left + (segments_right - segments_left));
+    let segment_height = scale.size(CONTROL);
     let label = t(UiText::ResetAll);
-    let wide_reset = painter.labeled_width(Face::Body, label);
+    let reset_width = painter.labeled_width(Face::Body, label);
     let reset = Rect {
-        left: left + wide - wide_reset,
-        top: row,
-        width: wide_reset,
-        height: high,
+        left: left + width - reset_width,
+        top: segments_top,
+        width: reset_width,
+        height: segment_height,
     };
 
     KeysHeader {
         field,
         toggle,
-        segments: segment_edges(painter, &view.segments, from),
-        row,
-        from,
-        to,
+        segments: segment_edges(painter, &view.segments, segments_left),
+        segments_top,
+        segments_left,
+        segments_right,
         reset,
     }
 }
 
-/// Места строки действия с верхом `y`: ширины плашек, кнопки строки.
+/// Раскладка строки действия: ширины плашек и места кнопок.
 struct KeyRowLayout {
     rect: Rect,
     widths: Vec<f32>,
     chip_top: i32,
-    buttons: f32,
+    buttons_left: f32,
     /// Левый край первой плашки.
-    first: f32,
+    chips_left: f32,
 }
 
 fn key_row_layout(
     painter: &Painter,
     row: &KeyRow,
-    (left, wide): (f32, f32),
-    y: f32,
+    (left, width): (f32, f32),
+    row_top: f32,
 ) -> KeyRowLayout {
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
-    let top = y as i32;
-    let tall = sc.size(SETTING_ROW_HEIGHT);
-    let right = left + wide - ROW_PAD * ui;
-    let buttons = right - BUTTONS * ui;
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
+    let top = row_top as i32;
+    let height = scale.size(SETTING_ROW_HEIGHT);
+    let right = left + width - ROW_PAD * ui;
+    let buttons_left = right - BUTTONS * ui;
     let widths: Vec<f32> = (row.chips.iter())
         .map(|chip| {
-            let shown = KeyChip {
+            let measured = KeyChip {
                 label: &chip.label,
                 state: chip.state,
                 at: (0.0, 0),
@@ -145,28 +152,29 @@ fn key_row_layout(
                 remove_hovered: false,
                 removable: true,
             };
-            shown.width(painter)
+            measured.width(painter)
         })
         .collect();
     let gap = CHIP_GAP * ui;
-    let chips: f32 = widths.iter().map(|width| width + gap).sum();
-    let chip_top = top + (tall as i32 - sc.size(KEY_CHIP_HEIGHT) as i32) / 2;
+    let chips_width: f32 = widths.iter().map(|width| width + gap).sum();
+    let chip_top = top + (height as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;
 
     KeyRowLayout {
         rect: Rect {
             left,
             top,
-            width: wide,
-            height: tall,
+            width,
+            height,
         },
         widths,
         chip_top,
-        buttons,
-        first: buttons - chips,
+        buttons_left,
+        chips_left: buttons_left - chips_width,
     }
 }
 
-/// Что под точкой экрана настроек `at` во вкладке: поле поиска, верх и строки списка.
+/// Что во вкладке под точкой `at` экрана настроек: поле поиска, закреплённый верх или строка
+/// списка.
 pub(super) fn under(
     painter: &Painter,
     frame: SettingsColumns,
@@ -175,7 +183,11 @@ pub(super) fn under(
     at: (f64, f64),
 ) -> Option<SettingsSpot> {
     let body = frame.body as usize;
-    if top(painter, frame, view, body).field.rect.contains(at) {
+    if header_layout(painter, frame, view, body)
+        .field
+        .rect
+        .contains(at)
+    {
         return Some(SettingsSpot::Field(0));
     }
     let _ = width;
@@ -183,13 +195,13 @@ pub(super) fn under(
         .map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)))
 }
 
-/// Поле поиска вкладки в точках экрана настроек.
+/// Место поля поиска, в точках экрана настроек.
 pub(super) fn search_field(
     painter: &Painter,
     frame: SettingsColumns,
     view: &KeysView,
 ) -> FieldLayout {
-    top(painter, frame, view, frame.body as usize).field
+    header_layout(painter, frame, view, frame.body as usize).field
 }
 
 fn key_spot_at(
@@ -201,95 +213,98 @@ fn key_spot_at(
 ) -> Option<KeySpot> {
     let ui = painter.style.scale.ui;
     let body = frame.body as usize;
-    let head = top(painter, frame, view, body);
-    if head.toggle.contains(at) {
+    let header = header_layout(painter, frame, view, body);
+    if header.toggle.contains(at) {
         return Some(KeySpot::ByPress);
     }
-    if head.reset.contains(at) && view.changed {
+    if header.reset.contains(at) && view.changed {
         return Some(KeySpot::ResetAll);
     }
-    let high = painter.style.scale.size(CONTROL);
-    for (index, (left, right)) in head.segments.iter().enumerate() {
-        let place = Rect {
+    let segment_height = painter.style.scale.size(CONTROL);
+    for (index, (left, right)) in header.segments.iter().enumerate() {
+        let rect = Rect {
             left: *left,
-            top: head.row,
+            top: header.segments_top,
             width: right - left,
-            height: high,
+            height: segment_height,
         };
-        if place.contains(at) {
+        if rect.contains(at) {
             return Some(KeySpot::Segment(index));
         }
     }
-    let list = body + pinned(ui) as usize;
-    if at.1 < list as f64 || at.1 >= height as f64 {
+    let list_top = body + header_height(ui) as usize;
+    if at.1 < list_top as f64 || at.1 >= height as f64 {
         return None;
     }
-    let at = (at.0, at.1 - list as f64);
-    let (left, wide) = column(frame, ui);
-    let (places, _) = plan(view, ui);
-    for (index, (line, &(top, _))) in view.lines.iter().zip(&places).enumerate() {
+    let at = (at.0, at.1 - list_top as f64);
+    let (left, width) = column_edges(frame, ui);
+    let (rows, _) = line_rows(view, ui);
+    for (index, (line, &(line_top, _))) in view.lines.iter().zip(&rows).enumerate() {
         let KeyLineView::Act(row) = line else {
             continue;
         };
-        let y = top - scroll;
-        let place = key_row_layout(painter, row, (left, wide), y);
-        if !place.rect.contains(at) {
+        let row_top = line_top - scroll;
+        let layout = key_row_layout(painter, row, (left, width), row_top);
+        if !layout.rect.contains(at) {
             continue;
         }
         let gap = CHIP_GAP * ui;
-        let tall = painter.style.scale.size(SETTING_ROW_HEIGHT);
+        let row_height = painter.style.scale.size(SETTING_ROW_HEIGHT);
         let button = |left: f32| Rect {
             left,
-            top: place.chip_top,
+            top: layout.chip_top,
             width: BUTTON * ui,
             height: painter.style.scale.size(BUTTON),
         };
-        // Кнопки строки видны у выбранной и наведённой: под указателем она наведена.
-        if button(place.buttons).contains(at) {
+        // Кнопки видны у выбранной строки и у той, что под указателем, а здесь она под указателем.
+        if button(layout.buttons_left).contains(at) {
             return Some(KeySpot::Add(index));
         }
-        if row.changed && button(place.buttons + (BUTTON + 4.0) * ui).contains(at) {
+        if row.changed && button(layout.buttons_left + (BUTTON + 4.0) * ui).contains(at) {
             return Some(KeySpot::Reset(index));
         }
-        let mut x = place.first;
-        for (chip, (view, width)) in row.chips.iter().zip(&place.widths).enumerate() {
-            let shown = KeyChip {
-                label: &view.label,
-                state: view.state,
-                at: (x, place.chip_top),
+        let mut chip_left = layout.chips_left;
+        for (chip_index, (chip_view, width)) in row.chips.iter().zip(&layout.widths).enumerate() {
+            let chip = KeyChip {
+                label: &chip_view.label,
+                state: chip_view.state,
+                at: (chip_left, layout.chip_top),
                 surface: 0,
                 hovered: false,
                 remove_hovered: false,
                 removable: true,
             };
-            if shown
+            if chip
                 .remove_button(painter)
-                .is_some_and(|it| it.contains(at))
+                .is_some_and(|rect| rect.contains(at))
             {
-                return Some(KeySpot::Remove(index, chip));
+                return Some(KeySpot::Remove(index, chip_index));
             }
-            let whole = Rect {
-                left: x,
-                top: place.chip_top,
+            let chip_rect = Rect {
+                left: chip_left,
+                top: layout.chip_top,
                 width: *width,
                 height: painter.style.scale.size(KEY_CHIP_HEIGHT),
             };
-            if whole.contains(at) {
-                return Some(KeySpot::Chip(index, chip));
+            if chip_rect.contains(at) {
+                return Some(KeySpot::Chip(index, chip_index));
             }
-            x += width + gap;
+            chip_left += width + gap;
         }
 
         if row.problem.is_some() {
             let name_left = left + ROW_PAD * ui;
-            let room = (place.first - name_left - 8.0 * ui).max(0.0);
-            let used = painter
+            let max_width = (layout.chips_left - name_left - 8.0 * ui).max(0.0);
+            let name_width = painter
                 .fonts
-                .fit(Face::Body, &row.name, room, painter.style.scale)
+                .fit(Face::Body, &row.name, max_width, painter.style.scale)
                 .width();
             let icon = Rect {
-                left: name_left + used + 6.0 * ui,
-                top: painter.style.scale.icon_top(Size::S16, y as i32, tall),
+                left: name_left + name_width + 6.0 * ui,
+                top: painter
+                    .style
+                    .scale
+                    .icon_top(Size::S16, row_top as i32, row_height),
                 width: painter.style.scale.icon(Size::S16),
                 height: painter.style.scale.size(16.0),
             };
@@ -303,22 +318,22 @@ fn key_spot_at(
     None
 }
 
-/// Рисует вкладку на экране настроек `(width, height)`; `hover` - что под указателем.
+/// Рисует вкладку на экране настроек размера `(width, height)`; `hovered` - что под указателем.
 pub(super) fn paint(
     painter: &mut Painter,
     frame: SettingsColumns,
     (view, scroll): (&KeysView, f32),
     (width, height): (usize, usize),
-    hover: Option<SettingsSpot>,
+    hovered: Option<SettingsSpot>,
 ) {
     let ui = painter.style.scale.ui;
     let body = frame.body as usize;
-    let top_height = pinned(ui) as usize;
-    let hovered = match hover {
+    let top_height = header_height(ui) as usize;
+    let hovered_key = match hovered {
         Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => Some(spot),
         _ => None,
     };
-    let field = hover == Some(SettingsSpot::Field(0));
+    let is_field_hovered = hovered == Some(SettingsSpot::Field(0));
     let list = PixelRect {
         left: 0,
         top: body + top_height,
@@ -326,39 +341,39 @@ pub(super) fn paint(
         height: height.saturating_sub(body + top_height),
     };
     painter.part(list, |painter| {
-        paint_list(painter, frame, (view, scroll), list.height, hovered)
+        paint_list(painter, frame, (view, scroll), list.height, hovered_key)
     });
-    let head = PixelRect {
+    let header = PixelRect {
         left: 0,
         top: body,
         width,
         height: top_height,
     };
-    painter.part(head, |painter| {
-        paint_top(painter, frame, view, (hovered, field))
+    painter.part(header, |painter| {
+        paint_header(painter, frame, view, (hovered_key, is_field_hovered))
     });
-    let line = (body + top_height) as i32 - painter.style.scale.size(1.0) as i32;
-    let hair = painter.style.theme.hair;
+    let border_top = (body + top_height) as i32 - painter.style.scale.size(1.0) as i32;
+    let border_color = painter.style.theme.hair;
     painter.out.fill(
         (frame.nav, width as f32),
-        line,
+        border_top,
         painter.style.scale.size(1.0),
-        hair,
+        border_color,
     );
     if let (Some(popup), Some(at)) = (&view.popup, anchor(painter, frame, (view, scroll), body)) {
-        paint_popup(painter, popup, at, (width as f32, height), hovered);
+        paint_popup(painter, popup, at, (width as f32, height), hovered_key);
     }
 }
 
-fn paint_top(
+fn paint_header(
     painter: &mut Painter,
     frame: SettingsColumns,
     view: &KeysView,
-    (hovered_spot, field_lit): (Option<KeySpot>, bool),
+    (hovered_spot, is_field_hovered): (Option<KeySpot>, bool),
 ) {
     let theme = painter.style.theme;
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
-    let place = top(painter, frame, view, 0);
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
+    let header = header_layout(painter, frame, view, 0);
     let (input, focus) = match &view.search {
         KeySearch::Text {
             text,
@@ -381,33 +396,36 @@ fn paint_top(
             true,
         ),
     };
-    let field = place.field;
-    let style = FieldState {
+    let field = header.field;
+    let state = FieldState {
         focus,
-        hovered: field_lit,
+        hovered: is_field_hovered,
         is_error: false,
     };
-    painter.field(field, input, style);
-    let (top, tall) = (field.rect.top, field.rect.height);
-    let pad = SEARCH_PAD * ui;
+    painter.field(field, input, state);
+    let (field_top, field_height) = (field.rect.top, field.rect.height);
+    let padding = SEARCH_PAD * ui;
     painter.icon(
         Icon::Search,
         Size::S16,
-        (field.rect.left + pad, top, tall),
+        (field.rect.left + padding, field_top, field_height),
         theme.dim,
     );
     let text_left = field.text.0;
-    let empty = match &view.search {
+    let placeholder = match &view.search {
         KeySearch::Text { text, .. } if text.is_empty() => Some(t(UiText::FindAct)),
         KeySearch::Press(None) => Some(t(UiText::PressShortcut)),
         _ => None,
     };
-    if let Some(empty) = empty {
-        let at = (text_left, sc.centered(Face::Body, top, tall));
-        painter.write(Face::Body, empty, at, theme.dim);
+    if let Some(placeholder) = placeholder {
+        let at = (
+            text_left,
+            scale.centered(Face::Body, field_top, field_height),
+        );
+        painter.write(Face::Body, placeholder, at, theme.dim);
     }
     if let KeySearch::Press(Some(label)) = &view.search {
-        let chip_top = top + (tall as i32 - sc.size(KEY_CHIP_HEIGHT) as i32) / 2;
+        let chip_top = field_top + (field_height as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;
         let chip = KeyChip {
             label,
             state: ChipState::Normal,
@@ -420,7 +438,7 @@ fn paint_top(
         chip.paint(painter);
     }
     let toggle = GhostButton {
-        rect: place.toggle,
+        rect: header.toggle,
         radius: 6.0,
         surface: theme.background,
         hovered: hovered_spot == Some(KeySpot::ByPress),
@@ -429,12 +447,25 @@ fn paint_top(
     };
     painter.icon_button((Icon::Keyboard, theme.dim), toggle);
     let segments = Control::Segments(view.segments.clone(), view.segment);
-    let hovered =
+    let hovered_segment =
         (0..view.segments.len()).find(|&index| hovered_spot == Some(KeySpot::Segment(index)));
-    let state = (false, hovered.is_some(), hovered.map(RowPart::Pick));
-    paint_control(painter, &segments, (place.from, place.to, place.row), state);
+    let state = (
+        false,
+        hovered_segment.is_some(),
+        hovered_segment.map(RowPart::Pick),
+    );
+    paint_control(
+        painter,
+        &segments,
+        (
+            header.segments_left,
+            header.segments_right,
+            header.segments_top,
+        ),
+        state,
+    );
     let reset = GhostButton {
-        rect: place.reset,
+        rect: header.reset,
         radius: 4.0,
         surface: theme.background,
         hovered: hovered_spot == Some(KeySpot::ResetAll) && view.changed,
@@ -453,33 +484,37 @@ fn paint_list(
     hovered_spot: Option<KeySpot>,
 ) {
     let theme = painter.style.theme;
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
-    let (left, wide) = column(frame, ui);
-    let (places, _) = plan(view, ui);
-    if places.is_empty() {
-        let top = ((EMPTY_TOP * ui) - scroll) as i32;
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
+    let (left, width) = column_edges(frame, ui);
+    let (rows, _) = line_rows(view, ui);
+    if rows.is_empty() {
+        let line_top = ((EMPTY_TOP * ui) - scroll) as i32;
         painter.list_empty(
-            ((left, left + wide), top, sc.size(SETTING_ROW_HEIGHT)),
+            (
+                (left, left + width),
+                line_top,
+                scale.size(SETTING_ROW_HEIGHT),
+            ),
             &view.empty,
         );
     }
-    let hovered = hovered_spot.and_then(line_of);
-    for (index, (line, &(top, tall))) in view.lines.iter().zip(&places).enumerate() {
-        let y = top - scroll;
-        let shown = y + tall >= 0.0 && y <= height as f32;
+    let hovered_line = hovered_spot.and_then(line_index);
+    for (index, (line, &(line_top, line_height))) in view.lines.iter().zip(&rows).enumerate() {
+        let line_y = line_top - scroll;
+        let is_visible = line_y + line_height >= 0.0 && line_y <= height as f32;
         match line {
-            KeyLineView::Group { name, context } if shown => {
-                let y = y as i32;
-                let used = painter.write(Face::Strong, name, (left, y), theme.text);
-                let at = (left + used + 8.0 * ui, y + ui as i32);
+            KeyLineView::Group { name, context } if is_visible => {
+                let line_y = line_y as i32;
+                let name_width = painter.write(Face::Strong, name, (left, line_y), theme.text);
+                let at = (left + name_width + 8.0 * ui, line_y + ui as i32);
                 painter.write(Face::Caption, context, at, theme.dim);
             }
             KeyLineView::Group { .. } => {}
-            KeyLineView::Act(row) if shown => {
-                let state = (view.selected == Some(index), hovered == Some(index));
+            KeyLineView::Act(row) if is_visible => {
+                let state = (view.selected == Some(index), hovered_line == Some(index));
                 paint_row(
                     painter,
-                    (index, (left, wide), y),
+                    (index, (left, width), line_y),
                     (row, state),
                     hovered_spot,
                 );
@@ -491,15 +526,15 @@ fn paint_list(
 
 fn paint_row(
     painter: &mut Painter,
-    (index, (left, wide), y): (usize, (f32, f32), f32),
-    (row, (selected, lit_row)): (&KeyRow, (bool, bool)),
-    hovered: Option<KeySpot>,
+    (index, (left, width), row_top): (usize, (f32, f32), f32),
+    (row, (is_selected, is_hovered)): (&KeyRow, (bool, bool)),
+    hovered_key: Option<KeySpot>,
 ) {
     let theme = painter.style.theme;
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
-    let place = key_row_layout(painter, row, (left, wide), y);
-    let (top, tall) = (place.rect.top, place.rect.height);
-    let fill = match (selected, lit_row) {
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
+    let layout = key_row_layout(painter, row, (left, width), row_top);
+    let (top, height) = (layout.rect.top, layout.rect.height);
+    let fill = match (is_selected, is_hovered) {
         (true, _) => Some(blend(theme.background, theme.text, FILL_SELECTED)),
         (false, true) => Some(blend(theme.background, theme.text, FILL_HOVER)),
         _ => None,
@@ -507,67 +542,75 @@ fn paint_row(
     if let Some(fill) = fill {
         painter
             .out
-            .round((left, left + wide), (top, tall), 4.0 * ui, fill);
+            .round((left, left + width), (top, height), 4.0 * ui, fill);
     }
     let surface = fill.unwrap_or(theme.background);
     let name_left = left + ROW_PAD * ui;
-    let mut x = place.first;
-    let room = (x - name_left - 8.0 * ui).max(0.0);
-    let name = painter.fonts.fit(Face::Body, &row.name, room, sc);
+    let mut chip_left = layout.chips_left;
+    let max_width = (chip_left - name_left - 8.0 * ui).max(0.0);
+    let name = painter.fonts.fit(Face::Body, &row.name, max_width, scale);
     let color = if row.changed {
         theme.accent
     } else {
         theme.text
     };
-    let text_top = sc.centered(Face::Body, top, tall);
+    let text_top = scale.centered(Face::Body, top, height);
     painter.out.text(&name, (name_left, text_top), color);
-    let used = name.width();
-    let shown = name.text().to_owned();
-    painter.underline(Face::Body, (&shown, &row.letters), (name_left, text_top));
+    let name_width = name.width();
+    let shown_name = name.text().to_owned();
+    painter.underline(
+        Face::Body,
+        (&shown_name, &row.letters),
+        (name_left, text_top),
+    );
     if row.problem.is_some() {
-        let at = (
-            name_left + used + 6.0 * ui,
-            sc.icon_top(Size::S16, top, tall),
+        let icon_place = (
+            name_left + name_width + 6.0 * ui,
+            scale.icon_top(Size::S16, top, height),
         );
         painter
             .out
-            .icon(Icon::Warning, Size::S16, at, theme.warning);
+            .icon(Icon::Warning, Size::S16, icon_place, theme.warning);
     }
     let gap = CHIP_GAP * ui;
-    for (at, (chip, width)) in row.chips.iter().zip(&place.widths).enumerate() {
-        let shown = KeyChip {
+    for (chip_index, (chip, width)) in row.chips.iter().zip(&layout.widths).enumerate() {
+        let key_chip = KeyChip {
             label: &chip.label,
             state: chip.state,
-            at: (x, place.chip_top),
+            at: (chip_left, layout.chip_top),
             surface,
-            hovered: matches!(hovered, Some(KeySpot::Chip(line, it) | KeySpot::Remove(line, it)) if (line, it) == (index, at)),
-            remove_hovered: hovered == Some(KeySpot::Remove(index, at)),
+            hovered: matches!(hovered_key, Some(KeySpot::Chip(hovered_line, hovered_chip) | KeySpot::Remove(hovered_line, hovered_chip)) if (hovered_line, hovered_chip) == (index, chip_index)),
+            remove_hovered: hovered_key == Some(KeySpot::Remove(index, chip_index)),
             removable: true,
         };
-        shown.paint(painter);
-        x += width + gap;
+        key_chip.paint(painter);
+        chip_left += width + gap;
     }
-    if selected || lit_row {
-        let button = |painter: &mut Painter, at: f32, (icon, spot): (Icon, KeySpot)| {
+    if is_selected || is_hovered {
+        let button = |painter: &mut Painter, left: f32, (icon, spot): (Icon, KeySpot)| {
             let ghost = GhostButton {
                 rect: Rect {
-                    left: at,
-                    top: place.chip_top,
+                    left,
+                    top: layout.chip_top,
                     width: BUTTON * ui,
-                    height: sc.size(BUTTON),
+                    height: scale.size(BUTTON),
                 },
                 radius: 4.0,
                 surface,
-                hovered: hovered == Some(spot),
+                hovered: hovered_key == Some(spot),
                 is_on: false,
                 disabled: false,
             };
             painter.icon_button((icon, theme.dim), ghost);
         };
-        button(painter, place.buttons, (Icon::Plus, KeySpot::Add(index)));
+        button(
+            painter,
+            layout.buttons_left,
+            (Icon::Plus, KeySpot::Add(index)),
+        );
         if row.changed {
             let reset = (Icon::RotateCcw, KeySpot::Reset(index));
-            button(painter, place.buttons + (BUTTON + 4.0) * ui, reset);
+            button(painter, layout.buttons_left + (BUTTON + 4.0) * ui, reset);
         }
     }
 }

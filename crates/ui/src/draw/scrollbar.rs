@@ -1,16 +1,16 @@
-//! Полоса прокрутки редактора: черта, ползунок, отметки строки курсора и замечаний.
+//! Полоса прокрутки редактора: места ползунка, отметок строки курсора и замечаний.
 
 use crate::draw::geom::scaled;
 
-/// Ширина полосы прокрутки у правого края кадра и ширина ползунка посередине неё.
+/// Ширина полосы прокрутки у правого края редактора и ширина ползунка посередине неё.
 const BAR_WIDTH: f32 = 14.0;
 const THUMB_WIDTH: f32 = 6.0;
-/// Отметки у правого края: толщина, длина отметки замечания, отступ отметки строки курсора
-/// от краёв полосы.
+/// Отметки у правого края: толщина и длина отметки замечания.
 pub const MARK_THICK: f32 = 2.0;
 pub const PROBLEM_MARK: f32 = 4.0;
-/// Сколько пикселей над и под отметкой замечания ещё ловят указатель, при масштабе 1.
+/// На сколько пикселей выше и ниже отметки замечания она ещё ловит указатель, при масштабе 1.
 pub const MARK_REACH: f32 = 2.0;
+/// Отступ отметки строки курсора от краёв полосы.
 pub const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
@@ -30,17 +30,18 @@ pub fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
     )
 }
 
-/// Верх отметки ряда `row` из `rows` в области высотой `height` с рядами высотой `line`.
+/// Верх отметки ряда `row` из `rows` в области высотой `height`, если высота ряда - `line`.
 pub fn mark_at((row, rows): (usize, usize), (height, line): (usize, usize), scale: f32) -> i32 {
-    let text = height as f64;
-    let visible = text / line as f64;
-    let rows = rows.saturating_sub(1) as f64 + visible;
-    let y = row as f64 / rows.max(1.0) * text;
+    let height_px = height as f64;
+    let visible_rows = height_px / line as f64;
+    let total_rows = rows.saturating_sub(1) as f64 + visible_rows;
+    let top = row as f64 / total_rows.max(1.0) * height_px;
 
-    y.min(text - f64::from(MARK_THICK * scale)) as i32
+    top.min(height_px - f64::from(MARK_THICK * scale)) as i32
 }
 
-/// Ползунок текста из `rows` рядов высотой `line` с верхом `top`.
+/// Верх и длина ползунка, если в тексте `rows` рядов высотой `line`, а прокручен он до ряда `top`.
+/// `None` - прокручивать нечего.
 pub fn thumb_at(
     height: usize,
     scale: f32,
@@ -48,17 +49,19 @@ pub fn thumb_at(
     (top, rows): (f64, usize),
 ) -> Option<(f64, f64)> {
     let height = height as f64;
-    let page = height / line as f64;
-    let last = (rows - 1) as f64;
-    let length = (height * page / (last + page)).max(f64::from(THUMB_MIN * scale));
+    let visible_rows = height / line as f64;
+    let last_row = (rows - 1) as f64;
+    let length =
+        (height * visible_rows / (last_row + visible_rows)).max(f64::from(THUMB_MIN * scale));
 
-    (last > 0.0 && length < height).then(|| ((height - length) * top / last, length))
+    (last_row > 0.0 && length < height).then(|| ((height - length) * top / last_row, length))
 }
 
-/// Прокрутка текста из `rows` рядов, после которой верх ползунка `thumb` встанет на высоту `y`.
+/// До какого ряда нужно прокрутить текст из `rows` рядов, чтобы верх ползунка встал на
+/// высоту `y`.
 pub fn thumb_path(y: f64, height: usize, (top, length): (f64, f64), rows: usize) -> f64 {
-    let travel = height as f64 - length;
-    let last = (rows - 1) as f64;
+    let free_length = height as f64 - length;
+    let last_row = (rows - 1) as f64;
 
-    (y.clamp(0.0, travel) - top) / travel * last
+    (y.clamp(0.0, free_length) - top) / free_length * last_row
 }

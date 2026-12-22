@@ -1,59 +1,59 @@
-//! Перенос длинных строк по ширине области: точки разрыва, отступ продолжения, ряды строк
-//! с переносом и их пересчёт по правкам.
+//! Перенос длинных строк по ширине области: где рвать строку, с каким отступом её продолжать и как
+//! пересчитать разрывы после правок.
 
 use std::borrow::Cow;
 
 use ropey::RopeSlice;
 
-use super::{Editor, Inlay, inlays::on_line};
+use super::{Editor, Inlay, inlays::inlays_on_line};
 use crate::buffer::TextPosition;
 use crate::cells::{self, TAB_WIDTH};
 
 /// Отступ продолжения строки сверх отступа самой строки, в ячейках.
 const CONTINUATION_INDENT: usize = 2;
 
-/// Перенесённые строки при ширине `width` ячеек (ноль - перенос выключен): номер строки
-/// и начала её рядов продолжения, по порядку строк; `before` - число рядов продолжения строк
-/// до каждой из них, с итогом в конце.
+/// Перенесённые строки при ширине `width` ячеек; ноль - перенос выключен.
 #[derive(Default)]
 pub(super) struct LineWraps {
     pub(super) width: usize,
-    /// Номер текста, по которому посчитаны разрывы.
     revision: u64,
-    lines: Vec<(usize, Box<[usize]>)>,
-    before: Vec<usize>,
+    /// Номер перенесённой строки и начала её рядов продолжения, по порядку строк.
+    breaks_by_line: Vec<(usize, Box<[usize]>)>,
+    /// Число рядов продолжения до каждой из этих строк, последним - число всех.
+    extra_rows_before: Vec<usize>,
 }
 
 impl LineWraps {
     /// Начала рядов продолжения строки `line`.
     pub(super) fn breaks(&self, line: usize) -> &[usize] {
-        (self.lines.binary_search_by_key(&line, |entry| entry.0))
-            .map_or(&[], |at| &self.lines[at].1)
+        (self
+            .breaks_by_line
+            .binary_search_by_key(&line, |entry| entry.0))
+        .map_or(&[], |index| &self.breaks_by_line[index].1)
     }
 
-    /// Рядов продолжения у строк до `line`.
+    /// Число рядов продолжения у строк до `line`.
     pub(super) fn extra_before(&self, line: usize) -> usize {
-        let at = self.lines.partition_point(|entry| entry.0 < line);
+        let index = self.breaks_by_line.partition_point(|entry| entry.0 < line);
 
-        self.before.get(at).copied().unwrap_or(0)
+        self.extra_rows_before.get(index).copied().unwrap_or(0)
     }
 
-    fn count(&mut self) {
-        let mut sum = 0;
-        self.before.clear();
-        self.before.push(0);
-        for (_, breaks) in &self.lines {
-            sum += breaks.len();
-            self.before.push(sum);
+    fn recount(&mut self) {
+        let mut row_count = 0;
+        self.extra_rows_before.clear();
+        self.extra_rows_before.push(0);
+        for (_, breaks) in &self.breaks_by_line {
+            row_count += breaks.len();
+            self.extra_rows_before.push(row_count);
         }
     }
 }
 
-fn is_blank(sign: &str) -> bool {
-    matches!(sign, " " | "\t")
+fn is_blank(grapheme: &str) -> bool {
+    matches!(grapheme, " " | "\t")
 }
 
-/// Строка без завершающего перевода строки.
 fn without_newline(line: RopeSlice) -> RopeSlice {
     let mut len = line.len_chars();
     while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
@@ -63,132 +63,142 @@ fn without_newline(line: RopeSlice) -> RopeSlice {
     line.slice(..len)
 }
 
-/// Отступ рядов продолжения строки `line` в ячейках при ширине `width`: отступ строки и ещё
-/// `CONTINUATION_INDENT`, но не больше половины ширины.
+/// Отступ рядов продолжения строки `line` в ячейках при ширине `width`: на `CONTINUATION_INDENT`
+/// больше отступа самой строки, но не больше половины ширины.
 fn continuation_indent(line: RopeSlice, width: usize) -> usize {
-    let own = (line.chars())
-        .take_while(|&sign| matches!(sign, ' ' | '\t'))
-        .fold(0, |cell, sign| {
-            cells::cell_after(sign.encode_utf8(&mut [0; 4]), cell)
+    let line_indent = (line.chars())
+        .take_while(|&ch| matches!(ch, ' ' | '\t'))
+        .fold(0, |cell, ch| {
+            cells::cell_after(ch.encode_utf8(&mut [0; 4]), cell)
         });
 
-    (own + CONTINUATION_INDENT).min(width / 2)
+    (line_indent + CONTINUATION_INDENT).min(width / 2)
 }
 
 /// Дописывает в `out` начала рядов продолжения строки `line` с подсказками `inlays` при ширине
-/// `width` ячеек: ряд рвётся после последнего пробела, который в него поместился, а без пробела -
-/// на графеме, которая не поместилась. Пробел, не поместившийся в ряд, остаётся в его конце.
-fn breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>) {
-    let lead = || continuation_indent(line, width);
+/// `width` ячеек. Ряд рвётся после последнего пробела, который в него поместился, а если пробела
+/// нет - на графеме, которая не поместилась. Пробел, не поместившийся в ряд, остаётся в его конце.
+fn push_breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>) {
+    let indent = || continuation_indent(line, width);
     if !inlays.is_empty() {
-        return cell_breaks(&Cow::from(line), (width, lead()), inlays, out);
+        return cell_breaks(&Cow::from(line), (width, indent()), inlays, out);
     }
     let len = line.len_chars();
-    // Короткая строка не переносится: графема не шире таба, а без табов и не из ASCII символ -
-    // ячейка; такую строку не нужно проходить по графемам.
-    let plain = || !(line.chunks()).any(|it| it.contains('\t') || !it.is_ascii());
-    if len <= width && (len * TAB_WIDTH <= width || plain()) {
+    // Короткая строка в один ряд помещается заведомо. Графема не шире таба, а если в строке только
+    // ASCII без табов, каждый символ занимает одну ячейку. По графемам такую строку проходить не
+    // нужно.
+    let has_only_single_cells =
+        || !(line.chunks()).any(|chunk| chunk.contains('\t') || !chunk.is_ascii());
+    if len <= width && (len * TAB_WIDTH <= width || has_only_single_cells()) {
         return;
     }
-    // Строка из ASCII без табов: символ - ячейка, ряд ищется по срезу.
+    // В строке из ASCII без табов символ занимает ячейку, и ряд ищется по байтам.
     if let Some(text) = line
         .as_str()
         .filter(|text| text.is_ascii() && !text.contains('\t'))
     {
-        let own = text.bytes().take_while(|&byte| byte == b' ').count();
-        let lead = (own + CONTINUATION_INDENT).min(width / 2);
-        return plain_breaks(text.as_bytes(), |&byte| byte == b' ', (width, lead), out);
+        let space_count = text.bytes().take_while(|&byte| byte == b' ').count();
+        let indent = (space_count + CONTINUATION_INDENT).min(width / 2);
+        return plain_breaks(text.as_bytes(), |&byte| byte == b' ', (width, indent), out);
     }
-    cell_breaks(&Cow::from(line), (width, lead()), &[], out);
+    cell_breaks(&Cow::from(line), (width, indent()), &[], out);
 }
 
-/// Ячеек от графемы с символа `from` строки `text` до её конца с подсказками `inlays`.
-fn measure(text: &str, from: usize, inlays: &[Inlay]) -> usize {
-    let signs = cells::graphemes(text, 0).filter(|sign| sign.column >= from);
+/// Сколько ячеек занимает текст `text` с символа `from` до конца вместе с подсказками `inlays`.
+fn measure(text: &str, start: usize, inlays: &[Inlay]) -> usize {
+    let graphemes = cells::graphemes(text, 0).filter(|grapheme| grapheme.column >= start);
 
-    signs.fold(0, |cell, sign| {
-        cells::cell_after(sign.text, cell + inlay_cells(inlays, &sign))
+    graphemes.fold(0, |cell, grapheme| {
+        cells::cell_after(grapheme.text, cell + inlay_cells(inlays, &grapheme))
     })
 }
 
-/// Ячеек под подсказками `inlays` перед графемой `sign`.
-fn inlay_cells(inlays: &[Inlay], sign: &cells::Grapheme) -> usize {
-    let range = sign.column..sign.next();
-    let at = (inlays.iter()).filter(|inlay| range.contains(&inlay.at.column));
+/// Сколько ячеек занимают подсказки `inlays` перед графемой `grapheme`.
+fn inlay_cells(inlays: &[Inlay], grapheme: &cells::Grapheme) -> usize {
+    let range = grapheme.column..grapheme.next();
+    let preceding = (inlays.iter()).filter(|inlay| range.contains(&inlay.at.column));
 
-    at.map(Inlay::cells).sum()
+    preceding.map(Inlay::cells).sum()
 }
 
-/// `breaks` проходом по графемам строки `text` с табами, широкими символами или подсказками
-/// `inlays`: ряд меряется в ячейках, подсказка идёт в ряд вместе с графемой после неё.
-// Ограничение: таб после подсказки встаёт по ячейке с её шириной, а отрисовка - без неё; ряд с
-// табом после подсказки может разойтись на ячейку-другую.
-fn cell_breaks(text: &str, (width, lead): (usize, usize), inlays: &[Inlay], out: &mut Vec<usize>) {
-    let (mut start, mut cell, mut room) = (0, 0, width.max(1));
-    // Место после последнего пробела ряда за текстом строки и ячейка после него, был ли после
-    // него таб, не поместившийся пробел.
-    let (mut space, mut tabbed, mut hang, mut words) = (None, false, false, false);
-    for sign in cells::graphemes(text, 0) {
-        let (column, glyph) = (sign.column, sign.text);
-        if hang && !is_blank(glyph) {
+/// `push_breaks` для строки `text` с табами, широкими символами или подсказками `inlays`: проходит
+/// по графемам и меряет ряд в ячейках. Подсказка идёт в один ряд с графемой после неё.
+// Таб после подсказки считается от ячейки с её шириной, а рисуется без неё, поэтому ряд с табом
+// после подсказки может разойтись с нарисованным на ячейку-другую.
+fn cell_breaks(
+    text: &str,
+    (width, indent): (usize, usize),
+    inlays: &[Inlay],
+    out: &mut Vec<usize>,
+) {
+    let (mut start, mut cell, mut max_cells) = (0, 0, width.max(1));
+    // Последний пробел ряда, за которым можно рвать: место за ним и ячейка за ним. Был ли после
+    // него таб. Стоит ли в конце ряда не поместившийся пробел. Начались ли в строке слова.
+    let (mut last_space, mut has_tab_after_space, mut has_hanging_space, mut has_words) =
+        (None, false, false, false);
+    for grapheme in cells::graphemes(text, 0) {
+        let (column, grapheme_text) = (grapheme.column, grapheme.text);
+        if has_hanging_space && !is_blank(grapheme_text) {
             out.push(column);
-            (start, cell, room, space, hang) = (column, 0, (width - lead).max(1), None, false);
+            (start, cell, max_cells, last_space, has_hanging_space) =
+                (column, 0, (width - indent).max(1), None, false);
         }
-        let own = inlay_cells(inlays, &sign);
-        cell += own;
+        let inlay_cells = inlay_cells(inlays, &grapheme);
+        cell += inlay_cells;
         loop {
-            let next = cells::cell_after(glyph, cell);
-            if next <= room || column == start {
-                cell = next;
+            let end = cells::cell_after(grapheme_text, cell);
+            if end <= max_cells || column == start {
+                cell = end;
                 break;
             }
-            if is_blank(glyph) {
-                (cell, hang) = (next, true);
+            if is_blank(grapheme_text) {
+                (cell, has_hanging_space) = (end, true);
                 break;
             }
-            let (at, from) = space.take().unwrap_or((column, cell - own));
-            out.push(at);
-            (start, room) = (at, (width - lead).max(1));
-            // Табы после разрыва встают по ячейкам нового ряда: ряд меряется заново.
-            cell = match tabbed {
-                true => measure(&text[..sign.byte], at, inlays) + own,
-                false => cell - from,
+            let (break_column, break_cell) =
+                last_space.take().unwrap_or((column, cell - inlay_cells));
+            out.push(break_column);
+            (start, max_cells) = (break_column, (width - indent).max(1));
+            // Табы после разрыва считаются от начала нового ряда, поэтому он меряется заново.
+            cell = match has_tab_after_space {
+                true => measure(&text[..grapheme.byte], break_column, inlays) + inlay_cells,
+                false => cell - break_cell,
             };
         }
-        words |= !is_blank(glyph);
-        tabbed |= glyph == "\t";
-        if is_blank(glyph) && words && !hang {
-            (space, tabbed) = (Some((sign.next(), cell)), false);
+        has_words |= !is_blank(grapheme_text);
+        has_tab_after_space |= grapheme_text == "\t";
+        if is_blank(grapheme_text) && has_words && !has_hanging_space {
+            (last_space, has_tab_after_space) = (Some((grapheme.next(), cell)), false);
         }
     }
 }
 
-/// `breaks` для строки без табов `text` (байты строки из ASCII или символы), где `blank` -
-/// пробел.
+/// `push_breaks` для строки без табов, в которой символ занимает одну ячейку. `text` - её символы
+/// или байты, `is_space` отличает пробел.
 fn plain_breaks<T>(
     text: &[T],
-    blank: impl Fn(&T) -> bool,
-    (width, lead): (usize, usize),
+    is_space: impl Fn(&T) -> bool,
+    (width, indent): (usize, usize),
     out: &mut Vec<usize>,
 ) {
-    let blank = &blank;
-    let Some(words) = text.iter().position(|byte| !blank(byte)) else {
+    let is_space = &is_space;
+    let Some(text_start) = text.iter().position(|item| !is_space(item)) else {
         return;
     };
-    let (mut start, mut room) = (0, width.max(1));
-    while text.len() - start > room {
-        let end = start + room;
-        let at = match blank(&text[end]) {
-            // Не поместившиеся пробелы висят в конце ряда.
-            true => match text[end..].iter().position(|byte| !blank(byte)) {
-                Some(after) => end + after,
+    let (mut start, mut max_cells) = (0, width.max(1));
+    while text.len() - start > max_cells {
+        let end = start + max_cells;
+        let break_index = match is_space(&text[end]) {
+            // Пробелы, которые не поместились, остаются в конце ряда.
+            true => match text[end..].iter().position(|item| !is_space(item)) {
+                Some(next_text) => end + next_text,
                 None => return,
             },
-            false => (text[start.max(words)..end].iter().rposition(blank))
-                .map_or(end, |space| start.max(words) + space + 1),
+            false => (text[start.max(text_start)..end].iter().rposition(is_space))
+                .map_or(end, |space_index| start.max(text_start) + space_index + 1),
         };
-        out.push(at);
-        (start, room) = (at, (width - lead).max(1));
+        out.push(break_index);
+        (start, max_cells) = (break_index, (width - indent).max(1));
     }
 }
 
@@ -198,8 +208,8 @@ impl Editor {
         self.wraps.width
     }
 
-    /// Номера первых символов рядов продолжения строки `line`; пусто - строка в один ряд
-    /// или высокая строка.
+    /// Номера первых символов рядов продолжения строки `line`. Пусто, если строка занимает один ряд
+    /// или она высокая.
     pub fn breaks(&self, line: usize) -> &[usize] {
         match self.is_tall(line) {
             true => &[],
@@ -212,14 +222,14 @@ impl Editor {
         continuation_indent(self.buffer.content(line), self.wraps.width)
     }
 
-    /// Верх области просмотра местом текста: начало первого видимого ряда и доля ряда,
-    /// на которую область сдвинута ниже него.
+    /// Место текста вверху области просмотра: начало первого видимого ряда и доля ряда, на которую
+    /// область сдвинута ниже него.
     pub fn top_position(&self) -> (TextPosition, f64) {
         let row = self.top.floor() as usize;
         let line = self.line_at(row);
-        let piece = row - self.row_of(line);
-        let column = match piece.checked_sub(1) {
-            Some(piece) => self.breaks(line).get(piece).copied().unwrap_or(0),
+        let row_index = row - self.row_of(line);
+        let column = match row_index.checked_sub(1) {
+            Some(row_index) => self.breaks(line).get(row_index).copied().unwrap_or(0),
             None => 0,
         };
 
@@ -233,215 +243,236 @@ impl Editor {
 
     /// Номер ряда строки, в котором стоит место `position`: ноль - первый ряд.
     fn row_in_line(&self, position: TextPosition) -> usize {
-        (self.breaks(position.line)).partition_point(|&at| at <= position.column)
+        (self.breaks(position.line)).partition_point(|&start| start <= position.column)
     }
 
-    /// Ячейка места `position` от начала его ряда на экране, с отступом продолжения: к ней курсор
-    /// стремится при движении по рядам. Табы ряда продолжения отсчитаны от его начала.
+    /// Ячейка места `position` от начала его ряда на экране, вместе с отступом продолжения. К ней
+    /// курсор стремится при движении по рядам. Табы в ряду продолжения считаются от его начала.
     pub fn row_column(&self, position: TextPosition) -> usize {
-        let (start, lead) = match self.row_in_line(position) {
+        let (start, indent) = match self.row_in_line(position) {
             0 => (0, 0),
-            piece => (
-                self.breaks(position.line)[piece - 1],
+            row_index => (
+                self.breaks(position.line)[row_index - 1],
                 self.continuation_indent(position.line),
             ),
         };
 
         cells::advance(
             &self.buffer.line(position.line, start..position.column),
-            lead,
+            indent,
         )
     }
 
-    /// Ячейка места `position` от начала строки, без подсказок: колонка для людей.
+    /// Ячейка места `position` от начала строки, без подсказок: этот номер колонки показывают
+    /// пользователю.
     pub fn cell_column(&self, position: TextPosition) -> usize {
         cells::advance(&self.buffer.line(position.line, 0..position.column), 0)
     }
 
-    /// Место в ряду `piece` строки `line` у ячейки `goal` от начала ряда на экране: за последней
-    /// графемой, целиком лежащей левее неё. В ряду, за которым идёт продолжение, курсор не
-    /// встаёт после его последней графемы: там он стоял бы уже в начале следующего ряда.
-    pub(super) fn column_in_piece(&self, line: usize, piece: usize, goal: usize) -> usize {
+    /// Место в ряду `row_index` строки `line` у ячейки `goal_column` от начала ряда на экране:
+    /// сразу за последней графемой, которая целиком лежит левее неё. Если за рядом идёт
+    /// продолжение, курсор не встаёт после его последней графемы: там он оказался бы уже в начале
+    /// следующего ряда.
+    pub(super) fn column_in_row(&self, line: usize, row_index: usize, goal_column: usize) -> usize {
         let breaks = self.breaks(line);
-        let piece = piece.min(breaks.len());
-        let (start, lead) = match piece {
+        let row_index = row_index.min(breaks.len());
+        let (start, indent) = match row_index {
             0 => (0, 0),
-            piece => (breaks[piece - 1], self.continuation_indent(line)),
+            row_index => (breaks[row_index - 1], self.continuation_indent(line)),
         };
-        let end = (breaks.get(piece)).map_or(self.len(line), |&at| {
-            self.grapheme_boundary(line, at - 1, false)
+        let end = (breaks.get(row_index)).map_or(self.len(line), |&next_start| {
+            self.grapheme_boundary(line, next_start - 1, false)
         });
-        // Ограничение: ряд смотрится на 256 символов дальше ячейки цели; в строке из одних
-        // комбинирующих символов курсор встанет левее цели.
-        let reach = end.min(start + goal.saturating_sub(lead) + 256);
-        let text = self.buffer.line(line, start..reach);
-        let fit = cells::graphemes(&text, lead).take_while(|sign| sign.end <= goal);
+        // Ряд просматривается не дальше 256 символов за ячейкой цели, поэтому в строке из одних
+        // комбинирующих символов курсор встанет левее неё.
+        let search_end = end.min(start + goal_column.saturating_sub(indent) + 256);
+        let text = self.buffer.line(line, start..search_end);
+        let fitting =
+            cells::graphemes(&text, indent).take_while(|grapheme| grapheme.end <= goal_column);
 
-        fit.last()
-            .map_or(start, |sign| start + sign.next())
+        fitting
+            .last()
+            .map_or(start, |grapheme| start + grapheme.next())
             .min(end)
     }
 
-    /// Начало (`end` - конец) ряда, в котором стоит место `position`; уже стоящее там - начало
-    /// (конец) строки.
-    pub(super) fn row_edge(&self, position: TextPosition, end: bool) -> usize {
+    /// Начало ряда, в котором стоит место `position`, или его конец при `to_end`. Если место уже
+    /// там, то начало или конец всей строки.
+    pub(super) fn row_edge(&self, position: TextPosition, to_end: bool) -> usize {
         let breaks = self.breaks(position.line);
-        let piece = self.row_in_line(position);
-        let edge = match end {
-            true => (breaks.get(piece)).map_or(self.len(position.line), |&at| {
-                self.grapheme_boundary(position.line, at - 1, false)
+        let row_index = self.row_in_line(position);
+        let edge = match to_end {
+            true => (breaks.get(row_index)).map_or(self.len(position.line), |&next_start| {
+                self.grapheme_boundary(position.line, next_start - 1, false)
             }),
-            false => piece.checked_sub(1).map_or(0, |piece| breaks[piece]),
+            false => row_index
+                .checked_sub(1)
+                .map_or(0, |row_index| breaks[row_index]),
         };
-        match (edge == position.column, end) {
+        match (edge == position.column, to_end) {
             (true, true) => self.len(position.line),
             (true, false) => 0,
             (false, _) => edge,
         }
     }
 
-    /// Переносит строки по ширине `width` ячеек (ноль - без переноса). Верх области просмотра
+    /// Переносит строки по ширине `width` ячеек; ноль выключает перенос. Верх области просмотра
     /// остаётся на том же месте текста. Возвращает, сменилась ли ширина.
     pub(super) fn wrap(&mut self, width: usize) -> bool {
         if width == self.wraps.width {
             return false;
         }
-        let (place, part) = self.top_position();
+        let (top_position, row_part) = self.top_position();
         self.wraps.width = width;
         self.rewrap_all();
         if width > 0 {
             self.left = 0.0;
         }
-        let top = self.row_at(place) as f64 + part;
+        let top = self.row_at(top_position) as f64 + row_part;
         self.top = top.min((self.rows() - 1) as f64);
 
         true
     }
 
-    /// Разрывы всех строк заново. Текст проходится кусками: строка, которая заведомо
-    /// помещается, не достаётся из буфера по номеру.
+    /// Считает разрывы всех строк заново. Текст читается кусками: строку, которая заведомо
+    /// помещается, не нужно доставать из буфера по номеру.
     fn rewrap_all(&mut self) {
         let width = self.wraps.width;
         self.wraps.revision = self.buffer.revision();
-        self.wraps.lines.clear();
+        self.wraps.breaks_by_line.clear();
         if width > 0 {
-            // Строка: номер, первый символ, число символов, есть ли таб или символ не из ASCII:
-            // символ шире ячейки.
-            let (mut line, mut begin, mut len, mut tab) = (0, 0, 0, false);
-            let wide = |part: &str| part.contains('\t') || !part.is_ascii();
-            let mut found = Vec::new();
+            // О строке, которая сейчас читается: номер, номер первого символа, число прочитанных
+            // символов и попался ли таб или символ не из ASCII - они бывают шире ячейки.
+            let (mut line, mut line_start, mut len, mut has_wide) = (0, 0, 0, false);
+            let is_wide = |line_part: &str| line_part.contains('\t') || !line_part.is_ascii();
+            let mut starts = Vec::new();
             let (text, inlays) = (&self.buffer.text, &self.inlays);
-            let mut finish = |line: usize, begin: usize, len: usize, tab: bool| {
-                let own = on_line(inlays, line);
-                if len > width || (tab && len * TAB_WIDTH > width) || !own.is_empty() {
-                    breaks(
-                        without_newline(text.slice(begin..begin + len)),
+            let mut finish_line = |line: usize, line_start: usize, len: usize, has_wide: bool| {
+                let line_inlays = inlays_on_line(inlays, line);
+                if len > width || (has_wide && len * TAB_WIDTH > width) || !line_inlays.is_empty() {
+                    push_breaks(
+                        without_newline(text.slice(line_start..line_start + len)),
                         width,
-                        own,
-                        &mut found,
+                        line_inlays,
+                        &mut starts,
                     );
                 }
-                if !found.is_empty() {
-                    let breaks = std::mem::take(&mut found).into_boxed_slice();
-                    self.wraps.lines.push((line, breaks));
+                if !starts.is_empty() {
+                    let breaks = std::mem::take(&mut starts).into_boxed_slice();
+                    self.wraps.breaks_by_line.push((line, breaks));
                 }
             };
             for chunk in text.chunks() {
-                let mut parts = chunk.split('\n');
-                let mut part = parts.next().unwrap_or_default();
-                for next in parts {
-                    let whole = len + part.chars().count();
-                    finish(line, begin, whole, tab || wide(part));
-                    (line, begin) = (line + 1, begin + whole + 1);
-                    (len, tab, part) = (0, false, next);
+                let mut line_parts = chunk.split('\n');
+                let mut line_part = line_parts.next().unwrap_or_default();
+                for next_part in line_parts {
+                    let line_len = len + line_part.chars().count();
+                    finish_line(line, line_start, line_len, has_wide || is_wide(line_part));
+                    (line, line_start) = (line + 1, line_start + line_len + 1);
+                    (len, has_wide, line_part) = (0, false, next_part);
                 }
-                (len, tab) = (len + part.chars().count(), tab || wide(part));
+                (len, has_wide) = (
+                    len + line_part.chars().count(),
+                    has_wide || is_wide(line_part),
+                );
             }
-            finish(line, begin, len, tab);
+            finish_line(line, line_start, len, has_wide);
         }
-        self.wraps.count();
+        self.wraps.recount();
     }
 
-    /// Разрывы после правок текста: пересчитываются только строки, задетые правками.
+    /// Пересчитывает разрывы строк, задетых правками текста.
     pub(super) fn rewrap(&mut self) {
         let revision = self.buffer.revision();
-        let old = std::mem::replace(&mut self.wraps.revision, revision);
-        if old == revision || self.wraps.width == 0 {
+        let old_revision = std::mem::replace(&mut self.wraps.revision, revision);
+        if old_revision == revision || self.wraps.width == 0 {
             return;
         }
-        let Some(changes) = self.buffer.changes_since(old) else {
+        let Some(changes) = self.buffer.changes_since(old_revision) else {
             return self.rewrap_all();
         };
-        let lines = &mut self.wraps.lines;
-        // Задетые строки в номерах после всех правок.
-        let mut dirty: Option<(usize, usize)> = None;
+        let lines = &mut self.wraps.breaks_by_line;
+        // Первая и последняя задетая строка, в номерах после всех правок.
+        let mut edited_lines: Option<(usize, usize)> = None;
         for change in changes {
             let (start, old_end, new_end) =
                 (change.start.line, change.old_end.line, change.new_end.line);
-            let moved = new_end as isize - old_end as isize;
-            let place = |line: usize, high: bool| match line {
+            let line_offset = new_end as isize - old_end as isize;
+            let shift_line = |line: usize, to_end: bool| match line {
                 line if line < start => line,
-                line if line > old_end => line.saturating_add_signed(moved),
-                _ if high => new_end,
+                line if line > old_end => line.saturating_add_signed(line_offset),
+                _ if to_end => new_end,
                 _ => start,
             };
-            dirty = Some(match dirty {
+            edited_lines = Some(match edited_lines {
                 None => (start, new_end),
-                Some((low, high)) => (place(low, false).min(start), place(high, true).max(new_end)),
+                Some((first, last)) => (
+                    shift_line(first, false).min(start),
+                    shift_line(last, true).max(new_end),
+                ),
             });
             lines.retain_mut(|(line, _)| {
-                let kept = *line < start || *line > old_end;
-                *line = place(*line, false);
+                let is_untouched = *line < start || *line > old_end;
+                *line = shift_line(*line, false);
 
-                kept
+                is_untouched
             });
         }
-        let Some((low, high)) = dirty else {
+        let Some((first, last)) = edited_lines else {
             return;
         };
-        let high = high.min(self.buffer.line_count() - 1);
-        let from = lines.partition_point(|entry| entry.0 < low);
-        let to = lines.partition_point(|entry| entry.0 <= high);
-        let mut fresh = Vec::new();
-        let mut found = Vec::new();
-        for index in low..=high {
-            let own = on_line(&self.inlays, index);
-            breaks(
+        let last = last.min(self.buffer.line_count() - 1);
+        let start = lines.partition_point(|entry| entry.0 < first);
+        let end = lines.partition_point(|entry| entry.0 <= last);
+        let mut new_breaks = Vec::new();
+        let mut starts = Vec::new();
+        for index in first..=last {
+            let line_inlays = inlays_on_line(&self.inlays, index);
+            push_breaks(
                 self.buffer.content(index),
                 self.wraps.width,
-                own,
-                &mut found,
+                line_inlays,
+                &mut starts,
             );
-            if !found.is_empty() {
-                fresh.push((index, std::mem::take(&mut found).into_boxed_slice()));
+            if !starts.is_empty() {
+                new_breaks.push((index, std::mem::take(&mut starts).into_boxed_slice()));
             }
         }
-        lines.splice(from..to, fresh);
-        self.wraps.count();
+        lines.splice(start..end, new_breaks);
+        self.wraps.recount();
     }
 
-    /// Разрывы строк `lines` заново.
+    /// Пересчитывает разрывы строк `lines`.
     pub(super) fn rewrap_lines(&mut self, lines: &[usize]) {
         if self.wraps.width == 0 || lines.is_empty() {
             return;
         }
-        let mut found = Vec::new();
+        let mut starts = Vec::new();
         for &line in lines
             .iter()
             .filter(|&&line| line < self.buffer.line_count())
         {
-            let own = on_line(&self.inlays, line);
-            breaks(self.buffer.content(line), self.wraps.width, own, &mut found);
-            let entries = &mut self.wraps.lines;
-            let at = entries.binary_search_by_key(&line, |entry| entry.0);
-            match (at, found.is_empty()) {
-                (Ok(at), true) => drop(entries.remove(at)),
-                (Ok(at), false) => entries[at].1 = std::mem::take(&mut found).into_boxed_slice(),
-                (Err(at), false) => entries.insert(at, (line, std::mem::take(&mut found).into())),
+            let line_inlays = inlays_on_line(&self.inlays, line);
+            push_breaks(
+                self.buffer.content(line),
+                self.wraps.width,
+                line_inlays,
+                &mut starts,
+            );
+            let entries = &mut self.wraps.breaks_by_line;
+            let entry_index = entries.binary_search_by_key(&line, |entry| entry.0);
+            match (entry_index, starts.is_empty()) {
+                (Ok(entry_index), true) => drop(entries.remove(entry_index)),
+                (Ok(entry_index), false) => {
+                    entries[entry_index].1 = std::mem::take(&mut starts).into_boxed_slice()
+                }
+                (Err(entry_index), false) => {
+                    entries.insert(entry_index, (line, std::mem::take(&mut starts).into()))
+                }
                 (Err(_), true) => {}
             }
         }
-        self.wraps.count();
+        self.wraps.recount();
     }
 }
 
@@ -451,59 +482,65 @@ mod tests {
     use super::*;
     use crate::buffer::tests::buffer;
 
-    fn split(text: &str, width: usize) -> Vec<usize> {
+    fn line_breaks(text: &str, width: usize) -> Vec<usize> {
         let rope = ropey::Rope::from_str(text);
         let mut out = Vec::new();
-        breaks(rope.slice(..), width, &[], &mut out);
+        push_breaks(rope.slice(..), width, &[], &mut out);
 
         out
     }
 
     #[test]
     fn line_breaks_after_the_last_space_that_fits_else_inside_the_word() {
-        assert_eq!(split("коротко", 10), []);
+        assert_eq!(line_breaks("коротко", 10), []);
         // "раз два " - восемь ячеек, "три" не помещается.
-        assert_eq!(split("раз два три", 10), [8]);
-        assert_eq!(split("abcdefghijkl", 5), [5, 8, 11]);
+        assert_eq!(line_breaks("раз два три", 10), [8]);
+        assert_eq!(line_breaks("abcdefghijkl", 5), [5, 8, 11]);
         // Пробел, не поместившийся в ряд, висит в его конце.
-        assert_eq!(split("abcde fgh", 5), [6]);
+        assert_eq!(line_breaks("abcde fgh", 5), [6]);
         // Ряды продолжения уже на отступ строки и ещё два.
-        assert_eq!(split("  aaaa bbbb cccc", 8), [7, 12]);
-        // Таб тянется до своей ячейки: "\t\tab" занимает десять ячеек; в отступе ряд не рвётся.
-        assert_eq!(split("\t\tab", 9), [3]);
+        assert_eq!(line_breaks("  aaaa bbbb cccc", 8), [7, 12]);
+        // Таб тянется до своей ячейки: "\t\tab" занимает десять ячеек. Внутри отступа ряд не
+        // рвётся.
+        assert_eq!(line_breaks("\t\tab", 9), [3]);
         // Пробелы в конце строки нового ряда не дают.
-        assert_eq!(split("abcde   ", 5), []);
+        assert_eq!(line_breaks("abcde   ", 5), []);
     }
 
     #[test]
     fn wide_signs_take_two_cells_of_a_row_and_are_never_split() {
-        // "漢漢" - четыре ячейки, третий не помещается; ряд продолжения - три ячейки.
-        assert_eq!(split("漢漢漢漢", 5), [2, 3]);
+        // "漢漢" - четыре ячейки, третий символ не помещается. Ряд продолжения - три ячейки.
+        assert_eq!(line_breaks("漢漢漢漢", 5), [2, 3]);
         // Семья из пяти символов - одна графема в две ячейки.
-        assert_eq!(split("ab👨\u{200d}👩\u{200d}👧cd", 3), [2, 7]);
+        assert_eq!(line_breaks("ab👨\u{200d}👩\u{200d}👧cd", 3), [2, 7]);
         // Комбинирующий символ ячейки не занимает.
-        assert_eq!(split("e\u{301}e\u{301}e\u{301}", 3), []);
+        assert_eq!(line_breaks("e\u{301}e\u{301}e\u{301}", 3), []);
     }
 
     #[test]
     fn plain_lines_break_as_any_other() {
         let words = ["a", "bb", "ccc", "dddddddd", " ", "  "];
-        let mut seed = 7usize;
+        let mut random = 7usize;
         for _ in 0..2000 {
             let mut text = String::new();
-            for _ in 0..seed % 30 {
-                seed = seed
+            for _ in 0..random % 30 {
+                random = random
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
-                text.push_str(words[(seed >> 33) % 6]);
+                text.push_str(words[(random >> 33) % 6]);
             }
-            let width = 3 + (seed >> 40) % 12;
+            let width = 3 + (random >> 40) % 12;
             let rope = ropey::Rope::from_str(&text);
-            let lead = (width, continuation_indent(rope.slice(..), width));
-            let (mut plain, mut cells) = (Vec::new(), Vec::new());
-            plain_breaks(text.as_bytes(), |&byte| byte == b' ', lead, &mut plain);
-            cell_breaks(&text, lead, &[], &mut cells);
-            assert_eq!(plain, cells, "{text:?} {width}");
+            let row_width = (width, continuation_indent(rope.slice(..), width));
+            let (mut quick_breaks, mut full_breaks) = (Vec::new(), Vec::new());
+            plain_breaks(
+                text.as_bytes(),
+                |&byte| byte == b' ',
+                row_width,
+                &mut quick_breaks,
+            );
+            cell_breaks(&text, row_width, &[], &mut full_breaks);
+            assert_eq!(quick_breaks, full_breaks, "{text:?} {width}");
         }
     }
 
@@ -535,9 +572,9 @@ mod tests {
             [0, 1, 2, 3, 4, 5, 6, 7].map(|row| editor.line_at(row)),
             [0, 1, 1, 1, 2, 3, 3, 4]
         );
-        let at = |column| TextPosition { line: 1, column };
+        let position = |column| TextPosition { line: 1, column };
         assert_eq!(
-            [0, 3, 4, 8, 11].map(|column| editor.row_at(at(column))),
+            [0, 3, 4, 8, 11].map(|column| editor.row_at(position(column))),
             [1, 1, 2, 3, 3]
         );
         // Свёрнутые строки не дают рядов, свёрнутая строка переносится сама.
@@ -563,21 +600,21 @@ mod tests {
     fn edits_rewrap_only_the_touched_lines_and_shift_the_rest() {
         let mut editor = wrapped("aaaa bbbb\nc\ndddd eeee", 6);
         assert_eq!((editor.breaks(0), editor.breaks(2)), (&[5][..], &[5][..]));
-        let place = |editor: &mut Editor, line, column| {
+        let place_caret = |editor: &mut Editor, line, column| {
             let caret_position = TextPosition { line, column };
             editor.apply(Command::SetCaret {
                 caret_position,
                 select: false,
             });
         };
-        place(&mut editor, 1, 1);
+        place_caret(&mut editor, 1, 1);
         editor.apply(Command::Insert("\nxxxx yyyy zzzz".into()));
         assert_eq!(editor.breaks(2), [5, 10]);
         assert_eq!(editor.breaks(3), [5]);
         assert_eq!(editor.rows(), 8);
         editor.apply(Command::Undo);
         assert_eq!((editor.breaks(2), editor.rows()), (&[5][..], 5));
-        place(&mut editor, 0, 0);
+        place_caret(&mut editor, 0, 0);
         editor.apply(Command::SetCaret {
             caret_position: TextPosition { line: 1, column: 0 },
             select: true,
@@ -585,7 +622,7 @@ mod tests {
         editor.apply(Command::Delete(Motion::Right));
         assert_eq!(editor.breaks(0), []);
         assert_eq!((editor.breaks(1), editor.rows()), (&[5][..], 3));
-        // Без переноса рядов столько же, сколько строк.
+        // Без переноса у каждой строки один ряд.
         editor.apply(Command::Wrap(0));
         assert_eq!(editor.rows(), 2);
     }
@@ -596,7 +633,7 @@ mod tests {
         // продолжения 6.
         let mut editor = wrapped("x\n    aaa bbb ccc ddd\ny", 12);
         assert_eq!(editor.breaks(1), [12, 16]);
-        let moved = |editor: &mut Editor, motion| {
+        let move_caret = |editor: &mut Editor, motion| {
             editor.apply(Command::Move {
                 motion,
                 select: false,
@@ -609,15 +646,15 @@ mod tests {
             select: false,
         });
         // Колонка 7 на экране: во втором ряду это второй символ после отступа 6.
-        assert_eq!(moved(&mut editor, Motion::Lines(1)), (1, 13));
-        assert_eq!(moved(&mut editor, Motion::Lines(1)), (1, 17));
-        assert_eq!(moved(&mut editor, Motion::Lines(1)), (2, 1));
-        assert_eq!(moved(&mut editor, Motion::Lines(-1)), (1, 17));
-        // Home и End - сначала к краю ряда, потом к краю строки.
-        assert_eq!(moved(&mut editor, Motion::LineStart), (1, 16));
-        assert_eq!(moved(&mut editor, Motion::LineStart), (1, 0));
-        assert_eq!(moved(&mut editor, Motion::LineEnd), (1, 11));
-        assert_eq!(moved(&mut editor, Motion::LineEnd), (1, 19));
+        assert_eq!(move_caret(&mut editor, Motion::Lines(1)), (1, 13));
+        assert_eq!(move_caret(&mut editor, Motion::Lines(1)), (1, 17));
+        assert_eq!(move_caret(&mut editor, Motion::Lines(1)), (2, 1));
+        assert_eq!(move_caret(&mut editor, Motion::Lines(-1)), (1, 17));
+        // Home и End сначала ведут к краю ряда, а потом к краю строки.
+        assert_eq!(move_caret(&mut editor, Motion::LineStart), (1, 16));
+        assert_eq!(move_caret(&mut editor, Motion::LineStart), (1, 0));
+        assert_eq!(move_caret(&mut editor, Motion::LineEnd), (1, 11));
+        assert_eq!(move_caret(&mut editor, Motion::LineEnd), (1, 19));
         // Новый курсор строкой ниже встаёт в следующий ряд той же строки.
         editor.apply(Command::SetCaret {
             caret_position: TextPosition { line: 1, column: 1 },

@@ -1,4 +1,5 @@
-//! Оформленное описание: докблок в рядах высокой строки и куски его текста.
+//! Докблок, показанный оформленным текстом в рядах высокой строки: его раскладка, ссылки и
+//! рисование.
 
 use pepe_core::Editor;
 use pepe_core::cells::column_at_cell;
@@ -18,176 +19,224 @@ use crate::{
     theme::{ITALIC, ROMAN},
 };
 
-/// Отступ блока от начала текста, ширина его текста и раскладка в области шириной `width`.
-fn lay(
+/// Раскладывает блок в области шириной `width`: отступ от начала текста, ширина текста блока и
+/// раскладка.
+fn lay_out_block(
     editor: &Editor,
     block: &DocBlock,
     width: usize,
     (scale, fonts): (Scale, &Fonts),
 ) -> (f32, f32, BlockLayout) {
-    let (indent, room) = span(editor, block.head, width, (scale.ui, fonts.cell(scale)));
-    let lines = (scale.line(Face::Doc), scale.line(Face::DocCode));
-    let mut width = |face, text: &str, _| fonts.width(face, text, scale);
-    let laid = BlockLayout::new(&mut TextSetter(&mut width), block, room, lines, scale.ui);
+    let (indent, text_width) =
+        indent_and_width(editor, block.head, width, (scale.ui, fonts.cell(scale)));
+    let line_heights = (scale.line(Face::Doc), scale.line(Face::DocCode));
+    let mut measure = |face, text: &str, _| fonts.width(face, text, scale);
+    let layout = BlockLayout::new(
+        &mut TextSetter(&mut measure),
+        block,
+        text_width,
+        line_heights,
+        scale.ui,
+    );
 
-    (indent, room, laid)
+    (indent, text_width, layout)
 }
 
-/// Сколько рядов редактора `editor` в области шириной `width` занимает оформленный блок.
+/// Сколько рядов редактора в области шириной `width` занимает оформленный блок.
 pub fn rows(
     editor: &Editor,
     block: &DocBlock,
     width: usize,
     (scale, fonts): (Scale, &Fonts),
 ) -> usize {
-    let (.., laid) = lay(editor, block, width, (scale, fonts));
+    let (.., layout) = lay_out_block(editor, block, width, (scale, fonts));
 
-    laid.lines(scale.line(Face::Code), scale.ui)
+    layout.lines(scale.line(Face::Code), scale.ui)
 }
 
-/// Блок `block` с верхом `top` в области шириной `width`, считая от края текста: левый край
-/// блока, ширина текста, верх первого ряда текста и раскладка.
+/// Раскладывает блок `block` с верхом `top` в области шириной `width`. Возвращает левый край блока
+/// от края текста, ширину его текста, верх первого ряда и раскладку.
 fn block_layout(
     (style, fonts): (&UiStyle, &Fonts),
     (editor, block): (&Editor, &DocBlock),
     (width, top): (usize, i32),
-    shift: f32,
+    scroll_left: f32,
 ) -> (f32, f32, f32, BlockLayout) {
     let ui = style.scale.ui;
     let height = editor.rows_of(block.head) * style.line();
-    let (indent, room, laid) = lay(editor, block, width, (style.scale, fonts));
-    let spare = (height as f32 - laid.height(ui)).max(0.0) / 2.0;
-    let origin = top as f32 + spare + (MARGIN + INSET + TOP_PAD) * ui;
+    let (indent, text_width, layout) = lay_out_block(editor, block, width, (style.scale, fonts));
+    let top_gap = (height as f32 - layout.height(ui)).max(0.0) / 2.0;
+    let text_top = top as f32 + top_gap + (MARGIN + INSET + TOP_PAD) * ui;
 
-    (indent - shift, room, origin, laid)
+    (indent - scroll_left, text_width, text_top, layout)
 }
 
-/// Ссылки оформленного блока `block` с верхом `top` в области `within`: место текста ссылки в
-/// области и адрес.
+/// Ссылки оформленного блока `block` с верхом `top` в области `area`: место текста ссылки в области
+/// и адрес.
 pub fn links(
     (style, fonts): (&UiStyle, &Fonts),
     (editor, block): (&Editor, &DocBlock),
-    (within, top): (PixelRect, i32),
-    (gutter, shift): (f32, f32),
+    (area, top): (PixelRect, i32),
+    (gutter, scroll_left): (f32, f32),
 ) -> Vec<(Rect, String)> {
-    let (left, _, origin, laid) =
-        block_layout((style, fonts), (editor, block), (within.width, top), shift);
-    let x = gutter as usize as f32 + left + LEFT * style.scale.ui;
-    let mut found = Vec::new();
-    for (from, tall, pieces) in &laid.rows {
-        for piece in pieces {
-            let RunStyle::Link(url) = &piece.style else {
+    let (left, _, text_top, layout) = block_layout(
+        (style, fonts),
+        (editor, block),
+        (area.width, top),
+        scroll_left,
+    );
+    let text_left = gutter as usize as f32 + left + LEFT * style.scale.ui;
+    let mut links = Vec::new();
+    for (row_top, height, runs) in &layout.rows {
+        for run in runs {
+            let RunStyle::Link(url) = &run.style else {
                 continue;
             };
             let rect = Rect {
-                left: x + piece.x,
-                top: (origin + from) as i32,
-                width: fonts.width(piece.face, piece.text.trim_end(), style.scale),
-                height: *tall,
+                left: text_left + run.x,
+                top: (text_top + row_top) as i32,
+                width: fonts.width(run.face, run.text.trim_end(), style.scale),
+                height: *height,
             };
-            found.push((rect, url.clone()));
+            links.push((rect, url.clone()));
         }
     }
 
-    found
+    links
 }
 
-/// Оформленный блок `block` поверх своих рядов с верхом `top` в области `rect`: фон, линия слева
-/// цветом комментария, текст посередине рядов.
+/// Рисует оформленный блок `block` поверх его рядов с верхом `top` в области `rect`: фон, линию
+/// слева цветом комментария и текст посередине рядов.
 pub fn paint(
     out: &mut DrawList,
     (style, fonts): (&UiStyle, &Fonts),
     (editor, block): (&Editor, &DocBlock),
     (rect, top): (PixelRect, i32),
-    (gutter, shift): (f32, f32),
+    (gutter, scroll_left): (f32, f32),
     hovered: bool,
 ) {
     let (theme, ui, line) = (&style.theme, style.scale.ui, style.line());
     let comment = theme.syntax[HighlightKind::Comment.index()];
-    let ink = InfoColors {
+    let colors = InfoColors {
         plain: comment,
         strong: comment,
         fill: theme.active,
     };
     let height = editor.rows_of(block.head) * line;
-    let below = top + line as i32;
-    out.fill((0.0, gutter), below, height - line, theme.background);
-    let (left, room, origin, laid) =
-        block_layout((style, fonts), (editor, block), (rect.width, top), shift);
-    let sheet = PixelRect {
+    let second_row = top + line as i32;
+    out.fill((0.0, gutter), second_row, height - line, theme.background);
+    let (left, text_width, text_top, layout) = block_layout(
+        (style, fonts),
+        (editor, block),
+        (rect.width, top),
+        scroll_left,
+    );
+    let text_area = PixelRect {
         left: gutter as usize,
         top: 0,
         ..rect
     };
-    out.part(sheet, |out| {
+    out.part(text_area, |out| {
         out.fill((0.0, rect.width as f32), top, height, theme.background);
         let margin = style.scale.size(MARGIN);
-        let (filled, tall) = (top + margin as i32, height.saturating_sub(2 * margin));
-        // Блок под указателем - на подложке.
+        let (block_top, block_height) = (top + margin as i32, height.saturating_sub(2 * margin));
+        // Блок под указателем подсвечен.
         if hovered {
-            let (arc, right) = (ARC * ui, left + room + (LEFT + RIGHT) * ui);
-            out.fill((left, right - arc), filled, tall, theme.hover);
-            out.round((right - 2.0 * arc, right), (filled, tall), arc, theme.hover);
+            let (radius, right) = (HOVER_RADIUS * ui, left + text_width + (LEFT + RIGHT) * ui);
+            out.fill((left, right - radius), block_top, block_height, theme.hover);
+            out.round(
+                (right - 2.0 * radius, right),
+                (block_top, block_height),
+                radius,
+                theme.hover,
+            );
         }
-        let guide = blend(theme.background, comment, GUIDE_SHARE);
-        out.fill((left, left + GUIDE * ui), filled, tall, guide);
-        let x = left + LEFT * ui;
-        let ring = style.scale.size(1.0);
-        for &(from, to) in &laid.boxes {
-            let (high, tall) = ((origin + from) as i32, (to - from) as usize);
-            let arc = BOX_ARC * ui;
-            out.round((x, x + room), (high, tall), arc, theme.hair);
-            let inner = (x + ring as f32, x + room - ring as f32);
-            let place = (high + ring as i32, tall.saturating_sub(2 * ring));
-            out.round(inner, place, arc - ring as f32, theme.inset);
+        let guide_color = blend(theme.background, comment, GUIDE_SHARE);
+        out.fill(
+            (left, left + GUIDE * ui),
+            block_top,
+            block_height,
+            guide_color,
+        );
+        let text_left = left + LEFT * ui;
+        let border = style.scale.size(1.0);
+        for &(start, end) in &layout.code_boxes {
+            let (box_top, box_height) = ((text_top + start) as i32, (end - start) as usize);
+            let radius = CODE_BOX_RADIUS * ui;
+            out.round(
+                (text_left, text_left + text_width),
+                (box_top, box_height),
+                radius,
+                theme.hair,
+            );
+            let inner_edges = (
+                text_left + border as f32,
+                text_left + text_width - border as f32,
+            );
+            let inner_vertical = (
+                box_top + border as i32,
+                box_height.saturating_sub(2 * border),
+            );
+            out.round(
+                inner_edges,
+                inner_vertical,
+                radius - border as f32,
+                theme.inset,
+            );
         }
-        for (from, tall, pieces) in &laid.rows {
-            let at = (x, (origin + from) as i32, *tall);
-            for it in pieces {
-                piece(out, (style, fonts), it, at, (RENDERED, ink));
+        for (row_top, row_height, runs) in &layout.rows {
+            let row = (text_left, (text_top + row_top) as i32, *row_height);
+            for run in runs {
+                paint_run(out, (style, fonts), run, row, (RENDERED, colors));
             }
         }
     });
 }
 
-/// Кусок описания от левого края строки `left` в ряду с верхом `row` и высотой `line`.
-pub(crate) fn piece(
+/// Рисует кусок описания в ряду с верхом `top` и высотой `height`, строка которого начинается от
+/// `left`.
+pub(crate) fn paint_run(
     out: &mut DrawList,
     (style, fonts): (&UiStyle, &Fonts),
-    piece: &TextRun,
-    (left, row, line): (f32, i32, usize),
-    (prose, ink): (InfoStyle, InfoColors),
+    run: &TextRun,
+    (left, top, height): (f32, i32, usize),
+    (info_style, colors): (InfoStyle, InfoColors),
 ) {
     let (theme, scale) = (&style.theme, style.scale);
-    let laid = fonts.lay(piece.face, piece.text.trim_end(), scale);
-    let (mut x, width) = (left + piece.x, laid.width());
-    let (color, font_style) = match &piece.style {
-        RunStyle::Plain => (ink.plain, ROMAN),
-        RunStyle::Strong => (ink.strong, ROMAN),
-        RunStyle::Italic => (ink.plain, ITALIC),
+    let text = fonts.lay(run.face, run.text.trim_end(), scale);
+    let (mut x, width) = (left + run.x, text.width());
+    let (color, font_style) = match &run.style {
+        RunStyle::Plain => (colors.plain, ROMAN),
+        RunStyle::Strong => (colors.strong, ROMAN),
+        RunStyle::Italic => (colors.plain, ITALIC),
         RunStyle::Code | RunStyle::Block => (theme.text, ROMAN),
         RunStyle::Link(_) => (theme.info, ROMAN),
     };
-    if piece.style == RunStyle::Code {
-        let (pad, hair) = (prose.pad * scale.ui, scale.size(1.0));
-        let place = (row + hair as i32, line.saturating_sub(2 * hair));
-        out.round((x, x + width + 2.0 * pad), place, 3.0 * scale.ui, ink.fill);
-        x += pad;
+    if run.style == RunStyle::Code {
+        let (padding, border) = (info_style.pad * scale.ui, scale.size(1.0));
+        let background_rows = (top + border as i32, height.saturating_sub(2 * border));
+        out.round(
+            (x, x + width + 2.0 * padding),
+            background_rows,
+            3.0 * scale.ui,
+            colors.fill,
+        );
+        x += padding;
     }
     out.push(Item::Text {
-        line: laid,
-        at: (x, scale.centered(piece.face, row, line)),
+        line: text,
+        at: (x, scale.centered(run.face, top, height)),
         color,
         font_style,
         tint: None,
     });
-    if let RunStyle::Link(_) = &piece.style {
-        let under = row + line as i32 - scale.size(2.0) as i32;
-        out.fill((x, x + width), under, scale.size(1.0), theme.info);
+    if let RunStyle::Link(_) = &run.style {
+        let underline_top = top + height as i32 - scale.size(2.0) as i32;
+        out.fill((x, x + width), underline_top, scale.size(1.0), theme.info);
     }
 }
 
-/// Докблок файла: первая и последняя строка и его разметка Markdown.
+/// Докблок файла: первая и последняя строка и его текст в разметке Markdown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocBlock {
     pub head: usize,
@@ -195,29 +244,28 @@ pub struct DocBlock {
     pub text: String,
 }
 
-/// Блок при масштабе 1 по "Rendered view" IntelliJ IDEA (`DocRenderer`): поле снаружи и
-/// внутри сверху и снизу, текст от линии слева и до края справа, толщина линии, скругление
-/// подложки под указателем справа.
+/// Размеры блока при масштабе 1 взяты из "Rendered view" IntelliJ IDEA (`DocRenderer`): поле
+/// снаружи, поле внутри сверху и снизу, отступ текста от линии слева и от края справа, толщина
+/// линии, скругление подложки под указателем справа.
 pub(crate) const MARGIN: f32 = 4.0;
 pub(crate) const INSET: f32 = 2.0;
 pub(crate) const LEFT: f32 = 14.0;
 pub(crate) const RIGHT: f32 = 12.0;
 pub(crate) const GUIDE: f32 = 2.0;
-pub(crate) const ARC: f32 = 5.0;
-/// Ширина блока от начала текста: ширина области текста в этих пределах
-/// (`DocRendererAppearanceSettings`).
-pub const WIDTH: (f32, f32) = (350.0, 680.0);
+pub(crate) const HOVER_RADIUS: f32 = 5.0;
+/// Наименьшая и наибольшая ширина блока от начала текста, см. `DocRendererAppearanceSettings`.
+pub const BLOCK_WIDTHS: (f32, f32) = (350.0, 680.0);
 /// Наименьшая ширина текста блока.
-const NARROW: f32 = 160.0;
-/// Разметка блока (CSS `DocRenderer` и `JBHtmlPane`): до первого абзаца (`body` 2 и абзац 4),
-/// после последнего, между абзацами, между пунктами списка; поле блока кода сверху и снизу и
-/// его скругление.
+const MIN_TEXT_WIDTH: f32 = 160.0;
+/// Отступы разметки (CSS `DocRenderer` и `JBHtmlPane`): до первого абзаца (`body` 2 и абзац 4),
+/// после последнего, между абзацами, между пунктами списка, поле блока кода сверху и снизу и его
+/// скругление.
 pub(crate) const TOP_PAD: f32 = 6.0;
 const BOTTOM_PAD: f32 = 4.0;
-const PARAGRAPH: f32 = 8.0;
-const ITEM: f32 = 6.0;
-const BOX: f32 = 10.0;
-pub(crate) const BOX_ARC: f32 = 10.0;
+const PARAGRAPH_GAP: f32 = 8.0;
+const ITEM_GAP: f32 = 6.0;
+const CODE_BOX_PAD: f32 = 10.0;
+pub(crate) const CODE_BOX_RADIUS: f32 = 10.0;
 /// Доля цвета комментария в линии слева: `DOC_COMMENT_GUIDE` к `DOC_COMMENT` схемы Dark.
 pub(crate) const GUIDE_SHARE: u32 = 0x66;
 /// Начертания и отступы текста блока: `ul` 10, `ol` 20, код в строке `padding: 1px 4px`,
@@ -233,33 +281,33 @@ pub(crate) const RENDERED: InfoStyle = InfoStyle {
     cell: 5.0,
 };
 
-/// Разложенный блок: строки (верх от начала текста, высота, куски), блоки кода (верх и низ)
-/// и высота текста.
+/// Разложенный блок: строки (верх от начала текста, высота, куски), блоки кода (верх и низ) и
+/// высота текста.
 pub(crate) struct BlockLayout {
     pub(crate) rows: Vec<(f32, usize, Vec<TextRun>)>,
-    pub(crate) boxes: Vec<(f32, f32)>,
+    pub(crate) code_boxes: Vec<(f32, f32)>,
     height: f32,
 }
 
-/// Зазор перед блоком разметки `kind` со строками `lines` после блока `prev` при масштабе 1.
-/// Продолжение секции тегов (строка таблицы без названия) - вплотную.
-fn gap(prev: &BlockKind, kind: &BlockKind, lines: &[Vec<TextRun>]) -> f32 {
-    match (prev, kind) {
-        (BlockKind::Item(..), BlockKind::Item(..)) => ITEM,
+/// Зазор при масштабе 1 между блоком разметки `previous` и следующим за ним `kind` со строками
+/// `lines`. Продолжение секции тегов - строка таблицы без названия - идёт вплотную.
+fn gap(previous: &BlockKind, kind: &BlockKind, lines: &[Vec<TextRun>]) -> f32 {
+    match (previous, kind) {
+        (BlockKind::Item(..), BlockKind::Item(..)) => ITEM_GAP,
         (BlockKind::Row(_), BlockKind::Row(_))
             if lines
                 .first()
-                .is_some_and(|line| line.iter().all(|piece| piece.x > 0.0)) =>
+                .is_some_and(|line| line.iter().all(|run| run.x > 0.0)) =>
         {
             0.0
         }
-        _ => PARAGRAPH,
+        _ => PARAGRAPH_GAP,
     }
 }
 
 /// Отступ строки `head` от начала текста в пикселях и ширина текста блока в области шириной
-/// `width` при ширине символа `cell`.
-pub(crate) fn span(
+/// `width`, если символ кода шириной `cell`.
+pub(crate) fn indent_and_width(
     editor: &Editor,
     head: usize,
     width: usize,
@@ -269,53 +317,53 @@ pub(crate) fn span(
     let line = editor
         .buffer()
         .line(head, 0..editor.buffer().line_len(head));
-    let lead = &line[..line.len() - line.trim_start().len()];
-    let (_, cells) = column_at_cell([lead].into_iter(), usize::MAX);
+    let indentation = &line[..line.len() - line.trim_start().len()];
+    let (_, cells) = column_at_cell([indentation].into_iter(), usize::MAX);
     let indent = cells as f32 * cell;
-    let area = (width as f32 - gutter).clamp(WIDTH.0 * scale, WIDTH.1 * scale);
-    let room = area - indent - (LEFT + RIGHT) * scale;
+    let block_width = (width as f32 - gutter).clamp(BLOCK_WIDTHS.0 * scale, BLOCK_WIDTHS.1 * scale);
+    let text_width = block_width - indent - (LEFT + RIGHT) * scale;
 
-    (indent, room.max(NARROW * scale))
+    (indent, text_width.max(MIN_TEXT_WIDTH * scale))
 }
 
 impl BlockLayout {
-    /// Строки блока `block` с их верхом и блоки кода при ширине текста `room`; `text` и `code` -
+    /// Раскладывает блок `block` при ширине текста `text_width`. `text_height` и `code_height` -
     /// высота строки текста и кода.
     pub(crate) fn new(
         setter: &mut TextSetter,
         block: &DocBlock,
-        room: f32,
-        (text, code): (usize, usize),
+        text_width: f32,
+        (text_height, code_height): (usize, usize),
         scale: f32,
     ) -> Self {
-        let mut laid = BlockLayout {
+        let mut layout = BlockLayout {
             rows: Vec::new(),
-            boxes: Vec::new(),
+            code_boxes: Vec::new(),
             height: 0.0,
         };
-        let mut prev: Option<BlockKind> = None;
-        for (kind, lines) in setter.lay_blocks(&block.text, room, scale, RENDERED) {
-            if let Some(prev) = &prev {
-                laid.height += gap(prev, &kind, &lines) * scale;
+        let mut previous: Option<BlockKind> = None;
+        for (kind, lines) in setter.lay_blocks(&block.text, text_width, scale, RENDERED) {
+            if let Some(previous) = &previous {
+                layout.height += gap(previous, &kind, &lines) * scale;
             }
-            let boxed = kind == BlockKind::Code;
-            let top = laid.height;
-            if boxed {
-                laid.height += BOX * scale;
+            let is_code = kind == BlockKind::Code;
+            let top = layout.height;
+            if is_code {
+                layout.height += CODE_BOX_PAD * scale;
             }
-            for pieces in lines {
-                let tall = if boxed { code } else { text };
-                laid.rows.push((laid.height, tall, pieces));
-                laid.height += tall as f32;
+            for runs in lines {
+                let row_height = if is_code { code_height } else { text_height };
+                layout.rows.push((layout.height, row_height, runs));
+                layout.height += row_height as f32;
             }
-            if boxed {
-                laid.height += BOX * scale;
-                laid.boxes.push((top, laid.height));
+            if is_code {
+                layout.height += CODE_BOX_PAD * scale;
+                layout.code_boxes.push((top, layout.height));
             }
-            prev = Some(kind);
+            previous = Some(kind);
         }
 
-        laid
+        layout
     }
 
     /// Высота блока с полями в пикселях.
@@ -323,8 +371,8 @@ impl BlockLayout {
         self.height + (2.0 * (MARGIN + INSET) + TOP_PAD + BOTTOM_PAD) * scale
     }
 
-    /// Сколько рядов высотой `line` занимает блок: не меньше двух, чтобы его было видно отдельным
-    /// от строк кода.
+    /// Сколько рядов высотой `line` занимает блок. Не меньше двух, чтобы он выделялся среди строк
+    /// кода.
     pub(crate) fn lines(&self, line: usize, scale: f32) -> usize {
         (self.height(scale).ceil() as usize).div_ceil(line).max(2)
     }

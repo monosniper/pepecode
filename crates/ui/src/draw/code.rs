@@ -1,7 +1,6 @@
-//! Текст редактора: колонки, отступы и подписи строки кода, видимые строки и геометрия попадания
-//! указателя в текст и в значки; раскладка строки с фоном и подчёркиваниями - `row`, колонка
-//! номеров с её значками - `gutter`, подсказки в коде - `inlay`, оформление текста -
-//! `decorations`.
+//! Текст редактора: ширина колонок и отступов, видимые строки, место курсора и символа в строке.
+//! Строку с фоном и подчёркиваниями раскладывает `row`, колонку номеров со значками - `gutter`,
+//! подсказки в коде - `inlay`, а оформление текста описывает `decorations`.
 
 pub(crate) mod decorations;
 pub(crate) mod gutter;
@@ -23,38 +22,38 @@ pub const CARET_WIDTH: f32 = 2.0;
 
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
-/// Меньше стольких символов места - подпись строки не рисуется.
+/// Если места меньше, чем на столько символов, подпись строки не рисуется.
 pub const NOTE_MIN: f32 = 12.0;
 
-/// Ячейка строки, в которой стоит курсор.
+/// Ячейка строки, в которой стоит курсор, вместе с подсказками перед ним.
 pub fn caret_column(editor: &Editor) -> f64 {
     let position = editor.caret_position();
 
     (editor.cell_column(position) + inlay::cells_before(editor, position)) as f64
 }
 
-/// Первая видимая строка списка с дробным верхом `top` (в строках высотой `line` пикселей) и
-/// её часть в пикселях, ушедшая за верхний край.
+/// Первая видимая строка списка, верх которого - `top` (в строках высотой `line` пикселей, возможно
+/// дробный), и сколько её пикселей скрыто за верхним краем.
 pub fn rows_from(top: f64, line: usize) -> (usize, usize) {
     let offset = (top * line as f64).round() as usize;
 
     (offset / line, offset % line)
 }
 
-/// Свёрнутое с первой строкой `line`: первая и последняя строки.
+/// Первая и последняя строка свёртки, которая начинается со строки `line`.
 pub fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
     let folds = editor.folds();
-    let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
+    let index = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
 
-    Some((folds[at].head, folds[at].last))
+    Some((folds[index].head, folds[index].last))
 }
 
-/// Первый символ графемы, в которой стоит символ `column`: у символов внутри графемы граница
-/// та же, что у её первого.
-pub fn grapheme_start(stops: &[f32], column: usize) -> usize {
-    let at = stops.get(column).copied().unwrap_or(f32::INFINITY);
+/// Первый символ графемы, в которой стоит символ `column`. У всех символов графемы левый край один
+/// и тот же.
+pub fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
+    let left = char_edges.get(column).copied().unwrap_or(f32::INFINITY);
 
-    stops[..column.min(stops.len())].partition_point(|&stop| stop < at)
+    char_edges[..column.min(char_edges.len())].partition_point(|&edge| edge < left)
 }
 
 #[cfg(test)]
@@ -68,11 +67,11 @@ pub(crate) mod tests {
 
         assert_eq!(column_at_cell(chars(), 0), (0, 0));
         assert_eq!(column_at_cell(chars(), 2), (2, 2));
-        // Ячейки 2-3 занимает таб: ближайший символ не левее третьей начинается в четвёртой.
+        // Ячейки 2-3 занимает таб, поэтому первый символ не левее ячейки 3 начинается в ячейке 4.
         assert_eq!(column_at_cell(chars(), 3), (3, 4));
         assert_eq!(column_at_cell(chars(), 8), (6, 8));
         assert_eq!(column_at_cell(chars(), 12), (7, 12));
-        // За концом строки: число символов и ячейка за последним.
+        // За концом строки - число символов и ячейка за последним.
         assert_eq!(column_at_cell(chars(), 99), (8, 13));
         // Куски без табов проходятся целиком и останавливаются на искомой ячейке.
         let chunks = || ["abc", "d\te", "fgh"].into_iter();

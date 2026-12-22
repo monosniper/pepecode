@@ -1,60 +1,63 @@
-//! Окошко поиска файла по имени: строка запроса и список.
+//! Окошко поиска файла по имени: поле запроса и список найденных файлов.
 
 use super::{
     super::{FindSpot, LIST_FOOTER_HEIGHT, Painter, RowBackground, Surface, visible_rows},
-    FinderSpot, ListArea, draw_footer, mark,
+    FinderSpot, ListArea, draw_footer, row_state,
 };
 use crate::{
     draw::{
         Face, FieldLayout, FloatingShape, Icon, PixelRect, Rect,
         parts::finder::{
-            FILES_TOP, FILES_WIDTH, FileFinderView, FoundFileRow, LIST_PAD, NAME_ROW, QUERY,
-            ROW_GAP, TALL, files_rows,
+            FILE_ROW, FILES_TOP, FILES_WIDTH, FileFinderView, FoundFileRow, LIST_PAD, NAME_ROW,
+            QUERY, ROW_GAP, files_rows,
         },
     },
     keys::KeyAction,
     text::{UiText, t},
 };
 
-/// Окошко поиска файла; места - от угла области редактора.
+/// Раскладка окошка поиска файла. Места отсчитываются от угла области редактора.
 pub struct FileFinderLayout {
     pub rect: Rect,
     field: (f32, f32),
     pub list: ListArea,
-    wide: usize,
+    area_width: usize,
 }
 
 impl FileFinderLayout {
-    /// Посреди области `within`, в списке `count` строк.
-    pub fn new(painter: &Painter, within: PixelRect, count: usize) -> Self {
+    /// Раскладывает окошко посередине области `area`; в списке `count` строк.
+    pub fn new(painter: &Painter, area: PixelRect, count: usize) -> Self {
         let scale = painter.style.scale;
-        let pitch = scale.size(TALL + ROW_GAP);
+        let row_pitch = scale.size(FILE_ROW + ROW_GAP);
         let top = scale.size(FILES_TOP);
-        let query = scale.size(NAME_ROW) + scale.size(QUERY);
-        let shown = files_rows(scale.ui, within.height, count);
-        let room = within.width.saturating_sub(2 * top) as f32;
-        let width = painter.scaled(FILES_WIDTH).min(room);
-        let pad = scale.size(LIST_PAD);
+        let header_height = scale.size(NAME_ROW) + scale.size(QUERY);
+        let visible_count = files_rows(scale.ui, area.height, count);
+        let max_width = area.width.saturating_sub(2 * top) as f32;
+        let width = painter.scaled(FILES_WIDTH).min(max_width);
+        let padding = scale.size(LIST_PAD);
         let rect = Rect {
-            left: ((within.width as f32 - width) / 2.0).max(0.0),
+            left: ((area.width as f32 - width) / 2.0).max(0.0),
             top: top as i32,
             width,
-            height: query + 2 * pad + shown * pitch + scale.size(LIST_FOOTER_HEIGHT),
+            height: header_height
+                + 2 * padding
+                + visible_count * row_pitch
+                + scale.size(LIST_FOOTER_HEIGHT),
         };
-        let field = rect.left + painter.scaled(40.0);
+        let field_left = rect.left + painter.scaled(40.0);
 
         FileFinderLayout {
             rect,
             field: (
-                field,
-                (rect.right() - painter.scaled(16.0) - field).max(0.0),
+                field_left,
+                (rect.right() - painter.scaled(16.0) - field_left).max(0.0),
             ),
             list: ListArea {
-                top: rect.top + (query + pad) as i32,
-                row: pitch,
-                height: shown * pitch,
+                top: rect.top + (header_height + padding) as i32,
+                row: row_pitch,
+                height: visible_count * row_pitch,
             },
-            wide: within.width,
+            area_width: area.width,
         }
     }
 
@@ -73,7 +76,7 @@ impl FileFinderLayout {
         }
     }
 
-    /// Часть под точкой; верх списка из `count` строк - `top`.
+    /// Что под точкой. `top` - верх списка из `count` строк.
     pub fn under(
         &self,
         painter: &Painter,
@@ -94,40 +97,51 @@ impl FileFinderLayout {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let rect = self.rect;
         painter.float(rect, FloatingShape::Dialog);
-        let pad = painter.scaled(6.0);
-        let (top, row) = (rect.top + pad as i32, scale.size(NAME_ROW) - pad as usize);
-        let x = rect.left + pad + painter.scaled(8.0);
-        let at = (x, scale.centered(Face::Label, top, row));
-        let wrote = painter.write(Face::Label, t(UiText::FindFile), at, theme.text);
+        let padding = painter.scaled(6.0);
+        let (top, title_height) = (
+            rect.top + padding as i32,
+            scale.size(NAME_ROW) - padding as usize,
+        );
+        let title_left = rect.left + padding + painter.scaled(8.0);
+        let title_place = (title_left, scale.centered(Face::Label, top, title_height));
+        let title_width = painter.write(Face::Label, t(UiText::FindFile), title_place, theme.text);
         painter.kbd(
             KeyAction::FindFile,
-            (x + wrote + painter.scaled(10.0), top, row),
+            (
+                title_left + title_width + painter.scaled(10.0),
+                top,
+                title_height,
+            ),
             None,
         );
         painter.query_bar(self.field(painter), (Icon::Search, ""), view.input);
-        let sides = (
+        let row_edges = (
             rect.left + painter.scaled(4.0),
             rect.right() - painter.scaled(4.0),
         );
-        self.list.part(painter, self.wide, |painter| {
+        self.list.part(painter, self.area_width, |painter| {
             if view.count == 0 {
                 let edges = (rect.left, rect.right());
-                painter.list_empty((edges, 0, scale.size(TALL)), view.empty);
+                painter.list_empty((edges, 0, scale.size(FILE_ROW)), view.empty);
             }
-            let ListArea { row, height, .. } = self.list;
-            for (index, y) in visible_rows(view.top, row, height, view.count) {
-                let style = RowBackground {
+            let ListArea {
+                row: row_height,
+                height,
+                ..
+            } = self.list;
+            for (index, row_top) in visible_rows(view.top, row_height, height, view.count) {
+                let background = RowBackground {
                     rect: Rect {
-                        left: sides.0,
-                        top: y,
-                        width: sides.1 - sides.0,
-                        height: scale.size(TALL),
+                        left: row_edges.0,
+                        top: row_top,
+                        width: row_edges.1 - row_edges.0,
+                        height: scale.size(FILE_ROW),
                     },
-                    mark: mark(index == view.selected),
+                    mark: row_state(index == view.selected),
                     hovered: hovered == Some(FinderSpot::Line(index)),
                     surface: Surface::Raised,
                 };
-                painter.file_row(style, &(view.row_at)(index));
+                painter.file_row(background, &(view.row_at)(index));
             }
         });
         let height = scale.size(LIST_FOOTER_HEIGHT);
@@ -145,36 +159,43 @@ impl FileFinderLayout {
 }
 
 impl Painter<'_> {
-    /// Строка файла: значок, имя с набранным, место перехода, каталог.
-    fn file_row(&mut self, style: RowBackground, row: &FoundFileRow) {
+    /// Рисует строку файла: значок, имя с подчёркнутыми набранными символами, место перехода и
+    /// каталог.
+    fn file_row(&mut self, background: RowBackground, row: &FoundFileRow) {
         let scale = self.style.scale;
         let text = self.style.theme.text;
-        let Rect { top, height, .. } = style.rect;
-        let faint = self.row(style).faint;
+        let Rect { top, height, .. } = background.rect;
+        let faint = self.row(background).faint;
         let (icon, color) = self.file_icon(row.name, faint);
-        let x = self.row_icon(
+        let name_left = self.row_icon(
             icon,
-            (style.rect.left + self.scaled(8.0), top, height),
+            (background.rect.left + self.scaled(8.0), top, height),
             color,
         );
-        let edge = style.rect.right() - self.scaled(8.0);
-        let y = scale.centered(Face::Plain, top, height);
-        let name = self.fonts.fit(Face::Plain, row.name, edge - x, scale);
-        self.out.text(&name, (x, y), text);
-        self.underline(Face::Plain, (name.text(), row.letters), (x, y));
-        let mut from = x + name.width();
-        if let Some(place) = row.position {
-            let at = match place.column {
-                0 => format!(":{}", place.line + 1),
-                column => format!(":{}:{}", place.line + 1, column + 1),
+        let right = background.rect.right() - self.scaled(8.0);
+        let name_top = scale.centered(Face::Plain, top, height);
+        let name = self
+            .fonts
+            .fit(Face::Plain, row.name, right - name_left, scale);
+        self.out.text(&name, (name_left, name_top), text);
+        self.underline(
+            Face::Plain,
+            (name.text(), row.letters),
+            (name_left, name_top),
+        );
+        let mut next_left = name_left + name.width();
+        if let Some(position) = row.position {
+            let position_label = match position.column {
+                0 => format!(":{}", position.line + 1),
+                column => format!(":{}:{}", position.line + 1, column + 1),
             };
-            from += self.write(Face::Plain, &at, (from, y), faint);
+            next_left += self.write(Face::Plain, &position_label, (next_left, name_top), faint);
         }
-        let from = from + self.scaled(8.0);
+        let next_left = next_left + self.scaled(8.0);
         let dir = self
             .fonts
-            .fit_start(Face::Small, row.dir, edge - from, scale);
-        let at = (from, scale.centered(Face::Small, top, height));
-        self.out.text(&dir, at, faint);
+            .fit_start(Face::Small, row.dir, right - next_left, scale);
+        let dir_place = (next_left, scale.centered(Face::Small, top, height));
+        self.out.text(&dir, dir_place, faint);
     }
 }

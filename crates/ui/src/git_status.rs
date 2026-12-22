@@ -1,5 +1,5 @@
-//! Состояния файлов в git для окраски имён: состояние пути (своё или папки, которую git
-//! назвал целиком) и есть ли изменения внутри папки.
+//! Состояния файлов в git, по которым окрашиваются имена. Состояние пути - своё или папки, которую
+//! git назвал целиком. Для папки известно и то, есть ли изменения внутри.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -27,18 +27,21 @@ pub struct GitStatuses {
 }
 
 impl GitStatuses {
-    /// Состояния `entries`; папки с изменениями помечаются до корня проекта `root`, без него.
+    /// Собирает состояния `entries`. Папки, внутри которых есть изменения, помечаются вплоть до
+    /// корня проекта `root`, но не он сам.
     pub fn new(root: &Path, entries: impl IntoIterator<Item = (PathBuf, GitStatus)>) -> Self {
         let paths: HashMap<PathBuf, GitStatus> = entries.into_iter().collect();
-        let changed = (paths.iter()).filter(|(_, status)| **status != GitStatus::Ignored);
-        let above = |path: &PathBuf| {
+        let changed_paths = (paths.iter()).filter(|(_, status)| **status != GitStatus::Ignored);
+        let dirs_above = |path: &PathBuf| {
             let dirs = path.ancestors().skip(1);
 
             dirs.take_while(|dir| *dir != root && dir.starts_with(root))
                 .map(Path::to_owned)
                 .collect::<Vec<_>>()
         };
-        let changed_dirs = changed.flat_map(|(path, _)| above(path)).collect();
+        let changed_dirs = changed_paths
+            .flat_map(|(path, _)| dirs_above(path))
+            .collect();
 
         Self {
             paths,
@@ -46,21 +49,22 @@ impl GitStatuses {
         }
     }
 
-    /// Состояние пути `path`: своё, а внутри не отслеживаемой или игнорируемой папки - её.
+    /// Состояние пути `path`: своё, а если его нет, но путь лежит в неотслеживаемой или
+    /// игнорируемой папке, - её состояние.
     pub fn of(&self, path: &Path) -> Option<GitStatus> {
         if let Some(status) = self.paths.get(path) {
             return Some(*status);
         }
-        let whole = |dir| match self.paths.get(dir) {
+        let dir_status = |dir| match self.paths.get(dir) {
             Some(GitStatus::Untracked) => Some(GitStatus::Untracked),
             Some(GitStatus::Ignored) => Some(GitStatus::Ignored),
             _ => None,
         };
 
-        path.ancestors().skip(1).find_map(whole)
+        path.ancestors().skip(1).find_map(dir_status)
     }
 
-    /// Внутри папки `dir` есть изменённые, добавленные или не отслеживаемые файлы.
+    /// Есть ли внутри папки `dir` изменённые, добавленные или неотслеживаемые файлы.
     pub fn changed_inside(&self, dir: &Path) -> bool {
         self.changed_dirs.contains(dir)
     }

@@ -7,8 +7,8 @@
 
 # text_view.3a.02 кэш строк не различает масштаб
 @ ../../ui/src/draw/fonts.rs
--        let kind = (face, scale.ui.to_bits(), scale.code.to_bits());
-+        let kind = (face, 0, 0);
+-        let style = (face, scale.ui.to_bits(), scale.code.to_bits());
++        let style = (face, 0, 0);
 
 # text_view.3a.03 обрезка области не действует
 @ ../../ui/src/draw/raster.rs

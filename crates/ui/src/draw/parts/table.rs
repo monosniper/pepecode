@@ -1,5 +1,5 @@
-//! Предпросмотр CSV справа от текста: отдельная панель с таблицей - колонка номеров, волосяная
-//! сетка, первая строка - закреплённая шапка; прокрутка идёт за текстом.
+//! Предпросмотр CSV справа от текста: таблица с колонкой номеров, волосяной сеткой и закреплённой
+//! шапкой из первой строки. Прокручивается вместе с текстом.
 
 use super::Painter;
 use crate::{
@@ -8,200 +8,231 @@ use crate::{
     table::{NARROW, TableColumns, cells},
 };
 
-/// Текст под таблицей: строки, ряды экрана, курсор и прокрутка.
+/// Текст, который показан таблицей: его строки, ряды экрана, курсор и прокрутка.
 pub struct TableText<'a> {
     pub shape: &'a TableColumns,
-    /// Строк в тексте.
+    /// Число строк в тексте.
     pub lines: usize,
     /// Текст строки.
     pub line: &'a dyn Fn(usize) -> String,
-    /// Рядов в тексте.
+    /// Число рядов в тексте.
     pub rows: usize,
-    /// Строка, которая начинается в ряду; продолжение перенесённой строки - `None`.
+    /// Какая строка начинается в ряду; `None` - ряд продолжает перенесённую строку.
     pub first: &'a dyn Fn(usize) -> Option<usize>,
     /// Строка и символ курсора.
     pub position: (usize, usize),
-    /// Верх текста в рядах.
+    /// До какого ряда прокручен текст.
     pub top: f64,
 }
 
 impl Painter<'_> {
-    /// Панель таблицы в месте `room` на фоне окна: ряд `n` таблицы - ряд текста `n`; шапка сверху
-    /// поверх; слева колонка номеров строк на `inset`, строка курсора выделена, таблица сдвинута
-    /// вбок так, чтобы колонка курсора была видна.
+    /// Рисует панель таблицы размера `(width, height)` на фоне окна. Ряд `n` таблицы соответствует
+    /// ряду текста `n`. Поверх стоит шапка, слева - колонка номеров строк на `inset`. Строка
+    /// курсора выделена, а таблица прокручена вбок так, чтобы была видна колонка курсора.
     pub fn table(&mut self, (width, height): (usize, usize), text: &TableText) {
         let theme = self.style.theme;
         let scale = self.style.scale.ui;
         self.out.fill((0.0, width as f32), 0, height, theme.chrome);
         let radius = PANE_RADIUS * scale;
-        let whole = (0.0, width as f32);
-        self.out.round(whole, (0, height), radius, theme.background);
-        // Таблица в волосяной рамке с полем `PANE_PAD` от края панели.
-        let (pad, hair) = (scaled(PANE_PAD, scale), scaled(1.0, scale));
-        let inner = (
-            width.saturating_sub(2 * (pad + hair)),
-            height.saturating_sub(2 * (pad + hair)),
-        );
-        let (left, top) = (pad + hair, pad + hair);
-        let edges = (left as f32, (left + inner.0) as f32);
-        let (l, r) = edges;
+        let panel_edges = (0.0, width as f32);
         self.out
-            .fill((l - 1.0, r + 1.0), top as i32 - 1, inner.1 + 2, theme.hair);
-        self.out.fill(edges, top as i32, inner.1, theme.background);
+            .round(panel_edges, (0, height), radius, theme.background);
+        // Таблица обведена волосяной линией и отстоит от края панели на `PANE_PAD`.
+        let (padding, border) = (scaled(PANE_PAD, scale), scaled(1.0, scale));
+        let table_size = (
+            width.saturating_sub(2 * (padding + border)),
+            height.saturating_sub(2 * (padding + border)),
+        );
+        let (left, top) = (padding + border, padding + border);
+        let edges = (left as f32, (left + table_size.0) as f32);
+        self.out.fill(
+            (edges.0 - 1.0, edges.1 + 1.0),
+            top as i32 - 1,
+            table_size.1 + 2,
+            theme.hair,
+        );
+        self.out
+            .fill(edges, top as i32, table_size.1, theme.background);
         let rect = PixelRect {
             left,
             top,
-            width: inner.0,
-            height: inner.1,
+            width: table_size.0,
+            height: table_size.1,
         };
-        self.part(rect, |painter| painter.table_rows(inner, text));
+        self.part(rect, |painter| painter.table_rows(table_size, text));
     }
 
     fn table_rows(&mut self, (width, height): (usize, usize), text: &TableText) {
         let theme = self.style.theme;
         let scale = self.style.scale.ui;
-        let (cell, line) = (self.width(Face::Mono, "0"), scaled(ROW, scale));
+        let (cell, row_height) = (self.width(Face::Mono, "0"), scaled(ROW, scale));
         let digits = text.lines.max(1).ilog10() as usize + 1;
-        let numbers = digits as f32 * cell + 2.0 * CELL_PAD * scale;
+        let numbers_width = digits as f32 * cell + 2.0 * CELL_PAD * scale;
         let TableColumns { separator, widths } = text.shape;
         let separator = *separator;
-        // Первая колонка слева - та, после которой колонка курсора помещается целиком.
-        let (position, column) = text.position;
-        let wanted = match position < text.lines {
-            true => column_of(&(text.line)(position), separator, column),
+        // Таблица начинается с первой колонки, при которой колонка курсора ещё помещается целиком.
+        let (caret_line, column) = text.position;
+        let caret_column = match caret_line < text.lines {
+            true => column_of(&(text.line)(caret_line), separator, column),
             false => 0,
         };
-        let pad = 2.0 * CELL_PAD * scale / cell;
-        let room = ((width as f32 - numbers) / cell) as usize;
-        let mut first = 0;
-        let span = |from: usize, to: usize, widths: &[usize]| {
+        let cell_padding = 2.0 * CELL_PAD * scale / cell;
+        let visible_cells = ((width as f32 - numbers_width) / cell) as usize;
+        let mut first_column = 0;
+        let columns_width = |from: usize, to: usize, widths: &[usize]| {
             widths[from..=to.min(widths.len().saturating_sub(1))]
                 .iter()
-                .map(|width| *width as f32 + pad)
+                .map(|width| *width as f32 + cell_padding)
                 .sum::<f32>() as usize
         };
-        while first < wanted && !widths.is_empty() && span(first, wanted, widths) > room {
-            first += 1;
+        while first_column < caret_column
+            && !widths.is_empty()
+            && columns_width(first_column, caret_column, widths) > visible_cells
+        {
+            first_column += 1;
         }
-        let offset = (text.top * line as f64).round() as i64;
-        let rows = height.div_ceil(line) + 1;
-        self.out.fill((0.0, numbers), 0, height, theme.inset);
-        // Видимые ряды, как у текста: свёрнутые строки пропущены.
-        let start = (text.top.floor() as usize).max(1);
-        for row in start..(start + rows).min(text.rows) {
-            let y = (row as i64 * line as i64 - offset) as i32;
-            if y <= 0 {
+        let offset = (text.top * row_height as f64).round() as i64;
+        let rows = height.div_ceil(row_height) + 1;
+        self.out.fill((0.0, numbers_width), 0, height, theme.inset);
+        // Ряды те же, что у текста: свёрнутые строки в них уже пропущены.
+        let first_row = (text.top.floor() as usize).max(1);
+        for row in first_row..(first_row + rows).min(text.rows) {
+            let row_top = (row as i64 * row_height as i64 - offset) as i32;
+            if row_top <= 0 {
                 continue;
             }
-            // Перенесённая строка - строкой таблицы в своём первом ряду.
+            // Перенесённая строка текста - одна строка таблицы, она стоит в своём первом ряду.
             let Some(index) = (text.first)(row) else {
                 continue;
             };
-            let shown = (text.line)(index);
-            let at = (text.shape, first, numbers);
-            self.table_row((width, cell), (&shown, index, y), at, position);
+            let line_text = (text.line)(index);
+            let columns = (text.shape, first_column, numbers_width);
+            self.table_row(
+                (width, cell),
+                (&line_text, index, row_top),
+                columns,
+                caret_line,
+            );
         }
-        // Шапка - первая строка файла, закреплена сверху.
+        // Шапка - это первая строка файла; она закреплена сверху.
         if text.lines > 0 {
             let header = (text.line)(0);
-            let at = (text.shape, first, numbers);
-            self.table_row((width, cell), (&header, 0, 0), at, usize::MAX);
+            let columns = (text.shape, first_column, numbers_width);
+            self.table_row((width, cell), (&header, 0, 0), columns, usize::MAX);
         }
-        let hair = scaled(1.0, scale);
-        self.out
-            .fill((numbers, numbers + hair as f32), 0, height, theme.hair);
+        let border = scaled(1.0, scale);
+        self.out.fill(
+            (numbers_width, numbers_width + border as f32),
+            0,
+            height,
+            theme.hair,
+        );
     }
 
-    /// Строка таблицы `index` с текстом `text` и верхом `y`, с колонки `first` правее колонки
-    /// номеров шириной `numbers`: строка `0` - шапка (`ui-label`, без номера), строка курсора
-    /// `position` - на `current` с чертой `accent` слева. Ячейки - `code-small`, числа вправо
-    /// и цветом чисел.
+    /// Рисует строку таблицы `index` с текстом `text` и верхом `row_top`. Колонки, начиная с
+    /// `first_column`, идут правее колонки номеров шириной `numbers_width`. Строка `0` - шапка
+    /// (`ui-label`, без номера). Строка курсора `caret_line` - на `current` с чертой `accent`
+    /// слева. Ячейки - `code-small`, числа прижаты вправо и другого цвета.
     fn table_row(
         &mut self,
         (width, cell): (usize, f32),
-        (text, index, y): (&str, usize, i32),
-        (shape, first, numbers): (&TableColumns, usize, f32),
-        position: usize,
+        (text, index, row_top): (&str, usize, i32),
+        (table_columns, first_column, numbers_width): (&TableColumns, usize, f32),
+        caret_line: usize,
     ) {
         let theme = self.style.theme;
         let scale = self.style.scale;
         let width = width as f32;
-        let line = scaled(ROW, scale.ui);
-        let hair = scaled(1.0, scale.ui);
-        let header = index == 0;
-        let pad = CELL_PAD * scale.ui;
+        let row_height = scaled(ROW, scale.ui);
+        let border = scaled(1.0, scale.ui);
+        let is_header = index == 0;
+        let padding = CELL_PAD * scale.ui;
         let fill = match () {
-            _ if header => Some(theme.background),
-            _ if index == position => Some(theme.current),
+            _ if is_header => Some(theme.background),
+            _ if index == caret_line => Some(theme.current),
             _ => None,
         };
         if let Some(fill) = fill {
-            self.out.fill((0.0, width), y, line, fill);
+            self.out.fill((0.0, width), row_top, row_height, fill);
         }
-        let (numbers_fill, number_color) = match index == position {
+        let (numbers_fill, number_color) = match index == caret_line {
             true => (theme.current, theme.accent),
             false => (theme.inset, theme.dim),
         };
-        self.out.fill((0.0, numbers), y, line, numbers_fill);
-        if index == position {
-            let bar = scaled(CARET_BAR, scale.ui) as f32;
-            self.out.fill((0.0, bar), y, line, theme.accent);
+        self.out
+            .fill((0.0, numbers_width), row_top, row_height, numbers_fill);
+        if index == caret_line {
+            let bar_width = scaled(CARET_BAR, scale.ui) as f32;
+            self.out
+                .fill((0.0, bar_width), row_top, row_height, theme.accent);
         }
-        if !header {
+        if !is_header {
             let number = index.to_string();
-            let wide = self.width(Face::Small, &number);
-            let at = (numbers - pad - wide, scale.centered(Face::Small, y, line));
+            let number_width = self.width(Face::Small, &number);
+            let at = (
+                numbers_width - padding - number_width,
+                scale.centered(Face::Small, row_top, row_height),
+            );
             self.write(Face::Small, &number, at, number_color);
         }
-        let below = y + line as i32 - hair as i32;
-        self.out.fill((numbers, width), below, hair, theme.hair);
-        let face = if header { Face::Label } else { Face::Mono };
-        let text_top = scale.centered(face, y, line);
-        let mut x = numbers + pad;
-        for (column, value) in cells(text, shape.separator).iter().enumerate().skip(first) {
-            if x >= width {
+        let border_top = row_top + row_height as i32 - border as i32;
+        self.out
+            .fill((numbers_width, width), border_top, border, theme.hair);
+        let face = if is_header { Face::Label } else { Face::Mono };
+        let text_top = scale.centered(face, row_top, row_height);
+        let mut cell_left = numbers_width + padding;
+        for (column, value) in cells(text, table_columns.separator)
+            .iter()
+            .enumerate()
+            .skip(first_column)
+        {
+            if cell_left >= width {
                 break;
             }
-            let size_of = shape.widths.get(column).copied().unwrap_or(NARROW);
-            let shown: String = match value.chars().count() > size_of {
-                true => value.chars().take(size_of - 1).chain(['…']).collect(),
+            let max_chars = table_columns.widths.get(column).copied().unwrap_or(NARROW);
+            let shown_text: String = match value.chars().count() > max_chars {
+                true => value.chars().take(max_chars - 1).chain(['…']).collect(),
                 false => value.clone(),
             };
-            let number = !header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
-            let at = match number {
-                true => x + size_of as f32 * cell - self.width(face, &shown),
-                false => x,
+            let is_number = !is_header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
+            let text_left = match is_number {
+                true => cell_left + max_chars as f32 * cell - self.width(face, &shown_text),
+                false => cell_left,
             };
-            let color = match (header, number) {
+            let color = match (is_header, is_number) {
                 (true, _) => theme.muted,
                 (_, true) => theme.syntax[HighlightKind::NUMBER.index()],
                 _ => theme.text,
             };
-            self.write(face, &shown, (at, text_top), color);
-            x += size_of as f32 * cell + 2.0 * pad;
-            let rule = x - pad;
-            self.out
-                .fill((rule, rule + hair as f32), y, line, theme.hair);
+            self.write(face, &shown_text, (text_left, text_top), color);
+            cell_left += max_chars as f32 * cell + 2.0 * padding;
+            let border_left = cell_left - padding;
+            self.out.fill(
+                (border_left, border_left + border as f32),
+                row_top,
+                row_height,
+                theme.hair,
+            );
         }
     }
 }
 
-/// Номер колонки, в которой стоит символ `column` строки.
+/// Номер колонки, к которой относится символ `column` строки.
 pub(crate) fn column_of(line: &str, separator: char, column: usize) -> usize {
-    let mut quoted = false;
+    let mut is_quoted = false;
     (line.chars().take(column))
-        .filter(|&sign| {
-            quoted ^= sign == '"';
-            !quoted && sign == separator
+        .filter(|&ch| {
+            is_quoted ^= ch == '"';
+            !is_quoted && ch == separator
         })
         .count()
 }
 
-/// Поля ячейки и колонки номеров строк по бокам, в пикселях при масштабе 1.
+/// Поля ячейки и колонки номеров по бокам, при масштабе 1.
 pub(crate) const CELL_PAD: f32 = 8.0;
-/// Черта строки курсора у левого края.
+/// Толщина черты у левого края строки курсора.
 pub(crate) const CARET_BAR: f32 = 2.0;
-/// Строка таблицы (`size-row`), скругление панели (`radius-xl`) и поле таблицы в ней.
+/// Высота строки таблицы (`size-row`), скругление панели (`radius-xl`) и поле вокруг таблицы.
 pub(crate) const ROW: f32 = 24.0;
 pub(crate) const PANE_RADIUS: f32 = 12.0;
 pub(crate) const PANE_PAD: f32 = 6.0;

@@ -5,8 +5,9 @@ mod builtin;
 use crate::syntax::{SCOPES, TEXT};
 use crate::text::{UiText, t};
 
-/// Стили подсветки поверх темы: имя в настройках и строки `вид = #rrggbb` (первая -
-/// `# Подпись`). Пустой - цвета самой темы. Стили из тем Helix сводит `tools/helix-styles.py`.
+/// Стили подсветки, которые можно выбрать отдельно от темы: имя в настройках и текст из строк `вид
+/// = #rrggbb`, первая строка которого - `# Подпись`. Пустой текст оставляет цвета самой темы. Стили
+/// из тем Helix собирает `tools/helix-styles.py`.
 pub const STYLES: [(&str, &str); 13] = [
     ("theme", ""),
     ("idea", include_str!("../../styles/idea.conf")),
@@ -32,7 +33,7 @@ pub const STYLES: [(&str, &str); 13] = [
     ),
 ];
 
-/// Подпись стиля - первая строка его текста; у пустого - `Text::StyleOfTheme`.
+/// Подпись стиля - первая строка его текста. У пустого стиля это `UiText::StyleOfTheme`.
 pub fn label(style: &str) -> &str {
     if style.is_empty() {
         return t(UiText::StyleOfTheme);
@@ -46,14 +47,14 @@ pub fn label(style: &str) -> &str {
         .trim()
 }
 
-/// Цвета видов подсветки из восьми цветов встроенной темы: вид берёт цвет своего базового
-/// класса, а без него - цвет текста.
-const fn spread(base: [u32; 8], text: u32) -> [u32; SCOPES.len()] {
+/// Цвета видов подсветки встроенной темы, у которой их только восемь: вид получает цвет своего
+/// базового класса, а если класса нет - цвет текста.
+const fn colors_from_classes(class_colors: [u32; 8], text: u32) -> [u32; SCOPES.len()] {
     let mut colors = [text; SCOPES.len()];
     let mut index = 0;
     while index < SCOPES.len() {
         if SCOPES[index].1 != TEXT {
-            colors[index] = base[SCOPES[index].1 as usize];
+            colors[index] = class_colors[SCOPES[index].1 as usize];
         }
         index += 1;
     }
@@ -61,18 +62,19 @@ const fn spread(base: [u32; 8], text: u32) -> [u32; SCOPES.len()] {
     colors
 }
 
-/// Значение каждого вида подсветки по правилам `вид = значение`: правило самого длинного
-/// совпадающего начала имени вида (`comment` - для `comment.line`), без правила - `default`.
-const fn table(rules: &[(&str, u32)], default: u32) -> [u32; SCOPES.len()] {
+/// Значение каждого вида подсветки по правилам `вид = значение`. К виду применяется правило с самым
+/// длинным именем, которым он начинается (к `comment.line` - правило `comment`). Если такого нет,
+/// берётся `default`.
+const fn values_by_rules(rules: &[(&str, u32)], default: u32) -> [u32; SCOPES.len()] {
     let mut values = [default; SCOPES.len()];
     let mut index = 0;
     while index < SCOPES.len() {
-        let mut longest = 0;
+        let mut longest_match = 0;
         let mut rule = 0;
         while rule < rules.len() {
             let name = rules[rule].0.as_bytes();
-            if name.len() > longest && covers(name, SCOPES[index].0.as_bytes()) {
-                (longest, values[index]) = (name.len(), rules[rule].1);
+            if name.len() > longest_match && is_scope_prefix(name, SCOPES[index].0.as_bytes()) {
+                (longest_match, values[index]) = (name.len(), rules[rule].1);
             }
             rule += 1;
         }
@@ -82,43 +84,44 @@ const fn table(rules: &[(&str, u32)], default: u32) -> [u32; SCOPES.len()] {
     values
 }
 
-/// Начинается ли вид `scope` именем `name` до точки или до конца.
-const fn covers(name: &[u8], scope: &[u8]) -> bool {
+/// Начинается ли имя вида `scope` с `name`, если считать до точки или до конца.
+const fn is_scope_prefix(name: &[u8], scope: &[u8]) -> bool {
     if name.len() > scope.len() {
         return false;
     }
-    let mut at = 0;
-    while at < name.len() {
-        if name[at] != scope[at] {
+    let mut index = 0;
+    while index < name.len() {
+        if name[index] != scope[index] {
             return false;
         }
-        at += 1;
+        index += 1;
     }
 
     name.len() == scope.len() || scope[name.len()] == b'.'
 }
 
-/// Цвет 0xRRGGBBAA поверх непрозрачного `base`: холст рисует только непрозрачным.
+/// Накладывает цвет 0xRRGGBBAA на непрозрачный `base`. Делается это заранее, потому что холст
+/// рисует только непрозрачными цветами.
 const fn blend_over(base: u32, color: u32) -> u32 {
     let alpha = color & 0xff;
     let mut mixed = 0;
     let mut shift = 0;
     while shift < 24 {
-        let under = (base >> shift) & 0xff;
+        let bottom = (base >> shift) & 0xff;
         let top = (color >> (shift + 8)) & 0xff;
-        mixed |= ((under * (255 - alpha) + top * alpha + 127) / 255) << shift;
+        mixed |= ((bottom * (255 - alpha) + top * alpha + 127) / 255) << shift;
         shift += 8;
     }
 
     mixed
 }
 
-/// Смесь непрозрачных цветов: `share` из 255 - доля `top`.
+/// Смешивает непрозрачные цвета; `share` - доля `top` из 255.
 const fn mix(base: u32, top: u32, share: u32) -> u32 {
     blend_over(base, (top << 8) | share)
 }
 
-/// Типы файлов со своим цветом значка, в порядке `Theme::files`.
+/// Типы файлов, у значков которых свой цвет. Порядок тот же, что в `Theme::files`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FileKind {
     Php,
@@ -135,7 +138,7 @@ pub(crate) enum FileKind {
     Shell,
 }
 
-/// Имена типов файлов в настройках: `color.file.<имя>`, в порядке `FileKind`.
+/// Имена типов файлов в настройках, `color.file.<имя>`. Порядок тот же, что в `FileKind`.
 const FILE_KINDS: [&str; 12] = [
     "php", "script", "json", "markdown", "style", "markup", "rust", "config", "sql", "image",
     "archive", "shell",
@@ -149,9 +152,9 @@ pub(crate) const BOLD: u8 = 2;
 /// Имена встроенных тем, какими их пишут в настройках.
 pub const NAMES: [&str; 5] = ["dark", "light", "midnight", "sand", "forest"];
 
-/// Цвета интерфейса в формате 0x00RRGGBB: всё, что отличает одну тему от другой. Имена - ключи
-/// `color.<имя>` в настройках. Полупрозрачные токены дизайн-системы смешаны заранее: с фоном
-/// панели, а `shown` и `picked` - с фоном окна, на котором лежит дерево.
+/// Цвета интерфейса в формате 0x00RRGGBB: всё, чем одна тема отличается от другой. Имена полей -
+/// это ключи `color.<имя>` в настройках. Полупрозрачные токены дизайн-системы смешаны с фоном
+/// заранее: `shown` и `picked` - с фоном окна, на котором лежит дерево, остальные - с фоном панели.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// Фон текста и панелей (`bg-island`).
@@ -170,7 +173,7 @@ pub struct Theme {
     pub disabled: u32,
     /// Разделители (`line-hair`).
     pub hair: u32,
-    /// Кольцо окошек (`line-strong`).
+    /// Обводка окошек (`line-strong`).
     pub strong: u32,
     /// Рамка полей и кнопок (`line-control`).
     pub control: u32,
@@ -189,7 +192,7 @@ pub struct Theme {
     pub selection: u32,
     /// Выбранная строка списка в фокусе (`snout-row`).
     pub picked: u32,
-    /// Основная кнопка, под указателем и текст на ней.
+    /// Основная кнопка, она же под указателем и текст на ней.
     pub primary: u32,
     pub primary_hover: u32,
     pub on_primary: u32,
@@ -212,8 +215,8 @@ pub struct Theme {
     pub success: u32,
     pub info: u32,
     pub info_tint: u32,
-    /// Подложка колонки авторов у самого свежего и самого старого коммита файла: между ними
-    /// цвет идёт по давности правки.
+    /// Фон колонки авторов у самого свежего и у самого старого коммита файла. Остальные получают
+    /// цвет между ними по давности правки.
     pub blame_new: u32,
     pub blame_old: u32,
     /// Состояния файла в git.
@@ -222,20 +225,20 @@ pub struct Theme {
     pub deleted: u32,
     pub untracked: u32,
     pub conflict: u32,
-    /// Имя вкладки файла не из проекта: вне каталога проекта или в чужой библиотеке.
+    /// Имя файла не из проекта: он лежит вне каталога проекта или в чужой библиотеке.
     pub foreign: u32,
-    /// Значки типов файлов, в порядке `FileKind`: оттенки темы, приглушённые к `dim`.
+    /// Цвета значков типов файлов в порядке `FileKind`: оттенки темы, приглушённые к `dim`.
     pub files: [u32; FILE_KINDS.len()],
-    /// Цвета видов подсветки, в порядке `syntax::SCOPES`.
+    /// Цвета видов подсветки в порядке `syntax::SCOPES`.
     pub syntax: [u32; SCOPES.len()],
-    /// Начертания видов подсветки, в том же порядке.
+    /// Начертания видов подсветки в том же порядке.
     pub font_style: [u8; SCOPES.len()],
 }
 
 impl Theme {
-    /// Цвета значков типов файлов из оттенков темы, приглушённых к третичному тексту.
-    const fn with_files(mut self) -> Self {
-        let hues = [
+    /// Выводит цвета значков типов файлов из цветов темы, приглушая их к третичному тексту.
+    const fn with_file_colors(mut self) -> Self {
+        let base_colors = [
             self.conflict,
             self.warning,
             self.untracked,
@@ -250,8 +253,8 @@ impl Theme {
             self.success,
         ];
         let mut index = 0;
-        while index < hues.len() {
-            self.files[index] = mix(self.dim, hues[index], 0xa0);
+        while index < base_colors.len() {
+            self.files[index] = mix(self.dim, base_colors[index], 0xa0);
             index += 1;
         }
 
@@ -270,7 +273,7 @@ impl Theme {
         })
     }
 
-    /// Цвет по имени поля, для замены одного цвета темы в настройках.
+    /// Цвет темы по имени поля: через него настройки заменяют отдельный цвет.
     pub fn color(&mut self, name: &str) -> Option<&mut u32> {
         Some(match name {
             "background" => &mut self.background,
@@ -320,17 +323,17 @@ impl Theme {
             "foreign" => &mut self.foreign,
             "property" => &mut self.syntax[crate::syntax::HighlightKind::Property.index()],
             _ if let Some(kind) = name.strip_prefix("file.") => {
-                &mut self.files[FILE_KINDS.iter().position(|known| *known == kind)?]
+                &mut self.files[FILE_KINDS.iter().position(|file_kind| *file_kind == kind)?]
             }
-            // Любой вид подсветки по имени: `keyword.control`, `variable`...
+            // Остальные имена - это виды подсветки: `keyword.control`, `variable` и другие.
             _ => &mut self.syntax[SCOPES.iter().position(|(scope, _)| *scope == name)?],
         })
     }
 
-    /// Тема со стилем подсветки `style` (текст из `STYLES`): вид получает цвет самого
-    /// длинного совпадающего начала своего имени (`keyword.control` - `keyword`), а если стиль
-    /// о нём молчит - цвет текста; начертание у всех видов прямое. Пустой стиль оставляет цвета
-    /// и начертания темы.
+    /// Тема с цветами стиля подсветки `style` (текст из `STYLES`). Вид получает цвет самого
+    /// длинного начала своего имени, которое есть в стиле (`keyword.control` - цвет `keyword`), а
+    /// если ничего не нашлось - цвет текста. Начертание у всех видов прямое. Пустой стиль оставляет
+    /// цвета и начертания темы.
     pub fn styled(mut self, style: &str) -> Self {
         let colors: Vec<(&str, u32)> = (style.lines())
             .filter(|line| !line.starts_with('#'))
@@ -347,7 +350,10 @@ impl Theme {
         for (index, (scope, _)) in SCOPES.iter().enumerate() {
             let mut name = *scope;
             self.syntax[index] = loop {
-                if let Some((_, color)) = colors.iter().find(|(known, _)| *known == name) {
+                if let Some((_, color)) = colors
+                    .iter()
+                    .find(|(styled_scope, _)| *styled_scope == name)
+                {
                     break *color;
                 }
                 match name.rfind('.') {
@@ -368,17 +374,18 @@ mod tests {
 
     #[test]
     fn style_colors_scopes_by_their_longest_known_prefix() {
-        let idea = STYLES.iter().find(|(name, _)| *name == "idea").unwrap().1;
-        let theme = Theme::DARK.styled(idea);
-        let color = |scope| theme.syntax[HighlightKind::of(scope).unwrap().index()];
-        assert_eq!(color("variable"), 0x9876aa);
-        assert_eq!(color("keyword.control.return"), 0xcc7832);
-        assert_eq!(color("punctuation.bracket"), 0xa9b7c6);
-        // Вид, о котором стиль молчит, - цвет текста.
-        assert_eq!(color("special"), Theme::DARK.text);
-        assert_eq!(label(idea), "IDEA Darcula");
+        let idea_style = STYLES.iter().find(|(name, _)| *name == "idea").unwrap().1;
+        let theme = Theme::DARK.styled(idea_style);
+        let scope_color = |scope| theme.syntax[HighlightKind::of(scope).unwrap().index()];
+        assert_eq!(scope_color("variable"), 0x9876aa);
+        assert_eq!(scope_color("keyword.control.return"), 0xcc7832);
+        assert_eq!(scope_color("punctuation.bracket"), 0xa9b7c6);
+        // Вид, которого в стиле нет, получает цвет текста.
+        assert_eq!(scope_color("special"), Theme::DARK.text);
+        assert_eq!(label(idea_style), "IDEA Darcula");
         assert_eq!(theme.font_style, [ROMAN; SCOPES.len()]);
-        // Встроенная тема: вид берёт цвет ближайшего вида выше по точкам, без него - текста.
+        // Во встроенной теме вид берёт цвет ближайшего вида выше по точкам, а если его нет - цвет
+        // текста.
         assert_eq!(
             Theme::DARK.syntax[HighlightKind::of("keyword.control").unwrap().index()],
             Theme::DARK.syntax[0]
@@ -392,15 +399,21 @@ mod tests {
     #[test]
     fn graphite_scopes_get_their_own_colors_and_slants() {
         let dark = Theme::DARK;
-        let at = |scope| HighlightKind::of(scope).unwrap().index();
-        assert_eq!(dark.syntax[at("namespace")], 0x95b6ce);
-        assert_eq!(dark.syntax[at("punctuation.bracket")], 0x9e9b97);
-        assert_eq!(dark.syntax[at("constant.character.escape")], 0xd0e37d);
-        assert_eq!(dark.syntax[at("constant.numeric")], 0xc1b3ef);
-        assert_eq!(dark.font_style[at("comment.block.documentation")], ITALIC);
-        assert_eq!(dark.font_style[at("variable.parameter")], ITALIC);
-        assert_eq!(dark.font_style[at("markup.heading")], BOLD);
-        assert_eq!(dark.font_style[at("variable")], ROMAN);
+        let scope_index = |scope| HighlightKind::of(scope).unwrap().index();
+        assert_eq!(dark.syntax[scope_index("namespace")], 0x95b6ce);
+        assert_eq!(dark.syntax[scope_index("punctuation.bracket")], 0x9e9b97);
+        assert_eq!(
+            dark.syntax[scope_index("constant.character.escape")],
+            0xd0e37d
+        );
+        assert_eq!(dark.syntax[scope_index("constant.numeric")], 0xc1b3ef);
+        assert_eq!(
+            dark.font_style[scope_index("comment.block.documentation")],
+            ITALIC
+        );
+        assert_eq!(dark.font_style[scope_index("variable.parameter")], ITALIC);
+        assert_eq!(dark.font_style[scope_index("markup.heading")], BOLD);
+        assert_eq!(dark.font_style[scope_index("variable")], ROMAN);
     }
 
     #[test]

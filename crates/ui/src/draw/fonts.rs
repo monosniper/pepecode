@@ -1,4 +1,4 @@
-//! Измерение текста и разложенные строки.
+//! Шрифты и кэш разложенных строк: по нему же измеряется ширина текста.
 
 mod code_zoom;
 pub(crate) mod face;
@@ -20,8 +20,9 @@ use crate::draw::{
     work_counts::count_laid_line,
 };
 
-/// Сколько разложенных строк помнится; больше - уходят не нужные с прошлого кадра.
-const LINES: usize = 4096;
+/// Сколько разложенных строк хранится. Когда их больше, забываются те, что не понадобились в
+/// прошлом кадре.
+const MAX_LINES: usize = 4096;
 
 /// Разложенная строка текста.
 #[derive(Clone)]
@@ -39,7 +40,7 @@ impl Line {
         self.laid.width
     }
 
-    /// От верха строки до базовой линии.
+    /// Расстояние от верха строки до базовой линии.
     pub fn baseline(&self) -> f32 {
         self.laid.baseline
     }
@@ -51,7 +52,7 @@ impl Line {
 }
 
 impl Line {
-    /// Та же строка, раздвинутая под подсказки `inlays` шириной в ячейках `cell`; `from` - номер
+    /// Копия строки, раздвинутая под подсказки `inlays` при ширине ячейки `cell`. `from` - номер
     /// символа строки файла, с которого она начинается.
     pub fn spread(&self, from: usize, inlays: &[pepe_core::Inlay], cell: f32) -> Line {
         let mut line = self.clone();
@@ -61,7 +62,7 @@ impl Line {
     }
 }
 
-/// Разложенное сравнивается по тексту и краям символов.
+/// Строки равны, если равны их текст и края символов.
 impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text && self.laid.char_edges == other.laid.char_edges
@@ -74,21 +75,21 @@ impl Debug for Line {
     }
 }
 
-/// Вид строки: начертание, масштаб и размер кода.
+/// Как разложена строка: начертание, масштаб интерфейса и размер кода.
 type LineStyleKey = (Face, u32, u32);
 
-/// Строка и кадр, которому она была нужна последнему.
+/// Разложенные строки по тексту: каждая с номером кадра, которому она понадобилась последней.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
 
 struct Inner {
     system: FontSystem,
-    /// Разложенное по виду и содержимому.
-    lines: HashMap<LineStyleKey, Lines>,
+    /// Разложенные строки по виду, а внутри вида - по тексту.
+    lines_by_style: HashMap<LineStyleKey, Lines>,
     frame: u64,
 }
 
-/// Шрифты: измерение текста и кэш разложенных строк. О модели не знает; чтение меняет только кэш, поэтому
-/// он за `RefCell`, и наружу занятым не выходит.
+/// Шрифты: измеряют текст и хранят разложенные строки. Чтение меняет только кэш, поэтому он лежит в
+/// `RefCell`; наружу занятый кэш не попадает.
 pub struct Fonts {
     inner: RefCell<Inner>,
 }
@@ -105,29 +106,31 @@ impl Fonts {
         Fonts {
             inner: RefCell::new(Inner {
                 system: own_fonts(),
-                lines: HashMap::new(),
+                lines_by_style: HashMap::new(),
                 frame: 0,
             }),
         }
     }
 
-    /// Шрифты системы запасными: эмодзи, CJK и письменности, которых нет во встроенных.
-    pub fn system(&mut self, base: &FontDatabase) {
+    /// Добавляет шрифты системы запасными: в них ищутся эмодзи, CJK и письменности, которых нет во
+    /// встроенных.
+    pub fn system(&mut self, database: &FontDatabase) {
         let inner = self.inner.get_mut();
-        add_system(&mut inner.system, base);
-        inner.lines.clear();
+        add_system(&mut inner.system, database);
+        inner.lines_by_style.clear();
     }
 
-    /// Начался кадр: лишние строки, не нужные с прошлого кадра, забываются.
+    /// Отмечает начало кадра. Если кэш переполнен, забывает строки, которые не понадобились в
+    /// прошлом кадре.
     pub fn next_frame(&mut self) {
         let inner = self.inner.get_mut();
-        let count: usize = inner.lines.values().map(HashMap::len).sum();
-        if count > LINES {
-            let last = inner.frame;
-            for lines in inner.lines.values_mut() {
-                lines.retain(|_, (_, used)| *used >= last);
+        let count: usize = inner.lines_by_style.values().map(HashMap::len).sum();
+        if count > MAX_LINES {
+            let last_frame = inner.frame;
+            for lines in inner.lines_by_style.values_mut() {
+                lines.retain(|_, (_, used_at)| *used_at >= last_frame);
             }
-            inner.lines.retain(|_, lines| !lines.is_empty());
+            inner.lines_by_style.retain(|_, lines| !lines.is_empty());
         }
         inner.frame += 1;
     }
@@ -136,13 +139,13 @@ impl Fonts {
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
         let Inner {
             system,
-            lines,
+            lines_by_style,
             frame,
         } = &mut *self.inner.borrow_mut();
-        let kind = (face, scale.ui.to_bits(), scale.code.to_bits());
-        let lines = lines.entry(kind).or_default();
-        if let Some((line, used)) = lines.get_mut(text) {
-            *used = *frame;
+        let style = (face, scale.ui.to_bits(), scale.code.to_bits());
+        let lines = lines_by_style.entry(style).or_default();
+        if let Some((line, used_at)) = lines.get_mut(text) {
+            *used_at = *frame;
 
             return Arc::clone(line);
         }
@@ -160,48 +163,50 @@ impl Fonts {
         self.lay(face, text, scale).width()
     }
 
-    /// Строка `text`, укороченная с многоточием до ширины `room`; длина подбирается делением
-    /// пополам.
-    pub fn fit(&self, face: Face, text: &str, room: f32, scale: Scale) -> Arc<Line> {
-        let whole = self.lay(face, text, scale);
-        if whole.width() <= room {
-            return whole;
+    /// Строка `text`, укороченная с многоточием на конце до ширины `max_width`. Подходящая длина
+    /// ищется делением пополам.
+    pub fn fit(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
+        let full_line = self.lay(face, text, scale);
+        if full_line.width() <= max_width {
+            return full_line;
         }
-        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
-        let short = |count: usize| self.lay(face, &format!("{}…", &text[..ends[count]]), scale);
-        let (mut fits, mut over) = (0, ends.len());
-        while over - fits > 1 {
-            let middle = (fits + over) / 2;
-            match short(middle).width() <= room {
-                true => fits = middle,
-                false => over = middle,
+        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        let shortened =
+            |count: usize| self.lay(face, &format!("{}…", &text[..char_starts[count]]), scale);
+        let (mut fitting_count, mut excess_count) = (0, char_starts.len());
+        while excess_count - fitting_count > 1 {
+            let middle = (fitting_count + excess_count) / 2;
+            match shortened(middle).width() <= max_width {
+                true => fitting_count = middle,
+                false => excess_count = middle,
             }
         }
 
-        short(fits)
+        shortened(fitting_count)
     }
 
-    /// Строка `text`, укороченная с начала многоточием до ширины `room`: у пути важен конец.
-    pub fn fit_start(&self, face: Face, text: &str, room: f32, scale: Scale) -> Arc<Line> {
-        let whole = self.lay(face, text, scale);
-        if whole.width() <= room {
-            return whole;
+    /// Строка `text`, укороченная с начала до ширины `max_width`, с многоточием впереди: у пути
+    /// важен конец.
+    pub fn fit_start(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
+        let full_line = self.lay(face, text, scale);
+        if full_line.width() <= max_width {
+            return full_line;
         }
-        let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
-        let short = |from: usize| {
-            let rest = starts.get(from).map_or("", |&at| &text[at..]);
+        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        let line_from = |from: usize| {
+            let rest = char_starts.get(from).map_or("", |&byte| &text[byte..]);
             self.lay(face, &format!("…{rest}"), scale)
         };
-        let (mut over, mut fits) = (0, starts.len());
-        while fits - over > 1 {
-            let middle = (fits + over) / 2;
-            match short(middle).width() <= room {
-                true => fits = middle,
-                false => over = middle,
+        let (mut excess_start, mut fitting_start) = (0, char_starts.len());
+        while fitting_start - excess_start > 1 {
+            let middle = (fitting_start + excess_start) / 2;
+            match line_from(middle).width() <= max_width {
+                true => fitting_start = middle,
+                false => excess_start = middle,
             }
         }
 
-        short(fits)
+        line_from(fitting_start)
     }
 
     /// Ширина символа кода.
@@ -209,7 +214,7 @@ impl Fonts {
         self.width(Face::Code, "0", scale)
     }
 
-    /// Шрифты - растру глифов.
+    /// Даёт `work` систему шрифтов: ею пользуется растр глифов.
     pub(super) fn with_font_system<R>(&self, work: impl FnOnce(&mut FontSystem) -> R) -> R {
         work(&mut self.inner.borrow_mut().system)
     }
@@ -222,46 +227,66 @@ mod tests {
     #[test]
     fn lines_are_kept_by_their_text_and_look() {
         let mut fonts = Fonts::new();
-        let usual = Scale::DEFAULT;
-        let line = fonts.lay(Face::Code, "строка", usual);
-        assert!(Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
-        for scale in [Scale { ui: 2.0, ..usual }, Scale { code: 2.0, ..usual }] {
-            let other = fonts.lay(Face::Code, "строка", scale);
-            assert_eq!(other.width(), 2.0 * line.width());
+        let default_scale = Scale::DEFAULT;
+        let line = fonts.lay(Face::Code, "строка", default_scale);
+        assert!(Arc::ptr_eq(
+            &line,
+            &fonts.lay(Face::Code, "строка", default_scale)
+        ));
+        for scale in [
+            Scale {
+                ui: 2.0,
+                ..default_scale
+            },
+            Scale {
+                code: 2.0,
+                ..default_scale
+            },
+        ] {
+            let scaled_line = fonts.lay(Face::Code, "строка", scale);
+            assert_eq!(scaled_line.width(), 2.0 * line.width());
         }
-        // Шрифты системы могли дать символ, которого не было.
+        // В шрифтах системы мог найтись символ, которого не было, поэтому строка разложена заново.
         fonts.system(&FontDatabase::new());
-        assert!(!Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
+        assert!(!Arc::ptr_eq(
+            &line,
+            &fonts.lay(Face::Code, "строка", default_scale)
+        ));
     }
 
     #[test]
     fn crowded_cache_keeps_the_lines_of_the_last_frame() {
         let mut fonts = Fonts::new();
-        let lay = |fonts: &Fonts, at: usize| fonts.lay(Face::Code, &at.to_string(), Scale::DEFAULT);
-        let old = lay(&fonts, 0);
+        let lay_number = |fonts: &Fonts, number: usize| {
+            fonts.lay(Face::Code, &number.to_string(), Scale::DEFAULT)
+        };
+        let unused = lay_number(&fonts, 0);
         fonts.next_frame();
-        let used = lay(&fonts, 1);
-        (0..LINES).for_each(|at| _ = lay(&fonts, at + 10));
+        let recent = lay_number(&fonts, 1);
+        (0..MAX_LINES).for_each(|number| _ = lay_number(&fonts, number + 10));
         fonts.next_frame();
-        assert!(Arc::ptr_eq(&used, &lay(&fonts, 1)));
-        assert!(!Arc::ptr_eq(&old, &lay(&fonts, 0)));
+        assert!(Arc::ptr_eq(&recent, &lay_number(&fonts, 1)));
+        assert!(!Arc::ptr_eq(&unused, &lay_number(&fonts, 0)));
     }
 
     #[test]
     fn long_label_is_cut_to_the_room() {
         let fonts = Fonts::new();
-        let fit = |room| fonts.fit(Face::Body, "длинная подпись", room, Scale::DEFAULT);
-        let whole = fit(1000.0);
-        assert_eq!(whole.text(), "длинная подпись");
-        let short = fit(whole.width() / 2.0);
-        assert!(short.text().ends_with('…') && short.width() <= whole.width() / 2.0);
-        assert!(short.text().chars().count() > 4);
-        let tail = |room| fonts.fit_start(Face::Body, "src/длинный/путь.rs", room, Scale::DEFAULT);
-        let whole = tail(1000.0);
-        assert_eq!(whole.text(), "src/длинный/путь.rs");
-        let short = tail(whole.width() / 2.0);
-        assert!(short.text().starts_with('…') && short.text().ends_with("путь.rs"));
-        assert!(short.width() <= whole.width() / 2.0);
-        assert_eq!(tail(0.0).text(), "…");
+        let fit_end =
+            |max_width| fonts.fit(Face::Body, "длинная подпись", max_width, Scale::DEFAULT);
+        let full = fit_end(1000.0);
+        assert_eq!(full.text(), "длинная подпись");
+        let cut = fit_end(full.width() / 2.0);
+        assert!(cut.text().ends_with('…') && cut.width() <= full.width() / 2.0);
+        assert!(cut.text().chars().count() > 4);
+        let fit_start = |max_width| {
+            fonts.fit_start(Face::Body, "src/длинный/путь.rs", max_width, Scale::DEFAULT)
+        };
+        let full = fit_start(1000.0);
+        assert_eq!(full.text(), "src/длинный/путь.rs");
+        let cut = fit_start(full.width() / 2.0);
+        assert!(cut.text().starts_with('…') && cut.text().ends_with("путь.rs"));
+        assert!(cut.width() <= full.width() / 2.0);
+        assert_eq!(fit_start(0.0).text(), "…");
     }
 }

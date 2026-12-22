@@ -1,24 +1,24 @@
 //! Строка статуса: путь файла, счётчики замечаний, сообщение, фоновая работа, пункты справа и
-//! позиция курсора; строка ввода на её месте - подпись и поле.
+//! позиция курсора. Иногда вместо неё открывается строка ввода: подпись и поле.
 
 use super::{FieldState, Painter};
 use crate::draw::{Face, FieldLayout, InputView, parts::field::INLINE_FIELD_HEIGHT};
 
 impl Painter<'_> {
-    /// Поле строки ввода в строке статуса шириной `width` после подписи `label`
-    /// (`size-inline-control`, утоплено, в рамке).
+    /// Место поля строки ввода, которая открывается вместо строки статуса шириной `width`, после
+    /// подписи `label` (`size-inline-control`: утоплено, в рамке).
     pub fn status_field(&self, width: usize, label: &str) -> FieldLayout {
         super::status_field((self.style, self.fonts), width, label)
     }
 
-    /// Строка статуса `width` на `height` с подписью `label` и полем `input` в фокусе; `hovered` -
-    /// поле под указателем.
+    /// Рисует вместо строки статуса размером `width` на `height` строку ввода: подпись `label` и
+    /// поле `input` в фокусе. `is_hovered` - поле под указателем.
     pub fn status_prompt(
         &mut self,
         (width, height): (usize, usize),
         label: &str,
         input: InputView,
-        hovered: bool,
+        is_hovered: bool,
     ) {
         let theme = &self.style.theme;
         let (chrome, muted) = (theme.chrome, theme.muted);
@@ -30,19 +30,19 @@ impl Painter<'_> {
             (self.scaled(Status::LEFT), top),
             muted,
         );
-        let style = FieldState {
+        let state = FieldState {
             focus: true,
-            hovered,
+            hovered: is_hovered,
             is_error: false,
         };
-        self.field(self.status_field(width, label), input, style);
+        self.field(self.status_field(width, label), input, state);
     }
 }
 
 /// Высота строки статуса при масштабе 1 (`size-statusbar`).
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 
-/// Строка статуса для отрисовки.
+/// Что показывает строка статуса.
 #[derive(Clone, Copy)]
 pub struct Status<'a> {
     /// Путь показанного файла от корня проекта.
@@ -51,32 +51,32 @@ pub struct Status<'a> {
     pub problems: (usize, usize),
     /// Подпись строки ввода или запрос разрешения.
     pub text: &'a str,
-    /// Сообщение и его вид.
+    /// Сообщение и его тон.
     pub notice: Option<(&'a str, Tone)>,
-    /// Сообщение нажимается как кнопка.
+    /// Сообщение можно нажать, как кнопку.
     pub notice_link: bool,
     /// Фоновая работа: кольцо хода, подпись и проценты.
     pub job: Option<WorkView<'a>>,
-    /// Строка ввода: стоит следом за `text`.
+    /// Строка ввода: она стоит сразу за `text`.
     pub input: Option<InputView<'a>>,
     /// Пункты справа перед позицией: язык и сервер, кодировка, перевод строки, отступ.
     pub items: &'a [String],
-    /// Номер пункта с кодировкой: кнопка без рамки.
+    /// Номер пункта с кодировкой: он работает как кнопка без рамки.
     pub encoding: Option<usize>,
-    /// Работает ли языковой сервер показанного файла: точка перед первым пунктом.
+    /// Работает ли языковой сервер показанного файла: тогда перед первым пунктом стоит точка.
     pub server_running: bool,
-    /// Позиция курсора или её замена у вкладки не с текстом.
+    /// Позиция курсора или то, что её заменяет у вкладки не с текстом.
     pub position: &'a str,
 }
 
-/// Вид сообщения в строке статуса (`pc-status-msg`).
+/// Тон сообщения в строке статуса (`pc-status-msg`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tone {
     #[default]
     Plain,
-    /// Отказ и ошибка: цветом `is_error` со значком.
+    /// Отказ или ошибка: цвет `error` и значок.
     Error,
-    /// Сделанное: галочка цветом `success`.
+    /// Работа сделана: галочка цвета `success`.
     Done,
 }
 
@@ -84,9 +84,9 @@ pub enum Tone {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkView<'a> {
     pub label: &'a str,
-    /// Сделанная доля в процентах; без неё кольцо вращается.
+    /// Сколько сделано, в процентах; если неизвестно, кольцо вращается.
     pub percent: Option<u64>,
-    /// Кадр вращения кольца без процентов.
+    /// Номер кадра, пока кольцо вращается.
     pub spinner_frame: usize,
 }
 
@@ -97,6 +97,6 @@ impl Status<'_> {
     pub const GAP: f32 = 12.0;
     /// Поле подложки нажимаемого пункта справа от его текста.
     pub const ITEM_PAD: f32 = 6.0;
-    /// Высота этой подложки.
+    /// Высота подложки нажимаемого пункта.
     pub const ITEM: f32 = INLINE_FIELD_HEIGHT;
 }

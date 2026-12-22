@@ -1,15 +1,16 @@
-//! Список рисования.
+//! Список рисования: что нарисует область. Компонент складывает в него примитивы, а растр потом
+//! переносит их на холст.
 
 use std::sync::Arc;
 
 use super::{FloatingShape, Icon, Line, PixelRect, Size};
 use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Span, theme::ROMAN};
 
-/// Примитив. Места - в пикселях от левого верхнего угла области, в которой он лежит.
+/// Примитив. Места даны в пикселях от левого верхнего угла области, в которой он лежит.
 #[derive(Clone, Debug)]
 pub enum Item {
-    /// Дальше, до своего `EndClip`, - внутри области: её угол - начало отсчёта, за её края рисунок не
-    /// выходит.
+    /// Начинает вложенную область, которая длится до своего `EndClip`. Места отсчитываются от её
+    /// угла, и за её края рисунок не выходит.
     BeginClip(PixelRect),
     EndClip,
     Fill {
@@ -18,7 +19,7 @@ pub enum Item {
         height: usize,
         color: u32,
     },
-    /// Заливка долей `alpha` из 255.
+    /// Полупрозрачная заливка: `alpha` - непрозрачность из 255.
     FillAlpha {
         edges: (usize, usize),
         top: usize,
@@ -33,7 +34,7 @@ pub enum Item {
         radius: f32,
         color: u32,
     },
-    /// Прямоугольник с полукруглыми концами, долей `alpha` из 255.
+    /// Прямоугольник с полукруглыми концами, `alpha` - непрозрачность из 255.
     Pill {
         edges: (usize, usize),
         top: usize,
@@ -41,14 +42,16 @@ pub enum Item {
         color: u32,
         alpha: u32,
     },
-    /// Квадрат от `center` в сторону `toward` вне круга радиуса `radius`.
+    /// Часть квадрата, которая лежит вне круга радиуса `radius`; квадрат построен от `center` в
+    /// сторону `toward`.
     Fillet {
         center: (f32, f32),
         radius: f32,
         toward: (f32, f32),
         color: u32,
     },
-    /// Дуга кольца: доля оборота `sweep` от доли `from` сверху по часовой.
+    /// Дуга кольца: начинается от доли оборота `from`, считая сверху по часовой стрелке, и занимает
+    /// долю `sweep`.
     Ring {
         center: (f32, f32),
         radius: f32,
@@ -57,7 +60,7 @@ pub enum Item {
         sweep: f32,
         color: u32,
     },
-    /// Волна от края до края над нижним краем `bottom`.
+    /// Волнистая черта от края до края над нижним краем `bottom`.
     Squiggle {
         edges: (f32, f32),
         bottom: i32,
@@ -77,42 +80,42 @@ pub enum Item {
         at: (f32, i32),
         color: u32,
     },
-    /// Тень возвышения `shape` под окошком; само окошко рисуют поверх.
+    /// Тень под окошком вида `shape`. Само окошко рисуют поверх неё.
     Shadow {
         edges: (f32, f32),
         top: i32,
         height: usize,
         shape: FloatingShape,
     },
-    /// Затемнение всей области, кроме окошка возвышения `shape`.
+    /// Затемнение всей области, кроме окошка вида `shape`.
     Scrim {
         edges: (f32, f32),
         top: i32,
         height: usize,
         shape: FloatingShape,
     },
-    /// Точки 0xAARRGGBB по строкам шириной `width`.
+    /// Картинка из точек 0xAARRGGBB в строках шириной `width`.
     Picture {
         pixels: Arc<[u32]>,
         width: usize,
         at: (usize, usize),
     },
-    /// Первые `rows` строк картинки как есть, без прозрачности, левым верхним углом в `at`:
-    /// нарисованная страница PDF.
+    /// Первые `rows` строк картинки в её размере и без прозрачности, левым верхним углом в `at`.
+    /// Так рисуется страница PDF.
     Page {
         picture: Arc<Picture>,
         rows: usize,
         at: (usize, i64),
     },
-    /// Кадр `frame` картинки в масштабе `zoom` на всё место `room` от угла области: ближайшим
-    /// пикселем на подложке `inset` темы.
+    /// Кадр `frame` картинки в масштабе `zoom`: занимает от угла области всё место `room`.
+    /// Масштабируется по ближайшему пикселю, под картинкой - цвет `inset` темы.
     ZoomedPicture {
         picture: Arc<Picture>,
         zoom: ZoomState,
         frame: usize,
         room: (usize, usize),
     },
-    /// Картинка, уменьшенная до `size` на фоне `background` темы, левым верхним углом в `at`.
+    /// Картинка, уменьшенная до `size`, на фоне `background` темы, левым верхним углом в `at`.
     ScaledPicture {
         picture: Arc<Picture>,
         size: (usize, usize),
@@ -120,15 +123,14 @@ pub enum Item {
     },
 }
 
-/// Цвета подсветки строки: участки в байтах строки файла и байт, с которого начинается
-/// разложенное.
+/// Цвета подсветки строки: участки в байтах строки файла и байт, с которого начинается разложенный
+/// текст.
 #[derive(Clone, Debug)]
 pub struct LineColors {
     pub spans: Arc<[Span]>,
     pub base: usize,
 }
 
-/// Упорядоченный список примитивов.
 #[derive(Clone, Debug, Default)]
 pub struct DrawList {
     items: Vec<Item>,
@@ -149,7 +151,7 @@ impl DrawList {
         self.items.push(item);
     }
 
-    /// Нарисованное `draw` - внутри `rect` этой области.
+    /// Рисует через `draw` внутри `rect` этой области.
     pub fn part(&mut self, rect: PixelRect, draw: impl FnOnce(&mut DrawList)) {
         self.push(Item::BeginClip(rect));
         draw(self);
@@ -181,12 +183,12 @@ impl DrawList {
         });
     }
 
-    /// Строка от точки `at` одним цветом; верх - верх строки начертания.
+    /// Рисует строку от точки `at` одним цветом. Верх точки - это верх строки начертания.
     pub fn text(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32) {
         self.code(line, at, color, None);
     }
 
-    /// Строка кода: цвета участков - из `tint`, остальное - `color`.
+    /// Рисует строку кода: участки красятся цветами `tint`, остальное - `color`.
     pub fn code(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32, tint: Option<LineColors>) {
         self.push(Item::Text {
             line: Arc::clone(line),
@@ -212,12 +214,12 @@ impl DrawList {
 
     /// Строки текста по порядку рисования.
     pub fn texts(&self) -> Vec<DrawnText<'_>> {
-        let (mut origins, mut texts) = (vec![(0, 0)], Vec::new());
+        let (mut area_origins, mut texts) = (vec![(0, 0)], Vec::new());
         for item in &self.items {
-            let (x, y) = origins.last().copied().unwrap_or_default();
+            let (x, y) = area_origins.last().copied().unwrap_or_default();
             match item {
-                Item::BeginClip(area) => origins.push((x + area.left, y + area.top)),
-                Item::EndClip => _ = origins.pop(),
+                Item::BeginClip(area) => area_origins.push((x + area.left, y + area.top)),
+                Item::EndClip => _ = area_origins.pop(),
                 Item::Text {
                     line, at, color, ..
                 } => texts.push(DrawnText {

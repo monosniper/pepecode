@@ -13,52 +13,56 @@ pub const TAB_WIDTH: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grapheme<'a> {
     pub text: &'a str,
-    /// Байт и символ начала от начала текста.
+    /// Номера байта и символа, с которых графема начинается в тексте.
     pub byte: usize,
     pub column: usize,
-    /// Ячейка начала и ячейка за графемой.
+    /// Ячейка, с которой графема начинается, и ячейка сразу за ней.
     pub cell: usize,
     pub end: usize,
 }
 
 impl Grapheme<'_> {
-    /// Символ за графемой.
+    /// Номер символа сразу за графемой.
     pub fn next(&self) -> usize {
         self.column + self.text.chars().count()
     }
 }
 
-/// Ячейка за графемой `sign`, начатой в ячейке `cell`. Графема не шире двух ячеек: на этом
-/// стоят оценки "строка заведомо помещается".
-pub fn cell_after(sign: &str, cell: usize) -> usize {
-    match sign.as_bytes() {
+/// Ячейка за графемой `grapheme`, начатой в ячейке `cell`. Графема занимает не больше двух ячеек:
+/// на это рассчитывают оценки "строка заведомо помещается".
+pub fn cell_after(grapheme: &str, cell: usize) -> usize {
+    match grapheme.as_bytes() {
         b"\t" => (cell / TAB_WIDTH + 1) * TAB_WIDTH,
         [_] => cell + 1,
-        _ => cell + sign.width().min(2),
+        _ => cell + grapheme.width().min(2),
     }
 }
 
-/// Графемы текста `text` по порядку, первая - с ячейки `cell`. Текст из ASCII проходится по
-/// байтам: в строке без перевода строки графема ASCII - байт.
+/// Графемы текста `text` по порядку; первая начинается в ячейке `cell`. Текст из ASCII проходится
+/// по байтам: в строке без перевода строки каждый его байт - отдельная графема.
 pub fn graphemes(text: &str, cell: usize) -> impl Iterator<Item = Grapheme<'_>> {
-    let ascii = text.is_ascii();
-    let bytes = (ascii.then(|| (0..text.len()).map(move |at| (at, &text[at..at + 1])))).into_iter();
-    let signs = (!ascii).then(|| text.grapheme_indices(true)).into_iter();
-    let mut at = (0, cell);
-    (bytes.flatten().chain(signs.flatten())).map(move |(byte, sign)| {
-        let (column, cell) = at;
-        let end = cell_after(sign, cell);
-        let next = Grapheme {
-            text: sign,
-            byte,
-            column,
-            cell,
-            end,
-        };
-        at = (next.next(), end);
+    let is_ascii = text.is_ascii();
+    let ascii_graphemes = (is_ascii
+        .then(|| (0..text.len()).map(move |byte| (byte, &text[byte..byte + 1]))))
+    .into_iter();
+    let unicode_graphemes = (!is_ascii).then(|| text.grapheme_indices(true)).into_iter();
+    let mut next_start = (0, cell);
+    (ascii_graphemes.flatten().chain(unicode_graphemes.flatten())).map(
+        move |(byte, grapheme_text)| {
+            let (column, cell) = next_start;
+            let end = cell_after(grapheme_text, cell);
+            let grapheme = Grapheme {
+                text: grapheme_text,
+                byte,
+                column,
+                cell,
+                end,
+            };
+            next_start = (grapheme.next(), end);
 
-        next
-    })
+            grapheme
+        },
+    )
 }
 
 /// Ячейка за текстом `text`, начатым в ячейке `cell`.
@@ -67,7 +71,9 @@ pub fn advance(text: &str, cell: usize) -> usize {
         return cell + count;
     }
 
-    graphemes(text, cell).last().map_or(cell, |sign| sign.end)
+    graphemes(text, cell)
+        .last()
+        .map_or(cell, |grapheme| grapheme.end)
 }
 
 /// Число символов текста `text`, если каждый из них заведомо отдельная графема в одну ячейку:
@@ -85,50 +91,51 @@ fn count_single_cells(text: &str) -> Option<usize> {
     all_allowed.then(|| text.bytes().filter(|&byte| !is_continuation(byte)).count())
 }
 
-/// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
-/// `cell`, и его ячейка; если такого нет - число символов и ячейка за последним из них.
-// Ограничение: графема на стыке кусков ropey (~1 КБ) делится надвое; целая строка вместо кусков,
-// если это станет видно.
+/// Находит первый символ, который начинается в ячейке не левее `cell`, и возвращает его номер и
+/// ячейку. Если такого нет - число символов текста и ячейку за последним из них. Текст приходит
+/// кусками `chunks`.
+// Графема на стыке кусков ropey (~1 КБ) делится надвое. Если это станет видно, строку придётся
+// собирать целиком.
 pub fn column_at_cell<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, usize) {
-    let mut at = (0, 0);
+    let mut end = (0, 0);
     for chunk in chunks {
-        if at.1 >= cell {
+        if end.1 >= cell {
             break;
         }
         // Место в длинной строке ищется на каждый её показ, а разбор на графемы на порядок дольше.
         if let Some(count) = count_single_cells(chunk) {
-            let step = count.min(cell - at.1);
-            at = (at.0 + step, at.1 + step);
+            let step = count.min(cell - end.1);
+            end = (end.0 + step, end.1 + step);
             continue;
         }
-        let base = at.0;
-        for sign in graphemes(chunk, at.1) {
-            if sign.cell >= cell {
-                return (base + sign.column, sign.cell);
+        let chunk_start = end.0;
+        for grapheme in graphemes(chunk, end.1) {
+            if grapheme.cell >= cell {
+                return (chunk_start + grapheme.column, grapheme.cell);
             }
-            at = (base + sign.next(), sign.end);
+            end = (chunk_start + grapheme.next(), grapheme.end);
         }
     }
 
-    at
+    end
 }
 
-/// Граница графем у символа `column` текста `text`: сам `column`, если он на границе, иначе
-/// начало его графемы (`forward` - конец); за концом текста - конец текста.
+/// Ближайшая к символу `column` граница графем текста `text`: сам `column`, если он на границе,
+/// иначе начало его графемы, а при `forward` - её конец. За концом текста - конец текста.
 pub fn boundary(text: &str, column: usize, forward: bool) -> usize {
-    let mut at = 0;
-    for sign in text.graphemes(true) {
-        let next = at + sign.chars().count();
-        if next > column {
-            return match at == column || !forward {
-                true => at,
-                false => next,
+    let mut start = 0;
+    for grapheme in text.graphemes(true) {
+        let end = start + grapheme.chars().count();
+        if end > column {
+            return match start == column || !forward {
+                true => start,
+                false => end,
             };
         }
-        at = next;
+        start = end;
     }
 
-    at
+    start
 }
 
 #[cfg(test)]
@@ -137,9 +144,9 @@ mod tests {
 
     /// Ячейки начала графем и ячейка за текстом.
     fn cells(text: &str) -> Vec<usize> {
-        let signs: Vec<Grapheme> = graphemes(text, 0).collect();
+        let graphemes: Vec<Grapheme> = graphemes(text, 0).collect();
 
-        (signs.iter().map(|sign| sign.cell))
+        (graphemes.iter().map(|grapheme| grapheme.cell))
             .chain([advance(text, 0)])
             .collect()
     }
@@ -161,11 +168,14 @@ mod tests {
         let thumb = "👍\u{1f3fd}";
         let flag = "\u{1f1fa}\u{1f1ff}";
         let heart = "\u{2764}\u{fe0f}";
-        for sign in [family, thumb, flag, heart] {
-            let text = format!("{sign}x");
-            let signs: Vec<Grapheme> = graphemes(&text, 0).collect();
-            assert_eq!(signs.len(), 2, "{sign:?}");
-            assert_eq!((signs[0].end, signs[1].column), (2, sign.chars().count()));
+        for emoji in [family, thumb, flag, heart] {
+            let text = format!("{emoji}x");
+            let graphemes: Vec<Grapheme> = graphemes(&text, 0).collect();
+            assert_eq!(graphemes.len(), 2, "{emoji:?}");
+            assert_eq!(
+                (graphemes[0].end, graphemes[1].column),
+                (2, emoji.chars().count())
+            );
         }
     }
 

@@ -1,6 +1,5 @@
-//! Окошки и меню с тенью, кольцом и верхним светом, затемнение под окном поиска по проекту,
-//! место окошка у точки; всплывающая подсказка, подсказка параметров и граница
-//! между частями окна.
+//! Окошки поверх интерфейса: их тени и скругления, затемнение под ними и место у точки. Здесь же
+//! всплывающая подсказка, подсказка параметров и граница между частями окна.
 
 use std::ops::Range;
 
@@ -11,7 +10,7 @@ use crate::draw::{
     layout::DividerState,
 };
 
-/// Подсказка параметров: подпись кодом, текущий параметр в ней (символы подписи) и
+/// Подсказка параметров: подпись функции кодом, текущий параметр в ней (номера символов подписи) и
 /// приглушённая подпись справа (номер перегрузки).
 #[derive(Clone, Debug)]
 pub struct Signature<'a> {
@@ -21,34 +20,37 @@ pub struct Signature<'a> {
 }
 
 impl Signature<'_> {
-    fn space(&self, style: &UiStyle) -> f32 {
+    fn hint_gap(&self, style: &UiStyle) -> f32 {
         match self.hint {
             "" => 0.0,
             _ => TOOLTIP_GAP * style.scale.ui,
         }
     }
 
-    /// Место над строкой, низ которой - точка `at` (от угла области `rect`), а не влезает - под
-    /// ней: строку набора не закрывает.
+    /// Место подсказки над строкой, низ которой - точка `at` (от угла области `rect`): так она не
+    /// закрывает набираемое. Если сверху не помещается, встаёт под строкой.
     pub fn rect(&self, at: (f64, f64), rect: PixelRect, style: &UiStyle, fonts: &Fonts) -> Rect {
         let scale = style.scale;
-        let (pad, gap) = (TOOLTIP_PAD * scale.ui, TOOLTIP_GAP * scale.ui);
-        let wide = fonts.width(Face::Mono, self.label, scale)
-            + self.space(style)
+        let (padding, gap) = (TOOLTIP_PAD * scale.ui, TOOLTIP_GAP * scale.ui);
+        let content_width = fonts.width(Face::Mono, self.label, scale)
+            + self.hint_gap(style)
             + fonts.width(Face::Caption, self.hint, scale);
-        let (width, height) = ((wide + 2.0 * pad).round(), scale.size(TOOLTIP_HEIGHT));
-        let line = style.line() as i32;
-        let above = at.1 as i32 - line - gap as i32 - height as i32;
-        let top = match above >= 0 {
-            true => above,
+        let (width, height) = (
+            (content_width + 2.0 * padding).round(),
+            scale.size(TOOLTIP_HEIGHT),
+        );
+        let line_height = style.line() as i32;
+        let top_above = at.1 as i32 - line_height - gap as i32 - height as i32;
+        let top = match top_above >= 0 {
+            true => top_above,
             false => at.1 as i32 + gap as i32,
         };
-        let room = rect.width as f32 - width;
+        let max_left = rect.width as f32 - width;
 
         Rect {
             left: (at.0 as f32)
-                .min(room - pad)
-                .max(pad.min(room).max(0.0))
+                .min(max_left - padding)
+                .max(padding.min(max_left).max(0.0))
                 .round(),
             top,
             width,
@@ -56,26 +58,26 @@ impl Signature<'_> {
         }
     }
 
-    /// Рисует подсказку на месте `rect`: текущий параметр - цветом текста, остальное приглушённо.
+    /// Рисует подсказку на месте `rect`: текущий параметр - цветом текста, остальное - приглушённо.
     pub fn paint(&self, out: &mut DrawList, style: &UiStyle, fonts: &Fonts, rect: Rect) {
         let (scale, theme) = (style.scale, &style.theme);
-        let pad = TOOLTIP_PAD * scale.ui;
+        let padding = TOOLTIP_PAD * scale.ui;
         Painter { out, style, fonts }.float(rect, FloatingShape::Pill);
         let label = self.label;
-        let byte = |at: usize| {
+        let byte_of = |column: usize| {
             label
                 .char_indices()
-                .nth(at)
-                .map_or(label.len(), |(at, _)| at)
+                .nth(column)
+                .map_or(label.len(), |(byte, _)| byte)
         };
-        let (start, end) =
-            (self.active.clone()).map_or((0, 0), |it| (byte(it.start), byte(it.end)));
+        let (start, end) = (self.active.clone())
+            .map_or((0, 0), |range| (byte_of(range.start), byte_of(range.end)));
         let parts = [
             (&label[..start], theme.dim),
             (&label[start..end], theme.text),
             (&label[end..], theme.dim),
         ];
-        let mut x = rect.left + pad;
+        let mut x = rect.left + padding;
         let y = scale.centered(Face::Mono, rect.top, rect.height);
         for (part, color) in parts.into_iter().filter(|(part, _)| !part.is_empty()) {
             let line = fonts.lay(Face::Mono, part, scale);
@@ -84,11 +86,11 @@ impl Signature<'_> {
         }
         let y = scale.centered(Face::Caption, rect.top, rect.height);
         let line = fonts.lay(Face::Caption, self.hint, scale);
-        out.text(&line, (x + self.space(style), y), theme.dim);
+        out.text(&line, (x + self.hint_gap(style), y), theme.dim);
     }
 }
 
-/// Всплывающая подсказка: текст и приглушённая подпись за ним; пустой подписи нет.
+/// Всплывающая подсказка: текст и приглушённая подпись за ним. Пустая подпись не показывается.
 #[derive(Clone, Copy, Debug)]
 pub struct TooltipLabel<'a> {
     pub face: Face,
@@ -97,24 +99,24 @@ pub struct TooltipLabel<'a> {
 }
 
 impl TooltipLabel<'_> {
-    fn gap(&self, style: &UiStyle) -> f32 {
+    fn hint_gap(&self, style: &UiStyle) -> f32 {
         match self.hint {
             "" => 0.0,
             _ => TOOLTIP_GAP * style.scale.ui,
         }
     }
 
-    /// Ширина до округления.
+    /// Ширина подсказки до округления.
     fn width(&self, style: &UiStyle, fonts: &Fonts) -> f32 {
         let (text, hint) = (
             fonts.width(self.face, self.text, style.scale),
             fonts.width(Face::Caption, self.hint, style.scale),
         );
 
-        text + self.gap(style) + hint + 2.0 * TOOLTIP_PAD * style.scale.ui
+        text + self.hint_gap(style) + hint + 2.0 * TOOLTIP_PAD * style.scale.ui
     }
 
-    /// Подсказка с левым верхним углом `at`.
+    /// Рисует подсказку с левым верхним углом `at`.
     pub fn paint(&self, out: &mut DrawList, style: &UiStyle, fonts: &Fonts, at: (f32, i32)) {
         let (scale, theme) = (style.scale, &style.theme);
         let height = scale.size(TOOLTIP_HEIGHT);
@@ -134,73 +136,80 @@ impl TooltipLabel<'_> {
             let line = fonts.lay(face, text, scale);
             let at = (left, scale.centered(face, rect.top, height));
             out.text(&line, at, color);
-            left += line.width() + self.gap(style);
+            left += line.width() + self.hint_gap(style);
         }
     }
 
-    /// Подсказка под местом `spot` окна `window`, а не влезает - над строкой с его низом.
+    /// Рисует подсказку под местом `target` окна `window`. Если снизу не помещается, она встаёт над
+    /// строкой, низ которой совпадает с низом этого места.
     pub fn draw_below(
         &self,
         out: &mut DrawList,
         style: &UiStyle,
         fonts: &Fonts,
-        spot: PixelRect,
+        target: PixelRect,
         window: PixelRect,
     ) {
         let size = (
             self.width(style, fonts).round(),
             style.scale.size(TOOLTIP_HEIGHT),
         );
-        let at = (spot.left as f64, (spot.top + spot.height) as f64);
-        let space = (TOOLTIP_GAP as i32, TOOLTIP_PAD * style.scale.ui);
-        let rect = anchor_by(style.line(), at, size, window, space);
+        let at = (target.left as f64, (target.top + target.height) as f64);
+        let offset_and_margin = (TOOLTIP_GAP as i32, TOOLTIP_PAD * style.scale.ui);
+        let rect = anchor_by(style.line(), at, size, window, offset_and_margin);
         self.paint(out, style, fonts, (rect.left, rect.top));
     }
 
-    /// Подсказка справа от места `spot`, посередине его высоты.
-    pub fn draw_beside(&self, out: &mut DrawList, style: &UiStyle, fonts: &Fonts, spot: PixelRect) {
-        let tall = style.scale.size(TOOLTIP_HEIGHT) as i32;
-        let left = (spot.left + spot.width) as f32 + TOOLTIP_GAP * style.scale.ui;
-        let top = spot.top as i32 + (spot.height as i32 - tall) / 2;
+    /// Рисует подсказку справа от места `target`, посередине его высоты.
+    pub fn draw_beside(
+        &self,
+        out: &mut DrawList,
+        style: &UiStyle,
+        fonts: &Fonts,
+        target: PixelRect,
+    ) {
+        let height = style.scale.size(TOOLTIP_HEIGHT) as i32;
+        let left = (target.left + target.width) as f32 + TOOLTIP_GAP * style.scale.ui;
+        let top = target.top as i32 + (target.height as i32 - height) / 2;
         self.paint(out, style, fonts, (left, top));
     }
 }
 
-/// Черта посередине зазора `gap` - границы между частями окна, под указателем или пока её
-/// тянут; рядом справа - `tip`.
+/// Рисует черту посередине зазора `gap` между частями окна, когда он под указателем или его тянут;
+/// справа от неё - подсказка `tooltip`.
 pub fn divider(
     out: &mut DrawList,
     (style, fonts): (&UiStyle, &Fonts),
     gap: PixelRect,
     state: DividerState,
-    tip: Option<TooltipLabel>,
+    tooltip: Option<TooltipLabel>,
 ) {
     let scale = style.scale;
     let color = match state {
         DividerState::Hovered => style.theme.strong,
         DividerState::Drag => style.theme.dim,
     };
-    let (thick, inset) = (scale.size(2.0), scale.size(12.0));
-    let left = (gap.left + gap.width.saturating_sub(thick) / 2) as f32;
-    let place = (
-        (gap.top + inset) as i32,
-        gap.height.saturating_sub(2 * inset),
+    let (thickness, margin) = (scale.size(2.0), scale.size(12.0));
+    let left = (gap.left + gap.width.saturating_sub(thickness) / 2) as f32;
+    let rows = (
+        (gap.top + margin) as i32,
+        gap.height.saturating_sub(2 * margin),
     );
-    let edges = (left, left + thick as f32);
-    out.round(edges, place, thick as f32 / 2.0, color);
-    if let Some(tip) = tip {
+    let edges = (left, left + thickness as f32);
+    out.round(edges, rows, thickness as f32 / 2.0, color);
+    if let Some(tooltip) = tooltip {
         let top = (gap.top + gap.height / 2) as i32 - scale.size(TOOLTIP_HEIGHT) as i32 / 2;
         let left = gap.left as f32 + 12.0 * scale.ui;
-        tip.paint(out, style, fonts, (left, top));
+        tooltip.paint(out, style, fonts, (left, top));
     }
 }
 
-/// Всплывающая подсказка: высота, поля, промежуток между текстом и подписью.
+/// Размеры всплывающей подсказки: высота, поля, промежуток между текстом и подписью.
 pub(crate) const TOOLTIP_HEIGHT: f32 = 24.0;
 pub(crate) const TOOLTIP_PAD: f32 = 8.0;
 pub(crate) const TOOLTIP_GAP: f32 = 6.0;
 
-/// Возвышение окошка или картинки над фоном: тень и скругление.
+/// Вид окошка или картинки, приподнятых над фоном: от него зависят тень и скругление.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FloatingShape {
     /// Меню, списки у курсора, подсказка, поиск по файлу (`shadow-e1`, `radius-lg`).
@@ -234,7 +243,7 @@ impl FloatingShape {
         }
     }
 
-    /// Тени по токенам: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
+    /// Тени этого вида: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
     fn shadows(self) -> [(f32, f32, u32, u32); 2] {
         match self {
             FloatingShape::Popup | FloatingShape::Pill | FloatingShape::Page => {
@@ -247,32 +256,35 @@ impl FloatingShape {
     }
 }
 
-/// Доля поверх `raised`: верхний свет (`shadow-toplight`).
+/// Доля света поверх `raised` у верхнего края (`shadow-toplight`).
 pub(crate) const TOPLIGHT: u32 = 0x21;
 
-/// Цвет тени светлых тем и затемнение (`bg-scrim`) в тёмной и светлой теме.
+/// Цвет тени в светлой теме.
 const LIGHT_SHADOW: u32 = 0x2a2014;
-const SCRIM: (u32, u32) = (0x8c, 0x47);
-/// Сколько масок тени помнит отрисовщик: окошек на экране одновременно немного.
-const SHADOWS: usize = 4;
+/// Непрозрачность затемнения (`bg-scrim`) в тёмной и в светлой теме.
+const SCRIM_ALPHA: (u32, u32) = (0x8c, 0x47);
+/// Сколько масок тени хранится: окошек на экране одновременно немного.
+const MAX_SHADOW_MASKS: usize = 4;
 
-/// То же при строке с точкой высотой `line`.
+/// Место окошка размером `width` на `height` под точкой `at` области `rect` с отступом `offset`.
+/// Если снизу не помещается, оно встаёт над строкой высотой `line`, низ которой - эта точка. От
+/// боковых краёв области остаётся `margin`.
 pub fn anchor_by(
     line: usize,
     at: (f64, f64),
     (width, height): (f32, usize),
     rect: PixelRect,
-    (away, margin): (i32, f32),
+    (offset, margin): (i32, f32),
 ) -> Rect {
-    let room = rect.width as f32 - width;
+    let max_left = rect.width as f32 - width;
     let left = (at.0 as f32)
-        .min(room - margin)
-        .max(margin.min(room).max(0.0));
-    let below = at.1 as i32 + away;
+        .min(max_left - margin)
+        .max(margin.min(max_left).max(0.0));
+    let top_below = at.1 as i32 + offset;
     let line = line as i32;
-    let top = match below + height as i32 <= rect.height as i32 {
-        true => below,
-        false => (at.1 as i32 - line - height as i32 - away).max(0),
+    let top = match top_below + height as i32 <= rect.height as i32 {
+        true => top_below,
+        false => (at.1 as i32 - line - height as i32 - offset).max(0),
     };
 
     Rect {
@@ -283,69 +295,78 @@ pub fn anchor_by(
     }
 }
 
-/// Яркость цвета 0x00RRGGBB от 0 до 255.
+/// Яркость цвета 0x00RRGGBB, от 0 до 255.
 fn luma(color: u32) -> u32 {
     let channel = |shift: u32| (color >> shift) & 0xff;
 
     (channel(16) * 54 + channel(8) * 183 + channel(0) * 19) >> 8
 }
 
-/// Маска тени: ширина, высота и дробная часть левого края окошка, вид, масштаб, тёмная
-/// ли тема.
+/// От чего зависит маска тени: ширина, высота и дробная часть левого края окошка, его вид, масштаб
+/// и тёмная ли тема.
 type ShadowKey = ((u32, usize, u32), FloatingShape, f32, bool);
 
-/// Маски теней по их ключу.
+/// Кэш масок теней.
 #[derive(Default)]
 pub(crate) struct Shadows(Vec<(ShadowKey, ShadowMask)>);
 
 impl Shadows {
-    /// Тень возвышения `floating_shape` под окошком `rect`.
+    /// Рисует тень вида `floating_shape` под окошком `rect`.
     pub(crate) fn draw(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (rect, floating_shape): (Rect, FloatingShape),
-        dark: bool,
+        is_dark: bool,
     ) {
         let radius = floating_shape.radius_of(rect, scale);
-        let (x, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
+        let (left, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
         let key = (
             (rect.width.to_bits(), rect.height, fraction.to_bits()),
             floating_shape,
             scale,
-            dark,
+            is_dark,
         );
-        let at = match self.0.iter().position(|(known, _)| *known == key) {
-            Some(at) => at,
+        let index = match self.0.iter().position(|(cached_key, _)| *cached_key == key) {
+            Some(index) => index,
             None => {
-                let shadows = floating_shape.shadows().map(|(drop, blur, deep, light)| {
-                    (drop * scale, blur * scale, if dark { deep } else { light })
-                });
+                let shadows =
+                    floating_shape
+                        .shadows()
+                        .map(|(offset, blur, dark_alpha, light_alpha)| {
+                            (
+                                offset * scale,
+                                blur * scale,
+                                if is_dark { dark_alpha } else { light_alpha },
+                            )
+                        });
                 let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
                 let mask = ShadowMask::new(shape, &shadows);
-                if self.0.len() >= SHADOWS {
+                if self.0.len() >= MAX_SHADOW_MASKS {
                     self.0.remove(0);
                 }
                 self.0.push((key, mask));
                 self.0.len() - 1
             }
         };
-        let color = if dark { 0 } else { LIGHT_SHADOW };
-        self.0[at].1.apply(canvas, color, (x as i32, rect.top));
+        let color = if is_dark { 0 } else { LIGHT_SHADOW };
+        self.0[index]
+            .1
+            .apply(canvas, color, (left as i32, rect.top));
     }
 }
 
-/// Тёмная ли тема с фоном `background`: по его яркости.
+/// Тёмная ли тема с фоном `background`: решает яркость этого фона.
 pub(crate) fn is_dark(background: u32) -> bool {
     luma(background) < 128
 }
 
-/// Доля затемнения в теме с фоном `background`.
+/// Непрозрачность затемнения в теме с фоном `background`.
 pub(crate) fn scrim(background: u32) -> u32 {
     if is_dark(background) {
-        SCRIM.0
+        SCRIM_ALPHA.0
     } else {
-        SCRIM.1
+        SCRIM_ALPHA.1
     }
 }
 
@@ -370,18 +391,18 @@ mod tests {
             0,
             (0, 0),
         );
-        let at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
-        // Под самим прямоугольником пиксели нетронуты, ниже его края - темнее, вдали - нет.
-        assert_eq!(at(&pixels, 30, 30), 0xffffff);
-        assert!(at(&pixels, 30, 42) & 0xff < 0x80);
-        assert!(at(&pixels, 30, 46) & 0xff > at(&pixels, 30, 42) & 0xff);
-        assert_eq!(at(&pixels, 2, 2), 0xffffff);
+        let pixel_at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
+        // Под самим прямоугольником пиксели нетронуты, ниже его края темнее, а вдали прежние.
+        assert_eq!(pixel_at(&pixels, 30, 30), 0xffffff);
+        assert!(pixel_at(&pixels, 30, 42) & 0xff < 0x80);
+        assert!(pixel_at(&pixels, 30, 46) & 0xff > pixel_at(&pixels, 30, 42) & 0xff);
+        assert_eq!(pixel_at(&pixels, 2, 2), 0xffffff);
         let mut pixels = vec![0xffffff_u32; width * height];
         let mut canvas = Canvas::new(&mut pixels, width, rect);
         canvas.scrim((0, 0x80), Some(((20.0, 40.0), 20, 20, 4.0)));
-        assert_eq!(at(&pixels, 30, 30), 0xffffff);
-        assert!((0x7c..=0x80).contains(&(at(&pixels, 2, 2) & 0xff)));
-        // Угол дыры скруглён: его самый край затемнён.
-        assert!(at(&pixels, 20, 20) & 0xff < 0xff);
+        assert_eq!(pixel_at(&pixels, 30, 30), 0xffffff);
+        assert!((0x7c..=0x80).contains(&(pixel_at(&pixels, 2, 2) & 0xff)));
+        // Угол выреза скруглён, поэтому самый край угла затемнён.
+        assert!(pixel_at(&pixels, 20, 20) & 0xff < 0xff);
     }
 }

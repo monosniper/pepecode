@@ -1,4 +1,5 @@
-//! Ряды вкладок: сами вкладки, значок закрытия или точка правок, перетаскиваемая вкладка.
+//! Ряды вкладок: рисует вкладки и ту, что перетаскивают, считает их места в рядах и куда вкладка
+//! встанет, если её отпустить.
 
 use std::path::Path;
 
@@ -8,19 +9,19 @@ use crate::draw::{
     layout::SPACE, name_color, parts::files::tree::GAP,
 };
 
-/// Вкладка на своём месте в полосе.
+/// Вкладка на своём месте в рядах.
 #[derive(Clone, Copy, Debug)]
 pub struct Tab<'a> {
-    /// Имя файла.
     pub name: &'a str,
     pub rect: Rect,
     /// Есть несохранённые правки.
     pub dirty: bool,
     /// Файл не из проекта.
     pub outside: bool,
-    /// Путь файла и чем красить имена; без них - только чужой проекту файл.
+    /// Путь файла и по чему выбирать цвет имени. Без них особым цветом выделен только файл не из
+    /// проекта.
     pub tint: Option<(&'a Path, NameColors<'a>)>,
-    /// Замечания к файлу: есть ли среди них ошибка.
+    /// Есть ли у файла замечания и есть ли среди них ошибка.
     pub problem_is_error: Option<bool>,
     /// Показана в своей панели.
     pub shown: bool,
@@ -30,7 +31,7 @@ pub struct Tab<'a> {
     pub close_hovered: bool,
 }
 
-/// Место значка закрытия вкладки `rect`: оно нажимается целиком, до её правого края.
+/// Место значка закрытия вкладки `rect`. Нажать можно всё место до правого края вкладки.
 pub fn tab_cross(rect: Rect, ui: f32) -> Rect {
     let left = rect.right() - (CLOSE + TAB_RIGHT) * ui;
 
@@ -42,33 +43,40 @@ pub fn tab_cross(rect: Rect, ui: f32) -> Rect {
 }
 
 impl Painter<'_> {
-    /// Полоса `rect` с вкладками `tabs`: показанная - на цвете страницы панели с чертой над ней,
-    /// яркой, пока фокус у редактора (`focused`); в нижнем ряду она срастается со страницей.
-    pub fn tabs(&mut self, rect: PixelRect, tabs: &[Tab], focused: bool) {
+    /// Рисует в полосе `rect` вкладки `tabs`. Показанная - цвета страницы панели, над ней черта:
+    /// яркая, пока фокус у редактора (`is_focused`). В нижнем ряду показанная вкладка сливается со
+    /// страницей.
+    pub fn tabs(&mut self, rect: PixelRect, tabs: &[Tab], is_focused: bool) {
         let (style, height) = (self.style, rect.height as i32);
         let theme = &style.theme;
         self.out
             .fill((0.0, rect.width as f32), 0, rect.height, theme.chrome);
-        let mut sheet = None;
+        let mut shown_tab = None;
         for tab in tabs {
             let Rect {
-                top, height: tall, ..
+                top,
+                height: tab_height,
+                ..
             } = tab.rect;
             let edges = (tab.rect.left, tab.rect.right());
-            // Нижний видимый ряд: скругление только сверху, низ уходит за край полосы.
-            let low = top + tall as i32 >= height;
-            let mut under = |radius: f32, color| {
+            // У вкладок нижнего видимого ряда скруглён только верх: низ уходит за край полосы.
+            let is_bottom_row = top + tab_height as i32 >= height;
+            let mut fill_tab = |radius: f32, color| {
                 let radius = self.scaled(radius);
-                let reach = if low { tall + radius as usize } else { tall };
-                self.out.round(edges, (top, reach), radius, color);
+                let fill_height = if is_bottom_row {
+                    tab_height + radius as usize
+                } else {
+                    tab_height
+                };
+                self.out.round(edges, (top, fill_height), radius, color);
             };
             let color = if tab.shown {
-                under(if low { 10.0 } else { 6.0 }, theme.background);
-                sheet = Some((edges, top, low));
+                fill_tab(if is_bottom_row { 10.0 } else { 6.0 }, theme.background);
+                shown_tab = Some((edges, top, is_bottom_row));
 
                 theme.text
             } else if tab.hovered {
-                under(6.0, style.on_chrome(FILL_HOVER));
+                fill_tab(6.0, style.on_chrome(FILL_HOVER));
 
                 theme.text
             } else {
@@ -76,29 +84,29 @@ impl Painter<'_> {
             };
             self.tab_label(*tab, color);
         }
-        let Some(((left, right), top, low)) = sheet else {
+        let Some(((left, right), top, is_bottom_row)) = shown_tab else {
             return;
         };
-        if low {
+        if is_bottom_row {
             let radius = self.scaled(6.0);
             let bottom = height as f32 - radius;
-            for (x, across) in [(left - radius, 1.0), (right + radius, -1.0)] {
+            for (corner_x, direction) in [(left - radius, 1.0), (right + radius, -1.0)] {
                 self.out.push(Item::Fillet {
-                    center: (x, bottom),
+                    center: (corner_x, bottom),
                     radius,
-                    toward: (across, 1.0),
+                    toward: (direction, 1.0),
                     color: theme.background,
                 });
             }
         }
-        let line = if focused { theme.accent } else { theme.dim };
-        let inset = self.scaled(8.0);
-        let thick = style.scale.size(2.0);
+        let line_color = if is_focused { theme.accent } else { theme.dim };
+        let margin = self.scaled(8.0);
+        let thickness = style.scale.size(2.0);
         self.out
-            .fill((left + inset, right - inset), top, thick, line);
+            .fill((left + margin, right - margin), top, thickness, line_color);
     }
 
-    /// Перетаскиваемая вкладка: над всем окном, с тенью.
+    /// Рисует перетаскиваемую вкладку: она стоит над всем окном и отбрасывает тень.
     pub fn tab_ghost(&mut self, tab: Tab) {
         let theme = &self.style.theme;
         let Rect { top, height, .. } = tab.rect;
@@ -116,28 +124,35 @@ impl Painter<'_> {
         self.tab_label(tab, theme.text);
     }
 
-    /// Имя вкладки с точкой правок или значком закрытия.
+    /// Рисует имя вкладки и справа от него точку правок или значок закрытия.
     fn tab_label(&mut self, tab: Tab, color: u32) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let Rect {
             left, top, height, ..
         } = tab.rect;
-        let close = tab_cross(tab.rect, scale.ui).left;
-        let wide = self.scaled(CLOSE);
+        let close_left = tab_cross(tab.rect, scale.ui).left;
+        let close_width = self.scaled(CLOSE);
         if tab.close_hovered {
-            let side = scale.size(CLOSE);
-            let top = top + (height as i32 - side as i32) / 2;
-            let edges = (close, close + wide);
+            let button_side = scale.size(CLOSE);
+            let top = top + (height as i32 - button_side as i32) / 2;
+            let edges = (close_left, close_left + close_width);
             self.out
-                .round(edges, (top, side), self.scaled(4.0), theme.active);
+                .round(edges, (top, button_side), self.scaled(4.0), theme.active);
         }
-        let (x, y) = (close + wide / 2.0, top as f32 + height as f32 / 2.0);
+        let (center_x, center_y) = (
+            close_left + close_width / 2.0,
+            top as f32 + height as f32 / 2.0,
+        );
         if tab.dirty && !tab.hovered {
-            let side = scale.size(5.0);
-            let half = side as f32 / 2.0;
-            let top = (y - half).round() as i32;
-            self.out
-                .round((x - half, x + half), (top, side), half, theme.muted);
+            let dot_side = scale.size(5.0);
+            let half = dot_side as f32 / 2.0;
+            let top = (center_y - half).round() as i32;
+            self.out.round(
+                (center_x - half, center_x + half),
+                (top, dot_side),
+                half,
+                theme.muted,
+            );
         } else if tab.shown || tab.hovered {
             let color = if tab.close_hovered {
                 theme.text
@@ -145,7 +160,7 @@ impl Painter<'_> {
                 theme.dim
             };
             let half = scale.icon(Size::S12) / 2.0;
-            let at = (x - half, (y - half).round() as i32);
+            let at = (center_x - half, (center_y - half).round() as i32);
             self.out.icon(Icon::X, Size::S12, at, color);
         }
         let (icon, tint) = self.file_icon(tab.name, theme.dim);
@@ -158,11 +173,11 @@ impl Painter<'_> {
             None => color,
         };
         let at = (left, scale.centered(Face::Body, top, height));
-        let named = self.write(Face::Body, tab.name, at, color);
+        let name_width = self.write(Face::Body, tab.name, at, color);
         // Имя файла с замечаниями подчёркнуто волной.
-        if let Some(error) = tab.problem_is_error {
+        if let Some(is_error) = tab.problem_is_error {
             let bottom = at.1 + scale.line(Face::Body) as i32;
-            self.wave((left, left + named), bottom, error);
+            self.wave((left, left + name_width), bottom, is_error);
         }
     }
 }
@@ -172,33 +187,33 @@ const TABS_TOP: f32 = 6.0;
 
 /// Наибольшее число рядов вкладок на экране.
 pub const TAB_ROWS: usize = 3;
-/// Вкладка при масштабе 1: высота (стоит на нижней кромке ряда высотой `size-head`), отступы
-/// слева и справа, место значка закрытия; между значком типа, именем и значком закрытия -
-/// `GAP`.
+/// Размеры вкладки при масштабе 1: высота (вкладка стоит на нижней кромке ряда высотой
+/// `size-head`), отступы слева и справа, ширина места под значок закрытия. Между значком типа,
+/// именем и значком закрытия - `GAP`.
 pub(crate) const TAB: f32 = 30.0;
 pub(crate) const TAB_LEFT: f32 = 12.0;
 pub(crate) const TAB_RIGHT: f32 = 4.0;
 pub(crate) const CLOSE: f32 = 18.0;
 
-/// Высота рядов вкладок: над верхним рядом отступ, ряды стоят вплотную.
+/// Высота всех рядов вкладок: над верхним есть отступ, сами ряды стоят вплотную.
 pub(in crate::draw) fn tabs_height(scale: f32, rows: usize) -> usize {
     crate::draw::geom::scaled(TABS_TOP, scale) + rows * crate::draw::geom::scaled(TAB, scale)
 }
 
-/// Ряд, левый и правый край каждого места шириной из `sizes` в полосе шириной `width`
-/// пикселей с промежутком `gap` между местами: место, не поместившееся в ряд, начинает
-/// следующий.
-fn wrap(sizes: &[f32], width: f32, gap: f32) -> Vec<(usize, f32, f32)> {
+/// Расставляет места шириной из `widths` по рядам шириной `max_width` пикселей с промежутком `gap`.
+/// Место, которое не помещается в ряд, начинает следующий. Возвращает ряд, левый и правый край
+/// каждого места.
+fn wrap_into_rows(widths: &[f32], max_width: f32, gap: f32) -> Vec<(usize, f32, f32)> {
     let (mut row, mut left) = (0, 0.0);
 
-    (sizes.iter())
-        .map(|&size| {
-            if left > 0.0 && left + size > width {
+    (widths.iter())
+        .map(|&place_width| {
+            if left > 0.0 && left + place_width > max_width {
                 (row, left) = (row + 1, 0.0);
             }
-            left += size + gap;
+            left += place_width + gap;
 
-            (row, left - size - gap, left - gap)
+            (row, left - place_width - gap, left - gap)
         })
         .collect()
 }
@@ -208,102 +223,102 @@ pub fn tab_row_top(row: usize, scale: f32) -> usize {
     tabs_height(scale, row)
 }
 
-/// Ширина вкладки с именем файла шириной `name`: отступы, значок типа,
+/// Ширина вкладки, если ширина имени файла - `name_width`: к нему добавлены отступы, значок типа и
 /// место значка закрытия.
-pub fn tab_width(name: f32, scale: f32) -> f32 {
-    name + (TAB_LEFT + 2.0 * GAP + CLOSE + TAB_RIGHT) * scale + Size::S16.width(scale)
+pub fn tab_width(name_width: f32, scale: f32) -> f32 {
+    name_width + (TAB_LEFT + 2.0 * GAP + CLOSE + TAB_RIGHT) * scale + Size::S16.width(scale)
 }
 
-/// Места вкладок шириной `sizes` (`tab_width`) в полосе шириной `width` пикселей, от её левого
-/// края: ряд, левый и правый край. Вкладки заполняют ряды по порядку, ряды не переставляются.
-pub fn tab_rects(scale: f32, sizes: &[f32], width: usize) -> Vec<(usize, f32, f32)> {
-    let all = tab_rects_while_dragging(scale, sizes, width, (None, None));
+/// Места вкладок шириной `widths` (`tab_width`) в полосе шириной `width` пикселей: ряд, левый и
+/// правый край от края полосы. Вкладки заполняют ряды по порядку, и ряды не переставляются.
+pub fn tab_rects(scale: f32, widths: &[f32], width: usize) -> Vec<(usize, f32, f32)> {
+    let rects = tab_rects_with_gap(scale, widths, width, (None, None));
 
-    all.into_iter().flatten().collect()
+    rects.into_iter().flatten().collect()
 }
 
-/// Места вкладок, как у `tab_rects`, когда перетаскиваемая вкладка `dragged` вынута (её места
-/// нет), а перед вкладкой `gap.0` (число вкладок - в конце) открыто место шириной `gap.1`.
-fn tab_rects_while_dragging(
+/// Места вкладок, как у `tab_rects`, но без перетаскиваемой вкладки `dragged` (вместо её места -
+/// `None`) и с пустым местом шириной `gap.1` перед вкладкой `gap.0`; если `gap.0` равно числу
+/// вкладок, пустое место в конце.
+fn tab_rects_with_gap(
     scale: f32,
-    sizes: &[f32],
+    tab_widths: &[f32],
     width: usize,
     (dragged, gap): (Option<usize>, Option<(usize, f32)>),
 ) -> Vec<Option<(usize, f32, f32)>> {
-    let pad = SPACE * scale;
-    // Номер вкладки каждого места; `None` - открытое место.
-    let mut order: Vec<_> = (0..sizes.len())
+    let margin = SPACE * scale;
+    // Какая вкладка стоит на каждом месте; `None` - это пустое место.
+    let mut order: Vec<_> = (0..tab_widths.len())
         .filter(|&index| Some(index) != dragged)
         .map(Some)
         .collect();
-    if let Some((slot, _)) = gap {
-        let at = (order.iter())
-            .position(|index| index.is_some_and(|index| index >= slot))
+    if let Some((gap_index, _)) = gap {
+        let insert_at = (order.iter())
+            .position(|index| index.is_some_and(|index| index >= gap_index))
             .unwrap_or(order.len());
-        order.insert(at, None);
+        order.insert(insert_at, None);
     }
     let widths: Vec<_> = (order.iter())
-        .map(|index| index.map_or_else(|| gap.map_or(0.0, |gap| gap.1), |index| sizes[index]))
+        .map(|index| index.map_or_else(|| gap.map_or(0.0, |gap| gap.1), |index| tab_widths[index]))
         .collect();
-    let moved = wrap(&widths, width as f32 - 2.0 * pad, scale);
-    let mut placed = vec![None; sizes.len()];
-    for (index, (at, left, right)) in order.into_iter().zip(moved) {
+    let places = wrap_into_rows(&widths, width as f32 - 2.0 * margin, scale);
+    let mut rects = vec![None; tab_widths.len()];
+    for (index, (row, left, right)) in order.into_iter().zip(places) {
         if let Some(index) = index {
-            placed[index] = Some((at, left + pad, right + pad));
+            rects[index] = Some((row, left + margin, right + margin));
         }
     }
 
-    placed
+    rects
 }
 
-/// Сдвиг каждой вкладки по горизонтали и вертикали во время перетаскивания: от места из
-/// `tab_rects` к месту в рядах, где перетаскиваемая вкладка этой полосы `dragged` вынута, а перед
-/// вкладкой `gap.0` (число вкладок - в конце) открыто место шириной `gap.1`. Вкладки, не
-/// влезающие в ряд, переносятся на следующий.
+/// На сколько каждая вкладка сдвинута по горизонтали и вертикали во время перетаскивания: от места
+/// из `tab_rects` к месту в рядах, из которых вынута вкладка `dragged` этой полосы, а перед
+/// вкладкой `gap.0` (в конце, если это число вкладок) оставлено пустое место шириной `gap.1`.
+/// Вкладка, которая не помещается в ряд, переходит в следующий.
 pub fn tab_spread(
     scale: f32,
-    sizes: &[f32],
+    widths: &[f32],
     width: usize,
     dragged: Option<usize>,
     gap: Option<(usize, f32)>,
 ) -> Vec<(f32, f32)> {
-    let shown = tab_rects(scale, sizes, width);
-    let moved = tab_rects_while_dragging(scale, sizes, width, (dragged, gap));
-    let tab = crate::draw::geom::scaled(TAB, scale) as f32;
+    let old_rects = tab_rects(scale, widths, width);
+    let new_rects = tab_rects_with_gap(scale, widths, width, (dragged, gap));
+    let tab_height = crate::draw::geom::scaled(TAB, scale) as f32;
 
-    (shown.iter().zip(moved))
-        .map(|(&(row, left, _), to)| {
-            to.map_or((0.0, 0.0), |(to, at, _)| {
-                (at - left, (to as f32 - row as f32) * tab)
+    (old_rects.iter().zip(new_rects))
+        .map(|(&(row, left, _), new_rect)| {
+            new_rect.map_or((0.0, 0.0), |(new_row, new_left, _)| {
+                (new_left - left, (new_row as f32 - row as f32) * tab_height)
             })
         })
         .collect()
 }
 
-/// Место броска вкладки в точке (`x`, `y`) полосы шириной `width`, верхний видимый ряд
-/// которой - `top`: номер вкладки, перед которой встанет брошенная (число вкладок - в
-/// конец). `dragged` - перетаскиваемая вкладка этой полосы: места считаются по рядам без неё,
-/// как в `tab_spread`.
+/// Перед какой вкладкой встанет брошенная в точке (`x`, `y`) полосы шириной `width`; число вкладок
+/// означает конец. `top_row` - верхний видимый ряд полосы. Места считаются без перетаскиваемой
+/// вкладки этой полосы `dragged`, как в `tab_spread`.
 pub fn tab_slot(
     (x, y): (f64, f64),
     scale: f32,
-    sizes: &[f32],
-    (width, top): (usize, usize),
+    widths: &[f32],
+    (width, top_row): (usize, usize),
     dragged: Option<usize>,
 ) -> usize {
-    let below = (y - f64::from(TABS_TOP * scale)).max(0.0);
+    let y_in_rows = (y - f64::from(TABS_TOP * scale)).max(0.0);
     let (x, row) = (
         x as f32,
-        top + below as usize / crate::draw::geom::scaled(TAB, scale),
+        top_row + y_in_rows as usize / crate::draw::geom::scaled(TAB, scale),
     );
-    let placed = tab_rects_while_dragging(scale, sizes, width, (dragged, None));
-    let in_row: Vec<_> = (placed.iter().enumerate())
-        .filter_map(|(index, place)| Some((index, place.filter(|place| place.0 == row)?)))
+    let rects = tab_rects_with_gap(scale, widths, width, (dragged, None));
+    let row_rects: Vec<_> = (rects.iter().enumerate())
+        .filter_map(|(index, rect)| Some((index, rect.filter(|rect| rect.0 == row)?)))
         .collect();
-    let before = (in_row.iter()).find(|(_, (_, left, right))| x < (left + right) / 2.0);
-    match (before, in_row.last()) {
+    let next_tab = (row_rects.iter()).find(|(_, (_, left, right))| x < (left + right) / 2.0);
+    match (next_tab, row_rects.last()) {
         (Some(&(index, _)), _) => index,
         (None, Some(&(index, _))) => index + 1,
-        (None, None) => sizes.len(),
+        (None, None) => widths.len(),
     }
 }

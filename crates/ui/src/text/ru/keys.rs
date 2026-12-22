@@ -1,9 +1,9 @@
-//! Имена действий раскладки, их групп и контекстов на русском.
+//! Имена действий, их групп и мест, где действуют сочетания, на русском.
 
 use crate::keys::{Context, Group, KeyAction};
 
-pub(in crate::text) const fn act(act: KeyAction) -> &'static str {
-    match act {
+pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
+    match action {
         KeyAction::SettingsOpen => "Настройки",
         KeyAction::SettingsConnections => "Подключения",
         KeyAction::ProjectOpen => "Открыть проект",

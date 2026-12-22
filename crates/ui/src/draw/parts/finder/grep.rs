@@ -1,5 +1,5 @@
-//! Окошко поиска по проекту: запрос с переключателями и полем замены, список найденного, место
-//! предпросмотра.
+//! Окошко поиска по проекту: поле запроса с переключателями, поле замены, список найденного и место
+//! под предпросмотр.
 
 use std::borrow::Cow;
 
@@ -8,7 +8,7 @@ use super::{
         FieldState, FilledButton, FilledButtonKind, FindSpot, LIST_FOOTER_HEIGHT, Painter,
         RowBackground, Surface, find::switch_rects, visible_rows,
     },
-    FinderSpot, ListArea, draw_footer, mark,
+    FinderSpot, ListArea, draw_footer, row_state,
 };
 use crate::{
     draw::{
@@ -24,7 +24,7 @@ use crate::{
     text::{Phrase, UiText, t},
 };
 
-/// Окошко поиска по проекту; места - от угла области редактора.
+/// Раскладка окошка поиска по проекту. Места отсчитываются от угла области редактора.
 pub struct GrepLayout {
     pub rect: Rect,
     query: FieldLayout,
@@ -32,50 +32,50 @@ pub struct GrepLayout {
     switches: [(SearchToggle, Rect); 3],
     body: Rect,
     pub list: ListArea,
-    head: Rect,
-    /// Область предпросмотра; пустая - места под него нет.
+    preview_header: Rect,
+    /// Область предпросмотра; пустая, если места под него нет.
     pub preview: PixelRect,
-    foot: Rect,
-    wide: usize,
+    footer: Rect,
+    area_width: usize,
 }
 
 impl GrepLayout {
-    /// Посреди области `within`; `replacing` - с полем замены.
-    pub fn new(painter: &Painter, within: PixelRect, replacing: bool) -> Self {
+    /// Раскладывает окошко посередине области `area`; `has_replace` - с полем замены.
+    pub fn new(painter: &Painter, area: PixelRect, has_replace: bool) -> Self {
         let scale = painter.style.scale;
         let margin = scale.size(GREP_MARGIN);
         let width = painter
             .scaled(GREP_WIDTH)
-            .min(within.width.saturating_sub(2 * margin) as f32);
+            .min(area.width.saturating_sub(2 * margin) as f32);
         let height = scale
             .size(GREP_HEIGHT)
-            .min(within.height.saturating_sub(2 * margin));
+            .min(area.height.saturating_sub(2 * margin));
         let rect = Rect {
-            left: ((within.width as f32 - width) / 2.0).max(0.0),
-            top: ((within.height as i32 - height as i32) / 2).max(0),
+            left: ((area.width as f32 - width) / 2.0).max(0.0),
+            top: ((area.height as i32 - height as i32) / 2).max(0),
             width,
             height,
         };
-        let (pad, gap) = (painter.scaled(12.0), painter.scaled(8.0));
+        let (padding, gap) = (painter.scaled(12.0), painter.scaled(8.0));
         let top = rect.top + scale.size(HEADER_HEIGHT) as i32;
-        let full = Rect {
-            left: rect.left + pad,
+        let full_field = Rect {
+            left: rect.left + padding,
             top,
-            width: width - 2.0 * pad - switches_width(scale.ui) - gap,
+            width: width - 2.0 * padding - switches_width(scale.ui) - gap,
             height: scale.size(FIELD),
         };
-        let widest = Phrase::MatchesInFiles {
+        let widest_status = Phrase::MatchesInFiles {
             matches: 99_999,
             more: true,
             files: 9_999,
         };
-        let status = painter.width(Face::Small, &widest.to_string());
-        let text = full.left + painter.scaled(32.0);
+        let status_width = painter.width(Face::Small, &widest_status.to_string());
+        let text_left = full_field.left + painter.scaled(32.0);
         let mut query = FieldLayout {
-            rect: full,
+            rect: full_field,
             text: (
-                text,
-                (full.right() - status - painter.scaled(20.0) - text).max(0.0),
+                text_left,
+                (full_field.right() - status_width - painter.scaled(20.0) - text_left).max(0.0),
             ),
             face: Face::Plain,
             frame: Some(FieldBorder {
@@ -83,80 +83,87 @@ impl GrepLayout {
                 surface_color: painter.style.theme.raised,
             }),
         };
-        let replace = replacing.then(|| {
-            let cut = (full.width + gap) / 2.0;
-            query.rect.width -= cut;
-            query.text.1 = (query.text.1 - cut).max(0.0);
+        let replace = has_replace.then(|| {
+            let cut_width = (full_field.width + gap) / 2.0;
+            query.rect.width -= cut_width;
+            query.text.1 = (query.text.1 - cut_width).max(0.0);
             let label = (None, t(UiText::ReplaceAll), None);
-            let width = painter.solid_width(full.height as f32, label);
+            let width = painter.solid_width(full_field.height as f32, label);
             let button = Rect {
-                left: full.right() - width,
+                left: full_field.right() - width,
                 width,
-                ..full
+                ..full_field
             };
             let left = query.rect.right() + gap;
-            let room = button.left - gap - left;
+            let field_width = button.left - gap - left;
             let field = FieldLayout {
                 rect: Rect {
                     left,
-                    width: room.max(0.0),
-                    ..full
+                    width: field_width.max(0.0),
+                    ..full_field
                 },
                 text: (
                     left + painter.scaled(10.0),
-                    (room - painter.scaled(20.0)).max(0.0),
+                    (field_width - painter.scaled(20.0)).max(0.0),
                 ),
                 ..query
             };
 
             (field, button)
         });
-        let foot = scale.size(LIST_FOOTER_HEIGHT);
+        let footer_height = scale.size(LIST_FOOTER_HEIGHT);
         let body = Rect {
             left: rect.left,
             top: top + scale.size(FIELD_BAND) as i32,
             width: painter.scaled(LIST_WIDTH).min(width * 0.4).max(0.0),
-            height: grep_body(scale.ui, within.height),
+            height: grep_body(scale.ui, area.height),
         };
-        let tall = scale.size(PREVIEW_HEADER_HEIGHT).min(body.height);
-        let head = Rect {
+        let header_height = scale.size(PREVIEW_HEADER_HEIGHT).min(body.height);
+        let preview_header = Rect {
             left: rect.left + body.width,
             width: rect.right() - (rect.left + body.width),
-            height: tall,
+            height: header_height,
             ..body
         };
-        let peek = PixelRect {
-            left: head.left as usize,
-            top: (body.top + tall as i32).max(0) as usize,
-            width: head.width.max(0.0) as usize,
-            height: body.height - tall,
+        let preview = PixelRect {
+            left: preview_header.left as usize,
+            top: (body.top + header_height as i32).max(0) as usize,
+            width: preview_header.width.max(0.0) as usize,
+            height: body.height - header_height,
         };
-        let shows = peek.height >= line_height(scale.ui) && head.width >= 1.0;
-        let row = scale.size(ROW);
+        let has_preview = preview.height >= line_height(scale.ui) && preview_header.width >= 1.0;
+        let row_height = scale.size(ROW);
 
         GrepLayout {
             rect,
             query,
             replace,
-            switches: switch_rects(painter, (full.right() + gap, full.top, full.height)),
+            switches: switch_rects(
+                painter,
+                (full_field.right() + gap, full_field.top, full_field.height),
+            ),
             body,
             list: ListArea {
                 top: body.top + scale.size(LIST_PAD) as i32,
-                row,
-                height: grep_rows(scale.ui, within.height) * row,
+                row: row_height,
+                height: grep_rows(scale.ui, area.height) * row_height,
             },
-            head,
-            preview: if shows { peek } else { PixelRect::default() },
-            foot: Rect {
-                top: rect.top + height.saturating_sub(foot) as i32,
-                height: foot,
+            preview_header,
+            preview: if has_preview {
+                preview
+            } else {
+                PixelRect::default()
+            },
+            footer: Rect {
+                top: rect.top + height.saturating_sub(footer_height) as i32,
+                height: footer_height,
                 ..rect
             },
-            wide: within.width,
+            area_width: area.width,
         }
     }
 
-    /// Поле запроса или замены (`replace`).
+    /// Поле запроса, а при `replace` - поле замены.
     pub fn field(&self, replace: bool) -> Option<FieldLayout> {
         match replace {
             false => Some(self.query),
@@ -164,35 +171,35 @@ impl GrepLayout {
         }
     }
 
-    /// Левый край строк и правый.
-    fn sides(&self, painter: &Painter) -> (f32, f32) {
-        let pad = painter.style.scale.size(LIST_PAD) as f32;
+    /// Левый и правый край строк списка.
+    fn row_edges(&self, painter: &Painter) -> (f32, f32) {
+        let padding = painter.style.scale.size(LIST_PAD) as f32;
 
-        (self.body.left + pad, self.body.right() - pad)
+        (self.body.left + padding, self.body.right() - padding)
     }
 
-    /// Место подсказки о близком имени.
-    fn hint(&self, painter: &Painter) -> Rect {
-        let sides = self.sides(painter);
+    /// Место подсказки, которая предлагает искать похожее имя.
+    fn hint_rect(&self, painter: &Painter) -> Rect {
+        let row_edges = self.row_edges(painter);
 
         Rect {
-            left: sides.0,
+            left: row_edges.0,
             top: self.list.top,
-            width: sides.1 - sides.0,
+            width: row_edges.1 - row_edges.0,
             height: painter.style.scale.size(32.0),
         }
     }
 
-    fn check(&self, painter: &Painter, top: i32) -> Rect {
+    fn check_rect(&self, painter: &Painter, top: i32) -> Rect {
         Rect {
-            left: self.sides(painter).0 + painter.scaled(4.0),
+            left: self.row_edges(painter).0 + painter.scaled(4.0),
             top,
             width: painter.style.scale.size(CHECK) as f32 + painter.scaled(4.0),
             height: self.list.row,
         }
     }
 
-    /// Часть под точкой и отключена ли она; `file` - у строки есть флажок.
+    /// Что под точкой, место этой части и отключена ли она.
     pub fn under(
         &self,
         painter: &Painter,
@@ -200,46 +207,50 @@ impl GrepLayout {
         view: &GrepView,
     ) -> Option<(FinderSpot, Rect, bool)> {
         let at = (x, y);
-        let off = view.bad || view.count == 0;
-        let find = |spot, rect, off| (FinderSpot::Find(spot), rect, off);
+        let is_disabled = view.bad || view.count == 0;
+        let find_part = |spot, rect, is_disabled| (FinderSpot::Find(spot), rect, is_disabled);
         let replace = self.replace.iter().flat_map(|(field, button)| {
             [
-                find(FindSpot::Field(1), field.rect, false),
-                find(FindSpot::Button(FindButton::ReplaceAll), *button, off),
+                find_part(FindSpot::Field(1), field.rect, false),
+                find_part(
+                    FindSpot::Button(FindButton::ReplaceAll),
+                    *button,
+                    is_disabled,
+                ),
             ]
         });
-        let mut parts = [find(FindSpot::Field(0), self.query.rect, false)]
+        let mut parts = [find_part(FindSpot::Field(0), self.query.rect, false)]
             .into_iter()
             .chain(replace)
             .chain(
                 (self.switches.iter())
-                    .map(|&(switch, rect)| find(FindSpot::Switch(switch), rect, false)),
+                    .map(|&(switch, rect)| find_part(FindSpot::Switch(switch), rect, false)),
             );
         if let Some(part) = parts.find(|(_, rect, _)| rect.contains(at)) {
             return Some(part);
         }
         if view.count == 0 {
-            let hint = self.hint(painter);
-            let there = view.guess.is_some() && hint.contains(at);
+            let hint_rect = self.hint_rect(painter);
+            let is_on_hint = view.guess.is_some() && hint_rect.contains(at);
 
-            return there.then_some((FinderSpot::Line(0), hint, false));
+            return is_on_hint.then_some((FinderSpot::Line(0), hint_rect, false));
         }
         if !(self.body.left..self.body.right()).contains(&(x as f32)) {
             return None;
         }
         let index = self.list.under(y, view.top, view.count)?;
         let mut rows = visible_rows(view.top, self.list.row, self.list.height, view.count);
-        let top = rows.find(|(at, _)| *at == index)?.1 + self.list.top;
-        let check = self.check(painter, top);
-        let checks = matches!(
+        let top = rows.find(|(row, _)| *row == index)?.1 + self.list.top;
+        let check_rect = self.check_rect(painter, top);
+        let has_check = matches!(
             (view.row_at)(index),
             GrepRow::File {
                 checked: Some(_),
                 ..
             }
         );
-        if checks && check.contains(at) {
-            return Some((FinderSpot::Check(index), check, false));
+        if has_check && check_rect.contains(at) {
+            return Some((FinderSpot::Check(index), check_rect, false));
         }
         let row = Rect {
             top,
@@ -254,58 +265,81 @@ impl GrepLayout {
         let theme = &painter.style.theme;
         let rect = self.rect;
         painter.float(rect, FloatingShape::Dialog);
-        self.top(painter, view, hovered);
-        let ring = painter.style.scale.size(1.0);
-        let (wide, hair) = (ring as f32, painter.raised_hair());
-        let (body, head) = (self.body, self.head);
+        self.paint_header(painter, view, hovered);
+        let border = painter.style.scale.size(1.0);
+        let (border_width, border_color) = (border as f32, painter.raised_hair());
+        let (body, preview_header) = (self.body, self.preview_header);
         painter
             .out
-            .fill((rect.left, rect.right()), body.top, ring, hair);
-        let edge = (head.left, head.left + wide);
-        painter.out.fill(edge, body.top, body.height, hair);
-        let inner = (head.left + wide, head.right());
+            .fill((rect.left, rect.right()), body.top, border, border_color);
+        let divider_edges = (preview_header.left, preview_header.left + border_width);
         painter
             .out
-            .fill(inner, head.top + ring as i32, head.height, theme.inset);
-        let bottom = head.top + head.height as i32 - ring as i32;
-        painter.out.fill(inner, bottom, ring, hair);
-        if let Some(place) = view.place {
-            self.draw_preview_header(painter, place);
+            .fill(divider_edges, body.top, body.height, border_color);
+        let preview_edges = (preview_header.left + border_width, preview_header.right());
+        painter.out.fill(
+            preview_edges,
+            preview_header.top + border as i32,
+            preview_header.height,
+            theme.inset,
+        );
+        let bottom = preview_header.top + preview_header.height as i32 - border as i32;
+        painter
+            .out
+            .fill(preview_edges, bottom, border, border_color);
+        if let Some(preview_place) = view.place {
+            self.draw_preview_header(painter, preview_place);
         }
         if view.count == 0 {
-            self.empty(painter, view, hovered);
+            self.paint_empty(painter, view, hovered);
         }
-        let ListArea { row, height, .. } = self.list;
-        self.list.part(painter, self.wide, |painter| {
-            for (index, y) in visible_rows(view.top, row, height, view.count) {
-                self.line(painter, (index, y), view, hovered);
+        let ListArea {
+            row: row_height,
+            height,
+            ..
+        } = self.list;
+        self.list.part(painter, self.area_width, |painter| {
+            for (index, row_top) in visible_rows(view.top, row_height, height, view.count) {
+                self.paint_row(painter, (index, row_top), view, hovered);
             }
         });
-        draw_footer(painter, self.foot, view.more);
+        draw_footer(painter, self.footer, view.more);
     }
 
-    /// Название с клавишей, поле запроса со сводкой, переключатели, поле и кнопка замены.
-    fn top(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
+    /// Рисует верх окна: название с клавишей, поле запроса со сводкой, переключатели, поле и кнопку
+    /// замены.
+    fn paint_header(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (rect, head) = (self.rect, scale.size(HEADER_HEIGHT));
-        let (title, act) = match view.replace {
+        let (rect, header_height) = (self.rect, scale.size(HEADER_HEIGHT));
+        let (title, action) = match view.replace {
             Some(_) => (UiText::ProjectReplace, KeyAction::ReplaceProject),
             None => (UiText::ProjectSearch, KeyAction::FindProject),
         };
-        let x = rect.left + painter.scaled(16.0);
-        let at = (x, scale.centered(Face::Title, rect.top, head));
-        let wrote = painter.write(Face::Title, t(title), at, theme.text);
-        painter.kbd(act, (x + wrote + painter.scaled(8.0), rect.top, head), None);
+        let title_left = rect.left + painter.scaled(16.0);
+        let at = (
+            title_left,
+            scale.centered(Face::Title, rect.top, header_height),
+        );
+        let title_width = painter.write(Face::Title, t(title), at, theme.text);
+        painter.kbd(
+            action,
+            (
+                title_left + title_width + painter.scaled(8.0),
+                rect.top,
+                header_height,
+            ),
+            None,
+        );
         let hovered_spot = match hovered {
             Some(FinderSpot::Find(spot)) => Some(spot),
             _ => None,
         };
-        let style = |id| FieldState {
-            focus: view.focus && view.on_replace == (id == 1),
-            hovered: hovered_spot == Some(FindSpot::Field(id)),
+        let field_state = |index| FieldState {
+            focus: view.focus && view.on_replace == (index == 1),
+            hovered: hovered_spot == Some(FindSpot::Field(index)),
             is_error: false,
         };
-        painter.field(self.query, view.input, style(0));
+        painter.field(self.query, view.input, field_state(0));
         let field = self.query.rect;
         let at = (field.left + painter.scaled(8.0), field.top, field.height);
         painter.icon(Icon::Search, Size::S16, at, theme.dim);
@@ -317,7 +351,7 @@ impl GrepLayout {
         painter.write(Face::Small, view.status, at, color);
         painter.switches(&self.switches, view.switches, hovered_spot);
         if let Some((input, (field, button))) = view.replace.zip(self.replace) {
-            painter.field(field, input, style(1));
+            painter.field(field, input, field_state(1));
             let disabled = view.bad || view.count == 0;
             painter.solid(FilledButton {
                 rect: button,
@@ -334,33 +368,51 @@ impl GrepLayout {
         }
     }
 
-    /// Шапка предпросмотра: каталог, имя и номер строки.
+    /// Рисует шапку предпросмотра: каталог, имя и номер строки.
     fn draw_preview_header(&self, painter: &mut Painter, (dir, name, line): (&str, &str, usize)) {
-        let (theme, scale, head) = (&painter.style.theme, painter.style.scale, self.head);
-        let top = |face| scale.centered(face, head.top, head.height);
-        let mut x = head.left + painter.scaled(12.0);
-        x += painter.write(Face::Mono, dir, (x, top(Face::Mono)), theme.dim);
-        x +=
-            painter.write(Face::Mono, name, (x, top(Face::Mono)), theme.text) + painter.scaled(4.0);
+        let (theme, scale, header) = (
+            &painter.style.theme,
+            painter.style.scale,
+            self.preview_header,
+        );
+        let text_top = |face| scale.centered(face, header.top, header.height);
+        let mut next_left = header.left + painter.scaled(12.0);
+        next_left += painter.write(
+            Face::Mono,
+            dir,
+            (next_left, text_top(Face::Mono)),
+            theme.dim,
+        );
+        next_left += painter.write(
+            Face::Mono,
+            name,
+            (next_left, text_top(Face::Mono)),
+            theme.text,
+        ) + painter.scaled(4.0);
         painter.write(
             Face::Small,
             &format!(":{line}"),
-            (x, top(Face::Small)),
+            (next_left, text_top(Face::Small)),
             theme.dim,
         );
         let note = t(UiText::EditsSaveToFile);
-        let x = head.right() - painter.scaled(12.0) - painter.width(Face::Caption, note);
-        painter.write(Face::Caption, note, (x, top(Face::Caption)), theme.dim);
+        let next_left = header.right() - painter.scaled(12.0) - painter.width(Face::Caption, note);
+        painter.write(
+            Face::Caption,
+            note,
+            (next_left, text_top(Face::Caption)),
+            theme.dim,
+        );
     }
 
-    /// Пустой список: надпись, а при близком имени - подсказка искать его.
-    fn empty(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
+    /// Рисует пустой список: надпись, а если есть похожее имя - подсказку искать его.
+    fn paint_empty(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let Some(guess) = view.guess else {
-            let place = (self.sides(painter), self.list.top, scale.size(ROW));
-            return painter.list_empty(place, view.empty);
+            let placement = (self.row_edges(painter), self.list.top, scale.size(ROW));
+            return painter.list_empty(placement, view.empty);
         };
-        let rect = self.hint(painter);
+        let rect = self.hint_rect(painter);
         let (edges, top, height) = ((rect.left, rect.right()), rect.top, rect.height);
         let fill = match hovered == Some(FinderSpot::Line(0)) {
             true => painter.raised_active(),
@@ -368,49 +420,55 @@ impl GrepLayout {
         };
         let radius = painter.scaled(6.0);
         painter.out.round(edges, (top, height), radius, fill);
-        let x = rect.left + painter.scaled(12.0);
-        painter.icon(Icon::Info, Size::S16, (x, top, height), theme.dim);
-        let caption = scale.centered(Face::Caption, top, height);
-        let said = t(UiText::NothingFoundLooksLike);
-        let x = x + painter.scaled(24.0);
-        let x = x + painter.write(Face::Caption, said, (x, caption), theme.muted);
-        let mono = scale.centered(Face::Mono, top, height);
-        painter.write(Face::Mono, guess, (x, mono), theme.text);
-        let action = t(UiText::SearchForIt);
-        let width = painter.width(Face::Caption, action)
+        let next_left = rect.left + painter.scaled(12.0);
+        painter.icon(Icon::Info, Size::S16, (next_left, top, height), theme.dim);
+        let caption_top = scale.centered(Face::Caption, top, height);
+        let note_text = t(UiText::NothingFoundLooksLike);
+        let next_left = next_left + painter.scaled(24.0);
+        let next_left = next_left
+            + painter.write(
+                Face::Caption,
+                note_text,
+                (next_left, caption_top),
+                theme.muted,
+            );
+        let code_top = scale.centered(Face::Mono, top, height);
+        painter.write(Face::Mono, guess, (next_left, code_top), theme.text);
+        let action_label = t(UiText::SearchForIt);
+        let width = painter.width(Face::Caption, action_label)
             + painter.kbd_width(KeyAction::ListAccept)
             + painter.scaled(6.0);
-        let at = rect.right() - painter.scaled(12.0) - width;
-        let wrote = painter.kbd(KeyAction::ListAccept, (at, top, height), None);
-        let at = (at + wrote + painter.scaled(6.0), caption);
-        painter.write(Face::Caption, action, at, theme.text);
+        let key_left = rect.right() - painter.scaled(12.0) - width;
+        let key_width = painter.kbd(KeyAction::ListAccept, (key_left, top, height), None);
+        let action_place = (key_left + key_width + painter.scaled(6.0), caption_top);
+        painter.write(Face::Caption, action_label, action_place, theme.text);
     }
 
-    /// Строка списка `index` с верхом `y` от верха полосы.
-    fn line(
+    /// Рисует строку списка `index` с верхом `top`, считая от верха полосы.
+    fn paint_row(
         &self,
         painter: &mut Painter,
-        (index, y): (usize, i32),
+        (index, top): (usize, i32),
         view: &GrepView,
         hovered: Option<FinderSpot>,
     ) {
         let scale = painter.style.scale;
-        let (row, sides) = (self.list.row, self.sides(painter));
-        let on_check = hovered == Some(FinderSpot::Check(index));
-        let style = painter.row(RowBackground {
+        let (row_height, row_edges) = (self.list.row, self.row_edges(painter));
+        let is_check_hovered = hovered == Some(FinderSpot::Check(index));
+        let row_colors = painter.row(RowBackground {
             rect: Rect {
-                left: sides.0,
-                top: y,
-                width: sides.1 - sides.0,
-                height: row,
+                left: row_edges.0,
+                top,
+                width: row_edges.1 - row_edges.0,
+                height: row_height,
             },
-            mark: mark(index == view.selected),
+            mark: row_state(index == view.selected),
             hovered: hovered == Some(FinderSpot::Line(index)),
             surface: Surface::Raised,
         });
-        let faint = style.faint;
-        let edge = sides.1 - painter.scaled(8.0);
-        let small = scale.centered(Face::Small, y, row);
+        let faint = row_colors.faint;
+        let right = row_edges.1 - painter.scaled(8.0);
+        let small_text_top = scale.centered(Face::Small, top, row_height);
         match (view.row_at)(index) {
             GrepRow::File {
                 name,
@@ -419,26 +477,35 @@ impl GrepLayout {
                 checked,
                 ..
             } => {
-                let mut x = sides.0 + painter.scaled(4.0);
-                if let Some(on) = checked {
-                    let side = scale.size(CHECK);
-                    let top = y + (row as i32 - side as i32) / 2;
-                    painter.check_box((x, top), (on, on_check), style.fill);
-                    x += side as f32 + painter.scaled(6.0);
+                let mut next_left = row_edges.0 + painter.scaled(4.0);
+                if let Some(is_checked) = checked {
+                    let check_side = scale.size(CHECK);
+                    let check_top = top + (row_height as i32 - check_side as i32) / 2;
+                    painter.check_box(
+                        (next_left, check_top),
+                        (is_checked, is_check_hovered),
+                        row_colors.fill,
+                    );
+                    next_left += check_side as f32 + painter.scaled(6.0);
                 }
                 let (icon, color) = painter.file_icon(name, faint);
-                let x = painter.row_icon(icon, (x, y, row), color);
+                let next_left = painter.row_icon(icon, (next_left, top, row_height), color);
                 let count = count.to_string();
-                let count_at = painter.row_aside((Face::Small, &count), (edge, y, row), faint);
-                let room = count_at - painter.scaled(8.0);
-                let name = painter.fonts.fit(Face::Strong, name, room - x, scale);
-                let at = (x, scale.centered(Face::Strong, y, row));
-                painter.out.text(&name, at, painter.style.theme.text);
-                let from = x + name.width() + painter.scaled(8.0);
+                let count_left =
+                    painter.row_aside((Face::Small, &count), (right, top, row_height), faint);
+                let dir_right = count_left - painter.scaled(8.0);
+                let name = painter
+                    .fonts
+                    .fit(Face::Strong, name, dir_right - next_left, scale);
+                let text_place = (next_left, scale.centered(Face::Strong, top, row_height));
+                painter
+                    .out
+                    .text(&name, text_place, painter.style.theme.text);
+                let dir_left = next_left + name.width() + painter.scaled(8.0);
                 let dir = painter
                     .fonts
-                    .fit_start(Face::Small, dir, room - from, scale);
-                painter.out.text(&dir, (from, small), faint);
+                    .fit_start(Face::Small, dir, dir_right - dir_left, scale);
+                painter.out.text(&dir, (dir_left, small_text_top), faint);
             }
             GrepRow::Hit {
                 line,
@@ -447,18 +514,19 @@ impl GrepLayout {
                 found,
             } => {
                 let number = (line + 1).to_string();
-                let column = sides.0 + painter.scaled(4.0) + painter.scaled(NUMBER);
-                let left = column - painter.scaled(12.0) - painter.width(Face::Small, &number);
-                painter.write(Face::Small, &number, (left, small), faint);
-                let at = (column, scale.centered(Face::Mono, y, row));
-                painter.code_in_row((&text, &colors, found), at, edge - column);
+                let text_left = row_edges.0 + painter.scaled(4.0) + painter.scaled(NUMBER);
+                let number_left =
+                    text_left - painter.scaled(12.0) - painter.width(Face::Small, &number);
+                painter.write(Face::Small, &number, (number_left, small_text_top), faint);
+                let text_place = (text_left, scale.centered(Face::Mono, top, row_height));
+                painter.code_in_row((&text, &colors, found), text_place, right - text_left);
             }
         }
     }
 }
 
-/// Окно поиска по проекту при масштабе 1: наибольшие ширина и высота, поле от краёв области,
-/// шапка, поле запроса и полоса вокруг него, ширина списка, строка списка, шапка
+/// Размеры окна поиска по проекту при масштабе 1: наибольшие ширина и высота, поле от краёв
+/// области, шапка, поле запроса и полоса вокруг него, ширина списка, строка списка, шапка
 /// предпросмотра, колонка номеров строк.
 pub(crate) const GREP_WIDTH: f32 = 1160.0;
 pub(crate) const GREP_HEIGHT: f32 = 740.0;
@@ -473,7 +541,7 @@ pub(crate) const NUMBER: f32 = 36.0;
 
 /// Строка списка поиска по проекту.
 pub enum GrepRow<'a> {
-    /// Файл: путь (по нему цвет имени), имя, каталог, сколько в нём найдено и, при замене,
+    /// Файл: путь (от него зависит цвет имени), имя, каталог, число найденного и, если идёт замена,
     /// отмечен ли он к замене.
     File {
         path: &'a std::path::Path,
@@ -482,8 +550,8 @@ pub enum GrepRow<'a> {
         count: usize,
         checked: Option<bool>,
     },
-    /// Найденная строка: номер, текст (при замене - с заменой на месте найденного), цвета
-    /// подсветки (байты) и найденное или замена (символы).
+    /// Найденная строка: номер, текст (при замене - уже с заменой), цвета подсветки в байтах, место
+    /// найденного или замены в символах.
     Hit {
         line: usize,
         text: Cow<'a, str>,
@@ -492,17 +560,17 @@ pub enum GrepRow<'a> {
     },
 }
 
-/// Окно поиска по проекту для отрисовки.
+/// Что показывает окно поиска по проекту.
 pub struct GrepView<'a, 'r> {
     pub input: crate::draw::InputView<'a>,
-    /// Поле замены, если окно открыто заменой; фокус у него - `on_replace`.
+    /// Поле замены, если окно открыто заменой. При `on_replace` фокус у него.
     pub replace: Option<crate::draw::InputView<'a>>,
     pub on_replace: bool,
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
     pub switches: [bool; 3],
-    /// Ошибка в выражении - красным вместо сводки.
+    /// В выражении ошибка: сводка о ней показывается красным.
     pub bad: bool,
-    /// Фокус у поля запроса, а не у предпросмотра.
+    /// Фокус у полей окна, а не у предпросмотра.
     pub focus: bool,
     pub count: usize,
     pub row_at: &'a dyn Fn(usize) -> GrepRow<'r>,
@@ -510,29 +578,29 @@ pub struct GrepView<'a, 'r> {
     pub selected: usize,
     /// Сводка справа в поле запроса ("13 совпадений · 7 файлов", "поиск…").
     pub status: &'a str,
-    /// Надпись на месте пустого списка и близкое имя, которое можно искать вместо набранного.
+    /// Надпись вместо пустого списка и похожее имя, которое можно искать вместо набранного.
     pub empty: &'a str,
     pub guess: Option<&'a str>,
-    /// Подвал справа: найдено больше показанного.
+    /// Надпись справа в подвале: найдено больше, чем показано.
     pub more: &'a str,
     /// Файл предпросмотра: каталог, имя и номер строки.
     pub place: Option<(&'a str, &'a str, usize)>,
 }
 
-/// Строк списка окошка поиска по проекту в области текста высотой `height`.
+/// Сколько строк списка помещается в окне поиска по проекту, если высота области текста - `height`.
 pub fn grep_rows(scale: f32, height: usize) -> usize {
-    let pad = scaled(LIST_PAD, scale);
+    let padding = scaled(LIST_PAD, scale);
 
-    (grep_body(scale, height).saturating_sub(2 * pad) / scaled(ROW, scale)).max(1)
+    (grep_body(scale, height).saturating_sub(2 * padding) / scaled(ROW, scale)).max(1)
 }
 
-/// Высота тела окошка поиска по проекту (список и предпросмотр) в области высотой `height`.
+/// Высота тела окна поиска по проекту (список и предпросмотр) в области высотой `height`.
 pub(crate) fn grep_body(scale: f32, height: usize) -> usize {
     let margin = scaled(GREP_MARGIN, scale);
     let height = scaled(GREP_HEIGHT, scale).min(height.saturating_sub(2 * margin));
-    let taken = scaled(HEADER_HEIGHT, scale)
+    let fixed_height = scaled(HEADER_HEIGHT, scale)
         + scaled(FIELD_BAND, scale)
         + scaled(LIST_FOOTER_HEIGHT, scale);
 
-    height.saturating_sub(taken)
+    height.saturating_sub(fixed_height)
 }
