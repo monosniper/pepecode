@@ -40,7 +40,10 @@ pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
 /// Правки файла с адресом `uri` из `edit` (`changes`, `documentChanges` правками или
 /// операциями): места в единицах UTF-16 и текст, в порядке сервера.
 pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPosition, String)> {
-    let changed = (edit.changes.as_ref()).and_then(|changes| changes.get(uri));
+    // `documentChanges` заменяет `changes`: по протоколу сервер шлёт одно из двух.
+    let changed = (edit.changes.as_ref())
+        .filter(|_| edit.document_changes.is_none())
+        .and_then(|changes| changes.get(uri));
     let documents: Vec<&TextDocumentEdit> = match &edit.document_changes {
         Some(DocumentChanges::Edits(list)) => list.iter().collect(),
         Some(DocumentChanges::Operations(list)) => (list.iter())
@@ -155,6 +158,10 @@ mod tests {
         let changes = json!({"changes": {"file:///p/a.php": [insert(4, "d")],
             "file:///p/other.php": [insert(0, "x")]}});
         assert_eq!(edits(changes), [(4, "d".into())]);
+        let both = json!({"changes": {"file:///p/a.php": [insert(4, "d")]}, "documentChanges": [
+            {"textDocument": document("file:///p/a.php"), "edits": [insert(4, "d")]},
+        ]});
+        assert_eq!(edits(both), [(4, "d".into())]);
         assert!(edits(json!({})).is_empty());
     }
 }

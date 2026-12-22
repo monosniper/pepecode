@@ -70,6 +70,22 @@ fn code_size_reset_is_stored_in_the_file() {
     });
 }
 
+/// Размер больше 32 из настроек колесо с Ctrl увеличивает дальше, до общего предела.
+#[test]
+fn ctrl_wheel_grows_a_large_code_size() {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
+        h.open("a.txt", false);
+        h.configure(|settings| settings.code_size = Some(36.0));
+        let at = h.at(&h.text_area("a.txt"), 0, 0);
+        h.hold("Ctrl");
+        h.wheel(at, -1.0);
+        h.hold("");
+        h.work();
+        let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
+        assert_eq!(now, 37.0);
+    });
+}
+
 /// Отказ записи - в строке статуса; действующие настройки прежние.
 #[test]
 fn refused_write_is_reported() {

@@ -116,13 +116,11 @@ pub fn path(uri: &str) -> Option<PathBuf> {
     let encoded = local.strip_prefix("localhost").unwrap_or(local).as_bytes();
     let (mut bytes, mut at) = (Vec::with_capacity(encoded.len()), 0);
     while let Some(&byte) = encoded.get(at) {
-        let hex = encoded
-            .get(at + 1..at + 3)
-            .and_then(|hex| std::str::from_utf8(hex).ok());
-        match hex
-            .filter(|_| byte == b'%')
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        {
+        let digit = |at: usize| char::from(*encoded.get(at)?).to_digit(16);
+        let decoded = (byte == b'%')
+            .then(|| Some((digit(at + 1)? << 4 | digit(at + 2)?) as u8))
+            .flatten();
+        match decoded {
             Some(decoded) => {
                 bytes.push(decoded);
                 at += 3;
@@ -313,6 +311,7 @@ mod tests {
         );
         assert_eq!(path(address.as_str()).as_deref(), Some(file));
         assert_eq!(path("file:///a%2").as_deref(), Some(Path::new("/a%2")));
+        assert_eq!(path("file:///a%+F").as_deref(), Some(Path::new("/a%+F")));
         assert_eq!(path("file://localhost/a").as_deref(), Some(Path::new("/a")));
         assert_eq!(
             path("file:///%FF").unwrap().as_os_str().as_encoded_bytes(),

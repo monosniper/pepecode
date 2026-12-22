@@ -5,11 +5,13 @@
 
 use std::{
     fs::{self, File},
-    io::{BufReader, Read},
+    io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
 };
+
+use flate2::bufread::GzDecoder;
 
 use crate::infra::process;
 use crate::text::{Phrase, UiText, t};
@@ -159,15 +161,45 @@ fn budget(packed: u64) -> u64 {
         .clamp(MIN_RATIO_CHECK_SIZE, MAX_UNPACKED_SIZE)
 }
 
+/// Первый байт каждой части `.gz`.
+const GZ_MAGIC: u8 = 0x1f;
+
+/// Разжатый `.gz` из одной или нескольких частей подряд (`cat a.gz b.gz`, `bgzip`). Нули и
+/// прочее после последней части пропускаются, как в `gzip`.
+struct GzMembers<R>(Option<GzDecoder<R>>);
+
+impl<R: BufRead> GzMembers<R> {
+    fn new(input: R) -> Self {
+        Self(Some(GzDecoder::new(input)))
+    }
+}
+
+impl<R: BufRead> Read for GzMembers<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        while let Some(member) = &mut self.0 {
+            let read = member.read(bytes)?;
+            if read > 0 || bytes.is_empty() {
+                return Ok(read);
+            }
+            if member.get_mut().fill_buf()?.first() != Some(&GZ_MAGIC) {
+                break;
+            }
+            self.0 = self
+                .0
+                .take()
+                .map(|member| GzDecoder::new(member.into_inner()));
+        }
+
+        Ok(0)
+    }
+}
+
 /// Разжатый поток tar `path`. Сжатый xz, bzip2 или zstd разжимает системная программа: она
 /// вторым значением, после чтения её завершает `finish`.
 fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Child>), String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     match format {
-        Format::TarGz => Ok((
-            Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
-            None,
-        )),
+        Format::TarGz => Ok((Box::new(GzMembers::new(BufReader::new(file))), None)),
         Format::TarOther => {
             let mut unpacker = Command::new(unpacker(path))
                 .arg("-dc")
@@ -429,7 +461,7 @@ fn gunzip(path: &Path, target: &Path, tally: &mut ArchiveCounts) -> Result<(), S
     let text = |error: std::io::Error| error.to_string();
     let file = BufReader::new(File::open(path).map_err(text)?);
     let mut out = File::create(target).map_err(text)?;
-    let mut unzipped = flate2::read::GzDecoder::new(file).take(tally.budget + 1);
+    let mut unzipped = GzMembers::new(file).take(tally.budget + 1);
     let copied = std::io::copy(&mut unzipped, &mut out).map_err(text)?;
 
     tally.add(copied)
@@ -547,6 +579,38 @@ mod tests {
         assert!(cut.is_err());
         assert_eq!(fs::metadata(&target).unwrap().len(), 1001);
         assert!(gunzip(&packed, &target, &mut ArchiveCounts::with_budget(4096)).is_ok());
+    }
+
+    #[test]
+    fn every_part_of_a_glued_gz_is_unpacked() {
+        let place = crate::infra::util::TempDir::new("gz-parts");
+        let part = |bytes: &[u8]| {
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+            std::io::Write::write_all(&mut gz, bytes).unwrap();
+            gz.finish().unwrap()
+        };
+        let packed = place.join("a.gz");
+        let target = place.join("a");
+        // Последняя часть `bgzip` пуста; за ней бывают нули до края блока.
+        let parts = [
+            part(b"one "),
+            part(b""),
+            part(b"two"),
+            part(b""),
+            vec![0; 512],
+        ];
+        fs::write(&packed, parts.concat()).unwrap();
+        extract(&packed, Format::Gz, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"one two");
+        // tar, разрезанный между частями.
+        let tar = tar_of(&[
+            ("a", tar::EntryType::Regular, 3, 3),
+            ("b", tar::EntryType::Regular, 3, 3),
+        ]);
+        let packed = place.join("b.tar.gz");
+        let (head, tail) = tar.split_at(700);
+        fs::write(&packed, [part(head), part(tail)].concat()).unwrap();
+        assert_eq!(list(&packed, Format::TarGz).unwrap().count, 2);
     }
 
     #[test]
