@@ -181,7 +181,7 @@
 @ files/mod.rs
 -            .chain(open_folders)
              .collect();
-+        let _ = open;
++        let _ = open_folders;
 
 # files.8.36 пустое место дерева забирает фокус
 @ files/mod.rs
@@ -258,7 +258,7 @@
 -                if !self.tree.get(&()).is_some_and(is_open) {
 -                    self.toggle(row, cx);
 -                }
-+                let _ = open;
++                let _ = is_open;
 
 # files.8.50 сброс дерева теряет строки
 @ files/mod.rs

@@ -197,7 +197,7 @@
 # session.23.40 сеанс прочитан до подтверждения восстановления: паника при возврате отбросила вкладки
 @ session/storage.rs
 -        self.is_restoring = true;
-+        (self.read, self.is_restoring) = (true, true);
++        (self.is_read, self.is_restoring) = (true, true);
 
 # session.23.41 сброс Session не читает снова не розданный сеанс
 @ session/mod.rs
