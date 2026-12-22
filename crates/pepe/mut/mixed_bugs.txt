@@ -12,8 +12,8 @@
 
 # mixed_bugs.03 глухая точка не держит нажатие мимо меню
 @ exec/input/pointer.rs
--        let closes_menu_only = under.click_only_closes_menu || self.click_only_closes_menu(area);
-+        let closes_menu_only =  self.click_only_closes_menu(area);
+-        let closes_menu_only = hit.click_only_closes_menu || self.click_only_closes_menu(area);
++        let closes_menu_only = self.click_only_closes_menu(area);
 
 # mixed_bugs.04 двоичный файл рисуется пустым текстом
 @ texts/mod.rs
@@ -67,14 +67,15 @@
 
 # mixed_bugs.14 строки ввода, мимо которых нажали, закрываются до нажатия
 @ exec/input/pointer.rs
--            return Some(lines);
-+            self.close(lines);
+-            return Some(input_lines);
++            self.close(input_lines);
 +            return Some(Vec::new());
 
 # mixed_bugs.15 поле окна справа от редактора ничьё
 @ layout/mod.rs
--                let beside = at.x >= column.x + column.width
-+                let beside = false && at.x >= column.x + column.width
+-                let is_in_margin = at.x >= column.x + column.width
++                let is_in_margin = false
++                    && at.x >= column.x + column.width
 
 # mixed_bugs.16 нажатие в поле окна у редактора клавиш фокус не отдаёт
 @ layout/mod.rs

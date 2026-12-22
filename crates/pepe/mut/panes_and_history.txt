@@ -254,15 +254,16 @@
 
 # panes_and_history.12.46 доля без пределов
 @ layout/mod.rs
-         let share = ((x - from) / room.max(1.0)) as f32;
-         self.resize(cx, |sizes| {
+         let share = ((x - panes_left) / panes_width.max(1.0)) as f32;
+-        self.resize(cx, |sizes| {
 -            sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
-+            sizes.left_share = share
+-        });
++        self.resize(cx, |sizes| sizes.left_share = share);
 
 # panes_and_history.12.47 граница панелей прыгает на половину зазора
 @ layout/mod.rs
--        let from = left.left as f64 + gap.width as f64 / 2.0;
-+        let from = left.left as f64 - 4.0 * gap.width as f64;
+-        let panes_left = left.left as f64 + gap.width as f64 / 2.0;
++        let panes_left = left.left as f64 - 4.0 * gap.width as f64;
 
 # panes_and_history.12.48 двойной щелчок по границе панелей молчит
 @ layout/mod.rs
@@ -272,11 +273,15 @@
 
 # panes_and_history.12.49 спрятанная панель теряет ширину редактора
 @ layout/mod.rs
--            panel: if there { self.panel } else { 0.0 },
+-        let is_panel_shown = !self.panel_collapsed && has_project(views.read::<Project>(&()));
++        let _ = (
++            self.panel_collapsed,
++            has_project(views.read::<Project>(&())),
++        );
+ 
+         SplitView {
+-            panel: if is_panel_shown { self.panel } else { 0.0 },
 +            panel: self.panel,
-@ layout/mod.rs
--        let there = !self.panel_collapsed && has_project(views.read::<Project>(&()));
-+        let _ = (self.panel_collapsed, has_project(views.read::<Project>(&())));
 
 # panes_and_history.12.50 путь в буфере - всегда полный
 @ panes/menu.rs

@@ -7,12 +7,11 @@
 
 # window_loop.3c.02 срок в прошлом крутит цикл вхолостую
 @ system/window_loop.rs
--            Some(woken) if at <= woken => woken + MIN_WAKE_INTERVAL,
-+            Some(woken) if at <= woken => woken ,
+-            Some(last_wake) if deadline <= last_wake => last_wake + MIN_WAKE_INTERVAL,
++            Some(last_wake) if deadline <= last_wake => last_wake,
 
 # window_loop.3c.03 итог работы не будит цикл
 @ system/worker_threads.rs
-                 let _ = done.send(taken.run(&*system));
 -                wake();
 +                let _ = &wake;
 
@@ -23,46 +22,50 @@
 
 # window_loop.3c.05 пропавшее окно не ждёт записи
 @ system/window_loop.rs
--            let Some(done) = self.workers.wait() else {
-+            let Some(done) = self.workers.try_finished() else {
+-            let Some(finished) = self.workers.wait() else {
++            let Some(finished) = self.workers.try_finished() else {
 
 # window_loop.3c.06 слежка теряет каталог после его пересоздания
 @ system/folder_watcher.rs
 -            self.update_watched_dirs(true);
-+            let _ = again;
++            let _ = needs_rewatch;
 
 # window_loop.3c.07 слежка не слушает предка
 @ system/folder_watcher.rs
--        found.extend([own, above].into_iter().flatten().map(Path::to_owned));
-+        found.extend([own, above.filter(|_| false)].into_iter().flatten().map(Path::to_owned));
+-            [existing_root, existing_ancestor]
++            [existing_root, existing_ancestor.filter(|_| false)]
 
 # window_loop.3c.08 предок - только прямой
 @ system/folder_watcher.rs
--        let above = root.ancestors().skip(1).find(|dir| is_dir(dir));
-+        let above = root.ancestors().nth(1).filter(|dir| is_dir(dir));
+-        let existing_ancestor = root.ancestors().skip(1).find(|dir| is_dir(dir));
++        let existing_ancestor = root.ancestors().nth(1).filter(|dir| is_dir(dir));
 
 # window_loop.3c.09 прежняя подписка на унесённый каталог остаётся
 @ system/folder_watcher.rs
--            if again || !armed.contains(dir) {
-+            if  !armed.contains(dir) {
+-            if rewatch_all || !watched_dirs.contains(dir) {
++            if !watched_dirs.contains(dir) {
 
 # window_loop.3c.14 потерянные события молчат
 @ system/folder_watcher.rs
--            lost || changes.iter().any(above)
-+            let _ = lost; changes.iter().any(above)
+-            has_lost_events || changes.iter().any(is_on_root_path)
++            let _ = has_lost_events;
++            changes.iter().any(is_on_root_path)
 
 # window_loop.3c.15 соседи каталога будят цикл
 @ system/folder_watcher.rs
--    if told {
+-    let outcome = lock(&state).dispatch(batch);
+-    if outcome == DispatchOutcome::Sent {
 -        wake();
 -    }
-+    let _ = told;
++    let _ = lock(&state).dispatch(batch);
 +    wake();
 
 # window_loop.3c.16 пришедшее от слежки не будит
 @ system/folder_watcher.rs
--    if told {
-+    if told && false {
+-    let outcome = lock(&state).dispatch(batch);
+-    if outcome == DispatchOutcome::Sent {
++    let outcome = lock(&state).dispatch(batch);
++    if outcome == DispatchOutcome::Sent && false {
 
 # window_loop.3c.17 файла нет и не узнать - одно
 @ system/store.rs
@@ -119,8 +122,8 @@
 
 # window_loop.3c.26 наступивший срок не будит исполнителя
 @ system/window_loop.rs
--        if until.is_some_and(|at| at <= self.system.now()) {
-+        if until.is_some_and(|at| at > self.system.now()) {
+-        if wake_at.is_some_and(|at| at <= self.system.now()) {
++        if wake_at.is_some_and(|at| at > self.system.now()) {
 
 # window_loop.3c.27 вид курсора просят всегда
 @ system/window_loop.rs
@@ -133,13 +136,13 @@
 
 # window_loop.3c.29 с Super набирают
 @ exec/input/keys.rs
--    let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
-+    let held = [Mods::CTRL, Mods::ALT, Mods::ALT];
+-    let blocking_modifiers = [Mods::CTRL, Mods::ALT, Mods::SUPER];
++    let blocking_modifiers = [Mods::CTRL, Mods::ALT, Mods::ALT];
 
 # window_loop.3c.30 управляющий символ набирается
 @ exec/input/keys.rs
--    text.filter(|text| plain && !text.chars().any(char::is_control))
-+    text.filter(|_| plain)
+-    text.filter(|text| is_plain && !text.chars().any(char::is_control))
++    text.filter(|_| is_plain)
 
 # window_loop.3c.31 средняя кнопка - левая
 @ system/window_loop.rs
@@ -158,12 +161,12 @@
 
 # window_loop.3c.38 замечания не будят цикл
 @ system/server_processes.rs
-         feed.send(signal);
+         sender.send(event);
 -        wake();
 
 # window_loop.3c.39 номер версии текста у сервера стоит
 @ system/server_processes.rs
--                doc.version += 1;
+-                document.version += 1;
 
 # window_loop.3c.40 путь к файлу открывается проектом
 @ system/launch.rs
@@ -200,5 +203,5 @@
 
 # window_loop.46 клавиша обгоняет движение указателя
 @ system/window_loop.rs
-     pub(super) fn key(&mut self, pressed: &KeyPress) {
+     pub(super) fn key(&mut self, key_press: &KeyPress) {
 -        self.deliver_pointer_move();

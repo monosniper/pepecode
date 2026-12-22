@@ -184,7 +184,7 @@
 @ exec/mod.rs
              Step::PartialReply { id, msg } => {
 -                if self.works.is_question_open(id) {
-+                if self.works.close_question(id) {
++                if self.works.close_question(id).is_some() {
 
 # popups.6.31 окошко рисуется под заголовком окна
 = рамка и без этого правила ниже затемнения и окошек, а с углами панелей под заголовком не пересекается
@@ -194,8 +194,8 @@
 
 # popups.6.32 меню у края окна едет за своим местом за край
 @ exec/view.rs
--            Some(ClampedPosition { left, within }) => (left + across).clamp(within.0, within.1),
-+            Some(ClampedPosition { .. }) => self.rect.x + across,
+-            Some(ClampedPosition { left, within }) => (left + offset_x).clamp(within.0, within.1),
++            Some(ClampedPosition { .. }) => self.rect.x + offset_x,
 
 # popups.6.33 меню теряет долю точки своего места
 @ popup/view.rs
@@ -225,8 +225,12 @@
 
 # popups.6.38 поле: Shift не выделяет
 @ widget/field.rs
--        let mods = if select { Mods::SHIFT } else { Mods::NONE };
-+        let mods = if select { Mods::NONE } else { Mods::NONE };
+-        let mods = if is_selecting {
+-            Mods::SHIFT
+-        } else {
+-            Mods::NONE
+-        };
++        let mods = if is_selecting { Mods::NONE } else { Mods::NONE };
 
 # popups.6.39 поле: вырезанное стирается и без выделения
 @ widget/field.rs
@@ -250,8 +254,8 @@
 
 # popups.6.43 список: под указателем - строка без плавной прокрутки
 @ widget/list.rs
--        visible_rows(self.drawn_top(now), row, height, count)
-+        visible_rows(self.position.floor(), row, height, count)
+-        visible_rows(self.drawn_top(now), row_height, height, count)
++        visible_rows(self.position.floor(), row_height, height, count)
 
 # popups.6.44 строка поиска: выделение мышью не выделяет
 @ search/mod.rs

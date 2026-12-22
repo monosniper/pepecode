@@ -63,7 +63,7 @@
 
 # status_bar.7.12 вид один значок работы на работу, а не на вид работ
 @ exec/work/works.rs
--            if !indicators.iter().any(|(known, _)| *known == indicator) {
+-            if !indicators.iter().any(|(shown, _)| *shown == indicator) {
 +            if true {
 
 # status_bar.7.13 значок работы вращается с начала показанной работы
@@ -196,8 +196,8 @@
 
 # status_bar.7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs
--        (*armed, again) = (wanted, false);
-+        *armed = wanted;
+-        (*watched_dirs, rewatch_all) = (needed_dirs, false);
++        *watched_dirs = needed_dirs;
 +        return;
 
 # status_bar.7.40 путь - от корня диска

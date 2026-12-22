@@ -22,8 +22,8 @@
 
 # overlays.04 глухота к меню - у любого окошка поверх
 @ exec/input/pointer.rs
--        let menu = missed.iter().any(|(it, _)| self.is_menu(it));
-+        let menu = !missed.is_empty();
+-        let has_menu = overlays.iter().any(|overlay| self.is_menu(&overlay.area));
++        let has_menu = !overlays.is_empty();
 
 # overlays.05 кодировка при её меню открывает его заново
 @ status/mod.rs
@@ -43,10 +43,10 @@
 
 # overlays.08 строку с фокусом не спрашивают
 @ exec/input/pointer.rs
-         if let Some(area) = (self.focus_target(&area))
--            .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
-+            .filter(|_| !under.keeps_focus)
-         {
+-        if let Some(area) = (self.focus_target(&area))
+-            .filter(|target| !hit.keeps_focus && !self.input_keeps_focus(target))
+-        {
++        if let Some(area) = (self.focus_target(&area)).filter(|_| !hit.keeps_focus) {
 
 # overlays.09 окошко другого вида веток - с прежним местом открытия
 @ vcs/branches.rs
@@ -80,8 +80,8 @@
 
 # overlays.16 клавиша рвёт счёт нажатий и вне текста
 @ exec/input/pointer.rs
--        let torn = std::mem::take(&mut self.key_since_click) && hit_spot == HitSpot::Text;
-+        let torn = std::mem::take(&mut self.key_since_click) ;
+-        let has_key_between = std::mem::take(&mut self.key_since_click) && spot == HitSpot::Text;
++        let has_key_between = std::mem::take(&mut self.key_since_click);
 
 # overlays.17 окошко веток - под экраном настроек
 @ vcs/branches/views.rs
@@ -90,8 +90,9 @@
 
 # overlays.18 вопрос о файле не пропускает нажатий к строкам ввода
 @ exec/input/pointer.rs
--                    let passes = passes || rim || line && question(view);
-+                    let passes = passes || rim ;
+-                    let is_click_through =
+-                        click_through || is_resize_border || is_in_input_line && is_question(view);
++                    let is_click_through = click_through || is_resize_border;
 
 # overlays.19 переход очищает строку статуса
 @ status/mod.rs
@@ -100,18 +101,12 @@
 
 # overlays.20 строка поиска отдаёт фокус нажатием в дерево
 @ exec/input/pointer.rs
-             Some(AreaKind::InputLine {
-                 closes_on_outside_click: false,
-                 ..
--            }) => !text,
+-            }) => !is_text,
 +            }) => false,
 
 # overlays.21 строка поиска не отдаёт фокус и тексту
 @ exec/input/pointer.rs
-             Some(AreaKind::InputLine {
-                 closes_on_outside_click: false,
-                 ..
--            }) => !text,
+-            }) => !is_text,
 +            }) => true,
 
 # overlays.22 окошко и вопрос о файле - одного уровня

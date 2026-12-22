@@ -10,15 +10,15 @@
 
 # input.4.2 Esc не снимает перетаскивание
 @ exec/input/pointer.rs
--        (self.captured.as_ref()).is_some_and(|it| it.capture == PointerCapture::DragItem)
+-        (self.captured.as_ref())
+-            .is_some_and(|captured| captured.capture == PointerCapture::DragItem)
 +        false
 
 # input.4.3 модальность раньше переключателя
 @ exec/input/pointer.rs
-         let act = under.button_action(button);
-+        let _ = self.close_on_outside_press((&area, &under), button, act.is_some());
-         if let Some(act) = act
-             && let Some(open) = self.opened_by(act, under.spot)
+         let action = hit.button_action(button);
++        let _ = self.close_on_outside_press((&area, &hit), button, action.is_some());
+         if let Some(action) = action
 
 # input.4.4 вопрос о файле держит и сочетания с Ctrl
 @ exec/input/keys.rs
@@ -26,20 +26,26 @@
 
 # input.4.5 счёт нажатий переживает движение
 @ exec/input/pointer.rs
-             && (self.last_click.as_ref())
--                .is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE_CLICK_TIME);
-+                .is_some_and(|(at, _)| now - *at < DOUBLE_CLICK_TIME);
+-            && (self.last_click.as_ref()).is_some_and(|(at, last_target)| {
+-                *last_target == target && now - *at < DOUBLE_CLICK_TIME
+-            });
++            && (self.last_click.as_ref()).is_some_and(|(at, _)| now - *at < DOUBLE_CLICK_TIME);
 
 # input.4.6 автопрокрутка без срока
 @ exec/input/pointer.rs
--        let pull = self.captured.as_ref().and_then(|it| it.last_autoscroll);
-+        let pull : Option<Instant> = None;
+-        let last_autoscroll = self
+-            .captured
+-            .as_ref()
+-            .and_then(|captured| captured.last_autoscroll);
++        let last_autoscroll: Option<Instant> = None;
 
 # input.4.7 счёт нажатий без времени
 @ exec/input/pointer.rs
-             && (self.last_click.as_ref())
--                .is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE_CLICK_TIME);
-+                .is_some_and(|(at, was)| *was == spot && now >= *at);
+-            && (self.last_click.as_ref()).is_some_and(|(at, last_target)| {
+-                *last_target == target && now - *at < DOUBLE_CLICK_TIME
+-            });
++            && (self.last_click.as_ref())
++                .is_some_and(|(at, last_target)| *last_target == target && now >= *at);
 
 # input.4.8 клавиша между нажатиями счёт не рвёт
 @ exec/input/pointer.rs
@@ -48,22 +54,24 @@
 
 # input.4.9 порога начала нет
 @ exec/input/pointer/capture.rs
--        held.moved |= held.capture != PointerCapture::DragItem || path > far;
-+        held.moved |= path >= 0.0 * far;
+-        captured.moved |= captured.capture != PointerCapture::DragItem || distance > threshold;
++        captured.moved |= distance >= 0.0 * threshold;
 
 # input.4.10 порог не растёт с масштабом
 @ exec/input/pointer/capture.rs
--                .map_or(1.0, |it| it.scale);
+-                .map_or(1.0, |window| window.scale);
 +                .map_or(1.0, |_| 1.0);
 
 # input.4.11 захват переживает сброс владельца
 @ exec/input/pointer.rs
--        self.captured.take_if(|it| it.area.component == component);
+-        self.captured
+-            .take_if(|captured| captured.area.component == component);
 
 # input.4.12 сброс чужого компонента снимает захват
 @ exec/input/pointer.rs
--        self.captured.take_if(|it| it.area.component == component);
-+        self.captured= None;
+-        self.captured
+-            .take_if(|captured| captured.area.component == component);
++        self.captured = None;
 
 # input.4.13 ушедший указатель перетаскиваемое кладёт, а не отменяет
 @ exec/input/pointer/capture.rs
@@ -82,38 +90,39 @@
 
 # input.4.16 захват переживает область, которой нет на экране
 @ exec/input/pointer/hover.rs
--        if self.pointer.captured.as_ref().is_some_and(gone) {
-+        if false && self.pointer.captured.as_ref().is_some_and(gone) {
+-        if self.pointer.captured.as_ref().is_some_and(is_off_screen) {
++        if false && self.pointer.captured.as_ref().is_some_and(is_off_screen) {
 
 # input.4.17 автопрокрутка идёт и без шага времени - с каждым движением срок заново
 @ exec/input/pointer/capture.rs
--            None => beyond.then(|| held.last_autoscroll.unwrap_or(now)),
-+            None => beyond.then_some(now),
+-            None => is_beyond_edge.then(|| captured.last_autoscroll.unwrap_or(now)),
++            None => is_beyond_edge.then_some(now),
 
 # input.4.18 автопрокрутка за долгий промежуток идёт целиком
 @ exec/input/pointer/capture.rs
--        let pull = since.map(|since| (now - since).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
-+        let pull = since.map(|since| (now - since).max(AUTOSCROLL_MAX_STEP).as_secs_f64());
+-            .map(|previous_step| (now - previous_step).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
++            .map(|previous_step| (now - previous_step).max(AUTOSCROLL_MAX_STEP).as_secs_f64());
 
 # input.4.19 после отпускания при автопрокрутке последнего шага нет
 @ exec/input/pointer/capture.rs
--        if beyond.is_some() && self.is_on_screen(&area) {
-+        if beyond.is_some() && moved && !moved {
+-        if last_autoscroll.is_some() && self.is_on_screen(&area) {
++        if last_autoscroll.is_some() && moved && !moved {
 
 # input.4.20 нажатие в рамке не закрывает открытого
 @ exec/input/pointer.rs
--        let Some(lines) = self.close_on_outside_press((&area, &under), button, act.is_some())
-+        let past = match self.is_window_frame(&area) {
+-        let Some(input_lines) =
+-            self.close_on_outside_press((&area, &hit), button, action.is_some())
+-        else {
++        let passes_through = match self.is_window_frame(&area) {
 +            true => Some(Vec::new()),
-+            false => self.close_on_outside_press((&area, &under), button, act.is_some()),
++            false => self.close_on_outside_press((&area, &hit), button, action.is_some()),
 +        };
-+        let Some(lines) = past
-         else {
++        let Some(input_lines) = passes_through else {
 
 # input.4.21 вид указателя меняется посреди перетаскивания
 @ exec/input/pointer/hover.rs
--            Some(_) if !field => {}
-+            Some(_) if !field => self.pointer.cursor_icon = cursor_icon,
+-            Some(_) if !is_selecting_field => {}
++            Some(_) if !is_selecting_field => self.pointer.cursor_icon = cursor_icon,
 
 # input.4.22 подсказка-строка без паузы
 @ exec/input/tooltip.rs
@@ -122,8 +131,10 @@
 
 # input.4.23 после соседней подсказки пауза полная
 @ exec/input/tooltip.rs
--        let warm = self.last_shown.is_some_and(|at| now - at < delay);
-+        let warm = false;
+-        let is_recently_shown = self
+-            .last_shown
+-            .is_some_and(|shown_at| now - shown_at < delay);
++        let is_recently_shown = false;
 
 # input.4.24 колесо идёт области с фокусом, а не под указателем
 @ exec/input/pointer.rs
@@ -139,45 +150,45 @@
 
 # input.4.26 удержание повторяет любое действие
 @ exec/input/keys.rs
-         let silent =
--            |act| press.repeat && once.contains(&act) || has_extra_modifier(act, press.mods);
-+            |act| once.is_empty() || has_extra_modifier(act, press.mods);
+-        let is_ignored = |action| {
+-            press.repeat && no_repeat.contains(&action) || has_extra_modifier(action, press.mods)
+-        };
++        let is_ignored = |action| no_repeat.is_empty() || has_extra_modifier(action, press.mods);
 
 # input.4.27 лишний модификатор действию не мешает
 @ exec/input/keys.rs
-         let silent =
--            |act| press.repeat && once.contains(&act) || has_extra_modifier(act, press.mods);
-+            |act| press.repeat && once.contains(&act) ;
+-        let is_ignored = |action| {
+-            press.repeat && no_repeat.contains(&action) || has_extra_modifier(action, press.mods)
+-        };
++        let is_ignored = |action| press.repeat && no_repeat.contains(&action);
 
 # input.4.28 набор с Ctrl+Alt идёт в текст
 @ exec/input/keys.rs
--    let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
-+    let held = [Mods::SUPER];
+-    let blocking_modifiers = [Mods::CTRL, Mods::ALT, Mods::SUPER];
++    let blocking_modifiers = [Mods::SUPER];
 
 # input.4.29 переопределённые клавиши не читаются
 @ exec/input/keys.rs
--            bindings: views.read::<Keymap>(&()).map_or(&usual, |it| it),
-+            bindings: views.read::<Keymap>(&()).map_or(&usual, |_| &usual),
+-            bindings: views.read::<Keymap>(&()).map_or(&default_bindings, |it| it),
++            bindings: views
++                .read::<Keymap>(&())
++                .map_or(&default_bindings, |_| &default_bindings),
 
 # input.4.30 отказ под экраном молчит
 @ exec/input/keys.rs
--                            Some((None, Step::Event(refused)))
-+                            _ = refused;
-+return;
+-                            Some((None, Step::Event(refusal)))
++                            _ = refusal;
++                            return;
 
 # input.4.31 открывающее строку сочетание уступает её полю
 @ exec/input/keys.rs
--                    Some(act) if opens(&act) || own().is_none() || switch => {
--                        KeyMeaning::GlobalAction(act)
--                    }
-+                    Some(act) if opens(&act) && false || own().is_none() || switch => KeyMeaning::GlobalAction(act),
+-                        if opens_input(&action)
++                        if opens_input(&action) && false
 
 # input.4.32 переключатель поиска сильнее сочетания окна
 @ exec/input/keys.rs
--                    Some(act) if opens(&act) || own().is_none() || switch => {
--                        KeyMeaning::GlobalAction(act)
--                    }
-+                    Some(act) if opens(&act) || own().is_none() || switch && false => KeyMeaning::GlobalAction(act),
+-                            || is_search_option =>
++                            || is_search_option && false =>
 
 # input.4.33 двойное нажатие берёт букву у ближней границы
 @ texts/pointer.rs
@@ -207,16 +218,14 @@
 # input.4.38 у границы панели нет наименьшего
 @ layout/mod.rs
 -        self.resize(cx, |sizes| {
--            sizes.panel = width.min(half).max(MIN_PANEL_WIDTH)
+-            sizes.panel = width.min(half_window).max(MIN_PANEL_WIDTH)
 -        });
-+        self.resize(cx, |sizes| sizes.panel = width.min(half));
++        self.resize(cx, |sizes| sizes.panel = width.min(half_window));
 
 # input.4.39 граница уходит дальше середины
 @ layout/mod.rs
--        self.resize(cx, |sizes| {
--            sizes.panel = width.min(half).max(MIN_PANEL_WIDTH)
--        });
-+        self.resize(cx, |sizes| sizes.panel = width.max(MIN_PANEL_WIDTH) + half * 0.0);
+-            sizes.panel = width.min(half_window).max(MIN_PANEL_WIDTH)
++            sizes.panel = width.max(MIN_PANEL_WIDTH) + half_window * 0.0
 
 # input.4.40 двойной щелчок по границе ширины не возвращает
 @ layout/mod.rs
@@ -231,7 +240,9 @@
 
 # input.4.42 граница окна есть и у развёрнутого окна
 @ layout/geometry.rs
--    let window = views.read::<Window>(&()).filter(|it| !it.maximized)?;
+-    let window = views
+-        .read::<Window>(&())
+-        .filter(|window| !window.maximized)?;
 +    let window = views.read::<Window>(&())?;
 
 # input.4.43 угол окна - сторона
@@ -240,13 +251,13 @@
 
 # input.4.44 остаток пути колеса на шаг размера теряется
 @ widget/scroll.rs
--    *path -= steps * unit;
-+    *path = if steps == 0.0 { *path } else { 0.0 };
+-    *distance -= steps * unit;
++    *distance = if steps == 0.0 { *distance } else { 0.0 };
 
 # input.4.45 упор размера кода назначает его
 @ config/mod.rs
--        (step.is_none() || size != now.round()).then_some(size)
-+        (step.is_none() || size > now * 0.0).then_some(size)
+-        (step.is_none() || size != current_size.round()).then_some(size)
++        (step.is_none() || size > current_size * 0.0).then_some(size)
 
 # input.4.46 действие без владельца не названо
 @ registry.rs
@@ -259,10 +270,10 @@
 
 # input.4.48 после отпускания вид указателя - ещё захваченного
 @ exec/input/pointer/hover.rs
-         let told = self
-             .read::<PointerTarget>(&())
--            .filter(|target| target.captured != held);
-+            .filter(|_| false);
+-        let outdated_target = self
+-            .read::<PointerTarget>(&())
+-            .filter(|target| target.captured != captured);
++        let outdated_target = self.read::<PointerTarget>(&()).filter(|_| false);
 
 # input.4.49 колесо убирает сообщение
 @ status/mod.rs
@@ -294,7 +305,7 @@
 
 # input.4.54 нажатие в другой текст - по ответу, данному до перехода фокуса
 @ exec/input/pointer.rs
-         // Область с фокусом отвечает о точке иначе, чем без него.
--        let Some((area, under)) = self.area_at(at, pressed) else {
+         // С фокусом область может ответить о той же точке иначе.
+-        let Some((area, hit)) = self.area_at(at, is_ignored) else {
 -            return;
 -        };

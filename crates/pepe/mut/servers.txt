@@ -127,7 +127,7 @@
 
 # servers.9.25 отказ приходит вслед за сохранённым ответом
 @ exec/work.rs
--                    return shown.is_none().then_some(fresh);
+-                    return shown_answer.is_none().then_some(fresh);
 +                    return Some(fresh);
 
 # servers.9.26 вопрос о прежнем тексте задан о нынешнем
@@ -274,12 +274,12 @@
 
 # servers.9.51 замечания к чужой версии показаны
 @ system/server_processes.rs
--            Some(doc) if version.is_some_and(|version| version != doc.version) => {
-+            Some(doc) if version.is_some_and(|version| version < doc.version) => {
+-            Some(document) if version.is_some_and(|version| version != document.version) => {
++            Some(document) if version.is_some_and(|version| version < document.version) => {
 
 # servers.9.52 ответ сервера не будит цикл
 @ system/server_processes.rs
-                     answer.send(refusal.map_or(Ok(result.unwrap_or_default()), Err));
+                     reply.send(refusal.map_or(Ok(result.unwrap_or_default()), Err));
 -                    wake();
 
 # servers.9.53 отказ на приветствие принят за готовность

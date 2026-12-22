@@ -238,13 +238,14 @@
 
 # files.8.46 с Shift дерево вырезает файлы
 @ exec/input/keys.rs
--                let shift = context == Context::Tree && self.are_modifiers_held(Mods::SHIFT);
-+                let shift = false;
+-                let is_shifted = context == Context::Tree && self.are_modifiers_held(Mods::SHIFT);
++                let is_shifted = false;
 
 # files.8.47 правка над списком найденного молчит
 @ exec/input/keys.rs
--        let passed = matches!(reading, KeyMeaning::ContextAction(act) if context == Context::Tree && edit(act));
-+        let passed = false && matches!(reading, KeyMeaning::ContextAction(act) if edit(act));
+-        let is_text_edit = matches!(meaning, KeyMeaning::ContextAction(action) if context == Context::Tree && is_edit(action));
++        let is_text_edit =
++            false && matches!(meaning, KeyMeaning::ContextAction(action) if is_edit(action));
 
 # files.8.48 дерево новой папки начинается со старой прокрутки и выбора
 @ files/mod.rs

@@ -26,8 +26,8 @@
 
 # settings.21.06 вкладка файла настроек применяется уже при открытии
 @ config/mod.rs
--        if !fresh && !now.dirty && was != Some(now) {
-+        if !now.dirty && was != Some(now) {
+-        if !is_just_opened && !tab.dirty && previous_tab != Some(tab) {
++        if !tab.dirty && previous_tab != Some(tab) {
 
 # settings.21.07 записанное значение не сверяет открытую вкладку файла
 @ config/mod.rs
@@ -58,15 +58,17 @@
 
 # settings.21.13 Ctrl+W и Ctrl+F под экраном настроек работают
 @ exec/input/keys.rs
-                     Some(act)
--                        if context == Context::Settings && SETTINGS_IGNORED.contains(&act) =>
-+                        if false && SETTINGS_IGNORED.contains(&act) =>
-                     {
+-                    Some(action)
+-                        if context == Context::Settings && SETTINGS_IGNORED.contains(&action) =>
+-                    {
++                    Some(action) if false && SETTINGS_IGNORED.contains(&action) => {
 
 # settings.21.14 копия с Shift под экраном настроек молчит
 @ exec/input/keys.rs
--            Some(act @ KeyAction::EditCopy) if shift => Unhandled::Text(act),
-+            Some(act @ KeyAction::EditCopy) if shift && !silent.contains(&act) => Unhandled::Text(act),
+-            Some(action @ KeyAction::EditCopy) if shift => Unhandled::Text(action),
++            Some(action @ KeyAction::EditCopy) if shift && !ignored_actions.contains(&action) => {
++                Unhandled::Text(action)
++            }
 
 # settings.21.15 сдвиг экрана за шапку не опубликован: кадр ждёт чужого срока
 @ settings_screen/mod.rs

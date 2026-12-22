@@ -22,9 +22,16 @@
 
 # pointer_and_drag.05 колесо рамки, статуса, окошек - тому, что под точкой
 @ exec/input/pointer.rs
-         Some(
--            match under.passes_through.wheel_to_text || self.is_blocked_by_overlay(&area) {
-+            match  self.is_blocked_by_overlay(&area) {
+-        Some(
+-            match hit.passes_through.wheel_to_text || self.is_blocked_by_overlay(&area) {
+-                true => self.text_area(),
+-                false => area,
+-            },
+-        )
++        Some(match self.is_blocked_by_overlay(&area) {
++            true => self.text_area(),
++            false => area,
++        })
 
 # pointer_and_drag.06 короткое меню колесо берёт себе
 @ popup/mod.rs
@@ -67,14 +74,15 @@
 
 # pointer_and_drag.13 нажатие рамки не держит окошко
 @ exec/input/pointer.rs
--        let Some(lines) = self.close_on_outside_press((&area, &under), button, act.is_some())
+-        let Some(input_lines) =
+-            self.close_on_outside_press((&area, &hit), button, action.is_some())
 -        else {
-+        let lines = self.close_on_outside_press((&area, &under), button, act.is_some());
-+        if lines.is_none() && !self.is_window_frame(&area) {
++        let input_lines = self.close_on_outside_press((&area, &hit), button, action.is_some());
++        if input_lines.is_none() && !self.is_window_frame(&area) {
              return;
 -        };
 +        }
-+        let lines = lines.unwrap_or_default();
++        let input_lines = input_lines.unwrap_or_default();
 
 # pointer_and_drag.14 под окошком рамка отвечает указателю
 @ exec/input/pointer.rs
@@ -89,24 +97,25 @@
 
 # pointer_and_drag.16 границу окна держит окошко
 @ exec/input/pointer.rs
--                    let passes = passes || rim || line && question(view);
-+                    let passes = passes ||  line && question(view);
+-                    let is_click_through =
+-                        click_through || is_resize_border || is_in_input_line && is_question(view);
++                    let is_click_through = click_through || is_in_input_line && is_question(view);
 
 # pointer_and_drag.17 нажатие у границы окна меню не закрывает
 @ exec/input/pointer.rs
--            .take_while(|it| rim || *it != area);
-+            .take_while(|it|  *it != area);
+-            .take_while(|other| is_resize_border || *other != area);
++            .take_while(|other| *other != area);
 
 # pointer_and_drag.18 правая кнопка закрывает меню и там, где своего не открывает
 @ exec/input/pointer.rs
--        let closes = button == Button::Left || acts;
-+        let closes = true || acts;
+-        let closes_overlays = button == Button::Left || has_action;
++        let closes_overlays = true || has_action;
 
 # pointer_and_drag.19 правая кнопка меню не закрывает и там, где открывает своё
 = открытое ею меню заменяет прежнее, список дополнения закрывает сдвиг курсора
 @ exec/input/pointer.rs
--        let closes = button == Button::Left || acts;
-+        let closes = button == Button::Left ;
+-        let closes_overlays = button == Button::Left || has_action;
++        let closes_overlays = button == Button::Left;
 
 # pointer_and_drag.20 поле вокруг текста меню не даёт
 = нажатие правой кнопкой доходит до поля и без меню под точкой, открытое им меню заменяет прежнее
@@ -126,13 +135,19 @@
 
 # pointer_and_drag.23 Enter с лишними модификаторами в строке - ничего
 @ exec/input/keys.rs
--            let reading = normalize_enter(table.interpret(keys.context), keys.context, view);
-+            let reading = table.interpret(keys.context);
+-            let meaning = normalize_enter(
+-                key_lookup.interpret(key_handling.context),
+-                key_handling.context,
+-                view,
+-            );
++            let meaning = key_lookup.interpret(key_handling.context);
 
 # pointer_and_drag.24 Shift+Enter у строки, которая его берёт, - тоже ввод
 @ exec/input/keys.rs
--        KeyMeaning::ContextAction(act) if line && enter(&act) && !view.actions.contains(&act) => {
-+        KeyMeaning::ContextAction(act) if line && enter(&act)  => {
+-        KeyMeaning::ContextAction(action)
+-            if is_input_line && is_enter(&action) && !view.actions.contains(&action) =>
+-        {
++        KeyMeaning::ContextAction(action) if is_input_line && is_enter(&action) => {
 
 # pointer_and_drag.25 плавная прокрутка, прерванная до первого шага, показывает полосу
 @ widget/scroll.rs
@@ -178,13 +193,13 @@
 
 # pointer_and_drag.33 выделение мышью в поле держит вид указателя
 @ exec/input/pointer/hover.rs
--            Some(_) if !field => {}
-+            Some(_)  => {}
+-            Some(_) if !is_selecting_field => {}
++            Some(_) => {}
 
 # pointer_and_drag.34 выделение мышью в тексте ведёт вид указателя за местом
 @ exec/input/pointer/hover.rs
--        let field = grabbed.is_some_and(|it| it.capture == PointerCapture::FieldSelection);
-+        let field = grabbed.is_some_and(|it| it.capture != PointerCapture::DragItem);
+-            captured_pointer.is_some_and(|it| it.capture == PointerCapture::FieldSelection);
++            captured_pointer.is_some_and(|it| it.capture != PointerCapture::DragItem);
 
 # pointer_and_drag.35 строка броска из дерева - по одной высоте и над текстом
 @ files/drag.rs
@@ -193,6 +208,13 @@
 
 # pointer_and_drag.36 под окошком колесо - тому, что под точкой
 @ exec/input/pointer.rs
-         Some(
--            match under.passes_through.wheel_to_text || self.is_blocked_by_overlay(&area) {
-+            match under.passes_through.wheel_to_text  {
+-        Some(
+-            match hit.passes_through.wheel_to_text || self.is_blocked_by_overlay(&area) {
+-                true => self.text_area(),
+-                false => area,
+-            },
+-        )
++        Some(match hit.passes_through.wheel_to_text {
++            true => self.text_area(),
++            false => area,
++        })
