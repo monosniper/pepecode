@@ -324,7 +324,9 @@ fn paint_row<A>(
                 painter.write(Face::Strong, &row.label, (row_left, row_top), theme.text);
             if !row.caption.is_empty() {
                 let at = (row_left + label_width + 8.0 * ui, row_top + ui as i32);
-                painter.write(Face::Caption, &row.caption, at, theme.dim);
+                let max_width = frame.column - label_width - 8.0 * ui;
+                let caption = (painter.fonts).fit(Face::Caption, &row.caption, max_width, scale);
+                painter.out.text(&caption, at, theme.dim);
             }
         }
         Control::Note => {
@@ -332,7 +334,8 @@ fn paint_row<A>(
                 frame.left,
                 scale.centered(Face::Caption, top as i32, layout.height as usize),
             );
-            painter.write(Face::Caption, &row.label, at, theme.dim);
+            let note = (painter.fonts).fit(Face::Caption, &row.label, frame.column, scale);
+            painter.out.text(&note, at, theme.dim);
         }
         Control::Cards(cards, selected) => {
             let (per_row, (width, height)) = card_grid(cards, frame.column, ui);

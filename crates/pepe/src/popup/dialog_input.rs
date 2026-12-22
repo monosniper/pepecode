@@ -10,7 +10,7 @@ use super::{
 };
 use crate::exec::{
     Cx, Reply,
-    input::{HitSpot, PointerCapture},
+    input::HitSpot,
     view::{AreaId, FileQuestion, Point},
 };
 
@@ -106,9 +106,9 @@ impl Popup {
                 }
             }
             HitSpot::DragHandle => {
-                if let Some(state) = self.dialog_state(area, cx) {
-                    state.press_header(at, clicks);
-                    cx.capture_pointer(PointerCapture::MoveDialog);
+                let state = self.dialog_state(area, cx);
+                if let Some(capture) = state.and_then(|state| state.press_header(at, clicks)) {
+                    cx.capture_pointer(capture);
                 }
             }
             _ => {}

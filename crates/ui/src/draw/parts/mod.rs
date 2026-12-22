@@ -50,7 +50,7 @@ pub use list::{
 };
 pub use markdown::select::MarkdownPosition;
 pub use markdown::{Document, DocumentSpot, PreviewSpot};
-pub use modal::{ButtonKind, Check, Focus, ModalDialog, ModalLayout, ModalSpot};
+pub use modal::{ButtonKind, Check, Focus, ModalDialog, ModalLayout, ModalSpot, clamp_shifted};
 pub use popup::PopupLayout;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
 pub use settings::card::{style_cards, theme_cards};
@@ -60,8 +60,8 @@ pub use settings::keys::view::{
 };
 pub use settings::layout::settings_area;
 pub use settings::view::{
-    Body, Card, Control, RowPart, SETTING_ROW_HEIGHT, SettingRow, SettingsPart, SettingsView,
-    form_extent, form_span,
+    Body, Card, Control, RowPart, SETTING_ROW_HEIGHT, SETTINGS_MIN_SIZE, SettingRow, SettingsPart,
+    SettingsView, form_extent, form_span,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use status::{STATUS_BAR_HEIGHT, Status, Tone, WorkView};

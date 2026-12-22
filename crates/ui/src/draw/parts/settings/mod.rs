@@ -12,15 +12,12 @@ use super::{GhostButton, Painter};
 use crate::{
     draw::{
         FILL_HOVER, FILL_SELECTED, Face, FieldLayout, FloatingShape, Icon, Item, PixelRect, Rect,
-        Size, UiStyle,
-        parts::{
-            modal::clamp_shifted,
-            settings::{
-                layout::{SettingRowLayout, SettingsColumns, settings_area, settings_columns},
-                view::{
-                    Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, SettingRow, SettingsPart,
-                    SettingsView, pinned_height,
-                },
+        Size,
+        parts::settings::{
+            layout::{SettingRowLayout, SettingsColumns, settings_columns},
+            view::{
+                Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, SettingRow, SettingsPart,
+                SettingsView, pinned_height,
             },
         },
         work_counts::{CountedLayout, count_layout},
@@ -40,36 +37,16 @@ pub enum SettingsSpot {
 pub struct SettingsLayout {
     /// Место экрана настроек в окне.
     pub rect: PixelRect,
-    /// На сколько экран сдвинут от середины окна, с учётом того, что за края он не выходит.
-    pub shift: (f32, f32),
     /// Окно.
     window: PixelRect,
 }
 
 impl SettingsLayout {
-    /// Раскладывает экран настроек в окне `window` со сдвигом `shift`.
-    pub fn new(style: &UiStyle, window: PixelRect, shift: (f32, f32)) -> Self {
+    /// Раскладывает экран настроек на его месте `rect` в окне `window`.
+    pub fn new(window: PixelRect, rect: PixelRect) -> Self {
         count_layout(CountedLayout::Settings);
-        let size = (window.width, window.height);
-        let area = settings_area(size, style.scale.ui);
-        let centered = Rect {
-            left: area.left as f32,
-            top: area.top as i32,
-            width: area.width as f32,
-            height: area.height,
-        };
-        let (shifted, shift) = clamp_shifted(centered, shift, size);
-        let rect = PixelRect {
-            left: window.left + shifted.left as usize,
-            top: window.top + shifted.top as usize,
-            ..area
-        };
 
-        SettingsLayout {
-            rect,
-            shift,
-            window,
-        }
+        SettingsLayout { rect, window }
     }
 
     fn rect(&self) -> Rect {

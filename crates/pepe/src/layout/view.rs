@@ -16,8 +16,6 @@ pub(crate) const MIN_PANEL_WIDTH: f32 = 120.0;
 pub(super) const DEFAULT_LEFT_SHARE: f32 = 0.5;
 pub(crate) const MIN_LEFT_SHARE: f32 = 0.15;
 
-pub(crate) const RESIZE_BORDER_WIDTH: f32 = 5.0;
-
 pub const WINDOW_BACKGROUND: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::WindowBackground,

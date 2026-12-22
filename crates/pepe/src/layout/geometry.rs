@@ -1,32 +1,19 @@
 //! Геометрия окна: его граница, имя проекта и меню в заголовке, фон вокруг страниц панелей.
 
 use super::*;
+use crate::widget::floating::{RESIZE_BORDER_WIDTH, edge_at};
 
 /// Какая граница у каждого зазора из `WindowLayoutView::dividers`.
 pub(super) const DIVIDERS: [HitSpot; 2] = [HitSpot::PanelDivider, HitSpot::PaneDivider];
 
-/// Какая граница окна под точкой; у развёрнутого окна границ нет. Углы важнее сторон.
+/// Какая граница окна под точкой; у развёрнутого окна границ нет.
 pub(super) fn resize_direction_at(at: Point, views: &ViewReader) -> Option<ResizeDirection> {
-    use ResizeDirection::*;
     let window = views
         .read::<Window>(&())
         .filter(|window| !window.maximized)?;
     let border_width = RESIZE_BORDER_WIDTH * views.style().scale.ui;
-    let (side_width, top_height) = (f64::from(border_width), f64::from(border_width.ceil()));
-    let (west, east) = (at.x < side_width, at.x >= window.width - side_width);
-    let (north, south) = (at.y < top_height, at.y >= window.height - top_height);
 
-    Some(match (north, south, west, east) {
-        (_, true, _, true) => SouthEast,
-        (_, true, true, _) => SouthWest,
-        (true, _, _, true) => NorthEast,
-        (true, _, true, _) => NorthWest,
-        (_, _, _, true) => East,
-        (_, _, true, _) => West,
-        (_, true, ..) => South,
-        (true, ..) => North,
-        _ => return None,
-    })
+    edge_at(at, (0.0, 0.0, window.width, window.height), border_width)
 }
 
 pub(super) fn project_name(views: &ViewReader) -> String {

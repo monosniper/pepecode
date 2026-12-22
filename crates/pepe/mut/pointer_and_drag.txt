@@ -222,3 +222,42 @@
 +            true => self.text_area(),
 +            false => area,
 +        })
+
+# pointer_and_drag.f.01 левый край двигает окно, а не меняет размер
+@ widget/floating.rs
+-        return (start, end - start);
++        return (start, length);
+
+# pointer_and_drag.f.02 окно меньше наименьшего размера при сжатии справа
+@ widget/floating.rs
+-    let end = (end + distance).clamp((start + min_length).min(max_end), max_end);
++    let end = (end + distance).clamp(start.min(max_end).min(start + min_length), max_end);
+
+# pointer_and_drag.f.03 окно меньше наименьшего размера при сжатии слева
+@ widget/floating.rs
+-        let start = (start + distance).clamp(0, (end - min_length).max(0));
++        let start = (start + distance).clamp(0, end.max(min_length));
+
+# pointer_and_drag.f.04 правый край уходит за главное окно
+@ widget/floating.rs
+-    let end = (end + distance).clamp((start + min_length).min(max_end), max_end);
++    let end = (end + distance).max((start + min_length).min(max_end));
+
+# pointer_and_drag.f.05 растянутое окно выходит за уменьшенное главное
+@ widget/floating.rs
+-            Some(((size * bounds.scale).round() as usize).min(max_length))
++            Some(((size * bounds.scale).round() as usize).min(max_length.max(usize::MAX)))
+
+# pointer_and_drag.f.06 отпущенный край едет за указателем
+@ widget/floating.rs
+-        self.pull = None;
++        let _ = &mut self.pull;
+@ settings_screen/mod.rs
+-            Input::Drag { at: point, .. } => self.drag(point, cx),
++            Input::Drag { at: point, .. } | Input::Moved { at: point } => self.drag(point, cx),
+
+# pointer_and_drag.f.07 верхний край меняет и ширину
+@ widget/floating.rs
+-            North | South => None,
++            North => Some(true),
++            South => None,

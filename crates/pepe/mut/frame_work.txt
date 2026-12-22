@@ -11,12 +11,11 @@
 -        let last = first + (height + hidden_height).div_ceil(self.grid.line);
 +        let last = first + (height + hidden_height).div_ceil(self.grid.line) + 20;
 
-# frame_work.03 кадр экрана настроек собирает таблицу клавиш трижды
+# frame_work.03 кадр экрана настроек собирает таблицу клавиш заново
 @ settings_screen/mod.rs
--                let view: KeysView = keys::view(screen, &inputs);
-+                keys::view(screen, &inputs);
-+                keys::view(screen, &inputs);
-+                let view: KeysView = keys::view(screen, &inputs);
+-                let body = Body::<()>::Keys(view);
++                let view = (view, keys::view(screen, &inputs)).0;
++                let body = Body::<()>::Keys(view);
 
 # frame_work.04 кадр окошка вопроса считает его раскладку трижды
 @ popup/mod.rs

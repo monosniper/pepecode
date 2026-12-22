@@ -8,7 +8,7 @@
 
 # settings.21.02 прежняя раскладка после сброса сочетаний: "Сбросить" не пишет строки key.*
 @ settings_screen/keys.rs
--        cx.send(ConfigMsg::Store(keys_page::reset_all(keymap_info(&inputs))));
+-        cx.send(ConfigMsg::Store(keys_page::reset_all(info)));
 
 # settings.21.03 поле GitLab теряется при закрытии экрана
 @ settings_screen/mod.rs
@@ -70,12 +70,37 @@
 +                Unhandled::Text(action)
 +            }
 
-# settings.21.15 сдвиг экрана за шапку не опубликован: кадр ждёт чужого срока
+# settings.21.15 место и размер экрана не опубликованы: кадр ждёт чужого срока
 @ settings_screen/mod.rs
-     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> (f32, f32) {
--        self.0
-+        Default::default()
+     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> FloatingWindowView {
+-        self.view()
++        FloatingWindowView::default()
 
-# settings.21.16 двойное нажатие по шапке не возвращает экран
+# settings.21.16 нажатие по шапке не считается двойным
 @ settings_screen/input.rs
--                    self.dialog_offset.remove(&(), cx);
+-                if let Some(capture) = window.and_then(|it| it.press_header(point, clicks)) {
++                if let Some(capture) = window.and_then(|it| it.press_header(point, clicks.min(1))) {
+
+# settings.21.17 место и размер экрана забываются при закрытии
+@ settings_screen/mod.rs
+         self.screen.remove(&(), cx);
++        self.window.remove(&(), cx);
+
+# settings.21.18 край экрана настроек не меняет вид указателя
+@ settings_screen/mod.rs
+-                cursor_icon: direction.into(),
+
+# settings.21.19 экран настроек сжимается до нуля
+@ settings_screen/mod.rs
+-        min_size: SETTINGS_MIN_SIZE,
++        min_size: { let _ = SETTINGS_MIN_SIZE; (0.0, 0.0) },
+
+# settings.21.20 после увеличения экрана под колонкой пусто
+@ settings_screen/form.rs
+-            scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll),
++            scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll + 1e6),
+
+# settings.21.21 запись сочетания переживает потерю фокуса
+@ settings_screen/mod.rs
+-                    screen.keys.stop_recording();
++                    let _ = &screen;

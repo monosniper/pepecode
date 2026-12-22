@@ -19,7 +19,13 @@ use super::{
     msg::{DialogWidth, PopupQuestion, QuestionOption},
     view::DialogView,
 };
-use crate::exec::view::{FileQuestionView, Point};
+use crate::{
+    exec::{
+        input::PointerCapture,
+        view::{FileQuestionView, Point},
+    },
+    widget::floating::{Bounds, FloatingWindow},
+};
 
 /// Ширина окошка при масштабе 1: три ширины по выбору вопроса, для строк-путей и для вопроса о
 /// файле.
@@ -36,13 +42,12 @@ pub(super) enum DialogOutcome {
     Press(usize),
 }
 
-/// Состояние окошка: что выбрано клавишами, куда оно сдвинуто и тянут ли его за шапку.
+/// Состояние окошка: что выбрано клавишами и куда оно сдвинуто. Содержимое растягиваться не умеет,
+/// поэтому размер у окошка один.
 #[derive(Debug)]
 pub(super) struct DialogState {
     focus: Option<Focus>,
-    shift: (f32, f32),
-    /// Точка, в которой указатель держит шапку.
-    drag_point: Option<Point>,
+    window: FloatingWindow,
 }
 
 impl DialogState {
@@ -50,8 +55,7 @@ impl DialogState {
     pub(super) fn new(focus: Option<Focus>) -> Self {
         DialogState {
             focus,
-            shift: (0.0, 0.0),
-            drag_point: None,
+            window: FloatingWindow::default(),
         }
     }
 
@@ -81,12 +85,9 @@ impl DialogState {
         DialogOutcome::Nothing
     }
 
-    /// Нажали шапку, `clicks`-й раз подряд. Второе нажатие возвращает окошко на середину окна.
-    pub(super) fn press_header(&mut self, at: Point, clicks: usize) {
-        self.drag_point = Some(at);
-        if clicks > 1 {
-            (self.drag_point, self.shift) = (None, (0.0, 0.0));
-        }
+    /// Нажали шапку, `clicks`-й раз подряд.
+    pub(super) fn press_header(&mut self, at: Point, clicks: usize) -> Option<PointerCapture> {
+        self.window.press_header(at, clicks)
     }
 
     /// Шапку тянут в точку `at`: окошко движется за ней, но не выходит за границы `window`.
@@ -97,18 +98,18 @@ impl DialogState {
         (style, fonts): (&UiStyle, &Fonts),
         window: PixelRect,
     ) {
-        let Some(from) = self.drag_point.replace(at) else {
-            return;
-        };
-        let shift = (
-            self.shift.0 + (at.x - from.x) as f32,
-            self.shift.1 + (at.y - from.y) as f32,
-        );
-        let moved_view = DialogView {
-            shift,
+        let home_view = DialogView {
+            shift: (0.0, 0.0),
             ..view.clone()
         };
-        self.shift = moved_view.layout((style, fonts), window).shift;
+        let home = home_view.layout((style, fonts), window).rect;
+        let bounds = Bounds {
+            window,
+            home,
+            min_size: (home.width, home.height as f32),
+            scale: style.scale.ui,
+        };
+        self.window.drag(at, &bounds);
     }
 
     /// Возвращает выбор основному варианту: ответ уже отдан.
@@ -117,7 +118,7 @@ impl DialogState {
     }
 
     pub(super) fn release(&mut self) {
-        self.drag_point = None;
+        self.window.release();
     }
 }
 
@@ -184,7 +185,7 @@ pub(super) fn question_view(
         note,
         buttons,
         focus,
-        shift: state.shift,
+        shift: state.window.view().offset,
     }
 }
 
@@ -208,7 +209,7 @@ pub(super) fn file_question_view(question: &FileQuestionView, state: &DialogStat
         note: String::new(),
         buttons: buttons(&popup_question, ButtonKind::Quiet),
         focus: state.focus(question.primary),
-        shift: state.shift,
+        shift: state.window.view().offset,
     }
 }
 

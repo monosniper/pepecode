@@ -16,10 +16,10 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        DrawList, FieldLayout, InputView, PixelRect, UiStyle,
+        self, DrawList, FieldLayout, InputView, PixelRect, UiStyle,
         parts::{
-            Body, Card, KeysView, Painter, RowPart, SettingRow, SettingsLayout, SettingsPart,
-            SettingsSpot, SettingsView, style_cards,
+            Body, Card, KeysView, Painter, RowPart, SETTINGS_MIN_SIZE, SettingRow, SettingsLayout,
+            SettingsPart, SettingsSpot, SettingsView, settings_area, style_cards,
         },
     },
     keys::KeyAction,
@@ -29,7 +29,7 @@ use rows::{
     CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, RowAction, RowEffect, RowInputs, SECTIONS,
     row_effect,
 };
-use view::{SCREEN, SettingsOffset, SettingsState, SettingsStateView};
+use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
 
 use crate::registry::AreaId;
 use crate::{
@@ -53,6 +53,7 @@ use crate::{
     servers::view::LanguageServer,
     widget::{
         field::Field,
+        floating::{Bounds, FloatingWindow, FloatingWindowView, RESIZE_BORDER_WIDTH, edge_at},
         list::{ListScroll, Rows},
     },
 };
@@ -127,8 +128,6 @@ struct OpenScreen {
     keys: KeysPage<Field>,
     /// Поле узла GitLab, пока его правят.
     gitlab: Option<Field>,
-    /// Прошлая точка указателя, пока экран тянут за шапку.
-    last_drag_point: Option<Point>,
     /// Поле, в котором зажат указатель.
     pressed_field: Option<FieldLayout>,
     /// Текст, показанный при открытии экрана: показ другого текста закрывает экран.
@@ -184,12 +183,9 @@ impl ComputeView<SettingsState> for OpenScreen {
     }
 }
 
-/// Сдвиг экрана от середины окна.
-struct DialogOffset((f32, f32));
-
-impl ComputeView<SettingsOffset> for DialogOffset {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> (f32, f32) {
-        self.0
+impl ComputeView<SettingsWindow> for FloatingWindow {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> FloatingWindowView {
+        self.view()
     }
 }
 
@@ -211,6 +207,29 @@ fn window_rect(views: &ViewReader) -> PixelRect {
         .area()
 }
 
+/// Границы экрана: место по умолчанию - посреди окна.
+fn window_bounds(views: &ViewReader) -> Bounds {
+    let (window, scale) = (window_rect(views), views.style().scale.ui);
+    let home = settings_area((window.width, window.height), scale);
+
+    Bounds {
+        window,
+        home: draw::Rect {
+            left: home.left as f32,
+            top: home.top as i32,
+            width: home.width as f32,
+            height: home.height,
+        },
+        min_size: SETTINGS_MIN_SIZE,
+        scale,
+    }
+}
+
+/// Показанное содержимое вкладки "Клавиши".
+fn shown_keys<'a>(views: &ViewReader<'a>) -> Option<&'a KeysView> {
+    views.read::<SettingsKeys>(&())?.as_deref()
+}
+
 /// Прочитанное для строк, раскладки и рисования экрана.
 struct ScreenInputs<'a> {
     views: ViewReader<'a>,
@@ -223,27 +242,48 @@ struct ScreenInputs<'a> {
 pub struct SettingsScreen {
     screen: TrackedMap<OpenScreen>,
     focused_field: TrackedMap<FocusedField>,
-    /// Сохраняется между открытиями экрана.
-    dialog_offset: TrackedMap<DialogOffset>,
+    /// Место и размер экрана; сохраняются между открытиями.
+    window: TrackedMap<FloatingWindow>,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     cards: Option<(String, Vec<Card>)>,
     /// Строки последнего отчёта о подключениях.
     report: Vec<String>,
     /// Отчёт о подключениях собирается.
     is_connecting: bool,
+    is_window_focused: bool,
 }
 
 views_from_state! { SettingsScreen {
-    screen: OpenScreen[id: ()] => { Area(SCREEN), Place(PlaceId { area: SCREEN, parent: SCREEN }), SettingsState(id) }
+    screen: OpenScreen[id: ()] => { Area(SCREEN), Place(PlaceId { area: SCREEN, parent: SCREEN }), SettingsState(id), SettingsKeys(id) }
     focused_field: FocusedField[id: ()] => { Area(FIELD_AREA), Place(PlaceId { area: FIELD_AREA, parent: SCREEN }) }
-    dialog_offset: DialogOffset[id: ()] => { SettingsOffset(id) }
+    window: FloatingWindow[id: ()] => { SettingsWindow(id) }
 } }
 
 impl SettingsScreen {
-    fn offset(&self) -> (f32, f32) {
-        self.dialog_offset
-            .get(&())
-            .map_or((0.0, 0.0), |offset| offset.0)
+    /// Место экрана в окне.
+    fn screen_rect(&self, views: &ViewReader) -> PixelRect {
+        let window = self.window.get(&()).map(FloatingWindow::view);
+        let rect = window.unwrap_or_default().rect(&window_bounds(views));
+
+        PixelRect {
+            left: rect.left as usize,
+            top: rect.top as usize,
+            width: rect.width as usize,
+            height: rect.height,
+        }
+    }
+
+    fn layout(&self, views: &ViewReader) -> SettingsLayout {
+        SettingsLayout::new(window_rect(views), self.screen_rect(views))
+    }
+
+    /// Состояние окна экрана; пока экран не трогали, его нет, и оно создаётся.
+    fn window_mut(&mut self, cx: &mut Cx<Self>) -> Option<&mut FloatingWindow> {
+        if self.window.get(&()).is_none() {
+            self.window.insert((), FloatingWindow::default(), cx);
+        }
+
+        self.window.get_mut(&(), cx)
     }
 
     fn screen_inputs<'a>(&self, views: &ViewReader<'a>) -> Option<ScreenInputs<'a>> {
@@ -288,7 +328,6 @@ impl SettingsScreen {
                 screen.row = first_row;
                 screen.list_scroll = ListScroll::default();
                 screen.keys = KeysPage::default();
-                screen.last_drag_point = None;
             }
             None => {
                 let screen = OpenScreen {
@@ -297,7 +336,6 @@ impl SettingsScreen {
                     list_scroll: ListScroll::default(),
                     keys: KeysPage::default(),
                     gitlab: None,
-                    last_drag_point: None,
                     pressed_field: None,
                     text_below,
                     project,
@@ -456,7 +494,10 @@ impl Component for SettingsScreen {
             }
             ViewId::Window(()) => {
                 let is_focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
-                if !is_focused
+                // Запись сочетания прерывает потеря фокуса, а не любая перемена окна без него.
+                let was_focused = std::mem::replace(&mut self.is_window_focused, is_focused);
+                if was_focused
+                    && !is_focused
                     && let Some(screen) = self.screen.get_mut(&(), cx)
                     && screen.keys.is_recording()
                 {
@@ -481,16 +522,29 @@ impl Component for SettingsScreen {
                 spot,
                 clicks,
             } => {
-                let spot = match spot {
+                let settings_spot = match spot {
                     HitSpot::Settings(spot) => Some(spot),
                     _ => None,
                 };
-                self.click((spot, point, clicks), cx);
+                self.click((settings_spot, point, clicks), cx);
+                if let HitSpot::DialogEdge(direction) = spot {
+                    let bounds = window_bounds(&cx.views());
+                    let window = self.window_mut(cx);
+                    if let Some(capture) = window.map(|it| it.press_edge(direction, point, &bounds))
+                    {
+                        cx.capture_pointer(capture);
+                    }
+                }
             }
             Input::Drag { at: point, .. } => self.drag(point, cx),
             Input::Release { .. } | Input::Cancel(_) => {
-                if let Some(screen) = self.screen.get_mut(&(), cx) {
-                    (screen.last_drag_point, screen.pressed_field) = (None, None);
+                if let Some(window) = self.window.get_mut(&(), cx) {
+                    window.release();
+                }
+                if self.pressed_field().is_some()
+                    && let Some(screen) = self.screen.get_mut(&(), cx)
+                {
+                    screen.pressed_field = None;
                 }
             }
             Input::Wheel { delta, phase, .. } => self.wheel((delta, phase), cx),
@@ -512,6 +566,22 @@ impl Component for SettingsScreen {
         }
         let screen = self.screen.get(&())?;
         let inputs = self.screen_inputs(views)?;
+        let rect = self.screen_rect(views);
+        let edges = (
+            rect.left as f64,
+            rect.top as f64,
+            rect.width as f64,
+            rect.height as f64,
+        );
+        let border_width = RESIZE_BORDER_WIDTH * inputs.style.scale.ui;
+        if let Some(direction) = edge_at(point, edges, border_width) {
+            return Some(HitInfo {
+                spot: HitSpot::DialogEdge(direction),
+                cursor_icon: direction.into(),
+                click_group: (3, 0),
+                ..HitInfo::default()
+            });
+        }
         let spot = self.spot_at(screen, (&inputs, now), point);
         let cursor_icon = match spot {
             None | Some(SettingsSpot::Spot(SettingsPart::Outside)) => CursorIcon::Default,
@@ -525,7 +595,7 @@ impl Component for SettingsScreen {
         Some(HitInfo {
             spot: spot.map_or(HitSpot::Unnamed, HitSpot::Settings),
             cursor_icon,
-            // Повторные нажатия считаются отдельно для шапки и для каждого поля.
+            // Повторные нажатия считаются отдельно для шапки, для краёв и для каждого поля.
             click_group: match spot {
                 Some(SettingsSpot::Spot(SettingsPart::Head)) => (1, 0),
                 Some(SettingsSpot::Field(index)) => (2, index),
@@ -560,13 +630,15 @@ impl Component for SettingsScreen {
             _ => None,
         });
         let fonts = views.fonts();
-        let layout = SettingsLayout::new(style, window_rect(views), self.offset());
+        let layout = self.layout(views);
         let mut painter = Painter { out, style, fonts };
         match screen.section {
             KEYS => {
-                let view: KeysView = keys::view(screen, &inputs);
-                let settings_view =
-                    self.settings_view(screen, (&inputs, now), Body::<()>::Keys(&view), None);
+                let Some(view) = shown_keys(views) else {
+                    return;
+                };
+                let body = Body::<()>::Keys(view);
+                let settings_view = self.settings_view(screen, (&inputs, now), body, None);
                 layout.paint(&mut painter, &settings_view, hovered_spot);
             }
             _ => {
@@ -589,12 +661,13 @@ impl Component for SettingsScreen {
         })
     }
 
-    /// Закрывает экран; сдвиг, карточки и последний отчёт остаются.
+    /// Закрывает экран; его место и размер, карточки и последний отчёт остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = SettingsScreen {
-            dialog_offset: std::mem::take(&mut self.dialog_offset),
+            window: std::mem::take(&mut self.window),
             cards: self.cards.take(),
             report: std::mem::take(&mut self.report),
+            is_window_focused: self.is_window_focused,
             ..SettingsScreen::default()
         };
     }

@@ -1,5 +1,5 @@
-//! Замеры перетаскивания окошек за шапку: экран настроек по разделам и для сравнения окошко
-//! вопроса. Время - от движения указателя до готового кадра. Если движение само кадра не вызвало,
+//! Замеры перетаскивания окошек: экран настроек по разделам за шапку и за угол и для сравнения
+//! окошко вопроса за шапку. Время - от движения указателя до готового кадра. Если движение само кадра не вызвало,
 //! ждём срока исполнителя, как настоящее окно.
 
 use pepe_ui::{
@@ -12,7 +12,7 @@ use pepe_ui::{
 use super::MeasuredWindow;
 use crate::exec::{
     ComponentId,
-    input::{Button, HitSpot},
+    input::{Button, HitSpot, ResizeDirection},
     place_of,
     view::{AreaId, AreaKey, Point, PointerTarget},
 };
@@ -64,20 +64,29 @@ fn in_window((size, scale, limit): ((usize, usize), f64, f64)) -> Vec<Measure> {
         x: area.left as f64 + 100.0 * scale,
         y: area.top as f64 + 10.0 * scale,
     };
+    let corner = Point {
+        x: area.right() as f64 - 2.0 * scale,
+        y: (area.top + area.height) as f64 - 2.0 * scale,
+    };
     for section in SECTIONS {
         window.run_until_idle();
         window.point((grab_point.x, grab_point.y));
-        let hovered = window.headless.exec.read::<PointerTarget>(&());
-        let spot = hovered
-            .and_then(|target| target.hovered.as_ref())
-            .map(|(_, spot)| *spot);
         assert_eq!(
-            spot,
+            hovered_spot(&window),
             Some(HitSpot::Settings(SettingsSpot::Spot(SettingsPart::Head))),
             "под указателем шапка"
         );
         let times = drag(&mut window, grab_point, scale);
         out.push(Measure::of(name(t(section)), times, limit, Percentile::P99));
+        window.point((corner.x, corner.y));
+        assert_eq!(
+            hovered_spot(&window),
+            Some(HitSpot::DialogEdge(ResizeDirection::SouthEast)),
+            "под указателем угол"
+        );
+        let times = drag(&mut window, corner, scale);
+        let resize_name = format!("размер {}x{}, {}", size.0, size.1, t(section));
+        out.push(Measure::of(resize_name, times, limit, Percentile::P99));
         window.key("Tab");
     }
     window.key("Esc");
@@ -99,7 +108,13 @@ fn in_window((size, scale, limit): ((usize, usize), f64, f64)) -> Vec<Measure> {
     out
 }
 
-/// Тянет шапку за точку `grab_point` туда и обратно и возвращает время каждого шага.
+fn hovered_spot(window: &MeasuredWindow) -> Option<HitSpot> {
+    let target = window.headless.exec.read::<PointerTarget>(&())?;
+
+    target.hovered.as_ref().map(|(_, spot)| *spot)
+}
+
+/// Тянет окошко за точку `grab_point` туда и обратно и возвращает время каждого шага.
 fn drag(window: &mut MeasuredWindow, grab_point: Point, scale: f64) -> Vec<f64> {
     window.headless.exec.press(grab_point, Button::Left);
     window.frame();

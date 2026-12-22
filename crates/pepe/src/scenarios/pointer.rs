@@ -28,7 +28,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip, WindowView},
     },
-    layout::view::{MIN_PANEL_WIDTH, PANE_CORNERS, RESIZE_BORDER_WIDTH, Split, WINDOW_BACKGROUND},
+    layout::view::{MIN_PANEL_WIDTH, PANE_CORNERS, Split, WINDOW_BACKGROUND},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -841,7 +841,7 @@ fn title_moves_the_window_and_its_buttons_work() {
 fn window_edges_resize_it_unless_it_is_maximized() {
     use ResizeDirection::*;
     in_both_orders(FILES, |h| {
-        let border = f64::from(RESIZE_BORDER_WIDTH);
+        let border = f64::from(crate::widget::floating::RESIZE_BORDER_WIDTH);
         let (right, bottom) = (WIDTH - 1.0, HEIGHT - 1.0);
         for (x, y, direction) in [
             (0.0, 0.0, NorthWest),

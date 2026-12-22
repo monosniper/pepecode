@@ -395,6 +395,7 @@ pub(crate) const ADD: f32 = 24.0;
 pub(crate) const ICON_GAP: f32 = 8.0;
 
 /// Что показывает окошко записи сочетания.
+#[derive(Clone, Debug, PartialEq)]
 pub struct RecordPopup {
     /// Строка списка и плашка в ней, у которых стоит окошко; `None` - оно стоит у "+" строки.
     pub line: usize,
@@ -412,6 +413,7 @@ pub struct RecordPopup {
 }
 
 /// Итог записи.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShortcutCheckView {
     pub tone: CheckTone,
     pub text: String,

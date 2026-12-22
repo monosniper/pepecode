@@ -30,39 +30,37 @@
 # popups.6.05 сдвиг окошка переживает закрытие
 @ popup/modal.rs
      focus: Option<Focus>,
--    shift: (f32, f32),
-+pub(super)shift: (f32, f32),
+-    window: FloatingWindow,
++    pub(super) window: FloatingWindow,
 @ popup/mod.rs
      modal: TrackedMap<QuestionDialog>,
 -    waiting: VecDeque<QuestionDialog>,
-+kept: (f32, f32),waiting: VecDeque<QuestionDialog>,
++    kept: FloatingWindow,
++    waiting: VecDeque<QuestionDialog>,
 @ popup/mod.rs
-         let closed = self.modal.remove(&(), cx);
-+if let Some(closed) = &closed {
-+            self.kept = closed.state.shift;
+-        let closed = self.modal.remove(&(), cx);
++        let mut closed = self.modal.remove(&(), cx);
++        if let Some(closed) = &mut closed {
++            self.kept = std::mem::take(&mut closed.state.window);
 +        }
 @ popup/mod.rs
 -                let state = DialogState::new(None);
 +                let mut state = DialogState::new(None);
-+                state.shift = self.kept;
++                state.window = std::mem::take(&mut self.kept);
 
 # popups.6.06 за краем окна сдвиг копится
-@ popup/modal.rs
--        self.shift = moved_view.layout((style, fonts), window).shift;
-+        let _ = (moved_view, style, fonts, window);
-+        self.shift =shift;
+@ widget/floating.rs
+-                self.view.offset = self.view.placed(bounds).1;
 
 # popups.6.07 двойное нажатие на шапку не возвращает окошко
-@ popup/modal.rs
--            (self.drag_point, self.shift) = (None, (0.0, 0.0));
-+            self.drag_point = None;
+@ widget/floating.rs
+-            *self = Self::default();
+             return None;
 
 # popups.6.08 отпущенная шапка едет за указателем
 @ popup/modal.rs
-     pub(super) fn release(&mut self) {
--        self.drag_point = None;
-+        let _ = &mut self.drag_point;
-     }
+-        self.window.release();
++        let _ = &mut self.window;
 @ popup/mod.rs
 -            Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
 +            Input::Drag { at, .. } | Input::Moved { at } => self.drag_dialog(area, at, cx),

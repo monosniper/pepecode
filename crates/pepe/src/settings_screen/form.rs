@@ -1,6 +1,8 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
+use pepe_ui::draw::parts::{form_extent, keys_extent};
+
 use super::*;
 
 impl SettingsScreen {
@@ -70,16 +72,23 @@ impl SettingsScreen {
         body: Body<'a, R>,
         edited_input: Option<InputView<'a>>,
     ) -> SettingsView<'a, R> {
+        // Прокрутка запомнена для прежней высоты и ширины: ниже конца колонка не уходит.
+        let (ui, rect) = (inputs.style.scale.ui, self.screen_rect(&inputs.views));
+        let (total_height, visible_height) = match &body {
+            Body::Keys(view) => keys_extent(ui, view, rect),
+            Body::Rows(rows) => form_extent(ui, (rows, 0), rect),
+        };
+        let max_scroll = (total_height - visible_height).max(0.0);
+
         SettingsView {
             sections: &SECTIONS,
             section: screen.section,
             body,
             pinned: 0,
             selected: screen.row,
-            scroll: screen.list_scroll.drawn_top(now) as f32,
+            scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll),
             file: &inputs.file,
             editing: edited_input,
-            shift: self.offset(),
         }
     }
 
@@ -91,7 +100,7 @@ impl SettingsScreen {
         point: Point,
     ) -> Option<SettingsSpot> {
         let fonts = inputs.views.fonts();
-        let layout = SettingsLayout::new(inputs.style, window_rect(&inputs.views), self.offset());
+        let layout = self.layout(&inputs.views);
         let mut out = DrawList::default();
         let painter = Painter {
             out: &mut out,
@@ -101,9 +110,8 @@ impl SettingsScreen {
         let point = (point.x, point.y);
         match screen.section {
             KEYS => {
-                let view = keys::view(screen, inputs);
-                let settings_view =
-                    self.settings_view(screen, (inputs, now), Body::<()>::Keys(&view), None);
+                let body = Body::<()>::Keys(shown_keys(&inputs.views)?);
+                let settings_view = self.settings_view(screen, (inputs, now), body, None);
 
                 layout.under(&painter, &settings_view, point)
             }
@@ -126,7 +134,7 @@ impl SettingsScreen {
         now: Instant,
     ) -> Option<FieldLayout> {
         let fonts = inputs.views.fonts();
-        let layout = SettingsLayout::new(inputs.style, window_rect(&inputs.views), self.offset());
+        let layout = self.layout(&inputs.views);
         let mut out = DrawList::default();
         let painter = Painter {
             out: &mut out,
@@ -157,19 +165,10 @@ impl SettingsScreen {
         screen: &OpenScreen,
         inputs: &ScreenInputs,
     ) -> (f64, f64, Vec<(f64, f64)>) {
-        let (area, ui) = (
-            pepe_ui::draw::parts::settings_area(
-                {
-                    let window = window_rect(&inputs.views);
-                    (window.width, window.height)
-                },
-                inputs.style.scale.ui,
-            ),
-            inputs.style.scale.ui,
-        );
+        let (area, ui) = (self.screen_rect(&inputs.views), inputs.style.scale.ui);
         if screen.section == KEYS {
             let view = keys::view(screen, inputs);
-            let (total_height, visible_height) = pepe_ui::draw::parts::keys_extent(ui, &view, area);
+            let (total_height, visible_height) = keys_extent(ui, &view, area);
             let row_edges = (0..view.lines.len())
                 .map(|line| pepe_ui::draw::parts::keys_span(ui, &view, line).unwrap_or_default())
                 .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
@@ -182,8 +181,7 @@ impl SettingsScreen {
             );
         }
         let rows = self.rows(screen.section, inputs, &EMPTY_INPUTS);
-        let (total_height, visible_height) =
-            pepe_ui::draw::parts::form_extent(ui, (&rows, 0), area);
+        let (total_height, visible_height) = form_extent(ui, (&rows, 0), area);
         let row_edges = (0..rows.len())
             .map(|row| {
                 pepe_ui::draw::parts::form_span(ui, (&rows, 0, row), area).unwrap_or_default()
@@ -223,10 +221,8 @@ impl SettingsScreen {
 
     /// На сколько строк PgUp и PgDn сдвигают выбор в разделе.
     pub(super) fn page_rows(&self, inputs: &ScreenInputs) -> usize {
-        let window = window_rect(&inputs.views);
-        let ui = inputs.style.scale.ui;
-        let area = pepe_ui::draw::parts::settings_area((window.width, window.height), ui);
-        let (_, visible_height) = pepe_ui::draw::parts::form_extent::<()>(ui, (&[], 0), area);
+        let (area, ui) = (self.screen_rect(&inputs.views), inputs.style.scale.ui);
+        let (_, visible_height) = form_extent::<()>(ui, (&[], 0), area);
 
         (visible_height / (pepe_ui::draw::parts::SETTING_ROW_HEIGHT * ui)).max(1.0) as usize
     }

@@ -22,8 +22,8 @@ use pepe_ui::{
 use title::TitleBar;
 use view::{
     DEFAULT_LEFT_SHARE, DEFAULT_PANEL_WIDTH, Favicon, FaviconView, MIN_LEFT_SHARE, MIN_PANEL_WIDTH,
-    PANE_CORNERS, RESIZE_BORDER, RESIZE_BORDER_WIDTH, Split, SplitView, TOOLTIP, WINDOW_BACKGROUND,
-    WindowLayout, WindowLayoutView,
+    PANE_CORNERS, RESIZE_BORDER, Split, SplitView, TOOLTIP, WINDOW_BACKGROUND, WindowLayout,
+    WindowLayoutView,
 };
 
 use crate::exec::{

@@ -26,8 +26,6 @@ const ROW_OUTSET: f32 = 8.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModalLayout {
     pub rect: Rect,
-    /// На сколько окошко сдвинуто от своего места, с учётом того, что за края оно не выходит.
-    pub shift: (f32, f32),
     /// Строки пояснения; первая стоит после подписи имени.
     lines: Vec<String>,
     /// Ширина подписи имени; ноль, если её нет.
@@ -76,12 +74,11 @@ impl ModalLayout {
             width,
             height: height as usize,
         };
-        let (rect, shift) = clamp_shifted(centered, dialog.shift, (area.width, area.height));
+        let (rect, _) = clamp_shifted(centered, dialog.shift, (area.width, area.height));
         let buttons_top = rect.top + (height - (PAD_BOTTOM + BUTTON) * ui) as i32;
 
         ModalLayout {
             rect,
-            shift,
             lines,
             name_width,
             list_top: rect.top + (list_offset + LIST_GAP * ui) as i32,
@@ -518,7 +515,7 @@ pub struct ModalDialog<'a> {
 
 /// Сдвигает окошко `rect` на `shift`, не давая ему выйти за область `width` на `height`. Возвращает
 /// место и то, на сколько окошко сдвинулось на деле.
-pub(crate) fn clamp_shifted(
+pub fn clamp_shifted(
     rect: Rect,
     shift: (f32, f32),
     (width, height): (usize, usize),

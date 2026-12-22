@@ -1,6 +1,13 @@
-use crate::exec::{
-    ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaKey},
+use std::sync::Arc;
+
+use pepe_ui::draw::parts::KeysView;
+
+use crate::{
+    exec::{
+        ComponentId, SinglePublisher, ViewType,
+        view::{AreaId, AreaKey},
+    },
+    widget::floating::FloatingWindowView,
 };
 
 pub const SCREEN: AreaKey = AreaKey {
@@ -17,13 +24,23 @@ pub struct SettingsStateView {
     pub keys_search: String,
 }
 
-/// Сдвиг экрана настроек от середины окна; пока его не двигали, вида нет.
-pub struct SettingsOffset;
+/// Место и размер экрана настроек; пока его не трогали, вида нет.
+pub struct SettingsWindow;
 
-impl ViewType for SettingsOffset {
+impl ViewType for SettingsWindow {
     type Publisher = SinglePublisher<super::SettingsScreen>;
     type Id = ();
-    type Value = (f32, f32);
+    type Value = FloatingWindowView;
+}
+
+/// Содержимое вкладки "Клавиши" открытого экрана; `None` - открыт другой раздел. От места и размера
+/// экрана не зависит.
+pub struct SettingsKeys;
+
+impl ViewType for SettingsKeys {
+    type Publisher = SinglePublisher<super::SettingsScreen>;
+    type Id = ();
+    type Value = Option<Arc<KeysView>>;
 }
 
 /// Открытый экран настроек.

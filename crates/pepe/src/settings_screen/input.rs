@@ -134,14 +134,9 @@ impl SettingsScreen {
             Some(SettingsSpot::Spot(SettingsPart::Close | SettingsPart::Outside)) => self.close(cx),
             Some(SettingsSpot::Spot(SettingsPart::File)) => cx.send(ConfigMsg::OpenFile),
             Some(SettingsSpot::Spot(SettingsPart::Head)) => {
-                if clicks > 1 {
-                    self.dialog_offset.remove(&(), cx);
-                    if let Some(screen) = self.screen.get_mut(&(), cx) {
-                        screen.last_drag_point = None;
-                    }
-                } else if let Some(screen) = self.screen.get_mut(&(), cx) {
-                    screen.last_drag_point = Some(point);
-                    cx.capture_pointer(PointerCapture::MoveDialog);
+                let window = self.window_mut(cx);
+                if let Some(capture) = window.and_then(|it| it.press_header(point, clicks)) {
+                    cx.capture_pointer(capture);
                 }
             }
             None => {}
@@ -190,34 +185,32 @@ impl SettingsScreen {
         }
     }
 
-    /// Перетаскивание меняет выделение в поле, а за шапку двигает экран в пределах окна.
+    /// Поле, в котором зажат указатель.
+    pub(super) fn pressed_field(&self) -> Option<FieldLayout> {
+        self.screen.get(&())?.pressed_field
+    }
+
+    /// Перетаскивание меняет выделение в поле, за шапку двигает экран, а за край меняет его размер.
     pub(super) fn drag(&mut self, point: Point, cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let window = window_rect(&inputs.views);
         let fonts_and_scale = (inputs.views.fonts(), inputs.style.scale);
-        let Some(screen) = self.screen.get_mut(&(), cx) else {
-            return;
-        };
-        if let Some(field_layout) = screen.pressed_field {
+        if let Some(field_layout) = self.pressed_field()
+            && let Some(screen) = self.screen.get_mut(&(), cx)
+        {
             let field = match screen.gitlab.as_mut() {
                 Some(field) => field,
                 None => screen.keys.field_mut(),
             };
             return field.drag_selection((point.x, field_layout), fonts_and_scale);
         }
-        let Some(last_point) = screen.last_drag_point.replace(point) else {
-            return;
-        };
-        let offset = self.offset();
-        let new_offset = (
-            offset.0 + (point.x - last_point.x) as f32,
-            offset.1 + (point.y - last_point.y) as f32,
-        );
-        let dialog_offset =
-            DialogOffset(SettingsLayout::new(inputs.style, window, new_offset).shift);
-        self.dialog_offset.insert((), dialog_offset, cx);
+        // Содержимое от места и размера экрана не зависит, поэтому состояние экрана не трогается.
+        if self.screen.get(&()).is_some()
+            && let Some(window) = self.window.get_mut(&(), cx)
+        {
+            window.drag(point, &window_bounds(&inputs.views));
+        }
     }
 
     /// Прокручивает колонку раздела колесом мыши.
@@ -242,6 +235,10 @@ impl SettingsScreen {
                 view: visible_height,
                 max_top: (total_height - visible_height).max(0.0),
             };
+            // После увеличения экрана запомненное место ниже конца колонки.
+            if screen.list_scroll.top() > (total_height - visible_height).max(0.0) {
+                screen.list_scroll.scroll_by(0.0, rows, now);
+            }
             screen.list_scroll.wheel(wheel, line_height, rows, now);
         }
     }

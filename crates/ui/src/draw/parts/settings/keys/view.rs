@@ -26,6 +26,7 @@ pub(crate) const BUTTONS: f32 = 2.0 * BUTTON + 4.0;
 pub(crate) const EMPTY_TOP: f32 = 48.0;
 
 /// Что показывает вкладка "Клавиши".
+#[derive(Clone, Debug, PartialEq)]
 pub struct KeysView {
     pub search: KeySearch,
     /// Включён поиск по нажатию.
@@ -44,6 +45,7 @@ pub struct KeysView {
 }
 
 /// Что ищет поле поиска.
+#[derive(Clone, Debug, PartialEq)]
 pub enum KeySearch {
     /// Набранный текст, курсор (`None` - поле не в фокусе) и выделение номерами символов.
     Text {
@@ -56,6 +58,7 @@ pub enum KeySearch {
 }
 
 /// Строка списка.
+#[derive(Clone, Debug, PartialEq)]
 pub enum KeyLineView {
     /// Группа действий: имя и где действуют её сочетания.
     Group {
@@ -66,6 +69,7 @@ pub enum KeyLineView {
 }
 
 /// Действие в списке.
+#[derive(Clone, Debug, PartialEq)]
 pub struct KeyRow {
     pub name: String,
     /// Номера символов имени, совпавших с поиском.
@@ -78,6 +82,7 @@ pub struct KeyRow {
 }
 
 /// Плашка сочетания.
+#[derive(Clone, Debug, PartialEq)]
 pub struct KeyChipView {
     pub label: String,
     pub state: ChipState,

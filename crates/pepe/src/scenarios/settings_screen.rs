@@ -2,11 +2,14 @@
 //! запись значений, адрес GitLab, отчёт о подключениях, "Окружение", вкладка "Клавиши", паника
 //! `SettingsScreen`.
 
-use std::fs;
+use std::{fs, time::Duration};
 
 use pepe_lib::config::settings;
 use pepe_ui::{
-    draw::parts::{KeySpot, RowPart, SettingsPart, SettingsSpot},
+    draw::{
+        Item, PixelRect,
+        parts::{KeySpot, RowPart, SETTINGS_MIN_SIZE, SettingsPart, SettingsSpot, settings_area},
+    },
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -19,7 +22,7 @@ use crate::{
     config::view::{CurrentSettings, Keymap, WrapSetting},
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, DOUBLE_CLICK_TIME, HitSpot},
+        input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot, ResizeDirection},
         view::{Point, PointerTarget},
     },
     settings_screen::view::{SCREEN, SettingsState},
@@ -473,6 +476,230 @@ fn head_drag_draws_the_screen_under_the_pointer_at_once() {
             h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.key("Tab");
         }
+    });
+}
+
+/// Главное окно сценариев о размере экрана и место экрана в нём по умолчанию.
+const WINDOW: (usize, usize) = (1400, 900);
+
+/// Открывает настройки в окне `WINDOW`; возвращает место экрана.
+fn open_settings(h: &mut Harness) -> PixelRect {
+    h.resize(WINDOW.0 as f64, WINDOW.1 as f64);
+    h.open("a.txt", false);
+    h.key("Ctrl+Comma");
+
+    settings_area(WINDOW, 1.0)
+}
+
+/// Левый, верхний, правый и нижний край нарисованного экрана настроек.
+fn drawn_edges(h: &Harness) -> [i32; 4] {
+    let draw_list = h.exec.drawn(&SCREEN).next().unwrap();
+    let shadow = draw_list.items().iter().find_map(|item| match *item {
+        Item::Shadow {
+            edges, top, height, ..
+        } => Some([edges.0 as i32, top, edges.1 as i32, top + height as i32]),
+        _ => None,
+    });
+
+    shadow.expect("тень экрана")
+}
+
+/// Точка на краю или в углу `direction` экрана с краями `edges`.
+fn edge_point([left, top, right, bottom]: [i32; 4], direction: ResizeDirection) -> Point {
+    use ResizeDirection::*;
+    let x = match direction {
+        West | NorthWest | SouthWest => left + 2,
+        East | NorthEast | SouthEast => right - 2,
+        North | South => (left + right) / 2,
+    };
+    let y = match direction {
+        North | NorthEast | NorthWest => top + 2,
+        South | SouthEast | SouthWest => bottom - 2,
+        East | West => (top + bottom) / 2,
+    };
+
+    Point {
+        x: f64::from(x),
+        y: f64::from(y),
+    }
+}
+
+fn shifted(point: Point, (x, y): (f64, f64)) -> Point {
+    Point {
+        x: point.x + x,
+        y: point.y + y,
+    }
+}
+
+/// Тянет левой кнопкой от `start` на каждое из `distances` по очереди и отпускает.
+fn pull(h: &mut Harness, start: Point, distances: &[(f64, f64)]) {
+    h.exec.move_pointer(start);
+    h.exec.press(start, Button::Left);
+    for &distance in distances {
+        let frame_count = h.exec.frame_count();
+        h.exec.move_pointer(shifted(start, distance));
+        assert!(h.exec.frame_count() > frame_count, "кадр на движение");
+    }
+    let end = distances.last().map_or(start, |&it| shifted(start, it));
+    h.exec.release(end, Button::Left);
+    h.advance_and_wake(DOUBLE_CLICK_TIME);
+}
+
+const EDGES: [ResizeDirection; 8] = {
+    use ResizeDirection::*;
+
+    [
+        West, East, North, South, NorthWest, NorthEast, SouthWest, SouthEast,
+    ]
+};
+
+/// Какие края - левый, верхний, правый, нижний - едут за указателем, который тянет `direction`.
+fn pulled_edges(direction: ResizeDirection) -> [i32; 4] {
+    use ResizeDirection::*;
+    let is_pulled = |sides: [ResizeDirection; 3]| i32::from(sides.contains(&direction));
+
+    [
+        is_pulled([West, NorthWest, SouthWest]),
+        is_pulled([North, NorthWest, NorthEast]),
+        is_pulled([East, NorthEast, SouthEast]),
+        is_pulled([South, SouthWest, SouthEast]),
+    ]
+}
+
+/// Экран тянут за каждый край и угол: за указателем едут только они, размер помнится до следующего
+/// открытия, а двойное нажатие по шапке возвращает и место, и размер.
+#[test]
+fn every_edge_and_corner_resizes_the_screen() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        open_settings(h);
+        let home = drawn_edges(h);
+        for direction in EDGES {
+            let start = edge_point(home, direction);
+            h.exec.move_pointer(start);
+            assert_eq!(h.exec.cursor_icon(), CursorIcon::from(direction));
+            let [left, top, right, bottom] = pulled_edges(direction);
+            let expected = [
+                home[0] + 30 * left,
+                home[1] + 20 * top,
+                home[2] + 30 * right,
+                home[3] + 20 * bottom,
+            ];
+            pull(h, start, &[(10.0, 5.0), (60.0, -20.0), (30.0, 20.0)]);
+            assert_eq!(drawn_edges(h), expected, "{direction:?}");
+            h.key("Esc");
+            h.key("Ctrl+Comma");
+            assert_eq!(drawn_edges(h), expected, "размер помнится");
+            // Отпущенный край за указателем не едет.
+            h.exec.move_pointer(shifted(start, (-40.0, -40.0)));
+            assert_eq!(drawn_edges(h), expected);
+            let head = Point {
+                x: f64::from(expected[0] + 100),
+                y: f64::from(expected[1] + 10),
+            };
+            h.click_times(head, Button::Left, 2);
+            assert_eq!(drawn_edges(h), home, "двойное нажатие");
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
+        }
+    });
+}
+
+#[test]
+fn size_of_the_screen_has_limits() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        open_settings(h);
+        let home = drawn_edges(h);
+        let (min_width, min_height) = (SETTINGS_MIN_SIZE.0 as i32, SETTINGS_MIN_SIZE.1 as i32);
+        let (width, height) = (WINDOW.0 as i32, WINDOW.1 as i32);
+        let [left, top, right, bottom] = home;
+        // К середине окна - до наименьшего размера, наружу - до края главного окна.
+        for (direction, distance, expected) in [
+            (
+                ResizeDirection::SouthEast,
+                (-5000.0, -5000.0),
+                [left, top, left + min_width, top + min_height],
+            ),
+            (
+                ResizeDirection::NorthWest,
+                (5000.0, 5000.0),
+                [right - min_width, bottom - min_height, right, bottom],
+            ),
+            (
+                ResizeDirection::SouthEast,
+                (5000.0, 5000.0),
+                [left, top, width, height],
+            ),
+            (
+                ResizeDirection::NorthWest,
+                (-5000.0, -5000.0),
+                [0, 0, right, bottom],
+            ),
+        ] {
+            pull(h, edge_point(home, direction), &[distance]);
+            assert_eq!(drawn_edges(h), expected, "{direction:?} {distance:?}");
+            let head = Point {
+                x: f64::from(expected[0] + 100),
+                y: f64::from(expected[1] + 10),
+            };
+            h.click_times(head, Button::Left, 2);
+            h.advance_and_wake(DOUBLE_CLICK_TIME);
+        }
+        // Растянутый экран не выходит и за уменьшенное главное окно.
+        pull(
+            h,
+            edge_point(home, ResizeDirection::SouthEast),
+            &[(5000.0, 5000.0)],
+        );
+        h.resize(700.0, 500.0);
+        let [left, top, right, bottom] = drawn_edges(h);
+        assert!(left >= 0 && top >= 0, "{left} {top}");
+        assert_eq!((right, bottom), (700, 500));
+    });
+}
+
+/// Длинная колонка прокручивается в уменьшенном экране, а в увеличенном не оставляет пустоты под
+/// последней строкой: колесо сразу двигает её обратно.
+#[test]
+fn column_fits_the_size_of_the_screen() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        open_settings(h);
+        h.key("Tab");
+        let home = drawn_edges(h);
+        let corner = edge_point(home, ResizeDirection::SouthEast);
+        pull(h, corner, &[(-400.0, -300.0)]);
+        let small = drawn_edges(h);
+        let middle = Point {
+            x: f64::from(small[2] - 100),
+            y: f64::from(small[3] - 60),
+        };
+        // Верх самой нижней надписи.
+        let last_text = |h: &Harness| {
+            let pieces = appearance::drawn(h, &SCREEN);
+
+            (pieces.iter())
+                .filter(|piece| piece.text().is_some())
+                .map(|piece| piece.top as i32)
+                .max()
+                .unwrap()
+        };
+        h.exec.move_pointer(middle);
+        for _ in 0..200 {
+            h.wheel(middle, 5.0);
+        }
+        h.advance_and_wake(Duration::from_secs(2));
+        let bottom_gap = small[3] - last_text(h);
+        assert!(bottom_gap > 0, "список долистан до конца");
+        pull(
+            h,
+            edge_point(small, ResizeDirection::SouthEast),
+            &[(400.0, 300.0)],
+        );
+        assert_eq!(drawn_edges(h), home);
+        let large_gap = home[3] - last_text(h);
+        assert_eq!(large_gap, bottom_gap, "под последней строкой пусто");
+        let initial_pixels = h.pixels();
+        h.wheel(middle, -1.0);
+        h.advance_and_wake(Duration::from_secs(2));
+        assert!(h.pixels() != initial_pixels, "колесо двигает список сразу");
     });
 }
 

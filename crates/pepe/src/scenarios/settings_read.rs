@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf};
 use pepe_ui::{
     draw::{
         DEFAULT_STYLE, Icon,
-        parts::{KeySpot, SettingsPart, SettingsSpot},
+        parts::{ChipState, KeySpot, SettingsPart, SettingsSpot},
     },
     keys::{Context, Group, KeyAction},
     text::{Phrase, UiText, t},
@@ -22,12 +22,12 @@ use crate::{
     exec::{
         ComponentId,
         input::{Button, HitSpot},
-        view::{AreaId, AreaKey, Point, PointerTarget},
+        view::{AreaId, AreaKey, Point, PointerTarget, WindowView},
         work::CacheableAnswer,
     },
     popup::view::OpenMenu,
     search::view::TYPING_DELAY,
-    settings_screen::view::SCREEN,
+    settings_screen::view::{SCREEN, SettingsKeys},
     system::ProjectMatches,
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -460,5 +460,38 @@ fn answers_over_the_limit_push_out_the_longest_unused() {
             "недавнее помнится"
         );
         h.work();
+    });
+}
+
+/// Плашка записи есть в окошке, пока сочетание записывают.
+fn is_recording(h: &Harness) -> bool {
+    let keys = h.see::<SettingsKeys>(&()).cloned().flatten();
+    let popup = keys.as_deref().and_then(|keys| keys.popup.as_ref());
+
+    popup.is_some_and(|popup| {
+        (popup.chips.iter()).any(|chip| matches!(chip.state, ChipState::Recording))
+    })
+}
+
+#[test]
+fn losing_the_focus_stops_the_recording() {
+    in_both_orders(&[], |h| {
+        let focus = |h: &mut Harness, focused: bool| {
+            h.exec.window(WindowView {
+                focused,
+                ..window(1400.0, 900.0)
+            });
+        };
+        focus(h, true);
+        h.key("Ctrl+Comma");
+        h.key("Tab");
+        search_keys(h, KeyAction::EditDuplicate.name());
+        let default_label = default_shortcut_label(KeyAction::EditDuplicate);
+        let chip = screen_piece(h, &default_label).expect("плашка строки");
+        h.click_at(piece_center(&chip), Button::Left);
+        h.settle();
+        assert!(is_recording(h));
+        focus(h, false);
+        assert!(!is_recording(h));
     });
 }

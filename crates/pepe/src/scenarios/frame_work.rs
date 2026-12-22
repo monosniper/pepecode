@@ -50,17 +50,24 @@ const WHEEL_FRAME: Limits = Limits {
     drawn_items: 140,
     layouts: &[(CountedLayout::TabBar, 2), (CountedLayout::CodeRows, 4)],
 };
-/// Перетаскивание экрана настроек за шапку не раскладывает текст совсем.
+/// Перетаскивание экрана настроек за шапку или за край не раскладывает текст совсем и не собирает
+/// таблицу клавиш.
 const SETTINGS_DRAG: Limits = Limits {
     views: 5,
     laid_lines: 0,
     drawn_items: 600,
     layouts: &[
         (CountedLayout::Settings, 6),
-        (CountedLayout::KeysTable, 5),
+        (CountedLayout::KeysTable, 0),
         (CountedLayout::TabBar, 2),
         (CountedLayout::CodeRows, 2),
     ],
+};
+/// Изменение размера экрана настроек заново раскладывает только надписи, которые укорочены под
+/// ширину, а таблицу клавиш не собирает.
+const SETTINGS_RESIZE: Limits = Limits {
+    laid_lines: 0,
+    ..SETTINGS_DRAG
 };
 /// Перетаскивание окошка вопроса за шапку.
 const DIALOG_DRAG: Limits = Limits {
@@ -210,6 +217,31 @@ fn settings_drag_lays_out_no_text_and_does_not_multiply_key_tables() {
                 Button::Left,
                 2,
             );
+            h.advance_and_wake(Duration::from_secs(1));
+            h.key("Tab");
+        }
+    });
+}
+
+#[test]
+fn settings_resize_does_not_rebuild_the_key_table() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        h.resize(1400.0, 900.0);
+        h.open("a.txt", false);
+        h.key("Ctrl+Comma");
+        let area = settings_area((1400, 900), 1.0);
+        let corner = Point {
+            x: area.left as f64 + 1.0,
+            y: area.top as f64 + 1.0,
+        };
+        for _ in 0..2 {
+            drag(h, corner, &SETTINGS_RESIZE);
+            // Двойное нажатие по шапке возвращает место и размер.
+            let header = Point {
+                x: corner.x + 140.0,
+                y: corner.y + 50.0,
+            };
+            h.click_times(header, Button::Left, 2);
             h.advance_and_wake(Duration::from_secs(1));
             h.key("Tab");
         }

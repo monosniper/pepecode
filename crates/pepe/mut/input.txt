@@ -246,7 +246,7 @@
 +    let window = views.read::<Window>(&())?;
 
 # input.4.43 угол окна - сторона
-@ layout/geometry.rs
+@ widget/floating.rs
 -        (_, true, _, true) => SouthEast,
 
 # input.4.44 остаток пути колеса на шаг размера теряется

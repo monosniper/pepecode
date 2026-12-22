@@ -1,10 +1,15 @@
 //! Вкладка "Клавиши": обрабатывает нажатия, щелчки и вставку в поле поиска. Новые сочетания
 //! отправляет в `Config` строками `key.*`, а перед сбросом всех спрашивает через `Popup`.
 
-use pepe_lib::keymap::{
-    Bindings,
-    keys_page::{self, ENTER, ESC, KeyLine, KeymapInfo, RecordedInput, SearchInput, Values},
-    keys_page_view::slot,
+use std::sync::Arc;
+
+use pepe_lib::{
+    config::settings::Settings,
+    keymap::{
+        Bindings,
+        keys_page::{self, ENTER, ESC, KeyLine, KeymapInfo, RecordedInput, SearchInput, Values},
+        keys_page_view::slot,
+    },
 };
 use pepe_ui::{
     draw::parts::{KeySpot, KeysView},
@@ -16,10 +21,11 @@ use super::msg::SettingsScreenMsg;
 use super::{
     OpenScreen, ScreenInputs, SettingsScreen,
     rows::{KEYS, SECTIONS},
+    view::SettingsKeys,
 };
 use crate::{
-    config::msg::ConfigMsg,
-    exec::{Cx, Reply, work::RequestSlot},
+    config::{msg::ConfigMsg, view::CurrentSettings},
+    exec::{ComputeView, Cx, Reply, TrackingReader, view::HeldModifiers, work::RequestSlot},
     popup::{
         Popup,
         msg::{DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
@@ -83,18 +89,35 @@ impl SearchInput for Field {
     }
 }
 
-fn keymap_info<'a>(inputs: &'a ScreenInputs) -> KeymapInfo<'a> {
+fn keymap_info(settings: &Settings) -> KeymapInfo<'_> {
     KeymapInfo {
-        keymap: &inputs.settings.keymap,
-        problems: &inputs.settings.key_problems,
+        keymap: &settings.keymap,
+        problems: &settings.key_problems,
     }
 }
 
+/// Содержимое вкладки. Обработчикам ввода нужно нынешнее, а показанное опубликовано
+/// (`SettingsKeys`).
 pub(super) fn view(screen: &OpenScreen, inputs: &ScreenInputs) -> KeysView {
-    screen.keys.view(
-        keymap_info(inputs),
-        SettingsScreen::held_modifiers(&inputs.views),
-    )
+    let held_modifiers = SettingsScreen::held_modifiers(&inputs.views);
+
+    screen
+        .keys
+        .view(keymap_info(&inputs.settings), held_modifiers)
+}
+
+impl ComputeView<SettingsKeys> for OpenScreen {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<Arc<KeysView>> {
+        if self.section != KEYS {
+            return None;
+        }
+        let current_settings = views.read::<CurrentSettings>(&())?;
+        let held_modifiers = views.read::<HeldModifiers>(&()).copied();
+        let held_modifiers = held_modifiers.unwrap_or(Mods::NONE);
+        let info = keymap_info(&current_settings.settings);
+
+        Some(Arc::new(self.keys.view(info, held_modifiers)))
+    }
 }
 
 /// Что сделать экрану после действия на вкладке.
@@ -178,7 +201,8 @@ impl SettingsScreen {
         if let Some(screen) = self.screen.get_mut(&(), cx) {
             screen.keys.close_popup();
         }
-        cx.send(ConfigMsg::Store(keys_page::reset_all(keymap_info(&inputs))));
+        let info = keymap_info(&inputs.settings);
+        cx.send(ConfigMsg::Store(keys_page::reset_all(info)));
     }
 
     /// На сколько строк PgUp и PgDn сдвигают список вкладки.
@@ -236,7 +260,7 @@ impl SettingsScreen {
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return KeysOutcome::Nothing;
         };
-        let info = keymap_info(inputs);
+        let info = keymap_info(&inputs.settings);
         let lines = screen.keys.lines(info);
         let selected = screen.keys.selected_line(&lines).unwrap_or(0);
         let is_skipped = |line: usize| lines[line].act().is_none();
@@ -402,7 +426,7 @@ impl SettingsScreen {
         if !keeps_popup {
             keys.close_popup();
         }
-        let lines = keys.lines(keymap_info(&inputs));
+        let lines = keys.lines(keymap_info(&inputs.settings));
         let line_action = |line: usize| lines.get(line).and_then(KeyLine::act);
         let popup = keys.popup().copied();
         let outcome = match spot {
