@@ -1,0 +1,173 @@
+## Переходы, реализации, значки методов.
+
+# navigation.17.01 цвета мест не приходят после показа
+@ nav/locations.rs
+                 code.spans = spans.into();
+             }
+         }
+         let items = list.items.clone();
+-        cx.send(PopupMsg::ReplaceItems {
+-            owner: crate::exec::ComponentId::Nav,
+-            items,
+-        });
++        let _ = items;
+     }
+
+# navigation.17.02 ссылка под неподвижным указателем не исчезает с Ctrl
+@ nav/mod.rs
+-            ViewId::HeldModifiers(()) => self.update_link(cx),
++            ViewId::HeldModifiers(()) if cx.views().are_modifiers_held(Gesture::Jump.mods()) => self.update_link(cx),
+
+# navigation.17.03 переход по месту в правленом файле без сдвига
+@ nav/locations.rs
+-        let edits = known.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
++        let edits = known.and(None::<Vec<pepe_core::TextChange>>).filter(|_| cx.read::<Journal>(&path).is_some());
+
+# navigation.17.04 строки кода мест не встают в список
+@ nav/locations.rs
+-            item.text = line.text;
++            let _ = & line.text;
+
+# navigation.17.05 скрытые виды использований забываются
+@ nav/locations.rs
+-            Reply::Answered(PopupAnswer::Filter(bit)) => self.hidden_usages ^= 1 << bit,
++            Reply::Answered(PopupAnswer::Filter(_)) => {},
+
+# navigation.17.06 ссылка без Ctrl
+@ nav/mod.rs
+-        let held = free && cx.views().are_modifiers_held(Gesture::Jump.mods());
++        let held = free ;
+
+# navigation.17.07 имя после new ведёт к списку
+@ nav/locations.rs
+-            locations.truncate(1);
++            locations.truncate(locations.len());
+
+# navigation.17.08 реализации в библиотеках не отсеяны
+@ nav/locations.rs
+-            LocationKind::Implementation => project_locations(locations, &asked.path, &root),
++            LocationKind::Implementation => (locations, 0),
+
+# navigation.17.09 свежий ответ открывает новый список
+@ nav/locations.rs
+-        if fresh {
++        if fresh && false {
+
+# navigation.17.10 определение само себя не ведёт к использованиям
+@ nav/locations.rs
+-        if is_own_definition(&own, (&asked.path, asked.from.line), asked.kind) {
++        if is_own_definition(&own, (&asked.path, asked.from.line), asked.kind) && false {
+
+# navigation.17.11 правка, пока сервер готовился, вопроса заново не задаёт
+@ nav/locations.rs
+-            NoAnswerReason::Stale if Self::shown(cx).is_some_and(|path| path == asked.path) => {
++            NoAnswerReason::Stale if false => {
+
+# navigation.17.12 ответ о скрытом тексте ведёт туда
+@ nav/locations.rs
+-        if !(shown && same) {
++        if !same {
+
+# navigation.17.13 подсказка не исчезает от указателя
+@ nav/mod.rs
+-            Some(true) => _ = self.hint.remove(&(), cx),
++            Some(true) => {},
+
+# navigation.17.14 подсказка не исчезает от клавиши
+@ nav/mod.rs
+-            Event::Exec(ExecEvent::UserInput(_)) => _ = self.hint.remove(&(), cx),
++            Event::Exec(ExecEvent::UserInput(_)) => {},
+
+# navigation.17.15 подсказка не исчезает сроком
+@ nav/mod.rs
+-        if self.hint.get(&()).is_some_and(|told| told.until <= cx.now) {
++        if self.hint.get(&()).is_some_and(|told| told.until <cx.now - HINT_DURATION) {
+
+# navigation.17.16 содержимое уехало из-под указателя, ссылка осталась
+@ nav/mod.rs
+-                    && Self::scroll(path, cx) != self.scrolled
++                    && Self::scroll(path, cx) != self.scrolled && false
+
+# navigation.17.17 правка под Ctrl не спрашивает слово заново
+@ nav/mod.rs
+                 if self.hovered_char.as_ref().is_some_and(|(at, _)| at == path) {
+-                    self.update_link(cx);
++                    let _ = &self.ctrl_word_key;
+                 }
+
+# navigation.17.18 значки не едут за правкой
+@ nav/marks.rs
+-            Some(edits) => shift(
+-                &mut method_icons.marks,
+-                &mut method_icons.decor.method_icons,
+-                &edits,
+-            ),
++            Some(_) => {},
+
+# navigation.17.19 структура файла прежнего текста ставит значки
+= значки структуры файла о прежней ревизии сдвигаются по журналу до нынешней (`resolve`), пока журнал её помнит
+@ nav/marks.rs
+-        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision;
++        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision + 1;
+
+# navigation.17.27 значки из прежней структуры файла не едут за правками после неё
+@ nav/marks.rs
+-        if let Some(edits) = edits {
++        if let Some(edits) = edits.filter(|_| false) {
+
+# navigation.17.20 сервер без иерархии спрашивается снова
+= отказ `Unable` дают у самих `Servers`, до сервера вопрос не доходит; видно только число вопросов
+@ nav/marks.rs
+-            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return,
++            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return self.hierarchy.forget_step(&step),
+
+# navigation.17.21 ответ о слове после ухода указателя
+= ушедший указатель отменяет вопрос (слот запроса `CTRL_WORD_REQUEST`): ответа на него не приходит
+@ nav/mod.rs
+-        let link = (found && same && pointed).then_some(HoveredLink {
++        let link = (found && same && (pointed || true)).then_some(HoveredLink {
+
+# navigation.17.22 значок интерфейса молчит
+@ nav/marks.rs
+-            self.find_locations(LocationKind::Implementation, Some(from), cx);
++            let _ = from;
+
+# navigation.17.23 цель значка - список вместо перехода
+@ nav/marks.rs
+-            if places.len() == 1 {
++            if places.len() == 0 {
+
+# navigation.17.24 место ответа о ссылке без ревизии
+= правка отменяет вопрос о слове и задаёт новый (слот запроса `CTRL_WORD_REQUEST`): ответ о прежней ревизии не приходит
+@ nav/mod.rs
+-        let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
++        let same = cx.read::<Text>(&word.path).is_some();
+
+# navigation.17.25 Ctrl+B в PHP не ищет пространство имён
+@ nav/mod.rs
+-        let php = Language::of(&path) == Some(Language::Php);
++        let php = false;
+
+# navigation.17.26 адрес в тексте не открывается
+@ nav/mod.rs
+-            return cx.query(browse, NavMsg::Browsed);
++            return drop(browse);
+
+# navigation.17.28 нажатие значка у метода не ведёт к переходу
+@ texts/pointer.rs
+-            HitSpot::ImplementationIcon(_) => cx.act(
+-                Action::Key(KeyAction::CodeDefinition),
+-                spot,
+-                text_area(path.clone()),
+-            ),
++            HitSpot::ImplementationIcon(_) => {},
+
+# navigation.17.29 Ctrl+щелчок только ставит курсор
+@ texts/pointer.rs
+-                if jump && !add {
++                if false {
+
+# navigation.17.30 над ссылкой указатель текстовый
+@ texts/pointer.rs
+-            true => CursorIcon::Pointer,
++            true => CursorIcon::Text,

@@ -1,24 +1,24 @@
 #!/bin/sh
-# Поломки: mut.sh [--check] [--only <часть имени>] <список>...
-# Каждая поломка списка вносится одна в отдельную копию дерева, тесты крейта обязаны покраснеть.
+# Мутационное тестирование: mut.sh [--check] [--only <часть имени>] <список>...
+# Каждая мутация списка вносится одна в отдельную копию дерева, тесты крейта обязаны покраснеть.
 # Печатает итог каждой и незамеченные. Выход: 0 - замечены все, 1 - есть незамеченная, 2 - ошибка
-# прогона: без поломок красно, поломка не наложилась или не собралась.
-# --check - только ложатся ли поломки на нынешний код: без копии и сборки.
+# прогона: без мутаций красно, мутация не наложилась или не собралась.
+# --check - только накладываются ли мутации на нынешний код: без копии и сборки.
 #
-# Список - mut/П<N>.txt:
-#   # имя поломки
-#   = причина            - равноценная: поведение то же, тесты обязаны остаться зелёными
-#   @ exec/mod.rs        - файл от src крейта; у поломки их может быть несколько
+# Список - любой файл mut/*.txt, тема - в первой строке `## ...`:
+#   # имя мутации
+#   = причина            - эквивалентная: поведение то же, тесты обязаны остаться зелёными
+#   @ exec/mod.rs        - файл от src крейта; у мутации их может быть несколько
 #    строка              - (пробел) есть и до, и после
 #   -строка              - убрана
 #   +строка              - добавлена
 # Отступы при поиске не важны, место в файле обязано быть одно.
 #
 # MUT_DIR - копия (по умолчанию target/mut, её target остаётся между прогонами), MUT_CARGO - чем
-# звать cargo, MUT_WRAP - команда, через которую идут сборка и тесты каждой поломки,
+# звать cargo, MUT_WRAP - команда, через которую идут сборка и тесты каждой мутации,
 # MUT_TESTS - фильтры тестов через пробел (незамеченные ими - прогнать всеми),
-# MUT_TIMEOUT - предел прогона тестов с поломкой в секундах; по умолчанию - втрое дольше прогона без
-# поломок, который идёт без предела.
+# MUT_TIMEOUT - предел прогона тестов с мутацией в секундах; по умолчанию - втрое дольше прогона без
+# мутаций, который идёт без предела.
 exec python3 - "$(dirname "$(readlink -f "$0")")" "$@" <<'PY'
 import os, re, shlex, subprocess, sys, time
 
@@ -45,6 +45,8 @@ def parse(path):
     found = []
     for number, line in enumerate(open(path, encoding='utf-8').read().split('\n'), 1):
         mark, rest = line[:1], line[1:]
+        if line.startswith('##'):
+            continue
         if mark == '#':
             found.append({'name': rest.strip(), 'same': None, 'edits': []})
         elif mark == '=':
@@ -59,7 +61,7 @@ def parse(path):
 
 
 def edited(edits):
-    """Тексты файлов до и после поломки; ValueError - место не одно."""
+    """Тексты файлов до и после мутации; ValueError - место не одно."""
     before, after = {}, {}
     for file, lines in edits:
         path = os.path.join(src, file)
@@ -107,12 +109,12 @@ def tests():
 
 if not check:
     os.makedirs(copy, exist_ok=True)
-    # Время файлов - своё: с прежним временем cargo счёл бы свежей сборку с последней поломкой.
+    # Время файлов - своё: с прежним временем cargo счёл бы свежей сборку с последней мутацией.
     subprocess.run(['rsync', '-a', '--no-times', '--checksum', '--delete', '--exclude', '/target', '--exclude', '/.git',
                     root + '/', copy + '/'], check=True)
     state, what = tests()
     if state != 'ok':
-        sys.exit(print('без поломок:', state, what) or 2)
+        sys.exit(print('без мутаций:', state, what) or 2)
     limit = int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * spent))
 total, missed, same, broken = 0, [], [], []
 for path in args:
@@ -140,19 +142,19 @@ for path in args:
             verdict = what
             if it['same']:
                 broken.append(it['name'])
-                verdict = 'НЕ РАВНОЦЕННА: ' + what
+                verdict = 'НЕ ЭКВИВАЛЕНТНА: ' + what
         elif it['same']:
             same.append(it['name'])
-            verdict = 'равноценна: ' + it['same']
+            verdict = 'эквивалентна: ' + it['same']
         else:
             missed.append(it['name'])
             verdict = 'НЕ ЗАМЕЧЕНА'
         print(f"{it['name']} | {verdict}", flush=True)
 if check:
-    print(f'поломок {total}, не ложатся {len(broken)}')
+    print(f'мутаций {total}, не накладываются {len(broken)}')
     sys.exit(2 if broken else 0)
 print(f'внесено {total}, замечено {total - len(missed) - len(same) - len(broken)}, '
-      f'равноценных {len(same)}, незамеченных {len(missed)}, ошибок {len(broken)}')
+      f'эквивалентных {len(same)}, незамеченных {len(missed)}, ошибок {len(broken)}')
 for name in missed:
     print('незамечена:', name)
 sys.exit(2 if broken else 1 if missed else 0)

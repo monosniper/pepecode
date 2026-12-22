@@ -1,0 +1,190 @@
+## Правка текста, буфер обмена, перенос, меню текста.
+
+# editing.11.01 просьба прочитать уходит, когда до неё дошёл поток
+@ exec/work.rs
+         Self::with(
+             WorkQueue::Clipboard,
+-            QueryJob::StartThenWait(Box::new(|system| system.paste())),
++            QueryJob::Run(Box::new(|system| system.paste()())),
+         )
+
+# editing.11.02 ошибка буфера заменена "занят"
+@ texts/clip.rs
+-                let error = Phrase::Clipboard(&error).to_string();
++                let error = pepe_ui::text::t(UiText::ClipboardBusy).to_owned() + &error[..0];
+
+# editing.11.03 метка строк переживает чужую копию
+@ system/clipboard.rs
+-            let lines = text.is_some() && text == known;
++            let lines = text.is_some() && known.is_some();
+
+# editing.11.04 метка строк переживает свою копию выделенного
+@ system/clipboard.rs
+-        self.lines = lines.then(|| text.clone());
++        self.lines = Some(text.clone()).filter(|_| lines || self.lines.is_some());
+
+# editing.11.05 перенос не идёт за шириной места
+@ texts/open.rs
+-        if self.editor.wrap_width() != room.wrap {
++        if (self.editor.wrap_width() > 0) != (room.wrap > 0) {
+
+# editing.11.06 смена кодировки - правка текста
+@ texts/mod.rs
+                 self.run(
+                     &path,
+-                    Command::RelabelEncoding(encoding),
+-                    ScrollMode::Stay,
+-                    cx,
++                    Command::Encode(encoding), ScrollMode::Stay, cx,
+                 );
+
+# editing.11.07 копия во время чтения отказывает
+@ texts/clip.rs
+             return cx.refuse(UiText::CutNotEditable);
+         }
++        if !self.pasting.is_empty() {
++            return cx.refuse(UiText::ClipboardBusy);
++        }
+
+# editing.11.08 вторая вставка не знает места после первой
+@ texts/clip.rs
+-            same.for_each(|next| *next = after.clone());
++            same.for_each(|_| _ = after.clone());
+
+# editing.11.09 вставка ложится, куда бы курсор ни ушёл
+@ texts/clip.rs
+-            caret: editor.caret_position(),
++            caret: TextPosition { line: 0, column: 0 },
+
+# editing.11.10 вставка ложится в текст под вопросом
+@ texts/clip.rs
+-        if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
++        if here.as_ref() != Some(&spot)  {
+
+# editing.11.11 вставка ложится в текст, с которого ушёл фокус
+@ texts/clip.rs
+-        let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
++        let here = caret_target(&cx.views());
+
+# editing.11.12 вырезание под вопросом кладёт в буфер
+@ texts/clip.rs
+-        if cut && Self::is_read_only(path, cx) {
++        if cut && false && Self::is_read_only(path, cx) {
+
+# editing.11.13 вставка под вопросом отказывает поздно
+@ texts/clip.rs
+-            return cx.refuse(UiText::PasteNotEditable);
++            return cx.refuse(UiText::PasteDropped);
+
+# editing.11.14 скопированная строка не выделяется
+@ texts/clip.rs
+-            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
++            (false, true) if lone && line == usize::MAX => {
+
+# editing.11.15 строки нескольких курсоров после копии сводятся к одному
+@ texts/clip.rs
+-            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
++            (false, true) if  cx.read::<SettingsState>(&()).is_none() => {
+
+# editing.11.16 строка вставляется поверх выделенного целиком
+@ texts/clip.rs
+-        let command = match spot.selection.is_none() && lines {
++        let command = match  lines {
+
+# editing.11.17 перенос переключается у всех
+@ texts/edit.rs
+-            open.wraps = Some(!open.wrapped(&cx.views()));
++            open.wraps = Some(true);
+
+# editing.11.18 перенос закрытого забыт
+@ texts/files.rs
+-                self.wraps.insert(path.clone(), wraps);
++                let _ = wraps;
+
+# editing.11.19 сброс забывает перенос закрытых
+@ texts/mod.rs
+-            wraps: std::mem::take(&mut self.wraps),
+
+# editing.11.20 настройка важнее своего переключения
+@ texts/open.rs
+-        self.wraps.unwrap_or_else(usual)
++        self.wraps.unwrap_or_default() || usual()
+
+# editing.11.21 смена переноса не публикуется
+@ texts/view.rs
+-                it.wraps,
+
+# editing.11.22 меню уводит курсор и при выделенном
+@ texts/pointer.rs
+-        if !selected && !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
++        if !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
+
+# editing.11.23 меню сводит курсоры
+@ texts/pointer.rs
+-        if !selected && !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
++        if !selected &&  spot != HitSpot::EditorMargin {
+
+# editing.11.24 меню под вопросом о диске
+= нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает
+@ texts/pointer.rs
+-        if !open.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
++        if !open.editor().buffer().is_supported()  {
+
+# editing.11.25 меню у нетекста
+@ texts/pointer.rs
+-        if !open.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
++        if  Self::is_read_only(path, cx) {
+
+# editing.11.26 меню не знает о включённом переносе
+@ texts/pointer.rs
+-        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
++        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap).filter(|_| false);
+
+# editing.11.27 переход к видимой строке стоит на месте
+@ texts/edit.rs
+-                false => ScrollMode::JumpTo { center },
++                false => ScrollMode::JumpTo { center: center && false },
+
+# editing.11.28 шаг поиска всегда ставит строку в середину
+@ texts/edit.rs
+-                false => ScrollMode::JumpTo { center },
++                false => ScrollMode::JumpTo { center: center || !peek },
+
+# editing.11.29 место скрытого текста забыто
+@ texts/open.rs
+-                self.pending_scroll = Some(follow)
++                self.pending_scroll = Some(ScrollMode::Reveal)
+
+# editing.11.30 колонки сервера приняты за символы
+@ texts/edit.rs
+-            true => pepe_lib::lsp::position_in_buffer(buffer, at.line, at.column),
++            true => TextPosition { line: at.line.min(buffer.line_count()), ..at },
+
+# editing.11.31 прочитанное встаёт в другую строку ввода
+@ search/mod.rs
+-            Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number == number) => {
++            Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number >= number) => {
+
+# editing.11.32 вырезанное из поля остаётся
+@ widget/field.rs
+-                self.delete_cut_text();
++                let _ = cut;
+
+# editing.11.33 запаниковавшее чтение молчит
+@ exec/component/context.rs
+-                Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
++                Answer::Failed => Ok(None),
+
+# editing.11.34 ждущие вставки переживают сброс
+@ texts/mod.rs
+             wraps: std::mem::take(&mut self.wraps),
+-            root: self.root.take(),
++pasting: std::mem::take(&mut self.pasting),root: self.root.take(),
+
+# editing.11.35 правая кнопка над значком меню не открывает
+@ texts/pointer.rs
+-        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
++        if spot != HitSpot::Text {
++            return;
++        }
++        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);

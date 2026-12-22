@@ -1,0 +1,205 @@
+## Просмотр картинок, видео, архивов и PDF.
+
+# viewers.19.01 ответ о картинке закрытой вкладки ставит вид
+= чтение закрытой отменено по слоту запроса (`forget`), отменённый запрос не доставляется: проверка - запас
+@ viewers/read.rs
++        if self.tabs.get(path).is_none() {
++            let sheet = ViewerTab { opened: 0, disk: None, content: TabContent::Reading, last_drag_point: None };
++            self.tabs.insert(path.clone(), sheet, cx);
++        }
+         let Some(sheet) = self.tabs.get_mut(path, cx) else {
+             return;
+         };
+         match read_result(path, answer) {
+-            Ok(picture) => {
+-                sheet.content = TabContent::Picture(PictureTab::new(picture, None, cx.now))
+-            }
++            Ok(picture) => sheet.content = TabContent::Picture(PictureTab::new(picture, None, cx.now)),
+
+# viewers.19.02 сменившийся на диске файл не перечитывается
+@ viewers/read.rs
+-            if sheet.disk != text.disk {
++            if false {
+
+# viewers.19.03 переименование читает вид заново: масштаб и место сброшены
+@ viewers/read.rs
+-            Some(from) => self.moved(&from, path.clone(), cx),
++            Some(from) => {
++                self.forget(&from, cx);
++                self.read(path, stamp, cx);
++            },
+
+# viewers.19.04 кадр видео готовится без значка работы
+@ viewers/read.rs
+                 let query = query
+                     .in_slot(slot)
+-                    .indicator(WorkIndicator::ReadingVideoFrame);
++                    ;
+
+# viewers.19.05 без ffmpeg о нём не спрашивают
+@ viewers/read.rs
+-        self.ask_for_program(path, (programs, Purpose::Video), AfterInstall::Reread, cx);
++        let _ = (programs, AfterInstall::Reread);
+
+# viewers.19.06 поставленная программа не перечитывает вид
+@ viewers/read.rs
+-            (AfterInstall::Reread, RequirementAnswer::Installed) => {
++            (AfterInstall::Reread, RequirementAnswer::Declined) => {
+
+# viewers.19.07 архив без программы молчит о ней
+@ viewers/read.rs
+-            self.ask_for_program(path, (vec![program], purpose), AfterInstall::Reread, cx);
++            let _ = (program, purpose);
+
+# viewers.19.08 текст под новым именем не узнан: вид читается заново, прежний висит
+@ viewers/read.rs
+-                .and_then(|sheet| renamed(sheet.opened, &views));
++                .and_then(|_| None::<PathBuf>);
+
+# viewers.19.09 картинка, ставшая негодной, остаётся прежней
+@ viewers/read.rs
+             Ok(picture) => {
+                 sheet.content = TabContent::Picture(PictureTab::new(picture, None, cx.now))
+             }
+             Err(error) => {
+-                sheet.content = TabContent::Broken(error.clone());
++                let _ = &sheet.content;
+
+# viewers.19.10 анимация идёт у скрытой вкладки
+@ viewers/paint.rs
+-        .is_some_and(|it| it.as_path() == path)
++        .is_some_and(|_| views.read::<Text>(&path.to_owned()).is_some())
+
+# viewers.19.11 Shift+0 у вида - масштаб, а не набор тексту
+@ exec/input/keys.rs
+-                    None => reading(own().filter(|act| !text(act) && !stray(act))),
++                    None => reading(own().filter(|act| !text(act) && (stray(act) || !stray(act)))),
+
+# viewers.19.12 полоса над видом встаёт на место текста, а не на отступ страницы панели
+@ viewers/paint.rs
+-    let top = sheet.map_or(area.top, |sheet| sheet.top);
++    let top = sheet.map_or(area.top, |_| area.top);
+
+# viewers.19.13 кнопки вида другой панели нажимаются
+@ viewers/paint.rs
+-        if !active(path, views) {
++        if !active(path, views) && path.exists() && !path.exists() {
+
+# viewers.19.14 отключённая кнопка распаковки даёт руку
+@ viewers/paint.rs
+-            None | Some((_, true)) => (HitSpot::Unnamed, CursorIcon::Default),
++            None  => (HitSpot::Unnamed, CursorIcon::Default),
+
+# viewers.19.15 кнопка проигрывателя в полосе не находится
+@ viewers/paint.rs
+-                return button.map(|_| (ViewerSpot::Player, false));
++                return button.and(None);
+
+# viewers.19.16 над картинкой рука, а не хватка
+@ viewers/paint.rs
+             Some((ViewerSpot::Picture, _)) => {
+-                (HitSpot::Viewer(ViewerSpot::Picture), CursorIcon::Grab)
++                (HitSpot::Viewer(ViewerSpot::Picture), CursorIcon::Pointer)
+
+# viewers.19.17 анимация идёт в другой панели
+@ viewers/mod.rs
+-            TabContent::Picture(shot) if paint::active(path, views) => {
++            TabContent::Picture(shot) if paint::active(path, views) || path.exists() => {
+
+# viewers.19.18 кадр анимации не меняется
+@ viewers/paint.rs
+-                        true => shot.frame(now).map_or(0, |(frame, _)| frame),
++                        true => shot.frame(now).map_or(0, |_| 0),
+
+# viewers.19.19 кнопка проигрывания посреди кадра не нажимается
+@ viewers/paint.rs
+-                    Some(match play.contains(at) {
++                    Some(match play.contains(at) && false {
+
+# viewers.19.20 нажатие на кнопку масштаба - перетаскивание картинки
+@ viewers/paint.rs
+-                        Some((button, _)) => {
+-                            (ViewerSpot::Zoom(button), is_zoom_disabled(button, zoom))
+-                        }
++                        Some((_, _)) => (ViewerSpot::Picture, false),
+
+# viewers.19.21 подсветка кнопки вида не по наведению
+@ viewers/paint.rs
+-            Some(HitSpot::Viewer(spot)) if active => Some(spot),
++            Some(HitSpot::Viewer(_)) if active => None,
+
+# viewers.19.22 страница прежнего масштаба
+@ viewers/pdf.rs
+-            false => (self.drawn.get(&job.page)).is_some_and(|(drawn, _)| *drawn == job.width),
++            false => self.drawn.contains_key(&job.page),
+
+# viewers.19.23 просится весь документ, а не видимое
+@ viewers/pdf.rs
+-        let shown = visible(&placed, top, frame.view);
++        let shown = 0..placed.len();
+
+# viewers.19.24 страница посередине - по месту, где страницы встанут, а не по нарисованному
+@ viewers/pdf.rs
+-        let top = self.pages_scroll.drawn_top(now) * line;
++        let top = self.pages_scroll.top() * line;
+
+# viewers.19.25 конец плавной прокрутки без шага: пробуждение после конца оставляет прежнюю страницу
+@ viewers/pdf.rs
+-        (stepped < end).then(|| (stepped + SCROLL_UPDATE_INTERVAL).min(end))
++        (stepped < end && now < end).then(|| (stepped + SCROLL_UPDATE_INTERVAL).min(end))
+
+# viewers.19.26 колесо над полосой миниатюр листает страницы
+@ viewers/pdf.rs
+-        match part_at(x, frame) {
++        match part_at(0.0, frame) {
+
+# viewers.19.27 переход по миниатюре - плавной прокруткой
+@ viewers/pdf.rs
+         self.pages_scroll
+-            .scroll_by(to - self.pages_scroll.drawn_top(now), rows, now);
++            .scroll_smoothly(to - self.pages_scroll.top(), rows, now);
+
+# viewers.19.28 полоса миниатюр не подъезжает к странице посередине
+@ viewers/pdf.rs
+-            if let Some(to) = to {
++            if let Some(to) = to.filter(|_| false) {
+
+# viewers.19.29 переименование оставляет спрошенное под прежним именем: страницы не просятся заново
+@ viewers/pdf.rs
+-        for job in std::mem::take(&mut self.pending_requests) {
++        for job in self.pending_requests.clone() {
+
+# viewers.19.30 отказ PDF - под заголовком картинки
+@ viewers/mod.rs
+-        ContentKind::Pdf => UiText::PdfUnreadable,
++        ContentKind::Pdf => UiText::PictureUnreadable,
+
+# viewers.19.31 в строке статуса нет страницы PDF
+@ status/bar.rs
+-            false => about.viewed(file, views),
++            false => about,
+
+# viewers.19.32 место вида сменилось - видимое не просится
+@ viewers/mod.rs
+-            }) => self.settle(path, cx),
++            }) => {},
+
+# viewers.19.33 размер кода сменился - страницы не просятся
+@ viewers/mod.rs
+-            ViewId::Style(()) => {
++            ViewId::Style(()) if false => {
+
+# viewers.19.34 ушедшая с экрана страница не снимается и рисуется
+@ viewers/pdf.rs
+-                cx.cancel(job.slot(path));
++                let _ = job;
+
+# viewers.19.35 далёкие страницы не забываются
+@ viewers/pdf.rs
+-        self.drawn.retain(|page, _| keep.contains(page));
++        self.drawn.retain(|page, _| keep.contains(page) || page < &usize::MAX);
+
+# viewers.19.36 страница перечитанного документа встаёт в новый
+@ viewers/pdf.rs
+-        if *document != self.document {
++        if *document != self.document && false {

@@ -1,0 +1,102 @@
+## Предпросмотр Markdown, таблиц и SVG.
+
+# preview.20.01 выделение невыбранной ветки фокуса берёт Ctrl+C: предпросмотр - окошко поверх в цепочке клавиш при любом фокусе
+@ preview/mod.rs
+-            ..AreaView::without_keys(AreaKind::Pane)
++            ..AreaView::without_keys(AreaKind::Overlay { closes_on_outside_click: false, click_through: true })
+
+# preview.20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
+@ preview/mod.rs
+             shot.revision = Some(revision);
+         }
+-        self.request_parse(cx);
+     }
+
+# preview.20.03 картинка вне проекта: путь файла для картинок - от корня проекта
+@ preview/mod.rs
+         let views = cx.views();
++        let root = views.read::<crate::exec::view::Project>(&()).cloned().unwrap_or_default();
+         let Some(path) = active_preview_path(&views).filter(|_| board.enabled) else {
+@ preview/mod.rs
+-        let owned = path.clone();
++        let owned = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+
+# preview.20.04 предпросмотр и под окошком поиска по проекту
+@ preview/mod.rs
+-        if !has || !self.enabled || grepping || views.read::<Text>(&path).is_none() {
++        if !has || !self.enabled ||  views.read::<Text>(&path).is_none() {
+
+# preview.20.05 предпросмотр у текста левой панели, а не активной
+@ preview/mod.rs
+-        let path = views.read::<ShownFiles>(&())?.active()?.clone();
++        let path = views.read::<ShownFiles>(&())?.shown[0].clone()?;
+
+# preview.20.06 текст разбирается один раз: правка не разбирается
+@ preview/mod.rs
+-        if shot.requested_revision == Some(revision) || parsing {
++        if shot.requested_revision .is_some() || parsing {
+
+# preview.20.07 крупный файл разбирается
+@ preview/mod.rs
+-        if snapshot.len_bytes() > MAX_PREVIEW_SIZE {
++        if snapshot.len_bytes() > MAX_PREVIEW_SIZE * 1000 {
+
+# preview.20.08 двойное нажатие - не слово
+@ preview/mod.rs
+-                2 => laid.document.word(spot),
++                2 => (spot,spot),
+
+# preview.20.09 перетаскивание от ссылки её открывает
+@ preview/mod.rs
+         if chosen.from != spot {
+-            chosen.link = None;
++            chosen.dragging = true;
+
+# preview.20.10 нажатие в пустой документ оставляет фокус предпросмотру
+@ preview/mod.rs
+             board.selection = None;
+-            return cx.send(TextsMsg::Focus(path.clone()));
++            return ;
+
+# preview.20.12 пустое выделение затирает буфер
+@ preview/mod.rs
+-        if let Some(text) = text.filter(|text| !text.is_empty()) {
++        if let Some(text) = text {
+
+# preview.20.13 доля места без пределов
+@ preview/pointer.rs
+-        board.share = (share as f32).clamp(MIN_SHARE, MAX_SHARE);
++        board.share = (share as f32).clamp(MIN_SHARE, 1.0);
+
+# preview.20.15 колесо над SVG не масштабирует
+@ preview/pointer.rs
+-            self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
++            let _ = (at, lines);
+
+# preview.20.16 таблица - не отдельной панелью
+@ preview/mod.rs
+-        let apart = preview::is_table(&path);
++        let apart = false;
+
+# preview.20.17 доля прокрутки - по видимым рядам, а не по всем
+@ preview/paint.rs
+-    let rows = (view.total.saturating_sub(1)).max(1) as f32;
++    let rows = (view.rows.len().saturating_sub(1)).max(1) as f32;
+
+# preview.20.18 сброс включает выключенный предпросмотр
+@ preview/mod.rs
+             (board.parsing, board.images, board.selection) = (false, Images::default(), None);
++board.enabled = true;
+
+# preview.20.19 ответ о не спрошенной ревизии ставит предпросмотр
+= спрошенная ревизия меняется только без идущего разбора, ответ всегда о ней; закрытый текст ответ не находит: проверка - запас
+@ preview/mod.rs
+-        if let (true, Some(ready)) = (asked, ready) {
+-            let shot = self
+-                .text_previews
+-                .get_mut(&path, cx)
+-                .expect("предпросмотр есть");
++        if let (_, Some(ready)) = (asked, ready) {
++            let Some(shot) = self.text_previews.get_mut(&path, cx) else {
++                return self.request_parse(cx);
++            };

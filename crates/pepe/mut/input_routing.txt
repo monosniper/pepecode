@@ -1,0 +1,217 @@
+## Куда идёт ввод: захват, окошко вопроса, ждущие окошки, меню.
+
+# input_routing.6.1 область с захватом ушла с экрана - владельцу ничего
+@ exec/input/pointer/hover.rs
+-            self.handle_pointer_lost();
+-            self.run();
++            self.pointer.captured = None;
+         }
+
+# input_routing.6.2 перетаскиваемое при потере захвата кладётся, а не возвращается
+@ exec/input/pointer/capture.rs
+-            true => self.cancel_drag(),
+-            false => self.finish_drag_in_place(),
++            _ => self.finish_drag_in_place(),
+
+# input_routing.1.1 проходящее нажатие съедено
+@ exec/input/keys.rs
+-                        Unhandled::Down => continue,
++                        Unhandled::Down => {
++                            stopped = true;
++                            None
++                        },
+
+# input_routing.1.2 список узнаёт о нажатии после него
+@ exec/input/keys.rs
+         let act = done.as_ref().and_then(|(act, _)| *act);
++        for (area, text) in passed.into_iter().rev() {
++            self.push(Step::Input(area, Input::UnhandledKey { action: act, text }));
++        }
+         if let Some((_, step)) = done {
+             self.push(step);
+         }
+-        // Стек отдаёт последний шаг первым: о нажатии узнают до того, как оно исполнено.
+-        for (area, text) in passed.into_iter().rev() {
+-            self.push(Step::Input(area, Input::UnhandledKey { action: act, text }));
+-        }
+
+# input_routing.1.3 одиночный модификатор приходит списку
+@ exec/input/keys.rs
+-                    if keys.sees_unhandled && !press.is_modifier() {
++                    if keys.sees_unhandled  {
+
+# input_routing.2.1 строку закрывает и правая кнопка
+@ exec/input/pointer.rs
+-        let lines = match passes && button == Button::Left {
++        let lines = match passes  {
+
+# input_routing.2.2 строку закрывает нажатие в меню над ней
+@ exec/input/pointer.rs
+-        if matches!(path.last().and_then(kind), Some(AreaKind::Overlay { .. })) {
++        if path.is_empty() {
+
+# input_routing.2.3 нажатие в саму строку - мимо неё
+@ exec/input/pointer.rs
+             matches!(
+                 kind(it),
+                 Some(AreaKind::InputLine {
+                     closes_on_outside_click: true,
+                     ..
+                 })
+-            ) && !path.contains(it)
++            ) 
+
+# input_routing.2.4 поиск в файле закрывается нажатием мимо
+@ search/line.rs
+-                closes_on_outside_click: self.kind() != SearchKind::Find,
++                closes_on_outside_click: true,
+
+# input_routing.4.1 под окошком вопроса сочетание записывается
+@ exec/input/keys.rs
+-    if links.iter().any(|(_, view)| modal(view)) {
++    if false && links.iter().any(|(_, view)| modal(view)) {
+
+# input_routing.4.2 модификатор записан сочетанием
+@ exec/input/keys.rs
+         if let Some(area) = shortcut_capturer(&links).cloned() {
+-            if !press.is_modifier() {
++            if true {
+
+# input_routing.10.1 под окошком текст отвечает указателю
+@ exec/input/pointer/hover.rs
+-        let hit = hit.filter(|(area, _)| !self.is_blocked_by_overlay(area));
+
+# input_routing.10.2 под окошком отвечает и рамка
+@ exec/input/pointer.rs
+     fn is_blocked_by_overlay(&self, area: &AreaKey) -> bool {
+-        self.overlays_above(area)
++        !self.is_window_frame(area) && self.overlays_above(area)
+
+# input_routing.7.1 сообщение о сбое снимает команда, которая его вызвала
+@ status/mod.rs
+-                self.shows_internal_error = true;
+
+# input_routing.7.2 сообщение о сбое не снимается и следующей командой
+@ status/mod.rs
+-            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
+
+# input_routing.7.3 просьба записать чистый текст сообщения не снимает
+@ texts/files.rs
+-            cx.emit(TextsEvent::Saving);
+
+# input_routing.5.1 вставка - тоже набор
+@ texts/msg.rs
+-            Command::Type(text) => CommandKind::Typed(text.as_str().into()),
++            Command::Type(text) | Command::Insert(text) => CommandKind::Typed(text.as_str().into()),
+
+# input_routing.5.2 правка чужого владельца ложится на любой текст
+@ texts/mod.rs
+-                let now = |open: &OpenText| open.editor().buffer().revision() == revision;
++                let now = |open: &OpenText| open.editor().buffer().revision() >= revision;
+
+# input_routing.11.1 место ниже края - у верха
+@ texts/view.rs
+-                false => place.rect.y + place.rect.height + line,
++                false => place.rect.y ,
+
+# input_routing.11.2 подсказка наведения встаёт и у места за краем
+= слово уходит за край только с переменой Viewport или текста, а она снимает подсказку раньше её места
+@ hints/card.rs
+-                Some(PositionOnScreen::Visible(at, _)) => at,
++                Some(PositionOnScreen::Visible(at, _) | PositionOnScreen::OutOfView(at)) => at,
+
+# input_routing.8.1 память разбора не стареет
+@ exec/work/cache.rs
+-            WorkQueue::Highlight => self.colors.invalidate(invalidation),
++            WorkQueue::Highlight => {},
+
+# input_routing.9.1 отмена снимает работу, которая меняет мир
+@ exec/work/works.rs
+-            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.must_finish && !but(it),
++            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
+
+# input_routing.М.1 меню под точкой уходит обработчику по умолчанию, а не владельцу
+@ exec/input/pointer.rs
+-            Some(act) if act != Action::Menu => self.route(act, under.spot, area),
++            Some(act)  => self.route(act, under.spot, area),
+
+# input_routing.6.3 ползунок спрятанного текста не отпущен
+@ texts/pointer.rs
+         let Some((at, place)) = at.zip(place) else {
+-            return open.release_bar();
++            return ;
+
+# input_routing.r.1 нажатие, закрывшее меню, идёт туда, что было под точкой до закрытия
+@ exec/input/pointer.rs
+-        let Some((area, under)) = self.area_at(at, pressed) else {
+-            return;
+-        };
+         if let Some(area) = (self.focus_target(&area))
+             .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
+         {
+@ exec/input/pointer.rs
+         // Область с фокусом отвечает о точке иначе, чем без него.
+-        let Some((area, under)) = self.area_at(at, pressed) else {
+-            return;
+-        };
+-        let act = under.button_action(button);
+
+# input_routing.r.2 вопрос о файле выше окошка в цепочке клавиш
+@ exec/input/keys.rs
++        Context::Question,
+         Context::Modal,
+         Context::Menu,
+-        Context::Question,
+
+# input_routing.r.3 строка, выбранная снова, помнит прежнее место возврата фокуса
+@ exec/area_stack.rs
+-            self.focus_return.insert(area, before);
++            self.focus_return.entry(area).or_insert(before);
+
+# input_routing.r.4 ждущее окошко открывается поверх открытого меню
+@ popup/mod.rs
+         if let Some(modal) = self.waiting.pop_front() {
+-            self.close(cx);
+
+# input_routing.r.5 текст, которого не видно, не разбирается, пока его не покажут
+@ highlighting/mod.rs
+-            if !shown.is_some_and(|it| it.shown.iter().flatten().any(|it| it == path)) {
++            if shown.is_none() {
+
+# input_routing.r.6 меню у текста ограничено окном, а не текстом
+@ popup/view.rs
+-            let (_, place) = views.place(&text_area(path.clone()))?;
++            views.place(&text_area(path.clone()))?;
+ 
+-            Some(place.rect.area())
++            Some(window(views))
+
+# input_routing.r.7 вернулись к месту нажатия - перетаскивать перестали
+@ exec/input/pointer/capture.rs
+-        held.moved |= held.capture != PointerCapture::DragItem || path > far;
++        held.moved = held.capture != PointerCapture::DragItem || path > far;
+
+# input_routing.r.8 отпускание правой кнопки кончает перетаскивание левой
+@ exec/input/pointer.rs
+-        if !self.takes_input() || button != Button::Left {
++        if !self.takes_input() || button == Button::Middle {
+
+# input_routing.r.9 нажатие отложенного закрытия окна не отменяет
+@ unsaved_changes/mod.rs
+-            Event::Exec(ExecEvent::UserInput(_)) => {
++            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Key)) => {
+
+# input_routing.r.10 зажатые модификаторы от окна до исполнителя не доходят
+@ system/window_loop.rs
+-                self.exec.modifiers(self.mods);
+
+# input_routing.r.11 пункт меню серый, если действия нет у самой области: предки не смотрятся
+= у нынешних меню действие есть у самой области или у обработчика по умолчанию: предка с действием, которого нет у области, нет
+@ exec/input/keys.rs
+-        next = views.place(area).map(|(by, _)| by).filter(|by| *by != area);
++        next = None;
+
+# input_routing.r.12 колесо над окошком не листает текст
+@ popup/mod.rs
++            _ if *area != AreaId::Menu => under,
+             _ => under.with_wheel_to_text(),

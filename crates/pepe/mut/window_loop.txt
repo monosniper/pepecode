@@ -1,0 +1,176 @@
+## Цикл окна и настоящая система: слежка, файлы, клавиши.
+
+# window_loop.3c.01 кадр не просят после исчезновения вида
+@ system/window_loop.rs
+-            redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown_frame,
++            redraw: self.exec.is_animating() || self.shown_frame == 0,
+
+# window_loop.3c.02 срок в прошлом крутит цикл вхолостую
+@ system/window_loop.rs
+-            Some(woken) if at <= woken => woken + MIN_WAKE_INTERVAL,
++            Some(woken) if at <= woken => woken ,
+
+# window_loop.3c.03 итог работы не будит цикл
+@ system/worker_threads.rs
+                 let _ = done.send(taken.run(&*system));
+-                wake();
++                let _ = &wake;
+
+# window_loop.3c.04 выход не ждёт записи
+@ exec/mod.rs
+-        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
++        self.exit_requested || self.crashed
+
+# window_loop.3c.05 пропавшее окно не ждёт записи
+@ system/window_loop.rs
+-            let Some(done) = self.workers.wait() else {
++            let Some(done) = self.workers.try_finished() else {
+
+# window_loop.3c.06 слежка теряет каталог после его пересоздания
+@ system/folder_watcher.rs
+-            self.update_watched_dirs(true);
++            let _ = again;
+
+# window_loop.3c.07 слежка не слушает предка
+@ system/folder_watcher.rs
+-        found.extend([own, above].into_iter().flatten().map(Path::to_owned));
++        found.extend([own, above.filter(|_| false)].into_iter().flatten().map(Path::to_owned));
+
+# window_loop.3c.08 предок - только прямой
+@ system/folder_watcher.rs
+-        let above = root.ancestors().skip(1).find(|dir| is_dir(dir));
++        let above = root.ancestors().nth(1).filter(|dir| is_dir(dir));
+
+# window_loop.3c.09 прежняя подписка на унесённый каталог остаётся
+@ system/folder_watcher.rs
+-            if again || !armed.contains(dir) {
++            if  !armed.contains(dir) {
+
+# window_loop.3c.14 потерянные события молчат
+@ system/folder_watcher.rs
+-            lost || changes.iter().any(above)
++            let _ = lost; changes.iter().any(above)
+
+# window_loop.3c.15 соседи каталога будят цикл
+@ system/folder_watcher.rs
+-    if told {
+-        wake();
+-    }
++    let _ = told;
++    wake();
+
+# window_loop.3c.16 пришедшее от слежки не будит
+@ system/folder_watcher.rs
+-    if told {
++    if told && false {
+
+# window_loop.3c.17 файла нет и не узнать - одно
+@ system/store.rs
+-        Err(error) if is_not_found(&error) => Ok(None),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+
+# window_loop.3c.18 файл на месте каталога - не узнать
+@ system/store.rs
+-    matches!(error.kind(), NotFound | NotADirectory)
++    matches!(error.kind(), NotFound ) && !matches!(error.kind(), NotADirectory)
+
+# window_loop.3c.19 читается и не обычный файл
+@ ../../lib/src/viewers/kind.rs
+-        crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
++        let _ = crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE);
+
+# window_loop.3c.20 окно с фокусом тексты на диске не проверяет
+@ disk/mod.rs
+-                if focused && !was {
++                if focused && was {
+
+# window_loop.3c.21 правки пропавшего окна не записаны в аварийную копию
+@ exec/mod.rs
+     pub fn handle_window_lost(&mut self) {
+         self.begin();
+-        self.rescue();
+
+# window_loop.3c.22 паника вне компонентов правки в аварийную копию не пишет
+@ exec/mod.rs
+     pub fn handle_internal_panic(&mut self) {
+         self.begin();
+-        self.rescue();
+
+# window_loop.3c.23 несколько паник подряд вне компонентов окна не закрывают
+@ exec/mod.rs
+         self.begin();
+         self.rescue();
+-        if self.count_panic() >= MAX_PANICS {
+-            return self.give_up();
+-        }
++        let _ = self.count_panic();
+
+# window_loop.3c.24 окно пропало - исполнитель об этом не знает
+@ system/window_loop.rs
+-        if !self.exec.should_close() {
++        if self.exec.should_close() {
+
+# window_loop.3c.25 едущее в кадре стоит
+@ system/window_loop.rs
+         if self.exec.is_animating() {
+-            self.wake();
+         }
+
+# window_loop.3c.26 наступивший срок не будит исполнителя
+@ system/window_loop.rs
+-        if until.is_some_and(|at| at <= self.system.now()) {
++        if until.is_some_and(|at| at > self.system.now()) {
+
+# window_loop.3c.27 вид курсора просят всегда
+@ system/window_loop.rs
+-        self.cursor_icon = cursor_icon.or(self.cursor_icon);
+
+# window_loop.3c.28 указатель, ушедший из окна, остаётся над текстом
+@ system/window_loop.rs
+                 self.pointer = OUTSIDE;
+-                self.exec.pointer_left();
+
+# window_loop.3c.29 с Super набирают
+@ exec/input/keys.rs
+-    let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
++    let held = [Mods::CTRL, Mods::ALT, Mods::ALT];
+
+# window_loop.3c.30 управляющий символ набирается
+@ exec/input/keys.rs
+-    text.filter(|text| plain && !text.chars().any(char::is_control))
++    text.filter(|_| plain)
+
+# window_loop.3c.31 средняя кнопка - левая
+@ system/window_loop.rs
+-                    MouseButton::Left => Button::Left,
++                    MouseButton::Left | MouseButton::Middle => Button::Left,
+
+# window_loop.3c.32 размер окна не доходит
+@ system/window_loop.rs
+             self.view = view;
+-            self.exec.window(view);
+
+# window_loop.3c.35 сервер переживает редактор
+@ system/server_processes.rs
+-        processes.for_each(process::end);
++        processes.for_each(drop);
+
+# window_loop.3c.38 замечания не будят цикл
+@ system/server_processes.rs
+         feed.send(signal);
+-        wake();
+
+# window_loop.3c.39 номер версии текста у сервера стоит
+@ system/server_processes.rs
+-                doc.version += 1;
+
+# window_loop.3c.40 путь к файлу открывается проектом
+@ system/launch.rs
+-            Some(parent) if !path.is_dir() => Launch {
++            Some(parent) if path.is_dir() => Launch {
+
+# window_loop.3c.41 ревизия - любое слово
+@ system/launch.rs
+-    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
++    !base.is_empty()

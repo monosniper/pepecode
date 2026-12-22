@@ -1,0 +1,19 @@
+## Фон окна.
+
+# window_background.01 фон окна заливается и под страницами панелей
+@ layout/mod.rs
+-                for (edges, top, height) in areas_around_panes(&pages, (width, height)) {
+-                    out.fill(edges, top as i32, height, theme.chrome);
+-                }
++                out.fill((0.0, width as f32), 0, height, theme.chrome);
+
+# window_background.02 кадр без корня окна чистится
+= кадра без корня не бывает: запаниковавший корень рисуется следующим же кадром той же обработки события
+@ exec/mod.rs
+-        if self
++        if false && self
+
+# window_background.03 фон окна не доходит до правого края
+@ layout/geometry.rs
+-        if from < width {
++        if from < width && false {

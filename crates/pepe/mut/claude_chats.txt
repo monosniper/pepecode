@@ -1,0 +1,106 @@
+## Чаты Claude.
+
+# claude_chats.22.01 процесс переживает закрытие стенограммы
+@ claude_chats/chats.rs
+-            return self.stop(path, cx);
++            return ;
+
+# claude_chats.22.02 дописанное в стенограмму считается изменением снаружи
+@ claude_chats/chats.rs
+             chats.by_transcript.insert(transcript.clone(), chat);
+-            cx.send(DiskMsg::ChatTranscript {
+-                path: transcript.clone(),
+-                live: true,
+-            });
+
+# claude_chats.22.03 значок "Claude" остаётся
+@ claude_chats/mod.rs
+-            false => None,
++            false => self.busy_since,
+
+# claude_chats.22.04 сброс ClaudeChats не снимает стенограммы у Disk
+@ disk/mod.rs
+             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
+-                self.active_transcripts.clear()
+             }
+
+# claude_chats.22.05 переименованная стенограмма сверяется с диском, пока чат идёт
+@ claude_chats/chats.rs
+-            cx.send(DiskMsg::ChatTranscript {
+-                path: to,
+-                live: true,
+-            });
++            drop(to);
+
+# claude_chats.22.06 чат переименованной стенограммы остаётся под прежним путём
+@ claude_chats/chats.rs
+-        let under = |chats: &RunningChats| chats.by_transcript.keys().any(|it| to(it).is_some());
++        let under = |_: &RunningChats| false;
+
+# claude_chats.22.07 стенограмма правится с клавиатуры
+@ texts/visibility.rs
+             || !ContentKind::of(path).edits_text()
+-            || is_transcript(path)
++            || is_transcript(path) && false
+
+# claude_chats.22.08 показанная стенограмма не идёт за дописанным концом
+@ texts/open.rs
+-            self.shift((0.0, (grown + 1.0 - page - top).max(0.0)));
++            drop(grown);
+
+# claude_chats.22.09 сообщение в показанную стенограмму начинает новый чат
+@ claude_chats/chats.rs
+-        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
++        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active()).filter(|_| false);
+
+# claude_chats.22.10 чат работает в каталоге проекта, а не первой строки стенограммы
+@ claude_chats/chats.rs
+-                let named = first.trim_end().strip_prefix(chat::TITLE)?;
++                let named = first.trim_end().strip_prefix(chat::TITLE).filter(|_| false)?;
+
+# claude_chats.22.11 сообщение не уходит процессу
+@ claude_chats/chats.rs
+-        cx.notify(&chat.sub, Invalidation::Nothing, move |system| {
+-            system.send_to_chat(id, &text)
+-        });
++        drop((id, text));
+
+# claude_chats.22.12 ответ на запрос разрешения не уходит процессу
+@ claude_chats/chats.rs
+-                system.answer_permission(sub, &id, input);
++                drop((system, sub, id, input));
+
+# claude_chats.22.13 запрос разрешения кончившегося чата остаётся в строке статуса
+@ claude_chats/chats.rs
+-        chats
+-            .permission_asks
+-            .retain(|ask| ask.transcript != transcript);
+
+# claude_chats.22.14 запрос разрешения не виден в строке статуса
+@ status/bar.rs
+-            self.write(out, Face::Caption, asks, left, theme.muted);
++            drop(asks);
+
+# claude_chats.22.15 открытая из списка стенограмма отнимает фокус у списка
+@ claude_chats/mod.rs
+-            keep_focus: true,
++            keep_focus: false,
+
+# claude_chats.22.16 незапустившийся чат не остановлен
+@ claude_chats/chats.rs
+-                return self.stop(&transcript, cx);
++                return ;
+
+# claude_chats.22.17 стенограмма нового чата не ждёт открытия: чат стартует сразу
+@ claude_chats/chats.rs
+-        if let Some((root, text)) = self.pending_chats.remove(path) {
++        if let Some((root, text)) = self.pending_chats.get(path).cloned() {
+
+# claude_chats.22.18 Esc строки сообщения отправляет набранное
+@ claude_chats/mod.rs
+-            KeyAction::CommonCancel => _ = self.line.remove(&(), cx),
++            KeyAction::CommonCancel => {
++                if let Some(line) = self.line.remove(&(), cx) {
++                    self.send_message(line.field.text().to_owned(), cx);
++                }
++            },

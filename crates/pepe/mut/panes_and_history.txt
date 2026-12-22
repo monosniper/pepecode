@@ -1,0 +1,296 @@
+## Панели, вкладки и история переходов.
+
+# panes_and_history.12.1 история пишет шаги поиска
+@ history/mod.rs
+-            JumpCause::SearchStep { first } => first,
++            JumpCause::SearchStep { .. } => true,
+
+# panes_and_history.12.2 переход при открытом поиске пишет уход
+@ history/mod.rs
+-            JumpCause::Jump => !is_searching(views),
++            JumpCause::Jump => true,
+
+# panes_and_history.12.3 уход с места, где начали искать, не записан
+@ history/mod.rs
+-            JumpCause::SearchStep { first } => first,
++            JumpCause::SearchStep { .. } => false,
+
+# panes_and_history.12.4 выбранное в предпросмотре ухода не пишет
+@ history/mod.rs
+-            JumpCause::SearchResult => true,
++            JumpCause::SearchResult => !is_searching(views),
+
+# panes_and_history.12.5 шаг истории сам пишет уход
+@ history/mod.rs
+-            JumpCause::NoHistory => false,
++            JumpCause::NoHistory => true,
+
+# panes_and_history.12.6 переход не забывает путь вперёд
+@ history/mod.rs
+         self.back.push(from.clone());
+-        self.forward.clear();
+
+# panes_and_history.12.7 шаг стоит на месте курсора
+@ history/mod.rs
+-        while from
+-            .last()
+-            .is_some_and(|place| Some(place) == here.as_ref())
+-        {
+-            from.pop();
+-        }
+
+# panes_and_history.12.8 места не едут за переименованным
+@ history/mod.rs
+-            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.move_locations(old, new),
+
+# panes_and_history.12.9 история прежнего проекта жива в другом
+@ history/mod.rs
+-        if root != self.root {
++        if self.root.is_none() && root != self.root {
+
+# panes_and_history.12.10 повтор о проекте стирает историю
+@ history/mod.rs
+-        if root != self.root {
++        if root .is_some() {
+
+# panes_and_history.12.11 сброс теряет историю
+@ history/mod.rs
+-            back: std::mem::take(&mut self.back),
+-            forward: std::mem::take(&mut self.forward),
+             root: self.root.take(),
++            ..History::default()
+
+# panes_and_history.12.12 история растёт без предела
+@ history/mod.rs
+-        if self.back.len() > MAX_LOCATIONS {
++        if self.back.len() > 2 * MAX_LOCATIONS {
+
+# panes_and_history.12.13 панель не закрывается с последней вкладкой
+@ panes/state.rs
+-        if self.tabs[0].is_empty() {
+-            self.swap_panes();
+-            self.right_active = false;
+-        }
+
+# panes_and_history.12.14 закрыта показанная - показана первая, а не соседняя
+@ panes/state.rs
+-            self.shown[side] = row.get(at).or(row.last()).cloned();
++            self.shown[side] = row.first().cloned();
+
+# panes_and_history.12.15 перенос теряет прокрутку рядов
+@ panes/state.rs
+         self.tabs[to].push(path.clone());
++        self.first_visible_rows = [0, 0];
+         self.collapse_empty();
+         self.show(path);
+
+# panes_and_history.12.16 ряды остаются, а панель сменила сторону
+@ panes/state.rs
+-        self.first_visible_rows.swap(0, 1);
+
+# panes_and_history.12.17 перетаскивание бросает вкладку по старому ряду
+@ panes/state.rs
+-        let slot = slot - usize::from(to == from && at < slot);
++        let slot = slot .min(self.tabs[to].len() - usize::from(to == from));
+
+# panes_and_history.12.18 место броска считается вместе с самой вкладкой
+@ panes/drag.rs
+-                let slot = strip.drop_index(at, (side == from).then_some(index));
++                let slot = strip.drop_index(at, None);
++let _ = index;
+
+# panes_and_history.12.19 одна вкладка уносится в новую панель
+@ panes/state.rs
+-        if alone && self.tabs[0].len() < 2 || !alone && to == from {
++        if  !alone && to == from {
+
+# panes_and_history.12.20 влево при одной панели - вправо
+@ panes/state.rs
+-        if alone && to == 0 {
+-            // Остальные - по другую сторону от перенесённой.
+-            self.swap_panes();
+-        }
+
+# panes_and_history.12.21 предыдущая - следующая
+@ registry.rs
+-        KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
++        KeyAction::TabsPrev => PanesMsg::Cycle(1).into(),
+
+# panes_and_history.12.22 выбор той же панели отдаёт ей фокус заново
+= фокус и так у редактора: дерева ещё нет
+@ panes/mod.rs
+-                let other = |sides: &PanesState| !sides.is_single() && sides.right_active != right;
++                let other = |sides: &PanesState| !sides.is_single() ;
+
+# panes_and_history.12.23 уход с вкладки не сказан
+@ panes/mod.rs
+-            cx.emit(PanesEvent::LocationLeft {
+-                from: (path, position),
+-                searching,
+-            });
++            let _ = (path, position, searching);
+
+# panes_and_history.12.24 щелчок в текст другой панели - не уход
+@ panes/mod.rs
+-            ) => self.switch_tab(cx, |sides| sides.show(&path)),
++            ) => {
++                if let Some(sides) = self.state.get_mut(&(), cx) {
++                    sides.show(&path);
++                }
++            },
+
+# panes_and_history.12.25 переход к вкладке её ряда не показывает
+@ panes/mod.rs
+-            PanesMsg::Reveal => self.scroll_rows(0, true, cx),
++            PanesMsg::Reveal => {},
+
+# panes_and_history.12.26 показанная другой панели уходит с экрана
+@ panes/tab_bar.rs
+-            tops[side] = strip.scrolled_top(shift, at.filter(|_| show || !own));
++            tops[side] = strip.scrolled_top(shift, at.filter(|_| show &&own));
+
+# panes_and_history.12.27 колесо листает и полосу без фокуса
+@ panes/tab_bar.rs
+-            let shift = if own { shift } else { 0 };
++            let _ = own;
+@ panes/mod.rs
+-                if own {
++                if own || !own {
+
+# panes_and_history.12.28 рядов на экране сколько угодно
+@ panes/tab_bar_layout.rs
+-    rows.min(TAB_ROWS)
++    rows
+
+# panes_and_history.12.29 размер окна рядов не меняет
+@ panes/mod.rs
+-            ViewId::WindowLayout(()) | ViewId::Style(()) => self.scroll_rows(0, false, cx),
++            ViewId::WindowLayout(()) | ViewId::Style(()) => {},
+
+# panes_and_history.12.30 перетаскивание с первого движения
+@ panes/tab_bar.rs
+-                cx.capture_pointer(PointerCapture::DragItem);
++                cx.capture_pointer(PointerCapture::Drag);
+
+# panes_and_history.12.31 соседи встают сразу
+@ panes/drag.rs
+-                let slide = shift_animation(from, to, start);
++                let slide = MoveAnimationXY::default();
++                let _ = (from, start);
+
+# panes_and_history.12.32 отпущенная не доезжает
+@ panes/drag.rs
+-            Some(start) => (home, shift_animation(self.corner, home, start)),
++            Some(_) => (home, MoveAnimationXY::default()),
+
+# panes_and_history.12.33 перетаскиваемое остаётся над окном
+@ panes/mod.rs
+-            self.dragged_tab.remove(&(), cx);
++            let _ = &cx;
+
+# panes_and_history.12.34 срока у плавного движения нет
+@ panes/mod.rs
+-        let at = self.shift_ends(now).chain(self.arrival_time(views)).min()?;
++        let at = self.arrival_time(views)?;
++let _ = now;
+
+# panes_and_history.12.35 отменённая брошена в цель
+@ panes/drag.rs
+-        let landing = ghost.drop_target.take().filter(|_| !cancelled);
++        let landing = ghost.drop_target.take();
++let _ = cancelled;
+
+# panes_and_history.12.36 новая панель - с любой половины
+@ panes/drag.rs
+-        let half = at.x >= sheet.x + sheet.width / 2.0;
++        let half = at.x >= sheet.x ;
+
+# panes_and_history.12.37 перетаскивание забывает переименованную
+@ panes/mod.rs
+-                    self.renamed(&path, now, cx);
+
+# panes_and_history.12.38 закрытую всё несут
+@ panes/mod.rs
+-                    self.forget(&path, cx);
+
+# panes_and_history.12.39 протягиваемая осталась и в ряду
+@ panes/tab_bar.rs
+-        let row = row.filter(|(_, path)| Some(*path) != hidden);
++        let _ = hidden;
+
+# panes_and_history.12.40 меню вкладки - о показанной
+@ panes/menu.rs
+-        let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
+-        let path = tab.map(|(path, _)| path.clone());
++        let _ = opened;
++let path = self.shown();
+
+# panes_and_history.12.41 повторное нажатие открывает меню заново
+@ panes/mod.rs
+-                    menu_action: Some(Action::Menu),
++                    menu_action: None,
+                     click_group: (index, usize::from(cross)),
+
+# panes_and_history.12.42 меню левой и правой вкладки - одно место
+@ panes/mod.rs
+                 let hit_spot = HitSpot::Tab {
+-                    right: *right,
++                    right: false,
+
+# panes_and_history.12.43 крестик показывает, а не закрывает
+@ panes/tab_bar.rs
+-            Button::Left if cross => {
++            Button::Left if cross && index > 9 => {
+
+# panes_and_history.12.44 подсказка и у крестика
+@ panes/mod.rs
+-                let tip = (!cross && !pulled).then(|| {
++                let tip = (!pulled).then(|| {
+
+# panes_and_history.12.45 черта вкладки яркая в обеих панелях
+@ panes/mod.rs
+-                let focused = *right == sides.right_active && is_editor_focused(views);
++                let focused =  is_editor_focused(views);
+
+# panes_and_history.12.46 доля без пределов
+@ layout/mod.rs
+         let share = ((x - from) / room.max(1.0)) as f32;
+         self.resize(cx, |sizes| {
+-            sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
++            sizes.left_share = share
+
+# panes_and_history.12.47 граница панелей прыгает на половину зазора
+@ layout/mod.rs
+-        let from = left.left as f64 + gap.width as f64 / 2.0;
++        let from = left.left as f64 - 4.0 * gap.width as f64;
+
+# panes_and_history.12.48 двойной щелчок по границе панелей молчит
+@ layout/mod.rs
+-            (_, HitSpot::PaneDivider) if clicks > 1 => {
+-                self.resize(cx, |sizes| sizes.left_share = DEFAULT_LEFT_SHARE)
+-            }
+
+# panes_and_history.12.49 спрятанная панель теряет ширину редактора
+@ layout/mod.rs
+-            panel: if there { self.panel } else { 0.0 },
++            panel: self.panel,
+@ layout/mod.rs
+-        let there = !self.panel_collapsed && has_project(views.read::<Project>(&()));
++        let _ = (self.panel_collapsed, has_project(views.read::<Project>(&())));
+
+# panes_and_history.12.50 путь в буфере - всегда полный
+@ panes/menu.rs
+-        let text = form.format(path, root);
++        let text = PathForm::Full.format(path, root);
++let _ = form;
+
+# panes_and_history.12.51 пустой редактор и с вкладкой
+@ panes/mod.rs
+-        let there = none && !project.as_os_str().is_empty();
++        let there = none || !project.as_os_str().is_empty();
+
+# panes_and_history.12.52 сдвинутая вкладка нажимается на прежнем месте
+@ panes/tab_bar.rs
+-            let shift = self.tabs.get(path)?.shift.at(now);
++            let shift = (0.0, 0.0);
++let _ = now;

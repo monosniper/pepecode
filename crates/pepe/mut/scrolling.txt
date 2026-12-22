@@ -1,0 +1,229 @@
+## Прокрутка: колесо, тачпад, полоса.
+
+# scrolling.b.01 колесо по скрытому тексту: щелчок листает все открытые
+@ texts/places.rs
+         let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+             return;
+         };
+         open.wheel((delta, phase), place, &cx.views(), cx.now);
+-        self.stop_animations(Some(path), cx);
++        let others: Vec<_> = self.open.iter().map(|(it, _)| it.clone()).collect();
++                for other in others.iter().filter(|it| *it != path) {
++                    if let Some(open) = self.open.get_mut(other, cx) {
++                        open.wheel((delta, phase), place, &cx.views(), cx.now);
++                    }
++                }
+
+# scrolling.b.02 скрытый текст продолжает плавную прокрутку
+@ texts/visibility.rs
+-                None => open.hide(cx.now),
++                None => {},
+
+# scrolling.b.03 скрытый текст стоит, но его полоса ждёт угасания
+@ widget/scroll.rs
+         let shift = self.stop(at, now);
+-        *self = Scroll::default();
+
+# scrolling.b.04 плавная прокрутка не прерывается набором
+@ texts/edit.rs
+             let before = open.editor().buffer().revision();
+-            open.stop_animations(cx.now);
+             open.apply(command);
+
+# scrolling.b.05 прерванная плавная прокрутка прыгает в конец
+@ widget/scroll.rs
+     pub fn stop(&mut self, at: f64, now: Instant) -> f64 {
+-        let shift = self.drawn(at, now) - at;
++        let shift = 0.0;
+
+# scrolling.b.06 щелчки колеса не накапливаются
+@ widget/scroll.rs
+-                self.start(drawn, rest + path, NOTCH_DECAY, span, now)
++                self.start(drawn, path + 0.0 * rest, NOTCH_DECAY, span, now)
+
+# scrolling.b.07 щелчок прибавляется к инерции
+@ widget/scroll.rs
+-                let pushed = self.animation.filter(|glide| glide.decay == NOTCH_DECAY);
++                let pushed = self.animation;
+
+# scrolling.b.08 инерция не гаснет
+@ widget/scroll.rs
+-        self.path * fade(now.saturating_duration_since(self.start), self.decay)
++        let faded = fade(now.saturating_duration_since(self.start), self.decay);
++        self.path * if self.decay == INERTIA_DECAY { 1.0 } else { faded }
+
+# scrolling.b.09 инерция гаснет как щелчок
+@ widget/scroll.rs
+-                self.start(drawn, path, INERTIA_DECAY, span, now)
++                self.start(drawn, path, NOTCH_DECAY, span, now)
+
+# scrolling.b.10 скорость пальцев не гаснет, пока они стоят
+@ widget/scroll.rs
+-            path * fade(now.saturating_duration_since(at), VELOCITY_DECAY)
++            path * fade(now.saturating_duration_since(at), 1e9)
+
+# scrolling.b.11 путь пальцев не копится в скорость
+@ widget/scroll.rs
+-                self.impulse = Some((self.impulse(now) + path, now));
++                self.impulse = Some(( path, now));
+
+# scrolling.b.12 пальцы двигают от конечного места, а не от нарисованного
+@ widget/scroll.rs
+-        let to = clamp_to_range(drawn + path, drawn, span.max);
++        let to = clamp_to_range(span.position + path, drawn, span.max);
+
+# scrolling.b.13 отрыв пальцев бросает инерцию от конечного места
+@ widget/scroll.rs
+                 let path = self.impulse(now) / VELOCITY_DECAY * INERTIA_DECAY;
+-                self.impulse = None;
+
+# scrolling.b.14 предела у конца файла нет
+@ texts/open.rs
+-            max: self.editor.rows() as f64 - 1.0,
++            max: self.editor.rows() as f64 + 10.0,
+
+# scrolling.b.15 у предела плавная прокрутка замедляется: часть пути за ним забыта
+@ widget/scroll.rs
+-        self.animation = MoveAnimation::new(path, goal - to, decay, now);
++        self.animation = MoveAnimation::new(to - drawn, 0.0, decay, now);
+
+# scrolling.b.16 место за пределом дёргается назад
+@ widget/scroll.rs
+-    to.clamp(0.0, last.max(from).max(0.0))
++    to.clamp(0.0, last.max(0.0 * from))
+
+# scrolling.b.17 "показать ряд" считает строки, а не ряды
+@ texts/open.rs
+     fn reveal(&mut self, VisibleSize { columns, page, .. }: VisibleSize, now: Instant) {
+-        let row = self.editor.row_at(self.editor.caret_position()) as f64;
++        let row = self.editor.caret_position().line as f64;
+
+# scrolling.b.18 страница считает строки, а не ряды
+@ texts/open.rs
+-                let row = self.editor.row_at(self.editor.caret_position()) as f64;
++                let row = self.editor.caret_position().line as f64;
+                 let rows = self
+                     .vertical
+                     .page((row, page), lines, self.rows_span(), now);
+
+# scrolling.b.19 курсор показывается в ряду под нижним краем
+@ texts/open.rs
+-            .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
++            .scroll_into_view((row, row ), page, self.editor.top(), now);
+
+# scrolling.b.20 курсор справа от края не показывается
+@ texts/open.rs
+-        (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
++        (self.horizontal).scroll_into_view((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
+
+# scrolling.b.21 страница встаёт сразу
+@ texts/edit.rs
+-        KeyAction::CaretPageDown => turn(page, false),
++        KeyAction::CaretPageDown => {
++let motion = Motion::Lines(page as isize);
++Some((Command::Move { motion, select: false }, ScrollMode::Reveal))
++},
+
+# scrolling.b.22 колесо вбок не листает
+@ texts/open.rs
+-                Some(WheelInput::Notch(-f64::from(across) * WHEEL_LINES))
++                Some(WheelInput::Notch(0.0 *f64::from(across) * WHEEL_LINES))
+
+# scrolling.b.23 косой жест листает обе оси
+@ texts/open.rs
+-            MouseScrollDelta::PixelDelta(_) if cells.is_some() => None,
+
+# scrolling.b.24 вбок листается без предела
+@ texts/open.rs
+-            max: if wraps { 0.0 } else { longest - columns },
++            max: if wraps { 0.0 } else { longest + columns },
+
+# scrolling.b.25 переносимый текст прокручивается вбок
+@ texts/open.rs
+-            max: if wraps { 0.0 } else { longest - columns },
++            max: if wraps { 50.0 } else { longest - columns },
+
+# scrolling.b.26 перечитывание обрывает плавную прокрутку
+@ texts/open.rs
+-        let rows = self.vertical.resume(paused, self.rows_span(), now);
++        let _ = paused;
++        let rows = 0.0;
+
+# scrolling.b.27 перечитывание прыгает в конец плавной прокрутки
+@ widget/scroll.rs
+     pub fn pause(&mut self, at: f64, now: Instant) -> (f64, Option<PausedAnimation>) {
+-        let shift = self.drawn(at, now) - at;
++        let shift = 0.0;
+
+# scrolling.b.28 перенос по новой ширине прыгает к курсору
+@ texts/open.rs
+-        if let Some(follow) = self.pending_scroll.take() {
++        let follow = self.pending_scroll.take().unwrap_or(ScrollMode::Reveal); {
+
+# scrolling.b.29 курсор текста, открытого без места, не показан
+@ texts/open.rs
+-                self.pending_scroll = Some(follow)
++                self.pending_scroll = Some(follow).filter(|_| false)
+
+# scrolling.b.30 полоса не гаснет
+@ widget/scroll.rs
+-            _ if now < fades => Some((fades, false)),
++            _ if now < fades => None,
+
+# scrolling.b.31 кадры идут всё время, пока полоса видна
+@ widget/scroll.rs
+-            _ if now < fades => Some((fades, false)),
++            _ if now < fades => Some((fades, true)),
+
+# scrolling.b.32 угасание без кадров
+@ widget/scroll.rs
+-            _ if now < gone => Some((gone, true)),
++            _ if now < gone => Some((gone, false)),
+
+# scrolling.b.33 ползунок берётся серединой, где бы его ни взяли
+@ widget/scroll.rs
+-            inside.unwrap_or(length / 2.0)
++            inside.map_or(length / 2.0, |_|length / 2.0)
+
+# scrolling.b.34 ползунок мимо нажатия берётся краем
+@ widget/scroll.rs
+-            inside.unwrap_or(length / 2.0)
++            inside.unwrap_or(0.0)
+
+# scrolling.b.35 перетаскивание ползунка не останавливает плавную прокрутку
+@ widget/scroll.rs
+-        let stopped = self.stop(at, now);
+         self.last_scroll = Some(now);
++        let stopped = 0.0;
+
+# scrolling.b.36 полоса гаснет в руке
+@ widget/scroll.rs
+-        self.hovered || self.thumb_grab_offset.is_some()
++        self.hovered 
+
+# scrolling.b.37 меню у текста не едет вбок
+@ texts/view.rs
+         x: view
+             .horizontal_animation
+-            .map(|glide| glide.reversed_in_units(cell)),
++            .map(|glide| glide.reversed_in_units(0.0)),
+
+# scrolling.b.38 место на стыке рядов - в конце прежнего
+@ texts/view.rs
+-        let ends = |row: &Row| column < row.end || row.last && column == row.end;
++        let ends = |row: &Row| column <= row.end;
+
+# scrolling.b.39 колесо над другим текстом не останавливает прежний
+@ texts/places.rs
+         open.wheel((delta, phase), place, &cx.views(), cx.now);
+-        self.stop_animations(Some(path), cx);
+
+# scrolling.b.40 опубликован один курсор из нескольких
+@ texts/open.rs
+-            carets: self.editor.carets().collect(),
++            carets: self.editor.carets().take(1).collect(),
+
+# scrolling.b.41 работа без места запроса
+@ exec/work/works.rs
+-                    name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
++                    name: request.and_then(|_| None),

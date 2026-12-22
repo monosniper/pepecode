@@ -1,0 +1,159 @@
+## Подсветка: очередь разбора, кэш, сдвиг за правкой.
+
+# highlighting.5.01 очередь разбора: старое первым
+@ exec/work/works.rs
+-            true => waiting.push_front(item),
++            true => waiting.push_back(item),
+
+# highlighting.5.02 показанная вкладка не поднимает свой разбор
+@ highlighting/mod.rs
+-            ViewId::ShownFiles(()) => self.prioritize_visible(cx),
++            ViewId::ShownFiles(()) => {},
+
+# highlighting.5.03 открытое позже обгоняет показанное
+@ highlighting/mod.rs
+                 self.request_parse(path, cx);
+             }
+-            self.prioritize_visible(cx);
++            if shown.is_some_and(|it| it.active() == Some(path)) {
++                self.prioritize_visible(cx);
++            }
+
+# highlighting.5.04 известное не едет за правкой
+@ highlighting/mod.rs
+-                known.shift(&changes.unwrap_or_default(), revision);
++                known.shift(&[], revision);
+
+# highlighting.5.05 ответ о прежней ревизии показан без сдвига
+@ highlighting/mod.rs
+-                    known.shift(&changes, text.revision());
++                    known.shift(&[], text.revision());
+
+# highlighting.5.07 начатый разбор отменён новым вопросом
+@ exec/work/works.rs
+-            let going = |it: &Request| it.is_running && it.queue == queue && queue.newest_first();
++            let going = |it: &Request| it.is_running && it.queue == queue && false;
+
+# highlighting.5.08 два разбора одного текста сразу
+@ exec/work/works.rs
+-            .any(|it| it.is_running && place(it) == place(request))
++            .any(|it| it.is_running && false && place(it) == place(request))
+
+# highlighting.5.09 пула нет
+@ exec/work.rs
+-            WorkQueue::Reads | WorkQueue::Highlight => 4,
++            WorkQueue::Reads => 4,
++            WorkQueue::Highlight => 100,
+
+# highlighting.5.11 поставленные грамматики не готовятся заново
+@ highlighting/mod.rs
+-        self.grammar_generation += 1;
++        self.grammar_generation += 0;
+
+# highlighting.5.12 ответ без новых грамматик принят за свежий
+@ highlighting/mod.rs
+         for path in std::mem::take(&mut self.requests).into_keys() {
+-            cx.cancel(request_slot(&path));
+
+# highlighting.5.13 об отказе сказано на каждый разбор
+@ highlighting/mod.rs
+-                if self.reported_failures.insert(asked.language) {
++                if self.reported_failures.insert(asked.language) || true {
+
+# highlighting.5.14 о запаниковавшем разборе не сказано
+@ highlighting/mod.rs
+-                return cx.emit(HighlightingEvent::Failed(
+-                    t(UiText::HighlightStopped).into(),
+-                ));
++                return ;
+
+# highlighting.5.15 вопрос, вставший в очередь второй раз, разбирается зря
+@ highlighting/mod.rs
+             // Тот же вопрос мог встать в очередь ещё раз, пока шёл этот разбор.
+-            cx.cancel(request_slot(&path));
+
+# highlighting.5.16 сброс теряет цвета
+@ highlighting/mod.rs
+-            parsed_texts: std::mem::take(&mut self.parsed_texts),
+             grammar_generation: self.grammar_generation,
+
+# highlighting.5.17 закрытый текст разбора не отменяет
+@ highlighting/mod.rs
+-        if self.requests.remove(path).is_some() {
++        if self.requests.remove(path).is_some() && false {
+
+# highlighting.5.18 куски с диска берут цвета правленого текста
+@ highlighting/mod.rs
+-        let open = text.is_some_and(|text| from_tabs || !text.dirty);
++        let open = text.is_some_and(|text| from_tabs || text.dirty || !text.dirty);
+
+# highlighting.5.19 куски из вкладки берут цвета с диска
+@ highlighting/mod.rs
+-        let open = text.is_some_and(|text| from_tabs || !text.dirty);
++        let open = text.is_some_and(|text| !text.dirty || from_tabs && false);
+
+# highlighting.5.20 файл сменился, а цвета прежние
+@ highlighting/mod.rs
+-    if let Some(known) = known.filter(|it| it.colors.is_some() && it.stamp == stamp) {
++    if let Some(known) = known.filter(|it| it.colors.is_some() ) {
+
+# highlighting.5.21 сохранённые цвета кусков работе не видны
+@ exec/work.rs
+-            ([known.clone(), known], Box::new(remember))
++            ([known, None], Box::new(remember))
+
+# highlighting.5.22 цвета кусков без поставленных грамматик
+@ highlighting/mod.rs
+-        let question = format!("{language:?} {installed}");
++        let question = format!("{language:?}");
+
+# highlighting.5.23 куски обгоняют показанный текст
+@ highlighting/mod.rs
+             Answer::Failed => None,
+         });
+-        self.prioritize_visible(cx);
+
+# highlighting.5.24 соседняя панель раньше активной
+@ highlighting/mod.rs
+-        for path in [other, active]
++        for path in [active, other]
+
+# highlighting.5.25 набор грамматик прежней установки в ходу
+@ system/grammar_pool.rs
+-            if ready.installed < installed {
++            if ready.installed < installed && false {
+
+# highlighting.5.26 набор грамматик не возвращён
+@ system/grammar_pool.rs
+-            ready.free.push(grammars);
++            drop(grammars);
+
+# highlighting.5.27 свернуть - ехать к курсору
+@ texts/mod.rs
+-                self.run(&path, Command::Fold(head, last), ScrollMode::Stay, cx);
++                self.run(&path, Command::Fold(head, last), ScrollMode::Reveal, cx);
+
+# highlighting.5.28 правка без смены содержимого разбирается
+@ highlighting/mod.rs
+-            .is_none_or(|it| it.revision != revision)
++            .is_none_or(|it| it.revision != revision || !it.is_pending)
+
+# highlighting.5.29 запись повторяет запаниковавший разбор
+@ highlighting/mod.rs
+             Answer::Failed => {
++self.requests.remove(&path);
+
+# highlighting.5.30 кусок велик, а разбирается
+@ highlighting/mod.rs
+-        if stamp?.1 > language.limit() as u64 {
++        if stamp?.1 > u64::MAX - 1 {
+
+# highlighting.5.31 места свёртки не едут
+@ ../../lib/src/lang/syntax/edit_tracking.rs
+-        Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
++        Some((line(head)?.min(head), last)).filter(|(head, last)| head < last)
+
+# highlighting.5.32 вставленное берёт цвет соседнего
+@ ../../lib/src/lang/syntax/edit_tracking.rs
+-        .map(|&(from, to, class)| (moved(from.max(end)), moved(to), class));
++        .map(|&(from, to, class)| (from.max(cut), moved(to), class));
