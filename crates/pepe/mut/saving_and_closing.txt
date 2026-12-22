@@ -268,6 +268,7 @@
 +            cancel: None,
 
 # saving_and_closing.6.05 вопрос о файле только для чтения стоит и после записи
+= запись, после которой текст чист, меняет отметку файла, и вопрос всё равно снимает проверка диска
 @ disk/mod.rs
 -                        ConflictCause::ReadOnly { .. } => !text.dirty,
 +                        ConflictCause::ReadOnly { .. } => false,
