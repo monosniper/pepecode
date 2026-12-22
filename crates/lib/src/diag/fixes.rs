@@ -1,5 +1,5 @@
-//! Быстрые исправления сервера (`textDocument/codeAction`, `quickfix`) и правки файла из
-//! `WorkspaceEdit`.
+//! Быстрые исправления сервера (ответ на `textDocument/codeAction` с видом `quickfix`) и правки
+//! файла, взятые из `WorkspaceEdit`.
 
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
@@ -16,19 +16,19 @@ pub struct Fix {
     pub action: CodeAction,
 }
 
-/// Быстрые исправления из ответа сервера: действия вида `quickfix` и его подвидов, не отключённые
-/// сервером; команды без действия и прочие виды не показываются.
+/// Отбирает быстрые исправления из ответа сервера: действия вида `quickfix` и его подвидов, которые
+/// сервер не отключил. Команды без действия и прочие виды отбрасываются.
 pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
     let fix = |action: CodeActionOrCommand| {
         let CodeActionOrCommand::CodeAction(action) = action else {
             return None;
         };
         let kind = action.kind.as_ref().map(CodeActionKind::as_str);
-        let quick = kind
+        let is_quick_fix = kind
             .and_then(|kind| kind.strip_prefix(CodeActionKind::QUICKFIX.as_str()))
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
 
-        (quick && action.disabled.is_none()).then(|| Fix {
+        (is_quick_fix && action.disabled.is_none()).then(|| Fix {
             title: action.title.clone(),
             action,
         })
@@ -37,11 +37,11 @@ pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
     result.into_iter().filter_map(fix).collect()
 }
 
-/// Правки файла с адресом `uri` из `edit` (`changes`, `documentChanges` правками или
-/// операциями): места в единицах UTF-16 и текст, в порядке сервера.
+/// Правки файла `uri` из `edit` в порядке сервера: начало и конец в единицах UTF-16 и новый текст.
+/// Сервер присылает их в `changes` или в `documentChanges` - списком правок либо операций.
 pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPosition, String)> {
     // `documentChanges` заменяет `changes`: по протоколу сервер шлёт одно из двух.
-    let changed = (edit.changes.as_ref())
+    let simple_edits = (edit.changes.as_ref())
         .filter(|_| edit.document_changes.is_none())
         .and_then(|changes| changes.get(uri));
     let documents: Vec<&TextDocumentEdit> = match &edit.document_changes {
@@ -54,14 +54,14 @@ pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPos
             .collect(),
         None => Vec::new(),
     };
-    let documents = (documents.into_iter())
+    let document_edits = (documents.into_iter())
         .filter(|change| change.text_document.uri == *uri)
         .flat_map(|change| &change.edits)
         .map(|edit| match edit {
             OneOf::Left(edit) => edit,
             OneOf::Right(annotated) => &annotated.text_edit,
         });
-    let one = |edit: &TextEdit| {
+    let edit_parts = |edit: &TextEdit| {
         let range = edit.range;
 
         (
@@ -71,8 +71,8 @@ pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPos
         )
     };
 
-    (changed.into_iter().flatten().chain(documents))
-        .map(one)
+    (simple_edits.into_iter().flatten().chain(document_edits))
+        .map(edit_parts)
         .collect()
 }
 
@@ -83,9 +83,9 @@ mod tests {
     use super::*;
 
     fn problem(code: &str) -> Value {
-        let at = json!({"line": 1, "character": 4});
+        let position = json!({"line": 1, "character": 4});
 
-        json!({"range": {"start": at, "end": at}, "message": "m", "code": code})
+        json!({"range": {"start": position, "end": position}, "message": "m", "code": code})
     }
 
     fn action(title: &str, kind: &str, code: &str, edits: Value) -> Value {
@@ -94,9 +94,9 @@ mod tests {
     }
 
     fn insert(line: usize, text: &str) -> Value {
-        let at = json!({"line": line, "character": 0});
+        let position = json!({"line": line, "character": 0});
 
-        json!({"range": {"start": at, "end": at}, "newText": text})
+        json!({"range": {"start": position, "end": position}, "newText": text})
     }
 
     fn actions(answer: Value) -> Vec<Fix> {
@@ -105,8 +105,8 @@ mod tests {
         fixes(parsed.unwrap_or_default())
     }
 
-    /// Ответ - `CodeAction` и `Command` вперемешку: показываются все исправления вида
-    /// `quickfix` и его подвидов при любом коде замечания; команды, другие виды, действия без
+    /// В ответе `CodeAction` и `Command` идут вперемешку. Показываются все исправления вида
+    /// `quickfix` и его подвидов при любом коде замечания, а команды, другие виды, действия без
     /// вида и отключённые - нет.
     #[test]
     fn every_quick_fix_of_the_server_is_offered() {
@@ -144,11 +144,11 @@ mod tests {
         let document = |uri: &str| json!({"uri": uri, "version": null});
         let annotated = json!({"range": insert(2, "")["range"], "newText": "b",
             "annotationId": "import"});
-        let listed = json!({"documentChanges": [
+        let document_changes = json!({"documentChanges": [
             {"textDocument": document("file:///p/a.php"), "edits": [insert(1, "a"), annotated]},
             {"textDocument": document("file:///p/other.php"), "edits": [insert(0, "x")]},
         ], "changeAnnotations": {"import": {"label": "use"}}});
-        assert_eq!(edits(listed), [(1, "a".into()), (2, "b".into())]);
+        assert_eq!(edits(document_changes), [(1, "a".into()), (2, "b".into())]);
         let operations = json!({"documentChanges": [
             {"kind": "create", "uri": "file:///p/new.php"},
             {"textDocument": document("file:///p/a.php"), "edits": [insert(3, "c")]},
@@ -158,10 +158,10 @@ mod tests {
         let changes = json!({"changes": {"file:///p/a.php": [insert(4, "d")],
             "file:///p/other.php": [insert(0, "x")]}});
         assert_eq!(edits(changes), [(4, "d".into())]);
-        let both = json!({"changes": {"file:///p/a.php": [insert(4, "d")]}, "documentChanges": [
+        let both_forms = json!({"changes": {"file:///p/a.php": [insert(4, "d")]}, "documentChanges": [
             {"textDocument": document("file:///p/a.php"), "edits": [insert(4, "d")]},
         ]});
-        assert_eq!(edits(both), [(4, "d".into())]);
+        assert_eq!(edits(both_forms), [(4, "d".into())]);
         assert!(edits(json!({})).is_empty());
     }
 }

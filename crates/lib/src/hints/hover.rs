@@ -1,4 +1,4 @@
-//! Подсказка о том, что под указателем: строки из ответа сервера на `textDocument/hover`.
+//! Подсказка о слове под указателем: превращает ответ сервера на `textDocument/hover` в строки.
 
 use std::time::Duration;
 
@@ -7,10 +7,10 @@ use pepe_ui::text::Phrase;
 
 use crate::lang::syntax::{Language, Span, snippet_colors};
 
-/// Сколько указатель стоит на имени, прежде чем спросить о нём.
+/// Сколько указатель должен простоять на имени, прежде чем редактор спросит о нём сервер.
 pub const HOVER_DELAY: Duration = Duration::from_millis(500);
 
-/// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
+/// Строка подсказки: текст, цвета подсветки (только у кода) и признак кода.
 #[derive(Debug, Clone)]
 pub struct InfoLine {
     pub text: String,
@@ -18,48 +18,51 @@ pub struct InfoLine {
     pub code: bool,
 }
 
-/// Текст ответа на `textDocument/hover`: разметка (`MarkupContent`), строка (`MarkedString`)
-/// или список строк; у строки с языком - её текст.
+/// Текст ответа на `textDocument/hover`. Сервер присылает разметку (`MarkupContent`), строку
+/// (`MarkedString`) или список строк; у строки с указанным языком берётся её текст.
 pub fn markdown(contents: HoverContents) -> String {
-    let part = |marked: MarkedString| match marked {
+    let marked_text = |marked: MarkedString| match marked {
         MarkedString::String(text) => text,
         MarkedString::LanguageString(code) => code.value,
     };
 
     match contents {
         HoverContents::Markup(markup) => markup.value,
-        HoverContents::Scalar(marked) => part(marked),
-        HoverContents::Array(parts) => parts.into_iter().map(part).collect::<Vec<_>>().join("\n\n"),
+        HoverContents::Scalar(marked) => marked_text(marked),
+        HoverContents::Array(parts) => parts
+            .into_iter()
+            .map(marked_text)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
     }
 }
 
-/// Строки подсказки из разметки: код из блоков ``` раскрашен по языку файла, текст остаётся
-/// разметкой Markdown. Подряд идущие пустые строки схлопнуты.
+/// Разбивает разметку на строки подсказки. Код из блоков ``` раскрашивается по языку файла,
+/// остальной текст остаётся разметкой Markdown, а несколько пустых строк подряд сливаются в одну.
 pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = Vec::new();
-    let mut code: Option<Vec<String>> = None;
-    for raw in text.lines() {
-        if raw.trim_start().starts_with("```") {
-            match code.take() {
+    let mut open_block: Option<Vec<String>> = None;
+    for source_line in text.lines() {
+        if source_line.trim_start().starts_with("```") {
+            match open_block.take() {
                 Some(block) => lines.extend(highlight_block(&block, language)),
-                None => code = Some(Vec::new()),
+                None => open_block = Some(Vec::new()),
             }
             continue;
         }
-        if let Some(block) = &mut code {
-            block.push(raw.to_owned());
+        if let Some(block) = &mut open_block {
+            block.push(source_line.to_owned());
             continue;
         }
-        // Разметку описания разбирает отрисовка.
-        let plain = raw.to_owned();
-        // Эмодзи (PHPantom ставит 📦 перед пакетом) в шрифте редактора нет.
-        let plain: String = plain.chars().filter(|sign| !is_emoji(*sign)).collect();
-        let plain = match raw.contains('\u{1F4E6}') {
-            true => Phrase::Package(&plain.trim()).to_string(),
-            false => plain,
+        let line_text = source_line.to_owned();
+        // В шрифте редактора нет эмодзи, а PHPantom ставит 📦 перед именем пакета.
+        let line_text: String = line_text.chars().filter(|char| !is_emoji(*char)).collect();
+        let line_text = match source_line.contains('\u{1F4E6}') {
+            true => Phrase::Package(&line_text.trim()).to_string(),
+            false => line_text,
         };
-        let plain = plain.trim_end();
-        if plain.is_empty() {
+        let line_text = line_text.trim_end();
+        if line_text.is_empty() {
             if lines.last().is_some_and(|line| !line.text.is_empty()) {
                 lines.push(InfoLine {
                     text: String::new(),
@@ -69,14 +72,14 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             }
             continue;
         }
-        // Текст переносит отрисовка по измеренной ширине.
+        // Длинные строки не переносятся здесь: это делает отрисовка по измеренной ширине.
         lines.push(InfoLine {
-            text: plain.to_owned(),
+            text: line_text.to_owned(),
             colors: Vec::new(),
             code: false,
         });
     }
-    if let Some(block) = code {
+    if let Some(block) = open_block {
         lines.extend(highlight_block(&block, language));
     }
     while lines.last().is_some_and(|line| line.text.is_empty()) {
@@ -86,32 +89,32 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     lines
 }
 
-/// Строки кода с цветами: блок разбирается целиком, а показывается без обёртки, которую
-/// сервер дописывает ради разбора: открывающего тега PHP, `namespace`, заголовка класса и
-/// закрывающей скобки. Отступ оставшихся строк убран.
+/// Строки кода с цветами. Блок разбирается целиком, но показывается без обёртки, которую сервер
+/// добавляет ради разбора: без тега `<?php`, `namespace`, заголовка класса и закрывающей скобки.
+/// Общий отступ убирается.
 fn highlight_block(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
-    let php = language == Some(Language::Php);
-    let typed: Vec<String> = match php {
+    let is_php = language == Some(Language::Php);
+    let typed_lines: Vec<String> = match is_php {
         true => block.iter().map(|line| typed_const(line)).collect(),
         false => block.to_vec(),
     };
-    let block = &typed[..];
+    let block = &typed_lines[..];
     let colors = language.map(|language| snippet_colors(language, &block.join("\n")));
-    let tag = |text: &str| text.trim() == "<?php";
-    let wrapper = |text: &str| {
+    let is_tag = |text: &str| text.trim() == "<?php";
+    let is_wrapper = |text: &str| {
         let text = text.trim();
         text.starts_with("namespace ") || text.ends_with('{') || text == "}"
     };
-    let kept = block
+    let kept_count = block
         .iter()
-        .filter(|text| !tag(text) && !wrapper(text))
+        .filter(|text| !is_tag(text) && !is_wrapper(text))
         .count();
 
     block
         .iter()
         .enumerate()
-        // Без обёртки не остаётся ничего - блок показывается как есть, но без тега.
-        .filter(|(_, text)| !tag(text) && (kept == 0 || !wrapper(text)))
+        // Если в блоке только обёртка, он показывается с ней, но без тега.
+        .filter(|(_, text)| !is_tag(text) && (kept_count == 0 || !is_wrapper(text)))
         .map(|(index, text)| {
             let indent = text.len() - text.trim_start().len();
             let spans = (colors.as_ref()).and_then(|colors| colors.get(index));
@@ -132,54 +135,54 @@ fn highlight_block(block: &[String], language: Option<Language>) -> Vec<InfoLine
         .collect()
 }
 
-/// Объявление константы PHP без типа с типом, выведенным из значения-литерала
-/// (`const A = 'x';` - `const string A = 'x';`), как его показывает IDEA. Значение-выражение
-/// (`self::B`, вызов) и константа с типом остаются как есть.
+/// Дописывает в объявление константы PHP тип, выведенный из литерала, как это делает IDEA: `const A
+/// = 'x';` становится `const string A = 'x';`. Константа с типом или со значением-выражением
+/// (`self::B`, вызов) не меняется.
 fn typed_const(line: &str) -> String {
-    let Some(at) = line.find("const ") else {
+    let Some(const_start) = line.find("const ") else {
         return line.to_owned();
     };
-    let (head, rest) = line.split_at(at + "const ".len());
+    let (head, rest) = line.split_at(const_start + "const ".len());
     let modifiers = ["public", "protected", "private", "final"];
-    let before_ok = head[..at]
+    let has_only_modifiers = head[..const_start]
         .split_whitespace()
         .all(|word| modifiers.contains(&word));
     let Some((name, value)) = rest.split_once('=') else {
         return line.to_owned();
     };
-    // Между `const` и `=` - одно имя: типа нет.
+    // Если между `const` и `=` стоит не одно имя, тип уже указан.
     let mut words = name.split_whitespace();
     let (Some(_), None) = (words.next(), words.next()) else {
         return line.to_owned();
     };
     let value = value.trim().trim_end_matches(';').trim();
-    let lower = value.to_ascii_lowercase();
-    let number = value.trim_start_matches('-');
-    let kind = match () {
+    let lowercase = value.to_ascii_lowercase();
+    let unsigned = value.trim_start_matches('-');
+    let type_name = match () {
         _ if value.starts_with(['\'', '"']) => "string",
-        _ if lower == "true" || lower == "false" => "bool",
-        _ if lower == "null" => "null",
-        _ if value.starts_with('[') || lower.starts_with("array(") => "array",
-        _ if !number.is_empty()
-            && number
+        _ if lowercase == "true" || lowercase == "false" => "bool",
+        _ if lowercase == "null" => "null",
+        _ if value.starts_with('[') || lowercase.starts_with("array(") => "array",
+        _ if !unsigned.is_empty()
+            && unsigned
                 .chars()
-                .all(|sign| sign.is_ascii_digit() || sign == '_') =>
+                .all(|char| char.is_ascii_digit() || char == '_') =>
         {
             "int"
         }
-        _ if number.parse::<f64>().is_ok() => "float",
+        _ if unsigned.parse::<f64>().is_ok() => "float",
         _ => return line.to_owned(),
     };
-    if !before_ok {
+    if !has_only_modifiers {
         return line.to_owned();
     }
 
-    format!("{head}{kind} {}", rest.trim_start())
+    format!("{head}{type_name} {}", rest.trim_start())
 }
 
-/// Знак эмодзи или пиктограммы: их нет в шрифте редактора.
-fn is_emoji(sign: char) -> bool {
-    matches!(sign as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F)
+/// Эмодзи и пиктограммы, которых нет в шрифте редактора.
+fn is_emoji(char: char) -> bool {
+    matches!(char as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F)
 }
 
 #[cfg(test)]
@@ -216,8 +219,8 @@ mod tests {
             .unwrap()
     }
 
-    /// Образцы `contents` из спецификации: `MarkedString` строкой и с языком, их список и
-    /// `MarkupContent` простым текстом.
+    /// Образцы `contents` из спецификации: `MarkedString` строкой и с языком, список таких строк и
+    /// `MarkupContent` с простым текстом.
     #[test]
     fn hover_contents_are_read_in_all_their_shapes() {
         let text =
@@ -274,7 +277,7 @@ mod tests {
         assert_eq!(typed("const F = 1.5;"), "const float F = 1.5;");
         assert_eq!(typed("const L = [1, 2];"), "const array L = [1, 2];");
         assert_eq!(typed("const B = FALSE;"), "const bool B = FALSE;");
-        // Тип уже есть, значение - выражение, не объявление константы.
+        // Не меняются: константа с типом, значение-выражение, не объявление константы.
         assert_eq!(typed("const string A = 'x';"), "const string A = 'x';");
         assert_eq!(typed("const A = self::B;"), "const A = self::B;");
         assert_eq!(typed("$a = 1;"), "$a = 1;");

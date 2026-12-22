@@ -1,5 +1,6 @@
-//! Протокол языкового сервера (LSP): кадры сообщений, адреса файлов, перевод колонок, места и ход
-//! работы из ответов; параметры запуска (`initialize`) и реестр серверов (`registry`).
+//! Протокол языкового сервера (LSP): чтение и запись сообщений, адреса файлов, перевод позиций,
+//! места и ход работы из ответов. В подмодулях - параметры запуска (`initialize`), реестр серверов
+//! (`registry`), замечания, правки текста.
 
 pub mod initialize;
 pub mod problems;
@@ -27,23 +28,24 @@ use serde_json::Value;
 
 pub use questions::{LocationKind, SignatureTrigger, parse_locations};
 
-/// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
+/// Предел длины сообщения сервера: на более длинном поток чтения останавливается.
 const MAX_MESSAGE_SIZE: usize = 64 << 20;
 
-/// Строка заголовка длиннее этого - не сообщение: поток чтения на ней останавливается.
+/// Предел строки заголовка: более длинная - уже не сообщение, и поток чтения на ней
+/// останавливается.
 const MAX_HEADER_LINE: u64 = 8 << 10;
 
-/// Команда запуска языкового сервера: программа и аргументы. Пустая - у языка сервера нет.
+/// Команда запуска языкового сервера: программа и аргументы. Пустая, если у языка сервера нет.
 pub type Program = Vec<OsString>;
 
-/// Команда для показа: программа и аргументы через пробел.
 pub fn shown(command: &[OsString]) -> String {
     let words: Vec<_> = command.iter().map(|word| word.to_string_lossy()).collect();
 
     words.join(" ")
 }
 
-/// Имя языкового сервера по команде запуска: имя файла последнего слова не ключа.
+/// Имя языкового сервера по команде запуска: имя файла из последнего слова, которое не начинается с
+/// дефиса.
 pub fn server_name(command: &[OsString]) -> Option<String> {
     let word = command
         .iter()
@@ -54,7 +56,7 @@ pub fn server_name(command: &[OsString]) -> Option<String> {
     Some(name.to_string_lossy().into_owned())
 }
 
-/// Ответ `result` на запрос `R`; `None` - ответ не по протоколу, он уходит в журнал.
+/// Разбирает ответ `result` на запрос `R`. `None` - ответ не по протоколу; ошибка пишется в журнал.
 pub fn parse<R: Request>(result: Value) -> Option<R::Result> {
     serde_json::from_value(result)
         .inspect_err(|error| log!("ответ на {} не по протоколу: {error}", R::METHOD))
@@ -69,8 +71,8 @@ pub fn write(output: &mut impl Write, message: &Value) -> std::io::Result<()> {
     output.flush()
 }
 
-/// Читает одно сообщение: заголовки до пустой строки, затем тело указанной длины.
-/// `None` - вывод закрыт или в нём не сообщение.
+/// Читает одно сообщение: заголовки до пустой строки, затем тело указанной длины. `None` - вывод
+/// закрыт, или в нём не сообщение.
 pub fn read(input: &mut impl BufRead) -> Option<Value> {
     let mut length = None;
     loop {
@@ -93,15 +95,15 @@ pub fn read(input: &mut impl BufRead) -> Option<Value> {
     serde_json::from_slice(&body).ok()
 }
 
-/// Адрес файла для сервера: `file://` и путь, где всё, кроме букв, цифр и `-._~/`, записано
-/// как `%XX`.
+/// Адрес файла для сервера: `file://` и путь, в котором все байты, кроме букв, цифр и `-._~/`,
+/// записаны как `%XX`.
 pub fn uri(path: &Path) -> Uri {
     let mut uri = String::from("file://");
     for &byte in path.as_os_str().as_encoded_bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
             uri.push(byte as char);
         } else {
-            // Запись в строку не отказывает.
+            // Запись в строку всегда успешна.
             let _ = write!(uri, "%{byte:02X}");
         }
     }
@@ -112,22 +114,25 @@ pub fn uri(path: &Path) -> Uri {
 
 /// Путь файла из адреса `file://`.
 pub fn path(uri: &str) -> Option<PathBuf> {
-    let local = uri.strip_prefix("file://")?;
-    let encoded = local.strip_prefix("localhost").unwrap_or(local).as_bytes();
-    let (mut bytes, mut at) = (Vec::with_capacity(encoded.len()), 0);
-    while let Some(&byte) = encoded.get(at) {
-        let digit = |at: usize| char::from(*encoded.get(at)?).to_digit(16);
+    let address = uri.strip_prefix("file://")?;
+    let encoded = address
+        .strip_prefix("localhost")
+        .unwrap_or(address)
+        .as_bytes();
+    let (mut bytes, mut index) = (Vec::with_capacity(encoded.len()), 0);
+    while let Some(&byte) = encoded.get(index) {
+        let digit = |index: usize| char::from(*encoded.get(index)?).to_digit(16);
         let decoded = (byte == b'%')
-            .then(|| Some((digit(at + 1)? << 4 | digit(at + 2)?) as u8))
+            .then(|| Some((digit(index + 1)? << 4 | digit(index + 2)?) as u8))
             .flatten();
         match decoded {
             Some(decoded) => {
                 bytes.push(decoded);
-                at += 3;
+                index += 3;
             }
             None => {
                 bytes.push(byte);
-                at += 1;
+                index += 1;
             }
         }
     }
@@ -135,8 +140,8 @@ pub fn path(uri: &str) -> Option<PathBuf> {
     Some(crate::platform::os_string(bytes).into())
 }
 
-/// Пустой ответ на запрос сервера `request`: на `workspace/configuration` - по `null` на
-/// каждый запрошенный раздел, как требует протокол, на остальные - `null`.
+/// Пустой ответ на запрос сервера `request`. На `workspace/configuration` протокол требует по
+/// `null` на каждый запрошенный раздел, на остальные запросы хватает одного `null`.
 pub fn empty_reply(request: &Value) -> Value {
     if request.get("method").and_then(Value::as_str) != Some(WorkspaceConfiguration::METHOD) {
         return Value::Null;
@@ -148,21 +153,21 @@ pub fn empty_reply(request: &Value) -> Value {
     Value::Array(vec![Value::Null; items])
 }
 
-/// Номер символа в строке `line` по позиции `units` в единицах UTF-16, которыми считает
-/// сервер. Позиция за концом строки остаётся за концом на столько же.
+/// Переводит позицию `units` в строке `line` из единиц UTF-16, в которых считает сервер, в номер
+/// символа. Позиция за концом строки остаётся за концом на столько же.
 pub fn column(line: &str, units: usize) -> usize {
-    let mut seen = 0;
+    let mut passed_units = 0;
     for (index, char) in line.chars().enumerate() {
-        if seen >= units {
+        if passed_units >= units {
             return index;
         }
-        seen += char.len_utf16();
+        passed_units += char.len_utf16();
     }
 
-    line.chars().count() + units.saturating_sub(seen)
+    line.chars().count() + units.saturating_sub(passed_units)
 }
 
-/// Место протокола как есть: позиция в строке - в единицах сервера.
+/// Позиция протокола без перевода: столбец остаётся в единицах сервера.
 pub fn utf16_position(position: lsp_types::Position) -> TextPosition {
     TextPosition {
         line: position.line as usize,
@@ -170,7 +175,8 @@ pub fn utf16_position(position: lsp_types::Position) -> TextPosition {
     }
 }
 
-/// Место `line`, `units` (в единицах UTF-16) в тексте `buffer` - в символах.
+/// Переводит строку `line` и позицию `units` в единицах UTF-16 в позицию текста `buffer` в
+/// символах.
 pub fn position_in_buffer(buffer: &Buffer, line: usize, units: usize) -> TextPosition {
     let column = match line < buffer.line_count() {
         true => column(&buffer.line(line, 0..buffer.line_len(line)), units),
@@ -180,11 +186,11 @@ pub fn position_in_buffer(buffer: &Buffer, line: usize, units: usize) -> TextPos
     TextPosition { line, column }
 }
 
-/// Места из ответа сервера на вопрос об определении, реализации или использованиях: файл,
-/// строка и позиция в строке в единицах UTF-16. Ответ - одно место, список мест или список
-/// связей с местом в `targetUri`.
+/// Места из ответа сервера об определении, реализации или использованиях: файл, строка и позиция в
+/// строке в единицах UTF-16. Сервер отвечает одним местом, списком мест или списком связей, где
+/// место лежит в `targetUri`.
 pub fn locations(result: Option<GotoDefinitionResponse>) -> Vec<(PathBuf, usize, usize)> {
-    let place = |uri: &Uri, range: &lsp_types::Range| {
+    let location = |uri: &Uri, range: &lsp_types::Range| {
         let start = range.start;
 
         Some((
@@ -195,14 +201,14 @@ pub fn locations(result: Option<GotoDefinitionResponse>) -> Vec<(PathBuf, usize,
     };
     match result {
         None => Vec::new(),
-        Some(GotoDefinitionResponse::Scalar(one)) => {
-            place(&one.uri, &one.range).into_iter().collect()
+        Some(GotoDefinitionResponse::Scalar(single)) => {
+            location(&single.uri, &single.range).into_iter().collect()
         }
         Some(GotoDefinitionResponse::Array(list)) => (list.iter())
-            .filter_map(|it| place(&it.uri, &it.range))
+            .filter_map(|it| location(&it.uri, &it.range))
             .collect(),
         Some(GotoDefinitionResponse::Link(links)) => (links.iter())
-            .filter_map(|it| place(&it.target_uri, &it.target_selection_range))
+            .filter_map(|it| location(&it.target_uri, &it.target_selection_range))
             .collect(),
     }
 }
@@ -215,28 +221,28 @@ pub enum Progress {
     End,
 }
 
-/// Вид уведомления `message` о ходе работы (`$/progress` протокола) и доля сделанного в
-/// процентах, если сервер её назвал; `None` - уведомление не о работе.
+/// Читает уведомление `message` о ходе работы (`$/progress`): его вид и сколько процентов сделано,
+/// если сервер это назвал. `None` - уведомление о другом.
 pub fn progress(message: &Value) -> Option<(Progress, Option<u64>)> {
     match message.get("method")?.as_str()? {
         lsp_types::notification::Progress::METHOD => {
             let params = message.get("params")?.clone();
             let ProgressParamsValue::WorkDone(work) =
                 serde_json::from_value::<ProgressParams>(params).ok()?.value;
-            let (kind, done) = match work {
+            let (kind, percent) = match work {
                 WorkDoneProgress::Begin(begin) => (Progress::Begin, begin.percentage),
                 WorkDoneProgress::Report(report) => (Progress::Report, report.percentage),
                 WorkDoneProgress::End(_) => (Progress::End, None),
             };
 
-            Some((kind, done.map(u64::from)))
+            Some((kind, percent.map(u64::from)))
         }
         _ => None,
     }
 }
 
-/// Метка работы уведомления `$/progress` `message`: у каждой работы сервера своя, доля
-/// сделанного считается по каждой отдельно.
+/// Метка работы из уведомления `$/progress`. У каждой работы сервера она своя, и доля сделанного
+/// считается по каждой отдельно.
 pub fn progress_token(message: &Value) -> String {
     match message.pointer("/params/token") {
         Some(Value::String(token)) => token.clone(),
@@ -277,20 +283,21 @@ mod tests {
 
     #[test]
     fn message_is_framed_by_its_length() {
-        let mut wire = Vec::new();
-        write(&mut wire, &json!({"id": 1, "текст": "да"})).unwrap();
-        let text = String::from_utf8(wire.clone()).unwrap();
+        let mut stream = Vec::new();
+        write(&mut stream, &json!({"id": 1, "текст": "да"})).unwrap();
+        let text = String::from_utf8(stream.clone()).unwrap();
         assert!(text.starts_with("Content-Length: 28\r\n\r\n{"));
 
-        // Два сообщения подряд, у второго лишний заголовок и другой регистр.
-        wire.extend(b"content-length: 2\r\nContent-Type: x\r\n\r\n{}");
-        let mut input = BufReader::new(wire.as_slice());
+        // Два сообщения подряд: у второго есть лишний заголовок, а имя `Content-Length` написано в
+        // другом регистре.
+        stream.extend(b"content-length: 2\r\nContent-Type: x\r\n\r\n{}");
+        let mut input = BufReader::new(stream.as_slice());
         assert_eq!(read(&mut input), Some(json!({"id": 1, "текст": "да"})));
         assert_eq!(read(&mut input), Some(json!({})));
         assert_eq!(read(&mut input), None);
         let huge = format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX);
         assert_eq!(read(&mut BufReader::new(huge.as_bytes())), None);
-        // Вывод без перевода строки читается не дальше предела заголовка.
+        // Вывод без переводов строк читается не дальше предела заголовка.
         let mut noise = std::io::Cursor::new(vec![b'x'; 1 << 20]);
         assert_eq!(read(&mut noise), None);
         assert_eq!(noise.position(), MAX_HEADER_LINE);
@@ -324,27 +331,27 @@ mod tests {
     /// `LocationLink[]` и `null`.
     #[test]
     fn definition_answer_is_read_in_all_its_shapes() {
-        let start =
+        let name_range =
             json!({"start": {"line": 4, "character": 7}, "end": {"line": 4, "character": 9}});
-        let whole =
+        let full_range =
             json!({"start": {"line": 3, "character": 0}, "end": {"line": 9, "character": 1}});
-        let one = json!({"uri": "file:///p/a.rs", "range": start});
-        let link = json!({"originSelectionRange": start, "targetUri": "file:///p/b.rs",
-            "targetRange": whole, "targetSelectionRange": start});
-        let place = |name: &str| (PathBuf::from(name), 4, 7);
+        let location = json!({"uri": "file:///p/a.rs", "range": name_range});
+        let link = json!({"originSelectionRange": name_range, "targetUri": "file:///p/b.rs",
+            "targetRange": full_range, "targetSelectionRange": name_range});
+        let expected = |name: &str| (PathBuf::from(name), 4, 7);
         let read = |result: Value| {
             locations(parse::<lsp_types::request::GotoDefinition>(result).flatten())
         };
 
-        assert_eq!(read(one.clone()), [place("/p/a.rs")]);
+        assert_eq!(read(location.clone()), [expected("/p/a.rs")]);
         assert_eq!(
-            read(json!([one, one])),
-            [place("/p/a.rs"), place("/p/a.rs")]
+            read(json!([location, location])),
+            [expected("/p/a.rs"), expected("/p/a.rs")]
         );
-        assert_eq!(read(json!([link])), [place("/p/b.rs")]);
+        assert_eq!(read(json!([link])), [expected("/p/b.rs")]);
         assert_eq!(read(Value::Null), []);
         assert_eq!(read(json!([])), []);
-        assert_eq!(read(json!([{"uri": "http://x", "range": start}])), []);
+        assert_eq!(read(json!([{"uri": "http://x", "range": name_range}])), []);
         assert_eq!(read(json!([5])), [], "не по протоколу");
     }
 

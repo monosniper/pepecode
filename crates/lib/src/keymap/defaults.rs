@@ -1,6 +1,6 @@
-//! Раскладка: умолчания (сочетания каждого действия по контекстам) и переопределения
-//! пользователя, поиск действия по сочетанию, столкновения и перекрытия, запись `key.*`.
-//! Id действий (`KeyAction::id`) не меняются: по ним файл настроек находит действие.
+//! Раскладка: сочетания каждого действия по умолчанию и переопределения пользователя, поиск
+//! действия по сочетанию, столкновения и перекрытия, чтение и запись значений `key.*`. Id действий
+//! (`KeyAction::id`) менять нельзя: по ним файл настроек находит действие.
 
 use pepe_ui::keys::{
     Context::{self, *},
@@ -9,8 +9,8 @@ use pepe_ui::keys::{
     Mods, Shortcut, ShortcutLabels,
 };
 
-/// Сочетания действия в контекстах; неизменяемые не перенастраиваются и во вкладке "Клавиши"
-/// не показываются.
+/// Сочетания действия в контекстах. Неизменяемые (`fixed`) нельзя перенастроить, и во вкладке
+/// "Клавиши" их нет.
 #[derive(Debug)]
 pub struct Binding {
     pub act: KeyAction,
@@ -20,12 +20,12 @@ pub struct Binding {
 }
 
 const fn binding(
-    act: KeyAction,
+    action: KeyAction,
     contexts: &'static [Context],
     shortcuts: &'static [Shortcut],
 ) -> Binding {
     Binding {
-        act,
+        act: action,
         contexts,
         shortcuts,
         fixed: false,
@@ -33,12 +33,12 @@ const fn binding(
 }
 
 const fn fixed(
-    act: KeyAction,
+    action: KeyAction,
     contexts: &'static [Context],
     shortcuts: &'static [Shortcut],
 ) -> Binding {
     Binding {
-        act,
+        act: action,
         contexts,
         shortcuts,
         fixed: true,
@@ -76,19 +76,19 @@ const fn letter(letter: u8) -> KeyName {
 const GLOBAL: &[Context] = &[Global];
 const EDITOR: &[Context] = &[Editor];
 const EDITOR_AND_TREE: &[Context] = &[Editor, Tree];
-/// Всё, где есть Esc.
+/// Контексты, в которых работает Esc.
 const EVERYWHERE: &[Context] = &[
     Drag, Completion, Modal, Menu, Question, Peek, Prompt, PromptList, Global, Settings, Welcome,
     Opening, Tree, Viewer, Editor, Signature,
 ];
-/// Списки: шаг по строкам.
+/// Списки, по строкам которых ходят стрелки.
 const LISTS: &[Context] = &[
     Completion, Modal, Menu, Prompt, PromptList, Settings, Welcome, Tree, Viewer,
 ];
-/// Списки с первой и последней строкой и выбором.
+/// Списки, в которых Home и End ведут к первой и последней строке.
 const PICKS: &[Context] = &[Modal, Menu, Settings, Welcome, Tree, Viewer];
 const BUTTONS: &[Context] = &[Modal, Question];
-/// Tab и Shift+Tab ходят по частям.
+/// Контексты, части которых обходят Tab и Shift+Tab.
 const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt];
 const PROMPT: &[Context] = &[Prompt];
 
@@ -138,7 +138,7 @@ pub const DEFAULTS: &[Binding] = &[
     binding(EditDelete, EDITOR, &[plain(Delete)]),
     binding(EditDeleteWordLeft, EDITOR, &[ctrl(Backspace)]),
     binding(EditDeleteWordRight, EDITOR, &[ctrl(Delete)]),
-    // Ctrl+Alt+стрелка - история, а не слово.
+    // Ctrl+Alt+стрелка ходит по истории переходов, а не по словам.
     binding(NavBack, EDITOR, &[alt(Left)]),
     binding(NavForward, EDITOR, &[alt(Right)]),
     binding(CaretLeft, EDITOR, &[plain(Left)]),
@@ -183,7 +183,7 @@ pub const DEFAULTS: &[Binding] = &[
     binding(ViewWrap, EDITOR, &[alt(letter(b'Z'))]),
     binding(SignaturePrev, &[Signature], &[plain(Up)]),
     binding(SignatureNext, &[Signature], &[plain(Down)]),
-    // Правка поля строки ввода - раньше её переключателей: Ctrl+Alt+C копирует.
+    // Правка поля строки ввода стоит раньше её переключателей, поэтому Ctrl+Alt+C копирует.
     fixed(CaretLeft, PROMPT, &[plain(Left)]),
     fixed(CaretRight, PROMPT, &[plain(Right)]),
     fixed(CaretWordLeft, PROMPT, &[ctrl(Left)]),
@@ -281,7 +281,7 @@ pub const DEFAULTS: &[Binding] = &[
 /// Значение `key.*` без сочетаний.
 const NONE: &str = "none";
 
-/// Раскладка: умолчания и переопределения пользователя по порядку файла настроек.
+/// Раскладка: сочетания по умолчанию и переопределения пользователя в порядке файла настроек.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bindings {
     overrides: Vec<(KeyAction, Vec<Shortcut>)>,
@@ -292,9 +292,9 @@ pub struct Bindings {
 pub enum BindError {
     /// У действия нет перенастраиваемых сочетаний.
     NotChangeable(KeyAction),
-    /// В этом контексте сочетание у неизменяемого действия.
+    /// В этом контексте сочетание занято неизменяемым действием.
     TakenByFixed(Shortcut, Context),
-    /// Клавиша без Ctrl, Alt и Super набирает текст в этом контексте.
+    /// Клавиша без Ctrl, Alt и Super набирает в этом контексте текст.
     TypesText(Shortcut, Context),
     /// Сочетание уже назначено пользователем другому действию в этом контексте.
     Collision {
@@ -313,8 +313,8 @@ pub struct ActiveBinding {
     pub fixed: bool,
 }
 
-/// Контекст, сочетания которого работают и в `context`, если у него своего такого нет.
-/// В вопросе о файле - только сочетания с Ctrl.
+/// Объемлющий контекст: его сочетания работают и в `context`, если там нет такого же своего. Из
+/// вопроса о файле доступны только сочетания с Ctrl.
 pub fn parent(context: Context, shortcut: Shortcut) -> Option<Context> {
     match context {
         Context::Completion | Context::Signature => Some(Context::Editor),
@@ -333,7 +333,7 @@ pub fn parent(context: Context, shortcut: Shortcut) -> Option<Context> {
     }
 }
 
-/// Принимает ли контекст набор текста (сам или в потомке).
+/// Набирают ли текст в этом контексте или во вложенном в него.
 fn types_in(context: Context) -> bool {
     matches!(
         context,
@@ -347,41 +347,42 @@ fn types_in(context: Context) -> bool {
     )
 }
 
-/// Перенастраиваемые сочетания действия по умолчанию.
-pub(super) fn changeable(act: KeyAction) -> Option<&'static Binding> {
-    DEFAULTS.iter().find(|row| row.act == act && !row.fixed)
+/// Перенастраиваемые сочетания действия по умолчанию; `None` - их у него нет.
+pub(super) fn changeable(action: KeyAction) -> Option<&'static Binding> {
+    DEFAULTS.iter().find(|row| row.act == action && !row.fixed)
 }
 
 impl Bindings {
-    fn override_for(&self, act: KeyAction) -> Option<&[Shortcut]> {
-        let own = self.overrides.iter().find(|(owned, _)| *owned == act);
+    fn override_for(&self, action: KeyAction) -> Option<&[Shortcut]> {
+        let shortcuts_override = self.overrides.iter().find(|(other, _)| *other == action);
 
-        own.map(|(_, shortcuts)| shortcuts.as_slice())
+        shortcuts_override.map(|(_, shortcuts)| shortcuts.as_slice())
     }
 
-    /// Пользовательское действие с этим сочетанием в контексте.
+    /// Действие, которому пользователь назначил это сочетание в контексте.
     fn owner(&self, context: Context, shortcut: Shortcut) -> Option<KeyAction> {
         self.overrides
             .iter()
-            .filter(|(act, shortcuts)| {
+            .filter(|(action, shortcuts)| {
                 shortcuts.contains(&shortcut)
-                    && changeable(*act).is_some_and(|row| row.contexts.contains(&context))
+                    && changeable(*action).is_some_and(|row| row.contexts.contains(&context))
             })
-            .map(|(act, _)| *act)
+            .map(|(action, _)| *action)
             .next()
     }
 
-    /// Все сочетания по контекстам. Умолчание, которое пользователь отдал другому действию в
-    /// том же контексте, с действия снимается.
+    /// Все действующие сочетания по контекстам. Если пользователь отдал сочетание по умолчанию
+    /// другому действию в том же контексте, прежнее действие его теряет.
     pub fn table(&self) -> Vec<ActiveBinding> {
         let mut table = Vec::new();
         for row in DEFAULTS {
-            let own = (!row.fixed).then(|| self.override_for(row.act)).flatten();
+            let shortcuts_override = (!row.fixed).then(|| self.override_for(row.act)).flatten();
             for &context in row.contexts {
-                for &shortcut in own.unwrap_or(row.shortcuts) {
-                    let taken =
-                        !row.fixed && own.is_none() && self.owner(context, shortcut).is_some();
-                    if !taken {
+                for &shortcut in shortcuts_override.unwrap_or(row.shortcuts) {
+                    let is_taken = !row.fixed
+                        && shortcuts_override.is_none()
+                        && self.owner(context, shortcut).is_some();
+                    if !is_taken {
                         table.push(ActiveBinding {
                             act: row.act,
                             context,
@@ -396,82 +397,85 @@ impl Bindings {
         table
     }
 
-    /// Сочетания действия: первые - в подписях.
-    pub fn shortcuts(&self, act: KeyAction) -> Vec<Shortcut> {
-        shortcuts_in(&self.table(), act)
+    /// Сочетания действия; в подписях показывается первое.
+    pub fn shortcuts(&self, action: KeyAction) -> Vec<Shortcut> {
+        shortcuts_in(&self.table(), action)
     }
 
     /// Изменено ли действие пользователем.
-    pub fn is_changed(&self, act: KeyAction) -> bool {
-        self.override_for(act).is_some()
+    pub fn is_changed(&self, action: KeyAction) -> bool {
+        self.override_for(action).is_some()
     }
 
-    /// Назначает действию сочетания `shortcuts` целиком; список, равный умолчанию, снимает
+    /// Назначает действию сочетания `shortcuts` вместо прежних. Список, равный умолчанию, снимает
     /// переопределение.
-    pub fn set(&mut self, act: KeyAction, shortcuts: Vec<Shortcut>) -> Result<(), BindError> {
-        let row = changeable(act).ok_or(BindError::NotChangeable(act))?;
+    pub fn set(&mut self, action: KeyAction, shortcuts: Vec<Shortcut>) -> Result<(), BindError> {
+        let row = changeable(action).ok_or(BindError::NotChangeable(action))?;
         let table = self.table();
         for &shortcut in &shortcuts {
             for &context in row.contexts {
-                let bare = !shortcut.mods.has(Mods::CTRL)
+                let has_no_modifiers = !shortcut.mods.has(Mods::CTRL)
                     && !shortcut.mods.has(Mods::ALT)
                     && !shortcut.mods.has(Mods::SUPER);
-                if bare && shortcut.key.types_text() && types_in(context) {
+                if has_no_modifiers && shortcut.key.types_text() && types_in(context) {
                     return Err(BindError::TypesText(shortcut, context));
                 }
-                let same = table.iter().filter(|bound| {
-                    bound.context == context && bound.shortcut == shortcut && bound.act != act
+                let rivals = table.iter().filter(|binding| {
+                    binding.context == context
+                        && binding.shortcut == shortcut
+                        && binding.act != action
                 });
-                for bound in same {
-                    if bound.fixed {
+                for binding in rivals {
+                    if binding.fixed {
                         return Err(BindError::TakenByFixed(shortcut, context));
                     }
-                    if self.is_changed(bound.act) {
+                    if self.is_changed(binding.act) {
                         return Err(BindError::Collision {
                             shortcut,
                             context,
-                            first: bound.act,
+                            first: binding.act,
                         });
                     }
                 }
             }
         }
-        self.overrides.retain(|(owned, _)| *owned != act);
+        self.overrides.retain(|(other, _)| *other != action);
         if shortcuts != row.shortcuts {
-            self.overrides.push((act, shortcuts));
+            self.overrides.push((action, shortcuts));
         }
 
         Ok(())
     }
 
-    /// Действие на сочетание `shortcut` в цепочке контекстов `chain` (ближний к месту первым).
-    /// Сначала точное совпадение; без него - сочетание с той же клавишей, модификаторы которого
-    /// все зажаты, а из таких - с наибольшим их числом.
-    pub fn find(&self, shortcut: Shortcut, chain: &[Context]) -> Option<KeyAction> {
+    /// Действие для сочетания `shortcut` в цепочке контекстов `contexts`, от ближнего к общему.
+    /// Сначала ищется точное совпадение. Без него годится сочетание с той же клавишей, все
+    /// модификаторы которого зажаты, а из нескольких таких - с наибольшим их числом.
+    pub fn find(&self, shortcut: Shortcut, contexts: &[Context]) -> Option<KeyAction> {
         let table = self.table();
-        let exact = chain.iter().find_map(|&context| {
-            let bound = table
+        let exact_match = contexts.iter().find_map(|&context| {
+            let binding = table
                 .iter()
-                .find(|bound| bound.context == context && bound.shortcut == shortcut);
-            bound.map(|bound| bound.act)
+                .find(|binding| binding.context == context && binding.shortcut == shortcut);
+            binding.map(|binding| binding.act)
         });
-        // Из равных - первое по таблице умолчаний во всей цепочке.
-        let loose = || {
+        // Из одинаково подходящих берётся первое по таблице умолчаний, в каком бы контексте оно ни
+        // было.
+        let find_loose_match = || {
             let mut best: Option<(u32, KeyAction)> = None;
-            for bound in table.iter().filter(|bound| {
-                chain.contains(&bound.context)
-                    && bound.shortcut.key == shortcut.key
-                    && shortcut.mods.has(bound.shortcut.mods)
+            for binding in table.iter().filter(|binding| {
+                contexts.contains(&binding.context)
+                    && binding.shortcut.key == shortcut.key
+                    && shortcut.mods.has(binding.shortcut.mods)
             }) {
-                let count = bound.shortcut.mods.count();
-                if best.is_none_or(|(most, _)| count > most) {
-                    best = Some((count, bound.act));
+                let count = binding.shortcut.mods.count();
+                if best.is_none_or(|(best_count, _)| count > best_count) {
+                    best = Some((count, binding.act));
                 }
             }
-            best.map(|(_, act)| act)
+            best.map(|(_, action)| action)
         };
 
-        exact.or_else(loose)
+        exact_match.or_else(find_loose_match)
     }
 
     /// Действия с этим сочетанием во всех контекстах.
@@ -480,64 +484,77 @@ impl Bindings {
 
         table
             .iter()
-            .filter(|bound| bound.shortcut == shortcut)
-            .map(|bound| (bound.act, bound.context))
+            .filter(|binding| binding.shortcut == shortcut)
+            .map(|binding| (binding.act, binding.context))
             .collect()
     }
 
-    /// Одно сочетание в контексте и в его предке: (контекст, сочетание, действие в нём,
-    /// действие предка). Работает действие контекста.
+    /// Сочетания, которые есть и в контексте, и в объемлющем: контекст, сочетание, действие в нём
+    /// (оно и работает) и действие объемлющего.
     pub fn overlaps(&self) -> Vec<(Context, Shortcut, KeyAction, KeyAction)> {
         let table = self.table();
-        let mut found = Vec::new();
-        for near in &table {
-            let mut context = parent(near.context, near.shortcut);
-            while let Some(above) = context {
-                let far = table.iter().filter(|far| {
-                    far.context == above && far.shortcut == near.shortcut && far.act != near.act
+        let mut overlaps = Vec::new();
+        for binding in &table {
+            let mut context = parent(binding.context, binding.shortcut);
+            while let Some(ancestor) = context {
+                let ancestor_bindings = table.iter().filter(|ancestor_binding| {
+                    ancestor_binding.context == ancestor
+                        && ancestor_binding.shortcut == binding.shortcut
+                        && ancestor_binding.act != binding.act
                 });
-                found.extend(far.map(|far| (near.context, near.shortcut, near.act, far.act)));
-                context = parent(above, near.shortcut);
+                overlaps.extend(ancestor_bindings.map(|ancestor_binding| {
+                    (
+                        binding.context,
+                        binding.shortcut,
+                        binding.act,
+                        ancestor_binding.act,
+                    )
+                }));
+                context = parent(ancestor, binding.shortcut);
             }
         }
 
-        found
+        overlaps
     }
 
     /// Подписи первых сочетаний действий.
     pub fn labels(&self) -> ShortcutLabels {
-        ShortcutLabels::new(KeyAction::ALL.iter().filter_map(|&act| {
-            let first = match changeable(act) {
-                Some(_) => self.shortcuts(act).first().copied(),
+        ShortcutLabels::new(KeyAction::ALL.iter().filter_map(|&action| {
+            let first_shortcut = match changeable(action) {
+                Some(_) => self.shortcuts(action).first().copied(),
                 None => DEFAULTS
                     .iter()
-                    .find(|row| row.act == act)
+                    .find(|row| row.act == action)
                     .and_then(|row| row.shortcuts.first().copied()),
             };
-            first.map(|shortcut| (act, shortcut))
+            first_shortcut.map(|shortcut| (action, shortcut))
         }))
     }
 }
 
-/// Сочетания действия по таблице раскладки (`Bindings::table`): в первом его перенастраиваемом
-/// контексте.
-pub fn shortcuts_in(table: &[ActiveBinding], act: KeyAction) -> Vec<Shortcut> {
-    let first = table.iter().find(|bound| bound.act == act && !bound.fixed);
-    let context = first.map(|bound| bound.context);
+/// Сочетания действия по таблице `Bindings::table` в первом контексте, где его можно перенастроить.
+pub fn shortcuts_in(table: &[ActiveBinding], action: KeyAction) -> Vec<Shortcut> {
+    let first_binding = table
+        .iter()
+        .find(|binding| binding.act == action && !binding.fixed);
+    let context = first_binding.map(|binding| binding.context);
 
     table
         .iter()
-        .filter(|bound| bound.act == act && Some(bound.context) == context)
-        .map(|bound| bound.shortcut)
+        .filter(|binding| binding.act == action && Some(binding.context) == context)
+        .map(|binding| binding.shortcut)
         .collect()
 }
 
 /// Действие по id файла настроек.
 pub fn act(id: &str) -> Option<KeyAction> {
-    KeyAction::ALL.iter().copied().find(|act| act.id() == id)
+    KeyAction::ALL
+        .iter()
+        .copied()
+        .find(|action| action.id() == id)
 }
 
-/// Значение `key.*`: сочетания через ", " в каноническом виде; `none` - без сочетаний.
+/// Записывает сочетания значением `key.*` через ", ". Без сочетаний - `none`.
 pub fn write(shortcuts: &[Shortcut]) -> String {
     if shortcuts.is_empty() {
         return NONE.to_owned();
@@ -550,8 +567,8 @@ pub fn write(shortcuts: &[Shortcut]) -> String {
     names.join(", ")
 }
 
-/// Разбирает значение `key.*`; ошибка - часть, которую не удалось понять. Регистр и порядок
-/// модификаторов не важны.
+/// Разбирает значение `key.*`. Регистр и порядок модификаторов не важны. Ошибка - часть, которую не
+/// удалось понять.
 pub fn parse(value: &str) -> Result<Vec<Shortcut>, String> {
     if value.trim().eq_ignore_ascii_case(NONE) {
         return Ok(Vec::new());
@@ -573,10 +590,10 @@ fn parse_shortcut(piece: &str) -> Option<Shortcut> {
     let key = KeyName::from_file_name(parts.pop()?)?;
     let mut mods = Mods::NONE;
     for part in parts {
-        let (named, _) = Mods::NAMES
+        let (modifier, _) = Mods::NAMES
             .iter()
             .find(|(_, name)| name.eq_ignore_ascii_case(part))?;
-        mods = mods.with(*named);
+        mods = mods.with(*modifier);
     }
 
     Some(Shortcut::new(mods, key))

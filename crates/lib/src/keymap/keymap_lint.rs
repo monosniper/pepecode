@@ -1,23 +1,23 @@
-//! Проверка: клавиши решают и подписываются только через раскладку.
+//! Проверка исходников: код узнаёт клавиши и подписывает их только через раскладку.
 
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-/// Файлы, где клавиши подписываются мимо раскладки, и число находок в каждом. Список только
-/// сокращается.
+/// Файлы, которым разрешено подписывать клавиши мимо раскладки, и число находок в каждом. Список
+/// можно только сокращать.
 const ALLOWED: &[(&str, usize)] = &[
-    // Кнопки мыши окна - именами ввода; действия им даёт раскладка.
+    // Окно узнаёт кнопки мыши по их именам, но действия им назначает раскладка.
     ("crates/pepe/src/system/window_loop.rs", 2),
     ("crates/ui/src/text/ru/mod.rs", 4),
     ("crates/ui/src/text/ru/phrase.rs", 1),
 ];
 
-/// Вне проверки: сама раскладка.
+/// Код самой раскладки не проверяется.
 const KEYMAP: [&str; 2] = ["crates/lib/src/keymap/", "crates/ui/src/keys.rs"];
 
-/// Сценарии крейта - модуль под `cfg(test)`: нажатия в них - ввод, а не раскладка.
+/// Сценарии - модуль под `cfg(test)`. Нажатия в них изображают ввод, поэтому не проверяются.
 const SCENARIOS: &str = "crates/pepe/src/scenarios/";
 
 /// Сравнения с клавишами и модификаторами в коде.
@@ -35,7 +35,7 @@ const CODE: [&str; 11] = [
     "MouseButton::Forward",
 ];
 
-/// Клавиши, которые в строке считаются сочетанием рядом с "+" или " - ".
+/// Имена клавиш, которые в строке считаются сочетанием, если рядом стоит "+" или " - ".
 const NAMED: [&str; 10] = [
     "Esc",
     "Enter",
@@ -49,54 +49,54 @@ const NAMED: [&str; 10] = [
     "PgDn",
 ];
 
-/// Код без строк и комментариев и строковые литералы файла до первого `#[cfg(test)]`.
+/// Делит файл до первого `#[cfg(test)]` на код без строк и комментариев и строковые литералы.
 fn split(text: &str) -> (String, Vec<String>) {
     let text = match text.find("\n#[cfg(test)]") {
-        Some(at) => &text[..at],
+        Some(end) => &text[..end],
         None => text,
     };
     let (mut code, mut strings) = (String::new(), Vec::new());
     let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        let rest = &text[at..];
+    let mut index = 0;
+    while index < bytes.len() {
+        let rest = &text[index..];
         if rest.starts_with("//") {
-            at += rest.find('\n').unwrap_or(rest.len());
+            index += rest.find('\n').unwrap_or(rest.len());
         } else if rest.starts_with("/*") {
-            at += rest.find("*/").map_or(rest.len(), |end| end + 2);
+            index += rest.find("*/").map_or(rest.len(), |end| end + 2);
         } else if let Some(hashes) = raw(rest).filter(|_| {
-            at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')
+            index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_')
         }) {
-            let open = rest.find('"').unwrap() + 1;
-            let close = format!("\"{}", "#".repeat(hashes));
-            let end = rest[open..]
-                .find(&close)
-                .map_or(rest.len(), |end| open + end);
-            strings.push(rest[open..end].to_owned());
-            at += (end + close.len()).min(rest.len()).max(1);
+            let content_start = rest.find('"').unwrap() + 1;
+            let closing_quote = format!("\"{}", "#".repeat(hashes));
+            let end = rest[content_start..]
+                .find(&closing_quote)
+                .map_or(rest.len(), |end| content_start + end);
+            strings.push(rest[content_start..end].to_owned());
+            index += (end + closing_quote.len()).min(rest.len()).max(1);
         } else if rest.starts_with('"') {
             let mut end = 1;
             while end < rest.len() && rest.as_bytes()[end] != b'"' {
                 end += if rest.as_bytes()[end] == b'\\' { 2 } else { 1 };
             }
             strings.push(rest[1..end.min(rest.len())].to_owned());
-            at += end + 1;
+            index += end + 1;
         } else if rest.starts_with("'\\") {
-            at += rest[3..].find('\'').map_or(rest.len(), |end| end + 4);
+            index += rest[3..].find('\'').map_or(rest.len(), |end| end + 4);
         } else if rest.len() > 2 && rest.starts_with('\'') && rest[1..].chars().nth(1) == Some('\'')
         {
-            at += 1 + rest[1..].chars().next().map_or(0, char::len_utf8) + 1;
+            index += 1 + rest[1..].chars().next().map_or(0, char::len_utf8) + 1;
         } else {
-            let sign = rest.chars().next().unwrap();
-            code.push(sign);
-            at += sign.len_utf8();
+            let char = rest.chars().next().unwrap();
+            code.push(char);
+            index += char.len_utf8();
         }
     }
 
     (code, strings)
 }
 
-/// Число решёток сырой строки `r#"`, если она начинается здесь.
+/// Число решёток сырой строки `r#"`, если `rest` с неё начинается.
 fn raw(rest: &str) -> Option<usize> {
     let body = rest.strip_prefix("br").or_else(|| rest.strip_prefix('r'))?;
     let hashes = body.len() - body.trim_start_matches('#').len();
@@ -108,42 +108,42 @@ fn raw(rest: &str) -> Option<usize> {
 fn has_keys(text: &str) -> bool {
     if ["Ctrl+", "Alt+", "Shift+", "Super+"]
         .iter()
-        .any(|mods| text.contains(mods))
+        .any(|modifier| text.contains(modifier))
     {
         return true;
     }
     let mut start = 0;
-    for (at, sign) in text.char_indices().chain([(text.len(), ' ')]) {
-        if sign.is_ascii_alphanumeric() {
+    for (index, char) in text.char_indices().chain([(text.len(), ' ')]) {
+        if char.is_ascii_alphanumeric() {
             continue;
         }
-        let word = &text[start..at];
-        let function = word
+        let word = &text[start..index];
+        let is_function_key = word
             .strip_prefix('F')
             .and_then(|number| number.parse::<u8>().ok())
             .is_some_and(|number| (1..=24).contains(&number) && !word[1..].starts_with('0'));
-        let joined = text[..start].ends_with('+')
+        let is_near_joiner = text[..start].ends_with('+')
             || text[..start].ends_with(" - ")
-            || text[at..].starts_with('+')
-            || text[at..].starts_with(" - ");
-        if function || (NAMED.contains(&word) && joined) {
+            || text[index..].starts_with('+')
+            || text[index..].starts_with(" - ");
+        if is_function_key || (NAMED.contains(&word) && is_near_joiner) {
             return true;
         }
-        start = at + sign.len_utf8();
+        start = index + char.len_utf8();
     }
 
     false
 }
 
-/// Находки в файле: сравнения в коде и строки с подписями сочетаний.
+/// Считает находки в файле: сравнения с клавишами в коде и строки с подписями сочетаний.
 fn findings(text: &str) -> usize {
     let (code, strings) = split(text);
-    let compared: usize = CODE
+    let comparison_count: usize = CODE
         .iter()
         .map(|pattern| code.matches(pattern).count())
         .sum();
 
-    compared + strings.iter().filter(|text| has_keys(text)).count()
+    comparison_count + strings.iter().filter(|text| has_keys(text)).count()
 }
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -157,15 +157,16 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Строки README с сочетаниями вне таблицы между метками `<!-- keys -->` и `<!-- /keys -->`.
+/// Считает строки README с сочетаниями вне таблицы между метками `<!-- keys -->` и `<!-- /keys
+/// -->`.
 fn readme(text: &str) -> usize {
-    let mut inside = false;
+    let mut is_in_table = false;
     let mut count = 0;
     for line in text.lines() {
         match line.trim() {
-            "<!-- keys -->" => inside = true,
-            "<!-- /keys -->" => inside = false,
-            line if !inside && has_keys(line) => count += 1,
+            "<!-- keys -->" => is_in_table = true,
+            "<!-- /keys -->" => is_in_table = false,
+            line if !is_in_table && has_keys(line) => count += 1,
             _ => {}
         }
     }
@@ -180,7 +181,7 @@ fn no_keys_outside_keymap() {
     for krate in fs::read_dir(root.join("crates")).unwrap().flatten() {
         files(&krate.path().join("src"), &mut paths);
     }
-    let mut found: Vec<(String, usize)> = paths
+    let mut findings_by_file: Vec<(String, usize)> = paths
         .iter()
         .filter_map(|path| {
             let name = path
@@ -188,21 +189,21 @@ fn no_keys_outside_keymap() {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            let skipped =
+            let is_skipped =
                 name.starts_with(SCENARIOS) || KEYMAP.iter().any(|keymap| name.starts_with(keymap));
             let count = findings(&fs::read_to_string(path).unwrap());
-            (!skipped && count > 0).then_some((name, count))
+            (!is_skipped && count > 0).then_some((name, count))
         })
         .collect();
-    let readme = readme(&fs::read_to_string(root.join("README.md")).unwrap());
-    found.extend((readme > 0).then(|| ("README.md".to_owned(), readme)));
-    found.sort();
-    let allowed: Vec<(String, usize)> = ALLOWED
+    let readme_count = readme(&fs::read_to_string(root.join("README.md")).unwrap());
+    findings_by_file.extend((readme_count > 0).then(|| ("README.md".to_owned(), readme_count)));
+    findings_by_file.sort();
+    let allowed_findings: Vec<(String, usize)> = ALLOWED
         .iter()
         .map(|(name, count)| (name.to_string(), *count))
         .collect();
     assert_eq!(
-        found, allowed,
+        findings_by_file, allowed_findings,
         "клавиши мимо раскладки (keymap): новые находки - через раскладку, меньше находок - \
          сократи список ALLOWED"
     );
@@ -220,8 +221,8 @@ fn findings_skip_comments_and_tests_and_see_strings() {
     );
 }
 
-/// Строки таблицы сочетаний README по умолчаниям раскладки: перенастраиваемые действия
-/// с сочетаниями.
+/// Какими должны быть строки таблицы сочетаний в README: перенастраиваемые действия, у которых есть
+/// сочетания по умолчанию.
 fn readme_rows() -> Vec<String> {
     let rows = crate::keymap::DEFAULTS
         .iter()

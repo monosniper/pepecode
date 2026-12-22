@@ -1,10 +1,10 @@
-//! Хлебные крошки: путь к месту курсора по структуре файла из ответа на
+//! Хлебные крошки: путь к курсору по структуре файла, которую сервер отдаёт в ответе на
 //! `textDocument/documentSymbol`.
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Range};
 use pepe_core::{Snapshot, TextPosition};
 
-/// Часть структуры файла: имя и место от начала до конца (в символах).
+/// Часть структуры файла (класс, метод, функция): имя, начало и конец в символах.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Symbol {
     pub name: String,
@@ -12,37 +12,37 @@ pub struct Symbol {
     pub end: TextPosition,
 }
 
-/// Структура файла из ответа `result` о тексте `text`: дерево `DocumentSymbol` или список
-/// `SymbolInformation` - плоским списком; позиции UTF-16 переводятся в символы.
+/// Читает структуру файла `text` из ответа `result` плоским списком. Сервер присылает дерево
+/// `DocumentSymbol` или список `SymbolInformation`; позиции UTF-16 переводятся в символы.
 pub fn symbols(result: Option<DocumentSymbolResponse>, text: &Snapshot) -> Vec<Symbol> {
-    let mut found = Vec::new();
+    let mut symbols = Vec::new();
     match result {
         Some(DocumentSymbolResponse::Nested(tree)) => {
-            (tree.iter()).for_each(|symbol| collect(symbol, text, &mut found));
+            (tree.iter()).for_each(|symbol| collect(symbol, text, &mut symbols));
         }
         Some(DocumentSymbolResponse::Flat(list)) => {
             let parts = list.into_iter();
-            found.extend(parts.map(|it| symbol(it.name, it.location.range, text)));
+            symbols.extend(parts.map(|it| symbol(it.name, it.location.range, text)));
         }
         None => {}
     }
 
-    found
+    symbols
 }
 
-fn collect(value: &DocumentSymbol, text: &Snapshot, found: &mut Vec<Symbol>) {
-    found.push(symbol(value.name.clone(), value.range, text));
-    (value.children.iter().flatten()).for_each(|child| collect(child, text, found));
+fn collect(node: &DocumentSymbol, text: &Snapshot, symbols: &mut Vec<Symbol>) {
+    symbols.push(symbol(node.name.clone(), node.range, text));
+    (node.children.iter().flatten()).for_each(|child| collect(child, text, symbols));
 }
 
-/// Часть с именем `name` и местом `range` в единицах UTF-16 текста `text`.
+/// Часть с именем `name`, занимающая в тексте `text` диапазон `range` в единицах UTF-16.
 fn symbol(name: String, range: Range, text: &Snapshot) -> Symbol {
-    let place = |at: lsp_types::Position| {
-        let line = at.line as usize;
-        let units = at.character as usize;
+    let text_position = |position: lsp_types::Position| {
+        let line = position.line as usize;
+        let utf16_column = position.character as usize;
         let column = match line < text.line_count() {
-            true => crate::lsp::column(&text.line(line), units),
-            false => units,
+            true => crate::lsp::column(&text.line(line), utf16_column),
+            false => utf16_column,
         };
 
         TextPosition { line, column }
@@ -50,19 +50,19 @@ fn symbol(name: String, range: Range, text: &Snapshot) -> Symbol {
 
     Symbol {
         name,
-        start: place(range.start),
-        end: place(range.end),
+        start: text_position(range.start),
+        end: text_position(range.end),
     }
 }
 
-/// Части структуры, в которых стоит `position`, от внешней к внутренней.
+/// Части структуры, внутри которых лежит `position`, от внешней к внутренней.
 pub fn enclosing_symbols(symbols: &[Symbol], position: TextPosition) -> Vec<&Symbol> {
-    let mut path: Vec<&Symbol> = (symbols.iter())
+    let mut enclosing: Vec<&Symbol> = (symbols.iter())
         .filter(|symbol| symbol.start <= position && position <= symbol.end)
         .collect();
-    path.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+    enclosing.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
 
-    path
+    enclosing
 }
 
 #[cfg(test)]
@@ -70,9 +70,9 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn range(from: (usize, usize), to: (usize, usize)) -> Value {
-        json!({"start": {"line": from.0, "character": from.1},
-               "end": {"line": to.0, "character": to.1}})
+    fn range(start: (usize, usize), end: (usize, usize)) -> Value {
+        json!({"start": {"line": start.0, "character": start.1},
+               "end": {"line": end.0, "character": end.1}})
     }
 
     fn read(answer: Value, buffer: &pepe_core::Buffer) -> Vec<Symbol> {
@@ -104,8 +104,8 @@ mod tests {
         ]);
         for answer in [tree, flat] {
             let symbols = read(answer, &buffer);
-            let names = |at: TextPosition| -> Vec<String> {
-                (enclosing_symbols(&symbols, at).into_iter())
+            let names = |position: TextPosition| -> Vec<String> {
+                (enclosing_symbols(&symbols, position).into_iter())
                     .map(|symbol| symbol.name.clone())
                     .collect()
             };
@@ -118,7 +118,7 @@ mod tests {
             );
             assert_eq!(names(TextPosition { line: 1, column: 3 }), ["A"]);
             assert!(names(TextPosition { line: 0, column: 0 }).is_empty());
-            // Позиции UTF-16 переведены в символы: эмодзи - две единицы, один символ.
+            // Позиции UTF-16 переведены в символы: эмодзи занимает две единицы, но это один символ.
             let inner = symbols.iter().find(|symbol| symbol.name == "😀б").unwrap();
             assert_eq!(
                 inner.start,

@@ -1,5 +1,5 @@
-//! Буфер обмена Wayland в отдельном потоке: запись, чтение по запросу и остановка до закрытия
-//! дисплея.
+//! Буфер обмена Wayland, который обслуживает отдельный поток: он пишет, читает по запросу и
+//! останавливается до закрытия дисплея.
 
 use std::{
     ffi::c_void,
@@ -7,30 +7,30 @@ use std::{
     time::Duration,
 };
 
-/// Время, которое при выходе даётся потоку буфера обмена на завершение.
+/// Сколько при выходе ждать завершения потока буфера обмена.
 const STOP: Duration = Duration::from_millis(500);
 /// Ответы библиотеки, означающие "вставлять нечего", а не ошибку.
 #[cfg(not(feature = "tests"))]
 const EMPTY_ANSWERS: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
-/// Поток буфера кончился или дисплея ещё нет.
+/// Поток буфера уже завершился или ещё не получил дисплей.
 #[cfg(not(feature = "tests"))]
 const THREAD_GONE: &str = "clipboard thread is gone or has no display";
 
-/// Итог чтения буфера: текст, `None`, если вставлять нечего, либо текст ошибки.
+/// Итог чтения буфера: текст, `None`, если вставлять нечего, или текст ошибки.
 pub type PasteResult = Result<Option<String>, String>;
 
 #[cfg_attr(feature = "tests", allow(dead_code))]
 enum Request {
-    /// Окно открыто: буфер обмена его дисплея.
+    /// Окно открыто: дальше работать с буфером обмена его дисплея.
     Attach(smithay_clipboard::Clipboard),
     Copy(String),
     Paste(Sender<PasteResult>),
-    /// Остановиться, отпустив дисплей, и ответить.
+    /// Отпустить дисплей, ответить и завершить поток.
     Stop(Sender<()>),
 }
 
 /// Буфер обмена в отдельном потоке: чтение ждёт программу, которая держит текст, и не должно
-/// задерживать окно. В тестах потока нет: записанное лежит в памяти.
+/// задерживать окно. В тестах потока нет, а записанный текст лежит в памяти.
 pub struct Clipboard {
     requests: Sender<Request>,
     #[cfg(feature = "tests")]
@@ -47,7 +47,8 @@ impl std::fmt::Debug for Clipboard {
 }
 
 impl Default for Clipboard {
-    /// Поток ждёт дисплея (`ClipboardHandle::attach`); до него вставлять нечего, запись теряется.
+    /// Запускает поток, который ждёт дисплея (`ClipboardHandle::attach`). До этого вставлять
+    /// нечего, а запись теряется.
     fn default() -> Self {
         let (requests, queue) = mpsc::channel();
         #[cfg(feature = "tests")]
@@ -72,27 +73,27 @@ impl Clipboard {
         let _ = self.requests.send(Request::Copy(text));
     }
 
-    /// Чтение буфера для фонового потока: просьба встаёт в очередь сразу, ответа ждёт поток.
+    /// Чтение буфера для фонового потока: запрос отправляется сразу, а ответа ждёт фоновый поток.
     pub fn reader(&self) -> PendingClipboardRead {
         PendingClipboardRead {
             #[cfg(not(feature = "tests"))]
-            pasted: {
-                let (reply, pasted) = mpsc::channel();
+            answer: {
+                let (reply, answer) = mpsc::channel();
                 let _ = self.requests.send(Request::Paste(reply));
 
-                pasted
+                answer
             },
             #[cfg(feature = "tests")]
             text: self.text.clone(),
         }
     }
 
-    /// Доступ окна к потоку: дисплей и остановка.
+    /// Доступ к потоку для окна, которое передаёт ему дисплей и останавливает его.
     pub fn link(&self) -> ClipboardHandle {
         ClipboardHandle(self.requests.clone())
     }
 
-    /// Записанное в буфер в тестах.
+    /// Текст, который тест записал в буфер.
     #[cfg(feature = "tests")]
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
@@ -100,18 +101,18 @@ impl Clipboard {
 }
 
 impl Drop for Clipboard {
-    /// Поток, переживший дисплей, недопустим: не остановился в срок - процесс обрывается.
+    /// Поток не должен пережить дисплей: если он не остановился в срок, процесс обрывается.
     fn drop(&mut self) {
-        if !stop(&self.requests) {
+        if stop(&self.requests) == StopOutcome::TimedOut {
             std::process::abort();
         }
     }
 }
 
-/// Чтение буфера: ответ потока буфера на запрос вставки.
+/// Ожидаемый ответ потока буфера на запрос вставки.
 pub struct PendingClipboardRead {
     #[cfg(not(feature = "tests"))]
-    pasted: mpsc::Receiver<PasteResult>,
+    answer: mpsc::Receiver<PasteResult>,
     #[cfg(feature = "tests")]
     text: Option<String>,
 }
@@ -121,10 +122,18 @@ impl PendingClipboardRead {
         #[cfg(feature = "tests")]
         return Ok(self.text);
         #[cfg(not(feature = "tests"))]
-        self.pasted
+        self.answer
             .recv()
             .unwrap_or_else(|_| Err(THREAD_GONE.into()))
     }
+}
+
+/// Чем кончилась остановка потока буфера.
+#[derive(Debug, PartialEq)]
+pub enum StopOutcome {
+    Stopped,
+    /// Поток не завершился в срок: чтение ждёт зависшую программу.
+    TimedOut,
 }
 
 /// Доступ окна к потоку буфера.
@@ -134,30 +143,32 @@ impl ClipboardHandle {
     /// # Safety
     ///
     /// `display` - указатель на `wl_display`, который остаётся действительным, пока `stop`
-    /// не вернёт `true`. Если поток не остановился, `drop` буфера обрывает процесс.
+    /// не вернёт `StopOutcome::Stopped`. Если поток не остановился, `drop` буфера обрывает процесс.
     pub unsafe fn attach(&self, display: *mut c_void) {
-        // SAFETY: требование к `display` передано вызывающему.
+        // SAFETY: требование к `display` выполняет вызывающий, так сказано в `# Safety`.
         let clipboard = unsafe { smithay_clipboard::Clipboard::new(display) };
         let _ = self.0.send(Request::Attach(clipboard));
     }
 
-    /// Останавливает поток. `false` - поток не завершился в срок: чтение ждёт зависшую программу,
-    /// и соединение с дисплеем закрывать нельзя.
-    pub fn stop(&self) -> bool {
+    /// Останавливает поток. Если он не завершился в срок, соединение с дисплеем закрывать нельзя.
+    pub fn stop(&self) -> StopOutcome {
         stop(&self.0)
     }
 }
 
-fn stop(requests: &Sender<Request>) -> bool {
-    let (done, stopped) = mpsc::channel();
-    if requests.send(Request::Stop(done)).is_err() {
-        return true;
+fn stop(requests: &Sender<Request>) -> StopOutcome {
+    let (reply, answer) = mpsc::channel();
+    if requests.send(Request::Stop(reply)).is_err() {
+        return StopOutcome::Stopped;
     }
 
-    stopped.recv_timeout(STOP).is_ok()
+    match answer.recv_timeout(STOP) {
+        Ok(()) => StopOutcome::Stopped,
+        Err(_) => StopOutcome::TimedOut,
+    }
 }
 
-/// Тело потока: запросы по порядку до остановки или конца очереди.
+/// Выполняет запросы по порядку, пока не придёт остановка или не кончится очередь.
 #[cfg(not(feature = "tests"))]
 fn serve(queue: mpsc::Receiver<Request>) {
     let mut clipboard = None;
@@ -170,7 +181,7 @@ fn serve(queue: mpsc::Receiver<Request>) {
                 }
             }
             Request::Paste(reply) => {
-                let pasted = match clipboard.as_ref().map(smithay_clipboard::Clipboard::load) {
+                let result = match clipboard.as_ref().map(smithay_clipboard::Clipboard::load) {
                     None => Err(THREAD_GONE.into()),
                     Some(Ok(text)) => Ok(Some(text)),
                     Some(Err(error)) if EMPTY_ANSWERS.contains(&error.to_string().as_str()) => {
@@ -178,11 +189,11 @@ fn serve(queue: mpsc::Receiver<Request>) {
                     }
                     Some(Err(error)) => Err(error.to_string()),
                 };
-                let _ = reply.send(pasted);
+                let _ = reply.send(result);
             }
-            Request::Stop(done) => {
+            Request::Stop(reply) => {
                 drop(clipboard.take());
-                let _ = done.send(());
+                let _ = reply.send(());
                 return;
             }
         }

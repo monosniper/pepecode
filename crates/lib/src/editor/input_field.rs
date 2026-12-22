@@ -1,4 +1,4 @@
-//! Поле ввода - один элемент на все строки ввода: курсор, выделение, правка, клавиши, мышь.
+//! Поле ввода, общее для всех строк ввода в редакторе: курсор, выделение, правка, клавиши, мышь.
 //! Позиции - номера символов.
 
 use pepe_core::is_word;
@@ -17,18 +17,15 @@ pub enum CaretMove {
     End,
 }
 
-/// Что клавиша сделала с полем.
+/// Что сделала с полем клавиша.
 #[derive(Debug, PartialEq)]
 pub enum KeyOutcome {
-    /// Клавиша не поля.
     NotHandled,
-    /// Сдвинулись курсор или выделение.
     Moved,
-    /// Изменился текст.
     Edited,
-    /// Ctrl+C, Ctrl+X (`true`): выделенное - в буфер обмена.
+    /// Ctrl+C или Ctrl+X (`true`): выделенный текст нужно положить в буфер обмена.
     Copy(bool),
-    /// Ctrl+V: текст из буфера обмена - на место выделения.
+    /// Ctrl+V: на место выделения нужно вставить текст из буфера обмена.
     Paste,
 }
 
@@ -40,11 +37,12 @@ pub struct Field {
     pub anchor: Option<usize>,
     undo: Vec<FieldSnapshot>,
     redo: Vec<FieldSnapshot>,
-    /// Серия правок, к которой присоединяется следующая такая же: её вид и курсор после неё.
-    run: Option<(EditSeries, usize)>,
+    /// Последняя серия правок и курсор после неё: следующая такая же правка, начатая с этого места,
+    /// продолжает серию.
+    last_series: Option<(EditSeries, usize)>,
 }
 
-/// Состояние поля до правки или после неё: для отмены и возврата.
+/// Состояние поля до или после правки, нужное для отмены и возврата.
 #[derive(Debug)]
 struct FieldSnapshot {
     text: String,
@@ -52,16 +50,16 @@ struct FieldSnapshot {
     anchor: Option<usize>,
 }
 
-/// Правка, идущие подряд правки которой - одна запись отмены.
+/// Вид правки, которая вместе с такими же соседними отменяется за один раз.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EditSeries {
     Type,
-    /// Стирание без выделения: влево (`true`) или вправо.
+    /// Стирание символов без выделения, влево (`true`) или вправо.
     Erase(bool),
 }
 
 impl Field {
-    /// Поле с текстом `text`; курсор - в конце.
+    /// Создаёт поле с текстом `text` и курсором в конце.
     pub fn new(text: String) -> Self {
         let caret = text.chars().count();
 
@@ -71,11 +69,10 @@ impl Field {
             anchor: None,
             undo: Vec::new(),
             redo: Vec::new(),
-            run: None,
+            last_series: None,
         }
     }
 
-    /// Поле для отрисовки.
     pub fn input(&self) -> pepe_ui::draw::InputView<'_> {
         pepe_ui::draw::InputView {
             text: &self.text,
@@ -84,7 +81,7 @@ impl Field {
         }
     }
 
-    /// Заменяет текст целиком; курсор - в конце.
+    /// Заменяет весь текст и ставит курсор в конец.
     pub fn set(&mut self, text: String) {
         self.edit(None, |field| {
             field.caret = text.chars().count();
@@ -100,50 +97,62 @@ impl Field {
     }
 
     pub fn selected_text(&self) -> Option<String> {
-        let (from, to) = self.selection()?;
+        let (start, end) = self.selection()?;
 
-        Some(self.text.chars().skip(from).take(to - from).collect())
+        Some(self.text.chars().skip(start).take(end - start).collect())
     }
 
-    /// Вставляет текст вместо выделения; курсор - после вставленного.
+    /// Вставляет текст вместо выделения и ставит курсор после него.
     pub fn insert(&mut self, text: &str) {
         self.edit(None, |field| field.replace_selection(text));
     }
 
-    /// Стирает выделение, а без него - символ (или слово, `word`) слева (`back`) или справа.
-    pub fn erase(&mut self, back: bool, word: bool) {
-        self.edit(None, |field| field.delete_chars(back, word));
+    /// Стирает выделение. Если его нет - символ или, с `by_word`, слово: слева от курсора с
+    /// `backward`, иначе справа.
+    pub fn erase(&mut self, backward: bool, by_word: bool) {
+        self.edit(None, |field| field.delete_chars(backward, by_word));
     }
 
-    /// Ctrl+Z (`back`), Ctrl+Shift+Z и Ctrl+Y: текст, курсор и выделение - как до отменённой
-    /// правки или после возвращённой. `false` - отменять или возвращать нечего.
-    pub fn undo_or_redo(&mut self, back: bool) -> bool {
-        let Some(shot) = (if back { &mut self.undo } else { &mut self.redo }).pop() else {
+    /// Отменяет (`is_undo`) или возвращает правку вместе с курсором и выделением. `false` -
+    /// отменять или возвращать нечего.
+    pub fn undo_or_redo(&mut self, is_undo: bool) -> bool {
+        let Some(snapshot) = (if is_undo {
+            &mut self.undo
+        } else {
+            &mut self.redo
+        })
+        .pop() else {
             return false;
         };
-        let now = self.snapshot();
-        (if back { &mut self.redo } else { &mut self.undo }).push(now);
-        (self.text, self.caret, self.anchor) = (shot.text, shot.caret, shot.anchor);
-        self.run = None;
+        let current = self.snapshot();
+        (if is_undo {
+            &mut self.redo
+        } else {
+            &mut self.undo
+        })
+        .push(current);
+        (self.text, self.caret, self.anchor) = (snapshot.text, snapshot.caret, snapshot.anchor);
+        self.last_series = None;
 
         true
     }
 
-    /// Правка `change` с записью для отмены; правка вида `run` без выделения, начатая там, где
-    /// кончилась прошлая такая же, дописывается в её запись.
-    fn edit(&mut self, run: Option<EditSeries>, change: impl FnOnce(&mut Self)) {
-        let run = run.filter(|_| self.selection().is_none());
-        let joins = run.is_some() && self.run == run.map(|run| (run, self.caret));
+    /// Выполняет правку `change` и запоминает прежнее состояние для отмены. Правка вида `series`
+    /// без выделения, начатая там, где кончилась прошлая такая же, отменяется вместе с ней.
+    fn edit(&mut self, series: Option<EditSeries>, change: impl FnOnce(&mut Self)) {
+        let series = series.filter(|_| self.selection().is_none());
+        let is_continuation =
+            series.is_some() && self.last_series == series.map(|series| (series, self.caret));
         let before = self.snapshot();
         change(self);
         if self.text == before.text {
             return;
         }
-        if !joins {
+        if !is_continuation {
             self.undo.push(before);
         }
         self.redo.clear();
-        self.run = run.map(|run| (run, self.caret));
+        self.last_series = series.map(|series| (series, self.caret));
     }
 
     fn snapshot(&self) -> FieldSnapshot {
@@ -156,35 +165,35 @@ impl Field {
 
     fn replace_selection(&mut self, text: &str) {
         self.erase_selection();
-        let at = byte(&self.text, self.caret);
-        self.text.insert_str(at, text);
+        let byte_index = byte(&self.text, self.caret);
+        self.text.insert_str(byte_index, text);
         self.caret += text.chars().count();
     }
 
-    fn delete_chars(&mut self, back: bool, word: bool) {
+    fn delete_chars(&mut self, backward: bool, by_word: bool) {
         if self.erase_selection() {
             return;
         }
-        let other = match (back, word) {
+        let target = match (backward, by_word) {
             (true, false) => self.caret.saturating_sub(1),
             (true, true) => self.word(self.caret, false),
             (false, false) => (self.caret + 1).min(self.len()),
             (false, true) => self.word(self.caret, true),
         };
-        let (from, to) = (other.min(self.caret), other.max(self.caret));
+        let (start, end) = (target.min(self.caret), target.max(self.caret));
         self.text
-            .replace_range(byte(&self.text, from)..byte(&self.text, to), "");
-        self.caret = from;
+            .replace_range(byte(&self.text, start)..byte(&self.text, end), "");
+        self.caret = start;
     }
 
-    /// Двигает курсор; с `select` выделение тянется за ним, без - снимается (а шаг влево или
-    /// вправо при выделении встаёт на его край).
-    pub fn move_caret(&mut self, step: CaretMove, select: bool) {
-        if !select && let Some((from, to)) = self.selection() {
+    /// Двигает курсор. С `select` выделение тянется за ним, без него снимается, причём шаг влево
+    /// или вправо ставит курсор на край бывшего выделения.
+    pub fn move_caret(&mut self, movement: CaretMove, select: bool) {
+        if !select && let Some((start, end)) = self.selection() {
             self.anchor = None;
-            match step {
-                CaretMove::Left => return self.caret = from,
-                CaretMove::Right => return self.caret = to,
+            match movement {
+                CaretMove::Left => return self.caret = start,
+                CaretMove::Right => return self.caret = end,
                 _ => {}
             }
         }
@@ -193,7 +202,7 @@ impl Field {
         } else {
             self.anchor = None;
         }
-        self.caret = match step {
+        self.caret = match movement {
             CaretMove::Left => self.caret.saturating_sub(1),
             CaretMove::Right => (self.caret + 1).min(self.len()),
             CaretMove::WordLeft => self.word(self.caret, false),
@@ -203,35 +212,37 @@ impl Field {
         };
     }
 
-    /// Ставит курсор на символ `at`; с `select` - выделение от прежнего места.
-    pub fn place(&mut self, at: usize, select: bool) {
+    /// Ставит курсор перед символом `index`; с `select` выделяет текст от прежнего места курсора.
+    pub fn place(&mut self, index: usize, select: bool) {
         if select {
             self.anchor.get_or_insert(self.caret);
         } else {
             self.anchor = None;
         }
-        self.caret = at.min(self.len());
+        self.caret = index.min(self.len());
     }
 
-    /// Нажатие мыши на символ `at`, `count`-е подряд: первое ставит курсор (с `extend` -
-    /// выделение от прежнего места), второе выделяет слово, третье - всё.
-    pub fn press(&mut self, at: usize, count: usize, extend: bool) {
-        match count {
-            0 | 1 => self.place(at, extend),
-            2 => self.select_word(at),
+    /// Обрабатывает `click_count`-е подряд нажатие мыши на символ `index`: первое ставит курсор (с
+    /// `extend` - выделяет от прежнего места), второе выделяет слово, третье - весь текст.
+    pub fn press(&mut self, index: usize, click_count: usize, extend: bool) {
+        match click_count {
+            0 | 1 => self.place(index, extend),
+            2 => self.select_word(index),
             _ => self.select_all(),
         }
     }
 
-    /// Берёт ли поле действие `act` с набранным `text` при зажатых `mods`: курсор, стирание,
-    /// выделить всё, отмена и возврат, буфер обмена, ввод текста без Ctrl, Alt и Super.
-    pub fn handles(act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> bool {
-        let typed = || {
-            let plain = !mods.has(Mods::CTRL) && !mods.has(Mods::ALT) && !mods.has(Mods::SUPER);
-            plain && text.is_some_and(|text| !text.chars().any(char::is_control))
+    /// Обрабатывает ли поле действие `action` с набранным `text` при зажатых `mods`: движение
+    /// курсора, стирание, выделение всего, отмену и возврат, буфер обмена, ввод текста без Ctrl,
+    /// Alt и Super.
+    pub fn handles(action: Option<KeyAction>, text: Option<&str>, mods: Mods) -> bool {
+        let is_typed_text = || {
+            let has_no_modifiers =
+                !mods.has(Mods::CTRL) && !mods.has(Mods::ALT) && !mods.has(Mods::SUPER);
+            has_no_modifiers && text.is_some_and(|text| !text.chars().any(char::is_control))
         };
-        let acts = matches!(
-            act,
+        let is_field_action = matches!(
+            action,
             Some(
                 KeyAction::CaretLeft
                     | KeyAction::CaretLeftSelect
@@ -258,17 +269,17 @@ impl Field {
             )
         );
 
-        acts || typed()
+        is_field_action || is_typed_text()
     }
 
-    /// Действие раскладки `act` с набранным `text` и зажатыми `mods`: курсор (по словам,
-    /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
-    /// вырезание и вставку решает владелец буфера обмена. Чего не берёт `handles` - `KeyOutcome::NotHandled`.
-    pub fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> KeyOutcome {
-        if !Self::handles(act, text, mods) {
+    /// Выполняет действие `action` с набранным `text` при зажатых `mods`. Копирование, вырезание и
+    /// вставку поле только возвращает в ответе: их делает владелец буфера обмена. На всё, что не
+    /// берёт `handles`, отвечает `KeyOutcome::NotHandled`.
+    pub fn key(&mut self, action: Option<KeyAction>, text: Option<&str>, mods: Mods) -> KeyOutcome {
+        if !Self::handles(action, text, mods) {
             return KeyOutcome::NotHandled;
         }
-        let step = match act {
+        let movement = match action {
             Some(KeyAction::CaretLeft | KeyAction::CaretLeftSelect) => Some(CaretMove::Left),
             Some(KeyAction::CaretRight | KeyAction::CaretRightSelect) => Some(CaretMove::Right),
             Some(KeyAction::CaretWordLeft | KeyAction::CaretWordLeftSelect) => {
@@ -283,35 +294,35 @@ impl Field {
             Some(KeyAction::CaretLineEnd | KeyAction::CaretLineEndSelect) => Some(CaretMove::End),
             _ => None,
         };
-        if let Some(step) = step {
-            self.move_caret(step, mods.has(Mods::SHIFT));
+        if let Some(movement) = movement {
+            self.move_caret(movement, mods.has(Mods::SHIFT));
             return KeyOutcome::Moved;
         }
-        match act {
-            Some(act @ (KeyAction::EditBackspace | KeyAction::EditDeleteWordLeft)) => {
-                let word = act == KeyAction::EditDeleteWordLeft;
+        match action {
+            Some(action @ (KeyAction::EditBackspace | KeyAction::EditDeleteWordLeft)) => {
+                let by_word = action == KeyAction::EditDeleteWordLeft;
                 self.edit(Some(EditSeries::Erase(true)), |field| {
-                    field.delete_chars(true, word)
+                    field.delete_chars(true, by_word)
                 })
             }
-            Some(act @ (KeyAction::EditDelete | KeyAction::EditDeleteWordRight)) => {
-                let word = act == KeyAction::EditDeleteWordRight;
+            Some(action @ (KeyAction::EditDelete | KeyAction::EditDeleteWordRight)) => {
+                let by_word = action == KeyAction::EditDeleteWordRight;
                 self.edit(Some(EditSeries::Erase(false)), |field| {
-                    field.delete_chars(false, word)
+                    field.delete_chars(false, by_word)
                 })
             }
             Some(KeyAction::EditSelectAll) => {
                 self.select_all();
                 return KeyOutcome::Moved;
             }
-            Some(act @ (KeyAction::EditUndo | KeyAction::EditRedo)) => {
-                return match self.undo_or_redo(act == KeyAction::EditUndo) {
+            Some(action @ (KeyAction::EditUndo | KeyAction::EditRedo)) => {
+                return match self.undo_or_redo(action == KeyAction::EditUndo) {
                     true => KeyOutcome::Edited,
                     false => KeyOutcome::Moved,
                 };
             }
-            Some(act @ (KeyAction::EditCopy | KeyAction::EditCut)) => {
-                return KeyOutcome::Copy(act == KeyAction::EditCut);
+            Some(action @ (KeyAction::EditCopy | KeyAction::EditCut)) => {
+                return KeyOutcome::Copy(action == KeyAction::EditCut);
             }
             Some(KeyAction::EditPaste) => return KeyOutcome::Paste,
             _ => {
@@ -329,39 +340,39 @@ impl Field {
         (self.anchor, self.caret) = (Some(0), self.len());
     }
 
-    /// Выделяет слово у символа `at`; не у слова - только ставит курсор.
-    pub fn select_word(&mut self, at: usize) {
-        let at = at.min(self.len());
-        let split = byte(&self.text, at);
-        let (head, tail) = self.text.split_at(split);
-        let from = at - head.chars().rev().take_while(|&sign| is_word(sign)).count();
-        let to = at + tail.chars().take_while(|&sign| is_word(sign)).count();
-        (self.anchor, self.caret) = ((from < to).then_some(from), to);
+    /// Выделяет слово, которого касается позиция `index`; если слова там нет, только ставит курсор.
+    pub fn select_word(&mut self, index: usize) {
+        let index = index.min(self.len());
+        let byte_index = byte(&self.text, index);
+        let (head, tail) = self.text.split_at(byte_index);
+        let start = index - head.chars().rev().take_while(|&char| is_word(char)).count();
+        let end = index + tail.chars().take_while(|&char| is_word(char)).count();
+        (self.anchor, self.caret) = ((start < end).then_some(start), end);
     }
 
     fn len(&self) -> usize {
         self.text.chars().count()
     }
 
-    /// Граница слова от символа `at`: вправо (`forward`) - за концом следующего слова, влево -
-    /// у начала предыдущего.
-    fn word(&self, at: usize, forward: bool) -> usize {
-        let (head, tail) = self.text.split_at(byte(&self.text, at));
+    /// Граница слова от позиции `index`: с `forward` - конец следующего слова, иначе начало
+    /// предыдущего.
+    fn word(&self, index: usize, forward: bool) -> usize {
+        let (head, tail) = self.text.split_at(byte(&self.text, index));
         match forward {
-            true => at + pepe_core::word_step_len(tail.chars()),
-            false => at - pepe_core::word_step_len(head.chars().rev()),
+            true => index + pepe_core::word_step_len(tail.chars()),
+            false => index - pepe_core::word_step_len(head.chars().rev()),
         }
     }
 
     /// Стирает выделенное; `false` - выделения не было.
     fn erase_selection(&mut self) -> bool {
-        let Some((from, to)) = self.selection() else {
+        let Some((start, end)) = self.selection() else {
             self.anchor = None;
             return false;
         };
         self.text
-            .replace_range(byte(&self.text, from)..byte(&self.text, to), "");
-        (self.caret, self.anchor) = (from, None);
+            .replace_range(byte(&self.text, start)..byte(&self.text, end), "");
+        (self.caret, self.anchor) = (start, None);
 
         true
     }
@@ -372,13 +383,13 @@ mod tests {
     use super::*;
     use pepe_ui::keys::Context;
 
-    /// Нажатие `shortcut` в поле строки ввода, как его видит раскладка по умолчанию.
+    /// Нажимает `shortcut` в поле строки ввода при раскладке по умолчанию.
     fn key(field: &mut Field, shortcut: &str) -> KeyOutcome {
         let pressed = crate::keymap::key_press::press::pressed(shortcut);
-        let act = (pressed.shortcut()).and_then(|recorded| {
-            crate::keymap::Bindings::default().find(recorded, &[Context::Prompt])
+        let action = (pressed.shortcut()).and_then(|shortcut| {
+            crate::keymap::Bindings::default().find(shortcut, &[Context::Prompt])
         });
-        field.key(act, pressed.text.as_deref(), pressed.mods)
+        field.key(action, pressed.text.as_deref(), pressed.mods)
     }
 
     #[test]
@@ -481,7 +492,7 @@ mod tests {
         assert_eq!(key(&mut field, "Ctrl+C"), KeyOutcome::Copy(false));
         assert_eq!(key(&mut field, "Ctrl+X"), KeyOutcome::Copy(true));
         assert_eq!(key(&mut field, "Ctrl+V"), KeyOutcome::Paste);
-        // Сочетание с Ctrl текст не набирает, Escape - не клавиша поля.
+        // Сочетание с Ctrl не набирает текст, а Escape поле не обрабатывает.
         assert_eq!(key(&mut field, "Ctrl+Q"), KeyOutcome::NotHandled);
         assert_eq!(key(&mut field, "Esc"), KeyOutcome::NotHandled);
         assert_eq!(field.text, "ж");
@@ -500,8 +511,8 @@ mod tests {
     }
 
     fn typed(field: &mut Field, text: &str) {
-        for sign in text.chars() {
-            field.key(None, Some(&sign.to_string()), Mods::NONE);
+        for char in text.chars() {
+            field.key(None, Some(&char.to_string()), Mods::NONE);
         }
     }
 
@@ -564,7 +575,7 @@ mod tests {
         field.undo_or_redo(true);
         assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Edited);
         assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Moved);
-        // Набор после вставки - своя запись; новая правка стирает возвраты.
+        // Набор после вставки отменяется отдельно от неё, а новая правка стирает возвраты.
         typed(&mut field, "ж");
         field.undo_or_redo(true);
         assert_eq!(field.text, "abcде");

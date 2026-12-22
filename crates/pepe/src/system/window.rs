@@ -11,7 +11,7 @@ use std::{
 };
 
 use pepe_lib::{
-    infra::{log, panics},
+    infra::{clipboard::StopOutcome, log, panics},
     keymap::key_press::KeyPress,
 };
 use pepe_ui::text::{UiText, t};
@@ -263,7 +263,7 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.window_loop.iter_mut().for_each(WindowLoop::shut_down);
         self.system.close();
-        if !self.system.clipboard().stop() {
+        if self.system.clipboard().stop() == StopOutcome::TimedOut {
             log!("поток буфера обмена не остановился: процесс завершается без него");
             log::flush();
             std::process::exit(self.error.is_some().into());

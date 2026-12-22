@@ -1,22 +1,23 @@
-//! Общие помощники: календарь, путь после переезда, чтение чужого файла.
+//! Общие помощники: пути для показа, путь после переименования папки, безопасное чтение чужих
+//! файлов, размер файла, временный каталог тестов.
 
 use crate::text::{Phrase, UiText, t};
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
-/// Предел чтения чужого файла целиком, байт: как у текста во вкладке.
+/// Сколько байт чужого файла можно прочитать целиком: столько же, сколько у текста во вкладке.
 pub const MAX_FILE_SIZE: u64 = pepe_core::MAX_FILE_SIZE;
 
-/// Предел своего файла состояния (настройки, сеанс, недавние проекты, окно), байт.
+/// Сколько байт может занимать файл состояния редактора (настройки, сеанс, недавние проекты, окно).
 pub const MAX_STATE_FILE_SIZE: u64 = 16 << 20;
 pub use pepe_ui::util::date;
 
-/// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
+/// Путь `path` после переименования `old` в `new`; `None` - путь не внутри `old`.
 pub fn path_after_move(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(old).ok()?;
 
-    // Путь самого файла совпадает с прежним целиком: остатка нет.
+    // Если переименован сам `path`, остаток пути пуст.
     Some(match rest.as_os_str().is_empty() {
         true => new.to_owned(),
         false => new.join(rest),
@@ -28,7 +29,7 @@ pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
 
-/// Имя файла `path` для показа; у пути без имени (корень) - путь целиком.
+/// Имя файла `path` для показа. У пути без имени (корень) - весь путь.
 pub fn name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -36,14 +37,14 @@ pub fn name(path: &Path) -> String {
     )
 }
 
-/// Папка файла `path` от корня проекта `root` для показа; у файла в корне - пусто.
+/// Папка файла `path` от корня проекта `root` для показа. Для файла в самом корне - пустая строка.
 pub fn folder(path: &Path, root: &Path) -> String {
     (path.parent())
         .map(|dir| relative(dir, root).display().to_string())
         .unwrap_or_default()
 }
 
-/// Путь файла `path` для подсказки: от корня проекта `root`, вне проекта - полный, с `~`
+/// Путь файла `path` для подсказки: внутри проекта - от его корня `root`, вне его - полный, с `~`
 /// вместо домашнего каталога `home`.
 pub fn display_path(path: &Path, root: &Path, home: &Path) -> String {
     match path.strip_prefix(root) {
@@ -73,15 +74,15 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// Проверяет, что `path` - обычный файл не больше `limit` байт: канал или устройство читались бы
-/// без конца. Все чтения чужих путей (вкладки, строки мест, файлы от языкового сервера) идут через
-/// неё или `read_regular`.
+/// Проверяет, что `path` - обычный файл не больше `limit` байт: чтение канала или устройства могло
+/// бы не кончиться. Все чтения чужих путей (вкладки, строки мест, файлы от языкового сервера) идут
+/// через эту функцию или `read_regular`.
 pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
-    let meta = fs::metadata(path)?;
-    if !meta.is_file() {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
         return Err(io::Error::other(t(UiText::NotRegularFile)));
     }
-    if meta.len() > limit {
+    if metadata.len() > limit {
         return Err(io::Error::other(
             Phrase::FileOverMb(limit >> 20).to_string(),
         ));
@@ -90,8 +91,8 @@ pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Читает обычный файл `path` не больше `limit` байт целиком, см. `regular`. Файл, выросший
-/// после проверки размера, читается не дальше `limit` и даёт ту же ошибку.
+/// Читает целиком обычный файл `path` не больше `limit` байт, проверив его через `regular`. Файл,
+/// который вырос после проверки, читается не дальше `limit` и даёт ту же ошибку.
 pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     regular(path, limit)?;
     let mut bytes = Vec::new();
@@ -107,31 +108,31 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Строки `input` без перевода строки, каждая не длиннее `limit` байт: остаток длинной строки
-/// пропускается, а сама она приходит с `true`. Ошибка чтения - конец строк.
+/// Строки `input` без перевода строки, каждая не длиннее `limit` байт. Остаток длинной строки
+/// пропускается, а сама она возвращается с `true`. После ошибки чтения строки кончаются.
 pub fn lines(mut input: impl BufRead, limit: u64) -> impl Iterator<Item = (Vec<u8>, bool)> {
     std::iter::from_fn(move || {
         let mut line = Vec::new();
-        let read = (&mut input).take(limit + 1).read_until(b'\n', &mut line);
-        if read.ok()? == 0 {
+        let read_result = (&mut input).take(limit + 1).read_until(b'\n', &mut line);
+        if read_result.ok()? == 0 {
             return None;
         }
         if line.last() == Some(&b'\n') {
             line.pop();
             return Some((line, false));
         }
-        let cut = line.len() as u64 > limit;
-        if cut {
+        let is_cut = line.len() as u64 > limit;
+        if is_cut {
             line.truncate(limit as usize);
             input.skip_until(b'\n').ok()?;
         }
 
-        Some((line, cut))
+        Some((line, is_cut))
     })
 }
 
-/// Текст обычного файла `path` не больше `MAX_FILE_SIZE` в кодировке, найденной по его байтам; не
-/// похожий на текст - с заменой битых символов.
+/// Текст обычного файла `path` не больше `MAX_FILE_SIZE` в кодировке, определённой по байтам. Если
+/// байты не похожи на текст, неверные символы заменяются.
 pub fn read_text(path: &Path) -> io::Result<String> {
     let bytes = read_regular(path, MAX_FILE_SIZE)?;
 
@@ -141,20 +142,20 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     })
 }
 
-/// Создаёт файл `path`, доступный только владельцу; занятое имя - отказ: чужой
-/// файл не затирается.
+/// Создаёт файл `path`, доступный только владельцу. Если имя занято, возвращает ошибку, чтобы не
+/// затереть чужой файл.
 pub fn create_private(path: &Path) -> io::Result<fs::File> {
     crate::platform::owner_only(fs::File::options().write(true).create_new(true)).open(path)
 }
 
-/// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
+/// Временный каталог теста: создаётся пустым и удаляется вместе со значением `TempDir`.
 #[cfg(feature = "tests")]
 pub struct TempDir(PathBuf);
 
 #[cfg(feature = "tests")]
 impl TempDir {
-    /// Пустой каталог `pepe-<name>-<процесс>-<номер>`: номер свой у каждого вызова, тесты идут
-    /// параллельно; номер одной длины - пути каталогов одного имени одной длины.
+    /// Пустой каталог `pepe-<name>-<процесс>-<номер>`. Номер свой у каждого вызова, потому что
+    /// тесты идут параллельно, и всегда одной длины, чтобы не менялась длина путей.
     pub fn new(name: &str) -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -196,23 +197,24 @@ impl Drop for TempDir {
     }
 }
 
-/// Повторяет тест `name` в новом процессе, который запускает оболочка началом команды `before` (сигналы, пределы);
-/// `true` - это и есть новый процесс. Отказ теста в нём - отказ теста.
+/// Запускает тест `name` ещё раз в новом процессе, перед которым оболочка выполняет `shell_prefix`
+/// (сигналы, пределы), и требует, чтобы он прошёл. `true` - код уже выполняется в этом новом
+/// процессе.
 #[cfg(test)]
-pub fn rerun_after(before: &str, name: &str) -> bool {
+pub fn is_rerun(shell_prefix: &str, name: &str) -> bool {
     const RERUN: &str = "PEPE_TEST_RERUN";
     if std::env::var_os(RERUN).is_some() {
         return true;
     }
-    let done = std::process::Command::new("sh")
-        .args(["-c", &format!("{before} \"$0\" --exact \"$1\"")])
+    let output = std::process::Command::new("sh")
+        .args(["-c", &format!("{shell_prefix} \"$0\" --exact \"$1\"")])
         .arg(std::env::current_exe().unwrap())
         .arg(name)
         .env(RERUN, "1")
         .output()
         .unwrap();
-    let said = String::from_utf8_lossy(&done.stdout);
-    assert!(said.contains("1 passed"), "{said}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("1 passed"), "{stdout}");
 
     false
 }
@@ -259,16 +261,16 @@ mod tests {
         let error = read_regular(&dir, MAX_FILE_SIZE).unwrap_err().to_string();
         assert_eq!(error, "не обычный файл");
         assert!(read_regular(Path::new("/dev/zero"), MAX_FILE_SIZE).is_err());
-        // Размер 0 в сведениях о файле, а текст есть: читается не дальше предела.
+        // Система сообщает размер 0, хотя текст в файле есть: читается не дальше предела.
         assert!(read_regular(Path::new("/proc/self/status"), 10).is_err());
     }
 
     #[test]
     fn long_lines_are_cut_and_the_rest_skipped() {
         let input = b"short\n0123456789abc\n01234567\nlast";
-        let read: Vec<_> = lines(&input[..], 8).collect();
+        let result: Vec<_> = lines(&input[..], 8).collect();
         assert_eq!(
-            read,
+            result,
             [
                 (b"short".to_vec(), false),
                 (b"01234567".to_vec(), true),

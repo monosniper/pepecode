@@ -1,4 +1,4 @@
-//! Файлы: запись, перенос и копирование, шаги отмены, создание, имена.
+//! Работа с файлами на диске: запись, перенос и копирование, отмена, создание, корзина.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -10,15 +10,13 @@ pub mod file_moves;
 pub mod file_ops;
 pub mod file_undo;
 
-/// Корзина.
 pub trait Trash {
-    /// Убирает `path`; метка - для `back`, если корзина её даёт.
+    /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.
     fn trash(&self, path: &Path) -> Result<Option<OsString>, String>;
     /// Возвращает убранное с меткой `id` на прежнее место.
     fn restore(&self, id: &OsStr) -> Result<(), String>;
 }
 
-/// Корзина системы.
 #[derive(Debug)]
 pub struct SystemTrash;
 

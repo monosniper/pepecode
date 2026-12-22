@@ -1,7 +1,7 @@
-//! Реестр языковых серверов: язык -> сервер -> команда запуска -> способ установки. Встроенные
-//! записи (`builtin`) - значения по умолчанию; настройки `server.<модуль>` переопределяют
-//! запись языка или дают сервер языку без него. Запуск, установка (`install`) и проверка
-//! окружения знают о сервере только данные его записи.
+//! Реестр языковых серверов: какой сервер обслуживает язык, как его запустить и как поставить.
+//! Встроенные записи (`builtin`) действуют по умолчанию, а настройки `server.<модуль>`
+//! переопределяют запись языка или дают сервер языку, у которого его нет. Запуск, установка
+//! (`install`) и проверка окружения знают о сервере только то, что есть в записи.
 
 mod install;
 
@@ -23,18 +23,19 @@ use crate::text::{self, Phrase, t};
 /// Как ставится сервер.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Install {
-    /// Не ставится: программа команды ищется в PATH или по пути.
+    /// Ничего не ставить: программа команды ищется в PATH или по пути.
     Nothing,
-    /// Архив `.tar.gz` готовой сборки под эту систему распаковывается в каталог сервера
-    /// `<имя>/<версия>` после проверки SHA-256.
+    /// Скачать архив `.tar.gz` с готовой сборкой под эту систему, проверить SHA-256 и распаковать в
+    /// каталог сервера `<имя>/<версия>`.
     Download { version: String, builds: Vec<Build> },
-    /// Пакеты npm в каталог сервера `<имя>/<версии>` (`npm install --prefix`).
+    /// Поставить пакеты npm в каталог сервера `<имя>/<версии>` (`npm install --prefix`).
     Npm(Vec<VersionedPackage>),
-    /// Крейт в каталог сервера `<имя>/<версия>` (`cargo install --root`).
+    /// Собрать крейт в каталог сервера `<имя>/<версия>` (`cargo install --root`).
     Cargo(VersionedPackage),
-    /// Компонент rustup; своей версии у него нет - она та же, что у набора инструментов Rust.
+    /// Добавить компонент rustup. Своей версии у него нет: она та же, что у набора инструментов
+    /// Rust.
     Rustup(String),
-    /// Системный пакет: ставится из окошка "не хватает программы". Его версию выбирает
+    /// Системный пакет, который ставится из окошка "не хватает программы". Версию выбирает
     /// дистрибутив.
     Package(String),
 }
@@ -54,7 +55,7 @@ impl VersionedPackage {
         }
     }
 
-    /// Разбирает `имя@версия`; диапазон (`^1`), метка (`latest`) и неполная версия - не версия.
+    /// Разбирает `имя@версия`. Диапазон (`^1`), метка (`latest`) и неполная версия не принимаются.
     fn parse(text: &str) -> Option<Self> {
         let (name, version) = text.rsplit_once('@')?;
 
@@ -68,12 +69,13 @@ impl fmt::Display for VersionedPackage {
     }
 }
 
-/// Три числа через точку, за ними может идти метка выпуска или сборки: `1.2.3`, `1.2.3-rc.1`.
+/// Состоит ли версия из трёх чисел через точку, за которыми может стоять метка выпуска или сборки:
+/// `1.2.3`, `1.2.3-rc.1`.
 fn is_exact_version(version: &str) -> bool {
     let end = version.find(['-', '+']).unwrap_or(version.len());
     let (numbers, label) = version.split_at(end);
     let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let is_label_char = |sign: char| sign.is_ascii_alphanumeric() || ".-+".contains(sign);
+    let is_label_char = |char: char| char.is_ascii_alphanumeric() || ".-+".contains(char);
 
     numbers.split('.').count() == 3
         && numbers.split('.').all(is_number)
@@ -96,16 +98,16 @@ pub struct ServerEntry {
     pub name: String,
     /// Номера модулей языков (`Language::MODULES`).
     pub modules: Vec<usize>,
-    /// Программа и аргументы через пробел; `{dir}` - каталог сервера в каталоге серверов,
-    /// программа `{dir}/<путь>` берётся из PATH по имени файла, если она там есть.
+    /// Программа и аргументы через пробел. `{dir}` означает каталог сервера в каталоге серверов.
+    /// Программа вида `{dir}/<путь>` берётся из PATH по имени файла, если она там есть.
     pub command: String,
     pub install: Install,
-    /// Настройки `initialize` для чужого кода в окне просмотра.
+    /// Настройки `initialize` для окна просмотра, где открыт чужой код.
     pub review: Option<Value>,
 }
 
-/// Своя запись языка из настроек; пустое поле - как во встроенной. Своя команда без своей
-/// установки ничего не ставит.
+/// Запись языка из настроек; пустое поле берётся из встроенной записи. Если задана команда, но не
+/// способ установки, ничего не ставится.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ServerOverride {
     pub command: String,
@@ -113,7 +115,6 @@ pub struct ServerOverride {
     pub name: String,
 }
 
-/// Встроенные записи.
 fn builtin() -> Vec<ServerEntry> {
     let modules = |names: &[&str]| names.iter().filter_map(|name| module(name)).collect();
 
@@ -137,7 +138,7 @@ fn builtin() -> Vec<ServerEntry> {
             modules: modules(&["javascript", "typescript"]),
             command: "node {dir}/node_modules/typescript-language-server/lib/cli.mjs --stdio"
                 .into(),
-            // Серверу нужен `tsserver.js`: в typescript 7 его нет.
+            // Серверу нужен `tsserver.js`, а в typescript 7 его уже нет.
             install: Install::Npm(vec![
                 VersionedPackage::new("typescript-language-server", "6.1.0"),
                 VersionedPackage::new("typescript", "6.0.3"),
@@ -149,7 +150,7 @@ fn builtin() -> Vec<ServerEntry> {
             modules: modules(&["rust"]),
             command: "rust-analyzer".into(),
             install: Install::Rustup("rust-analyzer".into()),
-            // Чужой код: без сценариев сборки и процедурных макросов.
+            // В чужом коде нельзя запускать сценарии сборки и процедурные макросы.
             review: Some(json!({
                 "cargo": {"buildScripts": {"enable": false}},
                 "procMacro": {"enable": false},
@@ -161,20 +162,23 @@ fn builtin() -> Vec<ServerEntry> {
 
 /// Номер модуля языка по имени.
 pub fn module(name: &str) -> Option<usize> {
-    Language::MODULES.iter().position(|known| *known == name)
+    Language::MODULES
+        .iter()
+        .position(|candidate| *candidate == name)
 }
 
-/// Запись сервера модуля `module` с настройками `custom`; `None` - у языка сервера нет.
-pub fn entry(module: usize, custom: &[ServerOverride]) -> Option<ServerEntry> {
-    let own = &custom[module];
+/// Запись сервера для модуля языка `module` с учётом настроек `overrides`; `None` - у языка сервера
+/// нет.
+pub fn entry(module: usize, overrides: &[ServerOverride]) -> Option<ServerEntry> {
+    let server_override = &overrides[module];
     let builtin = builtin()
         .into_iter()
         .find(|entry| entry.modules.contains(&module));
-    if *own == ServerOverride::default() {
+    if *server_override == ServerOverride::default() {
         return builtin.map(|mut entry| {
             entry
                 .modules
-                .retain(|&other| custom[other] == ServerOverride::default());
+                .retain(|&other| overrides[other] == ServerOverride::default());
             entry
         });
     }
@@ -186,44 +190,43 @@ pub fn entry(module: usize, custom: &[ServerOverride]) -> Option<ServerEntry> {
         review: None,
     });
     entry.modules = vec![module];
-    if !own.command.is_empty() {
-        entry.command = own.command.clone();
+    if !server_override.command.is_empty() {
+        entry.command = server_override.command.clone();
         entry.install = Install::Nothing;
     }
-    if let Some(install) = &own.install {
+    if let Some(install) = &server_override.install {
         entry.install = install.clone();
     }
-    if !own.name.is_empty() {
-        entry.name = own.name.clone();
+    if !server_override.name.is_empty() {
+        entry.name = server_override.name.clone();
     }
 
     Some(entry).filter(|entry| !entry.command.trim().is_empty())
 }
 
 /// Записи серверов всех языков, каждая один раз.
-pub fn entries(custom: &[ServerOverride]) -> Vec<ServerEntry> {
-    let mut all: Vec<ServerEntry> = Vec::new();
+pub fn entries(overrides: &[ServerOverride]) -> Vec<ServerEntry> {
+    let mut entries: Vec<ServerEntry> = Vec::new();
     for module in 0..Language::MODULES.len() {
-        if let Some(entry) = entry(module, custom).filter(|entry| !all.contains(entry)) {
-            all.push(entry);
+        if let Some(entry) = entry(module, overrides).filter(|entry| !entries.contains(entry)) {
+            entries.push(entry);
         }
     }
 
-    all
+    entries
 }
 
-/// Есть ли у модуля `module` языковой сервер; у остальных - только подсветка.
-pub fn has_server(module: usize, custom: &[ServerOverride]) -> bool {
-    entry(module, custom).is_some()
+/// Есть ли у модуля `module` языковой сервер. Для остальных языков доступна только подсветка.
+pub fn has_server(module: usize, overrides: &[ServerOverride]) -> bool {
+    entry(module, overrides).is_some()
 }
 
-/// Имя на всё время работы: имена серверов и пакетов из настроек живут до выхода, одно имя
-/// хранится один раз.
+/// Копия `name`, живущая до выхода из редактора. Каждое имя хранится один раз.
 pub fn interned(name: &str) -> &'static str {
     static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(known) = names.iter().find(|known| **known == name) {
-        return known;
+    if let Some(existing) = names.iter().find(|existing| **existing == name) {
+        return existing;
     }
     let name: &'static str = Box::leak(name.into());
     names.push(name);
@@ -237,7 +240,7 @@ impl Install {
     /// `package <пакет>`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let words: Vec<&str> = text.split_whitespace().collect();
-        let own = |word: &&str| (*word).to_owned();
+        let to_string = |word: &&str| (*word).to_owned();
         let versioned = |word: &&str| {
             VersionedPackage::parse(word)
                 .ok_or_else(|| Phrase::ServerPackageNeedsVersion(word).to_string())
@@ -245,19 +248,19 @@ impl Install {
 
         Ok(match words.as_slice() {
             ["download", url, sha256, version] => Self::Download {
-                version: own(version),
+                version: to_string(version),
                 builds: vec![Build {
                     system: crate::platform::SYSTEM.unwrap_or_default().into(),
-                    url: own(url),
-                    sha256: own(sha256),
+                    url: to_string(url),
+                    sha256: to_string(sha256),
                 }],
             },
             ["npm", packages @ ..] if !packages.is_empty() => {
                 Self::Npm(packages.iter().map(versioned).collect::<Result<_, _>>()?)
             }
             ["cargo", name] => Self::Cargo(versioned(name)?),
-            ["rustup", name] => Self::Rustup(own(name)),
-            ["package", name] => Self::Package(own(name)),
+            ["rustup", name] => Self::Rustup(to_string(name)),
+            ["package", name] => Self::Package(to_string(name)),
             _ => return Err(Phrase::BadServerInstall(&text).to_string()),
         })
     }
@@ -275,7 +278,7 @@ impl Install {
 }
 
 impl ServerEntry {
-    /// Каталог сервера в каталоге серверов `servers`; смена версии меняет каталог.
+    /// Каталог сервера внутри каталога серверов `servers`. У каждой версии он свой.
     pub fn dir(&self, servers: &Path) -> PathBuf {
         let dir = servers.join(&self.name);
 
@@ -300,55 +303,57 @@ impl ServerEntry {
         titles.join(", ")
     }
 
-    /// Готовая команда запуска, если программа и файлы каталога сервера `dir` на месте:
-    /// `style` ищет программу по имени, `has` - есть ли файл. Иначе - чего нет.
+    /// Готовая команда запуска, если программа и файлы в каталоге сервера `dir` на месте; иначе
+    /// ошибка называет недостающее. `find_program` ищет программу по имени, `file_exists` проверяет
+    /// наличие файла.
     pub fn located(
         &self,
         dir: &Path,
         home: &Path,
-        style: &dyn Fn(&str) -> Option<PathBuf>,
-        has: &dyn Fn(&Path) -> bool,
+        find_program: &dyn Fn(&str) -> Option<PathBuf>,
+        file_exists: &dyn Fn(&Path) -> bool,
     ) -> Result<Program, String> {
         let text = crate::infra::dirs::expand_home(&self.command, home);
         let mut words = text.split_whitespace();
-        let first = words.next().ok_or(t(text::UiText::EmptyServerCommand))?;
-        let program = match first.strip_prefix("{dir}/") {
-            Some(inside) => {
-                let name = Path::new(inside).file_name().and_then(|name| name.to_str());
-                let placed = PathBuf::from(expand_dir(first, dir));
-                name.and_then(style)
-                    .or(Some(placed).filter(|path| has(path)))
+        let program_word = words.next().ok_or(t(text::UiText::EmptyServerCommand))?;
+        let program = match program_word.strip_prefix("{dir}/") {
+            Some(relative_path) => {
+                let name = Path::new(relative_path)
+                    .file_name()
+                    .and_then(|name| name.to_str());
+                let path = PathBuf::from(expand_dir(program_word, dir));
+                name.and_then(find_program)
+                    .or(Some(path).filter(|path| file_exists(path)))
             }
-            None if first.contains('/') => {
-                Some(PathBuf::from(first)).filter(|path| path.is_relative() || has(path))
-            }
-            None => style(first),
+            None if program_word.contains('/') => Some(PathBuf::from(program_word))
+                .filter(|path| path.is_relative() || file_exists(path)),
+            None => find_program(program_word),
         };
-        let program = program.ok_or_else(|| Phrase::NoProgram(&first).to_string())?;
+        let program = program.ok_or_else(|| Phrase::NoProgram(&program_word).to_string())?;
         let mut command = vec![program.into_os_string()];
         for word in words {
-            let placed = expand_dir(word, dir);
-            if word.contains("{dir}") && !has(Path::new(&placed)) {
-                return Err(Phrase::NoProgram(&Path::new(&placed).display()).to_string());
+            let path = expand_dir(word, dir);
+            if word.contains("{dir}") && !file_exists(Path::new(&path)) {
+                return Err(Phrase::NoProgram(&Path::new(&path).display()).to_string());
             }
-            command.push(placed);
+            command.push(path);
         }
 
         Ok(command)
     }
 }
 
-/// Слово команды с каталогом сервера вместо `{dir}`.
+/// Подставляет в слово команды каталог сервера вместо `{dir}`.
 fn expand_dir(word: &str, dir: &Path) -> OsString {
-    let mut placed = OsString::new();
+    let mut expanded = OsString::new();
     for (index, part) in word.split("{dir}").enumerate() {
         if index > 0 {
-            placed.push(dir);
+            expanded.push(dir);
         }
-        placed.push(part);
+        expanded.push(part);
     }
 
-    placed
+    expanded
 }
 
 #[cfg(test)]
@@ -377,23 +382,23 @@ mod tests {
         let mut custom = custom();
         let javascript = module("javascript").unwrap();
         custom[javascript].command = "deno lsp".into();
-        let own = entry(javascript, &custom).unwrap();
+        let deno = entry(javascript, &custom).unwrap();
         assert_eq!(
-            (own.command.as_str(), &own.install),
+            (deno.command.as_str(), &deno.install),
             ("deno lsp", &Install::Nothing)
         );
-        assert_eq!(own.modules, [javascript]);
-        // TypeScript остаётся со встроенным сервером, без JavaScript.
+        assert_eq!(deno.modules, [javascript]);
+        // TypeScript остаётся со встроенным сервером, но в его записи уже нет JavaScript.
         let typescript = entry(module("typescript").unwrap(), &custom).unwrap();
         assert_eq!(typescript.modules, [module("typescript").unwrap()]);
         assert_eq!(entries(&custom).len(), 4);
 
         let rust = module("rust").unwrap();
-        let own_crate = Install::Cargo(VersionedPackage::new("ra", "0.3.1"));
-        custom[rust].install = Some(own_crate.clone());
+        let cargo_install = Install::Cargo(VersionedPackage::new("ra", "0.3.1"));
+        custom[rust].install = Some(cargo_install.clone());
         let rust = entry(rust, &custom).unwrap();
         assert_eq!(rust.command, "rust-analyzer");
-        assert_eq!(rust.install, own_crate);
+        assert_eq!(rust.install, cargo_install);
         assert!(rust.review.is_some());
 
         let python = module("python").unwrap();
@@ -405,7 +410,7 @@ mod tests {
         let python = entry(python, &custom).unwrap();
         assert_eq!(python.install, Install::Package("python3-pylsp".into()));
         assert_eq!(python.name, "pylsp");
-        // Установка без команды языку без встроенного сервера его не даёт.
+        // Одна установка без команды не даёт сервер языку, у которого нет встроенного.
         let go = module("go").unwrap();
         custom[go].install = Some(Install::Npm(vec![VersionedPackage::new("x", "1.0.0")]));
         assert_eq!(entry(go, &custom), None);
@@ -498,37 +503,46 @@ mod tests {
             install: Install::Nothing,
             review: None,
         };
-        let nowhere = |_: &str| None;
-        let path = |name: &str| Some(PathBuf::from("/bin").join(name));
-        let all = |_: &Path| true;
-        let none = |_: &Path| false;
+        let find_nothing = |_: &str| None;
+        let find_in_bin = |name: &str| Some(PathBuf::from("/bin").join(name));
+        let all_exist = |_: &Path| true;
+        let none_exist = |_: &Path| false;
         let words = |command: Program| -> Vec<String> {
             command
                 .iter()
                 .map(|word| word.to_string_lossy().into())
                 .collect()
         };
-        let placed = entry("{dir}/bin/x --stdio").located(dir, home, &nowhere, &all);
-        assert_eq!(words(placed.unwrap()), ["/d/s/x/bin/x", "--stdio"]);
-        let listed = entry("{dir}/bin/x").located(dir, home, &path, &none);
-        assert_eq!(words(listed.unwrap()), ["/bin/x"]);
+        let in_server_dir =
+            entry("{dir}/bin/x --stdio").located(dir, home, &find_nothing, &all_exist);
+        assert_eq!(words(in_server_dir.unwrap()), ["/d/s/x/bin/x", "--stdio"]);
+        let in_path = entry("{dir}/bin/x").located(dir, home, &find_in_bin, &none_exist);
+        assert_eq!(words(in_path.unwrap()), ["/bin/x"]);
         assert!(
             entry("{dir}/x")
-                .located(dir, home, &nowhere, &none)
+                .located(dir, home, &find_nothing, &none_exist)
                 .is_err()
         );
-        let script = entry("node {dir}/cli.js ~/conf").located(dir, home, &path, &all);
+        let script = entry("node {dir}/cli.js ~/conf").located(dir, home, &find_in_bin, &all_exist);
         assert_eq!(
             words(script.unwrap()),
             ["/bin/node", "/d/s/x/cli.js", "/h/conf"]
         );
         assert!(
             entry("node {dir}/cli.js")
-                .located(dir, home, &path, &none)
+                .located(dir, home, &find_in_bin, &none_exist)
                 .is_err()
         );
-        assert!(entry("node").located(dir, home, &nowhere, &all).is_err());
-        assert!(entry(" ").located(dir, home, &path, &all).is_err());
+        assert!(
+            entry("node")
+                .located(dir, home, &find_nothing, &all_exist)
+                .is_err()
+        );
+        assert!(
+            entry(" ")
+                .located(dir, home, &find_in_bin, &all_exist)
+                .is_err()
+        );
     }
 
     #[test]

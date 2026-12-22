@@ -1,5 +1,5 @@
-//! Граница паник: запись паники в журнал, перехват паники обработчика события и фонового
-//! потока. `catch_unwind` и запуск потоков - только здесь.
+//! Перехват паник: записывает панику в журнал и не даёт ей завершить редактор. Только здесь
+//! вызываются `catch_unwind` и запускаются потоки.
 
 use std::{
     backtrace::Backtrace,
@@ -13,14 +13,14 @@ use crate::text::{UiText, t};
 
 /// Сообщение в строке статуса о перехваченной панике; щелчок по нему открывает журнал.
 pub const NOTICE: &str = t(UiText::InternalError);
-/// Имя потока журнала: его паника не ждёт записи журнала.
+/// Имя потока журнала. При панике в нём самом нельзя ждать записи журнала.
 pub const LOG_THREAD: &str = "журнал";
-/// Куда фоновый поток сообщает о своей панике: имя потока.
+/// Куда фоновый поток отправляет своё имя, если запаниковал.
 static REPORT: OnceLock<Proxy<String>> = OnceLock::new();
 
-/// Ставит обработчик паники: сообщение, место, стек, версия и поток - в журнал.
+/// Ставит обработчик паники, который пишет в журнал сообщение, место, стек, версию и поток.
 pub fn install() {
-    let default = panic::take_hook();
+    let default_hook = panic::take_hook();
     panic::set_hook(Box::new(move |panic| {
         let thread = thread::current();
         log!(
@@ -32,23 +32,23 @@ pub fn install() {
         if thread.name() != Some(LOG_THREAD) {
             crate::infra::log::flush();
         }
-        default(panic);
+        default_hook(panic);
     }));
 }
 
-/// Делает `work`; `None` - она запаниковала.
+/// Выполняет `work`; `None` - она запаниковала.
 pub fn catch<R>(work: impl FnOnce() -> R) -> Option<R> {
     panic::catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
-/// Разборщик чужих данных `work`: паника на кривом файле - ошибка `failure`, а поток,
-/// открывающий файл, доходит до конца.
+/// Выполняет разбор чужих данных `work`. Паника на испорченном файле становится ошибкой `failure`,
+/// и поток, который открывает файл, продолжает работу.
 pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     catch(work).unwrap_or_else(|| Err(failure.to_owned()))
 }
 
-/// Запускает поток приложения `name`. Паника потока уходит в журнал и в интерфейс, затем
-/// поток завершается ею же: `join` получает `Err`, как без помощника.
+/// Запускает поток приложения `name`. О панике в нём узнают журнал и интерфейс, после чего поток
+/// завершается с ней же: `join` возвращает `Err`, как у обычного потока.
 pub fn spawn<T: Send + 'static>(
     name: &str,
     work: impl FnOnce() -> T + Send + 'static,
@@ -56,13 +56,13 @@ pub fn spawn<T: Send + 'static>(
     let builder = thread::Builder::new().name(name.to_owned());
     #[cfg(feature = "tests")]
     if dry::skips(name) {
-        // `join` такого потока - `Err`, как у запаниковавшего.
+        // `join` этого потока вернёт `Err`, как у запаниковавшего.
         let skipped = builder.spawn(|| panic::resume_unwind(Box::new(())));
         return skipped.expect("поток не запущен");
     }
     let name = name.to_owned();
     let thread = builder.spawn(move || match panic::catch_unwind(AssertUnwindSafe(work)) {
-        Ok(done) => done,
+        Ok(result) => result,
         Err(panic) => {
             report_thread_panic(&name);
             panic::resume_unwind(panic)
@@ -72,8 +72,8 @@ pub fn spawn<T: Send + 'static>(
     thread.expect("поток не запущен")
 }
 
-/// Тесты без фоновой работы: потоки, запущенные из этого потока теста, не работают, их имена
-/// копятся по порядку запуска.
+/// Режим тестов без фоновой работы: потоки, запущенные из этого потока теста, ничего не делают, а
+/// их имена копятся по порядку запуска.
 #[cfg(feature = "tests")]
 pub mod dry {
     use std::cell::RefCell;
@@ -104,14 +104,14 @@ mod tests {
     fn caught_panic_is_none_and_parser_panic_is_an_error() {
         assert_eq!(catch(|| 1), Some(1));
         assert_eq!(catch(|| panic!("x")), None::<()>);
-        let failed: Result<(), String> = guarded("упал", || panic!("x"));
-        assert_eq!(failed, Err("упал".into()));
+        let result: Result<(), String> = guarded("упал", || panic!("x"));
+        assert_eq!(result, Err("упал".into()));
     }
 
     #[test]
     fn fallen_thread_ends_with_its_panic() {
-        let fallen = spawn("тест", || panic!("упал"));
-        assert!(fallen.join().is_err());
+        let thread = spawn("тест", || panic!("упал"));
+        assert!(thread.join().is_err());
         assert_eq!(spawn("тест", || 7).join().unwrap(), 7);
     }
 }

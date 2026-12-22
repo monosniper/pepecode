@@ -1,6 +1,6 @@
-//! Раскладка: умолчания и переопределения пользователя, поиск действия по сочетанию,
-//! столкновения и перекрытия, запись сочетаний в файл настроек; нажатие окна (`key_press`); вкладка
-//! "Клавиши" экрана настроек (`keys_page`, её вид - `keys_page_view`).
+//! Раскладка клавиш: сочетания по умолчанию и переопределения пользователя (`defaults`), действия с
+//! текстом и жесты мыши (`edit`), нажатие из окна (`key_press`), вкладка "Клавиши" экрана настроек
+//! (`keys_page`, её вид - `keys_page_view`).
 
 mod defaults;
 mod edit;
@@ -73,7 +73,7 @@ mod tests {
             keymap.find(ctrl(b'D'), &editor),
             Some(KeyAction::EditDuplicate)
         );
-        // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует, Shift+Enter - новая строка.
+        // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует строку, Shift+Enter начинает новую.
         let shifted = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D'));
         assert_eq!(
             keymap.find(shifted, &editor),
@@ -86,11 +86,12 @@ mod tests {
         // Точное совпадение важнее: Ctrl+Shift+Z - повтор, а не отмена.
         let redo = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'Z'));
         assert_eq!(keymap.find(redo, &editor), Some(KeyAction::EditRedo));
-        // Из нестрогих - с наибольшим числом совпавших: Ctrl+Alt+Shift+Z - повтор.
+        // Из нестрогих совпадений выбирается то, где совпало больше модификаторов:
+        // Ctrl+Alt+Shift+Z - это повтор.
         let all = Shortcut::new(Mods(7), Letter(b'Z'));
         assert_eq!(keymap.find(all, &editor), Some(KeyAction::EditRedo));
         assert_eq!(keymap.find(ctrl(b'Q'), &editor), None);
-        // Ближний контекст важнее: ↑ при подсказке параметров - перегрузка.
+        // Ближний контекст важнее: ↑ при открытой подсказке параметров выбирает перегрузку.
         let up = Shortcut::new(Mods::NONE, Up);
         let signature = [Context::Signature, Context::Editor, Context::Global];
         assert_eq!(keymap.find(up, &signature), Some(KeyAction::SignaturePrev));

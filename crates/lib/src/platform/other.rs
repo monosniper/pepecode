@@ -1,5 +1,5 @@
-//! Системы, кроме Linux: зависимое от системы не поддерживается, каждая функция отвечает
-//! ошибкой.
+//! Реализация для систем, кроме Linux: зависимые от системы функции не поддерживаются и возвращают
+//! ошибку или пустое значение.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -20,7 +20,8 @@ fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED)
 }
 
-/// Система для выбора готовой сборки языкового сервера: на этой системе сборок нет.
+/// Имя системы, по которому выбирается готовая сборка языкового сервера; для этой системы сборок
+/// нет.
 pub const SYSTEM: Option<&str> = None;
 
 /// Слежка за каталогами.
@@ -65,7 +66,7 @@ pub fn data() -> Option<PathBuf> {
     None
 }
 
-/// Приоритет не понижается: команда как есть.
+/// Возвращает команду без изменений: понижать приоритет здесь нечем.
 pub fn low_priority(command: &[impl AsRef<OsStr>]) -> Vec<OsString> {
     command
         .iter()
@@ -100,7 +101,7 @@ pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
 }
 
 pub fn is_read_only(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|file| file.permissions().readonly())
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly())
 }
 
 pub fn create_private_dir(_: &Path) -> io::Result<()> {
@@ -120,7 +121,7 @@ pub fn bytes(path: &OsStr) -> &[u8] {
     path.as_encoded_bytes()
 }
 
-/// Путь из байтов UTF-8; другие байты дают пустой путь.
+/// Путь из байтов UTF-8; из других байтов получается пустой путь.
 pub fn os_str(bytes: &[u8]) -> &OsStr {
     OsStr::new(std::str::from_utf8(bytes).unwrap_or_default())
 }

@@ -1,4 +1,5 @@
-//! Файл настроек `~/.config/pepe/settings.conf`: путь, значения по умолчанию и разбор.
+//! Файл настроек `~/.config/pepe/settings.conf`: где он лежит, значения по умолчанию, разбор и
+//! изменение строк.
 
 use std::{
     io,
@@ -12,7 +13,8 @@ use crate::lsp::registry::{Install, ServerOverride};
 use crate::text::{Phrase, UiText, t};
 use crate::{lang::syntax::Language, theme::Theme};
 
-/// Пределы размера шрифта интерфейса и кода: в файле, на экране настроек и у Ctrl+колеса.
+/// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
+/// Ctrl+колесе.
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
@@ -32,10 +34,10 @@ pub struct Settings {
     pub code_size: Option<f32>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
-    /// Свои записи языковых серверов по тем же номерам; пустая - встроенная.
+    /// Записи языковых серверов из настроек по тем же номерам; вместо пустой действует встроенная.
     pub servers: [ServerOverride; Language::MODULES.len()],
-    /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
-    /// Пустая строка - узел не задан.
+    /// Узел GitLab. Токен `GITLAB_TOKEN` отчёт о подключениях отправляет только ему. Пустая
+    /// строка - узел не задан.
     pub gitlab: String,
     /// Команда запуска Claude Code для чатов.
     pub claude: String,
@@ -44,14 +46,14 @@ pub struct Settings {
     pub whole_project: bool,
     /// Строки вкладок переносятся по ширине панели, пока у вкладки перенос не переключили.
     pub wrap: bool,
-    /// Подсказки в коде от языкового сервера: имена параметров у аргументов.
+    /// Показывать в коде подсказки языкового сервера: имена параметров у аргументов.
     pub inlays: bool,
-    /// Папки с изменёнными, добавленными или не отслеживаемыми файлами внутри - цветом
-    /// изменённого.
+    /// Папки, внутри которых есть изменённые, добавленные или не отслеживаемые файлы, показываются
+    /// цветом изменённого файла.
     pub changed_folders: bool,
-    /// Раскладка с переопределениями `key.*`.
+    /// Раскладка, в которой учтены переопределения `key.*`.
     pub keymap: keymap::Bindings,
-    /// Ошибки строк `key.*` о действиях: действие и текст ошибки с номером строки.
+    /// Ошибки в строках `key.*`: действие и текст ошибки с номером строки.
     pub key_problems: Vec<(pepe_ui::keys::KeyAction, String)>,
 }
 
@@ -60,7 +62,8 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Check {
     pub name: String,
-    /// Команда; `{files}` заменяется путями файлов, без него пути дописываются в конец.
+    /// Команда. Вместо `{files}` подставляются пути файлов, а если его нет, они дописываются в
+    /// конец.
     pub command: String,
     /// Расширения проверяемых файлов без точки; пусто - любые.
     pub extensions: Vec<String>,
@@ -73,7 +76,7 @@ impl Settings {
         self.code_size.unwrap_or((self.zoom * FONT_SIZE).round())
     }
 
-    /// Размер кода к размеру шрифта интерфейса.
+    /// Во сколько раз шрифт кода крупнее шрифта интерфейса.
     pub fn code_zoom(&self) -> f32 {
         self.code_size() / (self.zoom * FONT_SIZE)
     }
@@ -102,27 +105,27 @@ impl Default for Settings {
     }
 }
 
-/// Размер кода после шага `step` от `now`: целые пункты в пределах `FONT_SIZES`.
-pub fn code_size(now: f32, step: i32) -> f32 {
-    (now.round() + step as f32).clamp(*FONT_SIZES.start(), *FONT_SIZES.end())
+/// Размер шрифта кода `size` после шага `step`: целое число в пределах `FONT_SIZES`.
+pub fn code_size(size: f32, step: i32) -> f32 {
+    (size.round() + step as f32).clamp(*FONT_SIZES.start(), *FONT_SIZES.end())
 }
 
 pub fn path() -> Option<PathBuf> {
     Some(crate::platform::config()?.join("settings.conf"))
 }
 
-/// Читает файл настроек `path`. Файла нет - настройки исходные; файл не читается или он не в UTF-8 -
-/// исходные и строка о причине во втором элементе ответа.
+/// Читает файл настроек `path`. Если файла нет, возвращает настройки по умолчанию. Если файл не
+/// читается или он не в UTF-8, возвращает их же и строку с причиной.
 pub fn load(path: Option<&Path>) -> (Settings, Vec<String>) {
-    let read = path.map(|path| {
+    let file_bytes = path.map(|path| {
         crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE)
     });
-    let read = match read.unwrap_or(Ok(Vec::new())) {
+    let file_text = match file_bytes.unwrap_or(Ok(Vec::new())) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        read => (read.map_err(|error| error.to_string()))
+        file_bytes => (file_bytes.map_err(|error| error.to_string()))
             .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
     };
-    match read {
+    match file_text {
         Ok(text) => parse(&text),
         Err(error) => (
             Settings::default(),
@@ -137,7 +140,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     let mut settings = Settings::default();
     let mut colors = Vec::new();
     let mut problems = Vec::new();
-    // Метка порядка байтов в начале файла - не часть первого ключа.
+    // Метка порядка байтов в начале файла не должна попасть в первый ключ.
     for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -148,7 +151,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             continue;
         };
         let (key, value) = (key.trim(), strip_comment(value.trim()));
-        let set = match key.split_once('.') {
+        let result = match key.split_once('.') {
             Some(("check", rest)) => check(&mut settings, rest, value),
             Some(("server" | "language", name)) => language(&mut settings, key, name, value),
             Some(("key", id)) => keys(&mut settings, id, value),
@@ -158,14 +161,14 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             }
             _ => plain(&mut settings, key, value),
         };
-        let problem = set.err();
-        let act = key.strip_prefix("key.").and_then(keymap::act);
-        if let (Some(act), Some(problem)) = (act, &problem) {
+        let problem = result.err();
+        let action = key.strip_prefix("key.").and_then(keymap::act);
+        if let (Some(action), Some(problem)) = (action, &problem) {
             let line = Phrase::SettingsLine {
                 line: number + 1,
                 problem,
             };
-            settings.key_problems.push((act, line.to_string()));
+            settings.key_problems.push((action, line.to_string()));
         }
         problems.extend(problem.map(|problem| (number, problem)));
     }
@@ -177,18 +180,18 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         settings.theme = settings.theme.styled(style);
     }
     for (number, name, value) in colors {
-        let color = value.strip_prefix('#');
-        // Знак перед числом разбор шестнадцатеричного числа принял бы за его часть.
-        let color =
-            color.filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
-        let color = color.and_then(|hex| u32::from_str_radix(hex, 16).ok());
+        let hex = value.strip_prefix('#');
+        // `from_str_radix` принял бы и число со знаком, поэтому проверяются все символы.
+        let hex =
+            hex.filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let color = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
         match (settings.theme.color(name), color) {
-            (Some(place), Some(color)) => *place = color,
+            (Some(target), Some(color)) => *target = color,
             (None, _) => problems.push((number, Phrase::NoColor(&name).to_string())),
             (_, None) => problems.push((number, Phrase::BadColor(&value).to_string())),
         }
     }
-    // Проверка без команды ничего не проверит.
+    // Проверку без команды запустить нельзя.
     settings.checks.retain(|check| !check.command.is_empty());
     problems.sort();
     let problems = problems.into_iter();
@@ -209,17 +212,15 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     )
 }
 
-/// Ключ без группы: тема, стиль, область проверок, шрифт, перенос строк, Claude, GitLab.
+/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк, команду Claude,
+/// узел GitLab.
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     match key {
         "theme" => {
             settings.theme = Theme::named(value).ok_or(Phrase::NoTheme(&value).to_string())?;
             settings.theme_name = value.to_owned();
         }
-        "syntax" => match crate::theme::STYLES
-            .iter()
-            .any(|(known, _)| *known == value)
-        {
+        "syntax" => match crate::theme::STYLES.iter().any(|(name, _)| *name == value) {
             true => settings.syntax_name = value.to_owned(),
             false => return Err(Phrase::NoStyle(&value).to_string()),
         },
@@ -242,10 +243,10 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
             settings.changed_folders = switch(t(UiText::ChangedFolders), value)?;
         }
         "gitlab" => {
-            let named = value
+            let is_host = value
                 .chars()
-                .all(|sign| sign.is_alphanumeric() || ".-:".contains(sign));
-            if !named || value.starts_with('-') {
+                .all(|char| char.is_alphanumeric() || ".-:".contains(char));
+            if !is_host || value.starts_with('-') {
                 return Err(Phrase::BadGitlabHost(&value).to_string());
             }
             settings.gitlab = value.to_owned();
@@ -258,11 +259,11 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
     Ok(())
 }
 
-/// Ключ проверки `check.<имя>[.<часть>]`: `rest` - всё после `check.`.
-fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String> {
-    let (name, part) = rest.split_once('.').unwrap_or((rest, ""));
-    let at = match settings.checks.iter().position(|check| check.name == name) {
-        Some(at) => at,
+/// Применяет ключ проверки `check.<имя>[.<часть>]`; `subkey` - всё, что стоит после `check.`.
+fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), String> {
+    let (name, part) = subkey.split_once('.').unwrap_or((subkey, ""));
+    let index = match settings.checks.iter().position(|check| check.name == name) {
+        Some(index) => index,
         None => {
             settings.checks.push(Check {
                 name: name.to_owned(),
@@ -273,15 +274,15 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
             settings.checks.len() - 1
         }
     };
-    let check = &mut settings.checks[at];
+    let check = &mut settings.checks[index];
     match part {
         "" => check.command = value.to_owned(),
         "files" => {
-            let list = value
+            let extensions = value
                 .split([',', ' '])
-                .map(|part| part.trim_start_matches("*.").trim());
-            check.extensions = list
-                .filter(|part| !part.is_empty())
+                .map(|extension| extension.trim_start_matches("*.").trim());
+            check.extensions = extensions
+                .filter(|extension| !extension.is_empty())
                 .map(str::to_owned)
                 .collect();
         }
@@ -292,10 +293,11 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Ключ модуля языка: `server.<модуль>` - команда сервера, `server.<модуль>.install` - способ
-/// его установки, `server.<модуль>.name` - имя; `language.<модуль>` - on или off.
-fn language(settings: &mut Settings, key: &str, rest: &str, value: &str) -> Result<(), String> {
-    let (name, part) = rest.split_once('.').unwrap_or((rest, ""));
+/// Применяет ключ модуля языка: `server.<модуль>` задаёт команду сервера,
+/// `server.<модуль>.install` - способ его установки, `server.<модуль>.name` - имя,
+/// `language.<модуль>` включает или выключает модуль.
+fn language(settings: &mut Settings, key: &str, subkey: &str, value: &str) -> Result<(), String> {
+    let (name, part) = subkey.split_once('.').unwrap_or((subkey, ""));
     let module =
         crate::lsp::registry::module(name).ok_or(Phrase::UnknownModule(&name).to_string())?;
     let server = &mut settings.servers[module];
@@ -310,18 +312,19 @@ fn language(settings: &mut Settings, key: &str, rest: &str, value: &str) -> Resu
     Ok(())
 }
 
-/// Ключ `key.<действие>`: все сочетания действия. Сочетание, которое пользователь уже отдал
-/// другому действию выше по файлу, - ошибка строки, работает первое.
+/// Применяет ключ `key.<действие>`: его значение - все сочетания действия. Если пользователь уже
+/// отдал сочетание другому действию выше по файлу, строка считается ошибочной и работает первое
+/// назначение.
 fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
-    let act = keymap::act(id).ok_or(Phrase::NoAct(&id).to_string())?;
+    let action = keymap::act(id).ok_or(Phrase::NoAct(&id).to_string())?;
     let shortcuts =
         keymap::parse(value).map_err(|piece| Phrase::BadShortcut(&piece).to_string())?;
-    let refusal = match settings.keymap.set(act, shortcuts) {
+    let error = match settings.keymap.set(action, shortcuts) {
         Ok(()) => return Ok(()),
-        Err(refusal) => refusal,
+        Err(error) => error,
     };
-    let problem = match refusal {
-        keymap::BindError::NotChangeable(act) => Phrase::FixedAct(&act.name()).to_string(),
+    let problem = match error {
+        keymap::BindError::NotChangeable(action) => Phrase::FixedAct(&action.name()).to_string(),
         keymap::BindError::TakenByFixed(shortcut, context) => Phrase::LockedShortcut {
             shortcut: &shortcut,
             context: &context.name(),
@@ -340,7 +343,7 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
             shortcut: &shortcut,
             context: &context.name(),
             first: &first.name(),
-            second: &act.name(),
+            second: &action.name(),
         }
         .to_string(),
     };
@@ -348,24 +351,24 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
     Err(problem)
 }
 
-/// Переключатель `what`: `on` или `off`, иначе ошибка.
-fn switch(what: &str, value: &str) -> Result<bool, String> {
+/// Читает значение переключателя `subject`: `on` или `off`, иначе ошибка.
+fn switch(subject: &str, value: &str) -> Result<bool, String> {
     match value {
         "on" => Ok(true),
         "off" => Ok(false),
         other => Err(Phrase::OnOff {
-            what: &what,
+            what: &subject,
             value: &other,
         }
         .to_string()),
     }
 }
 
-/// Текст файла настроек, в котором ключу `key` задано значение `value`: меняется первая строка
-/// с этим ключом, а без неё строка дописывается в конец. Остальные строки и комментарии, BOM
-/// и переводы строк файла остаются.
+/// Возвращает текст файла настроек, в котором ключу `key` задано значение `value`. Меняется первая
+/// строка с этим ключом, а если её нет, строка дописывается в конец. Остальные строки, комментарии,
+/// BOM и переводы строк сохраняются.
 pub fn set(text: &str, key: &str, value: &str) -> String {
-    let named = |line: &str| {
+    let is_key_line = |line: &str| {
         line.split_once('=')
             .is_some_and(|(name, _)| name.trim() == key)
     };
@@ -375,18 +378,18 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
     };
     let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
     let line = format!("{key} = {value}");
-    let mut found = false;
+    let mut is_replaced = false;
     for piece in body.split_inclusive('\n') {
         let content = piece.trim_end_matches(['\n', '\r']);
-        if !found && named(content) {
-            found = true;
+        if !is_replaced && is_key_line(content) {
+            is_replaced = true;
             out += &line;
             out += &piece[content.len()..];
         } else {
             out += piece;
         }
     }
-    if !found {
+    if !is_replaced {
         if !body.is_empty() && !body.ends_with('\n') {
             out += newline;
         }
@@ -397,16 +400,16 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
     out
 }
 
-/// Текст файла настроек без строк с ключом `key`; BOM и переводы строк файла остаются.
+/// Возвращает текст файла настроек без строк с ключом `key`; BOM и переводы строк сохраняются.
 pub fn unset(text: &str, key: &str) -> String {
-    let kept = text.split_inclusive('\n').filter(|piece| {
+    let kept_lines = text.split_inclusive('\n').filter(|piece| {
         let content = piece.trim_start_matches('\u{feff}');
-        let named = content
+        let is_key_line = content
             .split_once('=')
             .is_some_and(|(name, _)| name.trim() == key);
-        !named
+        !is_key_line
     });
-    let mut out: String = kept.collect();
+    let mut out: String = kept_lines.collect();
     if text.starts_with('\u{feff}') && !out.starts_with('\u{feff}') {
         out.insert(0, '\u{feff}');
     }
@@ -414,14 +417,14 @@ pub fn unset(text: &str, key: &str) -> String {
     out
 }
 
-/// Значение без комментария: комментарий начинается с решётки после пробела или таба;
-/// решётка в начале значения - запись цвета.
+/// Отрезает от значения комментарий. Он начинается с решётки после пробела или таба, а решётка в
+/// начале значения - это запись цвета.
 fn strip_comment(value: &str) -> &str {
     let comment = value
         .match_indices('#')
-        .find(|&(at, _)| value[..at].ends_with([' ', '\t']));
+        .find(|&(index, _)| value[..index].ends_with([' ', '\t']));
 
-    comment.map_or(value, |(at, _)| value[..at].trim_end())
+    comment.map_or(value, |(index, _)| value[..index].trim_end())
 }
 
 #[cfg(test)]
@@ -477,7 +480,7 @@ mod tests {
         );
 
         assert!(!settings.languages[0]);
-        assert!(settings.languages[1..].iter().all(|&on| on));
+        assert!(settings.languages[1..].iter().all(|&is_on| is_on));
         assert_eq!(
             problems,
             [
@@ -519,12 +522,12 @@ mod tests {
                     server.python.name = pylsp\nserver.go.install = npm\nserver.go.port = 1\n";
         let (settings, problems) = parse(text);
         let python = &settings.servers[crate::lsp::registry::module("python").unwrap()];
-        let own = ServerOverride {
+        let expected = ServerOverride {
             command: "pylsp".into(),
             install: Some(Install::Package("python3-pylsp".into())),
             name: "pylsp".into(),
         };
-        assert_eq!(*python, own);
+        assert_eq!(*python, expected);
         assert_eq!(
             problems,
             [
@@ -610,8 +613,8 @@ mod tests {
         );
         assert_eq!(unset("theme = dark\nkey.a = 1", "key.a"), "theme = dark\n");
         assert_eq!(unset("theme = dark\n", "key.a"), "theme = dark\n");
-        let written = set(&unset(TEMPLATE, "theme"), "key.edit.duplicate", "Alt+D");
-        assert_eq!(parse(&written).1, Vec::<String>::new());
+        let new_text = set(&unset(TEMPLATE, "theme"), "key.edit.duplicate", "Alt+D");
+        assert_eq!(parse(&new_text).1, Vec::<String>::new());
     }
 
     #[test]

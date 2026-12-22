@@ -1,16 +1,16 @@
-//! Мигание курсора текста по времени с последнего действия с ним.
+//! Мигание курсора в тексте; фаза отсчитывается от последнего действия с курсором.
 
 use std::time::Duration;
 
-/// Время, которое мигающий курсор виден и на которое затем скрыт.
+/// Сколько курсор виден и сколько затем скрыт.
 pub const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 
-/// Виден ли курсор, мигающий `elapsed`: в окне без фокуса виден всегда.
-pub fn is_caret_visible(focused: bool, elapsed: Duration) -> bool {
-    !focused || (elapsed.as_millis() / BLINK_INTERVAL.as_millis()).is_multiple_of(2)
+/// Виден ли курсор, который мигает уже `elapsed`. В окне без фокуса он виден всегда.
+pub fn is_caret_visible(is_focused: bool, elapsed: Duration) -> bool {
+    !is_focused || (elapsed.as_millis() / BLINK_INTERVAL.as_millis()).is_multiple_of(2)
 }
 
-/// Когда от начала мигания сменится фаза, в которой курсор после `elapsed`.
+/// Через сколько от начала мигания кончится фаза, которая идёт в момент `elapsed`.
 pub fn turn(elapsed: Duration) -> Duration {
     BLINK_INTERVAL * (elapsed.as_millis() / BLINK_INTERVAL.as_millis() + 1) as u32
 }

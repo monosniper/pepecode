@@ -1,5 +1,5 @@
 //! Действия с файлами и каталогами на диске: чтение каталога, создание, переименование, корзина,
-//! перенос; имя из поля ввода и слова отказов.
+//! перенос; проверка введённого имени и тексты ошибок.
 
 use std::{
     fs::{self, OpenOptions},
@@ -19,7 +19,6 @@ use crate::{
     text::{Phrase, UiText, t},
 };
 
-/// Содержимое каталога `dir`.
 pub fn read(dir: &Path) -> io::Result<Vec<DiskEntry>> {
     fs::read_dir(dir)?
         .map(|entry| {
@@ -27,33 +26,36 @@ pub fn read(dir: &Path) -> io::Result<Vec<DiskEntry>> {
 
             Ok(DiskEntry {
                 name: entry.file_name(),
-                // Ссылка на каталог раскрывается как каталог.
+                // Ссылка на каталог в дереве раскрывается, как сам каталог.
                 dir: entry.path().is_dir(),
             })
         })
         .collect()
 }
 
-/// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
-/// допустима, только если `nested`. `None` - имя не годится.
-pub fn valid_name(typed: &str, nested: bool) -> Option<&str> {
-    let name = typed.strip_suffix('/').filter(|_| nested).unwrap_or(typed);
+/// Имя из строки ввода без косой черты в конце. Косая черта допустима, только если `allows_nested`;
+/// пустые части, `.` и `..` не допустимы никогда. `None` - имя не годится.
+pub fn valid_name(input: &str, allows_nested: bool) -> Option<&str> {
+    let name = input
+        .strip_suffix('/')
+        .filter(|_| allows_nested)
+        .unwrap_or(input);
     let parts = || name.split('/');
-    let plain = parts().all(|part| !part.is_empty() && part != "." && part != "..");
+    let is_plain = parts().all(|part| !part.is_empty() && part != "." && part != "..");
 
-    (plain && (nested || parts().count() == 1)).then_some(name)
+    (is_plain && (allows_nested || parts().count() == 1)).then_some(name)
 }
 
-/// Конец имени без расширения (номер символа); у папки и имени без точки - конец имени.
-pub fn stem(name: &str, dir: bool) -> usize {
+/// Номер символа, на котором кончается имя без расширения; у папки и имени без точки - конец имени.
+pub fn stem(name: &str, is_dir: bool) -> usize {
     let count = name.chars().count();
-    match name.rfind('.').filter(|&dot| dot > 0 && !dir) {
+    match name.rfind('.').filter(|&dot| dot > 0 && !is_dir) {
         Some(dot) => name[..dot].chars().count(),
         None => count,
     }
 }
 
-/// Отказ создать или переименовать в `path` для строки под полем имени.
+/// Текст под полем имени, когда создать или переименовать в `path` не удалось.
 pub fn refusal(path: &Path, error: &io::Error) -> String {
     let name = path
         .file_name()
@@ -65,10 +67,10 @@ pub fn refusal(path: &Path, error: &io::Error) -> String {
     }
 }
 
-/// Название действия `act` над путём `path` для отмены и строки статуса.
-pub fn act(act: UiText, path: &Path) -> String {
+/// Название действия `action` над `path` для отмены и строки статуса.
+pub fn act(action: UiText, path: &Path) -> String {
     Phrase::Act {
-        act,
+        act: action,
         name: &name(path),
     }
     .to_string()
@@ -78,45 +80,53 @@ pub fn act(act: UiText, path: &Path) -> String {
 pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
     match (copy, pairs) {
         (true, _) => describe(UiText::ActCopying, pairs),
-        (false, [(old, new)]) if old.parent() == new.parent() => {
+        (false, [(old_path, new_path)]) if old_path.parent() == new_path.parent() => {
             describe(UiText::ActRenaming, pairs)
         }
         (false, _) => describe(UiText::ActMoving, pairs),
     }
 }
 
-/// Создаёт файл или папку (`dir`) `path` с недостающими каталогами над ним; занятое место -
-/// отказ.
-pub fn create(path: PathBuf, dir: bool) -> Result<FileOpResult, String> {
-    let top = (path.ancestors())
+/// Создаёт файл или папку (`is_dir`) `path` вместе с недостающими каталогами. Если место занято,
+/// возвращает ошибку.
+pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
+    let top_created = (path.ancestors())
         .take_while(|path| path.symlink_metadata().is_err())
         .last()
         .unwrap_or(&path)
         .to_owned();
-    let made = match dir {
-        // Папка на месте существующей - тоже занятое место.
+    let created = match is_dir {
+        // Существующая папка тоже занимает место.
         true if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
         true => fs::create_dir_all(&path),
         false => (path.parent().map_or(Ok(()), fs::create_dir_all))
             .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
             .map(|_| ()),
     };
-    let made = made.map(|()| {
-        let mark = fingerprint(&top);
-        FileOpResult::Created(path.clone(), dir, vec![UndoStep::Trash { path: top, mark }])
+    let created = created.map(|()| {
+        let mark = fingerprint(&top_created);
+        FileOpResult::Created(
+            path.clone(),
+            is_dir,
+            vec![UndoStep::Trash {
+                path: top_created,
+                mark,
+            }],
+        )
     });
 
-    made.map_err(|error| refusal(&path, &error))
+    created.map_err(|error| refusal(&path, &error))
 }
 
-/// Переименование `old` в `new` - перенос в ту же папку; занятое имя - отказ.
-pub fn rename_path(old: PathBuf, new: PathBuf) -> Result<FileOpResult, String> {
-    if new.symlink_metadata().is_ok() {
-        return Err(refusal(&new, &io::ErrorKind::AlreadyExists.into()));
+/// Готовит переименование `old_path` в `new_path` как перенос в ту же папку. Если имя занято,
+/// возвращает ошибку.
+pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<FileOpResult, String> {
+    if new_path.symlink_metadata().is_ok() {
+        return Err(refusal(&new_path, &io::ErrorKind::AlreadyExists.into()));
     }
     let jobs = vec![TransferItem {
-        from: old,
-        to: new,
+        from: old_path,
+        to: new_path,
         policy: CollisionPolicy::Free,
     }];
 
@@ -126,26 +136,25 @@ pub fn rename_path(old: PathBuf, new: PathBuf) -> Result<FileOpResult, String> {
     }))
 }
 
-/// Убирает `path` в корзину.
-pub fn trash(path: PathBuf, bin: &dyn Trash) -> Result<FileOpResult, String> {
-    bin.trash(&path).map(|id| {
-        let undo = id.map(|id| UndoStep::Restore {
+pub fn trash(path: PathBuf, trash: &dyn Trash) -> Result<FileOpResult, String> {
+    trash.trash(&path).map(|id| {
+        let undo_step = id.map(|id| UndoStep::Restore {
             path: path.clone(),
             id,
         });
-        FileOpResult::Trashed(path, undo.into_iter().collect())
+        FileOpResult::Trashed(path, undo_step.into_iter().collect())
     })
 }
 
-/// Переносит или копирует пути `transfer`; шаги отмены - в обратном порядке.
-pub fn transfer_paths(transfer: Transfer, bin: &dyn Trash) -> FileOpResult {
+/// Переносит или копирует пути `transfer`; шаги отмены возвращает в обратном порядке.
+pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
     let Transfer { copy, jobs } = transfer;
-    let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut pairs, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     for job in &jobs {
-        match transfer_one(job, copy, &mut undo, bin) {
-            Ok(Some(to)) => pairs.push((job.from.clone(), to)),
+        match transfer_one(job, copy, &mut undo, trash) {
+            Ok(Some(destination)) => pairs.push((job.from.clone(), destination)),
             Ok(None) => {}
-            Err(error) => failed.push(error),
+            Err(error) => errors.push(error),
         }
     }
     undo.reverse();
@@ -153,7 +162,7 @@ pub fn transfer_paths(transfer: Transfer, bin: &dyn Trash) -> FileOpResult {
     FileOpResult::Transferred {
         copy,
         pairs,
-        failed,
+        failed: errors,
         undo,
     }
 }

@@ -1,7 +1,6 @@
-//! Вкладка "Клавиши": поле поиска, выбранное действие, сегмент, поиск по нажатию, всплывающее
-//! окошко записи; список действий по поиску и сегменту, итог записанного сочетания и
-//! значения `key.*` для файла настроек. Неизменяемые действия и жесты мыши во вкладке не
-//! показываются. Вид для отрисовки собирает `keys_page_view`.
+//! Вкладка "Клавиши": поиск действий по имени и по нажатию, сегменты списка, окошко записи
+//! сочетания, проверка записанного и значения `key.*` для файла настроек. Неизменяемые действия и
+//! жесты мыши не показываются. Вид для отрисовки собирает `keys_page_view`.
 
 use pepe_ui::keys::{Context, Group, KeyAction, KeyName, Mods, Shortcut};
 use pepe_ui::text::Phrase;
@@ -13,25 +12,25 @@ use crate::search::fuzzy;
 mod shortcut_check;
 pub use shortcut_check::verdict;
 
-/// Сегменты списка: все, изменённые, с ошибками в файле.
+/// Сегменты списка: все действия, изменённые, с ошибками в файле настроек.
 pub const ALL: usize = 0;
 pub const CHANGED: usize = 1;
 pub const ERRORS: usize = 2;
 
-/// Строки файла настроек к записи: ключ и значение, `None` - удалить строку.
+/// Что записать в файл настроек: ключ и значение, `None` удаляет строку.
 pub type Values = Vec<(String, Option<String>)>;
 
 pub const ESC: Shortcut = Shortcut::new(Mods::NONE, KeyName::Esc);
 pub const ENTER: Shortcut = Shortcut::new(Mods::NONE, KeyName::Enter);
 
-/// Что знает вкладка о раскладке: она сама и ошибки строк `key.*` по действиям.
+/// Данные о раскладке, нужные вкладке: сама раскладка и ошибки в строках `key.*`.
 #[derive(Clone, Copy)]
 pub struct KeymapInfo<'a> {
     pub keymap: &'a Bindings,
     pub problems: &'a [(KeyAction, String)],
 }
 
-/// Строка списка: группа или действие с совпавшими с поиском буквами имени.
+/// Строка списка: группа или действие. У действия хранятся номера букв имени, совпавших с поиском.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyLine {
     Group(Group),
@@ -41,42 +40,41 @@ pub enum KeyLine {
 impl KeyLine {
     pub fn act(&self) -> Option<KeyAction> {
         match self {
-            KeyLine::Act(act, _) => Some(*act),
+            KeyLine::Act(action, _) => Some(*action),
             KeyLine::Group(_) => None,
         }
     }
 }
 
-/// Что услышала запись.
+/// Что нажато во время записи сочетания.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RecordedInput {
     Nothing,
-    /// Клавиша без сочетания: мультимедиа, неопознанная.
+    /// Клавиша, у которой не бывает сочетаний: мультимедийная или неопознанная.
     Unknown,
     Shortcut(Shortcut),
 }
 
-/// Итог записанного сочетания.
+/// Результат проверки записанного сочетания.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShortcutCheck {
-    /// Ждёт нажатия.
     Waiting,
     Unknown,
-    /// Сочетание уже у этого действия.
     AlreadyAssigned,
-    /// Назначить нельзя: причина.
+    /// Назначить нельзя; внутри - причина.
     Forbidden(String),
-    /// У другого действия в том же месте.
+    /// Сочетание уже у другого действия в том же контексте.
     Collision(KeyAction),
-    /// У действия выше или ниже по вложенности: пояснение, где что работает.
+    /// Сочетание есть у действия в объемлющем или вложенном контексте; внутри - пояснение, где что
+    /// работает.
     Overlap(String),
-    /// Свободно; у соседнего места - пояснение.
+    /// Сочетание свободно. Если оно есть в соседнем контексте, внутри - пояснение.
     Free(Option<String>),
 }
 
 impl ShortcutCheck {
-    /// Итог, по которому основная кнопка что-то делает: назначает, заменяет или записывает
-    /// заново.
+    /// Делает ли основная кнопка что-нибудь при таком результате: назначает, заменяет или начинает
+    /// запись заново.
     pub fn can_confirm(&self) -> bool {
         matches!(
             self,
@@ -88,8 +86,8 @@ impl ShortcutCheck {
     }
 }
 
-/// Запись сочетания: место (номер плашки действия, длина списка - новое), что услышано,
-/// сброс ли это действия (умолчание столкнулось с отданным другому).
+/// Запись сочетания. `slot` - номер плашки действия (длина списка - новое сочетание), `heard` - что
+/// нажато, `reset` - окошко открыл сброс действия, чьё сочетание по умолчанию отдано другому.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recording {
     pub slot: usize,
@@ -101,14 +99,14 @@ pub struct Recording {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecordPopupState {
     pub act: KeyAction,
-    /// Плашка списка, у которой окошко; `None` - у "+" строки.
+    /// Плашка, у которой открыто окошко; `None` - окошко у "+" строки.
     pub chip: Option<usize>,
-    /// Выбранная клавишами плашка; длина списка - "+".
+    /// Плашка, выбранная клавишами; номер, равный длине списка, означает "+".
     pub focus: usize,
     pub record: Option<Recording>,
 }
 
-/// Поле поиска вкладки: пустое и что в нём набрано.
+/// Что вкладке нужно от поля поиска: создать пустое и прочитать набранное.
 pub trait SearchInput {
     fn empty() -> Self;
     fn input(&self) -> pepe_ui::draw::InputView<'_>;
@@ -130,7 +128,7 @@ pub struct KeysPage<F = input_field::Field> {
     field: F,
     selected: Option<KeyAction>,
     segment: usize,
-    /// Поиск по нажатию: нажатое сочетание, `Some(None)` - ждёт нажатия.
+    /// Поиск по нажатию: `None` - выключен, `Some(None)` - ждёт нажатия.
     by_press: Option<Option<Shortcut>>,
     popup: Option<RecordPopupState>,
 }
@@ -147,18 +145,19 @@ impl<F: SearchInput> Default for KeysPage<F> {
     }
 }
 
-/// Строка файла настроек для сочетаний `shortcuts` действия `act`: равные умолчанию удаляют её.
-pub fn value(act: KeyAction, shortcuts: &[Shortcut]) -> (String, Option<String>) {
-    let default = changeable(act).is_some_and(|row| row.shortcuts == shortcuts);
+/// Значение для файла настроек, которое назначает действию `action` сочетания `shortcuts`. Если они
+/// равны сочетаниям по умолчанию, строка удаляется.
+pub fn value(action: KeyAction, shortcuts: &[Shortcut]) -> (String, Option<String>) {
+    let is_default = changeable(action).is_some_and(|row| row.shortcuts == shortcuts);
 
     (
-        format!("key.{}", act.id()),
-        (!default).then(|| keymap::write(shortcuts)),
+        format!("key.{}", action.id()),
+        (!is_default).then(|| keymap::write(shortcuts)),
     )
 }
 
-/// Что нужно плашкам строк, один раз на список: таблица раскладки и перекрытия сверх
-/// задуманных умолчаниями.
+/// Данные для плашек, которые собираются один раз на весь список: таблица раскладки и перекрытия,
+/// которых нет в раскладке по умолчанию.
 pub struct ChipData<'a> {
     keymap: &'a Bindings,
     table: Vec<keymap::ActiveBinding>,
@@ -167,9 +166,9 @@ pub struct ChipData<'a> {
 
 impl<'a> ChipData<'a> {
     pub fn new(keymap: &'a Bindings) -> Self {
-        let designed = Bindings::default().overlaps();
+        let default_overlaps = Bindings::default().overlaps();
         let overlaps = (keymap.overlaps().into_iter())
-            .filter(|overlap| !designed.contains(overlap))
+            .filter(|overlap| !default_overlaps.contains(overlap))
             .collect();
 
         Self {
@@ -179,37 +178,39 @@ impl<'a> ChipData<'a> {
         }
     }
 
-    /// Плашки действия: сочетания и подсказка у перекрытого или занятого. У неизменённого
-    /// действия - все умолчания, отданные другому - с подсказкой "занято".
-    pub fn chips(&self, act: KeyAction) -> Vec<(Shortcut, Option<String>)> {
-        let now = keymap::shortcuts_in(&self.table, act);
-        let shown = match (self.keymap.is_changed(act), changeable(act)) {
+    /// Плашки действия: сочетание и подсказка, если оно перекрыто или занято. У неизменённого
+    /// действия показываются все сочетания по умолчанию, а у отданных другому стоит подсказка
+    /// "занято".
+    pub fn chips(&self, action: KeyAction) -> Vec<(Shortcut, Option<String>)> {
+        let active_shortcuts = keymap::shortcuts_in(&self.table, action);
+        let shown_shortcuts = match (self.keymap.is_changed(action), changeable(action)) {
             (false, Some(row)) => row.shortcuts.to_vec(),
-            _ => now.clone(),
+            _ => active_shortcuts.clone(),
         };
-        let contexts = changeable(act).map_or(&[][..], |row| row.contexts);
+        let contexts = changeable(action).map_or(&[][..], |row| row.contexts);
         let tip = |shortcut: Shortcut| {
-            if !now.contains(&shortcut) {
-                let taker = (self.table.iter()).find(|bound| {
-                    bound.shortcut == shortcut
-                        && bound.act != act
-                        && contexts.contains(&bound.context)
+            if !active_shortcuts.contains(&shortcut) {
+                let taker_binding = (self.table.iter()).find(|binding| {
+                    binding.shortcut == shortcut
+                        && binding.act != action
+                        && contexts.contains(&binding.context)
                 });
-                return taker.map(|bound| Phrase::TakenBy(&bound.act.name()).to_string());
+                return taker_binding
+                    .map(|binding| Phrase::TakenBy(&binding.act.name()).to_string());
             }
-            let (context, _, near, _) =
-                (self.overlaps.iter()).find(|overlap| overlap.3 == act && overlap.1 == shortcut)?;
-            let overlapped = Phrase::OverlappedBy {
+            let (context, _, inner_action, _) = (self.overlaps.iter())
+                .find(|overlap| overlap.3 == action && overlap.1 == shortcut)?;
+            let note = Phrase::OverlappedBy {
                 context: &context.name(),
-                act: &near.name(),
+                act: &inner_action.name(),
             };
 
-            Some(overlapped.to_string())
+            Some(note.to_string())
         };
 
-        shown
+        shown_shortcuts
             .into_iter()
-            .map(|recorded| (recorded, tip(recorded)))
+            .map(|shortcut| (shortcut, tip(shortcut)))
             .collect()
     }
 }
@@ -235,77 +236,90 @@ impl<F: SearchInput> KeysPage<F> {
         self.by_press
     }
 
-    /// Идёт запись сочетания.
+    /// Идёт ли запись сочетания.
     pub fn is_recording(&self) -> bool {
         self.popup.is_some_and(|popup| popup.record.is_some())
     }
 
-    /// Строки списка: действия по поиску, сегменту и поиску по нажатию, группы с ними.
-    pub fn lines(&self, facts: KeymapInfo) -> Vec<KeyLine> {
-        let typed = self.field.input().text.trim();
-        let query = fuzzy::FuzzyQuery::new(typed);
-        let by_label = typed.contains('+');
-        let typed = typed.to_lowercase();
-        let pressed = self
+    /// Строки списка: действия, которые подходят под поиск, сегмент и поиск по нажатию, и заголовки
+    /// их групп.
+    pub fn lines(&self, info: KeymapInfo) -> Vec<KeyLine> {
+        let search_text = self.field.input().text.trim();
+        let query = fuzzy::FuzzyQuery::new(search_text);
+        let searches_labels = search_text.contains('+');
+        let search_text = search_text.to_lowercase();
+        let pressed_actions = self
             .by_press
             .flatten()
-            .map(|shortcut| facts.keymap.actions_for(shortcut));
-        let errors = !facts.problems.is_empty();
+            .map(|shortcut| info.keymap.actions_for(shortcut));
+        let has_errors = !info.problems.is_empty();
         let mut lines = Vec::new();
-        for &act in KeyAction::ALL
+        for &action in KeyAction::ALL
             .iter()
-            .filter(|act| act.group() != Group::Fixed)
+            .filter(|action| action.group() != Group::Fixed)
         {
-            let shown = match self.segment {
-                CHANGED => facts.keymap.is_changed(act),
-                ERRORS if errors => facts.problems.iter().any(|(wrong, _)| *wrong == act),
+            let is_in_segment = match self.segment {
+                CHANGED => info.keymap.is_changed(action),
+                ERRORS if has_errors => info
+                    .problems
+                    .iter()
+                    .any(|(failed_action, _)| *failed_action == action),
                 _ => true,
             };
-            let pressed =
-                (pressed.as_ref()).is_none_or(|same| same.iter().any(|(found, _)| *found == act));
-            let found = match typed.is_empty() {
+            let is_pressed_match = (pressed_actions.as_ref()).is_none_or(|actions| {
+                actions
+                    .iter()
+                    .any(|(pressed_action, _)| *pressed_action == action)
+            });
+            let name_letters = match search_text.is_empty() {
                 true => Some(Vec::new()),
-                false => query.find(act.name()).map(|found| found.letters()),
+                false => query
+                    .find(action.name())
+                    .map(|name_match| name_match.letters()),
             };
-            let labelled = || {
-                by_label
-                    && (facts.keymap.shortcuts(act).iter())
-                        .any(|recorded| recorded.to_string().to_lowercase().starts_with(&typed))
+            let matches_label = || {
+                searches_labels
+                    && (info.keymap.shortcuts(action).iter()).any(|shortcut| {
+                        shortcut
+                            .to_string()
+                            .to_lowercase()
+                            .starts_with(&search_text)
+                    })
             };
-            let letters = found.or_else(|| labelled().then(Vec::new));
-            let (true, true, Some(letters)) = (shown, pressed, letters) else {
+            let letters = name_letters.or_else(|| matches_label().then(Vec::new));
+            let (true, true, Some(letters)) = (is_in_segment, is_pressed_match, letters) else {
                 continue;
             };
             if lines
                 .last()
                 .and_then(KeyLine::act)
-                .is_none_or(|last| last.group() != act.group())
+                .is_none_or(|last| last.group() != action.group())
             {
-                lines.push(KeyLine::Group(act.group()));
+                lines.push(KeyLine::Group(action.group()));
             }
-            lines.push(KeyLine::Act(act, letters));
+            lines.push(KeyLine::Act(action, letters));
         }
 
         lines
     }
 
-    /// Выбранная строка в `lines`: выбранное действие, а без него - первое.
+    /// Номер выбранной строки в `lines`; если ничего не выбрано - первого действия.
     pub fn selected_line(&self, lines: &[KeyLine]) -> Option<usize> {
-        let at = |act: KeyAction| lines.iter().position(|line| line.act() == Some(act));
+        let line_of = |action: KeyAction| lines.iter().position(|line| line.act() == Some(action));
 
         self.selected
-            .and_then(at)
+            .and_then(line_of)
             .or_else(|| lines.iter().position(|line| line.act().is_some()))
     }
 
     /// Выбирает строку `line` списка `lines`.
     pub fn pick(&mut self, lines: &[KeyLine], line: usize) {
-        if let Some(act) = lines.get(line).and_then(KeyLine::act) {
-            self.selected = Some(act);
+        if let Some(action) = lines.get(line).and_then(KeyLine::act) {
+            self.selected = Some(action);
         }
     }
 
-    /// Поиск изменился: выбрано первое найденное.
+    /// Поиск изменился: выбирается первое найденное действие.
     pub fn select_first_found(&mut self) {
         self.selected = None;
     }
@@ -315,7 +329,7 @@ impl<F: SearchInput> KeysPage<F> {
         self.selected = None;
     }
 
-    /// Переключатель поиска по нажатию: включает (ждёт нажатия) или выключает.
+    /// Включает поиск по нажатию, который ждёт клавишу, или выключает его.
     pub fn toggle_press(&mut self) {
         self.by_press = match self.by_press {
             Some(_) => None,
@@ -325,24 +339,24 @@ impl<F: SearchInput> KeysPage<F> {
         self.selected = None;
     }
 
-    /// Поиск по нажатию услышал сочетание (`None` - клавишу без сочетания: не ищется).
+    /// Ищет по нажатому сочетанию. `None` - нажата клавиша без сочетания, поиск не меняется.
     pub fn search_by_press(&mut self, shortcut: Option<Shortcut>) {
-        if let (Some(recorded), Some(_)) = (shortcut, self.by_press) {
-            self.by_press = Some(Some(recorded));
+        if let (Some(pressed), Some(_)) = (shortcut, self.by_press) {
+            self.by_press = Some(Some(pressed));
             self.selected = None;
         }
     }
 
-    /// Открывает окошко записи действия `act` у плашки `chip` (`None` - у "+"): с записью на месте
-    /// `record` или без неё. Повторное открытие у того же места закрывает окошко.
-    pub fn open(&mut self, act: KeyAction, chip: Option<usize>, record: Option<usize>) {
-        let again = self.popup.take();
-        if again.is_some_and(|popup| (popup.act, popup.chip) == (act, chip)) {
+    /// Открывает окошко действия `action` у плашки `chip` (`None` - у "+") и сразу начинает запись
+    /// на место `record`, если оно задано. Повторный вызов для той же плашки закрывает окошко.
+    pub fn open(&mut self, action: KeyAction, chip: Option<usize>, record: Option<usize>) {
+        let previous = self.popup.take();
+        if previous.is_some_and(|popup| (popup.act, popup.chip) == (action, chip)) {
             return;
         }
-        self.selected = Some(act);
+        self.selected = Some(action);
         self.popup = Some(RecordPopupState {
-            act,
+            act: action,
             chip,
             focus: record.unwrap_or(0),
             record: record.map(|slot| Recording {
@@ -353,12 +367,12 @@ impl<F: SearchInput> KeysPage<F> {
         });
     }
 
-    /// Сброс действия упёрся в сочетание `shortcut`, отданное другому: окошко с итогом
-    /// столкновения у "+" строки.
-    pub fn reset_collides(&mut self, act: KeyAction, slot: usize, shortcut: Shortcut) {
-        self.selected = Some(act);
+    /// Сбросить действие нельзя: его сочетание `shortcut` отдано другому. Открывает у "+" окошко,
+    /// которое показывает это столкновение.
+    pub fn reset_collides(&mut self, action: KeyAction, slot: usize, shortcut: Shortcut) {
+        self.selected = Some(action);
         self.popup = Some(RecordPopupState {
-            act,
+            act: action,
             chip: None,
             focus: slot,
             record: Some(Recording {
@@ -373,7 +387,7 @@ impl<F: SearchInput> KeysPage<F> {
         self.popup = None;
     }
 
-    /// Запись на месте выбранной плашки (на "+" - новое сочетание).
+    /// Начинает запись на место выбранной плашки; на "+" записывается новое сочетание.
     pub fn record_focused(&mut self) {
         if let Some(popup) = &mut self.popup {
             popup.record = Some(Recording {
@@ -384,7 +398,7 @@ impl<F: SearchInput> KeysPage<F> {
         }
     }
 
-    /// Запись на месте `slot` в открытом окошке.
+    /// Начинает запись на место `slot` в открытом окошке.
     pub fn record_at(&mut self, slot: usize) {
         if let Some(popup) = &mut self.popup {
             popup.focus = slot;
@@ -392,28 +406,28 @@ impl<F: SearchInput> KeysPage<F> {
         self.record_focused();
     }
 
-    /// Запись отменена: плашки без изменений, окошко остаётся.
+    /// Отменяет запись; окошко остаётся открытым, плашки не меняются.
     pub fn stop_recording(&mut self) {
         if let Some(popup) = &mut self.popup {
             popup.record = None;
         }
     }
 
-    /// Запись услышала нажатие.
+    /// Запоминает нажатое во время записи.
     pub fn record_input(&mut self, heard: RecordedInput) {
         if let Some(record) = self.popup.as_mut().and_then(|popup| popup.record.as_mut()) {
             (record.heard, record.reset) = (heard, false);
         }
     }
 
-    /// Выбор клавишами плашки в окошке на шаг `step`; `count` - плашек у действия.
+    /// Сдвигает выбор плашки в окошке на `step`; `count` - сколько плашек у действия.
     pub fn focus_step(&mut self, step: isize, count: usize) {
         if let Some(popup) = &mut self.popup {
             popup.focus = popup.focus.saturating_add_signed(step).min(count);
         }
     }
 
-    /// Итог идущей записи.
+    /// Результат проверки сочетания, которое сейчас записывается.
     pub fn verdict(&self, keymap: &Bindings) -> Option<ShortcutCheck> {
         let popup = self.popup?;
         let record = popup.record?;
@@ -425,8 +439,9 @@ impl<F: SearchInput> KeysPage<F> {
         })
     }
 
-    /// Основная кнопка окошка: назначить (заменить) записанное. Возвращает значения для
-    /// файла настроек и сообщение о снятом с другого действия; запрет начинает запись заново.
+    /// Нажимает основную кнопку окошка: назначает записанное сочетание. Возвращает значения для
+    /// файла настроек и сообщение, если сочетание снято с другого действия. Если сочетание
+    /// запрещено, начинает запись заново.
     pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
         let popup = self.popup?;
         let record = popup.record?;
@@ -445,28 +460,28 @@ impl<F: SearchInput> KeysPage<F> {
                 return None;
             }
             ShortcutCheck::Collision(other) => {
-                let rest: Vec<Shortcut> = (keymap.shortcuts(other).into_iter())
-                    .filter(|&taken| taken != shortcut)
+                let remaining: Vec<Shortcut> = (keymap.shortcuts(other).into_iter())
+                    .filter(|&kept| kept != shortcut)
                     .collect();
-                values.push(value(other, &rest));
-                let taken = Phrase::TakenFrom {
+                values.push(value(other, &remaining));
+                let notice_text = Phrase::TakenFrom {
                     shortcut: &shortcut,
                     act: &other.name(),
                 };
-                notice = Some(taken.to_string());
+                notice = Some(notice_text.to_string());
             }
             ShortcutCheck::Overlap(_) | ShortcutCheck::Free(_) => {}
         }
-        let act = popup.act;
+        let action = popup.act;
         values.push(match record.reset {
-            true => (format!("key.{}", act.id()), None),
+            true => (format!("key.{}", action.id()), None),
             false => {
-                let mut shortcuts = keymap.shortcuts(act);
+                let mut shortcuts = keymap.shortcuts(action);
                 match shortcuts.get_mut(record.slot) {
-                    Some(place) => *place = shortcut,
+                    Some(assigned) => *assigned = shortcut,
                     None => shortcuts.push(shortcut),
                 }
-                value(act, &shortcuts)
+                value(action, &shortcuts)
             }
         });
         self.popup = None;
@@ -475,51 +490,55 @@ impl<F: SearchInput> KeysPage<F> {
     }
 }
 
-/// Значения файла настроек без сочетания номер `at` у действия `act`.
-pub fn without(keymap: &Bindings, act: KeyAction, at: usize) -> Values {
-    let mut shortcuts = keymap.shortcuts(act);
-    if at < shortcuts.len() {
-        shortcuts.remove(at);
+/// Значения для файла настроек, которые убирают у действия `action` сочетание номер `slot`.
+pub fn without(keymap: &Bindings, action: KeyAction, slot: usize) -> Values {
+    let mut shortcuts = keymap.shortcuts(action);
+    if slot < shortcuts.len() {
+        shortcuts.remove(slot);
     }
 
-    vec![value(act, &shortcuts)]
+    vec![value(action, &shortcuts)]
 }
 
-/// Сброс действия `act`: строка файла удаляется; если его умолчание отдано другому изменённому
-/// действию - `Err` с этим сочетанием.
-pub fn reset(keymap: &Bindings, act: KeyAction) -> Result<Values, Shortcut> {
-    let Some(row) = changeable(act) else {
+/// Значения для файла настроек, которые сбрасывают действие `action`. Если его сочетание по
+/// умолчанию отдано другому изменённому действию, возвращает `Err` с этим сочетанием.
+pub fn reset(keymap: &Bindings, action: KeyAction) -> Result<Values, Shortcut> {
+    let Some(row) = changeable(action) else {
         return Ok(Vec::new());
     };
     let table = keymap.table();
-    let taken = row.shortcuts.iter().find(|&&shortcut| {
-        (table.iter()).any(|bound| {
-            bound.shortcut == shortcut
-                && bound.act != act
-                && keymap.is_changed(bound.act)
-                && row.contexts.contains(&bound.context)
+    let taken_shortcut = row.shortcuts.iter().find(|&&shortcut| {
+        (table.iter()).any(|binding| {
+            binding.shortcut == shortcut
+                && binding.act != action
+                && keymap.is_changed(binding.act)
+                && row.contexts.contains(&binding.context)
         })
     });
-    match taken {
-        Some(&recorded) => Err(recorded),
-        None => Ok(vec![(format!("key.{}", act.id()), None)]),
+    match taken_shortcut {
+        Some(&shortcut) => Err(shortcut),
+        None => Ok(vec![(format!("key.{}", action.id()), None)]),
     }
 }
 
-/// Сброс всех: строки изменённых действий и действий с ошибками удаляются.
-pub fn reset_all(facts: KeymapInfo) -> Values {
-    let wrong = |act: &KeyAction| facts.problems.iter().any(|(bad, _)| bad == act);
+/// Значения для файла настроек, которые сбрасывают все изменённые действия и действия с ошибками.
+pub fn reset_all(info: KeymapInfo) -> Values {
+    let has_problem = |action: &KeyAction| {
+        info.problems
+            .iter()
+            .any(|(failed_action, _)| failed_action == action)
+    };
 
     (KeyAction::ALL.iter())
-        .filter(|act| facts.keymap.is_changed(**act) || wrong(act))
-        .map(|act| (format!("key.{}", act.id()), None))
+        .filter(|action| info.keymap.is_changed(**action) || has_problem(action))
+        .map(|action| (format!("key.{}", action.id()), None))
         .collect()
 }
 
 /// Сколько действий изменено.
 pub fn changed_count(keymap: &Bindings) -> usize {
     (KeyAction::ALL.iter())
-        .filter(|act| keymap.is_changed(**act))
+        .filter(|action| keymap.is_changed(**action))
         .count()
 }
 
@@ -533,63 +552,68 @@ mod tests {
         Shortcut::new(Mods::CTRL, Letter(letter))
     }
 
-    fn acts(tab: &KeysPage, keymap: &Bindings, problems: &[(KeyAction, String)]) -> Vec<KeyAction> {
-        let facts = KeymapInfo { keymap, problems };
+    fn acts(
+        page: &KeysPage,
+        keymap: &Bindings,
+        problems: &[(KeyAction, String)],
+    ) -> Vec<KeyAction> {
+        let info = KeymapInfo { keymap, problems };
 
-        tab.lines(facts).iter().filter_map(KeyLine::act).collect()
+        page.lines(info).iter().filter_map(KeyLine::act).collect()
     }
 
     #[test]
     fn list_follows_the_search_the_press_and_the_segment() {
         let keymap = Bindings::default();
-        let mut tab: KeysPage = KeysPage::default();
-        let all = acts(&tab, &keymap, &[]);
+        let mut page: KeysPage = KeysPage::default();
+        let all = acts(&page, &keymap, &[]);
         assert!(all.contains(&KeyAction::EditDuplicate) && !all.contains(&KeyAction::ListUp));
-        assert!(all.iter().all(|act| act.group() != Group::Fixed));
-        tab.field_mut().set("дубл".into());
-        assert_eq!(acts(&tab, &keymap, &[]), [KeyAction::EditDuplicate]);
-        let facts = KeymapInfo {
+        assert!(all.iter().all(|action| action.group() != Group::Fixed));
+        page.field_mut().set("дубл".into());
+        assert_eq!(acts(&page, &keymap, &[]), [KeyAction::EditDuplicate]);
+        let info = KeymapInfo {
             keymap: &keymap,
             problems: &[],
         };
-        assert_eq!(tab.lines(facts)[0], KeyLine::Group(Group::Text));
-        // Набранное с плюсом ищет и по подписям сочетаний.
-        tab.field_mut().set("ctrl+shift+n".into());
-        assert_eq!(acts(&tab, &keymap, &[]), [KeyAction::FindFile]);
-        tab.field_mut().set(String::new());
-        // Поиск по нажатию: пока не нажато - все, нажатое оставляет свои действия.
-        tab.toggle_press();
-        assert_eq!(acts(&tab, &keymap, &[]), all);
-        tab.search_by_press(Some(ctrl(b'D')));
-        assert_eq!(acts(&tab, &keymap, &[]), [KeyAction::EditDuplicate]);
-        tab.search_by_press(Some(Shortcut::new(Mods::CTRL, Semicolon)));
-        assert_eq!(acts(&tab, &keymap, &[]), []);
-        // Неизменяемое на нажатии во вкладке не показывается.
-        tab.search_by_press(Some(Shortcut::new(Mods::NONE, Esc)));
-        assert_eq!(acts(&tab, &keymap, &[]), []);
-        tab.toggle_press();
-        assert_eq!(tab.by_press(), None);
+        assert_eq!(page.lines(info)[0], KeyLine::Group(Group::Text));
+        // Текст с плюсом ищется и в подписях сочетаний.
+        page.field_mut().set("ctrl+shift+n".into());
+        assert_eq!(acts(&page, &keymap, &[]), [KeyAction::FindFile]);
+        page.field_mut().set(String::new());
+        // Пока клавиша не нажата, видны все действия, после нажатия - только действия с этим
+        // сочетанием.
+        page.toggle_press();
+        assert_eq!(acts(&page, &keymap, &[]), all);
+        page.search_by_press(Some(ctrl(b'D')));
+        assert_eq!(acts(&page, &keymap, &[]), [KeyAction::EditDuplicate]);
+        page.search_by_press(Some(Shortcut::new(Mods::CTRL, Semicolon)));
+        assert_eq!(acts(&page, &keymap, &[]), []);
+        // Неизменяемое действие с этим сочетанием во вкладке не показывается.
+        page.search_by_press(Some(Shortcut::new(Mods::NONE, Esc)));
+        assert_eq!(acts(&page, &keymap, &[]), []);
+        page.toggle_press();
+        assert_eq!(page.by_press(), None);
         let (settings, _) = parse("key.edit.duplicate = Alt+D\nkey.view.wrap = Alt+D\n");
         let problems = &settings.key_problems;
         assert_eq!(problems.len(), 1);
-        tab.set_segment(CHANGED);
+        page.set_segment(CHANGED);
         assert_eq!(
-            acts(&tab, &settings.keymap, problems),
+            acts(&page, &settings.keymap, problems),
             [KeyAction::EditDuplicate]
         );
-        tab.set_segment(ERRORS);
+        page.set_segment(ERRORS);
         assert_eq!(
-            acts(&tab, &settings.keymap, problems),
+            acts(&page, &settings.keymap, problems),
             [KeyAction::ViewWrap]
         );
-        // Без ошибок сегмент ошибок - все.
-        assert_eq!(acts(&tab, &settings.keymap, &[]).len(), all.len());
+        // Когда ошибок нет, сегмент ошибок показывает все действия.
+        assert_eq!(acts(&page, &settings.keymap, &[]).len(), all.len());
     }
 
     #[test]
     fn verdict_tells_collision_overlap_neighbour_and_refusal() {
         let keymap = Bindings::default();
-        let verdict = |act: KeyAction, shortcut| verdict(&keymap, act, 9, shortcut);
+        let verdict = |action: KeyAction, shortcut| verdict(&keymap, action, 9, shortcut);
         assert_eq!(
             verdict(KeyAction::EditDuplicate, ctrl(b'D')),
             ShortcutCheck::AlreadyAssigned
@@ -645,21 +669,21 @@ mod tests {
     fn chips_show_taken_and_overlapped_strokes_and_reset_meets_the_taker() {
         let (settings, _) = parse("key.code.signature = Ctrl+B\nkey.edit.duplicate = Ctrl+W\n");
         let keymap = &settings.keymap;
-        let marks = ChipData::new(keymap);
+        let chip_data = ChipData::new(keymap);
         assert_eq!(
-            marks.chips(KeyAction::CodeDefinition),
+            chip_data.chips(KeyAction::CodeDefinition),
             [(ctrl(b'B'), Some("занято: \"Подсказка параметров\"".into()))]
         );
         assert_eq!(
-            marks.chips(KeyAction::TabsClose),
+            chip_data.chips(KeyAction::TabsClose),
             [(
                 ctrl(b'W'),
                 Some("в редакторе перекрыто: \"Дублировать строку\"".into())
             )]
         );
-        // Перекрытия, задуманные умолчаниями, не помечаются.
+        // Перекрытия, которые есть и в раскладке по умолчанию, не помечаются.
         assert_eq!(
-            marks.chips(KeyAction::CaretUp),
+            chip_data.chips(KeyAction::CaretUp),
             [(Shortcut::new(Mods::NONE, Up), None)]
         );
         assert_eq!(reset(keymap, KeyAction::CodeDefinition), Err(ctrl(b'B')));
@@ -668,10 +692,10 @@ mod tests {
             Ok(vec![("key.code.signature".to_owned(), None)])
         );
         assert_eq!(changed_count(keymap), 2);
-        let facts = KeymapInfo {
+        let info = KeymapInfo {
             keymap,
             problems: &[],
         };
-        assert_eq!(reset_all(facts).len(), 2);
+        assert_eq!(reset_all(info).len(), 2);
     }
 }

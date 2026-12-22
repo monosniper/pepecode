@@ -1,4 +1,4 @@
-//! Замечания языкового сервера и вопрос об их исправлениях.
+//! Замечания языкового сервера и параметры вопроса о быстрых исправлениях.
 
 use lsp_types::{
     CodeActionContext, CodeActionKind, CodeActionParams, Diagnostic, DiagnosticSeverity,
@@ -9,35 +9,35 @@ use pepe_core::TextPosition;
 
 use crate::diag::{Code, PROBLEMS, Problem};
 
-/// Предел строки и столбца из уведомления сервера: дальше - "до конца".
+/// Предел номера строки и столбца из уведомления сервера: большее число означает "до конца".
 const MAX_POSITION: usize = 1 << 24;
 
-/// Предел сообщения замечания в символах: длиннее - обрезается многоточием.
+/// Предел длины сообщения в символах; более длинное обрезается многоточием.
 const MESSAGE: usize = 1000;
 
-/// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
+/// Читает ошибки и предупреждения из уведомления сервера; сведения и советы пропускает.
 pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
-    let point = |at: Position| TextPosition {
-        line: (at.line as usize).min(MAX_POSITION),
-        column: (at.character as usize).min(MAX_POSITION),
+    let text_position = |position: Position| TextPosition {
+        line: (position.line as usize).min(MAX_POSITION),
+        column: (position.character as usize).min(MAX_POSITION),
     };
-    let problem = |value: Diagnostic| {
-        // Без важности - ошибка.
-        let is_error = match value.severity.unwrap_or(DiagnosticSeverity::ERROR) {
+    let problem = |diagnostic: Diagnostic| {
+        // Замечание без важности считается ошибкой.
+        let is_error = match diagnostic.severity.unwrap_or(DiagnosticSeverity::ERROR) {
             DiagnosticSeverity::ERROR => true,
             DiagnosticSeverity::WARNING => false,
             _ => return None,
         };
-        let code = value.code.map(|code| match code {
+        let code = diagnostic.code.map(|code| match code {
             NumberOrString::Number(number) => Code::Number(number),
             NumberOrString::String(text) => Code::Text(text),
         });
 
         Some(Problem {
-            start: point(value.range.start),
-            end: point(value.range.end),
+            start: text_position(diagnostic.range.start),
+            end: text_position(diagnostic.range.end),
             is_error,
-            message: truncate_message(value.message.lines().next().unwrap_or_default()),
+            message: truncate_message(diagnostic.message.lines().next().unwrap_or_default()),
             code,
         })
     };
@@ -48,22 +48,25 @@ pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
         .collect()
 }
 
-/// Сообщение не длиннее `MESSAGE` символов.
+/// Обрезает сообщение до `MESSAGE` символов.
 fn truncate_message(message: &str) -> String {
     match message.char_indices().nth(MESSAGE) {
-        Some((at, _)) => format!("{}…", &message[..at]),
+        Some((end, _)) => format!("{}…", &message[..end]),
         None => message.to_owned(),
     }
 }
 
-/// Параметры вопроса о быстрых исправлениях у места `at` (строка и позиция UTF-16) с
-/// замечаниями сервера `problems` у него: исправления сервер привязывает только к замечаниям
-/// из контекста вопроса.
-pub fn fixes(at: TextDocumentPositionParams, problems: &[Problem]) -> CodeActionParams {
-    let point = lsp_types::Range::new(at.position, at.position);
-    let place = |at: TextPosition| Position::new(at.line as u32, at.column as u32);
+/// Параметры вопроса о быстрых исправлениях в месте `target` с замечаниями сервера `problems`.
+/// Сервер предлагает исправления только для тех замечаний, которые есть в вопросе.
+pub fn fixes(target: TextDocumentPositionParams, problems: &[Problem]) -> CodeActionParams {
+    let target_range = lsp_types::Range::new(target.position, target.position);
+    let protocol_position =
+        |position: TextPosition| Position::new(position.line as u32, position.column as u32);
     let diagnostic = |problem: &Problem| {
-        let range = lsp_types::Range::new(place(problem.start), place(problem.end));
+        let range = lsp_types::Range::new(
+            protocol_position(problem.start),
+            protocol_position(problem.end),
+        );
         let severity = match problem.is_error {
             true => DiagnosticSeverity::ERROR,
             false => DiagnosticSeverity::WARNING,
@@ -78,8 +81,8 @@ pub fn fixes(at: TextDocumentPositionParams, problems: &[Problem]) -> CodeAction
     };
 
     CodeActionParams {
-        text_document: at.text_document,
-        range: point,
+        text_document: target.text_document,
+        range: target_range,
         context: CodeActionContext {
             diagnostics: problems.iter().map(diagnostic).collect(),
             only: Some(vec![CodeActionKind::QUICKFIX]),
@@ -105,7 +108,8 @@ mod tests {
         params.diagnostics
     }
 
-    /// Важность - ошибка, предупреждение, сведение, совет или её нет; код - строка или число.
+    /// Сервер может прислать ошибку, предупреждение, сведение, совет или не указать важность, а
+    /// код - строкой или числом.
     #[test]
     fn errors_and_warnings_are_kept_hints_dropped() {
         let range = |line| json!({"start": {"line": line, "character": 8}, "end": {"line": line, "character": 13}});
@@ -128,7 +132,8 @@ mod tests {
                 column: 8
             }
         );
-        // Конец "до конца файла" огромным числом не раздувает подчёркивания.
+        // Сервер может указать конец "до конца файла" огромным числом; оно не должно раздуть
+        // подчёркивания.
         let endless = json!({"uri": "file:///a.php", "diagnostics": [{"severity": 1,
             "message": "x", "range": {"start": {"line": 0, "character": u32::MAX},
             "end": {"line": u32::MAX, "character": 0}}}]});
@@ -141,41 +146,41 @@ mod tests {
 
     #[test]
     fn flood_of_problems_is_cut() {
-        let one = json!({"severity": 1, "message": "я".repeat(MESSAGE + 5), "range": {
+        let diagnostic = json!({"severity": 1, "message": "я".repeat(MESSAGE + 5), "range": {
             "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}});
         let found = problems(diagnostics(json!({"uri": "file:///a.php",
-            "diagnostics": vec![one; PROBLEMS + 1]})));
+            "diagnostics": vec![diagnostic; PROBLEMS + 1]})));
 
         assert_eq!(found.len(), PROBLEMS);
         assert_eq!(found[0].message.chars().count(), MESSAGE + 1);
         assert!(found[0].message.ends_with('…'));
     }
 
-    /// Вопрос об исправлениях несёт замечания места с их кодом и просит только `quickfix`.
+    /// Вопрос об исправлениях содержит замечания вместе с их кодом и просит только `quickfix`.
     #[test]
     fn fixes_question_carries_the_problems_and_asks_only_quick_fixes() {
-        let at = |column| pepe_core::TextPosition { line: 99, column };
+        let position = |column| pepe_core::TextPosition { line: 99, column };
         let problem = Problem {
-            start: at(62),
-            end: at(87),
+            start: position(62),
+            end: position(87),
             is_error: false,
             message: "m".into(),
             code: Some(Code::Text("c".into())),
         };
         let document = TextDocumentIdentifier::new(crate::lsp::uri(Path::new("/p/a.php")));
-        let place = TextDocumentPositionParams::new(document, Position::new(99, 67));
-        let asked = serde_json::to_value(fixes(place, &[problem])).unwrap();
+        let target = TextDocumentPositionParams::new(document, Position::new(99, 67));
+        let params = serde_json::to_value(fixes(target, &[problem])).unwrap();
         let range = json!({"start": {"line": 99, "character": 62},
                            "end": {"line": 99, "character": 87}});
         assert_eq!(
-            asked.pointer("/context/diagnostics/0/code"),
+            params.pointer("/context/diagnostics/0/code"),
             Some(&json!("c"))
         );
-        assert_eq!(asked.pointer("/context/diagnostics/0/range"), Some(&range));
+        assert_eq!(params.pointer("/context/diagnostics/0/range"), Some(&range));
         assert_eq!(
-            asked.pointer("/context/diagnostics/0/severity"),
+            params.pointer("/context/diagnostics/0/severity"),
             Some(&json!(2))
         );
-        assert_eq!(asked.pointer("/context/only"), Some(&json!(["quickfix"])));
+        assert_eq!(params.pointer("/context/only"), Some(&json!(["quickfix"])));
     }
 }
