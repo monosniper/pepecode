@@ -196,6 +196,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotStarted { program, error } => {
             write!(f, "не удалось запустить \"{program}\": {error}")
         }
+        Phrase::GitSettingRefused(setting) => write!(
+            f,
+            "настройка репозитория запускает программу, и отключить её нельзя: {setting}"
+        ),
         Phrase::NoAnswerIn(seconds) => write!(f, "нет ответа за {seconds} с"),
         Phrase::NoProgram(program) => write!(f, "нет программы {program}"),
         Phrase::FileOverMb(megabytes) => write!(f, "файл больше {megabytes} МБ"),

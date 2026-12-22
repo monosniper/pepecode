@@ -74,9 +74,10 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         let gh = scope.spawn(|| run("gh", &["api", "user", "--jq", ".login"]));
         let github = scope.spawn(|| ssh("github.com"));
         let lab = (!gitlab.is_empty()).then(|| (scope.spawn(user), scope.spawn(|| ssh(gitlab))));
-        let version = run("git", &["--version"]);
-        let name = run("git", &["config", "--global", "user.name"]);
-        let email = run("git", &["config", "--global", "user.email"]);
+        let ask = |arguments: &[&str]| git::run(Path::new("/"), arguments, PROBE_TIMEOUT).ok();
+        let version = ask(&["--version"]);
+        let name = ask(&["config", "--global", "user.name"]);
+        let email = ask(&["config", "--global", "user.email"]);
         let lab =
             lab.map(|(user, ssh)| (user.join().ok().flatten(), ssh.join().unwrap_or_default()));
 

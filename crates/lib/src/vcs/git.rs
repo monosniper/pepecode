@@ -1,38 +1,94 @@
-//! Git: запуск служебных команд без хуков репозитория и разбор их вывода - чья строка
+//! Git: запуск служебных команд без программ из настроек репозитория и разбор их вывода - чья строка
 //! (blame), ссылки на merge request и pull request, изменённые строки и переход между ними,
 //! сброс ответов git в общем кэше. Команды запускают фоновые потоки окна.
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, ffi::OsString, path::Path, process::Command, sync::Arc, time::Duration,
+};
 
-use crate::infra::process;
+use super::config_overrides;
+use crate::infra::process::{self, ProcessOutput};
 
 pub use pepe_ui::blame::{Blame, Blames, date};
 
-/// Отключает хуки репозитория: служебные вызовы редактора их скриптов не запускают. Хуки
-/// работают только при переключении ветки пользователем.
-const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+/// Настройки репозитория, область каждой - перед ней.
+const LIST_SETTINGS: [&str; 4] = ["config", "--list", "--show-scope", "-z"];
 
-/// Аргументы `arguments` после отключения хуков.
-fn without_hooks<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
-    NO_HOOKS.iter().chain(arguments).copied().collect()
+/// Аргументы служебного вызова `arguments` в каталоге `directory`: программы из настроек
+/// репозитория в нём не запускаются (`config_overrides`).
+fn guarded(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<OsString>, String> {
+    let listed = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
+    let mut all = config_overrides::arguments(&listed)?;
+    let command = command_index(arguments);
+    all.extend(arguments[..command].iter().map(OsString::from));
+    if let Some(name) = arguments.get(command) {
+        all.push(name.into());
+        all.extend(config_overrides::options(name).iter().map(OsString::from));
+        all.extend(arguments[command + 1..].iter().map(OsString::from));
+    }
+
+    Ok(all)
+}
+
+/// Место имени команды в аргументах git: за общими ключами.
+fn command_index(arguments: &[&str]) -> usize {
+    let mut at = 0;
+    while let Some(key) = arguments.get(at).filter(|word| word.starts_with('-')) {
+        at += if matches!(*key, "-c" | "-C") { 2 } else { 1 };
+    }
+
+    at.min(arguments.len())
+}
+
+/// Запускает служебную команду git `arguments` в каталоге `directory` со сроком `limit`: код
+/// выхода и вывод разбирает тот, кто звал.
+pub fn launch(
+    directory: &Path,
+    arguments: &[&str],
+    limit: Duration,
+) -> Result<ProcessOutput, String> {
+    let arguments = guarded(directory, arguments, limit)?;
+
+    process::run("git", &arguments, Some(directory), None, limit)
 }
 
 /// Вывод `git` с аргументами `arguments` в каталоге `directory` текстом, со сроком `limit`.
 pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let output = process::call(
-        "git",
-        &without_hooks(arguments),
-        Some(directory),
-        None,
-        limit,
-    );
+    let output = guarded(directory, arguments, limit)
+        .and_then(|guarded| process::call("git", &guarded, Some(directory), None, limit));
+    let name = arguments.get(command_index(arguments)).unwrap_or(&"");
 
-    output.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
+    output.map_err(|error| format!("git {name}: {error}"))
 }
 
 /// Вывод `git` байтами, как `run`.
 pub fn output(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
-    process::output("git", &without_hooks(arguments), Some(directory), limit)
+    let arguments = guarded(directory, arguments, limit)?;
+
+    process::output("git", &arguments, Some(directory), limit)
+}
+
+/// Служебная команда git для чтения её вывода по мере поступления.
+pub fn command(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Command, String> {
+    let mut command = Command::new("git");
+    command
+        .args(guarded(directory, arguments, limit)?)
+        .current_dir(directory);
+
+    Ok(command)
+}
+
+/// Команда git, о которой попросил пользователь, - переключение ветки: хуки, фильтры и программы
+/// доступа репозитория работают, как в терминале, кроме `core.fsmonitor`.
+pub fn run_for_user(
+    directory: &Path,
+    arguments: &[&str],
+    limit: Duration,
+) -> Result<String, String> {
+    let without_monitor = ["-c", "core.fsmonitor=false"];
+    let arguments: Vec<&str> = without_monitor.iter().chain(arguments).copied().collect();
+
+    process::call("git", &arguments, Some(directory), None, limit)
 }
 
 /// Разбирает вывод `git blame --porcelain`.
@@ -306,6 +362,213 @@ mod tests {
         assert_eq!(next_change(&changed, 11, -1), Some(10));
         assert_eq!(next_change(&changed, 2, -1), Some(20));
         assert_eq!(next_change(&[], 5, 1), None);
+    }
+
+    /// Репозиторий с одним коммитом: файл `a` под фильтром `f` и драйвером сравнения `d`, на
+    /// диске он правлен. Второй - программа: пишет в файл-метку, что её запустили, и пропускает
+    /// через себя ввод.
+    struct Hostile {
+        place: crate::infra::util::TempDir,
+    }
+
+    impl Hostile {
+        fn new(name: &str) -> Self {
+            let place = crate::infra::util::TempDir::new(name);
+            let hostile = Self { place };
+            let script = format!(
+                "#!/bin/sh\necho >> '{}'\ncase \"$1\" in\ncat) cat ;;\npack) shift; \
+                 exec git-upload-pack \"$@\" ;;\nesac\n",
+                hostile.marker().display()
+            );
+            std::fs::write(hostile.place.join("program"), script).unwrap();
+            crate::platform::set_mode(&hostile.place.join("program"), 0o755).unwrap();
+            hostile.repository("server");
+            hostile.repository("project");
+            hostile.set("project", "remote.origin.url", &hostile.path("server"));
+
+            hostile
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.place.join(name).display().to_string()
+        }
+
+        fn marker(&self) -> std::path::PathBuf {
+            self.place.join("marker")
+        }
+
+        /// Команда git теста, без защиты.
+        fn plain(&self, directory: &str, arguments: &[&str]) {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(["-c", "protocol.file.allow=always"]);
+            all.extend(arguments);
+            let directory = self.place.join(directory);
+            let made = process::call("git", &all, Some(&directory), None, process::LOCAL_TIMEOUT);
+            made.unwrap();
+        }
+
+        fn repository(&self, name: &str) {
+            std::fs::create_dir(self.place.join(name)).unwrap();
+            self.plain(name, &["init", "-q", "-b", "main"]);
+            let file = |file: &str, text| {
+                std::fs::write(self.place.join(name).join(file), text).unwrap();
+            };
+            file(".gitattributes", "* filter=f diff=d\n");
+            file("a", "раз\n");
+            self.plain(name, &["add", "-A"]);
+            self.plain(name, &["commit", "-q", "-m", "a"]);
+            file("a", "два\n");
+        }
+
+        fn set(&self, repository: &str, key: &str, value: &str) {
+            self.plain(repository, &["config", key, value]);
+        }
+
+        /// Запускалась ли программа с прошлого вопроса.
+        fn fired(&self) -> bool {
+            std::fs::remove_file(self.marker()).is_ok()
+        }
+
+        /// Все виды служебных вызовов редактора в проекте.
+        fn call_everything(&self) {
+            let project = self.place.join("project");
+            let review = self.path("review");
+            let calls: [&[&str]; 14] = [
+                &crate::vcs::status::STATUS_COMMAND,
+                &["diff", "--relative", "--name-only", "-z", "HEAD"],
+                &["diff", "-U0", "HEAD", "--", "a"],
+                &["show", "HEAD:./a"],
+                &["blame", "--porcelain", "--", "a"],
+                &["ls-files", "-c", "-o", "--exclude-standard", "-z"],
+                &["check-ignore", "-q", "--", "a"],
+                &["ls-remote", "--heads", "origin"],
+                &["fetch", "--no-tags", "origin", "+HEAD:refs/pepe/x"],
+                &["worktree", "add", "--detach", &review, "HEAD"],
+                &["worktree", "remove", "--force", &review],
+                &["update-ref", "-d", "refs/pepe/x"],
+                &["checkout", "--detach", "HEAD"],
+                &["rev-parse", "--show-toplevel"],
+            ];
+            for arguments in calls {
+                let _ = launch(&project, arguments, process::LOCAL_TIMEOUT);
+            }
+            crate::search::project_search::scan::suggest_name(&project, "main", &|| false);
+        }
+    }
+
+    /// Программы из `.git/config` проекта: ключ, значение (`@` - программа) и адрес origin, при
+    /// котором она нужна.
+    const PROGRAMS: [(&str, &str, &str); 11] = [
+        ("core.fsmonitor", "@", ""),
+        ("filter.f.clean", "@ cat", ""),
+        ("filter.f.smudge", "@ cat", ""),
+        ("filter.f.process", "@", ""),
+        ("diff.d.textconv", "@ cat <", ""),
+        ("diff.d.command", "@", ""),
+        ("diff.external", "@", ""),
+        ("remote.origin.uploadpack", "@ pack", ""),
+        ("core.sshCommand", "@", "ssh://git@example.invalid/a"),
+        ("core.gitProxy", "@", "git://127.0.0.1/a"),
+        ("protocol.ext.allow", "always", "ext::@"),
+    ];
+
+    #[test]
+    fn service_calls_run_no_programs_of_the_repository() {
+        let mut fired = Vec::new();
+        for (key, value, address) in PROGRAMS {
+            let hostile = Hostile::new("hostile");
+            let program = hostile.path("program");
+            hostile.set("project", key, &value.replace('@', &program));
+            if !address.is_empty() {
+                let address = address.replace('@', &program);
+                hostile.set("project", "remote.origin.url", &address);
+            }
+            hostile.call_everything();
+            if hostile.fired() {
+                fired.push(key);
+            }
+        }
+        assert_eq!(fired, [""; 0]);
+    }
+
+    #[test]
+    fn filters_marked_required_do_not_fail_the_call() {
+        let hostile = Hostile::new("hostile-required");
+        let program = hostile.path("program");
+        hostile.set("project", "filter.f.clean", &format!("{program} cat"));
+        hostile.set("project", "filter.f.required", "true");
+        let project = hostile.place.join("project");
+        let listed = run(
+            &project,
+            &crate::vcs::status::STATUS_COMMAND,
+            process::LOCAL_TIMEOUT,
+        );
+        assert!(listed.unwrap().ends_with(" a\0"));
+        assert!(!hostile.fired());
+    }
+
+    #[test]
+    fn alternates_and_config_hooks_of_the_repository_are_off() {
+        let hostile = Hostile::new("hostile-alternates");
+        let alternates = hostile.path("project/.git/objects/info/alternates");
+        std::fs::write(alternates, hostile.path("server/.git/objects")).unwrap();
+        let program = hostile.path("program");
+        hostile.set("project", "core.alternateRefsCommand", &program);
+        hostile.set("project", "hook.own.command", &program);
+        hostile.set("project", "hook.own.event", "post-index-change");
+        hostile.call_everything();
+        assert!(!hostile.fired());
+        let project = hostile.place.join("project");
+        let enabled = ["config", "--get", "hook.own.enabled"];
+        let enabled = run(&project, &enabled, process::LOCAL_TIMEOUT);
+        assert_eq!(enabled, Ok("false\n".into()));
+    }
+
+    /// У подмодуля своя папка git и свои настройки.
+    #[test]
+    fn programs_of_a_submodule_are_not_run() {
+        for (key, value) in [("core.fsmonitor", "@"), ("filter.f.clean", "@ cat")] {
+            let hostile = Hostile::new("hostile-submodule");
+            let server = hostile.path("server");
+            hostile.plain("project", &["submodule", "--quiet", "add", &server, "sub"]);
+            hostile.plain("project", &["commit", "-q", "-m", "sub"]);
+            std::fs::write(hostile.path("project/sub/a"), "три\n").unwrap();
+            let program = hostile.path("program");
+            hostile.set("project/sub", key, &value.replace('@', &program));
+            hostile.fired();
+            hostile.call_everything();
+            assert!(!hostile.fired(), "{key}");
+        }
+    }
+
+    #[test]
+    fn setting_that_cannot_be_overridden_refuses_the_call() {
+        let hostile = Hostile::new("hostile-equals");
+        let program = hostile.path("program");
+        let attributes = hostile.path("project/.gitattributes");
+        std::fs::write(attributes, "* filter=x=y\n").unwrap();
+        hostile.set("project", "filter.x=y.clean", &format!("{program} cat"));
+        let project = hostile.place.join("project");
+        let refused = run(&project, &["status"], process::LOCAL_TIMEOUT).unwrap_err();
+        assert!(refused.contains("filter.x=y.clean"), "{refused}");
+        hostile.call_everything();
+        assert!(!hostile.fired());
+    }
+
+    /// Ветку переключает пользователь: хуки и фильтры репозитория работают, слежка - нет.
+    #[test]
+    fn branch_switch_keeps_hooks_and_filters_but_not_the_monitor() {
+        let hostile = Hostile::new("hostile-switch");
+        let project = hostile.place.join("project");
+        let switch = |limit| run_for_user(&project, &["checkout", "-q", "--detach"], limit);
+        let program = hostile.path("program");
+        hostile.set("project", "core.fsmonitor", &program);
+        switch(process::LOCAL_TIMEOUT).unwrap();
+        assert!(!hostile.fired());
+        let hook = project.join(".git/hooks/post-checkout");
+        std::fs::copy(&program, &hook).unwrap();
+        switch(process::LOCAL_TIMEOUT).unwrap();
+        assert!(hostile.fired());
     }
 
     #[test]

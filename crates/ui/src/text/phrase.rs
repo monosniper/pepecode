@@ -177,6 +177,7 @@ pub enum Phrase<'a> {
         error: &'a dyn Display,
     },
     NoAnswerIn(&'a dyn Display),
+    GitSettingRefused(&'a dyn Display),
     NoProgram(&'a dyn Display),
     FileOverMb(u64),
     ServerSays(&'a dyn Display),

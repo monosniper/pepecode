@@ -4,7 +4,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -258,8 +257,8 @@ fn changed_lines(root: &Path, file: &Path, text: &str, tag: &str) -> Option<Hash
     let show = ["show", &format!("HEAD:./{relative}")];
     let Ok(head) = crate::vcs::git::output(root, &show, LOCAL_TIMEOUT) else {
         let ignore = ["check-ignore", "-q", "--", &relative];
-        let ignored = process::run("git", &ignore, Some(root), None, LOCAL_TIMEOUT)
-            .is_ok_and(|ran| ran.success);
+        let ignored =
+            crate::vcs::git::launch(root, &ignore, LOCAL_TIMEOUT).is_ok_and(|ran| ran.success);
 
         return ignored.then(HashSet::new);
     };
@@ -268,14 +267,17 @@ fn changed_lines(root: &Path, file: &Path, text: &str, tag: &str) -> Option<Hash
     let (before, after) = (place.join("before"), place.join("after"));
     fs::write(&before, &head).ok()?;
     fs::write(&after, text).ok()?;
-    let diff = ["diff", "--no-index", "-U0", "--no-color", "--"];
-    let diff: Vec<&OsStr> = diff
-        .iter()
-        .map(OsStr::new)
-        .chain([before.as_os_str(), after.as_os_str()])
-        .collect();
+    let diff = [
+        "diff",
+        "--no-index",
+        "-U0",
+        "--no-color",
+        "--",
+        "before",
+        "after",
+    ];
     // Различия - код выхода 1, вывод тот же.
-    let diff = process::run("git", &diff, None, None, LOCAL_TIMEOUT);
+    let diff = crate::vcs::git::launch(&place, &diff, LOCAL_TIMEOUT);
     let _ = fs::remove_dir_all(&place);
     let diff = diff.ok()?.output;
 

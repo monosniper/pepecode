@@ -231,7 +231,7 @@ pub trait System: Trash + Send + Sync {
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
     /// Открывает файл программой системы.
     fn open_externally(&self, path: &Path) -> Result<(), String>;
-    /// Служебная команда git в каталоге `dir` без хуков репозитория, со сроком `limit`: вывод
+    /// Служебная команда git в каталоге `dir` без программ репозитория, со сроком `limit`: вывод
     /// или отказ словами.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
     /// Проект `root` - на ветку `name`; ветка origin (`remote`) сначала забирается и заводится
