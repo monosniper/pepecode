@@ -305,8 +305,25 @@ impl ShadowMask {
             (left - max_blur).floor() as i32,
             (right + max_blur).ceil() as i32,
         );
-        let mut row_pieces = Vec::new();
+        // Дальше `inner_depth` от левого и правого края тень в строке не меняется, а дальше
+        // `inner_depth` от верхнего и нижнего все строки одинаковы: считаются они один раз.
+        let inner_depth = radius.max(max_blur) + 1.0;
+        let max_offset = shadows.iter().map(|shadow| shadow.0).fold(0.0, f32::max);
+        let inner_columns =
+            (left + inner_depth).ceil() as i32..(right - inner_depth).floor() as i32;
+        let inner_rows = (top as f32 + max_offset + inner_depth).ceil() as i32
+            ..(bottom - inner_depth).floor() as i32;
+        let mut inner_row_pieces = 0..0;
+        let mut row_pieces: Vec<(i32, i32, Vec<u8>)> = Vec::new();
         for y in first as i32..last as i32 {
+            if y > inner_rows.start && inner_rows.contains(&y) {
+                for index in inner_row_pieces.clone() {
+                    let (_, start, alphas) = &row_pieces[index];
+                    row_pieces.push((y, *start, alphas.clone()));
+                }
+                continue;
+            }
+            let pieces_start = row_pieces.len();
             let center_y = y as f32 + 0.5;
             // Столбцы, целиком закрытые самим прямоугольником, пропускаются.
             let covered = caster
@@ -319,24 +336,33 @@ impl ShadowMask {
                 _ => vec![(left_column, right_column)],
             };
             for (start, end) in column_ranges {
-                let alphas: Vec<u8> = (start..end)
-                    .map(|x| {
-                        let point = (x as f32 + 0.5, center_y);
-                        if caster.distance(point) < -1.0 {
-                            return 0;
-                        }
-                        let transparency = blurred_rects.iter().fold(
-                            1.0,
-                            |transparency, (shadow_rect, blur, alpha)| {
-                                let ramp = (0.5 - shadow_rect.distance(point) / (2.0 * blur))
-                                    .clamp(0.0, 1.0);
-                                transparency * (1.0 - alpha * ramp * ramp * (3.0 - 2.0 * ramp))
-                            },
-                        );
-                        ((1.0 - transparency) * 255.0) as u8
-                    })
-                    .collect();
+                let alpha_at = |x: i32| {
+                    let point = (x as f32 + 0.5, center_y);
+                    if caster.distance(point) < -1.0 {
+                        return 0;
+                    }
+                    let transparency = blurred_rects.iter().fold(
+                        1.0,
+                        |transparency, (shadow_rect, blur, alpha)| {
+                            let ramp =
+                                (0.5 - shadow_rect.distance(point) / (2.0 * blur)).clamp(0.0, 1.0);
+                            transparency * (1.0 - alpha * ramp * ramp * (3.0 - 2.0 * ramp))
+                        },
+                    );
+                    ((1.0 - transparency) * 255.0) as u8
+                };
+                let inner_start = inner_columns.start.clamp(start, end);
+                let inner_end = inner_columns.end.clamp(inner_start, end);
+                let mut alphas: Vec<u8> = (start..inner_start).map(alpha_at).collect();
+                if inner_start < inner_end {
+                    let inner_length = (inner_end - inner_start) as usize;
+                    alphas.resize(alphas.len() + inner_length, alpha_at(inner_start));
+                }
+                alphas.extend((inner_end..end).map(alpha_at));
                 row_pieces.push((y, start, alphas));
+            }
+            if y == inner_rows.start {
+                inner_row_pieces = pieces_start..row_pieces.len();
             }
         }
 
@@ -642,6 +668,47 @@ pub(super) mod tests {
                 let expected = blend(0xc08040, 0, ((1.0 - coverage) * alpha as f32) as u32);
                 assert_eq!(pixel, expected, "{edges:?} {x} {center_y}");
             }
+        }
+    }
+
+    /// Строки и столбцы тени, посчитанные один раз на всю середину, совпадают с расчётом каждой точки.
+    #[test]
+    fn shadow_mask_equals_the_point_by_point_one() {
+        for (width, height, radius, scale) in [
+            (300.0, 240, 8.0, 1.0),
+            (301.4, 200, 6.0, 1.5),
+            (90.0, 70, 8.0, 1.0),
+            (30.0, 300, 15.0, 1.0),
+            (260.7, 20, 10.0, 1.0),
+        ] {
+            let edges = (0.3, 0.3 + width);
+            let shadows = [
+                (16.0 * scale, 40.0 * scale, 0x8c),
+                (2.0 * scale, 6.0 * scale, 0x66),
+            ];
+            let mask = ShadowMask::new((edges, 0, height, radius), &shadows);
+            let rect_at =
+                |offset: f32| RoundedRect::new(edges, (offset, height as f32 + offset), radius);
+            let caster = rect_at(0.0);
+            let rects = shadows.map(|(offset, blur, alpha)| (rect_at(offset), blur, alpha));
+            for (y, start, alphas) in &mask.row_pieces {
+                for (x, &alpha) in (*start..).zip(alphas) {
+                    let point = (x as f32 + 0.5, *y as f32 + 0.5);
+                    let transparency = rects.iter().fold(1.0, |rest, (rect, blur, alpha)| {
+                        let ramp = (0.5 - rect.distance(point) / (2.0 * blur)).clamp(0.0, 1.0);
+
+                        rest * (1.0 - *alpha as f32 / 255.0 * ramp * ramp * (3.0 - 2.0 * ramp))
+                    });
+                    let expected = match caster.distance(point) < -1.0 {
+                        true => 0,
+                        false => ((1.0 - transparency) * 255.0) as u8,
+                    };
+                    assert_eq!(alpha, expected, "{width}x{height}: {x} {y}");
+                }
+            }
+            let rows = mask.row_pieces.iter().map(|(y, ..)| *y);
+            assert_eq!(rows.clone().min(), Some((-40.0 * scale) as i32));
+            assert_eq!(rows.max(), Some((height as f32 + 56.0 * scale) as i32 - 1));
         }
     }
 

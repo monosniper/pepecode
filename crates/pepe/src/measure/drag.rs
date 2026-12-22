@@ -5,7 +5,10 @@
 use pepe_ui::{
     draw::parts::{SettingsPart, SettingsSpot, settings_area},
     keys::KeyAction,
-    measure::{self, Measure, Percentile, SETTINGS_DRAG, SETTINGS_DRAG_X2, time},
+    measure::{
+        self, Measure, Percentile, SETTINGS_DRAG, SETTINGS_DRAG_X2, SETTINGS_RESIZE,
+        SETTINGS_RESIZE_X2, time,
+    },
     text::{UiText, t},
 };
 
@@ -17,10 +20,27 @@ use crate::exec::{
     view::{AreaId, AreaKey, Point, PointerTarget},
 };
 
-/// Окна замера: размер, масштаб и порог.
-const WINDOWS: [((usize, usize), f64, f64); 2] = [
-    ((1920, 1013), 1.0, SETTINGS_DRAG),
-    ((3840, 2026), 2.0, SETTINGS_DRAG_X2),
+/// Окно замера.
+struct WindowCase {
+    size: (usize, usize),
+    scale: f64,
+    drag_limit: f64,
+    resize_limit: f64,
+}
+
+const WINDOWS: [WindowCase; 2] = [
+    WindowCase {
+        size: (1920, 1013),
+        scale: 1.0,
+        drag_limit: SETTINGS_DRAG,
+        resize_limit: SETTINGS_RESIZE,
+    },
+    WindowCase {
+        size: (3840, 2026),
+        scale: 2.0,
+        drag_limit: SETTINGS_DRAG_X2,
+        resize_limit: SETTINGS_RESIZE_X2,
+    },
 ];
 const SECTIONS: [UiText; 6] = [
     UiText::SectionView,
@@ -44,8 +64,13 @@ pub(super) fn rows() -> Vec<Measure> {
     WINDOWS.into_iter().flat_map(in_window).collect()
 }
 
-/// Замеры в окне `size` с масштабом `scale`.
-fn in_window((size, scale, limit): ((usize, usize), f64, f64)) -> Vec<Measure> {
+fn in_window(window_case: WindowCase) -> Vec<Measure> {
+    let WindowCase {
+        size,
+        scale,
+        drag_limit: limit,
+        resize_limit,
+    } = window_case;
     let (root, state) = measure::create_project("drag", &[("main.txt", measure::RUST)]);
     let path = root.join("main.txt");
     let mut window = MeasuredWindow::with_scale(&root, &state, size, scale);
@@ -86,7 +111,12 @@ fn in_window((size, scale, limit): ((usize, usize), f64, f64)) -> Vec<Measure> {
         );
         let times = drag(&mut window, corner, scale);
         let resize_name = format!("размер {}x{}, {}", size.0, size.1, t(section));
-        out.push(Measure::of(resize_name, times, limit, Percentile::P99));
+        out.push(Measure::of(
+            resize_name,
+            times,
+            resize_limit,
+            Percentile::P99,
+        ));
         window.key("Tab");
     }
     window.key("Esc");
