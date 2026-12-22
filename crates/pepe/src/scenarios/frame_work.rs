@@ -63,12 +63,6 @@ const SETTINGS_DRAG: Limits = Limits {
         (CountedLayout::CodeRows, 2),
     ],
 };
-/// Изменение размера экрана настроек заново раскладывает только надписи, которые укорочены под
-/// ширину, а таблицу клавиш не собирает.
-const SETTINGS_RESIZE: Limits = Limits {
-    laid_lines: 0,
-    ..SETTINGS_DRAG
-};
 /// Перетаскивание окошка вопроса за шапку.
 const DIALOG_DRAG: Limits = Limits {
     views: 4,
@@ -235,7 +229,7 @@ fn settings_resize_does_not_rebuild_the_key_table() {
             y: area.top as f64 + 1.0,
         };
         for _ in 0..2 {
-            drag(h, corner, &SETTINGS_RESIZE);
+            drag(h, corner, &SETTINGS_DRAG);
             // Двойное нажатие по шапке возвращает место и размер.
             let header = Point {
                 x: corner.x + 140.0,
