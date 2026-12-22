@@ -388,8 +388,7 @@ impl Canvas<'_> {
             let span = hole.and_then(|hole| Some((hole, hole.span(middle)?)));
             let row = self.row(y);
             let Some((hole, (a, b))) = span else {
-                row.iter_mut()
-                    .for_each(|pixel| *pixel = blend(*pixel, color, alpha));
+                shade(row, color, alpha);
                 continue;
             };
             let (inner, outer) = (
@@ -402,15 +401,17 @@ impl Canvas<'_> {
                     (b + 1.0).ceil().max(0.0) as usize,
                 ),
             );
-            for (x, pixel) in row.iter_mut().enumerate() {
-                if x >= inner.0 && x < inner.1 {
-                    continue;
-                }
-                let cover = match x >= outer.0 && x < outer.1 {
-                    true => (0.5 - hole.distance((x as f32 + 0.5, middle))).clamp(0.0, 1.0),
-                    false => 0.0,
-                };
-                *pixel = blend(*pixel, color, ((1.0 - cover) * alpha as f32) as u32);
+            // Сглажены только точки у краёв; вне окошка затемнение ровное.
+            let (from, to) = (outer.0.min(row.len()), outer.1.min(row.len()));
+            let edges = [
+                from..inner.0.clamp(from, to),
+                inner.1.max(inner.0).clamp(from, to)..to,
+            ];
+            shade(&mut row[..from], color, alpha);
+            shade(&mut row[to..], color, alpha);
+            for x in edges.into_iter().flatten() {
+                let cover = (0.5 - hole.distance((x as f32 + 0.5, middle))).clamp(0.0, 1.0);
+                row[x] = blend(row[x], color, ((1.0 - cover) * alpha as f32) as u32);
             }
         }
     }
@@ -457,6 +458,13 @@ impl RoundedRect {
         let rise = (y - self.center.1).abs() - (self.half.1 - self.radius);
 
         run.max(0.0).hypot(rise.max(0.0)) + run.max(rise).min(0.0) - self.radius
+    }
+}
+
+/// Кладёт на точки `pixels` цвет `color` долей `alpha` из 255.
+fn shade(pixels: &mut [u32], color: u32, alpha: u32) {
+    for pixel in pixels {
+        *pixel = blend(*pixel, color, alpha);
     }
 }
 
@@ -552,6 +560,42 @@ pub(super) mod tests {
         }
 
         assert_eq!(pixels[10 * 40 + 38], 0xffffff);
+    }
+
+    /// Затемнение у краёв, за краями и у окошка уже своих скруглений - то же, что по формуле в каждой
+    /// точке.
+    #[test]
+    fn scrim_covers_every_point_once() {
+        let (width, height, alpha) = (40, 30, 140);
+        for (edges, top, tall, radius) in [
+            ((8.0, 30.0), 5, 18, 6.0),
+            ((8.4, 29.7), 5, 18, 6.0),
+            ((-5.0, 12.0), -4, 20, 6.0),
+            ((30.0, 55.0), 20, 25, 6.0),
+            ((-5.0, 60.0), 3, 9, 4.0),
+            ((15.0, 17.0), 5, 12, 1.0),
+            ((15.3, 16.1), 5, 12, 0.4),
+            ((50.0, 60.0), 5, 12, 4.0),
+        ] {
+            let mut pixels = vec![0xc08040; width * height];
+            whole(&mut pixels, width).scrim((0, alpha), Some((edges, top, tall, radius)));
+            let hole = RoundedRect::new(edges, (top as f32, top as f32 + tall as f32), radius);
+            for (at, pixel) in pixels.into_iter().enumerate() {
+                let (x, middle) = (at % width, (at / width) as f32 + 0.5);
+                let cover = hole.span(middle).map_or(0.0, |(a, b)| {
+                    let at = x as f32;
+                    if at >= (a + 1.0).ceil() && at < (b - 1.0).floor() {
+                        1.0
+                    } else if at >= (a - 1.0).floor() && at < (b + 1.0).ceil() {
+                        (0.5 - hole.distance((at + 0.5, middle))).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                });
+                let expected = blend(0xc08040, 0, ((1.0 - cover) * alpha as f32) as u32);
+                assert_eq!(pixel, expected, "{edges:?} {x} {middle}");
+            }
+        }
     }
 
     #[test]
