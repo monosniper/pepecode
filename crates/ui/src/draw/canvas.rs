@@ -1,4 +1,4 @@
-//! Холст кадра: область рисования, заливка, скругление, копирование, смешение цветов и волна.
+//! Холст кадра: рисует в точки области прямоугольники, скругления, дуги, картинки, тени и волну.
 
 use crate::draw::PixelRect;
 
@@ -41,11 +41,12 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Запись в список нарисованного: заливка или растр (`picture`); в обычной сборке её нет.
+    /// Записывает заливку или растр (`is_picture`) в список нарисованного; в обычной сборке ничего
+    /// не делает.
     #[cfg_attr(not(any(test, feature = "drawn")), allow(unused_variables))]
     fn log_shape(
         &self,
-        picture: bool,
+        is_picture: bool,
         (left, right): (f32, f32),
         top: i32,
         height: usize,
@@ -54,17 +55,21 @@ impl<'a> Canvas<'a> {
         #[cfg(any(test, feature = "drawn"))]
         {
             use crate::draw::draw_log::{Kind, log_drawn};
-            let place = (left, top as f32, right, top as f32 + height as f32);
-            let kind = if picture { Kind::Picture } else { Kind::Rect };
-            log_drawn(kind, self.rect, place, color);
+            let bounds = (left, top as f32, right, top as f32 + height as f32);
+            let kind = if is_picture {
+                Kind::Picture
+            } else {
+                Kind::Rect
+            };
+            log_drawn(kind, self.rect, bounds, color);
         }
     }
 
-    fn note(&self, edges: (f32, f32), top: i32, height: usize, color: u32) {
+    fn log_fill(&self, edges: (f32, f32), top: i32, height: usize, color: u32) {
         self.log_shape(false, edges, top, height, color);
     }
 
-    /// Пиксели строки `y` области; ниже её края - пустой срез.
+    /// Пиксели строки `y` области. Ниже её края - пустой срез.
     pub(crate) fn row(&mut self, y: usize) -> &mut [u32] {
         if y >= self.rect.height {
             return &mut [];
@@ -96,7 +101,8 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Кладёт колонки от `left` до `right` полосы цвета `color` долей `alpha` из 255.
+    /// Закрашивает колонки от `left` до `right` полосы цветом `color` с непрозрачностью `alpha` из
+    /// 255.
     pub(crate) fn fill_alpha(
         &mut self,
         (left, right): (usize, usize),
@@ -113,7 +119,8 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Прямоугольник с полукруглыми концами сверху и снизу цвета `color` долей `alpha` из 255.
+    /// Закрашивает прямоугольник с полукруглыми концами сверху и снизу цветом `color` с
+    /// непрозрачностью `alpha` из 255.
     pub(crate) fn pill(
         &mut self,
         (left, right): (usize, usize),
@@ -124,22 +131,22 @@ impl<'a> Canvas<'a> {
         let bottom = top + height;
         let radius = (right - left) as f32 / 2.0;
         for y in top..bottom {
-            // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
-            let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
-            let rise = (radius - depth).max(0.0);
+            // Расстояние по вертикали от центра пикселя до ближнего конца.
+            let end_distance = (y - top).min(bottom - 1 - y) as f32 + 0.5;
+            let dy = (radius - end_distance).max(0.0);
             let Some(pixels) = self.row(y).get_mut(left..right) else {
                 continue;
             };
             for (x, pixel) in pixels.iter_mut().enumerate() {
-                let run = x as f32 + 0.5 - radius;
-                // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
-                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
-                *pixel = blend(*pixel, color, (alpha * (cover * 256.0) as u32) >> 8);
+                let dx = x as f32 + 0.5 - radius;
+                // Какая доля пикселя лежит внутри скругления: край сглажен на ширину пикселя.
+                let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, color, (alpha * (coverage * 256.0) as u32) >> 8);
             }
         }
     }
 
-    /// Кладёт картинку 0xAARRGGBB шириной `width` левым верхним углом в (`left`, `top`).
+    /// Рисует картинку 0xAARRGGBB шириной `width` левым верхним углом в (`left`, `top`).
     pub(crate) fn draw_image(
         &mut self,
         (pixels, width): (&[u32], usize),
@@ -157,9 +164,9 @@ impl<'a> Canvas<'a> {
 
     /// Закрашивает колонки от `left` до `right` в полосе с верхом `top` и высотой `height`.
     pub(crate) fn fill(&mut self, left: f32, right: f32, top: i32, height: usize, color: u32) {
-        self.note((left.round(), right.round()), top, height, color);
-        let column = |x: f32| (x.round().max(0.0) as usize).min(self.rect.width);
-        let columns = column(left)..column(right);
+        self.log_fill((left.round(), right.round()), top, height, color);
+        let pixel_column = |x: f32| (x.round().max(0.0) as usize).min(self.rect.width);
+        let columns = pixel_column(left)..pixel_column(right);
         for y in top.max(0)..top + height as i32 {
             if let Some(pixels) = self.row(y as usize).get_mut(columns.clone()) {
                 pixels.fill(color);
@@ -177,7 +184,7 @@ impl<'a> Canvas<'a> {
         radius: f32,
         color: u32,
     ) {
-        self.note((left, right), top, height, color);
+        self.log_fill((left, right), top, height, color);
         let radius = radius.min((right - left) / 2.0).min(height as f32 / 2.0);
         let (first, last) = (
             left.floor().max(0.0) as usize,
@@ -185,64 +192,69 @@ impl<'a> Canvas<'a> {
         );
         let bottom = top as f32 + height as f32;
         for y in top.max(0)..top + height as i32 {
-            let middle = y as f32 + 0.5;
-            let rise = (top as f32 + radius - middle)
-                .max(middle - (bottom - radius))
+            let center_y = y as f32 + 0.5;
+            let dy = (top as f32 + radius - center_y)
+                .max(center_y - (bottom - radius))
                 .max(0.0);
-            // Столбцы, покрытые целиком: середина пикселя не дальше `radius - 0.5` от центра
-            // скругления; они закрашиваются без смешения.
-            let full = (radius - 0.5).powi(2) - rise * rise;
-            let solid = (full >= 0.0).then(|| {
-                let reach = full.sqrt();
-                let from = (left + radius - reach - 0.5).ceil().max(first as f32) as usize;
-                // Фигура у правого края холста: сплошная часть начинается не дальше края.
-                let from = from.min(last);
-                let to = (right - radius + reach + 0.5).floor().max(0.0) as usize;
-                (from, to.min(last).max(from))
+            // Столбцы, покрытые целиком: их середина не дальше `radius - 0.5` от центра скругления.
+            // Они закрашиваются без смешения.
+            let reach_squared = (radius - 0.5).powi(2) - dy * dy;
+            let solid_columns = (reach_squared >= 0.0).then(|| {
+                let half_width = reach_squared.sqrt();
+                let solid_start =
+                    (left + radius - half_width - 0.5).ceil().max(first as f32) as usize;
+                // Если фигура стоит у правого края холста, сплошная часть начинается не дальше
+                // края.
+                let solid_start = solid_start.min(last);
+                let solid_end = (right - radius + half_width + 0.5).floor().max(0.0) as usize;
+                (solid_start, solid_end.min(last).max(solid_start))
             });
             let Some(pixels) = self.row(y as usize).get_mut(first..last) else {
                 continue;
             };
-            let (from, to) = solid.unwrap_or((last, last));
-            let edges = (first..from).chain(to.max(from)..last);
-            for column in edges {
+            let (solid_start, solid_end) = solid_columns.unwrap_or((last, last));
+            let edge_columns = (first..solid_start).chain(solid_end.max(solid_start)..last);
+            for column in edge_columns {
                 let pixel = &mut pixels[column - first];
-                let middle = column as f32 + 0.5;
-                let run = (left + radius - middle)
-                    .max(middle - (right - radius))
+                let center_x = column as f32 + 0.5;
+                let dx = (left + radius - center_x)
+                    .max(center_x - (right - radius))
                     .max(0.0);
-                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
-                *pixel = blend(*pixel, color, (cover * 255.0) as u32);
+                let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
             }
-            if let Some((from, to)) = solid {
-                pixels[from - first..to - first].fill(color);
+            if let Some((solid_start, solid_end)) = solid_columns {
+                pixels[solid_start - first..solid_end - first].fill(color);
             }
         }
     }
 
-    /// Закрашивает цветом `color` квадрат со стороной `radius` от точки `center` в сторону
-    /// `toward` (знаки по осям) вне круга радиуса `radius` с центром в ней: скруглённый угол
-    /// снаружи и вогнутый угол изнутри; край сглажен на ширину пикселя.
+    /// Закрашивает цветом `color` часть квадрата вне круга. Квадрат стоит на точке `center`, его
+    /// сторона `radius` направлена в сторону `toward` (знаки по осям), а круг радиуса `radius`
+    /// проведён вокруг той же точки. Так рисуются скруглённый угол снаружи и вогнутый угол изнутри;
+    /// край сглажен на ширину пикселя.
     pub(crate) fn fillet(
         &mut self,
-        (x, y): (f32, f32),
+        center: (f32, f32),
         radius: f32,
-        (right, down): (f32, f32),
+        toward: (f32, f32),
         color: u32,
     ) {
-        let (x0, x1) = (x.min(x + right * radius), x.max(x + right * radius));
-        let (y0, y1) = (y.min(y + down * radius), y.max(y + down * radius));
-        let first = x0.floor().max(0.0) as usize;
-        let last = (x1.ceil().max(0.0) as usize).min(self.rect.width);
-        for row in y0.floor().max(0.0) as usize..y1.ceil().max(0.0) as usize {
+        let (x, y) = center;
+        let (corner_x, corner_y) = (x + toward.0 * radius, y + toward.1 * radius);
+        let first = x.min(corner_x).floor().max(0.0) as usize;
+        let last = (x.max(corner_x).ceil().max(0.0) as usize).min(self.rect.width);
+        for row in
+            y.min(corner_y).floor().max(0.0) as usize..y.max(corner_y).ceil().max(0.0) as usize
+        {
             let Some(pixels) = self.row(row).get_mut(first..last.max(first)) else {
                 continue;
             };
-            let rise = row as f32 + 0.5 - y;
+            let dy = row as f32 + 0.5 - y;
             for (column, pixel) in pixels.iter_mut().enumerate() {
-                let run = (first + column) as f32 + 0.5 - x;
-                let outside = (run.hypot(rise) - radius + 0.5).clamp(0.0, 1.0);
-                *pixel = blend(*pixel, color, (outside * 255.0) as u32);
+                let dx = (first + column) as f32 + 0.5 - x;
+                let coverage = (dx.hypot(dy) - radius + 0.5).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
             }
         }
     }
@@ -251,85 +263,100 @@ impl<'a> Canvas<'a> {
 /// Скруглённый прямоугольник: левый и правый край, верх, высота, радиус.
 pub(crate) type Shape = ((f32, f32), i32, usize, f32);
 
-/// Маска тени: по строкам холста - куски с первым столбцом и долями затемнения от 0 до 255.
-/// Считается раз на место и вид окошка и накладывается каждый кадр.
+/// Маска тени: куски строк холста - строка, первый столбец и степени затемнения от 0 до 255.
+/// Считается один раз для места и вида окошка, а накладывается в каждом кадре.
 #[derive(Default)]
 pub(crate) struct ShadowMask {
-    pieces: Vec<(i32, i32, Vec<u8>)>,
+    row_pieces: Vec<(i32, i32, Vec<u8>)>,
 }
 
 impl ShadowMask {
-    /// Тени под скруглённым прямоугольником `shape`: у каждой сдвиг вниз, размытие в обе
-    /// стороны края и непрозрачность у края. Под самим прямоугольником маска пуста: его
+    /// Считает тени под скруглённым прямоугольником `shape`. У каждой тени - сдвиг вниз, размытие в
+    /// обе стороны от края и непрозрачность у края. Под самим прямоугольником маска пуста: его
     /// закроет то, что отбрасывает тень.
     pub(crate) fn new(shape: Shape, shadows: &[(f32, f32, u32)]) -> Self {
         let ((left, right), top, height, radius) = shape;
         let bottom = top as f32 + height as f32;
-        let own = RoundedRect::new((left, right), (top as f32, bottom), radius);
-        let casts: Vec<(RoundedRect, f32, f32)> = (shadows.iter())
-            .map(|&(drop, blur, alpha)| {
-                let cast =
-                    RoundedRect::new((left, right), (top as f32 + drop, bottom + drop), radius);
-                (cast, blur.max(1.0), alpha as f32 / 255.0)
+        let caster = RoundedRect::new((left, right), (top as f32, bottom), radius);
+        let blurred_rects: Vec<(RoundedRect, f32, f32)> = (shadows.iter())
+            .map(|&(offset, blur, alpha)| {
+                let shadow_rect = RoundedRect::new(
+                    (left, right),
+                    (top as f32 + offset, bottom + offset),
+                    radius,
+                );
+                (shadow_rect, blur.max(1.0), alpha as f32 / 255.0)
             })
             .collect();
-        let reach = |pick: fn(f32, f32) -> f32, edge: f32, sign: f32| {
-            (shadows.iter()).fold(edge, |far, &(drop, blur, _)| {
-                pick(far, edge + drop * sign.max(0.0) + sign * blur)
+        let farthest_edge = |choose: fn(f32, f32) -> f32, edge: f32, direction: f32| {
+            (shadows.iter()).fold(edge, |farthest, &(offset, blur, _)| {
+                choose(
+                    farthest,
+                    edge + offset * direction.max(0.0) + direction * blur,
+                )
             })
         };
         let (first, last) = (
-            reach(f32::min, top as f32, -1.0).floor(),
-            reach(f32::max, bottom, 1.0).ceil(),
+            farthest_edge(f32::min, top as f32, -1.0).floor(),
+            farthest_edge(f32::max, bottom, 1.0).ceil(),
         );
-        let wide = shadows.iter().map(|shadow| shadow.1).fold(0.0, f32::max);
-        let (from, to) = ((left - wide).floor() as i32, (right + wide).ceil() as i32);
-        let mut pieces = Vec::new();
+        let max_blur = shadows.iter().map(|shadow| shadow.1).fold(0.0, f32::max);
+        let (left_column, right_column) = (
+            (left - max_blur).floor() as i32,
+            (right + max_blur).ceil() as i32,
+        );
+        let mut row_pieces = Vec::new();
         for y in first as i32..last as i32 {
-            let middle = y as f32 + 0.5;
-            // Столбцы целиком под самим прямоугольником пропускаются.
-            let hole = own
-                .span(middle)
-                .map(|(a, b)| ((a + 1.0).ceil() as i32, (b - 1.0).floor() as i32));
-            let runs = match hole {
-                Some((a, b)) if a < b => vec![(from, a), (b, to)],
-                _ => vec![(from, to)],
+            let center_y = y as f32 + 0.5;
+            // Столбцы, целиком закрытые самим прямоугольником, пропускаются.
+            let covered = caster
+                .edges_at(center_y)
+                .map(|(left, right)| ((left + 1.0).ceil() as i32, (right - 1.0).floor() as i32));
+            let column_ranges = match covered {
+                Some((covered_start, covered_end)) if covered_start < covered_end => {
+                    vec![(left_column, covered_start), (covered_end, right_column)]
+                }
+                _ => vec![(left_column, right_column)],
             };
-            for (start, end) in runs {
+            for (start, end) in column_ranges {
                 let alphas: Vec<u8> = (start..end)
                     .map(|x| {
-                        let point = (x as f32 + 0.5, middle);
-                        if own.distance(point) < -1.0 {
+                        let point = (x as f32 + 0.5, center_y);
+                        if caster.distance(point) < -1.0 {
                             return 0;
                         }
-                        let clear = casts.iter().fold(1.0, |clear, (cast, blur, alpha)| {
-                            let ramp = (0.5 - cast.distance(point) / (2.0 * blur)).clamp(0.0, 1.0);
-                            clear * (1.0 - alpha * ramp * ramp * (3.0 - 2.0 * ramp))
-                        });
-                        ((1.0 - clear) * 255.0) as u8
+                        let transparency = blurred_rects.iter().fold(
+                            1.0,
+                            |transparency, (shadow_rect, blur, alpha)| {
+                                let ramp = (0.5 - shadow_rect.distance(point) / (2.0 * blur))
+                                    .clamp(0.0, 1.0);
+                                transparency * (1.0 - alpha * ramp * ramp * (3.0 - 2.0 * ramp))
+                            },
+                        );
+                        ((1.0 - transparency) * 255.0) as u8
                     })
                     .collect();
-                pieces.push((y, start, alphas));
+                row_pieces.push((y, start, alphas));
             }
         }
 
-        Self { pieces }
+        Self { row_pieces }
     }
 
     /// Накладывает маску на холст цветом `color`, сдвинув её на `(dx, dy)`.
     pub(crate) fn apply(&self, canvas: &mut Canvas, color: u32, (dx, dy): (i32, i32)) {
-        for (y, start, alphas) in &self.pieces {
+        for (y, start, alphas) in &self.row_pieces {
             let (y, start) = (y + dy, start + dx);
             let Ok(row) = usize::try_from(y) else {
                 continue;
             };
             let pixels = canvas.row(row);
-            let skip = (-start).max(0) as usize;
-            let begin = start.max(0) as usize;
-            let Some(pixels) = pixels.get_mut(begin.min(pixels.len())..) else {
+            let hidden_count = (-start).max(0) as usize;
+            let first_column = start.max(0) as usize;
+            let Some(pixels) = pixels.get_mut(first_column.min(pixels.len())..) else {
                 continue;
             };
-            for (pixel, &alpha) in pixels.iter_mut().zip(alphas.iter().skip(skip)) {
+            for (pixel, &alpha) in pixels.iter_mut().zip(alphas.iter().skip(hidden_count)) {
                 if alpha != 0 {
                     *pixel = blend(*pixel, color, u32::from(alpha));
                 }
@@ -339,42 +366,44 @@ impl ShadowMask {
 }
 
 impl Canvas<'_> {
-    /// Дуга кольца с серединой `center`, радиусом `radius` (до середины черты) и толщиной
-    /// `thick`: от доли оборота `from` (ноль - верх, по часовой) на долю `sweep`; край сглажен.
+    /// Рисует дугу кольца с центром в (`x`, `y`): `radius` - до середины черты, `thickness` - её
+    /// толщина. Дуга начинается от доли оборота `from` (ноль - верх, по часовой стрелке) и занимает
+    /// долю `sweep`. Край сглажен.
     pub(crate) fn ring(
         &mut self,
         (x, y): (f32, f32),
-        (radius, thick): (f32, f32),
+        (radius, thickness): (f32, f32),
         (from, sweep): (f32, f32),
         color: u32,
     ) {
-        let reach = radius + thick;
+        let outer_radius = radius + thickness;
         let (top, bottom) = (
-            (y - reach).floor().max(0.0) as usize,
-            (y + reach).ceil().max(0.0) as usize,
+            (y - outer_radius).floor().max(0.0) as usize,
+            (y + outer_radius).ceil().max(0.0) as usize,
         );
         let (left, right) = (
-            (x - reach).floor().max(0.0) as usize,
-            (x + reach).ceil().max(0.0) as usize,
+            (x - outer_radius).floor().max(0.0) as usize,
+            (x + outer_radius).ceil().max(0.0) as usize,
         );
         for row in top..bottom {
             let pixels = self.row(row);
             let dy = row as f32 + 0.5 - y;
             for column in left..right.min(pixels.len()) {
                 let dx = column as f32 + 0.5 - x;
-                let cover = (thick / 2.0 - ((dx * dx + dy * dy).sqrt() - radius).abs() + 0.5)
+                let coverage = (thickness / 2.0 - ((dx * dx + dy * dy).sqrt() - radius).abs()
+                    + 0.5)
                     .clamp(0.0, 1.0);
                 let turn = dx.atan2(-dy) / std::f32::consts::TAU;
-                if cover > 0.0 && (turn - from).rem_euclid(1.0) <= sweep {
+                if coverage > 0.0 && (turn - from).rem_euclid(1.0) <= sweep {
                     let pixel = &mut pixels[column];
-                    *pixel = blend(*pixel, color, (cover * 255.0) as u32);
+                    *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
                 }
             }
         }
     }
 
     /// Затемняет всю область цветом `color` с непрозрачностью `alpha`, кроме скруглённого
-    /// прямоугольника `hole`: его край сглажен.
+    /// прямоугольника `hole`. Край выреза сглажен.
     pub(crate) fn scrim(&mut self, (color, alpha): (u32, u32), hole: Option<Shape>) {
         let hole = hole.map(|((left, right), top, height, radius)| {
             RoundedRect::new(
@@ -384,101 +413,109 @@ impl Canvas<'_> {
             )
         });
         for y in 0..self.rect.height {
-            let middle = y as f32 + 0.5;
-            let span = hole.and_then(|hole| Some((hole, hole.span(middle)?)));
+            let center_y = y as f32 + 0.5;
+            let hole_edges = hole.and_then(|hole| Some((hole, hole.edges_at(center_y)?)));
             let row = self.row(y);
-            let Some((hole, (a, b))) = span else {
+            let Some((hole, (hole_left, hole_right))) = hole_edges else {
                 shade(row, color, alpha);
                 continue;
             };
-            let (inner, outer) = (
+            let (inside, outside) = (
                 (
-                    (a + 1.0).ceil().max(0.0) as usize,
-                    (b - 1.0).floor().max(0.0) as usize,
+                    (hole_left + 1.0).ceil().max(0.0) as usize,
+                    (hole_right - 1.0).floor().max(0.0) as usize,
                 ),
                 (
-                    (a - 1.0).floor().max(0.0) as usize,
-                    (b + 1.0).ceil().max(0.0) as usize,
+                    (hole_left - 1.0).floor().max(0.0) as usize,
+                    (hole_right + 1.0).ceil().max(0.0) as usize,
                 ),
             );
-            // Сглажены только точки у краёв; вне окошка затемнение ровное.
-            let (from, to) = (outer.0.min(row.len()), outer.1.min(row.len()));
+            // Сглаживать нужно только точки у краёв выреза; дальше от него затемнение ровное.
+            let (outside_start, outside_end) = (outside.0.min(row.len()), outside.1.min(row.len()));
             let edges = [
-                from..inner.0.clamp(from, to),
-                inner.1.max(inner.0).clamp(from, to)..to,
+                outside_start..inside.0.clamp(outside_start, outside_end),
+                inside.1.max(inside.0).clamp(outside_start, outside_end)..outside_end,
             ];
-            shade(&mut row[..from], color, alpha);
-            shade(&mut row[to..], color, alpha);
+            shade(&mut row[..outside_start], color, alpha);
+            shade(&mut row[outside_end..], color, alpha);
             for x in edges.into_iter().flatten() {
-                let cover = (0.5 - hole.distance((x as f32 + 0.5, middle))).clamp(0.0, 1.0);
-                row[x] = blend(row[x], color, ((1.0 - cover) * alpha as f32) as u32);
+                let coverage = (0.5 - hole.distance((x as f32 + 0.5, center_y))).clamp(0.0, 1.0);
+                row[x] = blend(row[x], color, ((1.0 - coverage) * alpha as f32) as u32);
             }
         }
     }
 }
 
-/// Скруглённый прямоугольник: расстояние от точки до его края, отрицательное внутри.
+/// Скруглённый прямоугольник. Умеет считать расстояние от точки до своего края, отрицательное
+/// внутри.
 #[derive(Clone, Copy)]
 struct RoundedRect {
     center: (f32, f32),
-    half: (f32, f32),
+    half_size: (f32, f32),
     radius: f32,
 }
 
 impl RoundedRect {
     fn new((left, right): (f32, f32), (top, bottom): (f32, f32), radius: f32) -> Self {
-        let half = ((right - left) / 2.0, (bottom - top) / 2.0);
+        let half_size = ((right - left) / 2.0, (bottom - top) / 2.0);
 
         Self {
             center: ((left + right) / 2.0, (top + bottom) / 2.0),
-            radius: radius.min(half.0).min(half.1).max(0.0),
-            half,
+            radius: radius.min(half_size.0).min(half_size.1).max(0.0),
+            half_size,
         }
     }
 
-    /// Столбцы, где в строке `y` прямоугольник: левый и правый край; `None` - строка мимо.
-    fn span(&self, y: f32) -> Option<(f32, f32)> {
-        let rise = (y - self.center.1).abs() - (self.half.1 - self.radius);
-        if rise > self.radius {
+    /// Левый и правый край прямоугольника на высоте `y`; `None` - он туда не доходит.
+    fn edges_at(&self, y: f32) -> Option<(f32, f32)> {
+        let corner_y = (y - self.center.1).abs() - (self.half_size.1 - self.radius);
+        if corner_y > self.radius {
             return None;
         }
-        let inset = match rise > 0.0 {
-            true => self.radius - (self.radius * self.radius - rise * rise).max(0.0).sqrt(),
+        let inset = match corner_y > 0.0 {
+            true => {
+                self.radius
+                    - (self.radius * self.radius - corner_y * corner_y)
+                        .max(0.0)
+                        .sqrt()
+            }
             false => 0.0,
         };
 
         Some((
-            self.center.0 - self.half.0 + inset,
-            self.center.0 + self.half.0 - inset,
+            self.center.0 - self.half_size.0 + inset,
+            self.center.0 + self.half_size.0 - inset,
         ))
     }
 
     fn distance(&self, (x, y): (f32, f32)) -> f32 {
-        let run = (x - self.center.0).abs() - (self.half.0 - self.radius);
-        let rise = (y - self.center.1).abs() - (self.half.1 - self.radius);
+        let corner_x = (x - self.center.0).abs() - (self.half_size.0 - self.radius);
+        let corner_y = (y - self.center.1).abs() - (self.half_size.1 - self.radius);
 
-        run.max(0.0).hypot(rise.max(0.0)) + run.max(rise).min(0.0) - self.radius
+        corner_x.max(0.0).hypot(corner_y.max(0.0)) + corner_x.max(corner_y).min(0.0) - self.radius
     }
 }
 
-/// Кладёт на точки `pixels` цвет `color` долей `alpha` из 255.
+/// Закрашивает точки `pixels` цветом `color` с непрозрачностью `alpha` из 255.
 fn shade(pixels: &mut [u32], color: u32, alpha: u32) {
     for pixel in pixels {
         *pixel = blend(*pixel, color, alpha);
     }
 }
 
-/// Смешивает цвета 0x00RRGGBB; `alpha` от 0 (`under`) до 255 (`over`).
-pub fn blend(under: u32, over: u32, alpha: u32) -> u32 {
-    // Вес от 0 до 256, чтобы делить сдвигом; красный и синий считаются одним умножением.
+/// Смешивает цвета 0x00RRGGBB: при `alpha` 0 получается `background`, при 255 - `foreground`.
+pub fn blend(background: u32, foreground: u32, alpha: u32) -> u32 {
+    // Вес переводится в 0..=256, чтобы делить сдвигом. Красный и синий считаются одним умножением.
     let alpha = alpha + (alpha >> 7);
-    let mix = |mask: u32| (((under & mask) * (256 - alpha) + (over & mask) * alpha) >> 8) & mask;
+    let mix_channels = |mask: u32| {
+        (((background & mask) * (256 - alpha) + (foreground & mask) * alpha) >> 8) & mask
+    };
 
-    mix(0xff00ff) | mix(0x00ff00)
+    mix_channels(0xff00ff) | mix_channels(0x00ff00)
 }
 
-/// Волнистая черта от `left` до `right` над нижним краем строки `bottom`.
-/// Зигзаг: по пикселю в столбце, вверх и вниз на `height` за полпериода.
+/// Рисует волнистую черту от `left` до `right` над нижним краем строки `bottom`. Это зигзаг: каждый
+/// столбец сдвинут на пиксель, и за половину периода черта проходит `height` вверх или вниз.
 pub(crate) fn squiggle(
     canvas: &mut Canvas,
     left: f32,
@@ -488,17 +525,17 @@ pub(crate) fn squiggle(
     color: u32,
 ) {
     let height = (2.0 * scale).round().max(2.0) as i32;
-    let thick = scale.round().max(1.0) as usize;
+    let thickness = scale.round().max(1.0) as usize;
     let (left, right) = (left.round() as i32, right.round() as i32);
     for x in left..right {
         let phase = (x - left) % (2 * height);
-        let rise = if phase < height {
+        let offset = if phase < height {
             phase
         } else {
             2 * height - phase
         };
-        let y = bottom - thick as i32 - rise;
-        canvas.fill(x as f32, x as f32 + 1.0, y, thick, color);
+        let y = bottom - thickness as i32 - offset;
+        canvas.fill(x as f32, x as f32 + 1.0, y, thickness, color);
     }
 }
 
@@ -507,8 +544,8 @@ pub(super) mod tests {
 
     use super::*;
 
-    /// Область во весь кадр шириной `width`.
-    pub(crate) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
+    /// Холст на весь кадр шириной `width`.
+    pub(crate) fn whole_canvas(pixels: &mut [u32], width: usize) -> Canvas<'_> {
         let height = pixels.len() / width;
         let rect = PixelRect {
             left: 0,
@@ -533,15 +570,23 @@ pub(super) mod tests {
             height: 20,
         };
         Canvas::new(&mut pixels, 40, rect).round((4.0, 36.0), 2, 16, 8.0, 0xffffff);
-        let at = |x: usize, y: usize| pixels[y * 40 + x];
+        let pixel_at = |x: usize, y: usize| pixels[y * 40 + x];
 
         assert_eq!(
-            (at(20, 10), at(5, 10), at(34, 10)),
+            (pixel_at(20, 10), pixel_at(5, 10), pixel_at(34, 10)),
             (0xffffff, 0xffffff, 0xffffff)
         );
-        assert_eq!((at(4, 2), at(35, 17), at(3, 10), at(20, 1)), (0, 0, 0, 0));
-        // Край сглажен: на дуге есть полутон.
-        assert!((0..40).any(|x| !matches!(at(x, 3), 0 | 0xffffff)));
+        assert_eq!(
+            (
+                pixel_at(4, 2),
+                pixel_at(35, 17),
+                pixel_at(3, 10),
+                pixel_at(20, 1)
+            ),
+            (0, 0, 0, 0)
+        );
+        // Край сглажен, поэтому на дуге есть полутон.
+        assert!((0..40).any(|x| !matches!(pixel_at(x, 3), 0 | 0xffffff)));
     }
 
     #[test]
@@ -554,7 +599,7 @@ pub(super) mod tests {
             height: 20,
         };
         let mut canvas = Canvas::new(&mut pixels, 40, rect);
-        // Левый край у правого края холста, ровно на нём и за ним.
+        // Левый край фигуры - у правого края холста, ровно на нём и за ним.
         for left in [37.3, 39.5, 40.0, 40.7] {
             canvas.round((left, left + 30.0), 2, 16, 4.0, 0xffffff);
         }
@@ -562,12 +607,12 @@ pub(super) mod tests {
         assert_eq!(pixels[10 * 40 + 38], 0xffffff);
     }
 
-    /// Затемнение у краёв, за краями и у окошка уже своих скруглений - то же, что по формуле в каждой
-    /// точке.
+    /// Затемнение у краёв холста, за ними и у окошка, которое меньше своих скруглений, совпадает с
+    /// формулой, посчитанной в каждой точке отдельно.
     #[test]
     fn scrim_covers_every_point_once() {
         let (width, height, alpha) = (40, 30, 140);
-        for (edges, top, tall, radius) in [
+        for (edges, top, rect_height, radius) in [
             ((8.0, 30.0), 5, 18, 6.0),
             ((8.4, 29.7), 5, 18, 6.0),
             ((-5.0, 12.0), -4, 20, 6.0),
@@ -578,22 +623,24 @@ pub(super) mod tests {
             ((50.0, 60.0), 5, 12, 4.0),
         ] {
             let mut pixels = vec![0xc08040; width * height];
-            whole(&mut pixels, width).scrim((0, alpha), Some((edges, top, tall, radius)));
-            let hole = RoundedRect::new(edges, (top as f32, top as f32 + tall as f32), radius);
-            for (at, pixel) in pixels.into_iter().enumerate() {
-                let (x, middle) = (at % width, (at / width) as f32 + 0.5);
-                let cover = hole.span(middle).map_or(0.0, |(a, b)| {
-                    let at = x as f32;
-                    if at >= (a + 1.0).ceil() && at < (b - 1.0).floor() {
+            whole_canvas(&mut pixels, width)
+                .scrim((0, alpha), Some((edges, top, rect_height, radius)));
+            let hole =
+                RoundedRect::new(edges, (top as f32, top as f32 + rect_height as f32), radius);
+            for (index, pixel) in pixels.into_iter().enumerate() {
+                let (x, center_y) = (index % width, (index / width) as f32 + 0.5);
+                let coverage = hole.edges_at(center_y).map_or(0.0, |(left, right)| {
+                    let column = x as f32;
+                    if column >= (left + 1.0).ceil() && column < (right - 1.0).floor() {
                         1.0
-                    } else if at >= (a - 1.0).floor() && at < (b + 1.0).ceil() {
-                        (0.5 - hole.distance((at + 0.5, middle))).clamp(0.0, 1.0)
+                    } else if column >= (left - 1.0).floor() && column < (right + 1.0).ceil() {
+                        (0.5 - hole.distance((column + 0.5, center_y))).clamp(0.0, 1.0)
                     } else {
                         0.0
                     }
                 });
-                let expected = blend(0xc08040, 0, ((1.0 - cover) * alpha as f32) as u32);
-                assert_eq!(pixel, expected, "{edges:?} {x} {middle}");
+                let expected = blend(0xc08040, 0, ((1.0 - coverage) * alpha as f32) as u32);
+                assert_eq!(pixel, expected, "{edges:?} {x} {center_y}");
             }
         }
     }

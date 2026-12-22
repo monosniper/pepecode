@@ -1,4 +1,5 @@
-//! Шейпинг строк и рисование глифов: моноширинный код, подписи интерфейса, наклон и тени.
+//! Раскладывает строки в глифы - код по сетке ячеек, подписи полным шейпингом - и рисует их на
+//! холсте.
 
 use std::{borrow::Cow, sync::Arc};
 
@@ -31,7 +32,7 @@ pub(crate) struct LaidOutLine {
     pub width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
     pub(crate) char_edges: Vec<f32>,
-    /// Строка, шрифт и высота строки - для списка нарисованного.
+    /// Текст, семейство, вес и высота строки: они нужны журналу нарисованного.
     #[cfg(any(test, feature = "drawn"))]
     drawn: (String, &'static str, u16, f32),
 }
@@ -45,20 +46,20 @@ pub(crate) fn own_fonts() -> FontSystem {
     FontSystem::new_with_locale_and_db("en-US".into(), db)
 }
 
-/// Строка без разделителей параграфов: на строке из нескольких параграфов разного направления
-/// ShapeLine паникует. Символ заменяется пробелом той же длины в байтах: байты глифов остаются
-/// байтами исходной строки, по ним ищутся участки цвета.
-fn unbroken(text: &str) -> Cow<'_, str> {
+/// Строка без разделителей абзацев: `ShapeLine` паникует на строке из нескольких абзацев разного
+/// направления. Разделитель заменяется пробелом той же длины в байтах, чтобы байты глифов
+/// оставались байтами исходной строки: по ним ищутся участки цвета.
+fn without_paragraph_breaks(text: &str) -> Cow<'_, str> {
     if !text.contains(PARAGRAPH_BREAKS) {
         return text.into();
     }
 
     (text.chars())
-        .map(|sign| match sign {
+        .map(|ch| match ch {
             '\u{85}' => '\u{a0}',
             '\u{2029}' => '\u{2007}',
-            sign if PARAGRAPH_BREAKS.contains(&sign) => ' ',
-            sign => sign,
+            ch if PARAGRAPH_BREAKS.contains(&ch) => ' ',
+            ch => ch,
         })
         .collect::<String>()
         .into()
@@ -91,45 +92,46 @@ pub(crate) struct Font {
     pub(crate) weight: u16,
 }
 
-/// Раскладывает строку шрифтом `font`. Onest - полным шейпингом (у вариативного шрифта Basic
-/// берёт ширины исходного начертания, без веса), моноширинные - простым и по сетке ячеек
-/// (`grid`).
+/// Раскладывает строку шрифтом `font`. Onest раскладывается полным шейпингом: у вариативного шрифта
+/// простой берёт ширины исходного начертания, без учёта веса. Моноширинные раскладываются простым,
+/// а строки не из ASCII - ещё и по сетке ячеек (`lay_on_grid`).
 pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLine {
-    let text = unbroken(text);
+    let text = without_paragraph_breaks(text);
     let attrs = Attrs::new()
         .family(Family::Name(font.family))
         .weight(cosmic_text::Weight(font.weight));
     let attrs = AttrsList::new(&attrs);
-    let mono = font.family != "Onest";
-    let shaping = match mono {
+    let is_monospace = font.family != "Onest";
+    let shaping = match is_monospace {
         true => Shaping::Basic,
         false => Shaping::Advanced,
     };
-    let line = lay(fonts, &text, &attrs, shaping, font.size);
-    let (mut glyphs, stops, width, metrics) = match mono && !text.is_ascii() {
-        true => grid(fonts, &text, &attrs, font.size, line.glyphs),
+    let line = shape_line(fonts, &text, &attrs, shaping, font.size);
+    let (mut glyphs, char_edges, width, ascent_and_descent) = match is_monospace && !text.is_ascii()
+    {
+        true => lay_on_grid(fonts, &text, &attrs, font.size, line.glyphs),
         false => {
-            let stops = char_stops(&text, &line.glyphs, line.w);
-            let metrics = (line.max_ascent, line.max_descent);
+            let char_edges = char_edges(&text, &line.glyphs, line.w);
+            let ascent_and_descent = (line.max_ascent, line.max_descent);
 
-            (line.glyphs, stops, line.w, metrics)
+            (line.glyphs, char_edges, line.w, ascent_and_descent)
         }
     };
-    // У таба нет глифа в шрифте, вместо него рисовалась бы заглушка.
+    // У таба нет глифа в шрифте, и вместо него нарисовалась бы заглушка.
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
 
     LaidOutLine {
         glyphs,
-        baseline: (font.line + metrics.0 - metrics.1) / 2.0,
+        baseline: (font.line + ascent_and_descent.0 - ascent_and_descent.1) / 2.0,
         width,
-        char_edges: stops,
+        char_edges,
         #[cfg(any(test, feature = "drawn"))]
         drawn: (text.into_owned(), font.family, font.weight, font.line),
     }
 }
 
-/// Строка `text`, разложенная в один ряд.
-fn lay(
+/// Раскладывает строку `text` в один ряд.
+fn shape_line(
     fonts: &mut FontSystem,
     text: &str,
     attrs: &AttrsList,
@@ -141,17 +143,19 @@ fn lay(
         .swap_remove(0)
 }
 
-/// Левые края символов `text` и правый край последнего по глифам `glyphs`: символ внутри
-/// кластера (эмодзи из нескольких символов, лигатура) стоит у края кластера.
-fn char_stops(text: &str, glyphs: &[LayoutGlyph], width: f32) -> Vec<f32> {
+/// Левые края символов `text` и правый край последнего по глифам `glyphs`. Символ внутри кластера
+/// (эмодзи из нескольких символов, лигатуры) получает край кластера.
+fn char_edges(text: &str, glyphs: &[LayoutGlyph], width: f32) -> Vec<f32> {
     let edges: Vec<f32> = match glyphs.len() == text.chars().count() {
         true => glyphs.iter().map(|glyph| glyph.x).collect(),
         false => (text.char_indices())
-            .scan(0.0, |last, (byte, _)| {
-                let cluster = glyphs.iter().find(|it| (it.start..it.end).contains(&byte));
-                *last = cluster.map_or(*last, |glyph| glyph.x);
+            .scan(0.0, |last_left, (byte, _)| {
+                let cluster = glyphs
+                    .iter()
+                    .find(|glyph| (glyph.start..glyph.end).contains(&byte));
+                *last_left = cluster.map_or(*last_left, |glyph| glyph.x);
 
-                Some(*last)
+                Some(*last_left)
             })
             .collect(),
     };
@@ -159,109 +163,116 @@ fn char_stops(text: &str, glyphs: &[LayoutGlyph], width: f32) -> Vec<f32> {
     [edges, vec![width]].concat()
 }
 
-/// Глифы, края символов, ширина и (подъём, спуск) строки.
+/// Разложенное по сетке: глифы, края символов, ширина строки, подъём и спуск.
 type Grid = (Vec<LayoutGlyph>, Vec<f32>, f32, (f32, f32));
 
-/// Моноширинная строка не из ASCII по сетке ячеек (`cells`): глиф шрифта кода встаёт в свою
-/// ячейку, а графема, которой нет в шрифте кода или которая не в одну ячейку (эмодзи, CJK, символ
-/// с ударением), раскладывается полным шейпингом с запасными шрифтами и встаёт посередине своих
-/// ячеек; остальная строка от неё не сдвигается. `simple` - глифы простого шейпинга строки.
-fn grid(
+/// Раскладывает по сетке ячеек (`cells`) моноширинную строку, в которой есть символы не из ASCII.
+/// Глиф шрифта кода встаёт в свою ячейку. Графема, которой нет в шрифте кода или которая занимает
+/// не одну ячейку (эмодзи, CJK, символ с ударением), раскладывается полным шейпингом с запасными
+/// шрифтами и встаёт посередине своих ячеек. Остальная строка от неё не сдвигается. `simple_glyphs`
+/// - глифы строки после простого шейпинга.
+fn lay_on_grid(
     fonts: &mut FontSystem,
     text: &str,
     attrs: &AttrsList,
     size: f32,
-    mut simple: Vec<LayoutGlyph>,
+    mut simple_glyphs: Vec<LayoutGlyph>,
 ) -> Grid {
-    let zero = lay(fonts, "0", attrs, Shaping::Basic, size);
-    let (cell, code) = (zero.glyphs.first()).map_or((zero.w, None), |it| (it.w, Some(it.font_id)));
-    simple.sort_by_key(|glyph| glyph.start);
-    let mut simple = simple.into_iter().peekable();
-    let (mut glyphs, mut stops, mut run) = (Vec::new(), Vec::new(), Vec::new());
-    let mut end = 0;
-    for sign in cells::graphemes(text, 0) {
-        let bytes = sign.byte + sign.text.len();
-        let own: Vec<LayoutGlyph> =
-            std::iter::from_fn(|| simple.next_if(|it| it.start < bytes)).collect();
-        let left = sign.cell as f32 * cell;
-        stops.extend(std::iter::repeat_n(left, sign.next() - sign.column));
-        end = sign.end;
-        let plain = match &own[..] {
+    let zero_line = shape_line(fonts, "0", attrs, Shaping::Basic, size);
+    let (cell, code_font) = (zero_line.glyphs.first())
+        .map_or((zero_line.w, None), |glyph| (glyph.w, Some(glyph.font_id)));
+    simple_glyphs.sort_by_key(|glyph| glyph.start);
+    let mut simple_glyphs = simple_glyphs.into_iter().peekable();
+    let (mut glyphs, mut char_edges, mut complex_run) = (Vec::new(), Vec::new(), Vec::new());
+    let mut end_cell = 0;
+    for grapheme in cells::graphemes(text, 0) {
+        let grapheme_end = grapheme.byte + grapheme.text.len();
+        let grapheme_glyphs: Vec<LayoutGlyph> =
+            std::iter::from_fn(|| simple_glyphs.next_if(|glyph| glyph.start < grapheme_end))
+                .collect();
+        let left = grapheme.cell as f32 * cell;
+        char_edges.extend(std::iter::repeat_n(left, grapheme.next() - grapheme.column));
+        end_cell = grapheme.end;
+        let is_single_cell = match &grapheme_glyphs[..] {
             [glyph] => {
-                sign.end - sign.cell == 1
-                    && sign.text.chars().nth(1).is_none()
+                grapheme.end - grapheme.cell == 1
+                    && grapheme.text.chars().nth(1).is_none()
                     && glyph.glyph_id != 0
-                    && Some(glyph.font_id) == code
+                    && Some(glyph.font_id) == code_font
             }
             _ => false,
         };
-        if plain || sign.text == "\t" {
-            place_run(fonts, (text, attrs, size, cell), &run, &mut glyphs);
-            run.clear();
+        if is_single_cell || grapheme.text == "\t" {
+            push_centered(fonts, (text, attrs, size, cell), &complex_run, &mut glyphs);
+            complex_run.clear();
         }
-        match (plain, own.into_iter().next()) {
+        match (is_single_cell, grapheme_glyphs.into_iter().next()) {
             (true, Some(mut glyph)) => {
                 glyph.x = left;
                 glyphs.push(glyph);
             }
-            _ if sign.text == "\t" => {}
-            _ => run.push(sign),
+            _ if grapheme.text == "\t" => {}
+            _ => complex_run.push(grapheme),
         }
     }
-    place_run(fonts, (text, attrs, size, cell), &run, &mut glyphs);
-    stops.push(end as f32 * cell);
+    push_centered(fonts, (text, attrs, size, cell), &complex_run, &mut glyphs);
+    char_edges.push(end_cell as f32 * cell);
 
     (
         glyphs,
-        stops,
-        end as f32 * cell,
-        (zero.max_ascent, zero.max_descent),
+        char_edges,
+        end_cell as f32 * cell,
+        (zero_line.max_ascent, zero_line.max_descent),
     )
 }
 
-/// Раскладывает графемы `run` (подряд в `text`) полным шейпингом и ставит глифы каждой
-/// посередине её ячеек шириной `cell`.
-fn place_run(
+/// Раскладывает подряд идущие графемы `graphemes` строки `text` полным шейпингом и ставит глифы
+/// каждой посередине её ячеек шириной `cell`.
+fn push_centered(
     fonts: &mut FontSystem,
     (text, attrs, size, cell): (&str, &AttrsList, f32, f32),
-    run: &[cells::Grapheme],
+    graphemes: &[cells::Grapheme],
     out: &mut Vec<LayoutGlyph>,
 ) {
-    let (Some(first), Some(last)) = (run.first(), run.last()) else {
+    let (Some(first), Some(last)) = (graphemes.first(), graphemes.last()) else {
         return;
     };
-    let base = first.byte;
-    let part = &text[base..last.byte + last.text.len()];
-    let mut shaped = lay(fonts, part, attrs, Shaping::Advanced, size).glyphs;
-    shaped.sort_by_key(|glyph| glyph.start);
-    let mut shaped = shaped.into_iter().peekable();
-    for sign in run {
-        let bytes = sign.byte - base + sign.text.len();
-        let mut own: Vec<LayoutGlyph> =
-            std::iter::from_fn(|| shaped.next_if(|it| it.start < bytes)).collect();
-        let left = own.iter().map(|it| it.x).fold(f32::INFINITY, f32::min);
-        let right = own
+    let run_start = first.byte;
+    let run_text = &text[run_start..last.byte + last.text.len()];
+    let mut shaped_glyphs = shape_line(fonts, run_text, attrs, Shaping::Advanced, size).glyphs;
+    shaped_glyphs.sort_by_key(|glyph| glyph.start);
+    let mut shaped_glyphs = shaped_glyphs.into_iter().peekable();
+    for grapheme in graphemes {
+        let grapheme_end = grapheme.byte - run_start + grapheme.text.len();
+        let mut grapheme_glyphs: Vec<LayoutGlyph> =
+            std::iter::from_fn(|| shaped_glyphs.next_if(|glyph| glyph.start < grapheme_end))
+                .collect();
+        let left = grapheme_glyphs
             .iter()
-            .map(|it| it.x + it.w)
+            .map(|glyph| glyph.x)
+            .fold(f32::INFINITY, f32::min);
+        let right = grapheme_glyphs
+            .iter()
+            .map(|glyph| glyph.x + glyph.w)
             .fold(f32::NEG_INFINITY, f32::max);
-        let room = (sign.end - sign.cell) as f32 * cell;
-        let shift = sign.cell as f32 * cell + (room - (right - left)) / 2.0 - left;
-        for glyph in &mut own {
-            glyph.x += shift;
-            (glyph.start, glyph.end) = (glyph.start + base, glyph.end + base);
+        let cells_width = (grapheme.end - grapheme.cell) as f32 * cell;
+        let offset = grapheme.cell as f32 * cell + (cells_width - (right - left)) / 2.0 - left;
+        for glyph in &mut grapheme_glyphs {
+            glyph.x += offset;
+            (glyph.start, glyph.end) = (glyph.start + run_start, glyph.end + run_start);
         }
-        out.extend(own);
+        out.extend(grapheme_glyphs);
     }
 }
 
-/// Добавляет шрифты системы `system` запасными, кроме одноимённых встроенным.
+/// Добавляет шрифты системы `system` запасными. Одноимённые встроенным пропускаются.
 pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontDatabase) {
-    let db = fonts.db_mut();
+    let database = fonts.db_mut();
     for face in system.faces() {
-        let own = (face.families.iter())
+        let is_built_in = (face.families.iter())
             .any(|(name, _)| matches!(name.as_str(), "JetBrains Mono" | "Onest"));
-        if !own {
-            db.push_face_info(face.clone());
+        if !is_built_in {
+            database.push_face_info(face.clone());
         }
     }
 }
@@ -269,46 +280,54 @@ pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontDatabase) {
 pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
-    laid: &LaidOutLine,
+    line_layout: &LaidOutLine,
     (left, top): (f32, i32),
-    (color, plain): (u32, u8),
+    (color, base_style): (u32, u8),
     tint: Option<(&[Span], usize, &Theme)>,
 ) {
     #[cfg(any(test, feature = "drawn"))]
     {
-        let (text, family, weight, line) = laid.drawn.clone();
+        let (text, family, weight, line_height) = line_layout.drawn.clone();
         let kind = crate::draw::draw_log::Kind::Text {
             text,
             family,
             weight,
         };
-        let place = (left, top as f32, left + laid.width, top as f32 + line);
-        crate::draw::draw_log::log_drawn(kind, canvas.rect, place, color);
+        let bounds = (
+            left,
+            top as f32,
+            left + line_layout.width,
+            top as f32 + line_height,
+        );
+        crate::draw::draw_log::log_drawn(kind, canvas.rect, bounds, color);
     }
-    let mut span = 0;
-    for glyph in &laid.glyphs {
-        // Участок под глифом ищется с прошлого места: в тексте слева направо глифы идут
-        // по порядку байтов.
-        let (color, font_style) = tint.map_or((color, plain), |(spans, base, theme)| {
+    let mut span_index = 0;
+    for glyph in &line_layout.glyphs {
+        // Участок цвета под глифом ищется дальше с прошлого места: в тексте слева направо глифы
+        // идут по порядку байтов.
+        let (color, font_style) = tint.map_or((color, base_style), |(spans, base, theme)| {
             let byte = (base + glyph.start) as u32;
-            while spans.get(span).is_some_and(|&(_, end, _)| end <= byte) {
-                span += 1;
+            while spans
+                .get(span_index)
+                .is_some_and(|&(_, end, _)| end <= byte)
+            {
+                span_index += 1;
             }
-            match spans.get(span) {
-                Some(&(start, _, class)) if start <= byte => {
-                    (theme.syntax[class.index()], theme.font_style[class.index()])
+            match spans.get(span_index) {
+                Some(&(start, _, kind)) if start <= byte => {
+                    (theme.syntax[kind.index()], theme.font_style[kind.index()])
                 }
                 _ => (color, ROMAN),
             }
         });
-        // Глифы за левым или правым краем кадра не ищутся в кэше растров; запас в ширину глифа
-        // оставляет выступающие за свою ячейку части.
+        // Глифы за левым и правым краем кадра пропускаются, чтобы не искать их в кэше растров.
+        // Запас в ширину глифа нужен для частей, которые выступают за свою ячейку.
         if left + glyph.x + 2.0 * glyph.w < 0.0
             || left + glyph.x - glyph.w >= canvas.rect.width as f32
         {
             continue;
         }
-        let mut physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
+        let mut physical = glyph.physical((left, top as f32 + line_layout.baseline), 1.0);
         match font_style {
             ITALIC => physical.cache_key.flags |= CacheKeyFlags::FAKE_ITALIC,
             BOLD => physical.cache_key.font_weight = fontdb::Weight::BOLD,
@@ -317,9 +336,9 @@ pub(crate) fn draw_glyphs(
         let Some(image) = glyphs.get_image(fonts, physical.cache_key) else {
             continue;
         };
-        // Маска - байт покрытия на пиксель, цветной глиф (эмодзи) и маска по субпикселям -
-        // четыре байта.
-        let depth = match image.content {
+        // В маске байт на пиксель - степень покрытия. У цветного глифа (эмодзи) и маски по
+        // субпикселям - четыре байта на пиксель.
+        let bytes_per_pixel = match image.content {
             SwashContent::Mask => 1,
             SwashContent::Color | SwashContent::SubpixelMask => 4,
         };
@@ -327,58 +346,63 @@ pub(crate) fn draw_glyphs(
         let left = physical.x + image.placement.left;
         let top = physical.y - image.placement.top;
         // Видимые колонки глифа.
-        let from = (-left).clamp(0, width as i32) as usize;
-        let to = (canvas.rect.width as i32 - left).clamp(0, width as i32) as usize;
-        if from == to || width == 0 {
+        let first_column = (-left).clamp(0, width as i32) as usize;
+        let last_column = (canvas.rect.width as i32 - left).clamp(0, width as i32) as usize;
+        if first_column == last_column || width == 0 {
             continue;
         }
         #[cfg(any(test, feature = "drawn"))]
         if image.content == SwashContent::Color {
             let (x, y) = (left as f32, top as f32);
             let height = image.placement.height as f32;
-            let place = (x, y, x + width as f32, y + height);
+            let bounds = (x, y, x + width as f32, y + height);
             crate::draw::draw_log::log_drawn(
                 crate::draw::draw_log::Kind::ColorGlyph,
                 canvas.rect,
-                place,
+                bounds,
                 0,
             );
         }
-        for (row, data) in image.data.chunks_exact(width * depth).enumerate() {
+        for (row, coverage) in image.data.chunks_exact(width * bytes_per_pixel).enumerate() {
             let y = top + row as i32;
             if y < 0 {
                 continue;
             }
-            let start = (left + from as i32) as usize;
-            let Some(pixels) = canvas.row(y as usize).get_mut(start..start + to - from) else {
+            let start = (left + first_column as i32) as usize;
+            let Some(pixels) = canvas
+                .row(y as usize)
+                .get_mut(start..start + last_column - first_column)
+            else {
                 break;
             };
-            let data = &data[from * depth..to * depth];
+            let coverage = &coverage[first_column * bytes_per_pixel..last_column * bytes_per_pixel];
             match image.content {
                 SwashContent::Mask => {
-                    for (pixel, &alpha) in pixels.iter_mut().zip(data) {
+                    for (pixel, &alpha) in pixels.iter_mut().zip(coverage) {
                         *pixel = blend(*pixel, color, u32::from(alpha));
                     }
                 }
-                // Свой цвет глифа с его прозрачностью, цвет текста не участвует.
+                // У глифа свой цвет и своя прозрачность, цвет текста не участвует.
                 SwashContent::Color => {
                     for (pixel, &[red, green, blue, alpha]) in
-                        pixels.iter_mut().zip(data.as_chunks().0)
+                        pixels.iter_mut().zip(coverage.as_chunks().0)
                     {
-                        let own = u32::from_be_bytes([0, red, green, blue]);
-                        *pixel = blend(*pixel, own, u32::from(alpha));
+                        let glyph_color = u32::from_be_bytes([0, red, green, blue]);
+                        *pixel = blend(*pixel, glyph_color, u32::from(alpha));
                     }
                 }
-                // Покрытие у каждого канала своё.
+                // У каждого канала своё покрытие.
                 SwashContent::SubpixelMask => {
-                    for (pixel, &[red, green, blue, _]) in pixels.iter_mut().zip(data.as_chunks().0)
+                    for (pixel, &[red, green, blue, _]) in
+                        pixels.iter_mut().zip(coverage.as_chunks().0)
                     {
-                        let under = *pixel;
-                        let channel =
-                            |mask: u32, alpha: u8| blend(under, color, u32::from(alpha)) & mask;
-                        *pixel = channel(0xff0000, red)
-                            | channel(0x00ff00, green)
-                            | channel(0x0000ff, blue);
+                        let background = *pixel;
+                        let blend_channel = |mask: u32, alpha: u8| {
+                            blend(background, color, u32::from(alpha)) & mask
+                        };
+                        *pixel = blend_channel(0xff0000, red)
+                            | blend_channel(0x00ff00, green)
+                            | blend_channel(0x0000ff, blue);
                     }
                 }
             }
@@ -395,10 +419,10 @@ mod tests {
     #[test]
     fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
         let text = "a\u{85}b\u{2029}c\rd";
-        let plain = unbroken(text);
-        assert_eq!(plain.len(), text.len());
-        assert!(!plain.contains(PARAGRAPH_BREAKS));
-        assert_eq!(plain.find('c'), text.find('c'));
-        assert!(matches!(unbroken("abc"), Cow::Borrowed(_)));
+        let cleaned = without_paragraph_breaks(text);
+        assert_eq!(cleaned.len(), text.len());
+        assert!(!cleaned.contains(PARAGRAPH_BREAKS));
+        assert_eq!(cleaned.find('c'), text.find('c'));
+        assert!(matches!(without_paragraph_breaks("abc"), Cow::Borrowed(_)));
     }
 }

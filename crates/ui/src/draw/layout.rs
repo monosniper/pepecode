@@ -1,12 +1,13 @@
-//! Раскладка окна на части: панель файлов, две панели редактора на фоне окна, фон между ними,
-//! граница с подписью ширины.
+//! Раскладка окна на части: заголовок, панель файлов, одна или две панели редактора со вкладками,
+//! предпросмотр, строка статуса и зазоры между ними.
 
 use crate::draw::{
     PixelRect,
     parts::{files::tree::COLLAPSED_PANEL_WIDTH, tabs::tabs_height},
 };
 
-/// Зазор между фоном окна и панелями (`space-1-5`); он же - граница, за которую тянут панель.
+/// Зазор между частями окна, в котором виден его фон (`space-1-5`). За него же тянут границу
+/// панели.
 pub const SPACE: f32 = 6.0;
 /// Отступ над первой строкой текста на странице панели.
 const PAGE_TOP: f32 = 6.0;
@@ -23,8 +24,8 @@ pub struct WindowParts {
     pub collapsed_panel: PixelRect,
     /// Ряды вкладок: верх панели редактора, на фоне окна.
     pub tabs: PixelRect,
-    /// Страница панели редактора под вкладками: отступ над текстом, колонка авторов, редактор,
-    /// предпросмотр; нижние углы скруглены.
+    /// Страница панели редактора под вкладками: на ней отступ над текстом, колонка авторов,
+    /// редактор и предпросмотр. Нижние углы скруглены.
     pub page: PixelRect,
     /// Колонка авторов строк: слева от редактора; без неё ширина нулевая.
     pub blame: PixelRect,
@@ -34,8 +35,8 @@ pub struct WindowParts {
     pub preview: PixelRect,
     /// Строка статуса: снизу, во всю ширину.
     pub status: PixelRect,
-    /// Полоса над просмотром файла не с текстом или хлебные крошки внизу страницы под редактором;
-    /// без них высота нулевая.
+    /// Полоса над просмотром файла не с текстом или хлебные крошки под редактором. Без них высота
+    /// нулевая.
     pub bar: PixelRect,
     /// Панель редактора целиком: вкладки, страница и панель предпросмотра.
     pub pane: PixelRect,
@@ -52,14 +53,14 @@ pub enum DividerState {
     Drag,
 }
 
-/// Две панели редактора: доля левой в месте под редактор и раскладывается ли правая.
+/// Две панели редактора: какую долю места занимает левая и для какой из них считается раскладка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneSplit {
     pub share: f32,
     pub right: bool,
 }
 
-/// Панель редактора: ряды вкладок сверху и страница под ними, текст - на странице под отступом.
+/// Панель редактора: вкладки сверху, под ними страница, на странице - текст с отступом.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneParts {
     pub tabs: PixelRect,
@@ -68,89 +69,98 @@ pub struct PaneParts {
 }
 
 impl PaneParts {
-    /// Панель в области `rect` с вкладками в `rows` рядов.
+    /// Делит область `rect` на вкладки в `rows` рядов, страницу и текст.
     pub fn new(rect: PixelRect, scale: f32, rows: usize) -> PaneParts {
-        let tabs = tabs_height(scale, rows).min(rect.height);
-        let pad = crate::draw::geom::scaled(PAGE_TOP, scale).min(rect.height - tabs);
-        let below = |from: usize| PixelRect {
-            top: rect.top + from,
-            height: rect.height - from,
+        let tabs_height = tabs_height(scale, rows).min(rect.height);
+        let padding = crate::draw::geom::scaled(PAGE_TOP, scale).min(rect.height - tabs_height);
+        let rest_from = |offset: usize| PixelRect {
+            top: rect.top + offset,
+            height: rect.height - offset,
             ..rect
         };
 
         PaneParts {
             tabs: PixelRect {
-                height: tabs,
+                height: tabs_height,
                 ..rect
             },
-            page: below(tabs),
-            text: below(tabs + pad),
+            page: rest_from(tabs_height),
+            text: rest_from(tabs_height + padding),
         }
     }
 }
 
-/// Панель с предпросмотром справа долей `share` места текста, как в `layout`: панель без него,
-/// место предпросмотра и зазор перед предпросмотром в этом месте. Отдельная панель предпросмотра
-/// (`apart`, таблица) - во всю высоту панели; панель уже на её ширину и зазор.
+/// Отдаёт предпросмотру справа долю `share` места текста, как `layout`. Возвращает панель без него,
+/// место предпросмотра и ширину зазора в начале этого места. Отдельная панель предпросмотра
+/// (`is_separate`, у таблицы) занимает всю высоту панели редактора, а та становится уже на её
+/// ширину и зазор.
 pub fn with_preview(
     pane: PaneParts,
     share: f32,
-    apart: bool,
+    is_separate: bool,
     scale: f32,
 ) -> (PaneParts, PixelRect, usize) {
     let text = pane.text;
-    let aside = (text.width as f32 * share.clamp(0.0, 1.0)) as usize;
-    let editor = text.width - aside;
-    let mut cut = pane;
-    if !apart {
-        cut.text.width = editor;
-        let place = PixelRect {
-            left: text.left + editor,
-            width: aside,
+    let preview_width = (text.width as f32 * share.clamp(0.0, 1.0)) as usize;
+    let editor_width = text.width - preview_width;
+    let mut narrowed = pane;
+    if !is_separate {
+        narrowed.text.width = editor_width;
+        let preview = PixelRect {
+            left: text.left + editor_width,
+            width: preview_width,
             ..text
         };
-        return (cut, place, 0);
+        return (narrowed, preview, 0);
     }
-    let gap = crate::draw::geom::scaled(SPACE, scale).min(editor);
-    cut.tabs.width -= aside + gap;
-    cut.page.width -= aside + gap;
-    cut.text.width = editor - gap;
-    let place = PixelRect {
-        left: cut.page.left + cut.page.width,
+    let gap = crate::draw::geom::scaled(SPACE, scale).min(editor_width);
+    narrowed.tabs.width -= preview_width + gap;
+    narrowed.page.width -= preview_width + gap;
+    narrowed.text.width = editor_width - gap;
+    let preview = PixelRect {
+        left: narrowed.page.left + narrowed.page.width,
         top: pane.tabs.top,
-        width: gap + aside,
+        width: gap + preview_width,
         height: pane.page.top + pane.page.height - pane.tabs.top,
     };
 
-    (cut, place, gap)
+    (narrowed, preview, gap)
 }
 
-/// Делит место под редактор шириной `room` между двумя панелями: ширина левой, левый край и
-/// ширина правой; `share` - доля левой.
-pub fn split_panes(room: usize, scale: f32, share: f32) -> (usize, (usize, usize)) {
+/// Делит место под редактор шириной `width` между двумя панелями, левой отдаёт долю `share`.
+/// Возвращает ширину левой, левый край и ширину правой.
+pub fn split_panes(width: usize, scale: f32, share: f32) -> (usize, (usize, usize)) {
     let gap = crate::draw::geom::scaled(SPACE, scale);
-    let rest = room.saturating_sub(gap);
-    let left = ((rest as f32 * share).round() as usize).min(rest);
+    let free_width = width.saturating_sub(gap);
+    let left_width = ((free_width as f32 * share).round() as usize).min(free_width);
 
-    (left, (left + gap, rest - left))
+    (left_width, (left_width + gap, free_width - left_width))
 }
 
-/// Место под редактор в окне шириной `width` при панели файлов шириной `panel` до масштабирования:
-/// ширина панели, левый край и ширина места. Между ними и у краёв - фон окна.
-pub fn editor_area(width: usize, scale: f32, panel: f32) -> (usize, (usize, usize)) {
+/// Место под редактор в окне шириной `width`, если ширина панели файлов при масштабе 1 - `panel`.
+/// Возвращает ширину панели в пикселях, левый край и ширину места. Между ними и у краёв виден фон
+/// окна.
+pub fn editor_area(width: usize, scale: f32, panel_width: f32) -> (usize, (usize, usize)) {
     let gap = crate::draw::geom::scaled(SPACE, scale);
-    let panel = ((panel * scale) as usize).min(width / 2);
-    let left = if panel == 0 { gap } else { 2 * gap + panel };
+    let panel_width = ((panel_width * scale) as usize).min(width / 2);
+    let left = if panel_width == 0 {
+        gap
+    } else {
+        2 * gap + panel_width
+    };
 
-    (panel, (left.min(width), width.saturating_sub(left + gap)))
+    (
+        panel_width,
+        (left.min(width), width.saturating_sub(left + gap)),
+    )
 }
 
-/// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана; `collapsed_panel` - на её
-/// месте свёрнутая панель с кнопкой, которая её возвращает), вкладках
-/// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне
-/// панель занимает не больше его половины. Панель файлов и панель редактора стоят на фоне окна
-/// с зазорами.
-/// При двух панелях (`halves`) место под редактор делится зазором: раскладка - одной из них.
+/// Раскладывает окно. `panel` - ширина панели файлов, ноль - она спрятана; при `collapsed` на её
+/// месте стоит узкая полоса с кнопкой, которая возвращает панель. `tab_rows` - число рядов вкладок,
+/// `blame` - ширина колонки авторов (ноль - колонки нет), `preview` - доля предпросмотра. В узком
+/// окне панель файлов занимает не больше половины.
+/// Если панелей редактора две (`split`), место под редактор делится между ними, и возвращается
+/// раскладка одной из них.
 #[allow(clippy::too_many_arguments)]
 pub fn layout(
     width: usize,
@@ -161,103 +171,122 @@ pub fn layout(
     tab_rows: usize,
     blame: f32,
     preview: f32,
-    halves: Option<PaneSplit>,
+    split: Option<PaneSplit>,
 ) -> WindowParts {
-    let title = crate::draw::title::title_height(scale).min(height);
-    let status = crate::draw::geom::scaled(crate::draw::parts::status::STATUS_BAR_HEIGHT, scale)
-        .min(height - title);
-    let middle = height - title - status;
+    let title_height = crate::draw::title::title_height(scale).min(height);
+    let status_height =
+        crate::draw::geom::scaled(crate::draw::parts::status::STATUS_BAR_HEIGHT, scale)
+            .min(height - title_height);
+    let middle_height = height - title_height - status_height;
     let gap = crate::draw::geom::scaled(SPACE, scale);
-    let (panel, _) = self::editor_area(width, scale, panel);
-    let collapsed_panel = match panel == 0 && collapsed {
+    let (panel_width, _) = self::editor_area(width, scale, panel);
+    let collapsed_width = match panel_width == 0 && collapsed {
         true => crate::draw::geom::scaled(COLLAPSED_PANEL_WIDTH, scale).min(width / 2),
         false => 0,
     };
-    let pane = match (panel, collapsed_panel) {
+    let editor_left = match (panel_width, collapsed_width) {
         (0, 0) => gap,
         (0, collapsed_width) => collapsed_width,
-        (panel, _) => 2 * gap + panel,
+        (panel_width, _) => 2 * gap + panel_width,
     };
-    let room = width.saturating_sub(pane + gap);
-    let (pane_left, room, other) = match halves {
+    let editor_width = width.saturating_sub(editor_left + gap);
+    let (pane_left, pane_width, other_pane) = match split {
         Some(PaneSplit { share, right }) => {
-            let (left, (from, rest)) = self::split_panes(room, scale, share);
-            let (first, second) = ((pane, left), (pane + from, rest));
-            let ((left, room), other) = if right {
+            let (left, (second_left, second_width)) = self::split_panes(editor_width, scale, share);
+            let (first, second) = (
+                (editor_left, left),
+                (editor_left + second_left, second_width),
+            );
+            let ((left, width), other_pane) = if right {
                 (second, first)
             } else {
                 (first, second)
             };
 
-            (left, room, other)
+            (left, width, other_pane)
         }
-        None => (pane, room, (0, 0)),
+        None => (editor_left, editor_width, (0, 0)),
     };
-    let blame = ((blame * scale) as usize).min(room / 2);
+    let blame_width = ((blame * scale) as usize).min(pane_width / 2);
     // Предпросмотр Markdown занимает долю `preview` места редактора справа.
-    let rest = room - blame;
-    let aside = (rest as f32 * preview.clamp(0.0, 1.0)) as usize;
-    let editor = rest - aside;
+    let free_width = pane_width - blame_width;
+    let preview_width = (free_width as f32 * preview.clamp(0.0, 1.0)) as usize;
+    let editor_width = free_width - preview_width;
     let rect = |left, top, width, height| PixelRect {
         left,
         top,
         width,
         height,
     };
-    let own = rect(pane_left.min(width), title, room, middle);
-    let PaneParts { tabs, page, text } = PaneParts::new(own, scale, tab_rows);
-    let (text, below) = (text.top, text.height);
+    let pane = rect(
+        pane_left.min(width),
+        title_height,
+        pane_width,
+        middle_height,
+    );
+    let PaneParts { tabs, page, text } = PaneParts::new(pane, scale, tab_rows);
+    let (text_top, text_height) = (text.top, text.height);
 
     WindowParts {
-        title: rect(0, 0, width, title),
-        panel: rect(gap.min(width), title, panel, middle),
-        collapsed_panel: rect(0, title, collapsed_panel, middle),
+        title: rect(0, 0, width, title_height),
+        panel: rect(gap.min(width), title_height, panel_width, middle_height),
+        collapsed_panel: rect(0, title_height, collapsed_width, middle_height),
         tabs,
         page,
-        blame: rect(pane_left.min(width), text, blame, below),
-        text: rect(pane_left.min(width) + blame, text, editor, below),
-        preview: rect(pane_left.min(width) + blame + editor, text, aside, below),
-        status: rect(0, height - status, width, status),
+        blame: rect(pane_left.min(width), text_top, blame_width, text_height),
+        text: rect(
+            pane_left.min(width) + blame_width,
+            text_top,
+            editor_width,
+            text_height,
+        ),
+        preview: rect(
+            pane_left.min(width) + blame_width + editor_width,
+            text_top,
+            preview_width,
+            text_height,
+        ),
+        status: rect(0, height - status_height, width, status_height),
         bar: rect(pane_left.min(width), page.top, 0, 0),
-        pane: own,
+        pane,
         other_pane: rect(
-            other.0.min(width),
-            title,
-            other.1,
-            middle * usize::from(other.1 > 0),
+            other_pane.0.min(width),
+            title_height,
+            other_pane.1,
+            middle_height * usize::from(other_pane.1 > 0),
         ),
     }
 }
 
-/// Зазор между двумя панелями редактора: левый край и ширина; без второй панели - нет.
+/// Зазор между двумя панелями редактора: левый край и ширина. Без второй панели - `None`.
 pub fn pane_gap(layout: &WindowParts) -> Option<(usize, usize)> {
-    let (own, other) = (layout.pane, layout.other_pane);
+    let (pane, other) = (layout.pane, layout.other_pane);
     if other.width == 0 {
         return None;
     }
-    let (left, right) = match own.left < other.left {
-        true => (own, other),
-        false => (other, own),
+    let (left, right) = match pane.left < other.left {
+        true => (pane, other),
+        false => (other, pane),
     };
-    let from = left.left + left.width;
+    let gap_left = left.left + left.width;
 
-    Some((from, right.left.saturating_sub(from)))
+    Some((gap_left, right.left.saturating_sub(gap_left)))
 }
 
-/// Зазор между панелью файлов и первой панелью редактора, за который тянут панель: левый
-/// край и ширина; без панели - нет.
+/// Зазор между панелью файлов и первой панелью редактора: за него тянут границу. Возвращает левый
+/// край и ширину, а без панели файлов - `None`.
 pub fn panel_gap(layout: &WindowParts) -> Option<(usize, usize)> {
     let panel = layout.panel;
     if panel.width == 0 {
         return None;
     }
-    let from = panel.left + panel.width;
-    let pane = match layout.other_pane.width > 0 {
+    let gap_left = panel.left + panel.width;
+    let pane_left = match layout.other_pane.width > 0 {
         true => layout.pane.left.min(layout.other_pane.left),
         false => layout.pane.left,
     };
 
-    Some((from, pane.saturating_sub(from)))
+    Some((gap_left, pane_left.saturating_sub(gap_left)))
 }
 
 /// Ширина панели файлов при масштабе 1, если её правую границу тянут к точке `x` окна.
@@ -271,10 +300,10 @@ mod tests {
 
     #[test]
     fn two_panes_share_the_editor_room_across_a_gap() {
-        // Место под редактор 722, за вычетом зазора 716: левой - доля 0.5.
-        let halves = |right| Some(PaneSplit { share: 0.5, right });
-        let left = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, halves(false));
-        let right = layout(1000, 562, 1.0, 260.0, false, 2, 0.0, 0.0, halves(true));
+        // Место под редактор - 722, без зазора остаётся 716, и половина достаётся левой панели.
+        let half = |right| Some(PaneSplit { share: 0.5, right });
+        let left = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, half(false));
+        let right = layout(1000, 562, 1.0, 260.0, false, 2, 0.0, 0.0, half(true));
         assert_eq!((left.tabs.left, left.tabs.width), (272, 358));
         assert_eq!((left.text.left, left.text.width), (272, 358));
         assert_eq!((right.text.left, right.text.width), (636, 358));
@@ -284,7 +313,7 @@ mod tests {
         assert_eq!((left.text.top, right.text.top), (80, 110));
         assert_eq!(pane_gap(&left), Some((630, 6)));
         assert_eq!(pane_gap(&right), Some((630, 6)));
-        // Граница панели файлов - у левой панели редактора, какая бы панель ни была активной.
+        // Граница панели файлов стоит у левой панели редактора, какая бы из них ни была активной.
         assert_eq!(panel_gap(&left), Some((266, 6)));
         assert_eq!(panel_gap(&right), Some((266, 6)));
         assert_eq!(
@@ -296,17 +325,7 @@ mod tests {
             Some((266, 6))
         );
         assert_eq!(
-            panel_gap(&layout(
-                1000,
-                562,
-                1.0,
-                0.0,
-                true,
-                1,
-                0.0,
-                0.0,
-                halves(true)
-            )),
+            panel_gap(&layout(1000, 562, 1.0, 0.0, true, 1, 0.0, 0.0, half(true))),
             None
         );
     }
