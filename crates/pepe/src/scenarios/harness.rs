@@ -21,7 +21,7 @@ use pepe_core::{Buffer, FileEncoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
     diag::Problem,
-    files::{Trash, file_ops},
+    files::{Trash, disk::save, file_ops},
     keymap::key_press::{KeyPress, press},
     lsp::{
         self,
@@ -88,7 +88,7 @@ use crate::{
         ClipboardText, DocumentNotice, FileChange, FileStamp, GrammarPool, HighlightRequest,
         InstallResult, Installable, ParseResult, ProjectMatches, ProjectQuery, Replacement,
         Requirement, RescuedFile, ServerEvent, ServerStart, System, SystemClipboard, WatchEvent,
-        store,
+        WriteError, store,
     },
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -371,7 +371,7 @@ impl System for FakeSystem {
             return Err("нет прав".into());
         }
 
-        pepe_lib::files::disk::save::write_settings(file, values)
+        save::write_settings(file, values)
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
@@ -415,17 +415,19 @@ impl System for FakeSystem {
         pepe_lib::editor::tabs::create(path, text)
     }
 
-    fn write(&self, snapshot: &Snapshot) -> io::Result<FileStamp> {
+    fn write(
+        &self,
+        snapshot: &Snapshot,
+        overwrite_read_only: bool,
+    ) -> Result<FileStamp, WriteError> {
         assert!(!snapshot.text().contains('§'), "запись упала");
         // Файл с "нельзя" в имени не пишется и у root, которому права не помеха.
         let barred = snapshot.path().to_string_lossy().contains("нельзя");
         if self.state().no_writes || barred {
-            return Err(io::Error::other("нет прав"));
+            return Err(io::Error::other("нет прав").into());
         }
-        let file = fs::File::create(snapshot.path())?;
-        snapshot.write_to(&file)?;
 
-        Ok(stamp(&file.metadata()?))
+        save::write(snapshot, overwrite_read_only)
     }
 
     /// Грамматики общие у всех сценариев: готовить их долго.

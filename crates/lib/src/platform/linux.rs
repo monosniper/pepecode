@@ -108,6 +108,28 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
+#[cfg(feature = "tests")]
+pub fn mode(path: &Path) -> io::Result<u32> {
+    use std::os::unix::fs::PermissionsExt;
+
+    Ok(fs::metadata(path)?.permissions().mode())
+}
+
+/// Закрыт ли файл `path` для записи. Суперпользователю система разрешает писать в любой файл,
+/// поэтому файл, в который права не дают писать никому, закрыт и для него.
+pub fn is_read_only(path: &Path) -> bool {
+    use rustix::{
+        fs::{Access, access},
+        io::Errno,
+    };
+
+    fs::metadata(path).is_ok_and(|file| file.permissions().readonly())
+        || matches!(
+            access(path, Access::WRITE_OK),
+            Err(Errno::ACCESS | Errno::PERM | Errno::ROFS)
+        )
+}
+
 /// Новый каталог `path`, доступный только владельцу; занятое имя - отказ.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path)

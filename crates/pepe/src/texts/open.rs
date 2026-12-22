@@ -22,7 +22,10 @@ use super::{
 };
 use crate::{
     config::view::{Languages, WrapSetting},
-    disk::{msg::DiskMsg, view::PendingWrite},
+    disk::{
+        msg::{DiskMsg, Overwrite},
+        view::PendingWrite,
+    },
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
         view::{Point, Rect},
@@ -81,8 +84,7 @@ pub(super) enum ScrollMode {
 /// Просьба записать ещё раз, пока файл пишется.
 #[derive(Clone, Copy)]
 pub(super) struct PendingSave {
-    /// Поверх изменения снаружи.
-    pub(super) overwrite: bool,
+    pub(super) overwrite: Overwrite,
     /// Версия вида `PendingWrite`, при которой просили: другая - другая запись.
     pub(super) write_version: u64,
 }
@@ -215,7 +217,7 @@ impl OpenText {
     }
 
     /// Нынешний текст - на диск.
-    pub(super) fn write(&mut self, overwrite: bool, cx: &mut Cx<Texts>) {
+    pub(super) fn write(&mut self, overwrite: Overwrite, cx: &mut Cx<Texts>) {
         let (state, snapshot) = (self.editor.state(), self.editor.take_snapshot());
         cx.send(DiskMsg::Write {
             snapshot,

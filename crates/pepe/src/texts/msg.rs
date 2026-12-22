@@ -6,6 +6,7 @@ use pepe_ui::draw::DocBlock;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
+    disk::msg::Overwrite,
     exec::{view::Point, work::Answer},
     system::{ClipboardRead, FileStamp},
 };
@@ -89,10 +90,10 @@ pub enum TextsMsg {
         buffer: Buffer,
         stamp: Option<FileStamp>,
     },
-    /// Записать; с `overwrite` - и поверх изменений снаружи на диске.
+    /// Записать.
     Save {
         paths: Vec<PathBuf>,
-        overwrite: bool,
+        overwrite: Overwrite,
     },
     /// Записать по ответу на вопрос о правках: строку статуса запись не убирает.
     SaveAnswered(Vec<PathBuf>),

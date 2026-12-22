@@ -15,7 +15,7 @@ use super::{
     unsaved,
 };
 use crate::{
-    disk::view::PendingWrite,
+    disk::{msg::Overwrite, view::PendingWrite},
     exec::{
         Cx,
         view::{EDITOR, Place, PlaceId, WorkIndicator},
@@ -45,7 +45,12 @@ impl Texts {
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
-    pub(super) fn save(&mut self, path: &PathBuf, (over, asked): (bool, bool), cx: &mut Cx<Self>) {
+    pub(super) fn save(
+        &mut self,
+        path: &PathBuf,
+        (overwrite, asked): (Overwrite, bool),
+        cx: &mut Cx<Self>,
+    ) {
         let during = cx.views().version::<PendingWrite>(path);
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
@@ -54,11 +59,11 @@ impl Texts {
             cx.emit(TextsEvent::Saving);
         }
         open.pending_save = during.map(|during| PendingSave {
-            overwrite: over || open.pending_save.is_some_and(|again| again.overwrite),
+            overwrite: (open.pending_save).map_or(overwrite, |again| again.overwrite.or(overwrite)),
             write_version: during,
         });
         if during.is_none() && open.editor().is_dirty() {
-            open.write(over, cx);
+            open.write(overwrite, cx);
         }
     }
 

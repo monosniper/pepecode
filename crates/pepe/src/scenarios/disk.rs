@@ -11,7 +11,7 @@ use super::{
     rules::cp1251,
 };
 use crate::{
-    disk::msg::{DiskMsg, SettingsWrite},
+    disk::msg::{DiskMsg, Overwrite, SettingsWrite},
     exec::{Reply, view::AreaId, work::WorkQueue},
     status::view::STATUS_AREA,
     texts::view::Text,
@@ -383,7 +383,7 @@ fn project_question_about_saved_texts_is_taken_off() {
         h.settle();
         h.exec.send(crate::texts::msg::TextsMsg::Save {
             paths: vec![h.path("a.rs")],
-            overwrite: false,
+            overwrite: Overwrite::default(),
         });
         h.settle();
         assert_eq!(

@@ -32,6 +32,7 @@ use state::PanesState;
 use view::{NewPanePreview, PaneRects, ShownFiles, Tabs, tab_bar_area};
 
 use crate::{
+    disk::msg::Overwrite,
     exec::{
         Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
@@ -344,10 +345,9 @@ impl Component for Panes {
             }
             PanesMsg::SaveShown => {
                 if let Some(path) = self.shown() {
-                    let (paths, over) = (vec![path], false);
                     cx.send(TextsMsg::Save {
-                        paths,
-                        overwrite: over,
+                        paths: vec![path],
+                        overwrite: Overwrite::default(),
                     });
                 }
             }

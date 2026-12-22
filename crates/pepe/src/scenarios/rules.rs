@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
-    disk::view::PendingWrite,
+    disk::{msg::Overwrite, view::PendingWrite},
     exec::{
         ComponentCall, ComponentId, MAX_STEPS, Reply,
         input::{Action, Button, HitSpot, KeyAction},
@@ -167,7 +167,7 @@ fn window_stays_when_its_write_was_lost() {
             h.settle();
             h.exec.send(TextsMsg::Save {
                 paths: vec![h.path("a.rs")],
-                overwrite: false,
+                overwrite: Overwrite::default(),
             });
             h.settle();
             written(h, "xalpha\n");

@@ -2,8 +2,8 @@
 
 use super::msg::{DiskEvent, DiskMsg, DiskState};
 use super::{
-    CHECK, Disk, DiskConflict, FolderWatch, LastWrite, OWN_CHANGE_PERIOD, RELOAD, SavedContent,
-    same_history,
+    CHECK, ConflictCause, Disk, DiskConflict, FolderWatch, LastWrite, OWN_CHANGE_PERIOD, RELOAD,
+    SavedContent, same_history,
 };
 use crate::{
     exec::{
@@ -184,6 +184,16 @@ impl Disk {
             | DiskState::ForeignContent { stamp, .. }
             | DiskState::Unreadable { stamp, .. } => Some(*stamp),
         };
+        // Вопрос о файле только для чтения - о том файле, которому отказала запись: сменился
+        // файл - вопрос о нём заново.
+        let read_only =
+            |asked: &DiskConflict| matches!(asked.cause, ConflictCause::ReadOnly { .. });
+        if let Some(asked) = self.conflicts.get(&path).filter(|it| read_only(it)) {
+            if asked.disk_stamp == views {
+                return;
+            }
+            self.conflicts.remove(&path, cx);
+        }
         if views == text.disk {
             self.conflicts.remove(&path, cx);
             return;
@@ -253,15 +263,12 @@ impl Disk {
     /// Вопрос о файле есть.
     fn open_conflict(&mut self, path: PathBuf, views: Option<FileStamp>, cx: &mut Cx<Self>) {
         if self.conflicts.get(&path).is_none() {
-            let taking = None;
-            self.conflicts.insert(
-                path,
-                DiskConflict {
-                    disk_stamp: views,
-                    reload_revision: taking,
-                },
-                cx,
-            );
+            let question = DiskConflict {
+                cause: ConflictCause::ForeignChange,
+                disk_stamp: views,
+                reload_revision: None,
+            };
+            self.conflicts.insert(path, question, cx);
         }
     }
 

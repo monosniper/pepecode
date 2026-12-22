@@ -32,7 +32,10 @@ use pepe_ui::draw::{DrawList, UiStyle};
 use crate::{
     claude_chats::view::is_transcript,
     diag::msg::DiagMsg,
-    disk::{msg::DiskEvent, view::PendingWrite},
+    disk::{
+        msg::{DiskEvent, Overwrite},
+        view::PendingWrite,
+    },
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
@@ -175,18 +178,15 @@ impl Component for Texts {
                     self.blink_start = Some(cx.now);
                 }
             }
-            TextsMsg::Save {
-                paths,
-                overwrite: over,
-            } => {
+            TextsMsg::Save { paths, overwrite } => {
                 paths
                     .iter()
-                    .for_each(|path| self.save(path, (over, true), cx));
+                    .for_each(|path| self.save(path, (overwrite, true), cx));
             }
             TextsMsg::SaveAnswered(paths) => {
                 paths
                     .iter()
-                    .for_each(|path| self.save(path, (false, false), cx));
+                    .for_each(|path| self.save(path, (Overwrite::default(), false), cx));
             }
             TextsMsg::Saved {
                 path,
@@ -344,7 +344,9 @@ impl Component for Texts {
             Input::Text(text) => {
                 self.run_key_command(path, Command::Type(text), ScrollMode::Reveal, cx)
             }
-            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, true), cx),
+            Input::Action(KeyAction::FileSave, _) => {
+                self.save(path, (Overwrite::default(), true), cx)
+            }
             Input::Action(KeyAction::CodeFixes, _) => {
                 cx.send(DiagMsg::Fixes { path: path.clone() })
             }

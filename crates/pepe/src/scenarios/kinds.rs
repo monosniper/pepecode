@@ -37,7 +37,7 @@ use crate::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, ParseResult,
         PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
-        ReviewTarget, ServerEvent, ServerStart, System, Trash, WatchEvent,
+        ReviewTarget, ServerEvent, ServerStart, System, Trash, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -183,7 +183,7 @@ impl System for PanickingSystem {
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
         panic_always()
     }
-    fn write(&self, _: &Snapshot) -> io::Result<FileStamp> {
+    fn write(&self, _: &Snapshot, _: bool) -> Result<FileStamp, WriteError> {
         panic_always()
     }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {

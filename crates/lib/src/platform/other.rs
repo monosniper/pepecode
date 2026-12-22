@@ -99,6 +99,10 @@ pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
     Err(unsupported())
 }
 
+pub fn is_read_only(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|file| file.permissions().readonly())
+}
+
 pub fn create_private_dir(_: &Path) -> io::Result<()> {
     Err(unsupported())
 }

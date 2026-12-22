@@ -146,13 +146,15 @@
 
 # pointer_and_drag.27 запись по ответу о закрытии очищает строку статуса
 @ texts/mod.rs
--                    .for_each(|path| self.save(path, (false, false), cx));
-+                    .for_each(|path| self.save(path, (false, true), cx));
+-                    .for_each(|path| self.save(path, (Overwrite::default(), false), cx));
++                    .for_each(|path| self.save(path, (Overwrite::default(), true), cx));
 
 # pointer_and_drag.28 запись по Ctrl+S строку статуса не очищает
 @ texts/mod.rs
--            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, true), cx),
-+            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, false), cx),
+             Input::Action(KeyAction::FileSave, _) => {
+-                self.save(path, (Overwrite::default(), true), cx)
++                self.save(path, (Overwrite::default(), false), cx)
+             }
 
 # pointer_and_drag.29 фокус - тексту, только когда файл прочтён
 @ texts/files.rs

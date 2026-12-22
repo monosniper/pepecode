@@ -1657,6 +1657,7 @@ dependencies = [
  "png",
  "resvg",
  "rfd",
+ "rustix 1.1.6",
  "serde_json",
  "smithay-clipboard",
  "tar",
@@ -1705,7 +1706,6 @@ dependencies = [
  "cosmic-text",
  "pepe-core",
  "pulldown-cmark",
- "winit",
  "zeno",
 ]
 

@@ -181,11 +181,12 @@ pub(super) fn question_view(
     }
 }
 
-/// Вид окошка вопроса о файле: закрыть его нельзя, только ответить.
+/// Вид окошка вопроса о файле: кнопки "закрыть" нет, на вопрос отвечают.
 pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> DialogView {
     let question = PopupQuestion {
         options: asked.options.iter().map(QuestionOption::new).collect(),
         primary: asked.primary,
+        cancel: asked.cancel,
         ..PopupQuestion::default()
     };
 

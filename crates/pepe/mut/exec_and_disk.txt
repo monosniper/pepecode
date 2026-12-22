@@ -420,8 +420,8 @@
 
 # exec_and_disk.2.07 вторая просьба "поверх" за время записи теряет "поверх"
 @ texts/files.rs
--            overwrite: over || open.pending_save.is_some_and(|again| again.overwrite),
-+            overwrite: over ,
+-            overwrite: (open.pending_save).map_or(overwrite, |again| again.overwrite.or(overwrite)),
++            overwrite,
 
 # exec_and_disk.2.09 запросам в остановленную очередь работ нет отказа
 @ exec/work/works.rs
@@ -724,9 +724,8 @@
 
 # exec_and_disk.3.40 вопрос не уходит с новой отметкой текста
 @ disk/mod.rs
-                 let solved =
--                    |asked: &DiskConflict| text.is_none_or(|text| text.disk == asked.disk_stamp);
-+                    |_: &DiskConflict| text.is_none();
+-                        ConflictCause::ForeignChange => text.disk == asked.disk_stamp,
++                        ConflictCause::ForeignChange => false,
 
 # exec_and_disk.3.41 вопрос об удалённом держит чистый текст
 @ disk/check.rs

@@ -49,7 +49,7 @@ use pepe_lib::viewers::{
 };
 pub use pepe_lib::{
     files::Trash,
-    files::disk::save::FileStamp,
+    files::disk::save::{FileStamp, WriteError},
     lang::syntax::{HighlightRequest, Language, ParseResult},
 };
 use pepe_ui::{picture::Picture, syntax::FileHighlight};
@@ -136,8 +136,13 @@ pub trait System: Trash + Send + Sync {
     fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)>;
     /// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
-    /// Пишет файл, создавая его, если его нет; итог - отметка записанного.
-    fn write(&self, snapshot: &Snapshot) -> io::Result<FileStamp>;
+    /// Пишет файл, создавая его, если его нет; файл только для чтения - лишь с
+    /// `overwrite_read_only`. Итог - отметка записанного.
+    fn write(
+        &self,
+        snapshot: &Snapshot,
+        overwrite_read_only: bool,
+    ) -> Result<FileStamp, WriteError>;
     /// Значения - в файл настроек `file` (`None` удаляет строки ключа); итог - новый текст файла
     /// или отказ словами.
     fn write_settings(

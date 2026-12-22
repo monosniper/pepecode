@@ -28,14 +28,14 @@ use crate::{
             WorkQueue,
         },
     },
-    system::{FileStamp, Replacement, System, WatchEvent},
+    system::{FileStamp, Replacement, System, WatchEvent, WriteError},
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
 };
 use check::compare;
-use msg::{DiskEvent, DiskMsg, DiskState, ReplaceSummary, SettingsWrite, WriteResult};
+use msg::{DiskEvent, DiskMsg, DiskState, Overwrite, ReplaceSummary, SettingsWrite, WriteResult};
 use view::PendingWrite;
 
 /// Сколько после записи файла его изменения считаются своими.
@@ -48,8 +48,18 @@ struct PendingWriteState {
     revision: u64,
 }
 
+/// О чём вопрос.
+#[derive(Clone, Copy, PartialEq)]
+enum ConflictCause {
+    /// Файл изменён или удалён снаружи.
+    ForeignChange,
+    /// Файл только для чтения: запись с согласием `overwrite` ему отказала.
+    ReadOnly { overwrite: Overwrite },
+}
+
 /// Вопрос о файле.
 struct DiskConflict {
+    cause: ConflictCause,
     /// Отметка, которую увидела последняя проверка; `None` - файла нет.
     disk_stamp: Option<FileStamp>,
     /// Ревизия текста, вместо которого читается файл с диска.
@@ -109,10 +119,20 @@ enum ConflictChoice {
     KeepMine,
     TakeFromDisk,
     Close,
+    /// Записать поверх файла только для чтения.
+    WriteReadOnly,
+    /// Не писать, правки остаются.
+    Cancel,
 }
 
 /// Варианты вопроса: файла нет (`gone`), в тексте правки (`dirty`).
-fn choices(gone: bool, dirty: bool) -> &'static [(ConflictChoice, UiText)] {
+fn choices(cause: ConflictCause, gone: bool, dirty: bool) -> &'static [(ConflictChoice, UiText)] {
+    if let ConflictCause::ReadOnly { .. } = cause {
+        return &[
+            (ConflictChoice::WriteReadOnly, UiText::WriteReadOnly),
+            (ConflictChoice::Cancel, UiText::Cancel),
+        ];
+    }
     match (gone, dirty) {
         (false, _) => &[
             (ConflictChoice::KeepMine, UiText::WriteOwn),
@@ -130,13 +150,16 @@ impl ComputeView<FileQuestion> for DiskConflict {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> FileQuestionView {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let gone = self.disk_stamp.is_none();
+        let read_only = matches!(self.cause, ConflictCause::ReadOnly { .. });
         let title = match gone {
+            _ if read_only => UiText::FileIsReadOnly,
             true => UiText::FileDeletedFromDisk,
             false => UiText::FileChangedOnDisk,
         };
         let dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
-        let choices = choices(gone, dirty);
+        let choices = choices(self.cause, gone, dirty);
         let text = match (gone, dirty) {
+            _ if read_only => UiText::ReadOnlyWithEdits,
             (false, true) => UiText::ChangedWithEdits,
             (false, false) => UiText::ChangedNoEdits,
             (true, true) => UiText::DeletedWithEdits,
@@ -149,6 +172,7 @@ impl ComputeView<FileQuestion> for DiskConflict {
             text: t(text).into(),
             options: choices.iter().map(|(_, label)| t(*label).into()).collect(),
             primary: choices.len() - 1,
+            cancel: (choices.iter()).position(|(it, _)| matches!(it, ConflictChoice::Cancel)),
             shown: path.clone(),
         }
     }
@@ -180,7 +204,7 @@ impl Disk {
     /// Запись снимка. Файла нет - он создаётся. Отметка на диске не та, что знает текст, -
     /// изменение снаружи не затирается, если там не прежнее своё изменение; не узнать, что там, -
     /// отказ.
-    fn write(&mut self, snapshot: Snapshot, state: u64, over: bool, cx: &mut Cx<Self>) {
+    fn write(&mut self, snapshot: Snapshot, state: u64, overwrite: Overwrite, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
         let last = Some(SavedContent {
             snapshot: snapshot.clone(),
@@ -198,7 +222,8 @@ impl Disk {
             .insert(path.clone(), PendingWriteState { revision }, cx);
         let text = cx.read::<Text>(&path);
         let before = before.filter(|it| text.is_some_and(|text| same_history(text)(it)));
-        let known = text.and_then(|text| text.disk).filter(|_| !over);
+        let known = text.and_then(|text| text.disk);
+        let known = known.filter(|_| !overwrite.foreign_change);
         let file = path.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
             let ours = || {
@@ -216,9 +241,14 @@ impl Disk {
             if let Some(sign) = snapshot.unencodable() {
                 return WriteResult::Unencodable(sign);
             }
-            let written = system.write(&snapshot);
-
-            written.map_or_else(|it| WriteResult::Failed(it.to_string()), WriteResult::Done)
+            match system.write(&snapshot, overwrite.read_only) {
+                Ok(stamp) => WriteResult::Done(stamp),
+                Err(WriteError::ReadOnly) => WriteResult::ReadOnly {
+                    stamp: system.stamp(&file).ok().flatten(),
+                    overwrite,
+                },
+                Err(WriteError::Io(error)) => WriteResult::Failed(error.to_string()),
+            }
         });
         cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
             DiskMsg::Written {
@@ -257,6 +287,12 @@ impl Disk {
             Answer::Fresh(WriteResult::Refused) => {
                 Some(Phrase::ChangedOutside(&path.display()).to_string())
             }
+            Answer::Fresh(WriteResult::ReadOnly { stamp, overwrite }) => {
+                self.ask_write_read_only(path.clone(), stamp, overwrite, cx);
+                let (path, error) = (&path.display(), &t(UiText::FileIsReadOnly).to_lowercase());
+
+                Some(Phrase::NotSaved { path, error }.to_string())
+            }
             Answer::Fresh(WriteResult::Unencodable(sign)) => {
                 self.ask_save_utf8(path.clone(), sign, cx);
 
@@ -279,6 +315,24 @@ impl Disk {
         } else {
             cx.send(ended);
             cx.emit(DiskEvent::Written { path, failure });
+        }
+    }
+
+    /// Запись отказала, потому что файл `path` только для чтения: вопрос, писать ли поверх.
+    fn ask_write_read_only(
+        &mut self,
+        path: PathBuf,
+        disk_stamp: Option<FileStamp>,
+        overwrite: Overwrite,
+        cx: &mut Cx<Self>,
+    ) {
+        if cx.read::<Text>(&path).is_some() {
+            let question = DiskConflict {
+                cause: ConflictCause::ReadOnly { overwrite },
+                disk_stamp,
+                reload_revision: None,
+            };
+            self.conflicts.insert(path, question, cx);
         }
     }
 
@@ -468,8 +522,12 @@ impl Component for Disk {
                 if text.is_none() || !heard {
                     self.update_watches(cx);
                 }
-                let solved =
-                    |asked: &DiskConflict| text.is_none_or(|text| text.disk == asked.disk_stamp);
+                let solved = |asked: &DiskConflict| {
+                    text.is_none_or(|text| match asked.cause {
+                        ConflictCause::ForeignChange => text.disk == asked.disk_stamp,
+                        ConflictCause::ReadOnly { .. } => !text.dirty,
+                    })
+                };
                 // Взято не то, что видела проверка: файл сменился, пока его читали.
                 let passed = |asked: &DiskConflict| {
                     asked.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
@@ -501,16 +559,33 @@ impl Component for Disk {
         let (Some(asked), Some(text)) = (self.conflicts.get(&path), cx.read::<Text>(&path)) else {
             return;
         };
-        let choices = choices(asked.disk_stamp.is_none(), text.dirty);
+        let cause = asked.cause;
+        let choices = choices(cause, asked.disk_stamp.is_none(), text.dirty);
         match choices.get(choice) {
             Some((ConflictChoice::KeepMine, _)) => {
                 cx.cancel(RequestSlot::for_file(RELOAD, &path));
                 self.conflicts.remove(&path, cx);
                 cx.send(TextsMsg::Save {
                     paths: vec![path],
-                    overwrite: true,
+                    overwrite: Overwrite {
+                        foreign_change: true,
+                        read_only: false,
+                    },
                 });
             }
+            Some((ConflictChoice::WriteReadOnly, _)) => {
+                self.conflicts.remove(&path, cx);
+                if let ConflictCause::ReadOnly { overwrite } = cause {
+                    cx.send(TextsMsg::Save {
+                        paths: vec![path],
+                        overwrite: Overwrite {
+                            read_only: true,
+                            ..overwrite
+                        },
+                    });
+                }
+            }
+            Some((ConflictChoice::Cancel, _)) => _ = self.conflicts.remove(&path, cx),
             Some((ConflictChoice::TakeFromDisk, _)) => self.reload_from_disk(path, cx),
             Some((ConflictChoice::Close, _)) => {
                 cx.send(TextsMsg::CloseDiscarding { paths: vec![path] })

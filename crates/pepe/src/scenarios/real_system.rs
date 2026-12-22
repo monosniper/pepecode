@@ -14,7 +14,7 @@ use pepe_lib::{
     config::settings::{Check, Settings},
     infra::util::TempDir,
     keymap::key_press::{KeyPress, press},
-    platform::set_mode,
+    platform::{mode, set_mode},
     session::rescue_files,
 };
 use winit::{
@@ -483,6 +483,35 @@ fn closed_directory_is_not_a_deleted_file() {
     project.key("Ctrl+S");
     project.until_saved("a.txt");
     assert_eq!(project.on_disk("a.txt"), "!раз");
+}
+
+/// Файл с правами `0400`: "Отменить" оставляет его как был, "Записать поверх" пишет и оставляет
+/// ему права.
+#[test]
+fn read_only_file_is_written_only_after_the_answer() {
+    let mut project = real_system_project("edge-read-only", ("a.txt", "раз"));
+    let path = project.path("a.txt");
+    set_mode(&path, 0o400).unwrap();
+    let file_state = |project: &LoopFixture| {
+        let mode = mode(&project.path("a.txt")).unwrap() & 0o777;
+
+        (project.on_disk("a.txt"), mode)
+    };
+    let questions = |exec: &Exec| exec.views().ids::<FileQuestion>().count();
+    project.type_in("!");
+    project.key("Ctrl+S");
+    project.until("вопрос", |exec| questions(exec) == 1);
+    project.key("Enter");
+    project.wait_until_idle();
+    assert_eq!(questions(&project.cycle.exec), 0);
+    assert_eq!(file_state(&project), ("раз".into(), 0o400));
+    assert!(project.cycle.exec.read::<Text>(&path).unwrap().dirty);
+    project.key("Ctrl+S");
+    project.until("вопрос снова", |exec| questions(exec) == 1);
+    project.key("Left");
+    project.key("Enter");
+    project.until_saved("a.txt");
+    assert_eq!(file_state(&project), ("!раз".into(), 0o400));
 }
 
 #[test]

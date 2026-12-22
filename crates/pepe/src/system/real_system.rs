@@ -38,7 +38,7 @@ use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
     PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
-    ReviewTarget, ServerEvent, ServerStart, System, WakeFn, WatchEvent,
+    ReviewTarget, ServerEvent, ServerStart, System, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -132,8 +132,12 @@ impl System for RealSystem {
         pepe_lib::editor::tabs::create(path, text)
     }
 
-    fn write(&self, snapshot: &Snapshot) -> io::Result<FileStamp> {
-        save::write(snapshot)
+    fn write(
+        &self,
+        snapshot: &Snapshot,
+        overwrite_read_only: bool,
+    ) -> Result<FileStamp, WriteError> {
+        save::write(snapshot, overwrite_read_only)
     }
 
     fn write_settings(

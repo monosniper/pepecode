@@ -162,7 +162,7 @@ mod tests {
         fs::write(&path, "раз").unwrap();
         let mut editor = Editor::new(read(&path, None).unwrap().0);
         editor.apply(Command::Type("!".into()));
-        let written = save::write(&editor.take_snapshot()).unwrap();
+        let written = save::write(&editor.take_snapshot(), false).unwrap();
         assert_eq!(stamp(&path).unwrap(), Some(written));
     }
 }

@@ -9,7 +9,7 @@ use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     Disk,
-    msg::{DiskMsg, EncodingQuestion},
+    msg::{DiskMsg, EncodingQuestion, Overwrite},
 };
 use crate::{
     exec::{
@@ -305,6 +305,6 @@ fn save_in(path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Disk>) {
     cx.send(TextsMsg::SetEncoding { path, encoding });
     cx.send(TextsMsg::Save {
         paths,
-        overwrite: false,
+        overwrite: Overwrite::default(),
     });
 }

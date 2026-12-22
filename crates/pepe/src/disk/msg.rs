@@ -22,11 +22,11 @@ pub enum DiskMsg {
         revision: u64,
         answer: Answer<DiskState>,
     },
-    /// Записать; с `overwrite` - и поверх изменений снаружи.
+    /// Записать.
     Write {
         snapshot: Snapshot,
         state: u64,
-        overwrite: bool,
+        overwrite: Overwrite,
     },
     Written {
         path: PathBuf,
@@ -133,9 +133,34 @@ pub enum DiskState {
     },
 }
 
+/// Поверх чего пользователь согласился писать.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Overwrite {
+    /// Поверх изменения файла снаружи.
+    pub foreign_change: bool,
+    /// Поверх файла только для чтения.
+    pub read_only: bool,
+}
+
+impl Overwrite {
+    /// Согласие, данное хотя бы в одном из двух.
+    pub fn or(self, other: Self) -> Self {
+        Overwrite {
+            foreign_change: self.foreign_change || other.foreign_change,
+            read_only: self.read_only || other.read_only,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum WriteResult {
     Done(FileStamp),
+    /// Файл только для чтения, на диске у него отметка `stamp`: не записан. `overwrite` - на что
+    /// согласились до этой записи.
+    ReadOnly {
+        stamp: Option<FileStamp>,
+        overwrite: Overwrite,
+    },
     /// Файл изменился на диске: не записан.
     Refused,
     /// Символа нет в кодировке файла: не записан.

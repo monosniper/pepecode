@@ -304,6 +304,8 @@ pub struct FileQuestionView {
     pub options: Vec<String>,
     /// Выбранный сначала вариант.
     pub primary: usize,
+    /// Вариант, который выбирает Esc.
+    pub cancel: Option<usize>,
     /// Виден, пока в активной панели показан этот файл.
     pub shown: PathBuf,
 }

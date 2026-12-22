@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
+    disk::msg::Overwrite,
     exec::{
         ComponentCall, ComponentId,
         input::CursorIcon,
@@ -404,10 +405,9 @@ fn refused_save_is_reported_until_a_save_succeeds() {
         assert_eq!(h.notice(), Some((&*one, Tone::Error)));
 
         let paths = vec![h.path("a.txt"), h.path("b.txt")];
-        let over = false;
         h.exec.send(TextsMsg::Save {
             paths,
-            overwrite: over,
+            overwrite: Overwrite::default(),
         });
         h.settle();
         let many = h.notice().unwrap().0;

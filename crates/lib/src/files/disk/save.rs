@@ -1,6 +1,6 @@
 //! Запись файлов на диск: временный файл рядом с исходным,
-//! отметка файла на диске, отказ затереть изменение снаружи и записать символ, которого нет в
-//! кодировке файла; запись значений в файл настроек.
+//! отметка файла на диске, отказ записать поверх файла только для чтения; запись значений в файл
+//! настроек.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -14,7 +14,7 @@ use std::{
 use pepe_core::Snapshot;
 
 use crate::config::settings;
-use crate::text::Phrase;
+use crate::text::{Phrase, UiText, t};
 
 /// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
 pub type FileStamp = (Option<SystemTime>, u64);
@@ -59,19 +59,49 @@ pub fn is_temporary(name: &OsStr) -> bool {
     name.as_encoded_bytes().ends_with(TEMPORARY.as_bytes())
 }
 
+/// Почему файл не записан.
+#[derive(Debug)]
+pub enum WriteError {
+    /// Файл только для чтения.
+    ReadOnly,
+    Io(io::Error),
+}
+
+impl From<io::Error> for WriteError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<WriteError> for io::Error {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::ReadOnly => {
+                io::Error::new(io::ErrorKind::PermissionDenied, t(UiText::FileIsReadOnly))
+            }
+            WriteError::Io(error) => error,
+        }
+    }
+}
+
 /// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного:
-/// при сбое посреди записи исходный файл остаётся целым. Итог - отметка записанного.
-pub fn write(snapshot: &Snapshot) -> io::Result<FileStamp> {
+/// при сбое посреди записи исходный файл остаётся целым. Файл только для чтения заменяется лишь
+/// с `overwrite_read_only`, права у него остаются прежние. Итог - отметка записанного.
+pub fn write(snapshot: &Snapshot, overwrite_read_only: bool) -> Result<FileStamp, WriteError> {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
 
-    replace_numbered(snapshot.path(), serial, |writer| snapshot.write_to(writer))
+    replace_numbered(snapshot.path(), serial, overwrite_read_only, |writer| {
+        snapshot.write_to(writer)
+    })
 }
 
 /// Заменяет файл `path` текстом, который пишет `fill`, так же, как `write`: через временный
-/// файл рядом и переименование.
+/// файл рядом и переименование. Файл только для чтения не заменяется.
 pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
     // Своё имя у каждой записи: одновременные записи одного файла не делят временный файл.
-    replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), fill).map(drop)
+    replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), false, fill)?;
+
+    Ok(())
 }
 
 /// Сколько ссылок подряд проходится до файла, как в Linux.
@@ -98,11 +128,18 @@ fn link_target(path: &Path) -> io::Result<PathBuf> {
 fn replace_numbered(
     path: &Path,
     serial: u64,
+    overwrite_read_only: bool,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<FileStamp> {
+) -> Result<FileStamp, WriteError> {
     let path = link_target(path)?;
+    if !overwrite_read_only && crate::platform::is_read_only(&path) {
+        return Err(WriteError::ReadOnly);
+    }
     let mut name = OsString::from(".");
-    name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    name.push(
+        path.file_name()
+            .ok_or(io::Error::from(io::ErrorKind::InvalidInput))?,
+    );
     name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
     let temporary = path.with_file_name(name);
     // Чужой файл с таким именем не затирается; до установки прав исходного текст доступен
@@ -110,7 +147,7 @@ fn replace_numbered(
     let file = crate::infra::util::create_private(&temporary).map_err(|error| {
         io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
     })?;
-    let written = (|| {
+    let written: io::Result<FileStamp> = (|| {
         if let Ok(metadata) = fs::metadata(&path) {
             file.set_permissions(metadata.permissions())?;
         }
@@ -120,10 +157,15 @@ fn replace_numbered(
         file.sync_all()?;
         let written = file.metadata()?;
         fs::rename(&temporary, &path)?;
-        // Имя файла записано на диск вместе с каталогом. Не всякая файловая система это умеет:
+        // Имя файла попадает на диск вместе с каталогом. Не всякая файловая система это умеет:
         // файл уже заменён, и отказ его не отменяет.
-        if let Some(directory) = path.parent() {
-            let _ = File::open(directory).and_then(|directory| directory.sync_all());
+        if let Some(directory) = path.parent()
+            && let Err(error) = File::open(directory).and_then(|directory| directory.sync_all())
+        {
+            crate::log!(
+                "каталог {} не сброшен на диск: {error}",
+                directory.display()
+            );
         }
 
         Ok((written.modified().ok(), written.len()))
@@ -132,7 +174,7 @@ fn replace_numbered(
         let _ = fs::remove_file(&temporary);
     }
 
-    written
+    Ok(written?)
 }
 
 #[cfg(test)]
@@ -189,13 +231,13 @@ mod tests {
         let (target, link) = (directory.join("цель.txt"), directory.join("ссылка.txt"));
         fs::write(&target, "текст").unwrap();
         crate::platform::symlink(&target, &link).unwrap();
-        write(&edited(&link)).unwrap();
+        write(&edited(&link), false).unwrap();
         let through = fs::read_to_string(&target).unwrap();
         let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
         let snapshot = edited(&target);
         fs::remove_file(&link).unwrap();
         fs::remove_file(&target).unwrap();
-        write(&snapshot).unwrap();
+        write(&snapshot, false).unwrap();
         let recreated = fs::read_to_string(&target).unwrap();
 
         assert_eq!((through.as_str(), linked), ("!текст", true));
@@ -239,14 +281,14 @@ mod tests {
         let temporary = directory.join(format!(".файл.txt.{}.7.pepe-save", std::process::id()));
         fs::write(&path, "текст").unwrap();
         fs::write(&temporary, "чужое").unwrap();
-        let refused = replace_numbered(&path, 7, |writer| writer.write_all(b"new"));
+        let refused = replace_numbered(&path, 7, false, |writer| writer.write_all(b"new"));
         let kept = (
             fs::read_to_string(&path).unwrap(),
             fs::read_to_string(&temporary).unwrap(),
         );
 
         assert_eq!(
-            refused.map_err(|error| error.kind()),
+            refused.map_err(|error| io::Error::from(error).kind()),
             Err(io::ErrorKind::AlreadyExists)
         );
         assert!(is_temporary(temporary.file_name().unwrap()));
@@ -277,6 +319,25 @@ mod tests {
     }
 
     #[test]
+    fn read_only_file_is_replaced_only_when_asked_and_keeps_its_mode() {
+        let directory = crate::infra::util::TempDir::new("save-read-only");
+        let path = directory.join("файл.txt");
+        let link = directory.join("ссылка.txt");
+        fs::write(&path, "текст").unwrap();
+        crate::platform::symlink(&path, &link).unwrap();
+        let snapshot = edited(&link);
+        crate::platform::set_mode(&path, 0o400).unwrap();
+        assert!(matches!(write(&snapshot, false), Err(WriteError::ReadOnly)));
+        let refused = replace(&link, |writer| writer.write_all(b"new")).unwrap_err();
+        assert_eq!(refused.to_string(), t(UiText::FileIsReadOnly));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "текст");
+        write(&snapshot, true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "!текст");
+        assert_eq!(crate::platform::mode(&path).unwrap() & 0o777, 0o400);
+        assert_eq!(names(&directory), ["ссылка.txt", "файл.txt"]);
+    }
+
+    #[test]
     fn read_only_directory_fails_without_leftovers() {
         let directory = crate::infra::util::TempDir::new("save-locked");
         let path = directory.join("файл.txt");
@@ -287,7 +348,7 @@ mod tests {
         if File::create(directory.join("проба")).is_ok() {
             return;
         }
-        let failed = write(&snapshot).is_err();
+        let failed = write(&snapshot, false).is_err();
         crate::platform::set_mode(&directory, 0o755).unwrap();
         let kept = (fs::read_to_string(&path).unwrap(), names(&directory));
 

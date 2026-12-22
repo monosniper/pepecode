@@ -11,7 +11,7 @@ use super::{
 use crate::exec::{
     Cx, Reply,
     input::{HitSpot, PointerCapture},
-    view::{AreaId, Point},
+    view::{AreaId, FileQuestion, Point},
 };
 
 /// Окошки вопросов.
@@ -61,9 +61,10 @@ impl Popup {
                 modal.state.act(act, (view, *cancel), checks)
             }),
             AreaId::FileQuestion(key) => {
+                let cancel = cx.read::<FileQuestion>(key).and_then(|asked| asked.cancel);
                 let stand = self.file_questions.get_mut(key, cx);
 
-                stand.map(|stand| stand.act(act, (view, None), &mut []))
+                stand.map(|stand| stand.act(act, (view, cancel), &mut []))
             }
             _ => None,
         };

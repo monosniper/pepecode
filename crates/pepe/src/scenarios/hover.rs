@@ -2,6 +2,7 @@
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
+    disk::msg::Overwrite,
     exec::{
         ComponentCall, ComponentId,
         input::{Button, HitSpot, Input},
@@ -353,10 +354,9 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
         assert_eq!(again(h), (true, Some(hint.clone())));
         h.settle();
         let paths = vec![h.path("b.rs")];
-        let over = false;
         h.exec.send(TextsMsg::Save {
             paths,
-            overwrite: over,
+            overwrite: Overwrite::default(),
         });
         h.settle();
         assert!(h.on_disk("b.rs").starts_with('x'));
