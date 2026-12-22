@@ -85,7 +85,7 @@ pub enum DocumentSpot {
 impl Document {
     /// На сколько прокручен документ в области высотой `area_height`, если текст прокручен на долю
     /// `share`.
-    pub fn scroll_top(&self, area_height: usize, share: f32) -> f32 {
+    pub fn shift(&self, area_height: usize, share: f32) -> f32 {
         share.clamp(0.0, 1.0) * (self.height - area_height as f32).max(0.0)
     }
 

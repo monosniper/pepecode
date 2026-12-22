@@ -71,14 +71,14 @@ fn merge(spans: &[Span], painted: &[(u32, u32, HighlightKind)]) -> Vec<Span> {
     let mut remaining = painted.iter().peekable();
     for &(mut start, end, kind) in spans {
         // Токены, которые начинаются до конца этого участка: он режется вокруг них.
-        while let Some(&&(from, to, kind)) = remaining.peek() {
+        while let Some(&&(from, to, token_kind)) = remaining.peek() {
             if from >= end {
                 break;
             }
             if start < from {
                 push((start, from, kind));
             }
-            push((from, to, kind));
+            push((from, to, token_kind));
             start = start.max(to);
             remaining.next();
         }
