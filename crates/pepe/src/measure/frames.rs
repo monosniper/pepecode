@@ -1,5 +1,5 @@
-//! Кадр редактора на больших файлах, окошки, перенос строк: шаг - сообщением или нажатием
-//! через исполнитель, время - шаг с обработкой события и растр кадра.
+//! Замеры кадра: большие файлы, окошки, перенос строк. Шаг - сообщение или нажатие; время - его
+//! обработка исполнителем и рисование кадра.
 
 use std::path::PathBuf;
 
@@ -16,56 +16,59 @@ use crate::{
     texts::{msg::TextsMsg, view::Viewport},
 };
 
-/// Окно замера кадра.
 const SIZE: (usize, usize) = (1920, 1013);
-/// Окно замера окошек.
 const DIALOG_WINDOW_SIZE: (usize, usize) = (1440, 900);
-/// Окно с тенью из кэша, мс: полкадра.
+/// Окошко с тенью из кэша, мс: полкадра.
 const CACHED_SHADOW_BUDGET: f64 = BUDGET / 2.0;
-/// Первое окно: маска тени строится заново, мс: два кадра.
+/// Первое окошко, для которого маска тени строится, мс: два кадра.
 const FIRST_SHADOW_BUDGET: f64 = BUDGET * 2.0;
-/// Затемнение вокруг окна, мс: полкадра.
+/// Затемнение вокруг окошка, мс: полкадра.
 const BACKDROP_BUDGET: f64 = BUDGET / 2.0;
 
-/// Файл `name` с текстом `text` в своём проекте открыт и показан, работы о нём кончились.
+/// Создаёт проект `name` с одним файлом, показывает файл и ждёт конца работ.
 fn open_sample_file(
-    name: &str,
+    project_name: &str,
     file: &str,
     text: &str,
     size: (usize, usize),
 ) -> Option<(MeasuredWindow, PathBuf)> {
-    let (root, state) = measure::create_project(name, &[(file, text)]);
+    let (root, state) = measure::create_project(project_name, &[(file, text)]);
     let path = root.join(file);
-    let mut rig = MeasuredWindow::new(&root, &state, size);
-    rig.open(&path);
-    if !rig.run_until(|rig| rig.is_shown(&path)) {
+    let mut window = MeasuredWindow::new(&root, &state, size);
+    window.open(&path);
+    if !window.run_until(|window| window.is_shown(&path)) {
         println!("{file}: не показан");
         return None;
     }
-    rig.run_until_idle();
+    window.run_until_idle();
 
-    Some((rig, path))
+    Some((window, path))
 }
 
-/// Кадр окна 1920x1013 на файлах в 300 тыс. строк, широких строках и длинных строках:
-/// прокрутка, страница, прыжок, сдвиг вбок, правка.
+/// Кадр на файлах в 300 тыс. строк, с широкими и с длинными строками: прокрутка, страница, прыжок,
+/// сдвиг вбок, правка.
 pub(super) fn frames() -> Vec<Measure> {
     let mut out = Vec::new();
     for (index, (kind, content)) in measure::frame_files().into_iter().enumerate() {
         let name = format!("frames-{index}");
-        let Some((mut rig, path)) = open_sample_file(&name, "frames.rs", &content, SIZE) else {
+        let Some((mut window, path)) = open_sample_file(&name, "frames.rs", &content, SIZE) else {
             continue;
         };
         drop(content);
-        let view = rig.bench.exec.read::<Viewport>(&path).cloned();
-        let Some(view) = view else {
+        let viewport = window.headless.exec.read::<Viewport>(&path).cloned();
+        let Some(viewport) = viewport else {
             continue;
         };
-        let (lines, page) = (view.total as f64, view.rows.len() as f64);
-        let mut row = |name: &str, times, by| {
-            out.push(Measure::of(format!("{kind}, {name}"), times, BUDGET, by));
+        let (lines, page) = (viewport.total as f64, viewport.rows.len() as f64);
+        let mut add_measure = |name: &str, times, percentile| {
+            out.push(Measure::of(
+                format!("{kind}, {name}"),
+                times,
+                BUDGET,
+                percentile,
+            ));
         };
-        for (name, step, by) in [
+        for (name, step, percentile) in [
             ("доезд", 0.3, Percentile::P99),
             ("скролл", 3.3, Percentile::P99),
             ("страница", page, Percentile::P50),
@@ -73,47 +76,48 @@ pub(super) fn frames() -> Vec<Measure> {
         ] {
             let times = (0..FRAMES)
                 .map(|_| {
-                    let top = rig.top(&path);
-                    let target = (top + step) % lines;
-                    rig.timed(|rig| rig.edit(&path, Command::Scroll(target - top)))
+                    let top = window.top(&path);
+                    let target_top = (top + step) % lines;
+                    window.timed(|window| window.edit(&path, Command::Scroll(target_top - top)))
                 })
                 .collect();
-            row(name, times, by);
+            add_measure(name, times, percentile);
         }
         // Прокрутка вбок туда и обратно в пределах длины строки.
-        let room = (measure::SAMPLE_LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
+        let max_left = (measure::SAMPLE_LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
         let mut step = 3.3;
         let times = (0..FRAMES)
             .map(|_| {
-                if !(0.0..=room).contains(&(rig.left(&path) + step)) {
+                if !(0.0..=max_left).contains(&(window.left(&path) + step)) {
                     step = -step;
                 }
-                rig.timed(|rig| rig.edit(&path, Command::ScrollSideways(step)))
+                window.timed(|window| window.edit(&path, Command::ScrollSideways(step)))
             })
             .collect();
-        row("вбок", times, Percentile::P99);
-        // Страница при области просмотра, сдвинутой к концу строк: все строки кадра новые.
-        let left = rig.left(&path);
-        rig.edit(&path, Command::ScrollSideways(room - left));
+        add_measure("вбок", times, Percentile::P99);
+        // Страница, когда текст сдвинут к концу строк: все строки кадра новые.
+        let left = window.left(&path);
+        window.edit(&path, Command::ScrollSideways(max_left - left));
         let times = (0..FRAMES)
             .map(|_| {
-                let top = rig.top(&path);
-                let target = (top + page) % lines;
-                rig.timed(|rig| rig.edit(&path, Command::Scroll(target - top)))
+                let top = window.top(&path);
+                let target_top = (top + page) % lines;
+                window.timed(|window| window.edit(&path, Command::Scroll(target_top - top)))
             })
             .collect();
-        row("страница при сдвиге", times, Percentile::P50);
+        add_measure("страница при сдвиге", times, Percentile::P50);
         // Правка в середине файла: сначала при сдвиге к концу строк, затем без сдвига. Правит
-        // команда, а не нажатие: область за курсором не идёт (нажатие - `live`).
+        // команда, а не нажатие, поэтому текст за курсором не прокручивается; нажатия замеряет
+        // `live`.
         let middle = (lines / 2.0) as usize;
-        let top = rig.top(&path);
-        rig.edit(&path, Command::Scroll(middle as f64 - top));
+        let top = window.top(&path);
+        window.edit(&path, Command::Scroll(middle as f64 - top));
         let caret_position = TextPosition {
             line: middle + 5,
             column: 10,
         };
         let select = false;
-        rig.edit(
+        window.edit(
             &path,
             Command::SetCaret {
                 caret_position,
@@ -123,62 +127,63 @@ pub(super) fn frames() -> Vec<Measure> {
         for name in ["правка при сдвиге", "правка"] {
             let mut times = Vec::new();
             for _ in 0..FRAMES {
-                times.push(rig.timed(|rig| rig.edit(&path, Command::Type("я".into()))));
-                rig.run_until_idle();
+                times.push(window.timed(|window| window.edit(&path, Command::Type("я".into()))));
+                window.run_until_idle();
             }
-            row(name, times, Percentile::P50);
-            let left = rig.left(&path);
-            rig.edit(&path, Command::ScrollSideways(-left));
+            add_measure(name, times, Percentile::P50);
+            let left = window.left(&path);
+            window.edit(&path, Command::ScrollSideways(-left));
         }
     }
 
     out
 }
 
-/// Во сколько строк замера длина строки файла кадра `index`.
+/// Во сколько раз строка файла номер `index` длиннее строки `measure::SAMPLE_LINE`.
 fn line_repeats(index: usize) -> usize {
     [1, 30, 3_000][index]
 }
 
-/// Окно поиска по проекту на кадре 1440x900: тень окна первая (маска строится) и из кэша по
-/// месту настоящего окна, затемнение вокруг него - нарисованным им самим.
+/// Окошко поиска по проекту в окне 1440x900: тень, для которой строится маска, тень из кэша и
+/// затемнение. Место и затемнение берутся из настоящего кадра.
 pub(super) fn dialog_frames() -> Vec<Measure> {
     let (root, state) = measure::create_project("floats", &[("a.rs", "fn main() {}\n")]);
-    let mut rig = MeasuredWindow::new(&root, &state, DIALOG_WINDOW_SIZE);
-    rig.run_until_idle();
-    rig.act(KeyAction::FindProject);
-    rig.run_until_idle();
-    let shadow = (rig.bench.exec.frame().flat_map(DrawList::items)).find_map(|item| match *item {
-        Item::Shadow {
-            edges: (left, right),
-            top,
-            height,
-            shape: shape @ FloatingShape::Dialog,
-        } => Some((
-            Rect {
-                left,
+    let mut window = MeasuredWindow::new(&root, &state, DIALOG_WINDOW_SIZE);
+    window.run_until_idle();
+    window.act(KeyAction::FindProject);
+    window.run_until_idle();
+    let shadow =
+        (window.headless.exec.frame().flat_map(DrawList::items)).find_map(|item| match *item {
+            Item::Shadow {
+                edges: (left, right),
                 top,
-                width: right - left,
                 height,
-            },
-            shape,
-        )),
-        _ => None,
-    });
-    let scrim = rig
-        .bench
+                shape: shape @ FloatingShape::Dialog,
+            } => Some((
+                Rect {
+                    left,
+                    top,
+                    width: right - left,
+                    height,
+                },
+                shape,
+            )),
+            _ => None,
+        });
+    let backdrop = window
+        .headless
         .exec
         .frame()
         .find(|list| (list.items().iter()).any(|item| matches!(item, Item::Scrim { .. })));
-    let (Some((rect, shape)), Some(scrim)) = (shadow, scrim.cloned()) else {
+    let (Some((rect, shape)), Some(backdrop)) = (shadow, backdrop.cloned()) else {
         println!("окно поиска по проекту: нет тени или затемнения");
         return Vec::new();
     };
-    let views = rig.bench.exec.views();
+    let views = window.headless.exec.views();
     let (style, fonts) = (views.style(), views.fonts());
-    let mut float = DrawList::default();
+    let mut dialog = DrawList::default();
     Painter {
-        out: &mut float,
+        out: &mut dialog,
         style,
         fonts,
     }
@@ -187,42 +192,48 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
     let mut raster = Raster::default();
     let mut draw =
         |list: &DrawList| raster.draw(list, (style, fonts), &mut pixels, DIALOG_WINDOW_SIZE);
-    let first = time(|| draw(&float));
-    let cached = (0..100).map(|_| time(|| draw(&float))).collect();
-    let shade = (0..100).map(|_| time(|| draw(&scrim))).collect();
-    let name = |what: &str| format!("окно {:.0}x{}, {what}", rect.width, rect.height);
+    let first_time = time(|| draw(&dialog));
+    let cached_times = (0..100).map(|_| time(|| draw(&dialog))).collect();
+    let backdrop_times = (0..100).map(|_| time(|| draw(&backdrop))).collect();
+    let name = |case: &str| format!("окно {:.0}x{}, {case}", rect.width, rect.height);
 
     vec![
         Measure::of(
             name("первое с маской тени"),
-            vec![first],
+            vec![first_time],
             FIRST_SHADOW_BUDGET,
             Percentile::P50,
         ),
         Measure::of(
             name("тень из кэша"),
-            cached,
+            cached_times,
             CACHED_SHADOW_BUDGET,
             Percentile::P99,
         ),
-        Measure::of(name("затемнение"), shade, BACKDROP_BUDGET, Percentile::P99),
+        Measure::of(
+            name("затемнение"),
+            backdrop_times,
+            BACKDROP_BUDGET,
+            Percentile::P99,
+        ),
     ]
 }
 
-/// Перенос строк файла в 300 тыс. строк, каждая десятая - длинная: включение и выключение
-/// командой, смена ширины окна, прокрутка, набор и вставка строк.
+/// Перенос строк в файле на 300 тыс. строк, где каждая десятая - длинная: включение и выключение,
+/// смена ширины окна, прокрутка, набор и вставка строк.
 pub(super) fn wrap() -> Vec<Measure> {
-    let Some((mut rig, path)) = open_sample_file("wrap", "wrap.txt", &measure::wrap_text(), SIZE)
+    let Some((mut window, path)) =
+        open_sample_file("wrap", "wrap.txt", &measure::wrap_text(), SIZE)
     else {
         return Vec::new();
     };
-    let (mut on, mut off) = (Vec::new(), Vec::new());
+    let (mut enable_times, mut disable_times) = (Vec::new(), Vec::new());
     for _ in 0..10 {
-        on.push(rig.timed(|rig| rig.bench.exec.send(TextsMsg::Wrap)));
-        off.push(rig.timed(|rig| rig.bench.exec.send(TextsMsg::Wrap)));
+        enable_times.push(window.timed(|window| window.headless.exec.send(TextsMsg::Wrap)));
+        disable_times.push(window.timed(|window| window.headless.exec.send(TextsMsg::Wrap)));
     }
-    rig.bench.exec.send(TextsMsg::Wrap);
-    let window = |width| WindowView {
+    window.headless.exec.send(TextsMsg::Wrap);
+    let window_view = |width| WindowView {
         width,
         height: SIZE.1 as f64,
         scale: 1.0,
@@ -230,46 +241,51 @@ pub(super) fn wrap() -> Vec<Measure> {
         focused: true,
     };
     // Ширина текста - 80 и 100 колонок окна 1920 точек.
-    let widths = (0..10)
+    let resize_times = (0..10)
         .map(|step| {
             let width = SIZE.0 as f64 - f64::from(step % 2) * 400.0;
-            rig.timed(|rig| rig.bench.exec.window(window(width)))
+            window.timed(|window| window.headless.exec.window(window_view(width)))
         })
         .collect();
-    rig.bench.exec.window(window(SIZE.0 as f64));
-    let top = rig.top(&path);
-    rig.edit(&path, Command::Scroll(150_000.0 - top));
-    let scroll = (0..100)
-        .map(|_| rig.timed(|rig| rig.edit(&path, Command::Scroll(1.0))))
+    window.headless.exec.window(window_view(SIZE.0 as f64));
+    let top = window.top(&path);
+    window.edit(&path, Command::Scroll(150_000.0 - top));
+    let scroll_times = (0..100)
+        .map(|_| window.timed(|window| window.edit(&path, Command::Scroll(1.0))))
         .collect();
     let caret_position = TextPosition {
         line: 150_000,
         column: 4,
     };
     let select = false;
-    rig.edit(
+    window.edit(
         &path,
         Command::SetCaret {
             caret_position,
             select,
         },
     );
-    let mut typed = Vec::new();
+    let mut typing_times = Vec::new();
     for _ in 0..100 {
-        typed.push(rig.timed(|rig| rig.type_text("x")));
-        rig.run_until_idle();
+        typing_times.push(window.timed(|window| window.type_text("x")));
+        window.run_until_idle();
     }
-    let inserted = (0..100)
-        .map(|_| rig.timed(|rig| rig.edit(&path, Command::Insert("a\nb\n".into()))))
+    let insert_times = (0..100)
+        .map(|_| window.timed(|window| window.edit(&path, Command::Insert("a\nb\n".into()))))
         .collect();
-    let name = |what: &str| format!("перенос, {what}");
+    let name = |case: &str| format!("перенос, {case}");
 
     vec![
-        Measure::of(name("включение"), on, WRAP, Percentile::P50),
-        Measure::of(name("выключение"), off, WRAP, Percentile::P50),
-        Measure::of(name("смена ширины"), widths, WRAP, Percentile::P50),
-        Measure::of(name("кадр прокрутки"), scroll, BUDGET, Percentile::P99),
-        Measure::of(name("набор буквы"), typed, BUDGET, Percentile::P99),
-        Measure::of(name("вставка строк"), inserted, BUDGET, Percentile::P99),
+        Measure::of(name("включение"), enable_times, WRAP, Percentile::P50),
+        Measure::of(name("выключение"), disable_times, WRAP, Percentile::P50),
+        Measure::of(name("смена ширины"), resize_times, WRAP, Percentile::P50),
+        Measure::of(
+            name("кадр прокрутки"),
+            scroll_times,
+            BUDGET,
+            Percentile::P99,
+        ),
+        Measure::of(name("набор буквы"), typing_times, BUDGET, Percentile::P99),
+        Measure::of(name("вставка строк"), insert_times, BUDGET, Percentile::P99),
     ]
 }

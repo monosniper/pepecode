@@ -1,5 +1,5 @@
-//! Единственное место списков: компоненты, службы, события, роды видов, виды областей,
-//! обработчики действий по умолчанию. Запись - одна строка.
+//! Списки всего, из чего собран редактор: компоненты, службы, события, типы видов и области, а ещё
+//! обработчики действий по умолчанию. Новая запись - одна строка.
 
 use std::path::PathBuf;
 
@@ -32,10 +32,10 @@ use crate::{
     vcs::msg::VcsMsg,
 };
 
-/// Компоненты: имя, поле исполнителя, тип.
+/// Компоненты: имя, поле в `Components`, тип.
 macro_rules! components {
-    ($into:ident) => {
-        $into! {
+    ($callback:ident) => {
+        $callback! {
             Config: config = crate::config::Config;
             Layout: layout = crate::layout::Layout;
             Panes: panes = crate::panes::Panes;
@@ -68,10 +68,10 @@ macro_rules! components {
 }
 pub(crate) use components;
 
-/// Службы: кто отвечает на вопросы.
+/// Компоненты, которые отвечают на вопросы.
 macro_rules! services {
-    ($into:ident) => {
-        $into! {
+    ($callback:ident) => {
+        $callback! {
             Highlighting = crate::highlighting::Highlighting;
             Servers = crate::servers::Servers;
             Popup = crate::popup::Popup;
@@ -83,10 +83,10 @@ macro_rules! services {
 }
 pub(crate) use services;
 
-/// События владельцев.
+/// События компонентов.
 macro_rules! events {
-    ($into:ident) => {
-        $into! {
+    ($callback:ident) => {
+        $callback! {
             Texts = crate::texts::msg::TextsEvent;
             Panes = crate::panes::msg::PanesEvent;
             Disk = crate::disk::msg::DiskEvent;
@@ -97,10 +97,10 @@ macro_rules! events {
 }
 pub(crate) use events;
 
-/// Роды видов: имя, поле опубликованного, тип рода.
+/// Типы видов: имя, поле в `Published`, тип.
 macro_rules! view_types {
-    ($into:ident) => {
-        $into! {
+    ($callback:ident) => {
+        $callback! {
             Window: window = crate::exec::view::Window;
             Project: project = crate::exec::view::Project;
             Stack: stack = crate::exec::view::Stack;
@@ -182,25 +182,23 @@ macro_rules! view_types {
 }
 pub(crate) use view_types;
 
-/// Область у своего владельца.
+/// Какая это область у своего компонента.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AreaId {
     Root,
     WindowBackground,
     /// Граница окна, за которую меняют его размер.
     ResizeBorder,
-    /// Скруглённые углы панелей.
     PaneCorners,
     Editor,
     /// Полоса вкладок левой или правой панели.
     TabBar {
         right: bool,
     },
-    /// Перетаскиваемое под указателем: вкладка, строки дерева.
+    /// То, что перетаскивают, рядом с указателем: вкладка или строки дерева.
     DragPreview,
     Text(PathBuf),
     InputLine,
-    /// Экран настроек.
     Settings,
     /// Поле экрана настроек: поиск вкладки "Клавиши", узел GitLab.
     SettingsField,
@@ -208,43 +206,34 @@ pub enum AreaId {
     Backdrop,
     Modal,
     Menu,
-    /// Список дополнения.
     Completion,
-    /// Окошко вопроса о файле.
     FileQuestion(FileQuestionId),
     InfoPopup,
-    /// Подсказка параметров у курсора.
     Signature,
-    /// Подсказка места под указателем.
     Tooltip,
-    /// Файл открывается: клавиши правки ждут.
+    /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
-    /// Строка статуса.
     Status,
-    /// Панель файлов.
     FilesPanel,
     /// Дерево в панели файлов.
     Tree,
-    /// Список владельца на месте дерева.
+    /// Список, который компонент показывает на месте дерева.
     PanelList,
-    /// Свёрнутая панель файлов.
     CollapsedPanel,
     /// Поле имени в строке дерева.
     NameField,
-    /// Вид вкладки не текста.
+    /// Просмотр вкладки не с текстом.
     Viewer(PathBuf),
     /// Колонка авторов строк слева от текста.
     Blame(PathBuf),
-    /// Предпросмотр справа от текста.
     Preview(PathBuf),
     /// Полоса хлебных крошек под текстом.
     Breadcrumbs(PathBuf),
-    /// Стартовый экран.
     Welcome,
 }
 
-/// Значок работы в строке статуса. Его показывает работа (`Query::indicator`) или вид чужого
-/// процесса (`Activity`).
+/// Значок работы в строке статуса. Его показывает своя работа (`Query::indicator`) или вид
+/// `Activity` о чужом процессе.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkIndicator {
     Opening,
@@ -271,7 +260,7 @@ pub enum WorkIndicator {
     Installing,
 }
 
-/// Значки, которые ещё никто не показывает: номер задачи, с которой появится владелец.
+/// Значки, которых ещё никто не показывает, и номер задачи, с которой это появится.
 #[cfg(test)]
 pub(crate) const UNUSED_INDICATORS: &[(u8, &[WorkIndicator])] = &[];
 
@@ -285,9 +274,9 @@ pub(crate) fn edited<'a>(views: &ViewReader<'a>) -> impl Iterator<Item = &'a Sna
     texts.filter(|text| text.dirty).map(|text| &text.snapshot)
 }
 
-/// Переход: у значка в тексте - его цели, иначе - по действию.
-fn navigation_msg(key: KeyAction, spot: HitSpot, at: AreaKey) -> Option<Msg> {
-    Some(match (key, spot, at.area) {
+/// Сообщение о переходе: от значка реализаций у строки - к его целям, иначе - по действию.
+fn navigation_msg(key: KeyAction, spot: HitSpot, area: AreaKey) -> Option<Msg> {
+    Some(match (key, spot, area.area) {
         (_, HitSpot::ImplementationIcon(line), AreaId::Text(path)) => {
             NavMsg::MethodIconPressed { path, line }.into()
         }
@@ -299,36 +288,43 @@ fn navigation_msg(key: KeyAction, spot: HitSpot, at: AreaKey) -> Option<Msg> {
     })
 }
 
-/// Обработчик по умолчанию действия, нажатого указателем в точке окна `point`: о точке знает
-/// только меню проекта, оно встаёт под заголовком у неё.
+/// Обработчик по умолчанию для действия, вызванного нажатием в точке `point` окна. Точка нужна
+/// только меню проекта: оно открывается под ней.
 pub(crate) fn default_handler_at(
-    act: Action,
+    action: Action,
     spot: HitSpot,
     point: Point,
-    at: AreaKey,
+    area: AreaKey,
 ) -> Option<Msg> {
-    match act {
+    match action {
         Action::MainMenu => {
-            let cause = OpenCause { action: act, spot };
-            let at = Some(point);
+            let origin = OpenCause { action, spot };
 
-            Some(SessionMsg::Menu { origin: cause, at }.into())
+            Some(
+                SessionMsg::Menu {
+                    origin,
+                    at: Some(point),
+                }
+                .into(),
+            )
         }
-        act => default_handler(act, spot, at),
+        action => default_handler(action, spot, area),
     }
 }
 
-/// Обработчик действия по умолчанию: сообщение его владельцу; `at` - область, от которой
-/// действие пришло. Обработчика по умолчанию нет у действий, которые берут только области.
-pub(crate) fn default_handler(act: Action, spot: HitSpot, at: AreaKey) -> Option<Msg> {
+/// Сообщение компоненту, который берёт действие по умолчанию; `area` - откуда действие пришло.
+/// `None` - такого компонента нет: действие берут только области.
+pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> Option<Msg> {
     if let Action::Key(
-        key @ (KeyAction::CodeDefinition | KeyAction::CodeImplementation | KeyAction::CodeUsages),
-    ) = act
+        key_action @ (KeyAction::CodeDefinition
+        | KeyAction::CodeImplementation
+        | KeyAction::CodeUsages),
+    ) = action
     {
-        return navigation_msg(key, spot, at);
+        return navigation_msg(key_action, spot, area);
     }
-    let cause = OpenCause { action: act, spot };
-    let key = match act {
+    let cause = OpenCause { action, spot };
+    let key_action = match action {
         Action::Quit => return Some(UnsavedChangesMsg::Quit.into()),
         Action::MainMenu => {
             return Some(
@@ -340,26 +336,26 @@ pub(crate) fn default_handler(act: Action, spot: HitSpot, at: AreaKey) -> Option
             );
         }
         Action::Menu => return None,
-        Action::Key(key) => key,
+        Action::Key(key_action) => key_action,
     };
-    let close = |action| PanesMsg::Close(action).into();
-    let copy = |form| PanesMsg::CopyPath(form).into();
+    let close_tabs = |action| PanesMsg::Close(action).into();
+    let copy_path = |form| PanesMsg::CopyPath(form).into();
 
-    Some(match key {
+    Some(match key_action {
         KeyAction::FileSave => PanesMsg::SaveShown.into(),
         KeyAction::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
         KeyAction::DocsRaw => HintsMsg::Docs { raw: true }.into(),
         KeyAction::DocsRendered => HintsMsg::Docs { raw: false }.into(),
         KeyAction::ProjectOpen => SessionMsg::Choose.into(),
-        KeyAction::TabsClose => close(TabsToClose::This),
-        KeyAction::TabsCloseOthers => close(TabsToClose::Others),
-        KeyAction::TabsCloseRight => close(TabsToClose::Right),
-        KeyAction::TabsClosePane => close(TabsToClose::All),
+        KeyAction::TabsClose => close_tabs(TabsToClose::This),
+        KeyAction::TabsCloseOthers => close_tabs(TabsToClose::Others),
+        KeyAction::TabsCloseRight => close_tabs(TabsToClose::Right),
+        KeyAction::TabsClosePane => close_tabs(TabsToClose::All),
         KeyAction::TabsToLeftPane => PanesMsg::MoveTab { right: false }.into(),
         KeyAction::TabsToRightPane => PanesMsg::MoveTab { right: true }.into(),
-        KeyAction::PathCopy => copy(PathForm::Full),
-        KeyAction::PathCopyFromRoot => copy(PathForm::FromRoot),
-        KeyAction::PathCopyName => copy(PathForm::Name),
+        KeyAction::PathCopy => copy_path(PathForm::Full),
+        KeyAction::PathCopyFromRoot => copy_path(PathForm::FromRoot),
+        KeyAction::PathCopyName => copy_path(PathForm::Name),
         KeyAction::PanelFiles => FilesMsg::TogglePanelFocus.into(),
         KeyAction::NavBack => HistoryMsg::Step { back: true }.into(),
         KeyAction::NavForward => HistoryMsg::Step { back: false }.into(),
@@ -367,12 +363,12 @@ pub(crate) fn default_handler(act: Action, spot: HitSpot, at: AreaKey) -> Option
         KeyAction::FindNext => SearchMsg::Step { back: false }.into(),
         KeyAction::FindPrev => SearchMsg::Step { back: true }.into(),
         KeyAction::FindInFile | KeyAction::ReplaceInFile => {
-            let replace = key == KeyAction::ReplaceInFile;
+            let replace = key_action == KeyAction::ReplaceInFile;
 
             SearchMsg::Find { cause, replace }.into()
         }
         KeyAction::FindProject | KeyAction::ReplaceProject => {
-            let replace = key == KeyAction::ReplaceProject;
+            let replace = key_action == KeyAction::ReplaceProject;
 
             SearchMsg::Grep { cause, replace }.into()
         }
@@ -386,7 +382,7 @@ pub(crate) fn default_handler(act: Action, spot: HitSpot, at: AreaKey) -> Option
         KeyAction::GitBlame => VcsMsg::Blame.into(),
         KeyAction::GitReview => VcsMsg::OpenReview.into(),
         KeyAction::GitBranches | KeyAction::GitCheckout => {
-            let checkout = key == KeyAction::GitCheckout;
+            let checkout = key_action == KeyAction::GitCheckout;
 
             VcsMsg::OpenBranches {
                 origin: cause,
@@ -398,7 +394,7 @@ pub(crate) fn default_handler(act: Action, spot: HitSpot, at: AreaKey) -> Option
         KeyAction::CodePrevChange => VcsMsg::Jump(-1).into(),
         KeyAction::ViewPreview => PreviewMsg::Toggle.into(),
         KeyAction::SettingsOpen | KeyAction::SettingsConnections => {
-            let connections = key == KeyAction::SettingsConnections;
+            let connections = key_action == KeyAction::SettingsConnections;
 
             SettingsScreenMsg::Toggle { connections }.into()
         }

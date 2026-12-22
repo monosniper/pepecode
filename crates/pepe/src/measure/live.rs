@@ -1,5 +1,4 @@
-//! Запуск до первого кадра с текстом, прокрутка колесом с плавной прокруткой, набор - нажатие и
-//! кадр.
+//! Замеры обычной работы: запуск до первого кадра с текстом, прокрутка колесом и набор.
 
 use std::time::{Duration, Instant};
 
@@ -9,11 +8,11 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::MeasuredWindow;
 use crate::exec::view::Point;
 
-/// Запуски, нажатия и шаги колеса на замер.
+/// Сколько запусков, нажатий и шагов колеса в замере.
 const LAUNCHES: usize = 20;
 const KEYS: usize = 300;
 const WHEEL_STEPS: usize = 30;
-/// Сколько после шага колеса идут кадры плавной прокрутки и через сколько друг за другом.
+/// Сколько после шага колеса рисуются кадры и с каким промежутком.
 const ANIMATION_DURATION: Duration = Duration::from_millis(250);
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
@@ -24,32 +23,32 @@ pub(super) fn rows() -> Vec<Measure> {
         .collect()
 }
 
-/// Окно сценария `sample` с его файлом, показанным, и тишиной очередей работ.
+/// Открывает файл образца `sample` и ждёт конца работ.
 fn open_sample(sample: &Sample) -> Option<MeasuredWindow> {
-    let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
-    rig.open(&sample.file);
-    if !rig.run_until(|rig| rig.is_shown(&sample.file)) {
+    let mut window = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
+    window.open(&sample.file);
+    if !window.run_until(|window| window.is_shown(&sample.file)) {
         println!("{}: не показан", sample.file.display());
         return None;
     }
-    rig.run_until_idle();
+    window.run_until_idle();
 
-    Some(rig)
+    Some(window)
 }
 
-/// Исполнитель, проект и файл - до первого кадра, в котором файл показан.
+/// Время от создания исполнителя до первого кадра, в котором показан файл.
 fn launch() -> Option<Measure> {
     let sample = measure::launch();
     let mut times = Vec::new();
     for _ in 0..LAUNCHES {
-        let mut shown = true;
+        let mut is_shown = true;
         times.push(time(|| {
-            let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
-            rig.open(&sample.file);
-            shown = rig.run_until(|rig| rig.is_shown(&sample.file));
-            rig.frame();
+            let mut window = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
+            window.open(&sample.file);
+            is_shown = window.run_until(|window| window.is_shown(&sample.file));
+            window.frame();
         }));
-        if !shown {
+        if !is_shown {
             println!("запуск: файл не показан");
             return None;
         }
@@ -58,13 +57,13 @@ fn launch() -> Option<Measure> {
     Some(sample.measure("запуск до первого кадра", times, Percentile::P99))
 }
 
-/// Шаги колеса вниз над текстом и кадры плавной прокрутки после каждого, как у окна: движется -
-/// пробуждение.
+/// Прокручивает текст колесом вниз. После каждого шага рисует кадры плавной прокрутки, как
+/// настоящее окно: пока идёт анимация, будит исполнителя.
 fn scroll() -> Option<Measure> {
     let sample = measure::scroll(false);
-    let mut rig = open_sample(&sample)?;
-    rig.point(sample.over);
-    let at = Point {
+    let mut window = open_sample(&sample)?;
+    window.point(sample.over);
+    let pointer = Point {
         x: sample.over.0,
         y: sample.over.1,
     };
@@ -72,38 +71,42 @@ fn scroll() -> Option<Measure> {
     for _ in 0..WHEEL_STEPS {
         times.push(time(|| {
             let delta = MouseScrollDelta::LineDelta(0.0, -3.0);
-            rig.bench.exec.wheel(at, delta, TouchPhase::Moved);
-            rig.frame();
+            window
+                .headless
+                .exec
+                .wheel(pointer, delta, TouchPhase::Moved);
+            window.frame();
         }));
-        let began = Instant::now();
-        while began.elapsed() < ANIMATION_DURATION {
+        let start = Instant::now();
+        while start.elapsed() < ANIMATION_DURATION {
             std::thread::sleep(FRAME_INTERVAL);
             times.push(time(|| {
-                if rig.bench.exec.is_animating() {
-                    rig.bench.exec.wake();
+                if window.headless.exec.is_animating() {
+                    window.headless.exec.wake();
                 }
-                rig.frame();
+                window.frame();
             }));
-            rig.process_ready();
+            window.process_ready();
         }
-        rig.wait_for_quiet();
+        window.wait_for_quiet();
     }
 
     Some(sample.measure("прокрутка колесом, кадр", times, Percentile::P99))
 }
 
-/// Буква в середине текста: нажатие и кадр; между нажатиями - тишина.
+/// Набирает букву в середине текста; время - нажатие и кадр. Между нажатиями ждёт, пока всё
+/// затихнет.
 fn typing() -> Option<Measure> {
     let sample = measure::scroll(true);
-    let mut rig = open_sample(&sample)?;
+    let mut window = open_sample(&sample)?;
     for shortcut in sample.setup_keys {
-        rig.key(shortcut);
+        window.key(shortcut);
     }
-    rig.run_until_idle();
+    window.run_until_idle();
     let mut times = Vec::new();
     for _ in 0..KEYS {
-        times.push(rig.timed(|rig| rig.type_text("x")));
-        rig.wait_for_quiet();
+        times.push(window.timed(|window| window.type_text("x")));
+        window.wait_for_quiet();
     }
 
     Some(sample.measure("набор буквы, нажатие и кадр", times, Percentile::P99))

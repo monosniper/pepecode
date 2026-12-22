@@ -1,5 +1,5 @@
-//! Дополнение на букву, ранжирование файлов строкой поиска файла, загрузка грамматик с первой
-//! подсветкой: нажатие или открытие через исполнитель, время - до тишины очередей работ и кадра.
+//! Замеры работ: дополнение при наборе, поиск файла по имени, загрузка грамматик. Время считается
+//! от нажатия или открытия файла до конца работ и кадра.
 
 use std::collections::BTreeSet;
 
@@ -16,28 +16,27 @@ use crate::texts::{
     view::{Text, TextView, Viewport},
 };
 
-/// Окно замера.
 const SIZE: (usize, usize) = (1920, 1013);
 
-/// Набор в середине класса PHP в 50 тыс. строк: каждое набранное - с новой строки, первая
-/// буква и следующие, по 50 раз; время - нажатие буквы и кадр, между нажатиями - тишина:
-/// разбор и ответы сервера дожидаются не всегда.
+/// Набор слов в середине класса PHP в 50 тыс. строк, каждого по 50 раз с новой строки. Время -
+/// нажатие буквы и кадр, отдельно для первой буквы и для следующих. Между нажатиями всё затихает,
+/// но разбор и ответы сервера могут и не успеть.
 pub(super) fn completion() -> Vec<Measure> {
     let sample = measure::completion();
     let path = sample.file.clone();
-    let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
-    rig.open(&path);
-    if !rig.run_until(|rig| rig.is_shown(&path)) {
+    let mut window = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
+    window.open(&path);
+    if !window.run_until(|window| window.is_shown(&path)) {
         return Vec::new();
     }
-    rig.run_until_idle();
-    let lines = rig
-        .bench
+    window.run_until_idle();
+    let lines = window
+        .headless
         .exec
         .read::<Viewport>(&path)
         .map_or(0, |view| view.total);
-    let revision = rig
-        .bench
+    let revision = window
+        .headless
         .exec
         .read::<Text>(&path)
         .map_or(0, TextView::revision);
@@ -46,7 +45,7 @@ pub(super) fn completion() -> Vec<Measure> {
         column: 0,
     };
     let select = false;
-    rig.bench.exec.send(TextsMsg::Edit {
+    window.headless.exec.send(TextsMsg::Edit {
         path: path.clone(),
         revision,
         command: Command::SetCaret {
@@ -55,97 +54,110 @@ pub(super) fn completion() -> Vec<Measure> {
         },
         reveal: true,
     });
-    rig.run_until_idle();
-    let (mut first, mut next) = (Vec::new(), Vec::new());
-    for typed in COMPLETED
+    window.run_until_idle();
+    let (mut first_letter_times, mut next_letter_times) = (Vec::new(), Vec::new());
+    for word in COMPLETED
         .iter()
-        .flat_map(|typed| std::iter::repeat_n(typed, 50))
+        .flat_map(|word| std::iter::repeat_n(word, 50))
     {
         for shortcut in NEW_LINE {
-            rig.key(shortcut);
+            window.key(shortcut);
         }
-        rig.wait_for_quiet();
-        for (index, letter) in typed.chars().enumerate() {
-            let spent = rig.timed(|rig| rig.type_text(&letter.to_string()));
-            rig.wait_for_quiet();
+        window.wait_for_quiet();
+        for (index, letter) in word.chars().enumerate() {
+            let elapsed = window.timed(|window| window.type_text(&letter.to_string()));
+            window.wait_for_quiet();
             match index {
-                0 => first.push(spent),
-                _ => next.push(spent),
+                0 => first_letter_times.push(elapsed),
+                _ => next_letter_times.push(elapsed),
             }
         }
     }
 
     vec![
-        sample.measure("дополнение, первая буква в строке", first, Percentile::P99),
-        sample.measure("дополнение, следующие буквы", next, Percentile::P99),
+        sample.measure(
+            "дополнение, первая буква в строке",
+            first_letter_times,
+            Percentile::P99,
+        ),
+        sample.measure(
+            "дополнение, следующие буквы",
+            next_letter_times,
+            Percentile::P99,
+        ),
     ]
 }
 
-/// Строка поиска файла проекта `PEPE_RANK_PROJECT` (без него - текущего каталога): каждая буква
-/// набора по 20 раз, время - до списка в кадре.
+/// Поиск файла по имени в проекте `PEPE_RANK_PROJECT` или в текущем каталоге. Каждое слово
+/// набирается по 20 раз, время - от нажатия буквы до кадра со списком.
 pub(super) fn ranking() -> Vec<Measure> {
     let root = std::env::var("PEPE_RANK_PROJECT").unwrap_or_else(|_| ".".into());
     let root = std::path::Path::new(&root)
         .canonicalize()
         .expect("проект ранжирования");
     let (_, state) = measure::create_project("ranking", &[]);
-    let mut rig = MeasuredWindow::new(&root, &state, SIZE);
-    rig.run_until_idle();
-    let names = rig.bench.system.list_project_files(&root, &|| true).0.len();
-    rig.act(KeyAction::FindFile);
-    rig.run_until_idle();
+    let mut window = MeasuredWindow::new(&root, &state, SIZE);
+    window.run_until_idle();
+    let file_count = window
+        .headless
+        .system
+        .list_project_files(&root, &|| true)
+        .0
+        .len();
+    window.act(KeyAction::FindFile);
+    window.run_until_idle();
     let mut out = Vec::new();
-    for typed in RANKED {
+    for word in RANKED {
         let mut times = Vec::new();
         for _ in 0..20 {
-            for letter in typed.chars() {
-                times.push(rig.timed(|rig| {
-                    rig.type_text(&letter.to_string());
-                    rig.run_until_idle();
+            for letter in word.chars() {
+                times.push(window.timed(|window| {
+                    window.type_text(&letter.to_string());
+                    window.run_until_idle();
                 }));
             }
-            for _ in typed.chars() {
-                rig.key("Backspace");
-                rig.run_until_idle();
+            for _ in word.chars() {
+                window.key("Backspace");
+                window.run_until_idle();
             }
         }
-        let name = format!("файлы, {names} имён, {typed}");
+        let name = format!("файлы, {file_count} имён, {word}");
         out.push(Measure::of(name, times, RANK, Percentile::P99));
     }
 
     out
 }
 
-/// Установленные грамматики (`tools/grammars.py`): открытие файла языка до тишины очередей работ -
-/// чтение, загрузка грамматики с настоящего пути, первая подсветка, кадр. Файл Rust - разбор
-/// строк кода `pepe-lib`, прочие - "x".
+/// Установленные грамматики (`tools/grammars.py`): открытие файла каждого языка до конца работ -
+/// чтение, загрузка грамматики, первая подсветка, кадр. В файле Rust - код `pepe-lib`, в
+/// остальных - "x".
 pub(super) fn grammars() -> Vec<Measure> {
     let rust = measure::RUST;
     let files: Vec<(&str, &str)> = (LANGUAGES.iter())
         .map(|&name| (name, if name == "a.rs" { rust } else { "x" }))
         .collect();
     let (root, state) = measure::create_project("grammars", &files);
-    let mut rig = MeasuredWindow::new(&root, &state, SIZE);
-    rig.run_until_idle();
-    let (mut out, mut seen) = (Vec::new(), BTreeSet::new());
+    let mut window = MeasuredWindow::new(&root, &state, SIZE);
+    window.run_until_idle();
+    let (mut out, mut seen_grammars) = (Vec::new(), BTreeSet::new());
     for name in LANGUAGES {
         let path = root.join(name);
-        let spent = time(|| {
-            rig.open(&path);
-            rig.run_until(|rig| rig.is_shown(&path));
-            rig.run_until_idle();
-            rig.frame();
+        let elapsed = time(|| {
+            window.open(&path);
+            window.run_until(|window| window.is_shown(&path));
+            window.run_until_idle();
+            window.frame();
         });
-        let text = rig.bench.exec.read::<Text>(&path);
+        let text = window.headless.exec.read::<Text>(&path);
         let language = text.and_then(|text| text.language);
         let Some((grammar, _)) = language.and_then(|language| language.grammar_name()) else {
             continue;
         };
-        if !seen.insert(grammar) {
+        if !seen_grammars.insert(grammar) {
             continue;
         }
         let name = format!("грамматика {grammar}: загрузка и первая подсветка");
-        out.push(Measure::of(name, vec![spent], GRAMMAR, Percentile::P50));
+        out.push(Measure::of(name, vec![elapsed], GRAMMAR, Percentile::P50));
     }
 
     out

@@ -1,7 +1,7 @@
-//! Инструмент замеров времени (`pepe --measure`, feature `measure`, вне набора тестов):
-//! настоящие исполнитель, компоненты, система и потоки очередей работ, окно без дисплея - кадр в
-//! память. Печатает таблицу "замер - p50/p99 - порог - итог"; код выхода 1 при превышении порога.
-//! `PEPE_MEASURE=frames,live` - только эти группы.
+//! Замеры времени (`pepe --measure`, feature `measure`, в набор тестов не входят). Исполнитель,
+//! компоненты, система и потоки работ настоящие, а окно без дисплея рисует кадр в память. Печатает
+//! таблицу "замер - p50/p99 - порог - итог"; код выхода 1, если порог превышен. С
+//! `PEPE_MEASURE=frames,live` идут только эти группы.
 
 mod drag;
 mod frames;
@@ -32,9 +32,9 @@ use crate::{
     },
 };
 
-/// Дольше этого тишины и первого кадра не ждут.
+/// Сколько самое большее ждать первого кадра и конца работ.
 const MAX_WAIT: Duration = Duration::from_secs(60);
-/// Столько без итогов работ и пришедшего само считается тишиной.
+/// Если за это время не пришло ни итога работы, ни другого сообщения, считается, что всё затихло.
 const QUIET_PERIOD: Duration = Duration::from_millis(30);
 
 pub fn run() -> ExitCode {
@@ -52,18 +52,17 @@ pub fn run() -> ExitCode {
 
 /// Окно без дисплея с кадром в память.
 struct MeasuredWindow {
-    bench: HeadlessWindow,
+    headless: HeadlessWindow,
     size: (usize, usize),
     pixels: Vec<u32>,
 }
 
 impl MeasuredWindow {
-    /// Проект `root`, каталог состояния `state`, окно `size`.
+    /// `state` - каталог состояния.
     fn new(root: &Path, state: &Path, size: (usize, usize)) -> Self {
         Self::with_scale(root, state, size, 1.0)
     }
 
-    /// То же при масштабе экрана `scale`.
     fn with_scale(root: &Path, state: &Path, size: (usize, usize), scale: f64) -> Self {
         let view = WindowView {
             width: size.0 as f64,
@@ -72,147 +71,146 @@ impl MeasuredWindow {
             maximized: false,
             focused: true,
         };
-        let mut bench = HeadlessWindow::new(root.to_owned(), state.to_owned(), view);
-        bench.exec.send(ConfigMsg::Settings(Box::default()));
-        let home = bench.system.home();
-        bench.exec.send(ConfigMsg::SettingsPath {
+        let mut headless = HeadlessWindow::new(root.to_owned(), state.to_owned(), view);
+        headless.exec.send(ConfigMsg::Settings(Box::default()));
+        let home = headless.system.home();
+        headless.exec.send(ConfigMsg::SettingsPath {
             file: None,
             home,
             shown: String::new(),
         });
 
         MeasuredWindow {
-            bench,
+            headless,
             size,
             pixels: vec![0; size.0 * size.1],
         }
     }
 
-    /// Открыть и показать файл `path`.
     fn open(&mut self, path: &Path) {
-        let how = OpenParams {
+        let params = OpenParams {
             show: true,
             ..OpenParams::default()
         };
         let path = path.to_owned();
-        self.bench.exec.send(TextsMsg::Open {
+        self.headless.exec.send(TextsMsg::Open {
             path,
             at: None,
-            how,
+            how: params,
         });
     }
 
-    /// Файл `path` открыт и показан в активной панели.
+    /// Показан ли файл `path` в активной панели.
     fn is_shown(&self, path: &Path) -> bool {
-        let shown = self
-            .bench
+        let active_file = self
+            .headless
             .exec
             .read::<ShownFiles>(&())
-            .and_then(|shown| shown.active());
+            .and_then(|shown_files| shown_files.active());
 
-        shown.is_some_and(|shown| shown == path)
-            && self.bench.exec.read::<Text>(&path.to_owned()).is_some()
+        active_file.is_some_and(|active_file| active_file == path)
+            && self.headless.exec.read::<Text>(&path.to_owned()).is_some()
     }
 
-    /// Работы - очередям работ, итоги, пришедшее само и наступившие сроки - исполнителю, пока
-    /// `done` ложно; `false` - не дождались.
-    fn run_until(&mut self, done: impl Fn(&Self) -> bool) -> bool {
-        let started = Instant::now();
+    /// Запускает работы и передаёт исполнителю всё пришедшее и наступившие сроки, пока не станет
+    /// `is_done`; `false` - не дождался.
+    fn run_until(&mut self, is_done: impl Fn(&Self) -> bool) -> bool {
+        let start = Instant::now();
         loop {
-            self.bench.start_works();
-            if done(self) {
+            self.headless.start_works();
+            if is_done(self) {
                 return true;
             }
-            if self.bench.deliver_finished() || self.bench.exec.receive_background() {
+            if self.headless.deliver_finished() || self.headless.exec.receive_background() {
                 continue;
             }
-            let due = self.bench.exec.sleep_until();
-            if due.is_some_and(|at| at <= self.bench.system.now()) {
-                self.bench.exec.wake();
+            let deadline = self.headless.exec.sleep_until();
+            if deadline.is_some_and(|at| at <= self.headless.system.now()) {
+                self.headless.exec.wake();
                 continue;
             }
-            let Some(left) = MAX_WAIT.checked_sub(started.elapsed()) else {
+            let Some(remaining) = MAX_WAIT.checked_sub(start.elapsed()) else {
                 return false;
             };
-            if self.bench.pending() == 0 {
-                return done(self);
+            if self.headless.pending() == 0 {
+                return is_done(self);
             }
-            if !self.bench.wait(left) {
+            if !self.headless.wait(remaining) {
                 return false;
             }
         }
     }
 
-    /// Работы - очередям работ, готовые итоги и пришедшее само - исполнителю, не дожидаясь.
+    /// Запускает работы и передаёт исполнителю всё, что уже пришло, ничего не дожидаясь.
     fn process_ready(&mut self) {
-        self.bench.start_works();
-        while self.bench.deliver_finished() {}
-        while self.bench.exec.receive_background() {}
+        self.headless.start_works();
+        while self.headless.deliver_finished() {}
+        while self.headless.exec.receive_background() {}
     }
 
-    /// Итоги работ и пришедшее само - исполнителю, пока они идут чаще `QUIET_PERIOD`, затем
-    /// наступившие сроки. Работ очередей не дожидаются.
+    /// Передаёт исполнителю всё пришедшее, пока `QUIET_PERIOD` не пройдёт без сообщений, а потом
+    /// наступившие сроки. Конца долгих работ не ждёт.
     fn wait_for_quiet(&mut self) {
-        let mut last = Instant::now();
-        while last.elapsed() < QUIET_PERIOD {
-            self.bench.start_works();
-            if self.bench.deliver_finished() || self.bench.exec.receive_background() {
-                last = Instant::now();
+        let mut last_activity = Instant::now();
+        while last_activity.elapsed() < QUIET_PERIOD {
+            self.headless.start_works();
+            if self.headless.deliver_finished() || self.headless.exec.receive_background() {
+                last_activity = Instant::now();
                 continue;
             }
             std::thread::sleep(Duration::from_micros(500));
         }
-        let due = self.bench.exec.sleep_until();
-        if due.is_some_and(|at| at <= self.bench.system.now()) {
-            self.bench.exec.wake();
+        let deadline = self.headless.exec.sleep_until();
+        if deadline.is_some_and(|at| at <= self.headless.system.now()) {
+            self.headless.exec.wake();
         }
-        self.bench.start_works();
+        self.headless.start_works();
     }
 
-    /// Работы очередей кончились, наступивших сроков нет.
+    /// Ждёт, пока кончатся все работы и не останется наступивших сроков.
     fn run_until_idle(&mut self) {
-        if !self.run_until(|_| false) && self.bench.pending() > 0 {
+        if !self.run_until(|_| false) && self.headless.pending() > 0 {
             println!("работы полос не кончились за {MAX_WAIT:?}");
         }
     }
 
-    /// Сон до ближайшего срока исполнителя и пробуждение.
+    /// Спит до ближайшего срока исполнителя и будит его.
     fn wait_for_deadline(&mut self) {
-        let left = self.bench.exec.sleep_until().map_or(MAX_WAIT, |at| {
-            at.saturating_duration_since(self.bench.system.now())
+        let sleep_time = self.headless.exec.sleep_until().map_or(MAX_WAIT, |at| {
+            at.saturating_duration_since(self.headless.system.now())
         });
-        std::thread::sleep(left.min(MAX_WAIT));
-        self.bench.exec.wake();
+        std::thread::sleep(sleep_time.min(MAX_WAIT));
+        self.headless.exec.wake();
     }
 
-    /// Кадр - в точки, как у окна.
+    /// Рисует кадр в память, как окно - в свой буфер.
     fn frame(&mut self) {
-        self.bench.exec.raster(&mut self.pixels, self.size);
+        self.headless.exec.raster(&mut self.pixels, self.size);
     }
 
-    /// Нажатие по записи клавиши: `"PageDown"`.
+    /// Нажимает сочетание, записанное как `"PageDown"`.
     fn key(&mut self, shortcut: &str) {
-        self.bench.exec.key(&press::pressed(shortcut));
+        self.headless.exec.key(&press::pressed(shortcut));
     }
 
-    /// Первое сочетание действия `act` по умолчанию.
-    fn act(&mut self, act: KeyAction) {
-        let shortcuts = Bindings::default().shortcuts(act);
-        self.bench.exec.key(&press::of(shortcuts[0]));
+    /// Нажимает первое сочетание действия по умолчанию.
+    fn act(&mut self, action: KeyAction) {
+        let shortcuts = Bindings::default().shortcuts(action);
+        self.headless.exec.key(&press::of(shortcuts[0]));
     }
 
-    /// Набор строки одним нажатием.
+    /// Набирает строку одним нажатием.
     fn type_text(&mut self, text: &str) {
-        self.bench.exec.key(&press::text(text));
+        self.headless.exec.key(&press::text(text));
     }
 
-    /// Команда тексту `path` по его нынешней ревизии, область за курсором не идёт.
+    /// Отдаёт команду тексту `path`; текст за курсором не прокручивается.
     fn edit(&mut self, path: &PathBuf, command: Command) {
-        let Some(text) = self.bench.exec.read::<Text>(path) else {
+        let Some(text) = self.headless.exec.read::<Text>(path) else {
             return;
         };
         let revision = text.revision();
-        self.bench.exec.send(TextsMsg::Edit {
+        self.headless.exec.send(TextsMsg::Edit {
             path: path.clone(),
             revision,
             command,
@@ -221,20 +219,20 @@ impl MeasuredWindow {
     }
 
     fn top(&self, path: &PathBuf) -> f64 {
-        self.bench
+        self.headless
             .exec
             .read::<Viewport>(path)
             .map_or(0.0, |view| view.top)
     }
 
     fn left(&self, path: &PathBuf) -> f64 {
-        self.bench
+        self.headless
             .exec
             .read::<Viewport>(path)
             .map_or(0.0, |view| view.left)
     }
 
-    /// Шаг `step` и кадр: время.
+    /// Исполняет `step`, рисует кадр и возвращает, сколько это заняло.
     fn timed(&mut self, step: impl FnOnce(&mut Self)) -> f64 {
         time(|| {
             step(self);
@@ -242,8 +240,7 @@ impl MeasuredWindow {
         })
     }
 
-    /// Указатель - в точку окна.
     fn point(&mut self, (x, y): (f64, f64)) {
-        self.bench.exec.move_pointer(Point { x, y });
+        self.headless.exec.move_pointer(Point { x, y });
     }
 }

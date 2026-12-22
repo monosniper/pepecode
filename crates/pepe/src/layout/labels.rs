@@ -1,4 +1,4 @@
-//! Ярлыки раскладки: ширина у тянущейся границы, подсказка места.
+//! Подписи поверх окна: ширина у границы, которую тянут, и подсказка места под указателем.
 
 use pepe_ui::{
     draw::{DrawList, Face, TooltipLabel, UiStyle, divider, layout::DividerState},
@@ -13,73 +13,74 @@ use crate::exec::{
     view::Tooltip,
 };
 
-/// Граница под указателем или пока её тянут; тогда рядом ширина того, что левее.
+/// Рисует границу, которая под указателем или которую тянут. Пока тянут, рядом видна ширина того,
+/// что левее неё.
 pub(super) fn paint_dividers(style: &UiStyle, views: &ViewReader, out: &mut DrawList) {
-    let Some((rooms, split)) = views
+    let Some((window_layout, split)) = views
         .read::<WindowLayout>(&())
         .zip(views.read::<Split>(&()))
     else {
         return;
     };
-    let (hovered_spot, held) = (
+    let (hovered_spot, captured_spot) = (
         views.hovered_spot(&PANE_CORNERS),
         views.captured_source(&PANE_CORNERS),
     );
-    let hovered = |(_, spot): &(_, HitSpot)| [hovered_spot, held].contains(&Some(*spot));
-    let gaps = rooms.dividers.into_iter().zip(DIVIDERS);
-    let gaps = gaps.filter_map(|(gap, spot)| Some((gap?, spot)));
-    for (gap, spot) in gaps.filter(hovered) {
-        let left = rooms.columns[0].width as f32 / style.scale.ui;
+    let is_active = |(_, spot): &(_, HitSpot)| [hovered_spot, captured_spot].contains(&Some(*spot));
+    let dividers = window_layout.dividers.into_iter().zip(DIVIDERS);
+    let dividers = dividers.filter_map(|(rect, spot)| Some((rect?, spot)));
+    for (rect, spot) in dividers.filter(is_active) {
+        let left_width = window_layout.columns[0].width as f32 / style.scale.ui;
         let (width, hint) = match spot {
             HitSpot::PanelDivider => (
                 split.panel,
                 Phrase::SplitTo(DEFAULT_PANEL_WIDTH).to_string(),
             ),
-            _ => (left, t(UiText::SplitEven).to_owned()),
+            _ => (left_width, t(UiText::SplitEven).to_owned()),
         };
         let width = format!("{} px", width.round());
-        let chip = TooltipLabel {
+        let label = TooltipLabel {
             face: Face::Mono,
             text: &width,
             hint: &hint,
         };
-        let (state, chip) = match held {
-            Some(_) => (DividerState::Drag, Some(chip)),
+        let (state, label) = match captured_spot {
+            Some(_) => (DividerState::Drag, Some(label)),
             None => (DividerState::Hovered, None),
         };
-        divider(out, (style, views.fonts()), gap, state, chip);
+        divider(out, (style, views.fonts()), rect, state, label);
     }
 }
 
-/// Подсказка места под указателем: у кнопки справа, строка - снизу.
+/// Рисует подсказку места под указателем: у кнопки справа, строку - снизу.
 pub(super) fn paint_tooltip(style: &UiStyle, views: &ViewReader, out: &mut DrawList) {
-    let Some(tip) = views.read::<Tooltip>(&()).and_then(Option::as_ref) else {
+    let Some(tooltip) = views.read::<Tooltip>(&()).and_then(Option::as_ref) else {
         return;
     };
     let window = views.place(&TOOLTIP).map(|(_, place)| place.rect.area());
-    let (spot, fonts) = (tip.anchor.area(), views.fonts());
+    let (anchor, fonts) = (tooltip.anchor.area(), views.fonts());
     let face = Face::Caption;
-    match &tip.text {
-        TooltipText::Button { name, action: act } => {
-            let key = act.map_or("", |act| style.keys.get(act));
-            let hint = match key {
+    match &tooltip.text {
+        TooltipText::Button { name, action } => {
+            let shortcut = action.map_or("", |action| style.keys.get(action));
+            let hint = match shortcut {
                 "" => String::new(),
-                key => format!("· {key}"),
+                shortcut => format!("· {shortcut}"),
             };
-            let chip = TooltipLabel {
+            let label = TooltipLabel {
                 face,
                 text: name,
                 hint: &hint,
             };
-            chip.draw_beside(out, style, fonts, spot);
+            label.draw_beside(out, style, fonts, anchor);
         }
         TooltipText::Text(text) => {
-            let chip = TooltipLabel {
+            let label = TooltipLabel {
                 face,
                 text,
                 hint: "",
             };
-            chip.draw_below(out, style, fonts, spot, window.unwrap_or(spot));
+            label.draw_below(out, style, fonts, anchor, window.unwrap_or(anchor));
         }
     }
 }

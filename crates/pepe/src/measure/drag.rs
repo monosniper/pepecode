@@ -1,6 +1,6 @@
-//! Перетаскивание за шапку: экран настроек по разделам, для сравнения - окошко вопроса. Время -
-//! от движения указателя до готового кадра, как у окна: движение, которое кадра не попросило,
-//! ждёт сроков исполнителя.
+//! Замеры перетаскивания окошек за шапку: экран настроек по разделам и для сравнения окошко
+//! вопроса. Время - от движения указателя до готового кадра. Если движение само кадра не вызвало,
+//! ждём срока исполнителя, как настоящее окно.
 
 use pepe_ui::{
     draw::parts::{SettingsPart, SettingsSpot, settings_area},
@@ -17,7 +17,7 @@ use crate::exec::{
     view::{AreaId, AreaKey, Point, PointerTarget},
 };
 
-/// Окна замера: точки, масштаб и порог.
+/// Окна замера: размер, масштаб и порог.
 const WINDOWS: [((usize, usize), f64, f64); 2] = [
     ((1920, 1013), 1.0, SETTINGS_DRAG),
     ((3840, 2026), 2.0, SETTINGS_DRAG_X2),
@@ -30,11 +30,11 @@ const SECTIONS: [UiText; 6] = [
     UiText::SectionChecks,
     UiText::SectionEnvironment,
 ];
-/// Перетаскиваний на замер, шагов в каждом и путь шага по каждой стороне при масштабе 1.
+/// Сколько перетаскиваний в замере, сколько шагов в каждом и на сколько сдвигает шаг по каждой оси
+/// при масштабе 1.
 const DRAGS: usize = 3;
 const STEPS: usize = 100;
 const STEP: f64 = 2.0;
-/// Окошко вопроса.
 const QUESTION: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Modal,
@@ -44,78 +44,80 @@ pub(super) fn rows() -> Vec<Measure> {
     WINDOWS.into_iter().flat_map(in_window).collect()
 }
 
-/// Разделы экрана настроек и окошко вопроса в окне `size` с масштабом `scale`.
+/// Замеры в окне `size` с масштабом `scale`.
 fn in_window((size, scale, limit): ((usize, usize), f64, f64)) -> Vec<Measure> {
     let (root, state) = measure::create_project("drag", &[("main.txt", measure::RUST)]);
     let path = root.join("main.txt");
-    let mut rig = MeasuredWindow::with_scale(&root, &state, size, scale);
-    rig.open(&path);
-    if !rig.run_until(|rig| rig.is_shown(&path)) {
+    let mut window = MeasuredWindow::with_scale(&root, &state, size, scale);
+    window.open(&path);
+    if !window.run_until(|window| window.is_shown(&path)) {
         println!("перетаскивание: файл не показан");
         return Vec::new();
     }
-    rig.run_until_idle();
-    let name = |what: &str| format!("перетаскивание {}x{}, {what}", size.0, size.1);
+    window.run_until_idle();
+    let name = |target: &str| format!("перетаскивание {}x{}, {target}", size.0, size.1);
     let mut out = Vec::new();
 
-    rig.act(KeyAction::SettingsOpen);
+    window.act(KeyAction::SettingsOpen);
     let area = settings_area(size, scale as f32);
-    let head = Point {
+    let grab_point = Point {
         x: area.left as f64 + 100.0 * scale,
         y: area.top as f64 + 10.0 * scale,
     };
     for section in SECTIONS {
-        rig.run_until_idle();
-        rig.point((head.x, head.y));
-        let hovered = rig.bench.exec.read::<PointerTarget>(&());
-        let spot = hovered.and_then(|it| it.hovered.as_ref()).map(|it| it.1);
+        window.run_until_idle();
+        window.point((grab_point.x, grab_point.y));
+        let hovered = window.headless.exec.read::<PointerTarget>(&());
+        let spot = hovered
+            .and_then(|target| target.hovered.as_ref())
+            .map(|(_, spot)| *spot);
         assert_eq!(
             spot,
             Some(HitSpot::Settings(SettingsSpot::Spot(SettingsPart::Head))),
             "под указателем шапка"
         );
-        let times = drag(&mut rig, head, scale);
+        let times = drag(&mut window, grab_point, scale);
         out.push(Measure::of(name(t(section)), times, limit, Percentile::P99));
-        rig.key("Tab");
+        window.key("Tab");
     }
-    rig.key("Esc");
+    window.key("Esc");
 
-    rig.type_text("x");
-    rig.act(KeyAction::TabsClose);
-    rig.run_until_idle();
-    let Some(place) = place_of(&rig.bench.exec, &QUESTION) else {
+    window.type_text("x");
+    window.act(KeyAction::TabsClose);
+    window.run_until_idle();
+    let Some(dialog_rect) = place_of(&window.headless.exec, &QUESTION) else {
         println!("перетаскивание: окошка вопроса нет");
         return out;
     };
-    let head = Point {
-        x: place.x + 150.0 * scale,
-        y: place.y + 8.0 * scale,
+    let grab_point = Point {
+        x: dialog_rect.x + 150.0 * scale,
+        y: dialog_rect.y + 8.0 * scale,
     };
-    let times = drag(&mut rig, head, scale);
+    let times = drag(&mut window, grab_point, scale);
     out.push(Measure::of(name("вопрос"), times, limit, Percentile::P99));
 
     out
 }
 
-/// Шапку в точке `head` тянут туда и обратно: времена шагов.
-fn drag(rig: &mut MeasuredWindow, head: Point, scale: f64) -> Vec<f64> {
-    rig.bench.exec.press(head, Button::Left);
-    rig.frame();
+/// Тянет шапку за точку `grab_point` туда и обратно и возвращает время каждого шага.
+fn drag(window: &mut MeasuredWindow, grab_point: Point, scale: f64) -> Vec<f64> {
+    window.headless.exec.press(grab_point, Button::Left);
+    window.frame();
     let times = (1..=DRAGS * STEPS)
         .map(|step| {
             let step = step % STEPS;
-            let by = step.min(STEPS - step) as f64 * STEP * scale;
-            let frames = rig.bench.exec.frame_count();
+            let offset = step.min(STEPS - step) as f64 * STEP * scale;
+            let frame_count = window.headless.exec.frame_count();
             time(|| {
-                rig.point((head.x + by, head.y + by));
-                while rig.bench.exec.frame_count() == frames {
-                    rig.wait_for_deadline();
+                window.point((grab_point.x + offset, grab_point.y + offset));
+                while window.headless.exec.frame_count() == frame_count {
+                    window.wait_for_deadline();
                 }
-                rig.frame();
+                window.frame();
             })
         })
         .collect();
-    rig.bench.exec.release(head, Button::Left);
+    window.headless.exec.release(grab_point, Button::Left);
 
     times
 }

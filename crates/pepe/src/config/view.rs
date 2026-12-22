@@ -1,4 +1,5 @@
-//! Включённые языки и правило "в каком языке путь".
+//! Виды настроек: включённые языки, оформление, раскладка клавиш и остальное, что читают
+//! компоненты.
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
@@ -17,39 +18,43 @@ pub use crate::system::Language;
 pub struct LanguagesView(BTreeSet<usize>);
 
 impl LanguagesView {
-    pub(super) fn of_modules(on: impl IntoIterator<Item = Language>) -> Self {
-        LanguagesView(on.into_iter().map(Language::module).collect())
+    pub(super) fn of_modules(enabled: impl IntoIterator<Item = Language>) -> Self {
+        LanguagesView(enabled.into_iter().map(Language::module).collect())
     }
 
-    /// Модули по номерам: включён ли каждый.
-    pub(super) fn of_settings(on: &[bool]) -> Self {
-        let known = on.iter().enumerate();
+    /// По списку, где номеру модуля соответствует, включён ли он.
+    pub(super) fn of_settings(enabled: &[bool]) -> Self {
+        let modules = enabled.iter().enumerate();
 
-        LanguagesView(known.filter_map(|(at, &on)| on.then_some(at)).collect())
+        LanguagesView(
+            modules
+                .filter_map(|(module, &is_enabled)| is_enabled.then_some(module))
+                .collect(),
+        )
     }
 
-    /// Те же модули, а `language` - наоборот.
+    /// То же, но модуль языка `language` переключён.
     pub(super) fn with_toggled(&self, language: Language) -> Self {
-        let mut on = self.0.clone();
-        if !on.remove(&language.module()) {
-            on.insert(language.module());
+        let mut enabled = self.0.clone();
+        if !enabled.remove(&language.module()) {
+            enabled.insert(language.module());
         }
 
-        LanguagesView(on)
+        LanguagesView(enabled)
     }
 
     pub fn has(&self, language: Language) -> bool {
         self.0.contains(&language.module())
     }
 
-    /// Язык файла `path`; модуль выключен - языка нет.
+    /// Язык файла `path`; `None` и тогда, когда модуль языка выключен.
     #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn language_of(&self, path: &Path) -> Option<Language> {
         Language::of(path).filter(|&language| self.has(language))
     }
 }
 
-/// Вид интерфейса: цвета, размеры с масштабом окна, подписи клавиш.
+/// Оформление интерфейса: цвета, масштабы и подписи клавиш.
 pub struct Style;
 
 impl ViewType for Style {
@@ -76,7 +81,7 @@ impl ViewType for WrapSetting {
     type Value = bool;
 }
 
-/// Папки с изменениями внутри - цветом изменённого.
+/// Красить ли папки, внутри которых есть изменения.
 pub struct ChangedFoldersSetting;
 
 impl ViewType for ChangedFoldersSetting {
@@ -85,7 +90,6 @@ impl ViewType for ChangedFoldersSetting {
     type Value = bool;
 }
 
-/// Показываются ли подсказки в коде.
 pub struct InlaySetting;
 
 impl ViewType for InlaySetting {
@@ -94,14 +98,15 @@ impl ViewType for InlaySetting {
     type Value = bool;
 }
 
-/// Действующие настройки целиком и путь их файла для показа (дом - `~`): экран настроек.
+/// Действующие настройки целиком и путь их файла для показа на экране настроек (домашний каталог -
+/// `~`).
 #[derive(Clone, Debug)]
 pub struct CurrentSettingsView {
     pub settings: Arc<Settings>,
     pub file: Arc<str>,
 }
 
-/// Сравнивается по месту: новые настройки - всегда новое значение.
+/// Настройки сравниваются по адресу: новые всегда считаются другими.
 impl PartialEq for CurrentSettingsView {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.settings, &other.settings) && self.file == other.file
@@ -116,12 +121,11 @@ impl ViewType for CurrentSettings {
     type Value = CurrentSettingsView;
 }
 
-/// Команды программ из настроек.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolCommandsView {
-    /// Свои записи серверов по номерам модулей языков.
+    /// Серверы языков из настроек пользователя по номерам модулей языков.
     pub servers: Arc<[ServerOverride]>,
-    /// Команда чата.
+    /// Команда, которой запускается чат.
     pub claude: String,
 }
 
@@ -141,7 +145,7 @@ impl ViewType for Languages {
     type Value = LanguagesView;
 }
 
-/// Свои проверки кода из настроек и их область.
+/// Проверки кода из настроек пользователя и какие файлы они проверяют.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckSettingsView {
     pub list: Arc<[Check]>,
