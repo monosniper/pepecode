@@ -8,8 +8,9 @@ use crate::{
     picture::Picture,
 };
 
-/// От чего зависит нарисованная область: её размер, масштаб, середина и кадр анимации.
-type Key = ((usize, usize), u32, (u64, u64), usize);
+/// От чего зависит нарисованная область: её размер, масштаб, середина, кадр анимации и цвет
+/// подложки.
+type Key = ((usize, usize), u32, (u64, u64), usize, u32);
 
 /// От чего зависит таблица колонок: ширина области и картинки, масштаб и середина по горизонтали.
 type ColumnsKey = (usize, usize, u32, u64);
@@ -49,7 +50,7 @@ impl ZoomedImage {
             _ => &picture.frames[frame].0,
         };
         let center = (zoom.center.0.to_bits(), zoom.center.1.to_bits());
-        let key = (area, zoom.scale.to_bits(), center, frame);
+        let key = (area, zoom.scale.to_bits(), center, frame, inset);
         if self.key != Some(key) {
             self.key = Some(key);
             let pixels = &mut self.pixels;

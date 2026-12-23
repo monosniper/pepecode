@@ -38,6 +38,15 @@ pub(crate) struct LaidOutLine {
     drawn: (String, &'static str, u16, f32),
 }
 
+impl LaidOutLine {
+    /// Шрифт и номер каждого глифа.
+    pub(in crate::draw) fn glyph_ids(&self) -> impl Iterator<Item = (fontdb::ID, u16)> {
+        self.glyphs
+            .iter()
+            .map(|glyph| (glyph.font_id, glyph.glyph_id))
+    }
+}
+
 /// Насколько рисунок глифов выходит за место строки: влево от начала и вправо от конца, вверх и вниз
 /// от базовой линии.
 #[derive(Clone, Copy, Debug, Default)]

@@ -890,7 +890,7 @@ pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
 #[cfg(test)]
 impl Exec {
     /// Показывает нарисованный кадр на экране в памяти: он сверит его с целым.
-    fn show_on_screen(&mut self) {
+    pub fn show_on_screen(&mut self) {
         let Some(window) = self.read::<view::Window>(&()) else {
             return;
         };
@@ -898,6 +898,10 @@ impl Exec {
         let mut screen = std::mem::take(&mut self.screen);
         screen.show(self, size);
         self.screen = screen;
+    }
+
+    pub fn screen(&self) -> &screen::Screen {
+        &self.screen
     }
 
     /// Файл каждой вкладки и номер открытия, к которому она относится.

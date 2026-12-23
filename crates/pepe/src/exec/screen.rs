@@ -1,6 +1,8 @@
 //! Экран в памяти: показывает кадры исполнителя, как окно на Wayland, - по частям и в два буфера по
 //! очереди. Сверяет каждый кадр с нарисованным целиком, если об этом просили.
 
+use pepe_ui::draw::PixelRect;
+
 use super::Exec;
 
 /// Буфер окна.
@@ -25,6 +27,8 @@ pub struct Screen {
 struct Check {
     /// Картинка у композитора: из буфера он берёт только повреждённое.
     composed: Vec<u32>,
+    /// Что названо композитору в последнем кадре.
+    damage: Vec<PixelRect>,
     /// Кадр, нарисованный целиком.
     whole: Vec<u32>,
 }
@@ -47,6 +51,20 @@ impl Screen {
         }
     }
 
+    /// Показанный буфер и картинка у композитора.
+    #[cfg(test)]
+    pub fn shown(&self) -> [&[u32]; 2] {
+        let composed = (self.check.as_ref()).map_or(&[][..], |check| &check.composed);
+
+        [&self.front.pixels, composed]
+    }
+
+    /// Что названо композитору в последнем кадре.
+    #[cfg(test)]
+    pub fn damage(&self) -> &[PixelRect] {
+        (self.check.as_ref()).map_or(&[], |check| &check.damage)
+    }
+
     /// Показывает нынешний кадр в окне размера `size`.
     pub fn show(&mut self, exec: &mut Exec, size: (usize, usize)) {
         let length = size.0 * size.1;
@@ -58,17 +76,23 @@ impl Screen {
         }
         std::mem::swap(&mut self.back, &mut self.front);
 
-        let Some(Check { composed, whole }) = &mut self.check else {
+        let Some(Check {
+            composed,
+            damage: last_damage,
+            whole,
+        }) = &mut self.check
+        else {
             return;
         };
         resize(composed, length);
         resize(whole, length);
-        for part in damage {
+        for part in &damage {
             for y in part.top..part.bottom() {
                 let row = y * size.0 + part.left..y * size.0 + part.right();
                 composed[row.clone()].copy_from_slice(&self.front.pixels[row]);
             }
         }
+        *last_damage = damage;
         exec.raster(whole, size);
         if let Some(corners) = difference(&self.front.pixels, whole, size.0) {
             panic!("буфер отличается от целого кадра: углы отличий {corners:?}");

@@ -62,10 +62,13 @@ impl Line {
     }
 }
 
-/// Строки равны, если равны их текст и края символов.
+/// Строки равны, если равны их текст, края символов и глифы: у заглушки и у глифа из шрифта системы
+/// места в сетке кода одни и те же.
 impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.laid.char_edges == other.laid.char_edges
+        self.text == other.text
+            && self.laid.char_edges == other.laid.char_edges
+            && self.laid.glyph_ids().eq(other.laid.glyph_ids())
     }
 }
 

@@ -96,3 +96,37 @@
 # redraw.19 изменения большого окна помнятся в уменьшенном
 @ ../../ui/src/draw/redraw.rs
 -            self.damage.clear();
+
+# redraw.20 строка с глифом шрифта системы равна строке с заглушкой
+@ ../../ui/src/draw/fonts.rs
+-            && self.laid.glyph_ids().eq(other.laid.glyph_ids())
+
+# redraw.21 подложка картинки остаётся от прежней темы
+@ ../../ui/src/draw/raster/zoomed_image.rs
+-        let key = (area, zoom.scale.to_bits(), center, frame, inset);
++        let key = (area, zoom.scale.to_bits(), center, frame, 0);
+
+# redraw.22 после прихода шрифтов прошлый кадр годится
+@ exec/mod.rs
+         self.painted_version = None;
+-        self.raster.forget();
+         self.publish(self.all_view_ids(), Vec::new());
+
+# redraw.23 после шрифтов, темы и масштаба второй буфер не рисуется целиком
+@ ../../ui/src/draw/redraw.rs
+-        self.damage.push_front(damage.clone());
++        self.damage.push_front(if last.is_none() { Vec::new() } else { damage.clone() });
+
+# redraw.24 после шрифтов, темы и масштаба композитору не названо всё окно
+@ ../../ui/src/draw/redraw.rs
+-            scale: style.scale,
+-            stamps,
+-            dimmed_count,
+-            _lists: lists,
+-        });
++            scale: style.scale,
++            stamps,
++            dimmed_count,
++            _lists: lists,
++        });
++        let damage = if last.is_none() { Vec::new() } else { damage };
