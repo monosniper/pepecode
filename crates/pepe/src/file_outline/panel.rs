@@ -371,7 +371,6 @@ impl FileOutline {
                 false => HitSpot::Row(row),
             },
             cursor_icon: CursorIcon::Pointer,
-            click_group: (usize::from(is_arrow), row),
             ..HitInfo::default()
         }
     }

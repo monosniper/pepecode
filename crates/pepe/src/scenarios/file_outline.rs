@@ -15,13 +15,14 @@ use serde_json::{Value, json};
 use super::harness::{Harness, default_capabilities, in_both_orders};
 use crate::{
     exec::{
-        ComponentId,
+        ComponentCall, ComponentId,
         input::{Button, CursorIcon, HitSpot},
         place_of,
         view::{Point, PointerTarget},
     },
     file_outline::view::{FileSymbols, OUTLINE_PANEL},
-    files::view::{PANEL, PanelList, TREE},
+    files::view::{PANEL, PanelList, PanelTab, TREE},
+    highlighting::view::ParsedTree,
     layout::view::FilesPanelWidth,
     popup::view::OpenMenu,
     search::view::{INPUT_LINE, ResultsView, SearchKind},
@@ -206,8 +207,10 @@ fn window_shows_the_tree_and_narrows_it_by_the_typed() {
             h.take_requests(DocumentSymbolRequest::METHOD).is_empty(),
             "структура уже есть у крошек"
         );
+        let version = rows(h).version;
         h.type_in("st");
         assert_eq!((rows(h).count, rows(h).selected), (2, 1), "с внешним");
+        assert!(rows(h).version > version, "список сменился");
         assert!(shows(h, "impl Alpha") && shows(h, "stop") && !shows(h, "run"));
         h.key("Up");
         assert_eq!(rows(h).selected, 0);
@@ -251,6 +254,18 @@ fn symbol_is_pressed_and_opened_in_the_other_pane() {
         h.settle();
         assert_eq!(h.tabs(), "!*a.rs|");
         assert_eq!(caret(h, "a.rs"), (7, 3));
+        // Вкладка не одна: файл переезжает в соседнюю панель.
+        h.open("c.txt", false);
+        h.open("a.rs", false);
+        h.key("Alt+2");
+        h.settle();
+        h.key("Shift+Enter");
+        h.settle();
+        assert_eq!(h.tabs(), "*c.txt|!*a.rs");
+        h.key("Alt+2");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.tabs(), "*c.txt|!*a.rs", "без Shift - на месте");
     });
 }
 
@@ -348,6 +363,109 @@ fn panel_follows_the_caret_and_leads_to_symbols() {
     });
 }
 
+/// Строка под указателем подсвечена, а у символа без вложенных стрелки нет.
+#[test]
+fn pointer_marks_the_row_and_finds_the_arrow_by_its_edge() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("a.rs", false);
+        h.key("Alt+2");
+        h.settle();
+        h.key("Esc");
+        let hovered_spot = |h: &Harness| {
+            let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
+            hovered.map(|it| it.1)
+        };
+        let left = place_of(&h.exec, &OUTLINE_PANEL).unwrap().x;
+        // Стрелка с зазором кончается в 25 пикселях от края панели.
+        for (row, x, spot) in [
+            (1, 24.5, HitSpot::RowArrow(1)),
+            (1, 25.5, HitSpot::Row(1)),
+            (4, 12.0, HitSpot::Row(4)),
+        ] {
+            assert_eq!(row_fill(h, row), None);
+            let y = arrow(h, row, 0).y;
+            h.exec.move_pointer(Point { x: left + x, y });
+            assert_eq!(hovered_spot(h), Some(spot));
+            assert!(row_fill(h, row).is_some(), "под указателем");
+            h.exec.move_pointer(Point {
+                x: left + x,
+                y: 5.0,
+            });
+        }
+    });
+}
+
+/// Правка меняет структуру: и показанную, и ту, что собрана без сервера.
+#[test]
+fn panel_shows_the_symbols_typed_after_it_was_opened() {
+    in_both_orders(FILES, |h| {
+        open_php(h);
+        h.key("Alt+2");
+        h.settle();
+        assert_eq!(panel(h), ["Beta", "one", "two"]);
+        h.key("Esc");
+        h.key("Ctrl+End");
+        h.type_in("function last() {}");
+        h.settle();
+        assert_eq!(panel(h), ["Beta", "one", "two", "last"]);
+        assert_eq!(current_row(h), Some(3));
+    });
+}
+
+#[test]
+fn closed_project_takes_the_panel_with_it() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("a.rs", false);
+        h.key("Alt+2");
+        h.settle();
+        let root = h.path("");
+        h.exec.set_project(std::path::PathBuf::new());
+        h.settle();
+        let has_tab = |h: &Harness| h.see::<PanelTab>(&ComponentId::FileOutline).is_some();
+        assert!(!has_tab(h));
+        assert!(h.see::<PanelList>(&ComponentId::FileOutline).is_none());
+        h.key("Alt+2");
+        assert_eq!(notice(h).as_deref(), Some(t(UiText::NoProject)));
+        h.exec.set_project(root);
+        h.settle();
+        assert!(has_tab(h));
+        assert!(h.see::<PanelList>(&ComponentId::FileOutline).is_none());
+    });
+}
+
+/// После паники показанное, свёртки и собранные объявления остаются.
+#[test]
+fn panic_keeps_the_panel_as_it_was() {
+    in_both_orders(FILES, |h| {
+        open_php(h);
+        h.key("Alt+2");
+        h.settle();
+        h.key("Home");
+        h.key("Left");
+        assert_eq!(panel(h), ["Beta"]);
+        let path = h.path("b.php");
+        let symbols = h.see::<FileSymbols>(&path).unwrap().clone();
+        h.panic_at(ComponentId::FileOutline, ComponentCall::Input, 0);
+        h.key("Down");
+        h.assert_panicked();
+        assert_eq!(h.see::<FileSymbols>(&path), Some(&symbols));
+        assert_eq!(panel(h), ["Beta"]);
+        assert!(h.see::<PanelTab>(&ComponentId::FileOutline).is_some());
+        h.open("c.txt", false);
+        h.open("b.php", false);
+        h.settle();
+        assert_eq!(panel(h), ["Beta"], "свёрнутое помнится");
+        // Разобранное дерево тоже переживает панику.
+        h.click_label(&PANEL, t(UiText::Files));
+        h.panic_at(ComponentId::Highlighting, ComponentCall::Changed, 0);
+        h.open("c.txt", false);
+        h.assert_panicked();
+        assert!(h.see::<ParsedTree>(&path).is_some());
+    });
+}
+
 #[test]
 fn symbols_are_folded_by_keys_and_by_the_arrow() {
     in_both_orders(FILES, |h| {
@@ -363,6 +481,13 @@ fn symbols_are_folded_by_keys_and_by_the_arrow() {
         assert_eq!(panel(h), ["Alpha", "impl Alpha", "free"]);
         h.key("Left");
         assert_eq!(selected_row(h), Some(1), "внешнего нет");
+        h.click(&h.text_area("a.rs"), 7, 4);
+        h.key("Alt+2");
+        assert_eq!((current_row(h), selected_row(h)), (None, Some(2)));
+        h.key("Up");
+        assert_eq!((current_row(h), selected_row(h)), (Some(2), Some(1)));
+        h.click(&h.text_area("a.rs"), 3, 10);
+        h.key("Alt+2");
         h.key("Right");
         assert_eq!(panel(h).len(), 5);
         h.key("Right");
@@ -387,6 +512,28 @@ fn symbols_are_folded_by_keys_and_by_the_arrow() {
         h.settle();
         h.open("a.rs", false);
         assert_eq!(panel(h).len(), 5);
+    });
+}
+
+/// Свёрнут один символ: соседние развёрнуты, а выбор клавишами идёт к своему внешнему.
+#[test]
+fn neighbours_of_the_folded_symbol_stay_open() {
+    let text = "<?php\nclass A {\n function a() {}\n}\nclass B {\n function b() {}\n}\n";
+    in_both_orders(&[("b.php", text)], |h| {
+        open_php(h);
+        h.key("Alt+2");
+        h.settle();
+        assert_eq!(panel(h), ["A", "a", "B", "b"]);
+        h.key("End");
+        h.key("Left");
+        assert_eq!(selected_row(h), Some(2));
+        h.key("Left");
+        assert_eq!(panel(h), ["A", "a", "B"]);
+        assert_eq!(selected_row(h), Some(2), "выбор на свёрнутом");
+        // Свёртка стрелкой: выбор остаётся на своём символе, хотя строка его сдвинулась.
+        h.click_at(arrow(h, 0, 0), Button::Left);
+        assert_eq!(panel(h), ["A", "B"]);
+        assert_eq!(selected_row(h), Some(1));
     });
 }
 
@@ -444,8 +591,12 @@ fn long_outline_scrolls_to_the_symbol_under_the_caret() {
             y: place.y + 50.0,
         };
         h.wheel(inside, 1.0);
+        assert!(h.exec.next_deadline().is_some(), "движение идёт");
         h.wait(2000);
         assert_eq!(panel(h)[0], "f03");
+        h.key("Ctrl+Shift+O");
+        assert_eq!(panel(h)[0], "f03", "окошко прокрутку не сбивает");
+        h.key("Esc");
         let above = Point {
             x: place.x + 50.0,
             y: place.y - 5.0,

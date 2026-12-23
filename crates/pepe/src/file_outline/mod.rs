@@ -40,7 +40,7 @@ use crate::{
     servers::view::Outline,
     status::msg::StatusMsg,
     texts::{
-        msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
+        msg::{JumpTarget, OpenParams, TextsMsg},
         view::{Journal, Text},
     },
 };
@@ -186,7 +186,6 @@ impl FileOutline {
         let params = OpenParams {
             in_other_pane: aside,
             show: true,
-            cause: JumpCause::Jump,
             ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {

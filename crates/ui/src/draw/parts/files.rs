@@ -262,8 +262,6 @@ impl Painter<'_> {
             let is_on = index == header.on;
             let button = GhostButton {
                 is_on,
-                // Щелчок по уже показанному дереву ничего не делает.
-                disabled: index == 0 && is_on,
                 ..ghost_button(rect, 6.0, FilesHeaderSpot::Segment(index))
             };
             let color = self.ghost(button, theme.muted);
@@ -610,5 +608,45 @@ mod tests {
         assert_eq!(spots(200, 0), [Segment(0), Segment(1), Hide]);
         assert_eq!(spots(200, 2), [Segment(0), Segment(2), Hide]);
         assert_eq!(spots(120, 1), [Hide], "один вариант не показан");
+    }
+
+    #[test]
+    fn head_marks_the_chosen_segment_and_the_one_under_the_pointer() {
+        use crate::draw::{DEFAULT_STYLE, DrawList, Item};
+        let segments = [("Файлы".to_owned(), None), ("Список".to_owned(), Some(3))];
+        let header = FilesHeader {
+            segments: &segments,
+            on: 0,
+            add: true,
+        };
+        let fonts = Fonts::new();
+        let marks = |hovered| {
+            let mut out = DrawList::default();
+            let mut painter = Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            painter.files_head(272, &header, hovered);
+            let texts: Vec<_> = out.texts().iter().map(|it| it.text).collect();
+            assert_eq!(texts, ["Файлы", "Список", "3"]);
+            let icons = out.items().iter();
+            let icons = icons.filter(|item| matches!(item, Item::Icon { .. }));
+            assert_eq!(icons.count(), 2);
+            let items = out.items().iter();
+
+            items
+                .filter_map(|item| match item {
+                    Item::Round { edges, .. } => Some(edges.0),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let layout = FilesHeaderLayout::new((&DEFAULT_STYLE, &fonts), 272, &header);
+        let left = |spot| layout.rect(spot).unwrap().left;
+        let (chosen, other) = (FilesHeaderSpot::Segment(0), FilesHeaderSpot::Segment(1));
+        assert_eq!(marks(None), [left(chosen)]);
+        assert_eq!(marks(Some(other)), [left(chosen), left(other)]);
+        assert_eq!(marks(Some(FilesHeaderSpot::Hide)).len(), 2);
     }
 }

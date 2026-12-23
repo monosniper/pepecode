@@ -171,7 +171,52 @@ mod tests {
         assert_eq!(texts, [50.0, 72.0, 94.0]);
         let is_arrow = |depth, x| is_outline_arrow(&DEFAULT_STYLE, depth, x);
         assert!(is_arrow(0, 24.0) && !is_arrow(0, 26.0));
-        assert!(is_arrow(1, 46.0) && !is_arrow(1, 48.0));
+        assert!(is_arrow(1, 46.0) && !is_arrow(1, 47.0));
+        let mut large = DEFAULT_STYLE.clone();
+        large.scale.ui = 2.0;
+        assert!(is_outline_arrow(&large, 1, 93.0) && !is_outline_arrow(&large, 1, 94.0));
+    }
+
+    /// Линия вложенности идёт под серединой стрелки внешнего символа.
+    #[test]
+    fn guides_and_marks_are_on_their_rows() {
+        let row_at = |index: usize| OutlineRow {
+            name: "имя",
+            icon: Icon::Class,
+            class: None,
+            depth: index,
+            is_open: None,
+        };
+        let out = drawn(&OutlineView {
+            count: 3,
+            row_at: &row_at,
+            top: 0.0,
+            selected: Some(1),
+            current: Some(2),
+            hovered: Some(0),
+            empty: "",
+        });
+        let height = row_height(1.0);
+        let guide_color = DEFAULT_STYLE.on_chrome(HAIRLINE_ALPHA);
+        let guides: Vec<_> = (out.items().iter())
+            .filter_map(|item| match item {
+                Item::Fill {
+                    edges, top, color, ..
+                } if *color == guide_color => Some((*edges, *top as usize / height)),
+                _ => None,
+            })
+            .collect();
+        let (first, second) = ((13.0, 14.0), (35.0, 36.0));
+        assert_eq!(guides, [(first, 1), (first, 2), (second, 2)]);
+        let marks: Vec<_> = (out.items().iter())
+            .filter_map(|item| match item {
+                Item::Round { color, top, .. } => Some((*color, *top as usize / height)),
+                _ => None,
+            })
+            .collect();
+        let theme = &DEFAULT_STYLE.theme;
+        assert_eq!(marks.len(), 3, "под указателем - тоже с подложкой");
+        assert_eq!(marks[1..], [(theme.picked, 1), (theme.shown, 2)]);
     }
 
     #[test]

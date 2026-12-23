@@ -64,3 +64,20 @@ pub fn file_symbols<'a>(
         false => UiText::NoFileOutline,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbols_differ_by_revision_and_by_list() {
+        let view = |revision, symbols: &Arc<Vec<Symbol>>| FileSymbolsView {
+            revision,
+            symbols: symbols.clone(),
+        };
+        let (list, other_list) = (Arc::default(), Arc::default());
+        assert_eq!(view(1, &list), view(1, &list));
+        assert_ne!(view(1, &list), view(2, &list));
+        assert_ne!(view(1, &list), view(1, &other_list));
+    }
+}
