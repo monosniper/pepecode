@@ -277,6 +277,40 @@ mod tests {
         assert_eq!(places, [("A", 0, 0, 6), ("run", 1, 1, 10), ("b", 0, 4, 4)]);
     }
 
+    /// Вложенность дерева ответа, начало имени из `selectionRange` и места за концом текста.
+    #[test]
+    fn nested_answer_keeps_its_depth() {
+        let dir = crate::infra::util::TempDir::new("nested");
+        let path = dir.join("a.js");
+        std::fs::write(&path, "class A { run() {} }").unwrap();
+        let buffer = pepe_core::Buffer::open(&path).unwrap();
+        let leaf = json!({"name": "c", "kind": 7, "range": range((0, 15), (1, 3)),
+            "selectionRange": range((0, 16), (0, 17))});
+        let method = json!({"name": "run", "kind": 6, "range": range((0, 10), (0, 18)),
+            "selectionRange": range((0, 10), (0, 13)), "children": [leaf]});
+        let symbols = read(
+            json!([{"name": "A", "kind": 5, "range": range((0, 0), (0, 20)),
+                "selectionRange": range((0, 6), (0, 7)), "children": [method]}]),
+            &buffer,
+        );
+        let shape: Vec<_> = (symbols.iter())
+            .map(|it| (&*it.name, it.depth, it.name_start.column, it.kind))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("A", 0, 6, SymbolKind::CLASS),
+                ("run", 1, 10, SymbolKind::METHOD),
+                ("c", 2, 16, SymbolKind::PROPERTY),
+            ]
+        );
+        assert_eq!(symbols[2].end, TextPosition { line: 1, column: 3 });
+        // Имя ищется до конца текста, даже если сервер назвал строки за ним.
+        let flat = json!([{"name": "gone", "kind": 6, "location":
+            {"uri": "file:///a.js", "range": range((0, 2), (5, 0))}}]);
+        assert_eq!(read(flat, &buffer)[0].name_start.column, 2);
+    }
+
     #[test]
     fn innermost_part_and_the_parts_around_it() {
         let symbols = [

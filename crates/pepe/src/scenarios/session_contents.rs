@@ -417,7 +417,7 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
         h.click_at(button_point, Button::Left);
         h.settle();
         assert!(h.popup(AreaId::Menu));
-        assert_eq!(menu_texts(&h).len(), 3);
+        assert_eq!(menu_texts(&h).len(), 5);
         assert_eq!(saved_projects(&h), [h.path("p4"), h.path("p3")]);
         h.key("Down");
         h.key("Delete");
