@@ -62,7 +62,7 @@
 # focus_and_preview.11 граница предпросмотра - только ниже полосы вкладок
 @ texts/places.rs
 -        Rect::new(rect.x - half_gap, pane.y, width, pane.height).into()
-+        Rect::new(rect.x - half_gap, rect.y, width, rect.height.min(editor.height)).into()
++        Rect::new(rect.x - half_gap, rect.y, width, rect.height.min(pane.height)).into()
 
 # focus_and_preview.12 место границы над вкладками берёт и то, что не граница
 @ preview/paint.rs
