@@ -442,9 +442,10 @@ impl System for RealSystem {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, sync::Arc};
+    use std::{fs, os::unix::process::CommandExt, path::Path, sync::Arc};
 
     use pepe_core::Buffer;
+    use pepe_lib::infra::util::TempDir;
 
     use super::*;
     use crate::system::Language;
@@ -465,5 +466,89 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(GRAMMAR_POOL.created_count(), 1);
+    }
+
+    fn system() -> RealSystem {
+        RealSystem::new(None, Arc::new(|| {}))
+    }
+
+    /// Ветка, о которой местный репозиторий ещё не знает: она приходит с сервера, становится
+    /// местной и следит за своей.
+    #[test]
+    fn branch_of_the_server_becomes_a_tracking_one() {
+        let directory = TempDir::new("checkout-remote");
+        let (origin, project) = (directory.join("origin"), directory.join("project"));
+        fs::create_dir(&origin).unwrap();
+        fs::write(origin.join("a.txt"), "main\n").unwrap();
+        pepe_replay::init_git(&origin);
+        let git = |root: &Path, arguments: &[&str]| {
+            let identity = ["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"];
+            let arguments = [&identity, arguments].concat();
+            let output = git::run_for_user(root, &arguments, GIT_NETWORK_TIMEOUT).unwrap();
+
+            output.trim().to_owned()
+        };
+        git(&directory, &["clone", "-q", "origin", "project"]);
+        git(&origin, &["checkout", "-q", "-b", "feature/far"]);
+        fs::write(origin.join("a.txt"), "far\n").unwrap();
+        git(&origin, &["commit", "-qam", "far"]);
+        let read = || fs::read_to_string(project.join("a.txt")).unwrap();
+
+        let system = system();
+        assert!(system.checkout(&project, "feature/far", false).is_err());
+        assert_eq!(read(), "main\n");
+        system.checkout(&project, "feature/far", true).unwrap();
+        assert_eq!(read(), "far\n");
+        let head = ["rev-parse", "--abbrev-ref", "HEAD"];
+        let upstream = ["rev-parse", "--abbrev-ref", "@{upstream}"];
+        assert_eq!(git(&project, &head), "feature/far");
+        assert_eq!(git(&project, &upstream), "origin/feature/far");
+        system.checkout(&project, "main", false).unwrap();
+        assert_eq!(
+            (git(&project, &head).as_str(), &*read()),
+            ("main", "main\n")
+        );
+        assert!(system.checkout(&project, "missing", true).is_err());
+        assert_eq!(git(&project, &head), "main");
+    }
+
+    /// Новое окно открывает та же команда, которой запущено это: тест запускает себя ещё раз под
+    /// именем сценария оболочки, а тот записывает, с чем его позвали.
+    #[test]
+    fn new_window_is_started_by_the_command_of_this_one() {
+        const DIRECTORY: &str = "PEPE_TEST_WINDOW";
+        let name = "system::real_system::tests::new_window_is_started_by_the_command_of_this_one";
+        let Some(directory) = env::var_os(DIRECTORY) else {
+            let directory = TempDir::new("open-window");
+            let output = Command::new(env::current_exe().unwrap())
+                .arg0(directory.join("pepe"))
+                .args(["--exact", name])
+                .env(DIRECTORY, &*directory)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        };
+        let directory = Path::new(&directory);
+        let (command, called) = (directory.join("pepe"), directory.join("called"));
+        let write_command = |code: usize| {
+            let called = called.display();
+            let script = format!("#!/bin/sh\nprintf '%s|' \"$@\" > {called}\nexit {code}\n");
+            fs::write(&command, script).unwrap();
+            platform::set_mode(&command, 0o755).unwrap();
+        };
+        let open = |base, label| {
+            let result = system().open_window(Path::new("/проект"), base, label);
+
+            (result, fs::read_to_string(&called).unwrap_or_default())
+        };
+        assert!(open(None, None).0.is_err(), "команды нет");
+        write_command(0);
+        let review = open(Some("main"), Some("моя ветка"));
+        assert_eq!(review, (Ok(()), "/проект|main|моя ветка|".into()));
+        assert_eq!(open(None, Some("подпись")), (Ok(()), "/проект|".into()));
+        write_command(3);
+        let error = open(None, None).0.unwrap_err();
+        assert!(error.contains('3'), "{error}");
     }
 }

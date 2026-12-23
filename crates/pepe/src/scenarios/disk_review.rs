@@ -4,7 +4,7 @@
 use pepe_lib::platform::{mode, set_mode};
 use pepe_ui::text::{UiText, t};
 
-use super::harness::{Harness, in_both_orders};
+use super::harness::{Harness, WriteFailure, in_both_orders};
 use crate::{
     disk::msg::DiskMsg,
     exec::{ComponentCall, ComponentId, view::FileQuestion},
@@ -39,6 +39,59 @@ fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
     });
 }
 
+/// Чем бы диск ни отказал, правки, прежний файл и окно остаются, причина видна, а когда диск снова
+/// пишет, пишется и файл.
+#[test]
+fn write_refused_by_the_disk_keeps_the_edits_and_tells_why() {
+    for failure in WriteFailure::ALL {
+        in_both_orders(FILES, |h| {
+            h.open("a.rs", false);
+            h.key("x");
+            h.fail_writes(Some(failure));
+            h.key("Ctrl+S");
+            h.settle();
+            let reason = failure.error().to_string();
+            assert!(
+                h.notice().is_some_and(|(text, _)| text.contains(&reason)),
+                "{reason}: {:?}",
+                h.notice()
+            );
+            assert_eq!(h.on_disk("a.rs"), "alpha\n", "{failure:?}");
+            assert_eq!(
+                (h.text("a.rs"), h.dirty("a.rs")),
+                ("xalpha\n".into(), true),
+                "{failure:?}"
+            );
+            h.quit();
+            h.key("Enter");
+            h.settle();
+            assert!(!h.exec.should_close(), "{failure:?}");
+            h.fail_writes(None);
+            h.key("Ctrl+S");
+            h.settle();
+            assert_eq!(h.on_disk("a.rs"), "xalpha\n", "{failure:?}");
+            assert!(!h.dirty("a.rs"), "{failure:?}");
+        });
+    }
+}
+
+/// Ядро отказалось следить за каталогом: об этом сказано, а изменение снаружи видно, когда окно
+/// снова получает фокус.
+#[test]
+fn refused_watch_is_told_and_the_focus_finds_the_change() {
+    in_both_orders(FILES, |h| {
+        h.refuse_watch("предел подписок");
+        h.open("ro/b.rs", false);
+        let (text, _) = h.notice().expect("сообщение об отказе");
+        assert!(text.contains("предел подписок"), "{text}");
+        h.focus_window(false);
+        h.rewrite("ro/b.rs", "снаружи\n");
+        h.focus_window(true);
+        h.settle();
+        assert_eq!(h.text("ro/b.rs"), "снаружи\n");
+    });
+}
+
 /// Окно закрывают с записью двух файлов, один из которых только для чтения. Окно остаётся, первый
 /// файл записан, а у второго остаются правки и появляется вопрос.
 #[test]
@@ -67,11 +120,14 @@ fn quit_with_one_unwritable_file_keeps_the_window_and_the_edits() {
     });
 }
 
-/// Говорит ли вопрос о файле `name` о том, что файл только для чтения; `None` - вопроса нет.
+/// Говорит ли вопрос о файле `name` и заголовком, и объяснением о том, что файл только для чтения;
+/// `None` - вопроса нет.
 fn read_only_question(h: &Harness, name: &str) -> Option<bool> {
     let question = h.see::<FileQuestion>(&(ComponentId::Disk, h.path(name)))?;
 
-    Some(question.title == t(UiText::FileIsReadOnly))
+    let words = [&*question.title, &*question.text];
+
+    Some(words == [t(UiText::FileIsReadOnly), t(UiText::ReadOnlyWithEdits)])
 }
 
 /// Правит `ro/b.rs`, закрывает его для записи и нажимает Ctrl+S: на диске остаётся прежнее,
@@ -337,5 +393,63 @@ fn file_that_is_no_longer_text_keeps_the_text() {
             .unwrap_or_default();
         assert!(notice_text.contains("a.rs"), "{notice_text}");
         assert_eq!(h.questions(), 0);
+    });
+}
+
+/// Имена работ, которые начались. Сами работы доводятся до конца.
+fn started_works(h: &mut Harness) -> Vec<&'static str> {
+    let works = h.exec.take_works();
+    let names = works.iter().filter_map(|work| work.name()).collect();
+    let finished = works.into_iter().map(|work| work.run(&*h.system)).collect();
+    h.finish(finished);
+    h.settle();
+
+    names
+}
+
+/// Файл сменился ещё раз, пока его читали по ответу "взять с диска": взято новое содержимое, и
+/// вопроса о прежнем не остаётся.
+#[test]
+fn question_about_a_former_content_goes_when_a_newer_one_is_taken() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_on_disk("a.rs", "второе\n");
+        assert_eq!(h.questions(), 1);
+        h.rewrite("a.rs", "третье, длиннее\n");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "третье, длиннее\n");
+        assert_eq!((h.questions(), h.dirty("a.rs")), (0, false));
+    });
+}
+
+/// Правка текста, о котором уже спрошено, сверки с диском не начинает.
+#[test]
+fn edit_under_a_question_checks_nothing() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_on_disk("a.rs", "снаружи\n");
+        assert_eq!(h.questions(), 1);
+        h.key("Ctrl+D");
+        assert!(h.dirty("a.rs") && h.questions() == 1);
+        assert!(!started_works(h).contains(&"check"));
+    });
+}
+
+/// Файлы сверяются с диском, когда окно получает фокус, а не при любой его перемене.
+#[test]
+fn files_are_checked_only_when_the_window_gets_the_focus() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.resize(700.0, 380.0);
+        assert!(!started_works(h).contains(&"check"), "другой размер");
+        h.focus_window(false);
+        assert!(!started_works(h).contains(&"check"), "фокус ушёл");
+        h.resize(800.0, 400.0);
+        assert!(!started_works(h).contains(&"check"), "размер без фокуса");
+        h.focus_window(true);
+        assert!(started_works(h).contains(&"check"), "фокус пришёл");
     });
 }

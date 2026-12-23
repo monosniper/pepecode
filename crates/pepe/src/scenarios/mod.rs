@@ -42,6 +42,7 @@ mod popup;
 mod preview;
 pub mod probes;
 mod races;
+mod random;
 mod replay;
 mod requirements;
 mod rescue;

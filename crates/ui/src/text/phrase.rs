@@ -128,6 +128,8 @@ pub enum Phrase<'a> {
     CopiedText(&'a dyn Display),
     CodeSizeIs(&'a dyn Display),
     SettingsNotWritten(&'a dyn Display),
+    /// Ядро отказалось следить за каталогом.
+    NotWatched(&'a dyn Display),
     /// Своя проверка не выполнена: её прежние замечания остаются.
     CheckNotRun {
         check: &'a dyn Display,

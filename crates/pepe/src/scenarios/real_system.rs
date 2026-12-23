@@ -765,6 +765,43 @@ fn window_events_become_the_window_view() {
     assert_eq!(project.window(), maximized);
 }
 
+/// Масштаб и размер приходят двумя событиями: кадр верен и между ними, а точка щелчка после них -
+/// та, что нарисована.
+#[test]
+fn scale_and_size_come_one_after_another() {
+    let mut project = real_system_project("edge-scale", ("a.txt", &lines()));
+    let ui_scale = |project: &LoopFixture| project.window_loop.exec.views().style().scale.ui;
+    let initial_scale = ui_scale(&project);
+    for (scale, width, height) in [(1.5, 1200, 600), (1.25, 1000, 500), (1.0, 800, 400)] {
+        project.window_loop.set_scale(scale);
+        assert_eq!(project.window().scale, scale);
+        assert_eq!(ui_scale(&project), initial_scale * scale as f32);
+        project.window_loop.frame();
+        project.event(WindowEvent::Resized(PhysicalSize::new(width, height)));
+        let view = WindowView {
+            width: width.into(),
+            height: height.into(),
+            scale,
+            ..window_view()
+        };
+        assert_eq!(project.window(), view);
+        let row = height as usize / 100;
+        project.point("a.txt", row, 3);
+        project.event(button_pressed(MouseButton::Left));
+        let caret = project
+            .window_loop
+            .exec
+            .read::<Caret>(&project.path("a.txt"));
+        let position = caret.unwrap().position;
+        assert_eq!((position.line, position.column), (row, 3), "{scale}");
+        project.event(WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        });
+    }
+}
+
 #[test]
 fn pointer_events_reach_the_text() {
     let mut project = real_system_project("edge-pointer", ("a.txt", &lines()));

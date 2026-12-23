@@ -26,7 +26,7 @@ fn is_not_found(error: &io::Error) -> bool {
     matches!(error.kind(), NotFound | NotADirectory)
 }
 
-pub(super) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
+pub(crate) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
     match fs::metadata(path) {
         Ok(file) => Ok(Some((file.modified().ok(), file.len()))),
         Err(error) if is_not_found(&error) => Ok(None),
@@ -34,7 +34,7 @@ pub(super) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
     }
 }
 
-pub(super) fn read(path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
+pub(crate) fn read(path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
     let stamp = stamp(path)?.ok_or(io::ErrorKind::NotFound)?;
 
     Ok((ContentKind::read(path, encoding)?, stamp))
@@ -72,8 +72,8 @@ pub(crate) fn rescue(
     result.is_ok()
 }
 
-pub(crate) fn lock(copies: &Mutex<WindowCopies>) -> MutexGuard<'_, WindowCopies> {
-    copies.lock().unwrap_or_else(PoisonError::into_inner)
+pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Каталог резервных копий файлов, которые пишутся на месте.

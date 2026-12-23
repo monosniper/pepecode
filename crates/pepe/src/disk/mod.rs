@@ -29,6 +29,7 @@ use crate::{
             WorkQueue,
         },
     },
+    status::msg::StatusMsg,
     system::{FileStamp, Replacement, System, WatchEvent, WriteError},
     texts::{
         msg::TextsMsg,
@@ -461,6 +462,9 @@ impl Component for Disk {
             DiskMsg::WatchEvent(WatchEvent::Paths(paths)) => self.handle_changes(paths, cx),
             DiskMsg::WatchEvent(WatchEvent::EventsLost) | DiskMsg::CheckEverything => {
                 self.check_everything(cx)
+            }
+            DiskMsg::WatchEvent(WatchEvent::Refused(error)) => {
+                cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
             }
             DiskMsg::Checked {
                 path,

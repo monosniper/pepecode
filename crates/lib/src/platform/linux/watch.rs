@@ -3,6 +3,10 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    io::{
+        self,
+        ErrorKind::{NotADirectory, NotFound},
+    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -117,8 +121,9 @@ impl Watcher {
     }
 
     /// Подписывается на каталог `dir`. На повторную подписку ядро отвечает прежним номером, и путь
-    /// у него обновляется.
-    pub fn watch(&mut self, dir: &Path) {
+    /// у него обновляется. Ошибка - ядро отказало: например, кончился предел подписок
+    /// `fs.inotify.max_user_watches`.
+    pub fn watch(&mut self, dir: &Path) -> io::Result<()> {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
         let mask = WatchMask::CREATE
             | WatchMask::DELETE
@@ -128,10 +133,18 @@ impl Watcher {
             | WatchMask::DELETE_SELF
             | WatchMask::MOVE_SELF
             | WatchMask::ONLYDIR;
-        // Если каталог успел пропасть, из дерева его уберёт проверка каталога над ним.
-        if let Ok(descriptor) = self.watches.add(dir, mask) {
-            watched.insert(descriptor, dir.to_owned());
+        match self.watches.add(dir, mask) {
+            Ok(descriptor) => _ = watched.insert(descriptor, dir.to_owned()),
+            // Каталог успел пропасть: из дерева его уберёт проверка каталога над ним.
+            Err(error) if matches!(error.kind(), NotFound | NotADirectory) => {}
+            Err(error) => {
+                log!("слежка за {}: {error}", dir.display());
+
+                return Err(error);
+            }
         }
+
+        Ok(())
     }
 
     /// Снимает подписку на каталог `dir`.
@@ -143,5 +156,40 @@ impl Watcher {
             // Если каталог пропал, ядро уже сняло подписку само.
             let _ = self.watches.remove(descriptor);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::infra::{
+        log,
+        util::{TempDir, is_rerun},
+    };
+
+    /// Пропавший каталог - не отказ, а прочие ошибки ядра возвращаются и видны в журнале. Отказ
+    /// вызывает имя длиннее предела файловой системы.
+    #[test]
+    fn refused_directory_is_an_error_in_the_log() {
+        if !is_rerun(
+            "",
+            "platform::linux::watch::tests::refused_directory_is_an_error_in_the_log",
+        ) {
+            return;
+        }
+        let home = TempDir::new("watch-refused");
+        log::start(Some(home.to_path_buf()));
+        let mut watcher = Watcher::start(Proxy::new(|_| Ok(()))).unwrap();
+        assert!(watcher.watch(&home).is_ok());
+        assert!(watcher.watch(&home.join("нет")).is_ok());
+        let refused_dir = home.join("n".repeat(300));
+        let error = watcher.watch(&refused_dir).unwrap_err();
+        log::flush();
+        let text = fs::read_to_string(home.join("pepe.log")).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        let line = format!("слежка за {}: {error}", refused_dir.display());
+        assert!(text.trim_end().ends_with(&line), "{text}");
     }
 }

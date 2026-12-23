@@ -121,6 +121,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::HighlightFor(language) => write!(f, "подсветка {language}"),
         Phrase::CopiedText(text) => write!(f, "скопировано: {text}"),
         Phrase::CodeSizeIs(size) => write!(f, "размер шрифта кода: {size}"),
+        Phrase::NotWatched(error) => write!(
+            f,
+            "нет слежки за каталогом: {error}; изменения на диске видны при возврате в окно"
+        ),
         Phrase::SettingsNotWritten(error) => write!(f, "настройки не записаны: {error}"),
         Phrase::CheckNotRun { check, reason } => write!(
             f,

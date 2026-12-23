@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
@@ -29,6 +30,8 @@ struct WatcherState {
     watches: BTreeMap<SubscriptionId, Watch>,
     /// Каталоги, которые сейчас слушает ядро.
     watched_dirs: BTreeSet<PathBuf>,
+    /// Об отказе ядра уже сказано: следующие причины те же.
+    is_refusal_reported: bool,
 }
 
 pub(super) struct FolderWatcher {
@@ -71,17 +74,18 @@ fn dirs_to_watch(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet
 /// Приводит список каталогов, которые слушает ядро, к нужному для `roots`. С `rewatch_all`
 /// подписывается заново и на те, что уже слушает: по их путям могли появиться другие каталоги.
 /// Каталог может появиться, пока идёт подписка на его предка, и событий о нём не будет. Поэтому
-/// проверка повторяется, пока список не сойдётся.
+/// проверка повторяется, пока список не сойдётся. Возвращает первый отказ ядра.
 fn update_watched_dirs(
     (watcher, watched_dirs): (&mut Watcher, &mut BTreeSet<PathBuf>),
     roots: &[PathBuf],
     mut rewatch_all: bool,
     is_dir: impl Fn(&Path) -> bool,
-) {
+) -> io::Result<()> {
+    let mut result = Ok(());
     loop {
         let needed_dirs = dirs_to_watch(roots, &is_dir);
         if !rewatch_all && needed_dirs == *watched_dirs {
-            return;
+            return result;
         }
         for dir in watched_dirs.iter() {
             if rewatch_all || !needed_dirs.contains(dir) {
@@ -90,7 +94,7 @@ fn update_watched_dirs(
         }
         for dir in &needed_dirs {
             if rewatch_all || !watched_dirs.contains(dir) {
-                watcher.watch(dir);
+                result = result.and(watcher.watch(dir));
             }
         }
         (*watched_dirs, rewatch_all) = (needed_dirs, false);
@@ -98,18 +102,29 @@ fn update_watched_dirs(
 }
 
 impl WatcherState {
-    fn update_watched_dirs(&mut self, rewatch_all: bool) {
+    /// Подписывается на каталоги, нужные подпискам, и сообщает об отказе ядра.
+    fn update_watched_dirs(
+        &mut self,
+        rewatch_all: bool,
+        is_dir: impl Fn(&Path) -> bool,
+    ) -> DispatchOutcome {
         let Some(watcher) = &mut self.watcher else {
-            return;
+            return DispatchOutcome::NothingSent;
         };
         let roots = self.watches.values().map(|watch| watch.root.clone());
         let roots: Vec<PathBuf> = roots.collect();
-        update_watched_dirs(
-            (watcher, &mut self.watched_dirs),
-            &roots,
-            rewatch_all,
-            Path::is_dir,
-        );
+        let watched = (watcher, &mut self.watched_dirs);
+        let Err(error) = update_watched_dirs(watched, &roots, rewatch_all, is_dir) else {
+            return DispatchOutcome::NothingSent;
+        };
+        match self.watches.values().next() {
+            Some(watch) if !std::mem::replace(&mut self.is_refusal_reported, true) => {
+                watch.sender.send(WatchEvent::Refused(error.to_string()));
+
+                DispatchOutcome::Sent
+            }
+            _ => DispatchOutcome::NothingSent,
+        }
     }
 
     /// Рассылает события подпискам. Если сменился сам каталог подписки или его предок, что в нём
@@ -133,10 +148,10 @@ impl WatcherState {
             has_lost_events || changes.iter().any(is_on_root_path)
         };
         let needs_rewatch = self.watches.values().any(has_root_changed);
-        if needs_rewatch {
-            self.update_watched_dirs(true);
-        }
-        let mut outcome = DispatchOutcome::NothingSent;
+        let mut outcome = match needs_rewatch {
+            true => self.update_watched_dirs(true, Path::is_dir),
+            false => DispatchOutcome::NothingSent,
+        };
         if let Some(watch) = self.watches.values().find(|watch| has_root_changed(watch)) {
             watch.sender.send(WatchEvent::EventsLost);
             outcome = DispatchOutcome::Sent;
@@ -196,7 +211,11 @@ impl FolderWatcher {
             }
         }
         state.watches.insert(sender.id(), Watch { root, sender });
-        state.update_watched_dirs(false);
+        let outcome = state.update_watched_dirs(false, Path::is_dir);
+        drop(state);
+        if outcome == DispatchOutcome::Sent {
+            (self.wake)();
+        }
     }
 
     #[cfg(test)]
@@ -208,7 +227,8 @@ impl FolderWatcher {
     pub(super) fn stop(&self, id: SubscriptionId) {
         let mut state = lock(&self.state);
         if state.watches.remove(&id).is_some() {
-            state.update_watched_dirs(false);
+            // Подписки только снимаются: отказать ядру не в чем.
+            state.update_watched_dirs(false, Path::is_dir);
         }
     }
 }
@@ -242,7 +262,36 @@ mod tests {
             std::slice::from_ref(&root),
             true,
             is_dir,
-        );
+        )
+        .unwrap();
         assert_eq!(watched_dirs, BTreeSet::from([home.to_path_buf(), root]));
+    }
+
+    /// Об отказе ядра узнаёт одна подписка и один раз. Отказ вызывает имя длиннее предела файловой
+    /// системы.
+    #[test]
+    fn refusal_of_the_kernel_is_told_once() {
+        let home = TempDir::new("watch-refused");
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let sender = |number| {
+            let received = received.clone();
+
+            SubscriptionSender::new(number, move |event| received.lock().unwrap().push(event))
+        };
+        let mut state = WatcherState {
+            watcher: Some(Watcher::start(Proxy::new(|_| Ok(()))).unwrap()),
+            ..WatcherState::default()
+        };
+        for number in [1, 2] {
+            let (root, sender) = (home.join("n".repeat(300)), sender(number));
+            state.watches.insert(sender.id(), Watch { root, sender });
+        }
+        let outcomes = [true, true].map(|all| state.update_watched_dirs(all, |_| true));
+        assert!(outcomes == [DispatchOutcome::Sent, DispatchOutcome::NothingSent]);
+        let received = received.lock().unwrap();
+        assert!(
+            matches!(&received[..], [WatchEvent::Refused(_)]),
+            "{received:?}"
+        );
     }
 }

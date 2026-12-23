@@ -31,6 +31,15 @@ impl<T> Clone for SubscriptionSender<T> {
 }
 
 impl<T> SubscriptionSender<T> {
+    /// Отправитель без исполнителя: значения получает `send`.
+    #[cfg(test)]
+    pub fn new(number: u64, send: impl Fn(T) + Send + Sync + 'static) -> Self {
+        SubscriptionSender {
+            id: SubscriptionId(number),
+            send: Arc::new(send),
+        }
+    }
+
     pub fn id(&self) -> SubscriptionId {
         self.id
     }

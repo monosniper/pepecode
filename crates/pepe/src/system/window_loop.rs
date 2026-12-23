@@ -99,10 +99,7 @@ impl WindowLoop {
                 ..self.view
             }),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.set_window_view(WindowView {
-                    scale: *scale_factor,
-                    ..self.view
-                })
+                self.set_scale(*scale_factor);
             }
             WindowEvent::Focused(focused) => self.set_window_view(WindowView {
                 focused: *focused,
@@ -136,6 +133,11 @@ impl WindowLoop {
             WindowEvent::PinchGesture { delta, phase, .. } => self.exec.pinch(*delta, *phase),
             _ => {}
         }
+    }
+
+    /// Окно перешло на экран с другим масштабом; новый размер приходит следом своим событием.
+    pub(super) fn set_scale(&mut self, scale: f64) {
+        self.set_window_view(WindowView { scale, ..self.view });
     }
 
     fn set_window_view(&mut self, view: WindowView) {

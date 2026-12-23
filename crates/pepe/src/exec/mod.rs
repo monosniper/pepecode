@@ -900,6 +900,17 @@ impl Exec {
         self.screen = screen;
     }
 
+    /// Рисует кадр заново и показывает его: если ничего не менялось, он прежний.
+    pub fn repaint(&mut self) {
+        self.painted_version = None;
+        self.finish();
+    }
+
+    /// Сколько было паник за `PANIC_WINDOW` до последней.
+    pub fn recent_panic_count(&self) -> usize {
+        self.recent_panics.len()
+    }
+
     pub fn screen(&self) -> &screen::Screen {
         &self.screen
     }

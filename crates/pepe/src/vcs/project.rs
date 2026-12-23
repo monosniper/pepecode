@@ -9,7 +9,10 @@ use pepe_lib::{
         status::{STATUS_COMMAND, of_letter, parse},
     },
 };
-use pepe_ui::{git_status::GitStatuses, text::UiText};
+use pepe_ui::{
+    git_status::GitStatuses,
+    text::{Phrase, UiText},
+};
 
 use super::{
     LOCAL_BRANCHES, REQUIREMENT_REQUEST, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
@@ -33,6 +36,7 @@ use crate::{
         Requirements,
         msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
+    status::msg::StatusMsg,
     system::{GitOutput, System, WatchEvent},
 };
 
@@ -323,9 +327,15 @@ impl Vcs {
 
     /// Каталог `.git` сменился: всё, что было известно от git, устарело.
     pub(super) fn git_dir_changed(&mut self, event: WatchEvent, cx: &mut Cx<Self>) {
-        self.outdate(&[], true, cx);
-        if matches!(event, WatchEvent::EventsLost) {
-            self.ask_local_branches(cx);
+        match event {
+            WatchEvent::Paths(_) => self.outdate(&[], true, cx),
+            WatchEvent::EventsLost => {
+                self.outdate(&[], true, cx);
+                self.ask_local_branches(cx);
+            }
+            WatchEvent::Refused(error) => {
+                cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
+            }
         }
     }
 }

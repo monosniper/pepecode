@@ -652,6 +652,50 @@ mod tests {
         assert!(!backups.exists(), "опустевший каталог копий удалён");
     }
 
+    /// Запись оборвалась на середине текста: прежний файл цел, временного не осталось, а вид ошибки
+    /// виден. Так и для нового файла, и для жёсткой ссылки, которая переписывается на месте.
+    #[test]
+    fn interrupted_write_leaves_the_old_file_and_no_temporary_one() {
+        let directory = crate::infra::util::TempDir::new("save-interrupted");
+        let backups = directory.join("копии");
+        let [plain, linked, twin, missing] =
+            ["файл.txt", "ссылка.txt", "двойник.txt", "нет.txt"].map(|name| directory.join(name));
+        fs::write(&plain, "прежний").unwrap();
+        fs::write(&linked, "прежний").unwrap();
+        fs::hard_link(&linked, &twin).unwrap();
+        for path in [&plain, &linked, &missing] {
+            for kind in [io::ErrorKind::StorageFull, io::ErrorKind::Other] {
+                // Начало текста уже ушло из буфера в файл.
+                let error = replace(path, Some(&backups), |writer| {
+                    writer.write_all(&[b'x'; 64 << 10])?;
+
+                    Err(kind.into())
+                });
+                assert_eq!(error.map_err(|error| error.kind()), Err(kind));
+            }
+        }
+        for path in [&plain, &linked, &twin] {
+            assert_eq!(fs::read_to_string(path).unwrap(), "прежний");
+        }
+        assert_eq!(names(&directory), ["двойник.txt", "ссылка.txt", "файл.txt"]);
+    }
+
+    /// Предел размера файла изображает полный диск.
+    #[test]
+    fn full_disk_leaves_the_old_file_and_no_temporary_one() {
+        let name = "files::disk::save::tests::full_disk_leaves_the_old_file_and_no_temporary_one";
+        if !crate::infra::util::is_rerun("trap '' XFSZ; ulimit -f 16; exec", name) {
+            return;
+        }
+        let directory = crate::infra::util::TempDir::new("save-full");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "прежний").unwrap();
+        let result = replace(&path, None, |writer| writer.write_all(&[b'x'; 64 << 10]));
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "прежний");
+        assert_eq!(names(&directory), ["файл.txt"]);
+    }
+
     /// Предел размера файла изображает полный диск.
     #[test]
     fn text_that_does_not_fit_in_place_leaves_the_old_one() {

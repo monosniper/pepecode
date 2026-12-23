@@ -283,6 +283,38 @@ mod tests {
         Buffer::open(&path).unwrap().snapshot()
     }
 
+    /// Каталог копий удалил другой редактор, пока копия писалась: запись повторяется один раз, а
+    /// прочие ошибки не повторяются.
+    #[test]
+    fn copy_is_written_again_when_its_directory_is_gone() {
+        let directory = TempDir::new("rescue-gone");
+        let copies = directory.join("recovery");
+        let source = Path::new("/a.txt");
+        // Сколько первых записей застают каталог удалённым и чем кончается сама запись.
+        let write_count = |removals: usize, result: fn() -> io::Result<()>| {
+            let count = std::cell::Cell::new(0);
+            let copy = HeldCopy::create(&copies, source, |writer| {
+                count.set(count.get() + 1);
+                if count.get() <= removals {
+                    fs::remove_dir_all(&copies)?;
+                }
+                result()?;
+
+                writer.write_all(b"text")
+            });
+            let text = copy.map(|copy| fs::read_to_string(copy.path()).unwrap());
+
+            (count.get(), text.map_err(|error| error.kind()))
+        };
+        let (count, text) = write_count(1, || Ok(()));
+        assert_eq!(count, 2);
+        assert!(text.unwrap().ends_with("\ntext"));
+        let not_found = Err(io::ErrorKind::NotFound);
+        assert_eq!(write_count(2, || Ok(())), (2, not_found));
+        let full = || Err(io::ErrorKind::StorageFull.into());
+        assert_eq!(write_count(0, full), (1, Err(io::ErrorKind::StorageFull)));
+    }
+
     #[test]
     fn copy_is_offered_only_after_its_window_is_gone() {
         let directory = TempDir::new("rescue-lock");
