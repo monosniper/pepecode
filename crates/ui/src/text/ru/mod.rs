@@ -181,9 +181,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::InlayHints => "Подсказки в коде",
         UiText::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
         UiText::InvisibleCharacters => "Невидимые символы",
-        UiText::InvisibleCharactersNote => {
-            "Отмечать пробелы нулевой ширины и знаки, управляющие направлением текста"
-        }
+        UiText::InvisibleCharactersNote => "Пробелы нулевой ширины и знаки направления",
         UiText::ChangedFolders => "Подсвечивать папки с изменениями",
         UiText::ChangedFoldersNote => "Папка с изменёнными или новыми файлами в дереве - синим",
         UiText::OwnColors => "Свои цвета поверх темы",

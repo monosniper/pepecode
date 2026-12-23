@@ -104,7 +104,7 @@ fn keys_pick_rows_sections_and_edits_are_refused() {
         h.key("Down");
         assert_eq!(selected_row(h), Some((0, 3)));
         h.key("End");
-        assert_eq!(selected_row(h), Some((0, 11)));
+        assert_eq!(selected_row(h), Some((0, 12)));
         h.key("Home");
         assert_eq!(selected_row(h), Some((0, 1)));
         h.key("Tab");
@@ -128,8 +128,7 @@ fn selected_value_is_stored_and_applied() {
         h.key("Ctrl+Comma");
         let new_wrap = !h.see::<WrapSetting>(&()).copied().unwrap();
         h.key("End");
-        h.key("Up");
-        h.key("Up");
+        (0..3).for_each(|_| h.key("Up"));
         assert_eq!(selected_row(h), Some((0, 9)));
         h.key("Right");
         h.work();
@@ -281,14 +280,35 @@ fn two_values_in_a_row_are_both_saved() {
         };
         h.key("Ctrl+Comma");
         h.key("End");
-        h.key("Up");
-        h.key("Up");
+        (0..3).for_each(|_| h.key("Up"));
         h.exec.key(&super::harness::pressed("Right"));
         h.exec.key(&super::harness::pressed("Down"));
         h.exec.key(&super::harness::pressed("Right"));
         h.work();
         let settings = &h.see::<CurrentSettings>(&()).unwrap().settings;
         assert_eq!((settings.wrap, settings.inlays), (new_wrap, new_inlays));
+    });
+}
+
+/// Последняя строка раздела - отметки невидимых символов.
+#[test]
+fn marks_of_invisible_signs_are_switched_on_the_screen() {
+    in_both_orders(&[], |h| {
+        let is_on = |h: &Harness| h.see::<CurrentSettings>(&()).unwrap().settings.invisibles;
+        assert!(is_on(h));
+        h.key("Ctrl+Comma");
+        h.key("End");
+        for expected in [false, true] {
+            h.key("Right");
+            h.work();
+            assert_eq!(is_on(h), expected);
+            let saved = std::fs::read_to_string(h.settings_file()).unwrap();
+            let value = if expected { "on" } else { "off" };
+            assert!(
+                saved.contains(&format!("invisible_characters = {value}")),
+                "{saved}"
+            );
+        }
     });
 }
 

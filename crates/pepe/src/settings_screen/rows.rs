@@ -188,16 +188,16 @@ fn view(
             RowAction::Inlays,
         ),
         row(
-            t(UiText::InvisibleCharacters),
-            t(UiText::InvisibleCharactersNote),
-            Control::Toggle(settings.invisibles),
-            RowAction::Invisibles,
-        ),
-        row(
             t(UiText::ChangedFolders),
             t(UiText::ChangedFoldersNote),
             Control::Toggle(settings.changed_folders),
             RowAction::ChangedFolders,
+        ),
+        row(
+            t(UiText::InvisibleCharacters),
+            t(UiText::InvisibleCharactersNote),
+            Control::Toggle(settings.invisibles),
+            RowAction::Invisibles,
         ),
     ]
 }
