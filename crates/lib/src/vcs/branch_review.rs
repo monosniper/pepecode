@@ -174,6 +174,9 @@ pub fn prepare(
             &["merge-base", &head_revision, &base_reference],
             LOCAL_TIMEOUT,
         )
+        .inspect_err(|error| {
+            crate::log!("merge-base {head_revision} {base_reference}: {error}");
+        })
         .ok()
     });
     let merge_base = merge_base
