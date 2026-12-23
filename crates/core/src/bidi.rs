@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
-use crate::cells::graphemes;
+use crate::cells::{graphemes, is_simple_script};
 
 /// Строка длиннее стольких символов показывается в порядке символов: порядок показа зависит от всей
 /// строки, а раскладывать её целиком на каждый кадр долго.
@@ -28,7 +28,7 @@ pub fn has_right_to_left(text: &str) -> bool {
             | '\u{1e800}'..='\u{1efff}')
     };
 
-    !text.is_ascii() && text.chars().any(is_right_to_left)
+    !is_simple_script(text) && text.chars().any(is_right_to_left)
 }
 
 /// Направление строки с текстом `text` - по первой сильной букве. То, что стоит внутри изоляции

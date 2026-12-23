@@ -3,7 +3,10 @@
 
 use std::{path::Path, sync::Arc};
 
-use pepe_core::{Editor, Inlay, TextPosition, cells::graphemes};
+use pepe_core::{
+    Editor, Inlay, TextPosition,
+    cells::{graphemes, has_invisible},
+};
 use pepe_lib::{
     infra::util::{name, size},
     viewers::kind::format_of,
@@ -281,7 +284,7 @@ impl TextPainter<'_> {
     /// направлением.
     fn paint_invisibles(&self, row: &Row, out: &mut DrawList) {
         let text = row.laid.text();
-        if text.is_ascii() {
+        if !has_invisible(text) {
             return;
         }
         let (style, grid) = (self.layout.style, self.layout.grid);

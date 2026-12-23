@@ -92,6 +92,28 @@ pub fn is_invisible(ch: char) -> bool {
         | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
+/// Кончаются ли символы текста раньше U+0580: это латиница, кириллица, греческий. Ни письма справа
+/// налево, ни почти всех невидимых символов в нём нет. Спрашивается о каждой видимой строке на
+/// каждый кадр, поэтому сверяются байты: компилятор обрабатывает их по многу сразу.
+pub(crate) fn is_simple_script(text: &str) -> bool {
+    const FIRST_LEAD_BYTE: u8 = 0xd6;
+
+    (text.as_bytes().chunks(BLOCK_SIZE)).all(|block| {
+        block.iter().fold(true, |is_simple, &byte| {
+            is_simple & (byte < FIRST_LEAD_BYTE)
+        })
+    })
+}
+
+/// Есть ли в тексте невидимые символы, хотя бы и на своём месте в эмодзи и слогах.
+pub fn has_invisible(text: &str) -> bool {
+    match is_simple_script(text) {
+        // Здесь их два: мягкий перенос и соединитель графем.
+        true => !text.is_ascii() && (text.contains('\u{ad}') || text.contains('\u{34f}')),
+        false => text.chars().any(is_invisible),
+    }
+}
+
 /// Показывается ли графема цветным рисунком: эмодзи, флаг или знак, которому это велит U+FE0F.
 pub fn is_emoji(grapheme: &str) -> bool {
     let mut chars = grapheme.chars();
@@ -413,6 +435,18 @@ mod tests {
             columns("👩\u{200d}💻 ❤\u{fe0f} क\u{94d}\u{200d}ष é e\u{301} שלום"),
             []
         );
+    }
+
+    #[test]
+    fn quick_look_at_a_text_misses_no_sign() {
+        for ch in '\0'..=char::MAX {
+            let text = format!("a{ch}ж");
+            assert_eq!(has_invisible(&text), is_invisible(ch), "{ch:?}");
+            assert_eq!(is_simple_script(&text), ch < '\u{580}', "{ch:?}");
+        }
+        assert!(is_simple_script(""));
+        let long = "ж".repeat(BLOCK_SIZE) + "א";
+        assert!(!is_simple_script(&long));
     }
 
     #[test]
