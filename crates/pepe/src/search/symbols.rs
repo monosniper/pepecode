@@ -38,7 +38,7 @@ use crate::{
     status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
-        msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
+        msg::{JumpTarget, OpenParams, TextsMsg},
         view::Text,
     },
     widget::list::{List, Rows},
@@ -400,7 +400,6 @@ impl Search {
         let params = OpenParams {
             in_other_pane: aside,
             show: true,
-            cause: JumpCause::Jump,
             ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {

@@ -223,11 +223,13 @@ fn typing_asks_after_the_pause_and_drops_the_former_question() {
         type_and_pause(h, "run");
         h.settle();
         queries(h);
+        let version = rows(h).version;
         h.key("Ctrl+A");
         type_and_pause(h, " ");
         h.settle();
         assert!(queries(h).is_empty());
         assert_eq!(rows(h).count, 0);
+        assert!(rows(h).version > version, "список сменился");
         assert!(shows(h, t(UiText::SymbolNameHint)));
     });
 }
@@ -251,6 +253,20 @@ fn repeated_question_is_answered_at_once() {
         h.answers(METHOD, Ok(json!(found)));
         h.settle();
         assert_eq!((rows(h).count, rows(h).selected), (3, 2), "свежий ответ");
+        // Одноимённый символ другого файла выбор не перехватывает.
+        h.key("Up");
+        assert_eq!(rows(h).selected, 1);
+        let version = rows(h).version;
+        h.answers(
+            METHOD,
+            Ok(json!(symbols(&h.path("").display().to_string()))),
+        );
+        h.key("Esc");
+        h.key("Ctrl+T");
+        type_and_pause(h, "run");
+        h.key("Down");
+        h.settle();
+        assert_eq!((rows(h).count, rows(h).selected), (2, 0));
     });
 }
 
@@ -358,6 +374,15 @@ fn list_is_walked_by_keys_and_pressed_with_the_mouse() {
         h.key("PageDown");
         let page = rows(h).selected;
         assert!(page > 1 && rows(h).top > 0.0);
+        h.type_in("0");
+        h.advance_and_wake(TYPING_DELAY);
+        h.settle();
+        assert_eq!(
+            (rows(h).selected, rows(h).top),
+            (0, 0.0),
+            "новый список - сверху"
+        );
+        h.key("PageDown");
         h.key("PageUp");
         assert_eq!(rows(h).selected, 0);
         let row = h.label(&INPUT_LINE, "run02");
