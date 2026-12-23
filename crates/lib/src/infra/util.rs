@@ -64,7 +64,8 @@ pub fn size(bytes: u64) -> String {
         t(UiText::UnitTb),
     ];
     let (mut value, mut unit) = (bytes as f64, 0);
-    while value >= 1024.0 && unit + 1 < units.len() {
+    // С этого значения один знак после запятой округлился бы до 1024.0.
+    while value >= 1023.95 && unit + 1 < units.len() {
         value /= 1024.0;
         unit += 1;
     }
@@ -282,6 +283,9 @@ mod tests {
         assert_eq!(size(512), "512 Б");
         assert_eq!(size(1536), "1.5 КБ");
         assert_eq!(size(56 << 20), "56.0 МБ");
+        assert_eq!(size(1023), "1023 Б");
+        assert_eq!(size(1023 * 1024), "1023.0 КБ");
+        assert_eq!(size(1_048_575), "1.0 МБ");
     }
 
     #[test]

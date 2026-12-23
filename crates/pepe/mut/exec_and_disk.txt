@@ -1161,3 +1161,13 @@
 # exec_and_disk.3.64 открытый канал читается, как файл
 @ ../../lib/src/infra/util.rs
 -    check_regular(&file.metadata()?, limit)?;
+
+# exec_and_disk.3.65 размер у границы единиц - 1024.0
+@ ../../lib/src/infra/util.rs
+-    while value >= 1023.95 && unit + 1 < units.len() {
++    while value >= 1024.0 && unit + 1 < units.len() {
+
+# exec_and_disk.3.66 размер переходит к следующей единице раньше срока
+@ ../../lib/src/infra/util.rs
+-    while value >= 1023.95 && unit + 1 < units.len() {
++    while value >= 1023.0 && unit + 1 < units.len() {
