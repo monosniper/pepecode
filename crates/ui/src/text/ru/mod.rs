@@ -17,7 +17,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::OpenFolder => "Открыть папку",
         UiText::ForgetRecent => "Убрать из недавних",
         UiText::FindFile => "Найти файл",
-        UiText::FindSymbol => "Найти символ в проекте",
+        UiText::FindSymbol => "Символ в проекте",
         UiText::ProjectSearch => "Поиск по проекту",
         UiText::ProjectReplace => "Замена по проекту",
         UiText::ReplaceAll => "Заменить все",

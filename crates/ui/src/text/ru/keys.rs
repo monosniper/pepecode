@@ -9,7 +9,7 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::ProjectOpen => "Открыть проект",
         KeyAction::FileSave => "Сохранить",
         KeyAction::FindFile => "Найти файл",
-        KeyAction::FindSymbol => "Найти символ в проекте",
+        KeyAction::FindSymbol => "Символ в проекте",
         KeyAction::FindProject => "Поиск по проекту",
         KeyAction::ReplaceProject => "Замена по проекту",
         KeyAction::ViewPreview => "Предпросмотр",

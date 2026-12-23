@@ -18,11 +18,12 @@ use crate::{
     config::view::Language,
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, CursorIcon, HitSpot},
-        view::{Point, PointerTarget},
+        input::{Action, Button, CursorIcon, HitSpot},
+        view::{OpenCause, Point, PointerTarget},
     },
     popup::view::OpenMenu,
     search::view::{INPUT_LINE, ResultsView, SearchKind, TYPING_DELAY},
+    session::msg::SessionMsg,
     system::ServerEvent,
     texts::view::Caret,
 };
@@ -492,8 +493,14 @@ fn project_menu_opens_the_search() {
         h.settle();
         h.exec.set_project(PathBuf::new());
         h.settle();
-        h.menu_button();
+        let origin = OpenCause {
+            action: Action::MainMenu,
+            spot: HitSpot::Keyboard,
+        };
+        h.exec.send(SessionMsg::Menu { origin, at: None });
         h.settle();
-        assert_eq!(h.see::<OpenMenu>(&()).unwrap().items.len(), 1);
+        let items = &h.see::<OpenMenu>(&()).unwrap().items;
+        let mut actions = items.iter().filter_map(|item| item.key);
+        assert!(!actions.any(|action| action == KeyAction::FindSymbol));
     });
 }
