@@ -242,6 +242,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
              {worktree} branch <имя> {commit}"
         ),
         Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
+        Phrase::NoConnectionTo(host) => write!(f, "нет связи с {host}"),
+        Phrase::VersionsNotWritable(error) => {
+            write!(f, "каталог версий закрыт для записи: {error}")
+        }
+        Phrase::VersionDoesNotStart(error) => {
+            write!(f, "новая версия не запустилась на этой системе: {error}")
+        }
         Phrase::UnknownFlag(flag) => {
             write!(
                 f,

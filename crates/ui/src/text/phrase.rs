@@ -220,6 +220,12 @@ pub enum Phrase<'a> {
         error: &'a dyn Display,
     },
     NotRevision(&'a dyn Display),
+    /// Нет связи с узлом.
+    NoConnectionTo(&'a dyn Display),
+    /// Каталог версий закрыт для записи; с причиной от системы.
+    VersionsNotWritable(&'a dyn Display),
+    /// Скачанная версия не запустилась; с её сообщением.
+    VersionDoesNotStart(&'a dyn Display),
     /// Ключ командной строки, которого редактор не знает.
     UnknownFlag(&'a dyn Display),
     TrashFailed {

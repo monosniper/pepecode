@@ -20,7 +20,7 @@ use std::{
 use rustix::{
     fs::{
         Access, OFlags, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr,
-        flistxattr_query, fsetxattr,
+        flistxattr_query, fsetxattr, statvfs,
     },
     io::Errno,
     process::{Pid, Signal, kill_process_group, test_kill_process},
@@ -103,6 +103,22 @@ fn process_id(id: u32) -> Option<Pid> {
 /// Жив ли процесс `id`. Чужой процесс, которому нельзя послать сигнал, тоже жив.
 pub fn is_process_alive(id: u32) -> bool {
     process_id(id).is_some_and(|id| test_kill_process(id) != Err(Errno::SRCH))
+}
+
+/// Программы всех процессов, о которых система разрешает узнать.
+pub fn running_programs() -> Vec<PathBuf> {
+    let processes = fs::read_dir("/proc").into_iter().flatten().flatten();
+
+    processes
+        .filter_map(|process| fs::read_link(process.path().join("exe")).ok())
+        .collect()
+}
+
+/// Сколько байт можно записать на диск, где лежит каталог `directory`.
+pub fn free_space(directory: &Path) -> io::Result<u64> {
+    let volume = statvfs(directory)?;
+
+    Ok(volume.f_bavail.saturating_mul(volume.f_frsize))
 }
 
 /// Можно ли запустить файл `path`.

@@ -22,7 +22,7 @@
 | `git` | авторы строк, ветки, просмотр изменений |
 | `ffmpeg`, `ffprobe` | кадр и сведения видео |
 | `tar`, `xz`, `bzip2`, `zstd`, `7z`, `unrar` | архивы tar, xz, bzip2, zstd, 7z, rar |
-| `curl` | проверка подключений, установка PHPantom |
+| `curl` | проверка подключений, установка PHPantom, обновление редактора |
 | `claude` | чаты Claude |
 | `node`, `npm` | сервер JavaScript и TypeScript |
 

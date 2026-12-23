@@ -86,6 +86,14 @@ pub fn is_process_alive(_: u32) -> bool {
     true
 }
 
+pub fn running_programs() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+pub fn free_space(_: &Path) -> io::Result<u64> {
+    Err(unsupported())
+}
+
 pub fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
