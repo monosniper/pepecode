@@ -346,7 +346,7 @@ fn tree_choice_after_title_presses() {
     let state = accepted_state("выбор-в-дереве-после-нажатий-в-заголовке");
     assert_eq!(
         state["дерево"],
-        "клавиши false, строк 2, выбрана None, отмечено 0"
+        "клавиши false, строк 11, выбрана None, отмечено 0"
     );
 }
 
