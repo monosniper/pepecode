@@ -31,6 +31,7 @@ mod kinds;
 mod language;
 mod late_results;
 mod lines;
+mod look;
 mod menus;
 mod nav;
 mod panics;
