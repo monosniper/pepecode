@@ -344,6 +344,7 @@ pub enum UiText {
     SplitEven,
     ClipboardStopped,
     ClipboardBusy,
+    LastPasteWaits,
     NotNow,
     EditInSettings,
     EditInFiles,

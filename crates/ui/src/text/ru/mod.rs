@@ -441,6 +441,7 @@ done
         UiText::NotNow => "это действие сейчас недоступно",
         UiText::ClipboardStopped => "чтение прервано",
         UiText::ClipboardBusy => "буфер обмена ждёт ответа на прошлую вставку",
+        UiText::LastPasteWaits => "прошлая вставка ещё ждёт ответа",
         UiText::EditInSettings => "правка не сделана: открыты настройки, Esc - вернуться к тексту",
         UiText::EditInFiles => "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту",
         UiText::EditWhileOpening => "правка не сделана: файл ещё открывается",

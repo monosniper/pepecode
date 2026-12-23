@@ -192,3 +192,17 @@
 +            return;
 +        }
 +        let wrap_action = open_text.is_wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
+
+# editing.11.36 вставка ждёт срока за зависшим чтением
+@ ../../lib/src/infra/clipboard.rs
+-                    Some(_) if is_read_stuck() => {
++                    Some(_) if is_read_stuck() && false => {
+
+# editing.11.37 вторая вставка подряд получает отказ, пока читается первая
+@ ../../lib/src/infra/clipboard.rs
+-        read_start.is_some_and(|start| start.elapsed() >= read_limit)
++        read_start.is_some_and(|start| start.elapsed() >= read_limit * 0)
+
+# editing.11.38 после зависшего чтения вставок больше нет
+@ ../../lib/src/infra/clipboard.rs
+-            set_read_start(None);
