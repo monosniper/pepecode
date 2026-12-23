@@ -353,7 +353,7 @@ Ctrl+Alt+Shift+Super+V | меню:
 W | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfowo bar foo\n    baz(1, 2);\n"
 Ctrl+W | вкладки:; курсоры:; меню:; текст:
 Alt+W | меню:
-Ctrl+Alt+W | вкладки:; курсоры:; меню:; текст:
+Ctrl+Alt+W | меню:; статус: панель не закрыта: она единственная
 Shift+W | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoWo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+W | вкладки:; курсоры:; меню:; текст:
 Alt+Shift+W | меню:
@@ -361,7 +361,7 @@ Ctrl+Alt+Shift+W | вкладки:; курсоры:; меню:; текст:
 Super+W | меню:
 Ctrl+Super+W | вкладки:; курсоры:; меню:; текст:
 Alt+Super+W | меню:
-Ctrl+Alt+Super+W | вкладки:; курсоры:; меню:; текст:
+Ctrl+Alt+Super+W | меню:; статус: панель не закрыта: она единственная
 Shift+Super+W | меню:
 Ctrl+Shift+Super+W | вкладки:; курсоры:; меню:; текст:
 Alt+Shift+Super+W | меню:
@@ -1441,7 +1441,7 @@ Ctrl+Alt+Shift+Super+BracketRight | меню:
 Backslash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo\\o bar foo\n    baz(1, 2);\n"
 Ctrl+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Backslash | меню:
-Ctrl+Alt+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | меню:; статус: объединять нечего: панель одна
 Shift+Backslash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo|o bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Shift+Backslash | меню:
@@ -1449,7 +1449,7 @@ Ctrl+Alt+Shift+Backslash | меню:; статус: разрезать нече�
 Super+Backslash | меню:
 Ctrl+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Super+Backslash | меню:
-Ctrl+Alt+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | меню:; статус: объединять нечего: панель одна
 Shift+Super+Backslash | меню:
 Ctrl+Shift+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Shift+Super+Backslash | меню:

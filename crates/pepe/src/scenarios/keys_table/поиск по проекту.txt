@@ -101,14 +101,14 @@ Ctrl+Alt+Shift+Super+V | чтение буфера:
 W | строка: Найти в проекте "foow" [false, false, false] замена в фокусе false
 Ctrl+W | вкладки:; курсоры:; текст:
 Alt+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+W | статус: панель не закрыта: она единственная
 Shift+W | строка: Найти в проекте "fooW" [false, false, false] замена в фокусе false
 Ctrl+Shift+W | вкладки:; курсоры:; текст:
 Alt+Shift+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
 Ctrl+Super+W | вкладки:; курсоры:; текст:
 Alt+Super+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+Super+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+Super+W | статус: панель не закрыта: она единственная
 Ctrl+Shift+Super+W | вкладки:; курсоры:; текст:
 Alt+Shift+Super+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; текст:
@@ -232,12 +232,12 @@ BracketRight | строка: Найти в проекте "foo]" [false, false, 
 Shift+BracketRight | строка: Найти в проекте "foo}" [false, false, false] замена в фокусе false
 Backslash | строка: Найти в проекте "foo\\" [false, false, false] замена в фокусе false
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Shift+Backslash | строка: Найти в проекте "foo|" [false, false, false] замена в фокусе false
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | строка: Найти в проекте "foo-" [false, false, false] замена в фокусе false

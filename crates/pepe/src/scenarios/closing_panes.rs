@@ -241,14 +241,14 @@ fn empty_part_of_the_tab_bar_opens_the_menu_of_the_shown_tab() {
         assert_eq!(menu_items(h)[..shown_items.len()], shown_items);
         choose(h, t(UiText::CloseItem));
         assert_eq!(h.tabs(), "!*a.txt|*c.txt|*d.txt");
-        // Второе нажатие закрывает меню. Оно открылось под указателем, поэтому нажатие - левее.
+        // Второе нажатие закрывает меню. Оно открылось под указателем, поэтому нажатие - выше.
         h.click_at(point, Button::Right);
         assert!(h.see::<OpenMenu>(&()).is_some());
-        let beside_menu = Point {
-            x: point.x - 10.0,
+        let above_menu = Point {
+            y: point.y - 6.0,
             ..point
         };
-        h.click_at(beside_menu, Button::Right);
+        h.click_at(above_menu, Button::Right);
         assert!(h.see::<OpenMenu>(&()).is_none());
         h.key(CLOSE_ALL_PANES);
         h.settle();

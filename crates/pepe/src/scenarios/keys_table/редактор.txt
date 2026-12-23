@@ -116,12 +116,12 @@ Ctrl+Super+V | чтение буфера:
 Ctrl+Alt+Super+V | чтение буфера:
 W | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo wbar foo\n    baz(1, 2);\n"
 Ctrl+W | вкладки:; курсоры:; текст:
-Ctrl+Alt+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+W | статус: панель не закрыта: она единственная
 Shift+W | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo Wbar foo\n    baz(1, 2);\n"
 Ctrl+Shift+W | вкладки:; курсоры:; текст:
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
 Ctrl+Super+W | вкладки:; курсоры:; текст:
-Ctrl+Alt+Super+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+Super+W | статус: панель не закрыта: она единственная
 Ctrl+Shift+Super+W | вкладки:; курсоры:; текст:
 Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; текст:
 X | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo xbar foo\n    baz(1, 2);\n"
@@ -398,12 +398,12 @@ BracketRight | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha 
 Shift+BracketRight | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo }bar foo\n    baz(1, 2);\n"
 Backslash | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo \\bar foo\n    baz(1, 2);\n"
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Shift+Backslash | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo |bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo -bar foo\n    baz(1, 2);\n"

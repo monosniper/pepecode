@@ -101,14 +101,14 @@ Ctrl+Alt+Shift+Super+V | чтение буфера:
 W | поиск в файле:; работа: Searching; строка: Найти "foow" [false, false, false] замена в фокусе false
 Ctrl+W | вкладки:; курсоры:; строка:; текст:
 Alt+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+W | вкладки:; курсоры:; строка:; текст:
+Ctrl+Alt+W | статус: панель не закрыта: она единственная
 Shift+W | поиск в файле:; работа: Searching; строка: Найти "fooW" [false, false, false] замена в фокусе false
 Ctrl+Shift+W | вкладки:; курсоры:; строка:; текст:
 Alt+Shift+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; строка:; текст:
 Ctrl+Super+W | вкладки:; курсоры:; строка:; текст:
 Alt+Super+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+Super+W | вкладки:; курсоры:; строка:; текст:
+Ctrl+Alt+Super+W | статус: панель не закрыта: она единственная
 Ctrl+Shift+Super+W | вкладки:; курсоры:; строка:; текст:
 Alt+Shift+Super+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; строка:; текст:
@@ -296,12 +296,12 @@ BracketRight | поиск в файле:; работа: Searching; строка:
 Shift+BracketRight | поиск в файле:; работа: Searching; строка: Найти "foo}" [false, false, false] замена в фокусе false
 Backslash | поиск в файле:; работа: Searching; строка: Найти "foo\\" [false, false, false] замена в фокусе false
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Shift+Backslash | поиск в файле:; работа: Searching; строка: Найти "foo|" [false, false, false] замена в фокусе false
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | поиск в файле:; работа: Searching; строка: Найти "foo-" [false, false, false] замена в фокусе false

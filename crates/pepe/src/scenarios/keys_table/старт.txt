@@ -18,6 +18,12 @@ Ctrl+Shift+R | статус: папка не открыта
 Ctrl+Alt+Shift+R | статус: папка не открыта
 Ctrl+Shift+Super+R | статус: папка не открыта
 Ctrl+Alt+Shift+Super+R | статус: папка не открыта
+Ctrl+Alt+W | статус: закрывать нечего: вкладок нет
+Ctrl+Shift+W | статус: закрывать нечего: вкладок нет
+Ctrl+Alt+Shift+W | статус: закрывать нечего: вкладок нет
+Ctrl+Alt+Super+W | статус: закрывать нечего: вкладок нет
+Ctrl+Shift+Super+W | статус: закрывать нечего: вкладок нет
+Ctrl+Alt+Shift+Super+W | статус: закрывать нечего: вкладок нет
 Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
@@ -46,3 +52,5 @@ Ctrl+Super+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
 Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
+Ctrl+Alt+Super+Backslash | статус: объединять нечего: панель одна
