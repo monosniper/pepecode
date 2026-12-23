@@ -1,2 +1,2 @@
 # Списки: запись на строку, параллельные добавления складываются.
-crates/pepe/src/list.rs merge=union
+crates/pepe/src/registry.rs merge=union
