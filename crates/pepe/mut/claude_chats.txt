@@ -119,3 +119,13 @@
 @ system/chat_processes.rs
 -    let result = ensure_private_dir(home).and_then(|()| match util::create_private(&transcript) {
 +    let result = ensure_private_dir(home).and_then(|()| match fs::File::create_new(&transcript) {
+
+# claude_chats.90.01 программа берётся по относительному пути
+@ ../../lib/src/infra/process.rs
+-            .filter(|path| path.is_absolute() && crate::platform::is_executable(path)),
++            .filter(|path| crate::platform::is_executable(path)),
+
+# claude_chats.90.02 неисполняемый файл принят за программу
+@ ../../lib/src/infra/process.rs
+-            .filter(|path| path.is_absolute() && crate::platform::is_executable(path)),
++            .filter(|path| path.is_absolute() && path.is_file()),

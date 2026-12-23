@@ -12,13 +12,12 @@ use std::{
         mpsc::{self, RecvTimeoutError},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pepe_core::{FileEncoding, Query};
 
 use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE};
-use crate::infra::process::LOCAL_TIMEOUT;
 use crate::search::files::project_files;
 use crate::vcs::git;
 
@@ -114,8 +113,8 @@ pub(super) fn search_files(
 /// Имя из проекта, похожее на искомое `text`, в котором, видимо, опечатка. Перебираются слова
 /// отслеживаемых файлов, начинающиеся с тех же двух букв, не больше `MAX_WORDS` разных; подходит
 /// ближайшее, если от искомого его отделяет не больше одной правки на четыре символа. Искомое из
-/// нескольких слов подсказки не получает. Когда поиск устаревает (`is_stale`), `git grep`
-/// убивается.
+/// нескольких слов подсказки не получает. Когда поиск устаревает (`is_stale`) или проходит
+/// `SUGGESTION_TIMEOUT`, `git grep` убивается, а подсказки нет.
 pub fn suggest_name(
     root: &Path,
     text: &str,
@@ -129,12 +128,14 @@ pub fn suggest_name(
     let first_letters: String = text.chars().take(2).collect();
     let pattern = format!("\\b{first_letters}[[:alnum:]_]*");
     let arguments = ["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern];
-    let mut command = git::command(root, &arguments, LOCAL_TIMEOUT).ok()?;
+    let (mut command, limit) = git::command(root, &arguments, SUGGESTION_TIMEOUT).ok()?;
+    let started = Instant::now();
+    let is_over = || is_stale() || started.elapsed() > limit;
     let max_distance = (length / 4).max(1);
     let mut words = HashSet::new();
-    read_while_fresh(&mut command, is_stale, |output| {
+    read_while_fresh(&mut command, &is_over, |output| {
         for (word, _) in crate::infra::util::lines(BufReader::new(output), MAX_GREP_LINE) {
-            if is_stale() || words.len() >= MAX_WORDS {
+            if is_over() || words.len() >= MAX_WORDS {
                 break;
             }
             let Ok(word) = String::from_utf8(word) else {
@@ -145,6 +146,9 @@ pub fn suggest_name(
             }
         }
     })?;
+    if is_over() {
+        return None;
+    }
     let lowercase_text = crate::search::fuzzy::lower(text);
 
     words
@@ -164,6 +168,9 @@ pub fn suggest_name(
         .min_by(|a, b| (a.0, a.1.len(), &a.1).cmp(&(b.0, b.1.len(), &b.1)))
         .map(|(_, word)| word)
 }
+
+/// Сколько ждать подсказку об опечатке вместе с чтением настроек git.
+const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Сколько разных слов читается для подсказки об опечатке.
 const MAX_WORDS: usize = 100_000;
@@ -309,7 +316,6 @@ pub fn search_file(
 mod tests {
     use super::*;
     use std::fs;
-    use std::time::Instant;
 
     fn literal_query(text: &str) -> Query {
         Query::new(text, pepe_core::SearchFlags::default()).unwrap()
@@ -368,6 +374,34 @@ mod tests {
         );
         assert!(read.is_empty());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stale_or_late_suggestion_does_not_come() {
+        let name = "search::project_search::scan::tests::stale_or_late_suggestion_does_not_come";
+        let programs = crate::infra::util::TempDir::new("suggest-programs");
+        // Поиск находит слово сразу, но не кончается, пока на месте файл `slow`.
+        let slow_mark = programs.join("slow");
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *grep*) echo needle; [ ! -e {} ] || sleep 60;; esac\n",
+            slow_mark.display()
+        );
+        fs::write(programs.join("git"), script).unwrap();
+        crate::platform::set_mode(&programs.join("git"), 0o755).unwrap();
+        fs::write(&slow_mark, "").unwrap();
+        let prefix = format!("PATH={0}:$PATH SLOW={0}/slow", programs.display());
+        if !crate::infra::util::is_rerun(&prefix, name) {
+            return;
+        }
+        let suggest = |is_stale| suggest_name(&programs, "neddle", &move || is_stale);
+        for (is_stale, time) in [(true, Duration::ZERO), (false, SUGGESTION_TIMEOUT)] {
+            let started = Instant::now();
+            assert_eq!(suggest(is_stale), None);
+            assert!(started.elapsed() >= time);
+            assert!(started.elapsed() < time + Duration::from_secs(20));
+        }
+        fs::remove_file(std::env::var_os("SLOW").unwrap()).unwrap();
+        assert_eq!(suggest(false), Some("needle".into()));
     }
 
     #[test]

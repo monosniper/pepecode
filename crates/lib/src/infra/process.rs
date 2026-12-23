@@ -225,7 +225,12 @@ fn launch(
         }
         .to_string());
     }
-    let status = status.ok_or_else(|| Phrase::NoAnswerIn(&timeout.as_secs_f64()).to_string())?;
+    // Срок бывает остатком от целого числа секунд: доли при нём - шум.
+    let shown_timeout = match timeout.as_secs_f64() {
+        seconds if seconds > 1.0 => seconds.ceil(),
+        seconds => seconds,
+    };
+    let status = status.ok_or_else(|| Phrase::NoAnswerIn(&shown_timeout).to_string())?;
 
     Ok((status, output, error_output))
 }
@@ -319,14 +324,14 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
 }
 
 /// Разбирает команду из настроек: слова разделены пробелами, `~/` в начале слова означает домашний
-/// каталог `home`. Программу ищет, как `tool`, и подставляет её полный путь; если её нет,
-/// возвращает ошибку.
+/// каталог `home`. Программу ищет, как `tool`, и подставляет её полный путь; если её нет или путь к
+/// ней относительный, возвращает ошибку: каталог проекта не должен подставлять свои программы.
 pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
     let mut words = text.split_whitespace();
     let program = words.next().ok_or(t(UiText::EmptyCommand))?;
     let program_path = match program.contains('/') {
         true => Some(PathBuf::from(expand_home(program, home)))
-            .filter(|path| path.is_relative() || path.is_file()),
+            .filter(|path| path.is_absolute() && crate::platform::is_executable(path)),
         false => tool(program, home),
     };
     let program_path = program_path.ok_or_else(|| Phrase::NoProgram(&program).to_string())?;
@@ -370,6 +375,25 @@ mod tests {
             "нет программы no-such-program-x"
         );
         assert!(words("~/.cargo/bin/missing").is_err());
+        crate::platform::set_mode(&server_path, 0o644).unwrap();
+        assert!(words("~/.cargo/bin/own-server").is_err(), "не исполняемый");
+    }
+
+    #[test]
+    fn relative_program_path_is_refused() {
+        let home = crate::infra::util::TempDir::new("command-relative");
+        fs::create_dir(home.join("bin")).unwrap();
+        let program = home.join("bin/claude");
+        fs::write(&program, "").unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
+        assert!(command("~/bin/claude", &home).is_ok());
+        let up = "../".repeat(env::current_dir().unwrap().components().count());
+        let relative = format!("{up}{}", program.strip_prefix("/").unwrap().display());
+        assert!(crate::platform::is_executable(Path::new(&relative)));
+        for text in ["./bin/claude", "bin/claude", &relative] {
+            let error = Phrase::NoProgram(&text).to_string();
+            assert_eq!(command(text, &home), Err(error));
+        }
     }
 
     #[test]

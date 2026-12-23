@@ -306,3 +306,13 @@
 @ search/grep.rs
 -        (grep.is_truncated, grep.is_incomplete) = (matches.is_truncated, matches.is_incomplete);
 +        (grep.is_truncated, grep.is_incomplete) = (matches.is_truncated, false);
+
+# search.14.61 подсказка ищется без срока
+@ ../../lib/src/search/project_search/scan.rs
+-    let is_over = || is_stale() || started.elapsed() > limit;
++    let is_over = || is_stale() || started.elapsed() > limit * 1000;
+
+# search.14.62 прерванная подсказка показана
+@ ../../lib/src/search/project_search/scan.rs
+-    if is_over() {
++    if is_over() && false {

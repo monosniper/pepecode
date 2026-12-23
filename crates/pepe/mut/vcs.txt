@@ -248,3 +248,12 @@
 @ vcs/branches.rs
 -        if !kept_worktrees.is_empty() {
 +        if kept_worktrees.is_empty() && !label.is_empty() && false {
+
+# vcs.18.46 срок команды git не убывает за чтение настроек
+@ ../../lib/src/vcs/git.rs
+-    limit.saturating_sub(elapsed)
++    limit.saturating_sub(elapsed * 0)
+
+# vcs.18.47 в отказе по сроку - доли секунды
+@ ../../lib/src/infra/process.rs
+-        seconds if seconds > 1.0 => seconds.ceil(),

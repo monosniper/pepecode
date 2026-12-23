@@ -3,7 +3,12 @@
 //! ссылок на merge request и pull request. Команды запускаются из фоновых потоков.
 
 use std::{
-    collections::HashMap, ffi::OsString, path::Path, process::Command, sync::Arc, time::Duration,
+    collections::HashMap,
+    ffi::OsString,
+    path::Path,
+    process::Command,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use super::config_overrides;
@@ -15,12 +20,14 @@ pub use pepe_ui::blame::{Blame, Blames, date};
 const LIST_SETTINGS: [&str; 4] = ["config", "--list", "--show-scope", "-z"];
 
 /// Дополняет `arguments` служебного вызова в каталоге `directory` так, чтобы программы из настроек
-/// репозитория не запускались (`config_overrides`).
+/// репозитория не запускались (`config_overrides`). Возвращает их и то, что осталось от срока
+/// `limit` после чтения настроек.
 fn guarded_arguments(
     directory: &Path,
     arguments: &[&str],
     limit: Duration,
-) -> Result<Vec<OsString>, String> {
+) -> Result<(Vec<OsString>, Duration), String> {
+    let started = Instant::now();
     let config_list = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
     let mut all_arguments = config_overrides::arguments(&config_list)?;
     let name_index = command_index(arguments);
@@ -31,7 +38,12 @@ fn guarded_arguments(
         all_arguments.extend(arguments[name_index + 1..].iter().map(OsString::from));
     }
 
-    Ok(all_arguments)
+    Ok((all_arguments, time_left(limit, started.elapsed())))
+}
+
+/// Сколько осталось от срока `limit`, когда прошло `elapsed`.
+fn time_left(limit: Duration, elapsed: Duration) -> Duration {
+    limit.saturating_sub(elapsed)
 }
 
 /// Номер аргумента с именем команды git: перед ним стоят общие ключи.
@@ -54,14 +66,15 @@ pub fn launch(
     arguments: &[&str],
     limit: Duration,
 ) -> Result<ProcessOutput, String> {
-    let arguments = guarded_arguments(directory, arguments, limit)?;
+    let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
 
     process::run("git", &arguments, Some(directory), None, limit)
 }
 
 /// Текстовый вывод служебной команды git `arguments` в каталоге `directory` со сроком `limit`.
 pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let output = guarded_arguments(directory, arguments, limit).and_then(|guarded_arguments| {
+    let guarded_arguments = guarded_arguments(directory, arguments, limit);
+    let output = guarded_arguments.and_then(|(guarded_arguments, limit)| {
         process::call("git", &guarded_arguments, Some(directory), None, limit)
     });
     let name = arguments.get(command_index(arguments)).unwrap_or(&"");
@@ -71,20 +84,24 @@ pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Stri
 
 /// То же, что `run`, но вывод возвращается байтами.
 pub fn output(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
-    let arguments = guarded_arguments(directory, arguments, limit)?;
+    let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
 
     process::output("git", &arguments, Some(directory), limit)
 }
 
-/// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления.
-pub fn command(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Command, String> {
+/// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и
+/// остаток срока `limit` для неё.
+pub fn command(
+    directory: &Path,
+    arguments: &[&str],
+    limit: Duration,
+) -> Result<(Command, Duration), String> {
+    let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
     let mut command = Command::new("git");
-    command
-        .args(guarded_arguments(directory, arguments, limit)?)
-        .current_dir(directory);
+    command.args(arguments).current_dir(directory);
     process::never_ask(&mut command);
 
-    Ok(command)
+    Ok((command, limit))
 }
 
 /// Запускает команду git, о которой попросил пользователь, например переключение ветки. Хуки,
@@ -595,6 +612,13 @@ mod tests {
         std::fs::copy(&program, &hook).unwrap();
         switch(process::LOCAL_TIMEOUT).unwrap();
         assert!(hostile.has_program_run());
+    }
+
+    #[test]
+    fn time_spent_on_the_settings_is_taken_from_the_limit() {
+        let seconds = Duration::from_secs;
+        assert_eq!(time_left(seconds(10), seconds(3)), seconds(7));
+        assert_eq!(time_left(seconds(10), seconds(11)), Duration::ZERO);
     }
 
     #[test]
