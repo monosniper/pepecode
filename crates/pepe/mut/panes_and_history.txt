@@ -376,3 +376,9 @@
 @ panes/view.rs
 -        (at.x - nearest_x).hypot(at.y - nearest_y)
 +        0.0 * (at.x - nearest_x).hypot(at.y - nearest_y)
+
+# panes_and_history.13.18 предпросмотр - во всю высоту редактора
+@ texts/places.rs
+-        Rect::new(rect.x - half_gap, pane.y, width, pane.height).into()
++        let editor = views.place(&EDITOR).map(|(_, place)| place.rect).unwrap_or(pane);
++        Rect::new(rect.x - half_gap, editor.y, width, editor.height).into()

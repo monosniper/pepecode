@@ -112,13 +112,13 @@ impl ViewType for SplitLayout {
     type Value = PanePlaces;
 }
 
-/// Ширина панели, в которой показан файл `path`.
-pub fn pane_width(path: &PathBuf, views: &mut TrackingReader) -> Option<usize> {
+/// Место панели, в которой показан файл `path`: вместе с полосой вкладок и предпросмотром.
+pub fn pane_rect(path: &PathBuf, views: &mut TrackingReader) -> Option<PixelRect> {
     let pane = views.read::<ShownFiles>(&())?.pane_of(path)?;
     let places = views.read::<SplitLayout>(&())?;
     let (_, rect) = places.panes.iter().find(|(id, _)| *id == pane)?;
 
-    Some(rect.width)
+    Some(*rect)
 }
 
 /// Панель, которая ближе всех к точке окна.

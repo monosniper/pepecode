@@ -19,7 +19,7 @@ use crate::{
             Area, AreaId, AreaKey, AreaKind, AreaView, EDITOR, KeyHandling, Place, PlaceView, Rect,
         },
     },
-    panes::view::{PaneRects, text_area},
+    panes::view::{PaneRects, pane_rect, text_area},
     preview::view::PreviewPane,
 };
 
@@ -44,7 +44,7 @@ impl ComputeView<Place> for ViewerPlace {
 pub(super) struct PreviewPlace;
 
 impl ComputeView<Place> for PreviewPlace {
-    /// Место предпросмотра вместе с его границей: по высоте - от заголовка окна до строки статуса,
+    /// Место предпросмотра вместе с его границей: по высоте - вся панель редактора,
     /// у Markdown слева добавлена половина зазора между панелями. Пока предпросмотр показывает
     /// другой файл, место пустое.
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
@@ -52,17 +52,17 @@ impl ComputeView<Place> for PreviewPlace {
         let place = (views.read::<PaneRects>(&()))
             .and_then(|pane_rects| pane_rects.preview)
             .filter(|_| preview_pane.is_some_and(|preview_pane| preview_pane.path == *path));
-        let (Some((area, gap)), Some((_, editor))) = (place, views.place(&EDITOR)) else {
+        let (Some((area, gap)), Some(pane)) = (place, pane_rect(path, views)) else {
             return PlaceView::default();
         };
-        let (rect, editor) = (Rect::from(area), editor.rect);
+        let (rect, pane) = (Rect::from(area), Rect::from(pane));
         let half_gap = match gap {
             0 => f64::from(SPACE * views.style().scale.ui) / 2.0,
             _ => 0.0,
         };
         let width = rect.width + half_gap;
 
-        Rect::new(rect.x - half_gap, editor.y, width, editor.height).into()
+        Rect::new(rect.x - half_gap, pane.y, width, pane.height).into()
     }
 }
 

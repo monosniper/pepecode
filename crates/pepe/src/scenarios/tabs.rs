@@ -1090,3 +1090,47 @@ fn many_splits_keep_the_window_whole() {
         h.check();
     });
 }
+
+/// Предпросмотр и картинка стоят внутри своей панели, в какой бы из них их ни показали.
+#[test]
+fn preview_and_picture_stay_inside_their_pane() {
+    let files = [FILES, &[("d.md", "# Заголовок\n"), ("e.csv", "а;б\n1;2\n")]].concat();
+    in_both_orders(&files, |h| {
+        std::fs::write(h.path("p.png"), super::viewers::PNG).unwrap();
+        h.resize(1200.0, 700.0);
+        let pane_place = |h: &Harness, index: usize| {
+            Rect::from(h.see::<SplitLayout>(&()).unwrap().panes[index].1)
+        };
+        let is_inside = |inner: Rect, outer: Rect| {
+            inner.x >= outer.x
+                && inner.y >= outer.y
+                && inner.x + inner.width <= outer.x + outer.width
+                && inner.y + inner.height <= outer.y + outer.height
+        };
+        for name in ["d.md", "e.csv", "p.png"] {
+            open_files(h, &["a.txt", name]);
+            h.key("Ctrl+Shift+Backslash");
+            h.settle();
+            assert_eq!(h.tabs(), format!("*a.txt|!*{name}"));
+            let area = match name {
+                "p.png" => AreaKey::new(ComponentId::Viewers, AreaId::Viewer(h.path(name))),
+                _ => crate::preview::view::preview_area(h.path(name)),
+            };
+            let place = area_place(h, &area);
+            let pane = pane_place(h, 1);
+            assert!(!place.is_empty(), "{name}");
+            assert!(is_inside(place, pane), "{name}: {place:?} {pane:?}");
+            // Верхняя панель остаётся доступна по всей ширине.
+            let above = pane_place(h, 0);
+            let point = Point {
+                x: above.x + above.width - 60.0,
+                y: above.y + above.height / 2.0,
+            };
+            h.click_at(point, Button::Left);
+            assert_eq!(h.focus(), h.text_area("a.txt"), "{name}");
+            h.close("a.txt");
+            h.close(name);
+            h.settle();
+        }
+    });
+}
