@@ -20,7 +20,6 @@ use pepe_lib::{
     config::settings,
     infra::{log, panics},
     lang::grammars,
-    platform,
     session::projects,
     updates::app_version::AppVersion,
     viewers::picture,
@@ -31,21 +30,22 @@ use pepe_ui::text::{UiText, t};
 /// заглушка.
 fn fonts() -> StartupTask {
     Box::new(|_| -> ApplyFn {
-        let font_database = platform::system_fonts();
+        let font_database = pepe_lib::platform::system_fonts();
 
         Box::new(move |exec| exec.system_fonts(&font_database))
     })
 }
 
-/// Читает значок приложения из установленной темы значков. Если его нет, заголовок остаётся без
-/// значка.
+/// Значок приложения для заголовка окна и стартового экрана.
 fn favicon() -> StartupTask {
     Box::new(|scale| -> ApplyFn {
         // Берём картинку крупнее нужного: при уменьшении соседние точки усредняются, и край выходит
         // чётким.
-        let size = if scale > 1.5 { 512 } else { 256 };
-        let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
-        let picture = platform::data_home().and_then(|data| picture::open(&data.join(path)).ok());
+        let bytes: &[u8] = match scale > 1.5 {
+            true => include_bytes!("../../../assets/icons/pepe-512.png"),
+            false => include_bytes!("../../../assets/icons/pepe-256.png"),
+        };
+        let picture = picture::png(bytes).ok();
 
         Box::new(move |exec| {
             if let Some(picture) = picture {

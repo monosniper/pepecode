@@ -26,18 +26,33 @@
 | `claude` | чаты Claude |
 | `node`, `npm` | сервер JavaScript и TypeScript |
 
-Языковые серверы: PHP - `phpantom_lsp`, JavaScript и TypeScript - `typescript-language-server`, Rust - `rust-analyzer`. Грамматики подсветки ставит `tools/grammars.py`.
+Языковые серверы: PHP - `phpantom_lsp`, JavaScript и TypeScript - `typescript-language-server`, Rust - `rust-analyzer`. Грамматики подсветки лежат рядом с программой, а для сборки из исходников их ставит `tools/grammars.py`.
 
 ## Сборка и установка
+
+Последний выпуск для Linux x86_64 (glibc 2.35 и новее, это Ubuntu 22.04 и новее), нужны `curl` и `tar`:
+
+```
+curl -fsSL https://raw.githubusercontent.com/monosniper/pepecode/main/install.sh | sh
+```
+
+Каждая версия лежит целиком в `~/.local/share/pepe/versions/<номер>`, команда `~/.local/bin/pepe` - ссылка на неё. Вернуться на прежнюю версию, даже если новая не запускается:
+
+```
+ln -sfn ~/.local/share/pepe/versions/<номер>/pepe ~/.local/bin/pepe
+```
+
+Первая установка держится на HTTPS и контрольной сумме.
+
+### Из исходников
 
 Нужны Rust, компилятор C и `python3` (для грамматик). Версия Rust закреплена в `rust-toolchain.toml`: `rustup` ставит её сам при первой сборке.
 
 ```
-cargo build --release -p pepe
-./install.sh
+./install.sh --source
 ```
 
-`install.sh` собирает редактор и грамматики подсветки (`tools/grammars.py`, в `~/.local/share/pepe/grammars`), ставит команду `pepe` в `~/.local/bin` и ярлык в меню приложений. Грамматики отдельно: `tools/grammars.py`.
+`install.sh --source` собирает редактор и грамматики подсветки (`tools/grammars.py`, в `~/.local/share/pepe/grammars`), ставит команду `pepe-dev` в `~/.local/bin` и ярлык в меню приложений; выпущенная версия, команда `pepe`, остаётся как была. Грамматики отдельно: `tools/grammars.py`.
 
 `pepe [путь]` открывает файл или папку, `pepe --version` печатает версию и коммит сборки, `pepe --help` - справку. Что изменилось в версиях - `CHANGELOG.md`.
 
