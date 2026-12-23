@@ -481,15 +481,17 @@ mod tests {
 
     #[test]
     fn arrows_follow_the_direction_of_the_line() {
-        let text = format!("אבג דה\nab אב\n{}", "א".repeat(MAX_LEN + 1));
+        let (endless, longest) = ("א".repeat(MAX_LEN + 1), "א".repeat(MAX_LEN));
+        let text = format!("אבג דה\nab אב\n{endless}\n{longest}");
         let mut editor = Editor::new(buffer("direction", &text));
-        let directions = (0..3).map(|line| editor.line_direction(line));
+        let directions = (0..4).map(|line| editor.line_direction(line));
         assert_eq!(
             directions.collect::<Vec<_>>(),
             [
                 Some(Direction::RightToLeft),
                 Some(Direction::LeftToRight),
-                None
+                None,
+                Some(Direction::RightToLeft)
             ]
         );
         assert_eq!(move_caret(&mut editor, Motion::Left), (0, 1));

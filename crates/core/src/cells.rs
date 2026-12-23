@@ -371,6 +371,15 @@ mod tests {
         assert!(texts.eq(whole.iter().map(|grapheme| grapheme.text)));
     }
 
+    /// На стыке простых букв куски остаются как были, без копий.
+    #[test]
+    fn chunks_of_plain_letters_pass_untouched() {
+        let chunks = ["let x", " = 1; // раз", "два"];
+        let pieces: Vec<Cow<str>> = whole_graphemes(chunks.into_iter()).collect();
+        assert_eq!(pieces, chunks);
+        assert!(pieces.iter().all(|piece| matches!(piece, Cow::Borrowed(_))));
+    }
+
     #[test]
     fn endless_grapheme_is_not_collected_whole() {
         let marks = "\u{301}".repeat(MAX_JOINED_SIZE);

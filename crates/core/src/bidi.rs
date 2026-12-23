@@ -178,8 +178,13 @@ mod tests {
         assert_eq!(of("  1. שלום abc"), Direction::RightToLeft);
         assert_eq!(of("(مرحبا) abc"), Direction::RightToLeft);
         assert_eq!(of("123 !"), Direction::LeftToRight);
-        // Изолированный кусок направления строки не меняет.
+        // Изолированный кусок направления строки не меняет, а буква за ним - задаёт.
         assert_eq!(of("\u{2067}שלום\u{2069} abc"), Direction::LeftToRight);
+        assert_eq!(of("\u{2066}abc\u{2069} שלום"), Direction::RightToLeft);
+        assert_eq!(
+            of("\u{2067}\u{2066}a\u{2069}ש\u{2069} שלום"),
+            Direction::RightToLeft
+        );
     }
 
     #[test]
