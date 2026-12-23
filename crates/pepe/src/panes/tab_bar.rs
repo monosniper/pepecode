@@ -43,7 +43,7 @@ impl Panes {
             let reveals = reveals_shown || !is_active || (tab_bar.has_arrows() && is_rearranged);
             let first_row = tab_bar.scrolled_top(
                 if is_active { row_shift } else { 0 },
-                Some(shown_row).filter(|_| reveals),
+                reveals.then_some(shown_row),
             );
             if first_row != pane.first_visible_row {
                 first_rows.push((id, first_row));
