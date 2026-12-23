@@ -403,7 +403,9 @@ impl Popup {
     /// Лежит ли точка над списком файлов окошка.
     fn is_over_files(area: &AreaId, at: Point, views: &ViewReader) -> bool {
         let (style, fonts) = (views.style(), views.fonts());
-        let files_rect = views.read::<Dialog>(area).and_then(|view| {
+        let dialog = views.read::<Dialog>(area);
+        let with_files = dialog.filter(|view| !view.files.is_empty());
+        let files_rect = with_files.and_then(|view| {
             let layout = view.layout((style, fonts), window(views));
 
             view.with(|dialog| {
