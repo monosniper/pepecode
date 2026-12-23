@@ -525,6 +525,16 @@ mod tests {
         let mut field = Field::new("abc שלום".into());
         key(&mut field, "Left");
         assert_eq!(field.caret, 7, "строка слева направо");
+        for (shortcut, caret) in [
+            ("Ctrl+Left", 4),
+            ("Right", 5),
+            ("Ctrl+Right", 8),
+            ("Home", 0),
+            ("Ctrl+Right", 3),
+        ] {
+            key(&mut field, shortcut);
+            assert_eq!(field.caret, caret, "{shortcut}");
+        }
     }
 
     #[test]
