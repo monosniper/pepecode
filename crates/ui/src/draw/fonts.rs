@@ -76,7 +76,10 @@ impl Line {
             return vec![(edge(from), edge(to))];
         };
         let to = to.min(order.boxes.len());
-        let mut boxes = order.boxes[from.min(to)..to].to_vec();
+        if from >= to {
+            return vec![(edge(from), edge(from))];
+        }
+        let mut boxes = order.boxes[from..to].to_vec();
         boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut ranges: Vec<(f32, f32)> = Vec::new();
         for (left, right) in boxes {
@@ -468,6 +471,121 @@ mod tests {
                 assert_eq!(cells, [0.0, 1.0, tab_end, tab_end + 1.0], "{text:?}");
             }
         }
+    }
+
+    /// Края в ячейках.
+    fn in_cells(fonts: &Fonts, edges: &[f32]) -> Vec<f32> {
+        let cell = fonts.cell(Scale::DEFAULT);
+
+        edges.iter().map(|edge| (edge / cell).round()).collect()
+    }
+
+    #[test]
+    fn right_to_left_line_places_carets_and_letters_by_reading_order() {
+        let fonts = Fonts::new();
+        let line = fonts.lay(Face::Code, "ab אבג", Scale::DEFAULT);
+        assert!(line.is_reordered());
+        assert_eq!(
+            in_cells(&fonts, line.stops()),
+            [0.0, 1.0, 2.0, 6.0, 5.0, 4.0, 6.0]
+        );
+        let ranges = |from, to| -> Vec<Vec<f32>> {
+            let ranges = line.char_ranges(from, to).into_iter();
+
+            ranges
+                .map(|(left, right)| in_cells(&fonts, &[left, right]))
+                .collect()
+        };
+        assert_eq!(ranges(0, 4), [[0.0, 3.0], [5.0, 6.0]]);
+        assert_eq!(ranges(0, 99), [[0.0, 6.0]]);
+        assert_eq!(ranges(5, 5), [[4.0, 4.0]], "у пустого отрезка есть место");
+        // Место символа не зависит от направления.
+        let glyph_cells: Vec<f32> = line.laid.glyphs.iter().map(|glyph| glyph.x).collect();
+        assert!(glyph_cells[3] > glyph_cells[4] && glyph_cells[4] > glyph_cells[5]);
+        // Тот же текст в порядке символов.
+        let plain = fonts.lay_code("ab אבג", (TAB_WIDTH, None), Scale::DEFAULT);
+        assert!(!plain.is_reordered() && plain != line);
+        assert_eq!(
+            in_cells(&fonts, plain.stops()),
+            [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        );
+    }
+
+    #[test]
+    fn point_finds_the_caret_and_the_letter_in_a_reordered_line() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        let mixed = fonts.lay(Face::Code, "ab אבג", Scale::DEFAULT);
+        let carets = [-1.0, 0.4, 0.6, 3.4, 3.6, 5.4, 5.6, 9.0].map(|x| mixed.caret_at(x * cell));
+        assert_eq!(carets, [0, 0, 1, 6, 5, 4, 3, 6]);
+        let letters = [-1.0, 0.5, 3.5, 5.5, 9.0].map(|x| mixed.char_at(x * cell));
+        assert_eq!(letters, [0, 0, 5, 3, 3]);
+        // Строку справа налево начинает правый край.
+        let reversed = fonts.lay(Face::Code, "אב", Scale::DEFAULT);
+        let carets = [-1.0, 0.4, 0.6, 1.6, 9.0].map(|x| reversed.caret_at(x * cell));
+        assert_eq!(carets, [2, 2, 1, 0, 0]);
+        // Буква со знаком - одно место.
+        let marked = fonts.lay(Face::Code, "שׁל", Scale::DEFAULT);
+        let carets = [0.4, 0.6, 1.4, 1.6].map(|x| marked.caret_at(x * cell));
+        assert_eq!(carets, [3, 2, 2, 0]);
+    }
+
+    #[test]
+    fn gap_opens_on_the_reading_side_of_its_letter() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        let open = |text: &str, column: usize| {
+            let mut line = Line::clone(&fonts.lay(Face::Code, text, Scale::DEFAULT));
+            line.open_gap(column, 2.0 * cell);
+            let gap = line.gap_left(column, 2.0 * cell);
+
+            (in_cells(&fonts, line.stops()), (gap / cell).round(), line)
+        };
+        let (stops, gap, line) = open("abc", 1);
+        assert_eq!((stops, gap), (vec![0.0, 3.0, 4.0, 5.0], 1.0));
+        assert_eq!((line.width() / cell).round(), 5.0);
+        let (stops, gap, line) = open("אבג", 1);
+        assert_eq!((stops, gap), (vec![5.0, 2.0, 1.0, 0.0], 2.0));
+        assert_eq!((line.width() / cell).round(), 5.0);
+        // В конце строки справа налево место раздвигается слева от неё.
+        let (stops, gap, _) = open("אב", 2);
+        assert_eq!((stops, gap), (vec![4.0, 3.0, 0.0], 0.0));
+        // Глифы едут со своими буквами.
+        let (_, _, line) = open("אבג", 1);
+        let old_line = fonts.lay(Face::Code, "אבג", Scale::DEFAULT);
+        let shifts = (line.laid.glyphs.iter())
+            .zip(&old_line.laid.glyphs)
+            .map(|(glyph, old_glyph)| ((glyph.x - old_glyph.x) / cell).round());
+        assert_eq!(shifts.collect::<Vec<_>>(), [2.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn brackets_are_mirrored_inside_right_to_left_text() {
+        let fonts = Fonts::new();
+        let glyph = |line: &Line, index: usize| line.laid.glyphs[index].glyph_id;
+        let brackets = fonts.lay(Face::Code, "()", Scale::DEFAULT);
+        let reversed = fonts.lay(Face::Code, "א(ב)", Scale::DEFAULT);
+        assert_eq!(glyph(&reversed, 1), glyph(&brackets, 1));
+        assert_eq!(glyph(&reversed, 3), glyph(&brackets, 0));
+        let mixed = fonts.lay(Face::Code, "a(b) א", Scale::DEFAULT);
+        assert_eq!(
+            glyph(&mixed, 1),
+            glyph(&brackets, 0),
+            "слева направо - как есть"
+        );
+    }
+
+    #[test]
+    fn interface_label_has_carets_at_the_reading_edges() {
+        let fonts = Fonts::new();
+        let line = fonts.lay(Face::Body, "אבג", Scale::DEFAULT);
+        let stops = line.stops();
+        assert_eq!((stops[0], stops[3]), (line.width(), 0.0));
+        assert!(stops.is_sorted_by(|a, b| a > b), "{stops:?}");
+        let mixed = fonts.lay(Face::Body, "ab אב", Scale::DEFAULT);
+        assert_eq!(mixed.stops()[3], mixed.width());
+        assert_eq!(mixed.stops()[5], mixed.width());
+        assert!(mixed.stops()[4] < mixed.width());
     }
 
     #[test]

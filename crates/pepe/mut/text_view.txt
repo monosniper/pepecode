@@ -7,8 +7,10 @@
 
 # text_view.3a.02 кэш строк не различает масштаб
 @ ../../ui/src/draw/fonts.rs
--        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
-+        let style = (face, tab_width, 0, 0);
+-            scale.ui.to_bits(),
+-            scale.code.to_bits(),
++            0,
++            0,
 
 # text_view.3a.03 обрезка области не действует
 @ ../../ui/src/draw/placed.rs
@@ -120,8 +122,8 @@
 
 # text_view.3a.26 щелчок по подсказке в коде - символ до неё
 @ texts/grid.rs
--            (left..right).contains(&x).then_some(inlay.at.column)
-+            (left..right).contains(&x).then_some(inlay.at.column.saturating_sub(1))
+-            (left..left + width).contains(&x).then_some(inlay.at.column)
++            (left..left + width).contains(&x).then_some(inlay.at.column.saturating_sub(1))
 
 # text_view.3a.27 размер кода не входит в вид
 @ config/mod.rs
@@ -169,10 +171,12 @@
 
 # text_view.3a.35 таб в строке кода рисуется шириной по умолчанию
 @ ../../ui/src/draw/fonts.rs
--        self.lay_with_tabs((Face::Code, tab_width), text, scale)
-+        self.lay_with_tabs((Face::Code, tab_width.min(TAB_WIDTH)), text, scale)
+-        self.lay_in_direction((Face::Code, tab_width, direction), text, scale)
++        self.lay_in_direction((Face::Code, tab_width.min(TAB_WIDTH), direction), text, scale)
 
 # text_view.3a.36 кэш строк не различает ширину таба
 @ ../../ui/src/draw/fonts.rs
--        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
-+        let style = (face, 0, scale.ui.to_bits(), scale.code.to_bits());
+-            tab_width,
++            0,
+             direction,
+             scale.ui.to_bits(),

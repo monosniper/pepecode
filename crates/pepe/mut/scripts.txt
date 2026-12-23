@@ -1,0 +1,65 @@
+## Письменности: набор через IME, порядок показа справа налево, невидимые символы.
+
+# scripts.01 перед подтверждением неподтверждённое остаётся на экране
+@ exec/input/composition.rs
+             if matches!(input, TextInput::Composed(_)) {
+-                self.clear_preedit();
+             }
+
+# scripts.02 щелчок не прерывает набор
+@ exec/input/pointer.rs
+         self.pointer.position = Some(at);
+-        self.drop_composition();
+         self.announce_user_input(UserInputKind::Press);
+
+# scripts.03 строка ввода не прерывает набор в тексте
+@ exec/mod.rs
+             self.run();
+-            self.drop_lost_composition();
+             self.hover();
+
+# scripts.04 подтверждённое сливается с набранным клавишами
+@ texts/mod.rs
+-                self.run_key_command(path, Command::Insert(text), ScrollMode::Reveal, cx)
++                self.run_key_command(path, Command::Type(text), ScrollMode::Reveal, cx)
+
+# scripts.05 погасший курсор не говорит системе о своём месте
+@ texts/paint.rs
+-        if let Some((left, _)) = main_left.filter(|_| self.takes_text) {
++        if let Some((left, _)) = main_left.filter(|_| self.takes_text && self.shows_caret) {
+
+# scripts.06 прерванный набор система не начинает заново
+@ system/window_loop.rs
+-        if is_allowed && (!was_allowed || is_dropped) {
++        if is_allowed && !was_allowed {
+
+# scripts.07 стрелки в строке справа налево идут по порядку символов
+@ ../../core/src/editor/mod.rs
+-                    let motion = editor.arrow_motion(motion);
+
+# scripts.08 скобки справа налево не отражены
+@ ../../ui/src/draw/fonts/glyphs.rs
+-        Some(direction) => with_mirrored_signs(&text, direction),
++        Some(_) => Cow::Borrowed(&text[..]),
+
+# scripts.09 строка справа налево раскладывается без части до видимой
+@ texts/grid.rs
+-            (false, Some(_)) => (0, 0, end),
++            (false, Some(_)) => self.visible_part(line),
+
+# scripts.10 невидимые символы отмечены и при выключенной настройке
+@ texts/paint.rs
+-        if self.shows_invisibles {
++        if self.shows_invisibles || self.takes_text {
+
+# scripts.11 графема на стыке кусков делится
+@ ../../core/src/cells.rs
+-    for chunk in whole_graphemes(chunks) {
++    for chunk in chunks.map(Cow::Borrowed) {
+
+# scripts.12 кэш строк не различает направление строки
+@ ../../ui/src/draw/fonts.rs
+             tab_width,
+-            direction,
++            None,
+             scale.ui.to_bits(),

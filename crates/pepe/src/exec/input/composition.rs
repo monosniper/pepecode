@@ -11,6 +11,7 @@ use crate::exec::{
     component::{Step, UserInputKind},
     view::{Area, AreaKey, Rect},
 };
+use crate::registry::Keymap;
 
 /// Идущий набор.
 #[derive(Default)]
@@ -43,10 +44,13 @@ impl Exec {
         self.finish();
     }
 
-    /// Место курсора, у которого метод ввода показывает свои окна; `None` - текста сейчас никто не
-    /// ждёт.
+    /// Ждёт ли кто-нибудь текста.
+    pub fn awaits_text(&self) -> bool {
+        self.text_input_area().is_some()
+    }
+
+    /// Место курсора, у которого метод ввода показывает свои окна; `None` - курсора не видно.
     pub fn text_caret(&self) -> Option<Rect> {
-        self.text_input_area()?;
         let mut lists = self.frame.iter().rev();
 
         lists.find_map(|(_, list)| {
@@ -95,9 +99,9 @@ impl Exec {
     /// Область, которой достаётся набранный текст.
     fn text_input_area(&self) -> Option<AreaKey> {
         let views = self.views();
-        let bindings = Bindings::default();
+        let no_bindings = Bindings::default();
         let key_lookup = KeyLookup {
-            bindings: &bindings,
+            bindings: views.read::<Keymap>(&()).map_or(&no_bindings, |it| it),
             shortcut: None,
         };
         let handlers = key_handlers(&views);

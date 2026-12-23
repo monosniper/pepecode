@@ -57,7 +57,8 @@ pub(super) struct WindowLoop {
     mods: Mods,
     /// Вид курсора, который уже получило окно.
     cursor_icon: Option<CursorIcon>,
-    /// Место курсора, о котором знает метод ввода; `None` - он выключен.
+    is_ime_allowed: bool,
+    /// Место курсора, о котором знает метод ввода.
     text_caret: Option<Rect>,
     /// Номер показанного кадра.
     shown_frame: usize,
@@ -83,6 +84,7 @@ impl WindowLoop {
             pointer_moved: false,
             mods: Mods::NONE,
             cursor_icon: None,
+            is_ime_allowed: false,
             text_caret: None,
             shown_frame: 0,
             last_wake: None,
@@ -170,20 +172,22 @@ impl WindowLoop {
     /// Что сказать методу ввода: включить его или выключить, где курсор. Прерванный набор система
     /// забывает, когда метод ввода выключают и включают снова.
     fn ime_requests(&mut self) -> Vec<ImeRequest> {
-        let text_caret = self.exec.text_caret();
         let is_dropped = self.exec.take_dropped_composition();
-        let old_caret = std::mem::replace(&mut self.text_caret, text_caret);
+        let is_allowed = self.exec.awaits_text();
+        let was_allowed = std::mem::replace(&mut self.is_ime_allowed, is_allowed);
         let mut requests = Vec::new();
-        if old_caret.is_some() && (text_caret.is_none() || is_dropped) {
+        if was_allowed && (!is_allowed || is_dropped) {
             requests.push(ImeRequest::Allow(false));
         }
-        if let Some(caret) = text_caret {
-            if old_caret.is_none() || is_dropped {
-                requests.push(ImeRequest::Allow(true));
-            }
-            if old_caret != text_caret || is_dropped {
-                requests.push(ImeRequest::Caret(caret));
-            }
+        if is_allowed && (!was_allowed || is_dropped) {
+            requests.push(ImeRequest::Allow(true));
+            // Включённый заново метод ввода прежнего места не помнит.
+            self.text_caret = None;
+        }
+        let text_caret = self.exec.text_caret().filter(|_| is_allowed);
+        if let Some(caret) = text_caret.filter(|_| text_caret != self.text_caret) {
+            requests.push(ImeRequest::Caret(caret));
+            self.text_caret = text_caret;
         }
 
         requests

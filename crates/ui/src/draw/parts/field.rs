@@ -158,12 +158,16 @@ impl Painter<'_> {
                     out.fill(edges, top, thickness, theme.text);
                 }
             }
-            if let Some(caret) = input.caret.filter(|_| state.focus) {
+            // Скрытый методом ввода курсор места не теряет: у него показаны окна IME.
+            let caret = input.caret.or(input.preedit.map(|(start, _)| start));
+            if let Some(caret) = caret.filter(|_| state.focus) {
                 let caret_left = text_left + char_edge(char_edges, caret);
                 let thickness = (CARET * scale.ui).round().max(1.0);
                 let edges = (caret_left, caret_left + thickness);
                 out.mark_text_caret(edges, text_top, line_height);
-                out.fill(edges, text_top, line_height, theme.cursor);
+                if input.caret.is_some() {
+                    out.fill(edges, text_top, line_height, theme.cursor);
+                }
             }
         });
     }

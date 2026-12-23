@@ -235,7 +235,7 @@ fn new_file_is_named_through_the_input_method() {
 fn text_is_not_awaited_where_letters_go_nowhere() {
     in_both_orders(&[("a.txt", "a\n"), ("b.txt", "")], |h| {
         h.open("a.txt", false);
-        assert!(h.exec.text_caret().is_some());
+        assert!(h.exec.awaits_text());
         h.key("x");
         delete_on_disk(h, "a.txt");
         h.compose("ni", 2);
@@ -248,7 +248,7 @@ fn text_is_not_awaited_where_letters_go_nowhere() {
         h.settle();
         h.key("Alt+1");
         assert_eq!(h.focus(), TREE);
-        assert!(h.exec.text_caret().is_none(), "в дереве не набирают");
+        assert!(!h.exec.awaits_text(), "в дереве не набирают");
         h.commit("你");
         assert_eq!(h.text("a.txt"), "xa\n");
         assert!(!shown(h, &STATUS_AREA).is_empty());

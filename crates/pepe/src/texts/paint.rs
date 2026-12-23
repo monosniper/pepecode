@@ -225,11 +225,12 @@ impl TextPainter<'_> {
         let caret_width = (CARET_WIDTH * style.scale.ui).round().max(1.0);
         let edges = |left: f32| (left, left + caret_width);
         let main_caret = Some(self.editor().caret_position()).filter(is_shown);
-        let main_left = main_caret.and_then(|caret| match self.preedit {
+        // Место курсора и виден ли он: в неподтверждённом тексте метод ввода его бывает прячет.
+        let main_left = main_caret.map(|caret| match self.preedit {
             Some(preedit) => self.paint_preedit(row, caret, preedit, out),
-            None => Some(self.char_edge(row, caret.column)),
+            None => (self.char_edge(row, caret.column), true),
         });
-        if let Some(left) = main_left.filter(|_| self.takes_text) {
+        if let Some((left, _)) = main_left.filter(|_| self.takes_text) {
             out.mark_text_caret(edges(left), row.top, grid.line);
         }
         if !self.shows_caret {
@@ -239,21 +240,24 @@ impl TextPainter<'_> {
         let other_carets = self.editor().carets().take(other_count);
         let other_carets = other_carets.map(|caret| caret.position).filter(is_shown);
         let lefts = other_carets.map(|caret| self.char_edge(row, caret.column));
-        for left in lefts.chain(main_left) {
+        let main_left = main_left.filter(|(_, is_visible)| *is_visible);
+        for left in lefts.chain(main_left.map(|(left, _)| left)) {
             out.fill(edges(left), row.top, grid.line, style.theme.cursor);
         }
     }
 
     /// Рисует неподтверждённый текст IME на месте, раздвинутом перед курсором `caret`, с чертой
-    /// снизу. Возвращает левый край курсора внутри него; `None` - IME курсор скрыл.
+    /// снизу. Возвращает левый край курсора внутри него и виден ли он.
     fn paint_preedit(
         &self,
         row: &Row,
         caret: TextPosition,
         preedit: &Preedit,
         out: &mut DrawList,
-    ) -> Option<f32> {
-        let line = self.layout.preedit.as_ref()?;
+    ) -> (f32, bool) {
+        let Some(line) = &self.layout.preedit else {
+            return (self.char_edge(row, caret.column), true);
+        };
         let (style, grid) = (self.layout.style, self.layout.grid);
         let gap_left = row.laid.gap_left(caret.column - row.from, line.width());
         let left = self.layout.text_left(row) + gap_left;
@@ -268,7 +272,9 @@ impl TextPainter<'_> {
         );
         let last = line.stops().len() - 1;
 
-        (preedit.caret).map(|caret| left + line.stops()[caret.min(last)])
+        let caret_left = line.stops()[preedit.caret.unwrap_or(0).min(last)];
+
+        (left + caret_left, preedit.caret.is_some())
     }
 
     /// Отмечает чертой с засечками символы, которых не видно: места нулевой ширины и управляющие
@@ -380,7 +386,7 @@ impl TextPainter<'_> {
                 continue;
             }
             let color = self.layout.style.theme.selection;
-            // Перевод строки справа от текста и там, где строка читается справа налево.
+            // Выделенный перевод строки показан справа от текста и у строки справа налево.
             if row.laid.is_reordered() {
                 for edges in self.layout.char_ranges(row, from_column, to_column) {
                     out.fill(edges, row.top, grid.line, color);

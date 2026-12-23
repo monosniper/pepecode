@@ -611,6 +611,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn emoji_take_the_color_font_of_the_system() {
+        let mut fonts = own_fonts();
+        let text = "a😀b🇺🇿漢";
+        let base = AttrsList::new(&Attrs::new().family(Family::Name("JetBrains Mono")));
+        let emoji_ranges = |fonts: &FontSystem| -> Vec<(usize, usize)> {
+            let attrs = with_emoji_font(fonts, text, &base);
+            let spans = attrs.spans_iter().filter(|(_, attrs)| {
+                attrs.as_attrs().family == Family::Name("Noto Color Emoji")
+            });
+
+            spans.map(|(range, _)| (range.start, range.end)).collect()
+        };
+        assert_eq!(emoji_ranges(&fonts), [], "цветного шрифта нет");
+        let mut face = fonts.db().faces().next().unwrap().clone();
+        face.families[0].0 = "Noto Color Emoji".into();
+        let mut system = FontDatabase::new();
+        system.push_face_info(face);
+        add_system(&mut fonts, &system);
+        assert_eq!(emoji_ranges(&fonts), [(1, 5), (6, 14)]);
+    }
+
+    #[test]
     fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
         let text = "a\u{85}b\u{2029}c\rd";
         let cleaned = without_paragraph_breaks(text);
