@@ -19,9 +19,9 @@ JOURNAL_CONSTANT = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 TEST_MARKERS = ('#[cfg(test)]', '#[cfg(feature = "tests")]', '#[cfg(all(feature = "measure", not(test)))]')
 TEST_MODULE = re.compile(
     r'#\[cfg\((?:test|feature = "tests")\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);')
-# Здесь кириллица разрешена: каталог текстов, сборочный сценарий, инструмент замеров (feature
-# measure).
-SKIPPED_PATHS = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/measure.rs',
+# Здесь кириллица разрешена: каталог текстов, сборочные сценарии, инструмент замеров (feature
+# measure) и проверка архива выпуска.
+SKIPPED_PATHS = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/lib/build.rs', 'crates/lib/examples/', 'crates/ui/src/measure.rs',
                  'crates/pepe/src/measure/')
 TEXTS_PATH = 'crates/ui/src/text/'
 WORD = re.compile('[А-Яа-яЁё]+')
