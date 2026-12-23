@@ -71,9 +71,19 @@ pub fn write(output: &mut impl Write, message: &Value) -> std::io::Result<()> {
     output.flush()
 }
 
-/// Читает одно сообщение: заголовки до пустой строки, затем тело указанной длины. `None` - вывод
-/// закрыт, или в нём не сообщение.
+/// Читает следующее сообщение. Тело, которое не разобралось как JSON, пишется в журнал ошибкой и
+/// пропускается. `None` - вывод закрыт, или заголовок неверен.
 pub fn read(input: &mut impl BufRead) -> Option<Value> {
+    loop {
+        match serde_json::from_slice(&read_body(input)?) {
+            Ok(message) => return Some(message),
+            Err(error) => log!("сообщение сервера не разобрано: {error}"),
+        }
+    }
+}
+
+/// Читает заголовки до пустой строки, затем тело указанной в них длины.
+fn read_body(input: &mut impl BufRead) -> Option<Vec<u8>> {
     let mut length = None;
     loop {
         let mut header = String::new();
@@ -92,7 +102,7 @@ pub fn read(input: &mut impl BufRead) -> Option<Value> {
     let mut body = vec![0; length.filter(|&length| length <= MAX_MESSAGE_SIZE)?];
     input.read_exact(&mut body).ok()?;
 
-    serde_json::from_slice(&body).ok()
+    Some(body)
 }
 
 /// Адрес файла для сервера: `file://` и путь, в котором все байты, кроме букв, цифр и `-._~/`,
@@ -305,6 +315,16 @@ mod tests {
             read(&mut BufReader::new(&b"Content-Length: 9\r\n\r\n{}"[..])),
             None
         );
+    }
+
+    #[test]
+    fn message_that_does_not_parse_is_skipped() {
+        let body = r#"{"a":"\ud800"}"#;
+        let mut stream = format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes();
+        write(&mut stream, &json!({"id": 1})).unwrap();
+        let mut input = stream.as_slice();
+        assert_eq!(read(&mut input), Some(json!({"id": 1})));
+        assert_eq!(read(&mut input), None);
     }
 
     #[test]

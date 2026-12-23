@@ -438,3 +438,18 @@
 @ ../../lib/src/lsp/registry/install.rs
 -        .find(|build| build.system == ANY_SYSTEM || Some(build.system.as_str()) == system)
 +        .find(|build| Some(build.system.as_str()) == system)
+
+# servers.9.79 неразобранное сообщение обрывает связь с сервером
+@ ../../lib/src/lsp/mod.rs
+-            Err(error) => log!("сообщение сервера не разобрано: {error}"),
++            Err(_) => return None,
+
+# servers.9.80 rustup запускается не из корня проекта
+@ ../../lib/src/lsp/registry/install.rs
+-            Some(root),
++            Some(root).filter(|_| false),
+
+# servers.9.81 сервер ищется не для открытого проекта
+@ servers/start.rs
+-            system.find_or_install_server(&entry, &root)
++            system.find_or_install_server(&entry, root.parent().unwrap_or(&root))

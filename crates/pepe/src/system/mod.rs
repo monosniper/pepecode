@@ -231,8 +231,12 @@ pub trait System: Trash + Send + Sync {
     /// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
     fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
-    /// Команда запуска сервера `entry`. Если его нет, сначала ставит его.
-    fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String>;
+    /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его.
+    fn find_or_install_server(
+        &self,
+        entry: &ServerEntry,
+        root: &Path,
+    ) -> Result<Vec<OsString>, String>;
     /// Проверяет, что из нужного редактору есть на машине; `claude` - команда чата.
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.

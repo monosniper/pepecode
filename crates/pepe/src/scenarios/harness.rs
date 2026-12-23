@@ -203,8 +203,8 @@ struct FakeState {
     server_starts: Vec<ServerStart>,
     /// По каждой правке, посланной серверам: послана ли она диапазоном.
     changes_by_range: Vec<bool>,
-    /// Серверы, чьи команды искали.
-    server_lookups: Vec<String>,
+    /// Серверы, чьи команды искали, и корни проектов, для которых их искали.
+    server_lookups: Vec<(String, PathBuf)>,
     /// Что сервер отвечает на приветствие; `None` - молчит.
     capabilities: Option<Value>,
     /// Ответы, которые задал сценарий: метод и ответ или текст отказа.
@@ -665,9 +665,15 @@ impl System for FakeSystem {
         });
     }
 
-    fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(
+        &self,
+        entry: &ServerEntry,
+        root: &Path,
+    ) -> Result<Vec<OsString>, String> {
         let mut state = self.state();
-        state.server_lookups.push(entry.name.clone());
+        state
+            .server_lookups
+            .push((entry.name.clone(), root.to_owned()));
         if let Some(recording) = &state.recording {
             let module = entry.modules[0];
             assert!(
@@ -2364,7 +2370,20 @@ impl Harness {
 
     /// Серверы, чьи команды искали.
     pub fn server_lookups(&self) -> Vec<String> {
-        self.system.state().server_lookups.clone()
+        let state = self.system.state();
+
+        (state.server_lookups.iter())
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// Корни проектов, для которых искали команды серверов.
+    pub fn server_lookup_roots(&self) -> Vec<PathBuf> {
+        let state = self.system.state();
+
+        (state.server_lookups.iter())
+            .map(|(_, root)| root.clone())
+            .collect()
     }
 
     pub fn starts(&self) -> Vec<ServerStart> {

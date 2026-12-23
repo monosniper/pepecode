@@ -123,6 +123,7 @@ fn allowed_server_is_installed_and_started() {
         assert_eq!(work_indicators(h), [WorkIndicator::InstallingServer]);
         h.settle();
         assert_eq!(h.server_lookups(), ["PHPantom"]);
+        assert_eq!(h.server_lookup_roots(), [h.starts()[0].root.clone()]);
         assert_eq!(
             (php_server_state(h), work_indicators(h)),
             (Some(ServerState::Running), vec![])

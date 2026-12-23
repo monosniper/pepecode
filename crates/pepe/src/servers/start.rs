@@ -78,9 +78,12 @@ impl Servers {
         else {
             return;
         };
+        let Some(root) = cx.read::<Project>(&()).cloned() else {
+            return;
+        };
         self.set_stage(module, ServerStage::Providing, cx);
         let query = Query::new(WorkQueue::Programs, move |system| {
-            system.find_or_install_server(&entry)
+            system.find_or_install_server(&entry, &root)
         });
         cx.query(
             query

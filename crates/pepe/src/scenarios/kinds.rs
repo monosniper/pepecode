@@ -288,7 +288,7 @@ impl System for PanickingSystem {
     fn saved_chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
         panic_always()
     }
-    fn find_or_install_server(&self, _: &ServerEntry) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
         panic_always()
     }
     fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {

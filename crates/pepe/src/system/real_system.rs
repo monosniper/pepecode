@@ -298,8 +298,12 @@ impl System for RealSystem {
         chat_processes::saved_chats(home)
     }
 
-    fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String> {
-        registry::find_or_install(entry)
+    fn find_or_install_server(
+        &self,
+        entry: &ServerEntry,
+        root: &Path,
+    ) -> Result<Vec<OsString>, String> {
+        registry::find_or_install(entry, root)
     }
 
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
