@@ -760,6 +760,10 @@ impl Exec {
     fn commit(&mut self, effects: Effects) {
         self.last_number = effects.last_number;
         self.submit_works(effects.works, effects.steps);
+        // Рисунок области зависит и от того, чего нет в её видах: например, от набранного в поле.
+        if effects.touched_views.iter().any(ViewId::is_drawn) {
+            self.painted_version = None;
+        }
         self.publish(effects.touched_views, Vec::new());
     }
 

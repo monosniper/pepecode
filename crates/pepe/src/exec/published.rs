@@ -112,6 +112,13 @@ impl<K: ViewType> Table<K> {
     }
 }
 
+impl ViewId {
+    /// Вид области, которую рисует её владелец.
+    pub(super) fn is_drawn(&self) -> bool {
+        matches!(self, ViewId::Area(_))
+    }
+}
+
 macro_rules! declare {
     ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

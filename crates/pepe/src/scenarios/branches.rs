@@ -396,3 +396,19 @@ fn steps_of_a_replaced_review_do_not_come() {
         h.work();
     });
 }
+
+/// Вставленное в поле веток видно сразу, даже если список от него не меняется.
+#[test]
+fn text_pasted_into_the_branches_is_shown_at_once() {
+    both_repo(FILES, |h| {
+        h.key("Ctrl+Shift+G");
+        h.work();
+        h.type_in("ы");
+        h.copy_from_outside("нет такой");
+        for text in ["ынет такой", "ынет такойнет такой"] {
+            h.key("Ctrl+V");
+            h.work();
+            assert_eq!(words(h, &INPUT_AREA)[0], text);
+        }
+    });
+}
