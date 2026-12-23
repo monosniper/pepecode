@@ -175,6 +175,13 @@ fn composition_is_dropped_when_the_caret_leaves() {
         h.commit("你");
         assert_eq!(h.text("a.txt"), "abcd\ne你f\n");
         assert!(!h.exec.take_dropped_composition(), "набора не было");
+        let point = h.code("a.txt", (0, 1));
+        h.click_at(point, Button::Left);
+        assert!(!h.exec.take_dropped_composition(), "набор уже подтверждён");
+        // Пустой набор, когда ничего не набирают, - не нажатие: система шлёт его и сама.
+        let frame_count = h.exec.frame_count();
+        h.compose("", 0);
+        assert_eq!(h.exec.frame_count(), frame_count);
     });
 }
 
