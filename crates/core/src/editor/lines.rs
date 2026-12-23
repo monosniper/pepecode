@@ -1,9 +1,9 @@
-//! Правка строк целиком: комментарий и перенос.
+//! Правка строк целиком: комментарий, отступ и перенос.
 
 use std::ops::Range;
 
 use super::{Editor, carets::Caret};
-use crate::buffer::TextPosition;
+use crate::{buffer::TextPosition, cells};
 
 /// Знаки, которыми язык отмечает комментарий в одной строке.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +77,17 @@ impl Editor {
         merge_adjacent(lines)
     }
 
+    /// Ставит курсоры `carets` на места, которые даёт `new_position`: они едут вместе с текстом
+    /// строк.
+    fn move_carets(
+        &mut self,
+        carets: &[Caret],
+        new_position: impl Fn(TextPosition) -> TextPosition,
+    ) {
+        let moved = carets.iter().map(|caret| caret.moved(&new_position));
+        self.set_carets(moved.collect());
+    }
+
     /// См. `Command::ToggleComment`.
     pub(super) fn toggle_comment(&mut self, marks: CommentMarks) -> bool {
         let mut lines: Vec<CommentLine> = (self.line_blocks().into_iter())
@@ -143,8 +154,49 @@ impl Editor {
 
             TextPosition { column, ..position }
         };
-        let carets = old_carets.iter().map(|caret| caret.moved(new_position));
-        self.set_carets(carets.collect());
+        self.move_carets(&old_carets, new_position);
+        self.join_edits(undo_len_before, &old_carets);
+
+        true
+    }
+
+    /// См. `Command::Unindent`.
+    pub(super) fn unindent(&mut self) -> bool {
+        let (step, tab_width) = (self.indentation.unit_width(), self.indentation.tab_width);
+        let (old_carets, undo_len_before) = (self.all_carets(), self.undo.len());
+        // Сдвинутая строка, прежняя и новая длина её отступа, с конца текста к началу.
+        let mut indents: Vec<(usize, usize, usize)> = Vec::new();
+        let lines = (self.line_blocks().into_iter()).flat_map(|(first, last)| first..=last);
+        for line in lines.rev() {
+            let indent = self.indent(line, usize::MAX);
+            let width = cells::advance(&indent, 0, tab_width).saturating_sub(step);
+            // Остаётся начало отступа, а таб, который дальше нужного, заменяют пробелы.
+            let (kept, kept_width) = cells::graphemes(&indent, 0, tab_width)
+                .take_while(|grapheme| grapheme.end <= width)
+                .last()
+                .map_or((0, 0), |grapheme| (grapheme.next(), grapheme.end));
+            let spaces = " ".repeat(width - kept_width);
+            let start = self.buffer.index(TextPosition { line, column: 0 });
+            if self.edit(start + kept..start + indent.len(), &spaces, false) {
+                indents.push((line, indent.len(), kept + spaces.len()));
+            }
+        }
+        if indents.is_empty() {
+            return false;
+        }
+        let new_position = |position: TextPosition| {
+            let Ok(index) = indents.binary_search_by(|(line, ..)| position.line.cmp(line)) else {
+                return position;
+            };
+            let ((_, old_len, new_len), column) = (indents[index], position.column);
+            let column = match column >= old_len {
+                true => column - old_len + new_len,
+                false => column.saturating_sub(old_len.saturating_sub(new_len)),
+            };
+
+            TextPosition { column, ..position }
+        };
+        self.move_carets(&old_carets, new_position);
         self.join_edits(undo_len_before, &old_carets);
 
         true
@@ -298,10 +350,11 @@ fn merge_adjacent(blocks: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{place, text};
+    use super::super::tests::{move_caret, place, text};
     use super::super::{CaretRange, Command, Motion};
     use super::*;
     use crate::buffer::tests::buffer;
+    use crate::{IndentStyle, Indentation};
 
     const SLASHES: CommentMarks = CommentMarks {
         open: "//",
@@ -451,6 +504,90 @@ mod tests {
         });
         assert!(!editor.apply(Command::ToggleComment(SLASHES)));
         assert!(!editor.is_dirty());
+    }
+
+    /// Редактор текста `file`, где выделено всё, а шаг отступа - `size` пробелов или таб.
+    fn selected_with_indent(file: &str, style: IndentStyle, size: usize, tab: usize) -> Editor {
+        let mut editor = Editor::new(buffer("unindent", file));
+        editor.apply(Command::SetIndentation(Indentation {
+            style,
+            size,
+            tab_width: tab,
+        }));
+        editor.apply(Command::SelectAll);
+
+        editor
+    }
+
+    #[test]
+    fn each_line_moves_left_by_one_step_and_not_past_the_edge() {
+        let file = "        a\n      b\n  c\nd\n\n     \r\n\te";
+        let mut editor = selected_with_indent(file, IndentStyle::Spaces, 4, 4);
+        assert!(editor.apply(Command::Unindent));
+        assert_eq!(text(&editor), "    a\n  b\nc\nd\n\n \r\ne");
+        assert!(editor.apply(Command::Unindent));
+        assert_eq!(text(&editor), "a\nb\nc\nd\n\n\r\ne");
+        assert!(!editor.apply(Command::Unindent), "отступов больше нет");
+        editor.apply(Command::Undo);
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), file);
+        assert_eq!(carets(&editor), [((0, 0), (6, 2))]);
+        assert!(!editor.apply(Command::Undo), "по записи на команду");
+        editor.apply(Command::Redo);
+        assert_eq!(text(&editor), "    a\n  b\nc\nd\n\n \r\ne");
+    }
+
+    #[test]
+    fn step_is_measured_in_cells_when_tabs_and_spaces_mix() {
+        let unindented = |file: &str, style, size, tab_width| {
+            let mut editor = selected_with_indent(file, style, size, tab_width);
+            editor.apply(Command::Unindent);
+
+            text(&editor)
+        };
+        let (tabs, spaces) = (IndentStyle::Tabs, IndentStyle::Spaces);
+        // Шаг таба - его ширина, выравнивание пробелами остаётся.
+        assert_eq!(
+            unindented("\t\ta\n\t  b\n    c\n  d", tabs, 2, 4),
+            "\ta\n  b\nc\nd"
+        );
+        // Пробелы перед табом ширины строке не добавляют.
+        assert_eq!(unindented("  \ta\n  \t\tb", spaces, 4, 4), "a\n  \tb");
+        // Таб шире шага: остаток ширины занимают пробелы.
+        assert_eq!(unindented("\ta\n\t\tb", spaces, 2, 8), "      a\n\t      b");
+        // Неразрывный пробел - не отступ.
+        assert_eq!(unindented("\u{a0}a", spaces, 4, 4), "\u{a0}a");
+    }
+
+    #[test]
+    fn carets_move_left_with_their_lines() {
+        let mut editor = Editor::new(buffer(
+            "unindent-carets",
+            "    ab\nx\n      cd\n    e\n    f",
+        ));
+        // Два курсора одной строки сдвигают её один раз.
+        let caret = |line, column| ((line, column), (line, column));
+        let ranges = [caret(0, 2), caret(0, 5), ((3, 0), (2, 7))];
+        select(&mut editor, &ranges);
+        assert!(editor.apply(Command::Unindent));
+        assert_eq!(text(&editor), "ab\nx\n  cd\n    e\n    f");
+        assert_eq!(
+            carets(&editor),
+            [caret(0, 0), caret(0, 1), ((3, 0), (2, 3))],
+            "строка, в начале которой кончается выделение, стоит на месте"
+        );
+        editor.apply(Command::Undo);
+        assert_eq!(carets(&editor), ranges);
+        // Пробелов вместо таба бывает больше, чем было символов: курсор остаётся у своего знака.
+        let mut editor = selected_with_indent("\tab", IndentStyle::Spaces, 2, 8);
+        select(&mut editor, &[caret(0, 0), caret(0, 2)]);
+        editor.apply(Command::Unindent);
+        assert_eq!(carets(&editor), [caret(0, 0), caret(0, 7)]);
+        // Курсор стремится к новой колонке.
+        let mut editor = Editor::new(buffer("unindent-goal", "x\nx\n      cd\n    e"));
+        select(&mut editor, &[caret(2, 6)]);
+        editor.apply(Command::Unindent);
+        assert_eq!(move_caret(&mut editor, Motion::Lines(1)), (3, 2));
     }
 
     fn move_lines(editor: &mut Editor, down: bool) -> bool {
