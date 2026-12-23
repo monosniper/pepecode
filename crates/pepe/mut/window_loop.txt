@@ -170,8 +170,8 @@
 
 # window_loop.3c.40 путь к файлу открывается проектом
 @ system/launch.rs
--            Some(parent) if !path.is_dir() => Launch {
-+            Some(parent) if path.is_dir() => Launch {
+-        if path.is_dir() {
++        if true {
 
 # window_loop.3c.41 ревизия - любое слово
 @ system/launch.rs
@@ -205,3 +205,13 @@
 @ system/window_loop.rs
      pub(super) fn key(&mut self, key_press: &KeyPress) {
 -        self.deliver_pointer_move();
+
+# window_loop.47 проект файла - его каталог, а не репозиторий
+@ system/launch.rs
+-        .find(|folder| folder.join(".git").exists())
++        .find(|folder| folder.exists())
+
+# window_loop.48 рабочая копия git, у которой .git - файл, репозиторием не считается
+@ system/launch.rs
+-        .find(|folder| folder.join(".git").exists())
++        .find(|folder| folder.join(".git").is_dir())

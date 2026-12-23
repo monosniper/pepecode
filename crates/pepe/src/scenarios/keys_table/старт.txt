@@ -1,11 +1,11 @@
-Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Shift+F | статус: папка не открыта
+Ctrl+Alt+Shift+F | статус: папка не открыта
+Ctrl+Shift+Super+F | статус: папка не открыта
+Ctrl+Alt+Shift+Super+F | статус: папка не открыта
+Ctrl+Shift+N | статус: папка не открыта
+Ctrl+Alt+Shift+N | статус: папка не открыта
+Ctrl+Shift+Super+N | статус: папка не открыта
+Ctrl+Alt+Shift+Super+N | статус: папка не открыта
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
 Ctrl+Shift+O | работа: Choosing; фоновая работа:
@@ -14,10 +14,10 @@ Ctrl+Super+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
 Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Alt+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Shift+R | статус: папка не открыта
+Ctrl+Alt+Shift+R | статус: папка не открыта
+Ctrl+Shift+Super+R | статус: папка не открыта
+Ctrl+Alt+Shift+Super+R | статус: папка не открыта
 Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13

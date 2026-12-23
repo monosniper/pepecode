@@ -453,3 +453,14 @@
 @ servers/start.rs
 -            system.find_or_install_server(&entry, &root)
 +            system.find_or_install_server(&entry, root.parent().unwrap_or(&root))
+
+# servers.9.82 без проекта запускается сервер
+@ servers/start.rs
+         if cx.views().project().is_none() {
+-            return;
++            log!("нет проекта");
+
+# servers.9.83 переход к определению без проекта молчит
+@ servers/questions.rs
+             if is_about_locations {
+-                cx.send(StatusMsg::Show(t(UiText::NoProject).into()));

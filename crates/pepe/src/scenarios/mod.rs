@@ -55,6 +55,7 @@ mod session_contents;
 mod settings_read;
 mod settings_screen;
 mod snippet_colors;
+mod single_file;
 mod status;
 mod tabs;
 mod texts;

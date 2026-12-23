@@ -1,12 +1,14 @@
 //! Опубликованное компонентами: типы видов, их значения и версии, чтение видов.
 
-use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
+use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData, path::PathBuf};
 
 use super::{
     Component, ComponentId,
     input::{HitSpot, Mods},
     panic_injection,
-    view::{AreaKey, HeldModifiers, MIN_AREA_KEY, Place, PlaceId, PlaceView, PointerTarget},
+    view::{
+        AreaKey, HeldModifiers, MIN_AREA_KEY, Place, PlaceId, PlaceView, PointerTarget, Project,
+    },
 };
 use crate::registry::Style;
 use pepe_ui::draw::{DEFAULT_STYLE, Fonts, UiStyle};
@@ -244,6 +246,12 @@ impl<'a> ViewReader<'a> {
     pub fn style(&self) -> &'a UiStyle {
         self.read::<Style>(&())
             .map_or(&DEFAULT_STYLE, |style| style)
+    }
+
+    /// Корень открытого проекта; `None` - окно без проекта.
+    pub fn project(&self) -> Option<&'a PathBuf> {
+        self.read::<Project>(&())
+            .filter(|root| !root.as_os_str().is_empty())
     }
 
     /// Что в области `area` под указателем.

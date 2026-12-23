@@ -53,6 +53,13 @@ impl Servers {
 
             return refuse(responder, NoAnswerReason::NoServer, cx);
         };
+        if cx.views().project().is_none() {
+            if is_about_locations {
+                cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
+            }
+
+            return refuse(responder, NoAnswerReason::NoServer, cx);
+        }
         let module = language.module();
         // Подсказки в коде ждут, пока сервер узнает текст, а иерархии типов текст не нужен.
         let waits_for_text = matches!(question.kind, QuestionKind::Inlays(_));

@@ -8,7 +8,10 @@ use pepe_lib::search::{
     files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_position},
     fuzzy,
 };
-use pepe_ui::{draw::parts::FoundFileRow, text::Phrase};
+use pepe_ui::{
+    draw::parts::FoundFileRow,
+    text::{Phrase, UiText, t},
+};
 
 use super::{
     Search,
@@ -107,8 +110,8 @@ impl Search {
             self.close(cx);
             return;
         }
-        if cx.read::<Project>(&()).is_none() {
-            return;
+        if cx.views().project().is_none() {
+            return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
         }
         self.close(cx);
         let mut files = std::mem::take(&mut self.saved.files);

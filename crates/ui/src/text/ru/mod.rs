@@ -374,6 +374,7 @@ done
         UiText::NotSetNeuter => "не задано",
         UiText::NotSetFeminine => "не задана",
         UiText::GhNotInstalled => "не установлен или не вошёл",
+        UiText::NoProject => "папка не открыта",
         UiText::GitlabNoHost => "GitLab: узел не задан",
         UiText::IsSet => "задан",
         UiText::ApiNoAnswer => "не отвечает или токен не принят",

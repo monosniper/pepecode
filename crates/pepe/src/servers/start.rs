@@ -27,9 +27,12 @@ impl Servers {
         }
     }
 
-    /// Готовит сервер языка. Если команда известна, запускает её; на сервер, который устанавливает
+    /// Готовит сервер языка; без проекта серверы не нужны. Если команда известна, запускает её; на сервер, который устанавливает
     /// редактор, сначала спрашивает разрешения у `Requirements`; остальные ищет в системе.
     pub(super) fn prepare(&mut self, language: Language, cx: &mut Cx<Self>) {
+        if cx.views().project().is_none() {
+            return;
+        }
         let module = language.module();
         let is_enabled =
             (cx.read::<Languages>(&())).is_some_and(|languages| languages.has(language));
