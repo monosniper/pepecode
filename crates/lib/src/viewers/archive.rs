@@ -13,6 +13,7 @@ use std::{
 
 use flate2::bufread::GzDecoder;
 
+use super::program_error;
 use crate::infra::process;
 use crate::text::{Phrase, UiText, t};
 
@@ -481,20 +482,6 @@ fn gunzip(path: &Path, target: &Path, counts: &mut ArchiveCounts) -> Result<(), 
     let unpacked_size = std::io::copy(&mut decompressed, &mut out).map_err(error_text)?;
 
     counts.add(unpacked_size)
-}
-
-/// Ошибка запуска внешней программы `program`. Если программы нет, дополняется названием пакета,
-/// который её ставит.
-fn program_error(error: String, program: &str, package: &str) -> String {
-    if process::tool(program, Path::new("")).is_some() {
-        return error;
-    }
-
-    Phrase::NeedPackage {
-        error: &error,
-        package,
-    }
-    .to_string()
 }
 
 #[cfg(test)]

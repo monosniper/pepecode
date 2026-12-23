@@ -9,3 +9,22 @@ pub mod preview;
 pub mod preview_images;
 pub mod video;
 pub mod zoom;
+
+use std::path::Path;
+
+use crate::infra::process;
+use crate::text::Phrase;
+
+/// Ошибка запуска внешней программы `program`. Если программы нет, дополняется названием пакета,
+/// который её ставит.
+fn program_error(error: String, program: &str, package: &str) -> String {
+    if process::tool(program, Path::new("")).is_some() {
+        return error;
+    }
+
+    Phrase::NeedPackage {
+        error: &error,
+        package,
+    }
+    .to_string()
+}

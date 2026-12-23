@@ -215,3 +215,13 @@
 @ viewers/mod.rs
 -                cx.send(match skipped {
 +                cx.send(match skipped * 0 {
+
+# viewers.90.02 пакет назван, хотя программа есть
+@ ../../lib/src/viewers/mod.rs
+-    if process::tool(program, Path::new("")).is_some() {
++    if process::tool(program, Path::new("")).is_some() && false {
+
+# viewers.90.03 вместо ffmpeg ищется ffprobe
+@ ../../lib/src/viewers/video.rs
+-    .map_err(|error| program_error(error, "ffmpeg", "ffmpeg"))?;
++    .map_err(|error| program_error(error, "ffprobe", "ffmpeg"))?;

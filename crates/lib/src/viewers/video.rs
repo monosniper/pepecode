@@ -3,7 +3,8 @@
 
 use std::{ffi::OsStr, path::Path, time::Duration};
 
-use crate::text::{Phrase, UiText, t};
+use super::program_error;
+use crate::text::{UiText, t};
 use crate::{infra::process::output, viewers::picture::Picture};
 
 /// Сколько ждать ffprobe и ffmpeg: на битом или сетевом файле они могут зависнуть.
@@ -41,13 +42,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         None,
         VIDEO_TOOL_TIMEOUT,
     )
-    .map_err(|error| {
-        Phrase::NeedPackage {
-            error: &error,
-            package: "ffmpeg",
-        }
-        .to_string()
-    })?;
+    .map_err(|error| program_error(error, "ffprobe", "ffmpeg"))?;
     let text = String::from_utf8_lossy(&probe_output);
     let field_value = |key: &str| {
         text.lines()
@@ -76,13 +71,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         None,
         VIDEO_TOOL_TIMEOUT,
     )
-    .map_err(|error| {
-        Phrase::NeedPackage {
-            error: &error,
-            package: "ffmpeg",
-        }
-        .to_string()
-    })?;
+    .map_err(|error| program_error(error, "ffmpeg", "ffmpeg"))?;
     if frame.is_empty() {
         return Err(t(UiText::FfmpegNoFrame).into());
     }
@@ -117,9 +106,40 @@ fn duration_text(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::process::{Command, Stdio};
+    use std::{
+        fs,
+        process::{Command, Stdio},
+    };
 
     use super::*;
+
+    /// Создаёт в каталоге `programs` программу `name` - сценарий оболочки.
+    fn fake(programs: &Path, name: &str, script: &str) {
+        let program = programs.join(name);
+        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
+    }
+
+    #[test]
+    fn package_is_named_only_for_a_missing_program() {
+        let name = "viewers::video::tests::package_is_named_only_for_a_missing_program";
+        let programs = crate::infra::util::TempDir::new("video-programs");
+        let nice = crate::infra::process::tool("nice", Path::new("")).unwrap();
+        crate::platform::symlink(nice, programs.join("nice")).unwrap();
+        if !crate::infra::util::is_rerun(&format!("PATH={}", programs.display()), name) {
+            return;
+        }
+        let programs = std::path::PathBuf::from(std::env::var_os("PATH").unwrap());
+        let error = || open(Path::new("a.mp4")).unwrap_err();
+        let package = "(пакет ffmpeg)";
+        assert!(error().contains(package), "нет ffprobe");
+        fake(&programs, "ffprobe", "echo 'видео повреждено' >&2; exit 1");
+        assert!(error().ends_with("видео повреждено"), "{}", error());
+        fake(&programs, "ffprobe", "echo duration=2");
+        assert!(error().contains(package), "нет ffmpeg");
+        fake(&programs, "ffmpeg", "echo 'кадра нет' >&2; exit 1");
+        assert!(error().ends_with("кадра нет"), "{}", error());
+    }
 
     #[test]
     #[ignore = "кодирует видео системным ffmpeg"]
