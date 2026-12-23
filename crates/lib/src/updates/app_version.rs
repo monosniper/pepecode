@@ -17,15 +17,20 @@ impl AppVersion {
     /// Версия этой сборки. Коммит задаёт переменная `PEPE_COMMIT` при сборке, день выпуска -
     /// список изменений.
     pub fn current() -> Self {
-        let number = env!("CARGO_PKG_VERSION");
-        let releases = changelog::parse(changelog::CHANGELOG);
+        let commit = option_env!("PEPE_COMMIT").unwrap_or_default();
+
+        Self::of(env!("CARGO_PKG_VERSION"), commit, changelog::CHANGELOG)
+    }
+
+    /// Версия `number`, собранная из коммита `commit` (пусто - не задан), со списком изменений
+    /// `changelog`.
+    fn of(number: &str, commit: &str, changelog: &str) -> Self {
+        let releases = changelog::parse(changelog);
         let release = releases.iter().find(|release| release.number == number);
 
         AppVersion {
             number: number.into(),
-            commit: option_env!("PEPE_COMMIT")
-                .filter(|commit| !commit.is_empty())
-                .map(Into::into),
+            commit: (!commit.is_empty()).then(|| commit.into()),
             released: release.and_then(|release| release.date),
         }
     }
@@ -45,6 +50,17 @@ impl fmt::Display for AppVersion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn day_of_release_is_taken_from_the_section_of_the_version() {
+        let changelog = "## 1.1.0 - 2026-12-23\n- а\n## 1.0.0 - 2026-12-21\n- б\n## 0.9.0\n- в\n";
+        let version = |number, commit| AppVersion::of(number, commit, changelog);
+        assert_eq!(version("1.0.0", "").released, Some((2026, 12, 21)));
+        assert_eq!(version("0.9.0", "").released, None);
+        assert_eq!(version("2.0.0", "").released, None);
+        assert_eq!(version("1.0.0", "").commit, None);
+        assert_eq!(version("1.0.0", "0123abc").commit, Some("0123abc".into()));
+    }
 
     #[test]
     fn commit_follows_the_number() {

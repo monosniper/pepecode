@@ -399,7 +399,7 @@ impl Updates {
         ) {
             return;
         }
-        let is_installed = checked.linked.is_some_and(|linked| linked >= version);
+        let is_installed = (checked.linked.as_ref()).is_some_and(|linked| *linked >= version);
         match (is_new && !is_installed, self.stage()) {
             // О той же версии уже сказано.
             (true, Stage::Available(known)) if known.version == version => {}
@@ -407,10 +407,12 @@ impl Updates {
                 let opens_card = self.postponed.as_ref() != Some(&version);
                 self.set_stage(Stage::Available(checked.description), opens_card, cx);
             }
-            (false, Stage::Available(_) | Stage::Failed(..)) if !is_installed => {
-                self.set_stage(Stage::Nothing, false, cx);
+            (false, stage) => {
+                if matches!(stage, Stage::Available(_) | Stage::Failed(..)) {
+                    self.set_stage(Stage::Nothing, false, cx);
+                }
+                self.linked(checked.linked, cx);
             }
-            (false, _) => {}
         }
     }
 

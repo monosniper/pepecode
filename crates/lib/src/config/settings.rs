@@ -508,6 +508,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_keys_are_known_and_applied() {
+        let of = |text: &str| parse(text);
+        let (settings, errors) = of("checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\n");
+        assert!(errors.is_empty() && settings.unknown_keys.is_empty());
+        assert!(settings.whole_project);
+        assert_eq!(settings.gitlab, "git.x-y.z:80");
+        assert!(!of("checks.scope = changed\n").0.whole_project);
+        for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
+            assert_eq!(of(bad).1.len(), 1, "{bad}");
+        }
+    }
+
+    #[test]
     fn code_size_steps_by_a_point_within_limits() {
         let (min, max) = (*FONT_SIZES.start(), *FONT_SIZES.end());
         assert_eq!(code_size(13.0, 1), 14.0);

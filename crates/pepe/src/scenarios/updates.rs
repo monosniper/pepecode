@@ -14,7 +14,7 @@ use crate::{
     config::msg::ConfigMsg,
     exec::{
         ComponentId,
-        input::Button,
+        input::{Button, CursorIcon},
         place_of,
         view::{AreaId, Point, Stack},
     },
@@ -224,6 +224,10 @@ fn new_version_is_told_once() {
         h.press_mark();
         assert!(!h.is_card_open());
 
+        // Компонент всё забыл, а на диске версия отложена.
+        h.exec.panic_component(ComponentId::Updates);
+        h.settle();
+        assert_eq!((h.is_card_open(), h.update_mark()), (false, mark.clone()));
         h.start_updates();
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark));
         h.updates(|updates| updates.latest = description(NEXT, &["Третье"]));
@@ -764,12 +768,65 @@ fn long_page_is_scrolled() {
         assert!(end > after_wheel);
         let last_line = h.rows(&viewer_area(path.clone())).pop().unwrap();
         assert!(last_line.1.contains("Изменение 59"), "{last_line:?}");
+        let height = place_of(&h.exec, &viewer_area(path.clone()))
+            .unwrap()
+            .height;
         h.key("PageUp");
         h.wait(1000);
-        assert!(top(h) < end);
+        let page = end - top(h);
+        assert!(
+            page > height / 2.0 && page <= height * 1.1,
+            "{page} {height}"
+        );
         h.key("Home");
         h.wait(1000);
         assert_eq!(top(h), 0.0);
+    });
+}
+
+/// Ссылка страницы открывается в браузере.
+#[test]
+fn link_of_a_page_opens_the_browser() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Начало [ссылка](https://x.y) конец"]));
+        h.start_updates();
+        h.press_card("Что нового");
+        let path = h.see::<ShownFiles>(&()).unwrap().active().unwrap().clone();
+        let link = h.label(&viewer_area(path), "ссылка");
+        let text = Point {
+            x: link.x,
+            y: link.y + 60.0,
+        };
+        h.click_at(text, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
+        h.settle();
+        assert_eq!(h.browsed(), Vec::<String>::new());
+        h.click_at(link, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.settle();
+        assert_eq!(h.browsed(), ["https://x.y"]);
+    });
+}
+
+/// Проверка сама видит, что команда ведёт на другую версию: поставленная ждёт перезапуска, а
+/// возврат на прежнюю об обновлении не говорит.
+#[test]
+fn check_notices_where_the_command_leads() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.updates(|updates| updates.linked = Version::parse(NEW).ok());
+        h.send(UpdatesMsg::Check);
+        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
+
+        h.updates(|updates| {
+            updates.linked = Version::parse("0.9.0").ok();
+            updates.latest = description(RUNNING, &[]);
+        });
+        h.send(UpdatesMsg::Check);
+        assert!(matches!(h.update_status(), UpdateStatusView::Latest(_)));
+        assert!(h.see::<NewReleases>(&()).unwrap().is_empty());
+        assert!(!h.is_card_open());
     });
 }
 

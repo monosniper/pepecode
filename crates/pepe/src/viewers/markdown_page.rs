@@ -251,3 +251,26 @@ impl Viewers {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_is_in_the_middle_and_no_wider_than_a_line_to_read() {
+        let of = |width, scale| {
+            let rect = Rect {
+                x: 10.0,
+                y: 5.0,
+                width,
+                height: 100.0,
+            };
+            let area = column(rect, scale);
+
+            (area.left, area.width)
+        };
+        assert_eq!(of(500.0, 1.0), (10, 500));
+        assert_eq!(of(1000.0, 1.0), (130, 760));
+        assert_eq!(of(2000.0, 2.0), (250, 1520));
+    }
+}
