@@ -470,6 +470,42 @@ fn inlay_opens_its_place_in_wrapped_and_shifted_lines() {
     });
 }
 
+/// Надпись подсказки стоит посередине своего места, а щелчок по нему ставит курсор за подсказку.
+#[test]
+fn inlay_is_drawn_and_pressed_in_its_own_place() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.type_in("zz");
+        let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+        let cell = f64::from(viewport.grid.cell);
+        let after = viewport.find((0, 2)).unwrap().x;
+        let before = viewport.find((0, 1)).unwrap().x + cell;
+        let area = h.text_area("a.rs");
+        let place = crate::exec::place_of(&h.exec, &area).unwrap();
+        let rows = h.rows(&area);
+        let (label, _) = rows.iter().find(|(_, text)| text == "17 байт").unwrap();
+        let middle = label.x - place.x + label.width / 2.0;
+        assert!((middle - (before + after) / 2.0).abs() <= 1.0);
+        let y = place.y + viewport.grid.line as f64 / 2.0;
+        for (x, column) in [
+            (before - 0.9 * cell, 1),
+            (before + 1.0, 2),
+            (middle, 2),
+            (after - 1.0, 2),
+            (after + 0.9 * cell, 3),
+        ] {
+            let point = Point { x: place.x + x, y };
+            // Щелчки подряд выделили бы слово.
+            h.wait(1000);
+            h.click_at(point, Button::Left);
+            let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
+            assert_eq!(caret.column, column, "{x}");
+        }
+    });
+}
+
 /// Набор через метод ввода у подсказки: неподтверждённый текст стоит между ней и символом.
 #[test]
 fn composed_text_stands_after_the_inlay() {

@@ -596,3 +596,87 @@ fn found_words_are_marked_in_wrapped_and_shifted_lines() {
         }
     });
 }
+
+/// Заливки области текста цвета `color`: края, верх и высота в точках.
+fn exact_fills(h: &Harness, name: &str, color: u32) -> Vec<((f32, f32), i32, usize)> {
+    let area = h.text_area(name);
+    let items = h.exec.drawn(&area).flat_map(DrawList::items);
+
+    (items.filter_map(|item| match item {
+        Item::Fill {
+            edges,
+            top,
+            height,
+            color: item_color,
+        } if *item_color == color => Some((*edges, *top, *height)),
+        _ => None,
+    }))
+    .collect()
+}
+
+#[test]
+fn composed_text_is_underlined_and_holds_the_caret() {
+    in_both_orders(&[("a.txt", "ж\nabcd\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+Alt+Down");
+        let theme = h.see::<Style>(&()).unwrap().theme.clone();
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        let (cell, line_height) = (viewport.grid.cell, viewport.grid.line);
+        let start = viewport.find((1, 0)).unwrap().x as f32;
+        // Того же цвета черта у номера строки и отметка на полосе прокрутки.
+        let carets = |h: &Harness| -> Vec<_> {
+            let fills = exact_fills(h, "a.txt", theme.cursor).into_iter();
+
+            fills
+                .filter(|(edges, _, height)| edges.0 >= start && *height == line_height)
+                .collect()
+        };
+        let bar = |cells: f32, row: i32| {
+            let left = start + cells * cell;
+
+            ((left, left + 2.0), row * line_height as i32, line_height)
+        };
+        assert_eq!(carets(h), [bar(0.0, 0), bar(0.0, 1)]);
+        // Набор - у главного курсора, добавленного последним.
+        for (caret, cells) in [(0, 0.0), (1, 1.0), (3, 3.0), (9, 3.0)] {
+            h.compose("nih", caret);
+            assert_eq!(carets(h), [bar(0.0, 0), bar(cells, 1)], "{caret}");
+        }
+        let underline = ((start, start + 3.0 * cell), 2 * line_height as i32 - 2, 1);
+        assert_eq!(exact_fills(h, "a.txt", theme.text), [underline]);
+        let texts = h.rows(&h.text_area("a.txt"));
+        let (place, _) = texts.iter().find(|(_, text)| text == "nih").unwrap();
+        let area = crate::exec::place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+        assert_eq!((place.x - area.x) as f32, start);
+    });
+}
+
+#[test]
+fn mark_of_an_invisible_sign_is_a_bar_with_serifs() {
+    in_both_orders(&[("a.txt", "x\nab\u{200b}c\n")], |h| {
+        h.open("a.txt", false);
+        let warning = h.see::<Style>(&()).unwrap().theme.warning;
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        let left = viewport.find((1, 2)).unwrap().x.round() as f32;
+        let (top, height) = (viewport.grid.line as i32, viewport.grid.line);
+        let serif = (left - 2.0, left + 3.0);
+        assert_eq!(
+            exact_fills(h, "a.txt", warning),
+            [
+                ((left, left + 1.0), top, height),
+                (serif, top, 1),
+                (serif, top + height as i32 - 1, 1)
+            ]
+        );
+    });
+}
+
+/// Выделенный перевод строки справа налево показан ячейкой справа от текста.
+#[test]
+fn selected_line_break_of_a_right_to_left_line_is_shown() {
+    in_both_orders(&[("a.txt", "אבג\nab\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Shift+Down");
+        assert_eq!(selection(h, "a.txt"), [(0, 3, 0), (3, 1, 0)]);
+    });
+}
