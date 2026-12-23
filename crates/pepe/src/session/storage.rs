@@ -4,6 +4,9 @@ use pepe_lib::editor::split_tree::{PaneId, Side, SplitTree};
 
 use super::*;
 
+/// Наименьшая доля панели в сеансе прежнего вида: нулевую долю следующий сеанс не прочтёт.
+const MIN_PANE_SHARE: f32 = 0.15;
+
 /// Что сделать после записи окна и сеанса.
 pub(super) enum AfterSave {
     /// Ничего: запись была по сроку.

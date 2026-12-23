@@ -41,6 +41,16 @@ pub enum Axis {
     Down,
 }
 
+impl Axis {
+    /// Размер вдоль разреза из ширины и высоты.
+    fn length(self, (width, height): (usize, usize)) -> usize {
+        match self {
+            Self::Across => width,
+            Self::Down => height,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SplitTree {
     Pane(PaneId),
@@ -57,10 +67,13 @@ pub struct PaneDivider {
     pub gap: PixelRect,
     /// Размеры частей перед границей и за ней.
     pub sizes: (usize, usize),
+    /// Наименьшие размеры этих частей.
+    pub min_sizes: (usize, usize),
 }
 
 impl PaneDivider {
-    /// Какая доля обеих частей достанется первой, если границу поставить в точку `(x, y)`.
+    /// Какая доля обеих частей достанется первой, если границу тянут в точку `(x, y)`: обе части
+    /// остаются не меньше наименьшего размера.
     pub fn share_at(&self, (x, y): (f64, f64)) -> f32 {
         let (at, gap_start, gap_size) = match self.axis {
             Axis::Across => (x, self.gap.left, self.gap.width),
@@ -69,8 +82,31 @@ impl PaneDivider {
         let start = gap_start as f64 - self.sizes.0 as f64 + gap_size as f64 / 2.0;
         let total = (self.sizes.0 + self.sizes.1).max(1) as f64;
 
-        ((at - start) / total) as f32
+        self.limited_share(((at - start) / total) as f32)
     }
+
+    /// Доля первой части, ближайшая к `share`, при которой обе части не меньше наименьшего размера.
+    /// Если места не хватает обеим, граница стоит на месте.
+    pub fn limited_share(&self, share: f32) -> f32 {
+        let total = self.sizes.0 + self.sizes.1;
+        let share_of = |size: usize| size as f32 / total.max(1) as f32;
+        if total < self.min_sizes.0 + self.min_sizes.1 {
+            return share_of(self.sizes.0);
+        }
+
+        share.clamp(
+            share_of(self.min_sizes.0),
+            share_of(total - self.min_sizes.1),
+        )
+    }
+}
+
+/// Зазор между панелями и наименьший размер панели, в пикселях.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaneLimits {
+    pub gap: usize,
+    pub min_width: usize,
+    pub min_height: usize,
 }
 
 /// Места панелей и границ между ними.
@@ -78,6 +114,57 @@ impl PaneDivider {
 pub struct PanePlaces {
     pub panes: Vec<(PaneId, PixelRect)>,
     pub dividers: Vec<PaneDivider>,
+}
+
+/// Размер каждой из частей `parts` вдоль разреза длиной `length` и её наименьший размер. Части,
+/// которым доля даёт меньше наименьшего, получают его, а остальные делят оставшееся по долям.
+fn part_sizes(
+    axis: Axis,
+    parts: &[(f32, SplitTree)],
+    length: usize,
+    limits: PaneLimits,
+) -> Vec<(usize, usize)> {
+    let min_sizes = parts
+        .iter()
+        .map(|(_, part)| axis.length(part.min_size(limits)));
+    let min_sizes: Vec<usize> = min_sizes.collect();
+    let free_length = length.saturating_sub(limits.gap * (parts.len() - 1));
+    if min_sizes.iter().sum::<usize>() >= free_length {
+        return min_sizes.iter().map(|&size| (size, size)).collect();
+    }
+    let mut is_held = vec![false; parts.len()];
+    loop {
+        let (mut rest, mut rest_share) = (free_length, 1.0);
+        for (index, _) in is_held.iter().enumerate().filter(|(_, held)| **held) {
+            rest -= min_sizes[index];
+            rest_share -= parts[index].0;
+        }
+        let last_free = is_held.iter().rposition(|held| !held);
+        let (mut passed, mut edge) = (0.0, 0);
+        let mut sizes = Vec::new();
+        for (index, (share, _)) in parts.iter().enumerate() {
+            if is_held[index] {
+                sizes.push(min_sizes[index]);
+                continue;
+            }
+            passed += share;
+            let next_edge = match Some(index) == last_free {
+                true => rest,
+                false => ((rest as f32 * passed / rest_share).round() as usize).clamp(edge, rest),
+            };
+            sizes.push(next_edge - edge);
+            edge = next_edge;
+        }
+        let too_small: Vec<usize> = (0..parts.len())
+            .filter(|&index| sizes[index] < min_sizes[index])
+            .collect();
+        if too_small.is_empty() {
+            return sizes.into_iter().zip(min_sizes).collect();
+        }
+        for index in too_small {
+            is_held[index] = true;
+        }
+    }
 }
 
 /// Левый, верхний, правый и нижний край в долях редактора.
@@ -266,55 +353,106 @@ impl SplitTree {
         parts[index].0 = total - total * share;
     }
 
-    /// Раскладывает панели в `rect`; между частями разреза - зазор `gap`.
-    pub fn places(&self, rect: PixelRect, gap: usize) -> PanePlaces {
+    /// Наименьшие ширина и высота, в которых каждая панель не меньше своего предела.
+    pub fn min_size(&self, limits: PaneLimits) -> (usize, usize) {
+        let (axis, parts) = match self {
+            Self::Pane(_) => return (limits.min_width, limits.min_height),
+            Self::Split(axis, parts) => (axis, parts),
+        };
+        let gaps = limits.gap * (parts.len() - 1);
+        let sizes = parts.iter().map(|(_, part)| part.min_size(limits));
+        let (width, height) = sizes.fold((0, 0), |(width, height), part| match axis {
+            Axis::Across => (width + part.0, height.max(part.1)),
+            Axis::Down => (width.max(part.0), height + part.1),
+        });
+
+        match axis {
+            Axis::Across => (width + gaps, height),
+            Axis::Down => (width, height + gaps),
+        }
+    }
+
+    /// Раскладывает панели в `rect`; между частями разреза - зазор. Части делят место по долям, но
+    /// ни одна не меньше наименьшего размера. Если места не хватает всем, все стоят наименьшими, а
+    /// лишнее уходит за край `rect` и отрезается; часть с панелью `active` остаётся видна.
+    pub fn places(&self, rect: PixelRect, limits: PaneLimits, active: PaneId) -> PanePlaces {
         let mut places = PanePlaces::default();
-        self.place_in(rect, gap, &mut places);
+        self.place_in(rect, limits, active, &mut places);
 
         places
     }
 
-    fn place_in(&self, rect: PixelRect, gap: usize, out: &mut PanePlaces) {
+    fn place_in(&self, rect: PixelRect, limits: PaneLimits, active: PaneId, out: &mut PanePlaces) {
         let (axis, parts) = match self {
             Self::Pane(pane) => return out.panes.push((*pane, rect)),
             Self::Split(axis, parts) => (*axis, parts),
         };
-        let length = match axis {
-            Axis::Across => rect.width,
-            Axis::Down => rect.height,
+        let length = axis.length((rect.width, rect.height));
+        let part_sizes = part_sizes(axis, parts, length, limits);
+        let mut starts = Vec::new();
+        let mut next_start = 0;
+        for (size, _) in &part_sizes {
+            starts.push(next_start);
+            next_start += size + limits.gap;
+        }
+        let active_part = parts.iter().position(|(_, part)| part.contains(active));
+        let hidden_length = active_part.map_or(0, |index| {
+            (starts[index] + part_sizes[index].0).saturating_sub(length)
+        });
+        let slice = |start: usize, end: usize| {
+            let to_visible = |edge: usize| edge.saturating_sub(hidden_length).min(length);
+            let (start, end) = (to_visible(start), to_visible(end));
+            match axis {
+                Axis::Across => PixelRect {
+                    left: rect.left + start,
+                    width: end - start,
+                    ..rect
+                },
+                Axis::Down => PixelRect {
+                    top: rect.top + start,
+                    height: end - start,
+                    ..rect
+                },
+            }
         };
-        let free_length = length.saturating_sub(gap * (parts.len() - 1));
-        let slice = |start: usize, size: usize| match axis {
-            Axis::Across => PixelRect {
-                left: rect.left + start,
-                width: size,
-                ..rect
-            },
-            Axis::Down => PixelRect {
-                top: rect.top + start,
-                height: size,
-                ..rect
-            },
-        };
-        let (mut passed, mut edge, mut previous) = (0.0, 0, None);
-        for (index, (share, part)) in parts.iter().enumerate() {
-            passed += share;
-            let next_edge = match index + 1 == parts.len() {
-                true => free_length,
-                false => ((free_length as f32 * passed).round() as usize).clamp(edge, free_length),
-            };
-            let start = (edge + index * gap).min(length);
-            let size = next_edge - edge;
-            if let Some((previous_end, previous_size)) = previous {
+        for (index, (_, part)) in parts.iter().enumerate() {
+            let (start, (size, min_size)) = (starts[index], part_sizes[index]);
+            if let Some(previous) = index.checked_sub(1) {
+                let (previous_size, previous_min_size) = part_sizes[previous];
                 out.dividers.push(PaneDivider {
                     after: part.first_pane(),
                     axis,
-                    gap: slice(previous_end, start - previous_end),
+                    gap: slice(starts[previous] + previous_size, start),
                     sizes: (previous_size, size),
+                    min_sizes: (previous_min_size, min_size),
                 });
             }
-            part.place_in(slice(start, size), gap, out);
-            (edge, previous) = (next_edge, Some((start + size, size)));
+            part.place_in(slice(start, start + size), limits, active, out);
+        }
+    }
+
+    /// Доли разрезов, в которых часть держится наименьшим размером, становятся такими, как части
+    /// стоят в месте размера `size`.
+    pub fn adopt_sizes(&mut self, size: (usize, usize), limits: PaneLimits) {
+        let Self::Split(axis, parts) = self else {
+            return;
+        };
+        let axis = *axis;
+        let sizes = part_sizes(axis, parts, axis.length(size), limits);
+        let total: usize = sizes.iter().map(|(size, _)| size).sum();
+        let is_held = |((share, _), (size, min_size)): (&(f32, SplitTree), &(usize, usize))| {
+            size == min_size && ((share * total as f32).round() as usize) < *size
+        };
+        let has_held_part = parts.iter().zip(&sizes).any(is_held);
+        for ((share, part), (part_size, _)) in parts.iter_mut().zip(sizes) {
+            if has_held_part {
+                *share = part_size as f32 / total as f32;
+            }
+            let part_size = match axis {
+                Axis::Across => (part_size, size.1),
+                Axis::Down => (size.0, part_size),
+            };
+            part.adopt_sizes(part_size, limits);
         }
     }
 
@@ -429,6 +567,17 @@ mod tests {
         height: 106,
     };
 
+    const GAPS: PaneLimits = PaneLimits {
+        gap: 6,
+        min_width: 0,
+        min_height: 0,
+    };
+    const LIMITS: PaneLimits = PaneLimits {
+        min_width: 40,
+        min_height: 30,
+        ..GAPS
+    };
+
     fn rect(left: usize, top: usize, width: usize, height: usize) -> PixelRect {
         PixelRect {
             left,
@@ -494,7 +643,7 @@ mod tests {
     #[test]
     fn places_share_the_room_across_the_gaps() {
         let mut tree = nested();
-        let places = tree.places(RECT, 6);
+        let places = tree.places(RECT, GAPS, pane(0));
         assert_eq!(
             places.panes,
             [
@@ -522,25 +671,85 @@ mod tests {
         assert_eq!(places.dividers[1].share_at((0.0, 73.0)), 0.5);
         assert_eq!(places.dividers[1].share_at((0.0, 53.0)), 0.3);
         tree.set_share(pane(1), 0.25);
-        assert_eq!(tree.places(RECT, 6).panes[0].1.width, 50);
+        assert_eq!(tree.places(RECT, GAPS, pane(0)).panes[0].1.width, 50);
         // Граница между двумя из трёх частей третью не двигает.
         let mut row = SplitTree::parse("(right 0.25 * 0.25 * 0.5 *)").unwrap();
         row.set_share(pane(1), 0.2);
-        let panes = row.places(rect(0, 0, 100, 10), 0).panes;
+        let panes = row
+            .places(rect(0, 0, 100, 10), PaneLimits::default(), pane(0))
+            .panes;
         let widths: Vec<usize> = panes.iter().map(|(_, rect)| rect.width).collect();
         assert_eq!(widths, [10, 40, 50]);
     }
 
     #[test]
     fn cramped_panes_stay_inside() {
-        for (width, height) in [(0, 0), (3, 2), (20, 7)] {
+        for (width, height) in [(0, 0), (3, 2), (20, 7), (90, 40)] {
             let outer = rect(5, 5, width, height);
-            let places = nested().places(outer, 6);
-            for (_, inner) in places.panes {
-                assert!(inner.right() <= outer.right(), "{inner:?} в {outer:?}");
-                assert!(inner.top + inner.height <= outer.top + outer.height);
+            for active in 0..4 {
+                let places = nested().places(outer, LIMITS, pane(active));
+                for (id, inner) in places.panes {
+                    assert!(inner.right() <= outer.right(), "{inner:?} в {outer:?}");
+                    assert!(inner.bottom() <= outer.bottom(), "{inner:?} в {outer:?}");
+                    let is_whole = inner.width >= LIMITS.min_width.min(width)
+                        && inner.height >= LIMITS.min_height.min(height);
+                    assert!(id != pane(active) || is_whole, "{id:?}: {inner:?}");
+                }
             }
         }
+    }
+
+    fn widths(places: &PanePlaces) -> Vec<usize> {
+        places.panes.iter().map(|(_, rect)| rect.width).collect()
+    }
+
+    #[test]
+    fn panes_shrink_by_their_shares_down_to_the_limit() {
+        let row = SplitTree::parse("(right 0.2 * 0.3 * 0.5 *)").unwrap();
+        let widths_in =
+            |width, active| widths(&row.places(rect(0, 0, width, 50), LIMITS, pane(active)));
+        assert_eq!(widths_in(412, 0), [80, 120, 200]);
+        assert_eq!(widths_in(212, 0), [40, 60, 100]);
+        assert_eq!(widths_in(172, 0), [40, 45, 75]);
+        assert_eq!(widths_in(132, 0), [40, 40, 40]);
+        // Всем не хватает места: лишнее отрезано по краю, а активная панель видна целиком.
+        assert_eq!(widths_in(100, 0), [40, 40, 8]);
+        assert_eq!(widths_in(100, 2), [8, 40, 40]);
+        assert_eq!(nested().min_size(LIMITS), (132, 66));
+    }
+
+    #[test]
+    fn divider_stops_at_the_limit_of_both_sides() {
+        let tree = nested();
+        let places = tree.places(RECT, LIMITS, pane(0));
+        let [outer, _, inner] = places.dividers[..] else {
+            panic!("{places:?}");
+        };
+        // За внешней границей стоят две панели рядом.
+        assert_eq!(outer.min_sizes, (40, 86));
+        assert_eq!(outer.share_at((0.0, 0.0)), 0.2);
+        assert_eq!(outer.share_at((500.0, 0.0)), 0.57);
+        assert_eq!(outer.limited_share(0.5), 0.5);
+        assert_eq!(inner.min_sizes, (40, 40));
+        let cramped = PaneDivider {
+            sizes: (40, 40),
+            min_sizes: (40, 86),
+            ..outer
+        };
+        assert_eq!(cramped.limited_share(0.9), 0.5);
+    }
+
+    #[test]
+    fn shares_follow_the_sizes_on_the_screen_only_when_a_pane_is_held() {
+        let text = "(right 0.02 * 0.49 * 0.49 *)";
+        let mut row = SplitTree::parse(text).unwrap();
+        row.adopt_sizes((5012, 50), LIMITS);
+        assert_eq!(row.to_text(), text, "хватает места всем");
+        let place = rect(0, 0, 212, 50);
+        let before = row.places(place, LIMITS, pane(0));
+        row.adopt_sizes((212, 50), LIMITS);
+        assert_eq!(row.to_text(), "(right 0.2 * 0.4 * 0.4 *)");
+        assert_eq!(row.places(place, LIMITS, pane(0)), before);
     }
 
     #[test]

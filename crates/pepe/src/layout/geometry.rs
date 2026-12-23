@@ -107,9 +107,11 @@ pub(super) fn areas_around_panes(
     areas
 }
 
-/// Страницы панелей редактора: по одной на панель.
+/// Страницы видимых панелей редактора: по одной на панель.
 pub(super) fn pages(views: &ViewReader) -> Vec<draw::PixelRect> {
     let panes = views.read::<PaneRects>(&());
 
-    panes.map_or_else(Vec::new, |panes| panes.pages().collect())
+    panes.map_or_else(Vec::new, |panes| {
+        panes.pages().filter(|page| !page.is_empty()).collect()
+    })
 }

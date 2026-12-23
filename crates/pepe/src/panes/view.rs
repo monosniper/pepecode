@@ -1,17 +1,45 @@
 use std::path::PathBuf;
 
-use pepe_lib::editor::split_tree::{PaneId, PanePlaces, SplitTree};
-use pepe_ui::draw::{PixelRect, layout::PaneParts};
+use pepe_lib::editor::split_tree::{PaneId, PaneLimits, PanePlaces, SplitTree};
+use pepe_ui::draw::{
+    PixelRect, Scale,
+    layout::{PaneParts, SPACE},
+    parts::TAB_ROWS,
+};
 
 use crate::exec::{
     ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
     view::{AreaId, AreaKey, Point, Rect},
 };
 
-/// Наименьшая доля части разреза от места двух соседних.
-pub(crate) const MIN_PANE_SHARE: f32 = 0.15;
+/// Наименьшие ширина и высота панели до масштабирования. В высоту помещаются ряд вкладок, несколько
+/// строк текста и хлебные крошки.
+pub(crate) const MIN_PANE_WIDTH: f32 = 220.0;
+pub(crate) const MIN_PANE_HEIGHT: f32 = 140.0;
 /// Какая доля страницы у каждого её края открывает новую панель для брошенной вкладки.
 pub(crate) const EDGE_SHARE: f64 = 0.2;
+
+/// Зазор между панелями и наименьший размер панели при масштабе `scale`.
+pub(crate) fn pane_limits(scale: Scale) -> PaneLimits {
+    PaneLimits {
+        gap: scale.size(SPACE),
+        min_width: scale.size(MIN_PANE_WIDTH),
+        min_height: scale.size(MIN_PANE_HEIGHT),
+    }
+}
+
+/// Сколько рядов вкладок помещается в панель `rect`: в панели ниже двух наименьших - один, уже двух
+/// наименьших - два.
+pub(crate) fn max_tab_rows(rect: PixelRect, scale: Scale) -> usize {
+    let limits = pane_limits(scale);
+    if rect.height < 2 * limits.min_height {
+        1
+    } else if rect.width < 2 * limits.min_width {
+        2
+    } else {
+        TAB_ROWS
+    }
+}
 
 /// Область текста файла `path`.
 pub fn text_area(path: PathBuf) -> AreaKey {
@@ -131,6 +159,7 @@ pub(super) fn nearest_pane(places: &PanePlaces, at: Point) -> Option<PaneId> {
         (at.x - nearest_x).hypot(at.y - nearest_y)
     };
     let nearest = (places.panes.iter())
+        .filter(|(_, rect)| !rect.is_empty())
         .min_by(|(_, first), (_, second)| distance(*first).total_cmp(&distance(*second)));
 
     nearest.map(|(pane, _)| *pane)

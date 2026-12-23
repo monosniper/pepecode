@@ -1,6 +1,7 @@
 //! Полоса вкладок: прокрутка её рядов, нажатия и видимые вкладки.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -9,7 +10,7 @@ use pepe_core::is_outside_project;
 use pepe_lib::editor::{split_tree::PaneId, tabs::TabsToClose};
 use pepe_ui::draw::parts::{Tab, worst_problem_under};
 
-use super::Panes;
+use super::{Panes, msg::PanesMsg, tab_bar_layout::TabBarLayout};
 use crate::{
     exec::{
         Cx, ViewReader,
@@ -23,27 +24,33 @@ use crate::{
 
 impl Panes {
     /// Прокручивает полосу активной панели на `row_shift` рядов, а с `reveals_shown` - ещё и к
-    /// показанной вкладке. Полосы других панелей всегда прокручены к своим показанным.
+    /// показанной вкладке. Полосы других панелей всегда прокручены к своим показанным. Полоса со
+    /// стрелками прокручивается к своей и сама, когда ряды в ней переставились.
     pub(super) fn scroll_rows(&mut self, row_shift: isize, reveals_shown: bool, cx: &mut Cx<Self>) {
         let Some(state) = self.state.get(&()) else {
             return;
         };
-        let first_rows: Vec<(PaneId, usize)> = self
-            .tab_bars(&cx.views())
-            .into_iter()
-            .filter_map(|(id, tab_bar)| {
-                let (pane, is_active) = (state.pane(id)?, id == state.active);
-                let shown = pane.shown.as_ref();
-                let shown_index = shown.and_then(|path| pane.tabs.iter().position(|it| it == path));
-                let row_shift = if is_active { row_shift } else { 0 };
-                let first_row = tab_bar.scrolled_top(
-                    row_shift,
-                    shown_index.filter(|_| reveals_shown || !is_active),
-                );
-
-                (first_row != pane.first_visible_row).then_some((id, first_row))
-            })
-            .collect();
+        let (mut first_rows, mut shown_rows) = (Vec::new(), BTreeMap::new());
+        for (id, tab_bar) in self.tab_bars(&cx.views()) {
+            let Some(pane) = state.pane(id) else {
+                continue;
+            };
+            let is_active = id == state.active;
+            let shown = pane.shown.as_ref();
+            let shown_index = shown.and_then(|path| pane.tabs.iter().position(|it| it == path));
+            let shown_row = tab_bar.shown_tab_row(shown_index);
+            let is_rearranged = self.shown_rows.get(&id) != Some(&shown_row);
+            let reveals = reveals_shown || !is_active || (tab_bar.has_arrows() && is_rearranged);
+            let first_row = tab_bar.scrolled_top(
+                if is_active { row_shift } else { 0 },
+                reveals.then_some(shown_row),
+            );
+            if first_row != pane.first_visible_row {
+                first_rows.push((id, first_row));
+            }
+            shown_rows.insert(id, shown_row);
+        }
+        self.shown_rows = shown_rows;
         if !first_rows.is_empty()
             && let Some(state) = self.state.get_mut(&(), cx)
         {
@@ -56,14 +63,15 @@ impl Panes {
     }
 
     /// Файл вкладки с номером `index` в панели `pane`.
-    fn tab(&self, pane: PaneId, index: usize) -> Option<PathBuf> {
+    pub(super) fn tab(&self, pane: PaneId, index: usize) -> Option<PathBuf> {
         let pane = self.state.get(&())?.pane(pane)?;
 
         pane.tabs.get(index).cloned()
     }
 
     /// Нажатие в полосе вкладок отдаёт фокус её панели. Левая кнопка показывает вкладку, которую
-    /// потом можно перетащить, а на крестике закрывает её. Правая открывает меню.
+    /// потом можно перетащить, а на крестике закрывает её. Правая открывает меню вкладки, а мимо
+    /// вкладок - меню показанной.
     pub(super) fn press(
         &mut self,
         pane: PaneId,
@@ -71,6 +79,13 @@ impl Panes {
         button: Button,
         cx: &mut Cx<Self>,
     ) {
+        if let HitSpot::TabArrow { is_forward, .. } = spot
+            && button == Button::Left
+        {
+            self.switch_tab(cx, |state| state.select(pane));
+            cx.send(PanesMsg::ScrollTabs(if is_forward { 1 } else { -1 }));
+            return cx.focus(EDITOR);
+        }
         let HitSpot::Tab {
             index,
             cross: is_cross,
@@ -78,6 +93,12 @@ impl Panes {
         } = spot
         else {
             self.switch_tab(cx, |state| state.select(pane));
+            if spot == HitSpot::TabBar(pane)
+                && button == Button::Right
+                && let Some(path) = self.shown()
+            {
+                self.menu(&path, (at, spot), cx);
+            }
             return cx.focus(EDITOR);
         };
         let Some(path) = self.tab(pane, index) else {
@@ -102,15 +123,15 @@ impl Panes {
         cx.focus(EDITOR);
     }
 
-    /// Вкладки полосы, видимые в `now`: номер в панели, файл и место от угла полосы.
+    /// Вкладки полосы `tab_bar`, видимые в `now`: номер в панели, файл и место от угла полосы.
     pub(super) fn visible_tabs(
         &self,
         pane: PaneId,
+        tab_bar: &TabBarLayout,
         now: Instant,
-        views: &ViewReader,
     ) -> Vec<(usize, &PathBuf, pepe_ui::draw::Rect)> {
         let pane_tabs = self.state.get(&()).and_then(|state| state.pane(pane));
-        let Some((tab_bar, pane_tabs)) = self.tab_bar(pane, views).zip(pane_tabs) else {
+        let Some(pane_tabs) = pane_tabs else {
             return Vec::new();
         };
         let dragged_path = self

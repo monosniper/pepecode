@@ -22,7 +22,7 @@ use pepe_core::TextPosition;
 use pepe_lib::{
     editor::{
         scroll::wheel_of,
-        split_tree::{PaneId, Side},
+        split_tree::{PaneDivider, PaneId, Side},
     },
     infra::util::{display_path, name},
     platform,
@@ -35,8 +35,9 @@ use pepe_ui::{
     text::{UiText, t},
 };
 use state::PanesState;
+use tab_bar_layout::ShownTabRow;
 use view::{
-    DropPreview, MIN_PANE_SHARE, PaneRects, ShownFiles, SplitLayout, Tabs, nearest_pane,
+    DropPreview, PaneRects, PaneTabs, ShownFiles, SplitLayout, Tabs, nearest_pane, pane_limits,
     tab_bar_area,
 };
 
@@ -97,6 +98,8 @@ pub struct Panes {
     dragged_tab: TrackedMap<DraggedTab>,
     pressed_tab: Option<PressedTab>,
     wheel: RowScroll,
+    /// Как стояла показанная вкладка каждой панели при последней прокрутке полос.
+    shown_rows: BTreeMap<PaneId, ShownTabRow>,
     /// Порядок вкладок прошлого сеанса; он нужен, пока читаются файлы сеанса.
     saved_tabs: Option<TabOrder>,
 }
@@ -132,6 +135,7 @@ impl Default for Panes {
             dragged_tab: TrackedMap::default(),
             pressed_tab: None,
             wheel: RowScroll::default(),
+            shown_rows: BTreeMap::new(),
             saved_tabs: None,
         }
     }
@@ -159,6 +163,7 @@ impl Panes {
             .collect();
         // Сначала закрываются вкладки закрытых: их имена могли занять переименованные.
         stale.sort_by_key(|(_, new_path)| new_path.is_some());
+        let has_stale_tabs = !stale.is_empty();
         for (path, new_path) in stale {
             // Состояние панелей меняется раньше `tabs`: тогда прерванная доставка потом повторится
             // целиком.
@@ -204,6 +209,8 @@ impl Panes {
         }
         if shown_files(self) != shown_before || is_order_restored {
             cx.send(PanesMsg::Reveal);
+        } else if has_stale_tabs || !added.is_empty() {
+            cx.send(PanesMsg::ScrollTabs(0));
         }
     }
 
@@ -271,6 +278,7 @@ impl Panes {
         if is_placed && in_other_pane && self.state.get(&()).is_some_and(is_in_active_pane) {
             self.move_tab(cx, |state| state.try_move_aside(&path));
         }
+        let in_other_pane = in_other_pane && (is_placed || self.has_other_pane(&path, cx));
         if let Some(state) = self.state.get_mut(&(), cx) {
             if !is_placed {
                 state.place_tab(&path, in_other_pane);
@@ -290,20 +298,49 @@ impl Panes {
         }
     }
 
-    /// Переносит вкладку между панелями. `try_move` возвращает `false`, если переносить некуда.
+    /// Есть ли куда поставить новую вкладку `path` рядом с активной панелью: там стоит соседняя или
+    /// хватит места новой. Если не хватит, говорит об этом в строке статуса.
+    fn has_other_pane(&self, path: &PathBuf, cx: &mut Cx<Self>) -> bool {
+        let Some(state) = self.state.get(&()) else {
+            return false;
+        };
+        let mut next_state = state.clone();
+        next_state.place_tab(path, true);
+        let has_room = has_room(state, &next_state, &cx.views());
+        if !has_room {
+            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+        }
+
+        has_room
+    }
+
+    /// Переносит вкладки между панелями. `try_move` возвращает `false`, если переносить некуда; тогда
+    /// `false` возвращает и `move_tab`. Если для этого нужна новая панель, а места ей не хватит,
+    /// вкладка остаётся, и об этом сказано в строке статуса.
     fn move_tab(
         &mut self,
         cx: &mut Cx<Self>,
         try_move: impl FnOnce(&mut PanesState) -> bool,
     ) -> bool {
-        let is_moved = self.state.get_mut(&(), cx).is_some_and(try_move);
-        if is_moved {
-            self.reset_shifts(cx);
-            cx.send(PanesMsg::Reveal);
-            cx.focus(EDITOR);
+        let Some(state) = self.state.get(&()) else {
+            return false;
+        };
+        let mut next_state = state.clone();
+        if !try_move(&mut next_state) {
+            return false;
         }
+        if !has_room(state, &next_state, &cx.views()) {
+            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+            return true;
+        }
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            *state = next_state;
+        }
+        self.reset_shifts(cx);
+        cx.send(PanesMsg::Reveal);
+        cx.focus(EDITOR);
 
-        is_moved
+        true
     }
 
     /// Переносит вкладку `path` в новую панель со стороны `side`. Если вкладка в панели одна,
@@ -333,11 +370,29 @@ impl Panes {
         }
     }
 
-    /// Ставит границу перед панелью `after` так, чтобы части перед ней досталась доля `share`.
-    fn share_out(&mut self, after: PaneId, share: f32, cx: &mut Cx<Self>) {
-        if let Some(state) = self.state.get_mut(&(), cx) {
-            let share = share.clamp(MIN_PANE_SHARE, 1.0 - MIN_PANE_SHARE);
-            state.splits.set_share(after, share);
+    /// Ставит границу перед панелью `after`: части перед ней достаётся доля, которую возвращает
+    /// `share`.
+    fn share_out(
+        &mut self,
+        after: PaneId,
+        share: impl FnOnce(&PaneDivider) -> f32,
+        cx: &mut Cx<Self>,
+    ) {
+        let views = cx.views();
+        let places = views.read::<SplitLayout>(&());
+        let divider = places.and_then(|places| {
+            let mut dividers = places.dividers.iter();
+
+            dividers.find(|divider| divider.after == after)
+        });
+        let editor_place = views.place(&EDITOR).map(|(_, place)| place.rect.area());
+        if let Some((divider, editor_rect)) = divider.zip(editor_place)
+            && let Some(state) = self.state.get_mut(&(), cx)
+        {
+            let limits = pane_limits(views.style().scale);
+            (state.splits).adopt_sizes((editor_rect.width, editor_rect.height), limits);
+            state.splits.set_share(after, share(divider));
+            cx.send(PanesMsg::ScrollTabs(0));
         }
     }
 
@@ -377,6 +432,19 @@ impl Panes {
     }
 }
 
+/// Хватает ли места панелям `next_state`, если среди них появилась новая.
+fn has_room(state: &PanesState, next_state: &PanesState, views: &ViewReader) -> bool {
+    let is_new = |pane: &PaneTabs| state.pane(pane.id).is_none();
+    let Some((_, editor_place)) = views.place(&EDITOR) else {
+        return true;
+    };
+    let (min_width, min_height) = next_state.splits.min_size(pane_limits(views.style().scale));
+    let editor_rect = editor_place.rect.area();
+    let is_enough = editor_rect.width >= min_width && editor_rect.height >= min_height;
+
+    is_enough || !next_state.panes.iter().any(is_new)
+}
+
 /// У редактора ли фокус. Предпросмотр рядом с текстом и строка ввода, взявшая фокус у них, тоже
 /// считаются редактором, а панель рядом - нет.
 fn is_editor_focused(views: &ViewReader) -> bool {
@@ -394,6 +462,7 @@ impl Component for Panes {
         ViewTypeId::Text,
         ViewTypeId::WindowLayout,
         ViewTypeId::Style,
+        ViewTypeId::PreviewPane,
     ];
     type Msg = PanesMsg;
     type Event = PanesEvent;
@@ -416,11 +485,7 @@ impl Component for Panes {
                 let state = self.state.get_mut(&(), cx);
                 self.saved_tabs = state.map(|state| state.number_saved_panes(order));
             }
-            PanesMsg::Close(action) => {
-                if let Some(path) = self.shown() {
-                    self.close(&path, action, cx);
-                }
-            }
+            PanesMsg::Close(action) => self.close_from_shown(action, cx),
             PanesMsg::SaveShown => {
                 if let Some(path) = self.shown() {
                     cx.send(TextsMsg::Save {
@@ -453,18 +518,13 @@ impl Component for Panes {
                     self.split(&path, side, cx);
                 }
             }
+            PanesMsg::Merge => self.merge(cx),
             PanesMsg::DragDivider { after, at } => {
-                let places = cx.read::<SplitLayout>(&());
-                let divider = places.and_then(|places| {
-                    let mut dividers = places.dividers.iter();
-
-                    dividers.find(|divider| divider.after == after)
-                });
-                if let Some(share) = divider.map(|divider| divider.share_at((at.x, at.y))) {
-                    self.share_out(after, share, cx);
-                }
+                self.share_out(after, |divider| divider.share_at((at.x, at.y)), cx)
             }
-            PanesMsg::ResetDivider(after) => self.share_out(after, 0.5, cx),
+            PanesMsg::ResetDivider(after) => {
+                self.share_out(after, |divider| divider.limited_share(0.5), cx)
+            }
             PanesMsg::CopyPath(form) => {
                 if let Some(path) = self.shown() {
                     Self::copy_path(&path, form, cx);
@@ -482,6 +542,7 @@ impl Component for Panes {
                 }
             }
             PanesMsg::Reveal => self.scroll_rows(0, true, cx),
+            PanesMsg::ScrollTabs(row_shift) => self.scroll_rows(row_shift, false, cx),
         }
         self.sync_tab_bars(cx);
     }
@@ -529,7 +590,9 @@ impl Component for Panes {
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
-            ViewId::WindowLayout(()) | ViewId::Style(()) => self.scroll_rows(0, false, cx),
+            ViewId::WindowLayout(()) | ViewId::Style(()) | ViewId::PreviewPane(()) => {
+                self.scroll_rows(0, false, cx)
+            }
             _ => self.sync_with_texts(cx),
         }
         self.sync_tab_bars(cx);
@@ -550,12 +613,32 @@ impl Component for Panes {
         };
         match area {
             AreaId::TabBar(pane) => {
-                let tab_bar = tab_bar_area(*pane);
-                let tab_bar_rect = views.place(&tab_bar)?.1.rect;
+                let tab_bar_rect = views.place(&tab_bar_area(*pane))?.1.rect;
                 let point = (at.x - tab_bar_rect.x, at.y - tab_bar_rect.y);
-                let mut tabs = self.visible_tabs(*pane, now, views).into_iter().rev();
+                let tab_bar = self.tab_bar(*pane, views)?;
+                let arrows = tab_bar.arrows(None);
+                if let Some(arrow) = arrows.iter().find(|arrow| arrow.rect.contains(point)) {
+                    return Some(match arrow.is_enabled {
+                        true => button_hit(
+                            None,
+                            HitSpot::TabArrow {
+                                pane: *pane,
+                                is_forward: arrow.is_forward,
+                            },
+                        ),
+                        false => HitInfo::default(),
+                    });
+                }
+                let mut tabs = self.visible_tabs(*pane, &tab_bar, now).into_iter().rev();
                 let Some((index, path, rect)) = tabs.find(|(.., rect)| rect.contains(point)) else {
-                    return Some(HitInfo::default());
+                    // Без вкладок открывать меню не о чем.
+                    let has_tabs = self.tab(*pane, 0).is_some();
+
+                    return Some(HitInfo {
+                        menu_action: has_tabs.then_some(Action::Menu),
+                        spot: HitSpot::TabBar(*pane),
+                        ..HitInfo::default()
+                    });
                 };
                 let is_cross = tab_cross(rect, views.style().scale.ui).contains(point);
                 let tab_rect = Rect::new(
@@ -644,12 +727,13 @@ impl Component for Panes {
         let painter = &mut Painter { out, style, fonts };
         match area {
             AreaId::TabBar(pane) => {
-                let Some(state) = self.state.get(&()) else {
+                let Some((state, tab_bar)) = self.state.get(&()).zip(self.tab_bar(*pane, views))
+                else {
                     return;
                 };
                 let shown = state.pane(*pane).and_then(|pane| pane.shown.as_ref());
                 let hovered_spot = views.hovered_spot(&tab_bar_area(*pane));
-                let tabs = self.visible_tabs(*pane, now, views);
+                let tabs = self.visible_tabs(*pane, &tab_bar, now);
                 let names: Vec<String> = tabs.iter().map(|(_, path, _)| name(path)).collect();
                 let tabs = tabs
                     .iter()
@@ -672,8 +756,15 @@ impl Component for Panes {
                 let tabs: Vec<Tab> = tabs.collect();
                 let is_focused = *pane == state.active && is_editor_focused(views);
                 let pixel_rect = rect.area();
+                let hovered_arrow = match hovered_spot {
+                    Some(HitSpot::TabArrow { is_forward, .. }) => Some(is_forward),
+                    _ => None,
+                };
                 painter.part(pixel_rect, |painter| {
-                    painter.tabs(pixel_rect, &tabs, is_focused)
+                    painter.tabs(pixel_rect, &tabs, is_focused);
+                    for arrow in tab_bar.arrows(hovered_arrow) {
+                        painter.tab_arrow(arrow);
+                    }
                 });
             }
             AreaId::Editor => {

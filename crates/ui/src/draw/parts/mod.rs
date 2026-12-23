@@ -72,7 +72,10 @@ pub use settings::view::{
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use status::{STATUS_BAR_HEIGHT, Status, Tone, WorkView};
 pub use table::TableText;
-pub use tabs::{TAB_ROWS, Tab, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread, tab_width};
+pub use tabs::{
+    TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
+    tab_width,
+};
 pub use viewer::archive::{ArchiveView, archive_rows};
 pub use viewer::image::{ImageView, ZoomState, fit_zoom};
 pub use viewer::pdf::{PdfPages, PdfStrip};

@@ -157,21 +157,9 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Считает строки README с сочетаниями вне таблицы между метками `<!-- keys -->` и `<!-- /keys
-/// -->`.
+/// Считает строки README с сочетаниями: их список - в настройках редактора.
 fn readme(text: &str) -> usize {
-    let mut is_in_table = false;
-    let mut count = 0;
-    for line in text.lines() {
-        match line.trim() {
-            "<!-- keys -->" => is_in_table = true,
-            "<!-- /keys -->" => is_in_table = false,
-            line if !is_in_table && has_keys(line) => count += 1,
-            _ => {}
-        }
-    }
-
-    count
+    text.lines().filter(|line| has_keys(line)).count()
 }
 
 #[test]
@@ -215,41 +203,5 @@ fn findings_skip_comments_and_tests_and_see_strings() {
                 let c = \"Enter - open\"; let d = \"Enter\"; let e = 'x'; let f = \"F25 Tab\";\n\
                 #[cfg(test)]\nlet g = \"Ctrl+X\";\n";
     assert_eq!(findings(text), 5);
-    assert_eq!(
-        readme("Ctrl+O\n<!-- keys -->\n| Ctrl+S |\n<!-- /keys -->\n"),
-        1
-    );
-}
-
-/// Какими должны быть строки таблицы сочетаний в README: перенастраиваемые действия, у которых есть
-/// сочетания по умолчанию.
-fn readme_rows() -> Vec<String> {
-    let rows = crate::keymap::DEFAULTS
-        .iter()
-        .filter(|row| !row.fixed && !row.shortcuts.is_empty());
-
-    rows.map(|row| {
-        let shortcuts: Vec<String> = row.shortcuts.iter().map(ToString::to_string).collect();
-        format!("| {} | {} |", shortcuts.join(", "), row.act.name())
-    })
-    .collect()
-}
-
-#[test]
-fn readme_keys_match_defaults() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let text = fs::read_to_string(root.join("README.md")).unwrap();
-    let table: Vec<&str> = text
-        .lines()
-        .skip_while(|line| line.trim() != "<!-- keys -->")
-        .skip(3)
-        .take_while(|line| line.trim() != "<!-- /keys -->")
-        .collect();
-    let expected = readme_rows();
-    assert_eq!(
-        table,
-        expected,
-        "таблица сочетаний README между <!-- keys --> и <!-- /keys --> после шапки:\n{}",
-        expected.join("\n")
-    );
+    assert_eq!(readme("Ctrl+O\nоткрыть проект\n| Ctrl+S |\n"), 2);
 }

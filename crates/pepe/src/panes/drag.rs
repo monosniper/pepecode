@@ -7,10 +7,13 @@ use std::{
 };
 
 use pepe_lib::editor::split_tree::{PaneId, PanePlaces, Side};
-use pepe_ui::draw::PixelRect;
+use pepe_ui::{
+    draw::PixelRect,
+    text::{UiText, t},
+};
 
 use super::{
-    Panes,
+    Panes, has_room,
     state::DropTarget,
     tab_bar_layout::TabBarLayout,
     view::{DropPreview, EDGE_SHARE, PaneRects, PaneRectsView, PaneTabs, SplitLayout, Tabs},
@@ -24,6 +27,7 @@ use crate::{
         },
     },
     panes::{DRAGGED_TAB_AREA, msg::PanesMsg},
+    status::msg::StatusMsg,
     widget::scroll::MoveAnimation,
 };
 
@@ -215,7 +219,7 @@ impl ComputeView<Place> for DraggedTab {
 impl ComputeView<DropPreview> for DraggedTab {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<Rect> {
         let (pane, side) = match self.drop_target? {
-            DropTarget::Row { .. } => return None,
+            DropTarget::Row { .. } | DropTarget::NoRoom => return None,
             DropTarget::Pane(pane) => (pane, None),
             DropTarget::NewPane { beside, side } => (beside, Some(side)),
         };
@@ -281,8 +285,17 @@ impl Panes {
             page.contains(at).then_some((*pane, page))
         })?;
         match edge_at(page, at) {
-            Some(side) => (pane != from || state.can_split(from))
-                .then_some(DropTarget::NewPane { beside: pane, side }),
+            Some(side) => {
+                let mut next_state = state.clone();
+                if !next_state.try_split(path, pane, side) {
+                    return None;
+                }
+
+                Some(match has_room(state, &next_state, views) {
+                    true => DropTarget::NewPane { beside: pane, side },
+                    false => DropTarget::NoRoom,
+                })
+            }
             None => (pane != from).then_some(DropTarget::Pane(pane)),
         }
     }
@@ -394,6 +407,9 @@ impl Panes {
         dragged_tab.released_at.get_or_insert(cx.now);
         let drop_target = dragged_tab.drop_target.take().filter(|_| !is_cancelled);
         let path = dragged_tab.path.clone();
+        if drop_target == Some(DropTarget::NoRoom) {
+            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+        }
         let is_dropped = drop_target
             .zip(self.state.get_mut(&(), cx))
             .is_some_and(|(drop_target, state)| state.try_drop_tab(&path, drop_target));

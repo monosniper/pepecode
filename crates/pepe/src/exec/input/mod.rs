@@ -82,6 +82,13 @@ pub enum HitSpot {
         index: usize,
         cross: bool,
     },
+    /// Полоса вкладок панели мимо вкладок.
+    TabBar(PaneId),
+    /// Стрелка у края полосы вкладок узкой панели.
+    TabArrow {
+        pane: PaneId,
+        is_forward: bool,
+    },
     /// Кнопка действия в пустом редакторе.
     EmptyEditorButton(KeyAction),
     /// Значок в пустом редакторе.

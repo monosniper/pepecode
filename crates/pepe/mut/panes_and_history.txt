@@ -140,25 +140,29 @@
 
 # panes_and_history.12.26 показанная другой панели уходит с экрана
 @ panes/tab_bar.rs
--                    shown_index.filter(|_| reveals_shown || !is_active),
-+                    shown_index.filter(|_| reveals_shown && is_active),
+-            let reveals = reveals_shown || !is_active || (tab_bar.has_arrows() && is_rearranged);
++            let reveals = is_active && (reveals_shown || (tab_bar.has_arrows() && is_rearranged));
 
 # panes_and_history.12.27 колесо листает и полосу без фокуса
 @ panes/tab_bar.rs
--                let row_shift = if is_active { row_shift } else { 0 };
+-                if is_active { row_shift } else { 0 },
++                row_shift,
+-                reveals.then_some(shown_row),
++                (reveals && row_shift == 0).then_some(shown_row),
 @ panes/mod.rs
 -                if is_active {
 +                if is_active || !is_active {
 
 # panes_and_history.12.28 рядов на экране сколько угодно
-@ panes/tab_bar_layout.rs
--    rows.min(TAB_ROWS)
-+    rows
+@ panes/view.rs
+-        TAB_ROWS
++        usize::MAX
 
 # panes_and_history.12.29 размер окна рядов не меняет
 @ panes/mod.rs
--            ViewId::WindowLayout(()) | ViewId::Style(()) => self.scroll_rows(0, false, cx),
-+            ViewId::WindowLayout(()) | ViewId::Style(()) => {},
+             ViewId::WindowLayout(()) | ViewId::Style(()) | ViewId::PreviewPane(()) => {
+-                self.scroll_rows(0, false, cx)
+             }
 
 # panes_and_history.12.30 перетаскивание с первого движения
 @ panes/tab_bar.rs
@@ -244,10 +248,10 @@
 -                let is_focused = *pane == state.active && is_editor_focused(views);
 +                let is_focused = is_editor_focused(views);
 
-# panes_and_history.12.46 доля без пределов
-@ panes/mod.rs
--            let share = share.clamp(MIN_PANE_SHARE, 1.0 - MIN_PANE_SHARE);
-+            let share = share.clamp(0.0 * MIN_PANE_SHARE, 1.0);
+# panes_and_history.12.46 граница не знает наименьшего размера панелей
+@ ../../lib/src/editor/split_tree.rs
+-        self.limited_share(((at - start) / total) as f32)
++        ((at - start) / total) as f32
 
 # panes_and_history.12.47 граница панелей прыгает на половину зазора
 @ ../../lib/src/editor/split_tree.rs
@@ -363,3 +367,178 @@
 -        Rect::new(rect.x - half_gap, pane.y, width, pane.height).into()
 +        let editor = views.place(&EDITOR).map(|(_, place)| place.rect).unwrap_or(pane);
 +        Rect::new(rect.x - half_gap, editor.y, width, editor.height).into()
+
+# panes_and_history.14.1 панель с малой долей меньше наименьшей
+@ ../../lib/src/editor/split_tree.rs
+-            .filter(|&index| sizes[index] < min_sizes[index])
++            .filter(|&index| sizes[index] < min_sizes[index] && false)
+
+# panes_and_history.14.2 за границей считается одна панель из нескольких
+@ ../../lib/src/editor/split_tree.rs
+-            Axis::Across => (width + part.0, height.max(part.1)),
++            Axis::Across => (width.max(part.0), height.max(part.1)),
+
+# panes_and_history.14.3 активная панель уходит за край тесного окна
+@ ../../lib/src/editor/split_tree.rs
+-        let hidden_length = active_part.map_or(0, |index| {
++        let hidden_length = active_part.filter(|_| false).map_or(0, |index| {
+
+# panes_and_history.14.4 рядом с панелью наименьшего размера граница отстаёт от указателя
+@ panes/mod.rs
+-            (state.splits).adopt_sizes((editor_rect.width, editor_rect.height), limits);
++            let _ = (editor_rect, limits);
+
+# panes_and_history.14.5 разрез не смотрит, хватит ли места
+@ panes/mod.rs
+-    is_enough || !next_state.panes.iter().any(is_new)
++    is_enough || next_state.panes.iter().any(is_new) || true
+
+# panes_and_history.14.6 высоты для разреза хватает всегда
+@ panes/mod.rs
+-    let is_enough = editor_rect.width >= min_width && editor_rect.height >= min_height;
++    let is_enough = editor_rect.width >= min_width && editor_rect.height + min_height > 0;
+
+# panes_and_history.14.7 об отказе разрезать ни слова
+@ panes/mod.rs
+         if !has_room(state, &next_state, &cx.views()) {
+-            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+             return true;
+
+# panes_and_history.14.8 место новой панели подсвечено и там, где её не будет
+@ panes/drag.rs
+-                Some(match has_room(state, &next_state, views) {
++                Some(match has_room(state, &next_state, views) || true {
+
+# panes_and_history.14.9 о вкладке, брошенной без места, ни слова
+@ panes/drag.rs
+-            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
++            let _ = StatusMsg::Fail(t(UiText::NoRoomToSplit).into());
+
+# panes_and_history.14.10 файл открывает соседнюю панель и без места
+@ panes/mod.rs
+-        let in_other_pane = in_other_pane && (is_placed || self.has_other_pane(&path, cx));
++        let _ = self.has_other_pane(&path, cx);
+
+# panes_and_history.14.11 в низкой панели рядов вкладок столько же
+@ panes/view.rs
+-    if rect.height < 2 * limits.min_height {
++    if rect.height < limits.min_height {
+
+# panes_and_history.14.12 в узкой панели рядов вкладок столько же
+@ panes/view.rs
+-    } else if rect.width < 2 * limits.min_width {
++    } else if rect.width < limits.min_width {
+
+# panes_and_history.14.13 стрелки листают в одну сторону
+@ panes/tab_bar.rs
+-            cx.send(PanesMsg::ScrollTabs(if is_forward { 1 } else { -1 }));
++            cx.send(PanesMsg::ScrollTabs(if is_forward { 1 } else { 1 }));
+
+# panes_and_history.14.14 стрелка нажимается и там, где рядов больше нет
+@ panes/tab_bar_layout.rs
+-                    true => self.first_visible_row + self.visible_rows < self.rows,
++                    true => true,
+
+# panes_and_history.14.15 вкладки лежат под стрелками
+@ ../../ui/src/draw/parts/tabs.rs
+-        let arrow = if self.has_arrows { TAB_ARROW } else { 0.0 };
++        let arrow = 0.0 * TAB_ARROW;
+
+# panes_and_history.14.16 граница уводит активную вкладку узкой панели с экрана
+@ panes/mod.rs
+             state.splits.set_share(after, share(divider));
+-            cx.send(PanesMsg::ScrollTabs(0));
+
+# panes_and_history.14.17 закрытие соседних уводит активную вкладку узкой панели с экрана
+@ panes/mod.rs
+-        } else if has_stale_tabs || !added.is_empty() {
++        } else if !added.is_empty() {
+
+# panes_and_history.14.18 полоса без стрелок показывает активную вкладку при каждом событии
+@ panes/tab_bar.rs
+-            let reveals = reveals_shown || !is_active || (tab_bar.has_arrows() && is_rearranged);
++            let reveals = reveals_shown || !is_active || tab_bar.has_arrows() || is_rearranged;
+
+# panes_and_history.14.19 длинное имя шире узкой полосы
+@ panes/tab_bar_layout.rs
+-            *width = width.min(strip.row_width());
++            *width = width.min(10.0 * strip.row_width());
+
+# panes_and_history.14.20 имя сжатой вкладки не укорочено
+@ ../../ui/src/draw/parts/tabs.rs
+-        let line = self.fonts.fit(Face::Body, tab.name, max_width, scale);
++        let line = self.fonts.fit(Face::Body, tab.name, 100.0 * max_width, scale);
+
+# panes_and_history.15.1 закрываются вкладки одной панели, а не всех
+@ panes/state.rs
+-        let is_affected = |pane: &&PaneTabs| pane.id == id || action == TabsToClose::AllPanes;
++        let is_affected = |pane: &&PaneTabs| pane.id == id;
+
+# panes_and_history.15.2 закрывается и единственная панель
+@ panes/state.rs
+-        if action == TabsToClose::Pane && !self.has_other_panes() {
++        if false {
+
+# panes_and_history.15.3 объединение теряет вкладки остальных панелей
+@ panes/state.rs
+-        let panes = self.panes.iter_mut();
++        let panes = self.panes.iter_mut().filter(|pane| pane.id == self.active);
+
+# panes_and_history.15.4 вкладки собираются в первой панели, а не в активной
+@ panes/state.rs
+-        if let Some(pane) = self.pane_mut(self.active) {
+-            pane.tabs = tabs;
+-        }
++        self.panes[0].tabs = tabs;
+
+# panes_and_history.15.5 вкладки объединённых панелей идут в обратном порядке
+@ panes/state.rs
+-        let panes = self.panes.iter_mut();
++        let panes = self.panes.iter_mut().rev();
+
+# panes_and_history.15.6 меню предлагает закрыть и объединить панели, когда она одна
+@ panes/state.rs
+-            TabAction::Close(TabsToClose::AllPanes) | TabAction::Merge => self.has_other_panes(),
++            TabAction::Close(TabsToClose::AllPanes) | TabAction::Merge => true,
+
+# panes_and_history.15.7 меню повторяет "Закрыть" другими пунктами
+@ panes/state.rs
+-                (self.tabs_to_close(path, action).iter()).any(|closed| closed != path)
++                !self.tabs_to_close(path, action).is_empty()
+
+# panes_and_history.15.8 меню предлагает закрыть и там, где закрывать нечего
+@ panes/state.rs
+-                (self.tabs_to_close(path, action).iter()).any(|closed| closed != path)
++                (self.tabs_to_close(path, action).iter()).all(|closed| closed != path)
++                    || self.can_split(id)
+
+# panes_and_history.15.9 закрывать нечего, и об этом ни слова
+@ panes/menu.rs
+-            cx.send(StatusMsg::Fail(t(reason).into()));
++            let _ = reason;
+
+# panes_and_history.15.10 вкладок нет, и об этом ни слова
+@ panes/menu.rs
+-            None => cx.send(StatusMsg::Fail(t(UiText::NoTabsToClose).into())),
++            None => {}
+
+# panes_and_history.15.11 объединять нечего, и об этом ни слова
+@ panes/menu.rs
+-            cx.send(StatusMsg::Fail(t(UiText::NothingToMerge).into()));
+
+# panes_and_history.15.12 правая кнопка мимо вкладок меню не открывает
+@ panes/tab_bar.rs
+-            if spot == HitSpot::TabBar(pane)
++            if spot != HitSpot::TabBar(pane)
+
+# panes_and_history.15.13 пункт меню закрывает панель вместо всех
+@ ../../lib/src/editor/tabs.rs
+-            TabsToClose::AllPanes,
+-        ];
++            TabsToClose::Pane,
++        ];
+
+# panes_and_history.15.14 сочетание закрывает все панели вместо одной
+@ registry.rs
+-        KeyAction::PaneClose => close_tabs(TabsToClose::Pane),
++        KeyAction::PaneClose => close_tabs(TabsToClose::AllPanes),
