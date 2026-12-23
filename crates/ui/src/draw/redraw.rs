@@ -201,6 +201,9 @@ impl PartPainter<'_, '_> {
         range: Range<usize>,
         under: &[u32],
     ) {
+        if part.is_empty() {
+            return;
+        }
         // Уменьшенные картинки растр готовит целиком: у каждого потока эта работа была бы своя.
         let has_scaled_picture = (self.items[range.clone()].iter()).any(|placed| {
             matches!(
@@ -212,7 +215,7 @@ impl PartPainter<'_, '_> {
             true => thread_count(),
             false => 1,
         };
-        let rows_in_band = part.height.div_ceil(thread_count).max(1);
+        let rows_in_band = part.height.div_ceil(thread_count);
         let rows = &mut pixels[part.top * self.stride..part.bottom() * self.stride];
         let bands =
             (rows.chunks_mut(rows_in_band * self.stride).enumerate()).map(|(index, rows)| {
@@ -527,6 +530,19 @@ mod tests {
         }
 
         pixels
+    }
+
+    #[test]
+    fn window_without_points_has_nothing_to_paint() {
+        let fonts = Fonts::new();
+        let mut raster = FrameRaster::default();
+        for size in [(0, 0), (0, 40), (40, 0)] {
+            for scrim in [None, Some(Item::Scrim(None))] {
+                let items: Vec<Item> = [background(1)].into_iter().chain(scrim).collect();
+                let look = (&DEFAULT_STYLE, &fonts);
+                raster.redraw(vec![list_of(&items)], look, &mut [], size, 0);
+            }
+        }
     }
 
     /// Большую часть кадра рисуют полосами несколько потоков: текст, скругления и тень на стыках полос
