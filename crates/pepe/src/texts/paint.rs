@@ -3,7 +3,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use pepe_core::{Editor, Inlay, TextPosition};
+use pepe_core::{Editor, Inlay, TextPosition, cells::graphemes};
 use pepe_lib::{
     infra::util::{name, size},
     viewers::kind::format_of,
@@ -24,7 +24,10 @@ use pepe_ui::{
 
 use super::{grid::RowLayout, view::Row};
 use crate::{
-    exec::{ViewReader, input::HitSpot},
+    exec::{
+        ViewReader,
+        input::{HitSpot, Preedit},
+    },
     widget::{
         scroll::ScrollbarGeometry,
         scrollbar::{self, ScrollbarAxis, ScrollbarMark},
@@ -67,6 +70,12 @@ pub(super) struct TextPainter<'a> {
     /// Ряды из вида `Viewport`, если они годятся для этой области; `None` - ряды нужно разложить.
     pub(super) rows: Option<&'a [Row]>,
     pub(super) decorations: &'a TextDecorations,
+    /// Неподтверждённый текст IME.
+    pub(super) preedit: Option<&'a Preedit>,
+    /// Отмечать ли невидимые символы.
+    pub(super) shows_invisibles: bool,
+    /// Идёт ли набор в этот текст.
+    pub(super) takes_text: bool,
     /// Рисовать ли курсоры.
     pub(super) shows_caret: bool,
     /// Непрозрачность полосы прокрутки; `None` - не рисовать ни полосу, ни отметки на ней.
@@ -188,6 +197,9 @@ impl TextPainter<'_> {
             self.line_colors(row),
         );
         self.paint_underlines(row, out);
+        if self.shows_invisibles {
+            self.paint_invisibles(row, out);
+        }
         for inlay in inlays_between(self.editor(), row.line, row.from, row.to) {
             self.paint_inlay(row, inlay, out);
         }
@@ -196,21 +208,89 @@ impl TextPainter<'_> {
                 .layout
                 .fonts
                 .lay(Face::Code, &folded_label, style.scale);
-            let left = self.char_edge(row, usize::MAX) + grid.cell;
+            let left = self.layout.text_right(row) + grid.cell;
             out.text(&line, (left, row.top), theme.dim);
+        }
+        self.paint_carets(row, out);
+    }
+
+    /// Рисует в ряду курсоры, а у главного - неподтверждённый текст IME.
+    fn paint_carets(&self, row: &Row, out: &mut DrawList) {
+        let (style, grid) = (self.layout.style, self.layout.grid);
+        // Если за рядом идёт продолжение строки, курсор на их границе рисуется в следующем ряду.
+        let shown_columns = row.from..row.from + row.laid.stops().len() - usize::from(!row.last);
+        let is_shown = |position: &TextPosition| {
+            position.line == row.line && shown_columns.contains(&position.column)
+        };
+        let caret_width = (CARET_WIDTH * style.scale.ui).round().max(1.0);
+        let edges = |left: f32| (left, left + caret_width);
+        let main_caret = Some(self.editor().caret_position()).filter(is_shown);
+        let main_left = main_caret.and_then(|caret| match self.preedit {
+            Some(preedit) => self.paint_preedit(row, caret, preedit, out),
+            None => Some(self.char_edge(row, caret.column)),
+        });
+        if let Some(left) = main_left.filter(|_| self.takes_text) {
+            out.mark_text_caret(edges(left), row.top, grid.line);
         }
         if !self.shows_caret {
             return;
         }
-        // Если за рядом идёт продолжение строки, курсор на их границе рисуется в следующем ряду.
-        let shown_columns = row.from..row.from + row.laid.stops().len() - usize::from(!row.last);
-        let positions = self.editor().carets().map(|caret| caret.position);
-        for position in positions.filter(|position| {
-            position.line == row.line && shown_columns.contains(&position.column)
-        }) {
-            let left = self.char_edge(row, position.column);
-            let caret_width = (CARET_WIDTH * style.scale.ui).round().max(1.0);
-            out.fill((left, left + caret_width), row.top, grid.line, theme.cursor);
+        let other_count = self.editor().caret_count() - 1;
+        let other_carets = self.editor().carets().take(other_count);
+        let other_carets = other_carets.map(|caret| caret.position).filter(is_shown);
+        let lefts = other_carets.map(|caret| self.char_edge(row, caret.column));
+        for left in lefts.chain(main_left) {
+            out.fill(edges(left), row.top, grid.line, style.theme.cursor);
+        }
+    }
+
+    /// Рисует неподтверждённый текст IME на месте, раздвинутом перед курсором `caret`, с чертой
+    /// снизу. Возвращает левый край курсора внутри него; `None` - IME курсор скрыл.
+    fn paint_preedit(
+        &self,
+        row: &Row,
+        caret: TextPosition,
+        preedit: &Preedit,
+        out: &mut DrawList,
+    ) -> Option<f32> {
+        let line = self.layout.preedit.as_ref()?;
+        let (style, grid) = (self.layout.style, self.layout.grid);
+        let gap_left = row.laid.gap_left(caret.column - row.from, line.width());
+        let left = self.layout.text_left(row) + gap_left;
+        out.text(line, (left, row.top), style.theme.text);
+        let thickness = style.scale.size(1.0);
+        let top = row.top + (grid.line - 2 * thickness) as i32;
+        out.fill(
+            (left, left + line.width()),
+            top,
+            thickness,
+            style.theme.text,
+        );
+        let last = line.stops().len() - 1;
+
+        (preedit.caret).map(|caret| left + line.stops()[caret.min(last)])
+    }
+
+    /// Отмечает чертой с засечками символы, которых не видно: места нулевой ширины и управляющие
+    /// направлением.
+    fn paint_invisibles(&self, row: &Row, out: &mut DrawList) {
+        let text = row.laid.text();
+        if text.is_ascii() {
+            return;
+        }
+        let (style, grid) = (self.layout.style, self.layout.grid);
+        let (color, thickness) = (style.theme.warning, style.scale.size(1.0));
+        let serif = 2.0 * thickness as f32;
+        let tab_width = self.editor().indentation().tab_width;
+        let columns = graphemes(text, 0, tab_width)
+            .flat_map(|grapheme| grapheme.invisible_columns().collect::<Vec<_>>());
+        for column in columns {
+            let left = self.char_edge(row, row.from + column).round();
+            let edges = (left, left + thickness as f32);
+            out.fill(edges, row.top, grid.line, color);
+            for top in [row.top, row.top + (grid.line - thickness) as i32] {
+                out.fill((edges.0 - serif, edges.1 + serif), top, thickness, color);
+            }
         }
     }
 
@@ -258,15 +338,17 @@ impl TextPainter<'_> {
             .iter()
             .take_while(|found| found.0 == row.line)
         {
-            let edges = (self.char_edge(row, from), self.char_edge(row, to));
-            out.fill(edges, top, height, theme.found);
+            for edges in self.layout.char_ranges(row, from, to) {
+                out.fill(edges, top, height, theme.found);
+            }
         }
         if let Some((_, from, to)) = self.decorations.link.filter(|link| link.0 == row.line) {
             let thickness = ui.ceil() as usize;
             let underline_top = top + height as i32 - 2 * thickness as i32;
-            let edges = (self.char_edge(row, from), self.char_edge(row, to));
-            out.fill(edges, top, height, theme.shown);
-            out.fill(edges, underline_top, thickness, theme.text);
+            for edges in self.layout.char_ranges(row, from, to) {
+                out.fill(edges, top, height, theme.shown);
+                out.fill(edges, underline_top, thickness, theme.text);
+            }
         }
     }
 
@@ -297,6 +379,18 @@ impl TextPainter<'_> {
             if from_column >= row_end || to_column <= row_start {
                 continue;
             }
+            let color = self.layout.style.theme.selection;
+            // Перевод строки справа от текста и там, где строка читается справа налево.
+            if row.laid.is_reordered() {
+                for edges in self.layout.char_ranges(row, from_column, to_column) {
+                    out.fill(edges, row.top, grid.line, color);
+                }
+                if to_column == usize::MAX && row.last {
+                    let right = self.layout.text_right(row);
+                    out.fill((right, right + grid.cell), row.top, grid.line, color);
+                }
+                continue;
+            }
             let left = match from_column > row_start || row.row_in_line > 0 {
                 true => self.char_edge(row, from_column),
                 false => grid.gutter,
@@ -305,7 +399,6 @@ impl TextPainter<'_> {
                 (usize::MAX, true) => self.char_edge(row, usize::MAX) + grid.cell,
                 (to_column, _) => self.char_edge(row, to_column),
             };
-            let color = self.layout.style.theme.selection;
             out.fill((left, right), row.top, grid.line, color);
         }
     }
@@ -350,13 +443,14 @@ impl TextPainter<'_> {
         let touches_row =
             |from: usize, to: usize| is_whole_line || to > row.from && (from < row.to || row.last);
         for &(_, from, to, is_error) in row_problems.filter(|it| touches_row(it.1, it.2)) {
-            let left = self.char_edge(row, from);
-            let right = self.char_edge(row, to).min(self.char_edge(row, usize::MAX));
-            out.push(Item::Squiggle {
-                edges: (left, right.max(left + grid.cell)),
-                bottom: row.top + grid.line as i32,
-                color: if is_error { theme.error } else { theme.warning },
-            });
+            for (left, right) in self.layout.char_ranges(row, from, to) {
+                let right = right.min(self.layout.text_right(row));
+                out.push(Item::Squiggle {
+                    edges: (left, right.max(left + grid.cell)),
+                    bottom: row.top + grid.line as i32,
+                    color: if is_error { theme.error } else { theme.warning },
+                });
+            }
         }
     }
 
@@ -366,8 +460,9 @@ impl TextPainter<'_> {
         let (style, grid) = (self.layout.style, self.layout.grid);
         let (scale, ui) = (style.scale, style.scale.ui);
         let line = self.layout.fonts.lay(Face::Inlay, &inlay.label, scale);
-        let right = self.char_edge(row, inlay.at.column);
         let available_width = inlay.cells() as f32 * grid.cell;
+        let gap_left = (row.laid).gap_left(inlay.at.column - row.from, available_width);
+        let right = self.layout.text_left(row) + gap_left + available_width;
         let padding = INLAY_PAD * ui;
         let width = (available_width - 2.0 * (INLAY_MARGIN * ui)).max(line.width() + 2.0 * padding);
         let width = width.min(available_width);

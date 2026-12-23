@@ -15,7 +15,7 @@ use super::{
 use crate::{
     exec::{
         Cx, ViewReader,
-        input::{HitSpot, KeyAction},
+        input::{HitSpot, KeyAction, Preedit},
         view::{Area, AreaId, AreaKey, AreaKind, EDITOR, Stack},
     },
     hints::view::InlayHints,
@@ -166,6 +166,22 @@ impl Texts {
                     command_kind,
                     is_jump,
                 });
+            }
+        }
+    }
+
+    /// Показывает у курсора неподтверждённый текст IME; пустой - перестаёт показывать. В тексте,
+    /// который не правится, его нет.
+    pub(super) fn compose(&mut self, path: &PathBuf, preedit: Preedit, cx: &mut Cx<Self>) {
+        let is_shown = !preedit.text.is_empty() && !Self::is_read_only(path, cx);
+        let rect = Self::text_rect(path, cx);
+        if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+            let is_editable = open_text.editor().buffer().is_supported();
+            open_text.preedit = Some(preedit).filter(|_| is_shown && is_editable);
+            if open_text.preedit.is_some() {
+                let visible_size = rect.map(|rect| open_text.visible_size(rect, &cx.views()));
+                open_text.stop_animations(cx.now);
+                open_text.apply_scroll_mode(ScrollMode::Reveal, visible_size, cx.now);
             }
         }
     }

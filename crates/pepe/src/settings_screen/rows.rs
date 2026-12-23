@@ -47,6 +47,7 @@ pub(super) enum RowAction {
     OpenSettings,
     Wrap,
     Inlays,
+    Invisibles,
     ChangedFolders,
     Language(usize),
     Gitlab,
@@ -185,6 +186,12 @@ fn view(
             t(UiText::InlayHintsNote),
             Control::Toggle(settings.inlays),
             RowAction::Inlays,
+        ),
+        row(
+            t(UiText::InvisibleCharacters),
+            t(UiText::InvisibleCharactersNote),
+            Control::Toggle(settings.invisibles),
+            RowAction::Invisibles,
         ),
         row(
             t(UiText::ChangedFolders),
@@ -397,6 +404,7 @@ pub(super) fn row_effect(
         }
         RowAction::Wrap => ("wrap".into(), toggled(settings.wrap)),
         RowAction::Inlays => ("inlay_hints".into(), toggled(settings.inlays)),
+        RowAction::Invisibles => ("invisible_characters".into(), toggled(settings.invisibles)),
         RowAction::ChangedFolders => ("changed_folders".into(), toggled(settings.changed_folders)),
         RowAction::Language(module) => (
             format!("language.{}", Language::MODULES[module]),

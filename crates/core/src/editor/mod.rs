@@ -84,7 +84,8 @@ pub enum Command {
     SetIndentation(Indentation),
     /// Заменяет подсказки в тексте.
     Inlays(Vec<Inlay>),
-    /// Двигает каждый курсор. При `select` выделение тянется за ним, иначе снимается.
+    /// Двигает каждый курсор. При `select` выделение тянется за ним, иначе снимается. В строке
+    /// справа налево движения влево и вправо меняются местами: курсор идёт туда, куда стрелка.
     Move {
         motion: Motion,
         select: bool,
@@ -491,6 +492,8 @@ impl Editor {
                 let keeps_goal = matches!(motion, Motion::Lines(_));
 
                 self.for_each_caret(|editor, _| {
+                    let motion = editor.arrow_motion(motion);
+
                     editor.place_caret(editor.motion_target(motion, select), select, keeps_goal)
                 })
             }

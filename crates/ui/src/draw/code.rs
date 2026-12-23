@@ -11,12 +11,12 @@ pub use crate::draw::{
     FILL_ACTIVE, FILL_HOVER, FILL_SELECTED,
     code::{
         gutter::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD, digits, gutter_width},
-        inlay::{INLAY_MARGIN, INLAY_PAD, cells_before, inlays_between, seek_line},
+        inlay::{INLAY_MARGIN, INLAY_PAD, inlays_between, seek_line},
         row::{FOLD_BADGE_PAD, fold_badge_right, folded_lines_label, note_left},
     },
 };
 
-use pepe_core::Editor;
+use pepe_core::{Editor, TextPosition, bidi::caret_cell};
 
 pub const CARET_WIDTH: f32 = 2.0;
 
@@ -27,9 +27,22 @@ pub const NOTE_MIN: f32 = 12.0;
 
 /// Ячейка строки, в которой стоит курсор, вместе с подсказками перед ним.
 pub fn caret_column(editor: &Editor) -> f64 {
-    let position = editor.caret_position();
+    position_column(editor, editor.caret_position())
+}
 
-    (editor.cell_column(position) + inlay::cells_before(editor, position)) as f64
+/// Ячейка строки, в которой стоял бы курсор перед местом `position`, вместе с подсказками перед ним.
+pub fn position_column(editor: &Editor, position: TextPosition) -> f64 {
+    let cell = match editor.line_direction(position.line) {
+        Some(direction) => {
+            let line = editor.buffer().line(position.line, 0..usize::MAX);
+            let tab_width = editor.indentation().tab_width;
+
+            caret_cell(&line, position.column, tab_width, direction)
+        }
+        None => editor.cell_column(position),
+    };
+
+    (cell + inlay::cells_before(editor, position)) as f64
 }
 
 /// Первая видимая строка списка, верх которого - `top` (в строках высотой `line` пикселей, возможно
@@ -46,14 +59,6 @@ pub fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
     let index = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
 
     Some((folds[index].head, folds[index].last))
-}
-
-/// Первый символ графемы, в которой стоит символ `column`. У всех символов графемы левый край один
-/// и тот же.
-pub fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
-    let left = char_edges.get(column).copied().unwrap_or(f32::INFINITY);
-
-    char_edges[..column.min(char_edges.len())].partition_point(|&edge| edge < left)
 }
 
 #[cfg(test)]

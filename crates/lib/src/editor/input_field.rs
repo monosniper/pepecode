@@ -1,10 +1,34 @@
 //! Поле ввода, общее для всех строк ввода в редакторе: курсор, выделение, правка, клавиши, мышь.
 //! Позиции - номера символов.
 
-use pepe_core::is_word;
+use pepe_core::{
+    bidi::{Direction, direction, has_right_to_left},
+    cells::boundary,
+    is_word,
+};
 use pepe_ui::keys::{KeyAction, Mods};
 
 use crate::search::fuzzy::byte;
+
+/// Текст, который пришёл от клавиатуры или метода ввода (IME).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextInput {
+    /// Набран клавишей.
+    Typed(String),
+    /// Набирается через IME и ещё не подтверждён: показан, но в текст не входит. Приходит заново
+    /// на каждую перемену, пустой - набор кончился.
+    Preedit(Preedit),
+    /// Подтверждён в IME.
+    Composed(String),
+}
+
+/// Неподтверждённый текст IME.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preedit {
+    pub text: String,
+    /// Символ, перед которым IME показывает курсор; `None` - курсор скрыт.
+    pub caret: Option<usize>,
+}
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +64,17 @@ pub struct Field {
     /// Последняя серия правок и курсор после неё: следующая такая же правка, начатая с этого места,
     /// продолжает серию.
     last_series: Option<(EditSeries, usize)>,
+    composition: Option<Composition>,
+}
+
+/// То, что поле показывает, пока набор через IME не подтверждён.
+#[derive(Debug)]
+struct Composition {
+    /// Текст поля с неподтверждённым на месте выделения.
+    text: String,
+    caret: Option<usize>,
+    /// Начало и конец неподтверждённого.
+    range: (usize, usize),
 }
 
 /// Состояние поля до или после правки, нужное для отмены и возврата.
@@ -70,15 +105,42 @@ impl Field {
             undo: Vec::new(),
             redo: Vec::new(),
             last_series: None,
+            composition: None,
         }
     }
 
     pub fn input(&self) -> pepe_ui::draw::InputView<'_> {
+        if let Some(composition) = &self.composition {
+            return pepe_ui::draw::InputView {
+                text: &composition.text,
+                caret: composition.caret,
+                selection: None,
+                preedit: Some(composition.range),
+            };
+        }
+
         pepe_ui::draw::InputView {
             text: &self.text,
             caret: Some(self.caret),
             selection: self.selection(),
+            preedit: None,
         }
+    }
+
+    /// Показывает неподтверждённый текст IME на месте выделения; пустой - перестаёт показывать.
+    pub fn compose(&mut self, preedit: &Preedit) {
+        self.composition = None;
+        if preedit.text.is_empty() {
+            return;
+        }
+        let (start, end) = self.selection().unwrap_or((self.caret, self.caret));
+        let mut text = self.text.clone();
+        text.replace_range(byte(&text, start)..byte(&text, end), &preedit.text);
+        self.composition = Some(Composition {
+            text,
+            caret: preedit.caret.map(|caret| start + caret),
+            range: (start, start + preedit.text.chars().count()),
+        });
     }
 
     /// Заменяет весь текст и ставит курсор в конец.
@@ -144,6 +206,7 @@ impl Field {
         let is_continuation =
             series.is_some() && self.last_series == series.map(|series| (series, self.caret));
         let before = self.snapshot();
+        self.composition = None;
         change(self);
         if self.text == before.text {
             return;
@@ -175,9 +238,9 @@ impl Field {
             return;
         }
         let target = match (backward, by_word) {
-            (true, false) => self.caret.saturating_sub(1),
+            (true, false) => self.step(false),
             (true, true) => self.word(self.caret, false),
-            (false, false) => (self.caret + 1).min(self.len()),
+            (false, false) => self.step(true),
             (false, true) => self.word(self.caret, true),
         };
         let (start, end) = (target.min(self.caret), target.max(self.caret));
@@ -203,8 +266,8 @@ impl Field {
             self.anchor = None;
         }
         self.caret = match movement {
-            CaretMove::Left => self.caret.saturating_sub(1),
-            CaretMove::Right => (self.caret + 1).min(self.len()),
+            CaretMove::Left => self.step(false),
+            CaretMove::Right => self.step(true),
             CaretMove::WordLeft => self.word(self.caret, false),
             CaretMove::WordRight => self.word(self.caret, true),
             CaretMove::Home => 0,
@@ -219,7 +282,7 @@ impl Field {
         } else {
             self.anchor = None;
         }
-        self.caret = index.min(self.len());
+        self.caret = boundary(&self.text, index, false);
     }
 
     /// Обрабатывает `click_count`-е подряд нажатие мыши на символ `index`: первое ставит курсор (с
@@ -295,6 +358,13 @@ impl Field {
             _ => None,
         };
         if let Some(movement) = movement {
+            let movement = match movement {
+                CaretMove::Left if self.is_right_to_left() => CaretMove::Right,
+                CaretMove::Right if self.is_right_to_left() => CaretMove::Left,
+                CaretMove::WordLeft if self.is_right_to_left() => CaretMove::WordRight,
+                CaretMove::WordRight if self.is_right_to_left() => CaretMove::WordLeft,
+                movement => movement,
+            };
             self.move_caret(movement, mods.has(Mods::SHIFT));
             return KeyOutcome::Moved;
         }
@@ -354,14 +424,29 @@ impl Field {
         self.text.chars().count()
     }
 
+    /// Соседняя с курсором граница графем.
+    fn step(&self, forward: bool) -> usize {
+        match forward {
+            true => boundary(&self.text, self.caret + 1, true),
+            false => boundary(&self.text, self.caret.saturating_sub(1), false),
+        }
+    }
+
+    /// Идёт ли текст справа налево. Стрелка влево ведёт в нём к следующей букве.
+    fn is_right_to_left(&self) -> bool {
+        has_right_to_left(&self.text) && direction(self.text.chars()) == Direction::RightToLeft
+    }
+
     /// Граница слова от позиции `index`: с `forward` - конец следующего слова, иначе начало
     /// предыдущего.
     fn word(&self, index: usize, forward: bool) -> usize {
         let (head, tail) = self.text.split_at(byte(&self.text, index));
-        match forward {
+        let target = match forward {
             true => index + pepe_core::word_step_len(tail.chars()),
             false => index - pepe_core::word_step_len(head.chars().rev()),
-        }
+        };
+
+        boundary(&self.text, target, forward)
     }
 
     /// Стирает выделенное; `false` - выделения не было.

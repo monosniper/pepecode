@@ -22,6 +22,8 @@ pub struct NameFieldView {
     /// Курсор и выделение, в символах.
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
+    /// Неподтверждённый текст IME.
+    pub preedit: Option<(usize, usize)>,
     /// Ошибка под полем.
     pub error: Option<String>,
 }

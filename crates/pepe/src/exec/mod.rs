@@ -38,7 +38,7 @@ pub use tracked::{ComputeView, TrackedMap, TrackedState, TrackedStore, TrackedVa
 use crate::system::System;
 use area_stack::AreaStack;
 use component::{Components, Delivery, Effects, InterruptedDelivery, Step};
-use input::{CursorIcon, HitInfo, Input, Mods, PointerState};
+use input::{CompositionState, CursorIcon, HitInfo, Input, Mods, PointerState};
 use pepe_ui::draw::{DrawList, FontDatabase, Fonts, FrameRaster, PixelRect};
 use view::{AreaKey, Point, PointerTargetView, Rect, WindowView};
 use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
@@ -113,6 +113,7 @@ pub struct Exec {
     step_stack: Vec<Step>,
     area_stack: AreaStack,
     pointer: PointerState,
+    composition: CompositionState,
     /// Просьбы к окну с прошлого `take_window_ops`.
     window_ops: Vec<WindowOp>,
     works: Works,
@@ -180,6 +181,7 @@ impl Exec {
             step_stack: Vec::new(),
             area_stack: AreaStack::default(),
             pointer: PointerState::default(),
+            composition: CompositionState::default(),
             window_ops: Vec::new(),
             works: Works::new(sender),
             background_messages,
@@ -479,6 +481,7 @@ impl Exec {
     fn finish(&mut self) {
         loop {
             self.run();
+            self.drop_lost_composition();
             self.hover();
             let indicators = self.works.indicators();
             self.publish(

@@ -129,6 +129,7 @@ impl Exec {
         }
         self.begin();
         self.pointer.position = Some(at);
+        self.drop_composition();
         self.announce_user_input(UserInputKind::Press);
         match button {
             Button::Left | Button::Right => self.press_at(at, button),

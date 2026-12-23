@@ -10,7 +10,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Action, Button, CursorIcon, Input, KeyAction, Shortcut},
+        input::{Action, Button, CursorIcon, Input, KeyAction, Shortcut, TextInput},
         place_of,
         view::{Area, AreaId, AreaKey, Point, PointerTarget},
     },
@@ -194,7 +194,7 @@ fn list_is_notified_what_the_passing_press_does() {
         };
         let letter_inputs = inputs_of_key("x");
         assert_eq!(letter_inputs[0], unhandled_key(None, Some("x")));
-        assert!(matches!(&letter_inputs[1].1, Input::Text(text) if text == "x"));
+        assert!(matches!(&letter_inputs[1].1, Input::Text(TextInput::Typed(text)) if text == "x"));
         assert_eq!(
             inputs_of_key("Backspace")[0],
             unhandled_key(Some(KeyAction::EditBackspace), None)

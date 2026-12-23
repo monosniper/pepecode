@@ -100,6 +100,7 @@ pub(super) fn tree_edit<'a>(
             text: &name_field.text,
             caret: name_field.caret,
             selection: name_field.selection,
+            preedit: name_field.preedit,
         },
         error: name_field.error.as_deref(),
     })

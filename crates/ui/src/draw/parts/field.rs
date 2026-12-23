@@ -144,22 +144,26 @@ impl Painter<'_> {
         self.out.part(clip, |out| {
             let line_height = scale.line(face);
             if let Some((start, end)) = input.selection {
-                let edges = (
-                    text_left + char_edge(char_edges, start),
-                    text_left + char_edge(char_edges, end),
-                );
-                out.fill(edges, text_top, line_height, theme.selection);
+                for (left, right) in line.char_ranges(start, end) {
+                    let edges = (text_left + left, text_left + right);
+                    out.fill(edges, text_top, line_height, theme.selection);
+                }
             }
             out.text(&line, (text_left, text_top), theme.text);
+            if let Some((start, end)) = input.preedit {
+                let thickness = scale.size(1.0);
+                let top = text_top + (line_height - thickness) as i32;
+                for (left, right) in line.char_ranges(start, end) {
+                    let edges = (text_left + left, text_left + right);
+                    out.fill(edges, top, thickness, theme.text);
+                }
+            }
             if let Some(caret) = input.caret.filter(|_| state.focus) {
                 let caret_left = text_left + char_edge(char_edges, caret);
                 let thickness = (CARET * scale.ui).round().max(1.0);
-                out.fill(
-                    (caret_left, caret_left + thickness),
-                    text_top,
-                    line_height,
-                    theme.cursor,
-                );
+                let edges = (caret_left, caret_left + thickness);
+                out.mark_text_caret(edges, text_top, line_height);
+                out.fill(edges, text_top, line_height, theme.cursor);
             }
         });
     }
@@ -179,6 +183,8 @@ pub struct InputView<'a> {
     pub text: &'a str,
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
+    /// Неподтверждённый текст IME внутри `text`: он подчёркнут.
+    pub preedit: Option<(usize, usize)>,
 }
 
 /// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем, на котором рисуется кольцо

@@ -2,6 +2,10 @@
 
 use std::iter::Peekable;
 
+use unicode_width::UnicodeWidthChar;
+
+use crate::cells::is_invisible;
+
 /// Род символа для движения и выделения по словам.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum CharKind {
@@ -12,7 +16,15 @@ pub(crate) enum CharKind {
 }
 
 pub fn is_word(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+    ch.is_alphanumeric() || ch == '_' || is_mark(ch)
+}
+
+/// Символ, который дополняет букву и сам места не занимает: ударение, огласовка, вирама, соединитель
+/// слогов. Слово он не рвёт.
+fn is_mark(ch: char) -> bool {
+    let is_joiner = matches!(ch, '\u{200c}' | '\u{200d}');
+
+    is_joiner || ch >= '\u{300}' && ch.width() == Some(0) && !is_invisible(ch)
 }
 
 impl CharKind {
@@ -56,5 +68,12 @@ mod tests {
         assert_eq!(word_step_len("foo(bar".chars()), 3);
         assert_eq!(word_step_len("  (( x".chars()), 4);
         assert_eq!(word_step_len("".chars()), 0);
+        // Ударение отдельным знаком, вирама и огласовки остаются в слове.
+        assert_eq!(word_step_len("cafe\u{301}s x".chars()), 6);
+        assert_eq!(word_step_len("नमस्ते दुनिया".chars()), 6);
+        assert_eq!(word_step_len("שָׁלוֹם עולם".chars()), 7);
+        // Пробел нулевой ширины и управляющие направлением - не буквы.
+        assert_eq!(word_step_len("a\u{200b}b".chars()), 1);
+        assert_eq!(word_step_len("a\u{202e}b".chars()), 1);
     }
 }

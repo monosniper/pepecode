@@ -9,7 +9,7 @@ use pepe_core::{Buffer, Command, Editor, IndentationLayer, TextPosition};
 use pepe_lib::{
     editor::scroll::WheelInput, keymap::Gesture, session::file_view_states::FileViewState,
 };
-use pepe_ui::draw::code::{caret_column, cells_before, seek_line};
+use pepe_ui::draw::code::{caret_column, position_column, seek_line};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -30,6 +30,7 @@ use crate::{
     },
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
+        input::Preedit,
         view::{Point, Rect},
     },
     panes::view::text_area,
@@ -61,6 +62,8 @@ pub(super) struct OpenText {
     pub(super) pending_save: Option<PendingSave>,
     /// Клавиши принимает предпросмотр справа, а не сам текст.
     pub(super) preview_focused: bool,
+    /// Неподтверждённый текст IME: показан у главного курсора.
+    pub(super) preedit: Option<Preedit>,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -123,6 +126,7 @@ impl OpenText {
             temporary,
             pending_save: None,
             preview_focused: false,
+            preedit: None,
         }
     }
 
@@ -454,10 +458,11 @@ impl OpenText {
         let (editor, caret) = (&self.editor, self.editor.caret_position());
         let (start, end) = editor.selection().unwrap_or((caret, caret));
         let cell_of = |position: TextPosition| match position.line == caret.line {
-            true => (editor.cell_column(position) + cells_before(editor, position)) as f64,
+            true => position_column(editor, position),
             false => caret_column(editor),
         };
-        let shown_cells = (cell_of(start), cell_of(end) + 1.0);
+        let (start, end) = (cell_of(start), cell_of(end));
+        let shown_cells = (start.min(end), start.max(end) + 1.0);
 
         (self.horizontal).scroll_into_view(shown_cells, columns, self.editor.left(), now)
     }
@@ -586,7 +591,13 @@ impl OpenText {
     /// Сколько текста видно в области `rect`.
     pub(super) fn visible_size(&self, rect: Rect, views: &ViewReader) -> VisibleSize {
         let origin = (self.editor.left(), self.editor.top());
-        let layout = RowLayout::new(&self.editor, origin, (views.style(), views.fonts()), 0);
+        let layout = RowLayout::new(
+            &self.editor,
+            origin,
+            (views.style(), views.fonts()),
+            0,
+            None,
+        );
         let columns = layout.grid.columns(rect.area().width);
 
         VisibleSize {
@@ -622,6 +633,10 @@ impl OpenText {
         is_same_layout.then_some(&viewport.rows[..])
     }
 
+    fn preedit_text(&self) -> Option<&str> {
+        self.preedit.as_ref().map(|preedit| &preedit.text[..])
+    }
+
     /// Раскладка рядов, нарисованных в `now`.
     pub(super) fn row_layout<'a>(
         &'a self,
@@ -636,6 +651,7 @@ impl OpenText {
             self.drawn_origin(now),
             (views.style(), views.fonts()),
             width,
+            self.preedit_text(),
         )
     }
 }
@@ -675,6 +691,7 @@ impl ComputeView<Viewport> for OpenText {
             origin,
             (views.style(), views.fonts()),
             area.width,
+            self.preedit_text(),
         );
 
         ViewportView {

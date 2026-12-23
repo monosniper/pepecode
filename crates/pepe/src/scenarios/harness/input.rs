@@ -18,7 +18,7 @@ use crate::{
     config::msg::ConfigMsg,
     exec::{
         Exec,
-        input::{self, Button},
+        input::{self, Button, Preedit, TextInput},
         place_of,
         view::{AreaId, AreaKey, OpenCause, Point, Rect, Window, WindowView},
     },
@@ -158,6 +158,20 @@ impl Harness {
         for letter in text.chars() {
             self.key(&letter.to_string());
         }
+    }
+
+    /// Метод ввода показывает неподтверждённый текст `text` с курсором перед символом `caret`.
+    pub fn compose(&mut self, text: &str, caret: usize) {
+        let preedit = Preedit {
+            text: text.into(),
+            caret: Some(caret),
+        };
+        self.exec.compose(TextInput::Preedit(preedit));
+    }
+
+    /// Текст подтверждён в методе ввода.
+    pub fn commit(&mut self, text: &str) {
+        self.exec.compose(TextInput::Composed(text.into()));
     }
 
     /// Ищет `text` в окошке поиска по проекту. Найденное приходит сразу, прочее начатое ждёт

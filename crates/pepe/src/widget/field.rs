@@ -1,7 +1,7 @@
 //! Поле ввода: правка, выделение, отмена, буфер обмена и указатель. Прочитанный буфер обмена
 //! получает владелец поля и передаёт его полю.
 
-use pepe_lib::editor::input_field::{self, KeyOutcome};
+use pepe_lib::editor::input_field::{self, KeyOutcome, TextInput};
 use pepe_ui::{
     draw::{FieldLayout, Fonts, InputView, Scale, parts::char_at_x},
     keys::{KeyAction, Mods},
@@ -129,8 +129,22 @@ impl Field {
         }
     }
 
-    pub fn insert_typed(&mut self, text: &str) -> FieldOutcome {
-        self.key(None, Some(text), Mods::NONE)
+    /// Берёт набранный текст. Подтверждённый в IME отменяется отдельно от набранного до него, а
+    /// неподтверждённый только показан.
+    pub fn insert_typed(&mut self, input: &TextInput) -> FieldOutcome {
+        match input {
+            TextInput::Typed(text) => self.key(None, Some(text), Mods::NONE),
+            TextInput::Preedit(preedit) => {
+                self.0.compose(preedit);
+
+                FieldOutcome::Unchanged
+            }
+            TextInput::Composed(text) => {
+                self.0.insert(text);
+
+                FieldOutcome::Edited
+            }
+        }
     }
 
     fn key(&mut self, action: Option<KeyAction>, text: Option<&str>, mods: Mods) -> FieldOutcome {
@@ -234,7 +248,10 @@ mod tests {
             (Some(7), None)
         );
         key(&mut field, "Shift+Left");
-        assert_eq!(field.insert_typed("й"), FieldOutcome::Edited);
+        assert_eq!(
+            field.insert_typed(&TextInput::Typed("й".into())),
+            FieldOutcome::Edited
+        );
         assert_eq!(field.text(), "раз двй");
     }
 

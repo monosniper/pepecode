@@ -3,6 +3,7 @@
 mod code_zoom;
 pub(crate) mod face;
 pub(crate) mod glyphs;
+pub(crate) mod visual_order;
 
 use std::{
     cell::RefCell,
@@ -12,11 +13,13 @@ use std::{
 };
 
 use cosmic_text::FontSystem;
-use pepe_core::TAB_WIDTH;
+use pepe_core::{
+    TAB_WIDTH,
+    bidi::{Direction, direction, has_right_to_left},
+};
 
 use super::{Face, FontDatabase, Scale};
 use crate::draw::{
-    code::inlay::shift_for_inlays,
     fonts::glyphs::{LaidOutLine, add_system, own_fonts, shape_at},
     work_counts::count_laid_line,
 };
@@ -46,20 +49,178 @@ impl Line {
         self.laid.baseline
     }
 
-    /// Левый край каждого символа и правый край последнего.
+    /// Место курсора перед каждым символом и после последнего. Слева направо это левые края
+    /// символов и правый край последнего.
     pub fn stops(&self) -> &[f32] {
         &self.laid.char_edges
     }
+
+    /// Стоят ли символы не в своём порядке: в строке есть письмо справа налево.
+    pub fn is_reordered(&self) -> bool {
+        self.laid.visual_order.is_some()
+    }
+
+    /// Левый и правый край символа `index`.
+    pub fn char_box(&self, index: usize) -> (f32, f32) {
+        match &self.laid.visual_order {
+            Some(order) => order.boxes[index],
+            None => (self.stops()[index], self.stops()[index + 1]),
+        }
+    }
+
+    /// Места символов от `from` до `to` слева направо: в строке с письмом справа налево их бывает
+    /// несколько.
+    pub fn char_ranges(&self, from: usize, to: usize) -> Vec<(f32, f32)> {
+        let edge = |index: usize| self.stops()[index.min(self.stops().len() - 1)];
+        let Some(order) = &self.laid.visual_order else {
+            return vec![(edge(from), edge(to))];
+        };
+        let to = to.min(order.boxes.len());
+        let mut boxes = order.boxes[from.min(to)..to].to_vec();
+        boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut ranges: Vec<(f32, f32)> = Vec::new();
+        for (left, right) in boxes {
+            match ranges.last_mut() {
+                Some((_, last_right)) if left - *last_right < MIN_GAP => {
+                    *last_right = last_right.max(right);
+                }
+                _ => ranges.push((left, right)),
+            }
+        }
+
+        ranges
+    }
+
+    /// Ближайшее к месту `x` место курсора.
+    pub fn caret_at(&self, x: f32) -> usize {
+        let stops = self.stops();
+        let Some(order) = &self.laid.visual_order else {
+            let right = stops.partition_point(|&stop| stop < x);
+            let column = match (right.checked_sub(1), stops.get(right)) {
+                (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
+                (Some(left), None) => left,
+                _ => right,
+            };
+
+            return grapheme_start(stops, column);
+        };
+        // За краем текста - начало или конец строки, смотря с какой стороны её читают.
+        let is_right_to_left = order.direction == Direction::RightToLeft;
+        let (left_end, right_end) = match is_right_to_left {
+            true => (order.boxes.len(), 0),
+            false => (0, order.boxes.len()),
+        };
+        if x <= 0.0 {
+            return left_end;
+        }
+        if x >= self.width() {
+            return right_end;
+        }
+        let column = self.char_at(x);
+        let (left, right) = order.boxes[column];
+        let is_near_caret = (x - left < right - x) == (stops[column] == left);
+
+        match is_near_caret {
+            true => column,
+            // Следующий символ с другим местом: у символов графемы оно общее.
+            false => (column..order.boxes.len())
+                .find(|&next| order.boxes[next] != order.boxes[column])
+                .unwrap_or(order.boxes.len()),
+        }
+    }
+
+    /// Символ, на который попадает место `x`; за концом строки - её последний символ.
+    pub fn char_at(&self, x: f32) -> usize {
+        let stops = self.stops();
+        let Some(order) = &self.laid.visual_order else {
+            let right = stops.partition_point(|&stop| stop <= x);
+            let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
+
+            return grapheme_start(stops, column);
+        };
+        let distance = |(left, right): (f32, f32)| (left - x).max(x - right).max(0.0);
+        let visible = (order.boxes.iter().enumerate()).filter(|(_, it)| it.0 < it.1);
+        let containing = visible.clone().find(|(_, it)| (it.0..it.1).contains(&x));
+        let nearest = || visible.min_by(|(_, a), (_, b)| distance(**a).total_cmp(&distance(**b)));
+
+        containing.or_else(nearest).map_or(0, |(column, _)| column)
+    }
+
+    /// Левый край места шириной `width`, раздвинутого перед символом `column` (`open_gap`).
+    pub fn gap_left(&self, column: usize, width: f32) -> f32 {
+        let edge = self.stops()[column.min(self.stops().len() - 1)];
+
+        match self.is_right_to_left_at(column) {
+            true => edge,
+            false => edge - width,
+        }
+    }
+
+    /// Читают ли справа налево символ `column`, а за последним - всю строку.
+    fn is_right_to_left_at(&self, column: usize) -> bool {
+        let Some(order) = &self.laid.visual_order else {
+            return false;
+        };
+        match order.boxes.get(column) {
+            Some(&(left, right)) => left < right && self.stops()[column] == right,
+            None => order.direction == Direction::RightToLeft,
+        }
+    }
 }
 
-impl Line {
-    /// Копия строки, раздвинутая под подсказки `inlays` при ширине ячейки `cell`. `from` - номер
-    /// символа строки файла, с которого она начинается.
-    pub fn spread(&self, from: usize, inlays: &[pepe_core::Inlay], cell: f32) -> Line {
-        let mut line = self.clone();
-        shift_for_inlays(&mut line.laid, &self.text, from, inlays, cell);
+/// Первый символ графемы, в которой стоит символ `column`. У всех символов графемы левый край один
+/// и тот же.
+fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
+    let left = char_edges.get(column).copied().unwrap_or(f32::INFINITY);
 
-        line
+    char_edges[..column.min(char_edges.len())].partition_point(|&edge| edge < left)
+}
+
+/// Места символов ближе этого друг к другу - одно место.
+const MIN_GAP: f32 = 0.01;
+
+impl Line {
+    /// Раздвигает перед символом `column` место шириной `width`. Курсор перед этим символом стоит
+    /// после раздвинутого.
+    pub fn open_gap(&mut self, column: usize, width: f32) {
+        let gap = self.stops()[column.min(self.stops().len() - 1)] - MIN_GAP;
+        let byte = (self.text.char_indices().nth(column)).map_or(self.text.len(), |(byte, _)| byte);
+        let LaidOutLine {
+            glyphs,
+            char_edges,
+            visual_order,
+            width: line_width,
+            ..
+        } = &mut self.laid;
+        *line_width += width;
+        let Some(order) = visual_order else {
+            (char_edges.iter_mut().skip(column)).for_each(|edge| *edge += width);
+            (glyphs.iter_mut())
+                .filter(|glyph| glyph.start >= byte)
+                .for_each(|glyph| glyph.x += width);
+
+            return;
+        };
+        let old_boxes = order.boxes.clone();
+        for glyph in glyphs {
+            let index = self.text[..glyph.start].chars().count();
+            glyph.x += if old_boxes[index].0 >= gap {
+                width
+            } else {
+                0.0
+            };
+        }
+        let is_moved = |index: usize| match old_boxes.get(index) {
+            Some(&(left, _)) => left >= gap,
+            None => order.direction == Direction::LeftToRight,
+        };
+        for (index, edge) in char_edges.iter_mut().enumerate() {
+            *edge += if is_moved(index) { width } else { 0.0 };
+        }
+        for (index, (left, right)) in order.boxes.iter_mut().enumerate() {
+            let shift = if is_moved(index) { width } else { 0.0 };
+            (*left, *right) = (*left + shift, *right + shift);
+        }
     }
 }
 
@@ -69,6 +230,7 @@ impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text
             && self.laid.char_edges == other.laid.char_edges
+            && self.laid.visual_order == other.laid.visual_order
             && self.laid.glyph_ids().eq(other.laid.glyph_ids())
     }
 }
@@ -79,8 +241,9 @@ impl Debug for Line {
     }
 }
 
-/// Как разложена строка: начертание, ширина таба, масштаб интерфейса и размер кода.
-type LineStyleKey = (Face, usize, u32, u32);
+/// Как разложена строка: начертание, ширина таба, направление строки с письмом справа налево,
+/// масштаб интерфейса и размер кода.
+type LineStyleKey = (Face, usize, Option<Direction>, u32, u32);
 
 /// Разложенные строки по тексту: каждая с номером кадра, которому она понадобилась последней.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
@@ -141,17 +304,25 @@ impl Fonts {
 
     /// Строка `text`, разложенная начертанием `face`.
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
-        self.lay_with_tabs((face, TAB_WIDTH), text, scale)
+        let direction = has_right_to_left(text).then(|| direction(text.chars()));
+
+        self.lay_in_direction((face, TAB_WIDTH, direction), text, scale)
     }
 
-    /// Строка кода `text`; таб тянется до ячейки, кратной `tab_width`.
-    pub fn lay_code(&self, text: &str, tab_width: usize, scale: Scale) -> Arc<Line> {
-        self.lay_with_tabs((Face::Code, tab_width), text, scale)
-    }
-
-    fn lay_with_tabs(
+    /// Строка кода `text`; таб тянется до ячейки, кратной `tab_width`. `direction` - направление
+    /// строки, в которой есть письмо справа налево; `None` - символы стоят в своём порядке.
+    pub fn lay_code(
         &self,
-        (face, tab_width): (Face, usize),
+        text: &str,
+        (tab_width, direction): (usize, Option<Direction>),
+        scale: Scale,
+    ) -> Arc<Line> {
+        self.lay_in_direction((Face::Code, tab_width, direction), text, scale)
+    }
+
+    fn lay_in_direction(
+        &self,
+        (face, tab_width, direction): (Face, usize, Option<Direction>),
         text: &str,
         scale: Scale,
     ) -> Arc<Line> {
@@ -160,7 +331,13 @@ impl Fonts {
             lines_by_style,
             frame,
         } = &mut *self.inner.borrow_mut();
-        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
+        let style = (
+            face,
+            tab_width,
+            direction,
+            scale.ui.to_bits(),
+            scale.code.to_bits(),
+        );
         let lines = lines_by_style.entry(style).or_default();
         if let Some((line, used_at)) = lines.get_mut(text) {
             *used_at = *frame;
@@ -169,7 +346,12 @@ impl Fonts {
         }
         count_laid_line();
         let line = Arc::new(Line {
-            laid: shape_at(system, text, (face, tab_width), (scale.ui, scale.code)),
+            laid: shape_at(
+                system,
+                text,
+                (face, tab_width, direction),
+                (scale.ui, scale.code),
+            ),
             text: text.into(),
         });
         lines.insert(text.into(), (Arc::clone(&line), *frame));
@@ -278,7 +460,7 @@ mod tests {
         let cell = fonts.cell(Scale::DEFAULT);
         for text in ["a\tb", "я\tb"] {
             for tab_width in [2, 4, 8] {
-                let line = fonts.lay_code(text, tab_width, Scale::DEFAULT);
+                let line = fonts.lay_code(text, (tab_width, None), Scale::DEFAULT);
                 let cells: Vec<f32> = (line.stops().iter())
                     .map(|stop| (stop / cell).round())
                     .collect();

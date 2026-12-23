@@ -7,7 +7,7 @@ use pepe_ui::{
     text::UiText,
 };
 
-use super::{Action, Context, HitSpot, Input, KeyAction, Mods};
+use super::{Action, Context, HitSpot, Input, KeyAction, Mods, TextInput};
 use crate::{
     exec::{
         Exec, area_stack,
@@ -125,7 +125,7 @@ fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
 
 /// Что нажатие значит для обработчика.
 #[derive(Debug, PartialEq)]
-enum KeyMeaning {
+pub(super) enum KeyMeaning {
     ContextAction(KeyAction),
     /// Сочетание окна. Действует, если обработчик не берёт его сам.
     GlobalAction(KeyAction),
@@ -137,7 +137,7 @@ enum KeyMeaning {
 
 /// Что делать с нажатием, которого обработчик не взял.
 #[derive(Debug, PartialEq)]
-enum Unhandled {
+pub(super) enum Unhandled {
     /// Отдать обработчику ниже.
     Down,
     /// Никому не отдавать.
@@ -147,9 +147,9 @@ enum Unhandled {
     Refuse(UiText),
 }
 
-struct KeyLookup<'a> {
-    bindings: &'a Bindings,
-    shortcut: Option<Shortcut>,
+pub(super) struct KeyLookup<'a> {
+    pub(super) bindings: &'a Bindings,
+    pub(super) shortcut: Option<Shortcut>,
 }
 
 impl KeyLookup<'_> {
@@ -277,7 +277,7 @@ impl KeyLookup<'_> {
     }
 
     /// Что делать с нажатием, которое для обработчика `context` значит `meaning`, но им не взято.
-    fn route_unhandled(&self, context: Context, meaning: &KeyMeaning) -> Unhandled {
+    pub(super) fn route_unhandled(&self, context: Context, meaning: &KeyMeaning) -> Unhandled {
         match context {
             Context::Drag
             | Context::Modal
@@ -377,7 +377,7 @@ pub(super) fn parent_area<'a>(views: &ViewReader<'a>, area: &AreaKey) -> Option<
 
 /// Обработчики нажатия в порядке очереди: область с фокусом с предками, а до и после неё окошки
 /// поверх, смотря по их месту в `context_priority`.
-fn key_handlers<'a>(views: &ViewReader<'a>) -> Vec<(&'a AreaKey, &'a AreaView)> {
+pub(super) fn key_handlers<'a>(views: &ViewReader<'a>) -> Vec<(&'a AreaKey, &'a AreaView)> {
     let Some(stack) = views.read::<Stack>(&()) else {
         return Vec::new();
     };
@@ -410,7 +410,9 @@ fn key_handlers<'a>(views: &ViewReader<'a>) -> Vec<(&'a AreaKey, &'a AreaView)> 
 }
 
 /// Область, которая получает все нажатия сочетаниями. Под модальным окошком её нет.
-fn shortcut_capturer<'a>(handlers: &[(&'a AreaKey, &'a AreaView)]) -> Option<&'a AreaKey> {
+pub(super) fn shortcut_capturer<'a>(
+    handlers: &[(&'a AreaKey, &'a AreaView)],
+) -> Option<&'a AreaKey> {
     let is_modal = |view: &AreaView| {
         view.key_handling
             .is_some_and(|key_handling| key_handling.context == Context::Modal)
@@ -516,7 +518,10 @@ impl Exec {
                 (KeyMeaning::Nothing | KeyMeaning::ContextAction(_), Some(text))
                     if key_handling.accepts_text =>
                 {
-                    Some((None, to_area(Input::Text(text.to_owned()))))
+                    Some((
+                        None,
+                        to_area(Input::Text(TextInput::Typed(text.to_owned()))),
+                    ))
                 }
                 _ => {
                     if key_handling.sees_unhandled && !press.is_modifier() {

@@ -130,6 +130,9 @@ pub struct LineColors {
 #[derive(Clone, Debug, Default)]
 pub struct DrawList {
     items: Vec<Item>,
+    /// Место курсора, куда идёт набор: сколько примитивов было перед ним, левый край, верх, ширина
+    /// и высота в той области, где он стоит.
+    text_caret: Option<(usize, (f32, i32, f32, usize))>,
 }
 
 /// Строка текста в списке: место в координатах окна, без обрезки.
@@ -202,6 +205,29 @@ impl DrawList {
             at,
             color,
         });
+    }
+
+    /// Отмечает место курсора, куда идёт набор: у него метод ввода показывает свои окна. Сам курсор
+    /// рисуют отдельно, и когда он мигает, место остаётся.
+    pub fn mark_text_caret(&mut self, edges: (f32, f32), top: i32, height: usize) {
+        self.text_caret = Some((self.items.len(), (edges.0, top, edges.1 - edges.0, height)));
+    }
+
+    /// Место курсора в координатах окна: левый край, верх, ширина и высота.
+    pub fn text_caret(&self) -> Option<(f32, i32, f32, usize)> {
+        let (item_count, (left, top, width, height)) = self.text_caret?;
+        let mut origins = vec![(0, 0)];
+        for item in &self.items[..item_count] {
+            let (x, y) = origins.last().copied().unwrap_or_default();
+            match item {
+                Item::BeginClip(area) => origins.push((x + area.left, y + area.top)),
+                Item::EndClip => _ = origins.pop(),
+                _ => {}
+            }
+        }
+        let (x, y) = origins.last().copied().unwrap_or_default();
+
+        Some((x as f32 + left, y as i32 + top, width, height))
     }
 
     pub fn items(&self) -> &[Item] {

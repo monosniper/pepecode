@@ -13,10 +13,7 @@ use std::sync::Arc;
 
 use super::Painter;
 use crate::{
-    draw::{
-        Face, Icon, Item, PixelRect, Rect, Size,
-        parts::{field::char_edge, markdown::select::MarkdownPosition},
-    },
+    draw::{Face, Icon, Item, PixelRect, Rect, Size, parts::markdown::select::MarkdownPosition},
     markdown::{Block, BlockKind, Image, Style},
     theme::{BOLD, ITALIC, ROMAN},
 };
@@ -230,14 +227,12 @@ impl Painter<'_> {
                     && start < char_count + run_len
                     && end > char_count
                 {
-                    let char_left = |index: usize| x + char_edge(laid_run.stops(), index);
-                    let (left, right) = (
-                        char_left(start.saturating_sub(char_count)),
-                        char_left(end - char_count),
-                    );
                     let line_height_px = line.height.round() as usize;
-                    self.out
-                        .fill((left, right), top, line_height_px, theme.selection);
+                    let range = (start.saturating_sub(char_count), end - char_count);
+                    for (left, right) in laid_run.char_ranges(range.0, range.1) {
+                        let edges = (x + left, x + right);
+                        self.out.fill(edges, top, line_height_px, theme.selection);
+                    }
                 }
                 char_count += run_len;
             }

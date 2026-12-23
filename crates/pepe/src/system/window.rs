@@ -22,7 +22,7 @@ use pepe_ui::{
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
+    dpi::{PhysicalPosition, PhysicalSize},
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     platform::wayland::WindowAttributesExtWayland,
@@ -30,7 +30,11 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use super::{RealSystem, WakeFn, store::SavedWindow, window_loop::WindowLoop};
+use super::{
+    RealSystem, WakeFn,
+    store::SavedWindow,
+    window_loop::{ImeRequest, WindowLoop},
+};
 use crate::exec::{
     Exec, WindowOp,
     view::{Project, WindowView},
@@ -82,6 +86,16 @@ fn apply_window_op(window: &Window, op: WindowOp) {
         }
         WindowOp::Minimize => window.set_minimized(true),
         WindowOp::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+    }
+}
+
+fn apply_ime_request(window: &Window, request: ImeRequest) {
+    match request {
+        ImeRequest::Allow(is_allowed) => window.set_ime_allowed(is_allowed),
+        ImeRequest::Caret(rect) => window.set_ime_cursor_area(
+            PhysicalPosition::new(rect.x, rect.y),
+            PhysicalSize::new(rect.width, rect.height),
+        ),
     }
 }
 
@@ -223,6 +237,9 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         }
         for op in requests.window {
             apply_window_op(surface.window(), op);
+        }
+        for request in requests.ime {
+            apply_ime_request(surface.window(), request);
         }
         if requests.redraw {
             surface.window().request_redraw();

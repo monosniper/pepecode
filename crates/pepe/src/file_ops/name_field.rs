@@ -76,9 +76,10 @@ impl ComputeView<NameField> for NameFieldState {
         NameFieldView {
             target: self.target.clone(),
             new_is_folder: self.new_is_folder,
-            text: self.field.text().to_owned(),
+            text: input.text.to_owned(),
             caret: input.caret,
             selection: input.selection,
+            preedit: input.preedit,
             error: self.error.clone(),
         }
     }

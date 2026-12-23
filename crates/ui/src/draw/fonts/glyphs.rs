@@ -10,12 +10,13 @@ use cosmic_text::{
     Attrs, AttrsList, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph, LayoutLine,
     ShapeLine, Shaping, SwashCache, SwashContent, Wrap, fontdb,
 };
-use pepe_core::{TAB_WIDTH, cells};
+use pepe_core::{TAB_WIDTH, bidi::Direction, cells};
 
 use crate::{
     draw::{
         Face, FontDatabase,
         canvas::{Canvas, blend},
+        fonts::visual_order::{VisualOrder, order_of_glyphs, reorder_grid},
     },
     syntax::Span,
     theme::{BOLD, ITALIC, ROMAN, Theme},
@@ -32,8 +33,11 @@ pub(crate) struct LaidOutLine {
     /// Расстояние от верха строки до базовой линии.
     pub(crate) baseline: f32,
     pub width: f32,
-    /// Левый край каждого символа и правый край последнего, в порядке символов строки.
+    /// Место курсора перед каждым символом и после последнего, в порядке символов строки. Слева
+    /// направо это левые края символов и правый край последнего.
     pub(crate) char_edges: Vec<f32>,
+    /// `None` - символы стоят слева направо в своём порядке.
+    pub(crate) visual_order: Option<VisualOrder>,
     pub(in crate::draw) ink: InkExtent,
     /// Текст, семейство, вес и высота строки: они нужны журналу нарисованного.
     #[cfg(any(test, feature = "drawn"))]
@@ -140,11 +144,12 @@ fn without_paragraph_breaks(text: &str) -> Cow<'_, str> {
 }
 
 /// Раскладывает строку начертанием `face` при масштабе `scale` и размере кода `code`; таб - шириной
-/// `tab_width` ячеек.
+/// `tab_width` ячеек. `direction` - направление строки, в которой есть письмо справа налево; `None` -
+/// символы ставятся в своём порядке.
 pub(crate) fn shape_at(
     fonts: &mut FontSystem,
     text: &str,
-    (face, tab_width): (Face, usize),
+    (face, tab_width, direction): (Face, usize, Option<Direction>),
     (scale, code): (f32, f32),
 ) -> LaidOutLine {
     let (family, size, _, weight) = face.spec();
@@ -156,7 +161,7 @@ pub(crate) fn shape_at(
         tab_width,
     };
 
-    shape_font(fonts, text, font)
+    shape_font(fonts, text, font, direction)
 }
 
 /// Шрифт строки в пикселях: семейство, кегль, высота строки, вес - и ширина таба в ячейках.
@@ -172,7 +177,12 @@ pub(crate) struct Font {
 /// Раскладывает строку шрифтом `font`. Onest раскладывается полным шейпингом: у вариативного шрифта
 /// простой берёт ширины исходного начертания, без учёта веса. Моноширинные раскладываются простым,
 /// а строки не из ASCII - ещё и по сетке ячеек (`lay_on_grid`).
-pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLine {
+fn shape_font(
+    fonts: &mut FontSystem,
+    text: &str,
+    font: Font,
+    direction: Option<Direction>,
+) -> LaidOutLine {
     let text = without_paragraph_breaks(text);
     let attrs = Attrs::new()
         .family(Family::Name(font.family))
@@ -200,6 +210,19 @@ pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid
             (line.glyphs, char_edges, line.w, ascent_and_descent)
         }
     };
+    let mut visual_order = None;
+    let mut char_edges = char_edges;
+    if let Some(direction) = direction {
+        let (order, caret_edges) = match is_monospace {
+            true => {
+                let cell = shape_line(fonts, "0", &attrs, shaping, (font.size, font.tab_width)).w;
+
+                reorder_grid(&text, &mut glyphs, (cell, font.tab_width), direction)
+            }
+            false => order_of_glyphs(&text, &glyphs, width, direction),
+        };
+        (visual_order, char_edges) = (Some(order), caret_edges);
+    }
     // У таба нет глифа в шрифте, и вместо него нарисовалась бы заглушка.
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
 
@@ -209,6 +232,7 @@ pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid
         baseline: (font.line + ascent_and_descent.0 - ascent_and_descent.1) / 2.0,
         width,
         char_edges,
+        visual_order,
         #[cfg(any(test, feature = "drawn"))]
         drawn: (text.into_owned(), font.family, font.weight, font.line),
     }
@@ -327,7 +351,7 @@ fn push_centered(
         shape_line(fonts, run_text, attrs, Shaping::Advanced, (size, TAB_WIDTH)).glyphs;
     shaped_glyphs.sort_by_key(|glyph| glyph.start);
     let mut shaped_glyphs = shaped_glyphs.into_iter().peekable();
-    for grapheme in graphemes {
+    for (index, grapheme) in graphemes.iter().enumerate() {
         let grapheme_end = grapheme.byte - run_start + grapheme.text.len();
         let mut grapheme_glyphs: Vec<LayoutGlyph> =
             std::iter::from_fn(|| shaped_glyphs.next_if(|glyph| glyph.start < grapheme_end))
@@ -340,7 +364,13 @@ fn push_centered(
             .iter()
             .map(|glyph| glyph.x + glyph.w)
             .fold(f32::NEG_INFINITY, f32::max);
-        let cells_width = (grapheme.end - grapheme.cell) as f32 * cell;
+        // Лигатура из нескольких графем занимает ячейки каждой.
+        let glyphs_end = grapheme_glyphs.iter().map(|glyph| glyph.end).max();
+        let covered = (graphemes[index..].iter())
+            .take_while(|it| Some(it.byte - run_start) < glyphs_end)
+            .last();
+        let end_cell = covered.map_or(grapheme.end, |last| last.end);
+        let cells_width = (end_cell - grapheme.cell) as f32 * cell;
         let offset = grapheme.cell as f32 * cell + (cells_width - (right - left)) / 2.0 - left;
         for glyph in &mut grapheme_glyphs {
             glyph.x += offset;

@@ -52,6 +52,7 @@ mod resets;
 mod rules;
 mod saving_and_closing;
 mod screenshot;
+mod scripts;
 mod scroll;
 mod search;
 mod search_results;

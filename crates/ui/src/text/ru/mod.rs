@@ -180,6 +180,10 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::EditorGroup => "Редактор",
         UiText::InlayHints => "Подсказки в коде",
         UiText::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
+        UiText::InvisibleCharacters => "Невидимые символы",
+        UiText::InvisibleCharactersNote => {
+            "Отмечать пробелы нулевой ширины и знаки, управляющие направлением текста"
+        }
         UiText::ChangedFolders => "Подсвечивать папки с изменениями",
         UiText::ChangedFoldersNote => "Папка с изменёнными или новыми файлами в дереве - синим",
         UiText::OwnColors => "Свои цвета поверх темы",
@@ -247,6 +251,10 @@ wrap = off
 # tab_width = 4
 # indent.typescript = 2
 # tab_width.go = 8
+
+# Отмечать в тексте невидимые символы - пробелы нулевой ширины и знаки, управляющие
+# направлением текста: on или off.
+invisible_characters = on
 
 # Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
 # изменённого: on или off.

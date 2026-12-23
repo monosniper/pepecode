@@ -37,6 +37,8 @@ pub struct StatusInputView {
     pub text: String,
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
+    /// Неподтверждённый текст IME.
+    pub preedit: Option<(usize, usize)>,
 }
 
 /// Строка ввода, которую компонент показывает на месте строки статуса.

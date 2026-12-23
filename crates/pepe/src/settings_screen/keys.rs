@@ -25,7 +25,10 @@ use super::{
 };
 use crate::{
     config::{msg::ConfigMsg, view::CurrentSettings},
-    exec::{ComputeView, Cx, Reply, TrackingReader, view::HeldModifiers, work::RequestSlot},
+    exec::{
+        ComputeView, Cx, Reply, TrackingReader, input::TextInput, view::HeldModifiers,
+        work::RequestSlot,
+    },
     popup::{
         Popup,
         msg::{DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
@@ -307,7 +310,7 @@ impl SettingsScreen {
         }
     }
 
-    pub(super) fn insert_text(&mut self, text: &str, cx: &mut Cx<Self>) {
+    pub(super) fn insert_text(&mut self, text: &TextInput, cx: &mut Cx<Self>) {
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };

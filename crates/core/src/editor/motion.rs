@@ -3,6 +3,7 @@
 
 use super::{Editor, Motion};
 use crate::{
+    bidi::{Direction, MAX_LEN, direction, has_right_to_left},
     buffer::TextPosition,
     cells,
     word::{CharKind, count, word_step_len},
@@ -81,6 +82,37 @@ impl Editor {
         ) != (position, anchor)
     }
 
+    /// Направление строки `line`, если в ней есть письмо справа налево и её порядок показа отличается
+    /// от порядка символов. Слишком длинная строка без переноса показывается в порядке символов.
+    pub fn line_direction(&self, line: usize) -> Option<Direction> {
+        if self.wraps.width == 0 && self.len(line) > MAX_LEN {
+            return None;
+        }
+        let content = self.buffer.content(line);
+
+        (content.chunks().any(has_right_to_left)).then(|| direction(content.chars()))
+    }
+
+    /// Движение стрелки: в строке справа налево стрелка влево ведёт вперёд, к следующей букве.
+    pub(super) fn arrow_motion(&self, motion: Motion) -> Motion {
+        let is_sideways = matches!(
+            motion,
+            Motion::Left | Motion::Right | Motion::WordLeft | Motion::WordRight
+        );
+        if !is_sideways
+            || self.line_direction(self.caret_position.line) != Some(Direction::RightToLeft)
+        {
+            return motion;
+        }
+        match motion {
+            Motion::Left => Motion::Right,
+            Motion::Right => Motion::Left,
+            Motion::WordLeft => Motion::WordRight,
+            Motion::WordRight => Motion::WordLeft,
+            motion => motion,
+        }
+    }
+
     /// Место, в которое `motion` приводит курсор.
     pub(super) fn motion_target(&self, motion: Motion, select: bool) -> TextPosition {
         let last_line = self.buffer.line_count() - 1;
@@ -145,12 +177,19 @@ impl Editor {
 
     /// Ближайшая к символу `column` граница графем строки `line`, см. `cells::boundary`.
     pub(super) fn grapheme_boundary(&self, line: usize, column: usize, forward: bool) -> usize {
-        // Графемы ищутся только в окне вокруг места, поэтому в цепочке флагов длиннее окна граница
-        // может сдвинуться на символ.
+        // Графемы ищутся только в окне вокруг места. Флаги делятся по два символа, поэтому окно не
+        // начинается посреди их цепочки.
         const WINDOW: usize = 64;
-        let len = self.len(line);
+        let content = self.buffer.content(line);
+        let len = content.len_chars();
         let column = column.min(len);
         let window_start = column.saturating_sub(WINDOW);
+        let is_flag_part = |ch: &char| matches!(ch, '\u{1f1e6}'..='\u{1f1ff}');
+        let flag_parts = content
+            .chars_at(window_start)
+            .reversed()
+            .take_while(is_flag_part);
+        let window_start = window_start - flag_parts.count();
         let text = self
             .buffer
             .line(line, window_start..(column + WINDOW).min(len));

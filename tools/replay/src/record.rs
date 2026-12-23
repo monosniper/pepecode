@@ -9,7 +9,8 @@
 //! настройки                    текст файла настроек
 //!     theme = light
 //! файл src/a.txt               текст файла проекта; `повтор N` - текст N раз, {n} - номер;
-//!     alpha                    `без-перевода` - без перевода строки в конце
+//!     alpha                    `без-перевода` - без перевода строки в конце;
+//!                              `данные имя` - текст из `crates/pepe/tests/data/имя`
 //! сеанс                        файл прошлого сеанса: вкладки, панели; <проект> - корень
 //!     tab <проект>/src/a.txt
 //! точки                        суть записи - пиксели: у кадров сверяются места и отпечаток точек
@@ -43,6 +44,9 @@
 //! клавиша Ctrl+D               сочетание на раскладке US
 //! клавиша-ru Ctrl+С            на русской
 //! набрать "fo\n"               символы по одному, как с клавиатуры
+//! ime "ni" 2                  метод ввода показывает неподтверждённый текст, курсор - перед этим
+//!                              символом; `ime "" 0` - набор отменён
+//! ime готово "你"              текст подтверждён
 //! держать Ctrl                 модификаторы до следующего `держать`; `держать -` - отпустить
 //! указатель <место>            движение
 //! указатель ушёл               из окна: отпускания кнопки не будет
@@ -168,6 +172,10 @@ pub enum Step {
         russian: bool,
     },
     Type(String),
+    /// Неподтверждённый текст метода ввода и место курсора в нём.
+    Preedit(String, usize),
+    /// Подтверждённый текст метода ввода.
+    Compose(String),
     HoldModifiers(String),
     Move(Place),
     Press {
@@ -358,6 +366,14 @@ fn parse_step(line: &Line) -> Result<Step, String> {
             russian: command == "клавиша-ru",
         },
         "набрать" => Step::Type(parse_quoted(rest)?),
+        "ime" => match rest.strip_prefix("готово ") {
+            Some(text) => Step::Compose(parse_quoted(text)?),
+            None => {
+                let (text, caret) = take_quoted(rest)?;
+
+                Step::Preedit(text, parse_number(caret)?)
+            }
+        },
         "держать" if rest == "-" => Step::HoldModifiers(String::new()),
         "держать" => {
             Step::HoldModifiers(parse_modifiers(rest).ok_or("надо: держать Ctrl+Shift или -")?)
@@ -564,7 +580,7 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
 fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
     let mut words = rest.split_whitespace();
     let path = words.next().ok_or("нет пути файла")?;
-    let (mut repeat_count, mut ending) = (None, "\n");
+    let (mut repeat_count, mut ending, mut data) = (None, "\n", None);
     while let Some(option) = words.next() {
         match option {
             "повтор" => {
@@ -573,8 +589,12 @@ fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
                 )?)
             }
             "без-перевода" => ending = "",
+            "данные" => data = Some(read_data(words.next().ok_or("данные - какой файл")?)?),
             _ => return Err(format!("лишнее после пути: {option}")),
         }
+    }
+    if let Some(text) = data {
+        return Ok((path.to_owned(), text));
     }
     let text = match repeat_count {
         Some(repeat_count) => (1..=repeat_count)
@@ -589,6 +609,14 @@ fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
         path.to_owned(),
         text.trim_end_matches('\n').to_owned() + ending,
     ))
+}
+
+/// Текст файла из данных тестов редактора.
+fn read_data(name: &str) -> Result<String, String> {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/pepe/tests/data");
+
+    std::fs::read_to_string(std::path::Path::new(directory).join(name))
+        .map_err(|error| format!("{name}: {error}"))
 }
 
 fn joined_body(line: &Line, ending: &str) -> String {

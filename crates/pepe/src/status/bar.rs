@@ -346,6 +346,7 @@ impl<'a> Bar<'a> {
                 text: &input_line.text,
                 caret: input_line.caret,
                 selection: input_line.selection,
+                preedit: input_line.preedit,
             };
             let field_state = FieldState {
                 focus: true,
