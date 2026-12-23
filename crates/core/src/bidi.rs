@@ -117,6 +117,26 @@ pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGr
     placed
 }
 
+/// Парные знаки, у которых справа налево другой рисунок: открывающий и закрывающий меняются местами.
+const MIRRORED: [(char, char); 7] = [
+    ('(', ')'),
+    ('[', ']'),
+    ('{', '}'),
+    ('<', '>'),
+    ('«', '»'),
+    ('‹', '›'),
+    ('≤', '≥'),
+];
+
+/// Знак, рисунком которого показан `ch` в тексте справа налево; байтов в нём столько же.
+pub fn mirrored(ch: char) -> char {
+    let pair = MIRRORED
+        .iter()
+        .find(|&&(open, close)| ch == open || ch == close);
+
+    pair.map_or(ch, |&(open, close)| if ch == open { close } else { open })
+}
+
 /// Ячейка курсора перед символом `column` текста `text`; за концом текста - у края, где строка
 /// кончается.
 pub fn caret_cell(text: &str, column: usize, tab_width: usize, direction: Direction) -> usize {
@@ -198,6 +218,15 @@ mod tests {
         assert_eq!(shown("אב 12 ג", right), "ג 12 בא");
         assert_eq!(shown("x(אב)", left), "x(בא)");
         assert_eq!(shown("ab", left), "ab");
+    }
+
+    #[test]
+    fn mirrored_signs_swap_and_keep_their_size() {
+        for (open, close) in MIRRORED {
+            assert_eq!((mirrored(open), mirrored(close)), (close, open));
+            assert_eq!(open.len_utf8(), close.len_utf8());
+        }
+        assert_eq!(mirrored('א'), 'א');
     }
 
     #[test]

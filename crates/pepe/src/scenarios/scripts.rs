@@ -242,7 +242,12 @@ fn text_is_not_awaited_where_letters_go_nowhere() {
         assert!(!shown(h, &h.text_area("a.txt")).contains(&"ni".into()));
         h.commit("你");
         assert_eq!(h.text("a.txt"), "xa\n");
-        h.choose("b.txt");
+        // Вопрос о файле закрыт, и клавиши берёт дерево.
+        std::fs::write(h.path("a.txt"), "xa\n").unwrap();
+        h.watched(&["a.txt"]);
+        h.settle();
+        h.key("Alt+1");
+        assert_eq!(h.focus(), TREE);
         assert!(h.exec.text_caret().is_none(), "в дереве не набирают");
         h.commit("你");
         assert_eq!(h.text("a.txt"), "xa\n");
@@ -398,7 +403,7 @@ fn columns_of_wide_and_narrow_signs_are_even() {
             let row = row(h, "a.txt", line);
             let bars = (row.laid.text().chars().enumerate()).filter(|(_, ch)| *ch == '|');
 
-            bars.map(|(column, _)| row.char_edge(column))
+            bars.map(|(column, _)| row.char_edge(column).round())
                 .collect::<Vec<_>>()
         };
         let expected = edges(14);

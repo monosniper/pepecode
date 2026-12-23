@@ -10,7 +10,11 @@ use cosmic_text::{
     Attrs, AttrsList, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph, LayoutLine,
     ShapeLine, Shaping, SwashCache, SwashContent, Wrap, fontdb,
 };
-use pepe_core::{TAB_WIDTH, bidi::Direction, cells};
+use pepe_core::{
+    TAB_WIDTH,
+    bidi::{Direction, mirrored, place},
+    cells,
+};
 
 use crate::{
     draw::{
@@ -193,7 +197,22 @@ fn shape_font(
         true => Shaping::Basic,
         false => Shaping::Advanced,
     };
-    let line = shape_line(fonts, &text, &attrs, shaping, (font.size, font.tab_width));
+    let attrs = match is_monospace {
+        true => attrs,
+        false => with_emoji_font(fonts, &text, &attrs),
+    };
+    // Рисунок парных знаков справа налево отражён. Полный шейпинг отражает их сам.
+    let shaped_text = match direction.filter(|_| is_monospace) {
+        Some(direction) => with_mirrored_signs(&text, direction),
+        None => Cow::Borrowed(&text[..]),
+    };
+    let line = shape_line(
+        fonts,
+        &shaped_text,
+        &attrs,
+        shaping,
+        (font.size, font.tab_width),
+    );
     let (mut glyphs, char_edges, width, ascent_and_descent) = match is_monospace && !text.is_ascii()
     {
         true => lay_on_grid(
@@ -236,6 +255,55 @@ fn shape_font(
         #[cfg(any(test, feature = "drawn"))]
         drawn: (text.into_owned(), font.family, font.weight, font.line),
     }
+}
+
+/// Строка, в которой парные знаки внутри письма справа налево заменены отражёнными.
+fn with_mirrored_signs(text: &str, direction: Direction) -> Cow<'_, str> {
+    if !text.chars().any(|ch| mirrored(ch) != ch) {
+        return text.into();
+    }
+    let placed = place(text, TAB_WIDTH, direction);
+    let is_right_to_left = placed
+        .iter()
+        .flat_map(|grapheme| (grapheme.column..grapheme.next).map(|_| grapheme.is_right_to_left));
+
+    (text.chars().zip(is_right_to_left))
+        .map(|(ch, is_right_to_left)| if is_right_to_left { mirrored(ch) } else { ch })
+        .collect::<String>()
+        .into()
+}
+
+/// Семейство цветных эмодзи, если такой шрифт есть.
+fn emoji_family(fonts: &FontSystem) -> Option<String> {
+    let names = fonts.db().faces().flat_map(|face| &face.families);
+
+    (names.map(|(name, _)| name))
+        .find(|name| {
+            name.ends_with("Color Emoji") || *name == "Segoe UI Emoji" || *name == "Twemoji"
+        })
+        .cloned()
+}
+
+/// Начертание `attrs` для строки `text`, в которой эмодзи берутся из цветного шрифта. Без этого
+/// запасным оказался бы любой шрифт, где есть их чёрно-белый рисунок.
+fn with_emoji_font(fonts: &FontSystem, text: &str, base: &AttrsList) -> AttrsList {
+    let mut attrs = AttrsList::new(&base.defaults());
+    if text.is_ascii() {
+        return attrs;
+    }
+    let mut emoji = cells::graphemes(text, 0, TAB_WIDTH)
+        .filter(|grapheme| cells::is_emoji(grapheme.text))
+        .peekable();
+    let family = emoji.peek().and_then(|_| emoji_family(fonts));
+    if let Some(family) = family {
+        let emoji_attrs = base.defaults().family(Family::Name(&family));
+        for grapheme in emoji {
+            let bytes = grapheme.byte..grapheme.byte + grapheme.text.len();
+            attrs.add_span(bytes, &emoji_attrs);
+        }
+    }
+
+    attrs
 }
 
 /// Раскладывает строку `text` в один ряд.
@@ -347,8 +415,15 @@ fn push_centered(
     };
     let run_start = first.byte;
     let run_text = &text[run_start..last.byte + last.text.len()];
-    let mut shaped_glyphs =
-        shape_line(fonts, run_text, attrs, Shaping::Advanced, (size, TAB_WIDTH)).glyphs;
+    let attrs = with_emoji_font(fonts, run_text, attrs);
+    let mut shaped_glyphs = shape_line(
+        fonts,
+        run_text,
+        &attrs,
+        Shaping::Advanced,
+        (size, TAB_WIDTH),
+    )
+    .glyphs;
     shaped_glyphs.sort_by_key(|glyph| glyph.start);
     let mut shaped_glyphs = shaped_glyphs.into_iter().peekable();
     for (index, grapheme) in graphemes.iter().enumerate() {

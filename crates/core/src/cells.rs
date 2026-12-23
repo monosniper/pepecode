@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Ширина таба в ячейках там, где её не задаёт файл: в подписях, подсказках и по умолчанию.
 pub const TAB_WIDTH: usize = 4;
@@ -90,6 +90,19 @@ pub fn is_invisible(ch: char) -> bool {
         | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
         | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Показывается ли графема цветным рисунком: эмодзи, флаг или знак, которому это велит U+FE0F.
+pub fn is_emoji(grapheme: &str) -> bool {
+    let mut chars = grapheme.chars();
+    let is_emoji_block = |ch| {
+        matches!(ch, '\u{1f1e6}'..='\u{1f1ff}')
+            || matches!(ch, '\u{2300}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
+                && ch.width() == Some(2)
+    };
+
+    !grapheme.contains('\u{fe0e}')
+        && (grapheme.contains('\u{fe0f}') || chars.next().is_some_and(is_emoji_block))
 }
 
 /// Ячейка за текстом `text`, начатым в ячейке `cell`.
@@ -290,6 +303,25 @@ mod tests {
                 (graphemes[0].end, graphemes[1].column),
                 (2, emoji.chars().count())
             );
+        }
+    }
+
+    #[test]
+    fn emoji_are_told_from_text_signs() {
+        for emoji in [
+            "😀",
+            "🐸",
+            "👍\u{1f3fd}",
+            "🇺🇿",
+            "❤\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "⌚",
+            "🧑\u{200d}💻",
+        ] {
+            assert!(is_emoji(emoji), "{emoji:?}");
+        }
+        for text in ["", "a", "漢", "é", "→", "❤", "⌚\u{fe0e}", "𠀀", "한"] {
+            assert!(!is_emoji(text), "{text:?}");
         }
     }
 
