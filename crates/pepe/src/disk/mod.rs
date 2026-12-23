@@ -36,7 +36,10 @@ use crate::{
     },
 };
 use check::compare;
-use msg::{DiskEvent, DiskMsg, DiskState, Overwrite, ReplaceSummary, SettingsWrite, WriteResult};
+use msg::{
+    ClosedFileWrite, DiskEvent, DiskMsg, DiskReply, DiskRequest, DiskState, Overwrite,
+    ReplaceSummary, SettingsWrite, WriteResult,
+};
 use view::{OWN_CHANGE_PERIOD, PendingWrite};
 
 const FULL_CHECK_DEADLINE: &str = "полная сверка";
@@ -197,6 +200,34 @@ fn same_history(text: &TextView) -> impl Fn(&SavedContent) -> bool {
     move |content| content.snapshot.revision() >= loaded_revision
 }
 
+/// Пишет снимок в его файл.
+fn write_snapshot(system: &dyn System, snapshot: &Snapshot, overwrite: Overwrite) -> WriteResult {
+    if let Some(character) = snapshot.unencodable() {
+        return WriteResult::Unencodable(character);
+    }
+    match system.write(snapshot, overwrite.read_only) {
+        Ok(stamp) => WriteResult::Done(stamp),
+        Err(WriteError::ReadOnly) => WriteResult::ReadOnly {
+            stamp: system.stamp(snapshot.path()).ok().flatten(),
+            overwrite,
+        },
+        Err(WriteError::Io(error)) => WriteResult::Failed(error.to_string()),
+    }
+}
+
+/// Пишет файл, который не открыт, если с чтения он на диске не изменился.
+fn write_closed(system: &dyn System, write: &ClosedFileWrite) -> WriteResult {
+    if let Some(read_stamp) = write.read_stamp {
+        match system.stamp(write.snapshot.path()) {
+            Err(error) => return WriteResult::Failed(error.to_string()),
+            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused,
+            Ok(_) => {}
+        }
+    }
+
+    write_snapshot(system, &write.snapshot, Overwrite::default())
+}
+
 const CHECK: &str = "check";
 const RELOAD: &str = "take";
 
@@ -241,17 +272,7 @@ impl Disk {
                 }
                 _ => {}
             }
-            if let Some(character) = snapshot.unencodable() {
-                return WriteResult::Unencodable(character);
-            }
-            match system.write(&snapshot, overwrite.read_only) {
-                Ok(stamp) => WriteResult::Done(stamp),
-                Err(WriteError::ReadOnly) => WriteResult::ReadOnly {
-                    stamp: system.stamp(&file).ok().flatten(),
-                    overwrite,
-                },
-                Err(WriteError::Io(error)) => WriteResult::Failed(error.to_string()),
-            }
+            write_snapshot(system, &snapshot, overwrite)
         });
         cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
             DiskMsg::Written {
@@ -491,13 +512,27 @@ impl Component for Disk {
             DiskMsg::ChatTranscript { path, live: false } => {
                 _ = self.active_transcripts.remove(&path)
             }
-            DiskMsg::Settings(SettingsWrite { file, values }, responder) => {
+            DiskMsg::Ask(DiskRequest::Settings(SettingsWrite { file, values }), responder) => {
                 let write = move |system: &dyn System| system.write_settings(&file, &values);
                 let query =
                     Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
-                cx.answer_with_query(responder, query, |answer| match answer {
-                    Answer::Fresh(written) => written,
-                    Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
+                cx.answer_with_query(responder, query, |answer| {
+                    DiskReply::Settings(match answer {
+                        Answer::Fresh(written) => written,
+                        Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
+                    })
+                });
+            }
+            DiskMsg::Ask(DiskRequest::ClosedFile(write), responder) => {
+                let query = Query::new(WorkQueue::Writes, move |system| {
+                    write_closed(system, &write)
+                });
+                let query = query.indicator(WorkIndicator::Replacing).must_finish();
+                cx.answer_with_query(responder, query, |answer| {
+                    DiskReply::ClosedFile(match answer {
+                        Answer::Fresh(result) => result,
+                        Answer::Cached(_) | Answer::Failed => WriteResult::Failed(NOTICE.into()),
+                    })
                 });
             }
             DiskMsg::Withdrawn(_) => {}
@@ -641,14 +676,14 @@ impl Component for Disk {
     }
 }
 
-/// Файл настроек пишется той же очередью работ, что и тексты: запись настроек и запись вкладки с
-/// этим файлом не затирают друг друга.
+/// Файл настроек и закрытые файлы пишутся той же очередью работ, что и тексты: их запись и запись
+/// вкладки с тем же файлом не затирают друг друга.
 impl Service for Disk {
-    type Question = SettingsWrite;
-    type Reply = Result<String, String>;
+    type Question = DiskRequest;
+    type Reply = DiskReply;
 
-    fn question_msg(settings: SettingsWrite, responder: Responder<Disk>) -> DiskMsg {
-        DiskMsg::Settings(settings, responder)
+    fn question_msg(request: DiskRequest, responder: Responder<Disk>) -> DiskMsg {
+        DiskMsg::Ask(request, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> DiskMsg {

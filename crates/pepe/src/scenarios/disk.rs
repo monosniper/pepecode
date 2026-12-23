@@ -12,7 +12,7 @@ use super::{
     rules::cp1251,
 };
 use crate::{
-    disk::msg::{DiskMsg, Overwrite, SettingsWrite},
+    disk::msg::{DiskMsg, DiskReply, Overwrite, SettingsWrite},
     exec::{Reply, view::AreaId, work::WorkQueue},
     status::view::STATUS_AREA,
     texts::view::Text,
@@ -270,7 +270,10 @@ fn settings_are_written_by_the_queue_of_the_texts() {
         );
         assert_eq!(settings::parse(&settings_text).0.theme_name, "forest");
         let replies = h.see::<ObserverLog>(&()).unwrap().stored.clone();
-        assert_eq!(replies, [Reply::Answered(Ok(settings_text))]);
+        assert_eq!(
+            replies,
+            [Reply::Answered(DiskReply::Settings(Ok(settings_text)))]
+        );
     });
 }
 
@@ -287,7 +290,7 @@ fn settings_refused_are_reported() {
         h.settle();
         let replies = h.see::<ObserverLog>(&()).unwrap().stored.clone();
         assert!(
-            matches!(replies[..], [Reply::Answered(Err(_))]),
+            matches!(replies[..], [Reply::Answered(DiskReply::Settings(Err(_)))]),
             "{replies:?}"
         );
     });
@@ -597,7 +600,7 @@ fn settings_write_panicked_is_a_refusal() {
         h.settle();
         let replies = h.see::<ObserverLog>(&()).unwrap().stored.clone();
         assert!(
-            matches!(replies[..], [Reply::Answered(Err(_))]),
+            matches!(replies[..], [Reply::Answered(DiskReply::Settings(Err(_)))]),
             "{replies:?}"
         );
     });

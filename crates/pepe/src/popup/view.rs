@@ -3,7 +3,8 @@ use std::{path::Path, sync::Arc};
 use pepe_ui::draw::{
     self, PixelRect, UiStyle,
     parts::{
-        ButtonKind, Check, Focus, ModalDialog, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon,
+        ButtonKind, Check, Focus, ModalDialog, ModalFile, PopupKind, PopupLayout, PopupRow,
+        PopupView, RowIcon,
     },
 };
 
@@ -28,6 +29,10 @@ pub struct DialogView {
     pub text: String,
     /// Строки с флажками: имя, папка, стоит ли флажок.
     pub checks: Vec<(String, String, bool)>,
+    /// Файлы: имя, папка, число правок.
+    pub files: Vec<(String, String, usize)>,
+    /// Верхний видимый файл.
+    pub first_file: usize,
     /// Подсказка под строками с флажками.
     pub note: String,
     pub buttons: Vec<(String, ButtonKind)>,
@@ -49,6 +54,12 @@ impl DialogView {
             .iter()
             .map(|(name, dir, on)| (&name[..], &dir[..], *on));
         let checks: Vec<Check> = checks.map(check).collect();
+        let files = self.files.iter().map(|(name, dir, count)| ModalFile {
+            name,
+            dir,
+            count: *count,
+        });
+        let files: Vec<ModalFile> = files.collect();
         let buttons = self.buttons.iter().map(|(label, kind)| (&label[..], *kind));
         let buttons: Vec<(&str, ButtonKind)> = buttons.collect();
 
@@ -60,6 +71,8 @@ impl DialogView {
             name: &self.name,
             text: &self.text,
             checks: &checks,
+            files: &files,
+            first_file: self.first_file,
             note: &self.note,
             buttons: &buttons,
             focus: self.focus,

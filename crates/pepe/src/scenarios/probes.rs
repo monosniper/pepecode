@@ -8,7 +8,7 @@ use pepe_ui::{draw::TextDecorations, text::UiText};
 use crate::{
     disk::{
         Disk,
-        msg::{DiskEvent, SettingsWrite},
+        msg::{DiskEvent, DiskReply, DiskRequest, SettingsWrite},
     },
     exec::{
         Component, ComponentId, ComputeView, Cx, Event, ExecEvent, Reply, SinglePublisher,
@@ -135,7 +135,7 @@ pub struct ObserverLogView {
     /// Команды, которые выполнили тексты, по порядку.
     pub commands: Vec<CommandKind>,
     /// Ответы о записи настроек по порядку.
-    pub stored: Vec<Reply<Result<String, String>>>,
+    pub stored: Vec<Reply<DiskReply>>,
     /// Ответы о смене проекта по порядку.
     pub project_switch_answers: Vec<Reply<bool>>,
 }
@@ -166,7 +166,7 @@ pub enum ObserverProbeMsg {
     Answered(Reply<ServerResponse>),
     /// Записать настройки.
     StoreSettings(SettingsWrite),
-    Stored(Reply<Result<String, String>>),
+    Stored(Reply<DiskReply>),
     /// Спросить, можно ли сменить проект.
     AskCanSwitchProject,
     CanSwitchProjectAnswered(Reply<bool>),
@@ -608,7 +608,7 @@ impl Component for ObserverProbe {
             }
             ObserverProbeMsg::StoreSettings(settings) => {
                 cx.ask::<Disk>(
-                    settings,
+                    DiskRequest::Settings(settings),
                     RequestSlot::new("settings"),
                     ObserverProbeMsg::Stored,
                 );

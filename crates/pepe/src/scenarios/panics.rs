@@ -10,6 +10,7 @@ use super::{
     claude_chats, completion,
     harness::{CLOSE, Harness, editor_components, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
+    symbol_rename,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -700,6 +701,16 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
             h.key("Down");
             h.settle();
         }),
+        (
+            ComponentId::SymbolRename,
+            ComponentCall::Handle
+            | ComponentCall::Input
+            | ComponentCall::Changed
+            | ComponentCall::ComputeView,
+        ) => (symbol_rename::prepare_server, symbol_rename::type_name),
+        (ComponentId::SymbolRename, ComponentCall::HitTest | ComponentCall::Paint) => {
+            (symbol_rename::prepare_server, symbol_rename::hover_field)
+        }
         (ComponentId::EchoProbe | ComponentId::ObserverProbe, _) => return Err("пробный"),
     })
 }

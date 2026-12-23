@@ -1,10 +1,12 @@
 //! Вопросы серверам. Готовому серверу вопрос передаётся от имени спросившего, при неготовом ждёт;
 //! если ответить некому или текст другой, спросивший получает отказ.
 
+use pepe_lib::lsp::rename::RenameTarget;
+
 use super::*;
 
 impl Servers {
-    /// Принимает вопрос; вопрос о местах запускает и сервер, отложенный до просьбы.
+    /// Принимает вопрос; просьба пользователя запускает и сервер, отложенный до неё.
     pub(super) fn accept_question(
         &mut self,
         question: ServerQuestion,
@@ -12,8 +14,8 @@ impl Servers {
         cx: &mut Cx<Self>,
     ) {
         let text = cx.read::<Text>(&question.path);
-        if let (QuestionKind::Locations(..), Some(language)) =
-            (&question.kind, text.and_then(server_language))
+        if question.kind.starts_server()
+            && let Some(language) = text.and_then(server_language)
         {
             let module = language.module();
             if self
@@ -41,12 +43,12 @@ impl Servers {
             return refuse(responder, NoAnswerReason::Stale, cx);
         };
         let language = server_language(text);
-        let is_about_locations = matches!(question.kind, QuestionKind::Locations(..));
+        let starts_server = question.kind.starts_server();
         let server_overrides = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
         let server_entry =
             |language: Language| registry::entry(language.module(), server_overrides?);
         let Some(language) = language.filter(|&language| server_entry(language).is_some()) else {
-            if let Some(language) = language.filter(|_| is_about_locations) {
+            if let Some(language) = language.filter(|_| starts_server) {
                 let message = Phrase::NoServerFor(&language.id()).to_string();
                 cx.send(StatusMsg::Show(message));
             }
@@ -71,10 +73,10 @@ impl Servers {
             !waits_for_text || process.knows_revision(&question.path, text.revision())
         });
         let Some(command) = ready_server.map(|(command, _)| command.clone()) else {
-            if is_about_locations {
+            if starts_server {
                 self.prepare(language, cx);
             }
-            if !(waits_for_text || is_about_locations) || !self.is_expected(module) {
+            if !(waits_for_text || starts_server) || !self.is_expected(module) {
                 return refuse(responder, NoAnswerReason::NotReady, cx);
             }
             if let Some(waiting_questions) = self.waiting.get_mut(&(), cx) {
@@ -96,10 +98,26 @@ impl Servers {
         {
             return refuse(responder, reason, cx);
         }
+        let revision = text.revision();
+        let is_word_renamed = matches!(question.kind, QuestionKind::PrepareRename(_))
+            && known_features.is_some_and(|it| !it.features.prepare_rename);
+        if is_word_renamed {
+            let found = Arc::new(ServerAnswer::RenameTarget(RenameTarget::Word));
+            let answer = ServerResponse::Fresh(TextAnswer { revision, found });
+            return cx.answer(responder, Reply::Answered(answer));
+        }
         if needs_current_text {
             process.send(&question.path, (text, language), cx);
         }
-        let revision = text.revision();
+        // Правки всех файлов сервер считает по их нынешним текстам.
+        if matches!(question.kind, QuestionKind::Rename { .. }) {
+            let texts: Vec<_> = parsed_texts(cx).collect();
+            for (path, text, language) in texts {
+                if language.module() == module {
+                    process.send(path, (text, language), cx);
+                }
+            }
+        }
         let query = ask::query(&process.subscription, &text.snapshot, question.kind);
         cx.answer_with_query(responder, query, move |answer| {
             let text_answer = |found| TextAnswer { revision, found };

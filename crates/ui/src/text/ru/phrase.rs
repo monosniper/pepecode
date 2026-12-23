@@ -156,6 +156,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "заменено {count} в {files} {}",
             plural(files, ["файле", "файлах", "файлах"])
         ),
+        Phrase::RenameTo { name, count, files } => write!(
+            f,
+            "в {name}: {count} {} в {files} {}",
+            plural(count, ["правка", "правки", "правок"]),
+            plural(files, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::Renamed { count, files } => write!(
+            f,
+            "символ переименован: {count} {} в {files} {}",
+            plural(count, ["правка", "правки", "правок"]),
+            plural(files, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::NotRenamed(reason) => write!(f, "символ не переименован: {reason}"),
         Phrase::NotReplaced { done, failed } => write!(f, "{done}; не записано: {failed}"),
         Phrase::NotRead { path, error } => write!(f, "{path}: не прочитан: {error}"),
         Phrase::CopyName(1) => write!(f, " копия"),

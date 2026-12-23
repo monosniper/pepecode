@@ -157,6 +157,17 @@ pub enum Phrase<'a> {
         count: usize,
         files: usize,
     },
+    /// Во что переименовывается символ и сколько правок для этого нужно.
+    RenameTo {
+        name: &'a dyn Display,
+        count: usize,
+        files: usize,
+    },
+    Renamed {
+        count: usize,
+        files: usize,
+    },
+    NotRenamed(&'a dyn Display),
     NotReplaced {
         done: &'a dyn Display,
         failed: &'a dyn Display,

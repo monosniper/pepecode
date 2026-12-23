@@ -30,7 +30,7 @@ use view::{
 use crate::{
     disk::{
         Disk,
-        msg::{DiskMsg, SettingsWrite},
+        msg::{DiskMsg, DiskReply, DiskRequest, SettingsWrite},
     },
     exec::{
         Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewId,
@@ -288,21 +288,22 @@ impl Config {
         // Записи идут по одной и всегда доводятся до конца: новый запрос на том же месте прежний не
         // отменяет. Ответы приходят по порядку, и текст более поздней записи содержит значения
         // более ранних.
-        cx.ask::<Disk>(SettingsWrite { file, values }, STORE, ConfigMsg::Stored);
+        let request = DiskRequest::Settings(SettingsWrite { file, values });
+        cx.ask::<Disk>(request, STORE, ConfigMsg::Stored);
     }
 
     /// Запись кончилась: применяет новый текст файла и, если файл открыт во вкладке, просит `Disk`
     /// проверить его. Отказ показывает в строке статуса.
-    fn finish_save(&mut self, reply: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
+    fn finish_save(&mut self, reply: Reply<DiskReply>, cx: &mut Cx<Self>) {
         match reply {
-            Reply::Answered(Ok(text)) => {
+            Reply::Answered(DiskReply::Settings(Ok(text))) => {
                 self.apply(text, cx);
                 if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
                     cx.send(DiskMsg::Recheck(file));
                 }
             }
-            Reply::Answered(Err(error)) => cx.send(StatusMsg::Fail(error)),
-            Reply::Withdrawn | Reply::ServiceReset => {}
+            Reply::Answered(DiskReply::Settings(Err(error))) => cx.send(StatusMsg::Fail(error)),
+            Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
     }
 

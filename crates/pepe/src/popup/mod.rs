@@ -13,6 +13,7 @@ use std::{collections::VecDeque, path::Path, time::Instant};
 use menu::{Menu, MenuPurpose, USAGE_KINDS};
 use modal::DialogState;
 use msg::{PopupAnswer, PopupMsg, PopupQuestion, PopupRequest};
+use pepe_lib::editor::scroll::wheel_of;
 use pepe_ui::{
     draw::{
         DrawList, PixelRect, UiStyle,
@@ -398,6 +399,22 @@ impl Popup {
     }
 }
 
+impl Popup {
+    /// Лежит ли точка над списком файлов окошка.
+    fn is_over_files(area: &AreaId, at: Point, views: &ViewReader) -> bool {
+        let (style, fonts) = (views.style(), views.fonts());
+        let files_rect = views.read::<Dialog>(area).and_then(|view| {
+            let layout = view.layout((style, fonts), window(views));
+
+            view.with(|dialog| {
+                with_measuring_pen(style, fonts, |painter| layout.files_rect(painter, dialog))
+            })
+        });
+
+        files_rect.is_some_and(|rect| rect.contains((at.x, at.y)))
+    }
+}
+
 impl Component for Popup {
     const ID: ComponentId = ComponentId::Popup;
     const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::FileQuestion];
@@ -470,6 +487,13 @@ impl Component for Popup {
                 clicks,
             } => self.press_in_dialog(area, (at, spot, clicks), cx),
             Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
+            Input::Wheel { delta, phase, .. } => {
+                let wheel = wheel_of(delta, phase, cx.style().line() as f64);
+                let count = cx.read::<Dialog>(area).map_or(0, |view| view.files.len());
+                if let Some(state) = self.dialog_state(area, cx) {
+                    state.wheel(wheel, count);
+                }
+            }
             Input::Release { .. } | Input::Cancel(_) => {
                 if let Some(state) = self.dialog_state(area, cx) {
                     state.release();
@@ -479,7 +503,8 @@ impl Component for Popup {
         }
     }
 
-    /// Окошко и меню, которое помещается целиком, колесо не листает: оно достаётся тексту.
+    /// Колесо листает меню, которое не помещается целиком, и список файлов окошка. Остальное оно не
+    /// листает и достаётся тексту.
     fn hit_test(
         &self,
         area: &AreaId,
@@ -494,6 +519,7 @@ impl Component for Popup {
 
         Some(match menu {
             Some(menu) if menu.is_scrollable() => hit,
+            None if Self::is_over_files(area, at, views) => hit,
             _ => hit.with_wheel_to_text(),
         })
     }

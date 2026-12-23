@@ -6,21 +6,26 @@ use std::sync::Arc;
 use lsp_types::{
     CompletionContext, CompletionParams, CompletionTriggerKind, DocumentSymbolParams,
     GotoDefinitionParams, HoverParams, InlayHintParams, PartialResultParams, Position, Range,
-    ReferenceContext, ReferenceParams, SemanticTokensParams, SemanticTokensResult,
+    ReferenceContext, ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult,
     SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams,
     TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
     WorkDoneProgressParams,
     request::{
         CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
-        GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, References, Request,
-        SemanticTokensFullRequest, SignatureHelpRequest, TypeHierarchyPrepare,
-        TypeHierarchySubtypes, TypeHierarchySupertypes,
+        GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, PrepareRenameRequest,
+        References, Rename, Request, SemanticTokensFullRequest, SignatureHelpRequest,
+        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
 use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{
     lang::{semantic_tokens::decode, syntax::HighlightKind},
-    lsp::{self, LocationKind, SignatureTrigger, problems::fixes, server_features::ServerFeatures},
+    lsp::{
+        self, LocationKind, SignatureTrigger,
+        problems::fixes,
+        rename::{file_edits, rename_target},
+        server_features::ServerFeatures,
+    },
 };
 use serde_json::Value;
 
@@ -41,7 +46,20 @@ impl QuestionKind {
             QuestionKind::Locations(..)
                 | QuestionKind::Target(_)
                 | QuestionKind::Hover(_)
+                | QuestionKind::PrepareRename(_)
+                | QuestionKind::Rename { .. }
                 | QuestionKind::TypeHierarchy(_)
+        )
+    }
+
+    /// Просьба пользователя: она запускает отложенный сервер, ждёт, пока он готовится, а об
+    /// отсутствии сервера сообщает.
+    pub(super) fn starts_server(&self) -> bool {
+        matches!(
+            self,
+            QuestionKind::Locations(..)
+                | QuestionKind::PrepareRename(_)
+                | QuestionKind::Rename { .. }
         )
     }
 
@@ -50,6 +68,7 @@ impl QuestionKind {
         let is_unsupported = match self {
             QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !features.actions,
             QuestionKind::Inlays(_) => !features.inlays,
+            QuestionKind::PrepareRename(_) | QuestionKind::Rename { .. } => !features.rename,
             QuestionKind::TypeHierarchy(_) => !features.hierarchy,
             QuestionKind::Signature(trigger, _) => match (&features.signature, trigger) {
                 (Some(trigger_characters), SignatureTrigger::Typed(character))
@@ -317,6 +336,30 @@ pub(super) fn query(
 
                 ServerAnswer::Fixes(actions.unwrap_or_default())
             })
+        }
+        QuestionKind::PrepareRename(position) => {
+            let params = position_params(text, position);
+
+            request::<PrepareRenameRequest>(subscription, &params, None, |result| {
+                let response = lsp::parse::<PrepareRenameRequest>(result).flatten();
+
+                ServerAnswer::RenameTarget(rename_target(response))
+            })
+            .indicator(WorkIndicator::QueryingServer)
+        }
+        QuestionKind::Rename { at, new_name } => {
+            let params = RenameParams {
+                text_document_position: position_params(text, at),
+                new_name,
+                work_done_progress_params: work_done_params(),
+            };
+
+            request::<Rename>(subscription, &params, None, |result| {
+                let edit = lsp::parse::<Rename>(result).flatten();
+
+                ServerAnswer::Renamed(file_edits(&edit.unwrap_or_default()))
+            })
+            .indicator(WorkIndicator::QueryingServer)
         }
         QuestionKind::Resolve(action) => {
             request::<CodeActionResolveRequest>(subscription, &action, None, |result| {

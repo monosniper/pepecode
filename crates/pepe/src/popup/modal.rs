@@ -3,13 +3,14 @@
 use std::path::Path;
 
 use pepe_lib::{
+    editor::scroll::WheelInput,
     infra::util::{folder, name},
     popup::{ModalAction, key, save_label},
 };
 use pepe_ui::{
     draw::{
         Fonts, PixelRect, UiStyle,
-        parts::{ButtonKind, Focus, ModalLayout},
+        parts::{ButtonKind, Focus, ModalLayout, VISIBLE_FILES},
     },
     keys::KeyAction,
     text::Phrase,
@@ -24,7 +25,10 @@ use crate::{
         input::PointerCapture,
         view::{FileQuestionView, Point},
     },
-    widget::floating::{Bounds, FloatingWindow},
+    widget::{
+        floating::{Bounds, FloatingWindow},
+        scroll::RowScroll,
+    },
 };
 
 /// Ширина окошка при масштабе 1: три ширины по выбору вопроса, для строк-путей и для вопроса о
@@ -48,6 +52,9 @@ pub(super) enum DialogOutcome {
 pub(super) struct DialogState {
     focus: Option<Focus>,
     window: FloatingWindow,
+    /// Верхний видимый файл списка.
+    first_file: usize,
+    wheel: RowScroll,
 }
 
 impl DialogState {
@@ -56,6 +63,8 @@ impl DialogState {
         DialogState {
             focus,
             window: FloatingWindow::default(),
+            first_file: 0,
+            wheel: RowScroll::default(),
         }
     }
 
@@ -71,6 +80,20 @@ impl DialogState {
         (view, cancel): (&DialogView, Option<usize>),
         checks: &mut [(String, bool)],
     ) -> DialogOutcome {
+        let page = VISIBLE_FILES as isize;
+        let file_shift = match action {
+            KeyAction::ListUp => -1,
+            KeyAction::ListDown => 1,
+            KeyAction::ListPageUp => -page,
+            KeyAction::ListPageDown => page,
+            KeyAction::ListFirst => isize::MIN,
+            KeyAction::ListLast => isize::MAX,
+            _ => 0,
+        };
+        if file_shift != 0 && !view.files.is_empty() {
+            self.scroll_files(file_shift, view.files.len());
+            return DialogOutcome::Nothing;
+        }
         match key(
             view.focus,
             Some(action),
@@ -83,6 +106,18 @@ impl DialogState {
         }
 
         DialogOutcome::Nothing
+    }
+
+    /// Листает список из `count` файлов на `shift` строк.
+    fn scroll_files(&mut self, shift: isize, count: usize) {
+        let last = count.saturating_sub(VISIBLE_FILES);
+        self.first_file = self.first_file.saturating_add_signed(shift).min(last);
+    }
+
+    /// Листает список из `count` файлов колесом.
+    pub(super) fn wheel(&mut self, wheel: WheelInput, count: usize) {
+        let rows = self.wheel.wheel(wheel);
+        self.scroll_files(rows, count);
     }
 
     /// Нажали шапку, `clicks`-й раз подряд.
@@ -168,7 +203,7 @@ pub(super) fn question_view(
         Focus::Button(_) => String::new(),
     };
     let width = match question.size {
-        _ if question.paths => PATHS_WIDTH,
+        _ if question.paths || !question.files.is_empty() => PATHS_WIDTH,
         DialogWidth::Small => SMALL_WIDTH,
         DialogWidth::Medium => MEDIUM_WIDTH,
         DialogWidth::Wide => WIDE_WIDTH,
@@ -182,6 +217,10 @@ pub(super) fn question_view(
         name: question.name.clone(),
         text: question.text.clone(),
         checks: question.checks.iter().map(to_row).collect(),
+        files: (question.files.iter())
+            .map(|(path, count)| (name(path), folder(path, root), *count))
+            .collect(),
+        first_file: state.first_file,
         note,
         buttons,
         focus,
@@ -206,6 +245,8 @@ pub(super) fn file_question_view(question: &FileQuestionView, state: &DialogStat
         name: question.name.clone(),
         text: question.text.clone(),
         checks: Vec::new(),
+        files: Vec::new(),
+        first_file: 0,
         note: String::new(),
         buttons: buttons(&popup_question, ButtonKind::Quiet),
         focus: state.focus(question.primary),

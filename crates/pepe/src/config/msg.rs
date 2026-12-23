@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use pepe_lib::config::settings::Settings;
 
 use super::view::Language;
-use crate::exec::{Reply, work::Answer};
+use crate::{
+    disk::msg::DiskReply,
+    exec::{Reply, work::Answer},
+};
 
 #[derive(Debug)]
 pub enum ConfigMsg {
@@ -24,7 +27,7 @@ pub enum ConfigMsg {
     /// Записать значения в файл настроек; `None` удаляет строки ключа.
     Store(Vec<(String, Option<String>)>),
     /// Чем кончилась запись значений: новый текст файла или текст отказа.
-    Stored(Reply<Result<String, String>>),
+    Stored(Reply<DiskReply>),
     /// Открыть вкладку файла настроек; если файла нет, она открывается с образцом.
     OpenFile,
     /// Открыть код своей проверки: путь из её команды, от корня проекта или с `~`.

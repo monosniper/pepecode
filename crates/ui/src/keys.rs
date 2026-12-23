@@ -405,6 +405,7 @@ define_actions!(
     CodeDefinition "code.definition" Code,
     CodeImplementation "code.implementation" Code,
     CodeUsages "code.usages" Code,
+    CodeRename "code.rename" Code,
     CodeSignature "code.signature" Code,
     CodeFixes "code.fixes" Code,
     CodeNextChange "code.next_change" Code,

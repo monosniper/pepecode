@@ -27,6 +27,7 @@ pub mod servers;
 pub mod session;
 pub mod settings_screen;
 pub mod status;
+pub mod symbol_rename;
 pub mod texts;
 pub mod unsaved_changes;
 pub mod vcs;

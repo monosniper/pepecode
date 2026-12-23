@@ -87,8 +87,8 @@
          }
 
 # diagnostics.15.17 правки исправления - в порядке сервера с начала к концу
-@ diag/fixes.rs
--        edits.sort_by_key(|(index, (start, ..))| Reverse((*start, *index)));
+@ ../../lib/src/diag/fixes.rs
+-    edits.sort_by_key(|(index, (start, ..))| Reverse((*start, *index)));
 +        edits.sort_by_key(|(index, (start, ..))| (*start, *index));
 
 # diagnostics.15.18 изменение снаружи на диске не проверяется

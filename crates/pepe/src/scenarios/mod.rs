@@ -56,6 +56,7 @@ mod settings_read;
 mod settings_screen;
 mod snippet_colors;
 mod status;
+mod symbol_rename;
 mod tabs;
 mod texts;
 mod typing;

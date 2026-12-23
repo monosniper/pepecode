@@ -2273,6 +2273,14 @@ impl Harness {
         self.system.state().reply_mark = reply_mark;
     }
 
+    /// Текст файла, который сейчас знает сервер.
+    pub fn server_text(&self, name: &str) -> Option<String> {
+        let (state, path) = (self.system.state(), self.path(name));
+        let mut servers = state.servers.values();
+
+        servers.find_map(|server| Some(server.documents.get(&path)?.text()))
+    }
+
     /// Сколько раз у серверов спросили о слове.
     pub fn hover_requests(&self) -> usize {
         self.system.state().hover_requests
@@ -2544,7 +2552,11 @@ impl Harness {
 
     /// На вопрос `method` сервер отвечает `reply`.
     pub fn answers(&self, method: &str, reply: Result<Value, &str>) {
-        let replies = &mut self.system.state().scripted_replies;
+        let state = &mut *self.system.state();
+        state
+            .computed_replies
+            .retain(|(reply_method, _)| reply_method != method);
+        let replies = &mut state.scripted_replies;
         replies.retain(|(reply_method, _)| reply_method != method);
         replies.push((method.into(), reply.map_err(Into::into)));
     }

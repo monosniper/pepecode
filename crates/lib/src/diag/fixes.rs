@@ -1,12 +1,15 @@
 //! Быстрые исправления сервера (ответ на `textDocument/codeAction` с видом `quickfix`) и правки
 //! файла, взятые из `WorkspaceEdit`.
 
+use std::{cmp::Reverse, collections::HashMap};
+
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
     OneOf, TextDocumentEdit, TextEdit, Uri, WorkspaceEdit,
 };
-use pepe_core::TextPosition;
+use pepe_core::{Snapshot, TextPosition};
 
+use super::marks::chars;
 use crate::lsp;
 
 /// Быстрое исправление: подпись и само действие сервера.
@@ -74,6 +77,22 @@ pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPos
     (simple_edits.into_iter().flatten().chain(document_edits))
         .map(edit_parts)
         .collect()
+}
+
+/// Правки `edits` в символах текста `snapshot`, от конца текста к началу: так их принимает
+/// `Command::ReplaceElsewhere`. Стоящие на одном месте остаются в порядке сервера.
+pub fn edits_from_end(
+    snapshot: &Snapshot,
+    edits: Vec<(TextPosition, TextPosition, String)>,
+) -> Vec<(TextPosition, TextPosition, String)> {
+    let mut lines = HashMap::new();
+    let mut to_chars = |position: TextPosition| chars(snapshot, position, &mut lines);
+    let edits = edits.into_iter();
+    let edits = edits.map(|(start, end, text)| (to_chars(start), to_chars(end), text));
+    let mut edits: Vec<(usize, (TextPosition, TextPosition, String))> = edits.enumerate().collect();
+    edits.sort_by_key(|(index, (start, ..))| Reverse((*start, *index)));
+
+    edits.into_iter().map(|(_, edit)| edit).collect()
 }
 
 #[cfg(test)]

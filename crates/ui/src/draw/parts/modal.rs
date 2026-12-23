@@ -1,4 +1,4 @@
-//! Окошко посреди окна: шапка, пояснение с переносом, строки с флажками и ряд кнопок. То, что под
+//! Окошко посреди окна: шапка, пояснение с переносом, строки с флажками или файлы и ряд кнопок. То, что под
 //! указателем, определяется по той же раскладке, по которой окошко нарисовано.
 
 use super::{
@@ -60,8 +60,9 @@ impl ModalLayout {
         let mut height =
             (PAD_TOP + HEADER_HEIGHT + HEAD_GAP) * ui + lines.len() as f32 * BODY_LINE * ui;
         let list_offset = height;
-        if !dialog.checks.is_empty() {
-            height += (LIST_GAP + 2.0 * LIST_PAD) * ui + dialog.checks.len() as f32 * ROW * ui;
+        let row_count = dialog.checks.len() + dialog.visible_files().len();
+        if row_count > 0 {
+            height += (LIST_GAP + 2.0 * LIST_PAD) * ui + row_count as f32 * ROW * ui;
         }
         let note_offset = height + NOTE_GAP * ui;
         if !dialog.note.is_empty() {
@@ -103,6 +104,19 @@ impl ModalLayout {
             width: painter.scaled(HEADER_HEIGHT),
             height,
         }
+    }
+
+    /// Подложка списка файлов: над ней колесо листает его.
+    pub fn files_rect(&self, painter: &Painter, dialog: &ModalDialog) -> Option<Rect> {
+        let row_count = dialog.visible_files().len();
+        let scale = painter.style.scale;
+
+        (row_count > 0).then(|| Rect {
+            left: self.rect.left + painter.scaled(PAD_SIDE),
+            top: self.list_top,
+            width: self.rect.width - painter.scaled(2.0 * PAD_SIDE),
+            height: row_count * scale.size(ROW) + 2 * painter.scaled(LIST_PAD) as usize,
+        })
     }
 
     /// Подложка строки `row` с флажком.
@@ -153,6 +167,9 @@ impl ModalLayout {
         self.paint_text(painter, dialog);
         if !dialog.checks.is_empty() {
             self.paint_checks(painter, dialog, hovered);
+        }
+        if let Some(rect) = self.files_rect(painter, dialog) {
+            self.paint_files(painter, dialog, rect);
         }
         if !dialog.note.is_empty() {
             let (scale, theme) = (painter.style.scale, &painter.style.theme);
@@ -293,6 +310,54 @@ impl ModalLayout {
                 );
                 painter.write(Face::Caption, check.dir, at, row_colors.faint);
             }
+        }
+    }
+
+    /// Рисует видимые файлы: значок, имя, папка и число правок. Справа - ползунок, если видны не
+    /// все.
+    fn paint_files(&self, painter: &mut Painter, dialog: &ModalDialog, rect: Rect) {
+        let (theme, scale) = (&painter.style.theme, painter.style.scale);
+        let (padding, row_height) = (painter.scaled(LIST_PAD), scale.size(ROW));
+        painter.bordered_rect(
+            (rect.left, rect.right()),
+            (rect.top, rect.height),
+            (painter.scaled(10.0), 1.0),
+            (theme.hair, theme.inset),
+        );
+        let (left, right) = (rect.left + padding, rect.right() - padding);
+        let rows = dialog.visible_files();
+        for (index, file) in rows.iter().enumerate() {
+            let top = rect.top + padding as i32 + (index * row_height) as i32;
+            let (icon, color) = painter.file_icon(file.name, theme.dim);
+            let text_left = painter.row_icon(icon, (left, top, row_height), color);
+            let count = file.count.to_string();
+            let count_place = (right, top, row_height);
+            let count_left = painter.row_aside((Face::Small, &count), count_place, theme.dim);
+            let max_right = count_left - painter.scaled(ICON_GAP);
+            let max_width = (max_right - text_left).max(0.0);
+            let name = painter.fonts.fit(Face::Body, file.name, max_width, scale);
+            let name_top = scale.centered(Face::Body, top, row_height);
+            painter.out.text(&name, (text_left, name_top), theme.text);
+            let dir_left = text_left + name.width() + painter.scaled(DIR_GAP);
+            let max_width = (max_right - dir_left).max(0.0);
+            let dir = painter
+                .fonts
+                .fit_start(Face::Caption, file.dir, max_width, scale);
+            let dir_top = scale.centered(Face::Caption, top, row_height);
+            painter.out.text(&dir, (dir_left, dir_top), theme.dim);
+        }
+        if rows.len() < dialog.files.len() {
+            let track_height = (rows.len() * row_height) as f32;
+            let share = |count: usize| count as f32 / dialog.files.len() as f32 * track_height;
+            let width = painter.scaled(4.0);
+            let thumb_left = rect.right() - padding / 2.0 - width / 2.0;
+            let thumb_top = rect.top as f32 + padding + share(dialog.first_file);
+            painter.out.round(
+                (thumb_left, thumb_left + width),
+                (thumb_top as i32, share(rows.len()) as usize),
+                width / 2.0,
+                theme.strong,
+            );
         }
     }
 
@@ -492,6 +557,17 @@ pub struct Check<'a> {
     pub on: bool,
 }
 
+/// Сколько файлов списка видно сразу.
+pub const VISIBLE_FILES: usize = 12;
+
+/// Файл в списке окошка: имя, папка от корня проекта и число правок в нём.
+#[derive(Clone, Copy, Debug)]
+pub struct ModalFile<'a> {
+    pub name: &'a str,
+    pub dir: &'a str,
+    pub count: usize,
+}
+
 /// Что показывает окошко.
 pub struct ModalDialog<'a> {
     /// Ширина при масштабе 1.
@@ -505,12 +581,24 @@ pub struct ModalDialog<'a> {
     pub name: &'a str,
     pub text: &'a str,
     pub checks: &'a [Check<'a>],
+    pub files: &'a [ModalFile<'a>],
+    /// Верхний видимый файл.
+    pub first_file: usize,
     /// Приглушённая подпись под списком. Если пустая, её нет.
     pub note: &'a str,
     pub buttons: &'a [(&'a str, ButtonKind)],
     pub focus: Focus,
     /// На сколько пикселей окошко сдвинуто от места посреди окна.
     pub shift: (f32, f32),
+}
+
+impl ModalDialog<'_> {
+    fn visible_files(&self) -> &[ModalFile<'_>] {
+        let start = self.first_file.min(self.files.len());
+        let end = (start + VISIBLE_FILES).min(self.files.len());
+
+        &self.files[start..end]
+    }
 }
 
 /// Сдвигает окошко `rect` на `shift`, не давая ему выйти за область `width` на `height`. Возвращает
@@ -555,6 +643,8 @@ mod tests {
             name: "a.php",
             text: TEXT,
             checks: &[],
+            files: &[],
+            first_file: 0,
             note: "",
             buttons,
             focus: Focus::Button(1),
@@ -578,6 +668,8 @@ mod tests {
         let buttons = [("Нет", ButtonKind::Danger), ("Да", ButtonKind::Primary)];
         let dialog = ModalDialog {
             checks: &checks,
+            files: &[],
+            first_file: 0,
             ..warning_dialog(&buttons)
         };
         let rect = PixelRect {

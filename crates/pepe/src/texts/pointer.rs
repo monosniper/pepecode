@@ -23,7 +23,7 @@ use super::{
     grid::RowLayout,
     msg::{JumpCause, OpenParams, TextsMsg},
     open::{OpenText, ScrollMode},
-    view::{Row, decorations, search_preview_text},
+    view::{Row, Text, decorations, search_preview_text},
 };
 use crate::{
     config::msg::ConfigMsg,
@@ -538,12 +538,16 @@ impl Texts {
         let Some(open_text) = self.open_texts.get(path) else {
             return;
         };
+        let has_server = cx
+            .read::<Text>(path)
+            .is_some_and(|text| text.served_as().is_some());
         let actions = [
             (KeyAction::GitBlame, true),
             (KeyAction::EditCut, has_selection),
             (KeyAction::EditCopy, has_selection),
             (KeyAction::EditPaste, true),
             (KeyAction::EditComment, comment_marks(path).is_some()),
+            (KeyAction::CodeRename, has_server),
             (KeyAction::EditMoveLineUp, true),
             (KeyAction::EditMoveLineDown, true),
             (KeyAction::CaretSelectNext, true),

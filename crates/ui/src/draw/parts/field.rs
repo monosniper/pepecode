@@ -166,8 +166,8 @@ impl Painter<'_> {
 }
 
 /// Поле ввода в строку: высота (`size-inline-control`) и поле текста внутри.
-pub(crate) const INLINE_FIELD_HEIGHT: f32 = 20.0;
-pub(crate) const FIELD_PAD: f32 = 6.0;
+pub const INLINE_FIELD_HEIGHT: f32 = 20.0;
+pub const FIELD_PAD: f32 = 6.0;
 
 /// Ширина курсора в поле.
 pub(crate) const CARET: f32 = 2.0;

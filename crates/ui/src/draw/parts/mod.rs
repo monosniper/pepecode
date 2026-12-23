@@ -29,7 +29,10 @@ pub use branches::{BranchLine, BranchesLayout, BranchesSpot, BranchesView};
 pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
 pub use empty::NoFilesLayout;
-pub use field::{FieldBorder, FieldLayout, FieldState, InputView, char_at_x, status_field};
+pub use field::{
+    FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,
+    status_field,
+};
 pub use files::tree::{
     FilesHeader, FilesHeaderSpot, NameColors, TreeEdit, TreeMarks, footer_height, name_color,
     row_height, worst_problem_under,
@@ -50,7 +53,10 @@ pub use list::{
 };
 pub use markdown::select::MarkdownPosition;
 pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
-pub use modal::{ButtonKind, Check, Focus, ModalDialog, ModalLayout, ModalSpot, clamp_shifted};
+pub use modal::{
+    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_FILES,
+    clamp_shifted,
+};
 pub use popup::PopupLayout;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
 pub use settings::card::{style_cards, theme_cards};

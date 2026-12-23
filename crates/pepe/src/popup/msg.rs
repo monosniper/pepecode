@@ -18,6 +18,8 @@ pub struct PopupQuestion {
     pub checks: Vec<(String, bool)>,
     /// Строки - это пути: от каждого показаны имя и папка от корня проекта.
     pub paths: bool,
+    /// Файлы и число правок в каждом: их только показывают.
+    pub files: Vec<(PathBuf, usize)>,
     pub options: Vec<QuestionOption>,
     /// Вариант, выбранный при открытии.
     pub primary: usize,

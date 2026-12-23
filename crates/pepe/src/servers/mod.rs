@@ -189,7 +189,7 @@ impl ComputeView<ServerActivity> for RunningServer {
 }
 
 impl ComputeView<Activity> for WaitingQuestions {
-    /// Первое чтение проекта важнее вопроса о местах, а вопрос важнее последующей индексации.
+    /// Первое чтение проекта важнее просьбы пользователя, а она важнее последующей индексации.
     /// Вопрос, который уже ушёл серверу, показывает свой значок сам.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<ActivityView> {
         let servers: Vec<_> = views.ids::<ServerActivity>().collect();
@@ -215,7 +215,7 @@ impl ComputeView<Activity> for WaitingQuestions {
         let mut is_server_running = |waiting_question: &&WaitingQuestion| {
             let server = views.read::<LanguageServer>(&waiting_question.module);
 
-            matches!(waiting_question.question.kind, QuestionKind::Locations(..))
+            waiting_question.question.kind.starts_server()
                 && server.is_some_and(|server| server.state == ServerState::Running)
         };
         let location_query = self

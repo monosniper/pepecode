@@ -444,6 +444,19 @@ done
         UiText::EditInSettings => "правка не сделана: открыты настройки, Esc - вернуться к тексту",
         UiText::EditInFiles => "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту",
         UiText::NothingToSplit => "разрезать нечего: в панели одна вкладка",
+        UiText::NothingToRename => "здесь нечего переименовать",
+        UiText::ServerCannotRename => "языковой сервер не умеет переименовывать символы",
+        UiText::ServerNotReady => "языковой сервер не готов",
+        UiText::ServerDied => "языковой сервер остановился, не ответив",
+        UiText::RenameMovesFiles => "вместе с именем сервер меняет сами файлы",
+        UiText::RenamesOutsideFiles => "сервер прислал правки не файлов",
+        UiText::FilesChangedMeanwhile => "тексты изменились, пока готовились правки",
+        UiText::SymbolRename => "Переименование символа",
+        UiText::ApplyRename => "Применить",
+        UiText::WriteOverChanges => {
+            "Правки посчитаны по прежнему содержимому: запись сотрёт изменения другой программы."
+        }
+        UiText::OverwriteForeign => "Записать поверх",
         UiText::EditWhileOpening => "правка не сделана: файл ещё открывается",
         UiText::EditNotEditable => "правка не сделана: текст этой вкладки сейчас не правится",
         UiText::PasteDropped => "вставка отменена: текст или курсор изменились, пока она шла",

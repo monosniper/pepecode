@@ -6,6 +6,7 @@ pub mod initialize;
 pub mod problems;
 mod questions;
 pub mod registry;
+pub mod rename;
 pub mod server_features;
 pub mod server_progress;
 pub mod sync;

@@ -1,0 +1,109 @@
+## Переименование символа.
+
+# symbol_rename.1 правки повторяются
+@ ../../lib/src/lsp/rename.rs
+-            if edit.0 == edit.1 || !edits.contains(&edit) {
++            if edit.0 == edit.1 || !edits.contains(&edit) || true {
+
+# symbol_rename.2 файловые операции сервера пропускаются молча
+@ servers/ask.rs
+-                ServerAnswer::Renamed(file_edits(&edit.unwrap_or_default()))
++                ServerAnswer::Renamed(Ok(file_edits(&edit.unwrap_or_default()).unwrap_or_default()))
+
+# symbol_rename.3 сервер без умения переименовывать спрошен
+@ servers/ask.rs
+-            QuestionKind::PrepareRename(_) | QuestionKind::Rename { .. } => !features.rename,
++            QuestionKind::PrepareRename(_) | QuestionKind::Rename { .. } => false,
+
+# symbol_rename.4 сервер без prepareRename о месте спрошен
+@ servers/questions.rs
+-        if is_word_renamed {
++        if is_word_renamed && false {
+
+# symbol_rename.5 тексты других вкладок сервер узнаёт после правок
+@ servers/questions.rs
+-                if language.module() == module {
++                if language.module() == module && path.as_os_str().is_empty() {
+
+# symbol_rename.6 ответ на прежнюю просьбу принят
+= прежний вопрос отменён вместе со своим слотом, и ответ на него не приходит
+@ symbol_rename/mod.rs
+-        if request.serial != self.serial {
++        if request.serial > self.serial {
+
+# symbol_rename.7 прежнее имя уходит серверу
+@ symbol_rename/mod.rs
+-        if new_name == rename_field.old_name {
++        if new_name == rename_field.old_name && new_name.is_empty() {
+
+# symbol_rename.8 пустое имя уходит серверу
+@ symbol_rename/mod.rs
+-        if new_name.is_empty() {
++        if new_name == "\0" {
+
+# symbol_rename.9 отказ в окошке правит файлы
+@ symbol_rename/mod.rs
+-        if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply
+-            && let Some(plan) = plan
++        if let Reply::Answered(PopupAnswer::Button { .. }) = reply
++            && let Some(plan) = plan
+
+# symbol_rename.10 сменившийся текст не останавливает остальные правки
+@ symbol_rename/mod.rs
+-        if !is_ready {
++        if !is_ready && self.serial == 0 {
+
+# symbol_rename.11 чужие изменения затираются без вопроса
+@ disk/mod.rs
+-            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused,
++            Ok(stamp) if stamp.is_none() && read_stamp.1 == 0 => return WriteResult::Refused,
+
+# symbol_rename.12 согласие записать поверх спрашивает снова
+@ symbol_rename/mod.rs
+-                    read_stamp: None,
+                     ..file.write
+
+# symbol_rename.13 пропущенный файл в итоге не назван
+@ symbol_rename/mod.rs
+-        writes.failed.extend(skipped);
++        drop(skipped);
+
+# symbol_rename.14 поле переживает смену текста
+@ symbol_rename/mod.rs
+-        if !is_current {
++        if !is_current && text.is_none() {
+
+# symbol_rename.15 ошибка остаётся под новым именем
+@ symbol_rename/field.rs
+-        rename_field.error = None;
+
+# symbol_rename.16 длинное поле выходит за текст
+@ symbol_rename/field.rs
+-            width.min(text_rect.x + text_rect.width - left).max(1.0),
++            width.max(1.0),
+
+# symbol_rename.17 поле не растёт
+@ symbol_rename/field.rs
+-        let width = (f64::from(text_width) + 4.0 * padding).max(f64::from(MIN_WIDTH * scale.ui));
++        let _ = text_width;
++        let width = f64::from(MIN_WIDTH * scale.ui);
+
+# symbol_rename.18 пункт меню есть и без сервера
+@ texts/pointer.rs
+-            (KeyAction::CodeRename, has_server),
++            (KeyAction::CodeRename, has_server || true),
+
+# symbol_rename.19 список файлов листается за конец
+@ popup/modal.rs
+-        self.first_file = self.first_file.saturating_add_signed(shift).min(last);
++        let _ = last;
++        self.first_file = self.first_file.saturating_add_signed(shift);
+
+# symbol_rename.20 колесо над списком файлов достаётся тексту
+@ popup/mod.rs
+-            None if Self::is_over_files(area, at, views) => hit,
+
+# symbol_rename.21 файл, который не прочитать, пропущен
+@ symbol_rename/mod.rs
+-            Answer::Fresh(Err(error)) => return self.show_error(error, cx),
++            Answer::Fresh(Err(_)) => RenamePlan::default(),

@@ -81,13 +81,34 @@ pub enum DiskMsg {
         path: PathBuf,
         live: bool,
     },
-    /// Записать значения в файл настроек (`None` удаляет строки ключа). Ответ - новый текст файла
-    /// или описание ошибки.
-    Settings(SettingsWrite, Responder<super::Disk>),
+    Ask(DiskRequest, Responder<super::Disk>),
     Withdrawn(QuestionId),
 }
 
-/// Что записать в файл настроек `file`.
+/// Запись, итога которой ждёт тот, кто о ней просит.
+#[derive(Debug)]
+pub enum DiskRequest {
+    Settings(SettingsWrite),
+    ClosedFile(ClosedFileWrite),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiskReply {
+    /// Новый текст файла настроек или описание ошибки.
+    Settings(Result<String, String>),
+    ClosedFile(WriteResult),
+}
+
+/// Запись правленого текста файла, который не открыт.
+#[derive(Clone, Debug)]
+pub struct ClosedFileWrite {
+    pub snapshot: Snapshot,
+    /// Отметка прочитанного файла: если на диске уже другая, запись отказывает. `None` - записать
+    /// поверх чужих изменений.
+    pub read_stamp: Option<FileStamp>,
+}
+
+/// Что записать в файл настроек `file`: `None` удаляет строки ключа.
 #[derive(Debug)]
 pub struct SettingsWrite {
     pub file: PathBuf,
@@ -154,7 +175,7 @@ impl Overwrite {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WriteResult {
     Done(FileStamp),
     /// Не записан: файл только для чтения. `stamp` - его отметка на диске, `overwrite` - на что

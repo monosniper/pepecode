@@ -157,8 +157,8 @@
 
 # servers.9.28 ждать некого, а вопрос ждёт
 @ servers/questions.rs
--            if !(waits_for_text || is_about_locations) || !self.is_expected(module) {
-+            if !(waits_for_text || is_about_locations)  {
+-            if !(waits_for_text || starts_server) || !self.is_expected(module) {
++            if !(waits_for_text || starts_server)  {
 
 # servers.9.29 иерархия досылает текст
 @ servers/questions.rs

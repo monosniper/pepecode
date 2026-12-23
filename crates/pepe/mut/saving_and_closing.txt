@@ -246,8 +246,8 @@
 
 # saving_and_closing.6.01 файл только для чтения пишется без вопроса
 @ disk/mod.rs
--            match system.write(&snapshot, overwrite.read_only) {
-+            match system.write(&snapshot, true) {
+-            match system.write(snapshot, overwrite.read_only) {
++            match system.write(snapshot, true) {
 
 # saving_and_closing.6.02 отказ о файле только для чтения не спрашивает
 @ disk/mod.rs

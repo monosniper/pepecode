@@ -30,6 +30,7 @@ use crate::{
     search::msg::SearchMsg,
     session::msg::SessionMsg,
     settings_screen::msg::SettingsScreenMsg,
+    symbol_rename::msg::SymbolRenameMsg,
     texts::{msg::TextsMsg, view::Text},
     unsaved_changes::msg::UnsavedChangesMsg,
     vcs::msg::VcsMsg,
@@ -55,6 +56,7 @@ macro_rules! components {
             Hints: hints = crate::hints::Hints;
             Completion: completion = crate::completion::Completion;
             Nav: nav = crate::nav::Nav;
+            SymbolRename: symbol_rename = crate::symbol_rename::SymbolRename;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
             SettingsScreen: settings_screen = crate::settings_screen::SettingsScreen;
@@ -223,7 +225,7 @@ pub enum AreaId {
     /// Список, который компонент показывает на месте дерева.
     PanelList,
     CollapsedPanel,
-    /// Поле имени в строке дерева.
+    /// Поле имени: файла в строке дерева или символа в тексте.
     NameField,
     /// Просмотр вкладки не с текстом.
     Viewer(PathBuf),
@@ -346,6 +348,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
 
     Some(match key_action {
         KeyAction::FileSave => PanesMsg::SaveShown.into(),
+        KeyAction::CodeRename => SymbolRenameMsg::Start.into(),
         KeyAction::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
         KeyAction::DocsRaw => HintsMsg::Docs { raw: true }.into(),
         KeyAction::DocsRendered => HintsMsg::Docs { raw: false }.into(),

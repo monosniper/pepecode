@@ -1,15 +1,12 @@
 //! Быстрые исправления по Alt+Enter: спрашивает сервер об исправлениях у курсора, показывает их
 //! списком и применяет выбранное к тексту.
 
-use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
+use std::path::PathBuf;
 
 use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
 use pepe_core::{Command, TextPosition};
 use pepe_lib::{
-    diag::{
-        fixes::{Fix, fixes, text_edits},
-        marks::chars,
-    },
+    diag::fixes::{Fix, edits_from_end, fixes, text_edits},
     lsp,
 };
 use pepe_ui::text::{UiText, t};
@@ -208,15 +205,8 @@ impl Diag {
         let Some(text) = cx.read::<Text>(&request.path) else {
             return;
         };
-        let mut lines = HashMap::new();
-        let mut to_chars = |position: TextPosition| chars(&text.snapshot, position, &mut lines);
-        let edits = text_edits(edit, &lsp::uri(&request.path)).into_iter();
-        let edits = edits.map(|(start, end, text)| (to_chars(start), to_chars(end), text));
-        let mut edits: Vec<(usize, (TextPosition, TextPosition, String))> =
-            edits.enumerate().collect();
-        // Правки применяются с конца текста, а стоящие на одном месте - в порядке сервера.
-        edits.sort_by_key(|(index, (start, ..))| Reverse((*start, *index)));
-        let edits = edits.into_iter().map(|(_, edit)| edit).collect();
+        let edits = text_edits(edit, &lsp::uri(&request.path));
+        let edits = edits_from_end(&text.snapshot, edits);
         cx.send(TextsMsg::Edit {
             path: request.path.clone(),
             revision,

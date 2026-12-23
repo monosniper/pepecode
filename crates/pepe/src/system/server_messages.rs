@@ -24,6 +24,7 @@ use pepe_lib::{
     lsp::{
         self, Progress,
         problems::problems,
+        rename::{FileEdits, RenameTarget, UnsupportedEdit},
         server_features::{ServerFeatures, offers_hierarchy, token_kinds},
     },
 };
@@ -114,6 +115,9 @@ pub enum ServerAnswer {
     Symbols(Option<Arc<DocumentSymbolResponse>>),
     TypeHierarchy(Vec<TypeHierarchyItem>),
     Tokens(Arc<[Token]>),
+    RenameTarget(RenameTarget),
+    /// Правки файлов, которые дают символу новое имя.
+    Renamed(Result<Vec<FileEdits>, UnsupportedEdit>),
 }
 
 /// Подсказки в коде. Обёртка нужна, чтобы их сравнивать: типы протокола этого не умеют.

@@ -20,6 +20,10 @@ pub struct ServerFeatures {
     pub actions: bool,
     /// Сервер отдаёт подсказки в коде (`inlayHint`).
     pub inlays: bool,
+    /// Сервер переименовывает символы (`rename`).
+    pub rename: bool,
+    /// Сервер говорит, что переименует в этом месте (`prepareRename`).
+    pub prepare_rename: bool,
     /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): с ней у методов показываются значки.
     pub hierarchy: bool,
 }
@@ -48,6 +52,14 @@ impl ServerFeatures {
             inlays: matches!(
                 capabilities.inlay_hint_provider,
                 Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            rename: matches!(
+                capabilities.rename_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            prepare_rename: matches!(
+                &capabilities.rename_provider,
+                Some(OneOf::Right(options)) if options.prepare_provider == Some(true)
             ),
             hierarchy: false,
         }
@@ -156,5 +168,14 @@ mod tests {
         assert!(bare.inlays, "параметры регистрации - тоже согласие");
         let simple = features_of(json!({"codeActionProvider": true, "inlayHintProvider": true}));
         assert!(simple.actions && simple.inlays);
+        let rename = |provider: Value| {
+            let features = features_of(json!({"renameProvider": provider}));
+
+            (features.rename, features.prepare_rename)
+        };
+        assert_eq!(rename(json!(false)), (false, false));
+        assert_eq!(rename(json!(true)), (true, false));
+        assert_eq!(rename(json!({})), (true, false));
+        assert_eq!(rename(json!({"prepareProvider": true})), (true, true));
     }
 }
