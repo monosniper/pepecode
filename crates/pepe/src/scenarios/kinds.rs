@@ -5,6 +5,7 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,6 +22,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    markdown::Block,
     picture::Picture,
     text::{UiText, t},
 };
@@ -185,6 +187,9 @@ impl Trash for PanickingSystem {
 
 impl System for PanickingSystem {
     fn local_time(&self) -> Option<pepe_lib::updates::local_time::LocalTime> {
+        panic_always()
+    }
+    fn write_page(&self, _: &str, _: &str) -> Result<PathBuf, String> {
         panic_always()
     }
     fn update_setup(&self) -> crate::system::UpdateSetup {
@@ -369,6 +374,9 @@ impl System for PanickingSystem {
         panic_always()
     }
     fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {
+        panic_always()
+    }
+    fn page_text(&self, _: &Path) -> Result<Arc<Vec<Block>>, String> {
         panic_always()
     }
     fn pdf(&self, _: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {

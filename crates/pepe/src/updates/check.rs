@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_lib::updates::{SignedDescription, UpdateError, Version, local_time::LocalTime};
+use pepe_lib::updates::{SignedDescription, Version, local_time::LocalTime};
 
 use super::{
     msg::{CheckResult, CheckedUpdate},
@@ -75,13 +75,4 @@ pub(super) fn postponed(system: &dyn System) -> Option<Version> {
 
 pub(super) fn store_postponed(system: &dyn System, version: &Version) {
     system.write_state(&[(POSTPONED_FILE.into(), version.to_string().into_bytes())]);
-}
-
-/// Причина отказа для показа: с большой буквы.
-pub(super) fn reason(error: &UpdateError) -> String {
-    let text = error.to_string();
-    let mut chars = text.chars();
-    let first = chars.next().into_iter().flat_map(char::to_uppercase);
-
-    first.chain(chars).collect()
 }

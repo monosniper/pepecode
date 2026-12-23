@@ -23,8 +23,12 @@ use crate::{
     search::view::Prompt,
     servers::view::LanguageServer,
     texts::view::{Caret, CaretView, Text, TextView, current_text, decorations},
+    updates::view::{UpdateMark, UpdateNotice},
     viewers::view::{ViewerContent, ViewerContentView},
 };
+
+/// Промежуток между меткой об обновлении и сведениями о тексте при масштабе 1.
+const MARK_GAP: f32 = 14.0;
 
 /// Нажимаемый участок строки: что это, левый и правый край, верх и высота.
 type ClickableItem = (HitSpot, (f32, f32), (i32, usize));
@@ -51,6 +55,8 @@ pub(super) struct Bar<'a> {
     work_indicator: Option<(ActivityView, usize)>,
     /// Запрос разрешения от чата; стоит после значка работы.
     permission_text: Option<&'a str>,
+    /// Метка об обновлении; стоит справа перед сведениями о тексте.
+    update_mark: Option<&'a UpdateMark>,
     /// Что под указателем.
     hovered: Option<HitSpot>,
     /// Строка ввода, которая заняла место сообщения.
@@ -242,6 +248,9 @@ impl<'a> Bar<'a> {
             permission_text: views
                 .read::<PermissionRequest>(&())
                 .and_then(Option::as_deref),
+            update_mark: views
+                .read::<UpdateNotice>(&())
+                .and_then(|notice| notice.mark.as_ref()),
             hovered: views.hovered_spot(&STATUS_AREA),
             style: views.style(),
             fonts: views.fonts(),
@@ -296,7 +305,7 @@ impl<'a> Bar<'a> {
 
     /// Рисует строку: слева путь, счётчики замечаний, сообщение и значок работы, справа сведения о
     /// тексте и место курсора. Возвращает нажимаемые участки.
-    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 2] {
+    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 3] {
         let (theme, ui) = (&self.style.theme, self.style.scale.ui);
         let PixelRect { width, height, .. } = self.area;
         let gap = Status::GAP * ui;
@@ -337,7 +346,8 @@ impl<'a> Bar<'a> {
         if let Some(permission_text) = self.permission_text {
             self.write(out, Face::Caption, permission_text, left, theme.muted);
         }
-        let encoding_item = self.paint_items(out);
+        let (encoding_item, items_left) = self.paint_items(out);
+        let mark_item = self.paint_update_mark(out, items_left);
         if let Some(input_line) = self.input_line {
             let label = format!("{}: ", input_line.label);
             self.write(out, Face::Caption, &label, left, theme.muted);
@@ -355,7 +365,7 @@ impl<'a> Bar<'a> {
             Painter { out, style, fonts }.field(layout, input, field_state);
         }
 
-        [notice_item, encoding_item]
+        [notice_item, encoding_item, mark_item]
     }
 
     /// Рисует кольцо хода работы, подпись и проценты от левого края `left` и возвращает правый
@@ -401,8 +411,26 @@ impl<'a> Bar<'a> {
         }
     }
 
-    /// Рисует справа сведения о тексте и место курсора; возвращает участок кодировки.
-    fn paint_items(&self, out: &mut DrawList) -> Option<ClickableItem> {
+    /// Рисует метку об обновлении левее `right`; возвращает её участок.
+    fn paint_update_mark(&self, out: &mut DrawList, right: f32) -> Option<ClickableItem> {
+        let mark = self.update_mark?;
+        let label = match mark {
+            UpdateMark::Version(number) => number,
+            UpdateMark::Restart => t(UiText::Restart),
+        };
+        let (style, fonts, height) = (self.style, self.fonts, self.area.height);
+        let painter = &mut Painter { out, style, fonts };
+        let right = right - MARK_GAP * style.scale.ui;
+        let left = right - painter.update_mark_width(label);
+        let is_hovered = self.hovered == Some(HitSpot::UpdateMark);
+        painter.update_mark(label, (left, height), is_hovered);
+
+        Some((HitSpot::UpdateMark, (left, right), (0, height)))
+    }
+
+    /// Рисует справа сведения о тексте и место курсора; возвращает участок кодировки и левый край
+    /// сведений.
+    fn paint_items(&self, out: &mut DrawList) -> (Option<ClickableItem>, f32) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let (height, summary) = (self.area.height, &self.text_summary);
         let text_width = |text: &str| self.fonts.width(Face::Caption, text, scale);
@@ -441,6 +469,11 @@ impl<'a> Bar<'a> {
             }
         }
 
-        encoding_item
+        let dot_width = match summary.has_server {
+            true => scale.size(6.0) as f32 + 6.0 * scale.ui,
+            false => 0.0,
+        };
+
+        (encoding_item, right - dot_width)
     }
 }

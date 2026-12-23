@@ -444,10 +444,13 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Updates, ComponentCall::Deadline) => {
             (updates::start_with_a_new_version, updates::wait_a_day)
         }
-        (
-            ComponentId::Updates,
-            ComponentCall::Input | ComponentCall::HitTest | ComponentCall::Paint,
-        ) => return Err(NO_AREA),
+        (ComponentId::Updates, ComponentCall::Input | ComponentCall::HitTest) => (
+            updates::start_with_a_new_version,
+            updates::postpone_and_show,
+        ),
+        (ComponentId::Updates, ComponentCall::Paint) => {
+            (open_text, updates::start_with_a_new_version)
+        }
         (ComponentId::Layout, ComponentCall::Handle) => (open_text, toggle_panel),
         (
             ComponentId::Files | ComponentId::FileOps,

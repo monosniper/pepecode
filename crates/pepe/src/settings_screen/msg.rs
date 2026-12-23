@@ -9,6 +9,8 @@ pub enum SettingsScreenMsg {
     /// Открыть или закрыть экран по Ctrl+, ; с `connections` (Ctrl+Shift+,) он открывается на
     /// разделе "Подключения".
     Toggle { connections: bool },
+    /// Браузер открыл ссылку или не смог.
+    LinkOpened(Answer<Result<(), String>>),
     /// Строки отчёта о подключениях.
     Reported(Answer<Vec<String>>),
     /// Содержимое буфера обмена для вставки в поле.

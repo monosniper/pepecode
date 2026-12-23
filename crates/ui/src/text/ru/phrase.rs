@@ -7,6 +7,29 @@ use crate::text::{CountNoun, Phrase, UiText};
 use crate::util::plural;
 use pepe_core::PatternErrorKind;
 
+/// Месяц `month` в родительном падеже: "21 декабря".
+fn month_name(month: u8) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    ];
+
+    NAMES
+        .get(usize::from(month).wrapping_sub(1))
+        .copied()
+        .unwrap_or_default()
+}
+
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
     match phrase {
         Phrase::AndMore(count) => write!(f, "и ещё {count}"),
@@ -242,6 +265,45 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
              {worktree} branch <имя> {commit}"
         ),
         Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
+        Phrase::Capitalized(text) => {
+            let mut chars = text.chars();
+            if let Some(first) = chars.next() {
+                write!(f, "{}", first.to_uppercase())?;
+            }
+
+            f.write_str(chars.as_str())
+        }
+        Phrase::VersionIsOut(number) => write!(f, "Вышла версия {number}"),
+        Phrase::YouHaveVersion(number) => write!(f, "У вас {number}"),
+        Phrase::DownloadOf(number) => write!(f, "Загрузка {number}"),
+        Phrase::InstallationOf(number) => write!(f, "Установка {number}"),
+        Phrase::VersionInstalled(number) => write!(f, "Версия {number} установлена"),
+        Phrase::MegabytesOf { done, total } => write!(f, "{done} из {total} МБ"),
+        Phrase::OldVersionWorks { reason, version } => {
+            write!(f, "{reason}. Работает прежняя версия, {version}.")
+        }
+        Phrase::More(count) => write!(f, "Ещё {count}"),
+        Phrase::VersionOf(number, (year, month, day)) => {
+            write!(f, "Версия {number} от {day} {} {year}", month_name(month))
+        }
+        Phrase::VersionOfCommit(number, commit) => write!(f, "Версия {number}, коммит {commit}"),
+        Phrase::CheckedToday(hour, minute) => {
+            write!(
+                f,
+                "{}. Проверено сегодня в {hour}:{minute:02}",
+                text(UiText::LatestVersion)
+            )
+        }
+        Phrase::CheckedOn((month, day), (hour, minute)) => write!(
+            f,
+            "{}. Проверено {day} {} в {hour}:{minute:02}",
+            text(UiText::LatestVersion),
+            month_name(month)
+        ),
+        Phrase::CheckFailed(reason) => write!(f, "Не удалось проверить: {reason}"),
+        Phrase::UpdateFailedBecause(reason) => {
+            write!(f, "{}: {reason}", text(UiText::UpdateFailed))
+        }
         Phrase::NoConnectionTo(host) => write!(f, "нет связи с {host}"),
         Phrase::VersionsNotWritable(error) => {
             write!(f, "каталог версий закрыт для записи: {error}")

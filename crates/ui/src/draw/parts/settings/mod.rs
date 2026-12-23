@@ -2,6 +2,7 @@
 //! раздела и его строки или вкладка "Клавиши" (`keys`). То, что под точкой, определяется по той же
 //! раскладке, по которой экран нарисован.
 
+pub(crate) mod about;
 pub(crate) mod card;
 pub(crate) mod keys;
 pub(crate) mod layout;
@@ -16,7 +17,7 @@ use crate::{
         parts::settings::{
             layout::{SettingRowLayout, SettingsColumns, settings_columns},
             view::{
-                Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, SettingRow, SettingsPart,
+                Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, RowPart, SettingRow, SettingsPart,
                 SettingsView, pinned_height,
             },
         },
@@ -118,6 +119,9 @@ impl SettingsLayout {
                 let rows = (scrolled_rows, pinned_rows.len(), form.scroll);
                 row::row_spot_at(painter, frame, rows, (at.0, y_in_scrolled))
             }
+            Body::About(view) => {
+                about::under(painter, frame, (view, form.scroll, width as usize), at)
+            }
             Body::Keys(view) => {
                 keys::under(painter, frame, (view, form.scroll), (width, height), at)
             }
@@ -135,6 +139,7 @@ impl SettingsLayout {
         let frame = self.columns(painter);
         let body = frame.body as usize;
         let layout = match form.body {
+            Body::About(_) => return None,
             Body::Keys(view) => keys::search_field(painter, frame, view),
             Body::Rows(rows) => {
                 let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned.min(rows.len()));
@@ -346,6 +351,13 @@ impl SettingsLayout {
                     );
                 }
             }
+            Body::About(view) => about::paint(
+                painter,
+                frame,
+                (view, form.scroll, form.selected),
+                (width, height),
+                hovered,
+            ),
             Body::Keys(view) => keys::paint(
                 painter,
                 frame,

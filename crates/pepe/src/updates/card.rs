@@ -1,0 +1,241 @@
+//! Плашка обновления в углу окна: что она говорит о каждом состоянии, где стоит и что делает
+//! нажатие.
+
+use pepe_ui::{
+    draw::{
+        DrawList, UiStyle,
+        parts::{
+            Painter, UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone,
+            VISIBLE_CHANGES,
+        },
+    },
+    text::{Phrase, UiText, t},
+};
+
+use super::{
+    msg::UpdatesMsg,
+    view::{RestartWarning, UPDATE_CARD, UpdateStatusView, megabytes},
+};
+use crate::{
+    exec::{
+        ViewReader,
+        input::{CursorIcon, HitInfo, HitSpot},
+        view::{Point, Rect, RunningVersion, Window},
+    },
+    status::view::STATUS_AREA,
+    widget::with_measuring_pen,
+};
+
+/// Тексты плашки: сама она ссылается на них.
+#[derive(Default)]
+struct CardTexts {
+    title: String,
+    note: String,
+    link: String,
+}
+
+fn restart_note(warning: RestartWarning) -> &'static str {
+    t(match warning {
+        RestartWarning::Nothing => UiText::RestartKeepsTabs,
+        RestartWarning::Tabs => UiText::RestartLosesTabs,
+        RestartWarning::Chat => UiText::RestartStopsClaude,
+    })
+}
+
+fn texts(status: &UpdateStatusView, running: &str) -> CardTexts {
+    match status {
+        UpdateStatusView::Available {
+            number,
+            changes,
+            change_count,
+        } => {
+            let hidden_count = change_count.saturating_sub(changes.len().min(VISIBLE_CHANGES));
+
+            CardTexts {
+                title: Phrase::VersionIsOut(number).to_string(),
+                note: Phrase::YouHaveVersion(&running).to_string(),
+                link: match hidden_count {
+                    0 => t(UiText::WhatsNew).into(),
+                    _ => Phrase::More(hidden_count).to_string(),
+                },
+            }
+        }
+        UpdateStatusView::Downloading {
+            number,
+            downloaded,
+            size,
+        } => CardTexts {
+            title: Phrase::DownloadOf(number).to_string(),
+            note: Phrase::MegabytesOf {
+                done: megabytes(*downloaded),
+                total: megabytes(*size),
+            }
+            .to_string(),
+            ..CardTexts::default()
+        },
+        UpdateStatusView::Installing(number) => CardTexts {
+            title: Phrase::InstallationOf(number).to_string(),
+            note: t(UiText::UnpackingVersion).into(),
+            ..CardTexts::default()
+        },
+        UpdateStatusView::Ready { number, warning } => CardTexts {
+            title: Phrase::VersionInstalled(number).to_string(),
+            note: restart_note(*warning).into(),
+            ..CardTexts::default()
+        },
+        UpdateStatusView::UpdateFailed(reason) => CardTexts {
+            title: t(UiText::UpdateFailed).into(),
+            note: Phrase::OldVersionWorks {
+                reason: &Phrase::Capitalized(reason),
+                version: &running,
+            }
+            .to_string(),
+            ..CardTexts::default()
+        },
+        UpdateStatusView::NotConfigured
+        | UpdateStatusView::FromSources
+        | UpdateStatusView::NotChecked
+        | UpdateStatusView::Checking
+        | UpdateStatusView::Latest(_)
+        | UpdateStatusView::CheckFailed(_) => CardTexts::default(),
+    }
+}
+
+/// Составляет плашку состояния `status` и отдаёт её в `use_card`.
+fn with_card<R>(
+    status: &UpdateStatusView,
+    views: &ViewReader,
+    use_card: impl FnOnce(&UpdateCard) -> R,
+) -> R {
+    let running = views.read::<RunningVersion>(&());
+    let running = running.map_or("", |running| running.number.as_str());
+    let texts = texts(status, running);
+    let mut card = UpdateCard {
+        tone: UpdateTone::News,
+        title: &texts.title,
+        note: &texts.note,
+        changes: &[],
+        progress: None,
+        link: None,
+        has_close: true,
+        buttons: Vec::new(),
+    };
+    let later = UpdateButton::secondary(t(UiText::Later));
+    let cancel = UpdateButton::secondary(t(UiText::Cancel));
+    match status {
+        UpdateStatusView::Available { changes, .. } => {
+            card.changes = changes;
+            card.link = Some(&texts.link);
+            card.buttons = vec![later, UpdateButton::primary(t(UiText::Update))];
+        }
+        UpdateStatusView::Downloading {
+            downloaded, size, ..
+        } => {
+            card.has_close = false;
+            card.progress = Some(*downloaded as f32 / (*size).max(1) as f32);
+            card.buttons = vec![cancel];
+        }
+        UpdateStatusView::Installing(_) => {
+            card.has_close = false;
+            card.progress = Some(1.0);
+            card.buttons = vec![UpdateButton {
+                disabled: true,
+                ..cancel
+            }];
+        }
+        UpdateStatusView::Ready { .. } => {
+            card.tone = UpdateTone::Done;
+            card.buttons = vec![later, UpdateButton::primary(t(UiText::Restart))];
+        }
+        UpdateStatusView::UpdateFailed(_) => {
+            card.tone = UpdateTone::Failure;
+            card.buttons = vec![UpdateButton::primary(t(UiText::Repeat))];
+        }
+        UpdateStatusView::NotConfigured
+        | UpdateStatusView::FromSources
+        | UpdateStatusView::NotChecked
+        | UpdateStatusView::Checking
+        | UpdateStatusView::Latest(_)
+        | UpdateStatusView::CheckFailed(_) => {}
+    }
+
+    use_card(&card)
+}
+
+/// Место плашки над строкой статуса у правого края окна.
+pub(super) fn place(status: &UpdateStatusView, views: &ViewReader) -> Rect {
+    let Some(window) = views.read::<Window>(&()) else {
+        return Rect::default();
+    };
+    let status_top = (views.place(&STATUS_AREA)).map_or(window.height, |(_, place)| place.rect.y);
+    let corner = (window.width as f32, status_top as f32);
+
+    with_measuring_pen(views.style(), views.fonts(), |painter| {
+        with_card(status, views, |card| {
+            UpdateCardLayout::new(painter, card)
+                .place(painter, corner)
+                .into()
+        })
+    })
+}
+
+/// Что под точкой `at` окна. Плашка не отнимает клавиш у текста.
+pub(super) fn hit_info(status: &UpdateStatusView, at: Point, views: &ViewReader) -> HitInfo {
+    let spot = views.place(&UPDATE_CARD).and_then(|(_, place)| {
+        let at = (at.x - place.rect.x, at.y - place.rect.y);
+
+        with_measuring_pen(views.style(), views.fonts(), |painter| {
+            with_card(status, views, |card| {
+                UpdateCardLayout::new(painter, card).under(card, at)
+            })
+        })
+    });
+    let cursor_icon = match spot {
+        Some(_) => CursorIcon::Pointer,
+        None => CursorIcon::Default,
+    };
+    let hit_info = HitInfo {
+        spot: spot.map_or(HitSpot::Unnamed, HitSpot::UpdateCard),
+        cursor_icon,
+        keeps_focus: true,
+        ..HitInfo::default()
+    };
+
+    hit_info.with_wheel_to_text()
+}
+
+/// Что просит нажатие в месте `spot` плашки.
+pub(super) fn press_msg(status: &UpdateStatusView, spot: UpdateCardSpot) -> Option<UpdatesMsg> {
+    Some(match (status, spot) {
+        (_, UpdateCardSpot::Close) => UpdatesMsg::Postpone,
+        (_, UpdateCardSpot::Link) => UpdatesMsg::OpenNews,
+        (UpdateStatusView::Available { .. }, UpdateCardSpot::Button(1)) => UpdatesMsg::Update,
+        (UpdateStatusView::Ready { .. }, UpdateCardSpot::Button(1)) => UpdatesMsg::Restart,
+        (
+            UpdateStatusView::Available { .. } | UpdateStatusView::Ready { .. },
+            UpdateCardSpot::Button(_),
+        ) => UpdatesMsg::Postpone,
+        (UpdateStatusView::Downloading { .. }, UpdateCardSpot::Button(_)) => UpdatesMsg::Cancel,
+        (UpdateStatusView::UpdateFailed(_), UpdateCardSpot::Button(_)) => UpdatesMsg::Update,
+        _ => return None,
+    })
+}
+
+pub(super) fn paint(
+    status: &UpdateStatusView,
+    rect: Rect,
+    (style, views): (&UiStyle, &ViewReader),
+    out: &mut DrawList,
+) {
+    let fonts = views.fonts();
+    let painter = &mut Painter { out, style, fonts };
+    let area = rect.area();
+    let hovered = match views.hovered_spot(&UPDATE_CARD) {
+        Some(HitSpot::UpdateCard(spot)) => Some(spot),
+        _ => None,
+    };
+    with_card(status, views, |card| {
+        let layout = UpdateCardLayout::new(painter, card);
+        layout.paint(painter, card, (area.left, area.top), hovered);
+    });
+}

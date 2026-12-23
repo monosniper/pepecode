@@ -57,7 +57,7 @@ pub use pepe_lib::{
     files::disk::save::{FileStamp, WriteError},
     lang::syntax::{HighlightRequest, Language, ParseResult},
 };
-use pepe_ui::{picture::Picture, syntax::FileHighlight};
+use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight};
 use serde_json::Value;
 
 #[cfg(test)]
@@ -298,6 +298,8 @@ pub trait System: Trash + Send + Sync {
     /// Разбирает текст `text` файла `path` для предпросмотра. Картинки Markdown читает с диска
     /// через кэш `images` и возвращает его для следующего разбора.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
+    /// Разобранный Markdown файла страницы `path`.
+    fn page_text(&self, path: &Path) -> Result<Arc<Vec<Block>>, String>;
     /// Документ PDF и размеры его страниц в пунктах.
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
     /// Рисует страницу `page` шириной `width` пикселей; `None` - не удалось.
@@ -325,6 +327,10 @@ pub trait System: Trash + Send + Sync {
     ) -> Result<PathBuf, UpdateError>;
     /// Ставит версию `version` из скачанного архива и переводит на неё команду `pepe`.
     fn install_update(&self, version: &Version, archive: &Path) -> Result<(), UpdateError>;
+
+    /// Пишет Markdown `text` файлом страницы `name` в каталог состояния и возвращает её путь: такой
+    /// файл открывается вкладкой с оформленным текстом.
+    fn write_page(&self, name: &str, text: &str) -> Result<PathBuf, String>;
 
     /// Подписка закрыта: останавливает её слежку или процесс.
     fn stop_subscription(&self, id: SubscriptionId);

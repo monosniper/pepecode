@@ -59,6 +59,13 @@ pub enum ViewerContentView {
         drawn: Vec<(usize, usize)>,
         thumbs: Vec<usize>,
     },
+    /// Страница с оформленным текстом.
+    Page {
+        /// Сколько в ней блоков; `None` - ещё читается.
+        blocks: Option<usize>,
+        /// Верх видимой части в пикселях, без учёта плавной прокрутки.
+        top: f64,
+    },
     Archive {
         /// Сколько файлов в архиве или почему он не прочитан; `None` - список ещё читается.
         count: Option<Result<usize, String>>,

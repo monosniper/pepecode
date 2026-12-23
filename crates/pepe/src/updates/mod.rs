@@ -1,8 +1,10 @@
 //! Обновление редактора: проверяет, не вышла ли новая версия, по просьбе пользователя качает и
 //! ставит её и перезапускает окно. Сам ничего не ставит.
 
+mod card;
 mod check;
 pub mod msg;
+mod news;
 pub mod view;
 
 use std::{
@@ -12,26 +14,38 @@ use std::{
 
 use msg::{CheckResult, UpdatesMsg};
 use pepe_lib::updates::{
-    Description, UpdateError, Version, changelog::Release, local_time::LocalTime,
+    Description, UpdateError, Version,
+    changelog::{self, Release},
+    local_time::LocalTime,
+};
+use pepe_ui::{
+    draw::{DrawList, UiStyle},
+    text::{UiText, t},
 };
 use view::{
-    CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UpdateMark,
-    UpdateNotice, UpdateNoticeView, UpdateStatus, UpdateStatusView,
+    CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UPDATE_CARD,
+    UpdateMark, UpdateNotice, UpdateNoticeView, UpdateStatus, UpdateStatusView,
 };
 
 use crate::{
-    config::view::CurrentSettings,
+    config::view::{CurrentSettings, Style},
     exec::{
         AfterExit, Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
-        view::{Activity, RunningVersion},
+        input::{Button, HitInfo, HitSpot, Input},
+        view::{
+            Activity, Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Rect,
+            RunningVersion, Window,
+        },
         views_from_state,
         work::{
             Answer, Query, RequestSlot, Subscription, SubscriptionSender, SubscriptionSource,
             WorkQueue,
         },
     },
+    status::{msg::StatusMsg, view::STATUS_AREA},
     system::{System, UpdateSetup, WatchEvent},
+    texts::msg::{OpenParams, TextsMsg},
     unsaved_changes::msg::UnsavedChangesMsg,
 };
 
@@ -40,6 +54,7 @@ const CHECK: RequestSlot = RequestSlot::new("check updates");
 const DOWNLOAD: RequestSlot = RequestSlot::new("download update");
 const INSTALL: RequestSlot = RequestSlot::new("install update");
 const LINKED: RequestSlot = RequestSlot::new("linked version");
+const PAGE: RequestSlot = RequestSlot::new("changes page");
 const POSTPONE: RequestSlot = RequestSlot::new("postpone update");
 
 const CHECK_DEADLINE: &str = "проверка обновлений";
@@ -103,7 +118,13 @@ pub struct Updates {
 }
 
 views_from_state! { Updates {
-    state: UpdateState[id: ()] => { UpdateStatus(id), UpdateNotice(id), NewReleases(id) }
+    state: UpdateState[id: ()] => {
+        UpdateStatus(id),
+        UpdateNotice(id),
+        NewReleases(id),
+        Area(UPDATE_CARD),
+        Place(PlaceId { area: UPDATE_CARD, parent: UPDATE_CARD }),
+    }
 } }
 
 /// Номер запущенной версии.
@@ -111,8 +132,12 @@ fn running_version(views: &ViewReader) -> Option<Version> {
     Version::parse(&views.read::<RunningVersion>(&())?.number).ok()
 }
 
-impl ComputeView<UpdateStatus> for UpdateState {
-    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> UpdateStatusView {
+impl UpdateState {
+    fn is_card_shown(&self) -> bool {
+        self.is_card_open && self.stage != Stage::Nothing
+    }
+
+    fn status(&self, views: &mut TrackingReader) -> UpdateStatusView {
         match &self.setup {
             Some(setup) if setup.is_configured && setup.versions.is_none() => {
                 return UpdateStatusView::FromSources;
@@ -126,7 +151,7 @@ impl ComputeView<UpdateStatus> for UpdateState {
             (Stage::Nothing, LastCheck::Running) => UpdateStatusView::Checking,
             (Stage::Nothing, LastCheck::Done(time)) => UpdateStatusView::Latest(*time),
             (Stage::Nothing, LastCheck::Failed(error)) => {
-                UpdateStatusView::CheckFailed(check::reason(error))
+                UpdateStatusView::CheckFailed(error.to_string())
             }
             (Stage::Available(description), _) => {
                 let running = running_version(&views.views());
@@ -169,8 +194,35 @@ impl ComputeView<UpdateStatus> for UpdateState {
                     warning,
                 }
             }
-            (Stage::Failed(_, error), _) => UpdateStatusView::UpdateFailed(check::reason(error)),
+            (Stage::Failed(_, error), _) => UpdateStatusView::UpdateFailed(error.to_string()),
         }
+    }
+}
+
+impl ComputeView<UpdateStatus> for UpdateState {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> UpdateStatusView {
+        self.status(views)
+    }
+}
+
+impl ComputeView<Area> for UpdateState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Card)
+    }
+}
+
+/// Пока плашка не показана, её место пустое.
+impl ComputeView<Place> for UpdateState {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        if !self.is_card_shown() {
+            return PlaceView::default();
+        }
+        views.read::<Window>(&());
+        views.read::<Style>(&());
+        views.place(&STATUS_AREA);
+        let status = self.status(views);
+
+        card::place(&status, &views.views()).into()
     }
 }
 
@@ -186,7 +238,7 @@ impl ComputeView<UpdateNotice> for UpdateState {
         };
 
         UpdateNoticeView {
-            is_card_open: self.is_card_open && self.stage != Stage::Nothing,
+            is_card_open: self.is_card_shown(),
             mark,
         }
     }
@@ -447,6 +499,15 @@ impl Updates {
         }
     }
 
+    /// Открывает вкладкой `name` список изменений версий `releases`. Вкладка показывает файл, и он
+    /// пишется в каталог состояния.
+    fn open_page(&mut self, name: &'static str, releases: Vec<Release>, cx: &mut Cx<Self>) {
+        let query = Query::new(WorkQueue::Writes, move |system| {
+            system.write_page(name, &news::markdown(name, &releases))
+        });
+        cx.query(query.in_slot(PAGE), UpdatesMsg::PageWritten);
+    }
+
     /// Убирает плашку. О вышедшей версии запоминается на диске, чтобы не всплывала и в других
     /// окнах.
     fn postpone(&mut self, cx: &mut Cx<Self>) {
@@ -522,6 +583,31 @@ impl Component for Updates {
                     cx.send(UnsavedChangesMsg::Quit(AfterExit::Restart));
                 }
             }
+            UpdatesMsg::OpenNews => {
+                let releases = cx.read::<NewReleases>(&()).cloned().unwrap_or_default();
+                self.open_page(t(UiText::WhatsNew), releases, cx);
+            }
+            UpdatesMsg::OpenChangelog => {
+                let releases = changelog::parse(changelog::CHANGELOG);
+                self.open_page(t(UiText::Changelog), releases, cx);
+            }
+            UpdatesMsg::PageWritten(answer) => match answer {
+                Answer::Fresh(Ok(path)) | Answer::Cached(Ok(path)) => {
+                    let params = OpenParams {
+                        show: true,
+                        ..OpenParams::default()
+                    };
+                    cx.send(TextsMsg::Open {
+                        path,
+                        at: None,
+                        params,
+                    });
+                }
+                Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                    cx.send(StatusMsg::Fail(error));
+                }
+                Answer::Failed => {}
+            },
             UpdatesMsg::Postpone => self.postpone(cx),
             UpdatesMsg::ToggleCard => {
                 if let Some(state) = self.state.get_mut(&(), cx) {
@@ -542,6 +628,39 @@ impl Component for Updates {
             self.check_at = None;
         } else if self.can_update() && self.check_at.is_none() && !self.is_checking {
             self.schedule_check(Duration::ZERO, cx);
+        }
+    }
+
+    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if let Input::Pointer {
+            button: Button::Left,
+            spot: HitSpot::UpdateCard(spot),
+            ..
+        } = input
+            && let Some(status) = cx.read::<UpdateStatus>(&())
+            && let Some(msg) = card::press_msg(status, spot)
+        {
+            cx.send(msg);
+        }
+    }
+
+    fn hit_test(&self, _: &AreaId, at: Point, _: Instant, views: &ViewReader) -> Option<HitInfo> {
+        let status = views.read::<UpdateStatus>(&())?;
+
+        Some(card::hit_info(status, at, views))
+    }
+
+    fn paint(
+        &self,
+        _: &AreaId,
+        rect: Rect,
+        _: Instant,
+        style: &UiStyle,
+        views: &ViewReader,
+        out: &mut DrawList,
+    ) {
+        if let Some(status) = views.read::<UpdateStatus>(&()) {
+            card::paint(status, rect, (style, views), out);
         }
     }
 

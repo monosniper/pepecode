@@ -15,6 +15,9 @@
 //! точки                        суть записи - пиксели: у кадров сверяются места и отпечаток точек
 //! git                          каталог проекта - репозиторий с одним коммитом
 //! программы git rg             есть только эти программы
+//! выпуск 1.0.0-beta.2          редактор установлен, а последней выпущена эта версия; её изменения
+//!     Одно                     - по строке. `выпуск нет` - нет связи, `выпуск исходники` -
+//!                              редактор собран из исходников
 //! буфер "текст"                буфер обмена
 //! сервер php                   поддельный сервер языка: метод и его ответ
 //!     initialize {"capabilities": {}}
@@ -62,6 +65,8 @@
 //! работа                       вся фоновая работа по порядку, пока не кончится
 //! работа "чтение файла"        первая такая
 //! упала работа "чтение файла"
+//! скачано 6                    загрузка обновления сообщила, сколько мегабайт готово
+//! обрыв                        следующая загрузка обновления кончится без связи
 //! сервер                       ответы серверов языков доставлены
 //! сервер сказал {"method":..}
 //! диск записать a.txt          текст - как у `файл`
@@ -100,9 +105,21 @@ pub struct Recording {
     /// `None` - окружение не проверено.
     pub programs: Option<Vec<String>>,
     pub clipboard: Option<String>,
+    /// Выпуски, какими их видит редактор; `None` - обновления не настроены.
+    pub release: Option<Release>,
     pub servers: Vec<Server>,
     /// Строка записи и шаг, который из неё прочитан.
     pub steps: Vec<(String, Step)>,
+}
+
+/// Последний выпуск редактора.
+#[derive(Debug, PartialEq)]
+pub enum Release {
+    /// Номер и изменения.
+    Published(String, Vec<String>),
+    NoConnection,
+    /// Редактор собран из исходников.
+    Sources,
 }
 
 #[derive(Debug, PartialEq)]
@@ -212,6 +229,10 @@ pub enum Step {
     Work(Option<String>),
     /// Работа запаниковала.
     WorkPanics(String),
+    /// Сколько мегабайт обновления скачано.
+    Downloaded(usize),
+    /// Следующая загрузка обновления оборвётся.
+    ConnectionBreaks,
     DeliverReplies,
     ServerMessage(String),
     Write {
@@ -248,6 +269,7 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         git: false,
         programs: None,
         clipboard: None,
+        release: None,
         servers: Vec::new(),
         steps: Vec::new(),
     };
@@ -303,7 +325,10 @@ fn parse_lines(text: &str) -> Result<Vec<Line<'_>>, String> {
 
 fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String> {
     let (command, rest) = split_word(line.text);
-    let allows_body = matches!(command, "настройки" | "файл" | "сеанс" | "сервер");
+    let allows_body = matches!(
+        command,
+        "настройки" | "файл" | "сеанс" | "сервер" | "выпуск"
+    );
     if !allows_body && !line.body.is_empty() {
         return Err(format!("у `{command}` нет текста"));
     }
@@ -326,6 +351,18 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
             recording.programs = Some(rest.split_whitespace().map(Into::into).collect());
         }
         "буфер" => recording.clipboard = Some(parse_quoted(rest)?),
+        "выпуск" => {
+            recording.release = Some(match rest {
+                "" => return Err("надо: выпуск 1.0.0, нет или исходники".into()),
+                "нет" => Release::NoConnection,
+                "исходники" => Release::Sources,
+                number => {
+                    let changes = line.body.iter().map(|&change| change.into());
+
+                    Release::Published(number.into(), changes.collect())
+                }
+            });
+        }
         "сервер" => {
             let replies = line.body.iter().map(|line| {
                 let (method, reply) = split_word(line);
@@ -382,6 +419,8 @@ fn parse_step(line: &Line) -> Result<Step, String> {
             rest.strip_prefix("работа ")
                 .ok_or("надо: упала работа \"..\"")?,
         )?),
+        "скачано" => Step::Downloaded(parse_number(rest)?),
+        "обрыв" if rest.is_empty() => Step::ConnectionBreaks,
         "сервер" if rest.is_empty() => Step::DeliverReplies,
         "сервер" => Step::ServerMessage(
             rest.strip_prefix("сказал ")

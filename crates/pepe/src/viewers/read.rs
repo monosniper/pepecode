@@ -50,11 +50,12 @@ impl Viewers {
                 target: None,
             }),
             ContentKind::Pdf => TabContent::Pdf(None),
+            ContentKind::Page => TabContent::Page(None),
             ContentKind::Text => return,
         };
         let keeps_content = matches!(
             kind,
-            ContentKind::Picture | ContentKind::Video | ContentKind::Pdf
+            ContentKind::Picture | ContentKind::Video | ContentKind::Pdf | ContentKind::Page
         );
         match self.tabs.get_mut(&path.to_owned(), cx) {
             Some(tab) => {
@@ -111,6 +112,15 @@ impl Viewers {
                 let query = Query::new(WorkQueue::Reads, move |system| system.pdf(&file_path));
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::PdfParsed {
+                    path: path.clone(),
+                    answer,
+                });
+            }
+            ContentKind::Page => {
+                let query =
+                    Query::new(WorkQueue::Reads, move |system| system.page_text(&file_path));
+                let path = path.to_owned();
+                cx.query(query.in_slot(slot), move |answer| ViewersMsg::PageRead {
                     path: path.clone(),
                     answer,
                 });
@@ -176,7 +186,10 @@ impl Viewers {
         // Ответы придут под прежним именем и пропадут, поэтому недочитанное читается заново под
         // новым.
         let is_loading = match &mut tab.content {
-            TabContent::Reading | TabContent::Frame(None) | TabContent::Pdf(None) => true,
+            TabContent::Reading
+            | TabContent::Frame(None)
+            | TabContent::Pdf(None)
+            | TabContent::Page(None) => true,
             TabContent::Archive(archive_tab) => {
                 archive_tab.unpacking = false;
                 archive_tab.listing.is_none()

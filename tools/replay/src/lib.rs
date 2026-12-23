@@ -19,7 +19,7 @@ use std::{
 pub use compare::{Comparison, compare, last_state};
 pub use outcome::{DrawnEntry, Frame, Outcome};
 pub use record::{
-    FONTS, Label, Place, Point, RecordedButton, Recording, Server, Step, Target, parse,
+    FONTS, Label, Place, Point, RecordedButton, Recording, Release, Server, Step, Target, parse,
 };
 
 /// Каталог записей репозитория.

@@ -15,7 +15,7 @@ use pepe::{
     status::msg::StatusMsg,
     system::{self, ApplyFn, Launch, StartupTask},
     texts::msg::{OpenParams, TextsMsg},
-    updates::view::restart_arguments,
+    updates::{msg::UpdatesMsg, view::restart_arguments},
     vcs::msg::VcsMsg,
 };
 use pepe_lib::{
@@ -121,6 +121,8 @@ fn main() -> ExitCode {
         launch.base.clone(),
         launch.label.clone(),
     );
+    // Вкладки помнит сеанс проекта, а у просмотра ветки и у окна без проекта его нет.
+    let keeps_tabs = launch.base.is_none() && !launch.root.as_os_str().is_empty();
     let arguments = Box::new(move |exec: &Exec| restart_arguments(&exec.views(), &review));
     let result = system::run(
         launch.root,
@@ -142,6 +144,7 @@ fn main() -> ExitCode {
                 let label = launch.label;
                 exec.send(VcsMsg::ReviewWindow { base, label });
             }
+            exec.send(UpdatesMsg::Start { keeps_tabs });
             if let Some(path) = log_path {
                 exec.send(StatusMsg::Journal(path));
             }

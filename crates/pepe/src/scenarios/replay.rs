@@ -15,10 +15,11 @@ use pepe_lib::{
     keymap::key_press::{KeyPress, press},
     lsp::registry,
     session::projects::session_name,
+    updates::UpdateError,
 };
 use pepe_replay::{
-    DrawnEntry, FONTS, Frame, Label, Outcome, Place, RecordedButton, Recording, RunDir, Step,
-    Target,
+    DrawnEntry, FONTS, Frame, Label, Outcome, Place, RecordedButton, Recording, Release, RunDir,
+    Step, Target,
 };
 use pepe_ui::draw::{FONT_SIZE, FontDatabase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -26,6 +27,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::{
     harness::{Harness, RecordedMachine, mods},
     probes::ObserverProbeMsg,
+    updates::description,
     windows,
 };
 use crate::{
@@ -37,9 +39,11 @@ use crate::{
         view::{AreaId, AreaKey, FileQuestion, Point, Rect, Window, WindowView},
         work::{RunnableWork, WorkQueue},
     },
+    layout::msg::LayoutMsg,
     panes::view::ShownFiles,
     popup::msg::PopupRequest,
     texts::view::{Caret, Text, search_preview_text},
+    updates::msg::UpdatesMsg,
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
@@ -93,6 +97,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
         (WorkQueue::Programs, Some("connections")) => Some("подключения"),
+        (WorkQueue::Programs, Some(name)) if name.contains("update") => Some("обновление"),
+        (WorkQueue::Programs, Some("linked version")) => Some("обновление"),
         (WorkQueue::Programs, Some(_)) => Some("проверка окружения"),
         (WorkQueue::Programs, None) => Some("установка"),
         (WorkQueue::Writes, Some(name)) if session_work(name).is_some() => session_work(name),
@@ -310,6 +316,25 @@ impl Player {
             home: None,
             shown: shown_path,
         });
+        if let Some(release) = &recording.release {
+            match release {
+                Release::Published(number, changes) => {
+                    let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
+                    harness.install_running(&description(number, &changes));
+                }
+                Release::NoConnection => harness.install_running(""),
+                Release::Sources => {
+                    harness.updates(|updates| updates.setup.is_configured = true);
+                }
+            }
+            harness.exec.send(UpdatesMsg::Start { keeps_tabs: true });
+        }
+        // Значок редактора рисуют стартовый экран и раздел "О программе".
+        if recording.release.is_some() {
+            let icon = include_bytes!("../../../../assets/icons/pepe-256.png");
+            let icon = pepe_lib::viewers::picture::png(icon).expect("значок");
+            harness.exec.send(LayoutMsg::Favicon(icon));
+        }
         let mut fonts = FontDatabase::new();
         for path in FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");
@@ -616,6 +641,10 @@ impl Player {
                     ))));
             }
             Step::ComponentPanics(name) => h.exec.panic_component(component_id(name)),
+            Step::Downloaded(megabytes) => h.exec.send(UpdatesMsg::Progress(megabytes << 20)),
+            Step::ConnectionBreaks => h.updates(|updates| {
+                updates.download_error = Some(UpdateError::NoConnection("github.com".into()));
+            }),
             Step::DeliverReplies => _ = h.deliver_replies(),
             Step::ServerMessage(text) => {
                 let text = text.replace("<проект>", &self.json_root);

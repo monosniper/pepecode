@@ -6,6 +6,7 @@
 use crate::draw::{
     InputView, PixelRect,
     parts::settings::{
+        about::AboutView,
         keys::view::{KeySpot, KeysView},
         layout::{setting_row_layouts, settings_columns},
     },
@@ -88,12 +89,15 @@ pub enum RowPart {
     Less,
     /// "+" у значения.
     More,
+    /// Ссылка в строке обновления раздела "О программе".
+    Link,
 }
 
-/// Содержимое раздела: строки или вкладка "Клавиши".
+/// Содержимое раздела: строки, вкладка "Клавиши" или раздел "О программе".
 pub enum Body<'a, A> {
     Rows(&'a [SettingRow<A>]),
     Keys(&'a KeysView),
+    About(&'a AboutView),
 }
 
 /// Что показывает экран настроек: разделы и номер выбранного, содержимое раздела и выбранная

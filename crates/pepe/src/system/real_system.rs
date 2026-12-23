@@ -6,7 +6,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Command,
-    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -36,7 +36,7 @@ use pepe_lib::{
         preview_images::Images,
     },
 };
-use pepe_ui::{picture::Picture, text::Phrase};
+use pepe_ui::{markdown::Block, picture::Picture, text::Phrase};
 use serde_json::Value;
 
 use super::{
@@ -432,6 +432,10 @@ impl System for RealSystem {
         (preview, images)
     }
 
+    fn page_text(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
+        viewers::page::open(path)
+    }
+
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
         Document::open(path)
     }
@@ -484,6 +488,10 @@ impl System for RealSystem {
         Installation::of_running_program()
             .ok_or(UpdateError::NotInstalled)?
             .install(version, archive)
+    }
+
+    fn write_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+        store::write_page(self.state.as_deref(), name, text)
     }
 
     fn stop_subscription(&self, id: SubscriptionId) {

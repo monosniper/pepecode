@@ -87,7 +87,8 @@ pub(super) fn layers(views: &ViewReader, stack: &StackView, now: Instant) -> Vec
 const CORNERS_LEVEL: usize = 1;
 const INPUT_LINE_LEVEL: usize = 2;
 const FRAME_LEVEL: usize = 3;
-const RESIZE_BORDER_LEVEL: usize = 10;
+const CARD_LEVEL: usize = 4;
+const RESIZE_BORDER_LEVEL: usize = 11;
 
 /// Уровень области в порядке наложения. Фон окна ниже затемнения и окошек: окошко и экран настроек
 /// закрывают и его.
@@ -99,16 +100,17 @@ fn level(views: &ViewReader, area: &AreaKey) -> usize {
     match view.kind {
         AreaKind::ResizeBorder => RESIZE_BORDER_LEVEL,
         AreaKind::WindowBackground => FRAME_LEVEL,
-        AreaKind::Floating => 9,
-        AreaKind::Overlay { .. } if context == Some(Context::Menu) => 6,
+        AreaKind::Floating => 10,
+        AreaKind::Overlay { .. } if context == Some(Context::Menu) => 7,
         // Модальное окошко лежит над вопросом о файле.
-        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
-        AreaKind::Overlay { .. } => 7,
+        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 9,
+        AreaKind::Overlay { .. } => 8,
         AreaKind::InputLine {
             above_backdrop: true,
             ..
-        } => 5,
-        AreaKind::Backdrop => 4,
+        } => 6,
+        AreaKind::Backdrop => 5,
+        AreaKind::Card => CARD_LEVEL,
         AreaKind::InputLine { .. } => INPUT_LINE_LEVEL,
         AreaKind::PaneCorners => CORNERS_LEVEL,
         AreaKind::Pane => 0,

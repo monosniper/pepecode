@@ -1,4 +1,4 @@
-//! Определяет по расширению, чем файл показывается во вкладке: текстом, картинкой, кадром видео,
+//! Определяет по расширению, а у своих страниц - по каталогу, чем файл показывается во вкладке: текстом, картинкой, кадром видео,
 //! страницами PDF или списком архива.
 
 use std::path::Path;
@@ -17,6 +17,8 @@ pub enum ContentKind {
     Picture,
     Video,
     Pdf,
+    /// Оформленный Markdown на всю вкладку (`page`).
+    Page,
     Archive(crate::viewers::archive::Format),
 }
 
@@ -26,6 +28,7 @@ impl ContentKind {
             return Self::Archive(format);
         }
         match () {
+            _ if crate::viewers::page::is_page(path) => Self::Page,
             _ if crate::viewers::pdf::is_pdf(path) => Self::Pdf,
             _ if crate::viewers::video::is_video(path) => Self::Video,
             _ if crate::viewers::picture::is_picture(path) => Self::Picture,

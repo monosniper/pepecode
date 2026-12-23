@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
-use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, ViewerSpot};
+use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, UpdateCardSpot, ViewerSpot};
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon, ResizeDirection};
@@ -100,6 +100,10 @@ pub enum HitSpot {
     Notice,
     /// Кодировка в строке статуса.
     Encoding,
+    /// Метка об обновлении в строке статуса.
+    UpdateMark,
+    /// Кнопка или ссылка плашки обновления.
+    UpdateCard(UpdateCardSpot),
     /// Кнопка окошка по её номеру.
     DialogButton(usize),
     DialogCheckbox(usize),

@@ -10,12 +10,14 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     config::msg::ConfigMsg,
     exec::{ComponentId, view::AreaId},
+    status::view::STATUS_AREA,
     system::UpdateSetup,
     updates::{
         msg::UpdatesMsg,
         view::{
-            CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UpdateMark,
-            UpdateNotice, UpdateStatus, UpdateStatusView, restart_arguments,
+            CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning,
+            UPDATE_CARD, UpdateMark, UpdateNotice, UpdateStatus, UpdateStatusView,
+            restart_arguments,
         },
     },
 };
@@ -645,6 +647,14 @@ pub(super) fn start_with_a_new_version(h: &mut Harness) {
 pub(super) fn start_and_update(h: &mut Harness) {
     start_with_a_new_version(h);
     h.send_update(UpdatesMsg::Update);
+}
+
+/// Нажимает "Позже", а затем метку в строке статуса.
+pub(super) fn postpone_and_show(h: &mut Harness) {
+    h.click_label(&UPDATE_CARD, "Позже");
+    h.settle();
+    h.click_label(&STATUS_AREA, NEW);
+    h.settle();
 }
 
 pub(super) fn switch_own_checks_twice(h: &mut Harness) {

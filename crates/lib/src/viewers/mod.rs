@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod kind;
+pub mod page;
 pub mod pdf;
 pub mod picture;
 pub mod preview;

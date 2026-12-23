@@ -53,7 +53,12 @@ impl ModalLayout {
         } else {
             0.0
         };
-        let mut lines = wrap((style, fonts), dialog.text, max_width, first_line_indent);
+        let mut lines = wrap(
+            (style, fonts, Face::Body),
+            dialog.text,
+            max_width,
+            first_line_indent,
+        );
         if name_width == 0.0 && dialog.text.is_empty() {
             lines.clear();
         }
@@ -419,16 +424,17 @@ fn enter_key(dialog: &ModalDialog, index: usize) -> Option<KeyAction> {
     (is_primary && dialog.focus == Focus::Button(index)).then_some(KeyAction::ListAccept)
 }
 
-/// Переносит текст `text` на строки не шире `max_width`. В первой строке уже занято `line_width`.
-fn wrap(
-    (style, fonts): (&UiStyle, &Fonts),
+/// Переносит текст `text` начертания `face` на строки не шире `max_width`. В первой строке уже занято
+/// `line_width`.
+pub(super) fn wrap(
+    (style, fonts, face): (&UiStyle, &Fonts, Face),
     text: &str,
     max_width: f32,
     mut line_width: f32,
 ) -> Vec<String> {
     let (mut lines, mut line) = (Vec::new(), String::new());
     for word in text.split_inclusive(' ') {
-        let word_width = fonts.width(Face::Body, word, style.scale);
+        let word_width = fonts.width(face, word, style.scale);
         if line_width + word_width > max_width && !line.is_empty() {
             lines.push(std::mem::take(&mut line));
             line_width = 0.0;

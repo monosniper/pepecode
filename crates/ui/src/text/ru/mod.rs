@@ -226,6 +226,32 @@ pub(super) const fn text(key: UiText) -> &'static str {
   --help     напечатать эту справку",
         UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",
         UiText::CheckUpdates => "Проверять обновления",
+        UiText::CheckUpdatesNote => "При запуске и раз в день. Ставятся только по кнопке.",
+        UiText::CheckUpdatesButton => "Проверить обновления",
+        UiText::UpdatesNotChecked => "Обновления ещё не проверялись",
+        UiText::CheckingUpdates => "Проверка…",
+        UiText::LatestVersion => "Последняя версия",
+        UiText::WhatsNew => "Что нового",
+        UiText::WhatsNewHere => "Что нового в этой версии",
+        UiText::Changelog => "Список изменений",
+        UiText::SourceCode => "Исходный код",
+        UiText::SectionAbout => "О программе",
+        UiText::BuiltFromSources => "Сборка из исходников: новая версия - новая сборка",
+        UiText::Later => "Позже",
+        UiText::Update => "Обновить",
+        UiText::UpdateFailed => "Не удалось обновить",
+        UiText::Restart => "Перезапустить",
+        UiText::Repeat => "Повторить",
+        UiText::RestartKeepsTabs => {
+            "Включится после перезапуска. Вкладки и курсоры вернутся на место."
+        }
+        UiText::RestartLosesTabs => {
+            "Включится после перезапуска. Вкладки этого окна не вернутся."
+        }
+        UiText::RestartStopsClaude => {
+            "Включится после перезапуска. Он оборвёт ответ Claude."
+        }
+        UiText::UnpackingVersion => "Распаковка и проверка",
         UiText::UpdatesNotConfigured => "проверка обновлений не настроена",
         UiText::NotInstalledVersion => "команда pepe ведёт не на установленную версию",
         UiText::BadUpdateSignature => "подпись не сошлась",
@@ -451,6 +477,7 @@ done
         UiText::ArchiveUnreadable => "архив не читается",
         UiText::GettingFrame => "получение кадра…",
         UiText::FrameFailed => "кадр не получен",
+        UiText::PageUnreadable => "Страница не прочитана",
         UiText::PdfUnreadable => "pdf не читается",
         UiText::PictureUnreadable => "картинка не читается",
         UiText::BinaryFile => "двоичный файл",

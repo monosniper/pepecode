@@ -1,7 +1,7 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
-use pepe_ui::draw::parts::{form_extent, keys_extent};
+use pepe_ui::draw::parts::{about_extent, about_span, form_extent, keys_extent};
 
 use super::*;
 
@@ -32,6 +32,9 @@ impl SettingsScreen {
                     },
                 })
                 .collect();
+        }
+        if section == ABOUT {
+            return about::rows(inputs);
         }
         let cards = self.cards.as_ref();
 
@@ -76,6 +79,7 @@ impl SettingsScreen {
         let (ui, rect) = (inputs.style.scale.ui, self.screen_rect(&inputs.views));
         let (total_height, visible_height) = match &body {
             Body::Keys(view) => keys_extent(ui, view, rect),
+            Body::About(view) => about_extent(ui, view.rows.len(), rect),
             Body::Rows(rows) => form_extent(ui, (rows, 0), rect),
         };
         let max_scroll = (total_height - visible_height).max(0.0);
@@ -111,6 +115,13 @@ impl SettingsScreen {
         match screen.section {
             KEYS => {
                 let body = Body::<()>::Keys(shown_keys(&inputs.views)?);
+                let settings_view = self.settings_view(screen, (inputs, now), body, None);
+
+                layout.under(&painter, &settings_view, point)
+            }
+            ABOUT => {
+                let view = about::view(inputs);
+                let body = Body::<()>::About(&view);
                 let settings_view = self.settings_view(screen, (inputs, now), body, None);
 
                 layout.under(&painter, &settings_view, point)
@@ -181,6 +192,20 @@ impl SettingsScreen {
             );
         }
         let rows = self.rows(screen.section, inputs, &EMPTY_INPUTS);
+        if screen.section == ABOUT {
+            // Первая строка - обновление, остальные стоят под ней.
+            let (total_height, visible_height) = about_extent(ui, rows.len() - 1, area);
+            let row_edges = (0..rows.len())
+                .map(|row| about_span(ui, row))
+                .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
+                .collect();
+
+            return (
+                f64::from(total_height),
+                f64::from(visible_height),
+                row_edges,
+            );
+        }
         let (total_height, visible_height) = form_extent(ui, (&rows, 0), area);
         let row_edges = (0..rows.len())
             .map(|row| {

@@ -33,9 +33,8 @@ use crate::{
     widget::with_measuring_pen,
 };
 
-/// Делит место текста `rect` на полосу просмотрщика и содержимое. Полоса начинается от верха
-/// страницы панели, выше самого текста.
-pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::PixelRect) {
+/// Место текста `rect` вместе с полем над ним: от верха страницы панели.
+pub(super) fn full_rect(rect: Rect, views: &ViewReader) -> draw::PixelRect {
     let area = rect.area();
     let panes = views.read::<PaneRects>(&());
     let page = panes.and_then(|panes| {
@@ -45,11 +44,17 @@ pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::P
         })
     });
     let top = page.map_or(area.top, |page| page.top);
-    let full_rect = draw::PixelRect {
+
+    draw::PixelRect {
         top,
         height: area.top + area.height - top,
         ..area
-    };
+    }
+}
+
+/// Делит место текста `rect` на полосу просмотрщика и содержимое.
+pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::PixelRect) {
+    let full_rect = full_rect(rect, views);
 
     with_measuring_pen(views.style(), views.fonts(), |painter| {
         painter.viewer_parts(full_rect)
@@ -243,6 +248,9 @@ impl ViewerTab {
         (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
+        if let TabContent::Page(Some(page_tab)) = &self.content {
+            return page_tab.paint(path, now, (style, views), out);
+        }
         let (bar, area) = parts(rect, views);
         let is_active = is_active(path, views);
         let hovered = match views.hovered_spot(&viewer_area(path.to_owned())) {
@@ -321,6 +329,9 @@ impl ViewerTab {
         // В неактивной панели кнопки не нажимаются и не подсвечиваются.
         if !is_active(path, views) {
             return HitInfo::default();
+        }
+        if let TabContent::Page(Some(page_tab)) = &self.content {
+            return page_tab.hit_info(path, (at, now), views);
         }
         let (bar, area) = parts(rect, views);
         let inside = |rect: draw::PixelRect| {

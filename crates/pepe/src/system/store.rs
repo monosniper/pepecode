@@ -14,8 +14,9 @@ use pepe_lib::{
         projects::session_name,
         rescue_files::{self, RescuedFiles, WindowCopies},
     },
-    viewers::kind::ContentKind,
+    viewers::{kind::ContentKind, page::PAGES_DIR},
 };
+use pepe_ui::text::{UiText, t};
 
 use super::FileStamp;
 
@@ -140,6 +141,22 @@ pub(crate) fn saved_window(state: Option<&Path>) -> Option<SavedWindow> {
     let (width, height) = saved.trim().split_once(' ')?;
 
     Some(SavedWindow::Size(width.parse().ok()?, height.parse().ok()?))
+}
+
+/// Пишет Markdown `text` файлом страницы `name` каталога состояния и возвращает его путь.
+pub(crate) fn write_page(state: Option<&Path>, name: &str, text: &str) -> Result<PathBuf, String> {
+    let directory = state.ok_or(t(UiText::NoHome))?.join(PAGES_DIR);
+    let path = directory.join(name);
+    let backups = backups_dir(state);
+    fs::create_dir_all(&directory)
+        .and_then(|()| {
+            save::replace(&path, backups.as_deref(), |writer| {
+                writer.write_all(text.as_bytes())
+            })
+        })
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+
+    Ok(path)
 }
 
 /// Имя файла, в котором хранится размер окна.

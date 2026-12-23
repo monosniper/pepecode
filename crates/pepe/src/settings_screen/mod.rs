@@ -1,6 +1,7 @@
-//! Экран настроек: разделы со строками, вкладка "Клавиши", отчёт о подключениях. Изменения
+//! Экран настроек: разделы со строками, вкладка "Клавиши", отчёт о подключениях, раздел "О программе". Изменения
 //! отправляются в `Config`, который пишет их в файл настроек и сразу применяет.
 
+mod about;
 mod form;
 mod input;
 mod keys;
@@ -26,7 +27,7 @@ use pepe_ui::{
     theme::Theme,
 };
 use rows::{
-    CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, RowAction, RowEffect, RowInputs, SECTIONS,
+    ABOUT, CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, RowAction, RowEffect, RowInputs, SECTIONS,
     row_effect,
 };
 use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
@@ -51,6 +52,8 @@ use crate::{
         view::{Environment, RequirementRowAction, requirement_rows},
     },
     servers::view::LanguageServer,
+    status::msg::StatusMsg,
+    updates::{msg::UpdatesMsg, view::UpdateStatus},
     widget::{
         field::Field,
         floating::{Bounds, FloatingWindow, FloatingWindowView, RESIZE_BORDER_WIDTH, edge_at},
@@ -440,6 +443,11 @@ impl Component for SettingsScreen {
     fn handle(&mut self, msg: SettingsScreenMsg, cx: &mut Cx<Self>) {
         match msg {
             SettingsScreenMsg::Toggle { connections } => self.toggle(connections, cx),
+            SettingsScreenMsg::LinkOpened(answer) => {
+                if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
+                    cx.send(StatusMsg::Fail(error));
+                }
+            }
             SettingsScreenMsg::Reported(answer) => self.report_received(answer),
             SettingsScreenMsg::Pasted(pasted) => self.paste_clipboard(pasted, cx),
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
@@ -640,6 +648,12 @@ impl Component for SettingsScreen {
                     return;
                 };
                 let body = Body::<()>::Keys(view);
+                let settings_view = self.settings_view(screen, (&inputs, now), body, None);
+                layout.paint(&mut painter, &settings_view, hovered_spot);
+            }
+            ABOUT => {
+                let view = about::view(&inputs);
+                let body = Body::<()>::About(&view);
                 let settings_view = self.settings_view(screen, (&inputs, now), body, None);
                 layout.paint(&mut painter, &settings_view, hovered_spot);
             }

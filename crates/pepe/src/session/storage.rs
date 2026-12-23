@@ -1,6 +1,9 @@
 //! Запись и чтение сеанса, места закрытых файлов, аварийная копия после сбоя.
 
-use pepe_lib::editor::split_tree::{PaneId, Side, SplitTree};
+use pepe_lib::{
+    editor::split_tree::{PaneId, Side, SplitTree},
+    viewers::page::is_page,
+};
 
 use super::*;
 use crate::exec::AfterExit;
@@ -39,6 +42,11 @@ fn pane_kind(index: usize) -> String {
     }
 }
 
+/// Помнит ли сеанс файл `path`: страницу редактор пишет заново, когда её просят.
+fn is_remembered(path: &Path) -> bool {
+    !is_page(path)
+}
+
 /// Строки сеанса о виде окна: раскрытые каталоги, вкладки панелей, показанные файлы, дерево
 /// разрезов (если панелей несколько) и свёрнута ли панель файлов.
 fn layout_lines(views: &ViewReader) -> Vec<u8> {
@@ -49,11 +57,15 @@ fn layout_lines(views: &ViewReader) -> Vec<u8> {
     let tabs = views.read::<Tabs>(&());
     for (index, pane) in tabs.iter().flat_map(|tabs| &tabs.panes).enumerate() {
         let kind = pane_kind(index);
-        text.extend(pane.tabs.iter().flat_map(|path| entry(&kind, path)));
+        let paths = pane.tabs.iter().filter(|path| is_remembered(path));
+        text.extend(paths.flat_map(|path| entry(&kind, path)));
     }
     if let Some(shown) = views.read::<ShownFiles>(&()) {
-        text.extend(shown.active().iter().flat_map(|path| entry("shown", path)));
-        text.extend(shown.inactive().flat_map(|path| entry("other", path)));
+        let (active, inactive) = (shown.active().into_iter(), shown.inactive());
+        let active = active.filter(|path| is_remembered(path));
+        text.extend(active.flat_map(|path| entry("shown", path)));
+        let inactive = inactive.filter(|path| is_remembered(path));
+        text.extend(inactive.flat_map(|path| entry("other", path)));
     }
     if let Some(tabs) = tabs.filter(|tabs| tabs.panes.len() > 1) {
         text.extend(format!("splits {}\n", tabs.splits.to_text()).into_bytes());
@@ -71,6 +83,7 @@ fn layout_lines(views: &ViewReader) -> Vec<u8> {
 fn text_lines(views: &ViewReader) -> Vec<u8> {
     let mut text = Vec::new();
     let texts: Vec<_> = (views.ids::<Text>())
+        .filter(|path| is_remembered(path))
         .filter_map(|path| Some((path, views.read::<Text>(path)?)))
         .collect();
     for (path, view) in &texts {
@@ -122,7 +135,7 @@ impl Session {
         let mut closed: Vec<_> = self
             .file_states
             .iter()
-            .filter(|(path, _)| !is_open(path))
+            .filter(|(path, _)| !is_open(path) && is_remembered(path))
             .collect();
         closed.sort_by_key(|(_, state)| state.age);
         text.extend(

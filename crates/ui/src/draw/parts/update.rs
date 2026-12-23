@@ -1,0 +1,514 @@
+//! Плашка обновления в углу окна, метка о нём в строке статуса и кнопки со ссылками, общие у плашки
+//! и раздела настроек "О программе".
+
+use super::{GhostButton, Painter, modal::wrap};
+use crate::draw::{
+    FILL_HOVER, Face, FloatingShape, Icon, Item, PixelRect, Rect, Size, canvas::blend,
+};
+
+/// Размеры плашки по макету при масштабе 1: ширина, поля, левый край текста после значка,
+/// высота заголовка и строки под ним, сторона крестика.
+const WIDTH: f32 = 360.0;
+const PAD: f32 = 14.0;
+const TEXT_LEFT: f32 = 26.0;
+const TITLE_HEIGHT: f32 = 20.0;
+const NOTE_LINE: f32 = 18.0;
+const CLOSE: f32 = 24.0;
+const HEAD_GAP: f32 = 10.0;
+/// Пункты изменений: промежуток над ними, высота строки, промежуток между строками и после точки.
+const CHANGES_GAP: f32 = 10.0;
+const CHANGE_LINE: f32 = 18.0;
+const CHANGE_GAP: f32 = 4.0;
+const DOT_GAP: f32 = 8.0;
+/// Сколько пунктов изменений помещается в плашке.
+pub const VISIBLE_CHANGES: usize = 3;
+/// Полоса хода: промежуток над ней и её высота.
+const PROGRESS_GAP: f32 = 14.0;
+const PROGRESS: f32 = 4.0;
+/// Ряд кнопок: промежуток над ним, высота, поля кнопки вместе с рамкой, промежуток между кнопками.
+const FOOT_GAP: f32 = 14.0;
+pub(crate) const BUTTON: f32 = 32.0;
+const BUTTON_PAD: f32 = 15.0;
+const BUTTON_GAP: f32 = 8.0;
+const BUTTON_RADIUS: f32 = 6.0;
+/// Место плашки: поля до правого края окна и до строки статуса.
+const MARGIN: (f32, f32) = (18.0, 12.0);
+
+/// Ссылка: промежуток перед значком и черта под текстом.
+const LINK_GAP: f32 = 6.0;
+const UNDERLINE_OFFSET: f32 = 3.0;
+
+/// О чём плашка: значок перед заголовком.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateTone {
+    /// Есть новая версия или она качается.
+    News,
+    Done,
+    Failure,
+    /// Ничего не происходит.
+    Idle,
+}
+
+impl UpdateTone {
+    /// Значок и его цвет.
+    pub(crate) fn icon(self, painter: &Painter) -> (Icon, u32) {
+        let theme = &painter.style.theme;
+
+        match self {
+            UpdateTone::News => (Icon::ArrowUp, theme.accent),
+            UpdateTone::Done => (Icon::Check, theme.success),
+            UpdateTone::Failure => (Icon::Error, theme.error),
+            UpdateTone::Idle => (Icon::RotateCcw, theme.dim),
+        }
+    }
+}
+
+/// Кнопка плашки или раздела "О программе".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateButton<'a> {
+    pub label: &'a str,
+    pub is_primary: bool,
+    pub disabled: bool,
+}
+
+impl<'a> UpdateButton<'a> {
+    pub fn primary(label: &'a str) -> Self {
+        UpdateButton {
+            label,
+            is_primary: true,
+            disabled: false,
+        }
+    }
+
+    pub fn secondary(label: &'a str) -> Self {
+        UpdateButton {
+            is_primary: false,
+            ..Self::primary(label)
+        }
+    }
+}
+
+/// Что показывает плашка.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateCard<'a> {
+    pub tone: UpdateTone,
+    pub title: &'a str,
+    /// Текст под заголовком, с переносом.
+    pub note: &'a str,
+    /// Изменения новой версии, каждое в одну строку; видны первые `VISIBLE_CHANGES`.
+    pub changes: &'a [String],
+    /// Доля сделанного.
+    pub progress: Option<f32>,
+    pub link: Option<&'a str>,
+    pub has_close: bool,
+    /// Кнопки слева направо; ряд прижат к правому краю.
+    pub buttons: Vec<UpdateButton<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateCardSpot {
+    Close,
+    Link,
+    /// Кнопка с этим номером.
+    Button(usize),
+}
+
+/// Раскладка плашки; места отсчитываются от её угла.
+pub struct UpdateCardLayout {
+    size: (f32, usize),
+    note_lines: Vec<String>,
+    changes_top: i32,
+    progress_top: i32,
+    close: Option<Rect>,
+    link: Option<Rect>,
+    buttons: Vec<Rect>,
+}
+
+impl UpdateCardLayout {
+    pub fn new(painter: &Painter, card: &UpdateCard) -> Self {
+        let scale = painter.style.scale;
+        let px = |size: f32| scale.size(size) as i32;
+        let width = painter.scaled(WIDTH);
+        let right = width - painter.scaled(PAD);
+        let text_left = painter.scaled(PAD + TEXT_LEFT);
+        let close = card.has_close.then(|| Rect {
+            left: right - painter.scaled(CLOSE),
+            top: px(PAD),
+            width: painter.scaled(CLOSE),
+            height: scale.size(CLOSE),
+        });
+        let note_right = close.map_or(right, |close| close.left - painter.scaled(HEAD_GAP));
+        let note_lines = wrap(
+            (painter.style, painter.fonts, Face::Caption),
+            card.note,
+            note_right - text_left,
+            0.0,
+        );
+        let mut top = px(PAD) + px(TITLE_HEIGHT) + note_lines.len() as i32 * px(NOTE_LINE);
+        let changes_top = top + px(CHANGES_GAP);
+        let change_count = card.changes.len().min(VISIBLE_CHANGES) as i32;
+        if change_count > 0 {
+            top = changes_top + change_count * (px(CHANGE_LINE) + px(CHANGE_GAP)) - px(CHANGE_GAP);
+        }
+        let progress_top = top + px(PROGRESS_GAP);
+        if card.progress.is_some() {
+            top = progress_top + px(PROGRESS);
+        }
+        let foot_top = top + px(FOOT_GAP);
+        let mut button_right = right;
+        let mut buttons: Vec<Rect> = (card.buttons.iter().rev())
+            .map(|button| {
+                let rect = Rect {
+                    left: button_right - painter.update_button_width(button.label),
+                    top: foot_top,
+                    width: painter.update_button_width(button.label),
+                    height: scale.size(BUTTON),
+                };
+                button_right = rect.left - painter.scaled(BUTTON_GAP);
+
+                rect
+            })
+            .collect();
+        buttons.reverse();
+        let link = card.link.map(|label| Rect {
+            left: text_left,
+            top: foot_top,
+            width: painter.link_width(Face::Caption, label),
+            height: scale.size(BUTTON),
+        });
+
+        UpdateCardLayout {
+            size: (width, (foot_top + px(BUTTON) + px(PAD)) as usize),
+            note_lines,
+            changes_top,
+            progress_top,
+            close,
+            link,
+            buttons,
+        }
+    }
+
+    /// Место плашки в окне шириной `window_width` над строкой статуса с верхом `status_top`.
+    pub fn place(&self, painter: &Painter, (window_width, status_top): (f32, f32)) -> PixelRect {
+        let (width, height) = self.size;
+        let left = window_width - painter.scaled(MARGIN.0) - width;
+        let top = status_top - painter.scaled(MARGIN.1) - height as f32;
+
+        PixelRect {
+            left: left.max(0.0) as usize,
+            top: top.max(0.0) as usize,
+            width: width as usize,
+            height,
+        }
+    }
+
+    /// Что под точкой `at` от угла плашки. На отключённой кнопке - ничего.
+    pub fn under(&self, card: &UpdateCard, at: (f64, f64)) -> Option<UpdateCardSpot> {
+        let is_under = |rect: &Rect| rect.contains(at);
+        if self.close.as_ref().is_some_and(is_under) {
+            return Some(UpdateCardSpot::Close);
+        }
+        if self.link.as_ref().is_some_and(is_under) {
+            return Some(UpdateCardSpot::Link);
+        }
+        let button = self.buttons.iter().position(is_under)?;
+
+        (!card.buttons[button].disabled).then_some(UpdateCardSpot::Button(button))
+    }
+
+    /// Рисует плашку с левым верхним углом `corner`; `hovered` - что под указателем.
+    pub fn paint(
+        &self,
+        painter: &mut Painter,
+        card: &UpdateCard,
+        corner: (usize, usize),
+        hovered: Option<UpdateCardSpot>,
+    ) {
+        let theme = painter.style.theme;
+        let (width, height) = self.size;
+        let (edges, top) = ((corner.0 as f32, corner.0 as f32 + width), corner.1 as i32);
+        let shape = FloatingShape::Card;
+        painter.out.push(Item::Shadow {
+            edges,
+            top,
+            height,
+            shape,
+        });
+        let border = painter.style.scale.size(1.0);
+        let radius = painter.scaled(shape.radius());
+        painter.bordered_rect(
+            (edges.0 - border as f32, edges.1 + border as f32),
+            (top - border as i32, height + 2 * border),
+            (radius + border as f32, border as f32),
+            (theme.strong, theme.raised),
+        );
+        let area = PixelRect {
+            left: corner.0,
+            top: corner.1,
+            width: width as usize,
+            height,
+        };
+        painter.part(area, |painter| self.paint_content(painter, card, hovered));
+    }
+
+    fn paint_content(
+        &self,
+        painter: &mut Painter,
+        card: &UpdateCard,
+        hovered: Option<UpdateCardSpot>,
+    ) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let (text_left, right) = (
+            painter.scaled(PAD + TEXT_LEFT),
+            self.size.0 - painter.scaled(PAD),
+        );
+        let top = scale.size(PAD) as i32;
+        let title_height = scale.size(TITLE_HEIGHT);
+        let (icon, icon_color) = card.tone.icon(painter);
+        let icon_row = (painter.scaled(PAD), top, title_height);
+        painter.icon(icon, Size::S16, icon_row, icon_color);
+        let title_right = self.close.map_or(right, |close| close.left);
+        let title = (painter.fonts).fit(Face::Title, card.title, title_right - text_left, scale);
+        let title_top = scale.centered(Face::Title, top, title_height);
+        painter.out.text(&title, (text_left, title_top), theme.text);
+        let note_line = scale.size(NOTE_LINE);
+        for (index, line) in self.note_lines.iter().enumerate() {
+            let line_top = top + (title_height + index * note_line) as i32;
+            let at = (
+                text_left,
+                scale.centered(Face::Caption, line_top, note_line),
+            );
+            painter.write(Face::Caption, line, at, theme.dim);
+        }
+        let change_line = scale.size(CHANGE_LINE);
+        let changes = card.changes.iter().take(VISIBLE_CHANGES).enumerate();
+        for (index, change) in changes {
+            let row = index * (change_line + scale.size(CHANGE_GAP));
+            let line_top = scale.centered(Face::Body, self.changes_top + row as i32, change_line);
+            let dot_width = painter.write(Face::Body, "·", (text_left, line_top), theme.dim);
+            let left = text_left + dot_width + painter.scaled(DOT_GAP);
+            let line = painter.fonts.fit(Face::Body, change, right - left, scale);
+            painter.out.text(&line, (left, line_top), theme.muted);
+        }
+        if let Some(progress) = card.progress {
+            let bar_height = scale.size(PROGRESS);
+            let radius = bar_height as f32 / 2.0;
+            let rows = (self.progress_top, bar_height);
+            painter
+                .out
+                .round((text_left, right), rows, radius, theme.active);
+            let done = (right - text_left) * progress.clamp(0.0, 1.0);
+            if done >= bar_height as f32 {
+                let edges = (text_left, text_left + done);
+                painter.out.round(edges, rows, radius, theme.accent);
+            }
+        }
+        if let Some((label, rect)) = card.link.zip(self.link) {
+            let is_hovered = hovered == Some(UpdateCardSpot::Link);
+            painter.link(Face::Caption, label, rect, is_hovered);
+        }
+        for (index, (button, rect)) in card.buttons.iter().zip(&self.buttons).enumerate() {
+            let is_hovered = hovered == Some(UpdateCardSpot::Button(index));
+            painter.update_button(*button, *rect, theme.raised, is_hovered);
+        }
+        if let Some(rect) = self.close {
+            let ghost = GhostButton {
+                rect,
+                radius: 4.0,
+                surface: theme.raised,
+                hovered: hovered == Some(UpdateCardSpot::Close),
+                is_on: false,
+                disabled: false,
+            };
+            painter.icon_button((Icon::X, theme.dim), ghost);
+        }
+    }
+}
+
+impl Painter<'_> {
+    pub(crate) fn update_button_width(&self, label: &str) -> f32 {
+        self.width(Face::Strong, label) + 2.0 * self.scaled(BUTTON_PAD)
+    }
+
+    /// Рисует кнопку `button` на поверхности цвета `surface`.
+    pub(crate) fn update_button(
+        &mut self,
+        button: UpdateButton,
+        rect: Rect,
+        surface: u32,
+        is_hovered: bool,
+    ) {
+        let (theme, scale) = (self.style.theme, self.style.scale);
+        let hover_fill = blend(surface, theme.text, FILL_HOVER);
+        let (border_color, fill, color) = match (button.disabled, button.is_primary, is_hovered) {
+            (true, ..) => (theme.strong, surface, theme.dim),
+            (_, true, true) => (theme.primary_hover, theme.primary_hover, theme.on_primary),
+            (_, true, false) => (theme.primary, theme.primary, theme.on_primary),
+            (_, false, true) => (theme.control, hover_fill, theme.text),
+            (_, false, false) => (theme.control, surface, theme.text),
+        };
+        self.bordered_rect(
+            (rect.left, rect.right()),
+            (rect.top, rect.height),
+            (self.scaled(BUTTON_RADIUS), scale.size(1.0) as f32),
+            (border_color, fill),
+        );
+        let at = (
+            rect.left + self.scaled(BUTTON_PAD),
+            scale.centered(Face::Strong, rect.top, rect.height),
+        );
+        self.write(Face::Strong, button.label, at, color);
+    }
+
+    /// Ширина ссылки вместе со значком.
+    pub(crate) fn link_width(&self, face: Face, label: &str) -> f32 {
+        self.width(face, label) + self.scaled(LINK_GAP) + self.style.scale.icon(Size::S12)
+    }
+
+    /// Рисует ссылку `label` посередине высоты `rect` от его левого края: текст с чертой и значок.
+    pub(crate) fn link(&mut self, face: Face, label: &str, rect: Rect, is_hovered: bool) {
+        let (theme, scale) = (self.style.theme, self.style.scale);
+        let (color, line_color) = match is_hovered {
+            true => (theme.text, theme.control),
+            false => (theme.muted, theme.strong),
+        };
+        let line = self.fonts.lay(face, label, scale);
+        let top = scale.centered(face, rect.top, rect.height);
+        self.out.text(&line, (rect.left, top), color);
+        let underline_top =
+            top + line.baseline().round() as i32 + self.scaled(UNDERLINE_OFFSET).round() as i32;
+        let edges = (rect.left, rect.left + line.width());
+        self.out
+            .fill(edges, underline_top, scale.size(1.0), line_color);
+        let icon_left = rect.left + line.width() + self.scaled(LINK_GAP);
+        let icon_row = (icon_left, rect.top, rect.height);
+        self.icon(Icon::External, Size::S12, icon_row, theme.dim);
+    }
+
+    /// Ширина метки об обновлении в строке статуса.
+    pub fn update_mark_width(&self, label: &str) -> f32 {
+        self.scaled(2.0 * MARK_PAD + MARK_GAP)
+            + self.style.scale.icon(Size::S12)
+            + self.width(Face::Caption, label)
+    }
+
+    /// Рисует метку об обновлении от левого края `left` строки статуса высотой `height`.
+    pub fn update_mark(&mut self, label: &str, (left, height): (f32, usize), is_hovered: bool) {
+        let (theme, scale) = (self.style.theme, self.style.scale);
+        let mark_height = scale.size(MARK).min(height);
+        let top = (height - mark_height) as i32 / 2;
+        let edges = (left, left + self.update_mark_width(label));
+        let fill = match is_hovered {
+            true => theme.active,
+            false => theme.hover,
+        };
+        self.out
+            .round(edges, (top, mark_height), self.scaled(4.0), fill);
+        let left = left + self.scaled(MARK_PAD);
+        let icon_row = (left, top, mark_height);
+        self.icon(Icon::ArrowUp, Size::S12, icon_row, theme.accent);
+        let at = (
+            left + scale.icon(Size::S12) + self.scaled(MARK_GAP),
+            scale.centered(Face::Caption, top, mark_height),
+        );
+        self.write(Face::Caption, label, at, theme.accent);
+    }
+}
+
+/// Метка: высота, поля и промежуток после значка.
+const MARK: f32 = 20.0;
+const MARK_PAD: f32 = 6.0;
+const MARK_GAP: f32 = 4.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+
+    fn with_painter<R>(check: impl FnOnce(&mut Painter) -> R) -> R {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+
+        check(&mut Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        })
+    }
+
+    fn card<'a>(changes: &'a [String]) -> UpdateCard<'a> {
+        UpdateCard {
+            tone: UpdateTone::News,
+            title: "Вышла версия 1.0.0-beta.2",
+            note: "У вас 1.0.0-beta.1",
+            changes,
+            progress: None,
+            link: Some("Что нового"),
+            has_close: true,
+            buttons: vec![
+                UpdateButton::secondary("Позже"),
+                UpdateButton::primary("Обновить"),
+            ],
+        }
+    }
+
+    /// Высоты - из макета: поля 14, заголовок с пояснением 38, пункты по 18 через 4, кнопки 32.
+    #[test]
+    fn height_follows_the_content() {
+        with_painter(|painter| {
+            let changes: Vec<String> = (0..5).map(|number| format!("пункт {number}")).collect();
+            let height = |card: &UpdateCard| UpdateCardLayout::new(painter, card).size.1;
+            assert_eq!(height(&card(&changes[..3])), 184);
+            assert_eq!(height(&card(&changes)), 184, "видны три пункта");
+            assert_eq!(height(&card(&changes[..1])), 140);
+            let loading = UpdateCard {
+                progress: Some(0.4),
+                ..card(&[])
+            };
+            assert_eq!(height(&loading), 130);
+            let long_note = UpdateCard {
+                note: "Включится после перезапуска. Вкладки и курсоры вернутся на место.",
+                ..card(&[])
+            };
+            assert_eq!(height(&long_note), 130, "две строки пояснения");
+        });
+    }
+
+    #[test]
+    fn spots_are_found_by_a_point() {
+        with_painter(|painter| {
+            let changes = ["пункт".to_owned()];
+            let card = card(&changes);
+            let layout = UpdateCardLayout::new(painter, &card);
+            let middle = |rect: Rect| {
+                let y = f64::from(rect.top) + rect.height as f64 / 2.0;
+
+                (f64::from(rect.left + rect.width / 2.0), y)
+            };
+            let spot = |rect: Rect| layout.under(&card, middle(rect));
+            assert_eq!(spot(layout.close.unwrap()), Some(UpdateCardSpot::Close));
+            assert_eq!(spot(layout.link.unwrap()), Some(UpdateCardSpot::Link));
+            for (index, &rect) in layout.buttons.iter().enumerate() {
+                assert_eq!(spot(rect), Some(UpdateCardSpot::Button(index)));
+            }
+            assert_eq!(layout.under(&card, (100.0, 20.0)), None);
+            let right = layout.buttons[1].right();
+            assert_eq!(right, WIDTH - PAD);
+            let mut disabled = card.clone();
+            disabled.buttons[1].disabled = true;
+            assert_eq!(layout.under(&disabled, middle(layout.buttons[1])), None);
+        });
+    }
+
+    #[test]
+    fn card_stands_in_the_corner_above_the_status_bar() {
+        with_painter(|painter| {
+            let card = card(&[]);
+            let layout = UpdateCardLayout::new(painter, &card);
+            let place = layout.place(painter, (1200.0, 690.0));
+            assert_eq!(place.left + place.width, 1200 - 18);
+            assert_eq!(place.top + place.height, 690 - 12);
+            let narrow = layout.place(painter, (300.0, 50.0));
+            assert_eq!((narrow.left, narrow.top), (0, 0));
+        });
+    }
+}

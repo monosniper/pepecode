@@ -222,6 +222,8 @@ pub enum AreaId {
     InfoPopup,
     Signature,
     Tooltip,
+    /// Плашка обновления редактора.
+    UpdateCard,
     /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
     Status,

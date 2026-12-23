@@ -242,13 +242,15 @@ pub enum FloatingShape {
     Circle,
     /// Картинка и лист PDF (`shadow-e1`) без скругления.
     Page,
+    /// Плашка в углу окна (`radius-lg`): одна широкая тень.
+    Card,
 }
 
 impl FloatingShape {
     /// Скругление при масштабе 1.
     pub(crate) fn radius(self) -> f32 {
         match self {
-            FloatingShape::Popup => 10.0,
+            FloatingShape::Popup | FloatingShape::Card => 10.0,
             FloatingShape::Dialog => 12.0,
             FloatingShape::Pill | FloatingShape::Circle => 6.0,
             FloatingShape::Page => 0.0,
@@ -283,6 +285,7 @@ impl FloatingShape {
             FloatingShape::Dialog | FloatingShape::Circle => {
                 [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)]
             }
+            FloatingShape::Card => [(8.0, 28.0, 0x59, 0x59), (0.0, 1.0, 0, 0)],
         }
     }
 }

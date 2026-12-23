@@ -1,10 +1,12 @@
 //! Просмотрщики: что показывает вкладка, если файл - не текст. Это картинка, в том числе с
-//! анимацией, кадр видео, PDF со страницами и миниатюрами или архив, который можно распаковать.
+//! анимацией, кадр видео, PDF со страницами и миниатюрами, архив, который можно распаковать, или
+//! страница с оформленным текстом.
 //! Просмотрщик следует за открытым текстом по `TextView.opened`, поэтому переименование файла его
 //! не сбрасывает. Если файл сменился на диске, он перечитывается.
 
 mod input;
 pub mod msg;
+mod page;
 mod paint;
 mod pdf;
 mod read;
@@ -17,6 +19,7 @@ use std::{
 };
 
 use msg::{AfterInstall, ViewersMsg};
+use page::PageTab;
 use pdf::PdfTab;
 use pepe_lib::{
     infra::util::relative,
@@ -55,7 +58,7 @@ use crate::{
 };
 
 const FRAME_DEADLINE: &str = "кадр анимации";
-const SCROLL_DEADLINE: &str = "движение списка архива";
+const SCROLL_DEADLINE: &str = "движение списка архива или страницы";
 const PAGES_DEADLINE: &str = "движение страниц PDF";
 
 /// Слот чтения файла: новое чтение отменяет прежнее.
@@ -114,6 +117,8 @@ enum TabContent {
     /// PDF; `None` - ещё разбирается. Он лежит в `Box`, потому что в разы больше остальных
     /// вариантов.
     Pdf(Option<Box<PdfTab>>),
+    /// Страница с оформленным текстом; `None` - ещё читается.
+    Page(Option<PageTab>),
 }
 
 /// Вкладка, в которой открыт не текст.
@@ -171,6 +176,12 @@ impl ComputeView<ViewerContent> for ViewerTab {
                     thumbs,
                 }
             }
+            TabContent::Page(page_tab) => ViewerContentView::Page {
+                blocks: page_tab.as_ref().map(|page_tab| page_tab.blocks.len()),
+                top: page_tab
+                    .as_ref()
+                    .map_or(0.0, |page_tab| page_tab.scroll.top()),
+            },
             TabContent::Picture(picture_tab) => {
                 // Масштаб вписанной картинки зависит от места под полосой просмотрщика.
                 views.read::<crate::panes::view::PaneRects>(&());
@@ -226,6 +237,7 @@ fn content_rect(path: &Path, views: &ViewReader) -> Option<Rect> {
 fn unreadable(path: &Path) -> UiText {
     match ContentKind::of(path) {
         ContentKind::Pdf => UiText::PdfUnreadable,
+        ContentKind::Page => UiText::PageUnreadable,
         _ => UiText::PictureUnreadable,
     }
 }
@@ -378,6 +390,12 @@ impl Component for Viewers {
             ViewersMsg::Listed { path, answer } => self.listed(&path, answer, cx),
             ViewersMsg::Unpacked { path, answer } => self.unpacked(&path, answer, cx),
             ViewersMsg::PdfParsed { path, answer } => self.pdf_parsed(&path, answer, cx),
+            ViewersMsg::PageRead { path, answer } => self.page_read(&path, answer, cx),
+            ViewersMsg::LinkOpened(answer) => {
+                if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
+                    cx.send(StatusMsg::Fail(error));
+                }
+            }
             ViewersMsg::PageReady {
                 path,
                 document,
@@ -513,6 +531,13 @@ impl Component for Viewers {
                         redraw: RedrawNeed::UntilDeadline,
                         name: SCROLL_DEADLINE,
                     })
+            }
+            TabContent::Page(Some(page_tab)) => {
+                page_tab.scroll.animation_end(now).map(|at| Deadline {
+                    at,
+                    redraw: RedrawNeed::UntilDeadline,
+                    name: SCROLL_DEADLINE,
+                })
             }
             TabContent::Pdf(Some(pdf_tab)) => pdf_tab.next_step_at(now).map(|at| Deadline {
                 at,

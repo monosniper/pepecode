@@ -92,8 +92,27 @@ impl SettingsScreen {
                 cx.send(ConfigMsg::AddCheck);
                 self.close(cx);
             }
+            RowEffect::Update => {
+                let status = cx.read::<UpdateStatus>(&());
+                if let Some(msg) = status.and_then(about::update_msg) {
+                    cx.send(msg);
+                }
+            }
+            RowEffect::Changelog => self.open_page(UpdatesMsg::OpenChangelog, cx),
+            RowEffect::SourceCode => {
+                let query = Query::new(WorkQueue::Programs, |system| {
+                    system.open_url(about::SOURCE_URL)
+                });
+                cx.query(query, SettingsScreenMsg::LinkOpened);
+            }
             RowEffect::Nothing => {}
         }
+    }
+
+    /// Закрывает экран и просит `Updates` показать вкладку со списком изменений.
+    fn open_page(&mut self, msg: UpdatesMsg, cx: &mut Cx<Self>) {
+        self.close(cx);
+        cx.send(msg);
     }
 
     /// Обрабатывает щелчок по месту `spot`. Щелчок вне поля GitLab записывает набранное в нём, а
@@ -123,9 +142,12 @@ impl SettingsScreen {
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
                     screen.row = row;
                 }
+                if part == Some(RowPart::Link) {
+                    return self.open_page(UpdatesMsg::OpenNews, cx);
+                }
                 let change = match part {
                     Some(RowPart::Less) => (-1, None),
-                    Some(RowPart::More) | None => (1, None),
+                    Some(RowPart::More | RowPart::Link) | None => (1, None),
                     Some(RowPart::Pick(card)) => (1, Some(card)),
                 };
                 self.apply_row((section, row), change, cx);

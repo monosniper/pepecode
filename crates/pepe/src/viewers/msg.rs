@@ -1,7 +1,7 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use pepe_lib::viewers::{archive::ArchiveContents, pdf::Document};
-use pepe_ui::picture::Picture;
+use pepe_ui::{markdown::Block, picture::Picture};
 
 use crate::{
     exec::{Reply, work::Answer},
@@ -44,6 +44,13 @@ pub enum ViewersMsg {
         path: PathBuf,
         answer: Answer<Result<(), String>>,
     },
+    /// Страница прочитана и разобрана.
+    PageRead {
+        path: PathBuf,
+        answer: Answer<Result<Arc<Vec<Block>>, String>>,
+    },
+    /// Браузер открыл ссылку страницы или не смог.
+    LinkOpened(Answer<Result<(), String>>),
     /// PDF разобран.
     PdfParsed {
         path: PathBuf,

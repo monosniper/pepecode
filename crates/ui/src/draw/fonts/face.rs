@@ -41,6 +41,8 @@ pub enum Face {
     Dialog,
     /// Надпись "PepeCode" стартового экрана (`ui-display`: Onest 28/32, 600).
     Display,
+    /// Имя редактора в разделе настроек "О программе" (Onest 20/26, 600).
+    Product,
     /// Текст оформленного докблока: кегль кода, высота строки 125% (как "Rendered view" IDEA).
     /// Меняется вместе с размером кода.
     Doc,
@@ -78,6 +80,7 @@ impl Face {
             Self::Title => ("Onest", 14.0, 20.0, 600),
             Self::Dialog => ("Onest", 16.0, 22.0, 600),
             Self::Display => ("Onest", 28.0, 32.0, 600),
+            Self::Product => ("Onest", 20.0, 26.0, 600),
             Self::Doc => ("Onest", FONT_SIZE, FONT_SIZE * 1.25, 400),
             Self::DocStrong => ("Onest", FONT_SIZE, FONT_SIZE * 1.25, 700),
             Self::DocCode => (

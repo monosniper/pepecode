@@ -1,0 +1,207 @@
+//! Раздел "О программе": версия редактора, состояние обновления, переключатель проверок, список
+//! изменений и исходный код.
+
+use pepe_lib::updates::app_version::AppVersion;
+use pepe_ui::{
+    draw::parts::{
+        AboutControl, AboutRow, AboutStatus, AboutView, Control, SettingRow, UpdateButton,
+        UpdateTone,
+    },
+    text::{Phrase, UiText, t},
+};
+
+use super::{
+    ScreenInputs,
+    rows::{RowAction, row},
+};
+use crate::{
+    exec::view::RunningVersion,
+    layout::view::Favicon,
+    updates::{
+        msg::UpdatesMsg,
+        view::{CheckTime, UpdateStatus, UpdateStatusView, megabytes},
+    },
+};
+
+/// Адрес исходного кода и он же для показа.
+pub(super) const SOURCE_URL: &str = "https://github.com/monosniper/pepecode";
+const SOURCE_NAME: &str = "github.com/monosniper/pepecode";
+
+/// Строки раздела по порядку: по ним ходит выбор и находится действие. Собранной из исходников
+/// версии проверки не нужны, и переключателя у неё нет.
+pub(super) fn rows(inputs: &ScreenInputs) -> Vec<SettingRow<RowAction>> {
+    let status = inputs.views.read::<UpdateStatus>(&());
+    let update_action = match status.and_then(update_msg) {
+        Some(_) => RowAction::Update,
+        None => RowAction::Nothing,
+    };
+    let link = || Control::Button(t(UiText::OpenButton).into());
+    let mut rows = vec![row("", "", link(), update_action)];
+    if status != Some(&UpdateStatusView::FromSources) {
+        rows.push(row(
+            t(UiText::CheckUpdates),
+            t(UiText::CheckUpdatesNote),
+            Control::Toggle(inputs.settings.check_updates),
+            RowAction::CheckUpdates,
+        ));
+    }
+    rows.push(row(
+        t(UiText::WhatsNewHere),
+        t(UiText::Changelog),
+        link(),
+        RowAction::Changelog,
+    ));
+    rows.push(row(
+        t(UiText::SourceCode),
+        SOURCE_NAME,
+        link(),
+        RowAction::SourceCode,
+    ));
+
+    rows
+}
+
+/// Что просит кнопка строки обновления; `None` - кнопки нет или она отключена.
+pub(super) fn update_msg(status: &UpdateStatusView) -> Option<UpdatesMsg> {
+    Some(match status {
+        UpdateStatusView::NotChecked
+        | UpdateStatusView::Latest(_)
+        | UpdateStatusView::CheckFailed(_) => UpdatesMsg::Check,
+        UpdateStatusView::Available { .. } | UpdateStatusView::UpdateFailed(_) => {
+            UpdatesMsg::Update
+        }
+        UpdateStatusView::Downloading { .. } => UpdatesMsg::Cancel,
+        UpdateStatusView::Ready { .. } => UpdatesMsg::Restart,
+        UpdateStatusView::NotConfigured
+        | UpdateStatusView::FromSources
+        | UpdateStatusView::Checking
+        | UpdateStatusView::Installing(_) => return None,
+    })
+}
+
+fn check_time(checked: &CheckTime) -> String {
+    match checked.time {
+        None => t(UiText::LatestVersion).into(),
+        Some(time) if checked.is_today => Phrase::CheckedToday(time.hour, time.minute).to_string(),
+        Some(time) => {
+            let (_, month, day) = time.date;
+
+            Phrase::CheckedOn((month, day), (time.hour, time.minute)).to_string()
+        }
+    }
+}
+
+fn status(update: &UpdateStatusView) -> AboutStatus {
+    let check = UpdateButton::secondary(t(UiText::CheckUpdatesButton));
+    let cancel = UpdateButton::secondary(t(UiText::Cancel));
+    let disabled = |button| UpdateButton {
+        disabled: true,
+        ..button
+    };
+    let (tone, text, button) = match update {
+        UpdateStatusView::NotConfigured => (
+            UpdateTone::Idle,
+            Phrase::Capitalized(t(UiText::UpdatesNotConfigured)).to_string(),
+            None,
+        ),
+        UpdateStatusView::FromSources => {
+            (UpdateTone::Idle, t(UiText::BuiltFromSources).into(), None)
+        }
+        UpdateStatusView::NotChecked => (
+            UpdateTone::Idle,
+            t(UiText::UpdatesNotChecked).into(),
+            Some(check),
+        ),
+        UpdateStatusView::Checking => (
+            UpdateTone::Idle,
+            t(UiText::CheckingUpdates).into(),
+            Some(disabled(check)),
+        ),
+        UpdateStatusView::Latest(checked) => (UpdateTone::Done, check_time(checked), Some(check)),
+        UpdateStatusView::CheckFailed(reason) => (
+            UpdateTone::Failure,
+            Phrase::CheckFailed(reason).to_string(),
+            Some(UpdateButton::secondary(t(UiText::Repeat))),
+        ),
+        UpdateStatusView::Available { number, .. } => (
+            UpdateTone::News,
+            Phrase::VersionIsOut(number).to_string(),
+            Some(UpdateButton::primary(t(UiText::Update))),
+        ),
+        UpdateStatusView::Downloading {
+            number,
+            downloaded,
+            size,
+        } => {
+            let progress = Phrase::MegabytesOf {
+                done: megabytes(*downloaded),
+                total: megabytes(*size),
+            };
+            let text = format!("{}: {progress}", Phrase::DownloadOf(number));
+
+            (UpdateTone::News, text, Some(cancel))
+        }
+        UpdateStatusView::Installing(number) => (
+            UpdateTone::News,
+            Phrase::InstallationOf(number).to_string(),
+            Some(disabled(cancel)),
+        ),
+        UpdateStatusView::Ready { number, .. } => (
+            UpdateTone::Done,
+            Phrase::VersionInstalled(number).to_string(),
+            Some(UpdateButton::primary(t(UiText::Restart))),
+        ),
+        UpdateStatusView::UpdateFailed(reason) => (
+            UpdateTone::Failure,
+            Phrase::UpdateFailedBecause(reason).to_string(),
+            Some(UpdateButton::primary(t(UiText::Repeat))),
+        ),
+    };
+    let link = matches!(update, UpdateStatusView::Available { .. }).then(|| t(UiText::WhatsNew));
+
+    AboutStatus {
+        tone,
+        text,
+        link,
+        button,
+    }
+}
+
+/// Версия с днём выпуска, а у невыпущенной - с коммитом сборки.
+fn version_line(version: &AppVersion, is_from_sources: bool) -> String {
+    let number = match is_from_sources {
+        true => format!("{} dev", version.number),
+        false => version.number.clone(),
+    };
+    match (version.released, &version.commit) {
+        (Some(date), _) if !is_from_sources => Phrase::VersionOf(&number, date).to_string(),
+        (_, Some(commit)) => Phrase::VersionOfCommit(&number, commit).to_string(),
+        (_, None) => Phrase::Capitalized(&Phrase::Version(&number).to_string()).to_string(),
+    }
+}
+
+/// Раздел для показа. Его строки - те же `rows`.
+pub(super) fn view(inputs: &ScreenInputs) -> AboutView {
+    let update = inputs.views.read::<UpdateStatus>(&());
+    let update = update.unwrap_or(&UpdateStatusView::NotConfigured);
+    let is_from_sources = *update == UpdateStatusView::FromSources;
+    let version = inputs.views.read::<RunningVersion>(&());
+    let rows = rows(inputs).into_iter().skip(1).map(|row| AboutRow {
+        control: match row.control {
+            Control::Toggle(is_on) => AboutControl::Toggle(is_on),
+            _ => AboutControl::Link(t(UiText::OpenButton).into()),
+        },
+        label: row.label,
+        caption: row.caption,
+    });
+
+    AboutView {
+        name: "PepeCode",
+        version: version.map_or_else(String::new, |version| {
+            version_line(version, is_from_sources)
+        }),
+        logo: (inputs.views.read::<Favicon>(&())).map(|icon| std::sync::Arc::clone(&icon.0)),
+        status: status(update),
+        rows: rows.collect(),
+    }
+}

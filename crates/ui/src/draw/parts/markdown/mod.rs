@@ -115,15 +115,29 @@ impl Painter<'_> {
         scroll_top: f32,
         selection: Option<(MarkdownPosition, MarkdownPosition)>,
     ) {
-        let selection = selection.map(|(a, b)| (a.min(b), a.max(b)));
         let theme = self.style.theme;
-        let scale = self.style.scale.ui;
         let (width, height) = size;
         self.out
             .fill((0.0, width as f32), 0, height, theme.background);
-        let border = scale.max(1.0);
+        let border = self.style.scale.ui.max(1.0);
         // Черта между текстом и предпросмотром.
         self.out.fill((0.0, border), 0, height, theme.hair);
+        self.page(size, document, scroll_top, selection);
+    }
+
+    /// То же, что `markdown`, без черты и фона: документ занимает всю вкладку.
+    pub fn page(
+        &mut self,
+        size: (usize, usize),
+        document: &Document,
+        scroll_top: f32,
+        selection: Option<(MarkdownPosition, MarkdownPosition)>,
+    ) {
+        let selection = selection.map(|(a, b)| (a.min(b), a.max(b)));
+        let theme = self.style.theme;
+        let scale = self.style.scale.ui;
+        let height = size.1;
+        let border = scale.max(1.0);
         let y_at = |top: f32| (top - scroll_top).round() as i32;
         for &(decoration, left, right, top, block_height) in &document.decorations {
             let (y, pixel_height) = (y_at(top), block_height.round() as usize);

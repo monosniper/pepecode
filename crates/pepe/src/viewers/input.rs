@@ -53,6 +53,9 @@ impl Viewers {
         if action == KeyAction::ArchiveUnpack {
             return self.unpack(path, cx);
         }
+        if self.act_on_page(path, action, cx) {
+            return;
+        }
         if let Some(rect) = content_rect(path, &cx.views()) {
             let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
             let page_lines = (frame.view / frame.line).max(1) as f64;
@@ -100,6 +103,7 @@ impl Viewers {
                 }
             }
             ViewerSpot::Unpack => self.unpack(path, cx),
+            ViewerSpot::PageLink => self.open_page_link(path, at, cx),
             ViewerSpot::Thumb(page) => {
                 let Some(rect) = content_rect(path, &cx.views()) else {
                     return;
@@ -150,6 +154,7 @@ impl Viewers {
                     archive_tab.list_scroll.wheel(wheel, line, rows, now);
                 }
             }
+            Some(TabContent::Page(_)) => self.wheel_page(path, wheel, cx),
             Some(TabContent::Pdf(Some(_))) => {
                 let frame = frame_in(rect, &views);
                 if let Some(pdf_tab) = self.pdf_tab_mut(path, cx) {

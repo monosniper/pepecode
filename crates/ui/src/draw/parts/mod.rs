@@ -21,6 +21,7 @@ pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
 pub(crate) mod tabs;
+pub(crate) mod update;
 pub(crate) mod viewer;
 pub(crate) mod welcome;
 
@@ -59,6 +60,9 @@ pub use modal::{
 };
 pub use popup::PopupLayout;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
+pub use settings::about::{
+    AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
+};
 pub use settings::card::{style_cards, theme_cards};
 pub use settings::keys::popup::{CheckTone, RecordPopup, ShortcutCheckView};
 pub use settings::keys::view::{
@@ -75,6 +79,9 @@ pub use table::TableText;
 pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
     tab_width,
+};
+pub use update::{
+    UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,
 };
 pub use viewer::archive::{ArchiveView, archive_rows};
 pub use viewer::image::{ImageView, ZoomState, fit_zoom};

@@ -22,13 +22,14 @@ use crate::{
 };
 
 /// Разделы по порядку.
-pub(super) const SECTIONS: [&str; 6] = [
+pub(super) const SECTIONS: [&str; 7] = [
     t(UiText::SectionView),
     t(UiText::SectionKeys),
     t(UiText::SectionLanguages),
     t(UiText::SectionConnections),
     t(UiText::SectionChecks),
     t(UiText::SectionEnvironment),
+    t(UiText::SectionAbout),
 ];
 pub(super) const VIEW: usize = 0;
 pub(super) const KEYS: usize = 1;
@@ -36,6 +37,7 @@ pub(super) const LANGUAGES: usize = 2;
 pub(super) const CONNECTIONS: usize = 3;
 pub(super) const CHECKS: usize = 4;
 pub(super) const ENVIRONMENT: usize = 5;
+pub(super) const ABOUT: usize = 6;
 
 /// Что делает строка настроек.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +59,11 @@ pub(super) enum RowAction {
     /// Открыть код проверки с этим номером.
     CheckCode(usize),
     AddCheck,
+    /// Кнопка строки обновления: что она делает, решает его состояние.
+    Update,
+    CheckUpdates,
+    Changelog,
+    SourceCode,
     /// Строка раздела "Окружение": её действие выполняет `Requirements`.
     Requirement,
     /// Строка только сообщает.
@@ -78,7 +85,8 @@ pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
     typed_gitlab: None,
 };
 
-/// Строки раздела `section`; строк "Окружения" здесь нет, их даёт `Requirements`.
+/// Строки раздела `section`; строк "Окружения" здесь нет, их даёт `Requirements`, а строки раздела "О
+/// программе" - в `about`.
 pub(super) fn rows(
     section: usize,
     settings: &Settings,
@@ -94,7 +102,12 @@ pub(super) fn rows(
     }
 }
 
-fn row(label: &str, caption: &str, control: Control, action: RowAction) -> SettingRow<RowAction> {
+pub(super) fn row(
+    label: &str,
+    caption: &str,
+    control: Control,
+    action: RowAction,
+) -> SettingRow<RowAction> {
     SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
@@ -351,6 +364,10 @@ pub(super) enum RowEffect {
     /// Открыть скрипт проверки по этому пути; `None` - в команде нет скрипта.
     CheckCode(Option<String>),
     AddCheck,
+    /// Нажать кнопку строки обновления.
+    Update,
+    Changelog,
+    SourceCode,
     Nothing,
 }
 
@@ -395,6 +412,7 @@ pub(super) fn row_effect(
 
             (key.into(), size.to_string())
         }
+        RowAction::CheckUpdates => ("check_updates".into(), toggled(settings.check_updates)),
         RowAction::Wrap => ("wrap".into(), toggled(settings.wrap)),
         RowAction::Inlays => ("inlay_hints".into(), toggled(settings.inlays)),
         RowAction::ChangedFolders => ("changed_folders".into(), toggled(settings.changed_folders)),
@@ -427,6 +445,9 @@ pub(super) fn row_effect(
             return RowEffect::CheckCode(script(&settings.checks[number].command));
         }
         RowAction::AddCheck => return RowEffect::AddCheck,
+        RowAction::Update => return RowEffect::Update,
+        RowAction::Changelog => return RowEffect::Changelog,
+        RowAction::SourceCode => return RowEffect::SourceCode,
         RowAction::Requirement | RowAction::Nothing => return RowEffect::Nothing,
     };
 

@@ -220,6 +220,36 @@ pub enum Phrase<'a> {
         error: &'a dyn Display,
     },
     NotRevision(&'a dyn Display),
+    /// Текст с большой буквы.
+    Capitalized(&'a str),
+    VersionIsOut(&'a dyn Display),
+    YouHaveVersion(&'a dyn Display),
+    DownloadOf(&'a dyn Display),
+    InstallationOf(&'a dyn Display),
+    /// Версия установлена и ждёт перезапуска.
+    VersionInstalled(&'a dyn Display),
+    /// Сколько мегабайт скачано.
+    MegabytesOf {
+        done: usize,
+        total: usize,
+    },
+    /// Обновить не удалось: причина с большой буквы и версия, которая работает.
+    OldVersionWorks {
+        reason: &'a dyn Display,
+        version: &'a dyn Display,
+    },
+    /// Сколько изменений не поместилось.
+    More(usize),
+    /// Версия и день её выпуска: год, месяц, день.
+    VersionOf(&'a dyn Display, (u16, u8, u8)),
+    /// Версия и коммит её сборки.
+    VersionOfCommit(&'a dyn Display, &'a dyn Display),
+    /// Проверено сегодня в это время.
+    CheckedToday(u8, u8),
+    /// Проверено в этот день: месяц и день, час и минута.
+    CheckedOn((u8, u8), (u8, u8)),
+    CheckFailed(&'a dyn Display),
+    UpdateFailedBecause(&'a dyn Display),
     /// Нет связи с узлом.
     NoConnectionTo(&'a dyn Display),
     /// Каталог версий закрыт для записи; с причиной от системы.

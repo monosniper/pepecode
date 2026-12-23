@@ -30,6 +30,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    markdown::Block,
     picture::Picture,
     text::{Phrase, UiText, t},
 };
@@ -813,6 +814,10 @@ impl System for FakeSystem {
         (preview, images)
     }
 
+    fn page_text(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
+        viewers::page::open(path)
+    }
+
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
         Document::open(path)
     }
@@ -955,6 +960,14 @@ impl System for FakeSystem {
         updates.linked = Some(version.clone());
 
         Ok(())
+    }
+
+    fn write_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+        if let Some(failure) = self.state().write_failure {
+            return Err(failure.error().to_string());
+        }
+
+        store::write_page(Some(&self.state_dir), name, text)
     }
 
     fn stop_subscription(&self, id: SubscriptionId) {

@@ -3,7 +3,10 @@ use std::{ffi::OsString, path::PathBuf, time::Duration};
 use pepe_lib::updates::{changelog::Release, local_time::LocalTime};
 
 use crate::{
-    exec::{SinglePublisher, ViewReader, ViewType},
+    exec::{
+        ComponentId, SinglePublisher, ViewReader, ViewType,
+        view::{AreaId, AreaKey},
+    },
     panes::view::ShownFiles,
 };
 
@@ -12,6 +15,12 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Чаще этого редактор сам не проверяет: недавний ответ берётся сохранённым.
 pub const MIN_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// Плашка обновления.
+pub const UPDATE_CARD: AreaKey = AreaKey {
+    component: ComponentId::Updates,
+    area: AreaId::UpdateCard,
+};
 
 /// Что происходит с обновлением редактора.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +33,7 @@ pub enum UpdateStatusView {
     NotChecked,
     Checking,
     Latest(CheckTime),
-    /// Проверка по кнопке не удалась, с причиной.
+    /// Проверка по кнопке не удалась, с причиной с маленькой буквы.
     CheckFailed(String),
     Available {
         number: String,
@@ -45,7 +54,7 @@ pub enum UpdateStatusView {
         number: String,
         warning: RestartWarning,
     },
-    /// Обновить не удалось, с причиной.
+    /// Обновить не удалось, с причиной с маленькой буквы.
     UpdateFailed(String),
 }
 
@@ -65,6 +74,11 @@ pub enum RestartWarning {
     Tabs,
     /// Claude отвечает: ответ оборвётся.
     Chat,
+}
+
+/// Мегабайты, которыми меряется загрузка.
+pub fn megabytes(bytes: usize) -> usize {
+    bytes.div_ceil(1 << 20)
 }
 
 pub struct UpdateStatus;

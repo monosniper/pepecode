@@ -30,6 +30,7 @@ use crate::{
     highlighting::msg::HighlightingEvent,
     texts::msg::{OpenParams, TextsEvent, TextsMsg},
     unsaved_changes::view::ExitPending,
+    updates::msg::UpdatesMsg,
 };
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
@@ -215,7 +216,8 @@ impl Component for Status {
         }
     }
 
-    /// Нажатие на сообщение о внутренней ошибке открывает журнал, на кодировку - её меню.
+    /// Нажатие на сообщение о внутренней ошибке открывает журнал, на кодировку - её меню, на метку
+    /// об обновлении - его плашку.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let Input::Pointer {
             button: Button::Left,
@@ -233,6 +235,9 @@ impl Component for Status {
                 cx.send(DiskMsg::Encoding { at: point });
             }
             return;
+        }
+        if spot == HitSpot::UpdateMark {
+            return cx.send(UpdatesMsg::ToggleCard);
         }
         if spot != HitSpot::Notice {
             return;
