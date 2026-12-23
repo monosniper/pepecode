@@ -189,7 +189,10 @@ pub fn text_position(
         // Ограничение: в продолжении перенесённой строки ячейка считается от начала всей строки,
         // поэтому точка уходит вправо и остаётся у края текста. Если это станет мешать, ряд нужно
         // взять у `Texts`.
-        let text_before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
+        let text_before = text.snapshot.line_before(TextPosition {
+            line: at.0,
+            column: at.1,
+        });
         let cells = pepe_core::cells::advance(&text_before, 0, text.indentation.tab_width) as f64;
 
         return Some(PositionOnScreen::OutOfView(Point {

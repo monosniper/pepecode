@@ -511,14 +511,32 @@ impl Snapshot {
         line.to_string().trim_end_matches(['\n', '\r']).to_owned()
     }
 
-    /// Строки `range` по порядку без переводов строки; строк за концом текста нет. Подряд они
-    /// читаются намного быстрее, чем по одной.
-    pub fn lines(&self, range: Range<usize>) -> impl Iterator<Item = Cow<'_, str>> {
-        let line_count = self.text.len_lines();
-        let lines = self.text.lines_at(range.start.min(line_count));
+    /// Начало строки до места `position`. Остаток строки не читается.
+    pub fn line_before(&self, position: TextPosition) -> String {
+        let Some(line) = self.text.get_line(position.line) else {
+            return String::new();
+        };
+        let line = without_line_break(line);
 
-        (lines.take(range.end.saturating_sub(range.start)))
-            .map(|line| without_line_break(line).into())
+        line.slice(..position.column.min(line.len_chars()))
+            .to_string()
+    }
+
+    /// Текст строк `range` вместе с переводами строк, но не больше `max_len` символов: лишние строки
+    /// отбрасываются целиком с начала, если `keeps_end`, иначе с конца. Строк за концом текста нет.
+    /// Много строк подряд так читаются намного быстрее, чем по одной.
+    pub fn text_of_lines(&self, range: Range<usize>, max_len: usize, keeps_end: bool) -> String {
+        let rope = &self.text;
+        let line_start = |line: usize| rope.line_to_char(line.min(rope.len_lines()));
+        let (mut start, mut end) = (line_start(range.start), line_start(range.end));
+        if end.saturating_sub(start) > max_len {
+            match keeps_end {
+                true => start = line_start(rope.char_to_line(end - max_len) + 1).min(end),
+                false => end = line_start(rope.char_to_line(start + max_len)).max(start),
+            }
+        }
+
+        rope.slice(start..end.max(start)).to_string()
     }
 
     /// Границы слова у символа `column` строки `index`, как `Buffer::word_at`; `None`, если такой

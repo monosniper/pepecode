@@ -75,6 +75,26 @@ pub fn shift_folds(folds: &Folds, changes: &[pepe_core::TextChange]) -> Folds {
     folds.collect()
 }
 
+/// Остаются ли на местах все строки: каждая правка заменила часть одной строки.
+pub fn keeps_lines(changes: &[pepe_core::TextChange]) -> bool {
+    (changes.iter()).all(|change| {
+        change.start.line == change.old_end.line && change.start.line == change.new_end.line
+    })
+}
+
+/// Стоит ли хоть одно имя на правленой строке. Остальным правки, которые оставляют строки на местах,
+/// ничего не меняют.
+pub fn has_names_on_edited_lines(
+    interface_names: &InterfaceNames,
+    changes: &[pepe_core::TextChange],
+) -> bool {
+    changes.iter().any(|change| {
+        let line = change.start.line;
+
+        (interface_names.binary_search_by_key(&line, |position| position.line)).is_ok()
+    })
+}
+
 /// Имена интерфейсов и методов после правок `changes` без тех, которые правка задела.
 pub fn shift_interface_names(
     interface_names: &InterfaceNames,

@@ -12,7 +12,9 @@ use std::{
 use pepe_core::TextChange;
 use pepe_lib::lang::syntax::{
     PreviousParse, SyntaxTree,
-    edit_tracking::{shift_colors, shift_folds, shift_interface_names},
+    edit_tracking::{
+        has_names_on_edited_lines, keeps_lines, shift_colors, shift_folds, shift_interface_names,
+    },
 };
 use pepe_ui::{
     draw::TextDecorations,
@@ -95,9 +97,16 @@ impl ParsedText {
                 shift_colors(line_colors, change);
             }
         }
-        decorations.foldable = Arc::new(shift_folds(&decorations.foldable, changes));
-        decorations.interface_names =
-            Arc::new(shift_interface_names(&decorations.interface_names, changes));
+        // Набор в строке не двигает ни свёрток, ни имён в других строках: списки всего файла на
+        // каждую букву не пересобираются.
+        let keeps_lines = keeps_lines(changes);
+        if !keeps_lines {
+            decorations.foldable = Arc::new(shift_folds(&decorations.foldable, changes));
+        }
+        let interface_names = &mut decorations.interface_names;
+        if !keeps_lines || has_names_on_edited_lines(interface_names, changes) {
+            *interface_names = Arc::new(shift_interface_names(interface_names, changes));
+        }
     }
 }
 

@@ -186,3 +186,18 @@
 # highlighting.5.37 разбор с новыми грамматиками начат от прежнего дерева
 @ highlighting/mod.rs
 -            parsed_text.syntax_tree = None;
+
+# highlighting.5.38 свёртки после новой строки не сдвигаются
+@ highlighting/mod.rs
+-        if !keeps_lines {
++        if keeps_lines {
+
+# highlighting.5.39 имя интерфейса на правленой строке не сдвигается
+@ highlighting/mod.rs
+-        if !keeps_lines || has_names_on_edited_lines(interface_names, changes) {
++        if !keeps_lines {
+
+# highlighting.5.40 список свёрток файла пересобирается на каждую букву
+@ highlighting/mod.rs
+-        if !keeps_lines {
++        if !keeps_lines || !changes.is_empty() {

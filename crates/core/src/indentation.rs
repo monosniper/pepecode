@@ -6,8 +6,9 @@ use crate::{buffer::Snapshot, cells::TAB_WIDTH};
 /// Пределы шага отступа и ширины таба в ячейках.
 pub const INDENT_SIZES: std::ops::RangeInclusive<usize> = 1..=16;
 const DEFAULT_SIZE: usize = 4;
-/// Сколько первых строк текста читается, чтобы угадать отступ.
+/// Сколько первых строк и символов текста читается, чтобы угадать отступ.
 const MAX_DETECTED_LINES: usize = 10_000;
+const MAX_DETECTED_LEN: usize = 1 << 20;
 /// Самый большой шаг, который угадывается: разница больше него - выравнивание, а не отступ.
 const MAX_DETECTED_SIZE: usize = 8;
 const SPACES: &str = "                ";
@@ -74,7 +75,8 @@ impl IndentationLayer {
     pub fn detect(text: &Snapshot) -> IndentationLayer {
         let (mut tab_lines, mut space_lines, mut previous_indent) = (0, 0, 0);
         let mut size_counts = [0; MAX_DETECTED_SIZE + 1];
-        for content in text.lines(0..MAX_DETECTED_LINES) {
+        let first_lines = text.text_of_lines(0..MAX_DETECTED_LINES, MAX_DETECTED_LEN, false);
+        for content in first_lines.split(['\n', '\r']) {
             if content.trim().is_empty() {
                 continue;
             }

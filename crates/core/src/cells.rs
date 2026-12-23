@@ -78,17 +78,36 @@ pub fn advance(text: &str, cell: usize, tab_width: usize) -> usize {
 
 /// Число символов текста `text`, если каждый из них заведомо отдельная графема в одну ячейку:
 /// ASCII без табов или печатный ASCII вместе с буквами U+0400-U+047F.
-fn count_single_cells(text: &str) -> Option<usize> {
-    if text.is_ascii() {
-        return (!text.contains('\t')).then_some(text.len());
-    }
-    // Буквы U+0400-U+047F - ровно те символы UTF-8, что начинаются с байта D0 или D1. Проверка по
-    // байтам без ветвлений векторизуется, а по символам - нет.
-    let is_continuation = |byte: u8| byte & 0xc0 == 0x80;
-    let is_allowed = |byte: u8| matches!(byte, b' '..=b'~' | 0xd0 | 0xd1) || is_continuation(byte);
-    let all_allowed = (text.bytes()).fold(true, |all, byte| all & is_allowed(byte));
+pub(crate) fn count_single_cells(text: &str) -> Option<usize> {
+    count_printable(text.as_bytes())
+        .or_else(|| (text.is_ascii() && !text.contains('\t')).then_some(text.len()))
+}
 
-    all_allowed.then(|| text.bytes().filter(|&byte| !is_continuation(byte)).count())
+/// Байтов в блоке `count_printable`: число символов блока помещается в `u8`.
+const BLOCK_SIZE: usize = 128;
+
+/// Число символов, если в тексте только печатный ASCII и буквы U+0400-U+047F: ровно те символы
+/// UTF-8, что начинаются с байта D0 или D1. Начало видимой части длинной строки ищется на каждый её
+/// показ, поэтому байты проверяются и считаются за один проход без ветвлений и блоками: так
+/// компилятор обрабатывает их по многу сразу.
+fn count_printable(bytes: &[u8]) -> Option<usize> {
+    let mut total = 0;
+    for block in bytes.chunks(BLOCK_SIZE) {
+        let (mut count, mut has_other) = (0_u8, 0_u8);
+        for &byte in block {
+            let is_continuation = byte & 0xc0 == 0x80;
+            let is_allowed =
+                (byte.wrapping_sub(b' ') <= b'~' - b' ') | (byte & 0xfe == 0xd0) | is_continuation;
+            has_other |= u8::from(!is_allowed);
+            count += u8::from(!is_continuation);
+        }
+        if has_other != 0 {
+            return None;
+        }
+        total += usize::from(count);
+    }
+
+    Some(total)
 }
 
 /// Находит первый символ, который начинается в ячейке не левее `cell`, и возвращает его номер и

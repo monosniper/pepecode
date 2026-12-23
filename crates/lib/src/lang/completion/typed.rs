@@ -60,11 +60,7 @@ pub fn summary(items: &[Candidate]) -> String {
 /// Строка до курсора `position` текста `text`, колонка начала набираемого слова и набранное
 /// начало слова.
 pub fn typing(text: &Snapshot, position: TextPosition) -> (String, usize, String) {
-    let line_before_caret: String = text
-        .line(position.line)
-        .chars()
-        .take(position.column)
-        .collect();
+    let line_before_caret = text.line_before(position);
     let start = position.column - word_before(&line_before_caret);
     let prefix = line_before_caret.chars().skip(start).collect();
 
