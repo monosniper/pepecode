@@ -13,10 +13,13 @@ use std::{
 };
 
 use msg::{CheckResult, UpdatesMsg};
-use pepe_lib::updates::{
-    Description, UpdateError, Version,
-    changelog::{self, Release},
-    local_time::LocalTime,
+use pepe_lib::{
+    infra::panics::NOTICE,
+    updates::{
+        Description, UpdateError, Version,
+        changelog::{self, Release},
+        local_time::LocalTime,
+    },
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
@@ -499,8 +502,8 @@ impl Updates {
         }
     }
 
-    /// Открывает вкладкой `name` список изменений версий, которые вернёт `releases`. Вкладка показывает файл, и он
-    /// пишется в каталог состояния.
+    /// Открывает вкладкой `name` список изменений версий, которые вернёт `releases`. Вкладка
+    /// показывает файл, и он пишется в каталог состояния.
     fn open_page(
         &mut self,
         name: &'static str,
@@ -553,7 +556,7 @@ impl Component for Updates {
                 self.checked(result, cx);
             }
             UpdatesMsg::Checked(Answer::Failed) => {
-                self.checked(Err(UpdateError::BadDescription), cx);
+                self.checked(Err(UpdateError::Other(NOTICE.into())), cx);
             }
             UpdatesMsg::Update => self.update(cx),
             UpdatesMsg::Progress(size) => {
@@ -568,13 +571,13 @@ impl Component for Updates {
                 self.downloaded(result, cx);
             }
             UpdatesMsg::Downloaded(Answer::Failed) => {
-                self.downloaded(Err(UpdateError::BadArchive), cx);
+                self.downloaded(Err(UpdateError::Other(NOTICE.into())), cx);
             }
             UpdatesMsg::Installed(Answer::Fresh(result) | Answer::Cached(result)) => {
                 self.installed(result, cx);
             }
             UpdatesMsg::Installed(Answer::Failed) => {
-                self.installed(Err(UpdateError::BadArchive), cx);
+                self.installed(Err(UpdateError::Other(NOTICE.into())), cx);
             }
             UpdatesMsg::Cancel => {
                 if let Stage::Downloading { description, .. } = self.stage() {

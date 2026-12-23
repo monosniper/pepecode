@@ -15,6 +15,9 @@ mod tests;
 pub use description::{Description, SignedDescription, Source};
 pub use error::UpdateError;
 pub use installation::Installation;
+/// Номер версии: сравнивается по правилам SemVer.
+pub use semver::Version;
+
 /// Отделена ли сборка из исходников от установленной версии: свой каталог состояния, своё имя окна и
 /// пометка в его заголовке. Каталоги разводятся в день, когда рядом появляется выпущенная версия:
 /// раньше сборка открылась бы без прежних сеансов.
@@ -27,6 +30,3 @@ pub fn app_id() -> &'static str {
         false => "pepe",
     }
 }
-
-/// Номер версии: сравнивается по правилам SemVer.
-pub use semver::Version;

@@ -902,17 +902,21 @@ pub(super) fn start_with_a_new_version(h: &mut Harness) {
     h.start_updates();
 }
 
+/// После паники плашки может не быть: тогда нажимать нечего.
 pub(super) fn start_and_update(h: &mut Harness) {
     start_with_a_new_version(h);
-    h.press_update();
+    if h.is_card_open() {
+        h.press_update();
+    }
 }
 
-/// Нажимает "Позже", а затем метку в строке статуса.
+/// Нажимает "Позже", а затем метку в строке статуса. После паники вместо метки снова плашка.
 pub(super) fn postpone_and_show(h: &mut Harness) {
     h.click_label(&UPDATE_CARD, "Позже");
     h.settle();
-    h.click_label(&STATUS_AREA, NEW);
-    h.settle();
+    if h.update_mark().is_some() {
+        h.press_mark();
+    }
 }
 
 pub(super) fn switch_own_checks_twice(h: &mut Harness) {
