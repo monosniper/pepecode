@@ -1,12 +1,12 @@
 //! Ширина текста в ячейках моноширинной сетки и границы графем. Графема - одна позиция
 //! курсора: широкая (East Asian Wide и Fullwidth, эмодзи и их последовательности) занимает две
 //! ячейки, нулевой ширины (комбинирующий символ без основы) - ноль, таб тянется до ячейки, кратной
-//! `TAB_WIDTH`, остальное - одна ячейка.
+//! ширине таба, остальное - одна ячейка.
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// Ширина таба в ячейках: таб тянется до ячейки, кратной ей.
+/// Ширина таба в ячейках там, где её не задаёт файл: в подписях, подсказках и по умолчанию.
 pub const TAB_WIDTH: usize = 4;
 
 /// Графема текста и её место.
@@ -28,11 +28,11 @@ impl Grapheme<'_> {
     }
 }
 
-/// Ячейка за графемой `grapheme`, начатой в ячейке `cell`. Графема занимает не больше двух ячеек:
-/// на это рассчитывают оценки "строка заведомо помещается".
-pub fn cell_after(grapheme: &str, cell: usize) -> usize {
+/// Ячейка за графемой `grapheme`, начатой в ячейке `cell`. Графема, кроме таба, занимает не больше
+/// двух ячеек: на это рассчитывают оценки "строка заведомо помещается".
+pub fn cell_after(grapheme: &str, cell: usize, tab_width: usize) -> usize {
     match grapheme.as_bytes() {
-        b"\t" => (cell / TAB_WIDTH + 1) * TAB_WIDTH,
+        b"\t" => (cell / tab_width + 1) * tab_width,
         [_] => cell + 1,
         _ => cell + grapheme.width().min(2),
     }
@@ -40,7 +40,7 @@ pub fn cell_after(grapheme: &str, cell: usize) -> usize {
 
 /// Графемы текста `text` по порядку; первая начинается в ячейке `cell`. Текст из ASCII проходится
 /// по байтам: в строке без перевода строки каждый его байт - отдельная графема.
-pub fn graphemes(text: &str, cell: usize) -> impl Iterator<Item = Grapheme<'_>> {
+pub fn graphemes(text: &str, cell: usize, tab_width: usize) -> impl Iterator<Item = Grapheme<'_>> {
     let is_ascii = text.is_ascii();
     let ascii_graphemes = (is_ascii
         .then(|| (0..text.len()).map(move |byte| (byte, &text[byte..byte + 1]))))
@@ -50,7 +50,7 @@ pub fn graphemes(text: &str, cell: usize) -> impl Iterator<Item = Grapheme<'_>> 
     (ascii_graphemes.flatten().chain(unicode_graphemes.flatten())).map(
         move |(byte, grapheme_text)| {
             let (column, cell) = next_start;
-            let end = cell_after(grapheme_text, cell);
+            let end = cell_after(grapheme_text, cell, tab_width);
             let grapheme = Grapheme {
                 text: grapheme_text,
                 byte,
@@ -66,12 +66,12 @@ pub fn graphemes(text: &str, cell: usize) -> impl Iterator<Item = Grapheme<'_>> 
 }
 
 /// Ячейка за текстом `text`, начатым в ячейке `cell`.
-pub fn advance(text: &str, cell: usize) -> usize {
+pub fn advance(text: &str, cell: usize, tab_width: usize) -> usize {
     if let Some(count) = count_single_cells(text) {
         return cell + count;
     }
 
-    graphemes(text, cell)
+    graphemes(text, cell, tab_width)
         .last()
         .map_or(cell, |grapheme| grapheme.end)
 }
@@ -96,7 +96,11 @@ fn count_single_cells(text: &str) -> Option<usize> {
 /// кусками `chunks`.
 // Графема на стыке кусков ropey (~1 КБ) делится надвое. Если это станет видно, строку придётся
 // собирать целиком.
-pub fn column_at_cell<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, usize) {
+pub fn column_at_cell<'a>(
+    chunks: impl Iterator<Item = &'a str>,
+    cell: usize,
+    tab_width: usize,
+) -> (usize, usize) {
     let mut end = (0, 0);
     for chunk in chunks {
         if end.1 >= cell {
@@ -109,7 +113,7 @@ pub fn column_at_cell<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) ->
             continue;
         }
         let chunk_start = end.0;
-        for grapheme in graphemes(chunk, end.1) {
+        for grapheme in graphemes(chunk, end.1, tab_width) {
             if grapheme.cell >= cell {
                 return (chunk_start + grapheme.column, grapheme.cell);
             }
@@ -144,10 +148,10 @@ mod tests {
 
     /// Ячейки начала графем и ячейка за текстом.
     fn cells(text: &str) -> Vec<usize> {
-        let graphemes: Vec<Grapheme> = graphemes(text, 0).collect();
+        let graphemes: Vec<Grapheme> = graphemes(text, 0, TAB_WIDTH).collect();
 
         (graphemes.iter().map(|grapheme| grapheme.cell))
-            .chain([advance(text, 0)])
+            .chain([advance(text, 0, TAB_WIDTH)])
             .collect()
     }
 
@@ -163,6 +167,20 @@ mod tests {
     }
 
     #[test]
+    fn tab_reaches_the_next_multiple_of_its_width() {
+        let cells = |tab_width| -> Vec<usize> {
+            let graphemes = graphemes("\ta\tb", 0, tab_width);
+
+            graphemes.map(|grapheme| grapheme.cell).collect()
+        };
+        assert_eq!(cells(2), [0, 2, 3, 4]);
+        assert_eq!(cells(4), [0, 4, 5, 8]);
+        assert_eq!(cells(8), [0, 8, 9, 16]);
+        assert_eq!(advance("漢\t", 0, 8), 8);
+        assert_eq!(column_at_cell(["\t\tx"].into_iter(), 9, 8), (2, 16));
+    }
+
+    #[test]
     fn emoji_sequences_are_one_sign_of_two_cells() {
         let family = "👨\u{200d}👩\u{200d}👧";
         let thumb = "👍\u{1f3fd}";
@@ -170,7 +188,7 @@ mod tests {
         let heart = "\u{2764}\u{fe0f}";
         for emoji in [family, thumb, flag, heart] {
             let text = format!("{emoji}x");
-            let graphemes: Vec<Grapheme> = graphemes(&text, 0).collect();
+            let graphemes: Vec<Grapheme> = graphemes(&text, 0, TAB_WIDTH).collect();
             assert_eq!(graphemes.len(), 2, "{emoji:?}");
             assert_eq!(
                 (graphemes[0].end, graphemes[1].column),
@@ -181,10 +199,16 @@ mod tests {
 
     #[test]
     fn seek_lands_on_the_sign_start_not_inside_it() {
-        assert_eq!(column_at_cell(["a漢b"].into_iter(), 2), (2, 3));
-        assert_eq!(column_at_cell(["a", "漢b"].into_iter(), 1), (1, 1));
-        assert_eq!(column_at_cell(["e\u{301}x"].into_iter(), 1), (2, 1));
-        assert_eq!(column_at_cell(["ab"].into_iter(), 9), (2, 2));
+        assert_eq!(column_at_cell(["a漢b"].into_iter(), 2, TAB_WIDTH), (2, 3));
+        assert_eq!(
+            column_at_cell(["a", "漢b"].into_iter(), 1, TAB_WIDTH),
+            (1, 1)
+        );
+        assert_eq!(
+            column_at_cell(["e\u{301}x"].into_iter(), 1, TAB_WIDTH),
+            (2, 1)
+        );
+        assert_eq!(column_at_cell(["ab"].into_iter(), 9, TAB_WIDTH), (2, 2));
     }
 
     #[test]
@@ -197,9 +221,9 @@ mod tests {
             "а\u{0}б",
             "№ «а»",
         ] {
-            let last = graphemes(text, 0).last().unwrap();
-            assert_eq!(advance(text, 0), last.end, "{text:?}");
-            let found = column_at_cell([text].into_iter(), usize::MAX);
+            let last = graphemes(text, 0, TAB_WIDTH).last().unwrap();
+            assert_eq!(advance(text, 0, TAB_WIDTH), last.end, "{text:?}");
+            let found = column_at_cell([text].into_iter(), usize::MAX, TAB_WIDTH);
             assert_eq!(found, (last.next(), last.end), "{text:?}");
         }
     }
@@ -209,7 +233,11 @@ mod tests {
         for letter in '\u{400}'..='\u{47f}' {
             let text = format!("{letter}x{letter}");
             assert_eq!(count_single_cells(&text), Some(3), "{letter:?}");
-            assert_eq!(graphemes(&text, 0).last().unwrap().end, 3, "{letter:?}");
+            assert_eq!(
+                graphemes(&text, 0, TAB_WIDTH).last().unwrap().end,
+                3,
+                "{letter:?}"
+            );
         }
         assert_eq!(count_single_cells("а\u{483}"), None);
     }

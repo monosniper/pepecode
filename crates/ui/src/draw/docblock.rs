@@ -318,7 +318,11 @@ pub(crate) fn indent_and_width(
         .buffer()
         .line(head, 0..editor.buffer().line_len(head));
     let indentation = &line[..line.len() - line.trim_start().len()];
-    let (_, cells) = column_at_cell([indentation].into_iter(), usize::MAX);
+    let (_, cells) = column_at_cell(
+        [indentation].into_iter(),
+        usize::MAX,
+        editor.indentation().tab_width,
+    );
     let indent = cells as f32 * cell;
     let block_width = (width as f32 - gutter).clamp(BLOCK_WIDTHS.0 * scale, BLOCK_WIDTHS.1 * scale);
     let text_width = block_width - indent - (LEFT + RIGHT) * scale;

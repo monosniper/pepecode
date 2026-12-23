@@ -84,6 +84,8 @@ pub enum Phrase<'a> {
     BadScope(&'a dyn Display),
     BadFontSize(&'a dyn Display),
     BadCodeSize(&'a dyn Display),
+    BadIndent(&'a dyn Display),
+    BadTabWidth(&'a dyn Display),
     BadGitlabHost(&'a dyn Display),
     NoSetting(&'a dyn Display),
     NoCheckSetting(&'a dyn Display),

@@ -585,7 +585,7 @@ fn encoding_is_hovered_under_the_pointer() {
 
 #[test]
 fn line_tells_about_the_shown_text() {
-    let source = "\tтаб\r\nшир漢字окий\r\n    три\r\n";
+    let source = "\tтаб\r\nшир漢字окий\r\n\tтри\r\n";
     in_both_orders(&[("a.rs", source), ("b.txt", "b\n")], |h| {
         assert!(status_texts(h).is_empty(), "ничего не показано");
         fs::create_dir_all(h.path("один/два")).unwrap();
@@ -596,13 +596,13 @@ fn line_tells_about_the_shown_text() {
         let shown_path = "один / два / a.rs";
         assert_eq!(
             status_texts(h),
-            [shown_path, "Rust", "UTF-8", "CRLF · Таб", "1:1"]
+            [shown_path, "Rust", "UTF-8", "CRLF · Таб 4", "1:1"]
         );
         h.key("Right");
         h.key("Right");
         assert_eq!(
             status_texts(h)[3..],
-            ["CRLF · Таб", "1:6"],
+            ["CRLF · Таб 4", "1:6"],
             "таб - до своей ячейки"
         );
         h.exec.send(TextsMsg::MoveCaret {
@@ -612,7 +612,7 @@ fn line_tells_about_the_shown_text() {
         });
         assert_eq!(
             status_texts(h)[3..],
-            ["CRLF · 4", "2:8"],
+            ["CRLF · Таб 4", "2:8"],
             "широкий знак - две"
         );
 

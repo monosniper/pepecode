@@ -1,8 +1,11 @@
 //! Открытый текст: его редактор, прокрутка, раскладка рядов и опубликованные виды.
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
-use pepe_core::{Buffer, Command, Editor, TextPosition};
+use pepe_core::{Buffer, Command, Editor, IndentationLayer, TextPosition};
 use pepe_lib::{keymap::Gesture, session::file_view_states::FileViewState};
 use pepe_ui::draw::code::caret_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -11,13 +14,14 @@ use super::{
     Texts,
     grid::RowLayout,
     journal::EditJournal,
+    msg::{FileIndentation, LoadedFile},
     view::{
         Caret, CaretView, Journal, JournalView, Row, Text, TextView, TextViewState, Viewport,
         ViewportView,
     },
 };
 use crate::{
-    config::view::{Languages, WrapSetting},
+    config::view::{IndentationSetting, Languages, WrapSetting},
     disk::{
         msg::{DiskMsg, Overwrite},
         view::PendingWrite,
@@ -42,6 +46,7 @@ pub(super) struct OpenText {
     /// Переносятся ли строки, если перенос переключали у этого текста.
     pub(super) wraps: Option<bool>,
     disk: Option<FileStamp>,
+    indentation: FileIndentation,
     journal: EditJournal,
     /// Первая ревизия текста. У текстов, открытых для этого файла раньше, все ревизии меньше.
     opened: u64,
@@ -88,7 +93,12 @@ pub(super) struct PendingSave {
 }
 
 impl OpenText {
-    pub(super) fn new(buffer: Buffer, disk: Option<FileStamp>, temporary: bool) -> Self {
+    pub(super) fn new(file: LoadedFile, temporary: bool) -> Self {
+        let LoadedFile {
+            buffer,
+            stamp,
+            indentation,
+        } = file;
         let opened = buffer.revision();
 
         OpenText {
@@ -97,7 +107,8 @@ impl OpenText {
             horizontal: Scroll::default(),
             pending_scroll: None,
             wraps: None,
-            disk,
+            disk: Some(stamp),
+            indentation,
             journal: EditJournal::new(opened),
             opened,
             loaded: opened,
@@ -244,6 +255,24 @@ impl OpenText {
     pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<FileStamp>, now: Instant) {
         self.apply_disk_state(Command::Reload(buffer), disk, now);
         self.loaded = self.editor.buffer().revision();
+    }
+
+    pub(super) fn set_editorconfig(&mut self, layer: IndentationLayer) {
+        self.indentation.editorconfig = layer;
+    }
+
+    /// Складывает отступ файла `path` из `.editorconfig`, настроек и угаданного по тексту.
+    pub(super) fn update_indentation(&mut self, path: &Path, views: &ViewReader, now: Instant) {
+        let FileIndentation {
+            editorconfig,
+            detected,
+        } = self.indentation;
+        let setting = views.read::<IndentationSetting>(&());
+        let setting = setting.map_or_else(IndentationLayer::default, |it| it.of_file(path));
+        let indentation = editorconfig.or(setting).or(detected).resolve();
+        if indentation != self.editor.indentation() {
+            self.run_keeping_scroll(Command::SetIndentation(indentation), now);
+        }
     }
 
     /// Переносятся ли строки: переключатель этого текста важнее настройки.
@@ -548,6 +577,7 @@ impl ComputeView<Text> for OpenText {
                 .and_then(|languages| languages.language_of(path)),
             supported: self.editor.buffer().is_supported(),
             line_break: self.editor.buffer().line_break(),
+            indentation: self.editor.indentation(),
             wraps: self.wraps,
             snapshot,
         }
@@ -588,7 +618,6 @@ impl ComputeView<Caret> for OpenText {
             carets: self.editor.carets().collect(),
             cell: self.editor.cell_column(self.editor.caret_position()),
             selected: self.editor.selected_len(),
-            indent: self.editor.indent_unit(),
         }
     }
 }

@@ -12,6 +12,7 @@ use std::{
 };
 
 use cosmic_text::FontSystem;
+use pepe_core::TAB_WIDTH;
 
 use super::{Face, FontDatabase, Scale};
 use crate::draw::{
@@ -75,8 +76,8 @@ impl Debug for Line {
     }
 }
 
-/// Как разложена строка: начертание, масштаб интерфейса и размер кода.
-type LineStyleKey = (Face, u32, u32);
+/// Как разложена строка: начертание, ширина таба, масштаб интерфейса и размер кода.
+type LineStyleKey = (Face, usize, u32, u32);
 
 /// Разложенные строки по тексту: каждая с номером кадра, которому она понадобилась последней.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
@@ -137,12 +138,26 @@ impl Fonts {
 
     /// Строка `text`, разложенная начертанием `face`.
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
+        self.lay_with_tabs((face, TAB_WIDTH), text, scale)
+    }
+
+    /// Строка кода `text`; таб тянется до ячейки, кратной `tab_width`.
+    pub fn lay_code(&self, text: &str, tab_width: usize, scale: Scale) -> Arc<Line> {
+        self.lay_with_tabs((Face::Code, tab_width), text, scale)
+    }
+
+    fn lay_with_tabs(
+        &self,
+        (face, tab_width): (Face, usize),
+        text: &str,
+        scale: Scale,
+    ) -> Arc<Line> {
         let Inner {
             system,
             lines_by_style,
             frame,
         } = &mut *self.inner.borrow_mut();
-        let style = (face, scale.ui.to_bits(), scale.code.to_bits());
+        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
         let lines = lines_by_style.entry(style).or_default();
         if let Some((line, used_at)) = lines.get_mut(text) {
             *used_at = *frame;
@@ -151,7 +166,7 @@ impl Fonts {
         }
         count_laid_line();
         let line = Arc::new(Line {
-            laid: shape_at(system, text, face, (scale.ui, scale.code)),
+            laid: shape_at(system, text, (face, tab_width), (scale.ui, scale.code)),
             text: text.into(),
         });
         lines.insert(text.into(), (Arc::clone(&line), *frame));
@@ -252,6 +267,22 @@ mod tests {
             &line,
             &fonts.lay(Face::Code, "строка", default_scale)
         ));
+    }
+
+    #[test]
+    fn tab_of_the_code_is_as_wide_as_asked() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        for text in ["a\tb", "я\tb"] {
+            for tab_width in [2, 4, 8] {
+                let line = fonts.lay_code(text, tab_width, Scale::DEFAULT);
+                let cells: Vec<f32> = (line.stops().iter())
+                    .map(|stop| (stop / cell).round())
+                    .collect();
+                let tab_end = tab_width as f32;
+                assert_eq!(cells, [0.0, 1.0, tab_end, tab_end + 1.0], "{text:?}");
+            }
+        }
     }
 
     #[test]

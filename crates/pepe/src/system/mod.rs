@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
+use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
 pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
@@ -141,6 +141,8 @@ pub trait System: Trash + Send + Sync {
     /// Текст файла и его отметка, снятая до чтения. Если задана кодировка `encoding` и байты в ней
     /// читаются, текст читается в ней. Нет файла - ошибка `NotFound`.
     fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)>;
+    /// Отступ, который задают файлу `path` файлы `.editorconfig` его каталога и каталогов выше.
+    fn editorconfig(&self, path: &Path) -> IndentationLayer;
     /// Создаёт файл с текстом `text`. Файл, который уже есть, не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл или создаёт его. Файл только для чтения пишет, только если `overwrite_read_only`.

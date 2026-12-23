@@ -8,6 +8,7 @@ use ropey::Rope;
 use crate::{
     buffer::{Buffer, Snapshot, TextPosition},
     encoding::FileEncoding,
+    indentation::Indentation,
 };
 
 mod carets;
@@ -78,6 +79,9 @@ pub enum Command {
     /// Переносит строки по ширине области в ячейках; ноль выключает перенос. Верх области просмотра
     /// остаётся на том же месте текста.
     Wrap(usize),
+    /// Задаёт отступ файла: шаг для новых отступов и ширину таба. Верх области просмотра остаётся
+    /// на том же месте текста.
+    SetIndentation(Indentation),
     /// Заменяет подсказки в тексте.
     Inlays(Vec<Inlay>),
     /// Двигает каждый курсор. При `select` выделение тянется за ним, иначе снимается.
@@ -113,8 +117,7 @@ pub enum Command {
     ReplaceElsewhere(Vec<(TextPosition, TextPosition, String)>),
     /// Вставляет вместо выделения перевод строки с отступом текущей строки.
     NewLine,
-    /// Вставляет вместо выделения шаг отступа файла: таб, если в отступе строки курсора есть таб,
-    /// иначе четыре пробела.
+    /// Вставляет вместо выделения шаг отступа файла.
     Indent,
     /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
     Delete(Motion),
@@ -236,6 +239,7 @@ pub struct Editor {
     /// Свёртки по порядку, без пересечений.
     folds: Vec<Fold>,
     wraps: wrap::LineWraps,
+    indentation: Indentation,
     /// Подсказки в тексте по порядку мест.
     inlays: Vec<Inlay>,
 }
@@ -279,6 +283,7 @@ impl Editor {
             is_typing: false,
             folds: Vec::new(),
             wraps: wrap::LineWraps::default(),
+            indentation: Indentation::default(),
             inlays: Vec::new(),
             buffer,
         }
@@ -302,6 +307,10 @@ impl Editor {
         self.other_carets.clear();
         self.folds.clear();
         self.top = self.top.min((self.buffer.line_count() - 1) as f64);
+    }
+
+    pub fn indentation(&self) -> Indentation {
+        self.indentation
     }
 
     /// Верх области просмотра в рядах экрана, возможно дробный.
@@ -430,6 +439,12 @@ impl Editor {
 
                 return changed;
             }
+            Command::SetIndentation(indentation) => {
+                let changed = self.set_indentation(indentation);
+                self.refresh_goal_columns();
+
+                return changed;
+            }
             Command::Reload(buffer) => {
                 self.reload(buffer);
                 self.rewrap();
@@ -517,10 +532,7 @@ impl Editor {
             Command::ReplaceElsewhere(edits) => self.replace_elsewhere(edits),
             Command::NewLine => self.for_each_caret(|editor, _| editor.new_line()),
             Command::Indent => self.for_each_caret(|editor, _| {
-                let (_, indent_unit) =
-                    editor.indent(editor.caret_position.line, editor.caret_position.column);
-
-                editor.edit(editor.selected(), indent_unit, false)
+                editor.edit(editor.selected(), editor.indentation.unit(), false)
             }),
             Command::Duplicate => self.for_each_caret(|editor, _| editor.duplicate()),
             Command::MoveLines { down } => self.move_lines(down),

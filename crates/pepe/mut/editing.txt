@@ -206,3 +206,87 @@
 # editing.11.38 после зависшего чтения вставок больше нет
 @ ../../lib/src/infra/clipboard.rs
 -            set_read_start(None);
+
+# editing.11.39 отступ из настроек важнее .editorconfig
+@ texts/open.rs
+-        let indentation = editorconfig.or(setting).or(detected).resolve();
++        let indentation = setting.or(editorconfig).or(detected).resolve();
+
+# editing.11.40 угаданный отступ важнее настроек
+@ texts/open.rs
+-        let indentation = editorconfig.or(setting).or(detected).resolve();
++        let indentation = editorconfig.or(detected).or(setting).resolve();
+
+# editing.11.41 отступ по содержимому не угадывается
+@ texts/files.rs
+-                    detected: IndentationLayer::detect(&buffer.snapshot()),
++                    detected: IndentationLayer::default(),
+
+# editing.11.42 настройка отступа языка не действует
+@ config/view.rs
+-        language_layer.unwrap_or_default().or(self.common)
++        self.common.or(language_layer.unwrap_or_default())
+
+# editing.11.43 записанный .editorconfig не читается заново
+@ texts/mod.rs
+-            }) if is_editorconfig(path) => self.read_editorconfig(cx),
++            }) if path.as_os_str().is_empty() => self.read_editorconfig(cx),
+
+# editing.11.44 .editorconfig, изменённый снаружи, не читается заново
+@ texts/mod.rs
+-                if *all || paths.iter().any(is_editorconfig) =>
++                if *all && paths.is_empty() =>
+
+# editing.11.45 переехавший файл остаётся с отступом прежнего каталога
+@ texts/files.rs
+         if has_moved {
+-            self.read_editorconfig(cx);
+
+# editing.11.46 сменившаяся настройка отступа открытых файлов не касается
+@ texts/mod.rs
+                     if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
+-                        open_text.update_indentation(&path, &views, now);
+                     }
+                 }
+             }
+             ViewId::PendingWrite(path) => self.save_again(path, cx),
+
+# editing.11.47 разрывы строк считаются по прежней ширине таба
+@ ../../core/src/editor/wrap.rs
+         change(self);
+-        self.rewrap_all();
+
+# editing.11.48 Enter после скобки отступает четырьмя пробелами
+@ ../../core/src/editor/typing.rs
+-        let (line_break, indent_unit) = (self.buffer.line_break, self.indentation.unit());
++        let (line_break, indent_unit) = (self.buffer.line_break, "    ");
+
+# editing.11.49 Tab вставляет четыре пробела
+@ ../../core/src/editor/mod.rs
+-                editor.edit(editor.selected(), editor.indentation.unit(), false)
++                editor.edit(editor.selected(), "    ", false)
+
+# editing.11.50 в смешанном файле берётся таб, а не преобладающий отступ
+@ ../../core/src/indentation.rs
+-            _ if tab_lines > space_lines => (Some(IndentStyle::Tabs), None),
++            _ if tab_lines > 0 => (Some(IndentStyle::Tabs), None),
+
+# editing.11.51 маска .editorconfig с каталогом сверяется с именем файла
+@ ../../lib/src/config/editorconfig.rs
+-        let (mask, name) = match alternative.contains('/') {
++        let (mask, name) = match alternative.contains("//") {
+
+# editing.11.52 раздел .editorconfig действует на все файлы
+@ ../../lib/src/config/editorconfig.rs
+-            is_section_matched = Some(matches(mask, name));
++            is_section_matched = Some(!mask.is_empty() && !name.is_empty());
+
+# editing.11.53 indent_size не задаёт ширину таба
+@ ../../lib/src/config/editorconfig.rs
+-            tab_width: tab_width.or(size),
++            tab_width,
+
+# editing.11.54 root = true поиск не останавливает
+@ ../../lib/src/config/editorconfig.rs
+-        if is_root {
++        if is_root && name.is_empty() {

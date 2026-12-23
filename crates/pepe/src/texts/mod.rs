@@ -24,6 +24,7 @@ use std::{
 
 use pepe_core::{Command, FileEncoding, TextPosition};
 use pepe_lib::{
+    config::editorconfig,
     editor::blink::{BLINK_INTERVAL, is_caret_visible, turn},
     viewers::kind::ContentKind,
 };
@@ -141,6 +142,11 @@ views_from_state! { Texts {
     hovered: HoveredCharState[id: ()] => { HoveredChar(id) }
 } }
 
+fn is_editorconfig(path: &PathBuf) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == editorconfig::FILE_NAME)
+}
+
 impl Component for Texts {
     const ID: ComponentId = ComponentId::Texts;
     const WATCHES: &'static [ViewTypeId] = &[
@@ -148,6 +154,7 @@ impl Component for Texts {
         ViewTypeId::Place,
         ViewTypeId::Style,
         ViewTypeId::WrapSetting,
+        ViewTypeId::IndentationSetting,
         ViewTypeId::PendingWrite,
         ViewTypeId::Caret,
         ViewTypeId::Viewport,
@@ -167,6 +174,7 @@ impl Component for Texts {
                 params,
             } => self.read(path, target, params, cx),
             TextsMsg::Loaded { path, answer } => self.loaded(path, answer, cx),
+            TextsMsg::EditorconfigRead(answer) => self.editorconfig_read(answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),
             TextsMsg::CloseDiscarding { paths } => self.close_discarding(&paths, cx),
             TextsMsg::Reload {
@@ -260,7 +268,7 @@ impl Component for Texts {
     }
 
     /// Если запись не удалась, просьба записать ещё раз отменяется. У переехавшего файла текст
-    /// остаётся тем же.
+    /// остаётся тем же. Когда сменился `.editorconfig`, отступы открытых файлов читаются заново.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Disk(DiskEvent::Written {
@@ -270,6 +278,15 @@ impl Component for Texts {
                 if let Some(open_text) = self.open_texts.get_mut(path, cx) {
                     open_text.pending_save = None;
                 }
+            }
+            Event::Disk(DiskEvent::Written {
+                path,
+                failure: None,
+            }) if is_editorconfig(path) => self.read_editorconfig(cx),
+            Event::Disk(DiskEvent::Changed { paths, all, .. })
+                if *all || paths.iter().any(is_editorconfig) =>
+            {
+                self.read_editorconfig(cx);
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new, cx),
             _ => {}
@@ -330,6 +347,15 @@ impl Component for Texts {
                     .collect();
                 for path in &paths {
                     self.update_layout(path, cx);
+                }
+            }
+            ViewId::IndentationSetting(()) => {
+                let views = cx.views();
+                for path in self.open_texts.ids() {
+                    let now = cx.now;
+                    if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
+                        open_text.update_indentation(&path, &views, now);
+                    }
                 }
             }
             ViewId::PendingWrite(path) => self.save_again(path, cx),

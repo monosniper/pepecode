@@ -210,3 +210,8 @@
 @ status/bar.rs
 -            .map_or(&**file, |root| relative(file, root));
 +            .map_or(&**file, |_| file);
+
+# status_bar.7.41 ширина таба в строке статуса - по умолчанию
+@ status/bar.rs
+-            IndentStyle::Tabs => format!("{} {tab_width}", t(UiText::Tab)),
++            IndentStyle::Tabs => format!("{} {}", t(UiText::Tab), tab_width.min(4)),

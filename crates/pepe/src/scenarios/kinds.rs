@@ -195,6 +195,9 @@ impl System for PanickingSystem {
     fn read(&self, _: &Path, _: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
         panic_always()
     }
+    fn editorconfig(&self, _: &Path) -> pepe_core::IndentationLayer {
+        panic_always()
+    }
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
         panic_always()
     }

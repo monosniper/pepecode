@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
+use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
@@ -154,6 +154,10 @@ impl System for RealSystem {
 
     fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
         store::read(path, encoding)
+    }
+
+    fn editorconfig(&self, path: &Path) -> IndentationLayer {
+        pepe_lib::config::editorconfig::indentation(path)
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {

@@ -15,31 +15,22 @@ impl Editor {
         !text.is_empty()
     }
 
-    /// Шаг отступа по строке курсора: на него отступает Enter.
-    pub fn indent_unit(&self) -> &'static str {
-        self.indent(self.caret_position.line, usize::MAX).1
-    }
-
-    /// Отступ строки `line` до символа `column` и шаг отступа файла: таб, если в этом отступе есть
-    /// таб, иначе четыре пробела.
-    pub(super) fn indent(&self, line: usize, column: usize) -> (String, &'static str) {
-        let indent: String = (self.buffer.content(line).chars())
+    /// Отступ строки `line` до символа `column`.
+    fn indent(&self, line: usize, column: usize) -> String {
+        (self.buffer.content(line).chars())
             .take(column)
             .take_while(|ch| matches!(ch, ' ' | '\t'))
-            .collect();
-        let indent_unit = if indent.contains('\t') { "\t" } else { "    " };
-
-        (indent, indent_unit)
+            .collect()
     }
 
     /// Вставляет вместо выделения перевод строки с отступом текущей. Между парными скобками
     /// раскрывает блок: курсор встаёт на новую строку на шаг правее, а закрывающая скобка - на
     /// следующую за ней. После открывающей скобки новая строка тоже на шаг правее.
     pub(super) fn new_line(&mut self) -> bool {
-        let line_break = self.buffer.line_break;
+        let (line_break, indent_unit) = (self.buffer.line_break, self.indentation.unit());
         if self.between_pair(false) {
             let line = self.caret_position.line;
-            let (indent, indent_unit) = self.indent(line, usize::MAX);
+            let indent = self.indent(line, usize::MAX);
             let text = format!("{line_break}{indent}{indent_unit}{line_break}{indent}");
             let range = self.selected();
             let changed = self.edit(
@@ -59,7 +50,7 @@ impl Editor {
         let start = self
             .selection()
             .map_or(self.caret_position, |(start, _)| start);
-        let (indent, indent_unit) = self.indent(start.line, start.column);
+        let indent = self.indent(start.line, start.column);
         let text_before: String = (self.buffer.content(start.line).chars())
             .take(start.column)
             .collect();
@@ -459,18 +450,7 @@ mod tests {
     use super::*;
     use crate::buffer::Buffer;
     use crate::buffer::tests::buffer;
-
-    #[test]
-    fn indent_unit_follows_the_cursor_line() {
-        let mut editor = Editor::new(buffer("indent-unit", "\tif\n    x\n"));
-        assert_eq!(editor.indent_unit(), "\t");
-        editor.apply(Command::Move {
-            motion: Motion::Lines(1),
-            select: false,
-        });
-        assert_eq!(editor.indent_unit(), "    ");
-        assert_eq!(editor.buffer().line_break(), "\n");
-    }
+    use crate::{IndentStyle, IndentationLayer};
 
     #[test]
     fn every_typed_letter_changes_the_revision() {
@@ -592,15 +572,55 @@ mod tests {
         assert_eq!(text(&editor), "первая\nвторая строка\nтретья");
     }
 
+    /// Редактор файла `text`, у которого шаг отступа `size` пробелов, а без него - таб.
+    fn indented_editor(name: &str, text: &str, size: Option<usize>) -> Editor {
+        let mut editor = Editor::new(buffer(name, text));
+        let layer = IndentationLayer {
+            style: Some(match size {
+                Some(_) => IndentStyle::Spaces,
+                None => IndentStyle::Tabs,
+            }),
+            size,
+            tab_width: None,
+        };
+        editor.apply(Command::SetIndentation(layer.resolve()));
+
+        editor
+    }
+
     #[test]
-    fn indent_steps_by_the_indent_of_the_line() {
-        let mut editor = Editor::new(buffer("indent", "\tа\n  б\n"));
-        place(&mut editor, 0, 1, false);
-        editor.apply(Command::Indent);
-        place(&mut editor, 1, 2, false);
-        editor.apply(Command::Indent);
-        assert_eq!(text(&editor), "\t\tа\n      б\n");
-        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 6 });
+    fn indent_steps_by_the_indentation_of_the_file() {
+        for (size, unit) in [(None, "\t"), (Some(2), "  "), (Some(4), "    ")] {
+            let mut editor = indented_editor("indent", "\tа\n  б\n", size);
+            place(&mut editor, 0, 1, false);
+            editor.apply(Command::Indent);
+            place(&mut editor, 1, 2, false);
+            editor.apply(Command::Indent);
+            assert_eq!(text(&editor), format!("\t{unit}а\n  {unit}б\n"));
+            let column = 2 + unit.len();
+            assert_eq!(editor.caret_position(), TextPosition { line: 1, column });
+        }
+    }
+
+    #[test]
+    fn new_line_after_a_bracket_steps_by_the_indentation_of_the_file() {
+        for (size, unit) in [(None, "\t"), (Some(2), "  "), (Some(4), "    ")] {
+            let mut editor = indented_editor("open", &format!("{unit}a {{\n"), size);
+            let column = unit.len() + 3;
+            place(&mut editor, 0, column, false);
+            editor.apply(Command::NewLine);
+            assert_eq!(text(&editor), format!("{unit}a {{\n{unit}{unit}\n"));
+
+            let mut editor = indented_editor("pair", &format!("{unit}a {{}}\n"), size);
+            place(&mut editor, 0, column, false);
+            editor.apply(Command::NewLine);
+            assert_eq!(
+                text(&editor),
+                format!("{unit}a {{\n{unit}{unit}\n{unit}}}\n")
+            );
+            let column = 2 * unit.len();
+            assert_eq!(editor.caret_position(), TextPosition { line: 1, column });
+        }
     }
 
     #[test]

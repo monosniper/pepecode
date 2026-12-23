@@ -113,6 +113,7 @@ macro_rules! view_types {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             WrapSetting: wrap_setting = crate::config::view::WrapSetting;
+            IndentationSetting: indentation_setting = crate::config::view::IndentationSetting;
             ChangedFoldersSetting: changed_folders_setting = crate::config::view::ChangedFoldersSetting;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
             CurrentSettings: current_settings = crate::config::view::CurrentSettings;

@@ -1,0 +1,168 @@
+//! Сценарии отступа файла: слои `.editorconfig`, настроек и угаданного по тексту, Enter, Tab, ширина
+//! таба на экране и отступ в строке статуса.
+
+use pepe_core::IndentStyle;
+
+use super::{
+    harness::{Harness, in_both_orders},
+    probes::ObserverProbeMsg,
+};
+use crate::{
+    config::msg::ConfigMsg,
+    texts::view::{Text, Viewport},
+};
+
+const TABS: &str = "fn a() {\n\tb();\n\tc();\n}\n";
+const TWO: &str = "fn a() {\n  b();\n  c();\n}\n";
+const FOUR: &str = "fn a() {\n    b();\n    c();\n}\n";
+const MIXED: &str = "fn a() {\n  b();\n  c();\n\td();\n}\nfn e() {\n  f();\n}\n";
+const FILES: &[(&str, &str)] = &[
+    ("tabs.rs", TABS),
+    ("two.rs", TWO),
+    ("four.rs", FOUR),
+    ("mixed.rs", MIXED),
+    ("a.ts", FOUR),
+    ("src/b.rs", FOUR),
+    (".editorconfig", "root = true\n"),
+];
+
+/// Стиль, шаг и ширина таба открытого файла.
+fn indentation(h: &Harness, name: &str) -> (IndentStyle, usize, usize) {
+    let indentation = h.see::<Text>(&h.path(name)).unwrap().indentation;
+
+    (indentation.style, indentation.size, indentation.tab_width)
+}
+
+/// Набирает в начале файла строку со скобкой, Enter и Tab и возвращает отступ новой строки.
+fn typed_indent(h: &mut Harness, name: &str) -> String {
+    h.key("Ctrl+Home");
+    h.type_in("x {");
+    h.key("Enter");
+    h.key("Tab");
+    h.key("y");
+    let text = h.text(name);
+    let line = text.lines().nth(1).unwrap();
+
+    line.split('y').next().unwrap().to_owned()
+}
+
+/// Применяет текст файла настроек.
+fn apply_settings(h: &mut Harness, text: &str) {
+    let (settings, problems) = pepe_lib::config::settings::parse(text);
+    assert_eq!(problems, Vec::<String>::new());
+    h.exec.send(ConfigMsg::Settings(Box::new(settings)));
+    h.settle();
+}
+
+fn write_editorconfig(h: &mut Harness, text: &str) {
+    std::fs::write(h.path(".editorconfig"), text).unwrap();
+    h.watched(&[".editorconfig"]);
+    h.settle();
+}
+
+fn status(h: &Harness) -> Vec<String> {
+    let area = crate::status::view::STATUS_AREA;
+
+    h.rows(&area).into_iter().map(|(_, text)| text).collect()
+}
+
+fn shows(h: &Harness, label: &str) -> bool {
+    status(h).iter().any(|text| text.ends_with(label))
+}
+
+#[test]
+fn enter_and_tab_step_as_the_file_is_already_indented() {
+    in_both_orders(FILES, |h| {
+        for (name, unit, label) in [
+            ("tabs.rs", "\t", "LF · Таб 4"),
+            ("two.rs", "  ", "LF · 2"),
+            ("four.rs", "    ", "LF · 4"),
+            ("mixed.rs", "  ", "LF · 2"),
+        ] {
+            h.open(name, false);
+            assert!(shows(h, label), "{name}: {:?}", status(h));
+            assert_eq!(typed_indent(h, name), unit.repeat(2), "{name}");
+        }
+    });
+}
+
+#[test]
+fn editorconfig_beats_the_settings_and_they_beat_the_text() {
+    in_both_orders(FILES, |h| {
+        for name in ["two.rs", "a.ts", "src/b.rs"] {
+            h.open(name, false);
+        }
+        assert_eq!(indentation(h, "two.rs"), (IndentStyle::Spaces, 2, 4));
+        apply_settings(
+            h,
+            "indent = 3\ntab_width = 6\nindent.typescript = tab\ntab_width.typescript = 2\n",
+        );
+        assert_eq!(indentation(h, "two.rs"), (IndentStyle::Spaces, 3, 6));
+        assert_eq!(indentation(h, "a.ts").0, IndentStyle::Tabs);
+        assert_eq!(indentation(h, "a.ts").2, 2);
+
+        write_editorconfig(
+            h,
+            "root = true\n[*]\nindent_style = space\nindent_size = 8\n[src/*.rs]\nindent_style = tab\n",
+        );
+        assert_eq!(indentation(h, "two.rs"), (IndentStyle::Spaces, 8, 8));
+        assert_eq!(indentation(h, "a.ts"), (IndentStyle::Spaces, 8, 8));
+        assert_eq!(indentation(h, "src/b.rs"), (IndentStyle::Tabs, 8, 8));
+        assert_eq!(typed_indent(h, "src/b.rs"), "\t\t");
+
+        write_editorconfig(h, "root = true\n");
+        assert_eq!(indentation(h, "two.rs"), (IndentStyle::Spaces, 3, 6));
+        apply_settings(h, "");
+        assert_eq!(indentation(h, "two.rs"), (IndentStyle::Spaces, 2, 4));
+    });
+}
+
+#[test]
+fn editorconfig_saved_in_the_editor_is_read_again() {
+    in_both_orders(FILES, |h| {
+        h.open("two.rs", false);
+        h.open(".editorconfig", false);
+        h.key("Ctrl+End");
+        h.type_in("[*.rs]");
+        h.key("Enter");
+        h.type_in("indent_size = 5");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(indentation(h, "two.rs"), (IndentStyle::Spaces, 5, 5));
+    });
+}
+
+#[test]
+fn moved_file_takes_the_indentation_of_its_new_folder() {
+    let rules = "root = true\n[src/*]\nindent_size = 6\n";
+    let files = &[
+        ("two.rs", TWO),
+        ("src/b.rs", FOUR),
+        (".editorconfig", rules),
+    ];
+    in_both_orders(files, |h| {
+        h.open("two.rs", false);
+        assert_eq!(indentation(h, "two.rs").1, 2);
+        let (old, new) = (h.path("two.rs"), h.path("src/two.rs"));
+        std::fs::rename(&old, &new).unwrap();
+        h.exec.send(ObserverProbeMsg::Moved { old, new });
+        h.settle();
+        assert_eq!(indentation(h, "src/two.rs").1, 6);
+    });
+}
+
+#[test]
+fn tab_is_drawn_as_wide_as_the_file_says() {
+    in_both_orders(FILES, |h| {
+        h.open("tabs.rs", false);
+        let tab_cells = |h: &Harness| {
+            let viewport = h.see::<Viewport>(&h.path("tabs.rs")).unwrap();
+
+            (viewport.rows[1].char_edge(1) / viewport.grid.cell).round()
+        };
+        assert_eq!(tab_cells(h), 4.0);
+        write_editorconfig(h, "root = true\n[*]\ntab_width = 8\n");
+        assert_eq!(tab_cells(h), 8.0);
+        assert!(shows(h, "LF · Таб 8"));
+    });
+}

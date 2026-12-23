@@ -511,6 +511,16 @@ impl Snapshot {
         line.to_string().trim_end_matches(['\n', '\r']).to_owned()
     }
 
+    /// Строки `range` по порядку без переводов строки; строк за концом текста нет. Подряд они
+    /// читаются намного быстрее, чем по одной.
+    pub fn lines(&self, range: Range<usize>) -> impl Iterator<Item = Cow<'_, str>> {
+        let line_count = self.text.len_lines();
+        let lines = self.text.lines_at(range.start.min(line_count));
+
+        (lines.take(range.end.saturating_sub(range.start)))
+            .map(|line| without_line_break(line).into())
+    }
+
     /// Границы слова у символа `column` строки `index`, как `Buffer::word_at`; `None`, если такой
     /// строки нет.
     pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {

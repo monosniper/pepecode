@@ -7,7 +7,7 @@ use ropey::RopeSlice;
 
 use super::{Editor, Inlay, inlays::inlays_on_line};
 use crate::buffer::TextPosition;
-use crate::cells::{self, TAB_WIDTH};
+use crate::{cells, indentation::Indentation};
 
 /// Отступ продолжения строки сверх отступа самой строки, в ячейках.
 const CONTINUATION_INDENT: usize = 2;
@@ -63,33 +63,39 @@ fn without_newline(line: RopeSlice) -> RopeSlice {
     line.slice(..len)
 }
 
-/// Отступ рядов продолжения строки `line` в ячейках при ширине `width`: на `CONTINUATION_INDENT`
-/// больше отступа самой строки, но не больше половины ширины.
-fn continuation_indent(line: RopeSlice, width: usize) -> usize {
+/// Отступ рядов продолжения строки `line` в ячейках при ширине `width` и ширине таба `tab_width`: на
+/// `CONTINUATION_INDENT` больше отступа самой строки, но не больше половины ширины.
+fn continuation_indent(line: RopeSlice, (width, tab_width): (usize, usize)) -> usize {
     let line_indent = (line.chars())
         .take_while(|&ch| matches!(ch, ' ' | '\t'))
         .fold(0, |cell, ch| {
-            cells::cell_after(ch.encode_utf8(&mut [0; 4]), cell)
+            cells::cell_after(ch.encode_utf8(&mut [0; 4]), cell, tab_width)
         });
 
     (line_indent + CONTINUATION_INDENT).min(width / 2)
 }
 
 /// Дописывает в `out` начала рядов продолжения строки `line` с подсказками `inlays` при ширине
-/// `width` ячеек. Ряд рвётся после последнего пробела, который в него поместился, а если пробела
-/// нет - на графеме, которая не поместилась. Пробел, не поместившийся в ряд, остаётся в его конце.
-fn push_breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>) {
-    let indent = || continuation_indent(line, width);
+/// `width` ячеек и ширине таба `tab_width`. Ряд рвётся после последнего пробела, который в него
+/// поместился, а если пробела нет - на графеме, которая не поместилась. Пробел, не поместившийся в
+/// ряд, остаётся в его конце.
+fn push_breaks(
+    line: RopeSlice,
+    (width, tab_width): (usize, usize),
+    inlays: &[Inlay],
+    out: &mut Vec<usize>,
+) {
+    let indent = || continuation_indent(line, (width, tab_width));
     if !inlays.is_empty() {
-        return cell_breaks(&Cow::from(line), (width, indent()), inlays, out);
+        return cell_breaks(&Cow::from(line), (width, indent(), tab_width), inlays, out);
     }
     let len = line.len_chars();
-    // Короткая строка в один ряд помещается заведомо. Графема не шире таба, а если в строке только
-    // ASCII без табов, каждый символ занимает одну ячейку. По графемам такую строку проходить не
-    // нужно.
+    // Короткая строка в один ряд помещается заведомо. Графема не шире `widest_grapheme`, а если в
+    // строке только ASCII без табов, каждый символ занимает одну ячейку. По графемам такую строку
+    // проходить не нужно.
     let has_only_single_cells =
         || !(line.chunks()).any(|chunk| chunk.contains('\t') || !chunk.is_ascii());
-    if len <= width && (len * TAB_WIDTH <= width || has_only_single_cells()) {
+    if len <= width && (len * widest_grapheme(tab_width) <= width || has_only_single_cells()) {
         return;
     }
     // В строке из ASCII без табов символ занимает ячейку, и ряд ищется по байтам.
@@ -101,15 +107,28 @@ fn push_breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<us
         let indent = (space_count + CONTINUATION_INDENT).min(width / 2);
         return plain_breaks(text.as_bytes(), |&byte| byte == b' ', (width, indent), out);
     }
-    cell_breaks(&Cow::from(line), (width, indent()), &[], out);
+    cell_breaks(
+        &Cow::from(line),
+        (width, indent(), tab_width),
+        &[],
+        out,
+    );
+}
+
+/// Сколько ячеек занимает самая широкая графема: таб или широкий символ.
+fn widest_grapheme(tab_width: usize) -> usize {
+    tab_width.max(2)
 }
 
 /// Сколько ячеек занимает текст `text` с символа `from` до конца вместе с подсказками `inlays`.
-fn measure(text: &str, start: usize, inlays: &[Inlay]) -> usize {
-    let graphemes = cells::graphemes(text, 0).filter(|grapheme| grapheme.column >= start);
+fn measure(text: &str, start: usize, inlays: &[Inlay], tab_width: usize) -> usize {
+    let graphemes =
+        cells::graphemes(text, 0, tab_width).filter(|grapheme| grapheme.column >= start);
 
     graphemes.fold(0, |cell, grapheme| {
-        cells::cell_after(grapheme.text, cell + inlay_cells(inlays, &grapheme))
+        let start_cell = cell + inlay_cells(inlays, &grapheme);
+
+        cells::cell_after(grapheme.text, start_cell, tab_width)
     })
 }
 
@@ -127,7 +146,7 @@ fn inlay_cells(inlays: &[Inlay], grapheme: &cells::Grapheme) -> usize {
 // после подсказки может разойтись с нарисованным на ячейку-другую.
 fn cell_breaks(
     text: &str,
-    (width, indent): (usize, usize),
+    (width, indent, tab_width): (usize, usize, usize),
     inlays: &[Inlay],
     out: &mut Vec<usize>,
 ) {
@@ -136,7 +155,7 @@ fn cell_breaks(
     // него таб. Стоит ли в конце ряда не поместившийся пробел. Начались ли в строке слова.
     let (mut last_space, mut has_tab_after_space, mut has_hanging_space, mut has_words) =
         (None, false, false, false);
-    for grapheme in cells::graphemes(text, 0) {
+    for grapheme in cells::graphemes(text, 0, tab_width) {
         let (column, grapheme_text) = (grapheme.column, grapheme.text);
         if has_hanging_space && !is_blank(grapheme_text) {
             out.push(column);
@@ -146,7 +165,7 @@ fn cell_breaks(
         let inlay_cells = inlay_cells(inlays, &grapheme);
         cell += inlay_cells;
         loop {
-            let end = cells::cell_after(grapheme_text, cell);
+            let end = cells::cell_after(grapheme_text, cell, tab_width);
             if end <= max_cells || column == start {
                 cell = end;
                 break;
@@ -161,7 +180,11 @@ fn cell_breaks(
             (start, max_cells) = (break_column, (width - indent).max(1));
             // Табы после разрыва считаются от начала нового ряда, поэтому он меряется заново.
             cell = match has_tab_after_space {
-                true => measure(&text[..grapheme.byte], break_column, inlays) + inlay_cells,
+                true => {
+                    let row_text = &text[..grapheme.byte];
+
+                    measure(row_text, break_column, inlays, tab_width) + inlay_cells
+                }
                 false => cell - break_cell,
             };
         }
@@ -219,7 +242,7 @@ impl Editor {
 
     /// Отступ рядов продолжения строки `line` в ячейках.
     pub fn continuation_indent(&self, line: usize) -> usize {
-        continuation_indent(self.buffer.content(line), self.wraps.width)
+        continuation_indent(self.buffer.content(line), self.row_cells())
     }
 
     /// Место текста вверху области просмотра: начало первого видимого ряда и доля ряда, на которую
@@ -260,13 +283,18 @@ impl Editor {
         cells::advance(
             &self.buffer.line(position.line, start..position.column),
             indent,
+            self.indentation.tab_width,
         )
     }
 
     /// Ячейка места `position` от начала строки, без подсказок: этот номер колонки показывают
     /// пользователю.
     pub fn cell_column(&self, position: TextPosition) -> usize {
-        cells::advance(&self.buffer.line(position.line, 0..position.column), 0)
+        cells::advance(
+            &self.buffer.line(position.line, 0..position.column),
+            0,
+            self.indentation.tab_width,
+        )
     }
 
     /// Место в ряду `row_index` строки `line` у ячейки `goal_column` от начала ряда на экране:
@@ -287,8 +315,8 @@ impl Editor {
         // комбинирующих символов курсор встанет левее неё.
         let search_end = end.min(start + goal_column.saturating_sub(indent) + 256);
         let text = self.buffer.line(line, start..search_end);
-        let fitting =
-            cells::graphemes(&text, indent).take_while(|grapheme| grapheme.end <= goal_column);
+        let fitting = cells::graphemes(&text, indent, self.indentation.tab_width)
+            .take_while(|grapheme| grapheme.end <= goal_column);
 
         fitting
             .last()
@@ -322,22 +350,44 @@ impl Editor {
         if width == self.wraps.width {
             return false;
         }
-        let (top_position, row_part) = self.top_position();
-        self.wraps.width = width;
-        self.rewrap_all();
+        self.relayout(|editor| editor.wraps.width = width);
         if width > 0 {
             self.left = 0.0;
         }
-        let top = self.row_at(top_position) as f64 + row_part;
-        self.top = top.min((self.rows() - 1) as f64);
 
         true
+    }
+
+    /// Задаёт отступ файла. От ширины таба зависят разрывы строк. Возвращает, сменился ли отступ.
+    pub(super) fn set_indentation(&mut self, indentation: Indentation) -> bool {
+        let old_indentation = self.indentation;
+        if old_indentation.tab_width != indentation.tab_width {
+            self.relayout(|editor| editor.indentation = indentation);
+        }
+        self.indentation = indentation;
+
+        old_indentation != indentation
+    }
+
+    /// Меняет то, от чего зависят разрывы, и считает их заново; верх области просмотра остаётся на
+    /// том же месте текста.
+    fn relayout(&mut self, change: impl FnOnce(&mut Self)) {
+        let (top_position, row_part) = self.top_position();
+        change(self);
+        self.rewrap_all();
+        let top = self.row_at(top_position) as f64 + row_part;
+        self.top = top.min((self.rows() - 1) as f64);
+    }
+
+    /// Ширина переноса и ширина таба в ячейках.
+    fn row_cells(&self) -> (usize, usize) {
+        (self.wraps.width, self.indentation.tab_width)
     }
 
     /// Считает разрывы всех строк заново. Текст читается кусками: строку, которая заведомо
     /// помещается, не нужно доставать из буфера по номеру.
     fn rewrap_all(&mut self) {
-        let width = self.wraps.width;
+        let (width, tab_width) = self.row_cells();
         self.wraps.revision = self.buffer.revision();
         self.wraps.breaks_by_line.clear();
         if width > 0 {
@@ -349,10 +399,11 @@ impl Editor {
             let (text, inlays) = (&self.buffer.text, &self.inlays);
             let mut finish_line = |line: usize, line_start: usize, len: usize, has_wide: bool| {
                 let line_inlays = inlays_on_line(inlays, line);
-                if len > width || (has_wide && len * TAB_WIDTH > width) || !line_inlays.is_empty() {
+                let may_be_wide = has_wide && len * widest_grapheme(tab_width) > width;
+                if len > width || may_be_wide || !line_inlays.is_empty() {
                     push_breaks(
                         without_newline(text.slice(line_start..line_start + len)),
-                        width,
+                        (width, tab_width),
                         line_inlays,
                         &mut starts,
                     );
@@ -391,6 +442,7 @@ impl Editor {
         let Some(changes) = self.buffer.changes_since(old_revision) else {
             return self.rewrap_all();
         };
+        let row_cells = self.row_cells();
         let lines = &mut self.wraps.breaks_by_line;
         // Первая и последняя задетая строка, в номерах после всех правок.
         let mut edited_lines: Option<(usize, usize)> = None;
@@ -430,7 +482,7 @@ impl Editor {
             let line_inlays = inlays_on_line(&self.inlays, index);
             push_breaks(
                 self.buffer.content(index),
-                self.wraps.width,
+                row_cells,
                 line_inlays,
                 &mut starts,
             );
@@ -447,7 +499,7 @@ impl Editor {
         if self.wraps.width == 0 || lines.is_empty() {
             return;
         }
-        let mut starts = Vec::new();
+        let (mut starts, row_cells) = (Vec::new(), self.row_cells());
         for &line in lines
             .iter()
             .filter(|&&line| line < self.buffer.line_count())
@@ -455,7 +507,7 @@ impl Editor {
             let line_inlays = inlays_on_line(&self.inlays, line);
             push_breaks(
                 self.buffer.content(line),
-                self.wraps.width,
+                row_cells,
                 line_inlays,
                 &mut starts,
             );
@@ -480,12 +532,12 @@ impl Editor {
 mod tests {
     use super::super::{Command, Motion};
     use super::*;
-    use crate::buffer::tests::buffer;
+    use crate::{TAB_WIDTH, buffer::tests::buffer};
 
     fn line_breaks(text: &str, width: usize) -> Vec<usize> {
         let rope = ropey::Rope::from_str(text);
         let mut out = Vec::new();
-        push_breaks(rope.slice(..), width, &[], &mut out);
+        push_breaks(rope.slice(..), (width, TAB_WIDTH), &[], &mut out);
 
         out
     }
@@ -505,6 +557,26 @@ mod tests {
         assert_eq!(line_breaks("\t\tab", 9), [3]);
         // Пробелы в конце строки нового ряда не дают.
         assert_eq!(line_breaks("abcde   ", 5), []);
+    }
+
+    #[test]
+    fn rows_are_broken_by_the_tab_width_of_the_file() {
+        let mut editor = Editor::new(buffer("tab-width", "\tab cd\nдва\n"));
+        editor.apply(Command::Wrap(10));
+        assert_eq!((editor.rows(), editor.breaks(0)), (3, &[][..]));
+        let end = TextPosition { line: 0, column: 3 };
+        assert_eq!(editor.cell_column(end), 6);
+        let indentation = Indentation {
+            tab_width: 8,
+            ..Indentation::default()
+        };
+        assert!(editor.apply(Command::SetIndentation(indentation)));
+        assert_eq!((editor.rows(), editor.breaks(0)), (4, &[4][..]));
+        assert_eq!(editor.cell_column(end), 10);
+        assert!(!editor.apply(Command::SetIndentation(indentation)));
+        // Правка считает разрывы строки по той же ширине таба.
+        editor.apply(Command::Type("\t".into()));
+        assert_eq!(editor.breaks(0), [2]);
     }
 
     #[test]
@@ -531,7 +603,10 @@ mod tests {
             }
             let width = 3 + (random >> 40) % 12;
             let rope = ropey::Rope::from_str(&text);
-            let row_width = (width, continuation_indent(rope.slice(..), width));
+            let row_width = (
+                width,
+                continuation_indent(rope.slice(..), (width, TAB_WIDTH)),
+            );
             let (mut quick_breaks, mut full_breaks) = (Vec::new(), Vec::new());
             plain_breaks(
                 text.as_bytes(),
@@ -539,7 +614,12 @@ mod tests {
                 row_width,
                 &mut quick_breaks,
             );
-            cell_breaks(&text, row_width, &[], &mut full_breaks);
+            cell_breaks(
+                &text,
+                (row_width.0, row_width.1, TAB_WIDTH),
+                &[],
+                &mut full_breaks,
+            );
             assert_eq!(quick_breaks, full_breaks, "{text:?} {width}");
         }
     }
@@ -547,8 +627,8 @@ mod tests {
     #[test]
     fn continuation_is_indented_by_the_line_and_a_little_more() {
         let rope = ropey::Rope::from_str("\t  x");
-        assert_eq!(continuation_indent(rope.slice(..), 40), 8);
-        assert_eq!(continuation_indent(rope.slice(..), 10), 5);
+        assert_eq!(continuation_indent(rope.slice(..), (40, TAB_WIDTH)), 8);
+        assert_eq!(continuation_indent(rope.slice(..), (10, TAB_WIDTH)), 5);
     }
 
     fn wrapped(text: &str, width: usize) -> Editor {

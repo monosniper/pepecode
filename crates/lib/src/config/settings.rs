@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pepe_core::{INDENT_SIZES, IndentStyle, IndentationLayer};
 use pepe_ui::draw::FONT_SIZE;
 
 use crate::keymap;
@@ -46,6 +47,9 @@ pub struct Settings {
     pub whole_project: bool,
     /// Строки вкладок переносятся по ширине панели, пока у вкладки перенос не переключили.
     pub wrap: bool,
+    /// Отступ файлов всех языков и поверх него - модулей языков, по номерам из `Language::MODULES`.
+    pub indentation: IndentationLayer,
+    pub language_indentation: [IndentationLayer; Language::MODULES.len()],
     /// Показывать в коде подсказки языкового сервера: имена параметров у аргументов.
     pub inlays: bool,
     /// Папки, внутри которых есть изменённые, добавленные или не отслеживаемые файлы, показываются
@@ -97,6 +101,8 @@ impl Default for Settings {
             checks: Vec::new(),
             whole_project: false,
             wrap: false,
+            indentation: IndentationLayer::default(),
+            language_indentation: Default::default(),
             inlays: true,
             changed_folders: true,
             keymap: keymap::Bindings::default(),
@@ -154,6 +160,8 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         let result = match key.split_once('.') {
             Some(("check", rest)) => check(&mut settings, rest, value),
             Some(("server" | "language", name)) => language(&mut settings, key, name, value),
+            Some((key @ ("indent" | "tab_width"), name)) => language_module(name)
+                .and_then(|module| indent(&mut settings.language_indentation[module], key, value)),
             Some(("key", id)) => keys(&mut settings, id, value),
             Some(("color", name)) => {
                 colors.push((number, name, value));
@@ -238,6 +246,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
         },
         "claude" => settings.claude = value.to_owned(),
         "wrap" => settings.wrap = switch(t(UiText::WrapLines), value)?,
+        "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
         "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
         "changed_folders" => {
             settings.changed_folders = switch(t(UiText::ChangedFolders), value)?;
@@ -257,6 +266,26 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
     }
 
     Ok(())
+}
+
+/// Применяет ключ отступа: `indent` - `auto`, `tab` или число пробелов, `tab_width` - ширина таба.
+fn indent(layer: &mut IndentationLayer, key: &str, value: &str) -> Result<(), String> {
+    let size = (value.parse().ok()).filter(|size| INDENT_SIZES.contains(size));
+    match (key, value, size) {
+        ("tab_width", _, Some(_)) => layer.tab_width = size,
+        ("tab_width", ..) => return Err(Phrase::BadTabWidth(&value).to_string()),
+        (_, "auto", _) => (layer.style, layer.size) = (None, None),
+        (_, "tab", _) => (layer.style, layer.size) = (Some(IndentStyle::Tabs), None),
+        (_, _, Some(_)) => (layer.style, layer.size) = (Some(IndentStyle::Spaces), size),
+        _ => return Err(Phrase::BadIndent(&value).to_string()),
+    }
+
+    Ok(())
+}
+
+/// Номер модуля языка с именем `name`.
+fn language_module(name: &str) -> Result<usize, String> {
+    crate::lsp::registry::module(name).ok_or(Phrase::UnknownModule(&name).to_string())
 }
 
 /// Применяет ключ проверки `check.<имя>[.<часть>]`; `subkey` - всё, что стоит после `check.`.
@@ -298,8 +327,7 @@ fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), Strin
 /// `language.<модуль>` включает или выключает модуль.
 fn language(settings: &mut Settings, key: &str, subkey: &str, value: &str) -> Result<(), String> {
     let (name, part) = subkey.split_once('.').unwrap_or((subkey, ""));
-    let module =
-        crate::lsp::registry::module(name).ok_or(Phrase::UnknownModule(&name).to_string())?;
+    let module = language_module(name)?;
     let server = &mut settings.servers[module];
     match (key.starts_with("server."), part) {
         (true, "") => server.command = value.to_owned(),
@@ -470,6 +498,34 @@ mod tests {
         assert_eq!(
             settings.theme.background,
             Theme::named("light").unwrap().background
+        );
+    }
+
+    #[test]
+    fn indentation_is_read_for_all_languages_and_for_one() {
+        let (settings, problems) = parse(
+            "indent = 2\ntab_width = 8\nindent.go = tab\ntab_width.go = 3\nindent.rust = auto\n\
+             indent = 0\ntab_width = x\nindent.cobol = 2\n",
+        );
+
+        let layer = |style, size, tab_width| IndentationLayer {
+            style,
+            size,
+            tab_width,
+        };
+        let spaces = Some(IndentStyle::Spaces);
+        assert_eq!(settings.indentation, layer(spaces, Some(2), Some(8)));
+        let of_language = |language: Language| settings.language_indentation[language.module()];
+        let go = layer(Some(IndentStyle::Tabs), None, Some(3));
+        assert_eq!(of_language(Language::Go), go);
+        assert_eq!(of_language(Language::Rust), IndentationLayer::default());
+        assert_eq!(
+            problems,
+            [
+                "настройки, строка 6: отступ \"0\" - не auto, tab или число от 1 до 16",
+                "настройки, строка 7: ширина таба \"x\" не число от 1 до 16",
+                "настройки, строка 8: нет модуля языка \"cobol\"",
+            ]
         );
     }
 

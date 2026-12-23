@@ -59,25 +59,25 @@ pub fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    use pepe_core::cells::column_at_cell;
+    use pepe_core::{TAB_WIDTH, cells::column_at_cell};
 
     #[test]
     fn seek_finds_the_character_at_a_cell() {
         let chars = || ["ab\tcd\t\te"].into_iter();
 
-        assert_eq!(column_at_cell(chars(), 0), (0, 0));
-        assert_eq!(column_at_cell(chars(), 2), (2, 2));
+        assert_eq!(column_at_cell(chars(), 0, TAB_WIDTH), (0, 0));
+        assert_eq!(column_at_cell(chars(), 2, TAB_WIDTH), (2, 2));
         // Ячейки 2-3 занимает таб, поэтому первый символ не левее ячейки 3 начинается в ячейке 4.
-        assert_eq!(column_at_cell(chars(), 3), (3, 4));
-        assert_eq!(column_at_cell(chars(), 8), (6, 8));
-        assert_eq!(column_at_cell(chars(), 12), (7, 12));
+        assert_eq!(column_at_cell(chars(), 3, TAB_WIDTH), (3, 4));
+        assert_eq!(column_at_cell(chars(), 8, TAB_WIDTH), (6, 8));
+        assert_eq!(column_at_cell(chars(), 12, TAB_WIDTH), (7, 12));
         // За концом строки - число символов и ячейка за последним.
-        assert_eq!(column_at_cell(chars(), 99), (8, 13));
+        assert_eq!(column_at_cell(chars(), 99, TAB_WIDTH), (8, 13));
         // Куски без табов проходятся целиком и останавливаются на искомой ячейке.
         let chunks = || ["abc", "d\te", "fgh"].into_iter();
-        assert_eq!(column_at_cell(chunks(), 2), (2, 2));
-        assert_eq!(column_at_cell(chunks(), 5), (5, 8));
-        assert_eq!(column_at_cell(chunks(), 9), (6, 9));
-        assert_eq!(column_at_cell(chunks(), 99), (9, 12));
+        assert_eq!(column_at_cell(chunks(), 2, TAB_WIDTH), (2, 2));
+        assert_eq!(column_at_cell(chunks(), 5, TAB_WIDTH), (5, 8));
+        assert_eq!(column_at_cell(chunks(), 9, TAB_WIDTH), (6, 9));
+        assert_eq!(column_at_cell(chunks(), 99, TAB_WIDTH), (9, 12));
     }
 }

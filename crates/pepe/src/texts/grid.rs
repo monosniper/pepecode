@@ -19,9 +19,9 @@ use crate::{
     widget::scrollbar,
 };
 
-/// Границы видимой части длинной строки округляются до ячейки, кратной этому числу. Поэтому табы
-/// считаются так же, как от начала строки, а при небольшой прокрутке вбок строка не раскладывается
-/// заново.
+/// Границы видимой части длинной строки округляются до ячейки, кратной этому числу и ширине таба.
+/// Поэтому табы считаются так же, как от начала строки, а при небольшой прокрутке вбок строка не
+/// раскладывается заново.
 const WINDOW_STEP: usize = 64;
 
 impl Grid {
@@ -170,7 +170,7 @@ impl<'a> RowLayout<'a> {
             false => self.visible_part(line),
         };
         let text = buffer.line(line, from..to);
-        let laid = self.fonts.lay(Face::Code, &text, self.style.scale);
+        let laid = (self.fonts).lay_code(&text, editor.indentation().tab_width, self.style.scale);
         let laid = match inlays_between(editor, line, from, to) {
             [] => laid,
             inlays => Arc::new(laid.spread(from, inlays, grid.cell)),
@@ -200,9 +200,9 @@ impl<'a> RowLayout<'a> {
         let Grid { cell, shift, .. } = self.grid;
         let start_cell = (shift / cell) as usize;
         let end_cell = ((shift + self.width as f32) / cell).ceil() as usize;
-        let (from, cells_before) =
-            seek_line(self.editor, line, start_cell / WINDOW_STEP * WINDOW_STEP);
-        let length = end_cell.next_multiple_of(WINDOW_STEP) - cells_before.min(end_cell);
+        let step = WINDOW_STEP.next_multiple_of(self.editor.indentation().tab_width);
+        let (from, cells_before) = seek_line(self.editor, line, start_cell / step * step);
+        let length = end_cell.next_multiple_of(step) - cells_before.min(end_cell);
 
         (from, cells_before, from + length)
     }

@@ -7,8 +7,8 @@
 
 # text_view.3a.02 кэш строк не различает масштаб
 @ ../../ui/src/draw/fonts.rs
--        let style = (face, scale.ui.to_bits(), scale.code.to_bits());
-+        let style = (face, 0, 0);
+-        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
++        let style = (face, tab_width, 0, 0);
 
 # text_view.3a.03 обрезка области не действует
 @ ../../ui/src/draw/placed.rs
@@ -93,9 +93,8 @@
 
 # text_view.3a.19 окно строки начинается не с табуляции
 @ texts/grid.rs
--        let (from, cells_before) =
--            seek_line(self.editor, line, start_cell / WINDOW_STEP * WINDOW_STEP);
-+        let (from, cells_before) = seek_line(self.editor, line, start_cell );
+-        let (from, cells_before) = seek_line(self.editor, line, start_cell / step * step);
++        let (from, cells_before) = seek_line(self.editor, line, start_cell);
 
 # text_view.3a.20 наведение берёт границу символов, а не символ
 @ texts/open.rs
@@ -181,3 +180,13 @@
 @ texts/mod.rs
 -            ViewId::ShownFiles(()) | ViewId::Window(()) => self.blink_start = Some(cx.now),
 +            ViewId::ShownFiles(()) | ViewId::Window(()) => {},
+
+# text_view.3a.35 таб в строке кода рисуется шириной по умолчанию
+@ ../../ui/src/draw/fonts.rs
+-        self.lay_with_tabs((Face::Code, tab_width), text, scale)
++        self.lay_with_tabs((Face::Code, tab_width.min(TAB_WIDTH)), text, scale)
+
+# text_view.3a.36 кэш строк не различает ширину таба
+@ ../../ui/src/draw/fonts.rs
+-        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
++        let style = (face, 0, scale.ui.to_bits(), scale.code.to_bits());
