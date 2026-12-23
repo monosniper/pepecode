@@ -389,6 +389,23 @@ fn interrupted_download_can_be_repeated() {
     assert_eq!(home.command_output(), format!("pepe {NEW} (0123abc)\n"));
 }
 
+/// Команда, которая ведёт не на программу версии из каталога версий, версии не называет.
+#[test]
+fn command_of_another_program_has_no_version() {
+    let home = Home::new("update-foreign-link");
+    let is_version = || home.installation.linked_version().is_some();
+    assert!(is_version());
+    let other_directory = home.dir.join(OLD);
+    for program in [
+        home.versions().join(OLD).join("other"),
+        other_directory.join("pepe"),
+        home.versions().join("latest/pepe"),
+    ] {
+        home.installation.point_link_at(&program).unwrap();
+        assert!(!is_version(), "{}", program.display());
+    }
+}
+
 #[test]
 fn source_build_shares_the_name_of_the_editor() {
     assert_eq!(Installation::of_running_program(), None);

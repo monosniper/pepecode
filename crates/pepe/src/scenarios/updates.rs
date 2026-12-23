@@ -564,6 +564,26 @@ fn same_version_found_again_leaves_the_card() {
     });
 }
 
+/// Своя проверка идёт раз в сутки: перемена других настроек её не приближает.
+#[test]
+fn other_settings_do_not_hurry_the_check() {
+    assert_eq!(CHECK_INTERVAL.as_secs(), 86_400);
+    assert_eq!(MIN_CHECK_INTERVAL.as_secs(), 3_600);
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.advance_and_wake(MIN_CHECK_INTERVAL * 2);
+        h.configure(|settings| settings.wrap = !settings.wrap);
+        h.settle();
+        h.advance_and_wake(Duration::from_secs(1));
+        h.settle();
+        assert_eq!(h.fetch_count(), 1);
+        h.advance_and_wake(CHECK_INTERVAL);
+        h.settle();
+        assert_eq!(h.fetch_count(), 2);
+    });
+}
+
 /// Нажатие на плашку клавиш у текста не отнимает, а кнопка под указателем видна по его значку.
 #[test]
 fn card_leaves_the_keys_to_the_text() {
@@ -853,6 +873,12 @@ fn long_page_is_scrolled() {
         h.wheel(Point { x: 500.0, y: 200.0 }, 1.0);
         let after_wheel = top(h);
         assert!(after_wheel > 0.0);
+        // Открытая снова, страница перечитывается и остаётся на месте.
+        h.updates(|updates| updates.latest = description(NEXT, &changes));
+        h.send(UpdatesMsg::Check);
+        h.press_card("Ещё 57");
+        assert_eq!(top(h), after_wheel);
+        h.press_cross();
         h.key("End");
         h.wait(1000);
         let end = top(h);
