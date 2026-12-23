@@ -63,6 +63,7 @@ def decompress_brotli(compressed, target):
         import brotli
         target.write_bytes(brotli.decompress(compressed.read_bytes()))
     except ImportError:
+        shutil.which("brotli") or sys.exit("нужен модуль brotli у python3 или программа brotli")
         subprocess.run(["brotli", "-d", "-f", "-o", str(target), str(compressed)], check=True)
 
 
