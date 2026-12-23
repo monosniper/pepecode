@@ -7,7 +7,10 @@ use std::{
 
 use pepe_lib::editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME};
 
-use super::harness::{Harness, in_both_orders};
+use super::{
+    harness::{Harness, in_both_orders},
+    probes::ObserverProbeMsg,
+};
 use crate::{
     exec::{ComponentId, Counts, ViewId, work::WorkQueue},
     texts::view::{Text, Viewport},
@@ -276,5 +279,18 @@ fn wake_reaches_only_those_whose_time_has_come() {
         assert!(h.exec.counts.deliveries.is_empty(), "{:?}", h.exec.counts);
         h.advance_and_wake(deadline - h.exec.now());
         assert!(!h.exec.counts.deliveries.is_empty());
+    });
+}
+
+/// Состояние тронуто, а опубликованное прежнее: кадр рисуется, только если тронули область.
+#[test]
+fn touch_without_news_draws_no_frame() {
+    in_both_orders(&[("a.rs", "x")], |h| {
+        h.open("a.rs", false);
+        let watch = ObserverProbeMsg::WatchTextPresence;
+        h.exec.send(watch(h.path("a.rs")));
+        let frame_count = h.exec.frame_count();
+        h.exec.send(watch(h.path("a.rs")));
+        assert_eq!(h.exec.frame_count(), frame_count);
     });
 }

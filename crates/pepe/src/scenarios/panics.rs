@@ -1460,13 +1460,14 @@ fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
 }
 
 /// После паники `Texts` вкладки и дальше стоят на своих местах, файл сеанса читается в прежней
-/// кодировке, а при смене проекта закрываются тексты прежнего.
+/// кодировке, а паника при смене проекта не мешает закрыть тексты прежнего.
 #[test]
 fn texts_keep_places_encodings_and_the_root_after_a_panic() {
     let files = &[("a.md", "# раз\n"), ("b.txt", "")];
     in_both_orders(files, |h| {
         std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
-        let encoding = FileEncoding::named("windows-1251").unwrap();
+        // По самим байтам догадались бы о другой кодировке.
+        let encoding = FileEncoding::named("KOI8-R").unwrap();
         std::fs::write(h.path("b.txt"), [0xef, 0xf0, 0xe8]).unwrap();
         h.exec.send(TextsMsg::RestoreTabs(SavedTabs {
             encodings: [(h.path("b.txt"), encoding)].into(),
@@ -1487,10 +1488,12 @@ fn texts_keep_places_encodings_and_the_root_after_a_panic() {
             h.advance_and_wake(PANIC_WINDOW);
         }
         h.open("b.txt", false);
-        assert_eq!(h.text("b.txt"), "при");
+        assert_eq!(h.text("b.txt"), "ОПХ");
         let root = h.path("другой");
         std::fs::create_dir_all(&root).unwrap();
+        h.panic_at(ComponentId::Texts, ComponentCall::Changed, 0);
         h.exec.set_project(root);
+        h.assert_panicked();
         h.settle();
         assert_eq!(h.tabs(), "!|");
     });
