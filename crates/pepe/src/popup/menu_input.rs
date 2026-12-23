@@ -1,6 +1,7 @@
 //! Ввод меню: клавиши, указатель и выбор строки.
 
 use super::*;
+use crate::exec::input::TextInput;
 
 impl Popup {
     /// Делает то, что меню просит после ввода.
@@ -62,7 +63,9 @@ impl Popup {
         };
         let outcome = match input {
             Input::Action(action, _) => menu.act(action, is_shift_held, now),
-            Input::Text(text) => menu.type_text(&text),
+            Input::Text(TextInput::Typed(text) | TextInput::Composed(text)) => {
+                menu.type_text(&text)
+            }
             Input::UnhandledKey { .. } => menu.unhandled_key(),
             Input::Close => menu::MenuOutcome::Close,
             Input::Wheel { delta, phase, .. } => {

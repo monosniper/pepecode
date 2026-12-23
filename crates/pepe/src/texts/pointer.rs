@@ -61,14 +61,13 @@ impl RowLayout<'_> {
     /// Края подписи свёрнутых строк `folded_label` в ряду `row`.
     pub(super) fn folded_label_edges(&self, row: &Row, folded_label: &str) -> HorizontalRange {
         let ui = self.style.scale.ui;
-        let char_edge = |column| {
-            self.grid.gutter + row.continuation_indent - self.grid.shift + row.char_edge(column)
-        };
         let indent = (row.laid.text().chars()).take_while(|character| character.is_whitespace());
+        let content = self.char_ranges(row, row.from + indent.count(), usize::MAX);
+        let left = (content.first()).map_or(self.text_left(row), |range| range.0);
 
         (
-            char_edge(row.from + indent.count()) - FOLD_BADGE_PAD * ui,
-            fold_badge_right(char_edge(usize::MAX), self.grid.cell, folded_label, ui),
+            left - FOLD_BADGE_PAD * ui,
+            fold_badge_right(self.text_right(row), self.grid.cell, folded_label, ui),
         )
     }
 

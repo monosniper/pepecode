@@ -1,9 +1,6 @@
-//! Подсказки в коде: раздвигают разложенную строку и сдвигают ячейки символов, которые стоят после
-//! них.
+//! Подсказки в коде: сдвигают ячейки символов, которые стоят после них.
 
 use pepe_core::{Editor, Inlay, TextPosition, cells::column_at_cell};
-
-use crate::draw::fonts::glyphs::LaidOutLine;
 
 /// Поле вокруг подписи подсказки на её фоне.
 pub const INLAY_PAD: f32 = 3.0;
@@ -16,30 +13,6 @@ pub fn inlays_between(editor: &Editor, index: usize, from: usize, to: usize) -> 
     let start = inlays.partition_point(|inlay| inlay.at.column < from);
 
     &inlays[start..start + inlays[start..].partition_point(|inlay| inlay.at.column < to)]
-}
-
-/// Раздвигает часть строки `line`, разложенную с символа `from` (её текст - `text`), под подсказки
-/// `inlays`: символ после подсказки и всё правее сдвигается на её ширину.
-pub(crate) fn shift_for_inlays(
-    line: &mut LaidOutLine,
-    text: &str,
-    from: usize,
-    inlays: &[Inlay],
-    cell: f32,
-) {
-    for inlay in inlays {
-        let column = inlay.at.column - from;
-        let inlay_width = inlay.cells() as f32 * cell;
-        let byte = (text.char_indices().nth(column)).map_or(text.len(), |(byte, _)| byte);
-        line.char_edges
-            .iter_mut()
-            .skip(column)
-            .for_each(|edge| *edge += inlay_width);
-        (line.glyphs.iter_mut())
-            .filter(|glyph| glyph.start >= byte)
-            .for_each(|glyph| glyph.x += inlay_width);
-        line.width += inlay_width;
-    }
 }
 
 /// Как `column_at_cell`, но в строке `index` редактора с её подсказками. Ячейки подсказки относятся

@@ -34,7 +34,7 @@ use crate::{
     config::{msg::ConfigMsg, view::Style},
     exec::{
         ComponentId, WindowOp,
-        input::{Button, Mods},
+        input::{Button, Mods, Preedit, TextInput},
         place_of,
         view::{AreaId, AreaKey, FileQuestion, Point, Rect, Window, WindowView},
         work::{RunnableWork, WorkQueue},
@@ -530,6 +530,11 @@ impl Player {
                     self.take_works();
                 }
             }
+            Step::Preedit(text, caret) => h.exec.compose(TextInput::Preedit(Preedit {
+                text: text.clone(),
+                caret: Some(*caret),
+            })),
+            Step::Compose(text) => h.exec.compose(TextInput::Composed(text.clone())),
             Step::Move(at) => _ = self.move_pointer(at),
             Step::Press { at, button, mods } => {
                 let at = self.move_pointer(at);

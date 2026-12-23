@@ -130,6 +130,9 @@ pub struct LineColors {
 #[derive(Clone, Debug, Default)]
 pub struct DrawList {
     items: Vec<Item>,
+    /// Место курсора, куда идёт набор: сколько примитивов было перед ним, левый край, верх, ширина
+    /// и высота в той области, где он стоит.
+    text_caret: Option<(usize, (f32, i32, f32, usize))>,
 }
 
 /// Строка текста в списке: место в координатах окна, без обрезки.
@@ -204,6 +207,29 @@ impl DrawList {
         });
     }
 
+    /// Отмечает место курсора, куда идёт набор: у него метод ввода показывает свои окна. Сам курсор
+    /// рисуют отдельно, и когда он мигает, место остаётся.
+    pub fn mark_text_caret(&mut self, edges: (f32, f32), top: i32, height: usize) {
+        self.text_caret = Some((self.items.len(), (edges.0, top, edges.1 - edges.0, height)));
+    }
+
+    /// Место курсора в координатах окна: левый край, верх, ширина и высота.
+    pub fn text_caret(&self) -> Option<(f32, i32, f32, usize)> {
+        let (item_count, (left, top, width, height)) = self.text_caret?;
+        let mut origins = vec![(0, 0)];
+        for item in &self.items[..item_count] {
+            let (x, y) = origins.last().copied().unwrap_or_default();
+            match item {
+                Item::BeginClip(area) => origins.push((x + area.left, y + area.top)),
+                Item::EndClip => _ = origins.pop(),
+                _ => {}
+            }
+        }
+        let (x, y) = origins.last().copied().unwrap_or_default();
+
+        Some((x as f32 + left, y as i32 + top, width, height))
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -230,5 +256,31 @@ impl DrawList {
         }
 
         texts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_caret_is_told_in_window_pixels() {
+        let part = |left, top| PixelRect {
+            left,
+            top,
+            width: 50,
+            height: 20,
+        };
+        let mut list = DrawList::default();
+        assert_eq!(list.text_caret(), None);
+        list.part(part(100, 200), |out| out.fill((0.0, 5.0), 0, 5, 0));
+        list.part(part(10, 30), |out| {
+            out.part(part(3, 4), |_| {});
+            out.part(part(5, 7), |out| {
+                out.mark_text_caret((2.5, 4.5), -1, 18);
+                out.fill((2.5, 4.5), -1, 18, 0);
+            });
+        });
+        assert_eq!(list.text_caret(), Some((17.5, 36, 2.0, 18)));
     }
 }

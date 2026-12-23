@@ -61,9 +61,10 @@ impl ComputeView<StatusInput> for ReviewLinkLine {
 
         StatusInputView {
             label: t(UiText::AskReview).into(),
-            text: self.field.text().to_owned(),
+            text: input.text.to_owned(),
             caret: input.caret,
             selection: input.selection,
+            preedit: input.preedit,
         }
     }
 }

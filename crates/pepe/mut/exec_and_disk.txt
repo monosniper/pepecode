@@ -22,7 +22,7 @@
 
 # exec_and_disk.1.04 наведение не перепроверяется после обработки события
 @ exec/mod.rs
-             self.run();
+             self.drop_lost_composition();
 -            self.hover();
 
 # exec_and_disk.1.05 Leave не доставляется

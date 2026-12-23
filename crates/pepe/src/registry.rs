@@ -125,6 +125,7 @@ macro_rules! view_types {
             IndentationSetting: indentation_setting = crate::config::view::IndentationSetting;
             ChangedFoldersSetting: changed_folders_setting = crate::config::view::ChangedFoldersSetting;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
+            InvisiblesSetting: invisibles_setting = crate::config::view::InvisiblesSetting;
             CurrentSettings: current_settings = crate::config::view::CurrentSettings;
             FilesPanelWidth: files_panel_width = crate::layout::view::FilesPanelWidth;
             WindowLayout: window_layout = crate::layout::view::WindowLayout;

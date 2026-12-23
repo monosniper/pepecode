@@ -98,6 +98,7 @@ impl<F: SearchInput> KeysPage<F> {
                     text: field.text.to_owned(),
                     caret: self.popup().is_none().then_some(field.caret).flatten(),
                     selection: field.selection,
+                    preedit: field.preedit,
                 }
             }
         };

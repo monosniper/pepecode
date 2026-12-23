@@ -52,6 +52,8 @@ pub struct Settings {
     pub language_indentation: [IndentationLayer; Language::MODULES.len()],
     /// Показывать в коде подсказки языкового сервера: имена параметров у аргументов.
     pub inlays: bool,
+    /// Отмечать в тексте невидимые символы: места нулевой ширины и управляющие направлением.
+    pub invisibles: bool,
     /// Папки, внутри которых есть изменённые, добавленные или не отслеживаемые файлы, показываются
     /// цветом изменённого файла.
     pub changed_folders: bool,
@@ -122,6 +124,7 @@ impl Default for Settings {
             indentation: IndentationLayer::default(),
             language_indentation: [IndentationLayer::default(); Language::MODULES.len()],
             inlays: true,
+            invisibles: true,
             changed_folders: true,
             keymap: keymap::Bindings::default(),
             check_updates: true,
@@ -281,6 +284,9 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
         "wrap" => settings.wrap = switch(t(UiText::WrapLines), value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
         "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
+        "invisible_characters" => {
+            settings.invisibles = switch(t(UiText::InvisibleCharacters), value)?;
+        }
         "changed_folders" => {
             settings.changed_folders = switch(t(UiText::ChangedFolders), value)?;
         }

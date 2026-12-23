@@ -3,12 +3,11 @@
 
 use std::sync::Arc;
 
-use pepe_core::{Editor, TextPosition};
+use pepe_core::{Editor, Inlay, TextPosition};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
     code::{
-        NOTE_MIN, digits, folded_lines_label, grapheme_start, gutter_width, inlays_between,
-        note_left, seek_line,
+        NOTE_MIN, digits, folded_lines_label, gutter_width, inlays_between, note_left, seek_line,
     },
     work_counts::{CountedLayout, count_layout},
 };
@@ -59,6 +58,8 @@ pub(super) struct RowLayout<'a> {
     pub(super) style: &'a UiStyle,
     pub(super) fonts: &'a Fonts,
     pub(super) width: usize,
+    /// Неподтверждённый текст IME: для него раздвинуто место перед главным курсором.
+    pub(super) preedit: Option<Arc<Line>>,
 }
 
 impl<'a> RowLayout<'a> {
@@ -67,6 +68,7 @@ impl<'a> RowLayout<'a> {
         (left, top): (f64, f64),
         (style, fonts): (&'a UiStyle, &'a Fonts),
         width: usize,
+        preedit: Option<&str>,
     ) -> Self {
         count_layout(CountedLayout::CodeRows);
 
@@ -77,12 +79,34 @@ impl<'a> RowLayout<'a> {
             style,
             fonts,
             width,
+            preedit: preedit.map(|text| fonts.lay(Face::Code, text, style.scale)),
         }
     }
 
     /// Место границы символа `column` ряда от левого края области.
     pub(super) fn char_edge(&self, row: &Row, column: usize) -> f32 {
         self.grid.gutter + row.continuation_indent - self.grid.shift + row.char_edge(column)
+    }
+
+    /// Места символов ряда от `from` до `to` от левого края области, слева направо.
+    pub(super) fn char_ranges(&self, row: &Row, from: usize, to: usize) -> Vec<(f32, f32)> {
+        let left = self.text_left(row);
+        let index = |column: usize| column.saturating_sub(row.from);
+        let ranges = row.laid.char_ranges(index(from), index(to));
+
+        (ranges.into_iter())
+            .map(|(start, end)| (left + start, left + end))
+            .collect()
+    }
+
+    /// Левый край разложенной части ряда от левого края области.
+    pub(super) fn text_left(&self, row: &Row) -> f32 {
+        self.grid.gutter + row.continuation_indent - self.grid.shift + row.first_char_x
+    }
+
+    /// Правый край текста ряда от левого края области.
+    pub(super) fn text_right(&self, row: &Row) -> f32 {
+        self.text_left(row) + row.laid.width()
     }
 
     /// Кончается ли в ряду его строка.
@@ -119,7 +143,7 @@ impl<'a> RowLayout<'a> {
         }
         let (style, grid) = (self.style, self.grid);
         let folded_label = folded_lines_label(self.editor, row.line);
-        let text_end = self.char_edge(row, usize::MAX);
+        let text_end = self.text_right(row);
         let left = note_left(text_end, grid.cell, folded_label.as_deref(), style.scale.ui);
         let available_width = scrollbar::left_edge(width, style.scale) as f32 - left;
         if available_width < NOTE_MIN * grid.cell {
@@ -173,16 +197,30 @@ impl<'a> RowLayout<'a> {
         let start = row_in_line.checked_sub(1).map_or(0, |index| breaks[index]);
         let end = breaks.get(row_in_line).copied();
         let end = end.unwrap_or_else(|| buffer.line_len(line));
-        let (from, from_cell, to) = match editor.wrap_width() > 0 {
-            true => (start, 0, end),
-            false => self.visible_part(line),
+        let direction = editor.line_direction(line);
+        // Порядок показа зависит от всей строки, поэтому с письмом справа налево она раскладывается
+        // целиком.
+        let (from, from_cell, to) = match (editor.wrap_width() > 0, direction) {
+            (true, _) => (start, 0, end),
+            (false, Some(_)) => (0, 0, end),
+            (false, None) => self.visible_part(line),
         };
         let text = buffer.line(line, from..to);
-        let laid = (self.fonts).lay_code(&text, editor.indentation().tab_width, self.style.scale);
-        let laid = match inlays_between(editor, line, from, to) {
-            [] => laid,
-            inlays => Arc::new(laid.spread(from, inlays, grid.cell)),
-        };
+        let tab_width = editor.indentation().tab_width;
+        let laid = (self.fonts).lay_code(&text, (tab_width, direction), self.style.scale);
+        let mut gaps: Vec<(usize, f32)> = (inlays_between(editor, line, from, to).iter())
+            .map(|inlay| (inlay.at.column - from, inlay.cells() as f32 * grid.cell))
+            .collect();
+        let caret = editor.caret_position();
+        let is_last = row_in_line == breaks.len();
+        if let Some(preedit) = &self.preedit
+            && caret.line == line
+            && (start..end + usize::from(is_last)).contains(&caret.column)
+            && caret.column >= from
+        {
+            gaps.push((caret.column - from, preedit.width()));
+        }
+        let laid = self.fonts.spread(&laid, &gaps);
         let top = (editor.row_of(line) + row_in_line) as i64 - first as i64;
 
         Row {
@@ -190,7 +228,7 @@ impl<'a> RowLayout<'a> {
             row_in_line,
             start,
             end,
-            last: row_in_line == breaks.len(),
+            last: is_last,
             top: (top * grid.line as i64 - hidden_height as i64) as i32,
             continuation_indent: match row_in_line {
                 0 => 0.0,
@@ -243,11 +281,28 @@ impl<'a> RowLayout<'a> {
         let inlays = inlays_between(self.editor, row.line, row.from, row.to);
 
         inlays.iter().find_map(|inlay| {
-            let right = *row.laid.stops().get(inlay.at.column - row.from)?;
-            let left = right - inlay.cells() as f32 * self.grid.cell;
+            let (left, width) = self.inlay_place(row, inlay);
 
-            (left..right).contains(&x).then_some(inlay.at.column)
+            (left..left + width).contains(&x).then_some(inlay.at.column)
         })
+    }
+
+    /// Левый край места подсказки `inlay` от начала разложенной части ряда и его ширина.
+    pub(super) fn inlay_place(&self, row: &Row, inlay: &Inlay) -> (f32, f32) {
+        let (column, width) = (
+            inlay.at.column - row.from,
+            inlay.cells() as f32 * self.grid.cell,
+        );
+        // Неподтверждённый текст IME стоит у самого курсора, между ним и подсказкой.
+        let preedit = (self.preedit.as_ref())
+            .filter(|_| self.editor.caret_position() == inlay.at)
+            .map_or(0.0, |line| line.width());
+        let left = row.laid.gap_left(column, width + preedit);
+
+        match row.laid.is_right_to_left_at(column) {
+            true => (left + preedit, width),
+            false => (left, width),
+        }
     }
 
     /// Ближайшая к точке граница между символами. На подсказке в коде это граница после неё. Если
@@ -258,14 +313,7 @@ impl<'a> RowLayout<'a> {
         if let Some(column) = self.inlay(&row, x) {
             return TextPosition { line, column };
         }
-        let stops = row.laid.stops();
-        let right = stops.partition_point(|&stop| stop < x);
-        let column = match (right.checked_sub(1), stops.get(right)) {
-            (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
-            (Some(left), None) => left,
-            _ => right,
-        };
-        let column = row.from + grapheme_start(stops, column);
+        let column = row.from + row.laid.caret_at(x);
         let column = match row.last {
             true => column,
             false => column.min(row.end.saturating_sub(1).max(row.start)),
@@ -278,7 +326,7 @@ impl<'a> RowLayout<'a> {
     /// граница, как у курсора.
     pub(super) fn char_for_word(&self, at: Point, rect: Rect) -> TextPosition {
         let (row, x) = self.row_at_point(at, rect);
-        let is_past_end = row.laid.stops().last().is_none_or(|&end| x >= end);
+        let is_past_end = x >= row.laid.width();
 
         match is_past_end || self.inlay(&row, x).is_some() {
             true => self.caret_position_at(at, rect),
@@ -289,14 +337,11 @@ impl<'a> RowLayout<'a> {
     /// Символ, в ячейку которого попала точка; за концом строки это её последний символ.
     pub(super) fn char_at(&self, at: Point, rect: Rect) -> TextPosition {
         let (row, x) = self.row_at_point(at, rect);
-        let stops = row.laid.stops();
-        let right = stops.partition_point(|&stop| stop <= x);
-        let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
         let last_column = self.editor.buffer().line_len(row.line).saturating_sub(1);
 
         TextPosition {
             line: row.line,
-            column: (row.from + grapheme_start(stops, column)).min(last_column),
+            column: (row.from + row.laid.char_at(x)).min(last_column),
         }
     }
 }

@@ -144,22 +144,30 @@ impl Painter<'_> {
         self.out.part(clip, |out| {
             let line_height = scale.line(face);
             if let Some((start, end)) = input.selection {
-                let edges = (
-                    text_left + char_edge(char_edges, start),
-                    text_left + char_edge(char_edges, end),
-                );
-                out.fill(edges, text_top, line_height, theme.selection);
+                for (left, right) in line.char_ranges(start, end) {
+                    let edges = (text_left + left, text_left + right);
+                    out.fill(edges, text_top, line_height, theme.selection);
+                }
             }
             out.text(&line, (text_left, text_top), theme.text);
-            if let Some(caret) = input.caret.filter(|_| state.focus) {
+            if let Some((start, end)) = input.preedit {
+                let thickness = scale.size(1.0);
+                let top = text_top + (line_height - thickness) as i32;
+                for (left, right) in line.char_ranges(start, end) {
+                    let edges = (text_left + left, text_left + right);
+                    out.fill(edges, top, thickness, theme.text);
+                }
+            }
+            // Скрытый методом ввода курсор места не теряет: у него показаны окна IME.
+            let caret = input.caret.or(input.preedit.map(|(start, _)| start));
+            if let Some(caret) = caret.filter(|_| state.focus) {
                 let caret_left = text_left + char_edge(char_edges, caret);
                 let thickness = (CARET * scale.ui).round().max(1.0);
-                out.fill(
-                    (caret_left, caret_left + thickness),
-                    text_top,
-                    line_height,
-                    theme.cursor,
-                );
+                let edges = (caret_left, caret_left + thickness);
+                out.mark_text_caret(edges, text_top, line_height);
+                if input.caret.is_some() {
+                    out.fill(edges, text_top, line_height, theme.cursor);
+                }
             }
         });
     }
@@ -179,6 +187,8 @@ pub struct InputView<'a> {
     pub text: &'a str,
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
+    /// Неподтверждённый текст IME внутри `text`: он подчёркнут.
+    pub preedit: Option<(usize, usize)>,
 }
 
 /// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем, на котором рисуется кольцо
@@ -208,4 +218,92 @@ pub(crate) fn char_edge(char_edges: &[f32], index: usize) -> f32 {
         .or(char_edges.last())
         .copied()
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Item};
+
+    /// Заливки поля с текстом: левый и правый край в символах от начала текста, высота и цвет.
+    fn fills(input: InputView, focus: bool) -> (Vec<(f32, f32, usize, u32)>, DrawList) {
+        let (fonts, style) = (Fonts::new(), &DEFAULT_STYLE);
+        let mut list = DrawList::default();
+        let layout = FieldLayout {
+            rect: Rect {
+                left: 10.0,
+                top: 0,
+                width: 220.0,
+                height: 28,
+            },
+            text: (20.0, 200.0),
+            face: Face::Mono,
+            frame: None,
+        };
+        let state = FieldState {
+            focus,
+            ..FieldState::default()
+        };
+        let out = &mut list;
+        Painter {
+            out,
+            style,
+            fonts: &fonts,
+        }
+        .field(layout, input, state);
+        let cell = fonts.width(Face::Mono, "0", style.scale);
+        let fills = (list.items().iter()).filter_map(|item| match item {
+            Item::Fill {
+                edges,
+                height,
+                color,
+                ..
+            } => Some((
+                (edges.0 / cell).round(),
+                (edges.1 / cell).round(),
+                *height,
+                *color,
+            )),
+            _ => None,
+        });
+
+        (fills.collect(), list)
+    }
+
+    #[test]
+    fn unconfirmed_text_is_underlined_and_keeps_the_place_of_a_hidden_caret() {
+        let theme = &DEFAULT_STYLE.theme;
+        let line_height = DEFAULT_STYLE.scale.line(Face::Mono);
+        let composing = |caret| InputView {
+            text: "abниcd",
+            caret,
+            selection: None,
+            preedit: Some((2, 4)),
+        };
+        let (shown, list) = fills(composing(Some(4)), true);
+        assert_eq!(shown[0], (2.0, 4.0, 1, theme.text), "черта под набираемым");
+        assert_eq!((shown[1].0, shown[1].2), (4.0, line_height));
+        assert_eq!((shown.len(), shown[1].3), (2, theme.cursor));
+        let caret_left = list.text_caret().unwrap().0;
+        let (shown, list) = fills(composing(None), true);
+        assert_eq!(shown.len(), 1, "курсор скрыт");
+        assert!(list.text_caret().unwrap().0 < caret_left);
+        let (_, list) = fills(composing(Some(4)), false);
+        assert_eq!(list.text_caret(), None, "без фокуса не набирают");
+    }
+
+    #[test]
+    fn selection_of_right_to_left_text_covers_its_letters() {
+        let input = InputView {
+            text: "ab שלום",
+            caret: Some(5),
+            selection: Some((1, 5)),
+            preedit: None,
+        };
+        let (shown, _) = fills(input, true);
+        let selection = DEFAULT_STYLE.theme.selection;
+        let selected = shown.iter().filter(|fill| fill.3 == selection);
+        let edges: Vec<(f32, f32)> = selected.map(|fill| (fill.0, fill.1)).collect();
+        assert_eq!(edges, [(1.0, 3.0), (5.0, 7.0)]);
+    }
 }

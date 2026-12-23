@@ -19,13 +19,13 @@ use pepe_lib::{
 };
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
-    event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
+    event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     keyboard::ModifiersState,
 };
 
 use super::{
     Language, RealSystem, System, WakeFn,
-    window_loop::{MIN_WAKE_INTERVAL, WindowLoop, WindowRequests},
+    window_loop::{ImeRequest, MIN_WAKE_INTERVAL, WindowLoop, WindowRequests},
 };
 use crate::{
     config::msg::ConfigMsg,
@@ -1077,4 +1077,53 @@ fn chat_process_writes_its_transcript() {
     let file = fs::read_to_string(&transcript).unwrap();
     assert_eq!(Some(file), transcript_text(&project.window_loop.exec));
     let _ = fs::remove_dir_all(pepe_lib::chat::transcripts_dir().unwrap());
+}
+
+/// Метод ввода включён, пока набирать есть куда, знает место курсора, а прерванный набор
+/// начинается заново.
+#[test]
+fn input_method_follows_the_caret_and_types_into_the_text() {
+    let h = Harness::new(&[("a.txt", "abc\n")], false);
+    let mut project = fake_system_project(&h, "a.txt");
+    project.event(WindowEvent::Focused(true));
+    let path = h.path("a.txt");
+    let requests = |project: &mut LoopFixture| project.window_loop.prepare_sleep().ime;
+    let caret = |project: &LoopFixture| project.window_loop.exec.text_caret().unwrap();
+    let first = caret(&project);
+    assert_eq!(
+        requests(&mut project),
+        [ImeRequest::Allow(true), ImeRequest::Caret(first)]
+    );
+    assert_eq!(requests(&mut project), [], "ничего не сменилось");
+    // Место в неподтверждённом тексте - в байтах.
+    project.event(WindowEvent::Ime(Ime::Preedit("你好".into(), Some((3, 3)))));
+    let composing = caret(&project);
+    assert!(composing.x > first.x);
+    assert_eq!(requests(&mut project), [ImeRequest::Caret(composing)]);
+    project.event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
+    project.event(WindowEvent::Ime(Ime::Commit("你好".into())));
+    let exec = &project.window_loop.exec;
+    assert_eq!(text_of(exec, &path).as_deref(), Some("你好abc\n"));
+    let confirmed = caret(&project);
+    assert_eq!(requests(&mut project), [ImeRequest::Caret(confirmed)]);
+    // Скрытый курсор метод ввода оставляет там, где он был.
+    project.event(WindowEvent::Ime(Ime::Preedit("ni".into(), None)));
+    assert_eq!(requests(&mut project), []);
+    project.event(pointer_moved(600.0, 300.0));
+    project.event(button_pressed(MouseButton::Left));
+    let moved = caret(&project);
+    assert_eq!(
+        requests(&mut project),
+        [
+            ImeRequest::Allow(false),
+            ImeRequest::Allow(true),
+            ImeRequest::Caret(moved)
+        ]
+    );
+    // Метод ввода выключился сам: неподтверждённого больше нет.
+    project.event(WindowEvent::Ime(Ime::Preedit("ni".into(), Some((0, 2)))));
+    let with_preedit = project.window_loop.exec.frame_count();
+    project.event(WindowEvent::Ime(Ime::Disabled));
+    assert!(project.window_loop.exec.frame_count() > with_preedit);
+    assert_eq!(caret(&project), moved);
 }

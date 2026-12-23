@@ -78,14 +78,14 @@ Shift+Esc | настройки: None
 Ctrl+Shift+Esc | настройки: None
 Alt+Shift+Esc | настройки: None
 Ctrl+Alt+Shift+Esc | настройки: None
-End | настройки: Some((0, 11))
-Ctrl+End | настройки: Some((0, 11))
-Alt+End | настройки: Some((0, 11))
-Ctrl+Alt+End | настройки: Some((0, 11))
-Shift+End | настройки: Some((0, 11))
-Ctrl+Shift+End | настройки: Some((0, 11))
-Alt+Shift+End | настройки: Some((0, 11))
-Ctrl+Alt+Shift+End | настройки: Some((0, 11))
+End | настройки: Some((0, 12))
+Ctrl+End | настройки: Some((0, 12))
+Alt+End | настройки: Some((0, 12))
+Ctrl+Alt+End | настройки: Some((0, 12))
+Shift+End | настройки: Some((0, 12))
+Ctrl+Shift+End | настройки: Some((0, 12))
+Alt+Shift+End | настройки: Some((0, 12))
+Ctrl+Alt+Shift+End | настройки: Some((0, 12))
 PageDown | настройки: Some((0, 10))
 Ctrl+PageDown | настройки: Some((0, 10))
 Alt+PageDown | настройки: Some((0, 10))

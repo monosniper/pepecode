@@ -19,7 +19,7 @@ use crate::{
     system::ServerEvent,
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::{Caret, Text, Viewport},
+        view::{Caret, Row, Text, Viewport},
     },
 };
 
@@ -441,6 +441,136 @@ fn single_signature_leaves_the_arrows_to_the_text() {
 }
 
 /// Ответ о прежнем тексте не показывается: подсказки остаются там, куда их сдвинули правки.
+/// Подсказка раздвигает строку перед своим символом и в продолжении перенесённой строки, и при
+/// сдвиге вбок.
+#[test]
+fn inlay_opens_its_place_in_wrapped_and_shifted_lines() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.type_in(&"z".repeat(190));
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 190, "17 байт".into())]);
+        for _ in ["без переноса", "с переносом"] {
+            let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+            let is_here = |row: &&Row| row.line == 0 && (row.from + 1..row.to).contains(&190);
+            let row = viewport.rows.iter().find(is_here).unwrap();
+            assert!(row.from > 0, "строка сдвинута или перенесена");
+            let gap = row.char_edge(190) - row.char_edge(189);
+            let inlay_cells = h.see::<InlayHints>(&h.path("a.rs")).unwrap().list[0].cells();
+            // Место подсказки и символ перед ней.
+            let cells = (gap / viewport.grid.cell).round();
+            assert_eq!(cells, (inlay_cells + 1) as f32);
+            assert_eq!(
+                (row.char_edge(191) - row.char_edge(190)).round(),
+                viewport.grid.cell.round()
+            );
+            let area = h.text_area("a.rs");
+            let place = crate::exec::place_of(&h.exec, &area).unwrap();
+            let rows = h.rows(&area);
+            let (label, _) = rows.iter().find(|(_, text)| text == "17 байт").unwrap();
+            let end = viewport.find((0, 190)).unwrap().x;
+            let start = end - f64::from(viewport.grid.cell) * inlay_cells as f64;
+            let label_left = label.x - place.x;
+            assert!(start <= label_left && label_left + label.width <= end);
+            h.key("Alt+Z");
+        }
+    });
+}
+
+/// Надпись подсказки стоит посередине своего места, а щелчок по нему ставит курсор за подсказку.
+#[test]
+fn inlay_is_drawn_and_pressed_in_its_own_place() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.type_in("zz");
+        let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+        let cell = f64::from(viewport.grid.cell);
+        let after = viewport.find((0, 2)).unwrap().x;
+        let before = viewport.find((0, 1)).unwrap().x + cell;
+        let area = h.text_area("a.rs");
+        let place = crate::exec::place_of(&h.exec, &area).unwrap();
+        let rows = h.rows(&area);
+        let (label, _) = rows.iter().find(|(_, text)| text == "17 байт").unwrap();
+        let middle = label.x - place.x + label.width / 2.0;
+        assert!((middle - (before + after) / 2.0).abs() <= 1.0);
+        let y = place.y + viewport.grid.line as f64 / 2.0;
+        for (x, column) in [
+            (before - 0.9 * cell, 1),
+            (before + 1.0, 2),
+            (middle, 2),
+            (after - 1.0, 2),
+            (after + 0.9 * cell, 3),
+        ] {
+            let point = Point { x: place.x + x, y };
+            // Щелчки подряд выделили бы слово.
+            h.wait(1000);
+            h.click_at(point, Button::Left);
+            let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
+            assert_eq!(caret.column, column, "{x}");
+        }
+    });
+}
+
+/// Набор через метод ввода у подсказки: неподтверждённый текст стоит между ней и символом.
+#[test]
+fn composed_text_stands_after_the_inlay() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "17 байт".into())]);
+        let place = |h: &Harness, text: &str| {
+            let rows = h.rows(&h.text_area("a.rs"));
+            let (rect, _) = rows.into_iter().find(|(_, shown)| shown == text).unwrap();
+
+            (rect.x, rect.x + rect.width)
+        };
+        let old_inlay = place(h, "17 байт");
+        h.key("Ctrl+Home");
+        h.compose("ni", 2);
+        let (inlay, preedit) = (place(h, "17 байт"), place(h, "ni"));
+        assert_eq!(inlay, old_inlay, "подсказка не сдвинулась");
+        assert!(preedit.0 >= inlay.1);
+        let caret = h.exec.text_caret().unwrap();
+        assert!((caret.x - preedit.1).abs() < 1.0, "{caret:?} {preedit:?}");
+    });
+}
+
+/// Справа налево порядок тот же: подсказка, набираемое, буква - но читается он справа.
+#[test]
+fn composed_text_follows_the_inlay_of_a_right_to_left_line() {
+    in_both_orders(&[("a.rs", "אבג\n"), ("b.rs", "b\n")], |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        let place = |h: &Harness, shown: &str| {
+            let rows = h.rows(&h.text_area("a.rs"));
+            let (rect, _) = rows
+                .into_iter()
+                .find(|(_, text)| text.contains(shown))
+                .unwrap();
+
+            (rect.x, rect.x + rect.width)
+        };
+        let old_inlay = place(h, "байт");
+        h.compose("ni", 2);
+        let (inlay, preedit) = (place(h, "байт"), place(h, "ni"));
+        let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
+        let area = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
+        let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+        let first_letter = area.x + viewport.find((0, 0)).unwrap().x;
+        assert!(
+            (preedit.0 - first_letter).abs() < 1.0,
+            "{preedit:?} {first_letter}"
+        );
+        assert!(preedit.1 <= inlay.0);
+        assert!((inlay.0 - old_inlay.0 - 2.0 * cell).abs() < 1.0);
+    });
+}
+
 #[test]
 fn inlays_of_the_former_text_are_not_shown() {
     in_both_orders(FILES, |h| {

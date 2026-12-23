@@ -124,6 +124,15 @@ impl ViewType for ChangedFoldersSetting {
     type Value = bool;
 }
 
+/// Отмечать ли в тексте невидимые символы.
+pub struct InvisiblesSetting;
+
+impl ViewType for InvisiblesSetting {
+    type Publisher = SinglePublisher<super::Config>;
+    type Id = ();
+    type Value = bool;
+}
+
 pub struct InlaySetting;
 
 impl ViewType for InlaySetting {

@@ -3,8 +3,10 @@
 //! ячейки, нулевой ширины (комбинирующий символ без основы) - ноль, таб тянется до ячейки, кратной
 //! ширине таба, остальное - одна ячейка.
 
+use std::borrow::Cow;
+
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Ширина таба в ячейках там, где её не задаёт файл: в подписях, подсказках и по умолчанию.
 pub const TAB_WIDTH: usize = 4;
@@ -25,6 +27,20 @@ impl Grapheme<'_> {
     /// Номер символа сразу за графемой.
     pub fn next(&self) -> usize {
         self.column + self.text.chars().count()
+    }
+
+    /// Номера невидимых символов графемы. После знака не из ASCII соединитель, выбор вида и метки
+    /// флага - часть самого знака: в эмодзи и слогах хинди они не скрыты.
+    pub fn invisible_columns(&self) -> impl Iterator<Item = usize> {
+        let is_sign = self
+            .text
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_ascii() && !is_invisible(ch));
+
+        (self.text.chars().enumerate())
+            .filter(move |&(_, ch)| !is_sign && is_invisible(ch))
+            .map(|(index, _)| self.column + index)
     }
 }
 
@@ -65,6 +81,52 @@ pub fn graphemes(text: &str, cell: usize, tab_width: usize) -> impl Iterator<Ite
     )
 }
 
+/// Символ, которого не видно, хотя в тексте он есть: место нулевой ширины или управляющий
+/// направлением. Соединители U+200C и U+200D сюда входят, но в эмодзи и слогах они на своём месте,
+/// см. `Grapheme::invisible_columns`.
+pub fn is_invisible(ch: char) -> bool {
+    matches!(ch,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Кончаются ли символы текста раньше U+0580: это латиница, кириллица, греческий. Ни письма справа
+/// налево, ни почти всех невидимых символов в нём нет. Спрашивается о каждой видимой строке на
+/// каждый кадр, поэтому сверяются байты: компилятор обрабатывает их по многу сразу.
+pub(crate) fn is_simple_script(text: &str) -> bool {
+    const FIRST_LEAD_BYTE: u8 = 0xd6;
+
+    (text.as_bytes().chunks(BLOCK_SIZE)).all(|block| {
+        block.iter().fold(true, |is_simple, &byte| {
+            is_simple & (byte < FIRST_LEAD_BYTE)
+        })
+    })
+}
+
+/// Есть ли в тексте невидимые символы, хотя бы и на своём месте в эмодзи и слогах.
+pub fn has_invisible(text: &str) -> bool {
+    match is_simple_script(text) {
+        // Здесь их два: мягкий перенос и соединитель графем.
+        true => !text.is_ascii() && (text.contains('\u{ad}') || text.contains('\u{34f}')),
+        false => text.chars().any(is_invisible),
+    }
+}
+
+/// Показывается ли графема цветным рисунком: эмодзи, флаг или знак, которому это велит U+FE0F.
+pub fn is_emoji(grapheme: &str) -> bool {
+    let mut chars = grapheme.chars();
+    let is_emoji_block = |ch| {
+        matches!(ch, '\u{1f1e6}'..='\u{1f1ff}')
+            || matches!(ch, '\u{2300}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
+                && ch.width() == Some(2)
+    };
+
+    !grapheme.contains('\u{fe0e}')
+        && (grapheme.contains('\u{fe0f}') || chars.next().is_some_and(is_emoji_block))
+}
+
 /// Ячейка за текстом `text`, начатым в ячейке `cell`.
 pub fn advance(text: &str, cell: usize, tab_width: usize) -> usize {
     if let Some(count) = count_single_cells(text) {
@@ -81,6 +143,58 @@ pub fn advance(text: &str, cell: usize, tab_width: usize) -> usize {
 pub(crate) fn count_single_cells(text: &str) -> Option<usize> {
     count_printable(text.as_bytes())
         .or_else(|| (text.is_ascii() && !text.contains('\t')).then_some(text.len()))
+}
+
+/// Графема длиннее стольких байт всё-таки делится на стыке кусков: иначе строка из одних
+/// комбинирующих символов собиралась бы целиком.
+const MAX_JOINED_SIZE: usize = 4096;
+
+/// Куски строки `chunks`, поделённые заново так, что каждая графема лежит в одном куске целиком.
+/// По кускам `Rope` строку надо проходить только через них.
+pub fn whole_graphemes<'a>(
+    chunks: impl Iterator<Item = &'a str>,
+) -> impl Iterator<Item = Cow<'a, str>> {
+    let mut chunks = chunks.filter(|chunk| !chunk.is_empty()).peekable();
+    // Последняя графема пройденного: в следующем куске она может продолжиться.
+    let mut unfinished = String::new();
+    std::iter::from_fn(move || {
+        loop {
+            let chunk = chunks.next()?;
+            let next_char = chunks.peek().and_then(|next| next.chars().next());
+            let mut piece = match unfinished.is_empty() {
+                true => Cow::Borrowed(chunk),
+                false => Cow::Owned(std::mem::take(&mut unfinished) + chunk),
+            };
+            let last_char = chunk.chars().next_back();
+            let is_whole =
+                next_char.is_none_or(is_letter_cell) && last_char.is_some_and(is_letter_cell);
+            if next_char.is_none() || is_whole {
+                return Some(piece);
+            }
+            let last_start = piece
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(byte, _)| byte);
+            if last_start == 0 && piece.len() > MAX_JOINED_SIZE {
+                return Some(piece);
+            }
+            match &mut piece {
+                Cow::Borrowed(text) => {
+                    unfinished.push_str(&text[last_start..]);
+                    *text = &text[..last_start];
+                }
+                Cow::Owned(text) => unfinished = text.split_off(last_start),
+            }
+            if !piece.is_empty() {
+                return Some(piece);
+            }
+        }
+    })
+}
+
+/// Символ из тех, что считает `count_printable`: между двумя такими всегда граница графем.
+fn is_letter_cell(ch: char) -> bool {
+    matches!(ch, ' '..='~' | '\u{400}'..='\u{47f}')
 }
 
 /// Байтов в блоке `count_printable`: число символов блока помещается в `u8`.
@@ -113,26 +227,24 @@ fn count_printable(bytes: &[u8]) -> Option<usize> {
 /// Находит первый символ, который начинается в ячейке не левее `cell`, и возвращает его номер и
 /// ячейку. Если такого нет - число символов текста и ячейку за последним из них. Текст приходит
 /// кусками `chunks`.
-// Графема на стыке кусков ropey (~1 КБ) делится надвое. Если это станет видно, строку придётся
-// собирать целиком.
 pub fn column_at_cell<'a>(
     chunks: impl Iterator<Item = &'a str>,
     cell: usize,
     tab_width: usize,
 ) -> (usize, usize) {
     let mut end = (0, 0);
-    for chunk in chunks {
+    for chunk in whole_graphemes(chunks) {
         if end.1 >= cell {
             break;
         }
         // Место в длинной строке ищется на каждый её показ, а разбор на графемы на порядок дольше.
-        if let Some(count) = count_single_cells(chunk) {
+        if let Some(count) = count_single_cells(&chunk) {
             let step = count.min(cell - end.1);
             end = (end.0 + step, end.1 + step);
             continue;
         }
         let chunk_start = end.0;
-        for grapheme in graphemes(chunk, end.1, tab_width) {
+        for grapheme in graphemes(&chunk, end.1, tab_width) {
             if grapheme.cell >= cell {
                 return (chunk_start + grapheme.column, grapheme.cell);
             }
@@ -217,6 +329,25 @@ mod tests {
     }
 
     #[test]
+    fn emoji_are_told_from_text_signs() {
+        for emoji in [
+            "😀",
+            "🐸",
+            "👍\u{1f3fd}",
+            "🇺🇿",
+            "❤\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "⌚",
+            "🧑\u{200d}💻",
+        ] {
+            assert!(is_emoji(emoji), "{emoji:?}");
+        }
+        for text in ["", "a", "漢", "é", "→", "❤", "⌚\u{fe0e}", "𠀀", "한"] {
+            assert!(!is_emoji(text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn seek_lands_on_the_sign_start_not_inside_it() {
         assert_eq!(column_at_cell(["a漢b"].into_iter(), 2, TAB_WIDTH), (2, 3));
         assert_eq!(
@@ -228,6 +359,94 @@ mod tests {
             (2, 1)
         );
         assert_eq!(column_at_cell(["ab"].into_iter(), 9, TAB_WIDTH), (2, 2));
+    }
+
+    /// Как ни порезана строка на куски, графемы в ней те же.
+    #[test]
+    fn graphemes_are_not_split_between_chunks() {
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let text = format!("ab\tё漢{family}🇺🇿🇷🇺e\u{301}xनमस्ते👍\u{1f3fd}!");
+        let whole: Vec<Grapheme> = graphemes(&text, 0, TAB_WIDTH).collect();
+        let cuts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        for &first in &cuts {
+            for &second in cuts.iter().filter(|&&second| second >= first) {
+                let chunks = [&text[..first], &text[first..second], &text[second..]];
+                let pieces: Vec<Cow<str>> = whole_graphemes(chunks.into_iter()).collect();
+                assert_eq!(pieces.concat(), text);
+                let texts = pieces.iter().flat_map(|piece| piece.graphemes(true));
+                assert!(
+                    texts.eq(whole.iter().map(|grapheme| grapheme.text)),
+                    "{pieces:?}"
+                );
+                for grapheme in &whole {
+                    let found = column_at_cell(chunks.into_iter(), grapheme.cell, TAB_WIDTH);
+                    assert_eq!(found, (grapheme.column, grapheme.cell), "{chunks:?}");
+                }
+            }
+        }
+        // Каждый символ - свой кусок.
+        let chars = text
+            .char_indices()
+            .map(|(byte, ch)| &text[byte..byte + ch.len_utf8()]);
+        let pieces: Vec<Cow<str>> = whole_graphemes(chars).collect();
+        let texts = pieces.iter().flat_map(|piece| piece.graphemes(true));
+        assert!(texts.eq(whole.iter().map(|grapheme| grapheme.text)));
+    }
+
+    /// На стыке простых букв куски остаются как были, без копий.
+    #[test]
+    fn chunks_of_plain_letters_pass_untouched() {
+        let chunks = ["let x", " = 1; // раз", "два"];
+        let pieces: Vec<Cow<str>> = whole_graphemes(chunks.into_iter()).collect();
+        assert_eq!(pieces, chunks);
+        assert!(pieces.iter().all(|piece| matches!(piece, Cow::Borrowed(_))));
+    }
+
+    #[test]
+    fn endless_grapheme_is_not_collected_whole() {
+        let marks = "\u{301}".repeat(MAX_JOINED_SIZE);
+        let chunks = marks.as_bytes().chunks(1000);
+        let pieces = whole_graphemes(chunks.map(|chunk| std::str::from_utf8(chunk).unwrap()));
+        let lengths: Vec<usize> = pieces.map(|piece| piece.len()).collect();
+        assert_eq!(lengths.iter().sum::<usize>(), marks.len());
+        assert!(
+            lengths
+                .iter()
+                .all(|&length| length <= MAX_JOINED_SIZE + 1000),
+            "{lengths:?}"
+        );
+    }
+
+    #[test]
+    fn invisible_signs_are_found_outside_of_emoji_and_syllables() {
+        let columns = |text: &str| -> Vec<usize> {
+            let graphemes: Vec<Grapheme> = graphemes(text, 0, TAB_WIDTH).collect();
+
+            graphemes
+                .iter()
+                .flat_map(|it| it.invisible_columns().collect::<Vec<_>>())
+                .collect()
+        };
+        assert_eq!(columns("a\u{200b}b"), [1]);
+        assert_eq!(columns("a\u{202e}b\u{2069}\u{feff}"), [1, 3, 4]);
+        // Соединитель после латинской буквы ничего не соединяет.
+        assert_eq!(columns("a\u{200d}b"), [1]);
+        assert_eq!(
+            columns("👩\u{200d}💻 ❤\u{fe0f} क\u{94d}\u{200d}ष é e\u{301} שלום"),
+            []
+        );
+    }
+
+    #[test]
+    fn quick_look_at_a_text_misses_no_sign() {
+        for ch in '\0'..=char::MAX {
+            let text = format!("a{ch}ж");
+            assert_eq!(has_invisible(&text), is_invisible(ch), "{ch:?}");
+            assert_eq!(is_simple_script(&text), ch < '\u{580}', "{ch:?}");
+        }
+        assert!(is_simple_script(""));
+        let long = "ж".repeat(BLOCK_SIZE) + "א";
+        assert!(!is_simple_script(&long));
     }
 
     #[test]

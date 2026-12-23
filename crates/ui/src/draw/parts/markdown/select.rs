@@ -202,7 +202,7 @@ impl Document {
             .flat_map(|run| run.text.chars())
             .collect();
         let index = position.offset.min(text.len().saturating_sub(1));
-        let is_word = |ch: &char| ch.is_alphanumeric() || *ch == '_';
+        let is_word = |ch: &char| pepe_core::is_word(*ch);
         let (mut start, mut end) = (index, (index + 1).min(text.len()));
         if text.get(index).is_some_and(is_word) {
             while start > 0 && is_word(&text[start - 1]) {

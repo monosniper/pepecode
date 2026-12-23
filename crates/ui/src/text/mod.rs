@@ -187,6 +187,8 @@ pub enum UiText {
     EditorGroup,
     InlayHints,
     InlayHintsNote,
+    InvisibleCharacters,
+    InvisibleCharactersNote,
     ChangedFolders,
     ChangedFoldersNote,
     OwnColors,

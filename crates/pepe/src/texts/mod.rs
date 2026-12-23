@@ -32,6 +32,7 @@ use pepe_ui::draw::{DrawList, UiStyle};
 
 use crate::{
     claude_chats::view::is_transcript,
+    config::view::InvisiblesSetting,
     diag::msg::DiagMsg,
     disk::{
         msg::{DiskEvent, Overwrite},
@@ -40,7 +41,7 @@ use crate::{
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{Button, HitInfo, HitSpot, Input, KeyAction},
+        input::{Button, HitInfo, HitSpot, Input, KeyAction, TextInput},
         view::{
             Area, AreaId, AreaKey, AreaKind, EDITOR, FileQuestion, Place, PlaceId, PlaceView,
             Point, Project, Rect, Stack, StackView, Window,
@@ -390,9 +391,13 @@ impl Component for Texts {
             return;
         };
         match input {
-            Input::Text(text) => {
+            Input::Text(TextInput::Typed(text)) => {
                 self.run_key_command(path, Command::Type(text), ScrollMode::Reveal, cx)
             }
+            Input::Text(TextInput::Composed(text)) => {
+                self.run_key_command(path, Command::Insert(text), ScrollMode::Reveal, cx)
+            }
+            Input::Text(TextInput::Preedit(preedit)) => self.compose(path, preedit, cx),
             Input::Action(KeyAction::FileSave, _) => {
                 self.save(path, (Overwrite::default(), true), cx)
             }
@@ -546,6 +551,10 @@ impl Component for Texts {
                 layout: open_text.row_layout(rect, now, views),
                 rows: open_text.published_rows(path, rect, now, views),
                 decorations: &decorations(path, views),
+                preedit: open_text.preedit.as_ref(),
+                shows_invisibles: views.read::<InvisiblesSetting>(&()).is_none_or(|it| *it),
+                takes_text: (views.read::<Stack>(&()))
+                    .is_some_and(|stack| stack.focused_area == area_key),
                 shows_caret: is_caret_target
                     && shows_caret(&painted_target, views)
                     && self.blink(open_text, now, views).0,

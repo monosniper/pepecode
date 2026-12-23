@@ -411,6 +411,7 @@ fn paint_row<A>(
                     text: value,
                     caret: None,
                     selection: None,
+                    preedit: None,
                 });
                 let state = FieldState {
                     focus: is_selected,

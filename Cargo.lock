@@ -1741,6 +1741,7 @@ dependencies = [
  "regex",
  "regex-syntax",
  "ropey",
+ "unicode-bidi",
  "unicode-segmentation",
  "unicode-width",
 ]

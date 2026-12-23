@@ -3,6 +3,7 @@
 mod code_zoom;
 pub(crate) mod face;
 pub(crate) mod glyphs;
+pub(crate) mod visual_order;
 
 use std::{
     cell::RefCell,
@@ -12,11 +13,14 @@ use std::{
 };
 
 use cosmic_text::FontSystem;
-use pepe_core::TAB_WIDTH;
+use pepe_core::{
+    TAB_WIDTH,
+    bidi::{Direction, direction, has_right_to_left},
+    cells,
+};
 
 use super::{Face, FontDatabase, Scale};
 use crate::draw::{
-    code::inlay::shift_for_inlays,
     fonts::glyphs::{LaidOutLine, add_system, own_fonts, shape_at},
     work_counts::count_laid_line,
 };
@@ -46,20 +50,189 @@ impl Line {
         self.laid.baseline
     }
 
-    /// Левый край каждого символа и правый край последнего.
+    /// Место курсора перед каждым символом и после последнего. Слева направо это левые края
+    /// символов и правый край последнего.
     pub fn stops(&self) -> &[f32] {
         &self.laid.char_edges
     }
+
+    /// Стоят ли символы не в своём порядке: в строке есть письмо справа налево.
+    pub fn is_reordered(&self) -> bool {
+        self.laid.visual_order.is_some()
+    }
+
+    /// Левый и правый край символа `index`.
+    pub fn char_box(&self, index: usize) -> (f32, f32) {
+        match &self.laid.visual_order {
+            Some(order) => order.boxes[index],
+            None => (self.stops()[index], self.stops()[index + 1]),
+        }
+    }
+
+    /// Места символов от `from` до `to` слева направо: в строке с письмом справа налево их бывает
+    /// несколько.
+    pub fn char_ranges(&self, from: usize, to: usize) -> Vec<(f32, f32)> {
+        let edge = |index: usize| self.stops()[index.min(self.stops().len() - 1)];
+        let Some(order) = &self.laid.visual_order else {
+            return vec![(edge(from), edge(to))];
+        };
+        let to = to.min(order.boxes.len());
+        if from >= to {
+            return vec![(edge(from), edge(from))];
+        }
+        let mut boxes = order.boxes[from..to].to_vec();
+        boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut ranges: Vec<(f32, f32)> = Vec::new();
+        for (left, right) in boxes {
+            match ranges.last_mut() {
+                Some((_, last_right)) if left - *last_right < MIN_GAP => {
+                    *last_right = last_right.max(right);
+                }
+                _ => ranges.push((left, right)),
+            }
+        }
+
+        ranges
+    }
+
+    /// Ближайшее к месту `x` место курсора.
+    pub fn caret_at(&self, x: f32) -> usize {
+        let stops = self.stops();
+        let Some(order) = &self.laid.visual_order else {
+            let right = stops.partition_point(|&stop| stop < x);
+            let column = match (right.checked_sub(1), stops.get(right)) {
+                (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
+                (Some(left), None) => left,
+                _ => right,
+            };
+
+            return grapheme_start(stops, column);
+        };
+        // За краем текста - начало или конец строки, смотря с какой стороны её читают.
+        let is_right_to_left = order.direction == Direction::RightToLeft;
+        let (left_end, right_end) = match is_right_to_left {
+            true => (order.boxes.len(), 0),
+            false => (0, order.boxes.len()),
+        };
+        if x <= 0.0 {
+            return left_end;
+        }
+        if x >= self.width() {
+            return right_end;
+        }
+        let column = self.char_at(x);
+        let (left, right) = order.boxes[column];
+        let is_near_caret = (x - left < right - x) == (stops[column] == left);
+
+        match is_near_caret {
+            true => column,
+            // Следующий символ с другим местом: у символов графемы оно общее.
+            false => (column..order.boxes.len())
+                .find(|&next| order.boxes[next] != order.boxes[column])
+                .unwrap_or(order.boxes.len()),
+        }
+    }
+
+    /// Символ, на который попадает место `x`; за концом строки - её последний символ.
+    pub fn char_at(&self, x: f32) -> usize {
+        let stops = self.stops();
+        let Some(order) = &self.laid.visual_order else {
+            let right = stops.partition_point(|&stop| stop <= x);
+            let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
+
+            return grapheme_start(stops, column);
+        };
+        let distance = |(left, right): (f32, f32)| (left - x).max(x - right).max(0.0);
+        let visible = (order.boxes.iter().enumerate()).filter(|(_, it)| it.0 < it.1);
+        let containing = visible.clone().find(|(_, it)| (it.0..it.1).contains(&x));
+        let nearest = || visible.min_by(|(_, a), (_, b)| distance(**a).total_cmp(&distance(**b)));
+
+        containing.or_else(nearest).map_or(0, |(column, _)| column)
+    }
+
+    /// Левый край места шириной `width`, раздвинутого перед символом `column` (`open_gap`).
+    pub fn gap_left(&self, column: usize, width: f32) -> f32 {
+        let edge = self.stops()[column.min(self.stops().len() - 1)];
+
+        match self.is_right_to_left_at(column) {
+            true => edge,
+            false => edge - width,
+        }
+    }
+
+    /// Читают ли справа налево символ `column`, а за последним - всю строку.
+    pub fn is_right_to_left_at(&self, column: usize) -> bool {
+        let Some(order) = &self.laid.visual_order else {
+            return false;
+        };
+        match order.boxes.get(column) {
+            Some(&(left, right)) => left < right && self.stops()[column] == right,
+            None => order.direction == Direction::RightToLeft,
+        }
+    }
 }
 
-impl Line {
-    /// Копия строки, раздвинутая под подсказки `inlays` при ширине ячейки `cell`. `from` - номер
-    /// символа строки файла, с которого она начинается.
-    pub fn spread(&self, from: usize, inlays: &[pepe_core::Inlay], cell: f32) -> Line {
-        let mut line = self.clone();
-        shift_for_inlays(&mut line.laid, &self.text, from, inlays, cell);
+/// Байты, с которых начинаются графемы текста: резать его можно только там.
+fn grapheme_starts(text: &str) -> Vec<usize> {
+    let graphemes = cells::graphemes(text, 0, TAB_WIDTH);
 
-        line
+    graphemes.map(|grapheme| grapheme.byte).collect()
+}
+
+/// Первый символ графемы, в которой стоит символ `column`. У всех символов графемы левый край один
+/// и тот же.
+fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
+    let left = char_edges.get(column).copied().unwrap_or(f32::INFINITY);
+
+    char_edges[..column.min(char_edges.len())].partition_point(|&edge| edge < left)
+}
+
+/// Места символов ближе этого друг к другу - одно место.
+const MIN_GAP: f32 = 0.01;
+
+impl Line {
+    /// Раздвигает перед символом `column` место шириной `width`. Курсор перед этим символом стоит
+    /// после раздвинутого.
+    fn open_gap(&mut self, column: usize, width: f32) {
+        let column = column.min(self.stops().len() - 1);
+        let gap = self.stops()[column] - MIN_GAP;
+        let byte = (self.text.char_indices().nth(column)).map_or(self.text.len(), |(byte, _)| byte);
+        let LaidOutLine {
+            glyphs,
+            char_edges,
+            visual_order,
+            width: line_width,
+            ..
+        } = &mut self.laid;
+        *line_width += width;
+        let Some(order) = visual_order else {
+            (char_edges.iter_mut().skip(column)).for_each(|edge| *edge += width);
+            (glyphs.iter_mut())
+                .filter(|glyph| glyph.start >= byte)
+                .for_each(|glyph| glyph.x += width);
+
+            return;
+        };
+        let old_boxes = order.boxes.clone();
+        for glyph in glyphs {
+            let index = self.text[..glyph.start].chars().count();
+            glyph.x += if old_boxes[index].0 >= gap {
+                width
+            } else {
+                0.0
+            };
+        }
+        let is_moved = |index: usize| match old_boxes.get(index) {
+            Some(&(left, _)) => left >= gap,
+            None => order.direction == Direction::LeftToRight,
+        };
+        for (index, edge) in char_edges.iter_mut().enumerate() {
+            *edge += if is_moved(index) { width } else { 0.0 };
+        }
+        for (index, (left, right)) in order.boxes.iter_mut().enumerate() {
+            let shift = if is_moved(index) { width } else { 0.0 };
+            (*left, *right) = (*left + shift, *right + shift);
+        }
     }
 }
 
@@ -69,6 +242,7 @@ impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text
             && self.laid.char_edges == other.laid.char_edges
+            && self.laid.visual_order == other.laid.visual_order
             && self.laid.glyph_ids().eq(other.laid.glyph_ids())
     }
 }
@@ -79,16 +253,31 @@ impl Debug for Line {
     }
 }
 
-/// Как разложена строка: начертание, ширина таба, масштаб интерфейса и размер кода.
-type LineStyleKey = (Face, usize, u32, u32);
+/// Как разложена строка: начертание, ширина таба, направление строки с письмом справа налево,
+/// масштаб интерфейса и размер кода.
+type LineStyleKey = (Face, usize, Option<Direction>, u32, u32);
 
 /// Разложенные строки по тексту: каждая с номером кадра, которому она понадобилась последней.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
+
+/// Места, раздвинутые в строке: перед каким символом и ширина в битах `f32`.
+type Gaps = Box<[(usize, u32)]>;
+
+/// Раздвинутая строка, исходная и номер кадра, которому она понадобилась последней.
+struct SpreadLine {
+    line: Arc<Line>,
+    /// Пока исходная строка жива, её адрес не достанется другой.
+    source: Arc<Line>,
+    used_at: u64,
+}
 
 struct Inner {
     system: FontSystem,
     /// Разложенные строки по виду, а внутри вида - по тексту.
     lines_by_style: HashMap<LineStyleKey, Lines>,
+    /// Раздвинутые строки по адресу исходной и раздвинутым местам. Кадры сравнивают строки по
+    /// адресу, поэтому одинаковая строка должна быть одной и той же.
+    spread_lines: HashMap<(usize, Gaps), SpreadLine>,
     frame: u64,
 }
 
@@ -111,6 +300,7 @@ impl Fonts {
             inner: RefCell::new(Inner {
                 system: own_fonts(),
                 lines_by_style: HashMap::new(),
+                spread_lines: HashMap::new(),
                 frame: 0,
             }),
         }
@@ -122,6 +312,7 @@ impl Fonts {
         let inner = self.inner.get_mut();
         add_system(&mut inner.system, database);
         inner.lines_by_style.clear();
+        inner.spread_lines.clear();
     }
 
     /// Отмечает начало кадра. Если кэш переполнен, забывает строки, которые не понадобились в
@@ -136,22 +327,64 @@ impl Fonts {
             }
             inner.lines_by_style.retain(|_, lines| !lines.is_empty());
         }
+        let last_frame = inner.frame;
+        inner.spread_lines.retain(|_, it| it.used_at >= last_frame);
         inner.frame += 1;
+    }
+
+    /// Строка `line`, в которой перед каждым символом из `gaps` раздвинуто место этой ширины.
+    pub fn spread(&self, line: &Arc<Line>, gaps: &[(usize, f32)]) -> Arc<Line> {
+        if gaps.is_empty() {
+            return Arc::clone(line);
+        }
+        let Inner {
+            spread_lines,
+            frame,
+            ..
+        } = &mut *self.inner.borrow_mut();
+        let key_gaps = gaps
+            .iter()
+            .map(|&(column, width)| (column, width.to_bits()));
+        let key = (Arc::as_ptr(line).addr(), key_gaps.collect());
+        let spread_line = spread_lines.entry(key).or_insert_with(|| {
+            let mut spread = Line::clone(line);
+            for &(column, width) in gaps {
+                spread.open_gap(column, width);
+            }
+
+            SpreadLine {
+                line: Arc::new(spread),
+                source: Arc::clone(line),
+                used_at: *frame,
+            }
+        });
+        debug_assert!(Arc::ptr_eq(&spread_line.source, line));
+        spread_line.used_at = *frame;
+
+        Arc::clone(&spread_line.line)
     }
 
     /// Строка `text`, разложенная начертанием `face`.
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
-        self.lay_with_tabs((face, TAB_WIDTH), text, scale)
+        let direction = has_right_to_left(text).then(|| direction(text.chars()));
+
+        self.lay_in_direction((face, TAB_WIDTH, direction), text, scale)
     }
 
-    /// Строка кода `text`; таб тянется до ячейки, кратной `tab_width`.
-    pub fn lay_code(&self, text: &str, tab_width: usize, scale: Scale) -> Arc<Line> {
-        self.lay_with_tabs((Face::Code, tab_width), text, scale)
-    }
-
-    fn lay_with_tabs(
+    /// Строка кода `text`; таб тянется до ячейки, кратной `tab_width`. `direction` - направление
+    /// строки, в которой есть письмо справа налево; `None` - символы стоят в своём порядке.
+    pub fn lay_code(
         &self,
-        (face, tab_width): (Face, usize),
+        text: &str,
+        (tab_width, direction): (usize, Option<Direction>),
+        scale: Scale,
+    ) -> Arc<Line> {
+        self.lay_in_direction((Face::Code, tab_width, direction), text, scale)
+    }
+
+    fn lay_in_direction(
+        &self,
+        (face, tab_width, direction): (Face, usize, Option<Direction>),
         text: &str,
         scale: Scale,
     ) -> Arc<Line> {
@@ -159,8 +392,15 @@ impl Fonts {
             system,
             lines_by_style,
             frame,
+            ..
         } = &mut *self.inner.borrow_mut();
-        let style = (face, tab_width, scale.ui.to_bits(), scale.code.to_bits());
+        let style = (
+            face,
+            tab_width,
+            direction,
+            scale.ui.to_bits(),
+            scale.code.to_bits(),
+        );
         let lines = lines_by_style.entry(style).or_default();
         if let Some((line, used_at)) = lines.get_mut(text) {
             *used_at = *frame;
@@ -169,7 +409,12 @@ impl Fonts {
         }
         count_laid_line();
         let line = Arc::new(Line {
-            laid: shape_at(system, text, (face, tab_width), (scale.ui, scale.code)),
+            laid: shape_at(
+                system,
+                text,
+                (face, tab_width, direction),
+                (scale.ui, scale.code),
+            ),
             text: text.into(),
         });
         lines.insert(text.into(), (Arc::clone(&line), *frame));
@@ -188,10 +433,10 @@ impl Fonts {
         if full_line.width() <= max_width {
             return full_line;
         }
-        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        let starts = grapheme_starts(text);
         let shortened =
-            |count: usize| self.lay(face, &format!("{}…", &text[..char_starts[count]]), scale);
-        let (mut fitting_count, mut excess_count) = (0, char_starts.len());
+            |count: usize| self.lay(face, &format!("{}…", &text[..starts[count]]), scale);
+        let (mut fitting_count, mut excess_count) = (0, starts.len());
         while excess_count - fitting_count > 1 {
             let middle = (fitting_count + excess_count) / 2;
             match shortened(middle).width() <= max_width {
@@ -210,12 +455,12 @@ impl Fonts {
         if full_line.width() <= max_width {
             return full_line;
         }
-        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        let starts = grapheme_starts(text);
         let line_from = |from: usize| {
-            let rest = char_starts.get(from).map_or("", |&byte| &text[byte..]);
+            let rest = starts.get(from).map_or("", |&byte| &text[byte..]);
             self.lay(face, &format!("…{rest}"), scale)
         };
-        let (mut excess_start, mut fitting_start) = (0, char_starts.len());
+        let (mut excess_start, mut fitting_start) = (0, starts.len());
         while fitting_start - excess_start > 1 {
             let middle = (fitting_start + excess_start) / 2;
             match line_from(middle).width() <= max_width {
@@ -278,7 +523,7 @@ mod tests {
         let cell = fonts.cell(Scale::DEFAULT);
         for text in ["a\tb", "я\tb"] {
             for tab_width in [2, 4, 8] {
-                let line = fonts.lay_code(text, tab_width, Scale::DEFAULT);
+                let line = fonts.lay_code(text, (tab_width, None), Scale::DEFAULT);
                 let cells: Vec<f32> = (line.stops().iter())
                     .map(|stop| (stop / cell).round())
                     .collect();
@@ -286,6 +531,185 @@ mod tests {
                 assert_eq!(cells, [0.0, 1.0, tab_end, tab_end + 1.0], "{text:?}");
             }
         }
+    }
+
+    /// Края в ячейках.
+    fn in_cells(fonts: &Fonts, edges: &[f32]) -> Vec<f32> {
+        let cell = fonts.cell(Scale::DEFAULT);
+
+        edges.iter().map(|edge| (edge / cell).round()).collect()
+    }
+
+    #[test]
+    fn right_to_left_line_places_carets_and_letters_by_reading_order() {
+        let fonts = Fonts::new();
+        let line = fonts.lay(Face::Code, "ab אבג", Scale::DEFAULT);
+        assert!(line.is_reordered());
+        assert_eq!(
+            in_cells(&fonts, line.stops()),
+            [0.0, 1.0, 2.0, 6.0, 5.0, 4.0, 6.0]
+        );
+        let ranges = |from, to| -> Vec<Vec<f32>> {
+            let ranges = line.char_ranges(from, to).into_iter();
+
+            ranges
+                .map(|(left, right)| in_cells(&fonts, &[left, right]))
+                .collect()
+        };
+        assert_eq!(ranges(0, 4), [[0.0, 3.0], [5.0, 6.0]]);
+        assert_eq!(ranges(0, 99), [[0.0, 6.0]]);
+        assert_eq!(ranges(5, 5), [[4.0, 4.0]], "у пустого отрезка есть место");
+        let char_box = |index| {
+            let (left, right) = line.char_box(index);
+
+            in_cells(&fonts, &[left, right])
+        };
+        assert_eq!(char_box(1), [1.0, 2.0]);
+        assert_eq!(char_box(3), [5.0, 6.0]);
+        let latin = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
+        assert_eq!(latin.char_box(1), (latin.stops()[1], latin.stops()[2]));
+        // Место символа не зависит от направления.
+        for (index, glyph) in line.laid.glyphs.iter().enumerate() {
+            let (left, right) = line.char_box(index);
+            let middle = glyph.x + glyph.w / 2.0;
+            assert!((left..right).contains(&middle), "{index}: {middle}");
+        }
+        // Тот же текст в порядке символов.
+        let plain = fonts.lay_code("ab אבג", (TAB_WIDTH, None), Scale::DEFAULT);
+        assert!(!plain.is_reordered() && plain != line);
+        assert_eq!(
+            in_cells(&fonts, plain.stops()),
+            [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        );
+    }
+
+    #[test]
+    fn point_finds_the_caret_and_the_letter_in_a_plain_line() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        // Ячейки: "a" - 0, "漢" - 1-2, "e" с ударением - 3, "b" - 4.
+        let line = fonts.lay(Face::Code, "a漢e\u{301}b", Scale::DEFAULT);
+        let carets = [-1.0, 0.0, 0.4, 0.6, 1.9, 2.1, 3.4, 3.6, 4.4, 4.6, 9.0];
+        let carets = carets.map(|x| line.caret_at(x * cell));
+        assert_eq!(carets, [0, 0, 0, 1, 1, 2, 2, 4, 4, 5, 5]);
+        let letters = [-1.0, 0.0, 0.9, 1.1, 2.9, 3.5, 4.5, 9.0].map(|x| line.char_at(x * cell));
+        assert_eq!(letters, [0, 0, 0, 1, 1, 2, 4, 4]);
+        assert_eq!(line.char_at(line.stops()[1]), 1, "край принадлежит правому");
+        assert_eq!(fonts.lay(Face::Code, "", Scale::DEFAULT).caret_at(5.0), 0);
+        let end = line.width();
+        assert_eq!(line.char_ranges(1, 99), [(line.stops()[1], end)]);
+        assert_eq!(line.char_ranges(99, 99), [(end, end)]);
+    }
+
+    #[test]
+    fn point_finds_the_caret_and_the_letter_in_a_reordered_line() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        let mixed = fonts.lay(Face::Code, "ab אבג", Scale::DEFAULT);
+        let carets = [-1.0, 0.4, 0.6, 3.4, 3.6, 5.4, 5.6, 9.0].map(|x| mixed.caret_at(x * cell));
+        assert_eq!(carets, [0, 0, 1, 6, 5, 4, 3, 6]);
+        let letters = [-1.0, 0.5, 3.5, 5.5, 9.0].map(|x| mixed.char_at(x * cell));
+        assert_eq!(letters, [0, 0, 5, 3, 3]);
+        assert_eq!(mixed.char_at(-0.1 * cell), 0);
+        assert_eq!(mixed.char_ranges(99, 99), [(mixed.width(), mixed.width())]);
+        // Строку справа налево начинает правый край.
+        let reversed = fonts.lay(Face::Code, "אב", Scale::DEFAULT);
+        let carets = [-1.0, 0.4, 0.6, 1.6, 9.0].map(|x| reversed.caret_at(x * cell));
+        assert_eq!(carets, [2, 2, 1, 0, 0]);
+        // Буква со знаком - одно место.
+        let marked = fonts.lay(Face::Code, "שׁל", Scale::DEFAULT);
+        let carets = [0.4, 0.6, 1.4, 1.6].map(|x| marked.caret_at(x * cell));
+        assert_eq!(carets, [3, 2, 2, 0]);
+    }
+
+    #[test]
+    fn gap_opens_on_the_reading_side_of_its_letter() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        let open = |text: &str, column: usize| {
+            let mut line = Line::clone(&fonts.lay(Face::Code, text, Scale::DEFAULT));
+            line.open_gap(column, 2.0 * cell);
+            let gap = line.gap_left(column, 2.0 * cell);
+
+            (in_cells(&fonts, line.stops()), (gap / cell).round(), line)
+        };
+        let (stops, gap, line) = open("abc", 1);
+        assert_eq!((stops, gap), (vec![0.0, 3.0, 4.0, 5.0], 1.0));
+        assert_eq!((line.width() / cell).round(), 5.0);
+        let (stops, gap, line) = open("אבג", 1);
+        assert_eq!((stops, gap), (vec![5.0, 2.0, 1.0, 0.0], 2.0));
+        assert_eq!((line.width() / cell).round(), 5.0);
+        // В конце строки справа налево место раздвигается слева от неё.
+        let (stops, gap, _) = open("אב", 2);
+        assert_eq!((stops, gap), (vec![4.0, 3.0, 0.0], 0.0));
+        // За концом строки - то же, что в её конце.
+        assert_eq!(open("ab", 99).1, 2.0);
+        assert_eq!(open("אב", 99).0, open("אב", 2).0);
+        // Глифы и места букв едут вместе.
+        let shifts = |text: &str, column| -> (Vec<f32>, Vec<f32>) {
+            let (_, _, line) = open(text, column);
+            let old_line = fonts.lay(Face::Code, text, Scale::DEFAULT);
+            let glyphs = line.laid.glyphs.iter().zip(&old_line.laid.glyphs);
+            let glyph_shifts = glyphs.map(|(glyph, old_glyph)| glyph.x - old_glyph.x);
+            let box_shifts = (0..text.chars().count()).map(|index| {
+                let ((left, right), old_box) = (line.char_box(index), old_line.char_box(index));
+                let width_change = (right - left) - (old_box.1 - old_box.0);
+                assert!(!line.is_reordered() || width_change.abs() < MIN_GAP);
+
+                left - old_box.0
+            });
+
+            (
+                in_cells(&fonts, &glyph_shifts.collect::<Vec<_>>()),
+                in_cells(&fonts, &box_shifts.collect::<Vec<_>>()),
+            )
+        };
+        assert_eq!(shifts("אבג", 1), (vec![2.0, 0.0, 0.0], vec![2.0, 0.0, 0.0]));
+        assert_eq!(shifts("abc", 2).0, [0.0, 0.0, 2.0]);
+        assert_eq!(shifts("ab אב", 1).1, [0.0, 2.0, 2.0, 2.0, 2.0]);
+        // У символа без ширины направления нет: место раздвигается слева от курсора.
+        let line = fonts.lay(Face::Code, "א\u{200f}a", Scale::DEFAULT);
+        assert!(line.is_right_to_left_at(0) && !line.is_right_to_left_at(1));
+        assert!(!line.is_right_to_left_at(2) && line.is_right_to_left_at(3));
+    }
+
+    #[test]
+    fn lines_are_equal_when_they_look_the_same() {
+        let (fonts, other_fonts) = (Fonts::new(), Fonts::new());
+        let lay = |fonts: &Fonts, text: &str| fonts.lay(Face::Code, text, Scale::DEFAULT);
+        assert_eq!(lay(&fonts, "אb"), lay(&other_fonts, "אb"));
+        assert_ne!(lay(&fonts, "ab"), lay(&fonts, "ac"));
+        let line = lay(&fonts, "ab");
+        assert_ne!(line, fonts.spread(&line, &[(1, 5.0)]));
+    }
+
+    #[test]
+    fn brackets_are_mirrored_inside_right_to_left_text() {
+        let fonts = Fonts::new();
+        let glyph = |line: &Line, index: usize| line.laid.glyphs[index].glyph_id;
+        let brackets = fonts.lay(Face::Code, "()", Scale::DEFAULT);
+        let reversed = fonts.lay(Face::Code, "א(ב)", Scale::DEFAULT);
+        assert_eq!(glyph(&reversed, 1), glyph(&brackets, 1));
+        assert_eq!(glyph(&reversed, 3), glyph(&brackets, 0));
+        let mixed = fonts.lay(Face::Code, "a(b) א", Scale::DEFAULT);
+        assert_eq!(
+            glyph(&mixed, 1),
+            glyph(&brackets, 0),
+            "слева направо - как есть"
+        );
+    }
+
+    #[test]
+    fn interface_label_has_carets_at_the_reading_edges() {
+        let fonts = Fonts::new();
+        let line = fonts.lay(Face::Body, "אבג", Scale::DEFAULT);
+        let stops = line.stops();
+        assert_eq!((stops[0], stops[3]), (line.width(), 0.0));
+        assert!(stops.is_sorted_by(|a, b| a > b), "{stops:?}");
+        let mixed = fonts.lay(Face::Body, "ab אב", Scale::DEFAULT);
+        assert_eq!(mixed.stops()[3], mixed.width());
+        assert_eq!(mixed.stops()[5], mixed.width());
+        assert!(mixed.stops()[4] < mixed.width());
     }
 
     #[test]
@@ -301,6 +725,26 @@ mod tests {
         fonts.next_frame();
         assert!(Arc::ptr_eq(&recent, &lay_number(&fonts, 1)));
         assert!(!Arc::ptr_eq(&unused, &lay_number(&fonts, 0)));
+    }
+
+    #[test]
+    fn spread_line_is_one_while_it_is_shown() {
+        let mut fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        let line = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
+        assert!(Arc::ptr_eq(&fonts.spread(&line, &[]), &line));
+        let gaps = [(1, cell), (2, 2.0 * cell)];
+        let spread = fonts.spread(&line, &gaps);
+        assert_eq!(in_cells(&fonts, spread.stops()), [0.0, 2.0, 5.0, 6.0]);
+        for _ in 0..3 {
+            fonts.next_frame();
+            assert!(Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread));
+        }
+        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps[..1]), &spread));
+        // Не показанная в прошлом кадре забыта.
+        fonts.next_frame();
+        fonts.next_frame();
+        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread));
     }
 
     #[test]
@@ -322,5 +766,18 @@ mod tests {
         assert!(cut.text().starts_with('…') && cut.text().ends_with("путь.rs"));
         assert!(cut.width() <= full.width() / 2.0);
         assert_eq!(fit_start(0.0).text(), "…");
+        // Знак из нескольких символов не режется.
+        for width in 0..60 {
+            let cut = fonts.fit(
+                Face::Body,
+                "👍\u{1f3fd}👍\u{1f3fd}",
+                width as f32,
+                Scale::DEFAULT,
+            );
+            assert_eq!(
+                cut.text().matches('👍').count(),
+                cut.text().matches('\u{1f3fd}').count()
+            );
+        }
     }
 }

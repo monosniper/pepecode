@@ -8,13 +8,13 @@ use std::{
 };
 
 use pepe_lib::keymap::key_press::{self, KeyPress};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 
 use super::{System, WakeFn, worker_threads::WorkerThreads};
 use crate::exec::{
     Exec, WindowOp,
-    input::{Button, CursorIcon, Mods},
-    view::{Point, WindowView},
+    input::{Button, CursorIcon, Mods, Preedit, TextInput},
+    view::{Point, Rect, WindowView},
 };
 
 /// Наименьшее время между пробуждениями, если срок не исчез и после пробуждения или идёт анимация,
@@ -32,7 +32,17 @@ pub(super) struct WindowRequests {
     pub(super) cursor_icon: Option<CursorIcon>,
     /// Перенос, размер и кнопки окна.
     pub(super) window: Vec<WindowOp>,
+    /// Просьбы к методу ввода (IME).
+    pub(super) ime: Vec<ImeRequest>,
     pub(super) exit: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ImeRequest {
+    /// Ждёт ли редактор текста: без этого метод ввода выключен.
+    Allow(bool),
+    /// Место курсора в окне.
+    Caret(Rect),
 }
 
 pub(super) struct WindowLoop {
@@ -47,6 +57,9 @@ pub(super) struct WindowLoop {
     mods: Mods,
     /// Вид курсора, который уже получило окно.
     cursor_icon: Option<CursorIcon>,
+    is_ime_allowed: bool,
+    /// Место курсора, о котором знает метод ввода.
+    text_caret: Option<Rect>,
     /// Номер показанного кадра.
     shown_frame: usize,
     last_wake: Option<Instant>,
@@ -71,6 +84,8 @@ impl WindowLoop {
             pointer_moved: false,
             mods: Mods::NONE,
             cursor_icon: None,
+            is_ime_allowed: false,
+            text_caret: None,
             shown_frame: 0,
             last_wake: None,
         }
@@ -130,9 +145,52 @@ impl WindowLoop {
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 self.exec.wheel(self.pointer, *delta, *phase);
             }
+            WindowEvent::Ime(ime) => self.compose(ime),
             WindowEvent::PinchGesture { delta, phase, .. } => self.exec.pinch(*delta, *phase),
             _ => {}
         }
+    }
+
+    /// Передаёт исполнителю текст метода ввода. Место курсора в нём `winit` даёт в байтах.
+    fn compose(&mut self, ime: &Ime) {
+        let input = match ime {
+            Ime::Enabled => return,
+            Ime::Disabled => TextInput::Preedit(Preedit::default()),
+            Ime::Preedit(text, caret) => TextInput::Preedit(Preedit {
+                text: text.clone(),
+                caret: caret.map(|(_, end)| {
+                    let text_before = text.get(..end).unwrap_or(text);
+
+                    text_before.chars().count()
+                }),
+            }),
+            Ime::Commit(text) => TextInput::Composed(text.clone()),
+        };
+        self.exec.compose(input);
+    }
+
+    /// Что сказать методу ввода: включить его или выключить, где курсор. Прерванный набор система
+    /// забывает, когда метод ввода выключают и включают снова.
+    fn ime_requests(&mut self) -> Vec<ImeRequest> {
+        let is_dropped = self.exec.take_dropped_composition();
+        let is_allowed = self.exec.awaits_text();
+        let was_allowed = std::mem::replace(&mut self.is_ime_allowed, is_allowed);
+        let mut requests = Vec::new();
+        if was_allowed && (!is_allowed || is_dropped) {
+            requests.push(ImeRequest::Allow(false));
+        }
+        if is_allowed && (!was_allowed || is_dropped) {
+            requests.push(ImeRequest::Allow(true));
+            // Включённый заново метод ввода прежнего места не помнит.
+            self.text_caret = None;
+        }
+        let text_caret = self.exec.text_caret().filter(|_| is_allowed);
+        if let Some(caret) = text_caret.filter(|_| text_caret != self.text_caret) {
+            requests.push(ImeRequest::Caret(caret));
+            self.text_caret = text_caret;
+        }
+
+        requests
     }
 
     /// Окно перешло на экран с другим масштабом; новый размер приходит следом своим событием.
@@ -218,6 +276,7 @@ impl WindowLoop {
             redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown_frame,
             cursor_icon,
             window: self.exec.take_window_ops(),
+            ime: self.ime_requests(),
             exit: self.exec.should_close(),
         }
     }

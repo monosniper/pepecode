@@ -1,12 +1,14 @@
 //! Ввод: действия, места под указателем и сам ввод в области. Клавиши разбирает `keys`, указатель -
 //! `pointer`.
 
+mod composition;
 mod keys;
 mod pointer;
 mod tooltip;
 
 use std::sync::Arc;
 
+pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, UpdateCardSpot, ViewerSpot};
@@ -15,6 +17,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon, ResizeDirection};
 
 use super::view::{AreaKey, FileQuestionId, Point, Rect};
+pub(super) use composition::CompositionState;
 pub use keys::has_handler;
 pub(super) use pointer::PointerState;
 #[cfg(test)]
@@ -260,7 +263,7 @@ pub enum PointerCapture {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     Action(KeyAction, HitSpot),
-    Text(String),
+    Text(TextInput),
     /// Нажатие, которого область не берёт: какое действие и текст оно даст областям ниже. Приходит
     /// раньше, чем они его получат.
     UnhandledKey {

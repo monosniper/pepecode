@@ -52,6 +52,8 @@ pub enum KeySearch {
         text: String,
         caret: Option<usize>,
         selection: Option<(usize, usize)>,
+        /// Неподтверждённый текст IME.
+        preedit: Option<(usize, usize)>,
     },
     /// Поиск по нажатию: нажатое сочетание; `None` - его ещё ждут.
     Press(Option<String>),

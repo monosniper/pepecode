@@ -379,11 +379,13 @@ fn paint_header(
             text,
             caret,
             selection,
+            preedit,
         } => (
             InputView {
                 text,
                 caret: *caret,
                 selection: *selection,
+                preedit: *preedit,
             },
             caret.is_some(),
         ),
@@ -392,6 +394,7 @@ fn paint_header(
                 text: "",
                 caret: None,
                 selection: None,
+                preedit: None,
             },
             true,
         ),

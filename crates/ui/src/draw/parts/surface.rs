@@ -94,11 +94,10 @@ impl Painter<'_> {
         let rule_top = at.1 + line.baseline().round() as i32 + scale.size(3.0) as i32 - 1;
         let count = text.chars().count();
         for &mark in marks.iter().filter(|&&mark| mark < count) {
-            if let [left, right] = line.stops()[mark..mark + 2] {
-                let edges = (at.0 + left, at.0 + right);
-                self.out
-                    .fill(edges, rule_top, scale.size(1.0), self.style.theme.accent);
-            }
+            let (left, right) = line.char_box(mark);
+            let edges = (at.0 + left, at.0 + right);
+            self.out
+                .fill(edges, rule_top, scale.size(1.0), self.style.theme.accent);
         }
     }
 }

@@ -3,6 +3,7 @@
 
 use super::{Editor, Motion};
 use crate::{
+    bidi::{Direction, MAX_LEN, direction, has_right_to_left},
     buffer::TextPosition,
     cells,
     word::{CharKind, count, word_step_len},
@@ -81,6 +82,37 @@ impl Editor {
         ) != (position, anchor)
     }
 
+    /// Направление строки `line`, если в ней есть письмо справа налево и её порядок показа отличается
+    /// от порядка символов. Строка длиннее `MAX_LEN` показывается в порядке символов.
+    pub fn line_direction(&self, line: usize) -> Option<Direction> {
+        if self.len(line) > MAX_LEN {
+            return None;
+        }
+        let content = self.buffer.content(line);
+
+        (content.chunks().any(has_right_to_left)).then(|| direction(content.chars()))
+    }
+
+    /// Движение стрелки: в строке справа налево стрелка влево ведёт вперёд, к следующей букве.
+    pub(super) fn arrow_motion(&self, motion: Motion) -> Motion {
+        let is_sideways = matches!(
+            motion,
+            Motion::Left | Motion::Right | Motion::WordLeft | Motion::WordRight
+        );
+        if !is_sideways
+            || self.line_direction(self.caret_position.line) != Some(Direction::RightToLeft)
+        {
+            return motion;
+        }
+        match motion {
+            Motion::Left => Motion::Right,
+            Motion::Right => Motion::Left,
+            Motion::WordLeft => Motion::WordRight,
+            Motion::WordRight => Motion::WordLeft,
+            motion => motion,
+        }
+    }
+
     /// Место, в которое `motion` приводит курсор.
     pub(super) fn motion_target(&self, motion: Motion, select: bool) -> TextPosition {
         let last_line = self.buffer.line_count() - 1;
@@ -145,12 +177,19 @@ impl Editor {
 
     /// Ближайшая к символу `column` граница графем строки `line`, см. `cells::boundary`.
     pub(super) fn grapheme_boundary(&self, line: usize, column: usize, forward: bool) -> usize {
-        // Графемы ищутся только в окне вокруг места, поэтому в цепочке флагов длиннее окна граница
-        // может сдвинуться на символ.
+        // Графемы ищутся только в окне вокруг места. Флаги делятся по два символа, поэтому окно не
+        // начинается посреди их цепочки.
         const WINDOW: usize = 64;
-        let len = self.len(line);
+        let content = self.buffer.content(line);
+        let len = content.len_chars();
         let column = column.min(len);
         let window_start = column.saturating_sub(WINDOW);
+        let is_flag_part = |ch: &char| matches!(ch, '\u{1f1e6}'..='\u{1f1ff}');
+        let flag_parts = content
+            .chars_at(window_start)
+            .reversed()
+            .take_while(is_flag_part);
+        let window_start = window_start - flag_parts.count();
         let text = self
             .buffer
             .line(line, window_start..(column + WINDOW).min(len));
@@ -438,6 +477,55 @@ mod tests {
         });
         // Ячейка 5 - вторая половина "漢": курсор встаёт перед этим символом.
         assert_eq!(move_caret(&mut editor, Motion::Lines(-2)), (0, 4));
+    }
+
+    #[test]
+    fn arrows_follow_the_direction_of_the_line() {
+        let (endless, longest) = ("א".repeat(MAX_LEN + 1), "א".repeat(MAX_LEN));
+        let text = format!("אבג דה\nab אב\n{endless}\n{longest}");
+        let mut editor = Editor::new(buffer("direction", &text));
+        let directions = (0..4).map(|line| editor.line_direction(line));
+        assert_eq!(
+            directions.collect::<Vec<_>>(),
+            [
+                Some(Direction::RightToLeft),
+                Some(Direction::LeftToRight),
+                None,
+                Some(Direction::RightToLeft)
+            ]
+        );
+        assert_eq!(move_caret(&mut editor, Motion::Left), (0, 1));
+        assert_eq!(move_caret(&mut editor, Motion::WordLeft), (0, 3));
+        assert_eq!(move_caret(&mut editor, Motion::Right), (0, 2));
+        assert_eq!(move_caret(&mut editor, Motion::WordRight), (0, 0));
+        assert_eq!(move_caret(&mut editor, Motion::LineEnd), (0, 6));
+        assert_eq!(move_caret(&mut editor, Motion::Left), (1, 0));
+        // В строке слева направо и в слишком длинной движение идёт по порядку символов.
+        assert_eq!(move_caret(&mut editor, Motion::Right), (1, 1));
+        move_caret(&mut editor, Motion::Lines(1));
+        assert_eq!(move_caret(&mut editor, Motion::Right), (2, 2));
+        // Стирание от направления не зависит.
+        editor.apply(Command::SetCaret {
+            caret_position: TextPosition { line: 0, column: 2 },
+            select: false,
+        });
+        editor.apply(Command::Delete(Motion::Left));
+        assert!(text_starts_with(&editor, "אג דה\n"));
+        editor.apply(Command::Delete(Motion::Right));
+        assert!(text_starts_with(&editor, "א דה\n"));
+    }
+
+    fn text_starts_with(editor: &Editor, start: &str) -> bool {
+        text(editor).starts_with(start)
+    }
+
+    #[test]
+    fn long_run_of_flags_is_walked_flag_by_flag() {
+        let mut editor = Editor::new(buffer("flags", &"🇺🇿".repeat(100)));
+        for flag in 1..=100 {
+            assert_eq!(move_caret(&mut editor, Motion::Right), (0, 2 * flag));
+        }
+        assert_eq!(move_caret(&mut editor, Motion::Left), (0, 198));
     }
 
     #[test]
