@@ -42,3 +42,17 @@
          if self.keeps_tabs.is_some() {
 -            self.prepare(cx);
          }
+
+# updates.10 плашка лежит над меню и окошками
+@ exec/area_stack.rs
+-        AreaKind::Card => CARD_LEVEL,
++        AreaKind::Card => 10,
+
+# updates.11 нажатие по плашке отнимает клавиши у текста
+@ updates/card.rs
+-        keeps_focus: true,
+
+# updates.12 страница со списком изменений попадает в сеанс
+@ session/storage.rs
+-    !is_markdown_page(path)
++    true

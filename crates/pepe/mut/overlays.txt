@@ -91,8 +91,8 @@
 
 # overlays.22 окошко и вопрос о файле - одного уровня
 @ exec/area_stack.rs
--        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
-+        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 7,
+-        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 9,
++        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
 
 # overlays.23 перечитанный текст мигание не начинает
 @ texts/mod.rs

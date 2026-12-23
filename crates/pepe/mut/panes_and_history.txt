@@ -355,7 +355,7 @@
 
 # panes_and_history.13.16 показанные в остальных панелях забываются
 @ session/storage.rs
--        text.extend(shown.inactive().flat_map(|path| entry("other", path)));
+-        text.extend(inactive.flat_map(|path| entry("other", path)));
 
 # panes_and_history.13.17 поле окна относится к первой панели
 @ panes/view.rs

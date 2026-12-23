@@ -81,7 +81,7 @@
 
 # pointer_and_drag.15 граница окна под окошком и меню
 @ exec/area_stack.rs
--const RESIZE_BORDER_LEVEL: usize = 10;
+-const RESIZE_BORDER_LEVEL: usize = 11;
 +const RESIZE_BORDER_LEVEL: usize = 3;
 
 # pointer_and_drag.16 границу окна держит окошко
