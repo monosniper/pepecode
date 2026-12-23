@@ -1,93 +1,49 @@
 Ctrl+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Super+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+Super+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
 Ctrl+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Shift+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Super+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Super+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+Super+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Shift+Super+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Alt+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
 Ctrl+Shift+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
-Ctrl+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
 Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Alt+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
 Ctrl+V | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+V | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Super+V | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Super+V | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+W | вкладки:; курсоры:; текст:
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
-Ctrl+Shift+Super+W | вкладки:; курсоры:; текст:
-Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; текст:
 Ctrl+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Shift+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Super+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Super+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+Super+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Shift+Super+X | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Shift+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Super+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Super+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+Super+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Shift+Super+Y | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Alt+Z | перенос: true
 Ctrl+Alt+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Shift+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Super+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Alt+Super+Z | перенос: true
-Ctrl+Alt+Super+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+Super+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Shift+Super+Z | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
-Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
-Ctrl+Alt+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Enter | запись настроек:; работа: SavingSettings
 Ctrl+Enter | запись настроек:; работа: SavingSettings
 Alt+Enter | запись настроек:; работа: SavingSettings
@@ -97,13 +53,6 @@ Ctrl+Shift+Enter | запись настроек:; работа: SavingSettings
 Alt+Shift+Enter | запись настроек:; работа: SavingSettings
 Ctrl+Alt+Shift+Enter | запись настроек:; работа: SavingSettings
 Super+Enter | запись настроек:; работа: SavingSettings
-Ctrl+Super+Enter | запись настроек:; работа: SavingSettings
-Alt+Super+Enter | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Super+Enter | запись настроек:; работа: SavingSettings
-Shift+Super+Enter | запись настроек:; работа: SavingSettings
-Ctrl+Shift+Super+Enter | запись настроек:; работа: SavingSettings
-Alt+Shift+Super+Enter | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Shift+Super+Enter | запись настроек:; работа: SavingSettings
 Tab | настройки: Some((1, 0))
 Ctrl+Tab | настройки: None
 Alt+Tab | настройки: Some((1, 0))
@@ -112,14 +61,6 @@ Shift+Tab | настройки: Some((5, 1))
 Ctrl+Shift+Tab | настройки: None
 Alt+Shift+Tab | настройки: Some((5, 1))
 Ctrl+Alt+Shift+Tab | настройки: None
-Super+Tab | настройки: Some((1, 0))
-Ctrl+Super+Tab | настройки: None
-Alt+Super+Tab | настройки: Some((1, 0))
-Ctrl+Alt+Super+Tab | настройки: None
-Shift+Super+Tab | настройки: Some((5, 1))
-Ctrl+Shift+Super+Tab | настройки: None
-Alt+Shift+Super+Tab | настройки: Some((5, 1))
-Ctrl+Alt+Shift+Super+Tab | настройки: None
 Esc | настройки: None
 Ctrl+Esc | настройки: None
 Alt+Esc | настройки: None
@@ -128,14 +69,6 @@ Shift+Esc | настройки: None
 Ctrl+Shift+Esc | настройки: None
 Alt+Shift+Esc | настройки: None
 Ctrl+Alt+Shift+Esc | настройки: None
-Super+Esc | настройки: None
-Ctrl+Super+Esc | настройки: None
-Alt+Super+Esc | настройки: None
-Ctrl+Alt+Super+Esc | настройки: None
-Shift+Super+Esc | настройки: None
-Ctrl+Shift+Super+Esc | настройки: None
-Alt+Shift+Super+Esc | настройки: None
-Ctrl+Alt+Shift+Super+Esc | настройки: None
 End | настройки: Some((0, 11))
 Ctrl+End | настройки: Some((0, 11))
 Alt+End | настройки: Some((0, 11))
@@ -144,14 +77,6 @@ Shift+End | настройки: Some((0, 11))
 Ctrl+Shift+End | настройки: Some((0, 11))
 Alt+Shift+End | настройки: Some((0, 11))
 Ctrl+Alt+Shift+End | настройки: Some((0, 11))
-Super+End | настройки: Some((0, 11))
-Ctrl+Super+End | настройки: Some((0, 11))
-Alt+Super+End | настройки: Some((0, 11))
-Ctrl+Alt+Super+End | настройки: Some((0, 11))
-Shift+Super+End | настройки: Some((0, 11))
-Ctrl+Shift+Super+End | настройки: Some((0, 11))
-Alt+Shift+Super+End | настройки: Some((0, 11))
-Ctrl+Alt+Shift+Super+End | настройки: Some((0, 11))
 PageDown | настройки: Some((0, 10))
 Ctrl+PageDown | настройки: Some((0, 10))
 Alt+PageDown | настройки: Some((0, 10))
@@ -160,14 +85,6 @@ Shift+PageDown | настройки: Some((0, 10))
 Ctrl+Shift+PageDown | настройки: Some((0, 10))
 Alt+Shift+PageDown | настройки: Some((0, 10))
 Ctrl+Alt+Shift+PageDown | настройки: Some((0, 10))
-Super+PageDown | настройки: Some((0, 10))
-Ctrl+Super+PageDown | настройки: Some((0, 10))
-Alt+Super+PageDown | настройки: Some((0, 10))
-Ctrl+Alt+Super+PageDown | настройки: Some((0, 10))
-Shift+Super+PageDown | настройки: Some((0, 10))
-Ctrl+Shift+Super+PageDown | настройки: Some((0, 10))
-Alt+Shift+Super+PageDown | настройки: Some((0, 10))
-Ctrl+Alt+Shift+Super+PageDown | настройки: Some((0, 10))
 Left | запись настроек:; работа: SavingSettings
 Ctrl+Left | запись настроек:; работа: SavingSettings
 Alt+Left | запись настроек:; работа: SavingSettings
@@ -175,13 +92,6 @@ Ctrl+Alt+Left | запись настроек:; работа: SavingSettings
 Shift+Left | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Left | запись настроек:; работа: SavingSettings
 Alt+Shift+Left | запись настроек:; работа: SavingSettings
-Super+Left | запись настроек:; работа: SavingSettings
-Ctrl+Super+Left | запись настроек:; работа: SavingSettings
-Alt+Super+Left | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Super+Left | запись настроек:; работа: SavingSettings
-Shift+Super+Left | запись настроек:; работа: SavingSettings
-Ctrl+Shift+Super+Left | запись настроек:; работа: SavingSettings
-Alt+Shift+Super+Left | запись настроек:; работа: SavingSettings
 Right | запись настроек:; работа: SavingSettings
 Ctrl+Right | запись настроек:; работа: SavingSettings
 Alt+Right | запись настроек:; работа: SavingSettings
@@ -189,13 +99,6 @@ Ctrl+Alt+Right | запись настроек:; работа: SavingSettings
 Shift+Right | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Right | запись настроек:; работа: SavingSettings
 Alt+Shift+Right | запись настроек:; работа: SavingSettings
-Super+Right | запись настроек:; работа: SavingSettings
-Ctrl+Super+Right | запись настроек:; работа: SavingSettings
-Alt+Super+Right | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Super+Right | запись настроек:; работа: SavingSettings
-Shift+Super+Right | запись настроек:; работа: SavingSettings
-Ctrl+Shift+Super+Right | запись настроек:; работа: SavingSettings
-Alt+Shift+Super+Right | запись настроек:; работа: SavingSettings
 Down | настройки: Some((0, 3))
 Ctrl+Down | настройки: Some((0, 3))
 Alt+Down | настройки: Some((0, 3))
@@ -204,12 +107,6 @@ Shift+Down | настройки: Some((0, 3))
 Ctrl+Shift+Down | настройки: Some((0, 3))
 Alt+Shift+Down | настройки: Some((0, 3))
 Super+Down | настройки: Some((0, 3))
-Ctrl+Super+Down | настройки: Some((0, 3))
-Alt+Super+Down | настройки: Some((0, 3))
-Ctrl+Alt+Super+Down | настройки: Some((0, 3))
-Shift+Super+Down | настройки: Some((0, 3))
-Ctrl+Shift+Super+Down | настройки: Some((0, 3))
-Alt+Shift+Super+Down | настройки: Some((0, 3))
 Space | запись настроек:; работа: SavingSettings
 Ctrl+Space | запись настроек:; работа: SavingSettings
 Alt+Space | запись настроек:; работа: SavingSettings
@@ -218,35 +115,15 @@ Shift+Space | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Space | запись настроек:; работа: SavingSettings
 Alt+Shift+Space | запись настроек:; работа: SavingSettings
 Ctrl+Alt+Shift+Space | запись настроек:; работа: SavingSettings
-Super+Space | запись настроек:; работа: SavingSettings
-Ctrl+Super+Space | запись настроек:; работа: SavingSettings
-Alt+Super+Space | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Super+Space | запись настроек:; работа: SavingSettings
-Shift+Super+Space | запись настроек:; работа: SavingSettings
-Ctrl+Shift+Super+Space | запись настроек:; работа: SavingSettings
-Alt+Shift+Super+Space | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Shift+Super+Space | запись настроек:; работа: SavingSettings
 Ctrl+Comma | настройки: None
 Ctrl+Alt+Comma | настройки: None
 Ctrl+Shift+Comma | настройки: None
 Ctrl+Alt+Shift+Comma | настройки: None
-Ctrl+Super+Comma | настройки: None
-Ctrl+Alt+Super+Comma | настройки: None
-Ctrl+Shift+Super+Comma | настройки: None
-Ctrl+Alt+Shift+Super+Comma | настройки: None
 Ctrl+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Shift+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Alt+Shift+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка

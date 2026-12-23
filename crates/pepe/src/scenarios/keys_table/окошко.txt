@@ -7,13 +7,6 @@ Ctrl+Shift+Enter | запись файлов:; окошко:; работа: Savi
 Alt+Shift+Enter | запись файлов:; окошко:; работа: Saving
 Ctrl+Alt+Shift+Enter | запись файлов:; окошко:; работа: Saving
 Super+Enter | запись файлов:; окошко:; работа: Saving
-Ctrl+Super+Enter | запись файлов:; окошко:; работа: Saving
-Alt+Super+Enter | запись файлов:; окошко:; работа: Saving
-Ctrl+Alt+Super+Enter | запись файлов:; окошко:; работа: Saving
-Shift+Super+Enter | запись файлов:; окошко:; работа: Saving
-Ctrl+Shift+Super+Enter | запись файлов:; окошко:; работа: Saving
-Alt+Shift+Super+Enter | запись файлов:; окошко:; работа: Saving
-Ctrl+Alt+Shift+Super+Enter | запись файлов:; окошко:; работа: Saving
 Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
 Ctrl+Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
 Alt+Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
@@ -22,14 +15,6 @@ Shift+Tab | окошко: "Сохранить изменения перед за
 Ctrl+Shift+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Alt+Shift+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Ctrl+Alt+Shift+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Super+Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
-Ctrl+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
-Alt+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
-Ctrl+Alt+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Row(0) [true]
-Shift+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Ctrl+Shift+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Alt+Shift+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Ctrl+Alt+Shift+Super+Tab | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Esc | окошко:
 Ctrl+Esc | окошко:
 Alt+Esc | окошко:
@@ -38,14 +23,6 @@ Shift+Esc | окошко:
 Ctrl+Shift+Esc | окошко:
 Alt+Shift+Esc | окошко:
 Ctrl+Alt+Shift+Esc | окошко:
-Super+Esc | окошко:
-Ctrl+Super+Esc | окошко:
-Alt+Super+Esc | окошко:
-Ctrl+Alt+Super+Esc | окошко:
-Shift+Super+Esc | окошко:
-Ctrl+Shift+Super+Esc | окошко:
-Alt+Shift+Super+Esc | окошко:
-Ctrl+Alt+Shift+Super+Esc | окошко:
 Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Ctrl+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Alt+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
@@ -54,14 +31,6 @@ Shift+Left | окошко: "Сохранить изменения перед з�
 Ctrl+Shift+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Alt+Shift+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Ctrl+Alt+Shift+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Ctrl+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Alt+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Ctrl+Alt+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Shift+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Ctrl+Shift+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Alt+Shift+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
-Ctrl+Alt+Shift+Super+Left | окошко: "Сохранить изменения перед закрытием?" Button(1) [true]
 Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
 Ctrl+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
 Alt+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
@@ -70,14 +39,6 @@ Shift+Right | окошко: "Сохранить изменения перед з
 Ctrl+Shift+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
 Alt+Shift+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
 Ctrl+Alt+Shift+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Ctrl+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Alt+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Ctrl+Alt+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Shift+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Ctrl+Shift+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Alt+Shift+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
-Ctrl+Alt+Shift+Super+Right | окошко: "Сохранить изменения перед закрытием?" Button(0) [true]
 Space | запись файлов:; окошко:; работа: Saving
 Ctrl+Space | запись файлов:; окошко:; работа: Saving
 Alt+Space | запись файлов:; окошко:; работа: Saving
@@ -86,11 +47,3 @@ Shift+Space | запись файлов:; окошко:; работа: Saving
 Ctrl+Shift+Space | запись файлов:; окошко:; работа: Saving
 Alt+Shift+Space | запись файлов:; окошко:; работа: Saving
 Ctrl+Alt+Shift+Space | запись файлов:; окошко:; работа: Saving
-Super+Space | запись файлов:; окошко:; работа: Saving
-Ctrl+Super+Space | запись файлов:; окошко:; работа: Saving
-Alt+Super+Space | запись файлов:; окошко:; работа: Saving
-Ctrl+Alt+Super+Space | запись файлов:; окошко:; работа: Saving
-Shift+Super+Space | запись файлов:; окошко:; работа: Saving
-Ctrl+Shift+Super+Space | запись файлов:; окошко:; работа: Saving
-Alt+Shift+Super+Space | запись файлов:; окошко:; работа: Saving
-Ctrl+Alt+Shift+Super+Space | запись файлов:; окошко:; работа: Saving

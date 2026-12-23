@@ -297,46 +297,6 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
     });
 }
 
-/// Новый вопрос того же компонента заменяет его прежний, а вопрос другого ждёт очереди.
-#[test]
-fn window_of_another_asker_waits_and_of_the_same_replaces() {
-    in_both_orders(FILES, |h| {
-        h.open("a.rs", false);
-        h.key("x");
-        ask(h, PopupRequest::Question(sample_question()));
-        h.key("Right");
-        h.quit();
-        assert_eq!(dialog(h).title, "Вопрос", "чужое ждёт");
-        assert_eq!(dialog(h).focus, Focus::Button(0), "выбранное цело");
-        let title = "Другой".to_owned();
-        ask(
-            h,
-            PopupRequest::Question(PopupQuestion {
-                title,
-                ..sample_question()
-            }),
-        );
-        assert_eq!(dialog(h).title, "Другой", "заменило, а не встало в очередь");
-        h.key("Esc");
-        assert_eq!(dialog(h).title, t(UiText::SaveBeforeQuit));
-        // Вопрос, который ждёт в очереди, тоже заменяется новым вопросом того же компонента.
-        ask(h, PopupRequest::Question(sample_question()));
-        let title = "Третий".to_owned();
-        ask(
-            h,
-            PopupRequest::Question(PopupQuestion {
-                title,
-                ..sample_question()
-            }),
-        );
-        h.key("Esc");
-        assert_eq!(dialog(h).title, "Третий");
-        h.key("Esc");
-        assert!(!h.popup(AreaId::Modal));
-        assert_eq!(answer_count(h), 2);
-    });
-}
-
 #[test]
 fn unsaved_window_names_files_and_saves_the_checked_ones() {
     let files = &[("a.rs", "a\n"), ("src/b.rs", "b\n")];

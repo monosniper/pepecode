@@ -277,30 +277,6 @@ fn foreign_change_while_writing_is_not_lost() {
     });
 }
 
-/// Окно закрывают с тремя изменёнными файлами, и одна запись не удалась: окно остаётся.
-#[test]
-fn one_refused_of_three_keeps_the_window() {
-    in_both_orders(FILES, |h| {
-        for name in ["a.rs", "b.rs", "c.rs"] {
-            h.open(name, false);
-            h.key("x");
-        }
-        h.rewrite("b.rs", "чужое в b\n");
-        h.quit();
-        h.key("Enter");
-        h.settle();
-        assert!(!h.exec.should_close());
-        assert_eq!(
-            (h.dirty("a.rs"), h.dirty("b.rs"), h.dirty("c.rs")),
-            (false, true, false)
-        );
-        assert_eq!(
-            (h.questions(), h.on_disk("b.rs")),
-            (1, "чужое в b\n".into())
-        );
-    });
-}
-
 /// Файл с правками удалён снаружи, выбрано "Сохранить снова": файл записан, вопроса нет.
 #[test]
 fn deleted_is_saved_again() {

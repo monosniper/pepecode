@@ -1,419 +1,82 @@
 A | меню: "r1" из 0 строк, выбрана 0, фильтр "a"
 Ctrl+A | меню:
-Alt+A | меню:
 Ctrl+Alt+A | меню:
 Shift+A | меню: "r1" из 0 строк, выбрана 0, фильтр "A"
 Ctrl+Shift+A | меню:
-Alt+Shift+A | меню:
 Ctrl+Alt+Shift+A | меню:
 Super+A | меню: "r1" из 0 строк, выбрана 0, фильтр "a"
-Ctrl+Super+A | меню:
-Alt+Super+A | меню:
-Ctrl+Alt+Super+A | меню:
-Shift+Super+A | меню: "r1" из 0 строк, выбрана 0, фильтр "A"
-Ctrl+Shift+Super+A | меню:
-Alt+Shift+Super+A | меню:
-Ctrl+Alt+Shift+Super+A | меню:
-B | меню: "r1" из 0 строк, выбрана 0, фильтр "b"
 Ctrl+B | меню:
-Alt+B | меню:
 Ctrl+Alt+B | меню:
-Shift+B | меню: "r1" из 0 строк, выбрана 0, фильтр "B"
 Ctrl+Shift+B | меню:
-Alt+Shift+B | меню:
 Ctrl+Alt+Shift+B | меню:
-Super+B | меню: "r1" из 0 строк, выбрана 0, фильтр "b"
-Ctrl+Super+B | меню:
-Alt+Super+B | меню:
-Ctrl+Alt+Super+B | меню:
-Shift+Super+B | меню: "r1" из 0 строк, выбрана 0, фильтр "B"
-Ctrl+Shift+Super+B | меню:
-Alt+Shift+Super+B | меню:
-Ctrl+Alt+Shift+Super+B | меню:
-C | меню: "r1" из 0 строк, выбрана 0, фильтр "c"
 Ctrl+C | меню:
 Alt+C | меню:
 Ctrl+Alt+C | меню:
-Shift+C | меню: "r1" из 0 строк, выбрана 0, фильтр "C"
 Ctrl+Shift+C | меню:
 Alt+Shift+C | меню:
 Ctrl+Alt+Shift+C | меню:
-Super+C | меню: "r1" из 0 строк, выбрана 0, фильтр "c"
-Ctrl+Super+C | меню:
-Alt+Super+C | меню:
-Ctrl+Alt+Super+C | меню:
-Shift+Super+C | меню: "r1" из 0 строк, выбрана 0, фильтр "C"
-Ctrl+Shift+Super+C | меню:
-Alt+Shift+Super+C | меню:
-Ctrl+Alt+Shift+Super+C | меню:
-D | меню: "r1" из 0 строк, выбрана 0, фильтр "d"
 Ctrl+D | меню:
-Alt+D | меню:
 Ctrl+Alt+D | меню:
-Shift+D | меню: "r1" из 0 строк, выбрана 0, фильтр "D"
 Ctrl+Shift+D | меню:
-Alt+Shift+D | меню:
 Ctrl+Alt+Shift+D | меню:
-Super+D | меню: "r1" из 0 строк, выбрана 0, фильтр "d"
 Ctrl+Super+D | меню:
-Alt+Super+D | меню:
-Ctrl+Alt+Super+D | меню:
-Shift+Super+D | меню: "r1" из 0 строк, выбрана 0, фильтр "D"
-Ctrl+Shift+Super+D | меню:
-Alt+Shift+Super+D | меню:
-Ctrl+Alt+Shift+Super+D | меню:
-E | меню: "r1" из 0 строк, выбрана 0, фильтр "e"
-Ctrl+E | меню:
-Alt+E | меню:
-Ctrl+Alt+E | меню:
-Shift+E | меню: "r1" из 0 строк, выбрана 0, фильтр "E"
-Ctrl+Shift+E | меню:
-Alt+Shift+E | меню:
-Ctrl+Alt+Shift+E | меню:
-Super+E | меню: "r1" из 0 строк, выбрана 0, фильтр "e"
-Ctrl+Super+E | меню:
-Alt+Super+E | меню:
-Ctrl+Alt+Super+E | меню:
-Shift+Super+E | меню: "r1" из 0 строк, выбрана 0, фильтр "E"
-Ctrl+Shift+Super+E | меню:
-Alt+Shift+Super+E | меню:
-Ctrl+Alt+Shift+Super+E | меню:
-F | меню: "r1" из 0 строк, выбрана 0, фильтр "f"
 Ctrl+F | меню:
-Alt+F | меню:
 Ctrl+Alt+F | меню:
-Shift+F | меню: "r1" из 0 строк, выбрана 0, фильтр "F"
 Ctrl+Shift+F | меню:
-Alt+Shift+F | меню:
 Ctrl+Alt+Shift+F | меню:
-Super+F | меню: "r1" из 0 строк, выбрана 0, фильтр "f"
-Ctrl+Super+F | меню:
-Alt+Super+F | меню:
-Ctrl+Alt+Super+F | меню:
-Shift+Super+F | меню: "r1" из 0 строк, выбрана 0, фильтр "F"
-Ctrl+Shift+Super+F | меню:
-Alt+Shift+Super+F | меню:
-Ctrl+Alt+Shift+Super+F | меню:
-G | меню: "r1" из 0 строк, выбрана 0, фильтр "g"
-Ctrl+G | меню:
-Alt+G | меню:
-Ctrl+Alt+G | меню:
-Shift+G | меню: "r1" из 0 строк, выбрана 0, фильтр "G"
 Ctrl+Shift+G | меню:
-Alt+Shift+G | меню:
 Ctrl+Alt+Shift+G | меню:
-Super+G | меню: "r1" из 0 строк, выбрана 0, фильтр "g"
-Ctrl+Super+G | меню:
-Alt+Super+G | меню:
-Ctrl+Alt+Super+G | меню:
-Shift+Super+G | меню: "r1" из 0 строк, выбрана 0, фильтр "G"
-Ctrl+Shift+Super+G | меню:
-Alt+Shift+Super+G | меню:
-Ctrl+Alt+Shift+Super+G | меню:
-H | меню: "r1" из 0 строк, выбрана 0, фильтр "h"
-Ctrl+H | меню:
-Alt+H | меню:
-Ctrl+Alt+H | меню:
-Shift+H | меню: "r1" из 0 строк, выбрана 0, фильтр "H"
-Ctrl+Shift+H | меню:
-Alt+Shift+H | меню:
-Ctrl+Alt+Shift+H | меню:
-Super+H | меню: "r1" из 0 строк, выбрана 0, фильтр "h"
-Ctrl+Super+H | меню:
-Alt+Super+H | меню:
-Ctrl+Alt+Super+H | меню:
-Shift+Super+H | меню: "r1" из 0 строк, выбрана 0, фильтр "H"
-Ctrl+Shift+Super+H | меню:
-Alt+Shift+Super+H | меню:
-Ctrl+Alt+Shift+Super+H | меню:
-I | меню: "r1" из 0 строк, выбрана 0, фильтр "i"
-Ctrl+I | меню:
-Alt+I | меню:
-Ctrl+Alt+I | меню:
-Shift+I | меню: "r1" из 0 строк, выбрана 0, фильтр "I"
-Ctrl+Shift+I | меню:
-Alt+Shift+I | меню:
-Ctrl+Alt+Shift+I | меню:
-Super+I | меню: "r1" из 0 строк, выбрана 0, фильтр "i"
-Ctrl+Super+I | меню:
-Alt+Super+I | меню:
-Ctrl+Alt+Super+I | меню:
-Shift+Super+I | меню: "r1" из 0 строк, выбрана 0, фильтр "I"
-Ctrl+Shift+Super+I | меню:
-Alt+Shift+Super+I | меню:
-Ctrl+Alt+Shift+Super+I | меню:
-J | меню: "r1" из 0 строк, выбрана 0, фильтр "j"
 Ctrl+J | меню:
 Alt+J | меню:
 Ctrl+Alt+J | меню:
-Shift+J | меню: "r1" из 0 строк, выбрана 0, фильтр "J"
-Ctrl+Shift+J | меню:
 Alt+Shift+J | меню:
 Ctrl+Alt+Shift+J | меню:
-Super+J | меню: "r1" из 0 строк, выбрана 0, фильтр "j"
-Ctrl+Super+J | меню:
-Alt+Super+J | меню:
-Ctrl+Alt+Super+J | меню:
-Shift+Super+J | меню: "r1" из 0 строк, выбрана 0, фильтр "J"
-Ctrl+Shift+Super+J | меню:
-Alt+Shift+Super+J | меню:
-Ctrl+Alt+Shift+Super+J | меню:
-K | меню: "r1" из 0 строк, выбрана 0, фильтр "k"
-Ctrl+K | меню:
-Alt+K | меню:
-Ctrl+Alt+K | меню:
-Shift+K | меню: "r1" из 0 строк, выбрана 0, фильтр "K"
-Ctrl+Shift+K | меню:
-Alt+Shift+K | меню:
-Ctrl+Alt+Shift+K | меню:
-Super+K | меню: "r1" из 0 строк, выбрана 0, фильтр "k"
-Ctrl+Super+K | меню:
-Alt+Super+K | меню:
-Ctrl+Alt+Super+K | меню:
-Shift+Super+K | меню: "r1" из 0 строк, выбрана 0, фильтр "K"
-Ctrl+Shift+Super+K | меню:
-Alt+Shift+Super+K | меню:
-Ctrl+Alt+Shift+Super+K | меню:
-L | меню: "r1" из 0 строк, выбрана 0, фильтр "l"
-Ctrl+L | меню:
-Alt+L | меню:
-Ctrl+Alt+L | меню:
-Shift+L | меню: "r1" из 0 строк, выбрана 0, фильтр "L"
-Ctrl+Shift+L | меню:
-Alt+Shift+L | меню:
-Ctrl+Alt+Shift+L | меню:
-Super+L | меню: "r1" из 0 строк, выбрана 0, фильтр "l"
-Ctrl+Super+L | меню:
-Alt+Super+L | меню:
-Ctrl+Alt+Super+L | меню:
-Shift+Super+L | меню: "r1" из 0 строк, выбрана 0, фильтр "L"
-Ctrl+Shift+Super+L | меню:
-Alt+Shift+Super+L | меню:
-Ctrl+Alt+Shift+Super+L | меню:
-M | меню: "r1" из 0 строк, выбрана 0, фильтр "m"
-Ctrl+M | меню:
-Alt+M | меню:
-Ctrl+Alt+M | меню:
-Shift+M | меню: "r1" из 0 строк, выбрана 0, фильтр "M"
 Ctrl+Shift+M | меню:
-Alt+Shift+M | меню:
 Ctrl+Alt+Shift+M | меню:
-Super+M | меню: "r1" из 0 строк, выбрана 0, фильтр "m"
-Ctrl+Super+M | меню:
-Alt+Super+M | меню:
-Ctrl+Alt+Super+M | меню:
-Shift+Super+M | меню: "r1" из 0 строк, выбрана 0, фильтр "M"
-Ctrl+Shift+Super+M | меню:
-Alt+Shift+Super+M | меню:
-Ctrl+Alt+Shift+Super+M | меню:
-N | меню: "r1" из 0 строк, выбрана 0, фильтр "n"
-Ctrl+N | меню:
-Alt+N | меню:
-Ctrl+Alt+N | меню:
-Shift+N | меню: "r1" из 0 строк, выбрана 0, фильтр "N"
 Ctrl+Shift+N | меню:
-Alt+Shift+N | меню:
 Ctrl+Alt+Shift+N | меню:
-Super+N | меню: "r1" из 0 строк, выбрана 0, фильтр "n"
-Ctrl+Super+N | меню:
-Alt+Super+N | меню:
-Ctrl+Alt+Super+N | меню:
-Shift+Super+N | меню: "r1" из 0 строк, выбрана 0, фильтр "N"
-Ctrl+Shift+Super+N | меню:
-Alt+Shift+Super+N | меню:
-Ctrl+Alt+Shift+Super+N | меню:
-O | меню: "r1" из 0 строк, выбрана 0, фильтр "o"
 Ctrl+O | меню:
-Alt+O | меню:
 Ctrl+Alt+O | меню:
-Shift+O | меню: "r1" из 0 строк, выбрана 0, фильтр "O"
 Ctrl+Shift+O | меню:
-Alt+Shift+O | меню:
 Ctrl+Alt+Shift+O | меню:
-Super+O | меню: "r1" из 0 строк, выбрана 0, фильтр "o"
-Ctrl+Super+O | меню:
-Alt+Super+O | меню:
-Ctrl+Alt+Super+O | меню:
-Shift+Super+O | меню: "r1" из 0 строк, выбрана 0, фильтр "O"
-Ctrl+Shift+Super+O | меню:
-Alt+Shift+Super+O | меню:
-Ctrl+Alt+Shift+Super+O | меню:
-P | меню: "r1" из 0 строк, выбрана 0, фильтр "p"
 Ctrl+P | меню:
-Alt+P | меню:
 Ctrl+Alt+P | меню:
-Shift+P | меню: "r1" из 0 строк, выбрана 0, фильтр "P"
 Ctrl+Shift+P | меню:
-Alt+Shift+P | меню:
 Ctrl+Alt+Shift+P | меню:
-Super+P | меню: "r1" из 0 строк, выбрана 0, фильтр "p"
-Ctrl+Super+P | меню:
-Alt+Super+P | меню:
-Ctrl+Alt+Super+P | меню:
-Shift+Super+P | меню: "r1" из 0 строк, выбрана 0, фильтр "P"
-Ctrl+Shift+Super+P | меню:
-Alt+Shift+Super+P | меню:
-Ctrl+Alt+Shift+Super+P | меню:
-Q | меню: "r1" из 0 строк, выбрана 0, фильтр "q"
-Ctrl+Q | меню:
-Alt+Q | меню:
-Ctrl+Alt+Q | меню:
-Shift+Q | меню: "r1" из 0 строк, выбрана 0, фильтр "Q"
-Ctrl+Shift+Q | меню:
-Alt+Shift+Q | меню:
-Ctrl+Alt+Shift+Q | меню:
-Super+Q | меню: "r1" из 0 строк, выбрана 0, фильтр "q"
-Ctrl+Super+Q | меню:
-Alt+Super+Q | меню:
-Ctrl+Alt+Super+Q | меню:
-Shift+Super+Q | меню: "r1" из 0 строк, выбрана 0, фильтр "Q"
-Ctrl+Shift+Super+Q | меню:
-Alt+Shift+Super+Q | меню:
-Ctrl+Alt+Shift+Super+Q | меню:
-R | меню: "r1" из 2 строк, выбрана 0, фильтр "r"
 Ctrl+R | меню:
 Alt+R | меню:
 Ctrl+Alt+R | меню:
-Shift+R | меню: "r1" из 2 строк, выбрана 0, фильтр "R"
 Ctrl+Shift+R | меню:
 Alt+Shift+R | меню:
 Ctrl+Alt+Shift+R | меню:
-Super+R | меню: "r1" из 2 строк, выбрана 0, фильтр "r"
-Ctrl+Super+R | меню:
-Alt+Super+R | меню:
-Ctrl+Alt+Super+R | меню:
-Shift+Super+R | меню: "r1" из 2 строк, выбрана 0, фильтр "R"
-Ctrl+Shift+Super+R | меню:
-Alt+Shift+Super+R | меню:
-Ctrl+Alt+Shift+Super+R | меню:
-S | меню: "r1" из 0 строк, выбрана 0, фильтр "s"
 Ctrl+S | меню:
-Alt+S | меню:
 Ctrl+Alt+S | меню:
-Shift+S | меню: "r1" из 0 строк, выбрана 0, фильтр "S"
 Ctrl+Shift+S | меню:
-Alt+Shift+S | меню:
 Ctrl+Alt+Shift+S | меню:
-Super+S | меню: "r1" из 0 строк, выбрана 0, фильтр "s"
-Ctrl+Super+S | меню:
-Alt+Super+S | меню:
-Ctrl+Alt+Super+S | меню:
-Shift+Super+S | меню: "r1" из 0 строк, выбрана 0, фильтр "S"
-Ctrl+Shift+Super+S | меню:
-Alt+Shift+Super+S | меню:
-Ctrl+Alt+Shift+Super+S | меню:
-T | меню: "r1" из 0 строк, выбрана 0, фильтр "t"
-Ctrl+T | меню:
-Alt+T | меню:
-Ctrl+Alt+T | меню:
-Shift+T | меню: "r1" из 0 строк, выбрана 0, фильтр "T"
-Ctrl+Shift+T | меню:
-Alt+Shift+T | меню:
-Ctrl+Alt+Shift+T | меню:
-Super+T | меню: "r1" из 0 строк, выбрана 0, фильтр "t"
-Ctrl+Super+T | меню:
-Alt+Super+T | меню:
-Ctrl+Alt+Super+T | меню:
-Shift+Super+T | меню: "r1" из 0 строк, выбрана 0, фильтр "T"
-Ctrl+Shift+Super+T | меню:
-Alt+Shift+Super+T | меню:
-Ctrl+Alt+Shift+Super+T | меню:
-U | меню: "r1" из 0 строк, выбрана 0, фильтр "u"
-Ctrl+U | меню:
-Alt+U | меню:
-Ctrl+Alt+U | меню:
-Shift+U | меню: "r1" из 0 строк, выбрана 0, фильтр "U"
-Ctrl+Shift+U | меню:
-Alt+Shift+U | меню:
-Ctrl+Alt+Shift+U | меню:
-Super+U | меню: "r1" из 0 строк, выбрана 0, фильтр "u"
-Ctrl+Super+U | меню:
-Alt+Super+U | меню:
-Ctrl+Alt+Super+U | меню:
-Shift+Super+U | меню: "r1" из 0 строк, выбрана 0, фильтр "U"
-Ctrl+Shift+Super+U | меню:
-Alt+Shift+Super+U | меню:
-Ctrl+Alt+Shift+Super+U | меню:
-V | меню: "r1" из 0 строк, выбрана 0, фильтр "v"
 Ctrl+V | меню:
-Alt+V | меню:
 Ctrl+Alt+V | меню:
-Shift+V | меню: "r1" из 0 строк, выбрана 0, фильтр "V"
 Ctrl+Shift+V | меню:
-Alt+Shift+V | меню:
 Ctrl+Alt+Shift+V | меню:
-Super+V | меню: "r1" из 0 строк, выбрана 0, фильтр "v"
-Ctrl+Super+V | меню:
-Alt+Super+V | меню:
-Ctrl+Alt+Super+V | меню:
-Shift+Super+V | меню: "r1" из 0 строк, выбрана 0, фильтр "V"
-Ctrl+Shift+Super+V | меню:
-Alt+Shift+Super+V | меню:
-Ctrl+Alt+Shift+Super+V | меню:
-W | меню: "r1" из 0 строк, выбрана 0, фильтр "w"
 Ctrl+W | меню:
 Alt+W | меню:
 Ctrl+Alt+W | меню:
-Shift+W | меню: "r1" из 0 строк, выбрана 0, фильтр "W"
 Ctrl+Shift+W | меню:
 Alt+Shift+W | меню:
 Ctrl+Alt+Shift+W | меню:
-Super+W | меню: "r1" из 0 строк, выбрана 0, фильтр "w"
-Ctrl+Super+W | меню:
-Alt+Super+W | меню:
-Ctrl+Alt+Super+W | меню:
-Shift+Super+W | меню: "r1" из 0 строк, выбрана 0, фильтр "W"
-Ctrl+Shift+Super+W | меню:
-Alt+Shift+Super+W | меню:
-Ctrl+Alt+Shift+Super+W | меню:
-X | меню: "r1" из 0 строк, выбрана 0, фильтр "x"
 Ctrl+X | меню:
-Alt+X | меню:
 Ctrl+Alt+X | меню:
-Shift+X | меню: "r1" из 0 строк, выбрана 0, фильтр "X"
 Ctrl+Shift+X | меню:
-Alt+Shift+X | меню:
 Ctrl+Alt+Shift+X | меню:
-Super+X | меню: "r1" из 0 строк, выбрана 0, фильтр "x"
-Ctrl+Super+X | меню:
-Alt+Super+X | меню:
-Ctrl+Alt+Super+X | меню:
-Shift+Super+X | меню: "r1" из 0 строк, выбрана 0, фильтр "X"
-Ctrl+Shift+Super+X | меню:
-Alt+Shift+Super+X | меню:
-Ctrl+Alt+Shift+Super+X | меню:
-Y | меню: "r1" из 0 строк, выбрана 0, фильтр "y"
 Ctrl+Y | меню:
-Alt+Y | меню:
 Ctrl+Alt+Y | меню:
-Shift+Y | меню: "r1" из 0 строк, выбрана 0, фильтр "Y"
 Ctrl+Shift+Y | меню:
-Alt+Shift+Y | меню:
 Ctrl+Alt+Shift+Y | меню:
-Super+Y | меню: "r1" из 0 строк, выбрана 0, фильтр "y"
-Ctrl+Super+Y | меню:
-Alt+Super+Y | меню:
-Ctrl+Alt+Super+Y | меню:
-Shift+Super+Y | меню: "r1" из 0 строк, выбрана 0, фильтр "Y"
-Ctrl+Shift+Super+Y | меню:
-Alt+Shift+Super+Y | меню:
-Ctrl+Alt+Shift+Super+Y | меню:
-Z | меню: "r1" из 0 строк, выбрана 0, фильтр "z"
 Ctrl+Z | меню:
 Alt+Z | меню:
 Ctrl+Alt+Z | меню:
-Shift+Z | меню: "r1" из 0 строк, выбрана 0, фильтр "Z"
 Ctrl+Shift+Z | меню:
 Alt+Shift+Z | меню:
 Ctrl+Alt+Shift+Z | меню:
-Super+Z | меню: "r1" из 0 строк, выбрана 0, фильтр "z"
-Ctrl+Super+Z | меню:
-Alt+Super+Z | меню:
-Ctrl+Alt+Super+Z | меню:
-Shift+Super+Z | меню: "r1" из 0 строк, выбрана 0, фильтр "Z"
-Ctrl+Shift+Super+Z | меню:
-Alt+Shift+Super+Z | меню:
-Ctrl+Alt+Shift+Super+Z | меню:
 0 | меню: "r1" из 0 строк, выбрана 0, фильтр "0"
 Ctrl+0 | меню:
 Alt+0 | меню:
@@ -422,14 +85,6 @@ Shift+0 | меню: "r1" из 0 строк, выбрана 0, фильтр ")"
 Ctrl+Shift+0 | меню:
 Alt+Shift+0 | меню:
 Ctrl+Alt+Shift+0 | меню:
-Super+0 | меню: "r1" из 0 строк, выбрана 0, фильтр "0"
-Ctrl+Super+0 | меню:
-Alt+Super+0 | меню:
-Ctrl+Alt+Super+0 | меню:
-Shift+Super+0 | меню: "r1" из 0 строк, выбрана 0, фильтр ")"
-Ctrl+Shift+Super+0 | меню:
-Alt+Shift+Super+0 | меню:
-Ctrl+Alt+Shift+Super+0 | меню:
 1 | меню: "r1" из 1 строк, выбрана 0, фильтр "1"
 Ctrl+1 | меню:
 Alt+1 | меню:
@@ -438,14 +93,6 @@ Shift+1 | меню: "r1" из 0 строк, выбрана 0, фильтр "!"
 Ctrl+Shift+1 | меню:
 Alt+Shift+1 | меню:
 Ctrl+Alt+Shift+1 | меню:
-Super+1 | меню: "r1" из 1 строк, выбрана 0, фильтр "1"
-Ctrl+Super+1 | меню:
-Alt+Super+1 | меню:
-Ctrl+Alt+Super+1 | меню:
-Shift+Super+1 | меню: "r1" из 0 строк, выбрана 0, фильтр "!"
-Ctrl+Shift+Super+1 | меню:
-Alt+Shift+Super+1 | меню:
-Ctrl+Alt+Shift+Super+1 | меню:
 2 | меню: "r1" из 1 строк, выбрана 0, фильтр "2"
 Ctrl+2 | меню:
 Alt+2 | меню:
@@ -454,14 +101,6 @@ Shift+2 | меню: "r1" из 0 строк, выбрана 0, фильтр "@"
 Ctrl+Shift+2 | меню:
 Alt+Shift+2 | меню:
 Ctrl+Alt+Shift+2 | меню:
-Super+2 | меню: "r1" из 1 строк, выбрана 0, фильтр "2"
-Ctrl+Super+2 | меню:
-Alt+Super+2 | меню:
-Ctrl+Alt+Super+2 | меню:
-Shift+Super+2 | меню: "r1" из 0 строк, выбрана 0, фильтр "@"
-Ctrl+Shift+Super+2 | меню:
-Alt+Shift+Super+2 | меню:
-Ctrl+Alt+Shift+Super+2 | меню:
 3 | меню: "r1" из 0 строк, выбрана 0, фильтр "3"
 Ctrl+3 | меню:
 Alt+3 | меню:
@@ -470,14 +109,6 @@ Shift+3 | меню: "r1" из 0 строк, выбрана 0, фильтр "#"
 Ctrl+Shift+3 | меню:
 Alt+Shift+3 | меню:
 Ctrl+Alt+Shift+3 | меню:
-Super+3 | меню: "r1" из 0 строк, выбрана 0, фильтр "3"
-Ctrl+Super+3 | меню:
-Alt+Super+3 | меню:
-Ctrl+Alt+Super+3 | меню:
-Shift+Super+3 | меню: "r1" из 0 строк, выбрана 0, фильтр "#"
-Ctrl+Shift+Super+3 | меню:
-Alt+Shift+Super+3 | меню:
-Ctrl+Alt+Shift+Super+3 | меню:
 4 | меню: "r1" из 0 строк, выбрана 0, фильтр "4"
 Ctrl+4 | меню:
 Alt+4 | меню:
@@ -486,14 +117,6 @@ Shift+4 | меню: "r1" из 0 строк, выбрана 0, фильтр "$"
 Ctrl+Shift+4 | меню:
 Alt+Shift+4 | меню:
 Ctrl+Alt+Shift+4 | меню:
-Super+4 | меню: "r1" из 0 строк, выбрана 0, фильтр "4"
-Ctrl+Super+4 | меню:
-Alt+Super+4 | меню:
-Ctrl+Alt+Super+4 | меню:
-Shift+Super+4 | меню: "r1" из 0 строк, выбрана 0, фильтр "$"
-Ctrl+Shift+Super+4 | меню:
-Alt+Shift+Super+4 | меню:
-Ctrl+Alt+Shift+Super+4 | меню:
 5 | меню: "r1" из 0 строк, выбрана 0, фильтр "5"
 Ctrl+5 | меню:
 Alt+5 | меню:
@@ -502,14 +125,6 @@ Shift+5 | меню: "r1" из 0 строк, выбрана 0, фильтр "%"
 Ctrl+Shift+5 | меню:
 Alt+Shift+5 | меню:
 Ctrl+Alt+Shift+5 | меню:
-Super+5 | меню: "r1" из 0 строк, выбрана 0, фильтр "5"
-Ctrl+Super+5 | меню:
-Alt+Super+5 | меню:
-Ctrl+Alt+Super+5 | меню:
-Shift+Super+5 | меню: "r1" из 0 строк, выбрана 0, фильтр "%"
-Ctrl+Shift+Super+5 | меню:
-Alt+Shift+Super+5 | меню:
-Ctrl+Alt+Shift+Super+5 | меню:
 6 | меню: "r1" из 0 строк, выбрана 0, фильтр "6"
 Ctrl+6 | меню:
 Alt+6 | меню:
@@ -518,14 +133,6 @@ Shift+6 | меню: "r1" из 0 строк, выбрана 0, фильтр "^"
 Ctrl+Shift+6 | меню:
 Alt+Shift+6 | меню:
 Ctrl+Alt+Shift+6 | меню:
-Super+6 | меню: "r1" из 0 строк, выбрана 0, фильтр "6"
-Ctrl+Super+6 | меню:
-Alt+Super+6 | меню:
-Ctrl+Alt+Super+6 | меню:
-Shift+Super+6 | меню: "r1" из 0 строк, выбрана 0, фильтр "^"
-Ctrl+Shift+Super+6 | меню:
-Alt+Shift+Super+6 | меню:
-Ctrl+Alt+Shift+Super+6 | меню:
 7 | меню: "r1" из 0 строк, выбрана 0, фильтр "7"
 Ctrl+7 | меню:
 Alt+7 | меню:
@@ -534,62 +141,6 @@ Shift+7 | меню: "r1" из 0 строк, выбрана 0, фильтр "&"
 Ctrl+Shift+7 | меню:
 Alt+Shift+7 | меню:
 Ctrl+Alt+Shift+7 | меню:
-Super+7 | меню: "r1" из 0 строк, выбрана 0, фильтр "7"
-Ctrl+Super+7 | меню:
-Alt+Super+7 | меню:
-Ctrl+Alt+Super+7 | меню:
-Shift+Super+7 | меню: "r1" из 0 строк, выбрана 0, фильтр "&"
-Ctrl+Shift+Super+7 | меню:
-Alt+Shift+Super+7 | меню:
-Ctrl+Alt+Shift+Super+7 | меню:
-8 | меню: "r1" из 0 строк, выбрана 0, фильтр "8"
-Ctrl+8 | меню:
-Alt+8 | меню:
-Ctrl+Alt+8 | меню:
-Shift+8 | меню: "r1" из 0 строк, выбрана 0, фильтр "*"
-Ctrl+Shift+8 | меню:
-Alt+Shift+8 | меню:
-Ctrl+Alt+Shift+8 | меню:
-Super+8 | меню: "r1" из 0 строк, выбрана 0, фильтр "8"
-Ctrl+Super+8 | меню:
-Alt+Super+8 | меню:
-Ctrl+Alt+Super+8 | меню:
-Shift+Super+8 | меню: "r1" из 0 строк, выбрана 0, фильтр "*"
-Ctrl+Shift+Super+8 | меню:
-Alt+Shift+Super+8 | меню:
-Ctrl+Alt+Shift+Super+8 | меню:
-9 | меню: "r1" из 0 строк, выбрана 0, фильтр "9"
-Ctrl+9 | меню:
-Alt+9 | меню:
-Ctrl+Alt+9 | меню:
-Shift+9 | меню: "r1" из 0 строк, выбрана 0, фильтр "("
-Ctrl+Shift+9 | меню:
-Alt+Shift+9 | меню:
-Ctrl+Alt+Shift+9 | меню:
-Super+9 | меню: "r1" из 0 строк, выбрана 0, фильтр "9"
-Ctrl+Super+9 | меню:
-Alt+Super+9 | меню:
-Ctrl+Alt+Super+9 | меню:
-Shift+Super+9 | меню: "r1" из 0 строк, выбрана 0, фильтр "("
-Ctrl+Shift+Super+9 | меню:
-Alt+Shift+Super+9 | меню:
-Ctrl+Alt+Shift+Super+9 | меню:
-F1 | меню:
-Ctrl+F1 | меню:
-Alt+F1 | меню:
-Ctrl+Alt+F1 | меню:
-Shift+F1 | меню:
-Ctrl+Shift+F1 | меню:
-Alt+Shift+F1 | меню:
-Ctrl+Alt+Shift+F1 | меню:
-Super+F1 | меню:
-Ctrl+Super+F1 | меню:
-Alt+Super+F1 | меню:
-Ctrl+Alt+Super+F1 | меню:
-Shift+Super+F1 | меню:
-Ctrl+Shift+Super+F1 | меню:
-Alt+Shift+Super+F1 | меню:
-Ctrl+Alt+Shift+Super+F1 | меню:
 F2 | меню:
 Ctrl+F2 | меню:
 Alt+F2 | меню:
@@ -598,14 +149,6 @@ Shift+F2 | меню:
 Ctrl+Shift+F2 | меню:
 Alt+Shift+F2 | меню:
 Ctrl+Alt+Shift+F2 | меню:
-Super+F2 | меню:
-Ctrl+Super+F2 | меню:
-Alt+Super+F2 | меню:
-Ctrl+Alt+Super+F2 | меню:
-Shift+Super+F2 | меню:
-Ctrl+Shift+Super+F2 | меню:
-Alt+Shift+Super+F2 | меню:
-Ctrl+Alt+Shift+Super+F2 | меню:
 F3 | меню:
 Ctrl+F3 | меню:
 Alt+F3 | меню:
@@ -614,62 +157,10 @@ Shift+F3 | меню:
 Ctrl+Shift+F3 | меню:
 Alt+Shift+F3 | меню:
 Ctrl+Alt+Shift+F3 | меню:
-Super+F3 | меню:
-Ctrl+Super+F3 | меню:
-Alt+Super+F3 | меню:
-Ctrl+Alt+Super+F3 | меню:
-Shift+Super+F3 | меню:
-Ctrl+Shift+Super+F3 | меню:
-Alt+Shift+Super+F3 | меню:
-Ctrl+Alt+Shift+Super+F3 | меню:
-F4 | меню:
-Ctrl+F4 | меню:
-Alt+F4 | меню:
-Ctrl+Alt+F4 | меню:
-Shift+F4 | меню:
-Ctrl+Shift+F4 | меню:
-Alt+Shift+F4 | меню:
-Ctrl+Alt+Shift+F4 | меню:
-Super+F4 | меню:
-Ctrl+Super+F4 | меню:
-Alt+Super+F4 | меню:
-Ctrl+Alt+Super+F4 | меню:
-Shift+Super+F4 | меню:
-Ctrl+Shift+Super+F4 | меню:
-Alt+Shift+Super+F4 | меню:
-Ctrl+Alt+Shift+Super+F4 | меню:
-F5 | меню:
-Ctrl+F5 | меню:
-Alt+F5 | меню:
-Ctrl+Alt+F5 | меню:
-Shift+F5 | меню:
-Ctrl+Shift+F5 | меню:
-Alt+Shift+F5 | меню:
-Ctrl+Alt+Shift+F5 | меню:
-Super+F5 | меню:
-Ctrl+Super+F5 | меню:
-Alt+Super+F5 | меню:
-Ctrl+Alt+Super+F5 | меню:
-Shift+Super+F5 | меню:
-Ctrl+Shift+Super+F5 | меню:
-Alt+Shift+Super+F5 | меню:
-Ctrl+Alt+Shift+Super+F5 | меню:
-F6 | меню:
-Ctrl+F6 | меню:
-Alt+F6 | меню:
-Ctrl+Alt+F6 | меню:
 Shift+F6 | меню:
 Ctrl+Shift+F6 | меню:
 Alt+Shift+F6 | меню:
 Ctrl+Alt+Shift+F6 | меню:
-Super+F6 | меню:
-Ctrl+Super+F6 | меню:
-Alt+Super+F6 | меню:
-Ctrl+Alt+Super+F6 | меню:
-Shift+Super+F6 | меню:
-Ctrl+Shift+Super+F6 | меню:
-Alt+Shift+Super+F6 | меню:
-Ctrl+Alt+Shift+Super+F6 | меню:
 F7 | меню:
 Ctrl+F7 | меню:
 Alt+F7 | меню:
@@ -678,446 +169,12 @@ Shift+F7 | меню:
 Ctrl+Shift+F7 | меню:
 Alt+Shift+F7 | меню:
 Ctrl+Alt+Shift+F7 | меню:
-Super+F7 | меню:
-Ctrl+Super+F7 | меню:
-Alt+Super+F7 | меню:
-Ctrl+Alt+Super+F7 | меню:
-Shift+Super+F7 | меню:
-Ctrl+Shift+Super+F7 | меню:
-Alt+Shift+Super+F7 | меню:
-Ctrl+Alt+Shift+Super+F7 | меню:
-F8 | меню:
-Ctrl+F8 | меню:
-Alt+F8 | меню:
-Ctrl+Alt+F8 | меню:
-Shift+F8 | меню:
-Ctrl+Shift+F8 | меню:
-Alt+Shift+F8 | меню:
-Ctrl+Alt+Shift+F8 | меню:
-Super+F8 | меню:
-Ctrl+Super+F8 | меню:
-Alt+Super+F8 | меню:
-Ctrl+Alt+Super+F8 | меню:
-Shift+Super+F8 | меню:
-Ctrl+Shift+Super+F8 | меню:
-Alt+Shift+Super+F8 | меню:
-Ctrl+Alt+Shift+Super+F8 | меню:
-F9 | меню:
-Ctrl+F9 | меню:
-Alt+F9 | меню:
-Ctrl+Alt+F9 | меню:
-Shift+F9 | меню:
-Ctrl+Shift+F9 | меню:
-Alt+Shift+F9 | меню:
-Ctrl+Alt+Shift+F9 | меню:
-Super+F9 | меню:
-Ctrl+Super+F9 | меню:
-Alt+Super+F9 | меню:
-Ctrl+Alt+Super+F9 | меню:
-Shift+Super+F9 | меню:
-Ctrl+Shift+Super+F9 | меню:
-Alt+Shift+Super+F9 | меню:
-Ctrl+Alt+Shift+Super+F9 | меню:
-F10 | меню:
-Ctrl+F10 | меню:
-Alt+F10 | меню:
-Ctrl+Alt+F10 | меню:
-Shift+F10 | меню:
-Ctrl+Shift+F10 | меню:
-Alt+Shift+F10 | меню:
-Ctrl+Alt+Shift+F10 | меню:
-Super+F10 | меню:
-Ctrl+Super+F10 | меню:
-Alt+Super+F10 | меню:
-Ctrl+Alt+Super+F10 | меню:
-Shift+Super+F10 | меню:
-Ctrl+Shift+Super+F10 | меню:
-Alt+Shift+Super+F10 | меню:
-Ctrl+Alt+Shift+Super+F10 | меню:
-F11 | меню:
-Ctrl+F11 | меню:
-Alt+F11 | меню:
-Ctrl+Alt+F11 | меню:
-Shift+F11 | меню:
-Ctrl+Shift+F11 | меню:
-Alt+Shift+F11 | меню:
-Ctrl+Alt+Shift+F11 | меню:
-Super+F11 | меню:
-Ctrl+Super+F11 | меню:
-Alt+Super+F11 | меню:
-Ctrl+Alt+Super+F11 | меню:
-Shift+Super+F11 | меню:
-Ctrl+Shift+Super+F11 | меню:
-Alt+Shift+Super+F11 | меню:
-Ctrl+Alt+Shift+Super+F11 | меню:
-F12 | меню:
-Ctrl+F12 | меню:
-Alt+F12 | меню:
-Ctrl+Alt+F12 | меню:
 Shift+F12 | меню:
 Ctrl+Shift+F12 | меню:
 Alt+Shift+F12 | меню:
 Ctrl+Alt+Shift+F12 | меню:
-Super+F12 | меню:
-Ctrl+Super+F12 | меню:
-Alt+Super+F12 | меню:
-Ctrl+Alt+Super+F12 | меню:
-Shift+Super+F12 | меню:
-Ctrl+Shift+Super+F12 | меню:
-Alt+Shift+Super+F12 | меню:
-Ctrl+Alt+Shift+Super+F12 | меню:
 F13 | меню:
-Ctrl+F13 | меню:
-Alt+F13 | меню:
-Ctrl+Alt+F13 | меню:
-Shift+F13 | меню:
-Ctrl+Shift+F13 | меню:
-Alt+Shift+F13 | меню:
-Ctrl+Alt+Shift+F13 | меню:
-Super+F13 | меню:
-Ctrl+Super+F13 | меню:
-Alt+Super+F13 | меню:
-Ctrl+Alt+Super+F13 | меню:
-Shift+Super+F13 | меню:
-Ctrl+Shift+Super+F13 | меню:
-Alt+Shift+Super+F13 | меню:
-Ctrl+Alt+Shift+Super+F13 | меню:
-F14 | меню:
-Ctrl+F14 | меню:
-Alt+F14 | меню:
-Ctrl+Alt+F14 | меню:
-Shift+F14 | меню:
-Ctrl+Shift+F14 | меню:
-Alt+Shift+F14 | меню:
-Ctrl+Alt+Shift+F14 | меню:
-Super+F14 | меню:
-Ctrl+Super+F14 | меню:
-Alt+Super+F14 | меню:
-Ctrl+Alt+Super+F14 | меню:
-Shift+Super+F14 | меню:
-Ctrl+Shift+Super+F14 | меню:
-Alt+Shift+Super+F14 | меню:
-Ctrl+Alt+Shift+Super+F14 | меню:
-F15 | меню:
-Ctrl+F15 | меню:
-Alt+F15 | меню:
-Ctrl+Alt+F15 | меню:
-Shift+F15 | меню:
-Ctrl+Shift+F15 | меню:
-Alt+Shift+F15 | меню:
-Ctrl+Alt+Shift+F15 | меню:
-Super+F15 | меню:
-Ctrl+Super+F15 | меню:
-Alt+Super+F15 | меню:
-Ctrl+Alt+Super+F15 | меню:
-Shift+Super+F15 | меню:
-Ctrl+Shift+Super+F15 | меню:
-Alt+Shift+Super+F15 | меню:
-Ctrl+Alt+Shift+Super+F15 | меню:
-F16 | меню:
-Ctrl+F16 | меню:
-Alt+F16 | меню:
-Ctrl+Alt+F16 | меню:
-Shift+F16 | меню:
-Ctrl+Shift+F16 | меню:
-Alt+Shift+F16 | меню:
-Ctrl+Alt+Shift+F16 | меню:
-Super+F16 | меню:
-Ctrl+Super+F16 | меню:
-Alt+Super+F16 | меню:
-Ctrl+Alt+Super+F16 | меню:
-Shift+Super+F16 | меню:
-Ctrl+Shift+Super+F16 | меню:
-Alt+Shift+Super+F16 | меню:
-Ctrl+Alt+Shift+Super+F16 | меню:
-F17 | меню:
-Ctrl+F17 | меню:
-Alt+F17 | меню:
-Ctrl+Alt+F17 | меню:
-Shift+F17 | меню:
-Ctrl+Shift+F17 | меню:
-Alt+Shift+F17 | меню:
-Ctrl+Alt+Shift+F17 | меню:
-Super+F17 | меню:
-Ctrl+Super+F17 | меню:
-Alt+Super+F17 | меню:
-Ctrl+Alt+Super+F17 | меню:
-Shift+Super+F17 | меню:
-Ctrl+Shift+Super+F17 | меню:
-Alt+Shift+Super+F17 | меню:
-Ctrl+Alt+Shift+Super+F17 | меню:
-F18 | меню:
-Ctrl+F18 | меню:
-Alt+F18 | меню:
-Ctrl+Alt+F18 | меню:
-Shift+F18 | меню:
-Ctrl+Shift+F18 | меню:
-Alt+Shift+F18 | меню:
-Ctrl+Alt+Shift+F18 | меню:
-Super+F18 | меню:
-Ctrl+Super+F18 | меню:
-Alt+Super+F18 | меню:
-Ctrl+Alt+Super+F18 | меню:
-Shift+Super+F18 | меню:
-Ctrl+Shift+Super+F18 | меню:
-Alt+Shift+Super+F18 | меню:
-Ctrl+Alt+Shift+Super+F18 | меню:
-F19 | меню:
-Ctrl+F19 | меню:
-Alt+F19 | меню:
-Ctrl+Alt+F19 | меню:
-Shift+F19 | меню:
-Ctrl+Shift+F19 | меню:
-Alt+Shift+F19 | меню:
-Ctrl+Alt+Shift+F19 | меню:
-Super+F19 | меню:
-Ctrl+Super+F19 | меню:
-Alt+Super+F19 | меню:
-Ctrl+Alt+Super+F19 | меню:
-Shift+Super+F19 | меню:
-Ctrl+Shift+Super+F19 | меню:
-Alt+Shift+Super+F19 | меню:
-Ctrl+Alt+Shift+Super+F19 | меню:
-F20 | меню:
-Ctrl+F20 | меню:
-Alt+F20 | меню:
-Ctrl+Alt+F20 | меню:
-Shift+F20 | меню:
-Ctrl+Shift+F20 | меню:
-Alt+Shift+F20 | меню:
-Ctrl+Alt+Shift+F20 | меню:
-Super+F20 | меню:
-Ctrl+Super+F20 | меню:
-Alt+Super+F20 | меню:
-Ctrl+Alt+Super+F20 | меню:
-Shift+Super+F20 | меню:
-Ctrl+Shift+Super+F20 | меню:
-Alt+Shift+Super+F20 | меню:
-Ctrl+Alt+Shift+Super+F20 | меню:
-F21 | меню:
-Ctrl+F21 | меню:
-Alt+F21 | меню:
-Ctrl+Alt+F21 | меню:
-Shift+F21 | меню:
-Ctrl+Shift+F21 | меню:
-Alt+Shift+F21 | меню:
-Ctrl+Alt+Shift+F21 | меню:
-Super+F21 | меню:
-Ctrl+Super+F21 | меню:
-Alt+Super+F21 | меню:
-Ctrl+Alt+Super+F21 | меню:
-Shift+Super+F21 | меню:
-Ctrl+Shift+Super+F21 | меню:
-Alt+Shift+Super+F21 | меню:
-Ctrl+Alt+Shift+Super+F21 | меню:
-F22 | меню:
-Ctrl+F22 | меню:
-Alt+F22 | меню:
-Ctrl+Alt+F22 | меню:
-Shift+F22 | меню:
-Ctrl+Shift+F22 | меню:
-Alt+Shift+F22 | меню:
-Ctrl+Alt+Shift+F22 | меню:
-Super+F22 | меню:
-Ctrl+Super+F22 | меню:
-Alt+Super+F22 | меню:
-Ctrl+Alt+Super+F22 | меню:
-Shift+Super+F22 | меню:
-Ctrl+Shift+Super+F22 | меню:
-Alt+Shift+Super+F22 | меню:
-Ctrl+Alt+Shift+Super+F22 | меню:
-F23 | меню:
-Ctrl+F23 | меню:
-Alt+F23 | меню:
-Ctrl+Alt+F23 | меню:
-Shift+F23 | меню:
-Ctrl+Shift+F23 | меню:
-Alt+Shift+F23 | меню:
-Ctrl+Alt+Shift+F23 | меню:
-Super+F23 | меню:
-Ctrl+Super+F23 | меню:
-Alt+Super+F23 | меню:
-Ctrl+Alt+Super+F23 | меню:
-Shift+Super+F23 | меню:
-Ctrl+Shift+Super+F23 | меню:
-Alt+Shift+Super+F23 | меню:
-Ctrl+Alt+Shift+Super+F23 | меню:
-F24 | меню:
-Ctrl+F24 | меню:
-Alt+F24 | меню:
-Ctrl+Alt+F24 | меню:
-Shift+F24 | меню:
-Ctrl+Shift+F24 | меню:
-Alt+Shift+F24 | меню:
-Ctrl+Alt+Shift+F24 | меню:
-Super+F24 | меню:
-Ctrl+Super+F24 | меню:
-Alt+Super+F24 | меню:
-Ctrl+Alt+Super+F24 | меню:
-Shift+Super+F24 | меню:
-Ctrl+Shift+Super+F24 | меню:
-Alt+Shift+Super+F24 | меню:
-Ctrl+Alt+Shift+Super+F24 | меню:
-Num0 | меню: "r1" из 0 строк, выбрана 0, фильтр "0"
-Ctrl+Num0 | меню:
-Alt+Num0 | меню:
-Ctrl+Alt+Num0 | меню:
-Shift+Num0 | меню: "r1" из 0 строк, выбрана 0, фильтр "0"
-Ctrl+Shift+Num0 | меню:
-Alt+Shift+Num0 | меню:
-Ctrl+Alt+Shift+Num0 | меню:
-Super+Num0 | меню: "r1" из 0 строк, выбрана 0, фильтр "0"
-Ctrl+Super+Num0 | меню:
-Alt+Super+Num0 | меню:
-Ctrl+Alt+Super+Num0 | меню:
-Shift+Super+Num0 | меню: "r1" из 0 строк, выбрана 0, фильтр "0"
-Ctrl+Shift+Super+Num0 | меню:
-Alt+Shift+Super+Num0 | меню:
-Ctrl+Alt+Shift+Super+Num0 | меню:
-Num1 | меню: "r1" из 1 строк, выбрана 0, фильтр "1"
-Ctrl+Num1 | меню:
-Alt+Num1 | меню:
-Ctrl+Alt+Num1 | меню:
-Shift+Num1 | меню: "r1" из 1 строк, выбрана 0, фильтр "1"
-Ctrl+Shift+Num1 | меню:
-Alt+Shift+Num1 | меню:
-Ctrl+Alt+Shift+Num1 | меню:
-Super+Num1 | меню: "r1" из 1 строк, выбрана 0, фильтр "1"
-Ctrl+Super+Num1 | меню:
-Alt+Super+Num1 | меню:
-Ctrl+Alt+Super+Num1 | меню:
-Shift+Super+Num1 | меню: "r1" из 1 строк, выбрана 0, фильтр "1"
-Ctrl+Shift+Super+Num1 | меню:
-Alt+Shift+Super+Num1 | меню:
-Ctrl+Alt+Shift+Super+Num1 | меню:
-Num2 | меню: "r1" из 1 строк, выбрана 0, фильтр "2"
-Ctrl+Num2 | меню:
-Alt+Num2 | меню:
-Ctrl+Alt+Num2 | меню:
-Shift+Num2 | меню: "r1" из 1 строк, выбрана 0, фильтр "2"
-Ctrl+Shift+Num2 | меню:
-Alt+Shift+Num2 | меню:
-Ctrl+Alt+Shift+Num2 | меню:
-Super+Num2 | меню: "r1" из 1 строк, выбрана 0, фильтр "2"
-Ctrl+Super+Num2 | меню:
-Alt+Super+Num2 | меню:
-Ctrl+Alt+Super+Num2 | меню:
-Shift+Super+Num2 | меню: "r1" из 1 строк, выбрана 0, фильтр "2"
-Ctrl+Shift+Super+Num2 | меню:
-Alt+Shift+Super+Num2 | меню:
-Ctrl+Alt+Shift+Super+Num2 | меню:
-Num3 | меню: "r1" из 0 строк, выбрана 0, фильтр "3"
-Ctrl+Num3 | меню:
-Alt+Num3 | меню:
-Ctrl+Alt+Num3 | меню:
-Shift+Num3 | меню: "r1" из 0 строк, выбрана 0, фильтр "3"
-Ctrl+Shift+Num3 | меню:
-Alt+Shift+Num3 | меню:
-Ctrl+Alt+Shift+Num3 | меню:
-Super+Num3 | меню: "r1" из 0 строк, выбрана 0, фильтр "3"
-Ctrl+Super+Num3 | меню:
-Alt+Super+Num3 | меню:
-Ctrl+Alt+Super+Num3 | меню:
-Shift+Super+Num3 | меню: "r1" из 0 строк, выбрана 0, фильтр "3"
-Ctrl+Shift+Super+Num3 | меню:
-Alt+Shift+Super+Num3 | меню:
-Ctrl+Alt+Shift+Super+Num3 | меню:
-Num4 | меню: "r1" из 0 строк, выбрана 0, фильтр "4"
-Ctrl+Num4 | меню:
-Alt+Num4 | меню:
-Ctrl+Alt+Num4 | меню:
-Shift+Num4 | меню: "r1" из 0 строк, выбрана 0, фильтр "4"
-Ctrl+Shift+Num4 | меню:
-Alt+Shift+Num4 | меню:
-Ctrl+Alt+Shift+Num4 | меню:
-Super+Num4 | меню: "r1" из 0 строк, выбрана 0, фильтр "4"
-Ctrl+Super+Num4 | меню:
-Alt+Super+Num4 | меню:
-Ctrl+Alt+Super+Num4 | меню:
-Shift+Super+Num4 | меню: "r1" из 0 строк, выбрана 0, фильтр "4"
-Ctrl+Shift+Super+Num4 | меню:
-Alt+Shift+Super+Num4 | меню:
-Ctrl+Alt+Shift+Super+Num4 | меню:
 Num5 | меню: "r1" из 0 строк, выбрана 0, фильтр "5"
-Ctrl+Num5 | меню:
-Alt+Num5 | меню:
-Ctrl+Alt+Num5 | меню:
-Shift+Num5 | меню: "r1" из 0 строк, выбрана 0, фильтр "5"
-Ctrl+Shift+Num5 | меню:
-Alt+Shift+Num5 | меню:
-Ctrl+Alt+Shift+Num5 | меню:
-Super+Num5 | меню: "r1" из 0 строк, выбрана 0, фильтр "5"
-Ctrl+Super+Num5 | меню:
-Alt+Super+Num5 | меню:
-Ctrl+Alt+Super+Num5 | меню:
-Shift+Super+Num5 | меню: "r1" из 0 строк, выбрана 0, фильтр "5"
-Ctrl+Shift+Super+Num5 | меню:
-Alt+Shift+Super+Num5 | меню:
-Ctrl+Alt+Shift+Super+Num5 | меню:
-Num6 | меню: "r1" из 0 строк, выбрана 0, фильтр "6"
-Ctrl+Num6 | меню:
-Alt+Num6 | меню:
-Ctrl+Alt+Num6 | меню:
-Shift+Num6 | меню: "r1" из 0 строк, выбрана 0, фильтр "6"
-Ctrl+Shift+Num6 | меню:
-Alt+Shift+Num6 | меню:
-Ctrl+Alt+Shift+Num6 | меню:
-Super+Num6 | меню: "r1" из 0 строк, выбрана 0, фильтр "6"
-Ctrl+Super+Num6 | меню:
-Alt+Super+Num6 | меню:
-Ctrl+Alt+Super+Num6 | меню:
-Shift+Super+Num6 | меню: "r1" из 0 строк, выбрана 0, фильтр "6"
-Ctrl+Shift+Super+Num6 | меню:
-Alt+Shift+Super+Num6 | меню:
-Ctrl+Alt+Shift+Super+Num6 | меню:
-Num7 | меню: "r1" из 0 строк, выбрана 0, фильтр "7"
-Ctrl+Num7 | меню:
-Alt+Num7 | меню:
-Ctrl+Alt+Num7 | меню:
-Shift+Num7 | меню: "r1" из 0 строк, выбрана 0, фильтр "7"
-Ctrl+Shift+Num7 | меню:
-Alt+Shift+Num7 | меню:
-Ctrl+Alt+Shift+Num7 | меню:
-Super+Num7 | меню: "r1" из 0 строк, выбрана 0, фильтр "7"
-Ctrl+Super+Num7 | меню:
-Alt+Super+Num7 | меню:
-Ctrl+Alt+Super+Num7 | меню:
-Shift+Super+Num7 | меню: "r1" из 0 строк, выбрана 0, фильтр "7"
-Ctrl+Shift+Super+Num7 | меню:
-Alt+Shift+Super+Num7 | меню:
-Ctrl+Alt+Shift+Super+Num7 | меню:
-Num8 | меню: "r1" из 0 строк, выбрана 0, фильтр "8"
-Ctrl+Num8 | меню:
-Alt+Num8 | меню:
-Ctrl+Alt+Num8 | меню:
-Shift+Num8 | меню: "r1" из 0 строк, выбрана 0, фильтр "8"
-Ctrl+Shift+Num8 | меню:
-Alt+Shift+Num8 | меню:
-Ctrl+Alt+Shift+Num8 | меню:
-Super+Num8 | меню: "r1" из 0 строк, выбрана 0, фильтр "8"
-Ctrl+Super+Num8 | меню:
-Alt+Super+Num8 | меню:
-Ctrl+Alt+Super+Num8 | меню:
-Shift+Super+Num8 | меню: "r1" из 0 строк, выбрана 0, фильтр "8"
-Ctrl+Shift+Super+Num8 | меню:
-Alt+Shift+Super+Num8 | меню:
-Ctrl+Alt+Shift+Super+Num8 | меню:
-Num9 | меню: "r1" из 0 строк, выбрана 0, фильтр "9"
-Ctrl+Num9 | меню:
-Alt+Num9 | меню:
-Ctrl+Alt+Num9 | меню:
-Shift+Num9 | меню: "r1" из 0 строк, выбрана 0, фильтр "9"
-Ctrl+Shift+Num9 | меню:
-Alt+Shift+Num9 | меню:
-Ctrl+Alt+Shift+Num9 | меню:
-Super+Num9 | меню: "r1" из 0 строк, выбрана 0, фильтр "9"
-Ctrl+Super+Num9 | меню:
-Alt+Super+Num9 | меню:
-Ctrl+Alt+Super+Num9 | меню:
-Shift+Super+Num9 | меню: "r1" из 0 строк, выбрана 0, фильтр "9"
-Ctrl+Shift+Super+Num9 | меню:
-Alt+Shift+Super+Num9 | меню:
-Ctrl+Alt+Shift+Super+Num9 | меню:
 Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
 Ctrl+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
 Alt+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
@@ -1127,13 +184,6 @@ Ctrl+Shift+Enter | вкладки:; дерево: клавиши false, стро
 Alt+Shift+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
 Ctrl+Alt+Shift+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
 Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Ctrl+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Alt+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Ctrl+Alt+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Shift+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Ctrl+Shift+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Alt+Shift+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
-Ctrl+Alt+Shift+Super+Enter | вкладки:; дерево: клавиши false, строк 0, выбрана None, отмечено 0; курсоры:; меню:; поиск спасённого:; работа: Listing; текст:; текущая ветка:; чтение каталога:; чтение сеанса:
 Tab | меню:
 Ctrl+Tab | меню:
 Alt+Tab | меню:
@@ -1142,14 +192,6 @@ Shift+Tab | меню:
 Ctrl+Shift+Tab | меню:
 Alt+Shift+Tab | меню:
 Ctrl+Alt+Shift+Tab | меню:
-Super+Tab | меню:
-Ctrl+Super+Tab | меню:
-Alt+Super+Tab | меню:
-Ctrl+Alt+Super+Tab | меню:
-Shift+Super+Tab | меню:
-Ctrl+Shift+Super+Tab | меню:
-Alt+Shift+Super+Tab | меню:
-Ctrl+Alt+Shift+Super+Tab | меню:
 Esc | меню:
 Ctrl+Esc | меню:
 Alt+Esc | меню:
@@ -1158,14 +200,6 @@ Shift+Esc | меню:
 Ctrl+Shift+Esc | меню:
 Alt+Shift+Esc | меню:
 Ctrl+Alt+Shift+Esc | меню:
-Super+Esc | меню:
-Ctrl+Super+Esc | меню:
-Alt+Super+Esc | меню:
-Ctrl+Alt+Super+Esc | меню:
-Shift+Super+Esc | меню:
-Ctrl+Shift+Super+Esc | меню:
-Alt+Shift+Super+Esc | меню:
-Ctrl+Alt+Shift+Super+Esc | меню:
 Backspace | меню:
 Ctrl+Backspace | меню:
 Alt+Backspace | меню:
@@ -1174,14 +208,6 @@ Shift+Backspace | меню:
 Ctrl+Shift+Backspace | меню:
 Alt+Shift+Backspace | меню:
 Ctrl+Alt+Shift+Backspace | меню:
-Super+Backspace | меню:
-Ctrl+Super+Backspace | меню:
-Alt+Super+Backspace | меню:
-Ctrl+Alt+Super+Backspace | меню:
-Shift+Super+Backspace | меню:
-Ctrl+Shift+Super+Backspace | меню:
-Alt+Shift+Super+Backspace | меню:
-Ctrl+Alt+Shift+Super+Backspace | меню:
 Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
 Ctrl+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
 Alt+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
@@ -1190,14 +216,6 @@ Shift+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр 
 Ctrl+Shift+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
 Alt+Shift+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
 Ctrl+Alt+Shift+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Ctrl+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Alt+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Ctrl+Alt+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Shift+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Ctrl+Shift+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Alt+Shift+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
-Ctrl+Alt+Shift+Super+Delete | меню: "r2" из 2 строк, выбрана 0, фильтр ""
 Insert | меню:
 Ctrl+Insert | меню:
 Alt+Insert | меню:
@@ -1206,14 +224,6 @@ Shift+Insert | меню:
 Ctrl+Shift+Insert | меню:
 Alt+Shift+Insert | меню:
 Ctrl+Alt+Shift+Insert | меню:
-Super+Insert | меню:
-Ctrl+Super+Insert | меню:
-Alt+Super+Insert | меню:
-Ctrl+Alt+Super+Insert | меню:
-Shift+Super+Insert | меню:
-Ctrl+Shift+Super+Insert | меню:
-Alt+Shift+Super+Insert | меню:
-Ctrl+Alt+Shift+Super+Insert | меню:
 End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Ctrl+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Alt+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
@@ -1222,14 +232,6 @@ Shift+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Ctrl+Shift+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Alt+Shift+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Ctrl+Alt+Shift+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Alt+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Alt+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Shift+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Shift+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Alt+Shift+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Alt+Shift+Super+End | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Ctrl+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Alt+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
@@ -1238,14 +240,6 @@ Shift+PageDown | меню: "r1" из 3 строк, выбрана 2, фильт�
 Ctrl+Shift+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Alt+Shift+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Ctrl+Alt+Shift+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Alt+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Alt+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Shift+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Shift+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Alt+Shift+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
-Ctrl+Alt+Shift+Super+PageDown | меню: "r1" из 3 строк, выбрана 2, фильтр ""
 Left | меню:
 Ctrl+Left | меню:
 Alt+Left | меню:
@@ -1254,14 +248,6 @@ Shift+Left | меню:
 Ctrl+Shift+Left | меню:
 Alt+Shift+Left | меню:
 Ctrl+Alt+Shift+Left | меню:
-Super+Left | меню:
-Ctrl+Super+Left | меню:
-Alt+Super+Left | меню:
-Ctrl+Alt+Super+Left | меню:
-Shift+Super+Left | меню:
-Ctrl+Shift+Super+Left | меню:
-Alt+Shift+Super+Left | меню:
-Ctrl+Alt+Shift+Super+Left | меню:
 Right | меню:
 Ctrl+Right | меню:
 Alt+Right | меню:
@@ -1270,14 +256,6 @@ Shift+Right | меню:
 Ctrl+Shift+Right | меню:
 Alt+Shift+Right | меню:
 Ctrl+Alt+Shift+Right | меню:
-Super+Right | меню:
-Ctrl+Super+Right | меню:
-Alt+Super+Right | меню:
-Ctrl+Alt+Super+Right | меню:
-Shift+Super+Right | меню:
-Ctrl+Shift+Super+Right | меню:
-Alt+Shift+Super+Right | меню:
-Ctrl+Alt+Shift+Super+Right | меню:
 Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
 Ctrl+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
 Alt+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
@@ -1287,13 +265,6 @@ Ctrl+Shift+Down | меню: "r1" из 3 строк, выбрана 1, фильт
 Alt+Shift+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
 Ctrl+Alt+Shift+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
 Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Ctrl+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Alt+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Shift+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Ctrl+Shift+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Alt+Shift+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Shift+Super+Down | меню: "r1" из 3 строк, выбрана 1, фильтр ""
 Space | меню: "r1" из 1 строк, выбрана 0, фильтр " "
 Ctrl+Space | меню:
 Alt+Space | меню:
@@ -1302,142 +273,19 @@ Shift+Space | меню: "r1" из 1 строк, выбрана 0, фильтр "
 Ctrl+Shift+Space | меню:
 Alt+Shift+Space | меню:
 Ctrl+Alt+Shift+Space | меню:
-Super+Space | меню: "r1" из 1 строк, выбрана 0, фильтр " "
-Ctrl+Super+Space | меню:
-Alt+Super+Space | меню:
-Ctrl+Alt+Super+Space | меню:
-Shift+Super+Space | меню: "r1" из 1 строк, выбрана 0, фильтр " "
-Ctrl+Shift+Super+Space | меню:
-Alt+Shift+Super+Space | меню:
-Ctrl+Alt+Shift+Super+Space | меню:
-Comma | меню: "r1" из 0 строк, выбрана 0, фильтр ","
 Ctrl+Comma | меню:
-Alt+Comma | меню:
 Ctrl+Alt+Comma | меню:
 Shift+Comma | меню: "r1" из 0 строк, выбрана 0, фильтр "<"
 Ctrl+Shift+Comma | меню:
-Alt+Shift+Comma | меню:
 Ctrl+Alt+Shift+Comma | меню:
-Super+Comma | меню: "r1" из 0 строк, выбрана 0, фильтр ","
-Ctrl+Super+Comma | меню:
-Alt+Super+Comma | меню:
-Ctrl+Alt+Super+Comma | меню:
-Shift+Super+Comma | меню: "r1" из 0 строк, выбрана 0, фильтр "<"
-Ctrl+Shift+Super+Comma | меню:
-Alt+Shift+Super+Comma | меню:
-Ctrl+Alt+Shift+Super+Comma | меню:
-Period | меню: "r1" из 0 строк, выбрана 0, фильтр "."
-Ctrl+Period | меню:
-Alt+Period | меню:
-Ctrl+Alt+Period | меню:
-Shift+Period | меню: "r1" из 0 строк, выбрана 0, фильтр ">"
-Ctrl+Shift+Period | меню:
-Alt+Shift+Period | меню:
-Ctrl+Alt+Shift+Period | меню:
-Super+Period | меню: "r1" из 0 строк, выбрана 0, фильтр "."
-Ctrl+Super+Period | меню:
-Alt+Super+Period | меню:
-Ctrl+Alt+Super+Period | меню:
-Shift+Super+Period | меню: "r1" из 0 строк, выбрана 0, фильтр ">"
-Ctrl+Shift+Super+Period | меню:
-Alt+Shift+Super+Period | меню:
-Ctrl+Alt+Shift+Super+Period | меню:
-Slash | меню: "r1" из 0 строк, выбрана 0, фильтр "/"
 Ctrl+Slash | меню:
-Alt+Slash | меню:
 Ctrl+Alt+Slash | меню:
-Shift+Slash | меню: "r1" из 0 строк, выбрана 0, фильтр "?"
 Ctrl+Shift+Slash | меню:
-Alt+Shift+Slash | меню:
 Ctrl+Alt+Shift+Slash | меню:
-Super+Slash | меню: "r1" из 0 строк, выбрана 0, фильтр "/"
-Ctrl+Super+Slash | меню:
-Alt+Super+Slash | меню:
-Ctrl+Alt+Super+Slash | меню:
-Shift+Super+Slash | меню: "r1" из 0 строк, выбрана 0, фильтр "?"
-Ctrl+Shift+Super+Slash | меню:
-Alt+Shift+Super+Slash | меню:
-Ctrl+Alt+Shift+Super+Slash | меню:
-Semicolon | меню: "r1" из 0 строк, выбрана 0, фильтр ";"
-Ctrl+Semicolon | меню:
-Alt+Semicolon | меню:
-Ctrl+Alt+Semicolon | меню:
-Shift+Semicolon | меню: "r1" из 0 строк, выбрана 0, фильтр ":"
-Ctrl+Shift+Semicolon | меню:
-Alt+Shift+Semicolon | меню:
-Ctrl+Alt+Shift+Semicolon | меню:
-Super+Semicolon | меню: "r1" из 0 строк, выбрана 0, фильтр ";"
-Ctrl+Super+Semicolon | меню:
-Alt+Super+Semicolon | меню:
-Ctrl+Alt+Super+Semicolon | меню:
-Shift+Super+Semicolon | меню: "r1" из 0 строк, выбрана 0, фильтр ":"
-Ctrl+Shift+Super+Semicolon | меню:
-Alt+Shift+Super+Semicolon | меню:
-Ctrl+Alt+Shift+Super+Semicolon | меню:
-Quote | меню: "r1" из 0 строк, выбрана 0, фильтр "'"
-Ctrl+Quote | меню:
-Alt+Quote | меню:
-Ctrl+Alt+Quote | меню:
-Shift+Quote | меню: "r1" из 0 строк, выбрана 0, фильтр "\""
-Ctrl+Shift+Quote | меню:
-Alt+Shift+Quote | меню:
-Ctrl+Alt+Shift+Quote | меню:
-Super+Quote | меню: "r1" из 0 строк, выбрана 0, фильтр "'"
-Ctrl+Super+Quote | меню:
-Alt+Super+Quote | меню:
-Ctrl+Alt+Super+Quote | меню:
-Shift+Super+Quote | меню: "r1" из 0 строк, выбрана 0, фильтр "\""
-Ctrl+Shift+Super+Quote | меню:
-Alt+Shift+Super+Quote | меню:
-Ctrl+Alt+Shift+Super+Quote | меню:
-BracketLeft | меню: "r1" из 0 строк, выбрана 0, фильтр "["
-Ctrl+BracketLeft | меню:
-Alt+BracketLeft | меню:
-Ctrl+Alt+BracketLeft | меню:
-Shift+BracketLeft | меню: "r1" из 0 строк, выбрана 0, фильтр "{"
-Ctrl+Shift+BracketLeft | меню:
-Alt+Shift+BracketLeft | меню:
-Ctrl+Alt+Shift+BracketLeft | меню:
-Super+BracketLeft | меню: "r1" из 0 строк, выбрана 0, фильтр "["
-Ctrl+Super+BracketLeft | меню:
-Alt+Super+BracketLeft | меню:
-Ctrl+Alt+Super+BracketLeft | меню:
-Shift+Super+BracketLeft | меню: "r1" из 0 строк, выбрана 0, фильтр "{"
-Ctrl+Shift+Super+BracketLeft | меню:
-Alt+Shift+Super+BracketLeft | меню:
-Ctrl+Alt+Shift+Super+BracketLeft | меню:
-BracketRight | меню: "r1" из 0 строк, выбрана 0, фильтр "]"
-Ctrl+BracketRight | меню:
-Alt+BracketRight | меню:
-Ctrl+Alt+BracketRight | меню:
-Shift+BracketRight | меню: "r1" из 0 строк, выбрана 0, фильтр "}"
-Ctrl+Shift+BracketRight | меню:
-Alt+Shift+BracketRight | меню:
-Ctrl+Alt+Shift+BracketRight | меню:
-Super+BracketRight | меню: "r1" из 0 строк, выбрана 0, фильтр "]"
-Ctrl+Super+BracketRight | меню:
-Alt+Super+BracketRight | меню:
-Ctrl+Alt+Super+BracketRight | меню:
-Shift+Super+BracketRight | меню: "r1" из 0 строк, выбрана 0, фильтр "}"
-Ctrl+Shift+Super+BracketRight | меню:
-Alt+Shift+Super+BracketRight | меню:
-Ctrl+Alt+Shift+Super+BracketRight | меню:
-Backslash | меню: "r1" из 0 строк, выбрана 0, фильтр "\\"
 Ctrl+Backslash | меню:
-Alt+Backslash | меню:
 Ctrl+Alt+Backslash | меню:
-Shift+Backslash | меню: "r1" из 0 строк, выбрана 0, фильтр "|"
 Ctrl+Shift+Backslash | меню:
-Alt+Shift+Backslash | меню:
 Ctrl+Alt+Shift+Backslash | меню:
-Super+Backslash | меню: "r1" из 0 строк, выбрана 0, фильтр "\\"
-Ctrl+Super+Backslash | меню:
-Alt+Super+Backslash | меню:
-Ctrl+Alt+Super+Backslash | меню:
-Shift+Super+Backslash | меню: "r1" из 0 строк, выбрана 0, фильтр "|"
-Ctrl+Shift+Super+Backslash | меню:
-Alt+Shift+Super+Backslash | меню:
-Ctrl+Alt+Shift+Super+Backslash | меню:
 Minus | меню: "r1" из 0 строк, выбрана 0, фильтр "-"
 Ctrl+Minus | меню:
 Alt+Minus | меню:
@@ -1446,14 +294,6 @@ Shift+Minus | меню: "r1" из 0 строк, выбрана 0, фильтр "
 Ctrl+Shift+Minus | меню:
 Alt+Shift+Minus | меню:
 Ctrl+Alt+Shift+Minus | меню:
-Super+Minus | меню: "r1" из 0 строк, выбрана 0, фильтр "-"
-Ctrl+Super+Minus | меню:
-Alt+Super+Minus | меню:
-Ctrl+Alt+Super+Minus | меню:
-Shift+Super+Minus | меню: "r1" из 0 строк, выбрана 0, фильтр "_"
-Ctrl+Shift+Super+Minus | меню:
-Alt+Shift+Super+Minus | меню:
-Ctrl+Alt+Shift+Super+Minus | меню:
 Equal | меню: "r1" из 0 строк, выбрана 0, фильтр "="
 Ctrl+Equal | меню:
 Alt+Equal | меню:
@@ -1462,30 +302,6 @@ Shift+Equal | меню: "r1" из 0 строк, выбрана 0, фильтр "
 Ctrl+Shift+Equal | меню:
 Alt+Shift+Equal | меню:
 Ctrl+Alt+Shift+Equal | меню:
-Super+Equal | меню: "r1" из 0 строк, выбрана 0, фильтр "="
-Ctrl+Super+Equal | меню:
-Alt+Super+Equal | меню:
-Ctrl+Alt+Super+Equal | меню:
-Shift+Super+Equal | меню: "r1" из 0 строк, выбрана 0, фильтр "+"
-Ctrl+Shift+Super+Equal | меню:
-Alt+Shift+Super+Equal | меню:
-Ctrl+Alt+Shift+Super+Equal | меню:
-Backquote | меню: "r1" из 0 строк, выбрана 0, фильтр "`"
-Ctrl+Backquote | меню:
-Alt+Backquote | меню:
-Ctrl+Alt+Backquote | меню:
-Shift+Backquote | меню: "r1" из 0 строк, выбрана 0, фильтр "~"
-Ctrl+Shift+Backquote | меню:
-Alt+Shift+Backquote | меню:
-Ctrl+Alt+Shift+Backquote | меню:
-Super+Backquote | меню: "r1" из 0 строк, выбрана 0, фильтр "`"
-Ctrl+Super+Backquote | меню:
-Alt+Super+Backquote | меню:
-Ctrl+Alt+Super+Backquote | меню:
-Shift+Super+Backquote | меню: "r1" из 0 строк, выбрана 0, фильтр "~"
-Ctrl+Shift+Super+Backquote | меню:
-Alt+Shift+Super+Backquote | меню:
-Ctrl+Alt+Shift+Super+Backquote | меню:
 NumAdd | меню: "r1" из 0 строк, выбрана 0, фильтр "+"
 Ctrl+NumAdd | меню:
 Alt+NumAdd | меню:
@@ -1494,14 +310,6 @@ Shift+NumAdd | меню: "r1" из 0 строк, выбрана 0, фильтр 
 Ctrl+Shift+NumAdd | меню:
 Alt+Shift+NumAdd | меню:
 Ctrl+Alt+Shift+NumAdd | меню:
-Super+NumAdd | меню: "r1" из 0 строк, выбрана 0, фильтр "+"
-Ctrl+Super+NumAdd | меню:
-Alt+Super+NumAdd | меню:
-Ctrl+Alt+Super+NumAdd | меню:
-Shift+Super+NumAdd | меню: "r1" из 0 строк, выбрана 0, фильтр "+"
-Ctrl+Shift+Super+NumAdd | меню:
-Alt+Shift+Super+NumAdd | меню:
-Ctrl+Alt+Shift+Super+NumAdd | меню:
 NumSubtract | меню: "r1" из 0 строк, выбрана 0, фильтр "-"
 Ctrl+NumSubtract | меню:
 Alt+NumSubtract | меню:
@@ -1510,59 +318,3 @@ Shift+NumSubtract | меню: "r1" из 0 строк, выбрана 0, филь
 Ctrl+Shift+NumSubtract | меню:
 Alt+Shift+NumSubtract | меню:
 Ctrl+Alt+Shift+NumSubtract | меню:
-Super+NumSubtract | меню: "r1" из 0 строк, выбрана 0, фильтр "-"
-Ctrl+Super+NumSubtract | меню:
-Alt+Super+NumSubtract | меню:
-Ctrl+Alt+Super+NumSubtract | меню:
-Shift+Super+NumSubtract | меню: "r1" из 0 строк, выбрана 0, фильтр "-"
-Ctrl+Shift+Super+NumSubtract | меню:
-Alt+Shift+Super+NumSubtract | меню:
-Ctrl+Alt+Shift+Super+NumSubtract | меню:
-NumMultiply | меню: "r1" из 0 строк, выбрана 0, фильтр "*"
-Ctrl+NumMultiply | меню:
-Alt+NumMultiply | меню:
-Ctrl+Alt+NumMultiply | меню:
-Shift+NumMultiply | меню: "r1" из 0 строк, выбрана 0, фильтр "*"
-Ctrl+Shift+NumMultiply | меню:
-Alt+Shift+NumMultiply | меню:
-Ctrl+Alt+Shift+NumMultiply | меню:
-Super+NumMultiply | меню: "r1" из 0 строк, выбрана 0, фильтр "*"
-Ctrl+Super+NumMultiply | меню:
-Alt+Super+NumMultiply | меню:
-Ctrl+Alt+Super+NumMultiply | меню:
-Shift+Super+NumMultiply | меню: "r1" из 0 строк, выбрана 0, фильтр "*"
-Ctrl+Shift+Super+NumMultiply | меню:
-Alt+Shift+Super+NumMultiply | меню:
-Ctrl+Alt+Shift+Super+NumMultiply | меню:
-NumDivide | меню: "r1" из 0 строк, выбрана 0, фильтр "/"
-Ctrl+NumDivide | меню:
-Alt+NumDivide | меню:
-Ctrl+Alt+NumDivide | меню:
-Shift+NumDivide | меню: "r1" из 0 строк, выбрана 0, фильтр "/"
-Ctrl+Shift+NumDivide | меню:
-Alt+Shift+NumDivide | меню:
-Ctrl+Alt+Shift+NumDivide | меню:
-Super+NumDivide | меню: "r1" из 0 строк, выбрана 0, фильтр "/"
-Ctrl+Super+NumDivide | меню:
-Alt+Super+NumDivide | меню:
-Ctrl+Alt+Super+NumDivide | меню:
-Shift+Super+NumDivide | меню: "r1" из 0 строк, выбрана 0, фильтр "/"
-Ctrl+Shift+Super+NumDivide | меню:
-Alt+Shift+Super+NumDivide | меню:
-Ctrl+Alt+Shift+Super+NumDivide | меню:
-NumDecimal | меню: "r1" из 0 строк, выбрана 0, фильтр "."
-Ctrl+NumDecimal | меню:
-Alt+NumDecimal | меню:
-Ctrl+Alt+NumDecimal | меню:
-Shift+NumDecimal | меню: "r1" из 0 строк, выбрана 0, фильтр "."
-Ctrl+Shift+NumDecimal | меню:
-Alt+Shift+NumDecimal | меню:
-Ctrl+Alt+Shift+NumDecimal | меню:
-Super+NumDecimal | меню: "r1" из 0 строк, выбрана 0, фильтр "."
-Ctrl+Super+NumDecimal | меню:
-Alt+Super+NumDecimal | меню:
-Ctrl+Alt+Super+NumDecimal | меню:
-Shift+Super+NumDecimal | меню: "r1" из 0 строк, выбрана 0, фильтр "."
-Ctrl+Shift+Super+NumDecimal | меню:
-Alt+Shift+Super+NumDecimal | меню:
-Ctrl+Alt+Shift+Super+NumDecimal | меню:

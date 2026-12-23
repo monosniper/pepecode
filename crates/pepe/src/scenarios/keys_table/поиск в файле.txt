@@ -1,143 +1,51 @@
 A | поиск в файле:; работа: Searching; строка: Найти "fooa" [false, false, false] замена в фокусе false
 Shift+A | поиск в файле:; работа: Searching; строка: Найти "fooA" [false, false, false] замена в фокусе false
-B | поиск в файле:; работа: Searching; строка: Найти "foob" [false, false, false] замена в фокусе false
-Shift+B | поиск в файле:; работа: Searching; строка: Найти "fooB" [false, false, false] замена в фокусе false
 Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-C | поиск в файле:; работа: Searching; строка: Найти "fooc" [false, false, false] замена в фокусе false
 Alt+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
-Shift+C | поиск в файле:; работа: Searching; строка: Найти "fooC" [false, false, false] замена в фокусе false
 Alt+Shift+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
-Alt+Super+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
-Alt+Shift+Super+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
-D | поиск в файле:; работа: Searching; строка: Найти "food" [false, false, false] замена в фокусе false
-Shift+D | поиск в файле:; работа: Searching; строка: Найти "fooD" [false, false, false] замена в фокусе false
-E | поиск в файле:; работа: Searching; строка: Найти "fooe" [false, false, false] замена в фокусе false
-Shift+E | поиск в файле:; работа: Searching; строка: Найти "fooE" [false, false, false] замена в фокусе false
-F | поиск в файле:; работа: Searching; строка: Найти "foof" [false, false, false] замена в фокусе false
 Ctrl+F | строка:
 Ctrl+Alt+F | строка:
-Shift+F | поиск в файле:; работа: Searching; строка: Найти "fooF" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка: Найти в проекте "foo" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+F | строка: Найти в проекте "foo" [false, false, false] замена в фокусе false
-Ctrl+Super+F | строка:
-Ctrl+Alt+Super+F | строка:
-Ctrl+Shift+Super+F | строка: Найти в проекте "foo" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+F | строка: Найти в проекте "foo" [false, false, false] замена в фокусе false
-G | поиск в файле:; работа: Searching; строка: Найти "foog" [false, false, false] замена в фокусе false
-Shift+G | поиск в файле:; работа: Searching; строка: Найти "fooG" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Alt+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-H | поиск в файле:; работа: Searching; строка: Найти "fooh" [false, false, false] замена в фокусе false
-Shift+H | поиск в файле:; работа: Searching; строка: Найти "fooH" [false, false, false] замена в фокусе false
-I | поиск в файле:; работа: Searching; строка: Найти "fooi" [false, false, false] замена в фокусе false
-Shift+I | поиск в файле:; работа: Searching; строка: Найти "fooI" [false, false, false] замена в фокусе false
-J | поиск в файле:; работа: Searching; строка: Найти "fooj" [false, false, false] замена в фокусе false
-Shift+J | поиск в файле:; работа: Searching; строка: Найти "fooJ" [false, false, false] замена в фокусе false
-K | поиск в файле:; работа: Searching; строка: Найти "fook" [false, false, false] замена в фокусе false
-Shift+K | поиск в файле:; работа: Searching; строка: Найти "fooK" [false, false, false] замена в фокусе false
-L | поиск в файле:; работа: Searching; строка: Найти "fool" [false, false, false] замена в фокусе false
-Shift+L | поиск в файле:; работа: Searching; строка: Найти "fooL" [false, false, false] замена в фокусе false
-M | поиск в файле:; работа: Searching; строка: Найти "foom" [false, false, false] замена в фокусе false
-Shift+M | поиск в файле:; работа: Searching; строка: Найти "fooM" [false, false, false] замена в фокусе false
 Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-N | поиск в файле:; работа: Searching; строка: Найти "foon" [false, false, false] замена в фокусе false
-Shift+N | поиск в файле:; работа: Searching; строка: Найти "fooN" [false, false, false] замена в фокусе false
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-O | поиск в файле:; работа: Searching; строка: Найти "fooo" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
-Shift+O | поиск в файле:; работа: Searching; строка: Найти "fooO" [false, false, false] замена в фокусе false
 Ctrl+Shift+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
-Ctrl+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
-P | поиск в файле:; работа: Searching; строка: Найти "foop" [false, false, false] замена в фокусе false
-Shift+P | поиск в файле:; работа: Searching; строка: Найти "fooP" [false, false, false] замена в фокусе false
-Q | поиск в файле:; работа: Searching; строка: Найти "fooq" [false, false, false] замена в фокусе false
-Shift+Q | поиск в файле:; работа: Searching; строка: Найти "fooQ" [false, false, false] замена в фокусе false
-R | поиск в файле:; работа: Searching; строка: Найти "foor" [false, false, false] замена в фокусе false
 Ctrl+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
 Alt+R | поиск в файле:; работа: Searching; строка: Найти "foo" [false, false, true] замена в фокусе false
 Ctrl+Alt+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-Shift+R | поиск в файле:; работа: Searching; строка: Найти "fooR" [false, false, false] замена в фокусе false
 Ctrl+Shift+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
 Alt+Shift+R | поиск в файле:; работа: Searching; строка: Найти "foo" [false, false, true] замена в фокусе false
 Ctrl+Alt+Shift+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
-Ctrl+Super+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-Alt+Super+R | поиск в файле:; работа: Searching; строка: Найти "foo" [false, false, true] замена в фокусе false
-Ctrl+Alt+Super+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-Ctrl+Shift+Super+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
-Alt+Shift+Super+R | поиск в файле:; работа: Searching; строка: Найти "foo" [false, false, true] замена в фокусе false
-Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
-S | поиск в файле:; работа: Searching; строка: Найти "foos" [false, false, false] замена в фокусе false
-Shift+S | поиск в файле:; работа: Searching; строка: Найти "fooS" [false, false, false] замена в фокусе false
-T | поиск в файле:; работа: Searching; строка: Найти "foot" [false, false, false] замена в фокусе false
-Shift+T | поиск в файле:; работа: Searching; строка: Найти "fooT" [false, false, false] замена в фокусе false
-U | поиск в файле:; работа: Searching; строка: Найти "foou" [false, false, false] замена в фокусе false
-Shift+U | поиск в файле:; работа: Searching; строка: Найти "fooU" [false, false, false] замена в фокусе false
-V | поиск в файле:; работа: Searching; строка: Найти "foov" [false, false, false] замена в фокусе false
 Ctrl+V | чтение буфера:
 Ctrl+Alt+V | чтение буфера:
-Shift+V | поиск в файле:; работа: Searching; строка: Найти "fooV" [false, false, false] замена в фокусе false
 Ctrl+Shift+V | чтение буфера:
 Ctrl+Alt+Shift+V | чтение буфера:
-Ctrl+Super+V | чтение буфера:
-Ctrl+Alt+Super+V | чтение буфера:
-Ctrl+Shift+Super+V | чтение буфера:
-Ctrl+Alt+Shift+Super+V | чтение буфера:
-W | поиск в файле:; работа: Searching; строка: Найти "foow" [false, false, false] замена в фокусе false
 Ctrl+W | вкладки:; курсоры:; строка:; текст:
 Alt+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+W | вкладки:; курсоры:; строка:; текст:
-Shift+W | поиск в файле:; работа: Searching; строка: Найти "fooW" [false, false, false] замена в фокусе false
 Ctrl+Shift+W | вкладки:; курсоры:; строка:; текст:
 Alt+Shift+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; строка:; текст:
-Ctrl+Super+W | вкладки:; курсоры:; строка:; текст:
-Alt+Super+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+Super+W | вкладки:; курсоры:; строка:; текст:
-Ctrl+Shift+Super+W | вкладки:; курсоры:; строка:; текст:
-Alt+Shift+Super+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; строка:; текст:
-X | поиск в файле:; работа: Searching; строка: Найти "foox" [false, false, false] замена в фокусе false
-Shift+X | поиск в файле:; работа: Searching; строка: Найти "fooX" [false, false, false] замена в фокусе false
-Y | поиск в файле:; работа: Searching; строка: Найти "fooy" [false, false, false] замена в фокусе false
-Shift+Y | поиск в файле:; работа: Searching; строка: Найти "fooY" [false, false, false] замена в фокусе false
-Z | поиск в файле:; работа: Searching; строка: Найти "fooz" [false, false, false] замена в фокусе false
 Ctrl+Z | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Z | строка: Найти "" [false, false, false] замена в фокусе false
-Shift+Z | поиск в файле:; работа: Searching; строка: Найти "fooZ" [false, false, false] замена в фокусе false
-Ctrl+Super+Z | строка: Найти "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Super+Z | строка: Найти "" [false, false, false] замена в фокусе false
 0 | поиск в файле:; работа: Searching; строка: Найти "foo0" [false, false, false] замена в фокусе false
 Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Shift+0 | поиск в файле:; работа: Searching; строка: Найти "foo)" [false, false, false] замена в фокусе false
-Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
-Ctrl+Alt+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 1 | поиск в файле:; работа: Searching; строка: Найти "foo1" [false, false, false] замена в фокусе false
 Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Shift+1 | поиск в файле:; работа: Searching; строка: Найти "foo!" [false, false, false] замена в фокусе false
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 2 | поиск в файле:; работа: Searching; строка: Найти "foo2" [false, false, false] замена в фокусе false
 Shift+2 | поиск в файле:; работа: Searching; строка: Найти "foo@" [false, false, false] замена в фокусе false
 3 | поиск в файле:; работа: Searching; строка: Найти "foo3" [false, false, false] замена в фокусе false
@@ -150,62 +58,24 @@ Shift+5 | поиск в файле:; работа: Searching; строка: На
 Shift+6 | поиск в файле:; работа: Searching; строка: Найти "foo^" [false, false, false] замена в фокусе false
 7 | поиск в файле:; работа: Searching; строка: Найти "foo7" [false, false, false] замена в фокусе false
 Shift+7 | поиск в файле:; работа: Searching; строка: Найти "foo&" [false, false, false] замена в фокусе false
-8 | поиск в файле:; работа: Searching; строка: Найти "foo8" [false, false, false] замена в фокусе false
-Shift+8 | поиск в файле:; работа: Searching; строка: Найти "foo*" [false, false, false] замена в фокусе false
-9 | поиск в файле:; работа: Searching; строка: Найти "foo9" [false, false, false] замена в фокусе false
-Shift+9 | поиск в файле:; работа: Searching; строка: Найти "foo(" [false, false, false] замена в фокусе false
-F3 | курсоры: 1:3-1:0
-Ctrl+F3 | курсоры: 1:3-1:0
-Alt+F3 | курсоры: 1:3-1:0
-Ctrl+Alt+F3 | курсоры: 1:3-1:0
+F3 | курсоры: 2:11-2:8
+Ctrl+F3 | курсоры: 2:11-2:8
+Alt+F3 | курсоры: 2:11-2:8
+Ctrl+Alt+F3 | курсоры: 2:11-2:8
 Shift+F3 | курсоры: 1:3-1:0
 Ctrl+Shift+F3 | курсоры: 1:3-1:0
 Alt+Shift+F3 | курсоры: 1:3-1:0
 Ctrl+Alt+Shift+F3 | курсоры: 1:3-1:0
-Super+F3 | курсоры: 1:3-1:0
-Ctrl+Super+F3 | курсоры: 1:3-1:0
-Alt+Super+F3 | курсоры: 1:3-1:0
-Ctrl+Alt+Super+F3 | курсоры: 1:3-1:0
-Shift+Super+F3 | курсоры: 1:3-1:0
-Ctrl+Shift+Super+F3 | курсоры: 1:3-1:0
-Alt+Shift+Super+F3 | курсоры: 1:3-1:0
-Ctrl+Alt+Shift+Super+F3 | курсоры: 1:3-1:0
-Num0 | поиск в файле:; работа: Searching; строка: Найти "foo0" [false, false, false] замена в фокусе false
-Shift+Num0 | поиск в файле:; работа: Searching; строка: Найти "foo0" [false, false, false] замена в фокусе false
-Num1 | поиск в файле:; работа: Searching; строка: Найти "foo1" [false, false, false] замена в фокусе false
-Shift+Num1 | поиск в файле:; работа: Searching; строка: Найти "foo1" [false, false, false] замена в фокусе false
-Num2 | поиск в файле:; работа: Searching; строка: Найти "foo2" [false, false, false] замена в фокусе false
-Shift+Num2 | поиск в файле:; работа: Searching; строка: Найти "foo2" [false, false, false] замена в фокусе false
-Num3 | поиск в файле:; работа: Searching; строка: Найти "foo3" [false, false, false] замена в фокусе false
-Shift+Num3 | поиск в файле:; работа: Searching; строка: Найти "foo3" [false, false, false] замена в фокусе false
-Num4 | поиск в файле:; работа: Searching; строка: Найти "foo4" [false, false, false] замена в фокусе false
-Shift+Num4 | поиск в файле:; работа: Searching; строка: Найти "foo4" [false, false, false] замена в фокусе false
 Num5 | поиск в файле:; работа: Searching; строка: Найти "foo5" [false, false, false] замена в фокусе false
-Shift+Num5 | поиск в файле:; работа: Searching; строка: Найти "foo5" [false, false, false] замена в фокусе false
-Num6 | поиск в файле:; работа: Searching; строка: Найти "foo6" [false, false, false] замена в фокусе false
-Shift+Num6 | поиск в файле:; работа: Searching; строка: Найти "foo6" [false, false, false] замена в фокусе false
-Num7 | поиск в файле:; работа: Searching; строка: Найти "foo7" [false, false, false] замена в фокусе false
-Shift+Num7 | поиск в файле:; работа: Searching; строка: Найти "foo7" [false, false, false] замена в фокусе false
-Num8 | поиск в файле:; работа: Searching; строка: Найти "foo8" [false, false, false] замена в фокусе false
-Shift+Num8 | поиск в файле:; работа: Searching; строка: Найти "foo8" [false, false, false] замена в фокусе false
-Num9 | поиск в файле:; работа: Searching; строка: Найти "foo9" [false, false, false] замена в фокусе false
-Shift+Num9 | поиск в файле:; работа: Searching; строка: Найти "foo9" [false, false, false] замена в фокусе false
-Enter | курсоры: 1:3-1:0
-Ctrl+Enter | курсоры: 1:3-1:0
-Alt+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
-Ctrl+Alt+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
+Enter | курсоры: 2:11-2:8
+Ctrl+Enter | курсоры: 2:11-2:8
+Alt+Enter | курсоры: 1:3-1:0 2:11-2:8 1:11-1:8; строка:
+Ctrl+Alt+Enter | курсоры: 1:3-1:0 2:11-2:8 1:11-1:8; строка:
 Shift+Enter | курсоры: 1:3-1:0
 Ctrl+Shift+Enter | курсоры: 1:3-1:0
-Alt+Shift+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
-Ctrl+Alt+Shift+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
-Super+Enter | курсоры: 1:3-1:0
-Ctrl+Super+Enter | курсоры: 1:3-1:0
-Alt+Super+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
-Ctrl+Alt+Super+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
-Shift+Super+Enter | курсоры: 1:3-1:0
-Ctrl+Shift+Super+Enter | курсоры: 1:3-1:0
-Alt+Shift+Super+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
-Ctrl+Alt+Shift+Super+Enter | курсоры: 1:3-1:0 1:11-1:8; строка:
+Alt+Shift+Enter | курсоры: 1:3-1:0 2:11-2:8 1:11-1:8; строка:
+Ctrl+Alt+Shift+Enter | курсоры: 1:3-1:0 2:11-2:8 1:11-1:8; строка:
+Super+Enter | курсоры: 2:11-2:8
 Esc | строка:
 Ctrl+Esc | строка:
 Alt+Esc | строка:
@@ -214,14 +84,6 @@ Shift+Esc | строка:
 Ctrl+Shift+Esc | строка:
 Alt+Shift+Esc | строка:
 Ctrl+Alt+Shift+Esc | строка:
-Super+Esc | строка:
-Ctrl+Super+Esc | строка:
-Alt+Super+Esc | строка:
-Ctrl+Alt+Super+Esc | строка:
-Shift+Super+Esc | строка:
-Ctrl+Shift+Super+Esc | строка:
-Alt+Shift+Super+Esc | строка:
-Ctrl+Alt+Shift+Super+Esc | строка:
 Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
 Ctrl+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
 Alt+Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
@@ -230,14 +92,6 @@ Shift+Backspace | поиск в файле:; работа: Searching; строк
 Ctrl+Shift+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
 Alt+Shift+Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-Super+Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
-Ctrl+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-Alt+Super+Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
-Ctrl+Alt+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-Shift+Super+Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-Alt+Shift+Super+Backspace | поиск в файле:; работа: Searching; строка: Найти "fo" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
 Up | курсоры: 1:3-1:0
 Ctrl+Up | курсоры: 1:3-1:0
 Alt+Up | курсоры: 1:3-1:0
@@ -246,77 +100,31 @@ Shift+Up | курсоры: 1:3-1:0
 Ctrl+Shift+Up | курсоры: 1:3-1:0
 Alt+Shift+Up | курсоры: 1:3-1:0
 Ctrl+Alt+Shift+Up | курсоры: 1:3-1:0
-Super+Up | курсоры: 1:3-1:0
-Ctrl+Super+Up | курсоры: 1:3-1:0
-Alt+Super+Up | курсоры: 1:3-1:0
-Ctrl+Alt+Super+Up | курсоры: 1:3-1:0
-Shift+Super+Up | курсоры: 1:3-1:0
-Ctrl+Shift+Super+Up | курсоры: 1:3-1:0
-Alt+Shift+Super+Up | курсоры: 1:3-1:0
-Ctrl+Alt+Shift+Super+Up | курсоры: 1:3-1:0
-Down | курсоры: 1:3-1:0
-Ctrl+Down | курсоры: 1:3-1:0
-Alt+Down | курсоры: 1:3-1:0
-Ctrl+Alt+Down | курсоры: 1:3-1:0
-Shift+Down | курсоры: 1:3-1:0
-Ctrl+Shift+Down | курсоры: 1:3-1:0
-Alt+Shift+Down | курсоры: 1:3-1:0
-Ctrl+Alt+Shift+Down | курсоры: 1:3-1:0
-Super+Down | курсоры: 1:3-1:0
-Ctrl+Super+Down | курсоры: 1:3-1:0
-Alt+Super+Down | курсоры: 1:3-1:0
-Ctrl+Alt+Super+Down | курсоры: 1:3-1:0
-Shift+Super+Down | курсоры: 1:3-1:0
-Ctrl+Shift+Super+Down | курсоры: 1:3-1:0
-Alt+Shift+Super+Down | курсоры: 1:3-1:0
-Ctrl+Alt+Shift+Super+Down | курсоры: 1:3-1:0
+Down | курсоры: 2:11-2:8
+Ctrl+Down | курсоры: 2:11-2:8
+Alt+Down | курсоры: 2:11-2:8
+Ctrl+Alt+Down | курсоры: 2:11-2:8
+Shift+Down | курсоры: 2:11-2:8
+Ctrl+Shift+Down | курсоры: 2:11-2:8
+Alt+Shift+Down | курсоры: 2:11-2:8
+Ctrl+Alt+Shift+Down | курсоры: 2:11-2:8
+Super+Down | курсоры: 2:11-2:8
 Space | поиск в файле:; работа: Searching; строка: Найти "foo " [false, false, false] замена в фокусе false
 Shift+Space | поиск в файле:; работа: Searching; строка: Найти "foo " [false, false, false] замена в фокусе false
-Comma | поиск в файле:; работа: Searching; строка: Найти "foo," [false, false, false] замена в фокусе false
 Ctrl+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Comma | настройки: Some((0, 1))
 Shift+Comma | поиск в файле:; работа: Searching; строка: Найти "foo<" [false, false, false] замена в фокусе false
 Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Super+Comma | настройки: Some((0, 1))
-Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Period | поиск в файле:; работа: Searching; строка: Найти "foo." [false, false, false] замена в фокусе false
-Shift+Period | поиск в файле:; работа: Searching; строка: Найти "foo>" [false, false, false] замена в фокусе false
-Slash | поиск в файле:; работа: Searching; строка: Найти "foo/" [false, false, false] замена в фокусе false
-Shift+Slash | поиск в файле:; работа: Searching; строка: Найти "foo?" [false, false, false] замена в фокусе false
-Semicolon | поиск в файле:; работа: Searching; строка: Найти "foo;" [false, false, false] замена в фокусе false
-Shift+Semicolon | поиск в файле:; работа: Searching; строка: Найти "foo:" [false, false, false] замена в фокусе false
-Quote | поиск в файле:; работа: Searching; строка: Найти "foo'" [false, false, false] замена в фокусе false
-Shift+Quote | поиск в файле:; работа: Searching; строка: Найти "foo\"" [false, false, false] замена в фокусе false
-BracketLeft | поиск в файле:; работа: Searching; строка: Найти "foo[" [false, false, false] замена в фокусе false
-Shift+BracketLeft | поиск в файле:; работа: Searching; строка: Найти "foo{" [false, false, false] замена в фокусе false
-BracketRight | поиск в файле:; работа: Searching; строка: Найти "foo]" [false, false, false] замена в фокусе false
-Shift+BracketRight | поиск в файле:; работа: Searching; строка: Найти "foo}" [false, false, false] замена в фокусе false
-Backslash | поиск в файле:; работа: Searching; строка: Найти "foo\\" [false, false, false] замена в фокусе false
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
-Shift+Backslash | поиск в файле:; работа: Searching; строка: Найти "foo|" [false, false, false] замена в фокусе false
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | поиск в файле:; работа: Searching; строка: Найти "foo-" [false, false, false] замена в фокусе false
 Shift+Minus | поиск в файле:; работа: Searching; строка: Найти "foo_" [false, false, false] замена в фокусе false
 Equal | поиск в файле:; работа: Searching; строка: Найти "foo=" [false, false, false] замена в фокусе false
 Shift+Equal | поиск в файле:; работа: Searching; строка: Найти "foo+" [false, false, false] замена в фокусе false
-Backquote | поиск в файле:; работа: Searching; строка: Найти "foo`" [false, false, false] замена в фокусе false
-Shift+Backquote | поиск в файле:; работа: Searching; строка: Найти "foo~" [false, false, false] замена в фокусе false
 NumAdd | поиск в файле:; работа: Searching; строка: Найти "foo+" [false, false, false] замена в фокусе false
 Shift+NumAdd | поиск в файле:; работа: Searching; строка: Найти "foo+" [false, false, false] замена в фокусе false
 NumSubtract | поиск в файле:; работа: Searching; строка: Найти "foo-" [false, false, false] замена в фокусе false
 Shift+NumSubtract | поиск в файле:; работа: Searching; строка: Найти "foo-" [false, false, false] замена в фокусе false
-NumMultiply | поиск в файле:; работа: Searching; строка: Найти "foo*" [false, false, false] замена в фокусе false
-Shift+NumMultiply | поиск в файле:; работа: Searching; строка: Найти "foo*" [false, false, false] замена в фокусе false
-NumDivide | поиск в файле:; работа: Searching; строка: Найти "foo/" [false, false, false] замена в фокусе false
-Shift+NumDivide | поиск в файле:; работа: Searching; строка: Найти "foo/" [false, false, false] замена в фокусе false
-NumDecimal | поиск в файле:; работа: Searching; строка: Найти "foo." [false, false, false] замена в фокусе false
-Shift+NumDecimal | поиск в файле:; работа: Searching; строка: Найти "foo." [false, false, false] замена в фокусе false

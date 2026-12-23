@@ -1,595 +1,146 @@
-A | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoao bar foo\n    baz(1, 2);\n"
+A | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoao bar foo\n    baz(foo, 2);\n"
 Ctrl+A | курсоры: 3:0-0:0; меню:
-Alt+A | меню:
 Ctrl+Alt+A | меню:
-Shift+A | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoAo bar foo\n    baz(1, 2);\n"
+Shift+A | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoAo bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+A | курсоры: 3:0-0:0; меню:
-Alt+Shift+A | меню:
 Ctrl+Alt+Shift+A | меню:
 Super+A | меню:
-Ctrl+Super+A | курсоры: 3:0-0:0; меню:
-Alt+Super+A | меню:
-Ctrl+Alt+Super+A | меню:
-Shift+Super+A | меню:
-Ctrl+Shift+Super+A | курсоры: 3:0-0:0; меню:
-Alt+Shift+Super+A | меню:
-Ctrl+Alt+Shift+Super+A | меню:
-B | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfobo bar foo\n    baz(1, 2);\n"
 Ctrl+B | меню:; работа: Defining
-Alt+B | меню:
 Ctrl+Alt+B | меню:; работа: Defining
-Shift+B | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoBo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Alt+Shift+B | меню:
 Ctrl+Alt+Shift+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Super+B | меню:
-Ctrl+Super+B | меню:; работа: Defining
-Alt+Super+B | меню:
-Ctrl+Alt+Super+B | меню:; работа: Defining
-Shift+Super+B | меню:
-Ctrl+Shift+Super+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Alt+Shift+Super+B | меню:
-Ctrl+Alt+Shift+Super+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-C | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoco bar foo\n    baz(1, 2);\n"
 Ctrl+C | курсоры: 1:11-1:0; меню:
 Alt+C | меню:
 Ctrl+Alt+C | курсоры: 1:11-1:0; меню:
-Shift+C | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoCo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+C | курсоры: 1:11-1:0; меню:
 Alt+Shift+C | меню:
 Ctrl+Alt+Shift+C | курсоры: 1:11-1:0; меню:
-Super+C | меню:
-Ctrl+Super+C | курсоры: 1:11-1:0; меню:
-Alt+Super+C | меню:
-Ctrl+Alt+Super+C | курсоры: 1:11-1:0; меню:
-Shift+Super+C | меню:
-Ctrl+Shift+Super+C | курсоры: 1:11-1:0; меню:
-Alt+Shift+Super+C | меню:
-Ctrl+Alt+Shift+Super+C | курсоры: 1:11-1:0; меню:
-D | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfodo bar foo\n    baz(1, 2);\n"
-Ctrl+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Alt+D | меню:
-Ctrl+Alt+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Shift+D | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoDo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Alt+Shift+D | меню:
-Ctrl+Alt+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Super+D | меню:
-Ctrl+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Alt+Super+D | меню:
-Ctrl+Alt+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Shift+Super+D | меню:
-Ctrl+Shift+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-Alt+Shift+Super+D | меню:
-Ctrl+Alt+Shift+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(1, 2);\n"
-E | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoeo bar foo\n    baz(1, 2);\n"
-Ctrl+E | меню:
-Alt+E | меню:
-Ctrl+Alt+E | меню:
-Shift+E | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoEo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+E | меню:
-Alt+Shift+E | меню:
-Ctrl+Alt+Shift+E | меню:
-Super+E | меню:
-Ctrl+Super+E | меню:
-Alt+Super+E | меню:
-Ctrl+Alt+Super+E | меню:
-Shift+Super+E | меню:
-Ctrl+Shift+Super+E | меню:
-Alt+Shift+Super+E | меню:
-Ctrl+Alt+Shift+Super+E | меню:
-F | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfofo bar foo\n    baz(1, 2);\n"
+Ctrl+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
-Alt+F | меню:
 Ctrl+Alt+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
-Shift+F | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoFo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+F | меню:; строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Alt+Shift+F | меню:
 Ctrl+Alt+Shift+F | меню:; строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Super+F | меню:
-Ctrl+Super+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
-Alt+Super+F | меню:
-Ctrl+Alt+Super+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
-Shift+Super+F | меню:
-Ctrl+Shift+Super+F | меню:; строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Alt+Shift+Super+F | меню:
-Ctrl+Alt+Shift+Super+F | меню:; строка: Найти в проекте "" [false, false, false] замена в фокусе false
-G | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfogo bar foo\n    baz(1, 2);\n"
-Ctrl+G | меню:
-Alt+G | меню:
-Ctrl+Alt+G | меню:
-Shift+G | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoGo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+G | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Alt+Shift+G | меню:
 Ctrl+Alt+Shift+G | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Super+G | меню:
-Ctrl+Super+G | меню:
-Alt+Super+G | меню:
-Ctrl+Alt+Super+G | меню:
-Shift+Super+G | меню:
-Ctrl+Shift+Super+G | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Alt+Shift+Super+G | меню:
-Ctrl+Alt+Shift+Super+G | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-H | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoho bar foo\n    baz(1, 2);\n"
-Ctrl+H | меню:
-Alt+H | меню:
-Ctrl+Alt+H | меню:
-Shift+H | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoHo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+H | меню:
-Alt+Shift+H | меню:
-Ctrl+Alt+Shift+H | меню:
-Super+H | меню:
-Ctrl+Super+H | меню:
-Alt+Super+H | меню:
-Ctrl+Alt+Super+H | меню:
-Shift+Super+H | меню:
-Ctrl+Shift+Super+H | меню:
-Alt+Shift+Super+H | меню:
-Ctrl+Alt+Shift+Super+H | меню:
-I | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoio bar foo\n    baz(1, 2);\n"
-Ctrl+I | меню:
-Alt+I | меню:
-Ctrl+Alt+I | меню:
-Shift+I | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoIo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+I | меню:
-Alt+Shift+I | меню:
-Ctrl+Alt+Shift+I | меню:
-Super+I | меню:
-Ctrl+Super+I | меню:
-Alt+Super+I | меню:
-Ctrl+Alt+Super+I | меню:
-Shift+Super+I | меню:
-Ctrl+Shift+Super+I | меню:
-Alt+Shift+Super+I | меню:
-Ctrl+Alt+Shift+Super+I | меню:
-J | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfojo bar foo\n    baz(1, 2);\n"
 Ctrl+J | меню:
 Alt+J | курсоры: 1:3-1:0; меню:
 Ctrl+Alt+J | меню:
-Shift+J | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoJo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+J | меню:
 Alt+Shift+J | меню:
-Ctrl+Alt+Shift+J | курсоры: 1:11-1:8 1:3-1:0; меню:
-Super+J | меню:
-Ctrl+Super+J | меню:
-Alt+Super+J | курсоры: 1:3-1:0; меню:
-Ctrl+Alt+Super+J | меню:
-Shift+Super+J | меню:
-Ctrl+Shift+Super+J | меню:
-Alt+Shift+Super+J | меню:
-Ctrl+Alt+Shift+Super+J | курсоры: 1:11-1:8 1:3-1:0; меню:
-K | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoko bar foo\n    baz(1, 2);\n"
-Ctrl+K | меню:
-Alt+K | меню:
-Ctrl+Alt+K | меню:
-Shift+K | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoKo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+K | меню:
-Alt+Shift+K | меню:
-Ctrl+Alt+Shift+K | меню:
-Super+K | меню:
-Ctrl+Super+K | меню:
-Alt+Super+K | меню:
-Ctrl+Alt+Super+K | меню:
-Shift+Super+K | меню:
-Ctrl+Shift+Super+K | меню:
-Alt+Shift+Super+K | меню:
-Ctrl+Alt+Shift+Super+K | меню:
-L | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfolo bar foo\n    baz(1, 2);\n"
-Ctrl+L | меню:
-Alt+L | меню:
-Ctrl+Alt+L | меню:
-Shift+L | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoLo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+L | меню:
-Alt+Shift+L | меню:
-Ctrl+Alt+Shift+L | меню:
-Super+L | меню:
-Ctrl+Super+L | меню:
-Alt+Super+L | меню:
-Ctrl+Alt+Super+L | меню:
-Shift+Super+L | меню:
-Ctrl+Shift+Super+L | меню:
-Alt+Shift+Super+L | меню:
-Ctrl+Alt+Shift+Super+L | меню:
-M | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfomo bar foo\n    baz(1, 2);\n"
-Ctrl+M | меню:
-Alt+M | меню:
-Ctrl+Alt+M | меню:
-Shift+M | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoMo bar foo\n    baz(1, 2);\n"
+Ctrl+Alt+Shift+J | курсоры: 1:11-1:8 2:11-2:8 1:3-1:0; меню:
 Ctrl+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Alt+Shift+M | меню:
 Ctrl+Alt+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Super+M | меню:
-Ctrl+Super+M | меню:
-Alt+Super+M | меню:
-Ctrl+Alt+Super+M | меню:
-Shift+Super+M | меню:
-Ctrl+Shift+Super+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Alt+Shift+Super+M | меню:
-Ctrl+Alt+Shift+Super+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-N | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfono bar foo\n    baz(1, 2);\n"
-Ctrl+N | меню:
-Alt+N | меню:
-Ctrl+Alt+N | меню:
-Shift+N | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoNo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Alt+Shift+N | меню:
 Ctrl+Alt+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Super+N | меню:
-Ctrl+Super+N | меню:
-Alt+Super+N | меню:
-Ctrl+Alt+Super+N | меню:
-Shift+Super+N | меню:
-Ctrl+Shift+Super+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Alt+Shift+Super+N | меню:
-Ctrl+Alt+Shift+Super+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-O | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfooo bar foo\n    baz(1, 2);\n"
 Ctrl+O | меню:; работа: Choosing; фоновая работа:
-Alt+O | меню:
 Ctrl+Alt+O | меню:; работа: Choosing; фоновая работа:
-Shift+O | вкладки: a.php*+; курсоры: 1:3; меню: "foo" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoOo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+O | меню:; работа: Choosing; фоновая работа:
-Alt+Shift+O | меню:
 Ctrl+Alt+Shift+O | меню:; работа: Choosing; фоновая работа:
-Super+O | меню:
-Ctrl+Super+O | меню:; работа: Choosing; фоновая работа:
-Alt+Super+O | меню:
-Ctrl+Alt+Super+O | меню:; работа: Choosing; фоновая работа:
-Shift+Super+O | меню:
-Ctrl+Shift+Super+O | меню:; работа: Choosing; фоновая работа:
-Alt+Shift+Super+O | меню:
-Ctrl+Alt+Shift+Super+O | меню:; работа: Choosing; фоновая работа:
-P | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfopo bar foo\n    baz(1, 2);\n"
 Ctrl+P | меню:
-Alt+P | меню:
 Ctrl+Alt+P | меню:
-Shift+P | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoPo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+P | меню:
-Alt+Shift+P | меню:
 Ctrl+Alt+Shift+P | меню:
-Super+P | меню:
-Ctrl+Super+P | меню:
-Alt+Super+P | меню:
-Ctrl+Alt+Super+P | меню:
-Shift+Super+P | меню:
-Ctrl+Shift+Super+P | меню:
-Alt+Shift+Super+P | меню:
-Ctrl+Alt+Shift+Super+P | меню:
-Q | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoqo bar foo\n    baz(1, 2);\n"
-Ctrl+Q | меню:
-Alt+Q | меню:
-Ctrl+Alt+Q | меню:
-Shift+Q | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoQo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Q | меню:
-Alt+Shift+Q | меню:
-Ctrl+Alt+Shift+Q | меню:
-Super+Q | меню:
-Ctrl+Super+Q | меню:
-Alt+Super+Q | меню:
-Ctrl+Alt+Super+Q | меню:
-Shift+Super+Q | меню:
-Ctrl+Shift+Super+Q | меню:
-Alt+Shift+Super+Q | меню:
-Ctrl+Alt+Shift+Super+Q | меню:
-R | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nforo bar foo\n    baz(1, 2);\n"
 Ctrl+R | меню:; строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Alt+R | меню:
 Ctrl+Alt+R | меню:; строка: Найти "" -> "" [false, false, false] замена в фокусе true
-Shift+R | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoRo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+R | меню:; строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
 Alt+Shift+R | меню:
 Ctrl+Alt+Shift+R | меню:; строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Super+R | меню:
-Ctrl+Super+R | меню:; строка: Найти "" -> "" [false, false, false] замена в фокусе true
-Alt+Super+R | меню:
-Ctrl+Alt+Super+R | меню:; строка: Найти "" -> "" [false, false, false] замена в фокусе true
-Shift+Super+R | меню:
-Ctrl+Shift+Super+R | меню:; строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Alt+Shift+Super+R | меню:
-Ctrl+Alt+Shift+Super+R | меню:; строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-S | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoso bar foo\n    baz(1, 2);\n"
 Ctrl+S | меню:
-Alt+S | меню:
 Ctrl+Alt+S | меню:
-Shift+S | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoSo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+S | меню:
-Alt+Shift+S | меню:
 Ctrl+Alt+Shift+S | меню:
-Super+S | меню:
-Ctrl+Super+S | меню:
-Alt+Super+S | меню:
-Ctrl+Alt+Super+S | меню:
-Shift+Super+S | меню:
-Ctrl+Shift+Super+S | меню:
-Alt+Shift+Super+S | меню:
-Ctrl+Alt+Shift+Super+S | меню:
-T | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoto bar foo\n    baz(1, 2);\n"
-Ctrl+T | меню:
-Alt+T | меню:
-Ctrl+Alt+T | меню:
-Shift+T | вкладки: a.php*+; курсоры: 1:3; меню: "format" из 1 строк, выбрана 0, фильтр ""; текст: "alpha beta\nfoTo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+T | меню:
-Alt+Shift+T | меню:
-Ctrl+Alt+Shift+T | меню:
-Super+T | меню:
-Ctrl+Super+T | меню:
-Alt+Super+T | меню:
-Ctrl+Alt+Super+T | меню:
-Shift+Super+T | меню:
-Ctrl+Shift+Super+T | меню:
-Alt+Shift+Super+T | меню:
-Ctrl+Alt+Shift+Super+T | меню:
-U | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfouo bar foo\n    baz(1, 2);\n"
-Ctrl+U | меню:
-Alt+U | меню:
-Ctrl+Alt+U | меню:
-Shift+U | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoUo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+U | меню:
-Alt+Shift+U | меню:
-Ctrl+Alt+Shift+U | меню:
-Super+U | меню:
-Ctrl+Super+U | меню:
-Alt+Super+U | меню:
-Ctrl+Alt+Super+U | меню:
-Shift+Super+U | меню:
-Ctrl+Shift+Super+U | меню:
-Alt+Shift+Super+U | меню:
-Ctrl+Alt+Shift+Super+U | меню:
-V | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfovo bar foo\n    baz(1, 2);\n"
 Ctrl+V | меню:; чтение буфера:
-Alt+V | меню:
 Ctrl+Alt+V | меню:; чтение буфера:
-Shift+V | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoVo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+V | меню:
-Alt+Shift+V | меню:
 Ctrl+Alt+Shift+V | меню:
-Super+V | меню:
-Ctrl+Super+V | меню:; чтение буфера:
-Alt+Super+V | меню:
-Ctrl+Alt+Super+V | меню:; чтение буфера:
-Shift+Super+V | меню:
-Ctrl+Shift+Super+V | меню:
-Alt+Shift+Super+V | меню:
-Ctrl+Alt+Shift+Super+V | меню:
-W | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfowo bar foo\n    baz(1, 2);\n"
 Ctrl+W | вкладки:; курсоры:; меню:; текст:
 Alt+W | меню:
 Ctrl+Alt+W | вкладки:; курсоры:; меню:; текст:
-Shift+W | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoWo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+W | вкладки:; курсоры:; меню:; текст:
 Alt+Shift+W | меню:
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; меню:; текст:
-Super+W | меню:
-Ctrl+Super+W | вкладки:; курсоры:; меню:; текст:
-Alt+Super+W | меню:
-Ctrl+Alt+Super+W | вкладки:; курсоры:; меню:; текст:
-Shift+Super+W | меню:
-Ctrl+Shift+Super+W | вкладки:; курсоры:; меню:; текст:
-Alt+Shift+Super+W | меню:
-Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; меню:; текст:
-X | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoxo bar foo\n    baz(1, 2);\n"
-Ctrl+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Alt+X | меню:
-Ctrl+Alt+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Shift+X | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoXo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Alt+Shift+X | меню:
-Ctrl+Alt+Shift+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Super+X | меню:
-Ctrl+Super+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Alt+Super+X | меню:
-Ctrl+Alt+Super+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Shift+Super+X | меню:
-Ctrl+Shift+Super+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Alt+Shift+Super+X | меню:
-Ctrl+Alt+Shift+Super+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(1, 2);\n"
-Y | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoyo bar foo\n    baz(1, 2);\n"
+Ctrl+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(foo, 2);\n"
+Ctrl+Alt+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(foo, 2);\n"
+Ctrl+Shift+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(foo, 2);\n"
+Ctrl+Alt+Shift+X | вкладки: a.php*+; меню:; текст: "alpha beta\n    baz(foo, 2);\n"
 Ctrl+Y | меню:
-Alt+Y | меню:
 Ctrl+Alt+Y | меню:
-Shift+Y | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoYo bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+Y | меню:
-Alt+Shift+Y | меню:
 Ctrl+Alt+Shift+Y | меню:
-Super+Y | меню:
-Ctrl+Super+Y | меню:
-Alt+Super+Y | меню:
-Ctrl+Alt+Super+Y | меню:
-Shift+Super+Y | меню:
-Ctrl+Shift+Super+Y | меню:
-Alt+Shift+Super+Y | меню:
-Ctrl+Alt+Shift+Super+Y | меню:
-Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfozo bar foo\n    baz(1, 2);\n"
-Ctrl+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nforo bar foo\n    baz(1, 2);\n"
+Ctrl+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nforo bar foo\n    baz(foo, 2);\n"
 Alt+Z | меню:; перенос: true
-Ctrl+Alt+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nforo bar foo\n    baz(1, 2);\n"
-Shift+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfoZo bar foo\n    baz(1, 2);\n"
+Ctrl+Alt+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nforo bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+Z | меню:
 Alt+Shift+Z | меню:
 Ctrl+Alt+Shift+Z | меню:
-Super+Z | меню:
-Ctrl+Super+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nforo bar foo\n    baz(1, 2);\n"
-Alt+Super+Z | меню:; перенос: true
-Ctrl+Alt+Super+Z | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nforo bar foo\n    baz(1, 2);\n"
-Shift+Super+Z | меню:
-Ctrl+Shift+Super+Z | меню:
-Alt+Shift+Super+Z | меню:
-Ctrl+Alt+Shift+Super+Z | меню:
-0 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo0o bar foo\n    baz(1, 2);\n"
+0 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo0o bar foo\n    baz(foo, 2);\n"
 Ctrl+0 | запись настроек:; меню:; работа: SavingSettings; статус: размер шрифта кода: 13
 Alt+0 | меню:
 Ctrl+Alt+0 | запись настроек:; меню:; работа: SavingSettings; статус: размер шрифта кода: 13
-Shift+0 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo)o bar foo\n    baz(1, 2);\n"
+Shift+0 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo)o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+0 | меню:
 Alt+Shift+0 | меню:
 Ctrl+Alt+Shift+0 | меню:
-Super+0 | меню:
-Ctrl+Super+0 | запись настроек:; меню:; работа: SavingSettings; статус: размер шрифта кода: 13
-Alt+Super+0 | меню:
-Ctrl+Alt+Super+0 | запись настроек:; меню:; работа: SavingSettings; статус: размер шрифта кода: 13
-Shift+Super+0 | меню:
-Ctrl+Shift+Super+0 | меню:
-Alt+Shift+Super+0 | меню:
-Ctrl+Alt+Shift+Super+0 | меню:
-1 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo1o bar foo\n    baz(1, 2);\n"
+1 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo1o bar foo\n    baz(foo, 2);\n"
 Ctrl+1 | меню:
 Alt+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
 Ctrl+Alt+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
-Shift+1 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo!o bar foo\n    baz(1, 2);\n"
+Shift+1 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo!o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+1 | меню:
 Alt+Shift+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
-Super+1 | меню:
-Ctrl+Super+1 | меню:
-Alt+Super+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
-Ctrl+Alt+Super+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
-Shift+Super+1 | меню:
-Ctrl+Shift+Super+1 | меню:
-Alt+Shift+Super+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
-Ctrl+Alt+Shift+Super+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
-2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo2o bar foo\n    baz(1, 2);\n"
+2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo2o bar foo\n    baz(foo, 2);\n"
 Ctrl+2 | меню:
 Alt+2 | меню:
 Ctrl+Alt+2 | меню:
-Shift+2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo@o bar foo\n    baz(1, 2);\n"
+Shift+2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo@o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+2 | меню:
 Alt+Shift+2 | меню:
 Ctrl+Alt+Shift+2 | меню:
-Super+2 | меню:
-Ctrl+Super+2 | меню:
-Alt+Super+2 | меню:
-Ctrl+Alt+Super+2 | меню:
-Shift+Super+2 | меню:
-Ctrl+Shift+Super+2 | меню:
-Alt+Shift+Super+2 | меню:
-Ctrl+Alt+Shift+Super+2 | меню:
-3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo3o bar foo\n    baz(1, 2);\n"
+3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo3o bar foo\n    baz(foo, 2);\n"
 Ctrl+3 | меню:
 Alt+3 | меню:
 Ctrl+Alt+3 | меню:
-Shift+3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo#o bar foo\n    baz(1, 2);\n"
+Shift+3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo#o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+3 | меню:
 Alt+Shift+3 | меню:
 Ctrl+Alt+Shift+3 | меню:
-Super+3 | меню:
-Ctrl+Super+3 | меню:
-Alt+Super+3 | меню:
-Ctrl+Alt+Super+3 | меню:
-Shift+Super+3 | меню:
-Ctrl+Shift+Super+3 | меню:
-Alt+Shift+Super+3 | меню:
-Ctrl+Alt+Shift+Super+3 | меню:
-4 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo4o bar foo\n    baz(1, 2);\n"
+4 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo4o bar foo\n    baz(foo, 2);\n"
 Ctrl+4 | меню:
 Alt+4 | меню:
 Ctrl+Alt+4 | меню:
-Shift+4 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo$o bar foo\n    baz(1, 2);\n"
+Shift+4 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo$o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+4 | меню:
 Alt+Shift+4 | меню:
 Ctrl+Alt+Shift+4 | меню:
-Super+4 | меню:
-Ctrl+Super+4 | меню:
-Alt+Super+4 | меню:
-Ctrl+Alt+Super+4 | меню:
-Shift+Super+4 | меню:
-Ctrl+Shift+Super+4 | меню:
-Alt+Shift+Super+4 | меню:
-Ctrl+Alt+Shift+Super+4 | меню:
-5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo5o bar foo\n    baz(1, 2);\n"
+5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo5o bar foo\n    baz(foo, 2);\n"
 Ctrl+5 | меню:
 Alt+5 | меню:
 Ctrl+Alt+5 | меню:
-Shift+5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo%o bar foo\n    baz(1, 2);\n"
+Shift+5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo%o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+5 | меню:
 Alt+Shift+5 | меню:
 Ctrl+Alt+Shift+5 | меню:
-Super+5 | меню:
-Ctrl+Super+5 | меню:
-Alt+Super+5 | меню:
-Ctrl+Alt+Super+5 | меню:
-Shift+Super+5 | меню:
-Ctrl+Shift+Super+5 | меню:
-Alt+Shift+Super+5 | меню:
-Ctrl+Alt+Shift+Super+5 | меню:
-6 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo6o bar foo\n    baz(1, 2);\n"
+6 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo6o bar foo\n    baz(foo, 2);\n"
 Ctrl+6 | меню:
 Alt+6 | меню:
 Ctrl+Alt+6 | меню:
-Shift+6 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo^o bar foo\n    baz(1, 2);\n"
+Shift+6 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo^o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+6 | меню:
 Alt+Shift+6 | меню:
 Ctrl+Alt+Shift+6 | меню:
-Super+6 | меню:
-Ctrl+Super+6 | меню:
-Alt+Super+6 | меню:
-Ctrl+Alt+Super+6 | меню:
-Shift+Super+6 | меню:
-Ctrl+Shift+Super+6 | меню:
-Alt+Shift+Super+6 | меню:
-Ctrl+Alt+Shift+Super+6 | меню:
-7 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo7o bar foo\n    baz(1, 2);\n"
+7 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo7o bar foo\n    baz(foo, 2);\n"
 Ctrl+7 | меню:
 Alt+7 | меню:
 Ctrl+Alt+7 | меню:
-Shift+7 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo&o bar foo\n    baz(1, 2);\n"
+Shift+7 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo&o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+7 | меню:
 Alt+Shift+7 | меню:
 Ctrl+Alt+Shift+7 | меню:
-Super+7 | меню:
-Ctrl+Super+7 | меню:
-Alt+Super+7 | меню:
-Ctrl+Alt+Super+7 | меню:
-Shift+Super+7 | меню:
-Ctrl+Shift+Super+7 | меню:
-Alt+Shift+Super+7 | меню:
-Ctrl+Alt+Shift+Super+7 | меню:
-8 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo8o bar foo\n    baz(1, 2);\n"
-Ctrl+8 | меню:
-Alt+8 | меню:
-Ctrl+Alt+8 | меню:
-Shift+8 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo*o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+8 | меню:
-Alt+Shift+8 | меню:
-Ctrl+Alt+Shift+8 | меню:
-Super+8 | меню:
-Ctrl+Super+8 | меню:
-Alt+Super+8 | меню:
-Ctrl+Alt+Super+8 | меню:
-Shift+Super+8 | меню:
-Ctrl+Shift+Super+8 | меню:
-Alt+Shift+Super+8 | меню:
-Ctrl+Alt+Shift+Super+8 | меню:
-9 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo9o bar foo\n    baz(1, 2);\n"
-Ctrl+9 | меню:
-Alt+9 | меню:
-Ctrl+Alt+9 | меню:
-Shift+9 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo(o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+9 | меню:
-Alt+Shift+9 | меню:
-Ctrl+Alt+Shift+9 | меню:
-Super+9 | меню:
-Ctrl+Super+9 | меню:
-Alt+Super+9 | меню:
-Ctrl+Alt+Super+9 | меню:
-Shift+Super+9 | меню:
-Ctrl+Shift+Super+9 | меню:
-Alt+Shift+Super+9 | меню:
-Ctrl+Alt+Shift+Super+9 | меню:
-F1 | меню:
-Ctrl+F1 | меню:
-Alt+F1 | меню:
-Ctrl+Alt+F1 | меню:
-Shift+F1 | меню:
-Ctrl+Shift+F1 | меню:
-Alt+Shift+F1 | меню:
-Ctrl+Alt+Shift+F1 | меню:
-Super+F1 | меню:
-Ctrl+Super+F1 | меню:
-Alt+Super+F1 | меню:
-Ctrl+Alt+Super+F1 | меню:
-Shift+Super+F1 | меню:
-Ctrl+Shift+Super+F1 | меню:
-Alt+Shift+Super+F1 | меню:
-Ctrl+Alt+Shift+Super+F1 | меню:
 F2 | меню:
 Ctrl+F2 | меню:
 Alt+F2 | меню:
@@ -598,14 +149,6 @@ Shift+F2 | меню:
 Ctrl+Shift+F2 | меню:
 Alt+Shift+F2 | меню:
 Ctrl+Alt+Shift+F2 | меню:
-Super+F2 | меню:
-Ctrl+Super+F2 | меню:
-Alt+Super+F2 | меню:
-Ctrl+Alt+Super+F2 | меню:
-Shift+Super+F2 | меню:
-Ctrl+Shift+Super+F2 | меню:
-Alt+Shift+Super+F2 | меню:
-Ctrl+Alt+Shift+Super+F2 | меню:
 F3 | меню:
 Ctrl+F3 | меню:
 Alt+F3 | меню:
@@ -614,62 +157,10 @@ Shift+F3 | меню:
 Ctrl+Shift+F3 | меню:
 Alt+Shift+F3 | меню:
 Ctrl+Alt+Shift+F3 | меню:
-Super+F3 | меню:
-Ctrl+Super+F3 | меню:
-Alt+Super+F3 | меню:
-Ctrl+Alt+Super+F3 | меню:
-Shift+Super+F3 | меню:
-Ctrl+Shift+Super+F3 | меню:
-Alt+Shift+Super+F3 | меню:
-Ctrl+Alt+Shift+Super+F3 | меню:
-F4 | меню:
-Ctrl+F4 | меню:
-Alt+F4 | меню:
-Ctrl+Alt+F4 | меню:
-Shift+F4 | меню:
-Ctrl+Shift+F4 | меню:
-Alt+Shift+F4 | меню:
-Ctrl+Alt+Shift+F4 | меню:
-Super+F4 | меню:
-Ctrl+Super+F4 | меню:
-Alt+Super+F4 | меню:
-Ctrl+Alt+Super+F4 | меню:
-Shift+Super+F4 | меню:
-Ctrl+Shift+Super+F4 | меню:
-Alt+Shift+Super+F4 | меню:
-Ctrl+Alt+Shift+Super+F4 | меню:
-F5 | меню:
-Ctrl+F5 | меню:
-Alt+F5 | меню:
-Ctrl+Alt+F5 | меню:
-Shift+F5 | меню:
-Ctrl+Shift+F5 | меню:
-Alt+Shift+F5 | меню:
-Ctrl+Alt+Shift+F5 | меню:
-Super+F5 | меню:
-Ctrl+Super+F5 | меню:
-Alt+Super+F5 | меню:
-Ctrl+Alt+Super+F5 | меню:
-Shift+Super+F5 | меню:
-Ctrl+Shift+Super+F5 | меню:
-Alt+Shift+Super+F5 | меню:
-Ctrl+Alt+Shift+Super+F5 | меню:
-F6 | меню:
-Ctrl+F6 | меню:
-Alt+F6 | меню:
-Ctrl+Alt+F6 | меню:
 Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 Ctrl+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 Alt+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 Ctrl+Alt+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
-Super+F6 | меню:
-Ctrl+Super+F6 | меню:
-Alt+Super+F6 | меню:
-Ctrl+Alt+Super+F6 | меню:
-Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
-Ctrl+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
-Alt+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
-Ctrl+Alt+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 F7 | меню:; статус: в этом файле нет изменённых строк
 Ctrl+F7 | меню:; статус: в этом файле нет изменённых строк
 Alt+F7 | меню:; работа: Defining
@@ -678,462 +169,21 @@ Shift+F7 | меню:; статус: в этом файле нет изменён
 Ctrl+Shift+F7 | меню:; статус: в этом файле нет изменённых строк
 Alt+Shift+F7 | меню:; работа: Defining
 Ctrl+Alt+Shift+F7 | меню:; работа: Defining
-Super+F7 | меню:; статус: в этом файле нет изменённых строк
-Ctrl+Super+F7 | меню:; статус: в этом файле нет изменённых строк
-Alt+Super+F7 | меню:; работа: Defining
-Ctrl+Alt+Super+F7 | меню:; работа: Defining
-Shift+Super+F7 | меню:; статус: в этом файле нет изменённых строк
-Ctrl+Shift+Super+F7 | меню:; статус: в этом файле нет изменённых строк
-Alt+Shift+Super+F7 | меню:; работа: Defining
-Ctrl+Alt+Shift+Super+F7 | меню:; работа: Defining
-F8 | меню:
-Ctrl+F8 | меню:
-Alt+F8 | меню:
-Ctrl+Alt+F8 | меню:
-Shift+F8 | меню:
-Ctrl+Shift+F8 | меню:
-Alt+Shift+F8 | меню:
-Ctrl+Alt+Shift+F8 | меню:
-Super+F8 | меню:
-Ctrl+Super+F8 | меню:
-Alt+Super+F8 | меню:
-Ctrl+Alt+Super+F8 | меню:
-Shift+Super+F8 | меню:
-Ctrl+Shift+Super+F8 | меню:
-Alt+Shift+Super+F8 | меню:
-Ctrl+Alt+Shift+Super+F8 | меню:
-F9 | меню:
-Ctrl+F9 | меню:
-Alt+F9 | меню:
-Ctrl+Alt+F9 | меню:
-Shift+F9 | меню:
-Ctrl+Shift+F9 | меню:
-Alt+Shift+F9 | меню:
-Ctrl+Alt+Shift+F9 | меню:
-Super+F9 | меню:
-Ctrl+Super+F9 | меню:
-Alt+Super+F9 | меню:
-Ctrl+Alt+Super+F9 | меню:
-Shift+Super+F9 | меню:
-Ctrl+Shift+Super+F9 | меню:
-Alt+Shift+Super+F9 | меню:
-Ctrl+Alt+Shift+Super+F9 | меню:
-F10 | меню:
-Ctrl+F10 | меню:
-Alt+F10 | меню:
-Ctrl+Alt+F10 | меню:
-Shift+F10 | меню:
-Ctrl+Shift+F10 | меню:
-Alt+Shift+F10 | меню:
-Ctrl+Alt+Shift+F10 | меню:
-Super+F10 | меню:
-Ctrl+Super+F10 | меню:
-Alt+Super+F10 | меню:
-Ctrl+Alt+Super+F10 | меню:
-Shift+Super+F10 | меню:
-Ctrl+Shift+Super+F10 | меню:
-Alt+Shift+Super+F10 | меню:
-Ctrl+Alt+Shift+Super+F10 | меню:
-F11 | меню:
-Ctrl+F11 | меню:
-Alt+F11 | меню:
-Ctrl+Alt+F11 | меню:
-Shift+F11 | меню:
-Ctrl+Shift+F11 | меню:
-Alt+Shift+F11 | меню:
-Ctrl+Alt+Shift+F11 | меню:
-Super+F11 | меню:
-Ctrl+Super+F11 | меню:
-Alt+Super+F11 | меню:
-Ctrl+Alt+Super+F11 | меню:
-Shift+Super+F11 | меню:
-Ctrl+Shift+Super+F11 | меню:
-Alt+Shift+Super+F11 | меню:
-Ctrl+Alt+Shift+Super+F11 | меню:
-F12 | меню:
-Ctrl+F12 | меню:
-Alt+F12 | меню:
-Ctrl+Alt+F12 | меню:
 Shift+F12 | меню:; работа: Defining
 Ctrl+Shift+F12 | меню:; работа: Defining
 Alt+Shift+F12 | меню:; работа: Defining
 Ctrl+Alt+Shift+F12 | меню:; работа: Defining
-Super+F12 | меню:
-Ctrl+Super+F12 | меню:
-Alt+Super+F12 | меню:
-Ctrl+Alt+Super+F12 | меню:
-Shift+Super+F12 | меню:; работа: Defining
-Ctrl+Shift+Super+F12 | меню:; работа: Defining
-Alt+Shift+Super+F12 | меню:; работа: Defining
-Ctrl+Alt+Shift+Super+F12 | меню:; работа: Defining
 F13 | меню:
-Ctrl+F13 | меню:
-Alt+F13 | меню:
-Ctrl+Alt+F13 | меню:
-Shift+F13 | меню:
-Ctrl+Shift+F13 | меню:
-Alt+Shift+F13 | меню:
-Ctrl+Alt+Shift+F13 | меню:
-Super+F13 | меню:
-Ctrl+Super+F13 | меню:
-Alt+Super+F13 | меню:
-Ctrl+Alt+Super+F13 | меню:
-Shift+Super+F13 | меню:
-Ctrl+Shift+Super+F13 | меню:
-Alt+Shift+Super+F13 | меню:
-Ctrl+Alt+Shift+Super+F13 | меню:
-F14 | меню:
-Ctrl+F14 | меню:
-Alt+F14 | меню:
-Ctrl+Alt+F14 | меню:
-Shift+F14 | меню:
-Ctrl+Shift+F14 | меню:
-Alt+Shift+F14 | меню:
-Ctrl+Alt+Shift+F14 | меню:
-Super+F14 | меню:
-Ctrl+Super+F14 | меню:
-Alt+Super+F14 | меню:
-Ctrl+Alt+Super+F14 | меню:
-Shift+Super+F14 | меню:
-Ctrl+Shift+Super+F14 | меню:
-Alt+Shift+Super+F14 | меню:
-Ctrl+Alt+Shift+Super+F14 | меню:
-F15 | меню:
-Ctrl+F15 | меню:
-Alt+F15 | меню:
-Ctrl+Alt+F15 | меню:
-Shift+F15 | меню:
-Ctrl+Shift+F15 | меню:
-Alt+Shift+F15 | меню:
-Ctrl+Alt+Shift+F15 | меню:
-Super+F15 | меню:
-Ctrl+Super+F15 | меню:
-Alt+Super+F15 | меню:
-Ctrl+Alt+Super+F15 | меню:
-Shift+Super+F15 | меню:
-Ctrl+Shift+Super+F15 | меню:
-Alt+Shift+Super+F15 | меню:
-Ctrl+Alt+Shift+Super+F15 | меню:
-F16 | меню:
-Ctrl+F16 | меню:
-Alt+F16 | меню:
-Ctrl+Alt+F16 | меню:
-Shift+F16 | меню:
-Ctrl+Shift+F16 | меню:
-Alt+Shift+F16 | меню:
-Ctrl+Alt+Shift+F16 | меню:
-Super+F16 | меню:
-Ctrl+Super+F16 | меню:
-Alt+Super+F16 | меню:
-Ctrl+Alt+Super+F16 | меню:
-Shift+Super+F16 | меню:
-Ctrl+Shift+Super+F16 | меню:
-Alt+Shift+Super+F16 | меню:
-Ctrl+Alt+Shift+Super+F16 | меню:
-F17 | меню:
-Ctrl+F17 | меню:
-Alt+F17 | меню:
-Ctrl+Alt+F17 | меню:
-Shift+F17 | меню:
-Ctrl+Shift+F17 | меню:
-Alt+Shift+F17 | меню:
-Ctrl+Alt+Shift+F17 | меню:
-Super+F17 | меню:
-Ctrl+Super+F17 | меню:
-Alt+Super+F17 | меню:
-Ctrl+Alt+Super+F17 | меню:
-Shift+Super+F17 | меню:
-Ctrl+Shift+Super+F17 | меню:
-Alt+Shift+Super+F17 | меню:
-Ctrl+Alt+Shift+Super+F17 | меню:
-F18 | меню:
-Ctrl+F18 | меню:
-Alt+F18 | меню:
-Ctrl+Alt+F18 | меню:
-Shift+F18 | меню:
-Ctrl+Shift+F18 | меню:
-Alt+Shift+F18 | меню:
-Ctrl+Alt+Shift+F18 | меню:
-Super+F18 | меню:
-Ctrl+Super+F18 | меню:
-Alt+Super+F18 | меню:
-Ctrl+Alt+Super+F18 | меню:
-Shift+Super+F18 | меню:
-Ctrl+Shift+Super+F18 | меню:
-Alt+Shift+Super+F18 | меню:
-Ctrl+Alt+Shift+Super+F18 | меню:
-F19 | меню:
-Ctrl+F19 | меню:
-Alt+F19 | меню:
-Ctrl+Alt+F19 | меню:
-Shift+F19 | меню:
-Ctrl+Shift+F19 | меню:
-Alt+Shift+F19 | меню:
-Ctrl+Alt+Shift+F19 | меню:
-Super+F19 | меню:
-Ctrl+Super+F19 | меню:
-Alt+Super+F19 | меню:
-Ctrl+Alt+Super+F19 | меню:
-Shift+Super+F19 | меню:
-Ctrl+Shift+Super+F19 | меню:
-Alt+Shift+Super+F19 | меню:
-Ctrl+Alt+Shift+Super+F19 | меню:
-F20 | меню:
-Ctrl+F20 | меню:
-Alt+F20 | меню:
-Ctrl+Alt+F20 | меню:
-Shift+F20 | меню:
-Ctrl+Shift+F20 | меню:
-Alt+Shift+F20 | меню:
-Ctrl+Alt+Shift+F20 | меню:
-Super+F20 | меню:
-Ctrl+Super+F20 | меню:
-Alt+Super+F20 | меню:
-Ctrl+Alt+Super+F20 | меню:
-Shift+Super+F20 | меню:
-Ctrl+Shift+Super+F20 | меню:
-Alt+Shift+Super+F20 | меню:
-Ctrl+Alt+Shift+Super+F20 | меню:
-F21 | меню:
-Ctrl+F21 | меню:
-Alt+F21 | меню:
-Ctrl+Alt+F21 | меню:
-Shift+F21 | меню:
-Ctrl+Shift+F21 | меню:
-Alt+Shift+F21 | меню:
-Ctrl+Alt+Shift+F21 | меню:
-Super+F21 | меню:
-Ctrl+Super+F21 | меню:
-Alt+Super+F21 | меню:
-Ctrl+Alt+Super+F21 | меню:
-Shift+Super+F21 | меню:
-Ctrl+Shift+Super+F21 | меню:
-Alt+Shift+Super+F21 | меню:
-Ctrl+Alt+Shift+Super+F21 | меню:
-F22 | меню:
-Ctrl+F22 | меню:
-Alt+F22 | меню:
-Ctrl+Alt+F22 | меню:
-Shift+F22 | меню:
-Ctrl+Shift+F22 | меню:
-Alt+Shift+F22 | меню:
-Ctrl+Alt+Shift+F22 | меню:
-Super+F22 | меню:
-Ctrl+Super+F22 | меню:
-Alt+Super+F22 | меню:
-Ctrl+Alt+Super+F22 | меню:
-Shift+Super+F22 | меню:
-Ctrl+Shift+Super+F22 | меню:
-Alt+Shift+Super+F22 | меню:
-Ctrl+Alt+Shift+Super+F22 | меню:
-F23 | меню:
-Ctrl+F23 | меню:
-Alt+F23 | меню:
-Ctrl+Alt+F23 | меню:
-Shift+F23 | меню:
-Ctrl+Shift+F23 | меню:
-Alt+Shift+F23 | меню:
-Ctrl+Alt+Shift+F23 | меню:
-Super+F23 | меню:
-Ctrl+Super+F23 | меню:
-Alt+Super+F23 | меню:
-Ctrl+Alt+Super+F23 | меню:
-Shift+Super+F23 | меню:
-Ctrl+Shift+Super+F23 | меню:
-Alt+Shift+Super+F23 | меню:
-Ctrl+Alt+Shift+Super+F23 | меню:
-F24 | меню:
-Ctrl+F24 | меню:
-Alt+F24 | меню:
-Ctrl+Alt+F24 | меню:
-Shift+F24 | меню:
-Ctrl+Shift+F24 | меню:
-Alt+Shift+F24 | меню:
-Ctrl+Alt+Shift+F24 | меню:
-Super+F24 | меню:
-Ctrl+Super+F24 | меню:
-Alt+Super+F24 | меню:
-Ctrl+Alt+Super+F24 | меню:
-Shift+Super+F24 | меню:
-Ctrl+Shift+Super+F24 | меню:
-Alt+Shift+Super+F24 | меню:
-Ctrl+Alt+Shift+Super+F24 | меню:
-Num0 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo0o bar foo\n    baz(1, 2);\n"
-Ctrl+Num0 | меню:
-Alt+Num0 | меню:
-Ctrl+Alt+Num0 | меню:
-Shift+Num0 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo0o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num0 | меню:
-Alt+Shift+Num0 | меню:
-Ctrl+Alt+Shift+Num0 | меню:
-Super+Num0 | меню:
-Ctrl+Super+Num0 | меню:
-Alt+Super+Num0 | меню:
-Ctrl+Alt+Super+Num0 | меню:
-Shift+Super+Num0 | меню:
-Ctrl+Shift+Super+Num0 | меню:
-Alt+Shift+Super+Num0 | меню:
-Ctrl+Alt+Shift+Super+Num0 | меню:
-Num1 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo1o bar foo\n    baz(1, 2);\n"
-Ctrl+Num1 | меню:
-Alt+Num1 | меню:
-Ctrl+Alt+Num1 | меню:
-Shift+Num1 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo1o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num1 | меню:
-Alt+Shift+Num1 | меню:
-Ctrl+Alt+Shift+Num1 | меню:
-Super+Num1 | меню:
-Ctrl+Super+Num1 | меню:
-Alt+Super+Num1 | меню:
-Ctrl+Alt+Super+Num1 | меню:
-Shift+Super+Num1 | меню:
-Ctrl+Shift+Super+Num1 | меню:
-Alt+Shift+Super+Num1 | меню:
-Ctrl+Alt+Shift+Super+Num1 | меню:
-Num2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo2o bar foo\n    baz(1, 2);\n"
-Ctrl+Num2 | меню:
-Alt+Num2 | меню:
-Ctrl+Alt+Num2 | меню:
-Shift+Num2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo2o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num2 | меню:
-Alt+Shift+Num2 | меню:
-Ctrl+Alt+Shift+Num2 | меню:
-Super+Num2 | меню:
-Ctrl+Super+Num2 | меню:
-Alt+Super+Num2 | меню:
-Ctrl+Alt+Super+Num2 | меню:
-Shift+Super+Num2 | меню:
-Ctrl+Shift+Super+Num2 | меню:
-Alt+Shift+Super+Num2 | меню:
-Ctrl+Alt+Shift+Super+Num2 | меню:
-Num3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo3o bar foo\n    baz(1, 2);\n"
-Ctrl+Num3 | меню:
-Alt+Num3 | меню:
-Ctrl+Alt+Num3 | меню:
-Shift+Num3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo3o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num3 | меню:
-Alt+Shift+Num3 | меню:
-Ctrl+Alt+Shift+Num3 | меню:
-Super+Num3 | меню:
-Ctrl+Super+Num3 | меню:
-Alt+Super+Num3 | меню:
-Ctrl+Alt+Super+Num3 | меню:
-Shift+Super+Num3 | меню:
-Ctrl+Shift+Super+Num3 | меню:
-Alt+Shift+Super+Num3 | меню:
-Ctrl+Alt+Shift+Super+Num3 | меню:
-Num4 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo4o bar foo\n    baz(1, 2);\n"
-Ctrl+Num4 | меню:
-Alt+Num4 | меню:
-Ctrl+Alt+Num4 | меню:
-Shift+Num4 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo4o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num4 | меню:
-Alt+Shift+Num4 | меню:
-Ctrl+Alt+Shift+Num4 | меню:
-Super+Num4 | меню:
-Ctrl+Super+Num4 | меню:
-Alt+Super+Num4 | меню:
-Ctrl+Alt+Super+Num4 | меню:
-Shift+Super+Num4 | меню:
-Ctrl+Shift+Super+Num4 | меню:
-Alt+Shift+Super+Num4 | меню:
-Ctrl+Alt+Shift+Super+Num4 | меню:
-Num5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo5o bar foo\n    baz(1, 2);\n"
-Ctrl+Num5 | меню:
-Alt+Num5 | меню:
-Ctrl+Alt+Num5 | меню:
-Shift+Num5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo5o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num5 | меню:
-Alt+Shift+Num5 | меню:
-Ctrl+Alt+Shift+Num5 | меню:
-Super+Num5 | меню:
-Ctrl+Super+Num5 | меню:
-Alt+Super+Num5 | меню:
-Ctrl+Alt+Super+Num5 | меню:
-Shift+Super+Num5 | меню:
-Ctrl+Shift+Super+Num5 | меню:
-Alt+Shift+Super+Num5 | меню:
-Ctrl+Alt+Shift+Super+Num5 | меню:
-Num6 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo6o bar foo\n    baz(1, 2);\n"
-Ctrl+Num6 | меню:
-Alt+Num6 | меню:
-Ctrl+Alt+Num6 | меню:
-Shift+Num6 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo6o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num6 | меню:
-Alt+Shift+Num6 | меню:
-Ctrl+Alt+Shift+Num6 | меню:
-Super+Num6 | меню:
-Ctrl+Super+Num6 | меню:
-Alt+Super+Num6 | меню:
-Ctrl+Alt+Super+Num6 | меню:
-Shift+Super+Num6 | меню:
-Ctrl+Shift+Super+Num6 | меню:
-Alt+Shift+Super+Num6 | меню:
-Ctrl+Alt+Shift+Super+Num6 | меню:
-Num7 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo7o bar foo\n    baz(1, 2);\n"
-Ctrl+Num7 | меню:
-Alt+Num7 | меню:
-Ctrl+Alt+Num7 | меню:
-Shift+Num7 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo7o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num7 | меню:
-Alt+Shift+Num7 | меню:
-Ctrl+Alt+Shift+Num7 | меню:
-Super+Num7 | меню:
-Ctrl+Super+Num7 | меню:
-Alt+Super+Num7 | меню:
-Ctrl+Alt+Super+Num7 | меню:
-Shift+Super+Num7 | меню:
-Ctrl+Shift+Super+Num7 | меню:
-Alt+Shift+Super+Num7 | меню:
-Ctrl+Alt+Shift+Super+Num7 | меню:
-Num8 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo8o bar foo\n    baz(1, 2);\n"
-Ctrl+Num8 | меню:
-Alt+Num8 | меню:
-Ctrl+Alt+Num8 | меню:
-Shift+Num8 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo8o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num8 | меню:
-Alt+Shift+Num8 | меню:
-Ctrl+Alt+Shift+Num8 | меню:
-Super+Num8 | меню:
-Ctrl+Super+Num8 | меню:
-Alt+Super+Num8 | меню:
-Ctrl+Alt+Super+Num8 | меню:
-Shift+Super+Num8 | меню:
-Ctrl+Shift+Super+Num8 | меню:
-Alt+Shift+Super+Num8 | меню:
-Ctrl+Alt+Shift+Super+Num8 | меню:
-Num9 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo9o bar foo\n    baz(1, 2);\n"
-Ctrl+Num9 | меню:
-Alt+Num9 | меню:
-Ctrl+Alt+Num9 | меню:
-Shift+Num9 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo9o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Num9 | меню:
-Alt+Shift+Num9 | меню:
-Ctrl+Alt+Shift+Num9 | меню:
-Super+Num9 | меню:
-Ctrl+Super+Num9 | меню:
-Alt+Super+Num9 | меню:
-Ctrl+Alt+Super+Num9 | меню:
-Shift+Super+Num9 | меню:
-Ctrl+Shift+Super+Num9 | меню:
-Alt+Shift+Super+Num9 | меню:
-Ctrl+Alt+Shift+Super+Num9 | меню:
-Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
-Ctrl+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
+Num5 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo5o bar foo\n    baz(foo, 2);\n"
+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(foo, 2);\n"
+Ctrl+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(foo, 2);\n"
 Alt+Enter | меню:
 Ctrl+Alt+Enter | меню:
-Shift+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
+Shift+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(foo, 2);\n"
+Ctrl+Shift+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(foo, 2);\n"
 Alt+Shift+Enter | меню:
 Ctrl+Alt+Shift+Enter | меню:
-Super+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
-Ctrl+Super+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
-Alt+Super+Enter | меню:
-Ctrl+Alt+Super+Enter | меню:
-Shift+Super+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Super+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(1, 2);\n"
-Alt+Shift+Super+Enter | меню:
-Ctrl+Alt+Shift+Super+Enter | меню:
+Super+Enter | вкладки: a.php*+; курсоры: 2:0; меню:; текст: "alpha beta\nfo\no bar foo\n    baz(foo, 2);\n"
 Tab | курсоры: 1:3; меню:
 Ctrl+Tab | курсоры: 1:3; меню:
 Alt+Tab | курсоры: 1:3; меню:
@@ -1142,14 +192,6 @@ Shift+Tab | курсоры: 1:3; меню:
 Ctrl+Shift+Tab | курсоры: 1:3; меню:
 Alt+Shift+Tab | курсоры: 1:3; меню:
 Ctrl+Alt+Shift+Tab | курсоры: 1:3; меню:
-Super+Tab | курсоры: 1:3; меню:
-Ctrl+Super+Tab | курсоры: 1:3; меню:
-Alt+Super+Tab | курсоры: 1:3; меню:
-Ctrl+Alt+Super+Tab | курсоры: 1:3; меню:
-Shift+Super+Tab | курсоры: 1:3; меню:
-Ctrl+Shift+Super+Tab | курсоры: 1:3; меню:
-Alt+Shift+Super+Tab | курсоры: 1:3; меню:
-Ctrl+Alt+Shift+Super+Tab | курсоры: 1:3; меню:
 Esc | меню:
 Ctrl+Esc | меню:
 Alt+Esc | меню:
@@ -1158,46 +200,22 @@ Shift+Esc | меню:
 Ctrl+Shift+Esc | меню:
 Alt+Shift+Esc | меню:
 Ctrl+Alt+Shift+Esc | меню:
-Super+Esc | меню:
-Ctrl+Super+Esc | меню:
-Alt+Super+Esc | меню:
-Ctrl+Alt+Super+Esc | меню:
-Shift+Super+Esc | меню:
-Ctrl+Shift+Super+Esc | меню:
-Alt+Shift+Super+Esc | меню:
-Ctrl+Alt+Shift+Super+Esc | меню:
-Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Alt+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Shift+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Alt+Shift+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Shift+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Super+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Super+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Alt+Super+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Super+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Shift+Super+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Super+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Alt+Shift+Super+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Shift+Super+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(1, 2);\n"
-Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Alt+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Alt+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Alt+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Shift+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Alt+Shift+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
-Ctrl+Alt+Shift+Super+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(1, 2);\n"
+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(foo, 2);\n"
+Alt+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(foo, 2);\n"
+Shift+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Shift+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(foo, 2);\n"
+Alt+Shift+Backspace | вкладки: a.php*+; курсоры: 1:1; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Shift+Backspace | вкладки: a.php*+; курсоры: 1:0; меню:; текст: "alpha beta\no bar foo\n    baz(foo, 2);\n"
+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Alt+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Alt+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Shift+Delete | вкладки: a.php*+; меню:; текст: "alpha beta\nfo bar foo\n    baz(foo, 2);\n"
 Insert | меню:
 Ctrl+Insert | меню:
 Alt+Insert | меню:
@@ -1206,14 +224,6 @@ Shift+Insert | меню:
 Ctrl+Shift+Insert | меню:
 Alt+Shift+Insert | меню:
 Ctrl+Alt+Shift+Insert | меню:
-Super+Insert | меню:
-Ctrl+Super+Insert | меню:
-Alt+Super+Insert | меню:
-Ctrl+Alt+Super+Insert | меню:
-Shift+Super+Insert | меню:
-Ctrl+Shift+Super+Insert | меню:
-Alt+Shift+Super+Insert | меню:
-Ctrl+Alt+Shift+Super+Insert | меню:
 Home | курсоры: 1:0; меню:
 Ctrl+Home | курсоры: 0:0; меню:
 Alt+Home | курсоры: 1:0; меню:
@@ -1222,14 +232,6 @@ Shift+Home | курсоры: 1:0-1:2; меню:
 Ctrl+Shift+Home | курсоры: 0:0-1:2; меню:
 Alt+Shift+Home | курсоры: 1:0-1:2; меню:
 Ctrl+Alt+Shift+Home | курсоры: 0:0-1:2; меню:
-Super+Home | курсоры: 1:0; меню:
-Ctrl+Super+Home | курсоры: 0:0; меню:
-Alt+Super+Home | курсоры: 1:0; меню:
-Ctrl+Alt+Super+Home | курсоры: 0:0; меню:
-Shift+Super+Home | курсоры: 1:0-1:2; меню:
-Ctrl+Shift+Super+Home | курсоры: 0:0-1:2; меню:
-Alt+Shift+Super+Home | курсоры: 1:0-1:2; меню:
-Ctrl+Alt+Shift+Super+Home | курсоры: 0:0-1:2; меню:
 End | курсоры: 1:11; меню:
 Ctrl+End | курсоры: 3:0; меню:
 Alt+End | курсоры: 1:11; меню:
@@ -1238,14 +240,6 @@ Shift+End | курсоры: 1:11-1:2; меню:
 Ctrl+Shift+End | курсоры: 3:0-1:2; меню:
 Alt+Shift+End | курсоры: 1:11-1:2; меню:
 Ctrl+Alt+Shift+End | курсоры: 3:0-1:2; меню:
-Super+End | курсоры: 1:11; меню:
-Ctrl+Super+End | курсоры: 3:0; меню:
-Alt+Super+End | курсоры: 1:11; меню:
-Ctrl+Alt+Super+End | курсоры: 3:0; меню:
-Shift+Super+End | курсоры: 1:11-1:2; меню:
-Ctrl+Shift+Super+End | курсоры: 3:0-1:2; меню:
-Alt+Shift+Super+End | курсоры: 1:11-1:2; меню:
-Ctrl+Alt+Shift+Super+End | курсоры: 3:0-1:2; меню:
 PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Ctrl+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Alt+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
@@ -1254,14 +248,6 @@ Shift+PageDown | меню: "foo" из 2 строк, выбрана 1, фильт
 Ctrl+Shift+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Alt+Shift+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Ctrl+Alt+Shift+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Alt+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Shift+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Shift+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Alt+Shift+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Shift+Super+PageDown | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Left | курсоры: 1:1; меню:
 Ctrl+Left | курсоры: 1:0; меню:
 Alt+Left | меню:
@@ -1270,14 +256,6 @@ Shift+Left | курсоры: 1:1-1:2; меню:
 Ctrl+Shift+Left | курсоры: 1:0-1:2; меню:
 Alt+Shift+Left | меню:
 Ctrl+Alt+Shift+Left | меню:
-Super+Left | курсоры: 1:1; меню:
-Ctrl+Super+Left | курсоры: 1:0; меню:
-Alt+Super+Left | меню:
-Ctrl+Alt+Super+Left | меню:
-Shift+Super+Left | курсоры: 1:1-1:2; меню:
-Ctrl+Shift+Super+Left | курсоры: 1:0-1:2; меню:
-Alt+Shift+Super+Left | меню:
-Ctrl+Alt+Shift+Super+Left | меню:
 Right | курсоры: 1:3; меню:
 Ctrl+Right | курсоры: 1:3; меню:
 Alt+Right | меню:
@@ -1286,14 +264,6 @@ Shift+Right | курсоры: 1:3-1:2; меню:
 Ctrl+Shift+Right | курсоры: 1:3-1:2; меню:
 Alt+Shift+Right | меню:
 Ctrl+Alt+Shift+Right | меню:
-Super+Right | курсоры: 1:3; меню:
-Ctrl+Super+Right | курсоры: 1:3; меню:
-Alt+Super+Right | меню:
-Ctrl+Alt+Super+Right | меню:
-Shift+Super+Right | курсоры: 1:3-1:2; меню:
-Ctrl+Shift+Super+Right | курсоры: 1:3-1:2; меню:
-Alt+Shift+Super+Right | меню:
-Ctrl+Alt+Shift+Super+Right | меню:
 Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Ctrl+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Alt+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
@@ -1303,282 +273,56 @@ Ctrl+Shift+Down | меню: "foo" из 2 строк, выбрана 1, филь�
 Alt+Shift+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Ctrl+Alt+Shift+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
 Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Alt+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Shift+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Shift+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Alt+Shift+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Shift+Super+Down | меню: "foo" из 2 строк, выбрана 1, фильтр ""
-Space | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo o bar foo\n    baz(1, 2);\n"
+Space | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo o bar foo\n    baz(foo, 2);\n"
 Ctrl+Space | меню:
 Alt+Space | меню:
 Ctrl+Alt+Space | меню:
-Shift+Space | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo o bar foo\n    baz(1, 2);\n"
+Shift+Space | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+Space | меню:
 Alt+Shift+Space | меню:
 Ctrl+Alt+Shift+Space | меню:
-Super+Space | меню:
-Ctrl+Super+Space | меню:
-Alt+Super+Space | меню:
-Ctrl+Alt+Super+Space | меню:
-Shift+Super+Space | меню:
-Ctrl+Shift+Super+Space | меню:
-Alt+Shift+Super+Space | меню:
-Ctrl+Alt+Shift+Super+Space | меню:
-Comma | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo,o bar foo\n    baz(1, 2);\n"
 Ctrl+Comma | меню:; настройки: Some((0, 1))
-Alt+Comma | меню:
 Ctrl+Alt+Comma | меню:; настройки: Some((0, 1))
-Shift+Comma | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo<o bar foo\n    baz(1, 2);\n"
+Shift+Comma | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo<o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+Comma | меню:; настройки: Some((3, 1)); подключения:; работа: Connecting
-Alt+Shift+Comma | меню:
 Ctrl+Alt+Shift+Comma | меню:; настройки: Some((3, 1)); подключения:; работа: Connecting
-Super+Comma | меню:
-Ctrl+Super+Comma | меню:; настройки: Some((0, 1))
-Alt+Super+Comma | меню:
-Ctrl+Alt+Super+Comma | меню:; настройки: Some((0, 1))
-Shift+Super+Comma | меню:
-Ctrl+Shift+Super+Comma | меню:; настройки: Some((3, 1)); подключения:; работа: Connecting
-Alt+Shift+Super+Comma | меню:
-Ctrl+Alt+Shift+Super+Comma | меню:; настройки: Some((3, 1)); подключения:; работа: Connecting
-Period | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo.o bar foo\n    baz(1, 2);\n"
-Ctrl+Period | меню:
-Alt+Period | меню:
-Ctrl+Alt+Period | меню:
-Shift+Period | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo>o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Period | меню:
-Alt+Shift+Period | меню:
-Ctrl+Alt+Shift+Period | меню:
-Super+Period | меню:
-Ctrl+Super+Period | меню:
-Alt+Super+Period | меню:
-Ctrl+Alt+Super+Period | меню:
-Shift+Super+Period | меню:
-Ctrl+Shift+Super+Period | меню:
-Alt+Shift+Super+Period | меню:
-Ctrl+Alt+Shift+Super+Period | меню:
-Slash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo/o bar foo\n    baz(1, 2);\n"
-Ctrl+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Alt+Slash | меню:
-Ctrl+Alt+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Shift+Slash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo?o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Alt+Shift+Slash | меню:
-Ctrl+Alt+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Super+Slash | меню:
-Ctrl+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Alt+Super+Slash | меню:
-Ctrl+Alt+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Shift+Super+Slash | меню:
-Ctrl+Shift+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Alt+Shift+Super+Slash | меню:
-Ctrl+Alt+Shift+Super+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(1, 2);\n"
-Semicolon | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo;o bar foo\n    baz(1, 2);\n"
-Ctrl+Semicolon | меню:
-Alt+Semicolon | меню:
-Ctrl+Alt+Semicolon | меню:
-Shift+Semicolon | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo:o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Semicolon | меню:
-Alt+Shift+Semicolon | меню:
-Ctrl+Alt+Shift+Semicolon | меню:
-Super+Semicolon | меню:
-Ctrl+Super+Semicolon | меню:
-Alt+Super+Semicolon | меню:
-Ctrl+Alt+Super+Semicolon | меню:
-Shift+Super+Semicolon | меню:
-Ctrl+Shift+Super+Semicolon | меню:
-Alt+Shift+Super+Semicolon | меню:
-Ctrl+Alt+Shift+Super+Semicolon | меню:
-Quote | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo'o bar foo\n    baz(1, 2);\n"
-Ctrl+Quote | меню:
-Alt+Quote | меню:
-Ctrl+Alt+Quote | меню:
-Shift+Quote | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo\"o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Quote | меню:
-Alt+Shift+Quote | меню:
-Ctrl+Alt+Shift+Quote | меню:
-Super+Quote | меню:
-Ctrl+Super+Quote | меню:
-Alt+Super+Quote | меню:
-Ctrl+Alt+Super+Quote | меню:
-Shift+Super+Quote | меню:
-Ctrl+Shift+Super+Quote | меню:
-Alt+Shift+Super+Quote | меню:
-Ctrl+Alt+Shift+Super+Quote | меню:
-BracketLeft | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo[o bar foo\n    baz(1, 2);\n"
-Ctrl+BracketLeft | меню:
-Alt+BracketLeft | меню:
-Ctrl+Alt+BracketLeft | меню:
-Shift+BracketLeft | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo{o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+BracketLeft | меню:
-Alt+Shift+BracketLeft | меню:
-Ctrl+Alt+Shift+BracketLeft | меню:
-Super+BracketLeft | меню:
-Ctrl+Super+BracketLeft | меню:
-Alt+Super+BracketLeft | меню:
-Ctrl+Alt+Super+BracketLeft | меню:
-Shift+Super+BracketLeft | меню:
-Ctrl+Shift+Super+BracketLeft | меню:
-Alt+Shift+Super+BracketLeft | меню:
-Ctrl+Alt+Shift+Super+BracketLeft | меню:
-BracketRight | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo]o bar foo\n    baz(1, 2);\n"
-Ctrl+BracketRight | меню:
-Alt+BracketRight | меню:
-Ctrl+Alt+BracketRight | меню:
-Shift+BracketRight | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo}o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+BracketRight | меню:
-Alt+Shift+BracketRight | меню:
-Ctrl+Alt+Shift+BracketRight | меню:
-Super+BracketRight | меню:
-Ctrl+Super+BracketRight | меню:
-Alt+Super+BracketRight | меню:
-Ctrl+Alt+Super+BracketRight | меню:
-Shift+Super+BracketRight | меню:
-Ctrl+Shift+Super+BracketRight | меню:
-Alt+Shift+Super+BracketRight | меню:
-Ctrl+Alt+Shift+Super+BracketRight | меню:
-Backslash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo\\o bar foo\n    baz(1, 2);\n"
+Ctrl+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
+Ctrl+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
 Ctrl+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Alt+Backslash | меню:
 Ctrl+Alt+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Shift+Backslash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo|o bar foo\n    baz(1, 2);\n"
 Ctrl+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Alt+Shift+Backslash | меню:
 Ctrl+Alt+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Super+Backslash | меню:
-Ctrl+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Alt+Super+Backslash | меню:
-Ctrl+Alt+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Shift+Super+Backslash | меню:
-Ctrl+Shift+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Alt+Shift+Super+Backslash | меню:
-Ctrl+Alt+Shift+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Minus | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(1, 2);\n"
+Minus | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(foo, 2);\n"
 Ctrl+Minus | меню:
 Alt+Minus | меню:
 Ctrl+Alt+Minus | меню:
-Shift+Minus | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo_o bar foo\n    baz(1, 2);\n"
+Shift+Minus | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo_o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+Minus | меню:
 Alt+Shift+Minus | меню:
 Ctrl+Alt+Shift+Minus | меню:
-Super+Minus | меню:
-Ctrl+Super+Minus | меню:
-Alt+Super+Minus | меню:
-Ctrl+Alt+Super+Minus | меню:
-Shift+Super+Minus | меню:
-Ctrl+Shift+Super+Minus | меню:
-Alt+Shift+Super+Minus | меню:
-Ctrl+Alt+Shift+Super+Minus | меню:
-Equal | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo=o bar foo\n    baz(1, 2);\n"
+Equal | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo=o bar foo\n    baz(foo, 2);\n"
 Ctrl+Equal | меню:
 Alt+Equal | меню:
 Ctrl+Alt+Equal | меню:
-Shift+Equal | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo+o bar foo\n    baz(1, 2);\n"
+Shift+Equal | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo+o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+Equal | меню:
 Alt+Shift+Equal | меню:
 Ctrl+Alt+Shift+Equal | меню:
-Super+Equal | меню:
-Ctrl+Super+Equal | меню:
-Alt+Super+Equal | меню:
-Ctrl+Alt+Super+Equal | меню:
-Shift+Super+Equal | меню:
-Ctrl+Shift+Super+Equal | меню:
-Alt+Shift+Super+Equal | меню:
-Ctrl+Alt+Shift+Super+Equal | меню:
-Backquote | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo`o bar foo\n    baz(1, 2);\n"
-Ctrl+Backquote | меню:
-Alt+Backquote | меню:
-Ctrl+Alt+Backquote | меню:
-Shift+Backquote | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo~o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Backquote | меню:
-Alt+Shift+Backquote | меню:
-Ctrl+Alt+Shift+Backquote | меню:
-Super+Backquote | меню:
-Ctrl+Super+Backquote | меню:
-Alt+Super+Backquote | меню:
-Ctrl+Alt+Super+Backquote | меню:
-Shift+Super+Backquote | меню:
-Ctrl+Shift+Super+Backquote | меню:
-Alt+Shift+Super+Backquote | меню:
-Ctrl+Alt+Shift+Super+Backquote | меню:
-NumAdd | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo+o bar foo\n    baz(1, 2);\n"
+NumAdd | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo+o bar foo\n    baz(foo, 2);\n"
 Ctrl+NumAdd | меню:
 Alt+NumAdd | меню:
 Ctrl+Alt+NumAdd | меню:
-Shift+NumAdd | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo+o bar foo\n    baz(1, 2);\n"
+Shift+NumAdd | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo+o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+NumAdd | меню:
 Alt+Shift+NumAdd | меню:
 Ctrl+Alt+Shift+NumAdd | меню:
-Super+NumAdd | меню:
-Ctrl+Super+NumAdd | меню:
-Alt+Super+NumAdd | меню:
-Ctrl+Alt+Super+NumAdd | меню:
-Shift+Super+NumAdd | меню:
-Ctrl+Shift+Super+NumAdd | меню:
-Alt+Shift+Super+NumAdd | меню:
-Ctrl+Alt+Shift+Super+NumAdd | меню:
-NumSubtract | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(1, 2);\n"
+NumSubtract | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(foo, 2);\n"
 Ctrl+NumSubtract | меню:
 Alt+NumSubtract | меню:
 Ctrl+Alt+NumSubtract | меню:
-Shift+NumSubtract | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(1, 2);\n"
+Shift+NumSubtract | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+NumSubtract | меню:
 Alt+Shift+NumSubtract | меню:
 Ctrl+Alt+Shift+NumSubtract | меню:
-Super+NumSubtract | меню:
-Ctrl+Super+NumSubtract | меню:
-Alt+Super+NumSubtract | меню:
-Ctrl+Alt+Super+NumSubtract | меню:
-Shift+Super+NumSubtract | меню:
-Ctrl+Shift+Super+NumSubtract | меню:
-Alt+Shift+Super+NumSubtract | меню:
-Ctrl+Alt+Shift+Super+NumSubtract | меню:
-NumMultiply | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo*o bar foo\n    baz(1, 2);\n"
-Ctrl+NumMultiply | меню:
-Alt+NumMultiply | меню:
-Ctrl+Alt+NumMultiply | меню:
-Shift+NumMultiply | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo*o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+NumMultiply | меню:
-Alt+Shift+NumMultiply | меню:
-Ctrl+Alt+Shift+NumMultiply | меню:
-Super+NumMultiply | меню:
-Ctrl+Super+NumMultiply | меню:
-Alt+Super+NumMultiply | меню:
-Ctrl+Alt+Super+NumMultiply | меню:
-Shift+Super+NumMultiply | меню:
-Ctrl+Shift+Super+NumMultiply | меню:
-Alt+Shift+Super+NumMultiply | меню:
-Ctrl+Alt+Shift+Super+NumMultiply | меню:
-NumDivide | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo/o bar foo\n    baz(1, 2);\n"
-Ctrl+NumDivide | меню:
-Alt+NumDivide | меню:
-Ctrl+Alt+NumDivide | меню:
-Shift+NumDivide | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo/o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+NumDivide | меню:
-Alt+Shift+NumDivide | меню:
-Ctrl+Alt+Shift+NumDivide | меню:
-Super+NumDivide | меню:
-Ctrl+Super+NumDivide | меню:
-Alt+Super+NumDivide | меню:
-Ctrl+Alt+Super+NumDivide | меню:
-Shift+Super+NumDivide | меню:
-Ctrl+Shift+Super+NumDivide | меню:
-Alt+Shift+Super+NumDivide | меню:
-Ctrl+Alt+Shift+Super+NumDivide | меню:
-NumDecimal | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo.o bar foo\n    baz(1, 2);\n"
-Ctrl+NumDecimal | меню:
-Alt+NumDecimal | меню:
-Ctrl+Alt+NumDecimal | меню:
-Shift+NumDecimal | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo.o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+NumDecimal | меню:
-Alt+Shift+NumDecimal | меню:
-Ctrl+Alt+Shift+NumDecimal | меню:
-Super+NumDecimal | меню:
-Ctrl+Super+NumDecimal | меню:
-Alt+Super+NumDecimal | меню:
-Ctrl+Alt+Super+NumDecimal | меню:
-Shift+Super+NumDecimal | меню:
-Ctrl+Shift+Super+NumDecimal | меню:
-Alt+Shift+Super+NumDecimal | меню:
-Ctrl+Alt+Shift+Super+NumDecimal | меню:

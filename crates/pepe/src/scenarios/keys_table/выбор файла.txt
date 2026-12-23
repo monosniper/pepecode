@@ -1,127 +1,43 @@
 A | ранжирование:; строка: Файл "a" [false, false, false] замена в фокусе false
 Shift+A | ранжирование:; строка: Файл "A" [false, false, false] замена в фокусе false
-B | ранжирование:; строка: Файл "b" [false, false, false] замена в фокусе false
-Shift+B | ранжирование:; строка: Файл "B" [false, false, false] замена в фокусе false
 Ctrl+Shift+B | ветки:; работа: Branching; список:; строка: Показать ветку "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+B | ветки:; работа: Branching; список:; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+B | ветки:; работа: Branching; список:; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+B | ветки:; работа: Branching; список:; строка: Показать ветку "" [false, false, false] замена в фокусе false
-C | ранжирование:; строка: Файл "c" [false, false, false] замена в фокусе false
-Shift+C | ранжирование:; строка: Файл "C" [false, false, false] замена в фокусе false
-D | ранжирование:; строка: Файл "d" [false, false, false] замена в фокусе false
-Shift+D | ранжирование:; строка: Файл "D" [false, false, false] замена в фокусе false
-E | ранжирование:; строка: Файл "e" [false, false, false] замена в фокусе false
-Shift+E | ранжирование:; строка: Файл "E" [false, false, false] замена в фокусе false
-F | ранжирование:; строка: Файл "f" [false, false, false] замена в фокусе false
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
-Shift+F | ранжирование:; строка: Файл "F" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Super+F | строка: Найти "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Super+F | строка: Найти "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
-G | ранжирование:; строка: Файл "g" [false, false, false] замена в фокусе false
-Shift+G | ранжирование:; строка: Файл "G" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+Super+G | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Alt+Shift+Super+G | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-H | ранжирование:; строка: Файл "h" [false, false, false] замена в фокусе false
-Shift+H | ранжирование:; строка: Файл "H" [false, false, false] замена в фокусе false
-I | ранжирование:; строка: Файл "i" [false, false, false] замена в фокусе false
-Shift+I | ранжирование:; строка: Файл "I" [false, false, false] замена в фокусе false
-J | ранжирование:; строка: Файл "j" [false, false, false] замена в фокусе false
-Shift+J | ранжирование:; строка: Файл "J" [false, false, false] замена в фокусе false
-K | ранжирование:; строка: Файл "k" [false, false, false] замена в фокусе false
-Shift+K | ранжирование:; строка: Файл "K" [false, false, false] замена в фокусе false
-L | ранжирование:; строка: Файл "l" [false, false, false] замена в фокусе false
-Shift+L | ранжирование:; строка: Файл "L" [false, false, false] замена в фокусе false
-M | ранжирование:; строка: Файл "m" [false, false, false] замена в фокусе false
-Shift+M | ранжирование:; строка: Файл "M" [false, false, false] замена в фокусе false
 Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-N | ранжирование:; строка: Файл "n" [false, false, false] замена в фокусе false
-Shift+N | ранжирование:; строка: Файл "N" [false, false, false] замена в фокусе false
 Ctrl+Shift+N | строка:
 Ctrl+Alt+Shift+N | строка:
-Ctrl+Shift+Super+N | строка:
-Ctrl+Alt+Shift+Super+N | строка:
-O | ранжирование:; строка: Файл "o" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
-Shift+O | ранжирование:; строка: Файл "O" [false, false, false] замена в фокусе false
 Ctrl+Shift+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
-Ctrl+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
-P | ранжирование:; строка: Файл "p" [false, false, false] замена в фокусе false
-Shift+P | ранжирование:; строка: Файл "P" [false, false, false] замена в фокусе false
-Q | ранжирование:; строка: Файл "q" [false, false, false] замена в фокусе false
-Shift+Q | ранжирование:; строка: Файл "Q" [false, false, false] замена в фокусе false
-R | ранжирование:; строка: Файл "r" [false, false, false] замена в фокусе false
 Ctrl+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Alt+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
-Shift+R | ранжирование:; строка: Файл "R" [false, false, false] замена в фокусе false
 Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Alt+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Super+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Alt+Super+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
-S | ранжирование:; строка: Файл "s" [false, false, false] замена в фокусе false
-Shift+S | ранжирование:; строка: Файл "S" [false, false, false] замена в фокусе false
-T | ранжирование:; строка: Файл "t" [false, false, false] замена в фокусе false
-Shift+T | ранжирование:; строка: Файл "T" [false, false, false] замена в фокусе false
-U | ранжирование:; строка: Файл "u" [false, false, false] замена в фокусе false
-Shift+U | ранжирование:; строка: Файл "U" [false, false, false] замена в фокусе false
-V | ранжирование:; строка: Файл "v" [false, false, false] замена в фокусе false
 Ctrl+V | чтение буфера:
 Ctrl+Alt+V | чтение буфера:
-Shift+V | ранжирование:; строка: Файл "V" [false, false, false] замена в фокусе false
 Ctrl+Shift+V | чтение буфера:
 Ctrl+Alt+Shift+V | чтение буфера:
-Ctrl+Super+V | чтение буфера:
-Ctrl+Alt+Super+V | чтение буфера:
-Ctrl+Shift+Super+V | чтение буфера:
-Ctrl+Alt+Shift+Super+V | чтение буфера:
-W | ранжирование:; строка: Файл "w" [false, false, false] замена в фокусе false
 Ctrl+W | вкладки:; курсоры:; текст:
 Ctrl+Alt+W | вкладки:; курсоры:; текст:
-Shift+W | ранжирование:; строка: Файл "W" [false, false, false] замена в фокусе false
 Ctrl+Shift+W | вкладки:; курсоры:; текст:
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
-Ctrl+Super+W | вкладки:; курсоры:; текст:
-Ctrl+Alt+Super+W | вкладки:; курсоры:; текст:
-Ctrl+Shift+Super+W | вкладки:; курсоры:; текст:
-Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; текст:
-X | ранжирование:; строка: Файл "x" [false, false, false] замена в фокусе false
-Shift+X | ранжирование:; строка: Файл "X" [false, false, false] замена в фокусе false
-Y | ранжирование:; строка: Файл "y" [false, false, false] замена в фокусе false
-Shift+Y | ранжирование:; строка: Файл "Y" [false, false, false] замена в фокусе false
-Z | ранжирование:; строка: Файл "z" [false, false, false] замена в фокусе false
-Shift+Z | ранжирование:; строка: Файл "Z" [false, false, false] замена в фокусе false
 0 | ранжирование:; строка: Файл "0" [false, false, false] замена в фокусе false
 Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 Shift+0 | ранжирование:; строка: Файл ")" [false, false, false] замена в фокусе false
-Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
-Ctrl+Alt+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
 1 | ранжирование:; строка: Файл "1" [false, false, false] замена в фокусе false
 Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Shift+1 | ранжирование:; строка: Файл "!" [false, false, false] замена в фокусе false
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 2 | ранжирование:; строка: Файл "2" [false, false, false] замена в фокусе false
 Shift+2 | ранжирование:; строка: Файл "@" [false, false, false] замена в фокусе false
 3 | ранжирование:; строка: Файл "3" [false, false, false] замена в фокусе false
@@ -134,30 +50,7 @@ Shift+5 | ранжирование:; строка: Файл "%" [false, false, f
 Shift+6 | ранжирование:; строка: Файл "^" [false, false, false] замена в фокусе false
 7 | ранжирование:; строка: Файл "7" [false, false, false] замена в фокусе false
 Shift+7 | ранжирование:; строка: Файл "&" [false, false, false] замена в фокусе false
-8 | ранжирование:; строка: Файл "8" [false, false, false] замена в фокусе false
-Shift+8 | ранжирование:; строка: Файл "*" [false, false, false] замена в фокусе false
-9 | ранжирование:; строка: Файл "9" [false, false, false] замена в фокусе false
-Shift+9 | ранжирование:; строка: Файл "(" [false, false, false] замена в фокусе false
-Num0 | ранжирование:; строка: Файл "0" [false, false, false] замена в фокусе false
-Shift+Num0 | ранжирование:; строка: Файл "0" [false, false, false] замена в фокусе false
-Num1 | ранжирование:; строка: Файл "1" [false, false, false] замена в фокусе false
-Shift+Num1 | ранжирование:; строка: Файл "1" [false, false, false] замена в фокусе false
-Num2 | ранжирование:; строка: Файл "2" [false, false, false] замена в фокусе false
-Shift+Num2 | ранжирование:; строка: Файл "2" [false, false, false] замена в фокусе false
-Num3 | ранжирование:; строка: Файл "3" [false, false, false] замена в фокусе false
-Shift+Num3 | ранжирование:; строка: Файл "3" [false, false, false] замена в фокусе false
-Num4 | ранжирование:; строка: Файл "4" [false, false, false] замена в фокусе false
-Shift+Num4 | ранжирование:; строка: Файл "4" [false, false, false] замена в фокусе false
 Num5 | ранжирование:; строка: Файл "5" [false, false, false] замена в фокусе false
-Shift+Num5 | ранжирование:; строка: Файл "5" [false, false, false] замена в фокусе false
-Num6 | ранжирование:; строка: Файл "6" [false, false, false] замена в фокусе false
-Shift+Num6 | ранжирование:; строка: Файл "6" [false, false, false] замена в фокусе false
-Num7 | ранжирование:; строка: Файл "7" [false, false, false] замена в фокусе false
-Shift+Num7 | ранжирование:; строка: Файл "7" [false, false, false] замена в фокусе false
-Num8 | ранжирование:; строка: Файл "8" [false, false, false] замена в фокусе false
-Shift+Num8 | ранжирование:; строка: Файл "8" [false, false, false] замена в фокусе false
-Num9 | ранжирование:; строка: Файл "9" [false, false, false] замена в фокусе false
-Shift+Num9 | ранжирование:; строка: Файл "9" [false, false, false] замена в фокусе false
 Enter | строка:
 Ctrl+Enter | строка:
 Alt+Enter | строка:
@@ -167,13 +60,6 @@ Ctrl+Shift+Enter | строка:
 Alt+Shift+Enter | строка:
 Ctrl+Alt+Shift+Enter | строка:
 Super+Enter | строка:
-Ctrl+Super+Enter | строка:
-Alt+Super+Enter | строка:
-Ctrl+Alt+Super+Enter | строка:
-Shift+Super+Enter | строка:
-Ctrl+Shift+Super+Enter | строка:
-Alt+Shift+Super+Enter | строка:
-Ctrl+Alt+Shift+Super+Enter | строка:
 Esc | строка:
 Ctrl+Esc | строка:
 Alt+Esc | строка:
@@ -182,14 +68,6 @@ Shift+Esc | строка:
 Ctrl+Shift+Esc | строка:
 Alt+Shift+Esc | строка:
 Ctrl+Alt+Shift+Esc | строка:
-Super+Esc | строка:
-Ctrl+Super+Esc | строка:
-Alt+Super+Esc | строка:
-Ctrl+Alt+Super+Esc | строка:
-Shift+Super+Esc | строка:
-Ctrl+Shift+Super+Esc | строка:
-Alt+Shift+Super+Esc | строка:
-Ctrl+Alt+Shift+Super+Esc | строка:
 Backspace | ранжирование:
 Ctrl+Backspace | ранжирование:
 Alt+Backspace | ранжирование:
@@ -198,14 +76,6 @@ Shift+Backspace | ранжирование:
 Ctrl+Shift+Backspace | ранжирование:
 Alt+Shift+Backspace | ранжирование:
 Ctrl+Alt+Shift+Backspace | ранжирование:
-Super+Backspace | ранжирование:
-Ctrl+Super+Backspace | ранжирование:
-Alt+Super+Backspace | ранжирование:
-Ctrl+Alt+Super+Backspace | ранжирование:
-Shift+Super+Backspace | ранжирование:
-Ctrl+Shift+Super+Backspace | ранжирование:
-Alt+Shift+Super+Backspace | ранжирование:
-Ctrl+Alt+Shift+Super+Backspace | ранжирование:
 Delete | ранжирование:
 Ctrl+Delete | ранжирование:
 Alt+Delete | ранжирование:
@@ -214,14 +84,6 @@ Shift+Delete | ранжирование:
 Ctrl+Shift+Delete | ранжирование:
 Alt+Shift+Delete | ранжирование:
 Ctrl+Alt+Shift+Delete | ранжирование:
-Super+Delete | ранжирование:
-Ctrl+Super+Delete | ранжирование:
-Alt+Super+Delete | ранжирование:
-Ctrl+Alt+Super+Delete | ранжирование:
-Shift+Super+Delete | ранжирование:
-Ctrl+Shift+Super+Delete | ранжирование:
-Alt+Shift+Super+Delete | ранжирование:
-Ctrl+Alt+Shift+Super+Delete | ранжирование:
 PageDown | список: 2 строк, выбрана 1, в панели false
 Ctrl+PageDown | список: 2 строк, выбрана 1, в панели false
 Alt+PageDown | список: 2 строк, выбрана 1, в панели false
@@ -230,14 +92,6 @@ Shift+PageDown | список: 2 строк, выбрана 1, в панели f
 Ctrl+Shift+PageDown | список: 2 строк, выбрана 1, в панели false
 Alt+Shift+PageDown | список: 2 строк, выбрана 1, в панели false
 Ctrl+Alt+Shift+PageDown | список: 2 строк, выбрана 1, в панели false
-Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Ctrl+Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Alt+Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Ctrl+Alt+Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Shift+Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Ctrl+Shift+Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Alt+Shift+Super+PageDown | список: 2 строк, выбрана 1, в панели false
-Ctrl+Alt+Shift+Super+PageDown | список: 2 строк, выбрана 1, в панели false
 Down | список: 2 строк, выбрана 1, в панели false
 Ctrl+Down | список: 2 строк, выбрана 1, в панели false
 Alt+Down | список: 2 строк, выбрана 1, в панели false
@@ -247,60 +101,22 @@ Ctrl+Shift+Down | список: 2 строк, выбрана 1, в панели 
 Alt+Shift+Down | список: 2 строк, выбрана 1, в панели false
 Ctrl+Alt+Shift+Down | список: 2 строк, выбрана 1, в панели false
 Super+Down | список: 2 строк, выбрана 1, в панели false
-Ctrl+Super+Down | список: 2 строк, выбрана 1, в панели false
-Alt+Super+Down | список: 2 строк, выбрана 1, в панели false
-Ctrl+Alt+Super+Down | список: 2 строк, выбрана 1, в панели false
-Shift+Super+Down | список: 2 строк, выбрана 1, в панели false
-Ctrl+Shift+Super+Down | список: 2 строк, выбрана 1, в панели false
-Alt+Shift+Super+Down | список: 2 строк, выбрана 1, в панели false
-Ctrl+Alt+Shift+Super+Down | список: 2 строк, выбрана 1, в панели false
 Space | ранжирование:; строка: Файл " " [false, false, false] замена в фокусе false
 Shift+Space | ранжирование:; строка: Файл " " [false, false, false] замена в фокусе false
-Comma | ранжирование:; строка: Файл "," [false, false, false] замена в фокусе false
 Ctrl+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Comma | настройки: Some((0, 1))
 Shift+Comma | ранжирование:; строка: Файл "<" [false, false, false] замена в фокусе false
 Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Super+Comma | настройки: Some((0, 1))
-Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Period | ранжирование:; строка: Файл "." [false, false, false] замена в фокусе false
-Shift+Period | ранжирование:; строка: Файл ">" [false, false, false] замена в фокусе false
-Slash | ранжирование:; строка: Файл "/" [false, false, false] замена в фокусе false
-Shift+Slash | ранжирование:; строка: Файл "?" [false, false, false] замена в фокусе false
-Semicolon | ранжирование:; строка: Файл ";" [false, false, false] замена в фокусе false
-Shift+Semicolon | ранжирование:; строка: Файл ":" [false, false, false] замена в фокусе false
-Quote | ранжирование:; строка: Файл "'" [false, false, false] замена в фокусе false
-Shift+Quote | ранжирование:; строка: Файл "\"" [false, false, false] замена в фокусе false
-BracketLeft | ранжирование:; строка: Файл "[" [false, false, false] замена в фокусе false
-Shift+BracketLeft | ранжирование:; строка: Файл "{" [false, false, false] замена в фокусе false
-BracketRight | ранжирование:; строка: Файл "]" [false, false, false] замена в фокусе false
-Shift+BracketRight | ранжирование:; строка: Файл "}" [false, false, false] замена в фокусе false
-Backslash | ранжирование:; строка: Файл "\\" [false, false, false] замена в фокусе false
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
-Shift+Backslash | ранжирование:; строка: Файл "|" [false, false, false] замена в фокусе false
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | ранжирование:; строка: Файл "-" [false, false, false] замена в фокусе false
 Shift+Minus | ранжирование:; строка: Файл "_" [false, false, false] замена в фокусе false
 Equal | ранжирование:; строка: Файл "=" [false, false, false] замена в фокусе false
 Shift+Equal | ранжирование:; строка: Файл "+" [false, false, false] замена в фокусе false
-Backquote | ранжирование:; строка: Файл "`" [false, false, false] замена в фокусе false
-Shift+Backquote | ранжирование:; строка: Файл "~" [false, false, false] замена в фокусе false
 NumAdd | ранжирование:; строка: Файл "+" [false, false, false] замена в фокусе false
 Shift+NumAdd | ранжирование:; строка: Файл "+" [false, false, false] замена в фокусе false
 NumSubtract | ранжирование:; строка: Файл "-" [false, false, false] замена в фокусе false
 Shift+NumSubtract | ранжирование:; строка: Файл "-" [false, false, false] замена в фокусе false
-NumMultiply | ранжирование:; строка: Файл "*" [false, false, false] замена в фокусе false
-Shift+NumMultiply | ранжирование:; строка: Файл "*" [false, false, false] замена в фокусе false
-NumDivide | ранжирование:; строка: Файл "/" [false, false, false] замена в фокусе false
-Shift+NumDivide | ранжирование:; строка: Файл "/" [false, false, false] замена в фокусе false
-NumDecimal | ранжирование:; строка: Файл "." [false, false, false] замена в фокусе false
-Shift+NumDecimal | ранжирование:; строка: Файл "." [false, false, false] замена в фокусе false

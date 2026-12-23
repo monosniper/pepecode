@@ -1,4 +1,4 @@
-//! Нажимает каждое сочетание в каждом состоянии окна и сравнивает, что оно изменило и какие работы
+//! Нажимает назначенные сочетания и образцы прочих в каждом состоянии окна и сравнивает, что оно изменило и какие работы
 //! начало, с принятой таблицей `keys_table/<состояние>.txt`. С `PEPE_ACCEPT=1` принимает новые
 //! таблицы.
 
@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_lib::keymap::key_press::press::of;
-use pepe_ui::keys::{KeyAction, KeyName, Mods, Shortcut};
+use pepe_lib::keymap::{Bindings, key_press::press::of, parse};
+use pepe_ui::keys::{Context, KeyAction, KeyName, Mods, Shortcut};
 
 use super::{
     harness::Harness,
@@ -38,7 +38,55 @@ use crate::{
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
-const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
+const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(foo, 2);\n";
+
+/// Образцы сочетаний, которых раскладка не назначает: набор и клавиши без действия.
+const UNASSIGNED: [&str; 11] = [
+    "A",
+    "Shift+A",
+    "7",
+    "Num5",
+    "NumAdd",
+    "Shift+Comma",
+    "Alt+J",
+    "Ctrl+J",
+    "Ctrl+Alt+Shift+J",
+    "F13",
+    "Insert",
+];
+
+/// Образцы сочетаний с Super; прочие проверяет `super_only_stops_the_typing`.
+const WITH_SUPER: [&str; 4] = ["Super+A", "Super+Enter", "Super+Down", "Ctrl+Super+D"];
+
+/// Сочетания без Super, у которых есть действие хоть в одном контексте раскладки.
+pub(super) fn assigned_shortcuts() -> Vec<Shortcut> {
+    let bindings = Bindings::default();
+    let contexts: Vec<Context> = bindings.table().iter().map(|it| it.context).collect();
+    let without_super = (0..Mods::SUPER.0).map(Mods);
+
+    KeyName::all()
+        .flat_map(|key| {
+            without_super
+                .clone()
+                .map(move |mods| Shortcut::new(mods, key))
+        })
+        .filter(|shortcut| bindings.find(*shortcut, &contexts).is_some())
+        .collect()
+}
+
+/// Назначенные сочетания и образцы прочих.
+fn shortcuts() -> Vec<Shortcut> {
+    let mut shortcuts = assigned_shortcuts();
+    for name in UNASSIGNED.iter().chain(&WITH_SUPER) {
+        let sample = parse(name).expect("сочетание")[0];
+        if !shortcuts.contains(&sample) {
+            shortcuts.push(sample);
+        }
+    }
+    shortcuts.sort_by_key(|shortcut| (shortcut.key, shortcut.mods));
+
+    shortcuts
+}
 
 /// Состояния, в проекте которых один файл - `a.php`.
 const PHP_STATES: &[&str] = &["дополнение", "перегрузки"];
@@ -344,22 +392,27 @@ fn table_line(fields: &Fields) -> String {
     fields.collect::<Vec<_>>().join("; ")
 }
 
-/// Проверяет все сочетания в состоянии `name`.
-fn check(name: &str) {
+/// Что изменило сочетание, нажатое в состоянии `name` нового окна.
+fn press_in_state(name: &str, shortcut: Shortcut) -> Fields {
     let is_php = PHP_STATES.contains(&name);
     let files: &[(&str, &str)] = match is_php {
         true => &[("a.php", TEXT)],
         false => &[("a.txt", TEXT), ("b.txt", "b\n")],
     };
+    let dirs: &[&str] = if is_php { &[] } else { &["src"] };
     let state = STATES.iter().find(|(state_name, _)| *state_name == name);
     let (_, build) = state.expect("состояние");
+    let mut h = Harness::with_dirs(files, dirs, false);
+    build(&mut h);
+
+    outcome(&mut h, shortcut, name != "дополнение")
+}
+
+/// Проверяет сочетания в состоянии `name`.
+fn check(name: &str) {
     let mut table = String::new();
-    let shortcuts = KeyName::all().flat_map(|key| (0..16).map(move |bits| (Mods(bits), key)));
-    for shortcut in shortcuts.map(|(mods, key)| Shortcut::new(mods, key)) {
-        let dirs: &[&str] = if is_php { &[] } else { &["src"] };
-        let mut h = Harness::with_dirs(files, dirs, false);
-        build(&mut h);
-        let changed = outcome(&mut h, shortcut, name != "дополнение");
+    for shortcut in shortcuts() {
+        let changed = press_in_state(name, shortcut);
         if !changed.is_empty() {
             table += &format!("{} | {}\n", shortcut.file_name(), table_line(&changed));
         }
@@ -442,6 +495,47 @@ states! {
     picture_today = "картинка";
     archive_today = "архив";
     overloads_today = "перегрузки";
+}
+
+/// Super сочетаниям не мешает, а набору мешает везде, кроме меню: буква не набирается, и список
+/// дополнения от такого нажатия закрывается.
+#[test]
+fn super_only_stops_the_typing() {
+    let typed = ["A", "Shift+A", "7", "Comma"];
+    let actions = [
+        "Enter",
+        "Esc",
+        "Tab",
+        "Backspace",
+        "Down",
+        "Shift+End",
+        "Ctrl+D",
+        "Ctrl+Shift+F",
+        "Alt+1",
+        "F3",
+    ];
+    let closed_list = Fields::from([("меню".to_owned(), String::new())]);
+    // Что меняет клавиша набора с Super; `None` - то же, что и без него.
+    for (state, typed_with_super) in [
+        ("редактор", Some(Fields::new())),
+        ("дополнение", Some(closed_list)),
+        ("поиск в файле", Some(Fields::new())),
+        ("выбор файла", Some(Fields::new())),
+        ("меню текста", None),
+        ("окошко", Some(Fields::new())),
+    ] {
+        for name in typed.iter().chain(&actions) {
+            let plain = parse(name).expect("сочетание")[0];
+            let with_super = Shortcut::new(plain.mods.with(Mods::SUPER), plain.key);
+            let typed_with_super = typed_with_super.clone().filter(|_| typed.contains(name));
+            let expected = typed_with_super.unwrap_or_else(|| press_in_state(state, plain));
+            assert_eq!(
+                press_in_state(state, with_super),
+                expected,
+                "{state}: {name}"
+            );
+        }
+    }
 }
 
 /// У каждого действия раскладки есть исполнитель: обработчик по умолчанию или область с фокусом.

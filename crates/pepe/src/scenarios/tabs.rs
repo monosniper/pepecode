@@ -654,7 +654,7 @@ fn second_press_closes_the_menu_and_another_tab_opens_its_own() {
 }
 
 #[test]
-fn delete_closes_a_menu_without_forget() {
+fn delete_in_a_tab_menu_closes_no_tab() {
     in_both_orders(FILES, |h| {
         open_files(h, &["a.txt", "b.txt"]);
         let tab_point = h.tab("a.txt");

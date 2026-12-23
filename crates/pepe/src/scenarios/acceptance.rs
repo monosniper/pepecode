@@ -129,6 +129,7 @@ fn refusal_of_one_of_two_keeps_the_window() {
             ("чужое\n".into(), "ybeta\n".into())
         );
         assert_eq!((h.questions(), h.exec.should_close()), (1, false));
+        assert_eq!((h.dirty("a.rs"), h.dirty("b.rs")), (true, false));
         h.key("Left");
         h.key("Enter");
         h.settle();

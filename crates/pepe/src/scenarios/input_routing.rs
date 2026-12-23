@@ -82,18 +82,6 @@ fn owner_is_notified_when_the_grab_is_closed_with_its_area() {
     });
 }
 
-/// Нажатие вне строки поиска файлов закрывает её (`OUTSIDE`).
-#[test]
-fn press_outside_closes_the_line_of_files() {
-    in_both_orders(FILES, |h| {
-        h.open("a.txt", false);
-        h.key("Ctrl+Shift+N");
-        assert!(h.visible(&crate::search::view::INPUT_LINE));
-        h.click(&h.text_area("a.txt"), 12, 2);
-        assert!(!h.visible(&crate::search::view::INPUT_LINE));
-    });
-}
-
 fn observer_log(h: &Harness) -> ObserverLogView {
     h.see::<ObserverLog>(&()).cloned().unwrap_or_default()
 }
@@ -282,7 +270,8 @@ fn line_is_closed_only_by_a_left_press_outside() {
         };
         h.click_at(prompt_point, Button::Left);
         assert!(h.visible(&prompt), "она сама");
-        h.key("Esc");
+        h.click(&text, 12, 2);
+        assert!(!h.visible(&prompt), "текст вне строки");
         h.key("Ctrl+F");
         h.click(&text, 12, 2);
         assert!(h.visible(&prompt), "поиск в файле");

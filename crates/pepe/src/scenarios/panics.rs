@@ -1,9 +1,9 @@
 //! Паника в каждой точке каждого вызова кода компонента: редактор после неё работает, а текст,
 //! вопросы и слежка за диском не теряются.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
-use pepe_core::TextPosition;
+use pepe_core::{FileEncoding, TextPosition};
 use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
@@ -18,7 +18,7 @@ use crate::{
         ComponentCall, ComponentId, PANIC_WINDOW,
         input::Button,
         panic_injection::{self, InjectedPanic},
-        view::{AreaId, Point},
+        view::{AreaId, Place, Point, Project},
     },
     layout::msg::LayoutMsg,
     requirements::msg::RequirementsMsg,
@@ -27,7 +27,7 @@ use crate::{
     session::view::SAVE_INTERVAL,
     status::msg::StatusMsg,
     texts::{
-        msg::TextsMsg,
+        msg::{SavedTabs, TextsMsg},
         view::{Caret, Text, Viewport},
     },
     vcs::view::STATUS_DELAY,
@@ -250,9 +250,9 @@ fn init_repository(h: &mut Harness) {
     }
 }
 
-/// Отдаёт окну фокус: редактор находит репозиторий.
+/// Возвращается в окно: редактор находит репозиторий.
 fn focus_window(h: &mut Harness) {
-    h.focus_window(true);
+    h.return_to_window();
     h.settle();
 }
 
@@ -506,8 +506,7 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         ) => (init_repository, focus_window),
         (ComponentId::Vcs, ComponentCall::Changed) => (do_nothing, open_file),
         (ComponentId::Vcs, ComponentCall::Deadline) => (open_repository, |h| {
-            h.focus_window(false);
-            h.focus_window(true);
+            h.return_to_window();
             h.advance_and_wake(STATUS_DELAY);
         }),
         (ComponentId::Vcs, ComponentCall::Paint) => (open_repository, |h| {
@@ -762,7 +761,8 @@ pub(super) fn check_editor_works(h: &mut Harness, case_name: &str) {
 }
 
 /// Вызывает панику в каждой точке каждого вызова `call`, до которого доводит `panic_case`, и
-/// проверяет редактор `check`. Возвращает, сколько паник случилось.
+/// проверяет редактор `check`. Возвращает, сколько паник случилось. Получатели и итоги работ идут
+/// только в прямом порядке: точек много, а порядок проверяют сценарии с одной паникой.
 pub fn panic_at_every_point(
     component: ComponentId,
     call: ComponentCall,
@@ -780,45 +780,137 @@ pub fn panic_at_every_point_in(
     check: impl Fn(&mut Harness, &str),
 ) -> usize {
     let mut panic_count = 0;
-    for reversed in [false, true] {
-        for call_number in 0.. {
-            let mut checkpoint = 0;
-            loop {
-                pepe_core::local_revisions(1);
-                let mut h = Harness::new(files, reversed);
-                setup(&mut h);
-                panic_injection::inject(Some(InjectedPanic {
-                    component,
-                    method: call,
-                    call_number,
-                    checkpoint,
-                    times: 1,
-                }));
-                act(&mut h);
-                if panic_injection::pending().is_some() {
-                    panic_injection::inject(None);
-                    break;
-                }
-                check(
-                    &mut h,
-                    &format!("{component:?}.{call:?} вызов {call_number} точка {checkpoint}"),
-                );
-                (panic_count, checkpoint) = (panic_count + 1, checkpoint + 1);
-            }
-            if checkpoint == 0 {
+    for call_number in 0.. {
+        let mut checkpoint = 0;
+        loop {
+            pepe_core::local_revisions(1);
+            let mut h = Harness::new(files, false);
+            setup(&mut h);
+            panic_injection::inject(Some(InjectedPanic {
+                component,
+                method: call,
+                call_number,
+                checkpoint,
+                times: 1,
+            }));
+            act(&mut h);
+            if panic_injection::pending().is_some() {
+                panic_injection::inject(None);
                 break;
             }
+            check(
+                &mut h,
+                &format!("{component:?}.{call:?} вызов {call_number} точка {checkpoint}"),
+            );
+            (panic_count, checkpoint) = (panic_count + 1, checkpoint + 1);
+        }
+        if checkpoint == 0 {
+            break;
         }
     }
 
     panic_count
 }
 
+/// Опубликованное, которое паника не вправе потерять: корень проекта, открытые тексты с их
+/// кодировкой, переносом и отступом, места просмотра и предпросмотра.
+fn kept_state(h: &Harness) -> BTreeMap<String, String> {
+    let views = h.exec.views();
+    let mut kept = BTreeMap::from([(
+        "корень".to_owned(),
+        format!("{:?}", views.read::<Project>(&())),
+    )]);
+    for path in views.ids::<Text>() {
+        let text = views.read::<Text>(path).expect("текст");
+        let words = format!(
+            "{:?} {:?} {:?} {}",
+            text.snapshot.encoding(),
+            text.wraps,
+            text.indentation,
+            text.temporary
+        );
+        kept.insert(format!("текст {}", path.display()), words);
+    }
+    for id in views.ids::<Place>() {
+        let is_side_place = matches!(id.area.area, AreaId::Viewer(_) | AreaId::Preview(_));
+        if let Some(place) = views.read::<Place>(id).filter(|_| is_side_place) {
+            kept.insert(
+                format!("место {:?}", id.area.area),
+                format!("{:?}", place.rect),
+            );
+        }
+    }
+
+    kept
+}
+
+/// Корень проекта без косой черты в конце.
+fn root_text(h: &Harness) -> String {
+    let path = h.path("");
+
+    path.display().to_string().trim_end_matches('/').to_owned()
+}
+
+/// Опубликованное до действия и после него, если паники нет.
+struct Expected {
+    before: BTreeMap<String, String>,
+    after: BTreeMap<String, String>,
+    /// Каталог проекта: у каждого сценария он свой, и в сравнении его имя заменяется.
+    root: String,
+}
+
+impl Expected {
+    fn new((setup, act): PanicCase) -> Expected {
+        pepe_core::local_revisions(1);
+        let mut h = Harness::new(FILES, false);
+        setup(&mut h);
+        let before = kept_state(&h);
+        act(&mut h);
+        h.settle();
+
+        Expected {
+            before,
+            after: kept_state(&h),
+            root: root_text(&h),
+        }
+    }
+
+    /// Каждое значение - либо как до действия, либо как после него. Лишнее не проверяется: без
+    /// сброшенного поля или окошка остаток действия достаётся тому, что под ним.
+    fn check(&self, h: &mut Harness, case_name: &str) {
+        h.settle();
+        let root = root_text(h);
+        let kept = kept_state(h).into_iter();
+        let kept: BTreeMap<String, String> = kept
+            .map(|(name, value)| {
+                (
+                    name.replace(&root, &self.root),
+                    value.replace(&root, &self.root),
+                )
+            })
+            .collect();
+        let names = self.before.keys().chain(self.after.keys());
+        for name in names {
+            let value = kept.get(name);
+            assert!(
+                value == self.before.get(name) || value == self.after.get(name),
+                "{case_name}: {name}: {value:?}, было {:?}, без паники {:?}",
+                self.before.get(name),
+                self.after.get(name)
+            );
+        }
+    }
+}
+
 fn every_owner_survives(call: ComponentCall) {
     for component in editor_components() {
         match panic_case(component, call) {
             Ok(case) => {
-                let panic_count = panic_at_every_point(component, call, case, check_editor_works);
+                let expected = Expected::new(case);
+                let panic_count = panic_at_every_point(component, call, case, |h, case_name| {
+                    expected.check(h, case_name);
+                    check_editor_works(h, case_name);
+                });
                 println!("{component:?}.{call:?}: {panic_count}");
                 assert!(
                     panic_count > 0,
@@ -890,7 +982,7 @@ fn texts_keep_the_edit_made_before_the_panic() {
             assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
         },
     );
-    assert!(panic_count > 4, "{panic_count}");
+    assert!(panic_count > 2, "{panic_count}");
 }
 
 /// Если паника случилась при построении вида, до сброса остаются прежние виды, и другие компоненты
@@ -930,7 +1022,7 @@ fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
             assert_consistent(h, "xalpha\n");
         },
     );
-    assert!(panic_count > 4, "{panic_count}");
+    assert!(panic_count > 2, "{panic_count}");
 }
 
 #[test]
@@ -1218,7 +1310,7 @@ fn question_of_a_closed_file_does_not_return_with_it() {
             }
         },
     );
-    assert!(panic_count > 8, "{panic_count}");
+    assert!(panic_count > 4, "{panic_count}");
 }
 
 /// На вопрос ответили, но паника прервала перечитывание: файл либо перечитан, либо вопрос задан
@@ -1237,7 +1329,7 @@ fn file_taken_from_disk_is_taken_or_asked_about_again() {
             assert_eq!(h.questions(), usize::from(!is_taken), "{case_name}");
         },
     );
-    assert!(panic_count > 2, "{panic_count}");
+    assert!(panic_count > 1, "{panic_count}");
 }
 
 /// `Servers` паникует, когда отправляет текст, когда передаёт вопрос и между ними: спросивший
@@ -1267,7 +1359,7 @@ fn question_to_the_panicked_servers_is_refused_and_the_process_is_one() {
             assert!(h.hint().unwrap().starts_with("xalpha"), "{case_name}");
         },
     );
-    assert!(panic_count > 3, "{panic_count}");
+    assert!(panic_count > 1, "{panic_count}");
 }
 
 /// Паника случилась, когда текст уже отмечен читаемым, а чтение не началось: файл можно открыть
@@ -1286,7 +1378,7 @@ fn file_is_opened_again_after_the_panicked_opening() {
             assert_eq!(h.text("a.rs"), "alpha\n", "{case_name}");
         },
     );
-    assert!(panic_count > 1, "{panic_count}");
+    assert!(panic_count > 0, "{panic_count}");
 }
 
 /// После сброса компонент получает прерванную доставку ещё раз и снова паникует на ней.
@@ -1364,5 +1456,42 @@ fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");
         assert_eq!(h.questions(), 0, "спрошено о своей записи");
+    });
+}
+
+/// После паники `Texts` вкладки и дальше стоят на своих местах, файл сеанса читается в прежней
+/// кодировке, а при смене проекта закрываются тексты прежнего.
+#[test]
+fn texts_keep_places_encodings_and_the_root_after_a_panic() {
+    let files = &[("a.md", "# раз\n"), ("b.txt", "")];
+    in_both_orders(files, |h| {
+        std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
+        let encoding = FileEncoding::named("windows-1251").unwrap();
+        std::fs::write(h.path("b.txt"), [0xef, 0xf0, 0xe8]).unwrap();
+        h.exec.send(TextsMsg::RestoreTabs(SavedTabs {
+            encodings: [(h.path("b.txt"), encoding)].into(),
+            ..SavedTabs::default()
+        }));
+        for name in ["a.md", "a.png"] {
+            h.open(name, false);
+            let kept = kept_state(h);
+            assert!(
+                kept.keys().any(|name| name.starts_with("место")),
+                "{kept:?}"
+            );
+            h.panic_at(ComponentId::Texts, ComponentCall::OnEvent, 0);
+            h.key("Shift+F11");
+            h.assert_panicked();
+            h.settle();
+            assert_eq!(kept_state(h), kept, "{name}");
+            h.advance_and_wake(PANIC_WINDOW);
+        }
+        h.open("b.txt", false);
+        assert_eq!(h.text("b.txt"), "при");
+        let root = h.path("другой");
+        std::fs::create_dir_all(&root).unwrap();
+        h.exec.set_project(root);
+        h.settle();
+        assert_eq!(h.tabs(), "!|");
     });
 }

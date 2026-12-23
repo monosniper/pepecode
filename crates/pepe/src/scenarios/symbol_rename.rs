@@ -591,5 +591,5 @@ fn rename_is_survived_wherever_it_panics() {
             }
         },
     );
-    assert!(panic_count > 5, "{panic_count}");
+    assert!(panic_count > 2, "{panic_count}");
 }

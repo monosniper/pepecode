@@ -3,6 +3,8 @@
 
 use std::{fs, os::unix::fs::PermissionsExt};
 
+use pepe_ui::text::{UiText, t};
+
 use super::{
     harness::{CLOSE, Harness, in_both_orders},
     panics::panic_at_every_point,
@@ -23,7 +25,7 @@ use crate::{
     hints::view::Hover,
     panes::view::{ShownFiles, text_area},
     popup::{
-        msg::{Anchor, PopupAnswer, PopupMsg},
+        msg::{Anchor, PopupAnswer, PopupMsg, PopupQuestion, PopupRequest, QuestionOption},
         view::Dialog,
     },
     search::view::{INPUT_LINE, Prompt},
@@ -354,7 +356,7 @@ fn save_asked_again_outlives_the_reset_of_texts() {
             assert_eq!(h.questions(), 0, "{panic_name}");
         },
     );
-    assert!(panic_count > 2, "{panic_count}");
+    assert!(panic_count > 1, "{panic_count}");
 }
 
 /// Вторая запись исполнила просьбу сохранить: набранное во время неё само не пишется.
@@ -921,16 +923,36 @@ fn tab_edited_since_the_write_is_asked_about() {
 
 // Окошки.
 
+/// Окошко другого компонента ждёт, пока открытое не закроют, и не меняет в нём выбранной кнопки.
+/// Новое окошко того, чьё открыто, заменяет его, а не встаёт в очередь.
 #[test]
 fn window_of_another_asker_waits_for_its_turn() {
     in_both_orders(FILES, |h| {
+        let focus = |h: &Harness| h.see::<Dialog>(&AreaId::Modal).unwrap().focus;
         open_edited(h);
-        h.exec.send(ObserverProbeMsg::AskQuestion);
+        let question = PopupQuestion {
+            title: "проба".into(),
+            options: ["да", "нет"].map(QuestionOption::new).into(),
+            cancel: Some(0),
+            ..PopupQuestion::default()
+        };
+        let question = PopupRequest::Question(question);
+        h.exec.send(ObserverProbeMsg::AskPopup(Box::new(question)));
+        let initial_focus = focus(h);
+        h.key("Right");
+        let chosen_focus = focus(h);
+        assert_ne!(chosen_focus, initial_focus);
         h.exec.close_requested();
         assert_eq!(h.title().as_deref(), Some("проба"));
+        assert_eq!(focus(h), chosen_focus);
+        h.exec.send(ObserverProbeMsg::AskOtherQuestion);
+        assert_eq!(h.title().as_deref(), Some("другая проба"));
         h.key("Enter");
-        assert_eq!(observer_log(h).chosen, [accepted_answer()]);
-        assert!(h.title().is_some_and(|title| title != "проба"));
+        assert_eq!(
+            observer_log(h).chosen,
+            [Reply::Withdrawn, accepted_answer()]
+        );
+        assert_eq!(h.title().as_deref(), Some(t(UiText::SaveBeforeQuit)));
         h.key("Esc");
         assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
     });
@@ -1356,7 +1378,7 @@ fn rename_is_survived_wherever_panes_or_texts_panic() {
             assert_eq!(tab_names(h), ["d.rs", "b.rs"], "{panic_name}");
         },
     );
-    assert!(panic_count > 6, "{panic_count}");
+    assert!(panic_count > 3, "{panic_count}");
     let panic_count = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::OnEvent,
@@ -1382,7 +1404,7 @@ fn rename_is_survived_wherever_panes_or_texts_panic() {
             );
         },
     );
-    assert!(panic_count > 2, "{panic_count}");
+    assert!(panic_count > 1, "{panic_count}");
 }
 
 // Предпросмотр.
@@ -1592,7 +1614,7 @@ fn edit_of_the_panicked_delivery_is_rescued() {
             assert_eq!(h.rescued("a.rs"), Some(h.text("a.rs")), "{panic_name}");
         },
     );
-    assert!(panic_count > 4, "{panic_count}");
+    assert!(panic_count > 2, "{panic_count}");
 }
 
 /// После сброса компонент паникует снова: в аварийной копии последнее опубликованное, окно
