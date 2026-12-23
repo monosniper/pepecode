@@ -569,8 +569,11 @@ mod tests {
         let latin = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
         assert_eq!(latin.char_box(1), (latin.stops()[1], latin.stops()[2]));
         // Место символа не зависит от направления.
-        let glyph_cells: Vec<f32> = line.laid.glyphs.iter().map(|glyph| glyph.x).collect();
-        assert!(glyph_cells[3] > glyph_cells[4] && glyph_cells[4] > glyph_cells[5]);
+        for (index, glyph) in line.laid.glyphs.iter().enumerate() {
+            let (left, right) = line.char_box(index);
+            let middle = glyph.x + glyph.w / 2.0;
+            assert!((left..right).contains(&middle), "{index}: {middle}");
+        }
         // Тот же текст в порядке символов.
         let plain = fonts.lay_code("ab אבג", (TAB_WIDTH, None), Scale::DEFAULT);
         assert!(!plain.is_reordered() && plain != line);

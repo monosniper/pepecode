@@ -78,3 +78,37 @@ pub(crate) fn order_of_glyphs(
 
     (VisualOrder { boxes, direction }, caret_edges)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{Face, Fonts, Scale};
+
+    /// Символ, у которого шейпинг не оставил глифа, стоит у курсора после предыдущего.
+    #[test]
+    fn letter_without_a_glyph_stands_after_the_previous_one() {
+        let fonts = Fonts::new();
+        let order = |text: &str, lost: usize, direction| {
+            let line = fonts.lay(Face::Body, text, Scale::DEFAULT);
+            let mut glyphs = line.laid.glyphs.clone();
+            glyphs.sort_by_key(|glyph| glyph.start);
+            let edges: Vec<(f32, f32)> = (glyphs.iter())
+                .map(|glyph| (glyph.x, glyph.x + glyph.w))
+                .collect();
+            glyphs.remove(lost);
+            let (order, carets) = order_of_glyphs(text, &glyphs, line.width(), direction);
+
+            (edges, order.boxes, carets, line.width())
+        };
+        let (edges, boxes, carets, width) = order("אבג", 1, Direction::RightToLeft);
+        assert_eq!(boxes[1], (edges[0].0, edges[0].0));
+        assert_eq!(carets, [edges[0].1, edges[0].0, edges[2].1, 0.0]);
+        let (_, boxes, ..) = order("אבג", 0, Direction::RightToLeft);
+        assert_eq!(boxes[0], (width, width));
+        let (edges, boxes, carets, width) = order("abc", 1, Direction::LeftToRight);
+        assert_eq!(boxes[1], (edges[0].1, edges[0].1));
+        assert_eq!(carets, [edges[0].0, edges[0].1, edges[2].0, width]);
+        let (_, boxes, ..) = order("abc", 0, Direction::LeftToRight);
+        assert_eq!(boxes[0], (0.0, 0.0));
+    }
+}
