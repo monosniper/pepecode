@@ -1,0 +1,12 @@
+name = "C++"
+order = 21
+extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-cpp"
+version = "0.23.4"
+source = "src"
+highlights = ["c:queries/highlights.scm", "queries/highlights.scm"]

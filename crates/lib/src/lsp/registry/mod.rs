@@ -12,12 +12,12 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub use install::find_or_install;
 
 use crate::infra::dirs::expand_home;
-use crate::lang::syntax::Language;
+use crate::lang::languages::{Language, SERVERS, ServerDescription, ServerInstall};
 use crate::lsp::Program;
 use crate::text::{self, Phrase, t};
 
@@ -120,49 +120,34 @@ pub struct ServerOverride {
     pub name: String,
 }
 
+/// Встроенные записи - из описаний языков.
 fn builtin() -> Vec<ServerEntry> {
-    let modules = |names: &[&str]| names.iter().filter_map(|name| module(name)).collect();
-
-    vec![
-        ServerEntry {
-            name: "PHPantom".into(),
-            modules: modules(&["php"]),
-            command: "{dir}/phpantom_lsp".into(),
-            install: Install::Download {
-                version: "1.1.0".into(),
-                builds: vec![Build {
-                    system: "x86_64-linux".into(),
-                    url: "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz".into(),
-                    sha256: "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7".into(),
-                }],
+    let entry = |server: &ServerDescription| ServerEntry {
+        name: server.name.into(),
+        modules: server.languages.iter().map(|it| it.module()).collect(),
+        command: server.command.into(),
+        install: match server.install {
+            ServerInstall::Nothing => Install::Nothing,
+            ServerInstall::Command(install) => {
+                Install::parse(install).expect("установка сервера в описании языка")
+            }
+            ServerInstall::Builds { version, builds } => Install::Download {
+                version: version.into(),
+                builds: (builds.iter())
+                    .map(|&(system, url, sha256)| Build {
+                        system: system.into(),
+                        url: url.into(),
+                        sha256: sha256.into(),
+                    })
+                    .collect(),
             },
-            review: None,
         },
-        ServerEntry {
-            name: "typescript-language-server".into(),
-            modules: modules(&["javascript", "typescript"]),
-            command: "node {dir}/node_modules/typescript-language-server/lib/cli.mjs --stdio"
-                .into(),
-            // Серверу нужен `tsserver.js`, а в typescript 7 его уже нет.
-            install: Install::Npm(vec![
-                VersionedPackage::new("typescript-language-server", "6.1.0"),
-                VersionedPackage::new("typescript", "6.0.3"),
-            ]),
-            review: None,
-        },
-        ServerEntry {
-            name: "rust-analyzer".into(),
-            modules: modules(&["rust"]),
-            command: "rust-analyzer".into(),
-            install: Install::Rustup("rust-analyzer".into()),
-            // В чужом коде нельзя запускать сценарии сборки и процедурные макросы.
-            review: Some(json!({
-                "cargo": {"buildScripts": {"enable": false}},
-                "procMacro": {"enable": false},
-                "checkOnSave": false,
-            })),
-        },
-    ]
+        review: (server.review).map(|review| {
+            serde_json::from_str(review).expect("настройки просмотра в описании языка")
+        }),
+    };
+
+    SERVERS.iter().map(entry).collect()
 }
 
 /// Номер модуля языка по имени.
@@ -385,6 +370,26 @@ mod tests {
         assert_eq!(php.name, "PHPantom");
         let script = entry(module("javascript").unwrap(), &custom).unwrap();
         assert_eq!(entry(module("typescript").unwrap(), &custom), Some(script));
+        let Install::Download { version, builds } = &php.install else {
+            panic!("{:?}", php.install);
+        };
+        assert_eq!((version.as_str(), builds.len()), ("1.1.0", 1));
+        assert_eq!(builds[0].system, "x86_64-linux");
+        let rust = entry(module("rust").unwrap(), &custom).unwrap();
+        assert_eq!(rust.install, Install::Rustup("rust-analyzer".into()));
+        // В чужом коде сервер ничего не запускает.
+        let review = rust.review.unwrap();
+        for pointer in [
+            "/cargo/buildScripts/enable",
+            "/procMacro/enable",
+            "/checkOnSave",
+        ] {
+            assert_eq!(
+                review.pointer(pointer),
+                Some(&Value::Bool(false)),
+                "{pointer}"
+            );
+        }
         assert_eq!(entry(module("python").unwrap(), &custom), None);
         assert_eq!(entries(&custom).len(), 3);
         assert!(has_server(module("rust").unwrap(), &custom));

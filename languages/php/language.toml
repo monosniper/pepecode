@@ -1,0 +1,27 @@
+name = "PHP"
+order = 1
+extensions = ["php"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+nested = ["html"]
+docblocks = true
+imports = ["namespace_use_declaration", "use_declaration"]
+interfaces = ["interface_declaration"]
+methods = ["method_declaration"]
+
+[grammar]
+crate = "tree-sitter-php"
+version = "0.25.2"
+source = "php/src"
+highlights = ["queries/highlights.scm"]
+
+[server]
+name = "PHPantom"
+command = "{dir}/phpantom_lsp"
+version = "1.1.0"
+
+[[server.builds]]
+system = "x86_64-linux"
+url = "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7"

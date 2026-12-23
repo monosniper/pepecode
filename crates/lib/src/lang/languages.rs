@@ -1,0 +1,283 @@
+//! Языки. Всё, чем они различаются, - в описаниях `languages/<язык>/`: их вшивает сборка
+//! (`build.rs`), и нового языка в коде нет.
+
+use std::path::Path;
+
+use pepe_core::{CommentMarks, IndentStyle, IndentationLayer};
+
+include!(concat!(env!("OUT_DIR"), "/languages.rs"));
+
+/// Описание языка из `language.toml` и правил рядом с ним.
+struct Description {
+    title: &'static str,
+    server_id: &'static str,
+    /// Язык, под именем которого этот стоит в настройках.
+    module: Language,
+    comment: Option<CommentMarks>,
+    indentation: IndentationLayer,
+    parser: Option<CustomParser>,
+    has_docblocks: bool,
+    nodes: NodeKinds,
+    grammar: Option<GrammarRules>,
+}
+
+/// Грамматика языка и правила для неё.
+pub struct GrammarRules {
+    /// Имя, под которым грамматику знает `grammars::load`.
+    pub name: &'static str,
+    /// Правила подсветки, подробнее правил самой грамматики.
+    pub highlights: &'static str,
+    /// Добавка и к ним, и к правилам самой грамматики.
+    pub extra_highlights: &'static str,
+    /// Где в тексте лежат вложенные языки.
+    pub injections: &'static str,
+    /// Вложенные языки в порядке раскраски и их имена в правилах вставок.
+    pub nested: &'static [(&'static str, Language)],
+}
+
+/// Разбор, которого нет у грамматик tree-sitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomParser {
+    /// Markdown целиком: у его грамматики tree-sitter два вложенных разбора, а подсветке хватает
+    /// разметки CommonMark.
+    Markdown,
+    /// Переводы gettext целиком.
+    Gettext,
+    /// Вставки шаблона Twig поверх разбора грамматикой.
+    Twig,
+}
+
+/// Виды узлов дерева разбора, которые редактор понимает.
+#[derive(Clone, Copy, Debug)]
+pub struct NodeKinds {
+    /// Подключения: идущие подряд сворачиваются вместе.
+    pub imports: &'static [&'static str],
+    /// Узлы, объявляющие то, что реализуют в другом месте: интерфейс, трейт.
+    pub interfaces: &'static [&'static str],
+    /// Методы внутри них.
+    pub methods: &'static [&'static str],
+}
+
+/// Встроенный языковой сервер.
+pub struct ServerDescription {
+    pub languages: &'static [Language],
+    pub name: &'static str,
+    pub command: &'static str,
+    pub install: ServerInstall,
+    /// Настройки `initialize` в JSON для окна просмотра, где открыт чужой код.
+    pub review: Option<&'static str>,
+}
+
+/// Как ставится встроенный сервер.
+pub enum ServerInstall {
+    Nothing,
+    /// Способ теми же словами, что в настройках.
+    Command(&'static str),
+    /// Готовые сборки: система, адрес и SHA-256 архива.
+    Builds {
+        version: &'static str,
+        builds: &'static [(&'static str, &'static str, &'static str)],
+    },
+}
+
+/// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста. В
+/// пределе помещается код в 300 тыс. строк.
+pub const MAX_HIGHLIGHTED_SIZE: usize = 12 << 20;
+/// Файл крупнее этого серверу языка не показывается: он держит его у себя целиком и разбирает
+/// медленнее подсветки.
+const MAX_SERVED_SIZE: usize = 1 << 20;
+/// Предел размера файла у языков со своим разбором без дерева: на байт текста им нужен только байт
+/// классов.
+const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
+
+impl Language {
+    /// Имена модулей языков в настройках, по порядку их номеров.
+    pub const MODULES: [&'static str; Self::TABLE.len()] = {
+        let mut names = [""; Self::TABLE.len()];
+        let mut index = 0;
+        while index < names.len() {
+            names[index] = Self::TABLE[index].1;
+            index += 1;
+        }
+        names
+    };
+
+    fn description(self) -> &'static Description {
+        &DESCRIPTIONS[self as usize]
+    }
+
+    /// Язык файла по имени и расширению.
+    pub fn of(path: &Path) -> Option<Self> {
+        let by_name = Self::by_file_name(path.file_name()?.to_str()?);
+
+        by_name.or_else(|| {
+            let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+
+            Self::by_extension(&extension)
+        })
+    }
+
+    /// Название языка для строки статуса.
+    pub fn title(self) -> &'static str {
+        self.description().title
+    }
+
+    /// Имя языка, каким его знают языковые серверы.
+    pub fn id(self) -> &'static str {
+        self.description().server_id
+    }
+
+    /// Знаки комментария языка: строчного, а если его нет - блочного. `None` - комментариев в языке
+    /// нет.
+    pub fn comment_marks(self) -> Option<CommentMarks> {
+        self.description().comment
+    }
+
+    /// Отступ, принятый в языке.
+    pub fn indentation(self) -> IndentationLayer {
+        self.description().indentation
+    }
+
+    /// Наибольший файл, который подсвечивается.
+    pub fn limit(self) -> usize {
+        match self.grammar() {
+            None => CUSTOM_PARSER_LIMIT,
+            Some(_) => MAX_HIGHLIGHTED_SIZE,
+        }
+    }
+
+    /// Наибольший файл, который показывается серверу языка.
+    pub fn served_limit(self) -> usize {
+        match self.grammar() {
+            None => CUSTOM_PARSER_LIMIT,
+            Some(_) => MAX_SERVED_SIZE,
+        }
+    }
+
+    /// Номер модуля языка в `MODULES`.
+    pub fn module(self) -> usize {
+        let module = self.description().module;
+        let index = (Self::TABLE.iter()).position(|&(language, _)| language == module);
+
+        index.expect("модуль языка есть в таблице")
+    }
+
+    pub fn grammar(self) -> Option<&'static GrammarRules> {
+        self.description().grammar.as_ref()
+    }
+
+    /// Языки, которые встречаются внутри текста на этом, в порядке раскраски.
+    pub fn nested(self) -> impl Iterator<Item = Self> {
+        let nested = self.grammar().map_or(&[][..], |grammar| grammar.nested);
+
+        nested.iter().map(|&(_, language)| language)
+    }
+
+    pub fn custom_parser(self) -> Option<CustomParser> {
+        self.description().parser
+    }
+
+    /// Оформляются ли докблоки языка.
+    pub fn has_docblocks(self) -> bool {
+        self.description().has_docblocks
+    }
+
+    pub fn node_kinds(self) -> NodeKinds {
+        self.description().nodes
+    }
+
+    /// Имена грамматик и языки, которые ими пользуются: сначала языки со своим модулем настроек.
+    pub fn grammars() -> Vec<(&'static str, Vec<Self>)> {
+        let mut grammars: Vec<(&str, Vec<Self>)> = Vec::new();
+        for language in Self::ALL {
+            let Some(GrammarRules { name, .. }) = language.grammar() else {
+                continue;
+            };
+            match (grammars.iter_mut()).find(|(grammar_name, _)| grammar_name == name) {
+                Some((_, languages)) => languages.push(language),
+                None => grammars.push((name, vec![language])),
+            }
+        }
+
+        grammars
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn modules_and_languages_match_one_to_one() {
+        let names: HashSet<_> = Language::TABLE.iter().map(|&(_, name)| name).collect();
+        let languages: HashSet<_> = Language::TABLE
+            .iter()
+            .map(|&(language, _)| language)
+            .collect();
+        assert_eq!(names.len(), Language::TABLE.len());
+        assert_eq!(languages.len(), Language::TABLE.len());
+        for (index, &(language, name)) in Language::TABLE.iter().enumerate() {
+            assert_eq!((language.module(), Language::MODULES[index]), (index, name));
+        }
+    }
+
+    #[test]
+    fn descriptions_differ_where_the_languages_do() {
+        assert_eq!(Language::ALL.last(), Some(&Language::Tsx));
+        assert_eq!(Language::ALL.len(), Language::TABLE.len() + 1);
+        assert_eq!(
+            (Language::Tsx.id(), Language::Go.id()),
+            ("typescriptreact", "go")
+        );
+        assert_eq!(
+            (Language::Cpp.title(), Language::Po.title()),
+            ("C++", "gettext")
+        );
+        for language in Language::ALL {
+            let layer = language.indentation();
+            assert_eq!(
+                (layer.style, layer.size),
+                (Some(IndentStyle::Spaces), Some(4))
+            );
+            let has_grammar = language.grammar().is_some();
+            assert_eq!(language.limit() > MAX_HIGHLIGHTED_SIZE, !has_grammar);
+            assert_eq!(language.served_limit() > MAX_SERVED_SIZE, !has_grammar);
+        }
+        let documented = Language::ALL
+            .into_iter()
+            .filter(|language| language.has_docblocks());
+        let expected = [
+            Language::Php,
+            Language::Javascript,
+            Language::Typescript,
+            Language::Tsx,
+        ];
+        assert_eq!(documented.collect::<Vec<_>>(), expected);
+        let nested = |language: Language| language.nested().collect::<Vec<_>>();
+        assert_eq!(nested(Language::Php), [Language::Html]);
+        assert_eq!(
+            nested(Language::Twig),
+            [Language::Javascript, Language::Css]
+        );
+        assert_eq!(nested(Language::Rust), []);
+    }
+
+    #[test]
+    fn language_is_known_by_the_extension() {
+        assert_eq!(Language::of(Path::new("a/B.PHP")), Some(Language::Php));
+        assert_eq!(Language::of(Path::new("x.tsx")), Some(Language::Tsx));
+        assert_eq!(
+            Language::of(Path::new("app/Makefile")),
+            Some(Language::Make)
+        );
+        assert_eq!(Language::of(Path::new(".env.local")), Some(Language::Ini));
+        assert_eq!(Language::of(Path::new("ci.yml")), Some(Language::Yaml));
+        assert_eq!(Language::of(Path::new("x.md")), Some(Language::Markdown));
+        assert_eq!(Language::of(Path::new("x.txt")), None);
+        assert_eq!(Language::MODULES[Language::Tsx.module()], "typescript");
+        assert_eq!(Language::MODULES[Language::Ruby.module()], "ruby");
+        assert_eq!(Language::Shell.id(), "shellscript");
+    }
+}

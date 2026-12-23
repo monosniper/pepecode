@@ -1,0 +1,6 @@
+name = "gettext"
+order = 27
+extensions = ["po", "pot"]
+line_comment = "#"
+indent = 4
+parser = "gettext"

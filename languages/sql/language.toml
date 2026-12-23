@@ -1,0 +1,13 @@
+name = "SQL"
+order = 9
+extensions = ["sql"]
+line_comment = "--"
+block_comment = ["/*", "*/"]
+indent = 4
+
+[grammar]
+name = "mysql_sql"
+crate = "zippa-db-tree-sitter"
+version = "0.1.2"
+source = "mysql/src"
+highlights = ["mysql/queries/highlights.bundled.scm"]

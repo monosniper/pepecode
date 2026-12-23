@@ -1,0 +1,10 @@
+name = "JSON"
+order = 7
+extensions = ["json", "jsonc"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-json"
+version = "0.24.8"
+source = "src"
+highlights = ["queries/highlights.scm"]

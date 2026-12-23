@@ -200,13 +200,13 @@
 
 # editing.11.39 отступ из настроек важнее .editorconfig
 @ texts/open.rs
--        let indentation = editorconfig.or(setting).or(detected).resolve();
-+        let indentation = setting.or(editorconfig).or(detected).resolve();
+-        let indentation = editorconfig.or(setting).or(detected).or(language).resolve();
++        let indentation = setting.or(editorconfig).or(detected).or(language).resolve();
 
 # editing.11.40 угаданный отступ важнее настроек
 @ texts/open.rs
--        let indentation = editorconfig.or(setting).or(detected).resolve();
-+        let indentation = editorconfig.or(detected).or(setting).resolve();
+-        let indentation = editorconfig.or(setting).or(detected).or(language).resolve();
++        let indentation = editorconfig.or(detected).or(setting).or(language).resolve();
 
 # editing.11.41 отступ по содержимому не угадывается
 @ texts/files.rs

@@ -31,14 +31,6 @@ use crate::{
 /// Начала ссылок, которые открывает браузер; остальные ссылки - имена в коде.
 const WEB_SCHEMES: [&str; 3] = ["http://", "https://", "file://"];
 
-/// Языки, докблоки которых оформляются.
-const DOCUMENTED: [Language; 4] = [
-    Language::Php,
-    Language::JavaScript,
-    Language::TypeScript,
-    Language::Tsx,
-];
-
 /// Докблоки файла и то, как они показаны.
 #[derive(Default)]
 pub(super) struct DocblocksState {
@@ -70,13 +62,12 @@ fn docs_id(path: &Path) -> (crate::exec::ComponentId, PathBuf) {
 }
 
 impl Hints {
-    /// Оформляются ли докблоки текста: файл лежит вне проекта, а его язык - в `DOCUMENTED`.
+    /// Оформляются ли докблоки текста: файл лежит вне проекта, а в его языке есть докблоки.
     fn renders_docblocks(path: &PathBuf, cx: &Cx<Self>) -> bool {
         let language = cx.read::<Text>(path).and_then(|text| text.served_as());
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
 
-        is_outside_project(path, &root)
-            && language.is_some_and(|language| DOCUMENTED.contains(&language))
+        is_outside_project(path, &root) && language.is_some_and(Language::has_docblocks)
     }
 
     /// Находит докблоки показанных текстов. Если сменились текст, ширина области, масштаб или
