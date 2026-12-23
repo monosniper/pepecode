@@ -426,14 +426,12 @@ impl Search {
 
     /// Прокручивает список под колесом мыши.
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let (file_rows, grep_page) = (self.file_rows(cx), self.visible_grep_rows(cx));
+        let (name_rows, grep_page) = (self.name_rows(cx), self.visible_grep_rows(cx));
         let (line_height, now) = (cx.style().line() as f64, cx.now);
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
         match &mut line.mode {
-            SearchMode::Find(_) => {}
-            SearchMode::File(files) => files.list.wheel(wheel, line_height, file_rows, now),
             SearchMode::Grep(grep) => {
                 let count = grep.rows.len();
                 grep.list.wheel(
@@ -445,6 +443,11 @@ impl Search {
                     },
                     now,
                 );
+            }
+            mode => {
+                if let Some(list) = mode.name_list_mut() {
+                    list.wheel(wheel, line_height, name_rows, now);
+                }
             }
         }
     }

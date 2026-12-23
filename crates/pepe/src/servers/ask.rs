@@ -9,12 +9,13 @@ use lsp_types::{
     ReferenceContext, ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult,
     SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams,
     TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
-    WorkDoneProgressParams,
+    WorkDoneProgressParams, WorkspaceSymbolParams,
     request::{
         CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
         GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, PrepareRenameRequest,
         References, Rename, Request, SemanticTokensFullRequest, SignatureHelpRequest,
         TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
+        WorkspaceSymbolRequest,
     },
 };
 use pepe_core::{Snapshot, TextPosition};
@@ -26,6 +27,7 @@ use pepe_lib::{
         rename::{file_edits, rename_target},
         server_features::ServerFeatures,
     },
+    nav::symbols::symbol_matches,
 };
 use serde_json::Value;
 
@@ -155,6 +157,22 @@ pub(super) fn symbols(subscription: &Subscription, file: &std::path::Path) -> Qu
         let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
 
         ServerAnswer::Symbols(symbols.map(Arc::new))
+    })
+}
+
+/// Запрос символов проекта, подходящих под набранное `typed`.
+pub(super) fn project_symbols(subscription: &Subscription, typed: String) -> Query<ServerReply> {
+    let params = WorkspaceSymbolParams {
+        query: typed.clone(),
+        work_done_progress_params: work_done_params(),
+        partial_result_params: partial_result_params(),
+    };
+    let dependency = Some(DependsOn::Project);
+
+    request::<WorkspaceSymbolRequest>(subscription, &params, dependency, move |result| {
+        let response = lsp::parse::<WorkspaceSymbolRequest>(result).flatten();
+
+        ServerAnswer::ProjectSymbols(symbol_matches(response, &typed))
     })
 }
 

@@ -13,6 +13,7 @@ use super::{
     files::FileSearch,
     grep::ProjectSearch,
     paint,
+    symbols::SymbolSearch,
     view::{Prompt, PromptView, ResultsView, SearchKind},
 };
 use crate::{
@@ -25,6 +26,7 @@ use crate::{
     widget::{
         concat_actions,
         field::{self, Field},
+        list::List,
     },
 };
 
@@ -48,6 +50,28 @@ pub(super) enum SearchMode {
     Find(TextSearch),
     File(FileSearch),
     Grep(Box<ProjectSearch>),
+    Symbol(SymbolSearch),
+}
+
+impl SearchMode {
+    /// Список окошка поиска по имени: сам он, сколько в нём строк и номер содержимого.
+    pub(super) fn name_list(&self) -> Option<(&List, usize, u64)> {
+        match self {
+            SearchMode::Find(_) | SearchMode::Grep(_) => None,
+            SearchMode::File(files) => Some((&files.list, files.rows.len(), files.version)),
+            SearchMode::Symbol(symbols) => {
+                Some((&symbols.list, symbols.rows.len(), symbols.version))
+            }
+        }
+    }
+
+    pub(super) fn name_list_mut(&mut self) -> Option<&mut List> {
+        match self {
+            SearchMode::Find(_) | SearchMode::Grep(_) => None,
+            SearchMode::File(files) => Some(&mut files.list),
+            SearchMode::Symbol(symbols) => Some(&mut symbols.list),
+        }
+    }
 }
 
 /// Действия строк, у которых есть переключатели и поле замены, без действий самого поля.
@@ -72,9 +96,9 @@ const FIND_OWN_ACTIONS: &[KeyAction] = &[
 ];
 const PAGE_ACTIONS: &[KeyAction] = &[KeyAction::ListPageUp, KeyAction::ListPageDown];
 const GREP_OWN_ACTIONS: &[KeyAction] = &[KeyAction::FindProject, KeyAction::ReplaceProject];
-const FILE_OWN_ACTIONS: &[KeyAction] = &[
+/// Действия окошек поиска по имени, кроме того, что их открывает.
+const NAME_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
-    KeyAction::FindFile,
     KeyAction::ListUp,
     KeyAction::ListDown,
     KeyAction::ListAccept,
@@ -88,9 +112,20 @@ const GREP_ACTIONS: &[KeyAction] =
     &concat_actions::<
         { GREP_OWN_ACTIONS.len() + PAGE_ACTIONS.len() + COMMON_ACTIONS.len() + field::ACTS.len() },
     >(&[GREP_OWN_ACTIONS, PAGE_ACTIONS, COMMON_ACTIONS, field::ACTS]);
-const FILE_ACTIONS: &[KeyAction] = &concat_actions::<
-    { FILE_OWN_ACTIONS.len() + PAGE_ACTIONS.len() + field::ACTS.len() },
->(&[FILE_OWN_ACTIONS, PAGE_ACTIONS, field::ACTS]);
+const FILE_ACTIONS: &[KeyAction] =
+    &concat_actions::<{ 1 + NAME_ACTIONS.len() + PAGE_ACTIONS.len() + field::ACTS.len() }>(&[
+        &[KeyAction::FindFile],
+        NAME_ACTIONS,
+        PAGE_ACTIONS,
+        field::ACTS,
+    ]);
+const SYMBOL_ACTIONS: &[KeyAction] =
+    &concat_actions::<{ 1 + NAME_ACTIONS.len() + PAGE_ACTIONS.len() + field::ACTS.len() }>(&[
+        &[KeyAction::FindSymbol],
+        NAME_ACTIONS,
+        PAGE_ACTIONS,
+        field::ACTS,
+    ]);
 
 /// Действия строки, пока фокус в предпросмотре.
 const PREVIEW_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
@@ -104,7 +139,8 @@ const NO_REPEAT_ACTIONS: &[KeyAction] = &[
 
 /// Действия всех видов строки: для теста раскладки клавиш.
 #[cfg(test)]
-pub(crate) const ACTS: [&[KeyAction]; 3] = [FIND_ACTIONS, GREP_ACTIONS, FILE_ACTIONS];
+pub(crate) const ACTS: [&[KeyAction]; 4] =
+    [FIND_ACTIONS, GREP_ACTIONS, FILE_ACTIONS, SYMBOL_ACTIONS];
 
 impl SearchLine {
     pub(super) fn new(
@@ -133,6 +169,7 @@ impl SearchLine {
             SearchMode::Find(_) => SearchKind::Find,
             SearchMode::File(_) => SearchKind::File,
             SearchMode::Grep(_) => SearchKind::Grep,
+            SearchMode::Symbol(_) => SearchKind::Symbol,
         }
     }
 
@@ -203,9 +240,8 @@ impl ComputeView<Prompt> for SearchLine {
             caret, selection, ..
         } = focused_field.input();
         let rows = match &self.mode {
-            SearchMode::Find(_) => None,
-            SearchMode::File(files) => Some((files.rows.len(), &files.list, files.version)),
-            SearchMode::Grep(grep) => Some((grep.lines.len(), &grep.list, grep.version)),
+            SearchMode::Grep(grep) => Some((&grep.list, grep.lines.len(), grep.version)),
+            mode => mode.name_list(),
         };
 
         PromptView {
@@ -220,7 +256,7 @@ impl ComputeView<Prompt> for SearchLine {
             pattern_error: self.error_text(),
             caret,
             selection,
-            rows: rows.map(|(count, list, version)| ResultsView {
+            rows: rows.map(|(list, count, version)| ResultsView {
                 count,
                 selected: list.selected(),
                 top: list.top(),
@@ -255,6 +291,7 @@ impl ComputeView<Area> for SearchLine {
                 SearchMode::Find(_) => FIND_ACTIONS,
                 SearchMode::File(_) => FILE_ACTIONS,
                 SearchMode::Grep(_) => GREP_ACTIONS,
+                SearchMode::Symbol(_) => SYMBOL_ACTIONS,
             },
             no_repeat: match self.mode {
                 SearchMode::Grep(_) => NO_REPEAT_ACTIONS,

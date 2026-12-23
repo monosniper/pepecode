@@ -57,7 +57,10 @@ use crate::{
     },
     texts::view::{Decorations, Journal, Text, TextView},
 };
-use msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse, ServersMsg, TextAnswer};
+use msg::{
+    NoAnswerReason, ProjectSymbolsQuestion, Question, QuestionKind, ServerQuestion, ServerResponse,
+    ServersMsg, TextAnswer,
+};
 use text_info::{FileProblems, OutlineState, Tokens};
 use view::{
     LanguageServer, LanguageServerView, Outline, OutlineView, Problems, ServerActivity,
@@ -176,12 +179,12 @@ impl ComputeView<LanguageServer> for LanguageModule {
 
 impl ComputeView<ServerActivity> for RunningServer {
     fn compute_view(&self, _: &Program, _: &mut TrackingReader) -> ServerActivityView {
+        let features = self.known_features.as_ref().map(|it| &it.features);
+
         ServerActivityView {
-            ready: self.known_features.is_some(),
-            symbols: self
-                .known_features
-                .as_ref()
-                .is_some_and(|it| it.features.symbols),
+            ready: features.is_some(),
+            symbols: features.is_some_and(|it| it.symbols),
+            project_symbols: features.is_some_and(|it| it.project_symbols),
             busy: self.busy.map(|since| (since, self.is_indexing())),
             percent: self.percent,
         }
@@ -341,11 +344,16 @@ impl RunningServer {
 }
 
 impl Service for Servers {
-    type Question = ServerQuestion;
+    type Question = Question;
     type Reply = ServerResponse;
 
-    fn question_msg(question: ServerQuestion, responder: Responder<Servers>) -> ServersMsg {
-        ServersMsg::Ask(question, responder)
+    fn question_msg(question: Question, responder: Responder<Servers>) -> ServersMsg {
+        match question {
+            Question::Text(question) => ServersMsg::Ask(question, responder),
+            Question::ProjectSymbols(question) => {
+                ServersMsg::AskProjectSymbols(question, responder)
+            }
+        }
     }
 
     fn withdrawn_msg(id: QuestionId) -> ServersMsg {
@@ -405,6 +413,9 @@ impl Component for Servers {
     fn handle(&mut self, msg: ServersMsg, cx: &mut Cx<Self>) {
         match msg {
             ServersMsg::Ask(question, responder) => self.accept_question(question, responder, cx),
+            ServersMsg::AskProjectSymbols(question, responder) => {
+                self.ask_project_symbols(question, responder, cx)
+            }
             ServersMsg::Withdrawn(id) => {
                 if let Some(waiting) = self.waiting.get_mut(&(), cx) {
                     waiting

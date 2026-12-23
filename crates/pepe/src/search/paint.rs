@@ -10,8 +10,8 @@ use pepe_ui::{
     draw::{
         self, DrawList, FloatingShape, Fonts, Item, PixelRect, UiStyle,
         parts::{
-            FileFinderLayout, FileFinderView, FindLayout, FindSpot, FindView, FinderSpot,
-            GrepLayout, GrepView, Painter, char_at_x, files_rows, grep_rows,
+            FindLayout, FindSpot, FindView, FinderSpot, GrepLayout, GrepView, NameFinderLayout,
+            NameFinderView, NameRow, Painter, char_at_x, files_rows, grep_rows,
         },
     },
     text::{Phrase, UiText, t},
@@ -23,6 +23,7 @@ use super::{
     find::is_focused,
     grep::ProjectSearch,
     line::{SearchLine, SearchMode},
+    symbols::SymbolSearch,
 };
 use crate::{
     exec::{
@@ -88,8 +89,8 @@ pub(super) fn visible_grep_rows(style: &UiStyle, views: &ViewReader) -> usize {
     grep_rows(style.scale.ui, active_text_area(views).height)
 }
 
-/// Сколько строк помещается в окошко поиска файла.
-pub(super) fn visible_file_rows(style: &UiStyle, views: &ViewReader) -> usize {
+/// Сколько строк помещается в окошко поиска по имени.
+pub(super) fn visible_name_rows(style: &UiStyle, views: &ViewReader) -> usize {
     files_rows(style.scale.ui, active_text_area(views).height, usize::MAX)
 }
 
@@ -116,12 +117,12 @@ fn find_view<'a>(
 fn with_files<R>(
     (line, files, top): (&SearchLine, &FileSearch, f64),
     views: &ViewReader,
-    show: impl FnOnce(&FileFinderView) -> R,
+    show: impl FnOnce(&NameFinderView) -> R,
 ) -> R {
     let root = views
         .read::<Project>(&())
         .map_or(String::new(), |root| name(root));
-    let row_at = |index: usize| files.rows[index].row(&root);
+    let row_at = |index: usize| NameRow::File(files.rows[index].row(&root));
     let placeholder = match (files.names.is_empty(), line.query_field.text().is_empty()) {
         (true, _) => UiText::ReadingFileList,
         (false, true) => UiText::FileNameHint,
@@ -133,13 +134,41 @@ fn with_files<R>(
     }
     .to_string();
 
-    show(&FileFinderView {
+    show(&NameFinderView {
+        title: UiText::FindFile,
+        action: KeyAction::FindFile,
         input: line.query_field.input(),
         count: files.rows.len(),
         row_at: &row_at,
         top,
         selected: files.list.selected(),
         empty: t(placeholder),
+        total: &counter,
+    })
+}
+
+/// Собирает вид окошка поиска символа с прокруткой `top` и передаёт его `show`.
+fn with_symbols<R>(
+    (line, symbols, top): (&SearchLine, &SymbolSearch, f64),
+    views: &ViewReader,
+    show: impl FnOnce(&NameFinderView) -> R,
+) -> R {
+    let row_at = |index: usize| NameRow::Symbol(symbols.rows[index].row());
+    let is_empty = line.query_field.text().trim().is_empty();
+    let counter = match symbols.rows.len() {
+        0 => String::new(),
+        count => Phrase::Symbols(count).to_string(),
+    };
+
+    show(&NameFinderView {
+        title: UiText::FindSymbol,
+        action: KeyAction::FindSymbol,
+        input: line.query_field.input(),
+        count: symbols.rows.len(),
+        row_at: &row_at,
+        top,
+        selected: symbols.list.selected(),
+        empty: &symbols.empty_text(is_empty, views),
         total: &counter,
     })
 }
@@ -263,13 +292,13 @@ impl Search {
 
                     FindLayout::new(painter, &view, area).field(painter, is_replacement)
                 }
-                SearchMode::File(files) => {
-                    Some(FileFinderLayout::new(painter, area, files.rows.len()).field(painter))
-                }
                 SearchMode::Grep(_) => {
                     GrepLayout::new(painter, area, line.replacement_field.is_some())
                         .field(is_replacement)
                 }
+                mode => mode.name_list().map(|(_, count, _)| {
+                    NameFinderLayout::new(painter, area, count).field(painter)
+                }),
             })?;
 
         Some((layout, area.left as f64))
@@ -312,8 +341,11 @@ impl Search {
                 Ok(spot
                     .map(|(spot, rect, is_disabled)| (FinderSpot::Find(spot), rect, is_disabled)))
             }
-            SearchMode::File(files) => {
-                let layout = FileFinderLayout::new(painter, area, files.rows.len());
+            SearchMode::File(_) | SearchMode::Symbol(_) => {
+                let Some((list, count, _)) = line.mode.name_list() else {
+                    return Ok(None);
+                };
+                let layout = NameFinderLayout::new(painter, area, count);
                 if !layout.rect.contains(point) {
                     let passes_through = PassThrough {
                         press: true,
@@ -325,7 +357,7 @@ impl Search {
                         ..HitInfo::default()
                     });
                 }
-                let list = (files.list.drawn_top(now), files.rows.len());
+                let list = (list.drawn_top(now), count);
 
                 Ok(layout
                     .under(painter, point, list)
@@ -427,7 +459,16 @@ impl Search {
             SearchMode::File(files) => {
                 with_files((line, files, files.list.drawn_top(now)), views, |view| {
                     painter.part(rect, |painter| {
-                        FileFinderLayout::new(painter, rect, view.count)
+                        NameFinderLayout::new(painter, rect, view.count)
+                            .paint(painter, view, hovered);
+                    });
+                })
+            }
+            SearchMode::Symbol(symbols) => {
+                let top = symbols.list.drawn_top(now);
+                with_symbols((line, symbols, top), views, |view| {
+                    painter.part(rect, |painter| {
+                        NameFinderLayout::new(painter, rect, view.count)
                             .paint(painter, view, hovered);
                     });
                 })

@@ -44,7 +44,8 @@ pub use files::{
 pub use find::{FindLayout, FindSpot, FindView};
 pub use finder::grep::{GrepRow, GrepView, grep_rows};
 pub use finder::{
-    FileFinderLayout, FileFinderView, FinderSpot, FoundFileRow, GrepLayout, ListArea, files_rows,
+    FinderSpot, FoundFileRow, FoundSymbolRow, GrepLayout, ListArea, NameFinderLayout,
+    NameFinderView, NameRow, files_rows,
 };
 pub use key_chip::{ChipState, KEY_CHIP_HEIGHT, KeyChip};
 pub use list::{

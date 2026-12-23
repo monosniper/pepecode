@@ -17,7 +17,6 @@ use super::{
     Search,
     line::{SearchLine, SearchMode},
     msg::SearchMsg,
-    paint,
 };
 use crate::{
     exec::{
@@ -27,7 +26,7 @@ use crate::{
     },
     status::msg::StatusMsg,
     texts::msg::{JumpCause, OpenParams, TextsMsg},
-    widget::list::{List, Rows},
+    widget::list::List,
 };
 
 pub(super) const SCAN_PROJECT: RequestSlot = RequestSlot::new("walk");
@@ -278,13 +277,5 @@ impl Search {
             at: target,
             params,
         });
-    }
-
-    /// Сколько файлов в списке и сколько строк видно.
-    pub(super) fn file_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
-        Rows::Even {
-            count: self.files().map_or(0, |(_, files)| files.rows.len()),
-            page: paint::visible_file_rows(cx.style(), &cx.views()),
-        }
     }
 }

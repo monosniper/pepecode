@@ -387,6 +387,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
             SearchMsg::Grep { cause, replace }.into()
         }
         KeyAction::FindFile => SearchMsg::File(cause).into(),
+        KeyAction::FindSymbol => SearchMsg::Symbol(cause).into(),
         KeyAction::PaneLeft => PanesMsg::FocusNeighbour(Side::Left).into(),
         KeyAction::PaneRight => PanesMsg::FocusNeighbour(Side::Right).into(),
         KeyAction::PaneUp => PanesMsg::FocusNeighbour(Side::Top).into(),

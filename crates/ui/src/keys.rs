@@ -327,6 +327,7 @@ define_actions!(
     ProjectOpen "project.open" General,
     FileSave "file.save" General,
     FindFile "find.file" General,
+    FindSymbol "find.symbol" General,
     FindProject "find.project" General,
     ReplaceProject "replace.project" General,
     ViewPreview "view.preview" General,

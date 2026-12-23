@@ -98,6 +98,7 @@ pub const DEFAULTS: &[Binding] = &[
     binding(ProjectOpen, GLOBAL, &[ctrl(letter(b'O'))]),
     binding(FileSave, GLOBAL, &[ctrl(letter(b'S'))]),
     binding(FindFile, GLOBAL, &[ctrl_shift(letter(b'N'))]),
+    binding(FindSymbol, GLOBAL, &[ctrl(letter(b'T'))]),
     binding(FindProject, GLOBAL, &[ctrl_shift(letter(b'F'))]),
     binding(ReplaceProject, GLOBAL, &[ctrl_shift(letter(b'R'))]),
     binding(ViewPreview, GLOBAL, &[ctrl_shift(letter(b'V'))]),

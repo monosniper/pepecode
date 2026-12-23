@@ -43,6 +43,7 @@ mod pointer;
 mod popup;
 mod preview;
 pub mod probes;
+mod project_symbols;
 mod races;
 mod random;
 mod replay;

@@ -5,6 +5,19 @@ use pepe_lib::lsp::rename::RenameTarget;
 
 use super::*;
 
+/// Ответ спросившему о тексте `revision` из ответа `answer` сервера.
+fn response(revision: u64, answer: Answer<ServerReply>) -> ServerResponse {
+    let text_answer = |found| TextAnswer { revision, found };
+    match answer {
+        Answer::Cached(ServerReply(Ok(found))) => ServerResponse::Cached(text_answer(found)),
+        Answer::Fresh(ServerReply(Ok(found))) => ServerResponse::Fresh(text_answer(found)),
+        Answer::Cached(ServerReply(Err(error))) | Answer::Fresh(ServerReply(Err(error))) => {
+            ServerResponse::Refused(NoAnswerReason::Failed(error))
+        }
+        Answer::Failed => ServerResponse::Refused(NoAnswerReason::Died),
+    }
+}
+
 impl Servers {
     /// Принимает вопрос; просьба пользователя запускает и сервер, отложенный до неё.
     pub(super) fn accept_question(
@@ -126,20 +139,27 @@ impl Servers {
             }
         }
         let query = ask::query(&process.subscription, &text.snapshot, question.kind);
-        cx.answer_with_query(responder, query, move |answer| {
-            let text_answer = |found| TextAnswer { revision, found };
-            match answer {
-                Answer::Cached(ServerReply(Ok(found))) => {
-                    ServerResponse::Cached(text_answer(found))
-                }
-                Answer::Fresh(ServerReply(Ok(found))) => ServerResponse::Fresh(text_answer(found)),
-                Answer::Cached(ServerReply(Err(error)))
-                | Answer::Fresh(ServerReply(Err(error))) => {
-                    ServerResponse::Refused(NoAnswerReason::Failed(error))
-                }
-                Answer::Failed => ServerResponse::Refused(NoAnswerReason::Died),
-            }
-        });
+        cx.answer_with_query(responder, query, move |answer| response(revision, answer));
+    }
+
+    /// Спрашивает готовый сервер о символах проекта. Не ждёт: когда сервер станет готов, видно по
+    /// `ServerActivity`, и вопрос задают снова.
+    pub(super) fn ask_project_symbols(
+        &mut self,
+        question: ProjectSymbolsQuestion,
+        responder: Responder<Self>,
+        cx: &mut Cx<Self>,
+    ) {
+        let process = self.processes.get(&question.server);
+        let known_features = process.and_then(|process| process.known_features.as_ref());
+        let Some((process, known_features)) = process.zip(known_features) else {
+            return refuse(responder, NoAnswerReason::NotReady, cx);
+        };
+        if !known_features.features.project_symbols {
+            return refuse(responder, NoAnswerReason::Unable, cx);
+        }
+        let query = ask::project_symbols(&process.subscription, question.typed);
+        cx.answer_with_query(responder, query, |answer| response(0, answer));
     }
 
     /// Задаёт ждущие вопросы ещё раз; те, на которые сервер не готов ответить, ждут дальше.

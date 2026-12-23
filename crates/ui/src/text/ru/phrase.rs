@@ -368,6 +368,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{found} из {files} {}",
             plural(files, ["файла", "файлов", "файлов"])
         ),
+        Phrase::Symbols(count) => write!(
+            f,
+            "{count} {}",
+            plural(count, ["символ", "символа", "символов"])
+        ),
         Phrase::GitUser(name) => write!(f, "пользователь {name}"),
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),

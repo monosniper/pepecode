@@ -292,6 +292,7 @@ pub enum Phrase<'a> {
         found: usize,
         files: usize,
     },
+    Symbols(usize),
     GitUser(&'a dyn Display),
     BranchIs(&'a dyn Display),
     Locals(usize),
