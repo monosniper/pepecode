@@ -487,13 +487,17 @@ impl Updates {
     }
 
     /// Команда `pepe` ведёт на версию `linked`: новее запущенной - ждёт перезапуска, а если её
-    /// вернули на прежнюю, перезапускаться незачем.
+    /// вернули на прежнюю, перезапускаться незачем. Разговор о версии ещё новее идёт своим чередом.
     fn linked(&mut self, linked: Option<Version>, cx: &mut Cx<Self>) {
         let (Some(linked), Some(running)) = (linked, running_version(&cx.views())) else {
             return;
         };
         match self.stage() {
-            Stage::Downloading { description, .. } if description.version > linked => {}
+            Stage::Available(description)
+            | Stage::Downloading { description, .. }
+            | Stage::Installing(description)
+            | Stage::Failed(description, _)
+                if description.version > linked => {}
             Stage::Ready(version) if *version == linked => {}
             _ if linked > running => {
                 cx.cancel(DOWNLOAD);

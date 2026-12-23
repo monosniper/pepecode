@@ -17,6 +17,7 @@ use crate::{
         input::{Button, CursorIcon},
         place_of,
         view::{AreaId, Point, Stack},
+        work::Answer,
     },
     panes::view::ShownFiles,
     session::view::SAVE_INTERVAL,
@@ -514,6 +515,93 @@ fn version_newer_than_the_installed_one_is_offered() {
         h.advance_and_wake(CHECK_INTERVAL);
         h.settle();
         assert_eq!(h.update_status(), available(NEXT, &["Другое"], 1));
+    });
+}
+
+/// Другое окно поставило версию старее той, которую ставит это: установка идёт дальше, а её отказ
+/// называет причину.
+#[test]
+fn older_version_from_another_window_does_not_stop_the_update() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEXT, &["Другое"]));
+        h.start_updates();
+        h.link_from_outside(NEW);
+        assert_eq!(h.update_status(), available(NEXT, &["Другое"], 1));
+        h.click_label(&UPDATE_CARD, "Обновить");
+        h.exec
+            .send(UpdatesMsg::Linked(Answer::Fresh(Version::parse(NEW).ok())));
+        assert!(matches!(
+            h.update_status(),
+            UpdateStatusView::Downloading { .. }
+        ));
+        h.work_until_installing();
+        h.updates(|updates| updates.install_error = Some(UpdateError::NoSpace));
+        h.exec
+            .send(UpdatesMsg::Linked(Answer::Fresh(Version::parse(NEW).ok())));
+        h.settle();
+        let failed = UpdateStatusView::UpdateFailed("нет места на диске".into());
+        assert_eq!(h.update_status(), failed);
+        h.link_from_outside(NEXT);
+        assert_eq!(h.update_status(), ready(NEXT, RestartWarning::Nothing));
+    });
+}
+
+/// Проверка, которая нашла ту же версию, плашку не трогает: ни открытую меткой, ни убранную.
+#[test]
+fn same_version_found_again_leaves_the_card() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.press_cross();
+        h.send(UpdatesMsg::Check);
+        assert!(!h.is_card_open());
+        h.press_mark();
+        h.send(UpdatesMsg::Check);
+        assert!(h.is_card_open());
+    });
+}
+
+/// Нажатие на плашку клавиш у текста не отнимает, а кнопка под указателем видна по его значку.
+#[test]
+fn card_leaves_the_keys_to_the_text() {
+    in_both_orders(&[("a.txt", "x\n"), ("b.txt", "y\n")], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.open("a.txt", false);
+        let title = h.label(&UPDATE_CARD, "У вас 1.0.0-beta.1");
+        h.click_at(title, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
+        h.key("z");
+        h.settle();
+        assert_eq!(h.text("a.txt"), "zx\n");
+        h.click_label(&UPDATE_CARD, "Позже");
+        h.press_mark();
+        let button = h.label(&UPDATE_CARD, "Позже");
+        h.exec.move_pointer(button);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+    });
+}
+
+/// В невысоком окне выбор последней строки раздела прокручивает его до неё.
+#[test]
+fn about_section_scrolls_to_the_chosen_row() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.resize(700.0, 260.0);
+        h.open_about();
+        let is_visible = |h: &Harness, text: &str| {
+            let screen = place_of(&h.exec, &SCREEN).unwrap();
+            let rows = h.rows(&SCREEN);
+
+            (rows.iter().find(|(_, label)| label == text)).is_some_and(|(rect, _)| {
+                rect.y >= screen.y && rect.y + rect.height <= screen.y + screen.height
+            })
+        };
+        assert!(!is_visible(h, "Исходный код"));
+        h.key("End");
+        h.wait(1000);
+        assert!(is_visible(h, "Исходный код"));
     });
 }
 

@@ -401,6 +401,24 @@ fn full_disk_is_noticed_before_the_download() {
     home.assert_untouched();
 }
 
+/// Узел отдаёт больше обещанного и не кончает: загрузка обрывается сама.
+#[test]
+fn endless_answer_is_cut() {
+    let home = Home::new("update-endless");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let description = home.latest().unwrap();
+    let curl = home.dir.join("curl");
+    let body =
+        "while [ \"$1\" != -o ]; do shift; done\nhead -c 5000000 /dev/zero > \"$2\"\nsleep 60";
+    write_program(&curl, body);
+    let started = Instant::now();
+    let find_program = |_: &str| Some(curl.clone());
+    let result = (home.installation).download(&description, &find_program, &|_| {}, &|| true);
+    assert_eq!(result, Err(UpdateError::BadArchive));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    home.assert_untouched();
+}
+
 #[test]
 fn closed_folder_of_versions_is_reported() {
     if !platform::permissions_are_enforced() {

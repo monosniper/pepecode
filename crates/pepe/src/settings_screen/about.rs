@@ -211,6 +211,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn check_of_another_day_has_its_date() {
+        let time = pepe_lib::updates::local_time::LocalTime::parse("1 2026-12-21 14:02");
+        let line = |time, is_today| check_time(&CheckTime { time, is_today });
+        assert_eq!(line(time, true), Phrase::CheckedToday(14, 2).to_string());
+        assert_eq!(
+            line(time, false),
+            Phrase::CheckedOn((12, 21), (14, 2)).to_string()
+        );
+        assert_ne!(line(time, true), line(time, false));
+        assert_eq!(line(None, true), t(UiText::LatestVersion));
+    }
+
+    #[test]
     fn released_version_has_its_day_and_a_built_one_its_commit() {
         let line = |released, commit: Option<&str>, is_from_sources| {
             let version = AppVersion {

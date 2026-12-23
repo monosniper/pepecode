@@ -56,3 +56,12 @@
 @ session/storage.rs
 -    !is_markdown_page(path)
 +    true
+
+# updates.13 версия из другого окна прерывает установку следующей
+@ updates/mod.rs
+-            | Stage::Installing(description)
+
+# updates.14 паника работы называется порченым архивом
+@ updates/mod.rs
+-                self.installed(Err(UpdateError::Other(NOTICE.into())), cx);
++                self.installed(Ok(()), cx);
