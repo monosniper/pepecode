@@ -78,7 +78,7 @@ impl HeldCopy {
     pub fn create(
         directory: &Path,
         source: &Path,
-        fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+        fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
         Self::write(directory, source, &unique_suffix(), fill)
     }
@@ -88,18 +88,26 @@ impl HeldCopy {
         directory: &Path,
         source: &Path,
         suffix: &str,
-        fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+        fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
         let source = crate::platform::bytes(source.as_os_str());
         let hash = crate::infra::dirs::stable_hash(source);
         let path = directory.join(format!("{hash:016x}-{suffix}"));
-        crate::platform::ensure_private_dir(directory)?;
-        let locked_file = save::replace_private(&path, |writer| {
-            writer.write_all(&swap_bytes(source, b'\n', 0))?;
-            write!(writer, "\n{}\n", nanoseconds())?;
+        let write_file = || {
+            crate::platform::ensure_private_dir(directory)?;
 
-            fill(writer)
-        })?;
+            save::replace_private(&path, |writer| {
+                writer.write_all(&swap_bytes(source, b'\n', 0))?;
+                write!(writer, "\n{}\n", nanoseconds())?;
+
+                fill(writer)
+            })
+        };
+        // Опустевший каталог мог удалить другой редактор (`remove_copy`) сразу после создания.
+        let locked_file = match write_file() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => write_file()?,
+            result => result?,
+        };
 
         Ok(HeldCopy { path, locked_file })
     }
