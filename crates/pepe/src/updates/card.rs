@@ -179,7 +179,7 @@ pub(super) fn place(status: &UpdateStatusView, views: &ViewReader) -> Rect {
     })
 }
 
-/// Что под точкой `at` окна. Плашка не отнимает клавиш у текста.
+/// Что под точкой `at` окна.
 pub(super) fn hit_info(status: &UpdateStatusView, at: Point, views: &ViewReader) -> HitInfo {
     let spot = views.place(&UPDATE_CARD).and_then(|(_, place)| {
         let at = (at.x - place.rect.x, at.y - place.rect.y);
@@ -197,7 +197,6 @@ pub(super) fn hit_info(status: &UpdateStatusView, at: Point, views: &ViewReader)
     let hit_info = HitInfo {
         spot: spot.map_or(HitSpot::Unnamed, HitSpot::UpdateCard),
         cursor_icon,
-        keeps_focus: true,
         ..HitInfo::default()
     };
 

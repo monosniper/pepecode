@@ -48,20 +48,16 @@
 -        AreaKind::Card => CARD_LEVEL,
 +        AreaKind::Card => 10,
 
-# updates.11 нажатие по плашке отнимает клавиши у текста
-@ updates/card.rs
--        keeps_focus: true,
-
-# updates.12 страница со списком изменений попадает в сеанс
+# updates.11 страница со списком изменений попадает в сеанс
 @ session/storage.rs
 -    !is_markdown_page(path)
 +    true
 
-# updates.13 версия из другого окна прерывает установку следующей
+# updates.12 версия из другого окна прерывает установку следующей
 @ updates/mod.rs
 -            | Stage::Installing(description)
 
-# updates.14 паника работы называется порченым архивом
+# updates.13 упавшая установка выдаётся за удавшуюся
 @ updates/mod.rs
 -                self.installed(Err(UpdateError::Other(NOTICE.into())), cx);
 +                self.installed(Ok(()), cx);

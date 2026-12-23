@@ -4,7 +4,10 @@
 use std::{path::PathBuf, time::Duration};
 
 use pepe_core::local_revisions;
-use pepe_lib::updates::{UpdateError, Version};
+use pepe_lib::{
+    infra::panics::NOTICE,
+    updates::{UpdateError, Version},
+};
 
 use super::{
     claude_chats,
@@ -1018,6 +1021,15 @@ fn panicked_work_is_a_refusal() {
         h.make_state_panic(false, false);
         h.start_updates();
         assert!(h.is_card_open());
+
+        let failed = UpdateStatusView::UpdateFailed(NOTICE.into());
+        h.click_label(&UPDATE_CARD, "Обновить");
+        h.exec.send(UpdatesMsg::Downloaded(Answer::Failed));
+        assert_eq!(h.update_status(), failed);
+        h.click_label(&UPDATE_CARD, "Повторить");
+        h.work_until_installing();
+        h.exec.send(UpdatesMsg::Installed(Answer::Failed));
+        assert_eq!(h.update_status(), failed);
     });
 }
 
