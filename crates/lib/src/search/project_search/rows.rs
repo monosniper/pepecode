@@ -189,6 +189,7 @@ mod tests {
             name: "a".into(),
             line: 0,
             column: 0,
+            length: 4,
             text: "let x = run(1);".into(),
             found: (8, 12),
             colors: vec![(0, 3, HighlightKind(1)), (12, 13, HighlightKind(2))],

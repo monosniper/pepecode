@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use pepe_core::TextPosition;
+use pepe_lib::search::project_search::CONTEXT_CHARS;
 use pepe_ui::{
     draw::{
         Item,
@@ -804,6 +805,18 @@ fn peek_is_the_text_itself() {
             ("c.txt".into(), "!*c.txt a.txt|".into())
         );
         assert!(h.dirty("a.txt"), "правленый остаётся вкладкой");
+    });
+}
+
+/// В списке длинное найденное обрезано, а в предпросмотре выделено целиком.
+#[test]
+fn long_match_is_selected_whole_in_the_preview() {
+    let long_match = "a".repeat(3 * CONTEXT_CHARS);
+    in_both_orders(&[("a.txt", &long_match), ("c.txt", "shown\n")], |h| {
+        h.open("c.txt", false);
+        h.grep(&long_match);
+        h.work();
+        assert_eq!(selection_range(h, "a.txt"), ((0, 0), (0, long_match.len())));
     });
 }
 

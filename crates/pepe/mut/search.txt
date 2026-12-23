@@ -316,3 +316,18 @@
 @ ../../lib/src/search/project_search/scan.rs
 -    if is_over() {
 +    if is_over() && false {
+
+# search.14.63 хвостовые пробелы найденной строки срезаны
+@ ../../lib/src/search/project_search/scan.rs
+-    let text = source.trim_start();
++    let text = source.trim();
+
+# search.14.64 длинное найденное показано в списке целиком
+@ ../../lib/src/search/project_search/scan.rs
+-        .min(CONTEXT_CHARS);
++        .min(usize::MAX);
+
+# search.14.65 в предпросмотре выделена только показанная часть найденного
+@ search/grep.rs
+-            let end = line.column + line.length;
++            let end = line.column + line.found.1 - line.found.0;

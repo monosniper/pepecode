@@ -374,7 +374,7 @@ impl Search {
     fn show_preview(&mut self, cx: &mut Cx<Self>) {
         let selected = self.grep().and_then(|(_, grep)| {
             let line = grep.lines.get(grep.list.selected())?;
-            let end = line.column + line.found.1 - line.found.0;
+            let end = line.column + line.length;
 
             Some((line.path.clone(), (line.line, line.column), end))
         });

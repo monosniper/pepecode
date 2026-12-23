@@ -219,8 +219,8 @@ pub(super) fn read_while_fresh(
 const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Найденная строка: текст `source` без отступа и место найденного в нём. От длинной строки
-/// остаётся по `CONTEXT_CHARS` символов с каждой стороны найденного, а на обрезанном краю ставится
-/// многоточие. Часть найденного, попавшая в отступ, не показывается.
+/// остаётся не больше `CONTEXT_CHARS` символов найденного и по столько же с каждой его стороны, а на
+/// обрезанном краю ставится многоточие. Часть найденного, попавшая в отступ, не показывается.
 pub fn found_line(
     path: PathBuf,
     name: String,
@@ -233,9 +233,11 @@ pub fn found_line(
         .chars()
         .take_while(|sign| sign.is_whitespace())
         .count();
-    let text = source.trim();
+    let text = source.trim_start();
     let start = column.saturating_sub(indent);
-    let shown_length = length.saturating_sub(indent.saturating_sub(column));
+    let shown_length = length
+        .saturating_sub(indent.saturating_sub(column))
+        .min(CONTEXT_CHARS);
     let window_start = start.saturating_sub(CONTEXT_CHARS);
     let window_end = start + shown_length + CONTEXT_CHARS;
     let mut window: String = text
@@ -259,6 +261,7 @@ pub fn found_line(
         name,
         line,
         column,
+        length,
         text,
         found: (start, start + shown_length),
         colors: Vec::new(),
@@ -358,6 +361,23 @@ mod tests {
             .found
         };
         assert_eq!([shown(2, 5), shown(0, 2)], [(0, 3), (0, 0)]);
+    }
+
+    #[test]
+    fn found_trailing_spaces_stay_in_the_text() {
+        let line = found_line(PathBuf::from("a"), "a".into(), 0, "abc   ", 3, 3);
+        assert_eq!((line.text.as_str(), line.found), ("abc   ", (3, 6)));
+        assert!(line.found.1 <= line.text.chars().count());
+    }
+
+    #[test]
+    fn long_match_is_cut_but_keeps_its_length() {
+        let source = "a".repeat(3 * CONTEXT_CHARS);
+        let line = found_line(PathBuf::from("a"), "a".into(), 0, &source, 0, source.len());
+        assert_eq!(line.text.chars().count(), 2 * CONTEXT_CHARS + 1);
+        assert!(line.text.ends_with('…'));
+        assert_eq!(line.found, (0, CONTEXT_CHARS));
+        assert_eq!(line.length, 3 * CONTEXT_CHARS);
     }
 
     #[test]
