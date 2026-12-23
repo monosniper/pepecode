@@ -30,11 +30,16 @@ fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2
     let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
     let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name)?;
     let extra = rules.extra_highlights;
+    // Языку без своих правил хватает правил грамматики.
+    let highlights = match rules.highlights {
+        "" => &grammar_highlights,
+        highlights => highlights,
+    };
 
     Ok((
         grammar,
         [
-            format!("{}\n{extra}", rules.highlights),
+            format!("{highlights}\n{extra}"),
             format!("{grammar_highlights}\n{extra}"),
         ],
     ))
