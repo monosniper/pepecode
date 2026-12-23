@@ -234,7 +234,7 @@
 
 # editing.11.44 .editorconfig, изменённый снаружи, не читается заново
 @ texts/mod.rs
--                if *all || paths.iter().any(is_editorconfig) =>
+-                if *all || paths.iter().any(|path| is_editorconfig(path)) =>
 +                if *all && paths.is_empty() =>
 
 # editing.11.45 переехавший файл остаётся с отступом прежнего каталога

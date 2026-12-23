@@ -86,7 +86,7 @@ impl ViewType for WrapSetting {
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndentationSettingView {
     pub(super) common: IndentationLayer,
-    pub(super) by_module: [IndentationLayer; Language::MODULES.len()],
+    pub(super) by_module: Arc<[IndentationLayer]>,
 }
 
 impl IndentationSettingView {

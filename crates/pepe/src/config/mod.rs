@@ -188,7 +188,7 @@ impl ComputeView<IndentationSetting> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> IndentationSettingView {
         IndentationSettingView {
             common: self.settings.indentation,
-            by_module: self.settings.language_indentation,
+            by_module: self.settings.language_indentation.into(),
         }
     }
 }

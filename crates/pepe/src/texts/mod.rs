@@ -142,7 +142,7 @@ views_from_state! { Texts {
     hovered: HoveredCharState[id: ()] => { HoveredChar(id) }
 } }
 
-fn is_editorconfig(path: &PathBuf) -> bool {
+fn is_editorconfig(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name == editorconfig::FILE_NAME)
 }
@@ -284,7 +284,7 @@ impl Component for Texts {
                 failure: None,
             }) if is_editorconfig(path) => self.read_editorconfig(cx),
             Event::Disk(DiskEvent::Changed { paths, all, .. })
-                if *all || paths.iter().any(is_editorconfig) =>
+                if *all || paths.iter().any(|path| is_editorconfig(path)) =>
             {
                 self.read_editorconfig(cx);
             }
