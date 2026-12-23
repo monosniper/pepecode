@@ -181,3 +181,13 @@
 @ ../../lib/src/diag/checks.rs
 -    let mut is_scope_known = false;
 +    let mut is_scope_known = true;
+
+# diag.90.02 версия из HEAD сравнивается без перевода в UTF-8
+@ ../../lib/src/diag/checks.rs
+-        .map_or(head_bytes, |(head_text, _)| head_text.into_bytes());
++        .map_or(head_bytes.clone(), |_| head_bytes);
+
+# diag.90.03 кодировка открытого файла не доходит до сравнения с HEAD
+@ ../../lib/src/diag/checks.rs
+-                texts.insert(target.path.clone(), (text, Some(snapshot.encoding())));
++                texts.insert(target.path.clone(), (text, None));

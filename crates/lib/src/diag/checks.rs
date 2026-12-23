@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use pepe_core::Snapshot;
+use pepe_core::{FileEncoding, Snapshot};
 
 use super::{COPY_PREFIX, CheckProblem, CheckResults, CheckRun, Problem};
 use crate::{
@@ -195,7 +195,8 @@ fn inspect(
 ) -> CheckResults {
     let has_check = |path: &Path| checks.iter().any(|check| applies_to(check, path));
     let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
-    let mut texts: HashMap<PathBuf, String> = HashMap::new();
+    // Кодировка известна у открытых текстов, у прочитанных с диска она определяется по байтам.
+    let mut texts: HashMap<PathBuf, (String, Option<FileEncoding>)> = HashMap::new();
     let mut files = Vec::new();
     // Тексты, копию которых не удалось записать: их файлы не проверены.
     let mut not_copied: Vec<(PathBuf, String)> = Vec::new();
@@ -227,7 +228,7 @@ fn inspect(
                     continue;
                 }
                 copies.insert(copy.clone(), target.path.clone());
-                texts.insert(target.path.clone(), text);
+                texts.insert(target.path.clone(), (text, Some(snapshot.encoding())));
                 copy
             }
             None => target.path.clone(),
@@ -277,14 +278,16 @@ fn inspect(
                 if !checked.contains(&file) {
                     continue;
                 }
-                let text = texts
-                    .entry(file.clone())
-                    .or_insert_with(|| crate::infra::util::read_text(&file).unwrap_or_default());
+                let (text, encoding) = texts.entry(file.clone()).or_insert_with(|| {
+                    let text = crate::infra::util::read_text(&file).unwrap_or_default();
+
+                    (text, None)
+                });
                 if lines_only {
                     let tag = format!("{generation}-{}", lines_by_file.len());
                     let lines = lines_by_file
                         .entry(file.clone())
-                        .or_insert_with(|| changed_lines(root, &file, text, &tag));
+                        .or_insert_with(|| changed_lines(root, &file, (text, *encoding), &tag));
                     if lines.as_ref().is_some_and(|lines| !lines.contains(&line)) {
                         continue;
                     }
@@ -342,19 +345,27 @@ fn write_copy(copy: &Path, original: &Path, text: &str) -> io::Result<()> {
 
 /// Номера строк (от нуля) текста `text`, которые изменены или добавлены с версии файла `file` в
 /// `HEAD`. `None` - файла нет в `HEAD` или нет git, и новым считается весь файл. У файла из
-/// `.gitignore` изменённых строк нет. `tag` входит в имя временного каталога.
-fn changed_lines(root: &Path, file: &Path, text: &str, tag: &str) -> Option<HashSet<usize>> {
+/// `.gitignore` изменённых строк нет. Версия из `HEAD` читается в кодировке текста `encoding`, а без
+/// неё - в определённой по байтам. `tag` входит в имя временного каталога.
+fn changed_lines(
+    root: &Path,
+    file: &Path,
+    (text, encoding): (&str, Option<FileEncoding>),
+    tag: &str,
+) -> Option<HashSet<usize>> {
     let relative = file.strip_prefix(root).ok()?;
     let relative = relative.to_string_lossy();
     // `./` - путь от каталога проекта, а не от корня репозитория.
     let show_arguments = ["show", &format!("HEAD:./{relative}")];
-    let Ok(head_text) = git::output(root, &show_arguments, LOCAL_TIMEOUT) else {
+    let Ok(head_bytes) = git::output(root, &show_arguments, LOCAL_TIMEOUT) else {
         let ignore_arguments = ["check-ignore", "-q", "--", &relative];
         let is_ignored =
             git::launch(root, &ignore_arguments, LOCAL_TIMEOUT).is_ok_and(|result| result.success);
 
         return is_ignored.then(HashSet::new);
     };
+    let head_text = pepe_core::decode(&head_bytes, encoding)
+        .map_or(head_bytes, |(head_text, _)| head_text.into_bytes());
     let dir = std::env::temp_dir().join(format!("pepe-diff-{}-{tag}", std::process::id()));
     // Временный каталог системы общий, поэтому каталог с таким именем, созданный кем-то другим, не
     // используется, а свой недоступен другим пользователям.
@@ -605,16 +616,70 @@ mod tests {
         assert!(log.contains(COPY_PREFIX), "{log}");
     }
 
-    /// Каталог для сравнения с `HEAD` заранее создан другим пользователем, и внутри лежат ссылки.
-    #[test]
-    fn prepared_directory_does_not_redirect_the_compared_text() {
-        let (root, target) = edited_file("check-planted", "<?php\n");
-        let run = |arguments: &[&str]| git::run(&root, arguments, LOCAL_TIMEOUT).unwrap();
+    /// Делает каталог `root` репозиторием, где закоммичены все его файлы.
+    fn commit_all(root: &Path) {
+        let run = |arguments: &[&str]| git::run(root, arguments, LOCAL_TIMEOUT).unwrap();
         run(&["init", "-q"]);
         run(&["add", "-A"]);
         let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
         run(&[&identity[..], &["commit", "-q", "-m", "a"]].concat());
-        let changed = |tag| changed_lines(&root, &target.path, "<?php\n1\n", tag);
+    }
+
+    /// Байты текста `text` в кодировке `encoding`.
+    fn encoded(text: &str, encoding: FileEncoding) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        encoding.write([text].into_iter(), &mut bytes).unwrap();
+
+        bytes
+    }
+
+    #[test]
+    fn committed_text_is_compared_in_the_encoding_of_the_file() {
+        let root = crate::infra::util::TempDir::new("check-cp1251");
+        let file = root.join("a.php");
+        let cp1251 = FileEncoding::named("windows-1251").unwrap();
+        let text = "<?php\n// Съешь ещё этих булок\n$x = 1;\n// да выпей же чаю\n";
+        fs::write(&file, encoded(text, cp1251)).unwrap();
+        commit_all(&root);
+        let edited_text = text.replace("чаю", "кофе");
+        for encoding in [Some(cp1251), None] {
+            let changed = |text| changed_lines(&root, &file, (text, encoding), "cp1251");
+            assert_eq!(changed(text), Some(HashSet::new()));
+            assert_eq!(changed(&edited_text), Some(HashSet::from([3])));
+        }
+    }
+
+    /// Кодировка короткого текста по байтам не угадывается, но у открытого файла она известна.
+    #[test]
+    fn remarks_to_an_open_file_are_filtered_in_its_encoding() {
+        let root = crate::infra::util::TempDir::new("check-koi8");
+        let file = root.join("a.php");
+        let encoding = FileEncoding::named("KOI8-R").unwrap();
+        let bytes = encoded("// Ж\n// ё\n", encoding);
+        assert_ne!(pepe_core::decode(&bytes, None).unwrap().1, encoding);
+        fs::write(&file, &bytes).unwrap();
+        commit_all(&root);
+        let buffer = pepe_core::Buffer::open_in(&file, Some(encoding)).unwrap();
+        let mut editor = pepe_core::Editor::new(buffer);
+        editor.apply(pepe_core::Command::Type("x".into()));
+        let target = CheckTarget {
+            path: file,
+            text: Some(editor.take_snapshot()),
+        };
+        let checks = [php_check("grep -Hn /")];
+        let results = inspect(&root, &checks, vec![target], (true, 1));
+        let lines: Vec<usize> = (results.found[0].1.iter())
+            .map(|found| found.problem.start.line)
+            .collect();
+        assert_eq!(lines, [0]);
+    }
+
+    /// Каталог для сравнения с `HEAD` заранее создан другим пользователем, и внутри лежат ссылки.
+    #[test]
+    fn prepared_directory_does_not_redirect_the_compared_text() {
+        let (root, target) = edited_file("check-planted", "<?php\n");
+        commit_all(&root);
+        let changed = |tag| changed_lines(&root, &target.path, ("<?php\n1\n", None), tag);
         assert_eq!(changed("free"), Some(HashSet::from([1])));
         let planted_name = format!("pepe-diff-{}-planted", std::process::id());
         let planted_dir = crate::infra::util::TempDir::at(std::env::temp_dir().join(planted_name));
