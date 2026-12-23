@@ -150,13 +150,13 @@ pub(super) fn grammars() -> Vec<Measure> {
         });
         let text = window.headless.exec.read::<Text>(&path);
         let language = text.and_then(|text| text.language);
-        let Some(grammar) = language.and_then(Language::grammar).map(|it| it.name) else {
+        let Some(grammar) = language.and_then(|language| language.grammar()) else {
             continue;
         };
-        if !seen_grammars.insert(grammar) {
+        if !seen_grammars.insert(grammar.name) {
             continue;
         }
-        let name = format!("грамматика {grammar}: загрузка и первая подсветка");
+        let name = format!("грамматика {}: загрузка и первая подсветка", grammar.name);
         out.push(Measure::of(name, vec![elapsed], GRAMMAR, Percentile::P50));
     }
 
