@@ -59,7 +59,7 @@ fn right_press_over_the_text_top_opens_its_menu() {
     let (state, _) = played("правая-кнопка-над-верхом-текста");
     assert_eq!(state["курсоры a.ts"], "0:0", "курсор не сдвинут");
     assert!(
-        state["меню"].starts_with("\"Git Blame\" из 8 строк"),
+        state["меню"].starts_with("\"Git Blame\" из 9 строк"),
         "{}",
         state["меню"]
     );
