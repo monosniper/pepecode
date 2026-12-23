@@ -441,6 +441,31 @@ fn single_signature_leaves_the_arrows_to_the_text() {
 }
 
 /// Ответ о прежнем тексте не показывается: подсказки остаются там, куда их сдвинули правки.
+/// Набор через метод ввода у подсказки: неподтверждённый текст стоит между ней и символом.
+#[test]
+fn composed_text_stands_after_the_inlay() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "17 байт".into())]);
+        let place = |h: &Harness, text: &str| {
+            let rows = h.rows(&h.text_area("a.rs"));
+            let (rect, _) = rows.into_iter().find(|(_, shown)| shown == text).unwrap();
+
+            (rect.x, rect.x + rect.width)
+        };
+        let old_inlay = place(h, "17 байт");
+        h.key("Ctrl+Home");
+        h.compose("ni", 2);
+        let (inlay, preedit) = (place(h, "17 байт"), place(h, "ni"));
+        assert_eq!(inlay, old_inlay, "подсказка не сдвинулась");
+        assert!(preedit.0 >= inlay.1);
+        let caret = h.exec.text_caret().unwrap();
+        assert!((caret.x - preedit.1).abs() < 1.0, "{caret:?} {preedit:?}");
+    });
+}
+
 #[test]
 fn inlays_of_the_former_text_are_not_shown() {
     in_both_orders(FILES, |h| {

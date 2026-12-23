@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pepe_core::{Editor, TextPosition};
+use pepe_core::{Editor, Inlay, TextPosition};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
     code::{
@@ -291,11 +291,28 @@ impl<'a> RowLayout<'a> {
         let inlays = inlays_between(self.editor, row.line, row.from, row.to);
 
         inlays.iter().find_map(|inlay| {
-            let width = inlay.cells() as f32 * self.grid.cell;
-            let left = row.laid.gap_left(inlay.at.column - row.from, width);
+            let (left, width) = self.inlay_place(row, inlay);
 
             (left..left + width).contains(&x).then_some(inlay.at.column)
         })
+    }
+
+    /// Левый край места подсказки `inlay` от начала разложенной части ряда и его ширина.
+    pub(super) fn inlay_place(&self, row: &Row, inlay: &Inlay) -> (f32, f32) {
+        let (column, width) = (
+            inlay.at.column - row.from,
+            inlay.cells() as f32 * self.grid.cell,
+        );
+        // Неподтверждённый текст IME стоит у самого курсора, между ним и подсказкой.
+        let preedit = (self.preedit.as_ref())
+            .filter(|_| self.editor.caret_position() == inlay.at)
+            .map_or(0.0, |line| line.width());
+        let left = row.laid.gap_left(column, width + preedit);
+
+        match row.laid.is_right_to_left_at(column) {
+            true => (left + preedit, width),
+            false => (left, width),
+        }
     }
 
     /// Ближайшая к точке граница между символами. На подсказке в коде это граница после неё. Если

@@ -466,9 +466,8 @@ impl TextPainter<'_> {
         let (style, grid) = (self.layout.style, self.layout.grid);
         let (scale, ui) = (style.scale, style.scale.ui);
         let line = self.layout.fonts.lay(Face::Inlay, &inlay.label, scale);
-        let available_width = inlay.cells() as f32 * grid.cell;
-        let gap_left = (row.laid).gap_left(inlay.at.column - row.from, available_width);
-        let right = self.layout.text_left(row) + gap_left + available_width;
+        let (place_left, available_width) = self.layout.inlay_place(row, inlay);
+        let right = self.layout.text_left(row) + place_left + available_width;
         let padding = INLAY_PAD * ui;
         let width = (available_width - 2.0 * (INLAY_MARGIN * ui)).max(line.width() + 2.0 * padding);
         let width = width.min(available_width);

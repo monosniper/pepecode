@@ -161,7 +161,7 @@ impl Line {
     }
 
     /// Читают ли справа налево символ `column`, а за последним - всю строку.
-    fn is_right_to_left_at(&self, column: usize) -> bool {
+    pub fn is_right_to_left_at(&self, column: usize) -> bool {
         let Some(order) = &self.laid.visual_order else {
             return false;
         };
