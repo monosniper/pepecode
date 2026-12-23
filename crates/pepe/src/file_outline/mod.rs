@@ -219,6 +219,7 @@ impl Component for FileOutline {
         ViewTypeId::FileSymbols,
         ViewTypeId::Caret,
         ViewTypeId::Stack,
+        ViewTypeId::Place,
     ];
     type Msg = FileOutlineMsg;
     type Event = crate::exec::Never;
@@ -262,6 +263,7 @@ impl Component for FileOutline {
                 self.update_panel(cx);
             }
             ViewId::FileSymbols(_) => self.update_panel(cx),
+            ViewId::Place(place) if place.area == OUTLINE_PANEL => self.show_selected(cx),
             ViewId::Caret(_) | ViewId::Stack(()) => self.follow_caret(cx),
             _ => {}
         }

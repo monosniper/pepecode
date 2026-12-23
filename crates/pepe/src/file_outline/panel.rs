@@ -268,6 +268,14 @@ impl FileOutline {
         }
     }
 
+    /// Место панели сменилось: строка, показанная при прежней высоте, показывается заново.
+    pub(super) fn show_selected(&mut self, cx: &mut Cx<Self>) {
+        let selected = self.panel.get(&()).map(|panel| panel.list.selected());
+        if let Some(row) = selected {
+            self.select_row(row, cx);
+        }
+    }
+
     /// Esc возвращает фокус тексту, а панель остаётся. Сегмент "Файлы" в шапке панели её убирает;
     /// строка поиска файла, которая закрывает другие списки панели, структуре не мешает.
     fn cancel(&mut self, spot: HitSpot, cx: &mut Cx<Self>) {

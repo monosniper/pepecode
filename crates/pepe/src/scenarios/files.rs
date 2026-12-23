@@ -1520,7 +1520,7 @@ fn list_of_another_owner_takes_the_place_of_the_tree() {
         assert_eq!(h.focus(), list_area);
         assert!(h.visible(&list_area) && !h.visible(&TREE));
         let panel_texts: Vec<String> = h.rows(&PANEL).into_iter().map(|(_, text)| text).collect();
-        assert_eq!(panel_texts[..2], ["Файлы", "Список"]);
+        assert_eq!(panel_texts[..3], ["Файлы", "Структура", "Список"]);
         // Alt+1 прячет панель вместе со списком и так же возвращает.
         h.key("Alt+1");
         assert_eq!(h.focus(), h.text_area("a.txt"));

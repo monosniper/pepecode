@@ -86,6 +86,9 @@
 текст "Абзац 3: alpha beta gamma " Onest 400	00ece9e5
 текст "delta epsilon zeta eta theta " Onest 400	00ece9e5
 прямоугольник	000e0c09
+прямоугольник	00312f2c
+текст "Файлы" Onest 560	00ece9e5
+текст "Структура" Onest 560	00b8b5b1
 значок Plus	00b8b5b1
 значок ChevronLeft	00b8b5b1
 прямоугольник	000e0c09

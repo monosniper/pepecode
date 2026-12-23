@@ -23,8 +23,8 @@ Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжир
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+O | статус: структуры у этого файла нет
+Ctrl+Alt+Shift+O | статус: структуры у этого файла нет
 Ctrl+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Alt+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true

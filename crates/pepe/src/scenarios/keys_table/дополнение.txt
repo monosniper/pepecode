@@ -37,8 +37,8 @@ Ctrl+Shift+N | индекс файлов:; меню:; работа: Searching; �
 Ctrl+Alt+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | меню:; работа: Choosing; фоновая работа:
 Ctrl+Alt+O | меню:; работа: Choosing; фоновая работа:
-Ctrl+Shift+O | меню:; работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+O | меню:; работа: Choosing; фоновая работа:
+Ctrl+Shift+O | меню:; строка: Символ в файле "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+O | меню:; строка: Символ в файле "" [false, false, false] замена в фокусе false
 Ctrl+P | меню:
 Ctrl+Alt+P | меню:
 Ctrl+Shift+P | меню:
@@ -99,12 +99,12 @@ Alt+Shift+1 | дерево: клавиши true, строк 1, выбрана No
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
 2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo2o bar foo\n    baz(foo, 2);\n"
 Ctrl+2 | меню:
-Alt+2 | меню:
-Ctrl+Alt+2 | меню:
+Alt+2 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
+Ctrl+Alt+2 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
 Shift+2 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo@o bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+2 | меню:
-Alt+Shift+2 | меню:
-Ctrl+Alt+Shift+2 | меню:
+Alt+Shift+2 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
+Ctrl+Alt+Shift+2 | дерево: клавиши true, строк 1, выбрана None, отмечено 0; меню:
 3 | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo3o bar foo\n    baz(foo, 2);\n"
 Ctrl+3 | меню:
 Alt+3 | меню:

@@ -29,8 +29,8 @@ Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжир
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+O | статус: структуры у этого файла нет
+Ctrl+Alt+Shift+O | статус: структуры у этого файла нет
 Ctrl+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Alt+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
@@ -61,7 +61,11 @@ Shift+1 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 2 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo 2bar foo\n    baz(foo, 2);\n"
+Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Shift+2 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo @bar foo\n    baz(foo, 2);\n"
+Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 3 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo 3bar foo\n    baz(foo, 2);\n"
 Shift+3 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo #bar foo\n    baz(foo, 2);\n"
 4 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo 4bar foo\n    baz(foo, 2);\n"

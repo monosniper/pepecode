@@ -480,7 +480,7 @@ fn project_menu_opens_the_search() {
         h.open("a.rs", false);
         h.menu_button();
         h.settle();
-        h.key("End");
+        h.key("Down");
         let menu = h.see::<OpenMenu>(&()).unwrap();
         assert_eq!(menu.items[menu.selected].text, KeyAction::FindSymbol.name());
         h.key("Enter");

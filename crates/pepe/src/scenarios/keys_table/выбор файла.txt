@@ -14,8 +14,8 @@ Ctrl+Shift+N | строка:
 Ctrl+Alt+Shift+N | строка:
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
-Ctrl+Shift+O | работа: Choosing; фоновая работа:
-Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+O | статус: структуры у этого файла нет
+Ctrl+Alt+Shift+O | статус: структуры у этого файла нет
 Ctrl+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Alt+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
 Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
@@ -43,7 +43,11 @@ Shift+1 | ранжирование:; строка: Файл "!" [false, false, f
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 2 | ранжирование:; строка: Файл "2" [false, false, false] замена в фокусе false
+Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Shift+2 | ранжирование:; строка: Файл "@" [false, false, false] замена в фокусе false
+Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 3 | ранжирование:; строка: Файл "3" [false, false, false] замена в фокусе false
 Shift+3 | ранжирование:; строка: Файл "#" [false, false, false] замена в фокусе false
 4 | ранжирование:; строка: Файл "4" [false, false, false] замена в фокусе false

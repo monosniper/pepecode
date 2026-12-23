@@ -39,6 +39,8 @@ use view::{ParsedTree, ParsedTreeView};
 #[derive(Default)]
 pub struct Highlighting {
     parsed_texts: TrackedMap<ParsedText>,
+    /// Деревья разобранных текстов для других компонентов.
+    trees: TrackedMap<ParsedTreeView>,
     requests: BTreeMap<PathBuf, ParseRequest>,
     /// Сколько раз устанавливали грамматики: разбор с прежними не годится.
     grammar_generation: u64,
@@ -64,8 +66,8 @@ struct ParseRequest {
 views_from_state! { Highlighting {
     parsed_texts: ParsedText[path: PathBuf] => {
         Decorations((ComponentId::Highlighting, path)),
-        ParsedTree(path),
     }
+    trees: ParsedTreeView[path: PathBuf] => { ParsedTree(path) }
 } }
 
 impl ComputeView<Decorations> for ParsedText {
@@ -74,22 +76,13 @@ impl ComputeView<Decorations> for ParsedText {
     }
 }
 
-impl ComputeView<ParsedTree> for ParsedText {
+impl ComputeView<ParsedTree> for ParsedTreeView {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> ParsedTreeView {
-        ParsedTreeView(self.syntax_tree.clone())
+        self.clone()
     }
 }
 
 impl ParsedText {
-    /// Текст, который разобрать не удалось.
-    fn failed(revision: u64) -> Self {
-        ParsedText {
-            revision,
-            decorations: TextDecorations::default(),
-            syntax_tree: None,
-        }
-    }
-
     fn new(revision: u64, result: ParseResult) -> Self {
         ParsedText {
             revision,
@@ -208,6 +201,7 @@ impl Highlighting {
             cx.cancel(request_slot(path));
         }
         self.parsed_texts.remove(path, cx);
+        self.trees.remove(path, cx);
     }
 
     /// Отдаёт на разбор нынешний текст; он будет разобран раньше запрошенных прежде.
@@ -296,6 +290,8 @@ impl Highlighting {
                 if let Some((changes, text)) = changes.zip(cx.read::<Text>(&path)) {
                     let mut parsed_text = ParsedText::new(revision, result);
                     parsed_text.shift(&changes, text.revision());
+                    let tree = ParsedTreeView(parsed_text.syntax_tree.clone());
+                    self.trees.insert(path.clone(), tree, cx);
                     self.parsed_texts.insert(path, parsed_text, cx);
                 }
             }
@@ -303,9 +299,8 @@ impl Highlighting {
                 if self.reported_failures.insert(request.language) {
                     cx.emit(HighlightingEvent::Failed(error));
                 }
-                if self.parsed_texts.get(&path).is_none() {
-                    self.parsed_texts
-                        .insert(path, ParsedText::failed(revision), cx);
+                if self.trees.get(&path).is_none() {
+                    self.trees.insert(path, ParsedTreeView(None), cx);
                 }
             }
         }
@@ -318,6 +313,7 @@ impl Highlighting {
         for path in std::mem::take(&mut self.requests).into_keys() {
             cx.cancel(request_slot(&path));
             // Деревья прежней грамматики новой не годятся.
+            self.trees.remove(&path, cx);
             if let Some(parsed_text) = self.parsed_texts.get_mut(&path, cx) {
                 parsed_text.syntax_tree = None;
             }
@@ -415,6 +411,7 @@ impl Component for Highlighting {
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Highlighting {
             parsed_texts: std::mem::take(&mut self.parsed_texts),
+            trees: std::mem::take(&mut self.trees),
             grammar_generation: self.grammar_generation,
             ..Highlighting::default()
         };
