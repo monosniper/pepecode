@@ -100,13 +100,17 @@ def glibc(limit, *files):
 
 
 def licenses(directory):
-    """Лицензии редактора, его шрифтов, правил и значков - по файлу, а крейтов - одним списком."""
+    """Лицензии редактора, его шрифтов, правил и значков - по файлу, а крейтов, в том числе грамматик, -
+    одним списком."""
+    # Разбор описаний языков нужен только здесь.
+    sys.dont_write_bytecode = True
+    import grammars
     directory = pathlib.Path(directory)
     directory.mkdir(parents=True)
     own = {
         "LICENSE-MIT": "LICENSE-MIT",
         "LICENSE-APACHE": "LICENSE-APACHE",
-        "crates/lib/queries/LICENSE": "highlight-queries.txt",
+        "languages/LICENSE": "highlight-queries.txt",
         "crates/ui/assets/icons/LICENSES.md": "icons.md",
     }
     for path in sorted((ROOT / "crates/ui/assets").glob("*")):
@@ -117,8 +121,10 @@ def licenses(directory):
     metadata = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked"],
         cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+    # Грамматик среди зависимостей нет: их крейты называют описания языков.
+    packages = [*metadata["packages"], *grammars.find_packages(grammars.read_grammars()).values()]
     with open(directory / "crates.txt", "w") as out:
-        for package in sorted(metadata["packages"], key=lambda package: (package["name"], package["version"])):
+        for package in sorted(packages, key=lambda package: (package["name"], package["version"])):
             if package["source"] is None:
                 continue
             out.write(f"=== {package['name']} {package['version']}: {package['license'] or 'см. текст'}\n")

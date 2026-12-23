@@ -1,0 +1,13 @@
+name = "INI"
+order = 18
+extensions = ["ini", "cfg", "conf", "properties", "env"]
+files = [".env", ".editorconfig", ".gitconfig", ".env.*"]
+# В файлах `.env` и `.properties` комментарий начинается только с `#`, а не с `;`.
+line_comment = "#"
+indent = 4
+
+[grammar]
+crate = "tree-sitter-ini"
+version = "1.4.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

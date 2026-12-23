@@ -1,11 +1,12 @@
-//! Сценарии отступа файла: слои `.editorconfig`, настроек и угаданного по тексту, Enter, Tab, ширина
-//! таба на экране и отступ в строке статуса.
+//! Сценарии отступа файла: слои `.editorconfig`, настроек и угаданного по тексту, Enter, Tab,
+//! Shift+Tab, ширина таба на экране и отступ в строке статуса.
 
 use pepe_core::{Command, IndentStyle};
 
 use super::{
     harness::{Harness, in_both_orders},
     probes::ObserverProbeMsg,
+    texts::{carets_text, delete_on_disk},
 };
 use crate::{
     config::msg::ConfigMsg,
@@ -86,6 +87,94 @@ fn enter_and_tab_step_as_the_file_is_already_indented() {
             assert!(shows(h, label), "{name}: {:?}", status(h));
             assert_eq!(typed_indent(h, name), unit.repeat(2), "{name}");
         }
+    });
+}
+
+#[test]
+fn shift_tab_takes_one_step_of_the_file_from_the_caret_line() {
+    in_both_orders(FILES, |h| {
+        for (name, left) in [
+            ("tabs.rs", "b();"),
+            ("two.rs", "b();"),
+            ("four.rs", "b();"),
+            ("mixed.rs", "b();"),
+        ] {
+            h.open(name, false);
+            let old_text = h.text(name);
+            h.key("Shift+Tab");
+            assert!(!h.dirty(name), "{name}: у строки нет отступа");
+            h.key("Down");
+            h.key("End");
+            let column = old_text.lines().nth(1).unwrap().len();
+            h.key("Shift+Tab");
+            let expected = old_text.replacen(old_text.lines().nth(1).unwrap(), left, 1);
+            assert_eq!(h.text(name), expected, "{name}");
+            assert_eq!(carets_text(h, name), format!("1:{}", left.len()));
+            h.key("Ctrl+Z");
+            assert_eq!((h.text(name), h.dirty(name)), (old_text, false), "{name}");
+            assert_eq!(carets_text(h, name), format!("1:{column}"));
+        }
+        // Шаг из `.editorconfig` сильнее угаданного.
+        write_editorconfig(h, "root = true\n[*]\nindent_size = 3\n");
+        h.key("Shift+Tab");
+        assert_eq!(h.text("mixed.rs"), MIXED.replacen("  b", "b", 1));
+        h.open("four.rs", false);
+        h.key("Shift+Tab");
+        assert_eq!(h.text("four.rs"), FOUR.replacen("    b", " b", 1));
+    });
+}
+
+#[test]
+fn shift_tab_moves_selected_lines_and_every_caret_in_one_step() {
+    in_both_orders(FILES, |h| {
+        h.open("four.rs", false);
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        h.key("Shift+Tab");
+        assert_eq!(h.text("four.rs"), "fn a() {\nb();\nc();\n}\n");
+        assert_eq!(carets_text(h, "four.rs"), "3:0-0:0");
+        h.key("Ctrl+Z");
+        assert_eq!(
+            (h.text("four.rs"), h.dirty("four.rs")),
+            (FOUR.into(), false)
+        );
+        h.key("Esc");
+        h.key("Ctrl+Home");
+        h.key("Down");
+        h.key("End");
+        h.key("Ctrl+Alt+Down");
+        // Удержанная клавиша сдвигает и дальше.
+        h.key("Tab");
+        h.key("Home");
+        h.key("Tab");
+        h.key("Shift+Tab");
+        h.repeat("Shift+Tab");
+        assert_eq!(h.text("four.rs"), "fn a() {\nb();    \nc();    \n}\n");
+        assert_eq!(carets_text(h, "four.rs"), "1:0 2:0");
+        h.key("Ctrl+Z");
+        assert_eq!(
+            h.text("four.rs"),
+            "fn a() {\n    b();    \n    c();    \n}\n"
+        );
+    });
+}
+
+#[test]
+fn shift_tab_in_a_field_and_under_a_question_leaves_the_text_alone() {
+    in_both_orders(FILES, |h| {
+        h.open("four.rs", false);
+        h.key("Down");
+        h.key("Ctrl+F");
+        h.type_in("b");
+        h.key("Shift+Tab");
+        assert!(!h.dirty("four.rs"));
+        h.key("Esc");
+        h.key("x");
+        let typed = h.text("four.rs");
+        delete_on_disk(h, "four.rs");
+        h.key("Shift+Tab");
+        assert_eq!(h.text("four.rs"), typed);
     });
 }
 

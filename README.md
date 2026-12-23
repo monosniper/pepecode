@@ -46,7 +46,7 @@ ln -sfn ~/.local/share/pepe/versions/<номер>/pepe ~/.local/bin/pepe
 
 ### Из исходников
 
-Нужны Rust, компилятор C и `python3` (для грамматик). Версия Rust закреплена в `rust-toolchain.toml`: `rustup` ставит её сам при первой сборке.
+Нужны Rust, компилятор C, `python3` 3.11 или новее (3.10 - с модулем `tomli`) и `brotli` (для грамматик, их собирают и тесты). Версия Rust закреплена в `rust-toolchain.toml`: `rustup` ставит её сам при первой сборке.
 
 ```
 ./install.sh --source
@@ -100,6 +100,6 @@ python3 tools/texts.py .
 
 Сторонние части - под своими лицензиями:
 
-- правила подсветки `crates/lib/queries/*.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `crates/lib/queries/LICENSE`;
+- правила подсветки `languages/*/highlights.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `languages/LICENSE`;
 - шрифты JetBrains Mono и Onest в `crates/ui/assets/` - SIL Open Font License 1.1, тексты рядом со шрифтами;
 - логотипы языков в `crates/ui/assets/icons/` - CC0 1.0 и товарные знаки владельцев, подробно в `crates/ui/assets/icons/LICENSES.md`.

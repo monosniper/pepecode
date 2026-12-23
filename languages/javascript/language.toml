@@ -1,0 +1,20 @@
+name = "JavaScript"
+order = 2
+extensions = ["js", "mjs", "cjs", "jsx"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+docblocks = true
+imports = ["import_statement"]
+
+[grammar]
+crate = "tree-sitter-javascript"
+version = "0.25.0"
+source = "src"
+highlights = ["queries/highlights.scm"]
+
+[server]
+name = "typescript-language-server"
+command = "node {dir}/node_modules/typescript-language-server/lib/cli.mjs --stdio"
+# Серверу нужен `tsserver.js`, а в typescript 7 его уже нет.
+install = "npm typescript-language-server@6.1.0 typescript@6.0.3"

@@ -1,0 +1,11 @@
+name = "GraphQL"
+order = 24
+extensions = ["graphql", "gql"]
+line_comment = "#"
+indent = 4
+
+[grammar]
+crate = "tree-sitter-graphql"
+version = "0.3.0"
+source = "src"
+highlights = []

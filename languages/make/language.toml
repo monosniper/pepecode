@@ -1,0 +1,13 @@
+name = "Makefile"
+order = 13
+extensions = ["mk", "mak"]
+files = ["Makefile", "makefile", "GNUmakefile"]
+line_comment = "#"
+indent = 4
+server_id = "makefile"
+
+[grammar]
+crate = "tree-sitter-make"
+version = "1.1.1"
+source = "src"
+highlights = ["queries/highlights.scm"]

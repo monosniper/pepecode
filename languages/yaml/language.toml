@@ -1,0 +1,11 @@
+name = "YAML"
+order = 11
+extensions = ["yaml", "yml"]
+line_comment = "#"
+indent = 4
+
+[grammar]
+crate = "tree-sitter-yaml"
+version = "0.7.2"
+source = "src"
+highlights = ["queries/highlights.scm"]

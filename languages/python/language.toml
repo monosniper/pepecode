@@ -1,0 +1,12 @@
+name = "Python"
+order = 16
+extensions = ["py", "pyi"]
+line_comment = "#"
+indent = 4
+imports = ["import_statement"]
+
+[grammar]
+crate = "tree-sitter-python"
+version = "0.25.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

@@ -1,0 +1,12 @@
+name = "C"
+order = 20
+extensions = ["c", "h"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-c"
+version = "0.24.2"
+source = "src"
+highlights = ["queries/highlights.scm"]

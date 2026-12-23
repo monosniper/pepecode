@@ -8,7 +8,7 @@ use super::syntax_tree::Canvas;
 
 /// Красит перевод gettext: комментарии `#`, ключевые слова `msgid`, `msgstr[1]`..., строки
 /// в кавычках и их `\n`, `\"`. Возвращает класс каждого байта текста.
-pub(super) fn po(text: &[u8]) -> Vec<Option<HighlightKind>> {
+pub(super) fn gettext(text: &[u8]) -> Vec<Option<HighlightKind>> {
     let mut classes = vec![None; text.len()];
     let escape = HighlightKind::of("constant.character.escape");
     let mut line_start = 0;

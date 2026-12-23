@@ -22,10 +22,13 @@
 
 # lines.05 комментарий каждой строки отменяется отдельно
 @ ../../core/src/editor/lines.rs
-         let carets = old_carets.iter().map(|caret| caret.moved(new_position));
-         self.set_carets(carets.collect());
 -        self.join_edits(undo_len_before, &old_carets);
 +        self.join_edits(self.undo.len(), &old_carets);
+ 
+         true
+     }
+ 
+     /// См. `Command::Unindent`.
 
 # lines.06 удержанная клавиша ставит и снимает комментарий
 @ exec/input/keys.rs
@@ -48,8 +51,8 @@
 
 # lines.10 выделение не сдвигается вместе с текстом
 @ ../../core/src/editor/lines.rs
--        let carets = old_carets.iter().map(|caret| caret.moved(new_position));
-+        let carets = old_carets.iter().map(|caret| caret.moved(|position| Some(new_position(position)).filter(|_| false).unwrap_or(position)));
+-        let moved = carets.iter().map(|caret| caret.moved(&new_position));
++        let moved = carets.iter().map(|caret| caret.moved(|position| Some(new_position(position)).filter(|_| false).unwrap_or(position)));
 
 # lines.11 закомментированные строки не отличаются от чистых
 @ ../../core/src/editor/lines.rs
@@ -116,3 +119,18 @@
 @ ../../lib/src/keymap/defaults.rs
      binding(EditMoveLineUp, EDITOR, &[alt(Up)]),
 -    binding(EditMoveLineDown, EDITOR, &[alt(Down)]),
+
+# lines.22 сдвиг влево отменяется построчно
+@ ../../core/src/editor/lines.rs
+-        self.join_edits(undo_len_before, &old_carets);
++        self.join_edits(self.undo.len(), &old_carets);
+ 
+         true
+     }
+ 
+     /// См. `Command::MoveLines`.
+
+# lines.23 шаг отступа берётся без ширины таба
+@ ../../core/src/indentation.rs
+-        advance(self.unit(), 0, self.tab_width)
++        advance(self.unit(), 0, TAB_WIDTH)
