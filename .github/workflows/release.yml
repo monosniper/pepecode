@@ -9,8 +9,6 @@ name: Выпуск
 on:
   push:
     tags: ['v*']
-    # Проба на своей ветке: до слияния в main запустить процесс вручную нельзя.
-    branches: [updates-2]
   workflow_dispatch:
 
 permissions: {}
