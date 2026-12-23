@@ -1,7 +1,7 @@
 //! Сценарии отступа файла: слои `.editorconfig`, настроек и угаданного по тексту, Enter, Tab, ширина
 //! таба на экране и отступ в строке статуса.
 
-use pepe_core::IndentStyle;
+use pepe_core::{Command, IndentStyle};
 
 use super::{
     harness::{Harness, in_both_orders},
@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     config::msg::ConfigMsg,
-    texts::view::{Text, Viewport},
+    texts::{
+        msg::TextsMsg,
+        view::{Text, Viewport},
+    },
 };
 
 const TABS: &str = "fn a() {\n\tb();\n\tc();\n}\n";
@@ -165,4 +168,38 @@ fn tab_is_drawn_as_wide_as_the_file_says() {
         assert_eq!(tab_cells(h), 8.0);
         assert!(shows(h, "LF · Таб 8"));
     });
+}
+
+/// Длинная строка раскладывается от начала видимой части, а табы в ней стоят там же, где от начала
+/// строки: и при ширине таба, на которую шаг видимой части не делится.
+#[test]
+fn tabs_of_a_shifted_line_stand_where_they_do_from_its_start() {
+    let line = "a\tbc\tdef\t".repeat(60);
+    in_both_orders(
+        &[("a.txt", &line), (".editorconfig", "root = true\n")],
+        |h| {
+            h.open("a.txt", false);
+            for tab_width in [4, 6] {
+                write_editorconfig(h, &format!("root = true\n[*]\ntab_width = {tab_width}\n"));
+                for _ in 0..4 {
+                    let path = h.path("a.txt");
+                    let revision = h.see::<Text>(&path).unwrap().revision();
+                    h.exec.send(TextsMsg::Edit {
+                        path: path.clone(),
+                        revision,
+                        command: Command::ScrollSideways(75.0),
+                        reveal: false,
+                    });
+                    let viewport = h.see::<Viewport>(&path).unwrap();
+                    let row = &viewport.rows[0];
+                    assert!(row.from > 0 && row.to - row.from > 5);
+                    for column in row.from..row.to {
+                        let cell = pepe_core::cells::advance(&line[..column], 0, tab_width);
+                        let drawn_cell = (row.char_edge(column) / viewport.grid.cell).round();
+                        assert_eq!(drawn_cell, cell as f32, "{tab_width}: {column}");
+                    }
+                }
+            }
+        },
+    );
 }
