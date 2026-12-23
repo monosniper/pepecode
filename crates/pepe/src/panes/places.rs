@@ -75,11 +75,18 @@ impl ComputeView<PaneRects> for PanesState {
                 parts.text.left += width;
                 parts.text.width -= width;
             }
-            // Предпросмотр берёт место справа от текста активной панели.
-            if let Some(preview_pane) = preview_pane.as_ref().filter(|_| id == self.active) {
+            // Предпросмотр берёт место справа от текста активной панели. Тексту и ему остаётся не
+            // меньше наименьшей ширины панели, а где на двоих места нет, предпросмотра нет.
+            let min_width = pane_limits(style.scale).min_width as f32;
+            let text_width = parts.text.width as f32;
+            let min_share = min_width / text_width.max(1.0);
+            if let Some(preview_pane) = preview_pane
+                .as_ref()
+                .filter(|_| id == self.active && min_share <= 0.5)
+            {
                 let (text_pane, preview_place, gap) = layout::with_preview(
                     parts,
-                    preview_pane.share,
+                    preview_pane.share.clamp(min_share, 1.0 - min_share),
                     preview_pane.is_separate_pane,
                     style.scale.ui,
                 );

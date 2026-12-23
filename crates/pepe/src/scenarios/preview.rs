@@ -119,6 +119,7 @@ fn text_place(h: &Harness, name: &str) -> Rect {
 #[test]
 fn preview_is_for_the_shown_text_of_the_active_pane_only() {
     in_both_orders(FILES, |h| {
+        h.resize(1600.0, 800.0);
         h.open("a.rs", false);
         assert_eq!(preview_view(h), None);
         h.open("a.md", false);
@@ -651,5 +652,22 @@ fn wheel_over_the_markdown_scrolls_the_text() {
         h.wait(1000);
         let scroll_top = h.see::<Viewport>(&h.path("a.csv")).unwrap().top;
         assert!(scroll_top > 0.0, "колесо над таблицей листает текст");
+    });
+}
+
+/// В панели, где тексту и предпросмотру вместе не хватает двух наименьших ширин панели,
+/// предпросмотра нет; в широкой он возвращается.
+#[test]
+fn narrow_pane_shows_the_text_without_the_preview() {
+    in_both_orders(FILES, |h| {
+        h.open("a.md", false);
+        assert!(h.visible(&area(h, "a.md")));
+        h.resize(400.0, 400.0);
+        assert!(
+            !h.visible(&area(h, "a.md")),
+            "тексту и предпросмотру нет места"
+        );
+        h.resize(800.0, 400.0);
+        assert!(h.visible(&area(h, "a.md")));
     });
 }
