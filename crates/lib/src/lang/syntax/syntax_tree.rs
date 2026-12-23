@@ -1004,6 +1004,33 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
         assert_ne!(second.colors[1], first.colors[1]);
     }
 
+    /// Правка вплотную к вложенному тексту: он на месте и остаётся раскрашенным.
+    #[test]
+    fn nested_text_next_to_an_edit_keeps_its_colors() {
+        for column in [6, 7, 8, 18, 19, 20] {
+            let mut editor = editor("<script>let a = 1;</script>\n<p>b</p>\n");
+            let mut grammars = Grammars::new();
+            let snapshot = editor.buffer().snapshot();
+            let first = parse_snapshot(&mut grammars, Language::Html, &snapshot, None).unwrap();
+            let syntax_tree = first.syntax_tree.unwrap();
+            editor.apply(Command::SetCaret {
+                caret_position: pepe_core::TextPosition { line: 0, column },
+                select: false,
+            });
+            editor.apply(Command::Type(" ".into()));
+            let previous = PreviousParse {
+                changes: bytes_since(&editor, syntax_tree.revision()),
+                syntax_tree,
+            };
+            let snapshot = editor.buffer().snapshot();
+            let mut parse = |previous| {
+                parse_snapshot(&mut grammars, Language::Html, &snapshot, previous).unwrap()
+            };
+            let (edited, whole) = (parse(Some(&previous)), parse(None));
+            assert_same(&edited, &whole, &format!("столбец {column}"));
+        }
+    }
+
     #[test]
     fn edited_text_is_parsed_like_a_new_one() {
         let sources = [
