@@ -1,5 +1,11 @@
 //! Наблюдаемое словами для принятых итогов: записей `replay/` и таблицы клавиш.
 
+use pepe_ui::{
+    draw::parts::Focus,
+    keys::KeyAction,
+    text::{UiText, t},
+};
+
 use super::*;
 use crate::{
     completion::view::CompletionList,
@@ -16,11 +22,6 @@ use crate::{
     popup::view::{Dialog, OpenMenu},
     preview::view::PreviewPane,
     search::view::SearchKind,
-};
-use pepe_ui::{
-    draw::parts::Focus,
-    keys::KeyAction,
-    text::{UiText, t},
 };
 
 impl Harness {

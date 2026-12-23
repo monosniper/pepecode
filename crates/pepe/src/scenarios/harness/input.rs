@@ -1,5 +1,17 @@
 //! Ввод сценария: клавиши, мышь, точки окна, время, просьбы открыть и закрыть файл.
 
+use std::{fs, time::Duration};
+
+use pepe_lib::{
+    config::settings::Settings,
+    keymap::key_press::{KeyPress, press},
+};
+use pepe_ui::{
+    draw::parts::row_height,
+    keys::{KeyAction, KeyName, Mods, Shortcut},
+};
+use winit::event::{MouseScrollDelta, TouchPhase};
+
 use super::*;
 use crate::scenarios::probes::ObserverProbeMsg;
 use crate::{
@@ -21,16 +33,6 @@ use crate::{
         view::{Caret, Text, Viewport, search_preview_text},
     },
 };
-use pepe_lib::{
-    config::settings::Settings,
-    keymap::key_press::{KeyPress, press},
-};
-use pepe_ui::{
-    draw::parts::row_height,
-    keys::{KeyAction, KeyName, Mods, Shortcut},
-};
-use std::{fs, time::Duration};
-use winit::event::{MouseScrollDelta, TouchPhase};
 
 pub const ROW_HEIGHT: f64 = 20.0;
 

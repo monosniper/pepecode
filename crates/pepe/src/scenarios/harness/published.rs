@@ -1,5 +1,8 @@
 //! Чтение опубликованного и нарисованного.
 
+use pepe_lib::editor::split_tree::PaneId;
+use pepe_ui::draw::{DrawList, Raster, parts::Tone};
+
 use super::*;
 use crate::{
     config::view::WrapSetting,
@@ -16,8 +19,6 @@ use crate::{
     status::view::Notice,
     texts::view::Text,
 };
-use pepe_lib::editor::split_tree::PaneId;
-use pepe_ui::draw::{DrawList, Raster, parts::Tone};
 
 /// Надписи списка рисования без номеров строк: прямоугольник и текст.
 pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {

@@ -1,14 +1,13 @@
 //! Поддельные серверы языков и чаты: что им послали и что они отвечают.
 
-use super::*;
-use crate::{
-    config::{msg::ConfigMsg, view::Language},
-    exec::work::{RequestId, SubscriptionId, SubscriptionSender},
-    system::{
-        ChatEvent, ChatStart, ChatUpdate, ServerEvent, ServerNotification, ServerStart, System,
-    },
-    texts::view::Text,
+use std::{
+    collections::BTreeMap,
+    fs,
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
 use lsp_types::{
     DocumentSymbolResponse, Position,
     request::{DocumentSymbolRequest, HoverRequest, InlayHintRequest, Request as _},
@@ -19,12 +18,15 @@ use pepe_lib::{
     lsp::{self},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    fs,
-    ops::ControlFlow,
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
+
+use super::*;
+use crate::{
+    config::{msg::ConfigMsg, view::Language},
+    exec::work::{RequestId, SubscriptionId, SubscriptionSender},
+    system::{
+        ChatEvent, ChatStart, ChatUpdate, ServerEvent, ServerNotification, ServerStart, System,
+    },
+    texts::view::Text,
 };
 
 /// Так начинаются имена серверов, которые отвечают по записи.

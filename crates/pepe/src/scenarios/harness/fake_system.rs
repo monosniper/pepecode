@@ -1,17 +1,14 @@
 //! Поддельная система: часы, диск, корзина, git и прочее, чем сценарий управляет сам.
 
-use super::*;
-use crate::{
-    config::view::Language,
-    exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
-    system::{
-        self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
-        ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, WatchEvent, WriteError,
-        store,
-    },
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
+
 use lsp_types::request::{HoverRequest, Request as _};
 use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
@@ -33,13 +30,18 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ffi::{OsStr, OsString},
-    fs, io,
-    path::{Path, PathBuf},
-    sync::{LazyLock, Mutex, MutexGuard},
-    time::{Duration, Instant},
+
+use super::*;
+use crate::{
+    config::view::Language,
+    exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
+    system::{
+        self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
+        DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
+        ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
+        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, WatchEvent, WriteError,
+        store,
+    },
 };
 
 /// Чем отказывает запись файла. Прежний файл при любом отказе цел: неполную запись проверяют тесты

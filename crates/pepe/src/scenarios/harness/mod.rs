@@ -13,6 +13,19 @@ pub use fake_system::*;
 pub use input::*;
 pub use published::*;
 
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+use pepe_lib::{config::settings::Settings, lsp::registry};
+
 use crate::{
     config::{
         msg::ConfigMsg,
@@ -29,26 +42,11 @@ use crate::{
     panes::view::{ShownFiles, text_area},
     texts::view::Text,
 };
-use pepe_lib::{
-    config::settings::Settings,
-    lsp::registry::{self},
-};
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Instant,
-};
 
 /// Если работа не кончилась за столько кругов, она порождает сама себя.
 const MAX_WORK_ROUNDS: usize = 5000;
 
 pub const WIDTH: f64 = 800.0;
-
 pub const HEIGHT: f64 = 400.0;
 
 /// Настройки сценариев: включены только Rust и Python, а сервер Python запускается командой

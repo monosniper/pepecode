@@ -1,13 +1,15 @@
 //! Чем сценарий управляет в поддельной системе и что узнаёт о её работе.
 
+use std::{fs, path::PathBuf};
+
+use pepe_lib::session::rescue_files::{WindowCopies, decode_utf8, read_all};
+
 use super::*;
 use crate::{
     config::view::Language,
     exec::work::SubscriptionSender,
     system::{FileChange, InstallResult, Installable, RescuedFile, WatchEvent, store},
 };
-use pepe_lib::session::rescue_files::{WindowCopies, decode_utf8, read_all};
-use std::{fs, path::PathBuf};
 
 impl Harness {
     /// Сколько раз с прошлого вызова обошли проект и сколько раз искали по нему.
