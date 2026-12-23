@@ -1,6 +1,7 @@
 #!/bin/sh
 # Мутационное тестирование: mut.sh [--check] [--only <часть имени>] <список>...
-# Вносит мутации списка по одной в отдельную копию дерева: на каждой тесты крейта обязаны покраснеть.
+# Вносит мутации списка по одной в отдельную копию дерева: на каждой тесты крейта обязаны покраснеть,
+# а если она меняет pepe-lib - тесты pepe-lib или pepe.
 # Печатает итог каждой мутации и в конце незамеченные. Код выхода: 0 - замечены все, 1 - есть
 # незамеченная, 2 - ошибка прогона: тесты красны и без мутаций, мутация не наложилась или не
 # собралась.
@@ -38,7 +39,7 @@ repository = os.path.dirname(os.path.dirname(crate_directory))
 copy_directory = os.environ.get('MUT_DIR', os.path.join(repository, 'target', 'mut'))
 cargo_command = os.environ.get('MUT_CARGO', 'cargo')
 test_filters = os.environ.get('MUT_TESTS', '').split()
-timeout = 0
+timeouts, test_seconds = {}, {}
 wrapper = shlex.split(os.environ.get('MUT_WRAP', ''))
 environment = dict(os.environ, PEPE_DIR=copy_directory,
                    RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
@@ -92,21 +93,29 @@ def write_texts(texts):
         open(path, 'w', encoding='utf-8').write(text)
 
 
-def run_tests():
-    """Собирает копию и прогоняет тесты: ('ok' | 'red' | 'build', подробности).
+def run_tests(packages):
+    """Собирает копию и прогоняет тесты крейтов по очереди: ('ok' | 'red' | 'build', подробности).
 
     `red` - есть упавшие, `build` - не собралось. Время тестов остаётся в `test_seconds`."""
-    global test_seconds
-    build = subprocess.run(wrapper + [cargo_command, 'test', '-p', 'pepe', '--lib', '--no-run'],
+    for package in packages:
+        outcome, details = run_package_tests(package)
+        if outcome != 'ok':
+            break
+    return outcome, details
+
+
+def run_package_tests(package):
+    build = subprocess.run(wrapper + [cargo_command, 'test', '-p', package, '--lib', '--no-run'],
                            cwd=copy_directory, env=environment, capture_output=True, text=True)
     binary = re.search(r'Executable .*\((.*)\)', build.stderr)
     if build.returncode or not binary:
         return 'build', '; '.join(re.findall(r'^error.*', build.stderr, re.M)[:3]) or build.stderr[-300:]
+    timeout = timeouts.get(package, 0)
     start = time.monotonic()
     run = subprocess.run(wrapper + ['timeout', '-k', '10', str(timeout), 'nice', '-n', '19',
                                  os.path.join(copy_directory, binary[1]), *test_filters], cwd=copy_directory,
                          env=environment, capture_output=True, text=True)
-    test_seconds = time.monotonic() - start
+    test_seconds[package] = time.monotonic() - start
     if run.returncode in (124, 137):
         return 'red', 'зависание'
     failed_tests = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)
@@ -123,10 +132,11 @@ if not check_only:
     # мутацией.
     subprocess.run(['rsync', '-a', '--no-times', '--checksum', '--delete', '--exclude', '/target', '--exclude', '/.git',
                     repository + '/', copy_directory + '/'], check=True)
-    outcome, details = run_tests()
+    outcome, details = run_tests(['pepe-lib', 'pepe'])
     if outcome != 'ok':
         sys.exit(print('без мутаций:', outcome, details) or 2)
-    timeout = int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * test_seconds))
+    timeouts = {package: int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * seconds))
+                for package, seconds in test_seconds.items()}
 total, unnoticed, equivalent, broken = 0, [], [], []
 for path in arguments:
     for mutation in parse_list(path):
@@ -143,7 +153,8 @@ for path in arguments:
             continue
         try:
             write_texts(mutated_texts)
-            outcome, details = run_tests()
+            is_in_lib = any(file.startswith('../../lib/') for file, _ in mutation['edits'])
+            outcome, details = run_tests(['pepe-lib', 'pepe'] if is_in_lib else ['pepe'])
         finally:
             write_texts(original_texts)
         if outcome == 'build':
