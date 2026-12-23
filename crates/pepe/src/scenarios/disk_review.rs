@@ -7,7 +7,7 @@ use pepe_ui::text::{UiText, t};
 use super::harness::{Harness, WriteFailure, in_both_orders};
 use crate::{
     disk::msg::DiskMsg,
-    exec::{ComponentCall, ComponentId, view::FileQuestion},
+    exec::{ComponentCall, ComponentId, input::KeyAction, view::FileQuestion},
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -424,16 +424,18 @@ fn question_about_a_former_content_goes_when_a_newer_one_is_taken() {
     });
 }
 
-/// Правка текста, о котором уже спрошено, сверки с диском не начинает.
+/// Перемена вида текста с правками, о котором уже спрошено, сверки с диском не начинает: содержимое
+/// прежнее.
 #[test]
-fn edit_under_a_question_checks_nothing() {
+fn wrap_switched_under_a_question_checks_nothing() {
     in_both_orders(FILES, |h| {
+        h.bind(KeyAction::ViewWrap);
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "снаружи\n");
-        assert_eq!(h.questions(), 1);
-        h.key("Ctrl+D");
-        assert!(h.dirty("a.rs") && h.questions() == 1);
+        let initial_wrap = h.wrapped();
+        h.key("Ctrl+Alt+K");
+        assert_eq!((h.wrapped(), h.questions()), (!initial_wrap, 1));
         assert!(!started_works(h).contains(&"check"));
     });
 }
