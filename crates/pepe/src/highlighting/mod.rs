@@ -2,6 +2,7 @@
 //! с текстом и стоят так, пока не готов свежий разбор.
 
 pub mod msg;
+pub mod view;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,6 +34,7 @@ use crate::{
     texts::view::{Decorations, Journal, Text},
 };
 use msg::{FileColorsRequest, FileLineColors, HighlightingEvent, HighlightingMsg};
+use view::{ParsedTree, ParsedTreeView};
 
 #[derive(Default)]
 pub struct Highlighting {
@@ -60,7 +62,10 @@ struct ParseRequest {
 }
 
 views_from_state! { Highlighting {
-    parsed_texts: ParsedText[path: PathBuf] => { Decorations((ComponentId::Highlighting, path)) }
+    parsed_texts: ParsedText[path: PathBuf] => {
+        Decorations((ComponentId::Highlighting, path)),
+        ParsedTree(path),
+    }
 } }
 
 impl ComputeView<Decorations> for ParsedText {
@@ -69,7 +74,22 @@ impl ComputeView<Decorations> for ParsedText {
     }
 }
 
+impl ComputeView<ParsedTree> for ParsedText {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> ParsedTreeView {
+        ParsedTreeView(self.syntax_tree.clone())
+    }
+}
+
 impl ParsedText {
+    /// Текст, который разобрать не удалось.
+    fn failed(revision: u64) -> Self {
+        ParsedText {
+            revision,
+            decorations: TextDecorations::default(),
+            syntax_tree: None,
+        }
+    }
+
     fn new(revision: u64, result: ParseResult) -> Self {
         ParsedText {
             revision,
@@ -282,6 +302,10 @@ impl Highlighting {
             Err(error) => {
                 if self.reported_failures.insert(request.language) {
                     cx.emit(HighlightingEvent::Failed(error));
+                }
+                if self.parsed_texts.get(&path).is_none() {
+                    self.parsed_texts
+                        .insert(path, ParsedText::failed(revision), cx);
                 }
             }
         }

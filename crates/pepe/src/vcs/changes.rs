@@ -47,7 +47,7 @@ impl ComputeView<PanelList> for Changes {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
             label: UiText::Changes,
-            count: self.rows.len(),
+            count: Some(self.rows.len()),
         }
     }
 }

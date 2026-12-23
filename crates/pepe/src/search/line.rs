@@ -10,6 +10,7 @@ use pepe_ui::{
 
 use super::{
     TextSearch,
+    file_symbols::FileSymbolSearch,
     files::FileSearch,
     grep::ProjectSearch,
     paint,
@@ -51,6 +52,7 @@ pub(super) enum SearchMode {
     File(FileSearch),
     Grep(Box<ProjectSearch>),
     Symbol(SymbolSearch),
+    FileSymbol(FileSymbolSearch),
 }
 
 impl SearchMode {
@@ -62,6 +64,9 @@ impl SearchMode {
             SearchMode::Symbol(symbols) => {
                 Some((&symbols.list, symbols.rows.len(), symbols.version))
             }
+            SearchMode::FileSymbol(symbols) => {
+                Some((&symbols.list, symbols.rows.len(), symbols.version))
+            }
         }
     }
 
@@ -70,6 +75,7 @@ impl SearchMode {
             SearchMode::Find(_) | SearchMode::Grep(_) => None,
             SearchMode::File(files) => Some(&mut files.list),
             SearchMode::Symbol(symbols) => Some(&mut symbols.list),
+            SearchMode::FileSymbol(symbols) => Some(&mut symbols.list),
         }
     }
 }
@@ -126,6 +132,13 @@ const SYMBOL_ACTIONS: &[KeyAction] =
         PAGE_ACTIONS,
         field::ACTS,
     ]);
+const FILE_SYMBOL_ACTIONS: &[KeyAction] =
+    &concat_actions::<{ 1 + NAME_ACTIONS.len() + PAGE_ACTIONS.len() + field::ACTS.len() }>(&[
+        &[KeyAction::FindSymbolInFile],
+        NAME_ACTIONS,
+        PAGE_ACTIONS,
+        field::ACTS,
+    ]);
 
 /// Действия строки, пока фокус в предпросмотре.
 const PREVIEW_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
@@ -139,8 +152,13 @@ const NO_REPEAT_ACTIONS: &[KeyAction] = &[
 
 /// Действия всех видов строки: для теста раскладки клавиш.
 #[cfg(test)]
-pub(crate) const ACTS: [&[KeyAction]; 4] =
-    [FIND_ACTIONS, GREP_ACTIONS, FILE_ACTIONS, SYMBOL_ACTIONS];
+pub(crate) const ACTS: [&[KeyAction]; 5] = [
+    FIND_ACTIONS,
+    GREP_ACTIONS,
+    FILE_ACTIONS,
+    SYMBOL_ACTIONS,
+    FILE_SYMBOL_ACTIONS,
+];
 
 impl SearchLine {
     pub(super) fn new(
@@ -170,6 +188,7 @@ impl SearchLine {
             SearchMode::File(_) => SearchKind::File,
             SearchMode::Grep(_) => SearchKind::Grep,
             SearchMode::Symbol(_) => SearchKind::Symbol,
+            SearchMode::FileSymbol(_) => SearchKind::FileSymbol,
         }
     }
 
@@ -292,6 +311,7 @@ impl ComputeView<Area> for SearchLine {
                 SearchMode::File(_) => FILE_ACTIONS,
                 SearchMode::Grep(_) => GREP_ACTIONS,
                 SearchMode::Symbol(_) => SYMBOL_ACTIONS,
+                SearchMode::FileSymbol(_) => FILE_SYMBOL_ACTIONS,
             },
             no_repeat: match self.mode {
                 SearchMode::Grep(_) => NO_REPEAT_ACTIONS,

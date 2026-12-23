@@ -4,7 +4,11 @@ use super::*;
 use crate::exec::view::EDITOR;
 
 /// Действия открытого проекта, которые предлагает его меню, и пояснения к ним.
-const PROJECT_ACTIONS: [(KeyAction, UiText); 1] = [(KeyAction::FindSymbol, UiText::InAllFiles)];
+const PROJECT_ACTIONS: [(KeyAction, UiText); 3] = [
+    (KeyAction::FindSymbol, UiText::InAllFiles),
+    (KeyAction::FindSymbolInFile, UiText::InShownFile),
+    (KeyAction::PanelOutline, UiText::InPanel),
+];
 
 impl Session {
     /// Открывает проект `root` в этом окне; о правках в прежнем спросит `UnsavedChanges`.

@@ -15,6 +15,7 @@ mod disk;
 mod disk_review;
 mod drawing;
 mod file_moves;
+mod file_outline;
 mod files;
 mod focus;
 mod found_bugs;

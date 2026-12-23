@@ -3,12 +3,12 @@
 use std::path::Path;
 
 use lsp_types::{
-    ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability, GotoCapability,
-    InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
-    RenameClientCapabilities, SemanticTokenType, SemanticTokensClientCapabilities,
-    SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
-    TextDocumentClientCapabilities, TokenFormat, TypeHierarchyClientCapabilities,
-    WindowClientCapabilities, WorkspaceFolder,
+    ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability,
+    DocumentSymbolClientCapabilities, GotoCapability, InitializeParams,
+    InlayHintClientCapabilities, PrepareSupportDefaultBehavior, RenameClientCapabilities,
+    SemanticTokenType, SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
+    SemanticTokensFullOptions, TextDocumentClientCapabilities, TokenFormat,
+    TypeHierarchyClientCapabilities, WindowClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -71,6 +71,10 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
         rename: Some(RenameClientCapabilities {
             prepare_support: Some(true),
             prepare_support_default_behavior: Some(PrepareSupportDefaultBehavior::IDENTIFIER),
+            ..Default::default()
+        }),
+        document_symbol: Some(DocumentSymbolClientCapabilities {
+            hierarchical_document_symbol_support: Some(true),
             ..Default::default()
         }),
         type_hierarchy: Some(TypeHierarchyClientCapabilities {

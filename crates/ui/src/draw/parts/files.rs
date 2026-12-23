@@ -22,10 +22,12 @@ use crate::draw::{
     },
 };
 
-/// Раскладка шапки панели файлов. Переключатель из одного варианта не показывается.
+/// Раскладка шапки панели файлов. Переключатель из одного варианта не показывается, а варианты, для
+/// которых не хватило ширины, пропускаются: включённый и "Файлы" - последними.
 #[derive(Clone, Debug)]
 pub struct FilesHeaderLayout {
-    segments: Vec<Rect>,
+    /// Номер варианта и место его кнопки.
+    segments: Vec<(usize, Rect)>,
     add: Option<Rect>,
     hide: Rect,
 }
@@ -41,26 +43,49 @@ impl FilesHeaderLayout {
             width,
             height: button_side,
         };
-        let mut left = SPACE * ui;
-        let segments = header.segments.iter().map(|(label, count)| {
+        let segment_width = |(label, count): &(String, Option<usize>)| {
             let mut width = 2.0 * SEGMENT_PAD * ui + fonts.width(Face::Label, label, scale);
             if let Some(count) = count {
                 width += GAP * ui + fonts.width(Face::Small, &count.to_string(), scale);
             }
-            // Ширина считается как разность краёв, чтобы место кнопки точно продолжало предыдущее.
-            let right = left + width;
-            let rect = button(left, right - left);
-            left += width + 2.0 * ui;
 
-            rect
-        });
-        let segments: Vec<Rect> = segments.collect();
-        let has_switch = segments.len() > 1;
+            width
+        };
+        let widths: Vec<f32> = header.segments.iter().map(segment_width).collect();
         let right = width as f32;
+        let room =
+            |buttons: f32| right - (2.0 * SPACE + buttons * BUTTON + (buttons - 1.0) * GAP) * ui;
+        let gap = 2.0 * ui;
+        let all_width: f32 = widths.iter().map(|width| width + gap).sum();
+        // Кнопка нового файла уступает место переключателю.
+        let has_add = header.add && (widths.len() == 1 || all_width <= room(2.0));
+        let mut room_left = room(if has_add { 2.0 } else { 1.0 });
+        let mut order: Vec<usize> = (0..widths.len()).collect();
+        order.sort_by_key(|&index| (index != header.on, index));
+        order.retain(|&index| {
+            let fits = widths[index] + gap <= room_left;
+            if fits {
+                room_left -= widths[index] + gap;
+            }
+
+            fits
+        });
+        order.sort_unstable();
+        let mut left = SPACE * ui;
+        let segments = order.into_iter().map(|index| {
+            // Ширина считается как разность краёв, чтобы место кнопки точно продолжало предыдущее.
+            let right = left + widths[index];
+            let rect = button(left, right - left);
+            left += widths[index] + gap;
+
+            (index, rect)
+        });
+        let segments: Vec<_> = segments.collect();
+        let has_switch = segments.len() > 1;
 
         FilesHeaderLayout {
             segments: if has_switch { segments } else { Vec::new() },
-            add: (header.add).then(|| {
+            add: has_add.then(|| {
                 button(
                     right - (SPACE + 2.0 * BUTTON + GAP) * ui,
                     button_side as f32,
@@ -71,8 +96,8 @@ impl FilesHeaderLayout {
     }
 
     fn spot_rects(&self) -> impl Iterator<Item = (FilesHeaderSpot, Rect)> {
-        let segments = self.segments.iter().enumerate();
-        let segments = segments.map(|(index, rect)| (FilesHeaderSpot::Segment(index), *rect));
+        let segments = self.segments.iter();
+        let segments = segments.map(|(index, rect)| (FilesHeaderSpot::Segment(*index), *rect));
         let add = self.add.map(|rect| (FilesHeaderSpot::Add, rect));
 
         segments
@@ -232,14 +257,14 @@ impl Painter<'_> {
             is_on: false,
             disabled: false,
         };
-        let segments = header.segments.iter().zip(&layout.segments).enumerate();
-        for (index, ((label, count), rect)) in segments {
+        for &(index, rect) in &layout.segments {
+            let (label, count) = &header.segments[index];
             let is_on = index == header.on;
             let button = GhostButton {
                 is_on,
                 // Щелчок по уже показанному дереву ничего не делает.
                 disabled: index == 0 && is_on,
-                ..ghost_button(*rect, 6.0, FilesHeaderSpot::Segment(index))
+                ..ghost_button(rect, 6.0, FilesHeaderSpot::Segment(index))
             };
             let color = self.ghost(button, theme.muted);
             let left = rect.left + self.scaled(SEGMENT_PAD);
@@ -558,5 +583,32 @@ mod tests {
             spot_at(&with_switch, 80.0),
             Some(FilesHeaderSpot::Segment(1))
         );
+    }
+
+    /// Кнопка нового файла уступает место переключателю, а из вариантов остаются включённый и
+    /// первые, что помещаются.
+    #[test]
+    fn narrow_head_keeps_the_chosen_segment() {
+        let segments = ["Файлы", "Структура", "Изменения"].map(|label| (label.to_owned(), None));
+        let (style, fonts) = (&crate::draw::DEFAULT_STYLE, Fonts::new());
+        let spots = |width, on| {
+            let header = FilesHeader {
+                segments: &segments,
+                on,
+                add: on == 0,
+            };
+            let layout = FilesHeaderLayout::new((style, &fonts), width, &header);
+            let rects: Vec<_> = layout.spot_rects().collect();
+            assert!(rects.windows(2).all(|it| it[0].1.right() <= it[1].1.left));
+
+            rects.into_iter().map(|(spot, _)| spot).collect::<Vec<_>>()
+        };
+        use FilesHeaderSpot::{Add, Hide, Segment};
+        let all = [Segment(0), Segment(1), Segment(2)];
+        assert_eq!(spots(400, 0), [&all[..], &[Add, Hide]].concat());
+        assert_eq!(spots(272, 0), [&all[..], &[Hide]].concat());
+        assert_eq!(spots(200, 0), [Segment(0), Segment(1), Hide]);
+        assert_eq!(spots(200, 2), [Segment(0), Segment(2), Hide]);
+        assert_eq!(spots(120, 1), [Hide], "один вариант не показан");
     }
 }

@@ -19,6 +19,7 @@ use pepe_ui::{
 
 use super::{
     Search,
+    file_symbols::FileSymbolSearch,
     files::FileSearch,
     find::is_focused,
     grep::ProjectSearch,
@@ -170,6 +171,27 @@ fn with_symbols<R>(
         selected: symbols.list.selected(),
         empty: &symbols.empty_text(is_empty, views),
         total: &counter,
+    })
+}
+
+/// Собирает вид окошка символов файла с прокруткой `top` и передаёт его `show`.
+fn with_file_symbols<R>(
+    (line, symbols, top): (&SearchLine, &FileSymbolSearch, f64),
+    views: &ViewReader,
+    show: impl FnOnce(&NameFinderView) -> R,
+) -> R {
+    let row_at = |index: usize| NameRow::Symbol(symbols.row(index));
+
+    show(&NameFinderView {
+        title: UiText::FindSymbolInFile,
+        action: KeyAction::FindSymbolInFile,
+        input: line.query_field.input(),
+        count: symbols.rows.len(),
+        row_at: &row_at,
+        top,
+        selected: symbols.list.selected(),
+        empty: symbols.empty_text(views),
+        total: "",
     })
 }
 
@@ -341,7 +363,7 @@ impl Search {
                 Ok(spot
                     .map(|(spot, rect, is_disabled)| (FinderSpot::Find(spot), rect, is_disabled)))
             }
-            SearchMode::File(_) | SearchMode::Symbol(_) => {
+            SearchMode::File(_) | SearchMode::Symbol(_) | SearchMode::FileSymbol(_) => {
                 let Some((list, count, _)) = line.mode.name_list() else {
                     return Ok(None);
                 };
@@ -458,6 +480,15 @@ impl Search {
             }
             SearchMode::File(files) => {
                 with_files((line, files, files.list.drawn_top(now)), views, |view| {
+                    painter.part(rect, |painter| {
+                        NameFinderLayout::new(painter, rect, view.count)
+                            .paint(painter, view, hovered);
+                    });
+                })
+            }
+            SearchMode::FileSymbol(symbols) => {
+                let top = symbols.list.drawn_top(now);
+                with_file_symbols((line, symbols, top), views, |view| {
                     painter.part(rect, |painter| {
                         NameFinderLayout::new(painter, rect, view.count)
                             .paint(painter, view, hovered);

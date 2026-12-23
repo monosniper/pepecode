@@ -63,6 +63,7 @@ impl Harness {
             SearchKind::Grep => UiText::AskGrep,
             SearchKind::File => UiText::AskFile,
             SearchKind::Symbol => UiText::AskSymbol,
+            SearchKind::FileSymbol => UiText::AskSymbolInFile,
         });
         let replacement_words = prompt
             .replacement

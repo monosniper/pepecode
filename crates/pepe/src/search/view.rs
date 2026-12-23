@@ -24,6 +24,8 @@ pub enum SearchKind {
     File,
     /// Символ проекта по имени.
     Symbol,
+    /// Символ файла активной панели по имени.
+    FileSymbol,
 }
 
 #[derive(Clone, Debug, PartialEq)]

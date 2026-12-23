@@ -2,6 +2,7 @@
 //! предпросмотром; замена. Открыта всегда одна строка поиска. Закрытая оставляет следующей переключатели, список
 //! файлов проекта и найденное.
 
+mod file_symbols;
 mod files;
 mod find;
 mod grep;
@@ -156,6 +157,7 @@ impl Search {
                 self.saved.files = files;
             }
             SearchMode::Symbol(symbols) => symbols.cancel(cx),
+            SearchMode::FileSymbol(_) => {}
             SearchMode::Grep(grep) => {
                 self.backdrop.remove(&(), cx);
                 self.close_project_search(*grep, cx);
@@ -205,7 +207,8 @@ impl Search {
             | KeyAction::FindInFile
             | KeyAction::FindProject
             | KeyAction::FindFile
-            | KeyAction::FindSymbol => self.close(cx),
+            | KeyAction::FindSymbol
+            | KeyAction::FindSymbolInFile => self.close(cx),
             KeyAction::ReplaceInFile | KeyAction::ReplaceProject => self.toggle_replace(cx),
             KeyAction::FindCase => self.toggle(SearchToggle::Case, cx),
             KeyAction::FindWord => self.toggle(SearchToggle::Word, cx),
@@ -279,9 +282,11 @@ impl Search {
 
     /// Открывает выбранное в окошке поиска по имени.
     fn open_named(&mut self, aside: bool, cx: &mut Cx<Self>) {
-        match self.symbols().is_some() {
-            true => self.open_symbol(aside, cx),
-            false => self.open_file(aside, cx),
+        match self.line.get(&()).map(|line| &line.mode) {
+            Some(SearchMode::File(_)) => self.open_file(aside, cx),
+            Some(SearchMode::Symbol(_)) => self.open_symbol(aside, cx),
+            Some(SearchMode::FileSymbol(_)) => self.open_file_symbol(aside, cx),
+            Some(SearchMode::Find(_) | SearchMode::Grep(_)) | None => {}
         }
     }
 
@@ -310,6 +315,7 @@ impl Search {
             Some(SearchMode::Grep(_)) => self.schedule_project_search(cx),
             Some(SearchMode::File(_)) => self.rank_files(cx),
             Some(SearchMode::Symbol(_)) => self.schedule_symbol_search(cx),
+            Some(SearchMode::FileSymbol(_)) => self.list_file_symbols(cx),
             None => {}
         }
     }
@@ -429,6 +435,8 @@ impl Component for Search {
         ViewTypeId::Project,
         ViewTypeId::ServerActivity,
         ViewTypeId::LanguageServer,
+        ViewTypeId::FileSymbols,
+        ViewTypeId::ParsedTree,
     ];
     type Msg = SearchMsg;
     type Event = crate::exec::Never;
@@ -438,6 +446,7 @@ impl Component for Search {
             SearchMsg::Find { cause, replace } => self.open_find(cause, replace, cx),
             SearchMsg::Grep { cause, replace } => self.open_grep(cause, replace, cx),
             SearchMsg::File(cause) => self.open_files(cause, cx),
+            SearchMsg::FileSymbol(cause) => self.open_file_symbols(cause, cx),
             SearchMsg::Symbol(cause) => self.open_symbols(cause, cx),
             SearchMsg::Cancel => self.close(cx),
             SearchMsg::Step { back } => self.jump(if back { -1 } else { 1 }, cx),
@@ -493,6 +502,7 @@ impl Component for Search {
             ViewId::ServerActivity(_) | ViewId::LanguageServer(_) => {
                 self.symbol_servers_changed(cx)
             }
+            ViewId::FileSymbols(_) | ViewId::ParsedTree(_) => self.file_symbols_changed(cx),
             ViewId::Project(()) => {
                 let root = cx.read::<Project>(&()).cloned();
                 if root != self.root {
@@ -563,6 +573,7 @@ impl Component for Search {
             SearchMode::File(files) => (&files.list, None),
             SearchMode::Grep(grep) => (&grep.list, grep.search_deadline),
             SearchMode::Symbol(symbols) => (&symbols.list, symbols.search_deadline),
+            SearchMode::FileSymbol(symbols) => (&symbols.list, None),
         };
         let scroll = list.animation_end(now).map(|at| Deadline {
             at,

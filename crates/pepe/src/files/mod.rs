@@ -102,6 +102,8 @@ pub struct Files {
     /// Пути, которые выберутся, как только появятся; выбор пользователя их отменяет.
     pending_selection: Vec<PathBuf>,
     focused: bool,
+    /// Когда список на месте дерева закроется, фокус перейдёт дереву.
+    focus_after_close: bool,
 }
 
 views_from_state! { Files {
@@ -133,6 +135,7 @@ impl Default for Files {
             scroll_target: None,
             pending_selection: Vec::new(),
             focused: false,
+            focus_after_close: false,
         }
     }
 }
@@ -159,7 +162,8 @@ fn has_project(tree_state: &TreeState) -> bool {
 }
 
 impl Files {
-    /// Alt+1: раскрывает панель и ставит в неё фокус, а если он уже там - сворачивает её.
+    /// Alt+1: раскрывает панель и ставит в неё фокус, а если он уже там - сворачивает её. Структура
+    /// файла уступает место дереву.
     fn toggle_panel(&mut self, cx: &mut Cx<Self>) {
         if !self.tree.get(&()).is_some_and(has_project) {
             return;
@@ -171,6 +175,13 @@ impl Files {
             .tree
             .get(&())
             .is_some_and(|tree_state| tree_state.has_focus);
+        let has_outline = (self.panel.get(&()))
+            .is_some_and(|panel| panel.lists.last() == Some(&ComponentId::FileOutline));
+        if has_outline {
+            self.focus_after_close = true;
+            self.close_lists(cx);
+            return cx.send(LayoutMsg::ExpandPanel);
+        }
         match (is_collapsed, has_focus) {
             (true, _) => {
                 cx.send(LayoutMsg::ExpandPanel);
@@ -203,7 +214,9 @@ impl Files {
         if let Some(panel) = self.panel.get_mut(&(), cx) {
             panel.lists.retain(|it| *it != component);
         }
-        if cx
+        if std::mem::take(&mut self.focus_after_close) {
+            cx.focus(PANEL);
+        } else if cx
             .read::<Stack>(&())
             .is_some_and(|it| it.focused_root_child == PANEL)
         {

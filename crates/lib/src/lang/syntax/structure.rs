@@ -304,7 +304,7 @@ pub(super) fn node_ranges(
 
 /// Обходит дерево разбора в глубину и зовёт `visit` на каждом узле; если тот вернул `false`, внутрь
 /// узла не заходит.
-fn walk(tree: &Tree, mut visit: impl FnMut(&TreeCursor) -> bool) {
+pub(super) fn walk(tree: &Tree, mut visit: impl FnMut(&TreeCursor) -> bool) {
     let mut cursor = tree.walk();
     loop {
         // Сначала к первому ребёнку; если его нет - к правому соседу, а если нет и соседа - вверх,
