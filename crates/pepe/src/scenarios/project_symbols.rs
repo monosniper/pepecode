@@ -198,7 +198,8 @@ fn typing_asks_after_the_pause_and_drops_the_former_question() {
         assert!(queries(h).is_empty(), "пауза не кончилась");
         h.advance_and_wake(TYPING_DELAY);
         h.work();
-        assert_eq!(queries(h), ["ru"]);
+        let request = json!({"query": "ru", "searchKind": "allSymbols"});
+        assert_eq!(h.take_requests(METHOD), [request], "не только типы");
         let cancelled_count = h.cancelled_requests();
         h.type_in("n");
         h.work();
