@@ -521,12 +521,12 @@ fn session_written_by_main_is_read() {
 fn nested_splits_come_back_with_the_session() {
     for reversed in [false, true] {
         let session_text = "tab <проект>/a.rs\npane 1 <проект>/нет.rs\npane 2 <проект>/b.rs\n\
-                    pane 3 <проект>/c.rs\npane 3 <проект>/w.txt\nshown <проект>/c.rs\n\
+                    pane 2 <проект>/w.txt\npane 3 <проект>/c.rs\nshown <проект>/c.rs\n\
                     other <проект>/a.rs\nother <проект>/b.rs\n\
                     splits (right 0.2 * 0.2 * 0.6 (down 0.3 * 0.7 *))\n";
         let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
         h.settle();
-        assert_eq!(h.tabs(), "*a.rs|*b.rs|!*c.rs w.txt");
+        assert_eq!(h.tabs(), "*a.rs|*b.rs w.txt|!*c.rs");
         assert_eq!(h.splits(), "(right 0.4 * 0.6 (down 0.3 * 0.7 *))");
         assert_eq!(h.focus(), h.text_area("c.rs"));
         h.key("Alt+1");
@@ -535,7 +535,8 @@ fn nested_splits_come_back_with_the_session() {
         let saved_session = read_session(&h).unwrap();
         for line in [
             format!("pane 1 {}\n", h.path("b.rs").display()),
-            format!("pane 2 {}\n", h.path("w.txt").display()),
+            format!("pane 2 {}\n", h.path("c.rs").display()),
+            format!("other {}\n", h.path("b.rs").display()),
             "splits (right 0.4 * 0.6 (down 0.3 * 0.7 *))\n".to_owned(),
         ] {
             assert!(saved_session.contains(&line), "{line}: {saved_session}");
