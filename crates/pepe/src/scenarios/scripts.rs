@@ -536,6 +536,10 @@ fn endless_line_is_shown_in_the_order_of_its_letters() {
         assert!(!row.laid.is_reordered() && row.to < length);
         h.key("Right");
         assert_eq!(caret_column(h, "b.txt"), 1);
+        h.configure(|settings| settings.wrap = true);
+        let viewport = h.see::<Viewport>(&h.path("b.txt")).unwrap();
+        assert!(viewport.rows.len() > 1);
+        assert!(viewport.rows.iter().all(|row| !row.laid.is_reordered()));
     });
 }
 

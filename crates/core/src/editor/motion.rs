@@ -83,9 +83,9 @@ impl Editor {
     }
 
     /// Направление строки `line`, если в ней есть письмо справа налево и её порядок показа отличается
-    /// от порядка символов. Слишком длинная строка без переноса показывается в порядке символов.
+    /// от порядка символов. Строка длиннее `MAX_LEN` показывается в порядке символов.
     pub fn line_direction(&self, line: usize) -> Option<Direction> {
-        if self.wraps.width == 0 && self.len(line) > MAX_LEN {
+        if self.len(line) > MAX_LEN {
             return None;
         }
         let content = self.buffer.content(line);
@@ -477,6 +477,53 @@ mod tests {
         });
         // Ячейка 5 - вторая половина "漢": курсор встаёт перед этим символом.
         assert_eq!(move_caret(&mut editor, Motion::Lines(-2)), (0, 4));
+    }
+
+    #[test]
+    fn arrows_follow_the_direction_of_the_line() {
+        let text = format!("אבג דה\nab אב\n{}", "א".repeat(MAX_LEN + 1));
+        let mut editor = Editor::new(buffer("direction", &text));
+        let directions = (0..3).map(|line| editor.line_direction(line));
+        assert_eq!(
+            directions.collect::<Vec<_>>(),
+            [
+                Some(Direction::RightToLeft),
+                Some(Direction::LeftToRight),
+                None
+            ]
+        );
+        assert_eq!(move_caret(&mut editor, Motion::Left), (0, 1));
+        assert_eq!(move_caret(&mut editor, Motion::WordLeft), (0, 3));
+        assert_eq!(move_caret(&mut editor, Motion::Right), (0, 2));
+        assert_eq!(move_caret(&mut editor, Motion::WordRight), (0, 0));
+        assert_eq!(move_caret(&mut editor, Motion::LineEnd), (0, 6));
+        assert_eq!(move_caret(&mut editor, Motion::Left), (1, 0));
+        // В строке слева направо и в слишком длинной движение идёт по порядку символов.
+        assert_eq!(move_caret(&mut editor, Motion::Right), (1, 1));
+        move_caret(&mut editor, Motion::Lines(1));
+        assert_eq!(move_caret(&mut editor, Motion::Right), (2, 2));
+        // Стирание от направления не зависит.
+        editor.apply(Command::SetCaret {
+            caret_position: TextPosition { line: 0, column: 2 },
+            select: false,
+        });
+        editor.apply(Command::Delete(Motion::Left));
+        assert!(text_starts_with(&editor, "אג דה\n"));
+        editor.apply(Command::Delete(Motion::Right));
+        assert!(text_starts_with(&editor, "א דה\n"));
+    }
+
+    fn text_starts_with(editor: &Editor, start: &str) -> bool {
+        text(editor).starts_with(start)
+    }
+
+    #[test]
+    fn long_run_of_flags_is_walked_flag_by_flag() {
+        let mut editor = Editor::new(buffer("flags", &"🇺🇿".repeat(100)));
+        for flag in 1..=100 {
+            assert_eq!(move_caret(&mut editor, Motion::Right), (0, 2 * flag));
+        }
+        assert_eq!(move_caret(&mut editor, Motion::Left), (0, 198));
     }
 
     #[test]
