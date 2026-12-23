@@ -878,7 +878,7 @@ pub(super) fn last_frame(name: &str) -> Frame {
 }
 
 /// Что видно после последнего шага записи `replay/ошибки/<name>.txt` по её принятому итогу: с ним
-/// прогон сверяет тест `replay`.
+/// прогон сверяет `found_bugs_stay_fixed`.
 pub(super) fn accepted_state(name: &str) -> BTreeMap<String, String> {
     let dir = pepe_replay::recordings_dir().join(FOUND_BUGS).join("итоги");
     let text = fs::read_to_string(dir.join(name).join("итог.txt")).expect("итог записи");
@@ -921,24 +921,31 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Исполняет все записи и записи ошибок и сравнивает итоги с принятыми, а с `PEPE_ACCEPT` -
-/// принимает новые.
+/// Исполняет записи каталога `dir` в каталоге прогонов `run_dir_name` и сравнивает итоги с
+/// принятыми, а с `PEPE_ACCEPT` - принимает новые.
+fn check_against_accepted(run_dir_name: &str, dir: &Path) {
+    let new_outcomes = TempDir::new("replay-out");
+    let mut names = play_all(run_dir_name, dir, None, &new_outcomes);
+    let accepted_outcomes = dir.join("итоги");
+    if std::env::var_os("PEPE_ACCEPT").is_some() {
+        let _ = fs::remove_dir_all(&accepted_outcomes);
+        copy_dir(&new_outcomes, &accepted_outcomes).expect("итоги приняты");
+    } else {
+        names.extend(pepe_replay::outcome_names(&accepted_outcomes));
+        pepe_replay::assert_same(&accepted_outcomes, &new_outcomes, &names);
+    }
+}
+
 #[test]
 fn replay() {
-    let outcomes_dir = TempDir::new("replay-out");
-    let recordings_dir = pepe_replay::recordings_dir();
-    for dir in [recordings_dir.clone(), recordings_dir.join(FOUND_BUGS)] {
-        let new_outcomes = outcomes_dir.join(dir.file_name().expect("каталог записей"));
-        let mut names = play_all(RunDir::SHARED_DIR_NAME, &dir, None, &new_outcomes);
-        let accepted_outcomes = dir.join("итоги");
-        if std::env::var_os("PEPE_ACCEPT").is_some() {
-            let _ = fs::remove_dir_all(&accepted_outcomes);
-            copy_dir(&new_outcomes, &accepted_outcomes).expect("итоги приняты");
-        } else {
-            names.extend(pepe_replay::outcome_names(&accepted_outcomes));
-            pepe_replay::assert_same(&accepted_outcomes, &new_outcomes, &names);
-        }
-    }
+    check_against_accepted(RunDir::SHARED_DIR_NAME, &pepe_replay::recordings_dir());
+}
+
+/// Записи найденных ошибок короткие, поэтому идут и в быстром наборе (профиль `mutants`).
+#[test]
+fn found_bugs_stay_fixed() {
+    let dir = pepe_replay::recordings_dir().join(FOUND_BUGS);
+    check_against_accepted("pepe-replay-found", &dir);
 }
 
 /// Итоги не зависят от каталога прогона: в другом каталоге байты те же.
