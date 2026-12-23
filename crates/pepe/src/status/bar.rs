@@ -1,7 +1,10 @@
 //! Рисует строку статуса и определяет, что в ней под указателем.
 
 use pepe_core::{IndentStyle, Indentation};
-use pepe_lib::infra::{panics::NOTICE, util::relative};
+use pepe_lib::{
+    infra::{panics::NOTICE, util::relative},
+    viewers::markdown_page::is_markdown_page,
+};
 use pepe_ui::{
     draw::{
         DrawList, Face, Fonts, Icon, InputView, Item, PixelRect, Size, UiStyle,
@@ -129,7 +132,11 @@ impl TextSummary {
         let problems = decorations(file, views).problems;
         let errors = problems.iter().filter(|problem| problem.3).count();
         let summary = TextSummary {
-            path: path_parts.join(" / "),
+            // Где лежит страница, пользователю неважно: её пишет сам редактор.
+            path: match is_markdown_page(file) {
+                true => String::new(),
+                false => path_parts.join(" / "),
+            },
             problems: (errors, problems.len() - errors),
             ..TextSummary::default()
         };

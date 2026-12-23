@@ -37,7 +37,7 @@ pub enum ViewerSpot {
     /// Миниатюра страницы PDF.
     Thumb(usize),
     /// Ссылка вкладки-страницы.
-    PageLink,
+    MarkdownLink,
 }
 
 impl Painter<'_> {

@@ -55,7 +55,9 @@ fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
 
 /// Каталог состояния, где хранятся сеансы, недавние проекты, окно, чаты и лог.
 pub fn state() -> Option<PathBuf> {
-    xdg("XDG_STATE_HOME", ".local/state")
+    let base = xdg_base("XDG_STATE_HOME", ".local/state")?;
+
+    Some(base.join(crate::updates::app_id()))
 }
 
 pub fn cache() -> Option<PathBuf> {

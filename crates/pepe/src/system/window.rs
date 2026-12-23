@@ -19,7 +19,7 @@ use pepe_lib::{
     infra::{clipboard::StopOutcome, log, panics},
     keymap::key_press::KeyPress,
     platform,
-    updates::Installation,
+    updates::{Installation, app_id, app_version::AppVersion},
 };
 use pepe_ui::{
     draw::PixelRect,
@@ -74,9 +74,19 @@ struct WindowApp<F> {
 }
 
 pub(crate) fn title(root: &Path) -> String {
+    title_of(root, app_id(), &AppVersion::current())
+}
+
+/// Заголовок окна проекта `root`. У отделённой сборки из исходников в нём пометка и коммит.
+fn title_of(root: &Path, app_id: &str, version: &AppVersion) -> String {
+    let app = match (app_id, &version.commit) {
+        ("pepe", _) => "PepeCode".into(),
+        (_, Some(commit)) => format!("PepeCode dev {commit}"),
+        (_, None) => "PepeCode dev".into(),
+    };
     match root.file_name() {
-        Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
-        None => "PepeCode".into(),
+        Some(name) => format!("{} - {app}", name.to_string_lossy()),
+        None => app,
     }
 }
 
@@ -139,7 +149,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         let attributes = Window::default_attributes()
             .with_title(title(&self.root))
             // Идентификатор окна должен совпадать с именем ярлыка.
-            .with_name("pepe", "pepe")
+            .with_name(app_id(), app_id())
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
         // Окно открывается таким, каким его закрыли.
@@ -386,5 +396,29 @@ pub fn run(
     {
         true => Err(t(UiText::InternalError).into()),
         false => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_marks_a_separate_source_build() {
+        let version = AppVersion {
+            number: "1.0.0".into(),
+            commit: Some("0123abc".into()),
+            released: None,
+        };
+        let title = |root: &str, id| title_of(Path::new(root), id, &version);
+        assert_eq!(title("/src/проект", "pepe"), "проект - PepeCode");
+        assert_eq!(title("", "pepe"), "PepeCode");
+        assert_eq!(title("", "pepe-dev"), "PepeCode dev 0123abc");
+        let version = AppVersion {
+            commit: None,
+            ..version
+        };
+        let title = title_of(Path::new("/a"), "pepe-dev", &version);
+        assert_eq!(title, "a - PepeCode dev");
     }
 }

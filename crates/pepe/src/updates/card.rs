@@ -121,7 +121,7 @@ fn with_card<R>(
         buttons: Vec::new(),
     };
     let later = UpdateButton::secondary(t(UiText::Later));
-    let cancel = UpdateButton::secondary(t(UiText::Cancel));
+    let cancel = UpdateButton::secondary(t(UiText::CancelDownload));
     match status {
         UpdateStatusView::Available { changes, .. } => {
             card.changes = changes;

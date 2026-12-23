@@ -12,7 +12,7 @@ use crate::{
 /// Каталог страниц в каталоге состояния.
 pub const PAGES_DIR: &str = ".pepe-pages";
 
-pub fn is_page(path: &Path) -> bool {
+pub fn is_markdown_page(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
         .is_some_and(|directory| directory == PAGES_DIR)
@@ -33,9 +33,13 @@ mod tests {
 
     #[test]
     fn page_is_known_by_its_folder() {
-        assert!(is_page(Path::new("/state/.pepe-pages/Список изменений")));
-        assert!(!is_page(Path::new("/state/pages/Список изменений")));
-        assert!(!is_page(Path::new("/state/.pepe-pages")));
-        assert!(!is_page(Path::new("/")));
+        assert!(is_markdown_page(Path::new(
+            "/state/.pepe-pages/Список изменений"
+        )));
+        assert!(!is_markdown_page(Path::new(
+            "/state/pages/Список изменений"
+        )));
+        assert!(!is_markdown_page(Path::new("/state/.pepe-pages")));
+        assert!(!is_markdown_page(Path::new("/")));
     }
 }

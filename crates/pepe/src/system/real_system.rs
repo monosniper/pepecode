@@ -22,7 +22,7 @@ use pepe_lib::{
     session::rescue_files::{WindowCopies, remove_copy},
     updates::{
         Description, Installation, SignedDescription, Source, UpdateError, Version,
-        app_version::AppVersion, local_time::LocalTime,
+        app_version::AppVersion, changelog, local_time::LocalTime,
     },
     vcs::{
         branch_review::{self, GIT_NETWORK_TIMEOUT},
@@ -432,8 +432,8 @@ impl System for RealSystem {
         (preview, images)
     }
 
-    fn page_text(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
-        viewers::page::open(path)
+    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
+        viewers::markdown_page::open(path)
     }
 
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
@@ -446,6 +446,10 @@ impl System for RealSystem {
 
     fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String {
         pepe_lib::vcs::connections::connectors(root, gitlab)
+    }
+
+    fn changelog(&self) -> &'static str {
+        changelog::CHANGELOG
     }
 
     fn local_time(&self) -> Option<LocalTime> {
@@ -490,8 +494,8 @@ impl System for RealSystem {
             .install(version, archive)
     }
 
-    fn write_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
-        store::write_page(self.state.as_deref(), name, text)
+    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+        store::write_markdown_page(self.state.as_deref(), name, text)
     }
 
     fn stop_subscription(&self, id: SubscriptionId) {

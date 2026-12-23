@@ -236,12 +236,13 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Changelog => "Список изменений",
         UiText::SourceCode => "Исходный код",
         UiText::SectionAbout => "О программе",
-        UiText::BuiltFromSources => "Сборка из исходников: новая версия - новая сборка",
+        UiText::BuiltFromSources => "Собрано из исходников, обновления не проверяются",
         UiText::Later => "Позже",
         UiText::Update => "Обновить",
         UiText::UpdateFailed => "Не удалось обновить",
         UiText::Restart => "Перезапустить",
         UiText::Repeat => "Повторить",
+        UiText::CancelDownload => "Отмена",
         UiText::RestartKeepsTabs => {
             "Включится после перезапуска. Вкладки и курсоры вернутся на место."
         }
@@ -477,7 +478,7 @@ done
         UiText::ArchiveUnreadable => "архив не читается",
         UiText::GettingFrame => "получение кадра…",
         UiText::FrameFailed => "кадр не получен",
-        UiText::PageUnreadable => "Страница не прочитана",
+        UiText::MarkdownUnreadable => "Страница не прочитана",
         UiText::PdfUnreadable => "pdf не читается",
         UiText::PictureUnreadable => "картинка не читается",
         UiText::BinaryFile => "двоичный файл",

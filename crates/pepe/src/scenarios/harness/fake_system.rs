@@ -814,8 +814,8 @@ impl System for FakeSystem {
         (preview, images)
     }
 
-    fn page_text(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
-        viewers::page::open(path)
+    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
+        viewers::markdown_page::open(path)
     }
 
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
@@ -889,6 +889,12 @@ impl System for FakeSystem {
         system::saved_chats(home)
     }
 
+    /// Список не зависит от настоящего: каждый выпуск менял бы итоги записей.
+    fn changelog(&self) -> &'static str {
+        "# Список изменений\n\n## 1.0.0-beta.1 - 2026-12-21\n\n- Первая бета\n\
+         - Ключ `pepe --version`\n"
+    }
+
     fn local_time(&self) -> Option<LocalTime> {
         const STARTED: u64 = 1_797_861_720;
         let state = self.state();
@@ -942,6 +948,9 @@ impl System for FakeSystem {
     ) -> Result<PathBuf, UpdateError> {
         let updates = &mut self.state().updates;
         updates.downloads.push(is_needed());
+        if !is_needed() {
+            return Err(UpdateError::Cancelled);
+        }
         updates.progress.iter().for_each(|&size| report(size));
 
         updates
@@ -962,12 +971,12 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn write_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
         if let Some(failure) = self.state().write_failure {
             return Err(failure.error().to_string());
         }
 
-        store::write_page(Some(&self.state_dir), name, text)
+        store::write_markdown_page(Some(&self.state_dir), name, text)
     }
 
     fn stop_subscription(&self, id: SubscriptionId) {

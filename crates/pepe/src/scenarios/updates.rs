@@ -6,12 +6,24 @@ use std::{path::PathBuf, time::Duration};
 use pepe_core::local_revisions;
 use pepe_lib::updates::{UpdateError, Version};
 
-use super::harness::{Harness, in_both_orders};
+use super::{
+    claude_chats,
+    harness::{Harness, in_both_orders},
+};
 use crate::{
     config::msg::ConfigMsg,
-    exec::{ComponentId, view::AreaId},
+    exec::{
+        ComponentId,
+        input::Button,
+        place_of,
+        view::{AreaId, Point, Stack},
+    },
+    panes::view::ShownFiles,
+    session::view::SAVE_INTERVAL,
+    settings_screen::view::SCREEN,
     status::view::STATUS_AREA,
     system::UpdateSetup,
+    texts::view::Text,
     updates::{
         msg::UpdatesMsg,
         view::{
@@ -20,6 +32,7 @@ use crate::{
             restart_arguments,
         },
     },
+    viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
 
 pub(super) const RUNNING: &str = "1.0.0-beta.1";
@@ -73,9 +86,71 @@ impl Harness {
         self.see::<UpdateNotice>(&()).unwrap().mark.clone()
     }
 
-    fn send_update(&mut self, msg: UpdatesMsg) {
+    fn send(&mut self, msg: UpdatesMsg) {
         self.exec.send(msg);
         self.settle();
+    }
+
+    /// Нажимает кнопку плашки и доводит до конца всё, что она начала.
+    fn press_card(&mut self, button: &str) {
+        self.click_label(&UPDATE_CARD, button);
+        self.settle();
+    }
+
+    /// Нажимает "Обновить", а после отказа - "Повторить".
+    fn press_update(&mut self) {
+        if !self.is_card_open() {
+            self.press_mark();
+        }
+        let button = match self.update_status() {
+            UpdateStatusView::UpdateFailed(_) => "Повторить",
+            _ => "Обновить",
+        };
+        self.press_card(button);
+    }
+
+    /// Нажимает крестик плашки.
+    fn press_cross(&mut self) {
+        let card = place_of(&self.exec, &UPDATE_CARD).expect("плашка");
+        let cross = Point {
+            x: card.x + card.width - 26.0,
+            y: card.y + 26.0,
+        };
+        self.click_at(cross, Button::Left);
+        self.settle();
+    }
+
+    /// Нажимает метку в строке статуса.
+    fn press_mark(&mut self) {
+        let label = match self.update_mark().expect("метка") {
+            UpdateMark::Version(number) => number,
+            UpdateMark::Restart => "Перезапустить".into(),
+        };
+        self.click_label(&STATUS_AREA, &label);
+        self.settle();
+    }
+
+    /// Открывает раздел "О программе".
+    fn open_about(&mut self) {
+        self.key("Ctrl+Comma");
+        self.key("Shift+Tab");
+        self.settle();
+    }
+
+    /// Просит проверку кнопкой раздела "О программе"; раздел остаётся открыт.
+    fn click_check(&mut self) {
+        self.open_about();
+        let button = match self.update_status() {
+            UpdateStatusView::CheckFailed(_) => "Повторить",
+            _ => "Проверить обновления",
+        };
+        self.click_label(&SCREEN, button);
+    }
+
+    fn check_by_button(&mut self) {
+        self.click_check();
+        self.settle();
+        self.key("Esc");
     }
 
     fn fetch_count(&self) -> usize {
@@ -116,11 +191,11 @@ fn without_a_key_or_an_installation_nothing_is_checked() {
     in_both_orders(&[], |h| {
         assert_eq!(h.update_status(), UpdateStatusView::NotConfigured);
         h.start_updates();
-        h.send_update(UpdatesMsg::Check);
+        h.send(UpdatesMsg::Check);
         assert_eq!(h.update_status(), UpdateStatusView::NotConfigured);
         h.updates(|updates| updates.setup.is_configured = true);
         h.start_updates();
-        h.send_update(UpdatesMsg::Check);
+        h.send(UpdatesMsg::Check);
         assert_eq!(h.update_status(), UpdateStatusView::FromSources);
         h.advance_and_wake(CHECK_INTERVAL);
         h.settle();
@@ -141,12 +216,12 @@ fn new_version_is_told_once() {
         let releases = h.see::<NewReleases>(&()).unwrap();
         assert_eq!(releases.len(), 1);
 
-        h.send_update(UpdatesMsg::Postpone);
+        h.press_cross();
         let mark = Some(UpdateMark::Version(NEW.into()));
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark.clone()));
-        h.send_update(UpdatesMsg::ToggleCard);
+        h.press_mark();
         assert_eq!((h.is_card_open(), h.update_mark()), (true, mark.clone()));
-        h.send_update(UpdatesMsg::ToggleCard);
+        h.press_mark();
         assert!(!h.is_card_open());
 
         h.start_updates();
@@ -185,7 +260,7 @@ fn older_version_is_not_offered() {
         for number in ["0.9.0", RUNNING] {
             h.install_running(&description(number, &["Старое"]));
             h.start_updates();
-            h.send_update(UpdatesMsg::Check);
+            h.check_by_button();
             assert!(matches!(h.update_status(), UpdateStatusView::Latest(_)));
             assert!(!h.is_card_open());
             assert!(h.see::<NewReleases>(&()).unwrap().is_empty());
@@ -219,7 +294,7 @@ fn own_checks_go_once_a_day_and_not_more_often_than_hourly() {
         h.advance_and_wake(MIN_CHECK_INTERVAL);
         h.start_updates();
         assert_eq!(h.fetch_count(), 3, "описание устарело");
-        h.send_update(UpdatesMsg::Check);
+        h.check_by_button();
         assert_eq!(h.fetch_count(), 4, "по просьбе - всегда");
     });
 }
@@ -276,17 +351,18 @@ fn only_a_requested_check_tells_its_failure() {
         h.settle();
         assert_eq!(h.fetch_count(), 2);
 
-        h.exec.send(UpdatesMsg::Check);
+        h.click_check();
         assert_eq!(h.update_status(), UpdateStatusView::Checking);
         h.settle();
-        let reason = "Нет связи с github.com".to_owned();
+        h.key("Esc");
+        let reason = "нет связи с github.com".to_owned();
         assert_eq!(h.update_status(), UpdateStatusView::CheckFailed(reason));
         h.updates(|updates| updates.latest = "{}".into());
-        h.send_update(UpdatesMsg::Check);
-        let reason = "Описание версии не разобрано".to_owned();
+        h.check_by_button();
+        let reason = "описание версии не разобрано".to_owned();
         assert_eq!(h.update_status(), UpdateStatusView::CheckFailed(reason));
         h.updates(|updates| updates.latest = description(NEW, &["Одно"]));
-        h.send_update(UpdatesMsg::Check);
+        h.check_by_button();
         assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
     });
 }
@@ -320,9 +396,10 @@ fn update_goes_through_every_step() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
-        h.send_update(UpdatesMsg::Postpone);
+        h.press_cross();
+        h.press_mark();
         h.updates(|updates| updates.progress = vec![1 << 20, 6 << 20]);
-        h.exec.send(UpdatesMsg::Update);
+        h.click_label(&UPDATE_CARD, "Обновить");
         let downloading = |downloaded| UpdateStatusView::Downloading {
             number: NEW.into(),
             downloaded,
@@ -342,11 +419,11 @@ fn update_goes_through_every_step() {
         assert_eq!((h.is_card_open(), h.update_mark()), (true, None));
         assert_eq!(h.updates(|updates| updates.installs.clone()), [NEW]);
 
-        h.send_update(UpdatesMsg::Postpone);
+        h.press_cross();
         let mark = Some(UpdateMark::Restart);
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark));
         // Проверка не предлагает поставленную версию снова.
-        h.send_update(UpdatesMsg::Check);
+        h.send(UpdatesMsg::Check);
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
     });
 }
@@ -357,9 +434,9 @@ fn cancelled_download_leaves_the_version_available() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
-        h.exec.send(UpdatesMsg::Update);
+        h.click_label(&UPDATE_CARD, "Обновить");
         let works = h.exec.take_works();
-        h.exec.send(UpdatesMsg::Cancel);
+        h.click_label(&UPDATE_CARD, "Отмена");
         assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
         h.updates(|updates| updates.progress = vec![1]);
         let finished = works.into_iter().map(|work| work.run(&*h.system)).collect();
@@ -368,7 +445,7 @@ fn cancelled_download_leaves_the_version_available() {
         assert_eq!(h.updates(|updates| updates.downloads.clone()), [false]);
         assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
         assert!(h.is_card_open());
-        h.send_update(UpdatesMsg::Update);
+        h.press_update();
         assert_eq!(
             h.updates(|updates| updates.downloads.clone()),
             [false, true]
@@ -384,19 +461,19 @@ fn failed_update_tells_why_and_is_repeated() {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
         h.updates(|updates| updates.download_error = Some(UpdateError::NoSpace));
-        h.send_update(UpdatesMsg::Update);
+        h.press_update();
         let failed = |reason: &str| UpdateStatusView::UpdateFailed(reason.into());
-        assert_eq!(h.update_status(), failed("Нет места на диске"));
+        assert_eq!(h.update_status(), failed("нет места на диске"));
         assert!(h.is_card_open());
-        h.send_update(UpdatesMsg::Postpone);
+        h.press_cross();
         let mark = Some(UpdateMark::Version(NEW.into()));
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark));
         let error = UpdateError::DoesNotStart("нет glibc".into());
         h.updates(|updates| updates.install_error = Some(error));
-        h.send_update(UpdatesMsg::Update);
-        let reason = "Новая версия не запустилась на этой системе: нет glibc";
+        h.press_update();
+        let reason = "новая версия не запустилась на этой системе: нет glibc";
         assert_eq!(h.update_status(), failed(reason));
-        h.send_update(UpdatesMsg::Update);
+        h.press_update();
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
     });
 }
@@ -408,11 +485,11 @@ fn version_installed_by_another_window_is_noticed() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
-        h.send_update(UpdatesMsg::Postpone);
+        h.press_cross();
         h.link_from_outside(NEW);
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
         assert!(h.is_card_open());
-        h.send_update(UpdatesMsg::Postpone);
+        h.press_cross();
         h.link_from_outside(NEW);
         assert!(!h.is_card_open(), "о том же второй раз не говорится");
         h.link_from_outside(RUNNING);
@@ -443,7 +520,7 @@ fn restart_closes_the_window_and_asks_for_a_new_one() {
         local_revisions(1);
         let mut h = ready_harness(&[("a.txt", "x\n")]);
         match restarts {
-            true => h.send_update(UpdatesMsg::Restart),
+            true => h.press_card("Перезапустить"),
             false => h.quit(),
         }
         h.settle();
@@ -457,7 +534,7 @@ fn ready_harness(files: &[(&str, &str)]) -> Harness {
     let mut h = Harness::new(files, false);
     h.install_running(&description(NEW, &["Одно"]));
     h.start_updates();
-    h.send_update(UpdatesMsg::Update);
+    h.press_update();
     assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
 
     h
@@ -472,7 +549,7 @@ fn cancelled_question_forgets_the_restart() {
         let mut h = ready_harness(&[("a.txt", "x\n")]);
         h.open("a.txt", false);
         h.key("z");
-        h.send_update(UpdatesMsg::Restart);
+        h.press_card("Перезапустить");
         assert!(h.popup(AreaId::Modal), "вопрос о правках");
         if answer == "Left" {
             // "Не сохранять" стоит через кнопку от "Сохранить".
@@ -504,7 +581,7 @@ fn restart_waits_for_the_write() {
         h.open("a.txt", false);
         h.key("z");
         h.key("Ctrl+S");
-        h.exec.send(UpdatesMsg::Restart);
+        h.click_label(&UPDATE_CARD, "Перезапустить");
         assert!(!h.exec.should_close());
         if is_interrupted {
             h.key("Down");
@@ -553,12 +630,193 @@ fn restart_opens_the_same_window() {
 #[test]
 fn crashed_editor_is_not_restarted() {
     let mut h = ready_harness(&[]);
-    h.exec.send(UpdatesMsg::Restart);
+    h.click_label(&UPDATE_CARD, "Перезапустить");
     for _ in 0..3 {
         h.exec.handle_internal_panic();
     }
     h.settle();
     assert!(h.exec.should_close() && !h.exec.should_restart());
+}
+
+/// Плашка не отнимает клавиш у текста, а меню, окошки и настройки ложатся поверх неё.
+#[test]
+fn card_keeps_the_focus_of_the_text_and_lies_under_popups() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.open("a.txt", false);
+        let card = place_of(&h.exec, &UPDATE_CARD).unwrap();
+        let empty_place = Point {
+            x: card.x + 8.0,
+            y: card.y + 8.0,
+        };
+        h.click_at(empty_place, Button::Left);
+        assert_eq!(h.focus(), h.text_area("a.txt"));
+        h.key("z");
+        assert_eq!(h.text("a.txt"), "zx\n");
+        let order = |h: &Harness| h.see::<Stack>(&()).unwrap().order.clone();
+        let is_over_card = |h: &Harness, area: &AreaId| {
+            let order = order(h);
+            let position = |found: &AreaId| order.iter().position(|it| it.area == *found);
+
+            position(area).unwrap() < position(&AreaId::UpdateCard).unwrap()
+        };
+        assert!(!is_over_card(h, &AreaId::Status));
+        h.quit();
+        assert!(is_over_card(h, &AreaId::Modal));
+        h.key("Esc");
+        h.menu_button();
+        h.settle();
+        assert!(is_over_card(h, &AreaId::Menu));
+        h.key("Esc");
+        h.key("Ctrl+Comma");
+        assert!(is_over_card(h, &AreaId::Settings));
+    });
+}
+
+/// Плашка держится угла окна при смене его размера.
+#[test]
+fn card_follows_the_corner_of_the_window() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        let right_and_bottom = |h: &Harness| {
+            let card = place_of(&h.exec, &UPDATE_CARD).unwrap();
+
+            (card.x + card.width, card.y + card.height)
+        };
+        let before = right_and_bottom(h);
+        h.resize(900.0, 500.0);
+        assert_eq!(right_and_bottom(h), (before.0 + 100.0, before.1 + 100.0));
+    });
+}
+
+/// "Что нового" открывает вкладку с оформленным списком. Она только для чтения и в сеанс не
+/// попадает; "Список изменений" раздела "О программе" - такая же.
+#[test]
+fn changes_open_in_a_tab_the_session_does_not_keep() {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
+        h.install_running(&description(NEW, &["Одно", "Второе"]));
+        h.start_updates();
+        h.open("a.txt", false);
+        h.press_card("Что нового");
+        assert!(h.tabs().contains("*Что нового"), "{}", h.tabs());
+        let page_path = |h: &Harness| h.see::<ShownFiles>(&()).unwrap().active().unwrap().clone();
+        let path = page_path(h);
+        let texts = |h: &Harness, path: &PathBuf| -> Vec<String> {
+            let area = viewer_area(path.clone());
+
+            h.rows(&area).into_iter().map(|(_, text)| text).collect()
+        };
+        let shown = texts(h, &path).concat();
+        assert!(
+            shown.contains("Второе") && !shown.contains("Первая бета"),
+            "{shown}"
+        );
+        h.key("z");
+        h.settle();
+        assert!(!h.see::<Text>(&path).unwrap().dirty);
+
+        h.key("Ctrl+Comma");
+        h.key("Shift+Tab");
+        h.key("Down");
+        h.key("Down");
+        h.key("Enter");
+        h.settle();
+        assert!(h.tabs().contains("*Список изменений"), "{}", h.tabs());
+        assert!(!h.visible(&SCREEN));
+        assert!(texts(h, &page_path(h)).concat().contains("Первая бета"));
+
+        h.advance_and_wake(SAVE_INTERVAL);
+        h.settle();
+        let sessions = std::fs::read_dir(h.state_file("sessions")).unwrap();
+        for session in sessions {
+            let session = std::fs::read_to_string(session.unwrap().path()).unwrap();
+            assert!(session.contains("a.txt"), "{session}");
+            assert!(!session.contains(".pepe-pages"), "{session}");
+        }
+    });
+}
+
+/// Длинная страница прокручивается колесом и клавишами до конца и обратно.
+#[test]
+fn long_page_is_scrolled() {
+    in_both_orders(&[], |h| {
+        let changes: Vec<String> = (0..60)
+            .map(|number| format!("Изменение {number}"))
+            .collect();
+        let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
+        h.install_running(&description(NEW, &changes));
+        h.start_updates();
+        h.press_card("Ещё 57");
+        let path = h.see::<ShownFiles>(&()).unwrap().active().unwrap().clone();
+        let top = |h: &Harness| match h.see::<ViewerContent>(&path) {
+            Some(ViewerContentView::MarkdownPage { top, .. }) => *top,
+            content => panic!("{content:?}"),
+        };
+        h.press_cross();
+        h.wheel(Point { x: 500.0, y: 200.0 }, 1.0);
+        let after_wheel = top(h);
+        assert!(after_wheel > 0.0);
+        h.key("End");
+        h.wait(1000);
+        let end = top(h);
+        assert!(end > after_wheel);
+        let last_line = h.rows(&viewer_area(path.clone())).pop().unwrap();
+        assert!(last_line.1.contains("Изменение 59"), "{last_line:?}");
+        h.key("PageUp");
+        h.wait(1000);
+        assert!(top(h) < end);
+        h.key("Home");
+        h.wait(1000);
+        assert_eq!(top(h), 0.0);
+    });
+}
+
+/// О том, что страницу не записать, говорит строка статуса.
+#[test]
+fn page_that_is_not_written_is_reported() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.no_writes(true);
+        h.press_card("Что нового");
+        assert!(h.notice().is_some());
+    });
+}
+
+/// Кнопка раздела "О программе" ведёт обновление по тем же состояниям, что и плашка, а исходный код
+/// открывает браузер.
+#[test]
+fn about_section_updates_like_the_card() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.open_about();
+        h.click_label(&SCREEN, "Обновить");
+        h.click_label(&SCREEN, "Отмена");
+        h.settle();
+        assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
+        // Кнопка выбрана: её нажимает и клавиша.
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
+        h.key("End");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.browsed(), ["https://github.com/monosniper/pepecode"]);
+        h.click_label(&SCREEN, "Перезапустить");
+        h.settle();
+        assert!(h.exec.should_restart());
+    });
+}
+
+/// Ответ Claude при перезапуске оборвётся: плашка об этом предупреждает.
+#[test]
+fn restart_during_an_answer_of_claude_is_warned_about() {
+    let mut h = ready_harness(&[]);
+    claude_chats::start_chat(&mut h);
+    assert_eq!(h.update_status(), ready(NEW, RestartWarning::Chat));
 }
 
 /// Окно, которое вкладок не хранит, об этом говорит.
@@ -578,13 +836,13 @@ fn reset_during_the_update_starts_over() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
-        h.exec.send(UpdatesMsg::Update);
+        h.click_label(&UPDATE_CARD, "Обновить");
         h.exec.panic_component(ComponentId::Updates);
         h.settle();
         assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
         assert_eq!(h.fetch_count(), 1);
 
-        h.exec.send(UpdatesMsg::Update);
+        h.click_label(&UPDATE_CARD, "Обновить");
         h.work_until_installing();
         h.exec.panic_component(ComponentId::Updates);
         h.settle();
@@ -646,7 +904,7 @@ pub(super) fn start_with_a_new_version(h: &mut Harness) {
 
 pub(super) fn start_and_update(h: &mut Harness) {
     start_with_a_new_version(h);
-    h.send_update(UpdatesMsg::Update);
+    h.press_update();
 }
 
 /// Нажимает "Позже", а затем метку в строке статуса.

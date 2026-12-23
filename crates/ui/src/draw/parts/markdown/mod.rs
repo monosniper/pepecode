@@ -122,11 +122,11 @@ impl Painter<'_> {
         let border = self.style.scale.ui.max(1.0);
         // Черта между текстом и предпросмотром.
         self.out.fill((0.0, border), 0, height, theme.hair);
-        self.page(size, document, scroll_top, selection);
+        self.markdown_page(size, document, scroll_top, selection);
     }
 
     /// То же, что `markdown`, без черты и фона: документ занимает всю вкладку.
-    pub fn page(
+    pub fn markdown_page(
         &mut self,
         size: (usize, usize),
         document: &Document,

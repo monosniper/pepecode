@@ -376,13 +376,15 @@ impl SettingsLayout {
         let title_top = scale.centered(Face::Title, 0, body);
         let title_left = frame.nav + 16.0 * ui;
         let title_width = painter.write(Face::Title, name, (title_left, title_top), theme.text);
-        let note_top = scale.centered(Face::Caption, 0, body);
-        painter.write(
-            Face::Caption,
-            t(UiText::AppliedAtOnce),
-            (title_left + title_width + 8.0 * ui, note_top),
-            theme.dim,
-        );
+        if !matches!(form.body, Body::About(_)) {
+            let note_top = scale.centered(Face::Caption, 0, body);
+            painter.write(
+                Face::Caption,
+                t(UiText::AppliedAtOnce),
+                (title_left + title_width + 8.0 * ui, note_top),
+                theme.dim,
+            );
+        }
         let ghost = GhostButton {
             rect: self.close_button(painter),
             radius: 6.0,

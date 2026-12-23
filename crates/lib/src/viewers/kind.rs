@@ -17,8 +17,8 @@ pub enum ContentKind {
     Picture,
     Video,
     Pdf,
-    /// Оформленный Markdown на всю вкладку (`page`).
-    Page,
+    /// Оформленный Markdown на всю вкладку (`markdown_page`).
+    MarkdownPage,
     Archive(crate::viewers::archive::Format),
 }
 
@@ -28,7 +28,7 @@ impl ContentKind {
             return Self::Archive(format);
         }
         match () {
-            _ if crate::viewers::page::is_page(path) => Self::Page,
+            _ if crate::viewers::markdown_page::is_markdown_page(path) => Self::MarkdownPage,
             _ if crate::viewers::pdf::is_pdf(path) => Self::Pdf,
             _ if crate::viewers::video::is_video(path) => Self::Video,
             _ if crate::viewers::picture::is_picture(path) => Self::Picture,

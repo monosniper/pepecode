@@ -299,7 +299,7 @@ pub trait System: Trash + Send + Sync {
     /// через кэш `images` и возвращает его для следующего разбора.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
     /// Разобранный Markdown файла страницы `path`.
-    fn page_text(&self, path: &Path) -> Result<Arc<Vec<Block>>, String>;
+    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, String>;
     /// Документ PDF и размеры его страниц в пунктах.
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
     /// Рисует страницу `page` шириной `width` пикселей; `None` - не удалось.
@@ -307,6 +307,8 @@ pub trait System: Trash + Send + Sync {
     /// Проверяет подключения проекта `root`: git, GitHub, GitLab на узле `gitlab`, ключи SSH.
     fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String;
 
+    /// Список изменений запущенной версии и всех прежних, как в `CHANGELOG.md`.
+    fn changelog(&self) -> &'static str;
     /// Который час; `None` - узнать не удалось.
     fn local_time(&self) -> Option<LocalTime>;
     /// Откуда запущен редактор и есть ли чем проверить выпуски.
@@ -330,7 +332,7 @@ pub trait System: Trash + Send + Sync {
 
     /// Пишет Markdown `text` файлом страницы `name` в каталог состояния и возвращает её путь: такой
     /// файл открывается вкладкой с оформленным текстом.
-    fn write_page(&self, name: &str, text: &str) -> Result<PathBuf, String>;
+    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, String>;
 
     /// Подписка закрыта: останавливает её слежку или процесс.
     fn stop_subscription(&self, id: SubscriptionId);

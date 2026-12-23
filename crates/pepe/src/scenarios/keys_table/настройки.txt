@@ -58,9 +58,9 @@ Tab | настройки: Some((1, 0))
 Ctrl+Tab | настройки: None
 Alt+Tab | настройки: Some((1, 0))
 Ctrl+Alt+Tab | настройки: None
-Shift+Tab | настройки: Some((5, 1))
+Shift+Tab | настройки: Some((6, 1))
 Ctrl+Shift+Tab | настройки: None
-Alt+Shift+Tab | настройки: Some((5, 1))
+Alt+Shift+Tab | настройки: Some((6, 1))
 Ctrl+Alt+Shift+Tab | настройки: None
 Esc | настройки: None
 Ctrl+Esc | настройки: None

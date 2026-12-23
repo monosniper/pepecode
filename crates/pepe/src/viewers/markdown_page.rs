@@ -36,7 +36,7 @@ use crate::{
 const COLUMN: f32 = 760.0;
 
 #[derive(Debug)]
-pub(super) struct PageTab {
+pub(super) struct MarkdownPageTab {
     pub(super) blocks: Arc<Vec<Block>>,
     pub(super) scroll: ListScroll,
 }
@@ -69,7 +69,7 @@ fn document(blocks: &Arc<Vec<Block>>, width: usize, views: &ViewReader) -> Docum
     })
 }
 
-impl PageTab {
+impl MarkdownPageTab {
     /// На сколько страницу можно прокрутить.
     fn max_top(&self, area: draw::PixelRect, views: &ViewReader) -> f64 {
         f64::from(document(&self.blocks, area.width, views).shift(area.height, 1.0))
@@ -105,7 +105,7 @@ impl PageTab {
     ) -> HitInfo {
         match self.spot_at(path, at, views) {
             DocumentSpot::Link(_) => HitInfo {
-                spot: HitSpot::Viewer(ViewerSpot::PageLink),
+                spot: HitSpot::Viewer(ViewerSpot::MarkdownLink),
                 cursor_icon: CursorIcon::Pointer,
                 ..HitInfo::default()
             },
@@ -134,18 +134,21 @@ impl PageTab {
         let document = document(&self.blocks, area.width, views);
         let top = self.scroll.drawn_top(now) as f32;
         painter.part(area, |painter| {
-            painter.page((area.width, area.height), &document, top, None);
+            painter.markdown_page((area.width, area.height), &document, top, None);
         });
     }
 }
 
 impl Viewers {
-    fn page_tab_mut(&mut self, path: &PathBuf, cx: &mut Cx<Self>) -> Option<&mut PageTab> {
-        if !matches!(self.tabs.get(path)?.content, TabContent::Page(Some(_))) {
+    fn page_tab_mut(&mut self, path: &PathBuf, cx: &mut Cx<Self>) -> Option<&mut MarkdownPageTab> {
+        if !matches!(
+            self.tabs.get(path)?.content,
+            TabContent::MarkdownPage(Some(_))
+        ) {
             return None;
         }
         match &mut self.tabs.get_mut(path, cx)?.content {
-            TabContent::Page(page_tab) => page_tab.as_mut(),
+            TabContent::MarkdownPage(page_tab) => page_tab.as_mut(),
             _ => None,
         }
     }
@@ -159,7 +162,8 @@ impl Viewers {
         cx: &mut Cx<Self>,
     ) -> bool {
         let views = cx.views();
-        let Some(TabContent::Page(Some(page_tab))) = self.tabs.get(path).map(|tab| &tab.content)
+        let Some(TabContent::MarkdownPage(Some(page_tab))) =
+            self.tabs.get(path).map(|tab| &tab.content)
         else {
             return false;
         };
@@ -209,7 +213,8 @@ impl Viewers {
 
     /// Открывает в браузере ссылку под точкой `at`.
     pub(super) fn open_page_link(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
-        let Some(TabContent::Page(Some(page_tab))) = self.tabs.get(path).map(|tab| &tab.content)
+        let Some(TabContent::MarkdownPage(Some(page_tab))) =
+            self.tabs.get(path).map(|tab| &tab.content)
         else {
             return;
         };
@@ -232,10 +237,12 @@ impl Viewers {
         match super::read_result(path, answer) {
             Ok(blocks) => {
                 let scroll = match &mut tab.content {
-                    TabContent::Page(Some(page_tab)) => std::mem::take(&mut page_tab.scroll),
+                    TabContent::MarkdownPage(Some(page_tab)) => {
+                        std::mem::take(&mut page_tab.scroll)
+                    }
                     _ => ListScroll::default(),
                 };
-                tab.content = TabContent::Page(Some(PageTab { blocks, scroll }));
+                tab.content = TabContent::MarkdownPage(Some(MarkdownPageTab { blocks, scroll }));
             }
             Err(error) => {
                 tab.content = TabContent::Broken(error.clone());

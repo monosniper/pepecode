@@ -248,7 +248,7 @@ impl ViewerTab {
         (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        if let TabContent::Page(Some(page_tab)) = &self.content {
+        if let TabContent::MarkdownPage(Some(page_tab)) = &self.content {
             return page_tab.paint(path, now, (style, views), out);
         }
         let (bar, area) = parts(rect, views);
@@ -330,7 +330,7 @@ impl ViewerTab {
         if !is_active(path, views) {
             return HitInfo::default();
         }
-        if let TabContent::Page(Some(page_tab)) = &self.content {
+        if let TabContent::MarkdownPage(Some(page_tab)) = &self.content {
             return page_tab.hit_info(path, (at, now), views);
         }
         let (bar, area) = parts(rect, views);

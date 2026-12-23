@@ -14,7 +14,7 @@ use pepe_lib::{
         projects::session_name,
         rescue_files::{self, RescuedFiles, WindowCopies},
     },
-    viewers::{kind::ContentKind, page::PAGES_DIR},
+    viewers::{kind::ContentKind, markdown_page::PAGES_DIR},
 };
 use pepe_ui::text::{UiText, t};
 
@@ -144,7 +144,11 @@ pub(crate) fn saved_window(state: Option<&Path>) -> Option<SavedWindow> {
 }
 
 /// Пишет Markdown `text` файлом страницы `name` каталога состояния и возвращает его путь.
-pub(crate) fn write_page(state: Option<&Path>, name: &str, text: &str) -> Result<PathBuf, String> {
+pub(crate) fn write_markdown_page(
+    state: Option<&Path>,
+    name: &str,
+    text: &str,
+) -> Result<PathBuf, String> {
     let directory = state.ok_or(t(UiText::NoHome))?.join(PAGES_DIR);
     let path = directory.join(name);
     let backups = backups_dir(state);

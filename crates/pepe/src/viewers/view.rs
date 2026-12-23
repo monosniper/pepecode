@@ -60,7 +60,7 @@ pub enum ViewerContentView {
         thumbs: Vec<usize>,
     },
     /// Страница с оформленным текстом.
-    Page {
+    MarkdownPage {
         /// Сколько в ней блоков; `None` - ещё читается.
         blocks: Option<usize>,
         /// Верх видимой части в пикселях, без учёта плавной прокрутки.

@@ -208,6 +208,7 @@ fn environment_rows_come_from_requirements() {
     in_both_orders(&[], |h| {
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
+        h.key("Shift+Tab");
         assert_eq!(selected_row(h).map(|(section, _)| section), Some(5));
         h.work();
         h.key("Down");
@@ -297,6 +298,7 @@ fn two_values_in_a_row_are_both_saved() {
 fn environment_column_follows_the_selected_row() {
     in_both_orders(&[], |h| {
         h.key("Ctrl+Comma");
+        h.key("Shift+Tab");
         h.key("Shift+Tab");
         h.work();
         h.key("End");

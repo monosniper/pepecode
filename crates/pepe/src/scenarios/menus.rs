@@ -262,6 +262,7 @@ fn environment_section_sums_up_what_is_missing() {
         assert_eq!(h.see::<Environment>(&()), Some(&None), "проверки ещё нет");
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
+        h.key("Shift+Tab");
         assert_eq!(selected_setting(&h).map(|(section, _)| section), Some(5));
         let checking_text = t(UiText::WorkCheckingEnvironment).to_owned();
         assert!(

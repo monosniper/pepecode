@@ -499,11 +499,16 @@ impl Updates {
         }
     }
 
-    /// Открывает вкладкой `name` список изменений версий `releases`. Вкладка показывает файл, и он
+    /// Открывает вкладкой `name` список изменений версий, которые вернёт `releases`. Вкладка показывает файл, и он
     /// пишется в каталог состояния.
-    fn open_page(&mut self, name: &'static str, releases: Vec<Release>, cx: &mut Cx<Self>) {
+    fn open_page(
+        &mut self,
+        name: &'static str,
+        releases: impl FnOnce(&dyn System) -> Vec<Release> + Send + 'static,
+        cx: &mut Cx<Self>,
+    ) {
         let query = Query::new(WorkQueue::Writes, move |system| {
-            system.write_page(name, &news::markdown(name, &releases))
+            system.write_markdown_page(name, &news::markdown(name, &releases(system)))
         });
         cx.query(query.in_slot(PAGE), UpdatesMsg::PageWritten);
     }
@@ -585,10 +590,10 @@ impl Component for Updates {
             }
             UpdatesMsg::OpenNews => {
                 let releases = cx.read::<NewReleases>(&()).cloned().unwrap_or_default();
-                self.open_page(t(UiText::WhatsNew), releases, cx);
+                self.open_page(t(UiText::WhatsNew), move |_| releases, cx);
             }
             UpdatesMsg::OpenChangelog => {
-                let releases = changelog::parse(changelog::CHANGELOG);
+                let releases = |system: &dyn System| changelog::parse(system.changelog());
                 self.open_page(t(UiText::Changelog), releases, cx);
             }
             UpdatesMsg::PageWritten(answer) => match answer {

@@ -5,8 +5,8 @@
 //! не сбрасывает. Если файл сменился на диске, он перечитывается.
 
 mod input;
+mod markdown_page;
 pub mod msg;
-mod page;
 mod paint;
 mod pdf;
 mod read;
@@ -18,8 +18,8 @@ use std::{
     time::Instant,
 };
 
+use markdown_page::MarkdownPageTab;
 use msg::{AfterInstall, ViewersMsg};
-use page::PageTab;
 use pdf::PdfTab;
 use pepe_lib::{
     infra::util::relative,
@@ -118,7 +118,7 @@ enum TabContent {
     /// вариантов.
     Pdf(Option<Box<PdfTab>>),
     /// Страница с оформленным текстом; `None` - ещё читается.
-    Page(Option<PageTab>),
+    MarkdownPage(Option<MarkdownPageTab>),
 }
 
 /// Вкладка, в которой открыт не текст.
@@ -176,7 +176,7 @@ impl ComputeView<ViewerContent> for ViewerTab {
                     thumbs,
                 }
             }
-            TabContent::Page(page_tab) => ViewerContentView::Page {
+            TabContent::MarkdownPage(page_tab) => ViewerContentView::MarkdownPage {
                 blocks: page_tab.as_ref().map(|page_tab| page_tab.blocks.len()),
                 top: page_tab
                     .as_ref()
@@ -237,7 +237,7 @@ fn content_rect(path: &Path, views: &ViewReader) -> Option<Rect> {
 fn unreadable(path: &Path) -> UiText {
     match ContentKind::of(path) {
         ContentKind::Pdf => UiText::PdfUnreadable,
-        ContentKind::Page => UiText::PageUnreadable,
+        ContentKind::MarkdownPage => UiText::MarkdownUnreadable,
         _ => UiText::PictureUnreadable,
     }
 }
@@ -390,7 +390,7 @@ impl Component for Viewers {
             ViewersMsg::Listed { path, answer } => self.listed(&path, answer, cx),
             ViewersMsg::Unpacked { path, answer } => self.unpacked(&path, answer, cx),
             ViewersMsg::PdfParsed { path, answer } => self.pdf_parsed(&path, answer, cx),
-            ViewersMsg::PageRead { path, answer } => self.page_read(&path, answer, cx),
+            ViewersMsg::MarkdownRead { path, answer } => self.page_read(&path, answer, cx),
             ViewersMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
                     cx.send(StatusMsg::Fail(error));
@@ -532,7 +532,7 @@ impl Component for Viewers {
                         name: SCROLL_DEADLINE,
                     })
             }
-            TabContent::Page(Some(page_tab)) => {
+            TabContent::MarkdownPage(Some(page_tab)) => {
                 page_tab.scroll.animation_end(now).map(|at| Deadline {
                     at,
                     redraw: RedrawNeed::UntilDeadline,

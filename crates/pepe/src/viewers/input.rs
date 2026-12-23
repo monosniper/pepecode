@@ -103,7 +103,7 @@ impl Viewers {
                 }
             }
             ViewerSpot::Unpack => self.unpack(path, cx),
-            ViewerSpot::PageLink => self.open_page_link(path, at, cx),
+            ViewerSpot::MarkdownLink => self.open_page_link(path, at, cx),
             ViewerSpot::Thumb(page) => {
                 let Some(rect) = content_rect(path, &cx.views()) else {
                     return;
@@ -154,7 +154,7 @@ impl Viewers {
                     archive_tab.list_scroll.wheel(wheel, line, rows, now);
                 }
             }
-            Some(TabContent::Page(_)) => self.wheel_page(path, wheel, cx),
+            Some(TabContent::MarkdownPage(_)) => self.wheel_page(path, wheel, cx),
             Some(TabContent::Pdf(Some(_))) => {
                 let frame = frame_in(rect, &views);
                 if let Some(pdf_tab) = self.pdf_tab_mut(path, cx) {

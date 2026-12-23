@@ -50,12 +50,15 @@ impl Viewers {
                 target: None,
             }),
             ContentKind::Pdf => TabContent::Pdf(None),
-            ContentKind::Page => TabContent::Page(None),
+            ContentKind::MarkdownPage => TabContent::MarkdownPage(None),
             ContentKind::Text => return,
         };
         let keeps_content = matches!(
             kind,
-            ContentKind::Picture | ContentKind::Video | ContentKind::Pdf | ContentKind::Page
+            ContentKind::Picture
+                | ContentKind::Video
+                | ContentKind::Pdf
+                | ContentKind::MarkdownPage
         );
         match self.tabs.get_mut(&path.to_owned(), cx) {
             Some(tab) => {
@@ -116,13 +119,16 @@ impl Viewers {
                     answer,
                 });
             }
-            ContentKind::Page => {
-                let query =
-                    Query::new(WorkQueue::Reads, move |system| system.page_text(&file_path));
+            ContentKind::MarkdownPage => {
+                let query = Query::new(WorkQueue::Reads, move |system| {
+                    system.markdown_page(&file_path)
+                });
                 let path = path.to_owned();
-                cx.query(query.in_slot(slot), move |answer| ViewersMsg::PageRead {
-                    path: path.clone(),
-                    answer,
+                cx.query(query.in_slot(slot), move |answer| {
+                    ViewersMsg::MarkdownRead {
+                        path: path.clone(),
+                        answer,
+                    }
                 });
             }
             ContentKind::Text => {}
@@ -189,7 +195,7 @@ impl Viewers {
             TabContent::Reading
             | TabContent::Frame(None)
             | TabContent::Pdf(None)
-            | TabContent::Page(None) => true,
+            | TabContent::MarkdownPage(None) => true,
             TabContent::Archive(archive_tab) => {
                 archive_tab.unpacking = false;
                 archive_tab.listing.is_none()

@@ -245,6 +245,7 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
+        h.key("Shift+Tab");
         h.settle();
         let initial_environment = h.see::<Environment>(&()).cloned();
         assert!(

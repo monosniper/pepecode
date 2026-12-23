@@ -45,7 +45,7 @@ pub enum ViewersMsg {
         answer: Answer<Result<(), String>>,
     },
     /// Страница прочитана и разобрана.
-    PageRead {
+    MarkdownRead {
         path: PathBuf,
         answer: Answer<Result<Arc<Vec<Block>>, String>>,
     },

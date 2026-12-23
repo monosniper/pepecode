@@ -15,5 +15,18 @@ mod tests;
 pub use description::{Description, SignedDescription, Source};
 pub use error::UpdateError;
 pub use installation::Installation;
+/// Отделена ли сборка из исходников от установленной версии: свой каталог состояния, своё имя окна и
+/// пометка в его заголовке. Каталоги разводятся в день, когда рядом появляется выпущенная версия:
+/// раньше сборка открылась бы без прежних сеансов.
+const IS_SOURCE_BUILD_SEPARATE: bool = false;
+
+/// Имя, под которым редактор хранит состояние и показывает окно: оно же - имя ярлыка.
+pub fn app_id() -> &'static str {
+    match IS_SOURCE_BUILD_SEPARATE && Installation::of_running_program().is_none() {
+        true => "pepe-dev",
+        false => "pepe",
+    }
+}
+
 /// Номер версии: сравнивается по правилам SemVer.
 pub use semver::Version;

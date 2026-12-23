@@ -93,7 +93,7 @@ fn check_time(checked: &CheckTime) -> String {
 
 fn status(update: &UpdateStatusView) -> AboutStatus {
     let check = UpdateButton::secondary(t(UiText::CheckUpdatesButton));
-    let cancel = UpdateButton::secondary(t(UiText::Cancel));
+    let cancel = UpdateButton::secondary(t(UiText::CancelDownload));
     let disabled = |button| UpdateButton {
         disabled: true,
         ..button

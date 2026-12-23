@@ -2,7 +2,7 @@
 
 use pepe_lib::{
     editor::split_tree::{PaneId, Side, SplitTree},
-    viewers::page::is_page,
+    viewers::markdown_page::is_markdown_page,
 };
 
 use super::*;
@@ -44,7 +44,7 @@ fn pane_kind(index: usize) -> String {
 
 /// Помнит ли сеанс файл `path`: страницу редактор пишет заново, когда её просят.
 fn is_remembered(path: &Path) -> bool {
-    !is_page(path)
+    !is_markdown_page(path)
 }
 
 /// Строки сеанса о виде окна: раскрытые каталоги, вкладки панелей, показанные файлы, дерево

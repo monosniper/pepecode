@@ -186,10 +186,13 @@ impl Trash for PanickingSystem {
 }
 
 impl System for PanickingSystem {
+    fn changelog(&self) -> &'static str {
+        panic_always()
+    }
     fn local_time(&self) -> Option<pepe_lib::updates::local_time::LocalTime> {
         panic_always()
     }
-    fn write_page(&self, _: &str, _: &str) -> Result<PathBuf, String> {
+    fn write_markdown_page(&self, _: &str, _: &str) -> Result<PathBuf, String> {
         panic_always()
     }
     fn update_setup(&self) -> crate::system::UpdateSetup {
@@ -376,7 +379,7 @@ impl System for PanickingSystem {
     fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {
         panic_always()
     }
-    fn page_text(&self, _: &Path) -> Result<Arc<Vec<Block>>, String> {
+    fn markdown_page(&self, _: &Path) -> Result<Arc<Vec<Block>>, String> {
         panic_always()
     }
     fn pdf(&self, _: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
