@@ -814,4 +814,26 @@ mod tests {
             assert!(message.starts_with(error), "{message}");
         }
     }
+
+    #[test]
+    fn input_method_and_test_data_are_read() {
+        let text =
+            "файл a.txt данные символы.txt\n---\nime \"ni\" 2\nime \"\" 0\nime готово \"你\"\n";
+        let recording = parse(text).unwrap();
+        let (path, data) = &recording.files[0];
+        assert_eq!(path, "a.txt");
+        assert!(
+            data.contains("你好，世界！") && data.ends_with("}\n"),
+            "{data}"
+        );
+        let steps: Vec<&Step> = recording.steps.iter().map(|(_, step)| step).collect();
+        let expected = [
+            &Step::Preedit("ni".into(), 2),
+            &Step::Preedit(String::new(), 0),
+            &Step::Compose("你".into()),
+        ];
+        assert_eq!(steps, expected);
+        assert!(parse("---\nime \"ni\"\n").is_err(), "нет места курсора");
+        assert!(parse("файл a.txt данные нет-такого.txt\n---\n").is_err());
+    }
 }
