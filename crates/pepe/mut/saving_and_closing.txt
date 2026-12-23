@@ -68,10 +68,6 @@
 -            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY_PREFIX.as_bytes())
 +            is_temporary(name) 
 
-# saving_and_closing.13.13 сброс Disk забывает стенограммы
-@ disk/mod.rs
--            active_transcripts: std::mem::take(&mut self.active_transcripts),
-
 # saving_and_closing.13.14 смена проекта не ждёт записи
 @ unsaved_changes/mod.rs
                          }
@@ -119,37 +115,6 @@
 -        if buffer.same_as(&text.snapshot) {
 +        if buffer.same_as(&text.snapshot) && false {
 
-# saving_and_closing.13.r01 вопрос не узнаёт нынешнюю отметку файла (файл удалён и вернулся прежним)
-@ disk/check.rs
--        if let Some(conflict) = self.conflicts.get_mut(&path, cx) {
--            conflict.disk_stamp = disk_stamp;
--        }
-
-# saving_and_closing.13.r02 запись не узнаёт свою прежнюю запись на диске
-@ disk/mod.rs
--                Some((known_stamp, Ok(Some(current_stamp))))
--                    if current_stamp != known_stamp && !is_own_content() =>
--                {
-+                Some((known_stamp, Ok(Some(current_stamp)))) if current_stamp != known_stamp && !is_own_content() && false => {
-                     return WriteResult::Refused;
-                 }
-+                Some((known_stamp, Ok(Some(current_stamp)))) if current_stamp != known_stamp => return WriteResult::Refused,
-
-# saving_and_closing.13.r03 проверка файлов на диске не узнаёт своё прежнее изменение
-@ disk/check.rs
-         [current]
-             .into_iter()
--            .chain(last_written.filter(same_history(text)))
-+            .chain(last_written.filter(|_| false))
-             .collect()
-
-# saving_and_closing.13.r04 просьба записать ещё раз не пишет
-@ texts/files.rs
--                None if open_text.editor().is_dirty() => {
--                    open_text.write(pending_save.overwrite, cx)
--                }
-+                None if false => open_text.write(pending_save.overwrite, cx),
-
 # saving_and_closing.13.r05 на диске то же, что в правленом тексте, - вопрос
 @ disk/check.rs
 -            DiskState::ForeignContent { .. } if text.dirty => {
@@ -160,47 +125,10 @@
 -        let is_foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(is_recent);
 +        let is_foreign = |_: &&FileChange| true;
 
-# saving_and_closing.13.r07 итог проверки файлов на диске во время записи не отброшен
-@ disk/check.rs
-         let Some(text) = cx.read::<Text>(&path) else {
-             return;
-         };
--        if self.pending_writes.get(&path).is_some() {
--            return;
--        }
-         let disk_stamp = match &disk_state {
-
 # saving_and_closing.13.r08 вкладка закрывается после записи, хотя набрано ещё
 @ unsaved_changes/mod.rs
 -        self.files_to_close
 -            .retain(|path, revision| text_revision(path, cx) == Some(*revision));
-
-# saving_and_closing.13.r09 действие пользователя не отменяет отложенный выход
-@ unsaved_changes/mod.rs
-             Event::Exec(ExecEvent::UserInput(_)) => {
--                self.exit_wait.remove(&(), cx);
-                 self.cancel_waiting_switch(cx);
-
-# saving_and_closing.13.r10 прочитанное кладётся поверх набранного за время проверки файлов на диске (Disk)
-@ disk/check.rs
--            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision => {
-+            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision || true => {
-
-# saving_and_closing.13.r11 прочитанное кладётся поверх набранного (Texts)
-@ texts/mod.rs
--                let is_same_revision =
--                    |open_text: &OpenText| open_text.editor().buffer().revision() == revision;
-+                let is_same_revision = |_: &OpenText| true;
-
-# saving_and_closing.13.r12 нечитаемый файл - удалён
-@ disk/check.rs
--        Err(error) if error.kind() == io::ErrorKind::NotFound => return DiskState::Gone,
-+        Err(error) if error.kind() == io::ErrorKind::NotFound || true => return DiskState::Gone,
-
-# saving_and_closing.13.r13 сброс Texts не сверяет тексты с диском
-@ disk/mod.rs
--                self.full_check_at = Some(cx.now);
-                 self.forget_reloads(cx);
 
 # saving_and_closing.13.r14 итог записи: событие раньше конца записи и у удавшейся
 @ disk/mod.rs
@@ -217,19 +145,6 @@
 @ disk/mod.rs
 -                if focused && !was_focused {
 +                if focused && !was_focused && false {
-
-# saving_and_closing.13.r17 в файле больше не текст - текст заменён
-@ disk/check.rs
-             DiskState::ForeignContent { buffer, stamp }
--                if text.supported && !buffer.is_supported() =>
-+                if text.supported && !buffer.is_supported() && false =>
-             {
-
-# saving_and_closing.13.r18 не узнать отметку перед записью - пишется
-= отметку не узнать - нет прав на каталог, и запись тут же отказывает сама
-@ disk/mod.rs
--                Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
-+                Some((_, Err(error))) => drop(error),
 
 # saving_and_closing.13.r19 закрытие вкладки, чьё нынешнее пишется, - с вопросом
 @ unsaved_changes/mod.rs

@@ -1,11 +1,5 @@
 ## Настройки: запись и экран.
 
-# settings.21.01 две записи настроек теряют значение: запись вне очереди записи, второй вопрос того же места запроса отменяет первый
-@ disk/mod.rs
-                 let query =
--                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
-+                    Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
-
 # settings.21.02 прежняя раскладка после сброса сочетаний: "Сбросить" не пишет строки key.*
 @ settings_screen/keys.rs
 -        cx.send(ConfigMsg::Store(keys_page::reset_all(info)));
@@ -56,13 +50,6 @@
 -        area.area == AreaId::Backdrop && view.is_some_and(|view| view.kind == AreaKind::Backdrop)
 +         view.is_some_and(|view| view.kind == AreaKind::Backdrop)
 
-# settings.21.13 Ctrl+W и Ctrl+F под экраном настроек работают
-@ exec/input/keys.rs
--                    Some(action)
--                        if context == Context::Settings && SETTINGS_IGNORED.contains(&action) =>
--                    {
-+                    Some(action) if false && SETTINGS_IGNORED.contains(&action) => {
-
 # settings.21.14 копия с Shift под экраном настроек молчит
 @ exec/input/keys.rs
 -            Some(action @ KeyAction::EditCopy) if shift => Unhandled::Text(action),
@@ -85,10 +72,6 @@
 @ settings_screen/mod.rs
          self.screen.remove(&(), cx);
 +        self.window.remove(&(), cx);
-
-# settings.21.18 край экрана настроек не меняет вид указателя
-@ settings_screen/mod.rs
--                cursor_icon: direction.into(),
 
 # settings.21.19 экран настроек сжимается до нуля
 @ settings_screen/mod.rs

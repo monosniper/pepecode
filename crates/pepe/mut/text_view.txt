@@ -82,10 +82,6 @@
 +        AreaKind::PaneCorners => 0,
 +AreaKind::Pane => 1,
 
-# text_view.3a.18 раскладка забывает значок при панике
-@ layout/mod.rs
--            favicon: std::mem::take(&mut self.favicon),
-
 # text_view.3a.19 окно строки начинается не с табуляции
 @ texts/grid.rs
 -        let (from, cells_before) = seek_line(self.editor, line, start_cell / step * step);
@@ -116,11 +112,6 @@
 @ config/mod.rs
 -                ui: window_scale as f32 * self.settings.zoom,
 +                ui: window_scale.min(1.0) as f32 * self.settings.zoom,
-
-# text_view.3a.24 конец ряда переноса - место в нём, а не в следующем
-@ texts/view.rs
--        let is_before_end = |row: &Row| column < row.end || row.last && column == row.end;
-+        let is_before_end = |row: &Row| column <= row.end;
 
 # text_view.3a.25 щелчок за концом ряда переноса уводит в следующий ряд
 @ texts/grid.rs

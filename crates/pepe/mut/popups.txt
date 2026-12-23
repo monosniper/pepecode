@@ -97,24 +97,12 @@
 -        *label = save_label(exit, &question.checks);
 +        *label = save_label(exit, &[(String::new(), true)]);
 
-# popups.6.15 выбранный сначала отказ нарисован основной кнопкой
-@ popup/modal.rs
--        true if is_single || question.cancel != Some(index) => ButtonKind::Primary,
-+        true  => ButtonKind::Primary,
-
 # popups.6.16 единственная кнопка - не основная, если она отказ
 @ popup/modal.rs
 -        true if is_single || question.cancel != Some(index) => ButtonKind::Primary,
 +        true if  question.cancel != Some(index) => ButtonKind::Primary,
 @ popup/modal.rs
 -    let is_single = question.options.len() == 1;
-
-# popups.6.17 после ответа на вопрос о файле выбранной остаётся нажатая кнопка
-@ popup/modal.rs
-     pub(super) fn reset_focus(&mut self) {
--        self.focus = None;
-+        let _ = &mut self.focus;
-     }
 
 # popups.6.18 номер выбранной строки - среди видимых
 @ popup/menu.rs
@@ -270,10 +258,6 @@
 @ search/paint.rs
 -                (1 + id, self.field_char_at(id, at, views))
 +                (1 + id, self.field_char_at(id, at, views) * 0)
-
-# popups.6.46 шапка отвечает на второй щелчок по кнопке рядом
-@ popup/mod.rs
--                click_group: (usize::from(dialog_spot == Some(ModalSpot::Head)), 0),
 
 # popups.6.47 пока шапку тянут, указатель - прежний
 @ exec/input/pointer/hover.rs

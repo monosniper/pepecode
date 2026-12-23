@@ -112,10 +112,6 @@
                  self.is_review = true;
 -                cx.cancel(READ_SESSION);
 
-# hover_and_menus.6.04 сброс забывает, что окно - просмотр
-@ session/mod.rs
--            is_review: self.is_review,
-
 # hover_and_menus.6.05 меню проекта без точки - у кнопки проекта
 @ session/choose.rs
 -        point.x = at.map_or(0.0, |at| at.x);

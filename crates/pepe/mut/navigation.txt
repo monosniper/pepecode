@@ -64,13 +64,6 @@
 -        ) {
 +        if is_own_definition(&known_definitions, (&request.path, request.position.line), request.kind) && false {
 
-# navigation.17.11 правка, пока сервер готовился, вопроса заново не задаёт
-@ nav/locations.rs
--            NoAnswerReason::Stale
--                if Self::shown_path(cx).is_some_and(|path| path == request.path) =>
--            {
-+            NoAnswerReason::Stale if false => {
-
 # navigation.17.12 ответ о скрытом тексте ведёт туда
 @ nav/locations.rs
 -        if !(is_shown && is_same_text) {

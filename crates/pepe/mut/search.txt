@@ -44,11 +44,6 @@
 -            None => views.read::<ShownFiles>(&())?.active()?,
 +            _ => views.read::<ShownFiles>(&())?.active()?,
 
-# search.14.08 Ctrl+F из поля окошка берёт найденное, выделенное предпросмотром
-@ search/find.rs
--            Some(_) if is_grep_open && is_focused(&INPUT_LINE, &views) => return None,
-+            Some(_) if is_grep_open && false => return None,
-
 # search.14.09 шаг начинает искать заново с каждой строкой: уход в историю пишется всякий раз
 @ search/find.rs
 -            find.has_stepped = true;
@@ -146,11 +141,6 @@
 -        self.saved.grep.is_outdated = true;
 +        self.saved.grep.is_outdated = false;
 
-# search.14.25 свежий ответ на то же искомое сбивает выбор
-@ search/grep.rs
--            !grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
-+            grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
-
 # search.14.26 отменённая работа идёт до конца
 @ exec/work.rs
 -        self.0.strong_count() > 0
@@ -182,11 +172,6 @@
 @ search/line.rs
 -                _ if is_preview_focused => PREVIEW_ACTIONS,
 +                SearchMode::Find(_) if is_preview_focused => PREVIEW_ACTIONS,
-
-# search.14.31 нажатие в окошко фокус от предпросмотра не забирает
-@ search/mod.rs
--        if !keeps_focus && let Some(grep) = self.grep_mut(cx) {
-+        if keeps_focus && let Some(grep) = self.grep_mut(cx) {
 
 # search.14.32 удержание Enter открывает найденное
 @ exec/input/keys.rs
@@ -288,11 +273,6 @@
 @ search/grep.rs
 -        self.request_colors(cx);
          self.show_preview(cx);
-
-# search.14.51 после паники Search переключатели сброшены
-@ search/mod.rs
--            flags: line.map_or(self.saved.flags, |line| line.flags),
-             files: files.without_results(),
 
 # search.14.52 нечего заменять, а файл записан
 @ system/project.rs

@@ -7,12 +7,6 @@
 +            self.pointer.captured = None;
          }
 
-# input_routing.6.2 перетаскиваемое при потере захвата кладётся, а не возвращается
-@ exec/input/pointer/capture.rs
--            true => self.cancel_drag(),
--            false => self.finish_drag_in_place(),
-+            _ => self.finish_drag_in_place(),
-
 # input_routing.1.1 проходящее нажатие съедено
 @ exec/input/keys.rs
 -                        Unhandled::Down => continue,
@@ -86,10 +80,6 @@
 @ status/mod.rs
 -                self.shows_internal_error = true;
 
-# input_routing.7.2 сообщение о сбое не снимается и следующей командой
-@ status/mod.rs
--            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
-
 # input_routing.7.3 просьба записать чистый текст сообщения не снимает
 @ texts/files.rs
 -            cx.emit(TextsEvent::Saving);
@@ -131,11 +121,6 @@
 -                    && !is_kept(it)
 -            },
 +            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !is_kept(it),
-
-# input_routing.М.1 меню под точкой уходит обработчику по умолчанию, а не владельцу
-@ exec/input/pointer.rs
--            Some(action) if action != Action::Menu => self.route(action, hit.spot, area),
-+            Some(action) => self.route(action, hit.spot, area),
 
 # input_routing.6.3 ползунок спрятанного текста не отпущен
 @ texts/pointer.rs

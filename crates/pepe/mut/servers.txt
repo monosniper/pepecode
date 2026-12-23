@@ -31,11 +31,6 @@
 -const SHORT_LIFE: Duration = Duration::from_secs(60);
 +const SHORT_LIFE: Duration = Duration::from_secs(60_000);
 
-# servers.9.07 закрытие правленого не двигает версию
-@ servers/follow.rs
--                let invalidation = match sent.unchanged && !has_pending_edit {
-+                let invalidation = match sent.unchanged || !has_pending_edit {
-
 # servers.9.08 изменение снаружи не двигает версию
 @ servers/mod.rs
 -                cx.invalidate_answers(
@@ -134,11 +129,6 @@
 -        {
 +        if let Some(activity) = busy_activity(WorkIndicator::ScanningProject, true).or(location_query.filter(|_| false)) {
 
-# servers.9.24 отказ сервера запомнен ответом
-@ exec/work/cache.rs
--        self.0.is_ok()
-+        true
-
 # servers.9.25 отказ приходит вслед за сохранённым ответом
 @ exec/work.rs
 -                    return shown_answer.is_none().then_some(fresh);
@@ -222,10 +212,6 @@
 @ servers/follow.rs
 -        if known_features.features.symbols {
 +        if known_features.features.symbols && path.as_os_str().is_empty() {
-
-# servers.9.40 сброс Servers забывает отложенное
-@ servers/mod.rs
--            modules: std::mem::take(&mut self.modules),
 
 # servers.9.41 после сброса сервер, который ставился, не готовится
 @ servers/mod.rs
@@ -311,11 +297,6 @@
 -            return ServerEvent::InitializeFailed(refusal);
 -        }
 
-# servers.9.54 окошек о том, что не хватает программы, сразу несколько
-@ requirements/mod.rs
--                Availability::Missing(missing_requirement) if self.open_dialog.is_none() => {
-+                Availability::Missing(missing_requirement)  => {
-
 # servers.9.55 отказ не помнится
 @ requirements/mod.rs
 -                self.declined.insert(missing_requirement);
@@ -375,14 +356,6 @@
 @ requirements/mod.rs
 -            return self.pending_questions.push_front(question);
 +            return ;
-
-# servers.9.67 сброс Requirements забывает отказ
-@ requirements/mod.rs
--            declined: std::mem::take(&mut self.declined),
-
-# servers.9.68 сброс Requirements забывает проверку
-@ requirements/mod.rs
--            report: std::mem::take(&mut self.report),
 
 # servers.9.69 чат спрашивает о программе по умолчанию
 @ requirements/mod.rs

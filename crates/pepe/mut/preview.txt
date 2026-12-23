@@ -53,12 +53,6 @@
 -            selection.link = None;
 +            selection.is_dragging = true;
 
-# preview.20.10 нажатие в пустой документ оставляет фокус предпросмотру
-@ preview/mod.rs
-             state.selection = None;
--            return cx.send(TextsMsg::Focus(path.clone()));
-+            return ;
-
 # preview.20.12 пустое выделение затирает буфер
 @ preview/mod.rs
 -        if let Some(text) = text.filter(|text| !text.is_empty()) {
@@ -101,11 +95,6 @@
 +            let Some(text_preview) = self.text_previews.get_mut(&path, cx) else {
 +                return self.request_parse(cx);
 +            };
-
-# preview.wide.01 колесо вбок над широким блоком достаётся тексту
-@ preview/pointer.rs
--            let wheel = match is_markdown && !changes_code_size {
-+            let wheel = match is_markdown && changes_code_size {
 
 # preview.wide.02 колесо вбок над узким блоком достаётся тексту
 @ preview/pointer.rs

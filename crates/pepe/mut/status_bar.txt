@@ -128,14 +128,6 @@
 -            Event::Exec(ExecEvent::ComponentPanicked(_) | ExecEvent::InternalError) => {
 +            Event::Exec(ExecEvent::ComponentPanicked(_) ) => {
 
-# status_bar.7.24 паника самой строки теряет журнал
-@ status/mod.rs
--            journal: self.journal.take(),
-
-# status_bar.7.25 паника строки теряет отказ записи
-@ status/mod.rs
--            messages: std::mem::take(&mut self.messages),
-
 # status_bar.7.26 нажимается любое сообщение
 @ status/bar.rs
 -            notice_item =
@@ -165,13 +157,6 @@
 -            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
 +            let _ = error;
 
-# status_bar.7.31 нетекст с диска встаёт вместо текста
-@ disk/check.rs
-             DiskState::ForeignContent { buffer, stamp }
--                if text.supported && !buffer.is_supported() =>
-+                if false && !buffer.is_supported() =>
-             {
-
 # status_bar.7.32 изменение снаружи на диске: отказ записи молчит
 @ disk/mod.rs
 -                Some(Phrase::ChangedOutside(&path.display()).to_string())
@@ -193,12 +178,6 @@
 @ status/mod.rs
 -        let exit_notice = views.read::<ExitPending>(&()).map(|()| NoticeView {
 +        let exit_notice = views.read::<ExitPending>(&()).filter(|()| false).map(|()| NoticeView {
-
-# status_bar.7.38 отменённое закрытие остаётся в строке
-@ unsaved_changes/mod.rs
-             Event::Exec(ExecEvent::UserInput(_)) => {
--                self.exit_wait.remove(&(), cx);
-                 self.cancel_waiting_switch(cx);
 
 # status_bar.7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs

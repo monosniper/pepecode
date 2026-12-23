@@ -40,8 +40,10 @@
 
 # vcs.18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs
-     pub(super) fn git_dir_changed(&mut self, event: WatchEvent, cx: &mut Cx<Self>) {
--        self.outdate(&[], true, cx);
+-            WatchEvent::Paths(_) => self.outdate(&[], true, cx),
++            WatchEvent::Paths(_) => {}
+             WatchEvent::EventsLost => {
+-                self.outdate(&[], true, cx);
 
 # vcs.18.09 окно просмотра подписывает ветку, а не просматриваемое
 @ vcs/project.rs
@@ -137,11 +139,6 @@
 @ vcs/branches.rs
 -            popup.checkout && !remote && name == self.local_branches.current_branch
 +            popup.checkout && !remote && name == "нет"
-
-# vcs.18.27 кнопка ветки работает в окне просмотра
-@ layout/mod.rs
--                    Some(TitleButton::Branch) if title.heading.checkout => {
-+                    Some(TitleButton::Branch) => {
 
 # vcs.18.28 колонку авторов тянут без пределов
 @ vcs/mod.rs

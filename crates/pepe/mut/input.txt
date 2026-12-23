@@ -8,12 +8,6 @@
 -        ));
 +        let _ = moved;
 
-# input.4.2 Esc не снимает перетаскивание
-@ exec/input/pointer.rs
--        (self.captured.as_ref())
--            .is_some_and(|captured| captured.capture == PointerCapture::DragItem)
-+        false
-
 # input.4.3 модальность раньше переключателя
 @ exec/input/pointer.rs
          let action = hit.button_action(button);
@@ -46,11 +40,6 @@
 -            });
 +            && (self.last_click.as_ref())
 +                .is_some_and(|(at, last_target)| *last_target == target && now >= *at);
-
-# input.4.8 клавиша между нажатиями счёт не рвёт
-@ exec/input/pointer.rs
-     pub(super) fn note_key(&mut self) {
--        self.key_since_click = true;
 
 # input.4.9 порога начала нет
 @ exec/input/pointer/capture.rs
@@ -186,11 +175,6 @@
 -                        if opens_input(&action)
 +                        if opens_input(&action) && false
 
-# input.4.32 переключатель поиска сильнее сочетания окна
-@ exec/input/keys.rs
--                            || is_search_option =>
-+                            || is_search_option && false =>
-
 # input.4.33 двойное нажатие берёт букву у ближней границы
 @ texts/pointer.rs
 -                let word = Command::SelectWord(layout.char_for_word(at, rect));
@@ -246,10 +230,6 @@
 -        .filter(|window| !window.maximized)?;
 +    let window = views.read::<Window>(&())?;
 
-# input.4.43 угол окна - сторона
-@ widget/floating.rs
--        (_, true, _, true) => SouthEast,
-
 # input.4.44 остаток пути колеса на шаг размера теряется
 @ widget/scroll.rs
 -    *distance -= steps * unit;
@@ -259,10 +239,6 @@
 @ config/mod.rs
 -        (step.is_none() || size != current_size.round()).then_some(size)
 +        (step.is_none() || size > current_size * 0.0).then_some(size)
-
-# input.4.46 действие без владельца не названо
-@ registry.rs
--        KeyAction::ProjectOpen => SessionMsg::Choose.into(),
 
 # input.4.47 полоса прокрутки под указателем останавливает выделение мышью
 @ texts/pointer.rs

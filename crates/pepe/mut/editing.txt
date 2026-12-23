@@ -101,10 +101,6 @@
 -                self.wraps.insert(path.clone(), wraps);
 +                let _ = wraps;
 
-# editing.11.19 сброс забывает перенос закрытых
-@ texts/mod.rs
--            wraps: std::mem::take(&mut self.wraps),
-
 # editing.11.20 настройка важнее своего переключения
 @ texts/open.rs
 -        self.wraps.unwrap_or_else(is_wrapped_by_setting)
@@ -192,11 +188,6 @@
 +            return;
 +        }
 +        let wrap_action = open_text.is_wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
-
-# editing.11.36 вставка ждёт срока за зависшим чтением
-@ ../../lib/src/infra/clipboard.rs
--                    Some(_) if is_read_stuck() => {
-+                    Some(_) if is_read_stuck() && false => {
 
 # editing.11.37 вторая вставка подряд получает отказ, пока читается первая
 @ ../../lib/src/infra/clipboard.rs

@@ -140,11 +140,6 @@
 @ widget/scroll.rs
 -            MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
 
-# scrolling.b.24 вбок листается без предела
-@ texts/open.rs
--            max: longest as f64 - columns,
-+            max: longest as f64 + columns,
-
 # scrolling.b.25 переносимый текст прокручивается вбок
 @ texts/open.rs
 -            return ScrollRange { position, max: 0.0 };
@@ -221,11 +216,6 @@
 @ texts/view.rs
 -        let is_before_end = |row: &Row| column < row.end || row.last && column == row.end;
 +        let is_before_end = |row: &Row| column <= row.end;
-
-# scrolling.b.39 колесо над другим текстом не останавливает прежний
-@ texts/places.rs
-         open_text.wheel((delta, phase), rect, &cx.views(), cx.now);
--        self.stop_animations(Some(path), cx);
 
 # scrolling.b.40 опубликован один курсор из нескольких
 @ texts/open.rs

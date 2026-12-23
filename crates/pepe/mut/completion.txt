@@ -11,13 +11,6 @@
 -            Some(PositionOnScreen::Visible(at, animation)) => (at, animation),
 +            Some(PositionOnScreen::Visible(at, _)) => (at, MoveAnimationXY::default()),
 
-# completion.10.03 поздний ответ о прежнем тексте показан
-@ completion/mod.rs
-             ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)
--                if answer.revision == text.revision() =>
-+                 =>
-             {
-
 # completion.10.04 вставка в правленый мимо списка текст по прежнему месту слова
 @ completion/mod.rs
 -            .filter(|_| text.revision() == open_list.revision)

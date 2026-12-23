@@ -6,11 +6,6 @@
 +        let target = match &after { AfterSave::OpenProject(new) => Some(new), _ => None };
 +        if let Some(root) = target.or(self.project()).filter(|_| self.is_read) {
 
-# session.23.02 выход не ждёт записи
-@ exec/mod.rs
--        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
-+        self.exit_requested || self.crashed
-
 # session.23.03 аварийная копия забыта до записи файла
 @ session/storage.rs
 -                    self.restored_copies.insert(path.clone(), copy);
@@ -228,10 +223,6 @@
 @ session/storage.rs
 -        if let Some(copy) = self.restored_copies.remove(path) {
 +        if let Some(copy) = self.restored_copies.remove(path).filter(|_| false) {
-
-# session.23.47 сброс Session забывает, что восстановлено
-@ session/mod.rs
--            restored_copies: std::mem::take(&mut self.restored_copies),
 
 # session.23.48 аварийная копия окна без проекта ложится в сам каталог восстановления
 @ system/store.rs

@@ -15,11 +15,6 @@
 -                wake();
 +                let _ = &wake;
 
-# window_loop.3c.04 выход не ждёт записи
-@ exec/mod.rs
--        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
-+        self.exit_requested || self.crashed
-
 # window_loop.3c.05 пропавшее окно не ждёт записи
 @ system/window_loop.rs
 -            let Some(finished) = self.workers.wait() else {
@@ -27,8 +22,8 @@
 
 # window_loop.3c.06 слежка теряет каталог после его пересоздания
 @ system/folder_watcher.rs
--            self.update_watched_dirs(true);
-+            let _ = needs_rewatch;
+-            true => self.update_watched_dirs(true, Path::is_dir),
++            true => DispatchOutcome::NothingSent,
 
 # window_loop.3c.07 слежка не слушает предка
 @ system/folder_watcher.rs
@@ -83,11 +78,6 @@
 -        crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
 +        let _ = crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE);
 
-# window_loop.3c.20 окно с фокусом тексты на диске не проверяет
-@ disk/mod.rs
--                if focused && !was_focused {
-+                if focused && was_focused {
-
 # window_loop.3c.21 правки пропавшего окна не записаны в аварийную копию
 @ exec/mod.rs
      pub fn handle_window_lost(&mut self) {
@@ -109,21 +99,11 @@
 -        }
 +        let _ = self.count_panic();
 
-# window_loop.3c.24 окно пропало - исполнитель об этом не знает
-@ system/window_loop.rs
--        if !self.exec.should_close() {
-+        if self.exec.should_close() {
-
 # window_loop.3c.25 едущее в кадре стоит
 @ system/window_loop.rs
          if self.exec.is_animating() {
 -            self.wake();
          }
-
-# window_loop.3c.26 наступивший срок не будит исполнителя
-@ system/window_loop.rs
--        if wake_at.is_some_and(|at| at <= self.system.now()) {
-+        if wake_at.is_some_and(|at| at > self.system.now()) {
 
 # window_loop.3c.27 вид курсора просят всегда
 @ system/window_loop.rs

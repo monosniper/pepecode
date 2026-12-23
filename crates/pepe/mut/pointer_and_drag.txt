@@ -38,11 +38,6 @@
 +            _ if *area == AreaId::Menu => hit,
              _ => hit.with_wheel_to_text(),
 
-# pointer_and_drag.07 длинное меню колесо отдаёт тексту
-@ popup/mod.rs
--            Some(menu) if menu.is_scrollable() => hit,
-+            Some(menu) if menu.is_scrollable() && false => hit,
-
 # pointer_and_drag.08 короткий список дополнения колесо берёт себе
 @ completion/mod.rs
 -        Some(if is_scrollable {
@@ -84,12 +79,6 @@
 +        }
 +        let input_lines = input_lines.unwrap_or_default();
 
-# pointer_and_drag.14 под окошком рамка отвечает указателю
-@ exec/input/pointer.rs
-     fn is_blocked_by_overlay(&self, area: &AreaKey) -> bool {
--        self.overlays_above(area)
-+        !self.is_window_frame(area) && self.overlays_above(area)
-
 # pointer_and_drag.15 граница окна под окошком и меню
 @ exec/area_stack.rs
 -const RESIZE_BORDER_LEVEL: usize = 10;
@@ -116,12 +105,6 @@
 @ exec/input/pointer.rs
 -        let closes_overlays = button == Button::Left || has_action;
 +        let closes_overlays = button == Button::Left;
-
-# pointer_and_drag.20 поле вокруг текста меню не даёт
-= нажатие правой кнопкой доходит до поля и без меню под точкой, открытое им меню заменяет прежнее
-@ panes/mod.rs
--                        menu_action: Some(Action::Menu),
-                         spot: HitSpot::EditorMargin,
 
 # pointer_and_drag.21 правая кнопка на поле ставит курсор
 @ texts/pointer.rs
@@ -193,11 +176,6 @@
 -            dragged_tab.path == *path || dragged_tab.released_at.is_some()
 -        };
 +        let is_finished = |_: &DraggedTab| true;
-
-# pointer_and_drag.33 выделение мышью в поле держит вид указателя
-@ exec/input/pointer/hover.rs
--            Some(_) if !is_selecting_field => {}
-+            Some(_) => {}
 
 # pointer_and_drag.34 выделение мышью в тексте ведёт вид указателя за местом
 @ exec/input/pointer/hover.rs

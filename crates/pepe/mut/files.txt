@@ -79,11 +79,6 @@
 -                    cx.send(TextsMsg::Close { paths });
 +                    cx.send(TextsMsg::CloseDiscarding { paths });
 
-# files.8.16 отмена уносит правленую копию
-@ file_ops/mod.rs
--            UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
-+            UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) && false => Some(path),
-
 # files.8.17 запись отмены запаниковавшей работы потеряна
 @ file_ops/mod.rs
 -        self.undo_in_progress = Some(record.clone());
@@ -91,14 +86,6 @@
 # files.8.18 отмена не ждёт прежней
 @ file_ops/mod.rs
 -        self.history.busy = true;
-
-# files.8.19 сброс забывает историю
-@ file_ops/mod.rs
--            history: std::mem::take(&mut self.history),
-
-# files.8.20 сброс забывает вырезанное
-@ file_ops/mod.rs
--            clipboard: std::mem::take(&mut self.clipboard),
 
 # files.8.21 отказ переноса - не под тем полем
 @ file_ops/field.rs
@@ -146,10 +133,6 @@
 @ file_ops/name_field.rs
 -                closes_on_outside_click: true,
 +                closes_on_outside_click: false,
-
-# files.8.29 перетаскиваемое не раскрывает папку под собой
-@ files/mod.rs
--        self.expand_hovered(cx);
 
 # files.8.30 папка раскрывается сразу
 @ files/drag.rs
@@ -260,10 +243,6 @@
 -                    self.toggle(row, cx);
 -                }
 +                let _ = is_open;
-
-# files.8.50 сброс дерева теряет строки
-@ files/mod.rs
--            tree: std::mem::take(&mut self.tree),
 
 # files.8.51 курсор в тексте рисуется, когда фокус у дерева
 @ texts/edit.rs

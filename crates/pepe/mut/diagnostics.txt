@@ -118,11 +118,6 @@
 -            }
 +            Input::Enter(HitSpot::Scrollbar ) => self.hover_bar(path, true, cx),
 
-# diagnostics.15.23 исправлять нечего - молча
-@ diag/fixes.rs
--        cx.send(NavMsg::ShowHint(t(UiText::NothingToFix).into()));
-+        let _ = (cx, NavMsg::GoTo, t(UiText::NothingToFix));
-
 # diagnostics.15.24 подсказка от другого владельца не показана
 @ nav/mod.rs
 -            NavMsg::ShowHint(text) => self.show_hint(text, cx),

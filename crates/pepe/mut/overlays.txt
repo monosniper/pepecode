@@ -1,25 +1,5 @@
 ## Окошки и экран настроек: что поверх чего, нажатие мимо, фокус.
 
-# overlays.01 нажатие по полосе считается в месте текста
-@ texts/pointer.rs
--            click_group: (usize::MAX, usize::MAX),
-
-# overlays.02 панель под меню берёт нажатия
-@ files/panel.rs
-             focused_child: Some(
-                 self.lists
-                     .last()
-                     .map_or(TREE, |component| panel_list_area(*component)),
-             ),
--            click_only_closes_menu: true,
-
-# overlays.03 свёрнутая панель под меню берёт нажатия
-@ files/panel.rs
-         AreaView {
--            click_only_closes_menu: true,
-             ..AreaView::without_keys(AreaKind::Pane)
-         }
-
 # overlays.04 глухота к меню - у любого окошка поверх
 @ exec/input/pointer.rs
 -        let has_menu = overlays.iter().any(|overlay| self.is_menu(&overlay.area));

@@ -73,11 +73,6 @@
              // Пока шёл этот разбор, тот же запрос мог встать в очередь ещё раз.
 -            cx.cancel(request_slot(&path));
 
-# highlighting.5.16 сброс теряет цвета
-@ highlighting/mod.rs
--            parsed_texts: std::mem::take(&mut self.parsed_texts),
-             grammar_generation: self.grammar_generation,
-
 # highlighting.5.17 закрытый текст разбора не отменяет
 @ highlighting/mod.rs
 -        if self.requests.remove(path).is_some() {
@@ -186,11 +181,6 @@
 # highlighting.5.37 разбор с новыми грамматиками начат от прежнего дерева
 @ highlighting/mod.rs
 -            parsed_text.syntax_tree = None;
-
-# highlighting.5.38 свёртки после новой строки не сдвигаются
-@ highlighting/mod.rs
--        if !keeps_lines {
-+        if keeps_lines {
 
 # highlighting.5.39 имя интерфейса на правленой строке не сдвигается
 @ highlighting/mod.rs

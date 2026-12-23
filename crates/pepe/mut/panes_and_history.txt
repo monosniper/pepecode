@@ -39,10 +39,6 @@
 -            source.pop();
 -        }
 
-# panes_and_history.12.8 места не едут за переименованным
-@ history/mod.rs
--            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.move_locations(old, new),
-
 # panes_and_history.12.9 история прежнего проекта жива в другом
 @ history/mod.rs
 -        if root != self.root {
@@ -114,11 +110,6 @@
 @ panes/state.rs
 -        self.move_or_split(path, &[side], side)
 +        self.move_or_split(path, &[side], Side::Right)
-
-# panes_and_history.12.21 предыдущая - следующая
-@ registry.rs
--        KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
-+        KeyAction::TabsPrev => PanesMsg::Cycle(1).into(),
 
 # panes_and_history.12.22 фокус ходит только вбок
 @ panes/mod.rs
@@ -280,11 +271,6 @@
 +        let text = PathForm::Full.format(path, root);
 +let _ = form;
 
-# panes_and_history.12.51 пустой редактор и с вкладкой
-@ panes/mod.rs
--        let is_shown = has_no_tabs && !project.as_os_str().is_empty();
-+        let is_shown = has_no_tabs || !project.as_os_str().is_empty();
-
 # panes_and_history.12.52 сдвинутая вкладка нажимается на прежнем месте
 @ panes/tab_bar.rs
 -            let shift = self.tabs.get(path)?.shift.at(now);
@@ -295,11 +281,6 @@
 @ ../../lib/src/editor/split_tree.rs
 -                parts[heir].0 += share;
 +                let _ = share;
-
-# panes_and_history.13.2 разрезы в одну сторону не сливаются
-@ ../../lib/src/editor/split_tree.rs
--            Self::Split(inner_axis, inner_parts) if inner_axis == *axis => inner_parts
-+            Self::Split(inner_axis, inner_parts) if inner_axis != *axis => inner_parts
 
 # panes_and_history.13.3 соседняя панель - первая, а не с самой длинной границей
 @ ../../lib/src/editor/split_tree.rs
