@@ -1,6 +1,7 @@
-//! Загружает грамматики tree-sitter из каталога `~/.local/share/pepe/grammars`: библиотеку
-//! `<имя>.so` с символом `tree_sitter_<имя>` и правила подсветки `<имя>.scm`. Их собирает и ставит
-//! `tools/grammars.py`. Для тестов они собраны туда же, где сам крейт (`build.rs`).
+//! Загружает грамматики tree-sitter: библиотеку `<имя>.so` с символом `tree_sitter_<имя>` и правила
+//! подсветки `<имя>.scm`. У выпущенной версии они лежат в каталоге `grammars` рядом с программой, у
+//! собранной из исходников - в `~/.local/share/pepe/grammars`, куда их ставит `tools/grammars.py`.
+//! Для тестов они собраны туда же, где сам крейт (`build.rs`).
 
 use crate::text::Phrase;
 use std::{
@@ -8,6 +9,48 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+
+/// Файл в каталоге грамматик: версии крейтов, из которых они собраны.
+const VERSIONS_FILE: &str = "versions";
+
+/// Версии крейтов грамматик из описаний языков, с которыми собран редактор.
+const VERSIONS: &str = env!("PEPE_GRAMMAR_VERSIONS");
+
+/// Каталог грамматик программы `executable`: рядом с ней, если он там есть, иначе общий, в каталоге
+/// данных `data`.
+fn directory_of(executable: Option<&Path>, data: Option<PathBuf>) -> Option<PathBuf> {
+    let own_directory = executable.and_then(|path| Some(path.parent()?.join("grammars")));
+
+    own_directory
+        .filter(|directory| directory.is_dir())
+        .or_else(|| Some(data?.join("grammars")))
+}
+
+/// Каталог, откуда берутся грамматики.
+fn directory() -> Option<PathBuf> {
+    if cfg!(feature = "tests") {
+        return Some(PathBuf::from(concat!(env!("OUT_DIR"), "/grammars")));
+    }
+    let executable = std::env::current_exe().ok();
+
+    directory_of(executable.as_deref(), crate::platform::data())
+}
+
+/// Собраны ли установленные грамматики из других версий крейтов, чем те, с которыми собран
+/// редактор. Пустой каталог не устарел: грамматик в нём ещё нет.
+pub fn are_outdated() -> bool {
+    directory().is_some_and(|directory| is_outdated(&directory, VERSIONS))
+}
+
+fn is_outdated(directory: &Path, versions: &str) -> bool {
+    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+    let has_grammars = entries
+        .into_iter()
+        .any(|entry| entry.path().extension().is_some_and(|it| it == "so"));
+    let installed_versions = crate::infra::util::read_text(&directory.join(VERSIONS_FILE));
+
+    has_grammars && installed_versions.unwrap_or_default().trim() != versions
+}
 
 type GrammarLoad = Result<(tree_sitter::Language, String), String>;
 
@@ -20,12 +63,7 @@ pub fn load(name: &str) -> GrammarLoad {
     if let Some(grammar_load) = loaded_grammars.get(name) {
         return grammar_load.clone();
     }
-    #[cfg(not(feature = "tests"))]
-    let directory = crate::platform::data()
-        .ok_or(crate::text::t(crate::text::UiText::NoHome))?
-        .join("grammars");
-    #[cfg(feature = "tests")]
-    let directory = PathBuf::from(concat!(env!("OUT_DIR"), "/grammars"));
+    let directory = directory().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
     let grammar_load = installed(&directory, name);
     if grammar_load.is_ok() {
         loaded_grammars.insert(name.to_owned(), grammar_load.clone());
@@ -36,15 +74,9 @@ pub fn load(name: &str) -> GrammarLoad {
 
 /// Файл грамматики `name`, если `load` её найдёт.
 pub fn available(name: &str) -> Option<PathBuf> {
-    let path = crate::platform::data()?
-        .join("grammars")
-        .join(format!("{name}.so"));
-    #[cfg(not(feature = "tests"))]
-    let is_available = path.is_file();
-    #[cfg(feature = "tests")]
-    let is_available = true;
+    let path = directory()?.join(format!("{name}.so"));
 
-    is_available.then_some(path)
+    path.is_file().then_some(path)
 }
 
 /// Грамматика `name` из каталога `directory`. Принятая библиотека не выгружается: язык ссылается
@@ -126,6 +158,55 @@ mod tests {
                 .success()
         );
         fs::rename(library, directory.join("x.so")).unwrap();
+    }
+
+    #[test]
+    fn own_grammars_come_before_the_shared_ones() {
+        let directory = crate::infra::util::TempDir::new("grammar-directory");
+        let (executable, data) = (directory.join("pepe"), directory.join("data"));
+        let directory_now = |data| directory_of(Some(&executable), data);
+        assert_eq!(directory_now(None), None);
+        assert_eq!(
+            directory_now(Some(data.clone())),
+            Some(data.join("grammars"))
+        );
+        fs::create_dir(directory.join("grammars")).unwrap();
+        assert_eq!(directory_now(Some(data)), Some(directory.join("grammars")));
+    }
+
+    #[test]
+    fn grammars_of_other_versions_are_outdated() {
+        let directory = crate::infra::util::TempDir::new("grammar-versions");
+        assert!(!is_outdated(&directory.join("missing"), "a@1"));
+        assert!(!is_outdated(&directory, "a@1"));
+        fs::write(directory.join("a.so"), "").unwrap();
+        assert!(is_outdated(&directory, "a@1"));
+        fs::write(directory.join(VERSIONS_FILE), "a@1\n").unwrap();
+        assert!(!is_outdated(&directory, "a@1"));
+        assert!(is_outdated(&directory, "a@2"));
+    }
+
+    /// Метку пишет скрипт, а сверяет её редактор: списки версий у них одинаковы.
+    #[test]
+    fn script_writes_the_versions_the_editor_expects() {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/grammars.py");
+        let output = Command::new("python3")
+            .args([script, "--versions"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), VERSIONS);
+        assert!(VERSIONS.contains("tree-sitter-rust@"), "{VERSIONS}");
+    }
+
+    /// Каталог, который собрал скрипт, редактор принимает целиком.
+    #[test]
+    fn built_grammars_are_available_and_up_to_date() {
+        assert!(!are_outdated());
+        for (name, _) in crate::lang::syntax::Language::grammars() {
+            assert!(available(name).is_some(), "{name}");
+        }
+        assert_eq!(available("missing"), None);
     }
 
     #[test]

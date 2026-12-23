@@ -17,6 +17,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::OpenFolder => "Открыть папку",
         UiText::ForgetRecent => "Убрать из недавних",
         UiText::FindFile => "Найти файл",
+        UiText::FindSymbolInFile => "Символ в файле",
+        UiText::Outline => "Структура",
+        UiText::FindSymbol => "Символ в проекте",
         UiText::ProjectSearch => "Поиск по проекту",
         UiText::ProjectReplace => "Замена по проекту",
         UiText::ReplaceAll => "Заменить все",
@@ -77,6 +80,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Definitions => "Определения",
         UiText::Implementations => "Реализации",
         UiText::Usages => "Использования",
+        UiText::InShownFile => "в показанном файле",
+        UiText::InPanel => "в панели файлов",
+        UiText::InAllFiles => "во всех файлах проекта",
         UiText::InNewWindow => "в новом окне",
         UiText::OpenFolderDots => "Открыть папку…",
         UiText::QuitWithoutSaving => "Выйти без сохранения",
@@ -219,6 +225,23 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::CheckSubject => "проверка",
         UiText::ModuleSubject => "модуль языка",
         UiText::NoEquals => "нет знака равенства",
+        UiText::CommandHelp => "\
+Использование: pepe [ПУТЬ]
+
+ПУТЬ - файл или папка проекта; без него открывается последний проект.
+
+  --version  напечатать версию
+  --help     напечатать эту справку",
+        UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",
+        UiText::CheckUpdates => "Проверять обновления",
+        UiText::UpdatesNotConfigured => "проверка обновлений не настроена",
+        UiText::NotInstalledVersion => "команда pepe ведёт не на установленную версию",
+        UiText::BadUpdateSignature => "подпись не сошлась",
+        UiText::BadUpdateDescription => "описание версии не разобрано",
+        UiText::NoCurl => "нужна программа curl",
+        UiText::NoDiskSpace => "нет места на диске",
+        UiText::UpdateIsBusy => "установка в другом окне ещё не кончилась",
+        UiText::UpdateCancelled => "загрузка отменена",
         UiText::SettingsTemplate => "\
 # Настройки PepeCode. Строка - `ключ = значение`, решётка начинает комментарий.
 # Настройки применяются при сохранении этого файла.
@@ -257,6 +280,9 @@ invisible_characters = on
 # Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
 # изменённого: on или off.
 changed_folders = on
+
+# Проверять, не вышла ли новая версия, при запуске и раз в день: on или off. Сама она не ставится.
+check_updates = on
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
@@ -363,6 +389,8 @@ done
         UiText::AskFind => "Найти",
         UiText::AskGrep => "Найти в проекте",
         UiText::AskFile => "Файл",
+        UiText::AskSymbolInFile => "Символ в файле",
+        UiText::AskSymbol => "Символ в проекте",
         UiText::AskBranch => "Показать ветку",
         UiText::AskCheckout => "Переключить ветку",
         UiText::AskReview => "Ссылка на merge request или pull request (Ctrl+V)",
@@ -371,6 +399,7 @@ done
         UiText::NotReviewLink => "не похоже на ссылку merge request или pull request",
         UiText::ReadingFileList => "чтение списка файлов…",
         UiText::FileNameHint => "имя файла или его части: SesLoTe",
+        UiText::SymbolNameHint => "имя класса, функции или метода или его части: SesLoTe",
         UiText::StepRepository => "поиск репозитория",
         UiText::StepMainBranch => "запрос основной ветки у сервера",
         UiText::StepFetch => "получение ветки с сервера",
@@ -467,6 +496,12 @@ done
         UiText::NothingToRename => "здесь нечего переименовать",
         UiText::ServerCannotRename => "языковой сервер не умеет переименовывать символы",
         UiText::ServerNotReady => "языковой сервер не готов",
+        UiText::ServerPreparing => "подготовка языкового сервера…",
+        UiText::ServerCannotFindSymbols => "языковой сервер не умеет искать символы по проекту",
+        UiText::NoFileOutline => "структуры у этого файла нет",
+        UiText::ParsingFile => "разбор файла…",
+        UiText::NoSymbolsInFile => "символов в файле нет",
+        UiText::NoRunningServer => "символы ищет языковой сервер, а он запускается с первым открытым файлом своего языка",
         UiText::ServerDied => "языковой сервер остановился, не ответив",
         UiText::RenameMovesFiles => "вместе с именем сервер меняет сами файлы",
         UiText::RenamesOutsideFiles => "сервер прислал правки не файлов",

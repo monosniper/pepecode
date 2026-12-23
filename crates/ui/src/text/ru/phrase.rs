@@ -242,6 +242,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
              {worktree} branch <имя> {commit}"
         ),
         Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
+        Phrase::NoConnectionTo(host) => write!(f, "нет связи с {host}"),
+        Phrase::VersionsNotWritable(error) => {
+            write!(f, "каталог версий закрыт для записи: {error}")
+        }
+        Phrase::VersionDoesNotStart(error) => {
+            write!(f, "новая версия не запустилась на этой системе: {error}")
+        }
+        Phrase::UnknownFlag(flag) => {
+            write!(
+                f,
+                "pepe: незнакомый ключ {flag}, список ключей: pepe --help"
+            )
+        }
         Phrase::NotRevision(base) => write!(
             f,
             "pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита"
@@ -367,6 +380,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "{found} из {files} {}",
             plural(files, ["файла", "файлов", "файлов"])
+        ),
+        Phrase::Symbols(count) => write!(
+            f,
+            "{count} {}",
+            plural(count, ["символ", "символа", "символов"])
         ),
         Phrase::GitUser(name) => write!(f, "пользователь {name}"),
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),

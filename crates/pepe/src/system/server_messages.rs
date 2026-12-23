@@ -27,6 +27,7 @@ use pepe_lib::{
         rename::{FileEdits, RenameTarget, UnsupportedEdit},
         server_features::{ServerFeatures, offers_hierarchy, token_kinds},
     },
+    nav::symbols::ProjectSymbol,
 };
 use pepe_ui::text::{Phrase, UiText, t};
 use serde_json::{Value, json};
@@ -113,6 +114,8 @@ pub enum ServerAnswer {
     ResolvedFix(Option<Box<CodeAction>>),
     Inlays(Inlays),
     Symbols(Option<Arc<DocumentSymbolResponse>>),
+    /// Символы проекта, лучшие первыми.
+    ProjectSymbols(Vec<ProjectSymbol>),
     TypeHierarchy(Vec<TypeHierarchyItem>),
     Tokens(Arc<[Token]>),
     RenameTarget(RenameTarget),

@@ -13,6 +13,33 @@ use crate::{
     system::{ServerAnswer, ServerEvent, ServerReply},
 };
 
+/// Вопрос серверам.
+#[derive(Clone, Debug)]
+pub enum Question {
+    Text(ServerQuestion),
+    ProjectSymbols(ProjectSymbolsQuestion),
+}
+
+impl From<ServerQuestion> for Question {
+    fn from(question: ServerQuestion) -> Self {
+        Question::Text(question)
+    }
+}
+
+impl From<ProjectSymbolsQuestion> for Question {
+    fn from(question: ProjectSymbolsQuestion) -> Self {
+        Question::ProjectSymbols(question)
+    }
+}
+
+/// Какие символы проекта подходят под набранное `typed`. Отвечает готовый процесс с командой
+/// `server`; открытый текст ему не нужен.
+#[derive(Clone, Debug)]
+pub struct ProjectSymbolsQuestion {
+    pub server: Program,
+    pub typed: String,
+}
+
 /// Вопрос о тексте `revision` файла `path`; позиции в строках - в символах.
 #[derive(Clone, Debug)]
 pub struct ServerQuestion {
@@ -71,7 +98,8 @@ pub enum ServerResponse {
     Refused(NoAnswerReason),
 }
 
-/// Ответ сервера о тексте `revision`; позиции в строках - в единицах UTF-16.
+/// Ответ сервера о тексте `revision`, а о символах проекта - с ревизией 0; позиции в строках - в
+/// единицах UTF-16.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextAnswer {
     pub revision: u64,
@@ -100,6 +128,7 @@ pub enum NoAnswerReason {
 #[derive(Debug)]
 pub enum ServersMsg {
     Ask(ServerQuestion, Responder<super::Servers>),
+    AskProjectSymbols(ProjectSymbolsQuestion, Responder<super::Servers>),
     /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
     /// Окно открыто для просмотра чужого кода: у серверов должны быть настройки для просмотра.

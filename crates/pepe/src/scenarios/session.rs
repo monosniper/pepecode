@@ -734,6 +734,8 @@ fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
         assert_eq!(h.focus(), WELCOME);
         assert_eq!(recent_projects(&h), (vec!["p2".into(), "p1".into()], 0));
         assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == "p2"));
+        let version = "версия 1.0.0-beta.1 (0123abc)";
+        assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == version));
     }
 }
 
@@ -857,7 +859,7 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(item_texts(&h).first().map(String::as_str), Some("p2"));
-        assert_eq!(item_texts(&h).len(), 2);
+        assert_eq!(item_texts(&h).len(), 5);
         h.key("Enter");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
@@ -866,7 +868,7 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
         assert_eq!(item_texts(&h).first().map(String::as_str), Some("p1"));
         h.key("Delete");
         h.settle();
-        assert_eq!(item_texts(&h).len(), 1, "меню - с новыми строками");
+        assert_eq!(item_texts(&h).len(), 4, "меню - с новыми строками");
         assert_eq!(recent_projects(&h).0, ["p2"]);
         h.key("Esc");
         h.menu_button();

@@ -52,7 +52,8 @@ use crate::{
         },
         view::{
             Area, AreaId, AreaKind, AreaView, KeyHandling, OpenCause, Place, PlaceId, PlaceView,
-            Point, Project, Rect, Window, WindowView, WorkIndicator, WorkIndicators,
+            Point, Project, Rect, RunningVersion, Window, WindowView, WorkIndicator,
+            WorkIndicators,
         },
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -267,7 +268,7 @@ impl Component for Session {
 
     fn handle(&mut self, msg: SessionMsg, cx: &mut Cx<Self>) {
         match msg {
-            SessionMsg::Exit => self.save(AfterSave::Exit, cx),
+            SessionMsg::Exit(after) => self.save(AfterSave::Exit(after), cx),
             SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::SwitchAnswered { root, reply } => {
                 // Без ответа проект не меняется.
@@ -484,7 +485,11 @@ impl Component for Session {
         let hovered = Self::welcome_spot(views.hovered_spot(&WELCOME));
         let logo = views.read::<Favicon>(&()).map(|icon| &*icon.0);
         let recent = (self.recent(), self.selected());
-        painter.part(area, |painter| layout.paint(painter, recent, hovered, logo));
+        let version = views.read::<RunningVersion>(&());
+        let version = version.map(ToString::to_string).unwrap_or_default();
+        painter.part(area, |painter| {
+            layout.paint(painter, recent, hovered, logo, &version);
+        });
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {

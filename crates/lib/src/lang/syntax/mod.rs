@@ -11,6 +11,7 @@ use crate::text::{UiText, t};
 
 mod byte_edits;
 mod custom_parsers;
+mod declarations;
 pub mod edit_tracking;
 pub mod snippets;
 mod structure;

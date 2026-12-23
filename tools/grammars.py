@@ -2,11 +2,13 @@
 """Собирает грамматики tree-sitter по описаниям `languages/<язык>/language.toml` и ставит их
 редактору. От каждой в каталоге появляются библиотека `<имя>.so` с символом `tree_sitter_<имя>`,
 правила подсветки `<имя>.scm` и `<имя>.version` - из чего она собрана: собранная из того же заново
-не собирается. Исходники берутся из крейтов тех версий, что названы в описаниях.
+не собирается. В файле `versions` - версии всех крейтов: по ним редактор узнаёт, что грамматики
+устарели. Исходники берутся из крейтов тех версий, что названы в описаниях.
 
 Запуск: tools/grammars.py [каталог], по умолчанию $XDG_DATA_HOME/pepe/grammars
-(~/.local/share/pepe/grammars). Нужны python 3.11, cargo и компилятор C (`cc` или $CC); для SQL -
-модуль brotli у python3 или программа `brotli`.
+(~/.local/share/pepe/grammars). `tools/grammars.py --versions` только печатает версии. Нужны python
+3.11 (или модуль tomli у прежнего), cargo и компилятор C (`cc` или $CC); для SQL - модуль brotli у
+python3 или программа `brotli`.
 """
 import concurrent.futures
 import json
@@ -20,7 +22,10 @@ import tempfile
 try:
     import tomllib
 except ImportError:
-    sys.exit("нужен python 3.11 или новее")
+    try:
+        import tomli as tomllib
+    except ImportError:
+        sys.exit("нужен python 3.11 или новее либо модуль tomli")
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMPILER_FLAGS = ["-shared", "-fPIC", "-O2", "-s", "-std=c11", "-w"]
@@ -36,25 +41,37 @@ def read_grammars():
     return grammars
 
 
-def find_crates(grammars, temporary):
-    """Каталоги крейтов грамматик по имени крейта; недостающие скачивает cargo."""
+def crate_versions(grammars):
+    """Версии крейтов грамматик по имени крейта."""
     versions = {}
     for language, grammar in grammars.items():
         version = versions.setdefault(grammar["crate"], grammar["version"])
         if version != grammar["version"]:
             sys.exit(f"{language}: у крейта {grammar['crate']} две версии: {version} и {grammar['version']}")
-    manifest = temporary / "Cargo.toml"
+    return versions
+
+
+def versions_label(grammars):
+    """Крейты грамматик с версиями через пробел. То же считает crates/lib/build.rs."""
+    return " ".join(sorted(f"{crate}@{version}" for crate, version in crate_versions(grammars).items()))
+
+
+def find_packages(grammars):
+    """Сведения cargo о крейтах грамматик по имени крейта; недостающие крейты он скачивает."""
+    versions = crate_versions(grammars)
     dependencies = "".join(f'"{crate}" = "={version}"\n' for crate, version in versions.items())
-    manifest.write_text('[package]\nname = "grammars"\nversion = "0.0.0"\nedition = "2021"\n[lib]\n'
-                        f'path = "lib.rs"\n[workspace]\n[dependencies]\n{dependencies}')
-    (temporary / "lib.rs").touch()
-    command = ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(manifest)]
-    # Скачанное раньше находится без сети.
-    metadata = subprocess.run([*command, "--offline"], cwd=ROOT, capture_output=True, text=True)
-    if metadata.returncode:
-        metadata = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
+    with tempfile.TemporaryDirectory() as project:
+        manifest = pathlib.Path(project, "Cargo.toml")
+        manifest.write_text('[package]\nname = "grammars"\nversion = "0.0.0"\nedition = "2021"\n[lib]\n'
+                            f'path = "lib.rs"\n[workspace]\n[dependencies]\n{dependencies}')
+        manifest.with_name("lib.rs").touch()
+        command = ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(manifest)]
+        # Скачанное раньше находится без сети.
+        metadata = subprocess.run([*command, "--offline"], cwd=ROOT, capture_output=True, text=True)
+        if metadata.returncode:
+            metadata = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
     packages = json.loads(metadata.stdout)["packages"]
-    return {package["name"]: pathlib.Path(package["manifest_path"]).parent for package in packages
+    return {package["name"]: package for package in packages
             if versions.get(package["name"]) == package["version"]}
 
 
@@ -92,13 +109,17 @@ def highlights(grammar, grammars, crates):
 
 
 def main():
+    grammars = read_grammars()
+    if sys.argv[1:] == ["--versions"]:
+        print(versions_label(grammars))
+        return
     data_directory = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else f"{data_directory}/pepe/grammars")
     directory.mkdir(parents=True, exist_ok=True)
-    grammars = read_grammars()
+    crates = {name: pathlib.Path(package["manifest_path"]).parent
+              for name, package in find_packages(grammars).items()}
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
         temporary = pathlib.Path(temporary)
-        crates = find_crates(grammars, temporary)
 
         def install(grammar):
             name = grammar["name"]
@@ -117,6 +138,8 @@ def main():
 
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             list(pool.map(install, grammars.values()))
+        (temporary / "versions").write_text(versions_label(grammars) + "\n")
+        os.replace(temporary / "versions", directory / "versions")
     print(f"грамматик: {len(grammars)}, каталог: {directory}")
 
 

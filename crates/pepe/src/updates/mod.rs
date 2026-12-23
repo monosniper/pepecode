@@ -1,0 +1,589 @@
+//! Обновление редактора: проверяет, не вышла ли новая версия, по просьбе пользователя качает и
+//! ставит её и перезапускает окно. Сам ничего не ставит.
+
+mod check;
+pub mod msg;
+pub mod view;
+
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use msg::{CheckResult, UpdatesMsg};
+use pepe_lib::updates::{
+    Description, UpdateError, Version, changelog::Release, local_time::LocalTime,
+};
+use view::{
+    CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UpdateMark,
+    UpdateNotice, UpdateNoticeView, UpdateStatus, UpdateStatusView,
+};
+
+use crate::{
+    config::view::CurrentSettings,
+    exec::{
+        AfterExit, Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap,
+        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        view::{Activity, RunningVersion},
+        views_from_state,
+        work::{
+            Answer, Query, RequestSlot, Subscription, SubscriptionSender, SubscriptionSource,
+            WorkQueue,
+        },
+    },
+    system::{System, UpdateSetup, WatchEvent},
+    unsaved_changes::msg::UnsavedChangesMsg,
+};
+
+const PREPARE: RequestSlot = RequestSlot::new("prepare updates");
+const CHECK: RequestSlot = RequestSlot::new("check updates");
+const DOWNLOAD: RequestSlot = RequestSlot::new("download update");
+const INSTALL: RequestSlot = RequestSlot::new("install update");
+const LINKED: RequestSlot = RequestSlot::new("linked version");
+const POSTPONE: RequestSlot = RequestSlot::new("postpone update");
+
+const CHECK_DEADLINE: &str = "проверка обновлений";
+const MIDNIGHT_DEADLINE: &str = "смена дня проверки обновлений";
+
+/// Что с новой версией.
+#[derive(Clone, Default, PartialEq)]
+enum Stage {
+    /// Новой нет или о ней не известно.
+    #[default]
+    Nothing,
+    Available(Description),
+    Downloading {
+        description: Description,
+        downloaded: usize,
+    },
+    Installing(Description),
+    /// Установлена и ждёт перезапуска.
+    Ready(Version),
+    Failed(Description, UpdateError),
+}
+
+/// Последняя проверка, о которой говорится пользователю.
+#[derive(Clone, Default, PartialEq)]
+enum LastCheck {
+    #[default]
+    Never,
+    /// Идёт проверка по кнопке.
+    Running,
+    Done(CheckTime),
+    Failed(UpdateError),
+}
+
+#[derive(Default)]
+struct UpdateState {
+    /// Откуда запущен редактор; `None` - ещё не известно.
+    setup: Option<UpdateSetup>,
+    keeps_tabs: bool,
+    /// Описание последнего выпуска, если он новее запущенной версии.
+    latest: Option<Description>,
+    stage: Stage,
+    last_check: LastCheck,
+    is_card_open: bool,
+    /// Плашку убирали: в строке статуса стоит метка.
+    is_postponed: bool,
+}
+
+pub struct Updates {
+    state: TrackedMap<UpdateState>,
+    /// С чем пришло `UpdatesMsg::Start`; `None` - ещё не приходило.
+    keeps_tabs: Option<bool>,
+    versions_watch: Option<Subscription>,
+    /// Версия, которую просили больше не показывать.
+    postponed: Option<Version>,
+    /// Проверка идёт.
+    is_checking: bool,
+    /// Когда редактор проверит обновления сам.
+    check_at: Option<Instant>,
+    /// Когда "сегодня" у времени проверки станет неправдой.
+    midnight: Option<Instant>,
+}
+
+views_from_state! { Updates {
+    state: UpdateState[id: ()] => { UpdateStatus(id), UpdateNotice(id), NewReleases(id) }
+} }
+
+/// Номер запущенной версии.
+fn running_version(views: &ViewReader) -> Option<Version> {
+    Version::parse(&views.read::<RunningVersion>(&())?.number).ok()
+}
+
+impl ComputeView<UpdateStatus> for UpdateState {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> UpdateStatusView {
+        match &self.setup {
+            Some(setup) if setup.is_configured && setup.versions.is_none() => {
+                return UpdateStatusView::FromSources;
+            }
+            Some(setup) if setup.is_configured => {}
+            _ => return UpdateStatusView::NotConfigured,
+        }
+        let number = |description: &Description| description.version.to_string();
+        match (&self.stage, &self.last_check) {
+            (Stage::Nothing, LastCheck::Never) => UpdateStatusView::NotChecked,
+            (Stage::Nothing, LastCheck::Running) => UpdateStatusView::Checking,
+            (Stage::Nothing, LastCheck::Done(time)) => UpdateStatusView::Latest(*time),
+            (Stage::Nothing, LastCheck::Failed(error)) => {
+                UpdateStatusView::CheckFailed(check::reason(error))
+            }
+            (Stage::Available(description), _) => {
+                let running = running_version(&views.views());
+                let releases: Vec<&Release> = (running.iter())
+                    .flat_map(|running| description.releases_after(running))
+                    .collect();
+
+                UpdateStatusView::Available {
+                    number: number(description),
+                    changes: releases
+                        .first()
+                        .map_or_else(Vec::new, |release| release.changes.clone()),
+                    change_count: releases.iter().map(|release| release.changes.len()).sum(),
+                }
+            }
+            (
+                Stage::Downloading {
+                    description,
+                    downloaded,
+                },
+                _,
+            ) => UpdateStatusView::Downloading {
+                number: number(description),
+                downloaded: *downloaded,
+                size: description.size as usize,
+            },
+            (Stage::Installing(description), _) => {
+                UpdateStatusView::Installing(number(description))
+            }
+            (Stage::Ready(version), _) => {
+                let chat = views.read::<Activity>(&ComponentId::ClaudeChats);
+                let warning = match (chat, self.keeps_tabs) {
+                    (Some(Some(_)), _) => RestartWarning::Chat,
+                    (_, false) => RestartWarning::Tabs,
+                    (_, true) => RestartWarning::Nothing,
+                };
+
+                UpdateStatusView::Ready {
+                    number: version.to_string(),
+                    warning,
+                }
+            }
+            (Stage::Failed(_, error), _) => UpdateStatusView::UpdateFailed(check::reason(error)),
+        }
+    }
+}
+
+impl ComputeView<UpdateNotice> for UpdateState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> UpdateNoticeView {
+        let mark = match &self.stage {
+            _ if !self.is_postponed => None,
+            Stage::Available(description) | Stage::Failed(description, _) => {
+                Some(UpdateMark::Version(description.version.to_string()))
+            }
+            Stage::Ready(_) => Some(UpdateMark::Restart),
+            Stage::Nothing | Stage::Downloading { .. } | Stage::Installing(_) => None,
+        };
+
+        UpdateNoticeView {
+            is_card_open: self.is_card_open && self.stage != Stage::Nothing,
+            mark,
+        }
+    }
+}
+
+impl ComputeView<NewReleases> for UpdateState {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Vec<Release> {
+        let running = running_version(&views.views());
+        let releases = (self.latest.iter().zip(running)).flat_map(|(latest, running)| {
+            latest.releases_after(&running).cloned().collect::<Vec<_>>()
+        });
+
+        releases.collect()
+    }
+}
+
+struct VersionsWatch(PathBuf);
+
+impl SubscriptionSource for VersionsWatch {
+    type Item = WatchEvent;
+
+    fn open(self, system: &dyn System, sender: SubscriptionSender<WatchEvent>) {
+        system.watch(self.0, sender);
+    }
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates {
+            state: TrackedMap::with_initial([((), UpdateState::default())]),
+            keeps_tabs: None,
+            versions_watch: None,
+            postponed: None,
+            is_checking: false,
+            check_at: None,
+            midnight: None,
+        }
+    }
+}
+
+/// Проверяет ли редактор обновления сам.
+fn checks_by_itself(cx: &Cx<Updates>) -> bool {
+    cx.read::<CurrentSettings>(&())
+        .is_some_and(|current| current.settings.check_updates)
+}
+
+impl Updates {
+    fn stage(&self) -> &Stage {
+        self.state.get(&()).map_or(&Stage::Nothing, |it| &it.stage)
+    }
+
+    /// Программа, которую можно обновить: установленная и с ключом выпусков.
+    fn can_update(&self) -> bool {
+        let setup = self.state.get(&()).and_then(|state| state.setup.as_ref());
+
+        setup.is_some_and(|setup| setup.is_configured && setup.versions.is_some())
+    }
+
+    /// Меняет стадию. `opens_card` - показать плашку; метка тогда ставится заново, только если
+    /// плашку уберут.
+    fn set_stage(&mut self, stage: Stage, opens_card: bool, cx: &mut Cx<Self>) {
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            state.stage = stage;
+            state.is_card_open = opens_card;
+            state.is_postponed = !opens_card;
+        }
+    }
+
+    fn set_last_check(&mut self, last_check: LastCheck, cx: &mut Cx<Self>) {
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            state.last_check = last_check;
+        }
+    }
+
+    /// Узнаёт, откуда запущен редактор.
+    fn prepare(&mut self, cx: &mut Cx<Self>) {
+        let query = Query::new(WorkQueue::Programs, |system| {
+            (system.update_setup(), check::postponed(system))
+        });
+        cx.query(query.in_slot(PREPARE), UpdatesMsg::Prepared);
+    }
+
+    fn prepared(&mut self, setup: UpdateSetup, postponed: Option<Version>, cx: &mut Cx<Self>) {
+        let keeps_tabs = self.keeps_tabs.unwrap_or(true);
+        let versions = setup.versions.clone();
+        self.postponed = postponed;
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            (state.setup, state.keeps_tabs) = (Some(setup), keeps_tabs);
+        }
+        if !self.can_update() {
+            return;
+        }
+        if let Some(versions) = versions {
+            let watch = cx.subscribe(VersionsWatch(versions), UpdatesMsg::VersionsChanged);
+            self.versions_watch = Some(watch);
+        }
+        self.read_linked(cx);
+        if checks_by_itself(cx) {
+            self.check(false, cx);
+        }
+    }
+
+    /// Запрашивает проверку. Своя (не `is_requested`) идёт молча.
+    fn check(&mut self, is_requested: bool, cx: &mut Cx<Self>) {
+        self.check_at = None;
+        if !self.can_update() {
+            return;
+        }
+        self.is_checking = true;
+        if is_requested {
+            self.set_last_check(LastCheck::Running, cx);
+        }
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            check::check(system, is_requested)
+        });
+        cx.query(query.in_slot(CHECK), UpdatesMsg::Checked);
+    }
+
+    /// Назначает следующую свою проверку через `delay`, если они включены.
+    fn schedule_check(&mut self, delay: Duration, cx: &Cx<Self>) {
+        self.check_at = checks_by_itself(cx).then(|| cx.now + delay);
+    }
+
+    fn checked(&mut self, result: CheckResult, cx: &mut Cx<Self>) {
+        self.is_checking = false;
+        let is_requested =
+            (self.state.get(&())).is_some_and(|state| state.last_check == LastCheck::Running);
+        let checked = match result {
+            Ok(checked) => *checked,
+            Err(error) => {
+                log!("проверка обновлений: {error}");
+                self.schedule_check(MIN_CHECK_INTERVAL, cx);
+                if is_requested {
+                    self.set_last_check(LastCheck::Failed(error), cx);
+                }
+                return;
+            }
+        };
+        let age = (checked.now.zip(checked.at))
+            .map_or(0, |(now, at)| now.seconds.saturating_sub(at.seconds));
+        self.schedule_check(CHECK_INTERVAL.saturating_sub(Duration::from_secs(age)), cx);
+        self.set_check_time(checked.at, checked.now, cx);
+        let Some(running) = running_version(&cx.views()) else {
+            return;
+        };
+        let version = checked.description.version.clone();
+        let is_new = version > running;
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            state.latest = is_new.then(|| checked.description.clone());
+        }
+        // Начатое обновление доводится до конца, а поставленная версия ждёт перезапуска.
+        if matches!(
+            self.stage(),
+            Stage::Downloading { .. } | Stage::Installing(_)
+        ) {
+            return;
+        }
+        let is_installed = checked.linked.is_some_and(|linked| linked >= version);
+        match (is_new && !is_installed, self.stage()) {
+            // О той же версии уже сказано.
+            (true, Stage::Available(known)) if known.version == version => {}
+            (true, _) => {
+                let opens_card = self.postponed.as_ref() != Some(&version);
+                self.set_stage(Stage::Available(checked.description), opens_card, cx);
+            }
+            (false, Stage::Available(_) | Stage::Failed(..)) if !is_installed => {
+                self.set_stage(Stage::Nothing, false, cx);
+            }
+            (false, _) => {}
+        }
+    }
+
+    /// Запоминает, когда проверено; `now` - время этой же минуты.
+    fn set_check_time(&mut self, at: Option<LocalTime>, now: Option<LocalTime>, cx: &mut Cx<Self>) {
+        self.midnight = now.map(|now| cx.now + Duration::from_secs(now.seconds_to_midnight()));
+        let is_today = at.zip(now).is_some_and(|(at, now)| at.date == now.date);
+        self.set_last_check(LastCheck::Done(CheckTime { time: at, is_today }), cx);
+    }
+
+    /// Качает вышедшую версию. После отказа - снова.
+    fn update(&mut self, cx: &mut Cx<Self>) {
+        let (Stage::Available(description) | Stage::Failed(description, _)) = self.stage() else {
+            return;
+        };
+        let description = description.clone();
+        let stage = Stage::Downloading {
+            description: description.clone(),
+            downloaded: 0,
+        };
+        self.set_stage(stage, true, cx);
+        let query =
+            Query::with_progress(WorkQueue::Programs, move |system, report, cancel_token| {
+                system.download_update(&description, report, &|| cancel_token.is_needed())
+            });
+        cx.query_with_progress(
+            query.in_slot(DOWNLOAD),
+            UpdatesMsg::Progress,
+            UpdatesMsg::Downloaded,
+        );
+    }
+
+    fn downloaded(&mut self, result: Result<PathBuf, UpdateError>, cx: &mut Cx<Self>) {
+        let Stage::Downloading { description, .. } = self.stage() else {
+            return;
+        };
+        let description = description.clone();
+        match result {
+            Ok(archive) => {
+                let version = description.version.clone();
+                self.set_stage(Stage::Installing(description), true, cx);
+                // Установку не отменяют: она короткая и доводится до конца.
+                let query = Query::new(WorkQueue::Programs, move |system| {
+                    system.install_update(&version, &archive)
+                });
+                cx.query(query.in_slot(INSTALL).must_finish(), UpdatesMsg::Installed);
+            }
+            Err(error) => self.fail(description, error, cx),
+        }
+    }
+
+    fn fail(&mut self, description: Description, error: UpdateError, cx: &mut Cx<Self>) {
+        log!("обновление до {}: {error}", description.version);
+        self.set_stage(Stage::Failed(description, error), true, cx);
+    }
+
+    fn installed(&mut self, result: Result<(), UpdateError>, cx: &mut Cx<Self>) {
+        match (result, self.stage()) {
+            (Err(error), Stage::Installing(description)) => {
+                let description = description.clone();
+                self.fail(description, error, cx);
+            }
+            // Поставленное видно по ссылке: после сброса стадия уже другая.
+            _ => self.read_linked(cx),
+        }
+    }
+
+    /// Спрашивает, на какую версию ведёт команда `pepe`.
+    fn read_linked(&mut self, cx: &mut Cx<Self>) {
+        let query = Query::new(WorkQueue::Programs, |system| system.linked_version());
+        cx.query(query.in_slot(LINKED), UpdatesMsg::Linked);
+    }
+
+    /// Команда `pepe` ведёт на версию `linked`: новее запущенной - ждёт перезапуска, а если её
+    /// вернули на прежнюю, перезапускаться незачем.
+    fn linked(&mut self, linked: Option<Version>, cx: &mut Cx<Self>) {
+        let (Some(linked), Some(running)) = (linked, running_version(&cx.views())) else {
+            return;
+        };
+        match self.stage() {
+            Stage::Downloading { description, .. } if description.version > linked => {}
+            Stage::Ready(version) if *version == linked => {}
+            _ if linked > running => {
+                cx.cancel(DOWNLOAD);
+                self.set_stage(Stage::Ready(linked), true, cx);
+            }
+            Stage::Ready(_) => self.set_stage(Stage::Nothing, false, cx),
+            _ => {}
+        }
+    }
+
+    /// Убирает плашку. О вышедшей версии запоминается на диске, чтобы не всплывала и в других
+    /// окнах.
+    fn postpone(&mut self, cx: &mut Cx<Self>) {
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            (state.is_card_open, state.is_postponed) = (false, true);
+        }
+        if let Stage::Available(description) | Stage::Failed(description, _) = self.stage() {
+            let version = description.version.clone();
+            self.postponed = Some(version.clone());
+            let query = Query::new(WorkQueue::Writes, move |system| {
+                check::store_postponed(system, &version);
+            });
+            cx.query(query.in_slot(POSTPONE), |_| UpdatesMsg::Stored);
+        }
+    }
+}
+
+impl Component for Updates {
+    const ID: ComponentId = ComponentId::Updates;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::CurrentSettings];
+    type Msg = UpdatesMsg;
+    type Event = crate::exec::Never;
+
+    fn handle(&mut self, msg: UpdatesMsg, cx: &mut Cx<Self>) {
+        match msg {
+            UpdatesMsg::Start { keeps_tabs } => {
+                self.keeps_tabs = Some(keeps_tabs);
+                self.prepare(cx);
+            }
+            UpdatesMsg::Prepared(
+                Answer::Fresh((setup, postponed)) | Answer::Cached((setup, postponed)),
+            ) => {
+                self.prepared(setup, postponed, cx);
+            }
+            UpdatesMsg::Prepared(Answer::Failed) => {}
+            UpdatesMsg::Check => self.check(true, cx),
+            UpdatesMsg::Checked(Answer::Fresh(result) | Answer::Cached(result)) => {
+                self.checked(result, cx);
+            }
+            UpdatesMsg::Checked(Answer::Failed) => {
+                self.checked(Err(UpdateError::BadDescription), cx);
+            }
+            UpdatesMsg::Update => self.update(cx),
+            UpdatesMsg::Progress(size) => {
+                if matches!(self.stage(), Stage::Downloading { .. })
+                    && let Some(state) = self.state.get_mut(&(), cx)
+                    && let Stage::Downloading { downloaded, .. } = &mut state.stage
+                {
+                    *downloaded = size;
+                }
+            }
+            UpdatesMsg::Downloaded(Answer::Fresh(result) | Answer::Cached(result)) => {
+                self.downloaded(result, cx);
+            }
+            UpdatesMsg::Downloaded(Answer::Failed) => {
+                self.downloaded(Err(UpdateError::BadArchive), cx);
+            }
+            UpdatesMsg::Installed(Answer::Fresh(result) | Answer::Cached(result)) => {
+                self.installed(result, cx);
+            }
+            UpdatesMsg::Installed(Answer::Failed) => {
+                self.installed(Err(UpdateError::BadArchive), cx);
+            }
+            UpdatesMsg::Cancel => {
+                if let Stage::Downloading { description, .. } = self.stage() {
+                    let description = description.clone();
+                    cx.cancel(DOWNLOAD);
+                    self.set_stage(Stage::Available(description), true, cx);
+                }
+            }
+            UpdatesMsg::Restart => {
+                if matches!(self.stage(), Stage::Ready(_)) {
+                    cx.send(UnsavedChangesMsg::Quit(AfterExit::Restart));
+                }
+            }
+            UpdatesMsg::Postpone => self.postpone(cx),
+            UpdatesMsg::ToggleCard => {
+                if let Some(state) = self.state.get_mut(&(), cx) {
+                    state.is_card_open = !state.is_card_open;
+                }
+            }
+            UpdatesMsg::VersionsChanged(_) => self.read_linked(cx),
+            UpdatesMsg::Linked(Answer::Fresh(linked) | Answer::Cached(linked)) => {
+                self.linked(linked, cx);
+            }
+            UpdatesMsg::Linked(Answer::Failed) | UpdatesMsg::Stored => {}
+        }
+    }
+
+    /// Выключатель своих проверок: включённый назначает проверку, выключенный снимает.
+    fn changed(&mut self, _: &ViewId, cx: &mut Cx<Self>) {
+        if !checks_by_itself(cx) {
+            self.check_at = None;
+        } else if self.can_update() && self.check_at.is_none() && !self.is_checking {
+            self.schedule_check(Duration::ZERO, cx);
+        }
+    }
+
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        if self.midnight.is_some_and(|at| at <= cx.now) {
+            self.midnight = None;
+            if let Some(state) = self.state.get_mut(&(), cx)
+                && let LastCheck::Done(time) = &mut state.last_check
+            {
+                time.is_today = false;
+            }
+        }
+        if self.check_at.is_some_and(|at| at <= cx.now) {
+            self.check(false, cx);
+        }
+    }
+
+    fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
+        let deadlines = [
+            (self.check_at, CHECK_DEADLINE),
+            (self.midnight, MIDNIGHT_DEADLINE),
+        ];
+        let nearest = (deadlines.into_iter())
+            .filter_map(|(at, name)| Some((at?, name)))
+            .min();
+
+        nearest.map(|(at, name)| Deadline {
+            at,
+            redraw: RedrawNeed::Nothing,
+            name,
+        })
+    }
+
+    /// Всё узнаётся заново, как при открытии окна. Загрузка отменена исполнителем, а установка
+    /// дойдёт до конца: её итог придёт сообщением.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+        *self = Updates {
+            keeps_tabs: self.keeps_tabs,
+            ..Updates::default()
+        };
+        if self.keeps_tabs.is_some() {
+            self.prepare(cx);
+        }
+    }
+}

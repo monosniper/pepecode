@@ -1,0 +1,613 @@
+//! Проверка, загрузка и установка версии настоящими файлами, замками и процессами. Выпуски лежат в
+//! каталоге теста, `curl` берёт их по адресам `file://`; подписаны они тестовым ключом. После
+//! каждого отказа прежняя версия обязана запускаться.
+
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+use super::{Description, Installation, Source, UpdateError, Version, changelog::Release};
+use crate::{
+    infra::{process, util::TempDir},
+    platform,
+};
+
+/// Тестовая пара ключей: выпусков ею не подписывают.
+const TEST_KEY: &str = include_str!("test_keys/test-only.key");
+const TEST_PUBLIC_KEY: &str = include_str!("test_keys/test-only.pub");
+/// Другая тестовая пара: её подпись для первой чужая.
+const OTHER_KEY: &str = include_str!("test_keys/other-only.key");
+
+const OLD: &str = "1.0.0-beta.1";
+const NEW: &str = "1.0.0-beta.2";
+
+/// Архив и описание версии `version` в каталоге `releases`, подписанное ключом `key`.
+struct FakeRelease<'a> {
+    version: &'a str,
+    /// Сценарий оболочки вместо программы.
+    program: String,
+    key: &'a str,
+}
+
+impl FakeRelease<'_> {
+    fn new(version: &str) -> FakeRelease<'_> {
+        FakeRelease {
+            version,
+            program: format!("echo 'pepe {version} (0123abc)'"),
+            key: TEST_KEY,
+        }
+    }
+
+    fn publish(&self, releases: &Path) {
+        let name = format!("pepe-{}", self.version);
+        let source = releases.join(&name);
+        fs::create_dir_all(source.join("grammars")).unwrap();
+        write_program(&source.join("pepe"), &self.program);
+        fs::write(source.join("grammars/rust.so"), self.version).unwrap();
+        let archive = releases.join(format!("{name}.tar.gz"));
+        let tar = Command::new("tar")
+            .arg("czf")
+            .args([&archive, Path::new("-C"), releases, Path::new(&name)])
+            .status();
+        assert!(tar.unwrap().success());
+        fs::remove_dir_all(source).unwrap();
+        self.describe(releases, &archive);
+    }
+
+    fn describe(&self, releases: &Path, archive: &Path) {
+        let sum = platform::sha256(archive, process::LOCAL_TIMEOUT).unwrap();
+        let json = serde_json::json!({
+            "version": self.version,
+            "url": url(archive),
+            "size": fs::metadata(archive).unwrap().len(),
+            "sha256": sum,
+            "releases": [
+                {"version": self.version, "date": "2026-12-22", "changes": ["Новое", "Ещё"]},
+                {"version": OLD, "date": "2026-12-21", "changes": ["Старое"]},
+            ],
+        });
+        self.sign(releases, json.to_string().as_bytes());
+    }
+
+    /// Подписывает `json` и кладёт его описанием последнего выпуска.
+    fn sign(&self, releases: &Path, json: &[u8]) {
+        let key = minisign::SecretKeyBox::from_string(self.key).unwrap();
+        let key = key.into_unencrypted_secret_key().unwrap();
+        let signature = minisign::sign(None, &key, json, Some("тест"), None).unwrap();
+        fs::write(releases.join("latest.json"), json).unwrap();
+        fs::write(releases.join("latest.json.minisig"), signature.to_string()).unwrap();
+    }
+}
+
+fn write_program(path: &Path, script: &str) {
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    platform::set_mode(path, 0o755).unwrap();
+}
+
+fn url(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
+fn version(number: &str) -> Version {
+    Version::parse(number).unwrap()
+}
+
+fn find_program(name: &str) -> Option<PathBuf> {
+    process::tool(name, Path::new("/nonexistent"))
+}
+
+/// Домашний каталог, где стоит версия `OLD` и на неё ведёт команда, и каталог выпусков.
+struct Home {
+    dir: TempDir,
+    installation: Installation,
+}
+
+impl Home {
+    fn new(name: &str) -> Self {
+        let dir = TempDir::new(name);
+        let versions = dir.join("share/pepe/versions");
+        for directory in [&versions.join(OLD), &dir.join("bin"), &dir.join("releases")] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let program = versions.join(OLD).join("pepe");
+        write_program(&program, &format!("echo 'pepe {OLD}'"));
+        let link = dir.join("bin/pepe");
+        platform::symlink(&program, &link).unwrap();
+        let installation = Installation::of_program(&program, link).unwrap();
+
+        Home { dir, installation }
+    }
+
+    fn releases(&self) -> PathBuf {
+        self.dir.join("releases")
+    }
+
+    fn versions(&self) -> PathBuf {
+        self.installation.versions().to_owned()
+    }
+
+    fn source(&self) -> Source {
+        Source {
+            url: url(&self.releases().join("latest.json")),
+            public_key: TEST_PUBLIC_KEY.into(),
+        }
+    }
+
+    fn latest(&self) -> Result<Description, UpdateError> {
+        self.source().latest(&find_program)
+    }
+
+    fn download(&self, description: &Description) -> Result<PathBuf, UpdateError> {
+        self.installation
+            .download(description, &find_program, &|_| {}, &|| true)
+    }
+
+    fn update(&self) -> Result<(), UpdateError> {
+        let description = self.latest()?;
+        let archive = self.download(&description)?;
+
+        self.installation.install(&description.version, &archive)
+    }
+
+    /// Что печатает команда `pepe`.
+    fn command_output(&self) -> String {
+        let link = self.installation.link();
+
+        process::call(link, &["--version"], None, None, process::LOCAL_TIMEOUT).unwrap()
+    }
+
+    /// Имена в каталоге версий, кроме замка.
+    fn names(&self) -> Vec<String> {
+        let mut names = self.installation.entries();
+        names.retain(|name| name != ".lock");
+        names.sort();
+
+        names
+    }
+
+    /// Стоит и запускается прежняя версия, от неудачи ничего не осталось.
+    fn assert_untouched(&self) {
+        assert_eq!(self.command_output(), format!("pepe {OLD}\n"));
+        assert_eq!(self.names(), [OLD]);
+    }
+}
+
+#[test]
+fn new_version_is_checked_downloaded_and_installed() {
+    let home = Home::new("update");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let description = home.latest().unwrap();
+    assert_eq!(description.version, version(NEW));
+    let releases: Vec<&Release> = description.releases_after(&version(OLD)).collect();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].changes, ["Новое", "Ещё"]);
+    assert_eq!(releases[0].date, Some((2026, 12, 22)));
+
+    let reported = RefCell::new(Vec::new());
+    let report = |size| reported.borrow_mut().push(size);
+    let archive = (home.installation)
+        .download(&description, &find_program, &report, &|| true)
+        .unwrap();
+    assert_eq!(reported.borrow().last(), Some(&description.size));
+    home.installation
+        .install(&description.version, &archive)
+        .unwrap();
+    assert_eq!(home.command_output(), format!("pepe {NEW} (0123abc)\n"));
+    assert_eq!(home.installation.linked_version(), Some(version(NEW)));
+    assert_eq!(home.names(), [OLD, NEW], "прежняя остаётся");
+    let grammar = home.versions().join(NEW).join("grammars/rust.so");
+    assert_eq!(fs::read_to_string(grammar).unwrap(), NEW);
+    assert_eq!(fs::read_dir(home.dir.join("bin")).unwrap().count(), 1);
+}
+
+#[test]
+fn foreign_signature_and_changed_description_are_refused() {
+    let home = Home::new("update-signature");
+    let foreign = FakeRelease {
+        key: OTHER_KEY,
+        ..FakeRelease::new(NEW)
+    };
+    foreign.publish(&home.releases());
+    assert_eq!(home.latest(), Err(UpdateError::BadSignature));
+    FakeRelease::new(NEW).publish(&home.releases());
+    let file = home.releases().join("latest.json");
+    let json = fs::read_to_string(&file).unwrap();
+    fs::write(&file, json.replace(NEW, "1.0.0-beta.3")).unwrap();
+    assert_eq!(home.latest(), Err(UpdateError::BadSignature));
+    fs::write(home.releases().join("latest.json.minisig"), "не подпись").unwrap();
+    assert_eq!(home.latest(), Err(UpdateError::BadSignature));
+    FakeRelease::new(NEW).sign(&home.releases(), b"{\"version\": \"1\"}");
+    assert_eq!(home.latest(), Err(UpdateError::BadDescription));
+    home.assert_untouched();
+}
+
+#[test]
+fn without_a_key_or_curl_nothing_is_asked() {
+    let home = Home::new("update-no-curl");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let source = Source {
+        public_key: String::new(),
+        ..home.source()
+    };
+    let asked = AtomicUsize::new(0);
+    let find_nothing = |_: &str| {
+        asked.fetch_add(1, Ordering::Relaxed);
+        None
+    };
+    assert_eq!(
+        source.latest(&find_nothing),
+        Err(UpdateError::NotConfigured)
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        home.source().latest(&find_nothing),
+        Err(UpdateError::NoCurl)
+    );
+    let description = home.latest().unwrap();
+    let result = (home.installation).download(&description, &find_nothing, &|_| {}, &|| true);
+    assert_eq!(result, Err(UpdateError::NoCurl));
+    home.assert_untouched();
+}
+
+#[test]
+fn missing_connection_names_the_host() {
+    let source = Source {
+        url: "http://127.0.0.1:1/latest.json".into(),
+        public_key: TEST_PUBLIC_KEY.into(),
+    };
+    let error = source.latest(&find_program).unwrap_err();
+    assert_eq!(error, UpdateError::NoConnection("127.0.0.1:1".into()));
+    assert_eq!(error.to_string(), "нет связи с 127.0.0.1:1");
+}
+
+#[test]
+fn damaged_archive_is_refused() {
+    let home = Home::new("update-damaged");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let archive = home.releases().join(format!("pepe-{NEW}.tar.gz"));
+    let bytes = fs::read(&archive).unwrap();
+    let mut changed = bytes.clone();
+    changed[bytes.len() / 2] ^= 1;
+    let cut = &bytes[..bytes.len() / 2];
+    for damaged in [&changed[..], cut, &[&bytes[..], b"x"].concat()] {
+        fs::write(&archive, damaged).unwrap();
+        assert_eq!(home.update(), Err(UpdateError::BadArchive));
+        home.assert_untouched();
+    }
+    // Описание верное, а внутри не версия.
+    fs::write(&archive, "не архив").unwrap();
+    FakeRelease::new(NEW).describe(&home.releases(), &archive);
+    assert!(matches!(home.update(), Err(UpdateError::Other(_))));
+    home.assert_untouched();
+}
+
+#[test]
+fn version_that_does_not_start_is_refused() {
+    let home = Home::new("update-broken");
+    for program in ["exit 1", "echo 'pepe 9.9.9'", "echo", "echo pepe"] {
+        let release = FakeRelease {
+            program: program.into(),
+            ..FakeRelease::new(NEW)
+        };
+        release.publish(&home.releases());
+        let error = home.update().unwrap_err();
+        assert!(matches!(error, UpdateError::DoesNotStart(_)), "{error:?}");
+        home.assert_untouched();
+    }
+}
+
+#[test]
+fn older_and_the_same_version_do_not_replace_the_linked_one() {
+    let home = Home::new("update-older");
+    for number in ["0.9.0", OLD] {
+        FakeRelease::new(number).publish(&home.releases());
+        let description = home.latest().unwrap();
+        assert_eq!(description.releases_after(&version(OLD)).count(), 0);
+        let archive = home.download(&description).unwrap();
+        (home.installation)
+            .install(&description.version, &archive)
+            .unwrap();
+        home.assert_untouched();
+    }
+}
+
+/// `curl`, который пишет байт и ждёт, пока его не завершат.
+fn write_slow_curl(home: &Home) -> impl Fn(&str) -> Option<PathBuf> + use<> {
+    let (curl, id) = (home.dir.join("curl"), home.dir.join("curl-id"));
+    let script = format!(
+        "while [ \"$1\" != -o ]; do shift; done; printf x > \"$2\"; echo $$ > {}; sleep 60",
+        id.display()
+    );
+    write_program(&curl, &script);
+
+    move |_: &str| Some(curl.clone())
+}
+
+#[test]
+fn cancelled_download_ends_the_program() {
+    let home = Home::new("update-cancelled");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let description = home.latest().unwrap();
+    let slow_curl = write_slow_curl(&home);
+    let id_file = home.dir.join("curl-id");
+    let read_id = || -> Option<u32> { fs::read_to_string(&id_file).ok()?.trim().parse().ok() };
+    let started = Instant::now();
+    let result =
+        (home.installation).download(&description, &slow_curl, &|_| {}, &|| read_id().is_none());
+    assert_eq!(result, Err(UpdateError::Cancelled));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let id = read_id().unwrap();
+    while platform::is_process_alive(id) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "curl не завершён"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    home.assert_untouched();
+}
+
+#[test]
+fn answer_larger_than_described_is_cut_off() {
+    let home = Home::new("update-large");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let description = Description {
+        size: 0,
+        ..home.latest().unwrap()
+    };
+    let slow_curl = write_slow_curl(&home);
+    let result = (home.installation).download(&description, &slow_curl, &|_| {}, &|| true);
+    assert_eq!(result, Err(UpdateError::BadArchive));
+    home.assert_untouched();
+}
+
+#[test]
+fn interrupted_download_can_be_repeated() {
+    let home = Home::new("update-interrupted");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let description = home.latest().unwrap();
+    let curl = home.dir.join("curl");
+    for (code, error) in [
+        (28, UpdateError::NoConnection(String::new())),
+        (56, UpdateError::NoConnection(String::new())),
+        (23, UpdateError::NoSpace),
+        (22, UpdateError::Other("404".into())),
+    ] {
+        write_program(&curl, &format!("echo 404 >&2; exit {code}"));
+        let find_curl = |_: &str| Some(curl.clone());
+        let result = (home.installation).download(&description, &find_curl, &|_| {}, &|| true);
+        assert_eq!(result, Err(error), "{code}");
+        home.assert_untouched();
+    }
+    home.update().unwrap();
+    assert_eq!(home.command_output(), format!("pepe {NEW} (0123abc)\n"));
+}
+
+#[test]
+fn full_disk_is_noticed_before_the_download() {
+    let home = Home::new("update-full-disk");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let description = Description {
+        size: 1 << 60,
+        ..home.latest().unwrap()
+    };
+    assert_eq!(home.download(&description), Err(UpdateError::NoSpace));
+    home.assert_untouched();
+}
+
+#[test]
+fn closed_folder_of_versions_is_reported() {
+    if !platform::permissions_are_enforced() {
+        return;
+    }
+    let home = Home::new("update-no-access");
+    FakeRelease::new(NEW).publish(&home.releases());
+    platform::set_mode(&home.versions(), 0o500).unwrap();
+    let result = home.update();
+    platform::set_mode(&home.versions(), 0o700).unwrap();
+    assert!(
+        matches!(result, Err(UpdateError::NoAccess(_))),
+        "{result:?}"
+    );
+    home.assert_untouched();
+}
+
+#[test]
+fn ready_version_is_used_and_a_broken_one_replaced() {
+    let home = Home::new("update-ready");
+    let directory = home.versions().join(NEW);
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("pepe"), "").unwrap();
+    FakeRelease::new(NEW).publish(&home.releases());
+    home.update().unwrap();
+    assert_eq!(home.command_output(), format!("pepe {NEW} (0123abc)\n"));
+
+    // Команду вернули на прежнюю версию, а готовая новая осталась.
+    fs::write(directory.join("метка"), "").unwrap();
+    let old_program = home.versions().join(OLD).join("pepe");
+    home.installation.point_link_at(&old_program).unwrap();
+    home.update().unwrap();
+    assert_eq!(home.command_output(), format!("pepe {NEW} (0123abc)\n"));
+    assert!(directory.join("метка").exists());
+}
+
+#[test]
+fn simultaneous_installations_go_one_by_one() {
+    let home = Home::new("update-twice");
+    // Программа считает свои пробные запуски и не терпит двух сразу.
+    let (running, count) = (home.dir.join("running"), home.dir.join("count"));
+    let program = format!(
+        "mkdir {running} || exit 1; echo x >> {count}; sleep 0.3; rmdir {running}; \
+         echo 'pepe {NEW}'",
+        running = running.display(),
+        count = count.display()
+    );
+    let release = FakeRelease {
+        program,
+        ..FakeRelease::new(NEW)
+    };
+    release.publish(&home.releases());
+    let description = home.latest().unwrap();
+    let archives = ["first", "second"].map(|name| {
+        let directory = home.dir.join(name);
+        fs::create_dir(&directory).unwrap();
+        let archive = directory.join("pepe.tar.gz");
+        fs::copy(home.releases().join(format!("pepe-{NEW}.tar.gz")), &archive).unwrap();
+
+        archive
+    });
+    thread::scope(|scope| {
+        for archive in &archives {
+            let install = || (home.installation).install(&description.version, archive);
+            scope.spawn(move || install().unwrap());
+        }
+    });
+    assert_eq!(
+        fs::read_to_string(&count).unwrap(),
+        "x\n",
+        "вторая нашла готовую"
+    );
+    assert_eq!(home.names(), [OLD, NEW]);
+}
+
+#[test]
+fn versions_of_open_windows_are_kept() {
+    let home = Home::new("update-old-window");
+    let old = home.versions().join("0.9.0");
+    for directory in [
+        &old,
+        &home.versions().join("0.8.0"),
+        &home.versions().join("заметки"),
+    ] {
+        fs::create_dir(directory).unwrap();
+    }
+    let sleep = find_program("sleep").unwrap();
+    fs::copy(fs::canonicalize(sleep).unwrap(), old.join("pepe")).unwrap();
+    let mut window = None;
+    // Скопированный файл может ещё держать открытым чужой запуск.
+    while window.is_none() {
+        window = Command::new(old.join("pepe")).arg("60").spawn().ok();
+    }
+    FakeRelease::new(NEW).publish(&home.releases());
+    home.update().unwrap();
+    assert_eq!(home.names(), ["0.9.0", OLD, NEW, "заметки"]);
+    let mut window = window.unwrap();
+    window.kill().unwrap();
+    window.wait().unwrap();
+    FakeRelease::new("1.0.0").publish(&home.releases());
+    home.update().unwrap();
+    assert_eq!(
+        home.names(),
+        ["1.0.0", NEW, "заметки"],
+        "нынешняя и предыдущая"
+    );
+}
+
+#[test]
+fn abandoned_downloads_are_removed() {
+    let home = Home::new("update-abandoned");
+    let mut ended = Command::new("true").spawn().unwrap();
+    ended.wait().unwrap();
+    let directory = |process: u32| {
+        home.versions()
+            .join(format!(".{OLD}.{process}.pepe-update"))
+    };
+    for process in [ended.id(), 1] {
+        fs::create_dir(directory(process)).unwrap();
+    }
+    FakeRelease::new(NEW).publish(&home.releases());
+    home.update().unwrap();
+    assert!(!directory(ended.id()).exists());
+    assert!(directory(1).exists(), "этот процесс жив");
+}
+
+#[test]
+fn only_a_link_into_the_versions_is_moved() {
+    let home = Home::new("update-foreign-link");
+    FakeRelease::new(NEW).publish(&home.releases());
+    let foreign = home.dir.join("target/release/pepe");
+    fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+    write_program(&foreign, "echo своя");
+    let link = home.installation.link();
+    fs::remove_file(link).unwrap();
+    assert_eq!(home.update(), Err(UpdateError::NotInstalled));
+    platform::symlink(&foreign, link).unwrap();
+    assert_eq!(home.update(), Err(UpdateError::NotInstalled));
+    assert_eq!(fs::read_link(link).unwrap(), foreign);
+    assert_eq!(home.names(), [OLD]);
+}
+
+#[test]
+fn installation_is_known_by_the_place_of_the_program() {
+    let link = PathBuf::from("/home/u/.local/bin/pepe");
+    let of_program = |path: &str| Installation::of_program(Path::new(path), link.clone());
+    let installation = of_program("/data/pepe/versions/1.0.0/pepe").unwrap();
+    assert_eq!(installation.versions(), Path::new("/data/pepe/versions"));
+    assert_eq!(of_program("/src/target/release/pepe"), None);
+    assert_eq!(of_program("/data/pepe/versions/latest/pepe"), None);
+    assert_eq!(of_program("/data/other/1.0.0/pepe"), None);
+}
+
+#[test]
+fn variable_changes_the_address_but_not_the_key() {
+    let name = "updates::tests::variable_changes_the_address_but_not_the_key";
+    if !crate::infra::util::is_rerun("PEPE_UPDATE_URL=http://localhost/x.json", name) {
+        return;
+    }
+    let source = Source::of_releases();
+    assert_eq!(source.url, "http://localhost/x.json");
+    assert_eq!(source.public_key, super::public_key::PUBLIC_KEY);
+}
+
+#[test]
+fn system_errors_become_reasons() {
+    use std::io::{Error, ErrorKind};
+
+    let reason = |kind: ErrorKind| UpdateError::from(Error::from(kind));
+    assert_eq!(reason(ErrorKind::StorageFull), UpdateError::NoSpace);
+    assert_eq!(reason(ErrorKind::QuotaExceeded), UpdateError::NoSpace);
+    assert!(matches!(
+        reason(ErrorKind::PermissionDenied),
+        UpdateError::NoAccess(_)
+    ));
+    assert!(matches!(
+        reason(ErrorKind::ReadOnlyFilesystem),
+        UpdateError::NoAccess(_)
+    ));
+    assert!(matches!(
+        reason(ErrorKind::BrokenPipe),
+        UpdateError::Other(_)
+    ));
+}
+
+/// Описание, собранное сценарием выпуска, редактор читает.
+#[test]
+fn description_of_the_release_script_is_read() {
+    let home = Home::new("update-script");
+    let releases = home.releases();
+    let (archive, changelog) = (releases.join("a.tar.gz"), releases.join("CHANGELOG.md"));
+    fs::write(&archive, "архив").unwrap();
+    fs::write(
+        &changelog,
+        format!("## {NEW} - 2026-12-22\n- Одно,\n  длинное\n"),
+    )
+    .unwrap();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/release.py");
+    let output = Command::new("python3")
+        .args([script, "describe", NEW])
+        .args([&archive, &PathBuf::from("https://localhost/a"), &changelog])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    FakeRelease::new(NEW).sign(&releases, &output.stdout);
+    let description = home.latest().unwrap();
+    assert_eq!(description.url, "https://localhost/a");
+    assert_eq!(description.size, "архив".len() as u64);
+    assert_eq!(description.releases[0].changes, ["Одно, длинное"]);
+}

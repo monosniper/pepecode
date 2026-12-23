@@ -1,9 +1,11 @@
 //! Собирает описания языков `languages/<язык>/language.toml` в перечисление `Language` и таблицы
 //! при нём. Результат - `OUT_DIR/languages.rs`, его подключает `lang/languages.rs`. Для тестов
 //! (возможность `tests`) собирает и грамматики - тем же `tools/grammars.py`, что при установке.
+//! Версии крейтов грамматик записывает в сборку: с ними сверяется метка установленных грамматик
+//! (`lang::grammars`).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fmt::Write,
     fs,
@@ -66,7 +68,7 @@ impl Folder {
             table,
         };
         folder.check_keys(&folder.table, KEYS);
-        if let Some(Value::Table(grammar)) = folder.table.get("grammar") {
+        if let Some(grammar) = folder.grammar() {
             folder.check_keys(grammar, GRAMMAR_KEYS);
         }
         if let Some(server) = folder.server() {
@@ -108,6 +110,11 @@ impl Folder {
                 .as_integer()
                 .unwrap_or_else(|| panic!("{}: {key} - не число", self.name))
         })
+    }
+
+    /// Грамматика, описанная в этой папке.
+    fn grammar(&self) -> Option<&Table> {
+        self.table.get("grammar").and_then(Value::as_table)
     }
 
     /// Сервер, описанный в этой папке.
@@ -176,9 +183,26 @@ fn main() {
     });
     let out_directory = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     fs::write(out_directory.join("languages.rs"), generated(&folders)).expect("OUT_DIR");
+    println!(
+        "cargo:rustc-env=PEPE_GRAMMAR_VERSIONS={}",
+        grammar_versions(&folders)
+    );
     if env::var_os("CARGO_FEATURE_TESTS").is_some() {
         build_grammars(&root, &out_directory.join("grammars"));
     }
+}
+
+/// Крейты грамматик с версиями через пробел, по порядку имён. То же пишет `tools/grammars.py`.
+fn grammar_versions(folders: &[Folder]) -> String {
+    let versions: BTreeSet<String> = (folders.iter())
+        .filter_map(|folder| {
+            let field = |key| Some(required(&folder.name, folder.grammar()?, key));
+
+            Some(format!("{}@{}", field("crate")?, field("version")?))
+        })
+        .collect();
+
+    Vec::from_iter(versions).join(" ")
 }
 
 fn build_grammars(root: &Path, directory: &Path) {
@@ -273,7 +297,7 @@ fn generated(folders: &[Folder]) -> String {
             Some(_) => Some(folder),
         };
         let own_grammar = |folder: &Folder| {
-            let grammar = folder.table.get("grammar").and_then(Value::as_table);
+            let grammar = folder.grammar();
             let grammar =
                 grammar.unwrap_or_else(|| panic!("{}: нет своей грамматики", folder.name));
 

@@ -5,7 +5,7 @@ use pepe_lib::session::file_view_states::FileViewState;
 
 use crate::{
     exec::{
-        Reply,
+        AfterExit, Reply,
         view::{OpenCause, Point},
         work::Answer,
     },
@@ -16,8 +16,8 @@ use crate::{
 
 #[derive(Debug)]
 pub enum SessionMsg {
-    /// Выйти: окно закроется, когда записаны его размер и сеанс.
-    Exit,
+    /// Выйти: окно закроется, когда записаны его размер и сеанс, а потом сделает названное.
+    Exit(AfterExit),
     /// Открыть проект `root` в этом окне; о правках прежнего спросит `UnsavedChanges`.
     Open(PathBuf),
     /// `UnsavedChanges` ответил, можно ли сменить проект на `root`.

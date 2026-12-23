@@ -6,7 +6,7 @@ use pepe_lib::session::{projects::session_name, rescue_files};
 
 use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders, window};
 use crate::{
-    exec::{view::Project, work::WorkQueue},
+    exec::{AfterExit, view::Project, work::WorkQueue},
     session::{msg::SessionMsg, view::COPY_DELAY},
     texts::msg::TextsMsg,
 };
@@ -118,7 +118,7 @@ fn text_without_edits_has_no_copy() {
         let paths = vec![h.path("a.rs")];
         h.exec.send(TextsMsg::CloseDiscarding { paths });
     };
-    let exited: fn(&mut Harness) = |h| h.exec.send(SessionMsg::Exit);
+    let exited: fn(&mut Harness) = |h| h.exec.send(SessionMsg::Exit(AfterExit::Quit));
     for (name, action) in [
         ("запись", written),
         ("отмена", undone),
@@ -262,7 +262,7 @@ fn discarded_restored_text_is_forgotten() {
         let paths = vec![h.path("a.rs")];
         h.exec.send(TextsMsg::CloseDiscarding { paths });
     };
-    let exited: fn(&mut Harness) = |h| h.exec.send(SessionMsg::Exit);
+    let exited: fn(&mut Harness) = |h| h.exec.send(SessionMsg::Exit(AfterExit::Quit));
     for action in [closed, exited] {
         for reversed in [false, true] {
             let mut h = Harness::not_started(FILES, reversed);

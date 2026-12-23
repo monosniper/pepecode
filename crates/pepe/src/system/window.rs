@@ -2,9 +2,13 @@
 //! `softbuffer`.
 
 use std::{
+    env,
     error::Error,
+    ffi::OsString,
+    io,
     num::NonZeroU32,
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -14,6 +18,8 @@ use std::{
 use pepe_lib::{
     infra::{clipboard::StopOutcome, log, panics},
     keymap::key_press::KeyPress,
+    platform,
+    updates::Installation,
 };
 use pepe_ui::{
     draw::PixelRect,
@@ -48,6 +54,9 @@ pub type ApplyFn = Box<dyn FnOnce(&mut Exec) + Send>;
 /// Фоновая работа запуска; получает масштаб экрана.
 pub type StartupTask = Box<dyn FnOnce(f64) -> ApplyFn + Send>;
 
+/// Аргументы команды `pepe`, с которыми перезапущенный редактор откроет то же окно.
+pub type RestartArgumentsFn = Box<dyn Fn(&Exec) -> Vec<OsString>>;
+
 struct WindowApp<F> {
     root: PathBuf,
     /// Что исполнить первым; `None` - уже исполнено.
@@ -60,6 +69,10 @@ struct WindowApp<F> {
     startup_tasks: Vec<StartupTask>,
     startup_results: (Sender<ApplyFn>, Receiver<ApplyFn>),
     error: Option<Failure>,
+    /// Чем открыть это окно снова.
+    restart_arguments: RestartArgumentsFn,
+    /// Команда, которой процесс заменит себя, когда окно закрыто; `None` - завершится.
+    restart: Option<Command>,
     /// Проект, имя которого показано в заголовке окна.
     title_project: Option<PathBuf>,
 }
@@ -97,6 +110,29 @@ fn apply_ime_request(window: &Window, request: ImeRequest) {
             PhysicalSize::new(rect.width, rect.height),
         ),
     }
+}
+
+/// Команда, которая открывает редактор снова: `pepe` установки, а её ссылка ведёт на поставленную
+/// версию. Свой файл не годится: это прежняя версия. У сборки из исходников - команда запуска.
+fn restart_command(arguments: Vec<OsString>) -> Command {
+    let program = match Installation::of_running_program() {
+        Some(installation) => installation.link().into(),
+        None => env::args_os().next().unwrap_or_default(),
+    };
+    let mut command = Command::new(program);
+    command.args(arguments);
+
+    command
+}
+
+/// Запускает `restart` на месте этого процесса. Возвращается, только если это не удалось.
+fn replace_process(restart: &mut Command) -> io::Error {
+    log!("перезапуск: {restart:?}");
+    log::flush();
+    let error = platform::replace_process(restart);
+    log!("перезапуск не удался: {error}");
+
+    error
 }
 
 /// Прямоугольник кадра для композитора; `None` - он пустой.
@@ -299,10 +335,20 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        let exec = self
+            .window_loop
+            .as_ref()
+            .map(|window_loop| &window_loop.exec);
+        self.restart = exec
+            .filter(|exec| exec.should_restart() && self.error.is_none())
+            .map(|exec| restart_command((self.restart_arguments)(exec)));
         self.window_loop.iter_mut().for_each(WindowLoop::shut_down);
         self.system.close();
         if self.system.clipboard().stop() == StopOutcome::TimedOut {
             log!("поток буфера обмена не остановился: процесс завершается без него");
+            if let Some(restart) = &mut self.restart {
+                replace_process(restart);
+            }
             log::flush();
             std::process::exit(self.error.is_some().into());
         }
@@ -310,12 +356,15 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
 }
 
 /// Открывает окно проекта `root` и работает, пока его не закроют. `on_start` исполняется первым,
-/// `startup_tasks` - в фоне после открытия окна. `state` - каталог состояния.
+/// `startup_tasks` - в фоне после открытия окна. `state` - каталог состояния. Если просили
+/// перезапуск, не возвращается: на месте процесса редактор запускается снова с
+/// `restart_arguments`.
 pub fn run(
     root: PathBuf,
     state: Option<PathBuf>,
     startup_tasks: Vec<StartupTask>,
     on_start: impl FnOnce(&mut Exec),
+    restart_arguments: RestartArgumentsFn,
 ) -> Result<(), Failure> {
     let event_loop = EventLoop::new()?;
     let proxy = event_loop.create_proxy();
@@ -333,13 +382,21 @@ pub fn run(
         startup_tasks,
         startup_results: mpsc::channel(),
         error: None,
+        restart_arguments,
+        restart: None,
         title_project: None,
     };
     let result = event_loop.run_app(&mut app);
-    if let Some(error) = app.error {
+    if let Some(error) = app.error.take() {
         return Err(error);
     }
     result?;
+    if let Some(mut restart) = app.restart.take() {
+        // Окно закрывается до запуска нового.
+        drop(app);
+
+        return Err(replace_process(&mut restart).into());
+    }
     match app
         .window_loop
         .is_some_and(|window_loop| window_loop.exec.has_crashed())

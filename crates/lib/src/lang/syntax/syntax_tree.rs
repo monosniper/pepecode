@@ -10,10 +10,11 @@ use super::{
     FileHighlight, Grammar, Grammars, HighlightKind, Language, ParseResult,
     byte_edits::{ByteEdits, merge_ranges, touches},
     custom_parsers::{TwigInsert, paint_twig_insert, twig_inserts},
+    declarations::declarations,
     parse_without_grammar, spans,
     structure::{Block, LineStarts, find_blocks, find_interface_names, visible_folds},
 };
-use crate::{lang::languages::CustomParser, text::Phrase};
+use crate::{hints::breadcrumbs::Symbol, lang::languages::CustomParser, text::Phrase};
 
 /// Разобранный текст с деревьями: от него считается следующий разбор.
 pub struct SyntaxTree {
@@ -38,6 +39,18 @@ impl Drop for SyntaxTree {
 }
 
 impl SyntaxTree {
+    /// Объявления текста по порядку; вложенные языки в них не входят. Обходит всё дерево: вызывать
+    /// не из потока окна.
+    pub fn declarations(&self) -> Vec<Symbol> {
+        let text = self.text.text();
+        let lines = LineStarts::new(text.as_bytes());
+        let layer = self.document.layers.first();
+
+        layer.map_or(Vec::new(), |layer| {
+            declarations(&layer.tree, text.as_bytes(), &lines)
+        })
+    }
+
     /// Номер разобранного текста.
     pub fn revision(&self) -> u64 {
         self.text.revision()

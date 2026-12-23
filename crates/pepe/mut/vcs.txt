@@ -217,8 +217,8 @@
 
 # vcs.18.40 сегмента "Изменения" без списка нет
 @ files/panel.rs
--        .find_map(|component| views.read::<PanelTab>(component))
-+        .find_map(|_| None)
+-        let tab = views.read::<PanelTab>(component)?;
++        let tab = views.read::<PanelTab>(component).filter(|_| false)?;
 
 # vcs.18.41 нажатие сегмента без списка ничего не делает
 @ files/acts.rs

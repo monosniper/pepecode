@@ -1,17 +1,18 @@
-//! Окошки поиска посреди редактора: поиск файла по имени (`files`) и поиск по проекту (`grep`). Они
+//! Окошки поиска посреди редактора: поиск файла или символа по имени (`files`) и поиск по проекту (`grep`). Они
 //! раскладываются, определяют, что под точкой, и рисуются здесь, а предпросмотр рисует владелец
 //! текста.
 
 pub(crate) mod files;
 pub(crate) mod grep;
 
-pub use files::FileFinderLayout;
+pub use files::NameFinderLayout;
 pub use grep::GrepLayout;
 
 use super::{FindSpot, Painter, RowState, visible_rows};
 use crate::{
-    draw::{PixelRect, Rect, geom::scaled, parts::list::LIST_FOOTER_HEIGHT},
+    draw::{Icon, PixelRect, Rect, geom::scaled, parts::list::LIST_FOOTER_HEIGHT},
     keys::KeyAction,
+    syntax::HighlightKind,
     text::{UiText, t},
 };
 
@@ -80,7 +81,7 @@ fn row_state(is_selected: bool) -> RowState {
     }
 }
 
-/// Размеры окна поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, поле
+/// Размеры окна поиска по имени при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, поле
 /// запроса, отступ списка, высота строки, промежуток между строками, наибольшее число строк.
 pub(crate) const FILES_WIDTH: f32 = 720.0;
 pub(crate) const FILES_TOP: f32 = 16.0;
@@ -91,7 +92,7 @@ pub(crate) const FILE_ROW: f32 = 36.0;
 pub(crate) const ROW_GAP: f32 = 1.0;
 const MAX_FILE_ROWS: usize = 10;
 
-/// Сколько строк из `count` видно в окне поиска файла посреди области высотой `height`.
+/// Сколько строк из `count` видно в окне поиска по имени посреди области высотой `height`.
 pub fn files_rows(scale: f32, height: usize, count: usize) -> usize {
     let row_pitch = scaled(FILE_ROW + ROW_GAP, scale);
     let top = scaled(FILES_TOP, scale);
@@ -112,12 +113,32 @@ pub struct FoundFileRow<'a> {
     pub position: Option<pepe_core::TextPosition>,
 }
 
-/// Что показывает окно поиска файла.
-pub struct FileFinderView<'a, 'r> {
+/// Строка списка символов: значок и цвет вида, имя и номера набранных символов в нём, чему символ
+/// принадлежит, файл (пусто, если он у всех один) и уровень вложенности.
+pub struct FoundSymbolRow<'a> {
+    pub icon: Icon,
+    pub class: Option<HighlightKind>,
+    pub name: &'a str,
+    pub letters: &'a [usize],
+    pub container: &'a str,
+    pub place: &'a str,
+    pub depth: usize,
+}
+
+pub enum NameRow<'a> {
+    File(FoundFileRow<'a>),
+    Symbol(FoundSymbolRow<'a>),
+}
+
+/// Что показывает окно поиска по имени.
+pub struct NameFinderView<'a, 'r> {
+    pub title: UiText,
+    /// Действие, которое открывает окно: его сочетание стоит за заголовком.
+    pub action: KeyAction,
     pub input: crate::draw::InputView<'a>,
     /// Число строк списка. Строку по номеру даёт `row_at`; спрашиваются только видимые.
     pub count: usize,
-    pub row_at: &'a dyn Fn(usize) -> FoundFileRow<'r>,
+    pub row_at: &'a dyn Fn(usize) -> NameRow<'r>,
     /// До какой строки прокручен список. Число дробное: список прокручивается плавно.
     pub top: f64,
     pub selected: usize,

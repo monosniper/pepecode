@@ -17,10 +17,11 @@ pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
-        Msg, ViewReader,
+        AfterExit, Msg, ViewReader,
         input::{Action, HitSpot, KeyAction},
         view::{AreaKey, FileQuestionId, OpenCause, Point},
     },
+    file_outline::msg::FileOutlineMsg,
     files::msg::FilesMsg,
     hints::msg::HintsMsg,
     history::msg::HistoryMsg,
@@ -54,6 +55,7 @@ macro_rules! components {
             Diag: diag = crate::diag::Diag;
             Requirements: requirements = crate::requirements::Requirements;
             Hints: hints = crate::hints::Hints;
+            FileOutline: file_outline = crate::file_outline::FileOutline;
             Completion: completion = crate::completion::Completion;
             Nav: nav = crate::nav::Nav;
             SymbolRename: symbol_rename = crate::symbol_rename::SymbolRename;
@@ -66,6 +68,7 @@ macro_rules! components {
             Vcs: vcs = crate::vcs::Vcs;
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
+            Updates: updates = crate::updates::Updates;
             #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::EchoProbe;
             #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::ObserverProbe;
         }
@@ -108,6 +111,7 @@ macro_rules! view_types {
         $callback! {
             Window: window = crate::exec::view::Window;
             Project: project = crate::exec::view::Project;
+            RunningVersion: running_version = crate::exec::view::RunningVersion;
             Stack: stack = crate::exec::view::Stack;
             Area: area = crate::exec::view::Area;
             Place: place = crate::exec::view::Place;
@@ -146,6 +150,8 @@ macro_rules! view_types {
             PendingWrite: pending_write = crate::disk::view::PendingWrite;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
+            ParsedTree: parsed_tree = crate::highlighting::view::ParsedTree;
+            FileSymbols: file_symbols = crate::file_outline::view::FileSymbols;
             CheckProblems: check_problems = crate::diag::view::CheckProblems;
             HoveredProblem: hovered_problem = crate::diag::view::HoveredProblem;
             PanelList: panel_list = crate::files::view::PanelList;
@@ -183,6 +189,9 @@ macro_rules! view_types {
             SettingsWindow: settings_window = crate::settings_screen::view::SettingsWindow;
             SettingsKeys: settings_keys = crate::settings_screen::view::SettingsKeys;
             PermissionRequest: permission_request = crate::claude_chats::view::PermissionRequest;
+            UpdateStatus: update_status = crate::updates::view::UpdateStatus;
+            UpdateNotice: update_notice = crate::updates::view::UpdateNotice;
+            NewReleases: new_releases = crate::updates::view::NewReleases;
             #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
             #[cfg(test)] ObserverLog: observer_log = crate::scenarios::probes::ObserverLog;
             #[cfg(test)] TextPresence: text_presence = crate::scenarios::probes::TextPresence;
@@ -332,7 +341,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
     }
     let cause = OpenCause { action, spot };
     let key_action = match action {
-        Action::Quit => return Some(UnsavedChangesMsg::Quit.into()),
+        Action::Quit => return Some(UnsavedChangesMsg::Quit(AfterExit::Quit).into()),
         Action::MainMenu => {
             return Some(
                 SessionMsg::Menu {
@@ -371,6 +380,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::PathCopy => copy_path(PathForm::Full),
         KeyAction::PathCopyFromRoot => copy_path(PathForm::FromRoot),
         KeyAction::PathCopyName => copy_path(PathForm::Name),
+        KeyAction::PanelOutline => FileOutlineMsg::TogglePanel.into(),
         KeyAction::PanelFiles => FilesMsg::TogglePanelFocus.into(),
         KeyAction::NavBack => HistoryMsg::Step { back: true }.into(),
         KeyAction::NavForward => HistoryMsg::Step { back: false }.into(),
@@ -388,6 +398,8 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
             SearchMsg::Grep { cause, replace }.into()
         }
         KeyAction::FindFile => SearchMsg::File(cause).into(),
+        KeyAction::FindSymbolInFile => SearchMsg::FileSymbol(cause).into(),
+        KeyAction::FindSymbol => SearchMsg::Symbol(cause).into(),
         KeyAction::PaneLeft => PanesMsg::FocusNeighbour(Side::Left).into(),
         KeyAction::PaneRight => PanesMsg::FocusNeighbour(Side::Right).into(),
         KeyAction::PaneUp => PanesMsg::FocusNeighbour(Side::Top).into(),

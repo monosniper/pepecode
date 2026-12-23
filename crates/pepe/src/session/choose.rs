@@ -1,6 +1,14 @@
 //! Выбор проекта: открытие, выбор папки, недавние проекты, стартовый экран, меню проекта.
 
 use super::*;
+use crate::exec::view::EDITOR;
+
+/// Действия открытого проекта, которые предлагает его меню, и пояснения к ним.
+const PROJECT_ACTIONS: [(KeyAction, UiText); 3] = [
+    (KeyAction::FindSymbol, UiText::InAllFiles),
+    (KeyAction::FindSymbolInFile, UiText::InShownFile),
+    (KeyAction::PanelOutline, UiText::InPanel),
+];
 
 impl Session {
     /// Открывает проект `root` в этом окне; о правках в прежнем спросит `UnsavedChanges`.
@@ -53,8 +61,8 @@ impl Session {
         }
     }
 
-    /// Строки меню проекта (недавние проекты, кроме открытого, и выбор папки) и каталоги этих
-    /// проектов по порядку строк.
+    /// Строки меню проекта (недавние проекты, кроме открытого, выбор папки и действия открытого
+    /// проекта) и каталоги этих проектов по порядку строк.
     fn project_menu_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
         let root = self.project();
         let recent = self.recent().iter().filter(|(path, _)| Some(path) != root);
@@ -81,6 +89,15 @@ impl Session {
             icon: Some(ItemIcon::FolderOpen),
             ..Item::default()
         });
+        if root.is_some() {
+            items.extend(PROJECT_ACTIONS.map(|(action, detail)| Item {
+                text: action.name().into(),
+                detail: t(detail).into(),
+                key: Some(action),
+                icon: Some(ItemIcon::Search),
+                ..Item::default()
+            }));
+        }
 
         (items, roots)
     }
@@ -107,15 +124,19 @@ impl Session {
         );
     }
 
-    /// Пользователь ответил в меню проекта: открывает проект или выбор папки либо убирает проект из
-    /// недавних.
+    /// Пользователь ответил в меню проекта: открывает проект или выбор папки, исполняет действие
+    /// либо убирает проект из недавних.
     pub(super) fn project_menu_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         match reply {
             Reply::Answered(PopupAnswer::Item { item, .. }) => {
                 let roots = self.menu_projects.take().unwrap_or_default();
-                match roots.get(item) {
-                    Some(root) => self.open(root.clone(), cx),
-                    None => self.choose_folder(cx),
+                match (roots.get(item), item.checked_sub(roots.len() + 1)) {
+                    (Some(root), _) => self.open(root.clone(), cx),
+                    (None, Some(index)) => {
+                        let (action, _) = PROJECT_ACTIONS[index];
+                        cx.act(Action::Key(action), HitSpot::Unnamed, EDITOR);
+                    }
+                    (None, None) => self.choose_folder(cx),
                 }
             }
             Reply::Answered(PopupAnswer::RemoveItem(item)) => {

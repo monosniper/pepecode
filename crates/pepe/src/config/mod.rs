@@ -284,12 +284,13 @@ impl Config {
     }
 
     /// Применяет настройки из текста `text`. Первая ошибка разбора показывается в строке статуса,
-    /// остальные идут в журнал.
+    /// остальные и незнакомые ключи идут в журнал.
     fn apply(&mut self, text: String, cx: &mut Cx<Self>) {
         let (settings, problems) = settings::parse(&text);
         self.applied_text = text;
+        let unknown_keys = settings.unknown_keys.clone();
         self.set_settings(settings, cx);
-        for problem in problems.iter().skip(1) {
+        for problem in problems.iter().skip(1).chain(&unknown_keys) {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {

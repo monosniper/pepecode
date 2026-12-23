@@ -7,10 +7,10 @@ use pepe_core::{FileEncoding, TextPosition};
 use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
-    claude_chats, completion,
+    claude_chats, completion, file_outline,
     harness::{CLOSE, Harness, editor_components, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
-    symbol_rename,
+    symbol_rename, updates,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -433,6 +433,21 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (_, ComponentCall::OnEvent) => (edit_text, save_file),
         (_, ComponentCall::NextDeadline) => (open_text, type_letter),
 
+        (
+            ComponentId::Updates,
+            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Subscribed,
+        ) => (open_text, updates::start_and_update),
+        (ComponentId::Updates, ComponentCall::Changed) => (
+            updates::start_with_a_new_version,
+            updates::switch_own_checks_twice,
+        ),
+        (ComponentId::Updates, ComponentCall::Deadline) => {
+            (updates::start_with_a_new_version, updates::wait_a_day)
+        }
+        (
+            ComponentId::Updates,
+            ComponentCall::Input | ComponentCall::HitTest | ComponentCall::Paint,
+        ) => return Err(NO_AREA),
         (ComponentId::Layout, ComponentCall::Handle) => (open_text, toggle_panel),
         (
             ComponentId::Files | ComponentId::FileOps,
@@ -710,6 +725,15 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::SymbolRename, ComponentCall::HitTest | ComponentCall::Paint) => {
             (symbol_rename::prepare_server, symbol_rename::hover_field)
         }
+        (
+            ComponentId::FileOutline,
+            ComponentCall::Handle
+            | ComponentCall::Input
+            | ComponentCall::Changed
+            | ComponentCall::ComputeView
+            | ComponentCall::HitTest
+            | ComponentCall::Paint,
+        ) => (open_text, file_outline::use_outline),
         (ComponentId::EchoProbe | ComponentId::ObserverProbe, _) => return Err("пробный"),
     })
 }

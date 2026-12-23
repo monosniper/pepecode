@@ -1,13 +1,13 @@
 //! Запуск: разбор аргументов командной строки, каталоги настроек и состояния.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
 };
 
-use pepe_lib::platform;
-use pepe_ui::text::Phrase;
+use pepe_lib::{platform, updates::app_version::AppVersion};
+use pepe_ui::text::{Phrase, UiText, t};
 
 pub fn dirs() -> (Option<PathBuf>, Option<PathBuf>) {
     (platform::config(), platform::state())
@@ -28,6 +28,22 @@ pub struct Launch {
 /// Почему редактор не запустился: текст и код выхода.
 #[derive(Debug, PartialEq)]
 pub struct LaunchError(pub String, pub u8);
+
+/// Ответ на ключ `argument`, после которого редактор завершается: версия, справка или отказ.
+/// `None` - это не ключ, а путь.
+pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchError>> {
+    let argument = argument?.to_string_lossy();
+    match &*argument {
+        "--version" => Some(Ok(format!("pepe {}", AppVersion::current()))),
+        "--help" => Some(Ok(t(UiText::CommandHelp).into())),
+        flag if flag.starts_with('-') => {
+            let error = Phrase::UnknownFlag(&flag).to_string();
+
+            Some(Err(LaunchError(error, 2)))
+        }
+        _ => None,
+    }
+}
 
 /// Полный ли это хеш коммита: 40 или 64 шестнадцатеричных символа.
 fn is_revision(base: &str) -> bool {
@@ -148,6 +164,27 @@ mod tests {
         let missing = parse(&[&format!("{dir_path}/b")]).unwrap_err();
         assert_eq!(missing.1, 1);
         assert!(missing.0.contains("/b: "), "{}", missing.0);
+    }
+
+    #[test]
+    fn flags_are_answered_without_a_window() {
+        let answer = |argument: &str| flag_answer(Some(argument.as_ref()));
+        let version = answer("--version").unwrap().unwrap();
+        assert_eq!(version, format!("pepe {}", AppVersion::current()));
+        let help = answer("--help").unwrap().unwrap();
+        assert!(help.contains("--version") && help.contains("--help"));
+        for flag in ["-", "-v", "--versions"] {
+            let error = answer(flag).unwrap().unwrap_err();
+            assert!(
+                error.0.contains(flag) && error.0.contains("--help"),
+                "{}",
+                error.0
+            );
+            assert_eq!(error.1, 2);
+        }
+        assert_eq!(answer("проект"), None);
+        assert_eq!(answer("./-v"), None);
+        assert_eq!(flag_answer(None), None);
     }
 
     #[test]

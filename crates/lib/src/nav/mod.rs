@@ -1,5 +1,6 @@
 //! Переходы по коду: толкует ответ сервера о местах, находит каталог пространства имён PHP. В
-//! модулях - иерархия типов, значки у методов по ней, строки мест и ссылки.
+//! модулях - иерархия типов, значки у методов по ней, строки мест, символы проекта
+//! и ссылки.
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,7 @@ pub mod hierarchy;
 pub mod links;
 pub mod locations;
 pub mod method_icons;
+pub mod symbols;
 
 /// Ответ перехода, которому некуда вести.
 pub const NOTHING_FOUND: &str = t(UiText::NothingFound);

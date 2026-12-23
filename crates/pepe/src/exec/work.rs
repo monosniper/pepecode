@@ -165,7 +165,7 @@ enum QueryJob<V> {
     StartThenWait(StartThenWaitFn<V>),
     /// Работа только отправляет вопрос, ответ придёт позже.
     AskProcess(AskProcessFn<V>),
-    /// Ответ - то, что вернула работа, а до него владельцу приходят номера начатых шагов.
+    /// Ответ - то, что вернула работа, а до него владельцу приходит её ход.
     WithProgress(ProgressFn<V>),
 }
 
@@ -183,6 +183,14 @@ impl CancelToken {
     pub fn is_needed(&self) -> bool {
         self.0.strong_count() > 0
     }
+}
+
+/// То, что живо, пока запрос не отменён, и признак отмены для работы.
+fn cancellation() -> (Arc<()>, CancelToken) {
+    let cancel_guard = Arc::new(());
+    let cancel_token = CancelToken(Arc::downgrade(&cancel_guard));
+
+    (cancel_guard, cancel_token)
 }
 
 pub struct Query<V> {
@@ -206,8 +214,7 @@ impl<V> Query<V> {
         queue: WorkQueue,
         run: impl FnOnce(&dyn System, &CancelToken) -> V + Send + 'static,
     ) -> Self {
-        let cancel_guard = Arc::new(());
-        let cancel_token = CancelToken(Arc::downgrade(&cancel_guard));
+        let (cancel_guard, cancel_token) = cancellation();
         let job = QueryJob::Run(Box::new(move |system: &dyn System| {
             run(system, &cancel_token)
         }));
@@ -218,14 +225,20 @@ impl<V> Query<V> {
         }
     }
 
-    /// Работа из нескольких шагов. Номер каждого начатого шага она отдаёт в свой второй аргумент, и
-    /// он приходит владельцу сообщением до ответа (`Cx::query_with_progress`), если работу не
-    /// отменили.
+    /// Долгая работа, которая сообщает свой ход: номер начатого шага или сколько уже сделано. Число
+    /// она отдаёт в свой второй аргумент, и оно приходит владельцу сообщением до ответа
+    /// (`Cx::query_with_progress`), если работу не отменили. Об отмене говорит третий аргумент.
     pub fn with_progress(
         queue: WorkQueue,
-        run: impl FnOnce(&dyn System, &dyn Fn(usize)) -> V + Send + 'static,
+        run: impl FnOnce(&dyn System, &dyn Fn(usize), &CancelToken) -> V + Send + 'static,
     ) -> Self {
-        Self::with(queue, QueryJob::WithProgress(Box::new(run)))
+        let (cancel_guard, cancel_token) = cancellation();
+        let job: ProgressFn<V> = Box::new(move |system, report| run(system, report, &cancel_token));
+
+        Query {
+            cancel_guard,
+            ..Self::with(queue, QueryJob::WithProgress(job))
+        }
     }
 
     /// Вопрос процессу подписки.
@@ -371,7 +384,7 @@ impl PreparedQuery {
         Self::with_progress(query, None, reply)
     }
 
-    /// Запрос, номера шагов которого приходят владельцу сообщениями `step_msg`.
+    /// Запрос, ход которого приходит владельцу сообщениями `step_msg`.
     pub(super) fn with_progress<V: Send + 'static>(
         query: Query<V>,
         step_msg: Option<ProgressReplyFn>,

@@ -99,13 +99,15 @@ impl WelcomeLayout {
     }
 
     /// Рисует стартовый экран. `recent` - недавние проекты (путь и подпись), `selected` - выбранная
-    /// строка (ноль - кнопка), `hovered_spot` - что под указателем, `logo` - значок приложения.
+    /// строка (ноль - кнопка), `hovered_spot` - что под указателем, `logo` - значок приложения,
+    /// `version` - версия редактора.
     pub fn paint(
         &self,
         painter: &mut Painter,
         (recent, selected): (&[(PathBuf, String)], usize),
         hovered_spot: Option<WelcomeSpot>,
         logo: Option<&Picture>,
+        version: &str,
     ) {
         let theme = painter.style.theme;
         let scale = painter.style.scale.ui;
@@ -121,7 +123,7 @@ impl WelcomeLayout {
         let name_left = left + (LOGO + 12.0) * scale;
         let name_top = top as i32 + (17.0 * scale) as i32;
         painter.write(Face::Display, "PepeCode", (name_left, name_top), theme.text);
-        let version = Phrase::Version(env!("CARGO_PKG_VERSION")).to_string();
+        let version = Phrase::Version(version).to_string();
         let version_top = top as i32 + (53.0 * scale) as i32;
         painter.write(Face::Small, &version, (name_left, version_top), theme.dim);
         painter.solid(FilledButton {
