@@ -193,7 +193,7 @@ const MIN_GAP: f32 = 0.01;
 impl Line {
     /// Раздвигает перед символом `column` место шириной `width`. Курсор перед этим символом стоит
     /// после раздвинутого.
-    pub fn open_gap(&mut self, column: usize, width: f32) {
+    fn open_gap(&mut self, column: usize, width: f32) {
         let gap = self.stops()[column.min(self.stops().len() - 1)] - MIN_GAP;
         let byte = (self.text.char_indices().nth(column)).map_or(self.text.len(), |(byte, _)| byte);
         let LaidOutLine {
@@ -259,10 +259,24 @@ type LineStyleKey = (Face, usize, Option<Direction>, u32, u32);
 /// Разложенные строки по тексту: каждая с номером кадра, которому она понадобилась последней.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
 
+/// Места, раздвинутые в строке: перед каким символом и ширина в битах `f32`.
+type Gaps = Box<[(usize, u32)]>;
+
+/// Раздвинутая строка, исходная и номер кадра, которому она понадобилась последней.
+struct SpreadLine {
+    line: Arc<Line>,
+    /// Пока исходная строка жива, её адрес не достанется другой.
+    source: Arc<Line>,
+    used_at: u64,
+}
+
 struct Inner {
     system: FontSystem,
     /// Разложенные строки по виду, а внутри вида - по тексту.
     lines_by_style: HashMap<LineStyleKey, Lines>,
+    /// Раздвинутые строки по адресу исходной и раздвинутым местам. Кадры сравнивают строки по
+    /// адресу, поэтому одинаковая строка должна быть одной и той же.
+    spread_lines: HashMap<(usize, Gaps), SpreadLine>,
     frame: u64,
 }
 
@@ -285,6 +299,7 @@ impl Fonts {
             inner: RefCell::new(Inner {
                 system: own_fonts(),
                 lines_by_style: HashMap::new(),
+                spread_lines: HashMap::new(),
                 frame: 0,
             }),
         }
@@ -296,6 +311,7 @@ impl Fonts {
         let inner = self.inner.get_mut();
         add_system(&mut inner.system, database);
         inner.lines_by_style.clear();
+        inner.spread_lines.clear();
     }
 
     /// Отмечает начало кадра. Если кэш переполнен, забывает строки, которые не понадобились в
@@ -310,7 +326,41 @@ impl Fonts {
             }
             inner.lines_by_style.retain(|_, lines| !lines.is_empty());
         }
+        let last_frame = inner.frame;
+        inner.spread_lines.retain(|_, it| it.used_at >= last_frame);
         inner.frame += 1;
+    }
+
+    /// Строка `line`, в которой перед каждым символом из `gaps` раздвинуто место этой ширины.
+    pub fn spread(&self, line: &Arc<Line>, gaps: &[(usize, f32)]) -> Arc<Line> {
+        if gaps.is_empty() {
+            return Arc::clone(line);
+        }
+        let Inner {
+            spread_lines,
+            frame,
+            ..
+        } = &mut *self.inner.borrow_mut();
+        let key_gaps = gaps
+            .iter()
+            .map(|&(column, width)| (column, width.to_bits()));
+        let key = (Arc::as_ptr(line).addr(), key_gaps.collect());
+        let spread_line = spread_lines.entry(key).or_insert_with(|| {
+            let mut spread = Line::clone(line);
+            for &(column, width) in gaps {
+                spread.open_gap(column, width);
+            }
+
+            SpreadLine {
+                line: Arc::new(spread),
+                source: Arc::clone(line),
+                used_at: *frame,
+            }
+        });
+        debug_assert!(Arc::ptr_eq(&spread_line.source, line));
+        spread_line.used_at = *frame;
+
+        Arc::clone(&spread_line.line)
     }
 
     /// Строка `text`, разложенная начертанием `face`.
@@ -341,6 +391,7 @@ impl Fonts {
             system,
             lines_by_style,
             frame,
+            ..
         } = &mut *self.inner.borrow_mut();
         let style = (
             face,
@@ -609,6 +660,26 @@ mod tests {
         fonts.next_frame();
         assert!(Arc::ptr_eq(&recent, &lay_number(&fonts, 1)));
         assert!(!Arc::ptr_eq(&unused, &lay_number(&fonts, 0)));
+    }
+
+    #[test]
+    fn spread_line_is_one_while_it_is_shown() {
+        let mut fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        let line = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
+        assert!(Arc::ptr_eq(&fonts.spread(&line, &[]), &line));
+        let gaps = [(1, cell), (2, 2.0 * cell)];
+        let spread = fonts.spread(&line, &gaps);
+        assert_eq!(in_cells(&fonts, spread.stops()), [0.0, 2.0, 5.0, 6.0]);
+        for _ in 0..3 {
+            fonts.next_frame();
+            assert!(Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread));
+        }
+        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps[..1]), &spread));
+        // Не показанная в прошлом кадре забыта.
+        fonts.next_frame();
+        fonts.next_frame();
+        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread));
     }
 
     #[test]

@@ -220,17 +220,7 @@ impl<'a> RowLayout<'a> {
         {
             gaps.push((caret.column - from, preedit.width()));
         }
-        let laid = match &gaps[..] {
-            [] => laid,
-            gaps => {
-                let mut line = Line::clone(&laid);
-                for &(column, width) in gaps {
-                    line.open_gap(column, width);
-                }
-
-                Arc::new(line)
-            }
-        };
+        let laid = self.fonts.spread(&laid, &gaps);
         let top = (editor.row_of(line) + row_in_line) as i64 - first as i64;
 
         Row {

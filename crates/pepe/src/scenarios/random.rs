@@ -69,7 +69,7 @@ struct Stage {
     has_server: bool,
 }
 
-const STAGES: [Stage; 3] = [
+const STAGES: [Stage; 4] = [
     Stage {
         setup: "окно 1000x600 масштаб 1
 настройки
@@ -147,10 +147,40 @@ git
         files: &["a.txt", "b.txt", "c.txt", "d/e.txt", "f.txt"],
         has_server: false,
     },
+    Stage {
+        setup: "окно 900x700 масштаб 1.5
+настройки
+    theme = dark
+    inlay_hints = off
+программы git
+файл символы.txt данные символы.txt
+файл абзац.txt повтор 5
+    שלום עולם, זה עורך טקסט PepeCode {n} (כמו כאן) שמציג שורות מימין לשמאל
+    \tlatin مرحبا بالعالم {n} 漢字 [x] 👨\u{200d}👩\u{200d}👧
+файл b.txt
+    второй
+сеанс
+    tab <проект>/символы.txt
+    tab <проект>/абзац.txt
+    shown <проект>/абзац.txt
+",
+        files: &["символы.txt", "абзац.txt", "b.txt", "שלום.txt"],
+        has_server: false,
+    },
 ];
 
-const TYPED: [&str; 12] = [
-    "foo", "a", " ", "\\n", "Ж", "x.", "()", "{", "\\t", "word", "🙂", "漢",
+const TYPED: [&str; 15] = [
+    "foo", "a", " ", "\\n", "Ж", "x.", "()", "{", "\\t", "word", "🙂", "漢", "שלום", "e\u{301}",
+    "\u{200b}",
+];
+/// Набор через метод ввода: неподтверждённый текст меняется, подтверждается или отменяется.
+const COMPOSED: [&str; 6] = [
+    "ime \"ni\" 2",
+    "ime \"你好\" 1",
+    "ime \"בד\" 1",
+    "ime \"\" 0",
+    "ime готово \"你好\"",
+    "ime готово \"한\"",
 ];
 const TIMES: [u64; 6] = [16, 16, 50, 100, 300, 1000];
 const WHEEL_DIRECTIONS: [&str; 4] = ["вниз", "вверх", "влево", "вправо"];
@@ -206,8 +236,9 @@ impl<'a> Generator<'a> {
     fn step(&mut self, number: usize, player: &mut Player) -> String {
         match self.rng.below(100) {
             0..30 => format!("клавиша {}", self.rng.pick(self.shortcuts)),
-            30..40 => format!("набрать \"{}\"", self.rng.pick(&TYPED)),
-            40..55 => {
+            30..35 => (*self.rng.pick(&COMPOSED)).into(),
+            35..42 => format!("набрать \"{}\"", self.rng.pick(&TYPED)),
+            42..55 => {
                 let point = self.point(player);
                 let button = if self.rng.chance(12) {
                     " право"
