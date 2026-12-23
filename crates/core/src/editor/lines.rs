@@ -551,6 +551,7 @@ mod tests {
             unindented("\t\ta\n\t  b\n    c\n  d", tabs, 2, 4),
             "\ta\n  b\nc\nd"
         );
+        assert_eq!(unindented("\t\ta\n        b", tabs, 4, 8), "\ta\nb");
         // Пробелы перед табом ширины строке не добавляют.
         assert_eq!(unindented("  \ta\n  \t\tb", spaces, 4, 4), "a\n  \tb");
         // Таб шире шага: остаток ширины занимают пробелы.
