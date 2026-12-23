@@ -462,5 +462,5 @@
 
 # servers.9.83 переход к определению без проекта молчит
 @ servers/questions.rs
-             if is_about_locations {
+             if matches!(question.kind, QuestionKind::Locations(..)) {
 -                cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
