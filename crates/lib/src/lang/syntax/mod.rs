@@ -2,9 +2,9 @@
 //! строкам. После правки разбирается только изменённое (`syntax_tree`). UI-поток деревья хранит, но
 //! не читает.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
-use pepe_core::{CommentMarks, Snapshot};
+use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query};
 
 use crate::text::{UiText, t};
@@ -17,339 +17,33 @@ pub mod snippets;
 mod structure;
 mod syntax_tree;
 
-use custom_parsers::po;
+use super::languages::CustomParser;
+pub use super::languages::{Language, MAX_HIGHLIGHTED_SIZE};
+use custom_parsers::gettext;
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
 pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 
-/// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста. В
-/// пределе помещается код в 300 тыс. строк.
-pub const MAX_HIGHLIGHTED_SIZE: usize = 12 << 20;
-/// Файл крупнее этого серверу языка не показывается: он держит его у себя целиком и разбирает
-/// медленнее подсветки.
-const MAX_SERVED_SIZE: usize = 1 << 20;
-/// Предел размера файла у языков со своим разбором без дерева (Markdown, переводы gettext):
-/// на байт текста им нужен только байт классов.
-const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
-
-/// Дополнение запроса подсветки PHP. Запросы PHP не красят обращение через `::` к константе класса
-/// (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
-const PHP_SCOPES: &str = r#"
-(class_constant_access_expression
-  . [(name) @type (qualified_name (name) @type) (relative_name (name) @type)])
-(class_constant_access_expression
-  (name) @keyword .
-  (#eq? @keyword "class"))
-"#;
-
-/// Язык с подсветкой.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Language {
-    Php,
-    JavaScript,
-    TypeScript,
-    Tsx,
-    Rust,
-    Html,
-    Json,
-    Css,
-    Sql,
-    Markdown,
-    Yaml,
-    Shell,
-    Make,
-    Toml,
-    Xml,
-    Python,
-    Go,
-    Ini,
-    Java,
-    C,
-    Cpp,
-    Lua,
-    Diff,
-    Graphql,
-    Ruby,
-    Twig,
-    /// Переводы gettext (`.po`, `.pot`).
-    Po,
-}
-
-/// Правила подсветки из Helix (`queries/`, лицензия MPL-2.0 в `queries/LICENSE`): подробнее
-/// правил самих грамматик. Правило, которое не подходит к версии грамматики, не собирается -
-/// тогда подсветка берёт правила грамматики.
-macro_rules! helix {
-    ($name:literal) => {
-        include_str!(concat!("../../../queries/", $name, ".scm"))
-    };
-}
-
-impl Language {
-    /// Языки и имена их модулей в настройках; номер модуля - место в таблице. TSX входит в модуль
-    /// TypeScript.
-    pub const TABLE: [(Self, &'static str); 26] = [
-        (Self::Php, "php"),
-        (Self::JavaScript, "javascript"),
-        (Self::TypeScript, "typescript"),
-        (Self::Rust, "rust"),
-        (Self::Html, "html"),
-        (Self::Json, "json"),
-        (Self::Css, "css"),
-        (Self::Sql, "sql"),
-        (Self::Markdown, "markdown"),
-        (Self::Yaml, "yaml"),
-        (Self::Shell, "shell"),
-        (Self::Make, "make"),
-        (Self::Toml, "toml"),
-        (Self::Xml, "xml"),
-        (Self::Python, "python"),
-        (Self::Go, "go"),
-        (Self::Ini, "ini"),
-        (Self::Java, "java"),
-        (Self::C, "c"),
-        (Self::Cpp, "cpp"),
-        (Self::Lua, "lua"),
-        (Self::Diff, "diff"),
-        (Self::Graphql, "graphql"),
-        (Self::Ruby, "ruby"),
-        (Self::Twig, "twig"),
-        (Self::Po, "po"),
-    ];
-
-    /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 26] = {
-        let mut names = [""; 26];
-        let mut index = 0;
-        while index < names.len() {
-            names[index] = Self::TABLE[index].1;
-            index += 1;
-        }
-        names
+/// Грамматика языка и её запросы подсветки по порядку предпочтения: сначала правила из описания
+/// языка, затем правила самой грамматики. Правило, которое не подходит к версии грамматики, не
+/// собирается - тогда подсветка берёт правила грамматики.
+fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2]), String> {
+    let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
+    let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name)?;
+    let extra = rules.extra_highlights;
+    // Языку без своих правил хватает правил грамматики.
+    let highlights = match rules.highlights {
+        "" => &grammar_highlights,
+        highlights => highlights,
     };
 
-    /// Язык файла по имени и расширению.
-    pub fn of(path: &Path) -> Option<Self> {
-        let name = path.file_name()?.to_str()?;
-        let by_name = match name {
-            "Makefile" | "makefile" | "GNUmakefile" => Some(Self::Make),
-            ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" => Some(Self::Shell),
-            ".env" | ".editorconfig" | ".gitconfig" => Some(Self::Ini),
-            "Gemfile" | "Rakefile" => Some(Self::Ruby),
-            _ if name.starts_with(".env.") => Some(Self::Ini),
-            _ => None,
-        };
-        if by_name.is_some() {
-            return by_name;
-        }
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        Some(match extension.as_str() {
-            "php" => Self::Php,
-            "js" | "mjs" | "cjs" | "jsx" => Self::JavaScript,
-            "ts" | "mts" | "cts" => Self::TypeScript,
-            "tsx" => Self::Tsx,
-            "rs" => Self::Rust,
-            "html" | "htm" => Self::Html,
-            "json" | "jsonc" => Self::Json,
-            "css" => Self::Css,
-            "sql" => Self::Sql,
-            "md" | "markdown" => Self::Markdown,
-            "yaml" | "yml" => Self::Yaml,
-            "sh" | "bash" | "zsh" => Self::Shell,
-            "mk" | "mak" => Self::Make,
-            "toml" => Self::Toml,
-            "xml" | "xsd" | "xsl" | "svg" | "plist" | "dist" => Self::Xml,
-            "py" | "pyi" => Self::Python,
-            "go" => Self::Go,
-            "ini" | "cfg" | "conf" | "properties" | "env" => Self::Ini,
-            "java" => Self::Java,
-            "c" | "h" => Self::C,
-            "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Self::Cpp,
-            "lua" => Self::Lua,
-            "diff" | "patch" => Self::Diff,
-            "graphql" | "gql" => Self::Graphql,
-            "rb" | "rake" | "gemspec" => Self::Ruby,
-            "twig" => Self::Twig,
-            "po" | "pot" => Self::Po,
-            _ => return None,
-        })
-    }
-
-    /// Название языка для строки статуса.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Php => "PHP",
-            Self::JavaScript => "JavaScript",
-            Self::TypeScript => "TypeScript",
-            Self::Tsx => "TSX",
-            Self::Rust => "Rust",
-            Self::Html => "HTML",
-            Self::Json => "JSON",
-            Self::Css => "CSS",
-            Self::Sql => "SQL",
-            Self::Markdown => "Markdown",
-            Self::Yaml => "YAML",
-            Self::Shell => "Shell",
-            Self::Make => "Makefile",
-            Self::Toml => "TOML",
-            Self::Xml => "XML",
-            Self::Python => "Python",
-            Self::Go => "Go",
-            Self::Ini => "INI",
-            Self::Java => "Java",
-            Self::C => "C",
-            Self::Cpp => "C++",
-            Self::Lua => "Lua",
-            Self::Diff => "Diff",
-            Self::Graphql => "GraphQL",
-            Self::Ruby => "Ruby",
-            Self::Twig => "Twig",
-            Self::Po => "gettext",
-        }
-    }
-
-    /// Имя языка, каким его знают языковые серверы.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Tsx => "typescriptreact",
-            Self::Shell => "shellscript",
-            Self::Make => "makefile",
-            other => Self::MODULES[other.module()],
-        }
-    }
-
-    /// Знаки комментария языка: строчного, а если его нет - блочного. `None` - комментариев в языке
-    /// нет.
-    pub fn comment_marks(self) -> Option<CommentMarks> {
-        let (open, close) = match self {
-            Self::Php
-            | Self::JavaScript
-            | Self::TypeScript
-            | Self::Tsx
-            | Self::Rust
-            | Self::Go
-            | Self::Java
-            | Self::C
-            | Self::Cpp => ("//", None),
-            // В файлах `.env` и `.properties` комментарий начинается только с `#`, а не с `;`.
-            Self::Yaml
-            | Self::Shell
-            | Self::Make
-            | Self::Toml
-            | Self::Python
-            | Self::Ini
-            | Self::Graphql
-            | Self::Ruby
-            | Self::Po => ("#", None),
-            Self::Sql | Self::Lua => ("--", None),
-            Self::Css => ("/*", Some("*/")),
-            Self::Html | Self::Xml | Self::Markdown => ("<!--", Some("-->")),
-            Self::Twig => ("{#", Some("#}")),
-            Self::Json | Self::Diff => return None,
-        };
-
-        Some(CommentMarks { open, close })
-    }
-
-    /// Наибольший файл, который подсвечивается.
-    pub fn limit(self) -> usize {
-        match self {
-            Self::Markdown | Self::Po => CUSTOM_PARSER_LIMIT,
-            _ => MAX_HIGHLIGHTED_SIZE,
-        }
-    }
-
-    /// Наибольший файл, который показывается серверу языка.
-    pub fn served_limit(self) -> usize {
-        match self {
-            Self::Markdown | Self::Po => CUSTOM_PARSER_LIMIT,
-            _ => MAX_SERVED_SIZE,
-        }
-    }
-
-    /// Номер модуля языка в `MODULES`.
-    pub fn module(self) -> usize {
-        let language = match self {
-            Self::Tsx => Self::TypeScript,
-            other => other,
-        };
-        let index = Self::TABLE
-            .iter()
-            .position(|&(table_language, _)| table_language == language);
-
-        index.expect("каждый язык, кроме TSX, есть в таблице модулей")
-    }
-
-    /// Имя грамматики языка (`grammars::load`) и правила подсветки Helix для неё. `None` - у языка
-    /// свой разбор без грамматики.
-    pub fn grammar_name(self) -> Option<(&'static str, &'static str)> {
-        Some(match self {
-            Self::Php => ("php", helix!("php")),
-            Self::JavaScript => ("javascript", helix!("javascript")),
-            Self::TypeScript => ("typescript", helix!("typescript")),
-            Self::Tsx => ("tsx", helix!("tsx")),
-            Self::Rust => ("rust", helix!("rust")),
-            // Twig - разметка HTML со вставками шаблона: вставки красит `twig`.
-            Self::Html | Self::Twig => ("html", helix!("html")),
-            Self::Json => ("json", helix!("json")),
-            Self::Css => ("css", helix!("css")),
-            Self::Sql => ("mysql_sql", helix!("sql")),
-            Self::Yaml => ("yaml", helix!("yaml")),
-            Self::Shell => ("bash", helix!("bash")),
-            Self::Make => ("make", helix!("make")),
-            Self::Toml => ("toml", helix!("toml")),
-            Self::Xml => ("xml", helix!("xml")),
-            Self::Python => ("python", helix!("python")),
-            Self::Go => ("go", helix!("go")),
-            Self::Ini => ("ini", helix!("ini")),
-            Self::Java => ("java", helix!("java")),
-            Self::C => ("c", helix!("c")),
-            Self::Cpp => ("cpp", helix!("cpp")),
-            Self::Lua => ("lua", helix!("lua")),
-            Self::Diff => ("diff", helix!("diff")),
-            Self::Graphql => ("graphql", helix!("graphql")),
-            Self::Ruby => ("ruby", helix!("ruby")),
-            Self::Markdown | Self::Po => return None,
-        })
-    }
-
-    /// Имена грамматик и языки, которые ими пользуются.
-    pub fn grammars() -> Vec<(&'static str, Vec<Self>)> {
-        let mut grammars: Vec<(&str, Vec<Self>)> = Vec::new();
-        let languages = Self::TABLE.iter().map(|(language, _)| *language);
-        for language in languages.chain([Self::Tsx]) {
-            let Some((name, _)) = language.grammar_name() else {
-                continue;
-            };
-            match grammars
-                .iter_mut()
-                .find(|(grammar_name, _)| *grammar_name == name)
-            {
-                Some((_, languages)) => languages.push(language),
-                None => grammars.push((name, vec![language])),
-            }
-        }
-
-        grammars
-    }
-
-    /// Грамматика языка и её запросы подсветки по порядку предпочтения: сначала правила Helix,
-    /// затем правила самой грамматики.
-    fn load_grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {
-        let (name, helix_rules) = self.grammar_name().ok_or(t(UiText::NoGrammar))?;
-        let (grammar, grammar_rules) = crate::lang::grammars::load(name)?;
-        let scopes = match self {
-            Self::Php => PHP_SCOPES,
-            _ => "",
-        };
-
-        Ok((
-            grammar,
-            [
-                format!("{helix_rules}\n{scopes}"),
-                format!("{grammar_rules}\n{scopes}"),
-            ],
-        ))
-    }
+    Ok((
+        grammar,
+        [
+            format!("{highlights}\n{extra}"),
+            format!("{grammar_highlights}\n{extra}"),
+        ],
+    ))
 }
 
 pub struct HighlightRequest {
@@ -364,11 +58,48 @@ pub struct Grammar {
     parser: Parser,
     query: Query,
     classes: Vec<Option<HighlightKind>>,
+    injections: Option<Injections>,
+}
+
+/// Запрос, который находит в дереве текст на вложенных языках.
+struct Injections {
+    query: Query,
+    /// Язык каждого образца запроса; `None` - языка нет среди вложенных.
+    languages: Vec<Option<Language>>,
+    /// Номер захвата с текстом.
+    content: u32,
+}
+
+impl Injections {
+    /// Правила вставок языка `language`. `None` - вложенных языков нет или правила не подходят к
+    /// версии грамматики: тогда вложенный текст остаётся как есть.
+    fn new(language: Language, grammar: &tree_sitter::Language) -> Option<Self> {
+        let rules = language.grammar().filter(|it| !it.nested.is_empty())?;
+        let query = Query::new(grammar, rules.injections).ok()?;
+        let content = query.capture_index_for_name("injection.content")?;
+        let language_of = |pattern| {
+            let settings = query.property_settings(pattern).iter();
+            let name = settings
+                .filter(|it| &*it.key == "injection.language")
+                .find_map(|it| it.value.as_deref())?;
+
+            (rules.nested.iter())
+                .find(|(nested_name, _)| *nested_name == name)
+                .map(|&(_, language)| language)
+        };
+        let languages = (0..query.pattern_count()).map(language_of).collect();
+
+        Some(Self {
+            query,
+            languages,
+            content,
+        })
+    }
 }
 
 impl Grammar {
     fn new(language: Language) -> Result<Self, String> {
-        let (grammar, sources) = language.load_grammar()?;
+        let (grammar, sources) = load_grammar(language)?;
         let mut parser = Parser::new();
         parser
             .set_language(&grammar)
@@ -391,6 +122,7 @@ impl Grammar {
             parser,
             query,
             classes,
+            injections: Injections::new(language, &grammar),
         })
     }
 }
@@ -408,8 +140,7 @@ pub struct ParseResult {
     pub syntax_tree: Option<Arc<SyntaxTree>>,
 }
 
-/// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
-/// JavaScript в `<script>` и CSS в `<style>`.
+/// Цвета строк текста на языке `language` и вложенных в него.
 pub fn parse(
     grammars: &mut Grammars,
     language: Language,
@@ -421,13 +152,12 @@ pub fn parse(
     }
 }
 
-/// Разбор языков без грамматики. Markdown размечается своим разборщиком: у его грамматики
-/// tree-sitter два вложенных разбора, а подсветке хватает разметки CommonMark.
+/// Разбор языков без грамматики.
 fn parse_without_grammar(language: Language, text: &[u8]) -> Option<ParseResult> {
-    let classes = match language {
-        Language::Markdown => crate::markdown::classes(text),
-        Language::Po => po(text),
-        _ => return None,
+    let classes = match language.custom_parser()? {
+        CustomParser::Markdown => crate::markdown::classes(text),
+        CustomParser::Gettext => gettext(text),
+        CustomParser::Twig => return None,
     };
 
     Some(ParseResult {
@@ -490,7 +220,6 @@ pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
 #[cfg(test)]
 mod tests {
     use custom_parsers::{paint_twig_insert, twig_inserts};
-    use std::collections::HashSet;
     use syntax_tree::Canvas;
 
     use pepe_ui::syntax::SCOPES;
@@ -523,11 +252,10 @@ mod tests {
 
     #[test]
     fn every_language_has_a_working_query_and_helix_rules_fit() {
-        let languages = Language::TABLE.iter().map(|&(language, _)| language);
         let mut unfit = Vec::new();
-        for language in languages.chain([Language::Tsx]) {
-            let Ok((grammar, [helix_rules, _])) = language.load_grammar() else {
-                assert!(matches!(language, Language::Markdown | Language::Po));
+        for language in Language::ALL {
+            let Ok((grammar, [helix_rules, _])) = load_grammar(language) else {
+                assert!(language.grammar().is_none(), "{language:?}");
                 continue;
             };
             assert!(Grammar::new(language).is_ok(), "{language:?}");
@@ -539,16 +267,15 @@ mod tests {
     }
 
     #[test]
-    fn modules_and_languages_match_one_to_one() {
-        let names: HashSet<_> = Language::TABLE.iter().map(|&(_, name)| name).collect();
-        let languages: HashSet<_> = Language::TABLE
-            .iter()
-            .map(|&(language, _)| language)
-            .collect();
-        assert_eq!(names.len(), Language::TABLE.len());
-        assert_eq!(languages.len(), Language::TABLE.len());
-        for (index, &(language, name)) in Language::TABLE.iter().enumerate() {
-            assert_eq!((language.module(), Language::MODULES[index]), (index, name));
+    fn injection_rules_name_every_nested_language() {
+        for language in Language::ALL {
+            let nested: Vec<Language> = language.nested().collect();
+            let injections = load_grammar(language)
+                .ok()
+                .and_then(|(grammar, _)| Injections::new(language, &grammar));
+            let named = injections.map_or(Vec::new(), |injections| injections.languages);
+            let named: Option<Vec<Language>> = named.into_iter().collect();
+            assert_eq!(named, Some(nested), "{language:?}");
         }
     }
 
@@ -721,6 +448,44 @@ mod tests {
             .unwrap()
             .interface_names;
         assert_eq!(interface_names, [at(0, 6), at(1, 7)]);
+
+        // Постоянные и типы интерфейса - не методы, а в других языках значков нет.
+        let interface_names = |language, text: &str| {
+            let parsed = parse(&mut HashMap::new(), language, text.as_bytes());
+
+            parsed.unwrap().interface_names
+        };
+        let rust = "trait T {\n    const N: usize;\n    type A;\n    fn a(&self) {}\n}\n";
+        assert_eq!(interface_names(Language::Rust, rust), [at(0, 6), at(3, 7)]);
+        let typescript = "interface A {\n  b: number;\n  c(): void;\n}\nclass D { e() {} }\n";
+        assert_eq!(
+            interface_names(Language::Typescript, typescript),
+            [at(0, 10), at(2, 2)]
+        );
+        let java = "interface A {\n  void b();\n}\n";
+        assert_eq!(interface_names(Language::Java, java), []);
+    }
+
+    #[test]
+    fn imports_in_a_row_are_folded_in_their_languages() {
+        let folds = |language, text: &str| {
+            let parsed = parse(&mut HashMap::new(), language, text.as_bytes());
+
+            parsed.unwrap().folds
+        };
+        assert_eq!(
+            folds(Language::Rust, "use a;\nuse b;\nfn c() {}\n"),
+            [(0, 1)]
+        );
+        assert_eq!(
+            folds(
+                Language::Typescript,
+                "import a from 'a';\nimport b from 'b';\n"
+            ),
+            [(0, 1)]
+        );
+        assert_eq!(folds(Language::Python, "import a\nimport b\n"), [(0, 1)]);
+        assert_eq!(folds(Language::Go, "import \"a\"\nimport \"b\"\n"), []);
     }
 
     #[test]
@@ -818,10 +583,8 @@ mod tests {
     /// Строка в знаках комментария языка раскрашена комментарием целиком.
     #[test]
     fn comment_marks_make_a_comment_in_the_grammar_of_the_language() {
-        let languages = Language::TABLE.iter().map(|(language, _)| *language);
-        for language in languages.chain([Language::Tsx]) {
+        for language in Language::ALL {
             let Some(marks) = language.comment_marks() else {
-                assert!(matches!(language, Language::Json | Language::Diff));
                 continue;
             };
             let close = marks
@@ -849,15 +612,15 @@ mod tests {
             has_span(&php, "function", HighlightKind::Keyword)
                 && has_span(&php, "\"x\"", HighlightKind::String)
         );
-        let js = colored(Language::JavaScript, "const a = `b ${1} c`; // к\n", 0);
+        let js = colored(Language::Javascript, "const a = `b ${1} c`; // к\n", 0);
         assert!(
             has_span(&js, "const", HighlightKind::Keyword)
                 && has_span(&js, "// к", HighlightKind::Comment)
         );
         assert!(has_span(&js, "1", HighlightKind::Constant));
-        let call = colored(Language::JavaScript, "console.log(1);\n", 0);
+        let call = colored(Language::Javascript, "console.log(1);\n", 0);
         assert!(has_span(&call, "log", HighlightKind::Function));
-        let ts = colored(Language::TypeScript, "let a: number = 1;\n", 0);
+        let ts = colored(Language::Typescript, "let a: number = 1;\n", 0);
         assert!(
             has_span(&ts, "let", HighlightKind::Keyword)
                 && has_span(&ts, "number", HighlightKind::Type)
@@ -876,22 +639,5 @@ mod tests {
         assert_eq!(split("a\nбв\r\nг\rд"), [0..1, 2..6, 8..10, 11..13]);
         assert_eq!(split("").len(), 1);
         assert_eq!(split("a\n"), [0..1, 2..2]);
-    }
-
-    #[test]
-    fn language_is_known_by_the_extension() {
-        assert_eq!(Language::of(Path::new("a/B.PHP")), Some(Language::Php));
-        assert_eq!(Language::of(Path::new("x.tsx")), Some(Language::Tsx));
-        assert_eq!(
-            Language::of(Path::new("app/Makefile")),
-            Some(Language::Make)
-        );
-        assert_eq!(Language::of(Path::new(".env.local")), Some(Language::Ini));
-        assert_eq!(Language::of(Path::new("ci.yml")), Some(Language::Yaml));
-        assert_eq!(Language::of(Path::new("x.md")), Some(Language::Markdown));
-        assert_eq!(Language::of(Path::new("x.txt")), None);
-        assert_eq!(Language::MODULES[Language::Tsx.module()], "typescript");
-        assert_eq!(Language::MODULES[Language::Ruby.module()], "ruby");
-        assert_eq!(Language::Shell.id(), "shellscript");
     }
 }

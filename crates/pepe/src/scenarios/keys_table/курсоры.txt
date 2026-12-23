@@ -97,6 +97,8 @@ Ctrl+Shift+Enter | вкладки: a.txt*+; курсоры: 2:0 4:4; текст:
 Super+Enter | вкладки: a.txt*+; курсоры: 2:0 4:4; текст: "alpha beta\nfoo \nbar foo\n    \n    baz(foo, 2);\n"
 Tab | вкладки: a.txt*+; курсоры: 1:8 2:8; текст: "alpha beta\nfoo     bar foo\n        baz(foo, 2);\n"
 Alt+Tab | вкладки: a.txt*+; курсоры: 1:8 2:8; текст: "alpha beta\nfoo     bar foo\n        baz(foo, 2);\n"
+Shift+Tab | вкладки: a.txt*+; курсоры: 1:4 2:0; текст: "alpha beta\nfoo bar foo\nbaz(foo, 2);\n"
+Alt+Shift+Tab | вкладки: a.txt*+; курсоры: 1:4 2:0; текст: "alpha beta\nfoo bar foo\nbaz(foo, 2);\n"
 Esc | курсоры: 2:4
 Ctrl+Esc | курсоры: 2:4
 Alt+Esc | курсоры: 2:4

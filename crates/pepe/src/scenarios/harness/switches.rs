@@ -275,6 +275,21 @@ impl Harness {
         std::mem::take(&mut self.system.state().opened_urls)
     }
 
+    pub fn updates<R>(&self, access: impl FnOnce(&mut FakeUpdates) -> R) -> R {
+        access(&mut self.system.state().updates)
+    }
+
+    /// Слежка сообщает, что в каталоге версий что-то сменилось.
+    pub fn versions_changed(&self) {
+        let state = self.system.state();
+        let versions = state.updates.setup.versions.as_ref();
+        for (dir, sender) in state.watches.values() {
+            if Some(dir) == versions {
+                sender.send(WatchEvent::Paths(Vec::new()));
+            }
+        }
+    }
+
     /// Доступ к поддельному git: командам, которые исполняли, и окнам, которые открыли.
     pub fn git<R>(&self, access: impl FnOnce(&mut crate::scenarios::vcs::Git) -> R) -> R {
         access(&mut self.system.state().git)

@@ -69,6 +69,7 @@ mod symbol_rename;
 mod tabs;
 mod texts;
 mod typing;
+mod updates;
 mod vcs;
 mod viewers;
 mod wide_blocks;

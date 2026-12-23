@@ -22,22 +22,39 @@
 | `git` | авторы строк, ветки, просмотр изменений |
 | `ffmpeg`, `ffprobe` | кадр и сведения видео |
 | `tar`, `xz`, `bzip2`, `zstd`, `7z`, `unrar` | архивы tar, xz, bzip2, zstd, 7z, rar |
-| `curl` | проверка подключений, установка PHPantom |
+| `curl` | проверка подключений, установка PHPantom, обновление редактора |
 | `claude` | чаты Claude |
 | `node`, `npm` | сервер JavaScript и TypeScript |
 
-Языковые серверы: PHP - `phpantom_lsp`, JavaScript и TypeScript - `typescript-language-server`, Rust - `rust-analyzer`. Грамматики подсветки ставит `tools/grammars.py`.
+Языковые серверы: PHP - `phpantom_lsp`, JavaScript и TypeScript - `typescript-language-server`, Rust - `rust-analyzer`. Грамматики подсветки лежат рядом с программой, а для сборки из исходников их ставит `tools/grammars.py`.
 
 ## Сборка и установка
 
-Нужны Rust, компилятор C и `python3` (для грамматик). Версия Rust закреплена в `rust-toolchain.toml`: `rustup` ставит её сам при первой сборке.
+Последний выпуск для Linux x86_64 (glibc 2.35 и новее, это Ubuntu 22.04 и новее), нужны `curl` и `tar`:
 
 ```
-cargo build --release -p pepe
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/monosniper/pepecode/main/install.sh | sh
 ```
 
-`install.sh` собирает редактор и грамматики подсветки (`tools/grammars.py`, в `~/.local/share/pepe/grammars`), ставит команду `pepe` в `~/.local/bin` и ярлык в меню приложений. Грамматики отдельно: `tools/grammars.py`.
+Каждая версия лежит целиком в `~/.local/share/pepe/versions/<номер>`, команда `~/.local/bin/pepe` - ссылка на неё. Вернуться на прежнюю версию, даже если новая не запускается:
+
+```
+ln -sfn ~/.local/share/pepe/versions/<номер>/pepe ~/.local/bin/pepe
+```
+
+Первая установка держится на HTTPS и контрольной сумме.
+
+### Из исходников
+
+Нужны Rust, компилятор C, `python3` 3.11 или новее (3.10 - с модулем `tomli`) и `brotli` (для грамматик, их собирают и тесты). Версия Rust закреплена в `rust-toolchain.toml`: `rustup` ставит её сам при первой сборке.
+
+```
+./install.sh --source
+```
+
+`install.sh --source` собирает редактор и грамматики подсветки (`tools/grammars.py`, в `~/.local/share/pepe/grammars`), ставит команду `pepe-dev` в `~/.local/bin` и ярлык в меню приложений; выпущенная версия, команда `pepe`, остаётся как была. Грамматики отдельно: `tools/grammars.py`.
+
+`pepe [путь]` открывает файл или папку, `pepe --version` печатает версию и коммит сборки, `pepe --help` - справку. Что изменилось в версиях - `CHANGELOG.md`.
 
 ## Устройство
 
@@ -82,6 +99,6 @@ python3 tools/texts.py .
 
 Сторонние части - под своими лицензиями:
 
-- правила подсветки `crates/lib/queries/*.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `crates/lib/queries/LICENSE`;
+- правила подсветки `languages/*/highlights.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `languages/LICENSE`;
 - шрифты JetBrains Mono и Onest в `crates/ui/assets/` - SIL Open Font License 1.1, тексты рядом со шрифтами;
 - логотипы языков в `crates/ui/assets/icons/` - CC0 1.0 и товарные знаки владельцев, подробно в `crates/ui/assets/icons/LICENSES.md`.

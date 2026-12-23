@@ -1,0 +1,11 @@
+name = "TOML"
+order = 14
+extensions = ["toml"]
+line_comment = "#"
+indent = 4
+
+[grammar]
+crate = "tree-sitter-toml-ng"
+version = "0.7.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

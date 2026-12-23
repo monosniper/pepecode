@@ -20,7 +20,7 @@ use std::{
 use rustix::{
     fs::{
         Access, OFlags, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr,
-        flistxattr_query, fsetxattr,
+        flistxattr_query, fsetxattr, statvfs,
     },
     io::Errno,
     process::{Pid, Signal, kill_process_group, test_kill_process},
@@ -89,6 +89,11 @@ pub fn own_group(command: &mut Command) -> &mut Command {
     command.process_group(0)
 }
 
+/// Запускает `command` на месте этого процесса. Возвращается, только если это не удалось.
+pub fn replace_process(command: &mut Command) -> io::Error {
+    command.exec()
+}
+
 /// Посылает KILL группе процессов `group`. Группа существует, пока в ней есть хоть один процесс.
 pub fn kill_group(group: u32) -> io::Result<()> {
     let group = process_id(group).ok_or(io::ErrorKind::InvalidInput)?;
@@ -103,6 +108,22 @@ fn process_id(id: u32) -> Option<Pid> {
 /// Жив ли процесс `id`. Чужой процесс, которому нельзя послать сигнал, тоже жив.
 pub fn is_process_alive(id: u32) -> bool {
     process_id(id).is_some_and(|id| test_kill_process(id) != Err(Errno::SRCH))
+}
+
+/// Программы всех процессов, о которых система разрешает узнать.
+pub fn running_programs() -> Vec<PathBuf> {
+    let processes = fs::read_dir("/proc").into_iter().flatten().flatten();
+
+    processes
+        .filter_map(|process| fs::read_link(process.path().join("exe")).ok())
+        .collect()
+}
+
+/// Сколько байт можно записать на диск, где лежит каталог `directory`.
+pub fn free_space(directory: &Path) -> io::Result<u64> {
+    let volume = statvfs(directory)?;
+
+    Ok(volume.f_bavail.saturating_mul(volume.f_frsize))
 }
 
 /// Можно ли запустить файл `path`.
@@ -346,6 +367,37 @@ mod tests {
         assert_eq!(config(), Some("/home/u/.config/pepe".into()));
         assert_eq!(cache(), Some("/c/pepe".into()));
         assert_eq!(data(), Some("/home/u/.local/share/pepe".into()));
+    }
+
+    /// Процесс теста заменяет себя сценарием оболочки: дальше этой строки он не идёт.
+    #[test]
+    fn process_is_replaced_in_place() {
+        const DIRECTORY: &str = "PEPE_TEST_REPLACE";
+        let name = "platform::linux::tests::process_is_replaced_in_place";
+        let Some(directory) = env::var_os(DIRECTORY) else {
+            let directory = TempDir::new("replace-process");
+            let child = Command::new(env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(DIRECTORY, &*directory)
+                .stdout(std::process::Stdio::null())
+                .spawn();
+            let mut child = child.unwrap();
+            assert!(child.wait().unwrap().success());
+            let id = fs::read_to_string(directory.join("id")).unwrap();
+            assert_eq!(id.trim(), child.id().to_string());
+            return;
+        };
+        let file = Path::new(&directory).join("id");
+        let mut missing = Command::new("/nonexistent/pepe");
+        assert_eq!(
+            replace_process(&mut missing).kind(),
+            io::ErrorKind::NotFound
+        );
+        let script = format!("echo $$ > '{}'", file.display());
+        panic!(
+            "{}",
+            replace_process(Command::new("sh").args(["-c", &script]))
+        );
     }
 
     #[test]

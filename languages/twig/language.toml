@@ -1,0 +1,7 @@
+name = "Twig"
+order = 26
+extensions = ["twig"]
+block_comment = ["{#", "#}"]
+indent = 4
+parser = "twig"
+grammar = "html"

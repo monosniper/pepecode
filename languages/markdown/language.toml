@@ -1,0 +1,6 @@
+name = "Markdown"
+order = 10
+extensions = ["md", "markdown"]
+block_comment = ["<!--", "-->"]
+indent = 4
+parser = "markdown"

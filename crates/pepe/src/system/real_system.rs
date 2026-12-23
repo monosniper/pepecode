@@ -20,6 +20,10 @@ use pepe_lib::{
     platform::{self, environment, requirements},
     search::files::project_files,
     session::rescue_files::{WindowCopies, remove_copy},
+    updates::{
+        Description, Installation, SignedDescription, Source, UpdateError, Version,
+        app_version::AppVersion, local_time::LocalTime,
+    },
     vcs::{
         branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
@@ -39,8 +43,8 @@ use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
     PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-    ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, WakeFn, WatchEvent,
-    WriteError,
+    ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, WakeFn,
+    WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -53,6 +57,11 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 /// Грамматики одни на весь процесс, как и библиотеки, из которых они загружены: иначе каждая
 /// система готовила бы их заново.
 static GRAMMAR_POOL: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
+
+/// Программа `name` из PATH и каталогов домашнего каталога, где их ставят.
+fn find_program(name: &str) -> Option<PathBuf> {
+    process::tool(name, &platform::home().unwrap_or_default())
+}
 
 pub struct RealSystem {
     state: Option<PathBuf>,
@@ -146,6 +155,10 @@ impl System for RealSystem {
                 .unwrap_or_else(PoisonError::into_inner);
         #[cfg(not(feature = "measure"))]
         Instant::now()
+    }
+
+    fn app_version(&self) -> AppVersion {
+        AppVersion::current()
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
@@ -311,9 +324,7 @@ impl System for RealSystem {
     }
 
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
-        let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
-        let find_program = |name: &str| process::tool(name, &home);
 
         environment::check_environment(
             claude,
@@ -431,6 +442,48 @@ impl System for RealSystem {
 
     fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String {
         pepe_lib::vcs::connections::connectors(root, gitlab)
+    }
+
+    fn local_time(&self) -> Option<LocalTime> {
+        LocalTime::now()
+    }
+
+    fn update_setup(&self) -> UpdateSetup {
+        UpdateSetup {
+            is_configured: Source::of_releases().is_configured(),
+            versions: Installation::of_running_program()
+                .map(|installation| installation.versions().to_owned()),
+        }
+    }
+
+    fn linked_version(&self) -> Option<Version> {
+        Installation::of_running_program()?.linked_version()
+    }
+
+    fn fetch_description(&self) -> Result<SignedDescription, UpdateError> {
+        Source::of_releases().fetch(&find_program)
+    }
+
+    fn open_description(&self, signed: &SignedDescription) -> Result<Description, UpdateError> {
+        Source::of_releases().open(signed)
+    }
+
+    fn download_update(
+        &self,
+        description: &Description,
+        report: &dyn Fn(usize),
+        is_needed: &dyn Fn() -> bool,
+    ) -> Result<PathBuf, UpdateError> {
+        let installation = Installation::of_running_program().ok_or(UpdateError::NotInstalled)?;
+        let report = |size: u64| report(size as usize);
+
+        installation.download(description, &find_program, &report, is_needed)
+    }
+
+    fn install_update(&self, version: &Version, archive: &Path) -> Result<(), UpdateError> {
+        Installation::of_running_program()
+            .ok_or(UpdateError::NotInstalled)?
+            .install(version, archive)
     }
 
     fn stop_subscription(&self, id: SubscriptionId) {

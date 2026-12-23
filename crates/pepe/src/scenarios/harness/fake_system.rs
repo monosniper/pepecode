@@ -17,6 +17,10 @@ use pepe_lib::{
     platform::environment,
     search::files::project_files,
     session::rescue_files::{WindowCopies, remove_copy},
+    updates::{
+        Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
+        local_time::LocalTime,
+    },
     viewers::{
         self,
         archive::{self, ArchiveContents, Format},
@@ -39,8 +43,8 @@ use crate::{
         self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
         ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, WatchEvent, WriteError,
-        store,
+        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, UpdateSetup,
+        WatchEvent, WriteError, store,
     },
 };
 
@@ -76,8 +80,31 @@ impl WriteFailure {
     }
 }
 
+/// Выпуски, какими их видит редактор: по умолчанию проверять нечем.
+#[derive(Default)]
+pub struct FakeUpdates {
+    pub setup: UpdateSetup,
+    pub linked: Option<Version>,
+    /// Описание последнего выпуска, JSON; пусто - связи нет.
+    pub latest: String,
+    /// Сколько раз описание качали.
+    pub fetch_count: usize,
+    /// О каком ходе сообщает загрузка до конца.
+    pub progress: Vec<usize>,
+    pub download_error: Option<UpdateError>,
+    pub install_error: Option<UpdateError>,
+    /// По каждой загрузке: нужна ли она была, когда началась.
+    pub downloads: Vec<bool>,
+    pub installs: Vec<String>,
+    /// Часы не читаются.
+    pub has_no_clock: bool,
+    /// На сколько секунд часы переведены назад.
+    pub clock_lag: u64,
+}
+
 #[derive(Default)]
 pub(super) struct FakeState {
+    pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
     pub(super) chats: BTreeMap<SubscriptionId, Chat>,
     /// Номер последней сессии чата.
@@ -183,6 +210,8 @@ pub struct FakeSystem {
     /// Каталог состояния: в нём лежат аварийные копии.
     pub(super) state_dir: PathBuf,
     pub(super) now: Mutex<Instant>,
+    /// Когда открыто окно: в это время на часах 14:02 21 декабря 2026 года.
+    pub(super) started: Instant,
     pub(super) copies: Mutex<WindowCopies>,
     pub(super) state: Mutex<FakeState>,
 }
@@ -269,6 +298,15 @@ impl Trash for FakeSystem {
 impl System for FakeSystem {
     fn now(&self) -> Instant {
         *store::lock(&self.now)
+    }
+
+    /// Версия не зависит от сборки: её рисуют записи.
+    fn app_version(&self) -> AppVersion {
+        AppVersion {
+            number: "1.0.0-beta.1".into(),
+            commit: Some("0123abc".into()),
+            released: Some((2026, 12, 21)),
+        }
     }
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::DiskEntry>> {
@@ -844,6 +882,79 @@ impl System for FakeSystem {
 
     fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
         system::saved_chats(home)
+    }
+
+    fn local_time(&self) -> Option<LocalTime> {
+        const STARTED: u64 = 1_797_861_720;
+        let state = self.state();
+        if state.updates.has_no_clock {
+            return None;
+        }
+        let elapsed = self.now().duration_since(self.started).as_secs();
+        let seconds = STARTED + elapsed - state.updates.clock_lag;
+        let (year, month, day) = pepe_lib::infra::util::date(seconds);
+
+        Some(LocalTime {
+            seconds,
+            date: (year as u16, month as u8, day as u8),
+            hour: (seconds / 3600 % 24) as u8,
+            minute: (seconds / 60 % 60) as u8,
+        })
+    }
+
+    fn update_setup(&self) -> UpdateSetup {
+        self.state().updates.setup.clone()
+    }
+
+    fn linked_version(&self) -> Option<Version> {
+        self.state().updates.linked.clone()
+    }
+
+    fn fetch_description(&self) -> Result<SignedDescription, UpdateError> {
+        let updates = &mut self.state().updates;
+        updates.fetch_count += 1;
+        match updates.latest.as_str() {
+            "" => Err(UpdateError::NoConnection("github.com".into())),
+            json => Ok(SignedDescription {
+                json: json.into(),
+                signature: b"signature".to_vec(),
+            }),
+        }
+    }
+
+    fn open_description(&self, signed: &SignedDescription) -> Result<Description, UpdateError> {
+        if signed.signature != b"signature" {
+            return Err(UpdateError::BadSignature);
+        }
+        Description::parse(&signed.json).ok_or(UpdateError::BadDescription)
+    }
+
+    fn download_update(
+        &self,
+        _: &Description,
+        report: &dyn Fn(usize),
+        is_needed: &dyn Fn() -> bool,
+    ) -> Result<PathBuf, UpdateError> {
+        let updates = &mut self.state().updates;
+        updates.downloads.push(is_needed());
+        updates.progress.iter().for_each(|&size| report(size));
+
+        updates
+            .download_error
+            .take()
+            .map_or(Ok("pepe.tar.gz".into()), Err)
+    }
+
+    fn install_update(&self, version: &Version, archive: &Path) -> Result<(), UpdateError> {
+        assert_eq!(archive, Path::new("pepe.tar.gz"));
+        let updates = &mut self.state().updates;
+        updates.installs.push(version.to_string());
+        if let Some(error) = updates.install_error.take() {
+            return Err(error);
+        }
+        updates.linked = Some(version.clone());
+
+        Ok(())
     }
 
     fn stop_subscription(&self, id: SubscriptionId) {

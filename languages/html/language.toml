@@ -1,0 +1,12 @@
+name = "HTML"
+order = 6
+extensions = ["html", "htm"]
+block_comment = ["<!--", "-->"]
+indent = 4
+nested = ["javascript", "css"]
+
+[grammar]
+crate = "tree-sitter-html"
+version = "0.23.2"
+source = "src"
+highlights = ["queries/highlights.scm"]

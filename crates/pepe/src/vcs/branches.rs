@@ -388,7 +388,7 @@ impl Vcs {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
         let root = self.has_project().then(|| self.root.clone());
-        let query = Query::with_progress(WorkQueue::Git, move |system, step| {
+        let query = Query::with_progress(WorkQueue::Git, move |system, step, _| {
             system.prepare_review(root.as_deref(), &target, step)
         });
         self.steps.insert((), super::CurrentStep(0), cx);

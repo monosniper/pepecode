@@ -223,6 +223,23 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::CheckSubject => "проверка",
         UiText::ModuleSubject => "модуль языка",
         UiText::NoEquals => "нет знака равенства",
+        UiText::CommandHelp => "\
+Использование: pepe [ПУТЬ]
+
+ПУТЬ - файл или папка проекта; без него открывается последний проект.
+
+  --version  напечатать версию
+  --help     напечатать эту справку",
+        UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",
+        UiText::CheckUpdates => "Проверять обновления",
+        UiText::UpdatesNotConfigured => "проверка обновлений не настроена",
+        UiText::NotInstalledVersion => "команда pepe ведёт не на установленную версию",
+        UiText::BadUpdateSignature => "подпись не сошлась",
+        UiText::BadUpdateDescription => "описание версии не разобрано",
+        UiText::NoCurl => "нужна программа curl",
+        UiText::NoDiskSpace => "нет места на диске",
+        UiText::UpdateIsBusy => "установка в другом окне ещё не кончилась",
+        UiText::UpdateCancelled => "загрузка отменена",
         UiText::SettingsTemplate => "\
 # Настройки PepeCode. Строка - `ключ = значение`, решётка начинает комментарий.
 # Настройки применяются при сохранении этого файла.
@@ -257,6 +274,9 @@ wrap = off
 # Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
 # изменённого: on или off.
 changed_folders = on
+
+# Проверять, не вышла ли новая версия, при запуске и раз в день: on или off. Сама она не ставится.
+check_updates = on
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,

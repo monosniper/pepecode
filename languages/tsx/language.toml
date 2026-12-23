@@ -1,0 +1,18 @@
+name = "TSX"
+order = 4
+extensions = ["tsx"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+module = "typescript"
+server_id = "typescriptreact"
+docblocks = true
+imports = ["import_statement"]
+interfaces = ["interface_declaration"]
+methods = ["method_definition", "method_signature"]
+
+[grammar]
+crate = "tree-sitter-typescript"
+version = "0.23.2"
+source = "tsx/src"
+highlights = ["queries/highlights.scm", "javascript:queries/highlights.scm"]

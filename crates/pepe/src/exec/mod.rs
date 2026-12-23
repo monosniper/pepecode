@@ -25,8 +25,8 @@ use std::{
 
 pub use ask::{QuestionId, Reply, Responder, Service};
 pub use component::{
-    Component, ComponentId, Cx, Deadline, Event, ExecEvent, Msg, Never, RedrawNeed, UserInputKind,
-    WindowOp,
+    AfterExit, Component, ComponentId, Cx, Deadline, Event, ExecEvent, Msg, Never, RedrawNeed,
+    UserInputKind, WindowOp,
 };
 pub use published::{
     AnyPublisher, CanBePublishedBy, Published, SinglePublisher, StoredView, TrackingReader, ViewId,
@@ -122,8 +122,9 @@ pub struct Exec {
     last_number: u64,
     /// Когда паниковали за `PANIC_WINDOW`.
     recent_panics: Vec<Instant>,
-    /// Редактор закрывается: ввода больше нет, а начатые работы доходят до конца.
-    exit_requested: bool,
+    /// Редактор закрывается: ввода больше нет, а начатые работы доходят до конца. Значение - что
+    /// сделать потом.
+    exit_requested: Option<AfterExit>,
     /// После нескольких паник подряд шаги больше не исполняются.
     crashed: bool,
     /// Версия опубликованного, по которой нарисован кадр; `None` - кадр надо рисовать заново.
@@ -157,6 +158,10 @@ impl Exec {
         published.put(&ViewId::Window(()), Some(ViewValue::Window(window)));
         published.put(&ViewId::Project(()), Some(ViewValue::Project(root)));
         published.put(
+            &ViewId::RunningVersion(()),
+            Some(ViewValue::RunningVersion(system.app_version())),
+        );
+        published.put(
             &ViewId::PointerTarget(()),
             Some(ViewValue::PointerTarget(PointerTargetView::default())),
         );
@@ -186,7 +191,7 @@ impl Exec {
             now,
             last_number: 0,
             recent_panics: Vec::new(),
-            exit_requested: false,
+            exit_requested: None,
             crashed: false,
             painted_version: None,
             was_animating: false,
@@ -454,7 +459,13 @@ impl Exec {
 
     /// Окно закрыто: просили выйти или было несколько паник подряд, и начатые записи кончились.
     pub fn should_close(&self) -> bool {
-        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
+        (self.exit_requested.is_some() || self.crashed) && !self.works.has_must_finish_work()
+    }
+
+    /// Запустить ли после закрытия окна установленную версию. После нескольких паник подряд редактор
+    /// не перезапускается.
+    pub fn should_restart(&self) -> bool {
+        self.exit_requested == Some(AfterExit::Restart) && !self.crashed
     }
 
     /// Выход - из-за нескольких паник подряд.
@@ -463,7 +474,7 @@ impl Exec {
     }
 
     fn takes_input(&self) -> bool {
-        !self.exit_requested && !self.crashed
+        self.exit_requested.is_none() && !self.crashed
     }
 }
 
@@ -669,7 +680,7 @@ impl Exec {
                     self.push(Step::Msg(msg));
                 }
             }
-            Step::Exit => self.exit_requested = true,
+            Step::Exit(after) => self.exit_requested = Some(after),
             Step::Project(root) => {
                 self.publish([], vec![(ViewId::Project(()), ViewValue::Project(root))]);
             }

@@ -14,6 +14,9 @@
 //! - приоритет процесса понижает `nice` (`low_priority`);
 //! - группу процессов создаёт `process_group` и убивает сигнал KILL (`own_group`, `kill_group`);
 //!   жив ли процесс, отвечает сигнал 0 (`is_process_alive`);
+//! - процесс заменяет себя другой программой через `exec` (`replace_process`);
+//! - программы процессов читаются из `/proc/*/exe` (`running_programs`), свободное место на диске -
+//!   `statvfs` (`free_space`);
 //! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
 //!   `state`, `cache`, `data_home`, `data`);
 //! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
@@ -52,9 +55,9 @@ use std::path::PathBuf;
 pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
-    ensure_private_dir, has_other_names, home, is_executable, is_process_alive, is_read_only,
-    kill_group, low_priority, non_blocking, open_in_place, os_str, os_string, own_group,
-    owner_only, sha256, state, symlink, uuid,
+    ensure_private_dir, free_space, has_other_names, home, is_executable, is_process_alive,
+    is_read_only, kill_group, low_priority, non_blocking, open_in_place, os_str, os_string,
+    own_group, owner_only, replace_process, running_programs, sha256, state, symlink, uuid,
 };
 #[cfg(feature = "tests")]
 pub use system::{

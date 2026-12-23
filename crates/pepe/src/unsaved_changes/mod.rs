@@ -11,8 +11,8 @@ use crate::session::msg::SessionMsg;
 use crate::{
     disk::{msg::DiskEvent, view::PendingWrite},
     exec::{
-        Component, ComponentId, ComputeView, Cx, Event, ExecEvent, QuestionId, Reply, Responder,
-        Service, TrackedMap, TrackingReader, ViewId, ViewTypeId, views_from_state,
+        AfterExit, Component, ComponentId, ComputeView, Cx, Event, ExecEvent, QuestionId, Reply,
+        Responder, Service, TrackedMap, TrackingReader, ViewId, ViewTypeId, views_from_state,
         work::RequestSlot,
     },
     popup::{
@@ -27,9 +27,9 @@ use view::ExitPending;
 /// Чего ждёт закрытие окна.
 enum ExitWait {
     /// Конца идущей записи; после неё закрытие начинается заново.
-    WritesEnd,
+    WritesEnd(AfterExit),
     /// Записи файлов, о которых ответили "Сохранить".
-    Confirmed(FileRevisions),
+    Confirmed(AfterExit, FileRevisions),
 }
 
 /// Файлы и ревизия каждого, о которой спрашивали или ответили: по ней находится переименованный
@@ -157,19 +157,22 @@ fn update_paths(files: FileRevisions, cx: &Cx<UnsavedChanges>) -> FileRevisions 
 }
 
 impl UnsavedChanges {
-    /// Закрывает окно. Если идёт запись, ждёт её конца; если есть правки, спрашивает о них.
-    fn quit(&mut self, cx: &mut Cx<Self>) {
+    /// Закрывает окно, а затем делает `after`. Если идёт запись, ждёт её конца; если есть правки,
+    /// спрашивает о них. `after` едет в самих сообщениях: с отменённым закрытием пропадает и оно.
+    fn quit(&mut self, after: AfterExit, cx: &mut Cx<Self>) {
         if cx.ids::<PendingWrite>().next().is_some() {
-            self.exit_wait.insert((), ExitWait::WritesEnd, cx);
+            self.exit_wait.insert((), ExitWait::WritesEnd(after), cx);
             return;
         }
         let unsaved_paths = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
         let unsaved_paths: Vec<PathBuf> = unsaved_paths.cloned().collect();
         if unsaved_paths.is_empty() {
-            return cx.send(SessionMsg::Exit);
+            return cx.send(SessionMsg::Exit(after));
         }
         let request = self.prepare_question(true, unsaved_paths, cx);
-        cx.ask::<Popup>(request, UNSAVED_QUESTION, UnsavedChangesMsg::QuitAnswered);
+        cx.ask::<Popup>(request, UNSAVED_QUESTION, move |reply| {
+            UnsavedChangesMsg::QuitAnswered(after, reply)
+        });
     }
 
     /// Закрывает тексты с правками. Если нынешнее состояние уже пишется, вкладка закроется после
@@ -261,12 +264,15 @@ impl UnsavedChanges {
     /// тех пор правили, остаётся. Вопрос отменяется, если всё, о чём он спрашивает, уже записано
     /// или закрыто; файл, перечитанный с диска, вопроса не отменяет.
     fn complete_pending(&mut self, cx: &mut Cx<Self>) {
-        let is_confirmed = matches!(self.exit_wait.get(&()), Some(ExitWait::Confirmed(_)));
-        if is_confirmed && let Some(ExitWait::Confirmed(files)) = self.exit_wait.get_mut(&(), cx) {
+        let is_confirmed = matches!(self.exit_wait.get(&()), Some(ExitWait::Confirmed(..)));
+        if is_confirmed
+            && let Some(ExitWait::Confirmed(after, files)) = self.exit_wait.get_mut(&(), cx)
+        {
+            let after = *after;
             *files = update_paths(std::mem::take(files), cx);
             if files.keys().all(|path| is_written(path, cx)) {
                 self.exit_wait.remove(&(), cx);
-                cx.send(SessionMsg::Exit);
+                cx.send(SessionMsg::Exit(after));
             }
         }
         if let Some(ProjectSwitch {
@@ -320,9 +326,9 @@ impl Component for UnsavedChanges {
     /// и паника в окошке значат отказ.
     fn handle(&mut self, msg: UnsavedChangesMsg, cx: &mut Cx<Self>) {
         match msg {
-            UnsavedChangesMsg::Quit => self.quit(cx),
+            UnsavedChangesMsg::Quit(after) => self.quit(after, cx),
             UnsavedChangesMsg::Close(paths) => self.close(paths, cx),
-            UnsavedChangesMsg::QuitAnswered(answer) => {
+            UnsavedChangesMsg::QuitAnswered(after, answer) => {
                 let Some(question) = self.unsaved_question.take() else {
                     return;
                 };
@@ -333,7 +339,7 @@ impl Component for UnsavedChanges {
                     }) => {
                         let (paths, _) = question.split_by_checks(&checks);
                         let exit_wait =
-                            ExitWait::Confirmed(Self::file_revisions(paths.clone(), cx));
+                            ExitWait::Confirmed(after, Self::file_revisions(paths.clone(), cx));
                         self.exit_wait.insert((), exit_wait, cx);
                         cx.send(TextsMsg::SaveAnswered(paths));
                         self.complete_pending(cx);
@@ -341,7 +347,7 @@ impl Component for UnsavedChanges {
                     Reply::Answered(PopupAnswer::Button {
                         option: DISCARD_BUTTON,
                         ..
-                    }) => cx.send(SessionMsg::Exit),
+                    }) => cx.send(SessionMsg::Exit(after)),
                     _ => {}
                 }
             }
@@ -424,11 +430,11 @@ impl Component for UnsavedChanges {
                 self.cancel_waiting_switch(cx);
             }
             Event::Disk(DiskEvent::Written { failure: None, .. }) => {
-                if let Some(ExitWait::WritesEnd) = self.exit_wait.get(&())
+                if let Some(&ExitWait::WritesEnd(after)) = self.exit_wait.get(&())
                     && cx.ids::<PendingWrite>().next().is_none()
                 {
                     self.exit_wait.remove(&(), cx);
-                    self.quit(cx);
+                    self.quit(after, cx);
                 }
             }
             _ => {}

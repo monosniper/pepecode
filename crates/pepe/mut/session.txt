@@ -127,8 +127,8 @@
 
 # session.23.24 UnsavedChanges закрывает окно сам, сеанс не пишется
 @ unsaved_changes/mod.rs
--            return cx.send(SessionMsg::Exit);
-+            return cx.exit();
+-            return cx.send(SessionMsg::Exit(after));
++            return cx.exit(after);
 
 # session.23.25 неответ об аварийной копии её выбрасывает
 @ session/storage.rs

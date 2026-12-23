@@ -1,0 +1,26 @@
+name = "Rust"
+order = 5
+extensions = ["rs"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+imports = ["use_declaration"]
+interfaces = ["trait_item"]
+methods = ["function_signature_item", "function_item"]
+
+[grammar]
+crate = "tree-sitter-rust"
+version = "0.24.2"
+source = "src"
+highlights = ["queries/highlights.scm"]
+
+[server]
+name = "rust-analyzer"
+command = "rust-analyzer"
+install = "rustup rust-analyzer"
+
+# В чужом коде нельзя запускать сценарии сборки и процедурные макросы.
+[server.review]
+cargo.buildScripts.enable = false
+procMacro.enable = false
+checkOnSave = false

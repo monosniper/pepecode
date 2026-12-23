@@ -41,6 +41,10 @@ pub use pepe_lib::platform::{
     requirements::{InstallResult, Installable},
 };
 pub use pepe_lib::session::rescue_files::{RescuedFile, RescuedFiles};
+use pepe_lib::updates::{
+    Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
+    local_time::LocalTime,
+};
 pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
@@ -64,7 +68,7 @@ pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
 pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
-pub use launch::{Launch, dirs};
+pub use launch::{Launch, dirs, flag_answer};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
 pub(crate) use project::{has_matches, replace_in_file, search_project};
@@ -75,7 +79,7 @@ pub use server_messages::{
 };
 #[cfg(test)]
 pub(crate) use window::title;
-pub use window::{ApplyFn, StartupTask, run};
+pub use window::{ApplyFn, RestartArgumentsFn, StartupTask, run};
 
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
@@ -101,6 +105,15 @@ pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 pub struct FileColors {
     pub stamp: Option<FileStamp>,
     pub colors: Option<Arc<FileHighlight>>,
+}
+
+/// Откуда запущен редактор.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UpdateSetup {
+    /// Есть ли в сборке ключ, которым проверяются выпуски.
+    pub is_configured: bool,
+    /// Каталог установленных версий; `None` - программа собрана из исходников.
+    pub versions: Option<PathBuf>,
 }
 
 /// О чём сообщила слежка за каталогами.
@@ -135,6 +148,8 @@ pub enum ChatEvent {
 /// Операционная система. В ней же и корзина (`Trash`).
 pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
+    /// Версия запущенного редактора.
+    fn app_version(&self) -> AppVersion;
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>>;
 
@@ -289,6 +304,27 @@ pub trait System: Trash + Send + Sync {
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
     /// Проверяет подключения проекта `root`: git, GitHub, GitLab на узле `gitlab`, ключи SSH.
     fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String;
+
+    /// Который час; `None` - узнать не удалось.
+    fn local_time(&self) -> Option<LocalTime>;
+    /// Откуда запущен редактор и есть ли чем проверить выпуски.
+    fn update_setup(&self) -> UpdateSetup;
+    /// Версия, на которую ведёт команда `pepe`; `None` - не на установленную.
+    fn linked_version(&self) -> Option<Version>;
+    /// Скачивает описание последнего выпуска.
+    fn fetch_description(&self) -> Result<SignedDescription, UpdateError>;
+    /// Проверяет подпись описания и разбирает его.
+    fn open_description(&self, signed: &SignedDescription) -> Result<Description, UpdateError>;
+    /// Скачивает архив версии и сверяет его сумму. Число скачанных байт отдаёт в `report`, а когда
+    /// `is_needed` ответит, что архив не нужен, бросает загрузку. Возвращает путь архива.
+    fn download_update(
+        &self,
+        description: &Description,
+        report: &dyn Fn(usize),
+        is_needed: &dyn Fn() -> bool,
+    ) -> Result<PathBuf, UpdateError>;
+    /// Ставит версию `version` из скачанного архива и переводит на неё команду `pepe`.
+    fn install_update(&self, version: &Version, archive: &Path) -> Result<(), UpdateError>;
 
     /// Подписка закрыта: останавливает её слежку или процесс.
     fn stop_subscription(&self, id: SubscriptionId);

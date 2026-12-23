@@ -1,0 +1,12 @@
+name = "Go"
+order = 17
+extensions = ["go"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-go"
+version = "0.25.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

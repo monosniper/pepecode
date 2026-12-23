@@ -119,6 +119,9 @@ pub enum Command {
     NewLine,
     /// Вставляет вместо выделения шаг отступа файла.
     Indent,
+    /// Сдвигает строки курсоров и выделений влево на шаг отступа файла; строка с меньшим отступом
+    /// теряет его целиком. Курсоры и выделения едут со своими строками.
+    Unindent,
     /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
     Delete(Motion),
     /// Вставляет ниже копию строки курсора или строк выделения; курсор и выделение переходят на
@@ -173,6 +176,7 @@ impl Command {
                 | Command::ReplaceElsewhere(_)
                 | Command::NewLine
                 | Command::Indent
+                | Command::Unindent
                 | Command::Delete(_)
                 | Command::Duplicate
                 | Command::ToggleComment(_)
@@ -534,6 +538,7 @@ impl Editor {
             Command::Indent => self.for_each_caret(|editor, _| {
                 editor.edit(editor.selected(), editor.indentation.unit(), false)
             }),
+            Command::Unindent => self.unindent(),
             Command::Duplicate => self.for_each_caret(|editor, _| editor.duplicate()),
             Command::MoveLines { down } => self.move_lines(down),
             Command::ToggleComment(marks) => self.toggle_comment(marks),

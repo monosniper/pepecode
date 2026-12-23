@@ -1,0 +1,12 @@
+name = "CSS"
+order = 8
+extensions = ["css"]
+block_comment = ["/*", "*/"]
+indent = 4
+imports = ["import_statement"]
+
+[grammar]
+crate = "tree-sitter-css"
+version = "0.25.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

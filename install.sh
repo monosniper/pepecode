@@ -1,14 +1,134 @@
 #!/bin/sh
-# Собирает редактор и грамматики подсветки и ставит их текущему пользователю: команду `pepe`,
-# грамматики (~/.local/share/pepe/grammars) и ярлык в меню приложений.
-set -e
-cd "$(dirname "$0")"
-nice -n 15 cargo build --release -j 3 -p pepe
-tools/grammars.py
-mkdir -p ~/.local/bin ~/.local/share/applications
-ln -sf "$PWD/target/release/pepe" ~/.local/bin/pepe
-# Меню приложений запускает ярлык без пользовательского PATH, поэтому путь к команде полный.
-sed "s|^Exec=pepe|Exec=\"$HOME/.local/bin/pepe\"|" assets/pepe.desktop > ~/.local/share/applications/pepe.desktop
-# Без этого ярлык может не появиться в "Открыть с помощью". Ошибка не важна: такой программы может
-# не быть в системе.
-update-desktop-database ~/.local/share/applications 2>/dev/null || true
+# Ставит PepeCode текущему пользователю:
+#   install.sh                   последний выпуск: команда `pepe`, ярлык в меню приложений
+#   install.sh --archive <файл>  то же из скачанного архива выпуска
+#   install.sh --source          сборка из этих исходников: команда `pepe-dev`; `pepe` не трогает
+#
+# Версия лежит целиком в ~/.local/share/pepe/versions/<номер>, а ~/.local/bin/pepe - ссылка на неё.
+#
+# Переменные окружения:
+#   PEPE_UPDATE_URL - адрес описания версии вместо адреса последнего выпуска
+set -eu
+
+fail() {
+    echo "PepeCode не установлен: $1" >&2
+    exit 1
+}
+
+bin=$HOME/.local/bin
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+latest=${PEPE_UPDATE_URL:-https://github.com/monosniper/pepecode/releases/latest/download/latest.json}
+
+# Ставит ярлык $1 команды $2 со значком $2 из каталога $3 и значки этого каталога.
+desktop() {
+    mkdir -p "$data/applications"
+    for size in 256 512; do
+        icons=$data/icons/hicolor/${size}x$size/apps
+        mkdir -p "$icons"
+        cp "$3/icons/pepe-$size.png" "$icons/$2.png"
+    done
+    # Меню приложений запускает ярлык без пользовательского PATH, поэтому путь к команде полный.
+    sed -e "s|^Exec=pepe|Exec=\"$bin/$2\"|" -e "s|^Icon=pepe|Icon=$2|" "$1" \
+        > "$data/applications/$2.desktop"
+    # Без этого ярлык может не появиться в "Открыть с помощью". Ошибка не важна: такой программы
+    # может не быть в системе.
+    update-desktop-database "$data/applications" 2> /dev/null || true
+}
+
+# Делает $2 ссылкой на $1. Ссылка заменяется, а не перезаписывается: команда есть всегда.
+link() {
+    [ ! -e "$2" ] || [ -L "$2" ] || fail "$2 - не ссылка, а чужой файл"
+    ln -s "$1" "$2.$$"
+    mv -fT "$2.$$" "$2"
+}
+
+report() {
+    echo "$1"
+    case :$PATH: in
+        *:"$bin":*) ;;
+        *) echo "Каталога $bin нет в PATH: команда по имени найдётся после нового входа в систему." ;;
+    esac
+}
+
+from_source() {
+    cd "$(dirname "$(readlink -f "$0")")"
+    PEPE_COMMIT=$(git describe --always --dirty --exclude '*' 2> /dev/null || true)
+    export PEPE_COMMIT
+    nice -n 15 cargo build --release -j 3 -p pepe
+    tools/grammars.py
+    mkdir -p "$bin"
+    link "$PWD/target/release/pepe" "$bin/pepe-dev"
+    ready=$(mktemp)
+    # Файлы открывает `pepe`: в "Открыть с помощью" сборки из исходников нет.
+    sed -e '/^MimeType=/d' -e 's/^Name=.*/Name=PepeCode dev/' assets/pepe.desktop > "$ready"
+    desktop "$ready" pepe-dev assets
+    rm -f "$ready"
+    report "Собрана и установлена команда pepe-dev"
+}
+
+from_archive() {
+    archive=$1
+    for program in tar gzip; do
+        command -v $program > /dev/null || fail "нужна программа $program"
+    done
+    versions=$data/pepe/versions
+    mkdir -p "$versions" "$bin"
+    work=$(mktemp -d "$versions/.install.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    if [ -z "$archive" ]; then
+        for program in curl sha256sum; do
+            command -v $program > /dev/null || fail "нужна программа $program"
+        done
+        curl -fsSL -o "$work/latest.json" "$latest" ||
+            fail "описание последнего выпуска не скачано: нет связи или выпусков ещё нет"
+        # Каждое поле описания - на своей строке.
+        field() { sed -n "s/^ \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\$/\1/p" "$work/latest.json" | head -n 1; }
+        address=$(field url)
+        [ "$address" ] || fail "описание последнего выпуска не разобрано"
+        archive=$work/pepe.tar.gz
+        echo "Загрузка версии $(field version)"
+        curl -fSL --progress-bar --speed-limit 1000 --speed-time 60 -o "$archive" "$address" ||
+            fail "архив не скачан"
+        echo "$(field sha256)  $archive" | sha256sum -c --status || fail "контрольная сумма не сошлась"
+    fi
+    mkdir "$work/new"
+    tar -xzf "$archive" -C "$work/new" --strip-components=1 || fail "архив не распакован"
+    # Пробный запуск: система может оказаться старее той, для которой версия собрана.
+    printed=$("$work/new/pepe" --version) || fail "программа не запустилась на этой системе"
+    version=$(echo "$printed" | cut -d ' ' -f 2)
+    case $version in
+        '' | *[!0-9A-Za-z.-]* | .*) fail "программа не назвала свой номер" ;;
+    esac
+    # Сброс на диск до переименования: иначе после пропажи питания команда вела бы на пустой файл.
+    sync
+    target=$versions/$version
+    if [ -e "$target" ] && [ "$("$target/pepe" --version 2> /dev/null)" != "$printed" ]; then
+        rm -rf "$target"
+    fi
+    [ -e "$target" ] || mv -T "$work/new" "$target"
+    sync
+    link "$target/pepe" "$bin/pepe"
+    desktop "$target/pepe.desktop" pepe "$target"
+    report "Установлена версия $version, команда pepe"
+}
+
+usage() {
+    echo "запуск: install.sh [--source | --archive <файл>]" >&2
+    exit 2
+}
+
+case ${1-} in
+    --source)
+        [ $# = 1 ] || usage
+        from_source
+        exit
+        ;;
+    --archive) [ $# = 2 ] || usage ;;
+    '') ;;
+    *) usage ;;
+esac
+system=$(uname -s) machine=$(uname -m)
+if [ "$system" != Linux ] || [ "$machine" != x86_64 ]; then
+    fail "выпуски собираются только для Linux x86_64, а это $system $machine"
+fi
+from_archive "${2-}"

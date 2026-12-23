@@ -244,7 +244,7 @@ mod tests {
             interface I { a: string; b(): void }\ntype T = string;\nenum E { A }\n\
             const f = () => 1, n = 2;\nfunction* g() {}\n";
         assert_eq!(
-            outline("a.ts", Language::TypeScript, script),
+            outline("a.ts", Language::Typescript, script),
             [
                 "Namespace N",
                 "Class A",
@@ -262,7 +262,7 @@ mod tests {
         );
         let javascript = "class A { x = 1; run() {} }\n";
         assert_eq!(
-            outline("a.js", Language::JavaScript, javascript),
+            outline("a.js", Language::Javascript, javascript),
             ["Class A", " Field x", " Method run"]
         );
         let python = "class A:\n    def run(self):\n        pass\ndef free():\n    pass\n";
