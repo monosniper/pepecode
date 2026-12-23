@@ -314,7 +314,7 @@ impl Panes {
         has_room
     }
 
-    /// Переносит вкладку между панелями. `try_move` возвращает `false`, если переносить некуда; тогда
+    /// Переносит вкладки между панелями. `try_move` возвращает `false`, если переносить некуда; тогда
     /// `false` возвращает и `move_tab`. Если для этого нужна новая панель, а места ей не хватит,
     /// вкладка остаётся, и об этом сказано в строке статуса.
     fn move_tab(
@@ -485,11 +485,7 @@ impl Component for Panes {
                 let state = self.state.get_mut(&(), cx);
                 self.saved_tabs = state.map(|state| state.number_saved_panes(order));
             }
-            PanesMsg::Close(action) => {
-                if let Some(path) = self.shown() {
-                    self.close(&path, action, cx);
-                }
-            }
+            PanesMsg::Close(action) => self.close_from_shown(action, cx),
             PanesMsg::SaveShown => {
                 if let Some(path) = self.shown() {
                     cx.send(TextsMsg::Save {
@@ -522,6 +518,7 @@ impl Component for Panes {
                     self.split(&path, side, cx);
                 }
             }
+            PanesMsg::Merge => self.merge(cx),
             PanesMsg::DragDivider { after, at } => {
                 self.share_out(after, |divider| divider.share_at((at.x, at.y)), cx)
             }
@@ -634,7 +631,14 @@ impl Component for Panes {
                 }
                 let mut tabs = self.visible_tabs(*pane, &tab_bar, now).into_iter().rev();
                 let Some((index, path, rect)) = tabs.find(|(.., rect)| rect.contains(point)) else {
-                    return Some(HitInfo::default());
+                    // Без вкладок открывать меню не о чем.
+                    let has_tabs = self.tab(*pane, 0).is_some();
+
+                    return Some(HitInfo {
+                        menu_action: has_tabs.then_some(Action::Menu),
+                        spot: HitSpot::TabBar(*pane),
+                        ..HitInfo::default()
+                    });
                 };
                 let is_cross = tab_cross(rect, views.style().scale.ui).contains(point);
                 let tab_rect = Rect::new(

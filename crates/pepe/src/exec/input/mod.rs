@@ -82,6 +82,8 @@ pub enum HitSpot {
         index: usize,
         cross: bool,
     },
+    /// Полоса вкладок панели мимо вкладок.
+    TabBar(PaneId),
     /// Стрелка у края полосы вкладок узкой панели.
     TabArrow {
         pane: PaneId,

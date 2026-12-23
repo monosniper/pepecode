@@ -63,14 +63,15 @@ impl Panes {
     }
 
     /// Файл вкладки с номером `index` в панели `pane`.
-    fn tab(&self, pane: PaneId, index: usize) -> Option<PathBuf> {
+    pub(super) fn tab(&self, pane: PaneId, index: usize) -> Option<PathBuf> {
         let pane = self.state.get(&())?.pane(pane)?;
 
         pane.tabs.get(index).cloned()
     }
 
     /// Нажатие в полосе вкладок отдаёт фокус её панели. Левая кнопка показывает вкладку, которую
-    /// потом можно перетащить, а на крестике закрывает её. Правая открывает меню.
+    /// потом можно перетащить, а на крестике закрывает её. Правая открывает меню вкладки, а мимо
+    /// вкладок - меню показанной.
     pub(super) fn press(
         &mut self,
         pane: PaneId,
@@ -92,6 +93,12 @@ impl Panes {
         } = spot
         else {
             self.switch_tab(cx, |state| state.select(pane));
+            if spot == HitSpot::TabBar(pane)
+                && button == Button::Right
+                && let Some(path) = self.shown()
+            {
+                self.menu(&path, (at, spot), cx);
+            }
             return cx.focus(EDITOR);
         };
         let Some(path) = self.tab(pane, index) else {

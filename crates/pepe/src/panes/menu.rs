@@ -1,11 +1,11 @@
-//! Меню вкладки и закрытие вкладок по его пунктам.
+//! Меню вкладки, закрытие вкладок и объединение панелей по его пунктам.
 
 use std::path::{Path, PathBuf};
 
 use pepe_lib::editor::tabs::{PathForm, TabAction, TabsToClose};
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, UiText, t};
 
-use super::{Panes, msg::PanesMsg};
+use super::{Panes, msg::PanesMsg, state::PanesState};
 use crate::{
     exec::{
         Cx,
@@ -25,12 +25,33 @@ use crate::{
 const MENU: RequestSlot = RequestSlot::new("tab menu");
 
 impl Panes {
-    /// Закрывает вкладки, которые выбирает пункт `action` в меню вкладки `path`.
+    /// Закрывает вкладки, которые выбирает пункт `action` в меню вкладки `path`. Если таких нет,
+    /// говорит об этом в строке статуса.
     pub(super) fn close(&self, path: &PathBuf, action: TabsToClose, cx: &mut Cx<Self>) {
         let paths =
             (self.state.get(&())).map_or_else(Vec::new, |it| it.tabs_to_close(path, action));
         if !paths.is_empty() {
             cx.send(TextsMsg::Close { paths });
+        } else if let Some(reason) = close_refusal(action) {
+            cx.send(StatusMsg::Fail(t(reason).into()));
+        }
+    }
+
+    /// Закрывает вкладки, считая от показанной в активной панели. Без вкладок пункт, который
+    /// закрывает не одну её, говорит об этом в строке статуса.
+    pub(super) fn close_from_shown(&self, action: TabsToClose, cx: &mut Cx<Self>) {
+        match self.shown() {
+            Some(path) => self.close(&path, action, cx),
+            None if action == TabsToClose::This => {}
+            None => cx.send(StatusMsg::Fail(t(UiText::NoTabsToClose).into())),
+        }
+    }
+
+    /// Собирает вкладки всех панелей в активной. Если панель одна, говорит об этом в строке
+    /// статуса.
+    pub(super) fn merge(&mut self, cx: &mut Cx<Self>) {
+        if !self.move_tab(cx, PanesState::try_merge) {
+            cx.send(StatusMsg::Fail(t(UiText::NothingToMerge).into()));
         }
     }
 
@@ -58,10 +79,8 @@ impl Panes {
         ) else {
             return;
         };
-        let Some((pane, _)) = state.find(path) else {
-            return;
-        };
-        let actions = TabAction::menu(state.can_split(pane), &state.neighbour_sides(pane));
+        let actions = TabAction::all().filter(|action| state.is_in_menu(path, *action));
+        let actions: Vec<TabAction> = actions.collect();
         let item = |action: &TabAction| {
             let (text, key) = action.label();
 
@@ -104,12 +123,19 @@ impl Panes {
             TabAction::Move(side) => {
                 self.move_tab(cx, |state| state.try_move(&path, side));
             }
+            TabAction::Merge => self.merge(cx),
             TabAction::Path(form) => Self::copy_path(&path, form, cx),
-            TabAction::Close | TabAction::Others | TabAction::Right | TabAction::All => {
-                if let Some(action) = action.close() {
-                    self.close(&path, action, cx);
-                }
-            }
+            TabAction::Close(action) => self.close(&path, action, cx),
         }
+    }
+}
+
+/// Почему закрывать нечего, хотя вкладки есть; `None` - закрыть можно всегда.
+fn close_refusal(action: TabsToClose) -> Option<UiText> {
+    match action {
+        TabsToClose::Others => Some(UiText::NoOtherTabs),
+        TabsToClose::Right => Some(UiText::NoTabsToTheRight),
+        TabsToClose::Pane => Some(UiText::NoPaneToClose),
+        TabsToClose::This | TabsToClose::All | TabsToClose::AllPanes => None,
     }
 }

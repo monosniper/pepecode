@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use pepe_lib::editor::{
     split_tree::{PaneId, Side, SplitTree},
-    tabs::TabsToClose,
+    tabs::{TabAction, TabsToClose},
 };
 
 use super::{msg::TabOrder, view::PaneTabs};
@@ -80,6 +80,28 @@ impl PanesState {
     /// Можно ли вынести вкладку панели `id` в новую панель: в ней есть другие.
     pub(super) fn can_split(&self, id: PaneId) -> bool {
         self.pane(id).is_some_and(|pane| pane.tabs.len() > 1)
+    }
+
+    /// Есть ли панели кроме активной: можно объединить их или закрыть одну.
+    pub(super) fn has_other_panes(&self) -> bool {
+        self.panes.len() > 1
+    }
+
+    /// Нужен ли пункт `action` в меню вкладки `path`: он что-то изменит, и другой пункт не закроет
+    /// того же. "Закрыть панель" стоит рядом с "Закрыть все", если вкладок в панели несколько.
+    pub(super) fn is_in_menu(&self, path: &PathBuf, action: TabAction) -> bool {
+        let Some((id, _)) = self.find(path) else {
+            return false;
+        };
+        match action {
+            TabAction::Close(TabsToClose::This) | TabAction::Path(_) => true,
+            TabAction::Close(TabsToClose::AllPanes) | TabAction::Merge => self.has_other_panes(),
+            TabAction::Close(action) => {
+                (self.tabs_to_close(path, action).iter()).any(|closed| closed != path)
+            }
+            TabAction::Split(_) => self.can_split(id),
+            TabAction::Move(side) => self.neighbour_sides(id).contains(&side),
+        }
     }
 
     /// Стороны, с которых у панели есть соседняя.
@@ -272,6 +294,23 @@ impl PanesState {
         true
     }
 
+    /// Собирает вкладки всех панелей в активной; порядок - как у панелей на экране. Возвращает
+    /// `false`, если панель одна.
+    pub(super) fn try_merge(&mut self) -> bool {
+        if !self.has_other_panes() {
+            return false;
+        }
+        let panes = self.panes.iter_mut();
+        let tabs = panes.flat_map(|pane| std::mem::take(&mut pane.tabs));
+        let tabs: Vec<PathBuf> = tabs.collect();
+        if let Some(pane) = self.pane_mut(self.active) {
+            pane.tabs = tabs;
+        }
+        self.collapse_empty();
+
+        true
+    }
+
     /// Показывает вкладку и делает её панель активной.
     pub(super) fn show(&mut self, path: &PathBuf) {
         if let Some((id, _)) = self.find(path)
@@ -297,23 +336,27 @@ impl PanesState {
             .cloned()
     }
 
-    /// Вкладки, которые закрывает пункт `action` в меню вкладки `path`. Показанная закрывается
-    /// последней.
+    /// Вкладки, которые закрывает пункт `action` в меню вкладки `path`. Показанные закрываются
+    /// последними.
     pub(super) fn tabs_to_close(&self, path: &PathBuf, action: TabsToClose) -> Vec<PathBuf> {
         let Some((id, index)) = self.find(path) else {
             return Vec::new();
         };
-        let Some(pane) = self.pane(id) else {
+        if action == TabsToClose::Pane && !self.has_other_panes() {
             return Vec::new();
-        };
-        let closed_tabs = pane.tabs.iter().enumerate();
-        let closed_tabs = closed_tabs.filter(|(other, _)| action.closes(index, *other));
-        let (shown_tab, mut closing_order): (Vec<_>, Vec<_>) = closed_tabs
-            .map(|(_, path)| path.clone())
-            .partition(|path| Some(path) == pane.shown.as_ref());
-        closing_order.extend(shown_tab);
+        }
+        let is_affected = |pane: &&PaneTabs| pane.id == id || action == TabsToClose::AllPanes;
+        let closed_tabs = self.panes.iter().filter(is_affected).flat_map(|pane| {
+            let tabs = pane.tabs.iter().enumerate();
+            let tabs = tabs.filter(|(other, _)| action.closes(index, *other));
 
-        closing_order
+            tabs.map(|(_, path)| (path.clone(), Some(path) == pane.shown.as_ref()))
+        });
+        let (shown_tabs, other_tabs): (Vec<_>, Vec<_>) =
+            closed_tabs.partition(|(_, is_shown)| *is_shown);
+        let closing_order = other_tabs.into_iter().chain(shown_tabs);
+
+        closing_order.map(|(path, _)| path).collect()
     }
 
     /// Даёт панелям прошлого сеанса номера: первая - это нынешняя первая, остальные новые.
@@ -617,6 +660,27 @@ mod tests {
         assert_eq!(closed_by(TabsToClose::Others), "ac");
         assert_eq!(closed_by(TabsToClose::Right), "c");
         assert_eq!(closed_by(TabsToClose::All), "acb");
+        assert_eq!(closed_by(TabsToClose::Pane), "acb");
+        assert_eq!(closed_by(TabsToClose::AllPanes), "acbd");
+        let single_pane = opened(&[("a", false), ("b", false)]);
+        assert!(
+            (single_pane.tabs_to_close(&"b".into(), TabsToClose::Pane)).is_empty(),
+            "единственная панель не закрывается"
+        );
+    }
+
+    #[test]
+    fn merged_panes_leave_their_tabs_in_order_in_the_active_one() {
+        let mut panes = opened(&[("a", false), ("b", false), ("c", true), ("d", false)]);
+        assert!(panes.try_move(&"d".into(), Side::Bottom));
+        panes.show(&"c".into());
+        assert_eq!(picture(&panes), "a [b]|*[c]|[d]");
+        let active = panes.active;
+        assert!(panes.try_merge());
+        assert_eq!(picture(&panes), "*a b [c] d");
+        assert_eq!(panes.active, active);
+        assert!(!panes.try_merge());
+        assert_eq!(picture(&panes), "*a b [c] d");
     }
 
     /// Файлы сеанса открываются по одному в любом порядке: панель встаёт на своё место, когда
