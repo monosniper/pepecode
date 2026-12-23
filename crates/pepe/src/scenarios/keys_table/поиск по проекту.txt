@@ -231,7 +231,15 @@ Shift+BracketLeft | строка: Найти в проекте "foo{" [false, fa
 BracketRight | строка: Найти в проекте "foo]" [false, false, false] замена в фокусе false
 Shift+BracketRight | строка: Найти в проекте "foo}" [false, false, false] замена в фокусе false
 Backslash | строка: Найти в проекте "foo\\" [false, false, false] замена в фокусе false
+Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
 Shift+Backslash | строка: Найти в проекте "foo|" [false, false, false] замена в фокусе false
+Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | строка: Найти в проекте "foo-" [false, false, false] замена в фокусе false
 Shift+Minus | строка: Найти в проекте "foo_" [false, false, false] замена в фокусе false
 Equal | строка: Найти в проекте "foo=" [false, false, false] замена в фокусе false

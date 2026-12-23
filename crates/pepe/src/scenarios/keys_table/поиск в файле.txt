@@ -295,7 +295,15 @@ Shift+BracketLeft | поиск в файле:; работа: Searching; стро
 BracketRight | поиск в файле:; работа: Searching; строка: Найти "foo]" [false, false, false] замена в фокусе false
 Shift+BracketRight | поиск в файле:; работа: Searching; строка: Найти "foo}" [false, false, false] замена в фокусе false
 Backslash | поиск в файле:; работа: Searching; строка: Найти "foo\\" [false, false, false] замена в фокусе false
+Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
 Shift+Backslash | поиск в файле:; работа: Searching; строка: Найти "foo|" [false, false, false] замена в фокусе false
+Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | поиск в файле:; работа: Searching; строка: Найти "foo-" [false, false, false] замена в фокусе false
 Shift+Minus | поиск в файле:; работа: Searching; строка: Найти "foo_" [false, false, false] замена в фокусе false
 Equal | поиск в файле:; работа: Searching; строка: Найти "foo=" [false, false, false] замена в фокусе false

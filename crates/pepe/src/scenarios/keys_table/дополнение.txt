@@ -658,18 +658,18 @@ F6 | меню:
 Ctrl+F6 | меню:
 Alt+F6 | меню:
 Ctrl+Alt+F6 | меню:
-Shift+F6 | меню:
-Ctrl+Shift+F6 | меню:
-Alt+Shift+F6 | меню:
-Ctrl+Alt+Shift+F6 | меню:
+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Alt+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Alt+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 Super+F6 | меню:
 Ctrl+Super+F6 | меню:
 Alt+Super+F6 | меню:
 Ctrl+Alt+Super+F6 | меню:
-Shift+Super+F6 | меню:
-Ctrl+Shift+Super+F6 | меню:
-Alt+Shift+Super+F6 | меню:
-Ctrl+Alt+Shift+Super+F6 | меню:
+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Alt+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Alt+Shift+Super+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 F7 | меню:; статус: в этом файле нет изменённых строк
 Ctrl+F7 | меню:; статус: в этом файле нет изменённых строк
 Alt+F7 | меню:; работа: Defining
@@ -1439,21 +1439,21 @@ Ctrl+Shift+Super+BracketRight | меню:
 Alt+Shift+Super+BracketRight | меню:
 Ctrl+Alt+Shift+Super+BracketRight | меню:
 Backslash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo\\o bar foo\n    baz(1, 2);\n"
-Ctrl+Backslash | меню:
+Ctrl+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Backslash | меню:
-Ctrl+Alt+Backslash | меню:
+Ctrl+Alt+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Shift+Backslash | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo|o bar foo\n    baz(1, 2);\n"
-Ctrl+Shift+Backslash | меню:
+Ctrl+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Shift+Backslash | меню:
-Ctrl+Alt+Shift+Backslash | меню:
+Ctrl+Alt+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Super+Backslash | меню:
-Ctrl+Super+Backslash | меню:
+Ctrl+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Super+Backslash | меню:
-Ctrl+Alt+Super+Backslash | меню:
+Ctrl+Alt+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Shift+Super+Backslash | меню:
-Ctrl+Shift+Super+Backslash | меню:
+Ctrl+Shift+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Alt+Shift+Super+Backslash | меню:
-Ctrl+Alt+Shift+Super+Backslash | меню:
+Ctrl+Alt+Shift+Super+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Minus | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(1, 2);\n"
 Ctrl+Minus | меню:
 Alt+Minus | меню:

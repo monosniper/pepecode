@@ -279,7 +279,15 @@ Shift+BracketLeft | ранжирование:; строка: Файл "{" [false
 BracketRight | ранжирование:; строка: Файл "]" [false, false, false] замена в фокусе false
 Shift+BracketRight | ранжирование:; строка: Файл "}" [false, false, false] замена в фокусе false
 Backslash | ранжирование:; строка: Файл "\\" [false, false, false] замена в фокусе false
+Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
 Shift+Backslash | ранжирование:; строка: Файл "|" [false, false, false] замена в фокусе false
+Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | ранжирование:; строка: Файл "-" [false, false, false] замена в фокусе false
 Shift+Minus | ранжирование:; строка: Файл "_" [false, false, false] замена в фокусе false
 Equal | ранжирование:; строка: Файл "=" [false, false, false] замена в фокусе false

@@ -172,6 +172,14 @@ Shift+7 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\
 Shift+8 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo *bar foo\n    baz(1, 2);\n"
 9 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo 9bar foo\n    baz(1, 2);\n"
 Shift+9 | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo (bar foo\n    baz(1, 2);\n"
+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Alt+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Alt+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Shift+Super+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Shift+Super+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Alt+Shift+Super+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Alt+Shift+Super+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
 F7 | статус: в этом файле нет изменённых строк
 Ctrl+F7 | статус: в этом файле нет изменённых строк
 Alt+F7 | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
@@ -346,32 +354,24 @@ Alt+Up | вкладки: a.txt*+; курсоры: 0:4; текст: "foo bar foo\
 Ctrl+Alt+Up | курсоры: 1:4 0:4
 Shift+Up | курсоры: 0:4-1:4
 Ctrl+Shift+Up | курсоры: 0:4-1:4
-Alt+Shift+Up | курсоры: 0:4-1:4
-Ctrl+Alt+Shift+Up | курсоры: 1:4 0:4
 Super+Up | курсоры: 0:4
 Ctrl+Super+Up | курсоры: 0:4
 Alt+Super+Up | вкладки: a.txt*+; курсоры: 0:4; текст: "foo bar foo\nalpha beta\n    baz(1, 2);\n"
 Ctrl+Alt+Super+Up | курсоры: 1:4 0:4
 Shift+Super+Up | курсоры: 0:4-1:4
 Ctrl+Shift+Super+Up | курсоры: 0:4-1:4
-Alt+Shift+Super+Up | курсоры: 0:4-1:4
-Ctrl+Alt+Shift+Super+Up | курсоры: 1:4 0:4
 Down | курсоры: 2:4
 Ctrl+Down | курсоры: 2:4
 Alt+Down | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\n    baz(1, 2);\nfoo bar foo\n"
 Ctrl+Alt+Down | курсоры: 1:4 2:4
 Shift+Down | курсоры: 2:4-1:4
 Ctrl+Shift+Down | курсоры: 2:4-1:4
-Alt+Shift+Down | курсоры: 2:4-1:4
-Ctrl+Alt+Shift+Down | курсоры: 1:4 2:4
 Super+Down | курсоры: 2:4
 Ctrl+Super+Down | курсоры: 2:4
 Alt+Super+Down | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\n    baz(1, 2);\nfoo bar foo\n"
 Ctrl+Alt+Super+Down | курсоры: 1:4 2:4
 Shift+Super+Down | курсоры: 2:4-1:4
 Ctrl+Shift+Super+Down | курсоры: 2:4-1:4
-Alt+Shift+Super+Down | курсоры: 2:4-1:4
-Ctrl+Alt+Shift+Super+Down | курсоры: 1:4 2:4
 Space | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo  bar foo\n    baz(1, 2);\n"
 Shift+Space | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo  bar foo\n    baz(1, 2);\n"
 Comma | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo ,bar foo\n    baz(1, 2);\n"
@@ -397,7 +397,15 @@ Shift+BracketLeft | вкладки: a.txt*+; курсоры: 1:5; текст: "a
 BracketRight | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo ]bar foo\n    baz(1, 2);\n"
 Shift+BracketRight | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo }bar foo\n    baz(1, 2);\n"
 Backslash | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo \\bar foo\n    baz(1, 2);\n"
+Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
 Shift+Backslash | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo |bar foo\n    baz(1, 2);\n"
+Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo -bar foo\n    baz(1, 2);\n"
 Shift+Minus | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo _bar foo\n    baz(1, 2);\n"
 Equal | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo =bar foo\n    baz(1, 2);\n"
