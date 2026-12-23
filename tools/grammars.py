@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Собирает грамматики tree-sitter и ставит их редактору. От каждой в каталоге появляются библиотека
-`<имя>.so` с символом `tree_sitter_<имя>` и правила подсветки `<имя>.scm`. Исходники берутся из
-крейтов грамматик тех версий, что закреплены в Cargo.lock (dev-зависимости `pepe`).
+`<имя>.so` с символом `tree_sitter_<имя>` и правила подсветки `<имя>.scm`, а в файле `versions` -
+версии крейтов: по ним редактор узнаёт, что грамматики устарели. Исходники берутся из крейтов
+грамматик тех версий, что закреплены в Cargo.lock (dev-зависимости `pepe`).
 
 Запуск: tools/grammars.py [каталог], по умолчанию $XDG_DATA_HOME/pepe/grammars
-(~/.local/share/pepe/grammars). Нужны cargo и компилятор C (`cc` или $CC); для SQL - модуль brotli
+(~/.local/share/pepe/grammars). `tools/grammars.py --versions` только печатает версии. Нужны cargo и компилятор C (`cc` или $CC); для SQL - модуль brotli
 у python3 или программа `brotli`.
 """
 import concurrent.futures
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -61,6 +63,18 @@ def find_crates():
     return {package["name"]: pathlib.Path(package["manifest_path"]).parent for package in packages}
 
 
+def grammar_versions():
+    """Крейты грамматик из Cargo.lock с версиями через пробел. То же считает crates/lib/build.rs."""
+    versions = []
+    for package in (ROOT / "Cargo.lock").read_text().split("[[package]]"):
+        fields = dict(re.findall(r'^(name|version) = "(.*)"$', package, re.MULTILINE))
+        name = fields.get("name", "")
+        is_grammar = "tree-sitter-" in name or name.endswith("-tree-sitter")
+        if is_grammar and name != "tree-sitter-language":
+            versions.append(f"{name}@{fields['version']}")
+    return " ".join(sorted(versions))
+
+
 def decompress_brotli(compressed, target):
     try:
         import brotli
@@ -85,6 +99,9 @@ def build(name, crate_directories, temporary):
 
 
 def main():
+    if sys.argv[1:] == ["--versions"]:
+        print(grammar_versions())
+        return
     data_directory = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     grammars_directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else f"{data_directory}/pepe/grammars")
     grammars_directory.mkdir(parents=True, exist_ok=True)
@@ -102,6 +119,8 @@ def main():
             # память.
             os.replace(libraries[name], grammars_directory / f"{name}.so")
             os.replace(temporary / f"{name}.scm", grammars_directory / f"{name}.scm")
+        (temporary / "versions").write_text(grammar_versions() + "\n")
+        os.replace(temporary / "versions", grammars_directory / "versions")
     print(f"грамматик: {len(GRAMMARS)}, каталог: {grammars_directory}")
 
 

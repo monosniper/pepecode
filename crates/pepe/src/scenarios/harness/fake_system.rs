@@ -17,6 +17,7 @@ use pepe_lib::{
     platform::environment,
     search::files::project_files,
     session::rescue_files::{WindowCopies, remove_copy},
+    updates::app_version::AppVersion,
     viewers::{
         self,
         archive::{self, ArchiveContents, Format},
@@ -269,6 +270,15 @@ impl Trash for FakeSystem {
 impl System for FakeSystem {
     fn now(&self) -> Instant {
         *store::lock(&self.now)
+    }
+
+    /// Версия не зависит от сборки: её рисуют записи.
+    fn app_version(&self) -> AppVersion {
+        AppVersion {
+            number: "1.0.0-beta.1".into(),
+            commit: Some("0123abc".into()),
+            released: Some((2026, 12, 21)),
+        }
     }
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::DiskEntry>> {

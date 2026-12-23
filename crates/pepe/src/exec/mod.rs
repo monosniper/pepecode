@@ -157,6 +157,10 @@ impl Exec {
         published.put(&ViewId::Window(()), Some(ViewValue::Window(window)));
         published.put(&ViewId::Project(()), Some(ViewValue::Project(root)));
         published.put(
+            &ViewId::RunningVersion(()),
+            Some(ViewValue::RunningVersion(system.app_version())),
+        );
+        published.put(
             &ViewId::PointerTarget(()),
             Some(ViewValue::PointerTarget(PointerTargetView::default())),
         );

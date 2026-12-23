@@ -186,6 +186,9 @@ impl System for PanickingSystem {
     fn now(&self) -> Instant {
         panic_always()
     }
+    fn app_version(&self) -> pepe_lib::updates::app_version::AppVersion {
+        panic_always()
+    }
     fn list_dir(&self, _: &Path) -> io::Result<Vec<DiskEntry>> {
         panic_always()
     }

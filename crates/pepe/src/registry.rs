@@ -108,6 +108,7 @@ macro_rules! view_types {
         $callback! {
             Window: window = crate::exec::view::Window;
             Project: project = crate::exec::view::Project;
+            RunningVersion: running_version = crate::exec::view::RunningVersion;
             Stack: stack = crate::exec::view::Stack;
             Area: area = crate::exec::view::Area;
             Place: place = crate::exec::view::Place;

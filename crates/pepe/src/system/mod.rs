@@ -41,6 +41,7 @@ pub use pepe_lib::platform::{
     requirements::{InstallResult, Installable},
 };
 pub use pepe_lib::session::rescue_files::{RescuedFile, RescuedFiles};
+use pepe_lib::updates::app_version::AppVersion;
 pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
@@ -64,7 +65,7 @@ pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
 pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
-pub use launch::{Launch, dirs};
+pub use launch::{Launch, dirs, flag_answer};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
 pub(crate) use project::{has_matches, replace_in_file, search_project};
@@ -135,6 +136,8 @@ pub enum ChatEvent {
 /// Операционная система. В ней же и корзина (`Trash`).
 pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
+    /// Версия запущенного редактора.
+    fn app_version(&self) -> AppVersion;
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>>;
 

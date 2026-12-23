@@ -220,6 +220,8 @@ pub enum Phrase<'a> {
         error: &'a dyn Display,
     },
     NotRevision(&'a dyn Display),
+    /// Ключ командной строки, которого редактор не знает.
+    UnknownFlag(&'a dyn Display),
     TrashFailed {
         path: &'a dyn Display,
         reason: &'a dyn Display,

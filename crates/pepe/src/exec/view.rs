@@ -3,6 +3,8 @@
 
 use std::{path::PathBuf, time::Instant};
 
+use pepe_lib::updates::app_version::AppVersion;
+
 use super::{
     ComponentId,
     input::{Action, Context, HitSpot, KeyAction, Mods, TooltipContent},
@@ -375,6 +377,15 @@ impl ViewType for Project {
     type Publisher = ExecPublisher;
     type Id = ();
     type Value = PathBuf;
+}
+
+/// Версия запущенного редактора; не меняется.
+pub struct RunningVersion;
+
+impl ViewType for RunningVersion {
+    type Publisher = ExecPublisher;
+    type Id = ();
+    type Value = AppVersion;
 }
 
 /// Значки идущих работ редактора и с какого времени каждый показан.

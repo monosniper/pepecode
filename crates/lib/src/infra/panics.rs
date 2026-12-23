@@ -10,6 +10,7 @@ use std::{
 
 use crate::infra::proxy::Proxy;
 use crate::text::{UiText, t};
+use crate::updates::app_version::AppVersion;
 
 /// Сообщение в строке статуса о перехваченной панике; щелчок по нему открывает журнал.
 pub const NOTICE: &str = t(UiText::InternalError);
@@ -26,7 +27,7 @@ pub fn install() {
         log!(
             "паника в потоке {}, pepe {}: {panic}\n{}",
             thread.name().unwrap_or("без имени"),
-            env!("CARGO_PKG_VERSION"),
+            AppVersion::current(),
             Backtrace::force_capture()
         );
         if thread.name() != Some(LOG_THREAD) {

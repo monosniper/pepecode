@@ -242,6 +242,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
              {worktree} branch <имя> {commit}"
         ),
         Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
+        Phrase::UnknownFlag(flag) => {
+            write!(
+                f,
+                "pepe: незнакомый ключ {flag}, список ключей: pepe --help"
+            )
+        }
         Phrase::NotRevision(base) => write!(
             f,
             "pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита"

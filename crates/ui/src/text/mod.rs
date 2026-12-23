@@ -219,6 +219,8 @@ pub enum UiText {
     ModuleSubject,
     NoEquals,
     SettingsTemplate,
+    CommandHelp,
+    GrammarsOutdated,
     CheckTemplate,
     FileChangedOnDisk,
     ChangedWithEdits,

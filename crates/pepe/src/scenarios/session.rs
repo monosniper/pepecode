@@ -734,6 +734,8 @@ fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
         assert_eq!(h.focus(), WELCOME);
         assert_eq!(recent_projects(&h), (vec!["p2".into(), "p1".into()], 0));
         assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == "p2"));
+        let version = "версия 1.0.0-beta.1 (0123abc)";
+        assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == version));
     }
 }
 

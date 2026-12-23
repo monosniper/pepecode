@@ -18,6 +18,7 @@ use super::{
     harness::{Harness, in_both_orders, window},
 };
 use crate::{
+    config::view::CurrentSettings,
     disk::msg::DiskMsg,
     exec::{
         ComponentId,
@@ -189,6 +190,31 @@ fn same_settings_text_is_applied_once() {
         assert_eq!(h.notice(), None, "тот же текст");
         change_settings_file(h, &format!("{settings_text}wrap = on\n"));
         assert!(h.notice().is_some(), "другой текст");
+    });
+}
+
+/// Ключ, которого эта версия не знает, пишет другая: он не мешает остальным, остаётся в файле, и
+/// сообщения о нём нет.
+#[test]
+fn unknown_settings_key_is_not_reported() {
+    in_both_orders(&[], |h| {
+        open_settings_tab(h);
+        change_settings_file(h, "speed.of.light = 1\ntheme = forest\n");
+        assert_eq!(h.notice(), None);
+        h.key("Ctrl+0");
+        h.settle();
+        assert_eq!(
+            h.see::<CurrentSettings>(&()).unwrap().settings.theme_name,
+            "forest"
+        );
+        let text = h.text_of_settings();
+        assert!(
+            text.contains("speed.of.light = 1") && text.contains("code_size"),
+            "{text}"
+        );
+        change_settings_file(h, "speed.of.light = 1\ntheme = neon\n");
+        let (notice, _) = h.notice().expect("о неизвестной теме");
+        assert!(notice.contains("neon"), "{notice}");
     });
 }
 

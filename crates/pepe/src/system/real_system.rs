@@ -20,6 +20,7 @@ use pepe_lib::{
     platform::{self, environment, requirements},
     search::files::project_files,
     session::rescue_files::{WindowCopies, remove_copy},
+    updates::app_version::AppVersion,
     vcs::{
         branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
@@ -146,6 +147,10 @@ impl System for RealSystem {
                 .unwrap_or_else(PoisonError::into_inner);
         #[cfg(not(feature = "measure"))]
         Instant::now()
+    }
+
+    fn app_version(&self) -> AppVersion {
+        AppVersion::current()
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {

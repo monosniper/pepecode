@@ -217,6 +217,14 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::CheckSubject => "проверка",
         UiText::ModuleSubject => "модуль языка",
         UiText::NoEquals => "нет знака равенства",
+        UiText::CommandHelp => "\
+Использование: pepe [ПУТЬ]
+
+ПУТЬ - файл или папка проекта; без него открывается последний проект.
+
+  --version  напечатать версию
+  --help     напечатать эту справку",
+        UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",
         UiText::SettingsTemplate => "\
 # Настройки PepeCode. Строка - `ключ = значение`, решётка начинает комментарий.
 # Настройки применяются при сохранении этого файла.

@@ -59,6 +59,22 @@ pub struct Settings {
     pub keymap: keymap::Bindings,
     /// Ошибки в строках `key.*`: действие и текст ошибки с номером строки.
     pub key_problems: Vec<(pepe_ui::keys::KeyAction, String)>,
+    /// Строки с незнакомыми ключами, текстом для журнала: их пишет другая версия редактора.
+    pub unknown_keys: Vec<String>,
+}
+
+/// Почему строка файла настроек не действует.
+enum LineError {
+    /// Такого ключа у этой версии нет.
+    UnknownKey(String),
+    /// У знакомого ключа неверное значение, или строка не разобрана.
+    Invalid(String),
+}
+
+impl From<String> for LineError {
+    fn from(error: String) -> Self {
+        LineError::Invalid(error)
+    }
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -107,6 +123,7 @@ impl Default for Settings {
             changed_folders: true,
             keymap: keymap::Bindings::default(),
             key_problems: Vec::new(),
+            unknown_keys: Vec::new(),
         }
     }
 }
@@ -141,11 +158,12 @@ pub fn load(path: Option<&Path>) -> (Settings, Vec<String>) {
 }
 
 /// Разбирает текст файла настроек. Строка, которую не удалось понять, пропускается и попадает
-/// во второй элемент ответа с номером и причиной.
+/// во второй элемент ответа с номером и причиной, а строка с незнакомым ключом - в
+/// `Settings::unknown_keys`.
 pub fn parse(text: &str) -> (Settings, Vec<String>) {
     let mut settings = Settings::default();
     let mut colors = Vec::new();
-    let mut problems = Vec::new();
+    let (mut problems, mut unknown_keys) = (Vec::new(), Vec::new());
     // Метка порядка байтов в начале файла не должна попасть в первый ключ.
     for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = line.trim();
@@ -160,8 +178,13 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         let result = match key.split_once('.') {
             Some(("check", rest)) => check(&mut settings, rest, value),
             Some(("server" | "language", name)) => language(&mut settings, key, name, value),
-            Some((key @ ("indent" | "tab_width"), name)) => language_module(name)
-                .and_then(|module| indent(&mut settings.language_indentation[module], key, value)),
+            Some((key @ ("indent" | "tab_width"), name)) => {
+                language_module(name).and_then(|module| {
+                    let layer = &mut settings.language_indentation[module];
+
+                    Ok(indent(layer, key, value)?)
+                })
+            }
             Some(("key", id)) => keys(&mut settings, id, value),
             Some(("color", name)) => {
                 colors.push((number, name, value));
@@ -169,7 +192,14 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             }
             _ => plain(&mut settings, key, value),
         };
-        let problem = result.err();
+        let problem = match result {
+            Ok(()) => None,
+            Err(LineError::Invalid(problem)) => Some(problem),
+            Err(LineError::UnknownKey(problem)) => {
+                unknown_keys.push((number, problem));
+                None
+            }
+        };
         let action = key.strip_prefix("key.").and_then(keymap::act);
         if let (Some(action), Some(problem)) = (action, &problem) {
             let line = Phrase::SettingsLine {
@@ -195,34 +225,34 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         let color = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
         match (settings.theme.color(name), color) {
             (Some(target), Some(color)) => *target = color,
-            (None, _) => problems.push((number, Phrase::NoColor(&name).to_string())),
+            (None, _) => unknown_keys.push((number, Phrase::NoColor(&name).to_string())),
             (_, None) => problems.push((number, Phrase::BadColor(&value).to_string())),
         }
     }
     // Проверку без команды запустить нельзя.
     settings.checks.retain(|check| !check.command.is_empty());
-    problems.sort();
-    let problems = problems.into_iter();
+    let in_order = |mut problems: Vec<(usize, String)>| -> Vec<String> {
+        problems.sort();
+        let text = |(number, problem): (usize, String)| {
+            let problem = &problem;
 
-    (
-        settings,
-        problems
-            .map(|(number, problem)| {
-                let problem = &problem;
+            Phrase::SettingsLine {
+                line: number + 1,
+                problem,
+            }
+            .to_string()
+        };
 
-                Phrase::SettingsLine {
-                    line: number + 1,
-                    problem,
-                }
-                .to_string()
-            })
-            .collect(),
-    )
+        problems.into_iter().map(text).collect()
+    };
+    settings.unknown_keys = in_order(unknown_keys);
+
+    (settings, in_order(problems))
 }
 
 /// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк, команду Claude,
 /// узел GitLab.
-fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineError> {
     match key {
         "theme" => {
             settings.theme = Theme::named(value).ok_or(Phrase::NoTheme(&value).to_string())?;
@@ -230,19 +260,19 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
         }
         "syntax" => match crate::theme::STYLES.iter().any(|(name, _)| *name == value) {
             true => settings.syntax_name = value.to_owned(),
-            false => return Err(Phrase::NoStyle(&value).to_string()),
+            false => return Err(Phrase::NoStyle(&value).to_string().into()),
         },
         "checks.scope" => match value {
             "changed" | "project" => settings.whole_project = value == "project",
-            other => return Err(Phrase::BadScope(&other).to_string()),
+            other => return Err(Phrase::BadScope(&other).to_string().into()),
         },
         "font_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.zoom = size / FONT_SIZE,
-            _ => return Err(Phrase::BadFontSize(&value).to_string()),
+            _ => return Err(Phrase::BadFontSize(&value).to_string().into()),
         },
         "code_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
-            _ => return Err(Phrase::BadCodeSize(&value).to_string()),
+            _ => return Err(Phrase::BadCodeSize(&value).to_string().into()),
         },
         "claude" => settings.claude = value.to_owned(),
         "wrap" => settings.wrap = switch(t(UiText::WrapLines), value)?,
@@ -256,13 +286,13 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
                 .chars()
                 .all(|char| char.is_alphanumeric() || ".-:".contains(char));
             if !is_host || value.starts_with('-') {
-                return Err(Phrase::BadGitlabHost(&value).to_string());
+                return Err(Phrase::BadGitlabHost(&value).to_string().into());
             }
             settings.gitlab = value.to_owned();
         }
         // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
         "blame" => {}
-        _ => return Err(Phrase::NoSetting(&key).to_string()),
+        _ => return Err(LineError::UnknownKey(Phrase::NoSetting(&key).to_string())),
     }
 
     Ok(())
@@ -284,12 +314,14 @@ fn indent(layer: &mut IndentationLayer, key: &str, value: &str) -> Result<(), St
 }
 
 /// Номер модуля языка с именем `name`.
-fn language_module(name: &str) -> Result<usize, String> {
-    crate::lsp::registry::module(name).ok_or(Phrase::UnknownModule(&name).to_string())
+fn language_module(name: &str) -> Result<usize, LineError> {
+    let error = || LineError::UnknownKey(Phrase::UnknownModule(&name).to_string());
+
+    crate::lsp::registry::module(name).ok_or_else(error)
 }
 
 /// Применяет ключ проверки `check.<имя>[.<часть>]`; `subkey` - всё, что стоит после `check.`.
-fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), String> {
+fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), LineError> {
     let (name, part) = subkey.split_once('.').unwrap_or((subkey, ""));
     let index = match settings.checks.iter().position(|check| check.name == name) {
         Some(index) => index,
@@ -316,7 +348,11 @@ fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), Strin
                 .collect();
         }
         "enabled" => check.enabled = switch(t(UiText::CheckSubject), value)?,
-        other => return Err(Phrase::NoCheckSetting(&other).to_string()),
+        other => {
+            return Err(LineError::UnknownKey(
+                Phrase::NoCheckSetting(&other).to_string(),
+            ));
+        }
     }
 
     Ok(())
@@ -325,7 +361,12 @@ fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), Strin
 /// Применяет ключ модуля языка: `server.<модуль>` задаёт команду сервера,
 /// `server.<модуль>.install` - способ его установки, `server.<модуль>.name` - имя,
 /// `language.<модуль>` включает или выключает модуль.
-fn language(settings: &mut Settings, key: &str, subkey: &str, value: &str) -> Result<(), String> {
+fn language(
+    settings: &mut Settings,
+    key: &str,
+    subkey: &str,
+    value: &str,
+) -> Result<(), LineError> {
     let (name, part) = subkey.split_once('.').unwrap_or((subkey, ""));
     let module = language_module(name)?;
     let server = &mut settings.servers[module];
@@ -334,7 +375,7 @@ fn language(settings: &mut Settings, key: &str, subkey: &str, value: &str) -> Re
         (true, "install") => server.install = Some(Install::parse(value)?),
         (true, "name") => server.name = value.to_owned(),
         (false, "") => settings.languages[module] = switch(t(UiText::ModuleSubject), value)?,
-        _ => return Err(Phrase::NoSetting(&key).to_string()),
+        _ => return Err(LineError::UnknownKey(Phrase::NoSetting(&key).to_string())),
     }
 
     Ok(())
@@ -343,8 +384,9 @@ fn language(settings: &mut Settings, key: &str, subkey: &str, value: &str) -> Re
 /// Применяет ключ `key.<действие>`: его значение - все сочетания действия. Если пользователь уже
 /// отдал сочетание другому действию выше по файлу, строка считается ошибочной и работает первое
 /// назначение.
-fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
-    let action = keymap::act(id).ok_or(Phrase::NoAct(&id).to_string())?;
+fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), LineError> {
+    let unknown_action = || LineError::UnknownKey(Phrase::NoAct(&id).to_string());
+    let action = keymap::act(id).ok_or_else(unknown_action)?;
     let shortcuts =
         keymap::parse(value).map_err(|piece| Phrase::BadShortcut(&piece).to_string())?;
     let error = match settings.keymap.set(action, shortcuts) {
@@ -376,7 +418,7 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
         .to_string(),
     };
 
-    Err(problem)
+    Err(problem.into())
 }
 
 /// Читает значение переключателя `subject`: `on` или `off`, иначе ошибка.
@@ -524,8 +566,11 @@ mod tests {
             [
                 "настройки, строка 6: отступ \"0\" - не auto, tab или число от 1 до 16",
                 "настройки, строка 7: ширина таба \"x\" не число от 1 до 16",
-                "настройки, строка 8: нет модуля языка \"cobol\"",
             ]
+        );
+        assert_eq!(
+            settings.unknown_keys,
+            ["настройки, строка 8: нет модуля языка \"cobol\""]
         );
     }
 
@@ -539,10 +584,11 @@ mod tests {
         assert!(settings.languages[1..].iter().all(|&is_on| is_on));
         assert_eq!(
             problems,
-            [
-                "настройки, строка 3: нет модуля языка \"cobol\"",
-                "настройки, строка 4: модуль языка включается словом on или off, а не \"maybe\"",
-            ]
+            ["настройки, строка 4: модуль языка включается словом on или off, а не \"maybe\""]
+        );
+        assert_eq!(
+            settings.unknown_keys,
+            ["настройки, строка 3: нет модуля языка \"cobol\""]
         );
     }
 
@@ -566,8 +612,9 @@ mod tests {
         assert_eq!(settings.servers[0].command, "node /x/i.js --stdio");
         assert_eq!(settings.servers[3], ServerOverride::default());
         assert_eq!(settings.servers[1], ServerOverride::default());
+        assert_eq!(problems, Vec::<String>::new());
         assert_eq!(
-            problems,
+            settings.unknown_keys,
             ["настройки, строка 3: нет модуля языка \"cobol\""]
         );
     }
@@ -586,18 +633,19 @@ mod tests {
         assert_eq!(*python, expected);
         assert_eq!(
             problems,
-            [
-                Phrase::SettingsLine {
-                    line: 4,
-                    problem: &Phrase::BadServerInstall(&"npm"),
-                }
-                .to_string(),
-                Phrase::SettingsLine {
-                    line: 5,
-                    problem: &Phrase::NoSetting(&"server.go.port"),
-                }
-                .to_string(),
-            ]
+            [Phrase::SettingsLine {
+                line: 4,
+                problem: &Phrase::BadServerInstall(&"npm"),
+            }
+            .to_string()]
+        );
+        assert_eq!(
+            settings.unknown_keys,
+            [Phrase::SettingsLine {
+                line: 5,
+                problem: &Phrase::NoSetting(&"server.go.port"),
+            }
+            .to_string()]
         );
     }
 
@@ -648,7 +696,6 @@ mod tests {
         assert_eq!(
             problems,
             [
-                "настройки, строка 3: нет действия \"edit.nope\"",
                 "настройки, строка 4: сочетание \"Ctrl+Д\" не распознано: знаки - именами, буквы - латиницей",
                 "настройки, строка 5: сочетание \"Ctrl+\" не распознано: знаки - именами, буквы - латиницей",
                 "настройки, строка 6: действие \"Строка выше\" неизменяемо",
@@ -657,6 +704,10 @@ mod tests {
                  и \"Перенос строк\", работает \"Дублировать строку\"",
                 "настройки, строка 9: ← в дереве неизменяемо",
             ]
+        );
+        assert_eq!(
+            settings.unknown_keys,
+            ["настройки, строка 3: нет действия \"edit.nope\""]
         );
     }
 
@@ -676,7 +727,8 @@ mod tests {
     #[test]
     fn lines_that_make_no_sense_are_reported_and_skipped() {
         let (settings, problems) = parse(
-            "theme = neon\nfont_size = 99\nwat = 1\nпросто слова\ncolor.nose = #000000\ncolor.text = red\nfont_size = 16\ncolor.dim = #+12345\n",
+            "theme = neon\nfont_size = 99\nwat = 1\nпросто слова\ncolor.nose = #000000\n\
+             color.text = red\nfont_size = 16\ncolor.dim = #+12345\ncheck.x.speed = 1\n",
         );
 
         assert_eq!(settings.theme, Theme::DARK);
@@ -690,11 +742,17 @@ mod tests {
                     FONT_SIZES.start(),
                     FONT_SIZES.end()
                 ),
-                "настройки, строка 3: нет настройки \"wat\"",
                 "настройки, строка 4: нет знака равенства",
-                "настройки, строка 5: нет цвета \"nose\"",
                 "настройки, строка 6: цвет \"red\" не в виде #rrggbb",
                 "настройки, строка 8: цвет \"#+12345\" не в виде #rrggbb",
+            ]
+        );
+        assert_eq!(
+            settings.unknown_keys,
+            [
+                "настройки, строка 3: нет настройки \"wat\"",
+                "настройки, строка 5: нет цвета \"nose\"",
+                "настройки, строка 9: у проверки нет настройки \"speed\"",
             ]
         );
     }
