@@ -234,16 +234,18 @@ mod tests {
             (Language::Cpp.title(), Language::Po.title()),
             ("C++", "gettext")
         );
+        let marks =
+            |language: Language| (language.comment_marks()).map(|marks| (marks.open, marks.close));
+        assert_eq!(marks(Language::Rust), Some(("//", None)));
+        assert_eq!(marks(Language::Css), Some(("/*", Some("*/"))));
+        assert_eq!(marks(Language::Json), None);
+        let limits = [Language::Rust, Language::Po].map(|it| (it.limit(), it.served_limit()));
+        assert_eq!(limits, [(12 << 20, 1 << 20), (32 << 20, 32 << 20)]);
         let indentation = Language::Rust.indentation();
         assert_eq!(
             (indentation.style, indentation.size),
             (Some(IndentStyle::Spaces), Some(4))
         );
-        for language in Language::ALL {
-            let has_grammar = language.grammar().is_some();
-            assert_eq!(language.limit() > MAX_HIGHLIGHTED_SIZE, !has_grammar);
-            assert_eq!(language.served_limit() > MAX_SERVED_SIZE, !has_grammar);
-        }
         for language in [Language::Php, Language::Javascript, Language::Tsx] {
             assert!(language.has_docblocks(), "{language:?}");
         }

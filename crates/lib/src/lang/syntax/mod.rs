@@ -447,6 +447,44 @@ mod tests {
             .unwrap()
             .interface_names;
         assert_eq!(interface_names, [at(0, 6), at(1, 7)]);
+
+        // Постоянные и типы интерфейса - не методы, а в других языках значков нет.
+        let interface_names = |language, text: &str| {
+            let parsed = parse(&mut HashMap::new(), language, text.as_bytes());
+
+            parsed.unwrap().interface_names
+        };
+        let rust = "trait T {\n    const N: usize;\n    type A;\n    fn a(&self) {}\n}\n";
+        assert_eq!(interface_names(Language::Rust, rust), [at(0, 6), at(3, 7)]);
+        let typescript = "interface A {\n  b: number;\n  c(): void;\n}\nclass D { e() {} }\n";
+        assert_eq!(
+            interface_names(Language::Typescript, typescript),
+            [at(0, 10), at(2, 2)]
+        );
+        let java = "interface A {\n  void b();\n}\n";
+        assert_eq!(interface_names(Language::Java, java), []);
+    }
+
+    #[test]
+    fn imports_in_a_row_are_folded_in_their_languages() {
+        let folds = |language, text: &str| {
+            let parsed = parse(&mut HashMap::new(), language, text.as_bytes());
+
+            parsed.unwrap().folds
+        };
+        assert_eq!(
+            folds(Language::Rust, "use a;\nuse b;\nfn c() {}\n"),
+            [(0, 1)]
+        );
+        assert_eq!(
+            folds(
+                Language::Typescript,
+                "import a from 'a';\nimport b from 'b';\n"
+            ),
+            [(0, 1)]
+        );
+        assert_eq!(folds(Language::Python, "import a\nimport b\n"), [(0, 1)]);
+        assert_eq!(folds(Language::Go, "import \"a\"\nimport \"b\"\n"), []);
     }
 
     #[test]
