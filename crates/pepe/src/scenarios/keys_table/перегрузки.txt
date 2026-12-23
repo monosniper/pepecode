@@ -172,6 +172,14 @@ Shift+7 | вкладки: a.php*+; курсоры: 1:5; подсветка:; т�
 Shift+8 | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo *bar foo\n    baz(1, 2);\n"
 9 | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo 9bar foo\n    baz(1, 2);\n"
 Shift+9 | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo (bar foo\n    baz(1, 2);\n"
+Shift+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Shift+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Alt+Shift+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Alt+Shift+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Shift+Super+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Shift+Super+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Alt+Shift+Super+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
+Ctrl+Alt+Shift+Super+F6 | статус: символ не переименован: языковой сервер не умеет переименовывать символы
 F7 | статус: в этом файле нет изменённых строк
 Ctrl+F7 | статус: в этом файле нет изменённых строк
 Alt+F7 | работа: Defining
@@ -362,32 +370,24 @@ Alt+Up | вкладки: a.php*+; курсоры: 0:4; подсветка:; те
 Ctrl+Alt+Up | курсоры: 1:4 0:4
 Shift+Up | подсказка: baz(a, b) 2 из 2
 Ctrl+Shift+Up | подсказка: baz(a, b) 2 из 2
-Alt+Shift+Up | подсказка: baz(a, b) 2 из 2
-Ctrl+Alt+Shift+Up | курсоры: 1:4 0:4
 Super+Up | подсказка: baz(a, b) 2 из 2
 Ctrl+Super+Up | подсказка: baz(a, b) 2 из 2
 Alt+Super+Up | вкладки: a.php*+; курсоры: 0:4; подсветка:; текст: "foo bar foo\nalpha beta\n    baz(1, 2);\n"
 Ctrl+Alt+Super+Up | курсоры: 1:4 0:4
 Shift+Super+Up | подсказка: baz(a, b) 2 из 2
 Ctrl+Shift+Super+Up | подсказка: baz(a, b) 2 из 2
-Alt+Shift+Super+Up | подсказка: baz(a, b) 2 из 2
-Ctrl+Alt+Shift+Super+Up | курсоры: 1:4 0:4
 Down | подсказка: baz(a, b) 2 из 2
 Ctrl+Down | подсказка: baz(a, b) 2 из 2
 Alt+Down | вкладки: a.php*+; курсоры: 2:4; подсветка:; текст: "alpha beta\n    baz(1, 2);\nfoo bar foo\n"
 Ctrl+Alt+Down | курсоры: 1:4 2:4
 Shift+Down | подсказка: baz(a, b) 2 из 2
 Ctrl+Shift+Down | подсказка: baz(a, b) 2 из 2
-Alt+Shift+Down | подсказка: baz(a, b) 2 из 2
-Ctrl+Alt+Shift+Down | курсоры: 1:4 2:4
 Super+Down | подсказка: baz(a, b) 2 из 2
 Ctrl+Super+Down | подсказка: baz(a, b) 2 из 2
 Alt+Super+Down | вкладки: a.php*+; курсоры: 2:4; подсветка:; текст: "alpha beta\n    baz(1, 2);\nfoo bar foo\n"
 Ctrl+Alt+Super+Down | курсоры: 1:4 2:4
 Shift+Super+Down | подсказка: baz(a, b) 2 из 2
 Ctrl+Shift+Super+Down | подсказка: baz(a, b) 2 из 2
-Alt+Shift+Super+Down | подсказка: baz(a, b) 2 из 2
-Ctrl+Alt+Shift+Super+Down | курсоры: 1:4 2:4
 Space | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo  bar foo\n    baz(1, 2);\n"
 Shift+Space | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo  bar foo\n    baz(1, 2);\n"
 Comma | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo ,bar foo\n    baz(1, 2);\n"
@@ -421,7 +421,15 @@ Shift+BracketLeft | вкладки: a.php*+; курсоры: 1:5; подсвет
 BracketRight | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo ]bar foo\n    baz(1, 2);\n"
 Shift+BracketRight | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo }bar foo\n    baz(1, 2);\n"
 Backslash | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo \\bar foo\n    baz(1, 2);\n"
+Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
 Shift+Backslash | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo |bar foo\n    baz(1, 2);\n"
+Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo -bar foo\n    baz(1, 2);\n"
 Shift+Minus | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo _bar foo\n    baz(1, 2);\n"
 Equal | вкладки: a.php*+; курсоры: 1:5; подсветка:; текст: "alpha beta\nfoo =bar foo\n    baz(1, 2);\n"
