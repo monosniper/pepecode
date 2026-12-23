@@ -559,3 +559,40 @@ fn found_words_are_marked_where_their_letters_are() {
         assert_eq!(fills(h, "a.txt", found), [(1, 2, 0), (6, 1, 0)]);
     });
 }
+
+/// Найденное отмечено под своими буквами и в продолжении перенесённой строки, и при сдвиге вбок.
+#[test]
+fn found_words_are_marked_in_wrapped_and_shifted_lines() {
+    let line = format!("\t{}игла{}", "слово ".repeat(40), " слово".repeat(40));
+    in_both_orders(&[("a.txt", &line)], |h| {
+        h.open("a.txt", false);
+        for is_wrapped in [false, true] {
+            h.configure(|settings| settings.wrap = is_wrapped);
+            h.key("Ctrl+F");
+            h.key("Ctrl+A");
+            h.type_in("игла");
+            h.settle();
+            h.wait(1000);
+            let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+            assert_eq!(viewport.left > 0.0, !is_wrapped);
+            let start = viewport.find((0, 241)).unwrap();
+            let found = h.see::<Style>(&()).unwrap().theme.found;
+            let area = h.text_area("a.txt");
+            let items = h.exec.drawn(&area).flat_map(DrawList::items);
+            let marks: Vec<(f32, f32, i32)> = (items.filter_map(|item| match item {
+                Item::Fill {
+                    edges, top, color, ..
+                } if *color == found && edges.0 < edges.1 => Some((edges.0, edges.1, *top)),
+                _ => None,
+            }))
+            .collect();
+            let [(left, right, top)] = marks[..] else {
+                panic!("{marks:?}");
+            };
+            assert!((f64::from(left) - start.x).abs() < 0.01, "{left} {start:?}");
+            assert_eq!(((right - left) / viewport.grid.cell).round(), 4.0);
+            assert_eq!(f64::from(top), start.y);
+            h.key("Esc");
+        }
+    });
+}

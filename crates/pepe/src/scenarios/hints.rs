@@ -19,7 +19,7 @@ use crate::{
     system::ServerEvent,
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::{Caret, Text, Viewport},
+        view::{Caret, Row, Text, Viewport},
     },
 };
 
@@ -441,6 +441,35 @@ fn single_signature_leaves_the_arrows_to_the_text() {
 }
 
 /// Ответ о прежнем тексте не показывается: подсказки остаются там, куда их сдвинули правки.
+/// Подсказка раздвигает строку перед своим символом и в продолжении перенесённой строки, и при
+/// сдвиге вбок.
+#[test]
+fn inlay_opens_its_place_in_wrapped_and_shifted_lines() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.type_in(&"z".repeat(190));
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 190, "17 байт".into())]);
+        for _ in ["без переноса", "с переносом"] {
+            let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+            let is_here = |row: &&Row| row.line == 0 && (row.from + 1..row.to).contains(&190);
+            let row = viewport.rows.iter().find(is_here).unwrap();
+            assert!(row.from > 0, "строка сдвинута или перенесена");
+            let gap = row.char_edge(190) - row.char_edge(189);
+            let inlay_cells = h.see::<InlayHints>(&h.path("a.rs")).unwrap().list[0].cells();
+            // Место подсказки и символ перед ней.
+            let cells = (gap / viewport.grid.cell).round();
+            assert_eq!(cells, (inlay_cells + 1) as f32);
+            assert_eq!(
+                (row.char_edge(191) - row.char_edge(190)).round(),
+                viewport.grid.cell.round()
+            );
+            h.key("Alt+Z");
+        }
+    });
+}
+
 /// Набор через метод ввода у подсказки: неподтверждённый текст стоит между ней и символом.
 #[test]
 fn composed_text_stands_after_the_inlay() {
