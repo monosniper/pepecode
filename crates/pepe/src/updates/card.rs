@@ -238,3 +238,51 @@ pub(super) fn paint(
         layout.paint(painter, card, (area.left, area.top), hovered);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_state_has_its_title_and_note() {
+        let number = || "1.0.1".to_owned();
+        let of = |status| {
+            let CardTexts { title, note, link } = texts(&status, "1.0.0");
+
+            [title, note, link]
+        };
+        let available = |change_count| UpdateStatusView::Available {
+            number: number(),
+            changes: vec![String::new(); 5],
+            change_count,
+        };
+        assert_eq!(
+            of(available(7)),
+            ["Вышла версия 1.0.1", "У вас 1.0.0", "Ещё 4"]
+        );
+        assert_eq!(
+            of(available(3)),
+            ["Вышла версия 1.0.1", "У вас 1.0.0", "Что нового"]
+        );
+        let downloading = UpdateStatusView::Downloading {
+            number: number(),
+            downloaded: 3 << 20,
+            size: (15 << 20) + 1,
+        };
+        assert_eq!(of(downloading), ["Загрузка 1.0.1", "3 из 16 МБ", ""]);
+        assert_eq!(
+            of(UpdateStatusView::Installing(number())),
+            ["Установка 1.0.1", "Распаковка и проверка", ""]
+        );
+        let ready = UpdateStatusView::Ready {
+            number: number(),
+            warning: RestartWarning::Tabs,
+        };
+        let warning = t(UiText::RestartLosesTabs);
+        assert_eq!(of(ready), ["Версия 1.0.1 установлена", warning, ""]);
+        let [title, note, link] = of(UpdateStatusView::UpdateFailed("нет места".into()));
+        assert_eq!(title, "Не удалось обновить");
+        assert!(note.starts_with("Нет места") && note.contains("1.0.0"));
+        assert_eq!(link, "");
+    }
+}

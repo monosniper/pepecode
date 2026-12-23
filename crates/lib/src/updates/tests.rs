@@ -390,6 +390,12 @@ fn interrupted_download_can_be_repeated() {
 }
 
 #[test]
+fn source_build_shares_the_name_of_the_editor() {
+    assert_eq!(Installation::of_running_program(), None);
+    assert_eq!(super::app_id(), "pepe");
+}
+
+#[test]
 fn full_disk_is_noticed_before_the_download() {
     let home = Home::new("update-full-disk");
     FakeRelease::new(NEW).publish(&home.releases());
