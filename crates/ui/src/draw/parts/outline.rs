@@ -184,11 +184,11 @@ mod tests {
             name: "имя",
             icon: Icon::Class,
             class: None,
-            depth: index,
+            depth: index.min(2),
             is_open: None,
         };
         let out = drawn(&OutlineView {
-            count: 3,
+            count: 4,
             row_at: &row_at,
             top: 0.0,
             selected: Some(1),
@@ -207,10 +207,15 @@ mod tests {
             })
             .collect();
         let (first, second) = ((13.0, 14.0), (35.0, 36.0));
-        assert_eq!(guides, [(first, 1), (first, 2), (second, 2)]);
+        assert_eq!(guides[..3], [(first, 1), (first, 2), (second, 2)]);
         let marks: Vec<_> = (out.items().iter())
             .filter_map(|item| match item {
-                Item::Round { color, top, .. } => Some((*color, *top as usize / height)),
+                Item::Round {
+                    edges, color, top, ..
+                } => {
+                    assert_eq!(*edges, (6.0, 194.0));
+                    Some((*color, *top as usize / height))
+                }
                 _ => None,
             })
             .collect();

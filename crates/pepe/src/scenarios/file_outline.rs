@@ -435,6 +435,20 @@ fn closed_project_takes_the_panel_with_it() {
     });
 }
 
+/// Паника, пока объявления собирают: их собирают заново.
+#[test]
+fn panic_does_not_lose_the_declarations_on_their_way() {
+    in_both_orders(FILES, |h| {
+        open_php(h);
+        h.key("Alt+2");
+        h.panic_at(ComponentId::FileOutline, ComponentCall::Input, 0);
+        h.key("Down");
+        h.assert_panicked();
+        h.settle();
+        assert_eq!(panel(h), ["Beta", "one", "two"]);
+    });
+}
+
 /// После паники показанное, свёртки и собранные объявления остаются.
 #[test]
 fn panic_keeps_the_panel_as_it_was() {
@@ -534,6 +548,19 @@ fn neighbours_of_the_folded_symbol_stay_open() {
         h.click_at(arrow(h, 0, 0), Button::Left);
         assert_eq!(panel(h), ["A", "B"]);
         assert_eq!(selected_row(h), Some(1));
+        // Свёрнутый узнаётся и после правки, которая добавила соседа перед ним.
+        h.key("Esc");
+        h.key("Ctrl+Home");
+        h.key("End");
+        h.key("Enter");
+        h.type_in("class N {}");
+        h.settle();
+        assert_eq!(panel(h), ["N", "A", "B"]);
+        // Символ под курсором выбора у панели с фокусом не отнимает.
+        h.key("Alt+2");
+        h.key("Down");
+        h.key("Right");
+        assert_eq!((panel(h).len(), selected_row(h)), (4, Some(1)));
     });
 }
 
@@ -609,7 +636,7 @@ fn long_outline_scrolls_to_the_symbol_under_the_caret() {
             y: place.y + 50.0,
         };
         h.wheel(inside, 1.0);
-        assert!(h.exec.next_deadline().is_some(), "движение идёт");
+        assert_eq!(h.exec.sleep_until(), Some(h.exec.now()), "движение идёт");
         h.wait(2000);
         assert_eq!(panel(h)[0], "f03");
         h.key("Ctrl+Shift+O");
