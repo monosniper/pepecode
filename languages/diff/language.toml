@@ -1,0 +1,10 @@
+name = "Diff"
+order = 23
+extensions = ["diff", "patch"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-diff"
+version = "0.1.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

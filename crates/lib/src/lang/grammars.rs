@@ -1,7 +1,7 @@
 //! Загружает грамматики tree-sitter: библиотеку `<имя>.so` с символом `tree_sitter_<имя>` и правила
 //! подсветки `<имя>.scm`. У выпущенной версии они лежат в каталоге `grammars` рядом с программой, у
 //! собранной из исходников - в `~/.local/share/pepe/grammars`, куда их ставит `tools/grammars.py`.
-//! В тестах грамматики вкомпилированы.
+//! Для тестов они собраны туда же, где сам крейт (`build.rs`).
 
 use crate::text::Phrase;
 use std::{
@@ -13,7 +13,7 @@ use std::{
 /// Файл в каталоге грамматик: версии крейтов, из которых они собраны.
 const VERSIONS_FILE: &str = "versions";
 
-/// Версии крейтов грамматик, с которыми собран редактор.
+/// Версии крейтов грамматик из описаний языков, с которыми собран редактор.
 const VERSIONS: &str = env!("PEPE_GRAMMAR_VERSIONS");
 
 /// Каталог грамматик программы `executable`: рядом с ней, если он там есть, иначе общий, в каталоге
@@ -28,6 +28,9 @@ fn directory_of(executable: Option<&Path>, data: Option<PathBuf>) -> Option<Path
 
 /// Каталог, откуда берутся грамматики.
 fn directory() -> Option<PathBuf> {
+    if cfg!(feature = "tests") {
+        return Some(PathBuf::from(concat!(env!("OUT_DIR"), "/grammars")));
+    }
     let executable = std::env::current_exe().ok();
 
     directory_of(executable.as_deref(), crate::platform::data())
@@ -60,15 +63,8 @@ pub fn load(name: &str) -> GrammarLoad {
     if let Some(grammar_load) = loaded_grammars.get(name) {
         return grammar_load.clone();
     }
-    let grammar_load = {
-        #[cfg(not(feature = "tests"))]
-        {
-            let directory = directory().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
-            installed(&directory, name)
-        }
-        #[cfg(feature = "tests")]
-        Ok(bundled(name))
-    };
+    let directory = directory().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
+    let grammar_load = installed(&directory, name);
     if grammar_load.is_ok() {
         loaded_grammars.insert(name.to_owned(), grammar_load.clone());
     }
@@ -79,17 +75,12 @@ pub fn load(name: &str) -> GrammarLoad {
 /// Файл грамматики `name`, если `load` её найдёт.
 pub fn available(name: &str) -> Option<PathBuf> {
     let path = directory()?.join(format!("{name}.so"));
-    #[cfg(not(feature = "tests"))]
-    let is_available = path.is_file();
-    #[cfg(feature = "tests")]
-    let is_available = true;
 
-    is_available.then_some(path)
+    path.is_file().then_some(path)
 }
 
 /// Грамматика `name` из каталога `directory`. Принятая библиотека не выгружается: язык ссылается
 /// на её данные.
-#[cfg_attr(feature = "tests", allow(dead_code))]
 pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
     let path = directory.join(format!("{name}.so"));
     let shown_path = crate::platform::home().map_or_else(
@@ -141,116 +132,6 @@ pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
     let rules = rules.unwrap_or_default();
 
     Ok((language, rules))
-}
-
-#[cfg(feature = "tests")]
-pub fn bundled(name: &str) -> (tree_sitter::Language, String) {
-    let typescript = || {
-        format!(
-            "{}\n{}",
-            tree_sitter_typescript::HIGHLIGHTS_QUERY,
-            tree_sitter_javascript::HIGHLIGHT_QUERY
-        )
-    };
-    let (language, rules): (tree_sitter::Language, String) = match name {
-        "bash" => (
-            tree_sitter_bash::LANGUAGE.into(),
-            tree_sitter_bash::HIGHLIGHT_QUERY.into(),
-        ),
-        "c" => (
-            tree_sitter_c::LANGUAGE.into(),
-            tree_sitter_c::HIGHLIGHT_QUERY.into(),
-        ),
-        "cpp" => (
-            tree_sitter_cpp::LANGUAGE.into(),
-            format!(
-                "{}\n{}",
-                tree_sitter_c::HIGHLIGHT_QUERY,
-                tree_sitter_cpp::HIGHLIGHT_QUERY
-            ),
-        ),
-        "css" => (
-            tree_sitter_css::LANGUAGE.into(),
-            tree_sitter_css::HIGHLIGHTS_QUERY.into(),
-        ),
-        "diff" => (
-            tree_sitter_diff::LANGUAGE.into(),
-            tree_sitter_diff::HIGHLIGHTS_QUERY.into(),
-        ),
-        "go" => (
-            tree_sitter_go::LANGUAGE.into(),
-            tree_sitter_go::HIGHLIGHTS_QUERY.into(),
-        ),
-        "graphql" => (tree_sitter_graphql::LANGUAGE.into(), String::new()),
-        "html" => (
-            tree_sitter_html::LANGUAGE.into(),
-            tree_sitter_html::HIGHLIGHTS_QUERY.into(),
-        ),
-        "ini" => (
-            tree_sitter_ini::LANGUAGE.into(),
-            tree_sitter_ini::HIGHLIGHTS_QUERY.into(),
-        ),
-        "java" => (
-            tree_sitter_java::LANGUAGE.into(),
-            tree_sitter_java::HIGHLIGHTS_QUERY.into(),
-        ),
-        "javascript" => (
-            tree_sitter_javascript::LANGUAGE.into(),
-            tree_sitter_javascript::HIGHLIGHT_QUERY.into(),
-        ),
-        "json" => (
-            tree_sitter_json::LANGUAGE.into(),
-            tree_sitter_json::HIGHLIGHTS_QUERY.into(),
-        ),
-        "lua" => (
-            tree_sitter_lua::LANGUAGE.into(),
-            tree_sitter_lua::HIGHLIGHTS_QUERY.into(),
-        ),
-        "make" => (
-            tree_sitter_make::LANGUAGE.into(),
-            tree_sitter_make::HIGHLIGHTS_QUERY.into(),
-        ),
-        "mysql_sql" => (
-            zippa_db_tree_sitter::LANGUAGE_MYSQL.into(),
-            zippa_db_tree_sitter::HIGHLIGHTS_QUERY_MYSQL.into(),
-        ),
-        "php" => (
-            tree_sitter_php::LANGUAGE_PHP.into(),
-            tree_sitter_php::HIGHLIGHTS_QUERY.into(),
-        ),
-        "python" => (
-            tree_sitter_python::LANGUAGE.into(),
-            tree_sitter_python::HIGHLIGHTS_QUERY.into(),
-        ),
-        "ruby" => (
-            tree_sitter_ruby::LANGUAGE.into(),
-            tree_sitter_ruby::HIGHLIGHTS_QUERY.into(),
-        ),
-        "rust" => (
-            tree_sitter_rust::LANGUAGE.into(),
-            tree_sitter_rust::HIGHLIGHTS_QUERY.into(),
-        ),
-        "toml" => (
-            tree_sitter_toml_ng::LANGUAGE.into(),
-            tree_sitter_toml_ng::HIGHLIGHTS_QUERY.into(),
-        ),
-        "tsx" => (tree_sitter_typescript::LANGUAGE_TSX.into(), typescript()),
-        "typescript" => (
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            typescript(),
-        ),
-        "xml" => (
-            tree_sitter_xml::LANGUAGE_XML.into(),
-            tree_sitter_xml::XML_HIGHLIGHT_QUERY.into(),
-        ),
-        "yaml" => (
-            tree_sitter_yaml::LANGUAGE.into(),
-            tree_sitter_yaml::HIGHLIGHTS_QUERY.into(),
-        ),
-        other => panic!("нет грамматики {other}"),
-    };
-
-    (language, rules)
 }
 
 #[cfg(test)]
@@ -316,6 +197,16 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), VERSIONS);
         assert!(VERSIONS.contains("tree-sitter-rust@"), "{VERSIONS}");
+    }
+
+    /// Каталог, который собрал скрипт, редактор принимает целиком.
+    #[test]
+    fn built_grammars_are_available_and_up_to_date() {
+        assert!(!are_outdated());
+        for (name, _) in crate::lang::syntax::Language::grammars() {
+            assert!(available(name).is_some(), "{name}");
+        }
+        assert_eq!(available("missing"), None);
     }
 
     #[test]

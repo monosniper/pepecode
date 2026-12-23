@@ -3,12 +3,12 @@
 use std::path::Path;
 
 use lsp_types::{
-    ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability, GotoCapability,
-    InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
-    RenameClientCapabilities, SemanticTokenType, SemanticTokensClientCapabilities,
-    SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
-    TextDocumentClientCapabilities, TokenFormat, TypeHierarchyClientCapabilities,
-    WindowClientCapabilities, WorkspaceFolder,
+    ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability,
+    DocumentSymbolClientCapabilities, GotoCapability, InitializeParams,
+    InlayHintClientCapabilities, PrepareSupportDefaultBehavior, RenameClientCapabilities,
+    SemanticTokenType, SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
+    SemanticTokensFullOptions, TextDocumentClientCapabilities, TokenFormat,
+    TypeHierarchyClientCapabilities, WindowClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -73,6 +73,10 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             prepare_support_default_behavior: Some(PrepareSupportDefaultBehavior::IDENTIFIER),
             ..Default::default()
         }),
+        document_symbol: Some(DocumentSymbolClientCapabilities {
+            hierarchical_document_symbol_support: Some(true),
+            ..Default::default()
+        }),
         type_hierarchy: Some(TypeHierarchyClientCapabilities {
             dynamic_registration: Some(false),
         }),
@@ -96,5 +100,19 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             ..Default::default()
         },
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Без этой возможности серверы отдают структуру списком: без вложенности и мест имён.
+    #[test]
+    fn outline_is_asked_as_a_tree() {
+        let params = serde_json::to_value(params(Path::new("/p"), None)).unwrap();
+        let field = "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport";
+        assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
+        assert_eq!(params["rootUri"], "file:///p");
     }
 }

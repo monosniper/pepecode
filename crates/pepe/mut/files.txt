@@ -193,12 +193,10 @@
 
 # files.8.41 закрытый список оставляет фокус дереву
 @ files/mod.rs
--        if cx
--            .read::<Stack>(&())
--            .is_some_and(|it| it.focused_root_child == PANEL)
--        {
+             .is_some_and(|it| it.focused_root_child == PANEL)
+         {
 -            cx.focus(EDITOR);
--        }
+         }
 
 # files.8.42 переписанный файл перечитывает каталог
 @ disk/check.rs

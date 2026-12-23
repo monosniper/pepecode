@@ -7,7 +7,7 @@ use pepe_core::{FileEncoding, TextPosition};
 use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
-    claude_chats, completion,
+    claude_chats, completion, file_outline,
     harness::{CLOSE, Harness, editor_components, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
     symbol_rename, updates,
@@ -728,6 +728,15 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::SymbolRename, ComponentCall::HitTest | ComponentCall::Paint) => {
             (symbol_rename::prepare_server, symbol_rename::hover_field)
         }
+        (
+            ComponentId::FileOutline,
+            ComponentCall::Handle
+            | ComponentCall::Input
+            | ComponentCall::Changed
+            | ComponentCall::ComputeView
+            | ComponentCall::HitTest
+            | ComponentCall::Paint,
+        ) => (open_text, file_outline::use_outline),
         (ComponentId::EchoProbe | ComponentId::ObserverProbe, _) => return Err("пробный"),
     })
 }

@@ -23,7 +23,7 @@ use super::{
     },
 };
 use crate::{
-    config::view::{IndentationSetting, Languages, WrapSetting},
+    config::view::{IndentationSetting, IndentationSettingView, Languages, WrapSetting},
     disk::{
         msg::{DiskMsg, Overwrite},
         view::PendingWrite,
@@ -317,7 +317,8 @@ impl OpenText {
         self.indentation.editorconfig = layer;
     }
 
-    /// Складывает отступ файла `path` из `.editorconfig`, настроек и угаданного по тексту.
+    /// Складывает отступ файла `path` из `.editorconfig`, настроек, угаданного по тексту и принятого
+    /// в языке.
     pub(super) fn update_indentation(&mut self, path: &Path, views: &ViewReader, now: Instant) {
         let FileIndentation {
             editorconfig,
@@ -325,7 +326,8 @@ impl OpenText {
         } = self.indentation;
         let setting = views.read::<IndentationSetting>(&());
         let setting = setting.map_or_else(IndentationLayer::default, |it| it.of_file(path));
-        let indentation = editorconfig.or(setting).or(detected).resolve();
+        let language = IndentationSettingView::language_default(path);
+        let indentation = editorconfig.or(setting).or(detected).or(language).resolve();
         if indentation != self.editor.indentation() {
             self.run_keeping_scroll(Command::SetIndentation(indentation), now);
         }

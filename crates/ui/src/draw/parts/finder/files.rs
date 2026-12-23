@@ -1,4 +1,4 @@
-//! Окошко поиска файла по имени: поле запроса и список найденных файлов.
+//! Окошко поиска по имени: поле запроса и список найденных файлов или символов.
 
 use super::{
     super::{FindSpot, LIST_FOOTER_HEIGHT, Painter, RowBackground, Surface, visible_rows},
@@ -8,23 +8,22 @@ use crate::{
     draw::{
         Face, FieldLayout, FloatingShape, Icon, PixelRect, Rect,
         parts::finder::{
-            FILE_ROW, FILES_TOP, FILES_WIDTH, FileFinderView, FoundFileRow, LIST_PAD, NAME_ROW,
-            QUERY, ROW_GAP, files_rows,
+            FILE_ROW, FILES_TOP, FILES_WIDTH, FoundFileRow, FoundSymbolRow, LIST_PAD, NAME_ROW,
+            NameFinderView, NameRow, QUERY, ROW_GAP, files_rows,
         },
     },
-    keys::KeyAction,
-    text::{UiText, t},
+    text::t,
 };
 
-/// Раскладка окошка поиска файла. Места отсчитываются от угла области редактора.
-pub struct FileFinderLayout {
+/// Раскладка окошка поиска по имени. Места отсчитываются от угла области редактора.
+pub struct NameFinderLayout {
     pub rect: Rect,
     field: (f32, f32),
     pub list: ListArea,
     area_width: usize,
 }
 
-impl FileFinderLayout {
+impl NameFinderLayout {
     /// Раскладывает окошко посередине области `area`; в списке `count` строк.
     pub fn new(painter: &Painter, area: PixelRect, count: usize) -> Self {
         let scale = painter.style.scale;
@@ -46,7 +45,7 @@ impl FileFinderLayout {
         };
         let field_left = rect.left + painter.scaled(40.0);
 
-        FileFinderLayout {
+        NameFinderLayout {
             rect,
             field: (
                 field_left,
@@ -93,7 +92,7 @@ impl FileFinderLayout {
         self.list.under(y, top, count).map(FinderSpot::Line)
     }
 
-    pub fn paint(&self, painter: &mut Painter, view: &FileFinderView, hovered: Option<FinderSpot>) {
+    pub fn paint(&self, painter: &mut Painter, view: &NameFinderView, hovered: Option<FinderSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let rect = self.rect;
         painter.float(rect, FloatingShape::Dialog);
@@ -104,9 +103,9 @@ impl FileFinderLayout {
         );
         let title_left = rect.left + padding + painter.scaled(8.0);
         let title_place = (title_left, scale.centered(Face::Label, top, title_height));
-        let title_width = painter.write(Face::Label, t(UiText::FindFile), title_place, theme.text);
+        let title_width = painter.write(Face::Label, t(view.title), title_place, theme.text);
         painter.kbd(
-            KeyAction::FindFile,
+            view.action,
             (
                 title_left + title_width + painter.scaled(10.0),
                 top,
@@ -141,7 +140,10 @@ impl FileFinderLayout {
                     hovered: hovered == Some(FinderSpot::Line(index)),
                     surface: Surface::Raised,
                 };
-                painter.file_row(background, &(view.row_at)(index));
+                match (view.row_at)(index) {
+                    NameRow::File(row) => painter.file_row(background, &row),
+                    NameRow::Symbol(row) => painter.symbol_row(background, &row),
+                }
             }
         });
         let height = scale.size(LIST_FOOTER_HEIGHT);
@@ -197,5 +199,143 @@ impl Painter<'_> {
             .fit_start(Face::Small, row.dir, right - next_left, scale);
         let dir_place = (next_left, scale.centered(Face::Small, top, height));
         self.out.text(&dir, dir_place, faint);
+    }
+
+    /// Рисует строку символа: значок вида, имя с подчёркнутыми набранными символами, за ним
+    /// контейнер, а у правого края - файл.
+    fn symbol_row(&mut self, background: RowBackground, row: &FoundSymbolRow) {
+        let (theme, scale) = (&self.style.theme, self.style.scale);
+        let Rect { top, height, .. } = background.rect;
+        let faint = self.row(background).faint;
+        let icon_left = background.rect.left + self.scaled(8.0 + SYMBOL_INDENT * row.depth as f32);
+        let color = row.class.map_or(faint, |class| theme.syntax[class.index()]);
+        let name_left = self.row_icon(row.icon, (icon_left, top, height), color);
+        let right = background.rect.right() - self.scaled(8.0);
+        let name_top = scale.centered(Face::Plain, top, height);
+        let name = self
+            .fonts
+            .fit(Face::Plain, row.name, right - name_left, scale);
+        self.out.text(&name, (name_left, name_top), theme.text);
+        self.underline(
+            Face::Plain,
+            (name.text(), row.letters),
+            (name_left, name_top),
+        );
+        let gap = self.scaled(8.0);
+        let after_name = name_left + name.width() + gap;
+        // Контейнеру достаётся не больше половины места за именем, если за ним ещё стоит файл.
+        let share = if row.place.is_empty() { 1.0 } else { 0.5 };
+        let small_top = scale.centered(Face::Small, top, height);
+        let container_width = ((right - after_name) * share).max(0.0);
+        let container = self
+            .fonts
+            .fit(Face::Small, row.container, container_width, scale);
+        self.out.text(&container, (after_name, small_top), faint);
+        let place_width = right - after_name - container.width() - gap;
+        let place = self
+            .fonts
+            .fit_start(Face::Small, row.place, place_width.max(0.0), scale);
+        self.row_aside((Face::Small, place.text()), (right, top, height), faint);
+    }
+}
+
+/// Отступ вложенного символа на каждый уровень.
+const SYMBOL_INDENT: f32 = 16.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, Item};
+
+    const ROW: Rect = Rect {
+        left: 100.0,
+        top: 40,
+        width: 400.0,
+        height: 36,
+    };
+
+    /// Левый край значка и надписи строки символа: текст, левый и правый края.
+    fn drawn(row: &FoundSymbolRow) -> (f32, Vec<(String, f32, f32)>) {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let background = RowBackground {
+            rect: ROW,
+            mark: row_state(false),
+            hovered: false,
+            surface: Surface::Raised,
+        };
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        painter.symbol_row(background, row);
+        let mut icons = out.items().iter().filter_map(|item| match item {
+            Item::Icon { at, .. } => Some(at.0),
+            _ => None,
+        });
+        let icon_left = icons.next().unwrap();
+        let texts = out.texts().into_iter();
+        let texts = texts.filter(|it| !it.text.is_empty());
+
+        (
+            icon_left,
+            texts
+                .map(|it| (it.text.to_owned(), it.left, it.left + it.width))
+                .collect(),
+        )
+    }
+
+    fn symbol<'a>(name: &'a str, container: &'a str, place: &'a str) -> FoundSymbolRow<'a> {
+        FoundSymbolRow {
+            icon: Icon::Class,
+            class: None,
+            name,
+            letters: &[],
+            container,
+            place,
+            depth: 0,
+        }
+    }
+
+    #[test]
+    fn symbol_row_goes_from_the_icon_to_the_file_at_the_right_edge() {
+        let (icon_left, texts) = drawn(&symbol("Runner", "process", "src/run.rs"));
+        assert_eq!(icon_left, ROW.left + 8.0);
+        let [name, container, place] = &texts[..] else {
+            panic!("{texts:?}");
+        };
+        assert_eq!((&*name.0, name.1), ("Runner", icon_left + 16.0 + 8.0));
+        assert_eq!((&*container.0, container.1), ("process", name.2 + 8.0));
+        assert_eq!(place.0, "src/run.rs");
+        assert!((place.2 - (ROW.right() - 8.0)).abs() < 0.01, "{place:?}");
+        // Вложенный символ отступает на ширину значка за каждый уровень.
+        let nested = FoundSymbolRow {
+            depth: 2,
+            ..symbol("Runner", "", "")
+        };
+        assert_eq!(drawn(&nested).0, icon_left + 2.0 * SYMBOL_INDENT);
+    }
+
+    /// Длинные контейнер и путь делят место поровну, путь обрезается слева, а без пути контейнеру
+    /// достаётся всё.
+    #[test]
+    fn long_texts_of_a_symbol_row_do_not_meet() {
+        let long = "abcdefghij".repeat(10);
+        let (_, texts) = drawn(&symbol("run", &long, &long));
+        let [name, container, place] = &texts[..] else {
+            panic!("{texts:?}");
+        };
+        let right = ROW.right() - 8.0;
+        let middle = (name.2 + 8.0 + right) / 2.0;
+        let is_near = |edge: f32, expected: f32| edge <= expected + 0.01 && edge > expected - 16.0;
+        assert!(is_near(container.2, middle), "{container:?} {middle}");
+        assert!(container.0.ends_with('…') && place.0.starts_with('…'));
+        assert!(place.1 >= container.2 + 8.0 - 0.01 && place.1 < container.2 + 24.0);
+        assert!((place.2 - right).abs() < 0.01);
+        let (_, texts) = drawn(&symbol("run", &long, ""));
+        assert!(is_near(texts[1].2, right), "{:?}", texts[1]);
+        // Имя длиннее строки обрезано её краем.
+        let (_, texts) = drawn(&symbol(&long, "", ""));
+        assert!(is_near(texts[0].2, right), "{:?}", texts[0]);
     }
 }

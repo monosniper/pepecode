@@ -23,7 +23,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, Point, PointerTarget},
     },
-    files::view::TREE,
+    files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
     system::{PreparedReview, ReviewTarget},
@@ -695,6 +695,37 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
             panel_texts(h).contains(&t(UiText::Changes).to_owned()),
             "сегмент остался"
         );
+    });
+}
+
+/// Структура файла и список изменений открыты вместе: виден открытый последним, а сочетание,
+/// сегмент шапки и Alt+1 показывают нужное.
+#[test]
+fn the_list_of_changes_and_the_outline_take_turns() {
+    both_reviews(&[("b.txt", "в\n")], |h| {
+        let changes = panel_list_area(ComponentId::Vcs);
+        let outline = panel_list_area(ComponentId::FileOutline);
+        h.open("a.txt", false);
+        h.key("Alt+2");
+        assert_eq!(h.focus(), outline);
+        h.key("Ctrl+Shift+M");
+        h.work();
+        assert_eq!(h.focus(), changes);
+        assert!(!h.visible(&outline));
+        h.key("Alt+2");
+        assert_eq!(h.focus(), outline, "перекрытый поднят");
+        h.key("Ctrl+Shift+M");
+        h.work();
+        assert_eq!(h.focus(), changes);
+        h.key("Alt+2");
+        h.key("Alt+1");
+        assert_eq!(h.focus(), TREE, "закрыты оба");
+        assert!(!h.visible(&changes) && !h.visible(&outline));
+        h.key("Alt+2");
+        h.key("Ctrl+Shift+M");
+        h.work();
+        h.click_label(&PANEL, t(UiText::Files));
+        assert!(h.visible(&TREE));
     });
 }
 

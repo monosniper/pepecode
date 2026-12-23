@@ -11,6 +11,7 @@ pub mod diag;
 pub mod disk;
 pub mod exec;
 pub mod file_ops;
+pub mod file_outline;
 pub mod files;
 pub mod highlighting;
 pub mod hints;

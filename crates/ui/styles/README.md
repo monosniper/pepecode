@@ -1,1 +1,1 @@
-Стили подсветки. Файлы с пометкой "Helix" в первой строке - темы Helix (https://github.com/helix-editor/helix, runtime/themes), лицензия MPL-2.0, текст в `crates/lib/queries/LICENSE`. Остальные сделаны для PepeCode.
+Стили подсветки. Файлы с пометкой "Helix" в первой строке - темы Helix (https://github.com/helix-editor/helix, runtime/themes), лицензия MPL-2.0, текст в `languages/LICENSE`. Остальные сделаны для PepeCode.

@@ -1,0 +1,12 @@
+name = "Lua"
+order = 22
+extensions = ["lua"]
+line_comment = "--"
+block_comment = ["--[[", "]]"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-lua"
+version = "0.5.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

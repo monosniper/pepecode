@@ -108,7 +108,7 @@ impl Vcs {
         if let Some(Review { label: Some(_), .. }) = &self.review {
             let tab = PanelTabView {
                 label: UiText::Changes,
-                count: files.len(),
+                count: Some(files.len()),
                 act: KeyAction::GitReview,
             };
             if self.changes_tab.get(&()) != Some(&tab) {

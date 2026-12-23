@@ -22,6 +22,10 @@ pub enum SearchKind {
     Grep,
     /// Файл по имени.
     File,
+    /// Символ проекта по имени.
+    Symbol,
+    /// Символ файла активной панели по имени.
+    FileSymbol,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,7 +69,8 @@ impl ViewType for Prompt {
 
 /// Открыта ли строка поиска в файле или окошко поиска по проекту.
 pub fn is_searching(views: &ViewReader) -> bool {
-    let searches_text = |line: &PromptView| line.kind != SearchKind::File;
+    let searches_text =
+        |line: &PromptView| matches!(line.kind, SearchKind::Find | SearchKind::Grep);
     let is_open = |stack: &StackView| stack.order.contains(&INPUT_LINE);
 
     views.read::<Prompt>(&()).is_some_and(searches_text)

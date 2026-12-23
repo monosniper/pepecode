@@ -12,7 +12,7 @@ use super::view::{PANEL, PanelList, TREE, is_covered_by_list, panel_list_area};
 use super::{Files, PATH_ACTIONS, ROW_MENU, has_project};
 use crate::{
     exec::{
-        Cx,
+        ComponentId, Cx,
         input::{Action, HitSpot, KeyAction},
         view::{EDITOR, OpenCause, Point, Rect},
     },
@@ -77,20 +77,45 @@ impl Files {
                 Self::open_menu(actions.into(), at, HitSpot::FilesPanelHeader(spot), cx);
             }
             FilesHeaderSpot::Hide => cx.send(LayoutMsg::TogglePanel),
-            FilesHeaderSpot::Segment(0) => self.close_list(cx),
-            FilesHeaderSpot::Segment(_) => {
+            FilesHeaderSpot::Segment(0) => self.close_lists(cx),
+            FilesHeaderSpot::Segment(index) => {
                 let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-                let action = panel::panel_tab(lists, &cx.views()).map(|it| it.act);
-                if let Some(action) = action {
+                let segments = panel::segments(lists, &cx.views());
+                let Some(segment) = segments.get(index) else {
+                    return;
+                };
+                let Some(component) = segment.component else {
+                    return;
+                };
+                if lists.contains(&component) {
+                    self.show_list(component, cx);
+                } else if let Some(action) = segment.action {
                     cx.act(Action::Key(action), HitSpot::FilesPanelHeader(spot), PANEL);
                 }
             }
         }
     }
 
-    /// Просит компонент закрыть его список, показанный на месте дерева.
-    pub(super) fn close_list(&self, cx: &mut Cx<Self>) {
-        if let Some(&component) = self.panel.get(&()).and_then(|it| it.lists.last()) {
+    /// Показывает открытый список, даже если он закрыт другим, и ставит в него фокус. О списке,
+    /// который только открывается, панель узнает сама.
+    pub(super) fn show_list(&mut self, component: ComponentId, cx: &mut Cx<Self>) {
+        let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
+        if !lists.contains(&component) {
+            return;
+        }
+        if lists.last() != Some(&component)
+            && let Some(panel) = self.panel.get_mut(&(), cx)
+        {
+            panel.lists.retain(|it| *it != component);
+            panel.lists.push(component);
+        }
+        cx.focus(panel_list_area(component));
+    }
+
+    /// Просит компоненты закрыть списки, показанные на месте дерева.
+    pub(super) fn close_lists(&self, cx: &mut Cx<Self>) {
+        let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
+        for &component in lists {
             let spot = HitSpot::FilesPanelHeader(FilesHeaderSpot::Segment(0));
             cx.act(
                 Action::Key(KeyAction::CommonCancel),

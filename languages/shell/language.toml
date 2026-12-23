@@ -1,0 +1,14 @@
+name = "Shell"
+order = 12
+extensions = ["sh", "bash", "zsh"]
+files = [".bashrc", ".bash_profile", ".profile", ".zshrc"]
+line_comment = "#"
+indent = 4
+server_id = "shellscript"
+
+[grammar]
+name = "bash"
+crate = "tree-sitter-bash"
+version = "0.25.1"
+source = "src"
+highlights = ["queries/highlights.scm"]

@@ -10,10 +10,11 @@ use super::{
     FileHighlight, Grammar, Grammars, HighlightKind, Language, ParseResult,
     byte_edits::{ByteEdits, merge_ranges, touches},
     custom_parsers::{TwigInsert, paint_twig_insert, twig_inserts},
+    declarations::declarations,
     parse_without_grammar, spans,
-    structure::{Block, LineStarts, find_blocks, find_interface_names, node_ranges, visible_folds},
+    structure::{Block, LineStarts, find_blocks, find_interface_names, visible_folds},
 };
-use crate::text::Phrase;
+use crate::{hints::breadcrumbs::Symbol, lang::languages::CustomParser, text::Phrase};
 
 /// Разобранный текст с деревьями: от него считается следующий разбор.
 pub struct SyntaxTree {
@@ -38,6 +39,18 @@ impl Drop for SyntaxTree {
 }
 
 impl SyntaxTree {
+    /// Объявления текста по порядку; вложенные языки в них не входят. Обходит всё дерево: вызывать
+    /// не из потока окна.
+    pub fn declarations(&self) -> Vec<Symbol> {
+        let text = self.text.text();
+        let lines = LineStarts::new(text.as_bytes());
+        let layer = self.document.layers.first();
+
+        layer.map_or(Vec::new(), |layer| {
+            declarations(&layer.tree, text.as_bytes(), &lines)
+        })
+    }
+
     /// Номер разобранного текста.
     pub fn revision(&self) -> u64 {
         self.text.revision()
@@ -192,29 +205,28 @@ fn parse_document(
         Some(main) => {
             interface_names = parse.interface_names(&main);
             layers.push(main.layer);
-            let mut html_changes = Some(main.changed);
-            if language == Language::Php {
-                let changed = html_changes.take().unwrap_or_default();
-                let ranges = parse.nested_ranges(&layers[0], &changed, Language::Html);
-                if let Some(html) = parse.nested_layer(grammars, Language::Html, ranges) {
-                    layers.push(html.layer);
-                    html_changes = Some(html.changed);
+            let mut changes = Vec::from([main.changed]);
+            // Вложенный язык сам может содержать другие. Каждый встречается в тексте одним слоем.
+            let mut outer = 0;
+            while outer < layers.len() {
+                for language in layers[outer].language.nested() {
+                    if layers.iter().any(|layer| layer.language == language) {
+                        continue;
+                    }
+                    let ranges =
+                        parse.nested_ranges(grammars, &layers[outer], &changes[outer], language);
+                    if let Some(nested) = parse.nested_layer(grammars, language, ranges) {
+                        layers.push(nested.layer);
+                        changes.push(nested.changed);
+                    }
                 }
-            }
-            let has_html = matches!(language, Language::Html | Language::Twig | Language::Php);
-            if let Some(changed) = html_changes.filter(|_| has_html) {
-                let html_index = layers.len() - 1;
-                for inner_language in [Language::JavaScript, Language::Css] {
-                    let ranges = parse.nested_ranges(&layers[html_index], &changed, inner_language);
-                    let inner = parse.nested_layer(grammars, inner_language, ranges);
-                    layers.extend(inner.map(|inner| inner.layer));
-                }
+                outer += 1;
             }
         }
     }
     parse.recolor_vanished_layers(&layers);
-    let twig_inserts = match language {
-        Language::Twig => parse.twig_inserts(),
+    let twig_inserts = match language.custom_parser() {
+        Some(CustomParser::Twig) => parse.twig_inserts(),
         _ => Vec::new(),
     };
     let colors = parse.colors(grammars, &layers, &twig_inserts);
@@ -240,15 +252,6 @@ impl Document {
                 .collect(),
             syntax_tree: None,
         }
-    }
-}
-
-/// Узел и участки вложенных языков: вид узла с текстом на языке `language` и вид его родителя.
-fn nested_kind(language: Language) -> (&'static str, Option<&'static str>) {
-    match language {
-        Language::JavaScript => ("raw_text", Some("script_element")),
-        Language::Css => ("raw_text", Some("style_element")),
-        _ => ("text", None),
     }
 }
 
@@ -346,7 +349,7 @@ impl Parse<'_> {
             let changed = Vec::from([whole]);
             let layer = Layer {
                 language,
-                blocks: find_blocks(&tree, self.lines, &changed),
+                blocks: find_blocks(&tree, language.node_kinds().imports, self.lines, &changed),
                 tree,
                 ranges,
             };
@@ -374,7 +377,7 @@ impl Parse<'_> {
             &new_captures,
             &previous.edits,
         ));
-        let mut blocks = find_blocks(&tree, self.lines, &changed);
+        let mut blocks = find_blocks(&tree, language.node_kinds().imports, self.lines, &changed);
         blocks.extend(old_layer.blocks.iter().filter_map(|block| {
             let bytes = previous.kept_range(block.bytes.clone(), &changed)?;
 
@@ -446,11 +449,15 @@ impl Parse<'_> {
     /// Участки слоя `outer` на языке `language`: прежние и найденные в изменённом.
     fn nested_ranges(
         &self,
+        grammars: &Grammars,
         outer: &Layer,
         changed: &[Range<usize>],
         language: Language,
     ) -> Vec<Range<usize>> {
-        let mut ranges = node_ranges(&outer.tree, nested_kind(language), changed);
+        let mut ranges = match grammars.get(&outer.language) {
+            Some(Ok(grammar)) => grammar.injected_ranges(&outer.tree, language, changed, self.text),
+            _ => Vec::new(),
+        };
         if let Some(previous) = &self.previous {
             let old_ranges = previous.layer(language).map(|layer| layer.ranges.clone());
             ranges.extend(previous.kept_ranges(old_ranges.unwrap_or_default(), changed));
@@ -462,15 +469,12 @@ impl Parse<'_> {
 
     /// Места имён интерфейсов: прежние и найденные в изменённом.
     fn interface_names(&self, parsed: &ParsedLayer) -> Vec<usize> {
-        // Интерфейсы есть только в этих языках: в остальных обход не нужен.
-        let has_interfaces = matches!(
-            parsed.layer.language,
-            Language::Php | Language::TypeScript | Language::Tsx | Language::Rust
-        );
-        if !has_interfaces {
+        let node_kinds = parsed.layer.language.node_kinds();
+        if node_kinds.interfaces.is_empty() {
             return Vec::new();
         }
-        let (mut names, contracts) = find_interface_names(&parsed.layer.tree, &parsed.changed);
+        let (mut names, contracts) =
+            find_interface_names(&parsed.layer.tree, node_kinds, &parsed.changed);
         if let Some(previous) = &self.previous {
             let changed = merge_ranges([parsed.changed.clone(), contracts].concat());
             let old_names = previous.document.interface_names.iter();
@@ -696,6 +700,41 @@ impl Grammar {
         found
     }
 
+    /// Участки на вложенном языке `language`, задевшие участки `ranges`, по порядку.
+    fn injected_ranges(
+        &self,
+        tree: &Tree,
+        language: Language,
+        ranges: &[Range<usize>],
+        text: &[u8],
+    ) -> Vec<Range<usize>> {
+        let Some(injections) = &self.injections else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut cursor = QueryCursor::new();
+        for range in ranges {
+            // Соприкосновения достаточно, а запрос ищет только пересечения.
+            cursor.set_byte_range(range.start.saturating_sub(1)..range.end + 1);
+            let mut matches = cursor.matches(&injections.query, tree.root_node(), text);
+            while let Some(query_match) = matches.next() {
+                if injections.languages[query_match.pattern_index] != Some(language) {
+                    continue;
+                }
+                found.extend(
+                    (query_match.captures().iter())
+                        .filter(|capture| capture.index == injections.content)
+                        .map(|capture| capture.node.byte_range())
+                        .filter(|bytes| !bytes.is_empty() && touches(ranges, bytes)),
+                );
+            }
+        }
+        found.sort_unstable_by_key(|range| range.start);
+        found.dedup();
+
+        found
+    }
+
     /// Красит участок `range`. Для одного узла берётся последний подходящий захват запроса,
     /// вложенный узел перекрашивает часть внешнего.
     fn paint(&self, tree: &Tree, range: &Range<usize>, text: &[u8], canvas: &mut Canvas) {
@@ -836,12 +875,9 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
             Language::Twig => twig_inserts(text),
             _ => Vec::new(),
         };
-        let interface_names = match layers[0].language {
-            Language::Rust | Language::Php | Language::TypeScript => {
-                find_interface_names(&layers[0].tree, std::slice::from_ref(&whole)).0
-            }
-            _ => Vec::new(),
-        };
+        let node_kinds = layers[0].language.node_kinds();
+        let interface_names =
+            find_interface_names(&layers[0].tree, node_kinds, std::slice::from_ref(&whole)).0;
         let colors = parse.colors(grammars, layers, &twig_inserts);
 
         Document {
@@ -851,7 +887,12 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
                     language: layer.language,
                     tree: layer.tree.clone(),
                     ranges: layer.ranges.clone(),
-                    blocks: find_blocks(&layer.tree, &lines, std::slice::from_ref(&whole)),
+                    blocks: find_blocks(
+                        &layer.tree,
+                        layer.language.node_kinds().imports,
+                        &lines,
+                        std::slice::from_ref(&whole),
+                    ),
                 })
                 .collect(),
             twig_inserts,
@@ -976,6 +1017,33 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
         assert_ne!(second.colors[1], first.colors[1]);
     }
 
+    /// Правка вплотную к вложенному тексту: он на месте и остаётся раскрашенным.
+    #[test]
+    fn nested_text_next_to_an_edit_keeps_its_colors() {
+        for column in [6, 7, 8, 18, 19, 20] {
+            let mut editor = editor("<script>let a = 1;</script>\n<p>b</p>\n");
+            let mut grammars = Grammars::new();
+            let snapshot = editor.buffer().snapshot();
+            let first = parse_snapshot(&mut grammars, Language::Html, &snapshot, None).unwrap();
+            let syntax_tree = first.syntax_tree.unwrap();
+            editor.apply(Command::SetCaret {
+                caret_position: pepe_core::TextPosition { line: 0, column },
+                select: false,
+            });
+            editor.apply(Command::Type(" ".into()));
+            let previous = PreviousParse {
+                changes: bytes_since(&editor, syntax_tree.revision()),
+                syntax_tree,
+            };
+            let snapshot = editor.buffer().snapshot();
+            let mut parse = |previous| {
+                parse_snapshot(&mut grammars, Language::Html, &snapshot, previous).unwrap()
+            };
+            let (edited, whole) = (parse(Some(&previous)), parse(None));
+            assert_same(&edited, &whole, &format!("столбец {column}"));
+        }
+    }
+
     #[test]
     fn edited_text_is_parsed_like_a_new_one() {
         let sources = [
@@ -983,7 +1051,7 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
             (Language::Php, PHP),
             (Language::Twig, TWIG),
             (Language::Html, TWIG),
-            (Language::TypeScript, TYPESCRIPT),
+            (Language::Typescript, TYPESCRIPT),
             (Language::Json, JSON),
             (Language::Python, PYTHON),
         ];

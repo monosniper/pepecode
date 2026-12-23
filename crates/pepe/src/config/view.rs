@@ -98,6 +98,13 @@ impl IndentationSettingView {
 
         language_layer.unwrap_or_default().or(self.common)
     }
+
+    /// Отступ, принятый в языке файла `path`: он действует, когда об отступе не говорит больше
+    /// ничто.
+    #[expect(clippy::disallowed_methods, reason = "дом правила")]
+    pub fn language_default(path: &Path) -> IndentationLayer {
+        Language::of(path).map_or_else(IndentationLayer::default, Language::indentation)
+    }
 }
 
 pub struct IndentationSetting;

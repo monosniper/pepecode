@@ -10,7 +10,7 @@ use lsp_types::DocumentSymbolResponse;
 use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{diag::Problem, hints::breadcrumbs::Symbol, lsp::Program};
 
-use crate::exec::{SinglePublisher, ViewType};
+use crate::exec::{SinglePublisher, ViewReader, ViewType};
 
 /// Пауза набора, после которой правка уходит серверу.
 pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(300);
@@ -112,6 +112,8 @@ impl ViewType for LanguageServer {
 pub struct ServerActivityView {
     pub ready: bool,
     pub symbols: bool,
+    /// Сервер ищет символы по всему проекту.
+    pub project_symbols: bool,
     /// С какого времени сервер занят и читает ли он проект впервые.
     pub busy: Option<(Instant, bool)>,
     /// Доля сделанного в процентах, если сервер её назвал.
@@ -149,4 +151,40 @@ impl ViewType for Outline {
     type Publisher = SinglePublisher<super::Servers>;
     type Id = PathBuf;
     type Value = OutlineView;
+}
+
+/// Серверы, которые ищут символы по всему проекту.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolServers {
+    /// Команды серверов, которые готовы искать.
+    pub ready: Vec<Program>,
+    /// Какой-то сервер ещё готовится или впервые читает проект.
+    pub is_preparing: bool,
+    /// Запущен хотя бы один сервер.
+    pub is_running: bool,
+}
+
+/// Кого можно спросить о символах проекта.
+pub fn symbol_servers(views: &ViewReader) -> SymbolServers {
+    let mut servers = SymbolServers::default();
+    for command in views.ids::<ServerActivity>() {
+        let Some(activity) = views.read::<ServerActivity>(command) else {
+            continue;
+        };
+        servers.is_running = true;
+        let is_indexing = activity
+            .busy
+            .is_some_and(|(_, is_first_scan)| is_first_scan);
+        match (activity.ready, activity.project_symbols) {
+            (true, false) => {}
+            (true, true) if !is_indexing => servers.ready.push(command.clone()),
+            _ => servers.is_preparing = true,
+        }
+    }
+    let mut modules = views
+        .ids::<LanguageServer>()
+        .filter_map(|module| views.read::<LanguageServer>(module));
+    servers.is_preparing |= modules.any(|server| server.state == ServerState::Preparing);
+
+    servers
 }

@@ -1,0 +1,17 @@
+name = "TypeScript"
+order = 3
+extensions = ["ts", "mts", "cts"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+docblocks = true
+imports = ["import_statement"]
+interfaces = ["interface_declaration"]
+methods = ["method_definition", "method_signature"]
+server = "javascript"
+
+[grammar]
+crate = "tree-sitter-typescript"
+version = "0.23.2"
+source = "typescript/src"
+highlights = ["queries/highlights.scm", "javascript:queries/highlights.scm"]

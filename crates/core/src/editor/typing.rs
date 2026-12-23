@@ -16,7 +16,7 @@ impl Editor {
     }
 
     /// Отступ строки `line` до символа `column`.
-    fn indent(&self, line: usize, column: usize) -> String {
+    pub(super) fn indent(&self, line: usize, column: usize) -> String {
         (self.buffer.content(line).chars())
             .take(column)
             .take_while(|ch| matches!(ch, ' ' | '\t'))

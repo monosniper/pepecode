@@ -12,6 +12,24 @@
     import { Shape } from "./shape";
 файл shape.ts
     export class Shape { static count(n: number) { return n; } }
+файл f1.txt
+    1
+файл f2.txt
+    2
+файл f3.txt
+    3
+файл f4.txt
+    4
+файл f5.txt
+    5
+файл f6.txt
+    6
+файл f7.txt
+    7
+файл f8.txt
+    8
+файл f9.txt
+    9
 сеанс
     tab <проект>/a.ts
     tab <проект>/shape.ts
@@ -22,4 +40,4 @@
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
 щелчок надпись "scene" трижды
-щелчок строка "a.ts"
+щелчок строка "f9.txt"

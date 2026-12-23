@@ -1,7 +1,8 @@
-//! Поиск в тексте активной вкладки, поиск файла по имени и поиск по проекту с предпросмотром;
-//! замена. Открыта всегда одна строка поиска. Закрытая оставляет следующей переключатели, список
+//! Поиск в тексте активной вкладки, поиск файла и символа по имени и поиск по проекту с
+//! предпросмотром; замена. Открыта всегда одна строка поиска. Закрытая оставляет следующей переключатели, список
 //! файлов проекта и найденное.
 
+mod file_symbols;
 mod files;
 mod find;
 mod grep;
@@ -9,6 +10,7 @@ mod line;
 pub mod msg;
 mod paint;
 mod replace;
+mod symbols;
 pub mod view;
 
 use std::{path::PathBuf, time::Instant};
@@ -50,7 +52,10 @@ use crate::{
         msg::{JumpCause, TextsEvent},
         view::Decorations,
     },
-    widget::field::{Field, FieldOutcome},
+    widget::{
+        field::{Field, FieldOutcome},
+        list::Rows,
+    },
 };
 
 #[cfg(test)]
@@ -151,6 +156,8 @@ impl Search {
                 cx.cancel(RANK_FILES);
                 self.saved.files = files;
             }
+            SearchMode::Symbol(symbols) => symbols.cancel(cx),
+            SearchMode::FileSymbol(_) => {}
             SearchMode::Grep(grep) => {
                 self.backdrop.remove(&(), cx);
                 self.close_project_search(*grep, cx);
@@ -189,9 +196,9 @@ impl Search {
         let Some(line) = self.line.get(&()) else {
             return;
         };
-        let (is_find, is_file) = (
+        let (is_find, is_by_name) = (
             matches!(line.mode, SearchMode::Find(_)),
-            matches!(line.mode, SearchMode::File(_)),
+            line.mode.name_list().is_some(),
         );
         let aside = action == KeyAction::ListOpenAside
             || cx.views().are_modifiers_held(Gesture::Aside.mods());
@@ -199,7 +206,9 @@ impl Search {
             KeyAction::CommonCancel
             | KeyAction::FindInFile
             | KeyAction::FindProject
-            | KeyAction::FindFile => self.close(cx),
+            | KeyAction::FindFile
+            | KeyAction::FindSymbol
+            | KeyAction::FindSymbolInFile => self.close(cx),
             KeyAction::ReplaceInFile | KeyAction::ReplaceProject => self.toggle_replace(cx),
             KeyAction::FindCase => self.toggle(SearchToggle::Case, cx),
             KeyAction::FindWord => self.toggle(SearchToggle::Word, cx),
@@ -220,9 +229,9 @@ impl Search {
                 }
             }
             KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound
-                if is_file =>
+                if is_by_name =>
             {
-                self.open_file(aside, cx);
+                self.open_named(aside, cx);
             }
             KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound => {
                 self.accept_selected(aside, cx)
@@ -240,24 +249,45 @@ impl Search {
 
     /// Исполняет действие списка под строкой. Возвращает, относится ли действие к списку.
     fn handle_list_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) -> bool {
-        let (rows, now) = (self.file_rows(cx), cx.now);
-        match self.line.get(&()).map(|line| &line.mode) {
-            Some(SearchMode::Grep(_)) => return self.handle_grep_action(action, cx),
-            Some(SearchMode::File(files)) => {
-                let Some(row) = files.list.step(action, rows, false, |_| false) else {
-                    return false;
-                };
-                if row != files.list.selected()
-                    && let Some(line) = self.line.get_mut(&(), cx)
-                    && let SearchMode::File(files) = &mut line.mode
-                {
-                    files.list.select(row, rows, now);
-                }
-            }
-            _ => return false,
+        let (rows, now) = (self.name_rows(cx), cx.now);
+        let mode = self.line.get(&()).map(|line| &line.mode);
+        if let Some(SearchMode::Grep(_)) = mode {
+            return self.handle_grep_action(action, cx);
+        }
+        let Some((list, ..)) = mode.and_then(SearchMode::name_list) else {
+            return false;
+        };
+        let Some(row) = list.step(action, rows, false, |_| false) else {
+            return false;
+        };
+        if row != list.selected()
+            && let Some(line) = self.line.get_mut(&(), cx)
+            && let Some(list) = line.mode.name_list_mut()
+        {
+            list.select(row, rows, now);
         }
 
         true
+    }
+
+    /// Сколько строк в списке окошка поиска по имени и сколько из них видно.
+    fn name_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
+        let list = self.line.get(&()).and_then(|line| line.mode.name_list());
+
+        Rows::Even {
+            count: list.map_or(0, |(_, count, _)| count),
+            page: paint::visible_name_rows(cx.style(), &cx.views()),
+        }
+    }
+
+    /// Открывает выбранное в окошке поиска по имени.
+    fn open_named(&mut self, aside: bool, cx: &mut Cx<Self>) {
+        match self.line.get(&()).map(|line| &line.mode) {
+            Some(SearchMode::File(_)) => self.open_file(aside, cx),
+            Some(SearchMode::Symbol(_)) => self.open_symbol(aside, cx),
+            Some(SearchMode::FileSymbol(_)) => self.open_file_symbol(aside, cx),
+            Some(SearchMode::Find(_) | SearchMode::Grep(_)) | None => {}
+        }
     }
 
     /// Правит поле, в котором фокус; если искомое стало другим, ищет его.
@@ -284,6 +314,8 @@ impl Search {
             Some(SearchMode::Find(_)) => self.run_search(AfterSearch::Select, cx),
             Some(SearchMode::Grep(_)) => self.schedule_project_search(cx),
             Some(SearchMode::File(_)) => self.rank_files(cx),
+            Some(SearchMode::Symbol(_)) => self.schedule_symbol_search(cx),
+            Some(SearchMode::FileSymbol(_)) => self.list_file_symbols(cx),
             None => {}
         }
     }
@@ -369,11 +401,11 @@ impl Search {
             }
             Some(FinderSpot::Line(row)) => {
                 if let Some(line) = self.line.get_mut(&(), cx)
-                    && let SearchMode::File(files) = &mut line.mode
+                    && let Some(list) = line.mode.name_list_mut()
                 {
-                    files.list.select_without_scroll(row);
+                    list.select_without_scroll(row);
                 }
-                self.open_file(is_shift_held, cx);
+                self.open_named(is_shift_held, cx);
             }
             _ => {}
         }
@@ -401,6 +433,10 @@ impl Component for Search {
         ViewTypeId::Text,
         ViewTypeId::ShownFiles,
         ViewTypeId::Project,
+        ViewTypeId::ServerActivity,
+        ViewTypeId::LanguageServer,
+        ViewTypeId::FileSymbols,
+        ViewTypeId::ParsedTree,
     ];
     type Msg = SearchMsg;
     type Event = crate::exec::Never;
@@ -410,6 +446,8 @@ impl Component for Search {
             SearchMsg::Find { cause, replace } => self.open_find(cause, replace, cx),
             SearchMsg::Grep { cause, replace } => self.open_grep(cause, replace, cx),
             SearchMsg::File(cause) => self.open_files(cause, cx),
+            SearchMsg::FileSymbol(cause) => self.open_file_symbols(cause, cx),
+            SearchMsg::Symbol(cause) => self.open_symbols(cause, cx),
             SearchMsg::Cancel => self.close(cx),
             SearchMsg::Step { back } => self.jump(if back { -1 } else { 1 }, cx),
             SearchMsg::Found {
@@ -424,6 +462,8 @@ impl Component for Search {
             SearchMsg::FilesListed { root, answer } => self.scan_finished(root, answer, cx),
             SearchMsg::Ranked(answer) => self.ranking_received(answer, cx),
             SearchMsg::ProjectMatches(answer) => self.results_received(answer, cx),
+            SearchMsg::SymbolsFound(server, reply) => self.symbols_found(server, reply, cx),
+            SearchMsg::SymbolLocated(answer) => Self::symbol_located(answer, cx),
             SearchMsg::ColorsReceived { path, reply } => self.colors_received(&path, reply, cx),
             SearchMsg::Planned(answer) => self.plan_received(answer, cx),
             SearchMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
@@ -459,6 +499,10 @@ impl Component for Search {
         match view_id {
             ViewId::Text(path) => self.text_changed(path, cx),
             ViewId::ShownFiles(()) => self.shown_files_changed(cx),
+            ViewId::ServerActivity(_) | ViewId::LanguageServer(_) => {
+                self.symbol_servers_changed(cx)
+            }
+            ViewId::FileSymbols(_) | ViewId::ParsedTree(_) => self.file_symbols_changed(cx),
             ViewId::Project(()) => {
                 let root = cx.read::<Project>(&()).cloned();
                 if root != self.root {
@@ -521,13 +565,15 @@ impl Component for Search {
         }
     }
 
-    /// Когда начать поиск по проекту после паузы в наборе или нарисовать следующий кадр плавной
+    /// Когда начать поиск по проекту или спросить о символах после паузы в наборе или нарисовать следующий кадр плавной
     /// прокрутки списка.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let (list, search_deadline) = match &self.line.get(&())?.mode {
             SearchMode::Find(_) => return None,
             SearchMode::File(files) => (&files.list, None),
             SearchMode::Grep(grep) => (&grep.list, grep.search_deadline),
+            SearchMode::Symbol(symbols) => (&symbols.list, symbols.search_deadline),
+            SearchMode::FileSymbol(symbols) => (&symbols.list, None),
         };
         let scroll = list.animation_end(now).map(|at| Deadline {
             at,
@@ -544,6 +590,7 @@ impl Component for Search {
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         self.run_project_search(cx);
+        self.run_symbol_search(cx);
     }
 
     /// Закрывает строку и забывает найденное; переключатели и файлы проекта остаются.

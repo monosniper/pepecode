@@ -15,6 +15,7 @@ pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod modal;
+pub(crate) mod outline;
 pub(crate) mod popup;
 pub(crate) mod settings;
 pub(crate) mod status;
@@ -45,7 +46,8 @@ pub use files::{
 pub use find::{FindLayout, FindSpot, FindView};
 pub use finder::grep::{GrepRow, GrepView, grep_rows};
 pub use finder::{
-    FileFinderLayout, FileFinderView, FinderSpot, FoundFileRow, GrepLayout, ListArea, files_rows,
+    FinderSpot, FoundFileRow, FoundSymbolRow, GrepLayout, ListArea, NameFinderLayout,
+    NameFinderView, NameRow, files_rows,
 };
 pub use key_chip::{ChipState, KEY_CHIP_HEIGHT, KeyChip};
 pub use list::{
@@ -58,6 +60,7 @@ pub use modal::{
     ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_FILES,
     clamp_shifted,
 };
+pub use outline::{OutlineRow, OutlineView, is_outline_arrow};
 pub use popup::PopupLayout;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
 pub use settings::about::{

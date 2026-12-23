@@ -685,12 +685,12 @@ fn languages_of_one_server_share_the_process() {
         }
         assert_eq!(
             (h.server_start_count(), h.servers()),
-            (1, vec![Language::JavaScript])
+            (1, vec![Language::Javascript])
         );
         let mut notices = h.take_notices();
         notices.sort();
         assert_eq!(notices, ["open a.js", "open b.ts", "open c.tsx"]);
-        h.configure(|it| it.languages[Language::JavaScript.module()] = false);
+        h.configure(|it| it.languages[Language::Javascript.module()] = false);
         assert_eq!(h.server_start_count(), 1, "TypeScript он ещё нужен");
         assert_eq!(h.take_notices(), ["close a.js"]);
     });

@@ -1,0 +1,11 @@
+name = "XML"
+order = 15
+extensions = ["xml", "xsd", "xsl", "svg", "plist", "dist"]
+block_comment = ["<!--", "-->"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-xml"
+version = "0.7.0"
+source = "xml/src"
+highlights = ["queries/xml/highlights.scm"]

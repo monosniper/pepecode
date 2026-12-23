@@ -30,6 +30,7 @@ pub fn edit(action: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::C
         KeyAction::CaretFileEndSelect => motion(Motion::FileEnd, true),
         KeyAction::EditNewline => Some(Command::NewLine),
         KeyAction::EditIndent => Some(Command::Indent),
+        KeyAction::EditUnindent => Some(Command::Unindent),
         KeyAction::EditBackspace => Some(Command::Delete(Motion::Left)),
         KeyAction::EditDelete => Some(Command::Delete(Motion::Right)),
         KeyAction::EditDeleteWordLeft => Some(Command::Delete(Motion::WordLeft)),

@@ -53,6 +53,10 @@ Ctrl+S | меню:
 Ctrl+Alt+S | меню:
 Ctrl+Shift+S | меню:
 Ctrl+Alt+Shift+S | меню:
+Ctrl+T | меню:
+Ctrl+Alt+T | меню:
+Ctrl+Shift+T | меню:
+Ctrl+Alt+Shift+T | меню:
 Ctrl+V | меню:
 Ctrl+Alt+V | меню:
 Ctrl+Shift+V | меню:

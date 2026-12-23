@@ -12,9 +12,7 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::view::{
-    COLLAPSED_PANEL, PANEL, PanelList, PanelTab, PanelTabView, TREE, panel_list_area,
-};
+use super::view::{COLLAPSED_PANEL, PANEL, PanelList, PanelTab, TREE, panel_list_area};
 use crate::exec::{
     ComponentId, ComputeView, TrackingReader, ViewReader,
     input::{Action, CursorIcon, HitInfo, HitSpot, TooltipContent, TooltipText},
@@ -83,45 +81,64 @@ impl ComputeView<Place> for ContentPlace {
     }
 }
 
-/// Сегмент шапки, который откроет список. Пока какой-нибудь список показан, его нет.
-pub(super) fn panel_tab<'a>(
-    lists: &[ComponentId],
-    views: &ViewReader<'a>,
-) -> Option<&'a PanelTabView> {
-    if !lists.is_empty() {
-        return None;
-    }
-
-    views
-        .ids::<PanelTab>()
-        .find_map(|component| views.read::<PanelTab>(component))
+/// Сегмент шапки: подпись, число строк, чей список он показывает (`None` - дерево) и действие,
+/// которое этот список открывает.
+pub(super) struct Segment {
+    label: UiText,
+    count: Option<usize>,
+    pub(super) component: Option<ComponentId>,
+    pub(super) action: Option<KeyAction>,
 }
 
-/// Подписи сегментов шапки: "Файлы" и показанный список либо тот, что можно открыть.
-fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> Vec<(String, Option<usize>)> {
-    let list = lists
-        .last()
-        .and_then(|component| views.read::<PanelList>(component));
-    let list = list.map(|it| (it.label, it.count));
-    let list = list.or_else(|| panel_tab(lists, views).map(|it| (it.label, it.count)));
-    let list = list.map(|(label, count)| (t(label).to_owned(), Some(count)));
+/// Сегменты шапки: "Файлы", списки, которые можно открыть, и показанный, если его среди них нет.
+pub(super) fn segments(lists: &[ComponentId], views: &ViewReader) -> Vec<Segment> {
+    let files = Segment {
+        label: UiText::Files,
+        count: None,
+        component: None,
+        action: None,
+    };
+    let tabs = views.ids::<PanelTab>().filter_map(|component| {
+        let tab = views.read::<PanelTab>(component)?;
 
-    [(t(UiText::Files).to_owned(), None)]
-        .into_iter()
-        .chain(list)
-        .collect()
+        Some(Segment {
+            label: tab.label,
+            count: tab.count,
+            component: Some(*component),
+            action: Some(tab.act),
+        })
+    });
+    let mut segments: Vec<Segment> = std::iter::once(files).chain(tabs).collect();
+    let shown = lists
+        .last()
+        .filter(|shown| segments.iter().all(|it| it.component != Some(**shown)));
+    if let Some((shown, list)) = shown.and_then(|it| Some((*it, views.read::<PanelList>(it)?))) {
+        segments.push(Segment {
+            label: list.label,
+            count: list.count,
+            component: Some(shown),
+            action: None,
+        });
+    }
+
+    segments
 }
 
 impl Panel {
     /// Вызывает `use_header` с шапкой панели. Кнопка нового файла в ней есть, только пока видно
     /// дерево.
     fn with_header<R>(&self, views: &ViewReader, use_header: impl FnOnce(&FilesHeader) -> R) -> R {
-        let segments = header_tabs(&self.lists, views);
+        let segments = segments(&self.lists, views);
+        let shown = self.lists.last().copied();
+        let on = segments.iter().position(|it| it.component == shown);
+        let labels: Vec<_> = (segments.iter())
+            .map(|segment| (t(segment.label).to_owned(), segment.count))
+            .collect();
 
         use_header(&FilesHeader {
-            segments: &segments,
-            on: usize::from(!self.lists.is_empty()),
-            add: segments.len() == 1,
+            segments: &labels,
+            on: on.unwrap_or(0),
+            add: self.lists.is_empty(),
         })
     }
 

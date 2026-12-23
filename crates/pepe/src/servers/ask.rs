@@ -15,6 +15,7 @@ use lsp_types::{
         GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, PrepareRenameRequest,
         References, Rename, Request, SemanticTokensFullRequest, SignatureHelpRequest,
         TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
+        WorkspaceSymbolRequest,
     },
 };
 use pepe_core::{Snapshot, TextPosition};
@@ -26,8 +27,9 @@ use pepe_lib::{
         rename::{file_edits, rename_target},
         server_features::ServerFeatures,
     },
+    nav::symbols::symbol_matches,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::msg::{HierarchyRequest, NoAnswerReason, QuestionKind};
 use crate::{
@@ -96,8 +98,19 @@ fn request<R: Request>(
     dependency: Option<DependsOn>,
     parse_answer: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
 ) -> Query<ServerReply> {
-    let server = subscription.id();
     let json_params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
+
+    request_with::<R>(subscription, json_params, dependency, parse_answer)
+}
+
+/// То же, что `request`, с готовыми параметрами: в них могут быть поля расширений протокола.
+fn request_with<R: Request>(
+    subscription: &Subscription,
+    json_params: Value,
+    dependency: Option<DependsOn>,
+    parse_answer: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
+) -> Query<ServerReply> {
+    let server = subscription.id();
     let cache_key = format!("{} {json_params}", R::METHOD);
     let query = Query::to_process(subscription, move |system, reply_sender| {
         let reply_sender = reply_sender.map(|reply: Result<Value, String>| {
@@ -155,6 +168,20 @@ pub(super) fn symbols(subscription: &Subscription, file: &std::path::Path) -> Qu
         let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
 
         ServerAnswer::Symbols(symbols.map(Arc::new))
+    })
+}
+
+/// Запрос символов проекта, подходящих под набранное `typed`.
+pub(super) fn project_symbols(subscription: &Subscription, typed: String) -> Query<ServerReply> {
+    // `searchKind` - расширение rust-analyzer: без него он ищет только типы. Остальные серверы
+    // незнакомое поле пропускают.
+    let params = json!({"query": typed, "searchKind": "allSymbols"});
+    let dependency = Some(DependsOn::Project);
+
+    request_with::<WorkspaceSymbolRequest>(subscription, params, dependency, move |result| {
+        let response = lsp::parse::<WorkspaceSymbolRequest>(result).flatten();
+
+        ServerAnswer::ProjectSymbols(symbol_matches(response, &typed))
     })
 }
 

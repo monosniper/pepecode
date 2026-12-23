@@ -1,5 +1,4 @@
-//! Находит по дереву разбора свёртки, имена интерфейсов и их методов и участки текста, написанные
-//! на вложенных языках.
+//! Находит по дереву разбора свёртки, имена интерфейсов и их методов.
 
 use std::{cmp::Reverse, ops};
 
@@ -7,6 +6,7 @@ use pepe_ui::syntax::CharPosition;
 use tree_sitter::{Node, Point, Range, Tree, TreeCursor};
 
 use super::{byte_edits::touches, lines};
+use crate::lang::languages::NodeKinds;
 
 /// Начала строк текста в байтах. Строки делятся, как в `lines`: номера строк из дерева разбора
 /// считают только `\n` и годятся, если одиночных `\r` в тексте нет.
@@ -118,25 +118,15 @@ impl LineStarts {
 /// Места, где код можно свернуть: строка, которая останется видна, и последняя скрываемая.
 pub type Folds = Vec<(usize, usize)>;
 
-/// Виды узлов, объявляющих то, что реализуют в другом месте: интерфейс PHP и TypeScript,
-/// трейт Rust.
-const CONTRACTS: [&str; 2] = ["interface_declaration", "trait_item"];
-/// Виды узлов методов.
-const METHODS: [&str; 5] = [
-    "method_declaration",
-    "method_definition",
-    "method_signature",
-    "function_signature_item",
-    "function_item",
-];
 /// На сколько уровней ниже интерфейса лежит его метод, самое большее.
 const MAX_METHOD_DEPTH: u32 = 4;
 
-/// Имена интерфейсов (трейтов) и их методов в участках `ranges` дерева разбора, и интерфейсы,
+/// Имена интерфейсов и их методов в участках `ranges` дерева разбора, и интерфейсы,
 /// задетые этими участками: их имена и имена их методов перечислены все. У строк с именами редактор
 /// показывает значок перехода к реализациям.
 pub(super) fn find_interface_names(
     tree: &Tree,
+    node_kinds: NodeKinds,
     ranges: &[ops::Range<usize>],
 ) -> (Vec<usize>, Vec<ops::Range<usize>>) {
     let (mut names, mut found_contracts) = (Vec::new(), Vec::new());
@@ -151,10 +141,10 @@ pub(super) fn find_interface_names(
         if !is_inside_contract && !touches(ranges, &node.byte_range()) {
             return false;
         }
-        let is_contract = CONTRACTS.contains(&node.kind());
+        let is_contract = node_kinds.interfaces.contains(&node.kind());
         let has_named_contract = match contracts.last() {
             _ if is_contract => true,
-            Some(&(contract_depth, has_name)) if METHODS.contains(&node.kind()) => {
+            Some(&(contract_depth, has_name)) if node_kinds.methods.contains(&node.kind()) => {
                 has_name && depth - contract_depth <= MAX_METHOD_DEPTH
             }
             _ => false,
@@ -173,13 +163,6 @@ pub(super) fn find_interface_names(
 
     (names, found_contracts)
 }
-
-/// Виды узлов подключений: `use` в PHP и Rust, `import` в JavaScript и TypeScript.
-const IMPORTS: [&str; 3] = [
-    "namespace_use_declaration",
-    "use_declaration",
-    "import_statement",
-];
 
 /// Узел или подряд идущие строки подключений, которые можно свернуть, - байты текста.
 #[derive(Clone, Debug, PartialEq)]
@@ -200,9 +183,10 @@ impl Block {
 }
 
 /// Блоки дерева разбора, задевшие участки `ranges`: узлы длиной от трёх строк, кроме корня, и подряд
-/// идущие подключения. Среди подключений могут быть и не задетые.
+/// идущие подключения - узлы видов `import_kinds`. Среди подключений могут быть и не задетые.
 pub(super) fn find_blocks(
     tree: &Tree,
+    import_kinds: &[&str],
     line_starts: &LineStarts,
     ranges: &[ops::Range<usize>],
 ) -> Vec<Block> {
@@ -221,7 +205,7 @@ pub(super) fn find_blocks(
         let (node, depth) = (cursor.node(), cursor.depth());
         let bytes = node.byte_range();
         let (start, end) = line_starts.node_lines(&node);
-        let is_import = IMPORTS.contains(&node.kind());
+        let is_import = import_kinds.contains(&node.kind());
         while let Some(last_imports) =
             imports.pop_if(|it| it.0 > depth || (it.0 == depth && !is_import))
         {
@@ -271,40 +255,9 @@ pub(super) fn visible_folds<'a>(
     folds
 }
 
-/// Узлы вида `kind`, задевшие участки `ranges` дерева разбора; с `parent` - только лежащие в узле
-/// такого вида.
-pub(super) fn node_ranges(
-    tree: &Tree,
-    (kind, parent): (&str, Option<&str>),
-    ranges: &[ops::Range<usize>],
-) -> Vec<ops::Range<usize>> {
-    let mut found = Vec::new();
-    walk(tree, |cursor| {
-        let node = cursor.node();
-        if !touches(ranges, &node.byte_range()) {
-            return false;
-        }
-        // Вид узла проверяется раньше родителя: чтобы найти родителя, tree-sitter спускается от
-        // корня.
-        let is_inside_parent = || {
-            parent.is_none_or(|parent| {
-                node.parent()
-                    .is_some_and(|node_parent| node_parent.kind() == parent)
-            })
-        };
-        if node.kind() == kind && !node.byte_range().is_empty() && is_inside_parent() {
-            found.push(node.byte_range());
-        }
-
-        true
-    });
-
-    found
-}
-
 /// Обходит дерево разбора в глубину и зовёт `visit` на каждом узле; если тот вернул `false`, внутрь
 /// узла не заходит.
-fn walk(tree: &Tree, mut visit: impl FnMut(&TreeCursor) -> bool) {
+pub(super) fn walk(tree: &Tree, mut visit: impl FnMut(&TreeCursor) -> bool) {
     let mut cursor = tree.walk();
     loop {
         // Сначала к первому ребёнку; если его нет - к правому соседу, а если нет и соседа - вверх,

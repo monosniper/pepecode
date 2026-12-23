@@ -1,0 +1,12 @@
+name = "Java"
+order = 19
+extensions = ["java"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+indent = 4
+
+[grammar]
+crate = "tree-sitter-java"
+version = "0.23.5"
+source = "src"
+highlights = ["queries/highlights.scm"]

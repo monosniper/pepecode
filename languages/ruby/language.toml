@@ -1,0 +1,12 @@
+name = "Ruby"
+order = 25
+extensions = ["rb", "rake", "gemspec"]
+files = ["Gemfile", "Rakefile"]
+line_comment = "#"
+indent = 4
+
+[grammar]
+crate = "tree-sitter-ruby"
+version = "0.23.1"
+source = "src"
+highlights = ["queries/highlights.scm"]

@@ -221,7 +221,7 @@ impl<'a, C: Component> Cx<'a, C> {
     /// Задаёт вопрос службе `S`; ответ приходит сообщением `reply`.
     pub fn ask<S: Service>(
         &mut self,
-        question: S::Question,
+        question: impl Into<S::Question>,
         slot: RequestSlot,
         reply: impl Fn(Reply<S::Reply>) -> C::Msg + Send + Sync + 'static,
     ) {
@@ -234,7 +234,7 @@ impl<'a, C: Component> Cx<'a, C> {
             on_service_reset: reply(Reply::ServiceReset).into(),
         };
         let responder = Responder::new(id, C::ID, Arc::new(move |answer| reply(answer).into()));
-        let msg = S::question_msg(question, responder).into();
+        let msg = S::question_msg(question.into(), responder).into();
         self.effects.works.push(WorkOp::Ask {
             id,
             question: open_question,

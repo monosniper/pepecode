@@ -16,6 +16,8 @@ pub struct ServerFeatures {
     pub signature: Option<Vec<char>>,
     /// Сервер отдаёт структуру файла (`documentSymbol`).
     pub symbols: bool,
+    /// Сервер ищет символы по всему проекту (`workspace/symbol`).
+    pub project_symbols: bool,
     /// Сервер отдаёт действия в месте кода (`codeAction`).
     pub actions: bool,
     /// Сервер отдаёт подсказки в коде (`inlayHint`).
@@ -46,6 +48,10 @@ impl ServerFeatures {
             signature,
             symbols: matches!(
                 capabilities.document_symbol_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            project_symbols: matches!(
+                capabilities.workspace_symbol_provider,
                 Some(OneOf::Left(true) | OneOf::Right(_))
             ),
             actions,
@@ -153,18 +159,21 @@ mod tests {
         let features = features_of(json!({
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "documentSymbolProvider": {"label": "x"},
+            "workspaceSymbolProvider": {"resolveProvider": true},
             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
             "inlayHintProvider": {"resolveProvider": false},
         }));
         assert_eq!(features.signature, Some(vec!['(', ',']));
-        assert!(features.symbols && features.sync.is_none());
+        assert!(features.symbols && features.project_symbols && features.sync.is_none());
         assert!(features.actions && features.inlays);
         let bare = features_of(json!({
             "documentSymbolProvider": false,
+            "workspaceSymbolProvider": false,
             "codeActionProvider": false,
             "inlayHintProvider": {"documentSelector": null},
         }));
         assert!(bare.signature.is_none() && !bare.symbols && !bare.actions);
+        assert!(!bare.project_symbols && !features_of(json!({})).project_symbols);
         assert!(bare.inlays, "параметры регистрации - тоже согласие");
         let simple = features_of(json!({"codeActionProvider": true, "inlayHintProvider": true}));
         assert!(simple.actions && simple.inlays);

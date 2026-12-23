@@ -1,10 +1,12 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
+use pepe_lib::lsp::Program;
 
 use crate::{
     exec::{Reply, view::OpenCause, work::Answer},
     highlighting::msg::FileLineColors,
+    servers::msg::ServerResponse,
     system::{ClipboardRead, ProjectMatches, Replacement},
 };
 
@@ -25,6 +27,10 @@ pub enum SearchMsg {
     },
     /// Открыть окошко поиска файла, а открытое закрыть.
     File(OpenCause),
+    /// Открыть окошко поиска символа по проекту, а открытое закрыть.
+    Symbol(OpenCause),
+    /// Открыть окошко символов файла активной панели, а открытое закрыть.
+    FileSymbol(OpenCause),
     /// Закрыть строку поиска, где бы ни был фокус.
     Cancel,
     /// Перейти к следующему или прошлому (`back`) вхождению.
@@ -50,6 +56,10 @@ pub enum SearchMsg {
     /// Пришли файлы, подходящие под набранное, лучшие первыми.
     Ranked(Answer<Vec<String>>),
     ProjectMatches(Answer<ProjectMatches>),
+    /// Сервер с этой командой ответил о символах проекта.
+    SymbolsFound(Program, Reply<ServerResponse>),
+    /// Имя выбранного символа найдено в его файле.
+    SymbolLocated(Answer<SymbolTarget>),
     /// Пришли цвета файла, в котором есть найденные строки.
     ColorsReceived {
         path: PathBuf,
@@ -59,6 +69,15 @@ pub enum SearchMsg {
     Planned(Answer<ReplacePlan>),
     /// Прочитан буфер обмена для строки поиска с этим номером.
     Pasted(u64, ClipboardRead),
+}
+
+/// Куда перейти к символу: файл, место имени со столбцом в единицах UTF-16 и открыть ли файл в
+/// соседней панели. Без места файл открывается там, где его закрыли.
+#[derive(Debug)]
+pub struct SymbolTarget {
+    pub path: PathBuf,
+    pub at: Option<TextPosition>,
+    pub aside: bool,
 }
 
 /// Что сделать, когда вхождения найдены.

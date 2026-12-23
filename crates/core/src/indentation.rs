@@ -1,7 +1,10 @@
 //! Отступ файла: чем отступают строки, на сколько и какой ширины таб. Отступ складывается из слоёв,
 //! последний из которых - угаданный по самому тексту.
 
-use crate::{buffer::Snapshot, cells::TAB_WIDTH};
+use crate::{
+    buffer::Snapshot,
+    cells::{TAB_WIDTH, advance},
+};
 
 /// Пределы шага отступа и ширины таба в ячейках.
 pub const INDENT_SIZES: std::ops::RangeInclusive<usize> = 1..=16;
@@ -40,6 +43,11 @@ impl Indentation {
             IndentStyle::Tabs => "\t",
             IndentStyle::Spaces => &SPACES[..self.size.min(SPACES.len())],
         }
+    }
+
+    /// Ширина одного шага отступа в ячейках.
+    pub fn unit_width(&self) -> usize {
+        advance(self.unit(), 0, self.tab_width)
     }
 }
 

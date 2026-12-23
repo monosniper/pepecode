@@ -21,6 +21,7 @@ use crate::{
         input::{Action, HitSpot, KeyAction},
         view::{AreaKey, FileQuestionId, OpenCause, Point},
     },
+    file_outline::msg::FileOutlineMsg,
     files::msg::FilesMsg,
     hints::msg::HintsMsg,
     history::msg::HistoryMsg,
@@ -54,6 +55,7 @@ macro_rules! components {
             Diag: diag = crate::diag::Diag;
             Requirements: requirements = crate::requirements::Requirements;
             Hints: hints = crate::hints::Hints;
+            FileOutline: file_outline = crate::file_outline::FileOutline;
             Completion: completion = crate::completion::Completion;
             Nav: nav = crate::nav::Nav;
             SymbolRename: symbol_rename = crate::symbol_rename::SymbolRename;
@@ -147,6 +149,8 @@ macro_rules! view_types {
             PendingWrite: pending_write = crate::disk::view::PendingWrite;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
+            ParsedTree: parsed_tree = crate::highlighting::view::ParsedTree;
+            FileSymbols: file_symbols = crate::file_outline::view::FileSymbols;
             CheckProblems: check_problems = crate::diag::view::CheckProblems;
             HoveredProblem: hovered_problem = crate::diag::view::HoveredProblem;
             PanelList: panel_list = crate::files::view::PanelList;
@@ -377,6 +381,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::PathCopy => copy_path(PathForm::Full),
         KeyAction::PathCopyFromRoot => copy_path(PathForm::FromRoot),
         KeyAction::PathCopyName => copy_path(PathForm::Name),
+        KeyAction::PanelOutline => FileOutlineMsg::TogglePanel.into(),
         KeyAction::PanelFiles => FilesMsg::TogglePanelFocus.into(),
         KeyAction::NavBack => HistoryMsg::Step { back: true }.into(),
         KeyAction::NavForward => HistoryMsg::Step { back: false }.into(),
@@ -394,6 +399,8 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
             SearchMsg::Grep { cause, replace }.into()
         }
         KeyAction::FindFile => SearchMsg::File(cause).into(),
+        KeyAction::FindSymbolInFile => SearchMsg::FileSymbol(cause).into(),
+        KeyAction::FindSymbol => SearchMsg::Symbol(cause).into(),
         KeyAction::PaneLeft => PanesMsg::FocusNeighbour(Side::Left).into(),
         KeyAction::PaneRight => PanesMsg::FocusNeighbour(Side::Right).into(),
         KeyAction::PaneUp => PanesMsg::FocusNeighbour(Side::Top).into(),
