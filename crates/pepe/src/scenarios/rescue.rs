@@ -1,6 +1,6 @@
 //! Аварийные копии правленых текстов: когда пишутся, когда удаляются и как их предлагают вернуть.
 
-use std::fs;
+use std::{fs, path::PathBuf};
 
 use pepe_lib::session::{projects::session_name, rescue_files};
 
@@ -67,6 +67,8 @@ fn copy_waits_until_the_edits_are_quiet() {
         h.settle();
         assert_eq!(h.copied_files(), [h.path("a.rs")]);
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xxxalpha\n"));
+        let (now, deadline) = (h.exec.now(), h.exec.next_deadline());
+        assert!(deadline.is_none_or(|at| at > now), "срок копии прошёл");
         // Прочие изменения текста и время новых копий не дают.
         h.key("Right");
         for _ in 0..3 {
@@ -74,6 +76,19 @@ fn copy_waits_until_the_edits_are_quiet() {
         }
         assert!(h.copied_files().is_empty());
     });
+}
+
+#[test]
+fn edit_without_a_project_is_copied() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let mut h = Harness::with_root(dir, PathBuf::new(), window(WIDTH, HEIGHT), reversed);
+        h.begin();
+        h.open("a.rs", false);
+        h.key("x");
+        pass_copy_delay(&mut h);
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+    }
 }
 
 /// Копия каждого текста пишется один раз, хотя правки шли в двух.
