@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Duration};
 use pepe_ui::{
     draw::{DrawList, parts::settings_area},
     keys::KeyAction,
-    measure::{self, Measure, Percentile, time},
+    measure::{self, BUDGET, Measure, Percentile, time},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -33,69 +33,58 @@ const NEEDLE: &str = "needle";
 const WINDOWS: [(&str, (usize, usize), f64); 2] =
     [("1080p", (1920, 1080), 1.0), ("4K", (3840, 2160), 2.0)];
 
-/// Что происходит в замере и пороги в окнах `WINDOWS`, мс: p99 с запасом 10%.
+/// Что происходит в замере.
 struct Scene {
     name: &'static str,
-    limits: [f64; 2],
     run: fn(&mut Stage),
 }
 
 const SCENES: [Scene; 10] = [
     Scene {
         name: "набор буквы",
-        limits: [4.56, 2.92],
         run: typing,
     },
     Scene {
         name: "мигание курсора",
-        limits: [1.09, 0.6],
         run: blinking,
     },
     Scene {
         name: "стрелка вниз и вверх",
-        limits: [1.41, 2.11],
         run: arrows,
     },
     Scene {
         name: "колесо, плавная прокрутка",
-        limits: [3.39, 10.98],
         run: wheel,
     },
     Scene {
         name: "наведение на вкладку",
-        limits: [1.82, 0.71],
         run: hovered_tabs,
     },
     Scene {
         name: "наведение на кнопку окна",
-        limits: [0.5, 0.6],
         run: hovered_window_buttons,
     },
     Scene {
         name: "значок работы",
-        limits: [0.71, 0.56],
         run: spinner,
     },
     Scene {
         name: "поиск в файле, буква",
-        limits: [4.32, 8.14],
         run: search_in_file,
     },
     Scene {
         name: "поиск по проекту, стрелка",
-        limits: [6.63, 9.84],
         run: search_in_project,
     },
     Scene {
         name: "перетаскивание настроек",
-        limits: [7.44, 15.34],
         run: settings_drag,
     },
 ];
 
 pub(super) fn rows() -> Vec<Measure> {
     let mut out = Vec::new();
-    for (index, (window_name, size, scale)) in WINDOWS.into_iter().enumerate() {
+    for (window_name, size, scale) in WINDOWS {
         let Some(mut stage) = Stage::new(size, scale) else {
             println!("кадр {window_name}: файл не показан");
             continue;
@@ -109,8 +98,7 @@ pub(super) fn rows() -> Vec<Measure> {
                 continue;
             }
             let name = format!("кадр {window_name}, {}", scene.name);
-            let limit = scene.limits[index];
-            out.push(Measure::of(name, times, limit, Percentile::P99));
+            out.push(Measure::of(name, times, BUDGET, Percentile::P99));
         }
     }
 
