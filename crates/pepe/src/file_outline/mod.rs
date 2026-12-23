@@ -29,7 +29,10 @@ use crate::{
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    files::view::{PANEL, PanelList, PanelTab, PanelTabView},
+    files::{
+        msg::FilesMsg,
+        view::{PanelList, PanelTab, PanelTabView},
+    },
     highlighting::view::ParsedTree,
     layout::{msg::LayoutMsg, view::FilesPanelWidth},
     panes::view::ShownFiles,
@@ -161,7 +164,7 @@ impl FileOutline {
             true if has_focus && !is_collapsed => cx.send(LayoutMsg::TogglePanel),
             true => {
                 cx.send(LayoutMsg::ExpandPanel);
-                cx.focus(PANEL);
+                cx.send(FilesMsg::ShowList(ComponentId::FileOutline));
             }
             // Фокус новому списку даёт панель файлов.
             false => {

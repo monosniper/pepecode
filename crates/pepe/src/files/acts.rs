@@ -88,7 +88,7 @@ impl Files {
                     return;
                 };
                 if lists.contains(&component) {
-                    self.raise_list(component, cx);
+                    self.show_list(component, cx);
                 } else if let Some(action) = segment.action {
                     cx.act(Action::Key(action), HitSpot::FilesPanelHeader(spot), PANEL);
                 }
@@ -96,9 +96,16 @@ impl Files {
         }
     }
 
-    /// Показывает список, который закрыт другим.
-    fn raise_list(&mut self, component: ComponentId, cx: &mut Cx<Self>) {
-        if let Some(panel) = self.panel.get_mut(&(), cx) {
+    /// Показывает открытый список, даже если он закрыт другим, и ставит в него фокус. О списке,
+    /// который только открывается, панель узнает сама.
+    pub(super) fn show_list(&mut self, component: ComponentId, cx: &mut Cx<Self>) {
+        let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
+        if !lists.contains(&component) {
+            return;
+        }
+        if lists.last() != Some(&component)
+            && let Some(panel) = self.panel.get_mut(&(), cx)
+        {
             panel.lists.retain(|it| *it != component);
             panel.lists.push(component);
         }

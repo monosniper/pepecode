@@ -102,7 +102,7 @@ pub struct Files {
     /// Пути, которые выберутся, как только появятся; выбор пользователя их отменяет.
     pending_selection: Vec<PathBuf>,
     focused: bool,
-    /// Когда список на месте дерева закроется, фокус перейдёт дереву.
+    /// Когда все списки на месте дерева закроются, фокус перейдёт дереву.
     focus_after_close: bool,
 }
 
@@ -214,7 +214,9 @@ impl Files {
         if let Some(panel) = self.panel.get_mut(&(), cx) {
             panel.lists.retain(|it| *it != component);
         }
-        if std::mem::take(&mut self.focus_after_close) {
+        let is_tree_shown = self.panel.get(&()).is_some_and(|it| it.lists.is_empty());
+        if self.focus_after_close {
+            self.focus_after_close = !is_tree_shown;
             cx.focus(PANEL);
         } else if cx
             .read::<Stack>(&())
@@ -312,6 +314,7 @@ impl Component for Files {
                 answer,
             } => self.apply_folder_contents(dir, report_errors, answer, cx),
             FilesMsg::TogglePanelFocus => self.toggle_panel(cx),
+            FilesMsg::ShowList(component) => self.show_list(component, cx),
             FilesMsg::Reveal(path) => self.reveal(path, cx),
             FilesMsg::RestoreExpanded(dirs) => {
                 self.folders_to_expand.extend(dirs);
