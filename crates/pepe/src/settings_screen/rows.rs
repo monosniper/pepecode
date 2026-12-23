@@ -85,8 +85,8 @@ pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
     typed_gitlab: None,
 };
 
-/// Строки раздела `section`; строк "Окружения" здесь нет, их даёт `Requirements`, а строки раздела "О
-/// программе" - в `about`.
+/// Строки раздела `section`; строк "Окружения" и "О программе" здесь нет: их дают `Requirements` и
+/// `about`.
 pub(super) fn rows(
     section: usize,
     settings: &Settings,
