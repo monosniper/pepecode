@@ -293,10 +293,10 @@ impl Component for Texts {
         }
     }
 
-    /// Когда меняется место текста, его строки переносятся по новой ширине, а курсор остаётся на
-    /// экране. Если пропал предпросмотр, закрывается текст, открытый только ради него. После конца
-    /// записи файл пишется ещё раз, если об этом просили. При смене проекта файлы прежнего больше
-    /// не открываются, а открытые закрываются.
+    /// Когда меняется место текста, его строки переносятся по новой ширине, а видимый курсор
+    /// остаётся на экране, если окно прежнее. Если пропал предпросмотр, закрывается текст, открытый
+    /// только ради него. После конца записи файл пишется ещё раз, если об этом просили. При смене
+    /// проекта файлы прежнего больше не открываются, а открытые закрываются.
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
             ViewId::Caret(path) | ViewId::Viewport(path) => {
@@ -336,7 +336,7 @@ impl Component for Texts {
                     },
                 ..
             }) => {
-                self.update_layout(path, cx);
+                self.update_layout(path, true, cx);
                 self.close_preview_text(path, cx);
             }
             ViewId::Style(()) | ViewId::WrapSetting(()) => {
@@ -346,7 +346,7 @@ impl Component for Texts {
                     .map(|(path, _)| path.clone())
                     .collect();
                 for path in &paths {
-                    self.update_layout(path, cx);
+                    self.update_layout(path, false, cx);
                 }
             }
             ViewId::IndentationSetting(()) => {

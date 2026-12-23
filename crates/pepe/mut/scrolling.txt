@@ -142,13 +142,13 @@
 
 # scrolling.b.24 вбок листается без предела
 @ texts/open.rs
--            max: if is_wrapped { 0.0 } else { longest - columns },
-+            max: if is_wrapped { 0.0 } else { longest + columns },
+-            max: longest as f64 - columns,
++            max: longest as f64 + columns,
 
 # scrolling.b.25 переносимый текст прокручивается вбок
 @ texts/open.rs
--            max: if is_wrapped { 0.0 } else { longest - columns },
-+            max: if is_wrapped { 50.0 } else { longest - columns },
+-            return ScrollRange { position, max: 0.0 };
++            return ScrollRange { position, max: 50.0 };
 
 # scrolling.b.26 перечитывание обрывает плавную прокрутку
 @ texts/open.rs
@@ -236,3 +236,50 @@
 @ exec/work/works.rs
 -                    name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
 +                    name: request.and_then(|_| None),
+
+# scrolling.b.42 предел прокрутки вбок считает символы, а не ячейки
+@ texts/open.rs
+-        let longest = (self.editor.buffer().longest_line())
+-            .max(self.longest_visible_line(page_rows, reach) + 1);
++        let _ = (page_rows, reach);
++        let longest = self.editor.buffer().longest_line();
+
+# scrolling.b.43 у конца видимой строки нет места курсору
+@ texts/open.rs
+-            .max(self.longest_visible_line(page_rows, reach) + 1);
++            .max(self.longest_visible_line(page_rows, reach));
+
+# scrolling.b.44 строки меряются только в пределах видимого
+@ texts/open.rs
+-        let reach = (position + distance.abs() + columns).ceil() as usize;
++        let reach = (position + 0.0 * distance + columns).ceil() as usize;
+
+# scrolling.b.45 меряется только верхний ряд
+@ texts/open.rs
+-        let bottom = (editor.top() + page_rows).ceil() as usize;
++        let bottom = (editor.top() + page_rows.min(1.0)).ceil() as usize;
+
+# scrolling.b.46 видимый курсор остаётся за краем уменьшенной панели
+@ texts/open.rs
+-        let was_caret_visible = is_place_changed
++        let was_caret_visible = false && is_place_changed
+
+# scrolling.b.47 смена места прокручивает к курсору, которого не было видно
+@ texts/open.rs
+-        } else if was_caret_visible && !self.is_caret_visible(visible_size) {
++        } else if (was_caret_visible || true) && !self.is_caret_visible(visible_size) {
+
+# scrolling.b.48 после разреза показан только ряд курсора
+@ texts/open.rs
+-            && (self.editor.wrap_width() > 0 || is_column_visible())
++            && (self.editor.wrap_width() > 0 || is_column_visible() || true)
+
+# scrolling.b.49 от найденного виден только курсор
+@ texts/open.rs
+-                let cell_shift = self.reveal_selection(columns, now);
++                let cell_shift = self.reveal_cell(columns, now);
+
+# scrolling.b.50 смена размера окна прокручивает к курсору
+@ texts/open.rs
+-                old_window == window_size && self.is_caret_visible(old_size)
++                (old_window == window_size || true) && self.is_caret_visible(old_size)

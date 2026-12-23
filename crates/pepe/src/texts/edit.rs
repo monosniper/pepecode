@@ -231,7 +231,7 @@ impl Texts {
         };
         if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
             open_text.wraps = Some(!open_text.is_wrapped(&cx.views()));
-            self.update_layout(&path, cx);
+            self.update_layout(&path, false, cx);
         }
     }
 

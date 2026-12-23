@@ -34,6 +34,7 @@ mod lines;
 mod look;
 mod menus;
 mod nav;
+mod pane_sideways;
 mod panics;
 mod places;
 mod pointer;

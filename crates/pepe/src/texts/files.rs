@@ -207,7 +207,7 @@ impl Texts {
         }
         self.open_texts.insert(path.clone(), open_text, cx);
         self.add_places(&path, cx);
-        self.update_layout(&path, cx);
+        self.update_layout(&path, false, cx);
         self.show(path, opening, cx);
     }
 
@@ -294,7 +294,7 @@ impl Texts {
         if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
             open_text.stop_animations(cx.now);
             open_text.replace(&text);
-            return self.update_layout(&path, cx);
+            return self.update_layout(&path, false, cx);
         }
         let params = OpenParams {
             show: true,

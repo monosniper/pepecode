@@ -278,7 +278,7 @@ impl OpenText {
         let text_left = width as f64 - grid.columns(width) * cell;
         let row_delta = drag_speed(y, 0.0, rect.height, grid.line as f64) * seconds;
         let cell_delta = drag_speed(x, text_left, scrollbar_left, cell) * seconds;
-        self.scroll_by((cell_delta, row_delta), grid.columns(width), now);
+        self.scroll_by((cell_delta, row_delta), grid.page(rect), now);
     }
 }
 

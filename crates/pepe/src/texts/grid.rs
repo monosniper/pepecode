@@ -40,6 +40,14 @@ impl Grid {
     pub(super) fn columns(&self, width: usize) -> f64 {
         f64::from((width as f32 - self.gutter) / self.cell).max(1.0)
     }
+
+    /// Сколько ячеек по ширине и рядов по высоте видно в области `rect`.
+    pub(super) fn page(&self, rect: Rect) -> (f64, f64) {
+        (
+            self.columns(rect.area().width),
+            rect.height / self.line as f64,
+        )
+    }
 }
 
 /// Область текста, в которой раскладываются ряды.

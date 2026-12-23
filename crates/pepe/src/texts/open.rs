@@ -6,8 +6,10 @@ use std::{
 };
 
 use pepe_core::{Buffer, Command, Editor, IndentationLayer, TextPosition};
-use pepe_lib::{keymap::Gesture, session::file_view_states::FileViewState};
-use pepe_ui::draw::code::caret_column;
+use pepe_lib::{
+    editor::scroll::WheelInput, keymap::Gesture, session::file_view_states::FileViewState,
+};
+use pepe_ui::draw::code::{caret_column, cells_before, seek_line};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -43,6 +45,8 @@ pub(super) struct OpenText {
     horizontal: Scroll,
     /// Как показать курсор, когда у текста появится место на экране.
     pending_scroll: Option<ScrollMode>,
+    /// Сколько текста помещалось на экране при последней раскладке и каким тогда было окно.
+    last_layout: Option<(VisibleSize, WindowSize)>,
     /// Переносятся ли строки, если перенос переключали у этого текста.
     pub(super) wraps: Option<bool>,
     disk: Option<FileStamp>,
@@ -67,6 +71,9 @@ pub(super) struct VisibleSize {
     pub(super) page_rows: f64,
     pub(super) wrap_width: usize,
 }
+
+/// Ширина, высота и масштаб окна.
+pub(super) type WindowSize = (f64, f64, f64);
 
 /// Как прокрутить текст после команды.
 #[derive(Clone, Copy, Debug)]
@@ -106,6 +113,7 @@ impl OpenText {
             vertical: Scroll::default(),
             horizontal: Scroll::default(),
             pending_scroll: None,
+            last_layout: None,
             wraps: None,
             disk: Some(stamp),
             indentation,
@@ -143,16 +151,35 @@ impl OpenText {
         }
     }
 
-    /// Левая ячейка и наибольшее её значение, если видно `columns` ячеек. Текст с переносом строк
-    /// вбок не прокручивается.
-    fn cell_range(&self, columns: f64) -> ScrollRange {
-        let longest = self.editor.buffer().longest_line() as f64;
-        let is_wrapped = self.editor.wrap_width() > 0;
+    /// Левая ячейка и наибольшее её значение, если видно `columns` ячеек и `page_rows` рядов, а
+    /// прокручивают не дальше чем на `distance`. Текст с переносом строк вбок не прокручивается.
+    ///
+    /// `longest_line` считает символы, а таб, широкий знак и подсказка в коде занимают больше
+    /// ячеек, поэтому строки на экране меряются в ячейках.
+    fn cell_range(&self, (columns, page_rows): (f64, f64), distance: f64) -> ScrollRange {
+        let position = self.editor.left();
+        if self.editor.wrap_width() > 0 {
+            return ScrollRange { position, max: 0.0 };
+        }
+        let reach = (position + distance.abs() + columns).ceil() as usize;
+        let longest = (self.editor.buffer().longest_line())
+            .max(self.longest_visible_line(page_rows, reach) + 1);
 
         ScrollRange {
-            position: self.editor.left(),
-            max: if is_wrapped { 0.0 } else { longest - columns },
+            position,
+            max: longest as f64 - columns,
         }
+    }
+
+    /// Ширина в ячейках самой длинной строки среди `page_rows` рядов экрана. Дальше ячейки `reach`
+    /// строки не просматриваются.
+    fn longest_visible_line(&self, page_rows: f64, reach: usize) -> usize {
+        let editor = &self.editor;
+        let bottom = (editor.top() + page_rows).ceil() as usize;
+        let rows = editor.top() as usize..bottom.min(editor.rows());
+        let widths = rows.map(|row| seek_line(editor, editor.line_at(row), reach).1);
+
+        widths.max().unwrap_or(0)
     }
 
     fn shift(&mut self, (cell_shift, row_shift): (f64, f64)) {
@@ -218,15 +245,44 @@ impl OpenText {
         }
     }
 
-    /// Подгоняет перенос строк под размер места и показывает курсор, если показ был отложен.
-    pub(super) fn update_layout(&mut self, visible_size: VisibleSize, now: Instant) {
+    /// Подгоняет перенос строк под размер места и показывает курсор, если показ был отложен или
+    /// видимый курсор ушёл за край места, когда в том же окне изменилась панель
+    /// (`is_place_changed`). Смена размера окна текст к курсору не прокручивает.
+    pub(super) fn update_layout(
+        &mut self,
+        (visible_size, window_size): (VisibleSize, WindowSize),
+        is_place_changed: bool,
+        now: Instant,
+    ) {
+        let old_layout = self.last_layout.replace((visible_size, window_size));
+        let was_caret_visible = is_place_changed
+            && old_layout.is_some_and(|(old_size, old_window)| {
+                old_window == window_size && self.is_caret_visible(old_size)
+            });
         if self.editor.wrap_width() != visible_size.wrap_width {
             self.run_keeping_scroll(Command::Wrap(visible_size.wrap_width), now);
         }
         if let Some(scroll_mode) = self.pending_scroll.take() {
             self.apply_scroll_mode(scroll_mode, Some(visible_size), now);
             self.hide(now);
+        } else if was_caret_visible && !self.is_caret_visible(visible_size) {
+            self.reveal(visible_size, now);
         }
+    }
+
+    /// Виден ли курсор целиком, если на экране помещается `visible_size`.
+    fn is_caret_visible(&self, visible_size: VisibleSize) -> bool {
+        let is_within =
+            |place: f64, start: f64, size: f64| place >= start && place + 1.0 <= start + size;
+        let row = self.editor.row_at(self.editor.caret_position()) as f64;
+        let is_column_visible = || {
+            let cell = caret_column(&self.editor);
+
+            is_within(cell, self.editor.left(), visible_size.columns)
+        };
+
+        is_within(row, self.editor.top(), visible_size.page_rows)
+            && (self.editor.wrap_width() > 0 || is_column_visible())
     }
 
     /// Отправляет текст на запись.
@@ -345,7 +401,7 @@ impl OpenText {
                 let row = self.editor.row_at(self.editor.caret_position());
                 let row_shift =
                     (self.vertical).scroll_to_row((row, center), page_rows, self.row_range(), now);
-                let cell_shift = self.reveal_cell(columns, now);
+                let cell_shift = self.reveal_selection(columns, now);
                 self.shift((cell_shift, row_shift));
             }
             (ScrollMode::UpperThird, Some(VisibleSize { page_rows, .. })) => {
@@ -391,17 +447,31 @@ impl OpenText {
         (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
-    /// Прокручивает на `cell_delta` ячеек и `row_delta` рядов, если видно `columns` ячеек. Плавная
-    /// прокрутка прерывается.
+    /// Показывает выделенное в строке курсора вместе с курсором; из не помещающегося видно начало.
+    fn reveal_selection(&mut self, columns: f64, now: Instant) -> f64 {
+        let (editor, caret) = (&self.editor, self.editor.caret_position());
+        let (start, end) = editor.selection().unwrap_or((caret, caret));
+        let cell_of = |position: TextPosition| match position.line == caret.line {
+            true => (editor.cell_column(position) + cells_before(editor, position)) as f64,
+            false => caret_column(editor),
+        };
+        let shown_cells = (cell_of(start), cell_of(end) + 1.0);
+
+        (self.horizontal).scroll_into_view(shown_cells, columns, self.editor.left(), now)
+    }
+
+    /// Прокручивает на `cell_delta` ячеек и `row_delta` рядов; `page` - сколько ячеек и рядов
+    /// видно. Плавная прокрутка прерывается.
     pub(super) fn scroll_by(
         &mut self,
         (cell_delta, row_delta): (f64, f64),
-        columns: f64,
+        page: (f64, f64),
         now: Instant,
     ) {
-        let (cell_range, row_range) = (self.cell_range(columns), self.row_range());
+        let row_range = self.row_range();
         let mut shift = (0.0, 0.0);
         if cell_delta != 0.0 {
+            let cell_range = self.cell_range(page, cell_delta);
             shift.0 = self.horizontal.scroll_by(cell_delta, cell_range, now);
         }
         if row_delta != 0.0 {
@@ -434,15 +504,22 @@ impl OpenText {
         now: Instant,
     ) {
         let grid = self.row_layout(rect, now, views).grid;
-        let columns = grid.columns(rect.area().width);
+        let page = grid.page(rect);
         let (horizontal_input, vertical_input) = wheel_by_axis(
             wheel,
             views.are_modifiers_held(Gesture::Sideways.mods()),
             (f64::from(grid.cell), grid.line as f64),
         );
-        let (cell_range, row_range) = (self.cell_range(columns), self.row_range());
-        let cell_shift =
-            horizontal_input.map_or(0.0, |it| self.horizontal.wheel(it, cell_range, now));
+        let row_range = self.row_range();
+        let cell_shift = horizontal_input.map_or(0.0, |it| {
+            let distance = match it {
+                WheelInput::Notch(cells) | WheelInput::Fingers(cells) => cells,
+                WheelInput::FingersLifted => 0.0,
+            };
+            let cell_range = self.cell_range(page, distance);
+
+            self.horizontal.wheel(it, cell_range, now)
+        });
         let row_shift = vertical_input.map_or(0.0, |it| self.vertical.wheel(it, row_range, now));
         self.shift((cell_shift, row_shift));
     }

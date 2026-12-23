@@ -58,12 +58,21 @@ impl Texts {
         )
     }
 
-    /// Подгоняет раскладку текста под его место; текст без места прячет.
-    pub(super) fn update_layout(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    /// Подгоняет раскладку текста под его место; текст без места прячет. `is_place_changed` -
+    /// сменилось само место, а не вид текста.
+    pub(super) fn update_layout(
+        &mut self,
+        path: &PathBuf,
+        is_place_changed: bool,
+        cx: &mut Cx<Self>,
+    ) {
         let visible_size = self.visible_size(path, cx);
+        let window_size = cx
+            .read::<Window>(&())
+            .map(|window| (window.width, window.height, window.scale));
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
-            match visible_size {
-                Some(visible_size) => open_text.update_layout(visible_size, cx.now),
+            match visible_size.zip(window_size) {
+                Some(layout) => open_text.update_layout(layout, is_place_changed, cx.now),
                 None => open_text.hide(cx.now),
             }
         }
