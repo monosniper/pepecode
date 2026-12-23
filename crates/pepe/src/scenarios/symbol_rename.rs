@@ -221,12 +221,12 @@ fn server_learns_every_open_text_before_the_edits() {
     in_both_orders(FILES, |h| {
         prepare_server(h);
         h.open("b.rs", false);
-        h.key("End");
-        h.key("x");
+        // О наборе букв сервер узнал бы раньше: по ним спрашивают дополнение.
+        h.key("Ctrl+D");
         open_field(h);
         h.take_requests("textDocument/prepareRename");
         submit(h, "beta");
-        assert_eq!(h.server_text("b.rs").as_deref(), Some("ы alpha();x\n"));
+        assert_eq!(h.server_text("b.rs").as_deref(), Some("ы alpha();\nы alpha();\n"));
         let [request] = &h.take_requests("textDocument/rename")[..] else {
             panic!("вопрос один");
         };
@@ -234,7 +234,7 @@ fn server_learns_every_open_text_before_the_edits() {
         assert_eq!(request["position"], json!({"line": 0, "character": 3}));
         h.key("Esc");
         h.settle();
-        assert_eq!(h.text("b.rs"), "ы alpha();x\n");
+        assert_eq!(h.text("b.rs"), "ы alpha();\nы alpha();\n");
     });
 }
 
