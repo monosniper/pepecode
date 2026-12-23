@@ -625,6 +625,18 @@ mod tests {
         };
         assert_eq!(emoji_ranges(&fonts), [], "цветного шрифта нет");
         let mut face = fonts.db().faces().next().unwrap().clone();
+        for name in [
+            "Apple Color Emoji",
+            "Segoe UI Emoji",
+            "Twemoji",
+            "Noto Emoji",
+        ] {
+            let mut fonts = own_fonts();
+            face.families[0].0 = name.into();
+            fonts.db_mut().push_face_info(face.clone());
+            let is_color = name != "Noto Emoji";
+            assert_eq!(emoji_family(&fonts).as_deref(), is_color.then_some(name));
+        }
         face.families[0].0 = "Noto Color Emoji".into();
         let mut system = FontDatabase::new();
         system.push_face_info(face);

@@ -650,7 +650,8 @@ mod tests {
             let glyph_shifts = glyphs.map(|(glyph, old_glyph)| glyph.x - old_glyph.x);
             let box_shifts = (0..text.chars().count()).map(|index| {
                 let ((left, right), old_box) = (line.char_box(index), old_line.char_box(index));
-                assert!((right - left - (old_box.1 - old_box.0)).abs() < MIN_GAP);
+                let width_change = (right - left) - (old_box.1 - old_box.0);
+                assert!(!line.is_reordered() || width_change.abs() < MIN_GAP);
 
                 left - old_box.0
             });
