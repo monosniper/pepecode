@@ -159,6 +159,8 @@ fn wheel_rolls_the_shown_text_only() {
     in_both_orders(
         &[("a.rs", &numbered_lines()), ("b.rs", &numbered_lines())],
         |h| {
+            // Без фокуса курсор не мигает: все сроки и кадры - прокрутки и полосы.
+            h.focus_window(false);
             h.open("a.rs", false);
             h.wheel(pointer_over(h, "a.rs"), 3.0);
             h.wait(16);
@@ -293,6 +295,8 @@ fn reload_does_not_stop_the_animation() {
 #[test]
 fn bar_goes_out_after_the_scroll() {
     in_both_orders(&[("a.rs", &numbered_lines())], |h| {
+        // Без фокуса курсор не мигает: все сроки и кадры - прокрутки и полосы.
+        h.focus_window(false);
         h.open("a.rs", false);
         assert!(
             h.exec

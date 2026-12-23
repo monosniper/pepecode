@@ -47,6 +47,14 @@ fn window_view(scale: f64) -> WindowView {
     }
 }
 
+/// Без фокуса курсор не мигает.
+fn unfocused(scale: f64) -> WindowView {
+    WindowView {
+        focused: false,
+        ..window_view(scale)
+    }
+}
+
 fn render_frame(h: &mut Harness) -> Vec<u32> {
     let mut pixels = vec![0; SIZE.0 * SIZE.1];
     h.exec.raster(&mut pixels, SIZE);
@@ -83,7 +91,7 @@ fn animation_is_drawn_between_its_ends() {
 #[test]
 fn caret_blinks_only_in_a_focused_window() {
     in_both_orders(&[("a.txt", &long_text())], |h| {
-        h.exec.window(window_view(1.0));
+        h.exec.window(unfocused(1.0));
         h.open("a.txt", false);
         h.click(&h.text_area("a.txt"), 6, 0);
         h.wait(3000);
@@ -94,10 +102,7 @@ fn caret_blinks_only_in_a_focused_window() {
         assert_eq!(h.exec.sleep_until(), None);
         assert!(render_frame(h) == visible_caret_frame);
 
-        h.exec.window(WindowView {
-            focused: true,
-            ..window_view(1.0)
-        });
+        h.exec.window(window_view(1.0));
         let focused_at = h.exec.now();
         assert_eq!(h.exec.sleep_until(), Some(focused_at + BLINK_INTERVAL));
         assert!(render_frame(h) == visible_caret_frame);
@@ -193,9 +198,7 @@ fn caret_and_bar_are_only_where_the_keys_are() {
         let point = h.at(&h.text_area("a.txt"), 2, 0);
         h.click(&h.text_area("a.txt"), 2, 0);
         h.wheel(point, 1.0);
-        let mut counts = caret_counts(h, "a.txt");
-        counts.sort();
-        assert_eq!(counts, [0, 1], "в предпросмотре");
+        assert_eq!(caret_counts(h, "a.txt"), [0, 1], "в предпросмотре поверх");
         assert_eq!(has_thumb(h, "a.txt"), [false, false]);
     });
 }
@@ -314,10 +317,7 @@ fn caret_blinks_by_its_own_text() {
     in_both_orders(&[("a.txt", &long_text()), ("b.txt", &long_text())], |h| {
         h.open("a.txt", false);
         h.open("b.txt", true);
-        h.exec.window(WindowView {
-            focused: true,
-            ..window_view(1.0)
-        });
+        h.exec.window(window_view(1.0));
         h.advance_and_wake(BLINK_INTERVAL / 2);
         let point = h.at(&h.text_area("a.txt"), 2, 2);
         h.wheel(point, 1.0);
@@ -331,7 +331,7 @@ fn caret_blinks_by_its_own_text() {
 #[test]
 fn bar_shows_after_the_scroll_and_fades() {
     in_both_orders(&[("a.txt", &long_text())], |h| {
-        h.exec.window(window_view(1.0));
+        h.exec.window(unfocused(1.0));
         h.open("a.txt", false);
         h.wait(3000);
         let point = h.at(&h.text_area("a.txt"), 3, 3);
@@ -456,5 +456,25 @@ fn animation_stopped_on_its_way_leaves_the_bar() {
             h.exec.frame_count() > frame_count,
             "полоса видна и гаснет кадрами"
         );
+    });
+}
+
+/// Мигание начинается заново, когда клавиши вернулись тексту, а окошко, которое клавиш не берёт,
+/// его не трогает.
+#[test]
+fn caret_blinks_anew_when_the_keys_come_back() {
+    in_both_orders(&[("a.txt", &long_text())], |h| {
+        h.open("a.txt", false);
+        let next_blink = |h: &mut Harness| h.exec.sleep_until().map(|at| at - h.exec.now());
+        h.advance_and_wake(BLINK_INTERVAL / 4);
+        h.key("Alt+1");
+        assert_eq!(caret_counts(h, "a.txt"), [0]);
+        h.advance_and_wake(BLINK_INTERVAL / 4);
+        h.key("Esc");
+        assert_eq!(caret_counts(h, "a.txt"), [1]);
+        assert_eq!(next_blink(h), Some(BLINK_INTERVAL), "клавиши вернулись");
+        h.advance_and_wake(BLINK_INTERVAL / 4);
+        h.exec.send(ObserverProbeMsg::Drawer);
+        assert_eq!(next_blink(h), Some(BLINK_INTERVAL * 3 / 4), "окошко");
     });
 }

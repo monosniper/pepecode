@@ -567,7 +567,10 @@ impl Component for Texts {
             false => (RedrawNeed::AtDeadline, at, SCROLL_DEADLINE),
         });
         let target = caret_target(views).filter(|target| shows_caret(target, views));
-        let focused_text = target.and_then(|target| self.open_texts.get(target.path));
+        let focused_text = target
+            .filter(|target| ContentKind::of(target.path).edits_text())
+            .and_then(|target| self.open_texts.get(target.path))
+            .filter(|open_text| open_text.editor().buffer().is_supported());
         let blink = focused_text.and_then(|open_text| self.blink(open_text, now, views).1);
         let blink_deadline = blink.map(|at| (RedrawNeed::AtDeadline, at, BLINK_DEADLINE));
         let (redraw, at, name) = (scroll_deadlines.chain(blink_deadline))

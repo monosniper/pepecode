@@ -1,0 +1,280 @@
+//! Чем сценарий управляет в поддельной системе и что узнаёт о её работе.
+
+use super::*;
+use crate::{
+    config::view::Language,
+    exec::work::SubscriptionSender,
+    system::{FileChange, InstallResult, Installable, RescuedFile, WatchEvent, store},
+};
+use pepe_lib::session::rescue_files::{WindowCopies, decode_utf8, read_all};
+use std::{fs, path::PathBuf};
+
+impl Harness {
+    /// Сколько раз с прошлого вызова обошли проект и сколько раз искали по нему.
+    pub fn walks(&self) -> (usize, usize) {
+        let mut state = self.system.state();
+
+        (
+            std::mem::take(&mut state.project_scan_count),
+            std::mem::take(&mut state.project_search_count),
+        )
+    }
+
+    /// Сколько поисков по проекту с прошлого вызова началось уже отменёнными.
+    pub fn stale_searches(&self) -> usize {
+        std::mem::take(&mut self.system.state().stale_search_count)
+    }
+
+    /// Отныне обход проекта сообщает, что показал не всё.
+    pub fn truncate_scans(&self) {
+        self.system.state().scan_is_truncated = true;
+    }
+
+    /// Во время замены в файле `name` его текст снаружи изменят на `text`.
+    pub fn change_during_replace(&self, name: &str, text: &str) {
+        self.system.state().changed_during_replace = Some((self.path(name), text.into()));
+    }
+
+    /// Сколько заданий проверок выполнено.
+    pub fn check_job_count(&self) -> usize {
+        self.system.state().check_job_count
+    }
+
+    /// Меняет файл на диске, но слежка об этом ещё не сообщает.
+    pub fn rewrite(&self, name: &str, text: &str) {
+        fs::write(self.path(name), text).unwrap();
+    }
+
+    /// Слежка сообщает, что файлы `names` появились или исчезли.
+    pub fn watched(&mut self, names: &[&str]) {
+        let changes: Vec<(&str, bool)> = names.iter().map(|name| (*name, true)).collect();
+        self.watched_as(&changes);
+    }
+
+    /// Слежка сообщает об изменениях; у каждого имени указано, появился или пропал файл (`true`)
+    /// или только переписан. Сообщение получает лишь тот, кто следит за каталогом файла.
+    pub fn watched_as(&mut self, names: &[(&str, bool)]) {
+        for (dir, feed) in self.watchers() {
+            let changes = names.iter().map(|&(name, presence)| FileChange {
+                path: self.path(name),
+                existence_changed: presence,
+            });
+            let dir_changes: Vec<FileChange> = changes
+                .filter(|change| change.path.parent() == Some(&dir))
+                .collect();
+            if !dir_changes.is_empty() {
+                feed.send(WatchEvent::Paths(dir_changes));
+            }
+        }
+    }
+
+    /// Слежка сообщает, что потеряла часть событий.
+    pub fn watch_lost(&mut self) {
+        let watchers = self.watchers();
+        watchers[0].1.send(WatchEvent::EventsLost);
+    }
+
+    /// Кто и за каким каталогом следит.
+    pub(super) fn watchers(&self) -> Vec<(PathBuf, SubscriptionSender<WatchEvent>)> {
+        self.system.state().watches.values().cloned().collect()
+    }
+
+    /// Файл исчезнет перед следующим чтением, уже после взятия отметки.
+    pub fn delete_on_next_read(&mut self) {
+        self.system.state().delete_before_read = true;
+    }
+
+    /// Запись файлов отказывает (`is_refused`) или снова удаётся.
+    pub fn no_writes(&self, is_refused: bool) {
+        self.system.state().write_failure = is_refused.then_some(WriteFailure::NoRights);
+    }
+
+    /// Запись файлов отказывает так, как `failure`; `None` - снова удаётся.
+    pub fn fail_writes(&self, failure: Option<WriteFailure>) {
+        self.system.state().write_failure = failure;
+    }
+
+    /// За сколькими каталогами сейчас следят.
+    pub fn watched_dir_count(&self) -> usize {
+        self.system.state().watches.len()
+    }
+
+    /// Следить за следующим каталогом ядро откажется по причине `error`.
+    pub fn refuse_watch(&self, error: &str) {
+        self.system.state().watch_refusal = Some(error.into());
+    }
+
+    /// Корзина отказывает (`is_refused`) или снова работает.
+    pub fn no_bin(&self, is_refused: bool) {
+        self.system.state().trash_fails = is_refused;
+    }
+
+    /// Возврат из корзины паникует (`must_panic`) или снова удаётся.
+    pub fn make_bin_panic(&self, must_panic: bool) {
+        self.system.state().restore_panics = must_panic;
+    }
+
+    /// Каталоги, прочитанные с прошлого вызова.
+    pub fn listed(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.system.state().listed_dirs)
+    }
+
+    /// Чтение файлов отказывает (`is_refused`) или снова удаётся; отметки файлов видны всегда.
+    pub fn no_reads(&self, is_refused: bool) {
+        self.system.state().reads_fail = is_refused;
+    }
+
+    pub fn change_on_disk(&mut self, name: &str, text: &str) {
+        self.rewrite(name, text);
+        self.watched(&[name]);
+        self.settle();
+    }
+
+    /// Аварийные копии всех проектов.
+    pub(super) fn rescue_copies(&self) -> Vec<RescuedFile> {
+        let projects = fs::read_dir(self.system.state_dir.join("recovery"));
+
+        (projects.into_iter().flatten().flatten())
+            .flat_map(|dir| read_all(&dir.path(), decode_utf8).files)
+            .collect()
+    }
+
+    pub fn rescue_copy_count(&self) -> usize {
+        self.rescue_copies().len()
+    }
+
+    /// Последняя аварийная копия файла `name`.
+    pub fn rescued(&self, name: &str) -> Option<String> {
+        let path = self.path(name);
+        let mut copies = self.rescue_copies().into_iter().rev();
+
+        copies.find(|copy| copy.path == path).map(|copy| copy.text)
+    }
+
+    /// Изображает убитый процесс: аварийные копии окна остались, а их замков больше нет.
+    pub fn end_suddenly(&self) {
+        *store::lock(&self.system.copies) = WindowCopies::default();
+    }
+
+    /// Файл в каталоге состояния.
+    pub fn state_file(&self, name: &str) -> PathBuf {
+        self.system.state_dir.join(name)
+    }
+
+    /// Каталог, который пользователь выберет в окошке системы.
+    pub fn choose_folder(&self, chosen: Option<PathBuf>) {
+        self.system.state().chosen_folder = chosen;
+    }
+
+    /// Проекты, открытые в новых окнах с прошлого вызова.
+    pub fn launched(&self) -> Vec<PathBuf> {
+        let launches = std::mem::take(&mut self.system.state().git.launches);
+        let root = |(root, base, label): (PathBuf, Option<String>, Option<String>)| {
+            assert_eq!((base, label), (None, None), "окно без просмотра ветки");
+            root
+        };
+        launches.into_iter().map(root).collect()
+    }
+
+    /// Чтение (`read_panics`) или запись (`write_panics`) каталога состояния паникуют.
+    pub fn make_state_panic(&self, read_panics: bool, write_panics: bool) {
+        let mut state = self.system.state();
+        (state.read_state_panics, state.write_state_panics) = (read_panics, write_panics);
+    }
+
+    pub fn on_disk(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    /// Текст в буфере обмена.
+    pub fn copied(&self) -> Option<String> {
+        self.system.state().clipboard.text().map(str::to_owned)
+    }
+
+    /// Другая программа положила в буфер обмена `text`.
+    pub fn copy_from_outside(&self, text: &str) {
+        self.system.state().clipboard.set_from_outside(text);
+    }
+
+    /// Чтение буфера обмена отказывает словами `error`, а с пустой строкой паникует.
+    pub fn break_clipboard(&self, error: &str) {
+        self.system.state().clipboard_error = Some(error.into());
+    }
+
+    /// Сколько раз прочитаны файлы.
+    pub fn reads(&self) -> usize {
+        self.system.state().read_count
+    }
+
+    /// Прочитанные файлы по порядку с прошлого вызова.
+    pub fn partial_parse_count(&self) -> usize {
+        self.system.state().partial_parse_count
+    }
+
+    pub fn cut_searches_short(&self) {
+        self.system.state().search_is_incomplete = true;
+    }
+
+    pub fn copied_files(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.system.state().copied_files)
+    }
+
+    pub fn read_files(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.system.state().read_files)
+    }
+
+    /// Грамматики языка нет, пока её не установят.
+    pub fn no_grammar(&self, language: Language) {
+        self.system.state().missing_grammar = Some((language, None));
+    }
+
+    /// Имена файлов, разобранных с прошлого вызова, по порядку.
+    pub fn parsed(&self) -> Vec<String> {
+        std::mem::take(&mut self.system.state().parsed_files)
+    }
+
+    /// Сколько слежек открыто за всё время.
+    pub fn watches_opened_total(&self) -> usize {
+        self.system.state().watches_opened_total
+    }
+
+    /// Каких программ, грамматик и серверов на машине нет.
+    pub fn set_missing_programs(&self, names: &[&str]) {
+        self.system.state().missing_programs = names.iter().map(|&name| name.into()).collect();
+    }
+
+    /// Чем кончится следующая установка.
+    pub fn install_ends(&self, result: InstallResult) {
+        self.system.state().install_result = Some(result);
+    }
+
+    /// Что устанавливали с прошлого вызова.
+    pub fn installs(&self) -> Vec<Installable> {
+        std::mem::take(&mut self.system.state().installs)
+    }
+
+    /// Сколько раз проверено окружение.
+    pub fn surveys(&self) -> usize {
+        self.system.state().environment_check_count
+    }
+
+    /// Файлы, которые с прошлого вызова открыли программой системы.
+    pub fn externally_opened(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.system.state().externally_opened)
+    }
+
+    /// Нарисованные страницы PDF (номер и ширина) с прошлого вызова.
+    pub fn pages(&self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.system.state().rendered_pages)
+    }
+
+    /// Адреса, открытые в браузере с прошлого вызова.
+    pub fn browsed(&self) -> Vec<String> {
+        std::mem::take(&mut self.system.state().opened_urls)
+    }
+
+    /// Доступ к поддельному git: командам, которые исполняли, и окнам, которые открыли.
+    pub fn git<R>(&self, access: impl FnOnce(&mut crate::scenarios::vcs::Git) -> R) -> R {
+        access(&mut self.system.state().git)
+    }
+}

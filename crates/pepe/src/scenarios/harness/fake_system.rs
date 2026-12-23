@@ -1,0 +1,864 @@
+//! Поддельная система: часы, диск, корзина, git и прочее, чем сценарий управляет сам.
+
+use super::*;
+use crate::{
+    config::view::Language,
+    exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
+    system::{
+        self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
+        DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
+        ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
+        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, WatchEvent, WriteError,
+        store,
+    },
+};
+use lsp_types::request::{HoverRequest, Request as _};
+use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
+use pepe_lib::{
+    files::{RestoreError, Trash, disk::save, file_ops},
+    lsp::registry::ServerEntry,
+    platform::environment,
+    search::files::project_files,
+    session::rescue_files::{WindowCopies, remove_copy},
+    viewers::{
+        self,
+        archive::{self, ArchiveContents, Format},
+        pdf::Document,
+        preview::{self, PreviewContent},
+        preview_images::Images,
+    },
+};
+use pepe_ui::{
+    picture::Picture,
+    text::{Phrase, UiText, t},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+/// Чем отказывает запись файла. Прежний файл при любом отказе цел: неполную запись проверяют тесты
+/// `files::disk::save`.
+#[derive(Clone, Copy, Debug)]
+pub enum WriteFailure {
+    NoRights,
+    /// На диске кончилось место.
+    DiskFull,
+    /// Файловая система открыта только для чтения.
+    ReadOnlyDisk,
+    /// Диск отказал посреди записи.
+    Interrupted,
+}
+
+impl WriteFailure {
+    pub const ALL: [WriteFailure; 4] = [
+        WriteFailure::NoRights,
+        WriteFailure::DiskFull,
+        WriteFailure::ReadOnlyDisk,
+        WriteFailure::Interrupted,
+    ];
+
+    /// Ошибка, какой её отдаёт система.
+    pub fn error(self) -> io::Error {
+        match self {
+            WriteFailure::NoRights => io::Error::other("нет прав"),
+            WriteFailure::DiskFull => io::ErrorKind::StorageFull.into(),
+            WriteFailure::ReadOnlyDisk => io::ErrorKind::ReadOnlyFilesystem.into(),
+            WriteFailure::Interrupted => io::Error::from_raw_os_error(5),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct FakeState {
+    pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
+    pub(super) chats: BTreeMap<SubscriptionId, Chat>,
+    /// Номер последней сессии чата.
+    pub(super) last_session: u64,
+    /// С чем запускали чаты, по порядку.
+    pub(super) started_chats: Vec<ChatStart>,
+    pub(super) servers: BTreeMap<SubscriptionId, Server>,
+    pub(super) delayed_replies: Vec<DelayedReply>,
+    /// Сколько вопросов отменили, пока сервер держал ответ на них.
+    pub(super) cancelled_requests: usize,
+    /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
+    pub(super) notices: Vec<String>,
+    pub(super) started_server_count: usize,
+    /// Языки, чей сервер упал при запуске: второй раз его не запускают.
+    pub(super) failed_servers: BTreeSet<Language>,
+    /// Сколько слежек открыто за всё время.
+    pub(super) watches_opened_total: usize,
+    /// Отказ ядра следить за следующим каталогом.
+    pub(super) watch_refusal: Option<String>,
+    pub(super) hover_requests: usize,
+    pub(super) read_count: usize,
+    /// Чем отказывает запись файлов; `None` - удаётся.
+    pub(super) write_failure: Option<WriteFailure>,
+    /// Чтение файлов отказывает.
+    pub(super) reads_fail: bool,
+    /// Файл исчезнет перед следующим чтением.
+    pub(super) delete_before_read: bool,
+    /// Язык, чьей грамматики нет, и номер установки, при которой её не нашли.
+    pub(super) missing_grammar: Option<(Language, Option<u64>)>,
+    /// Имена разобранных файлов по порядку.
+    pub(super) parsed_files: Vec<String>,
+    /// Имена программ, которых на машине нет.
+    pub(super) missing_programs: Vec<String>,
+    /// Сколько раз проверяли окружение.
+    pub(super) environment_check_count: usize,
+    /// Чем кончится следующая установка программы; `None` - удачей.
+    pub(super) install_result: Option<InstallResult>,
+    pub(super) installs: Vec<Installable>,
+    /// Отказ, которым кончается поиск команды сервера.
+    pub(super) server_lookup_error: Option<String>,
+    /// С чем запускали серверы, по порядку.
+    pub(super) server_starts: Vec<ServerStart>,
+    /// По каждой правке, посланной серверам: послана ли она диапазоном.
+    pub(super) changes_by_range: Vec<bool>,
+    /// Серверы, чьи команды искали, и корни проектов, для которых их искали.
+    pub(super) server_lookups: Vec<(String, PathBuf)>,
+    /// Что сервер отвечает на приветствие; `None` - молчит.
+    pub(super) capabilities: Option<Value>,
+    /// Ответы, которые задал сценарий: метод и ответ или текст отказа.
+    pub(super) scripted_replies: Vec<(String, Result<Value, String>)>,
+    /// Ответы, которые сценарий считает по параметрам вопроса.
+    pub(super) computed_replies: Vec<(String, ComputeReply)>,
+    /// Вопросы серверам: метод и параметры.
+    pub(super) server_requests: Vec<(String, Value)>,
+    pub(super) opened_urls: Vec<String>,
+    /// Файлы, которые открыли программой системы.
+    pub(super) externally_opened: Vec<PathBuf>,
+    /// Сколько заданий проверок выполнено; задание с файлом `упадёт.rs` паникует.
+    pub(super) check_job_count: usize,
+    /// Нарисованные страницы PDF: номер и ширина.
+    pub(super) rendered_pages: Vec<(usize, usize)>,
+    pub(super) recording: Option<RecordedMachine>,
+    /// Приписка к ответам сервера: сменив её, сценарий отличает новый ответ от прежнего.
+    pub(super) reply_mark: &'static str,
+    pub(super) clipboard: SystemClipboard,
+    /// Отказ чтения буфера обмена.
+    pub(super) clipboard_error: Option<String>,
+    /// Файл, который изменят снаружи между чтением и записью замены, и его новый текст.
+    pub(super) changed_during_replace: Option<(PathBuf, String)>,
+    /// Сколько раз обходили проект и сколько раз искали по нему.
+    pub(super) project_scan_count: usize,
+    pub(super) project_search_count: usize,
+    /// Сколько поисков началось, когда их уже отменили.
+    pub(super) stale_search_count: usize,
+    /// Обход проекта сообщает, что показал не всё.
+    pub(super) scan_is_truncated: bool,
+    /// Прочитанные каталоги по порядку.
+    pub(super) listed_dirs: Vec<PathBuf>,
+    /// Сколько файлов убрано в корзину.
+    pub(super) trashed_count: usize,
+    /// Корзина отказывает.
+    pub(super) trash_fails: bool,
+    /// Возврат из корзины паникует.
+    pub(super) restore_panics: bool,
+    pub(super) git: crate::scenarios::vcs::Git,
+    /// Прочитанные файлы по порядку.
+    pub(super) read_files: Vec<PathBuf>,
+    /// Файлы, аварийная копия которых записана, по порядку записи.
+    pub(super) copied_files: Vec<PathBuf>,
+    /// Поиск по проекту просматривает не все файлы.
+    pub(super) search_is_incomplete: bool,
+    /// Сколько разборов начато от прежнего дерева.
+    pub(super) partial_parse_count: usize,
+    /// Каталог, который пользователь выберет в окошке системы.
+    pub(super) chosen_folder: Option<PathBuf>,
+    /// Чтение и запись каталога состояния паникуют.
+    pub(super) read_state_panics: bool,
+    pub(super) write_state_panics: bool,
+}
+
+pub struct FakeSystem {
+    pub(super) dir: PathBuf,
+    /// Каталог состояния: в нём лежат аварийные копии.
+    pub(super) state_dir: PathBuf,
+    pub(super) now: Mutex<Instant>,
+    pub(super) copies: Mutex<WindowCopies>,
+    pub(super) state: Mutex<FakeState>,
+}
+
+impl FakeSystem {
+    pub(super) fn backups_dir(&self) -> Option<PathBuf> {
+        store::backups_dir(Some(&self.state_dir))
+    }
+
+    pub(super) fn state(&self) -> MutexGuard<'_, FakeState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Сколько байт во всех файлах проекта, какими их видит сервер: открытые - по присланным
+    /// текстам, остальные - с диска.
+    pub(super) fn visible_bytes(&self, server_id: SubscriptionId) -> u64 {
+        let state = self.state();
+        let documents = state
+            .servers
+            .get(&server_id)
+            .map(|server| &server.documents);
+        let file_size = |path: &PathBuf| match documents.and_then(|documents| documents.get(path)) {
+            Some(document) => document.len_bytes() as u64,
+            None => fs::metadata(path).map_or(0, |metadata| metadata.len()),
+        };
+
+        dir_entries(&self.dir).iter().map(file_size).sum()
+    }
+}
+
+pub(super) fn dir_entries(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect()
+}
+
+impl FakeSystem {
+    /// Каталог файла настроек: рядом с проектом, а не внутри.
+    pub(super) fn config_dir(&self) -> PathBuf {
+        self.dir.with_extension("config")
+    }
+
+    /// Каталог корзины: для каждого убранного файла в нём свой каталог, названный меткой.
+    pub(super) fn trash_dir(&self) -> PathBuf {
+        self.state_dir.join("корзина")
+    }
+}
+
+/// Корзина лежит рядом с проектом: в каталоге метки хранятся прежний путь и сам убранный файл.
+impl Trash for FakeSystem {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+        let mut state = self.state();
+        if state.trash_fails {
+            return Err("корзина отказала".into());
+        }
+        state.trashed_count += 1;
+        let id = state.trashed_count.to_string();
+        let entry_dir = self.trash_dir().join(&id);
+        fs::create_dir_all(&entry_dir).unwrap();
+        fs::write(entry_dir.join("откуда"), path.to_str().unwrap()).unwrap();
+        fs::rename(path, entry_dir.join("что")).map_err(|error| error.to_string())?;
+
+        Ok(Some(id.into()))
+    }
+
+    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
+        let must_panic = self.state().restore_panics;
+        assert!(!must_panic, "корзина упала");
+        let entry_dir = self.trash_dir().join(id);
+        let failed = |error: io::Error| RestoreError::Failed(error.to_string());
+        let original_path =
+            fs::read_to_string(entry_dir.join("откуда")).map_err(|_| RestoreError::Missing)?;
+        fs::rename(entry_dir.join("что"), original_path).map_err(failed)?;
+
+        fs::remove_dir_all(entry_dir).map_err(failed)
+    }
+}
+
+impl System for FakeSystem {
+    fn now(&self) -> Instant {
+        *store::lock(&self.now)
+    }
+
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::DiskEntry>> {
+        assert!(!dir.ends_with("упадёт"), "чтение каталога упало");
+        self.state().listed_dirs.push(dir.to_owned());
+
+        file_ops::read(dir)
+    }
+
+    fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
+        store::stamp(path)
+    }
+
+    fn editorconfig(&self, path: &Path) -> IndentationLayer {
+        pepe_lib::config::editorconfig::indentation(path)
+    }
+
+    fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
+        assert!(!path.ends_with("упадёт.txt"), "чтение упало");
+        let mut state = self.state();
+        state.read_count += 1;
+        state.read_files.push(path.to_owned());
+        if std::mem::take(&mut state.delete_before_read) {
+            fs::remove_file(path)?;
+        }
+        if state.reads_fail {
+            return Err(io::Error::other("нет прав"));
+        }
+        drop(state);
+
+        store::read(path, encoding)
+    }
+
+    fn write_settings(
+        &self,
+        file: &Path,
+        values: &[(String, Option<String>)],
+    ) -> Result<String, String> {
+        assert!(!file.ends_with("упадёт.conf"), "запись настроек упала");
+        if let Some(failure) = self.state().write_failure {
+            return Err(failure.error().to_string());
+        }
+
+        save::write_settings(file, values, self.backups_dir().as_deref())
+    }
+
+    fn rescue(&self, root: &Path, text: &Snapshot) -> bool {
+        self.state().copied_files.push(text.path().to_owned());
+
+        store::rescue(Some(&self.state_dir), &self.copies, root, text)
+    }
+
+    fn forget_own_rescued(&self, path: &Path, revision: u64) {
+        store::lock(&self.copies).forget(path, revision);
+    }
+
+    fn rescued(&self, root: &Path) -> RescuedFiles {
+        store::rescued(Some(&self.state_dir), root)
+    }
+
+    fn forget_rescued(&self, copies: &[PathBuf]) {
+        copies.iter().for_each(|copy| remove_copy(copy));
+    }
+
+    fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
+        assert!(!self.state().read_state_panics, "чтение состояния упало");
+        store::read_state(Some(&self.state_dir), name)
+    }
+
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
+        assert!(!self.state().write_state_panics, "запись состояния упала");
+        store::write_state(Some(&self.state_dir), files);
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn choose_folder(&self) -> Option<PathBuf> {
+        self.state().chosen_folder.clone()
+    }
+
+    fn create(&self, path: &Path, text: &str) -> io::Result<()> {
+        if let Some(failure) = self.state().write_failure {
+            return Err(failure.error());
+        }
+        pepe_lib::editor::tabs::create(path, text)
+    }
+
+    fn write(
+        &self,
+        snapshot: &Snapshot,
+        overwrite_read_only: bool,
+    ) -> Result<FileStamp, WriteError> {
+        assert!(!snapshot.text().contains('§'), "запись упала");
+        // Файл с "нельзя" в имени не пишется даже у root, которому права не помеха.
+        let is_forbidden = snapshot.path().to_string_lossy().contains("нельзя");
+        let failure = self.state().write_failure;
+        if let Some(failure) = failure.or(is_forbidden.then_some(WriteFailure::NoRights)) {
+            return Err(failure.error().into());
+        }
+
+        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
+    }
+
+    /// Набор грамматик один на все сценарии: готовить его долго.
+    fn highlight(
+        &self,
+        request: &HighlightRequest,
+        installation: u64,
+    ) -> Result<ParseResult, String> {
+        static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
+        let file_name = request.text.path().file_name().unwrap().to_string_lossy();
+        assert!(!request.text.text().contains('¶'), "разбор упал");
+        let mut state = self.state();
+        state.parsed_files.push(file_name.into_owned());
+        state.partial_parse_count += usize::from(request.previous.is_some());
+        if let Some((language, missing_since)) = &mut state.missing_grammar
+            && *language == request.language
+            && *missing_since.get_or_insert(installation) == installation
+        {
+            return Err("грамматики нет".into());
+        }
+        drop(state);
+
+        // Разборов разом бывает не больше, чем потоков у сценариев. Лишний набор готовится долго, и
+        // проверка срабатывает раньше.
+        let pool_count = HIGHLIGHTING.created_count();
+        assert!(
+            pool_count <= 64,
+            "наборов грамматик приготовлено {pool_count}: разобравший свой не вернул"
+        );
+
+        HIGHLIGHTING.parse(request, 0)
+    }
+
+    fn copy(&self, text: ClipboardText) {
+        self.state().clipboard.copy(text);
+    }
+
+    fn paste(&self) -> ClipboardReadFn {
+        let state = self.state();
+        match state.clipboard_error.clone() {
+            Some(error) if error.is_empty() => Box::new(|| panic!("чтение буфера упало")),
+            Some(error) => Box::new(|| Err(error)),
+            None => state.clipboard.paste(),
+        }
+    }
+
+    fn list_project_files(
+        &self,
+        root: &Path,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Vec<PathBuf>, bool) {
+        assert!(!root.join("упадёт.txt").exists(), "обход упал");
+        let mut state = self.state();
+        state.project_scan_count += 1;
+        let is_truncated = state.scan_is_truncated;
+        drop(state);
+        let (files, _) = project_files(root, &|| !is_needed());
+
+        (files, is_truncated)
+    }
+
+    fn search_project(
+        &self,
+        query: &ProjectQuery,
+        is_needed: &(dyn Fn() -> bool + Sync),
+    ) -> ProjectMatches {
+        assert!(!query.text.contains('¶'), "поиск упал");
+        let mut state = self.state();
+        state.project_search_count += 1;
+        state.stale_search_count += usize::from(!is_needed());
+        let is_incomplete = state.search_is_incomplete;
+        drop(state);
+
+        ProjectMatches {
+            is_incomplete,
+            ..system::search_project(query, is_needed)
+        }
+    }
+
+    fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool {
+        system::has_matches(path, replacement)
+    }
+
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String> {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        assert!(!text.contains('§'), "запись упала");
+        let mut state = self.state();
+        if let Some(failure) = state.write_failure {
+            return Err(replacement.failure_message(path, &failure.error().to_string()));
+        }
+        let outside_change = state.changed_during_replace.take_if(|(it, _)| it == path);
+        drop(state);
+
+        system::replace_in_file(path, replacement, self.backups_dir().as_deref(), || {
+            if let Some((path, text)) = outside_change {
+                fs::write(path, text).unwrap();
+            }
+        })
+    }
+
+    fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
+        let mut state = self.state();
+        state.watches_opened_total += 1;
+        if let Some(error) = state.watch_refusal.take() {
+            feed.send(WatchEvent::Refused(error));
+        }
+        state.watches.insert(feed.id(), (root, feed));
+    }
+
+    fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
+        let mut state = self.state();
+        state.started_server_count += 1;
+        state.server_starts.push(start.clone());
+        let capabilities = match &state.recording {
+            Some(recording) => {
+                let module = first_language(&start).module();
+
+                Some(json!({"result": recording.servers[&module]["initialize"]}))
+            }
+            None => state.capabilities.clone(),
+        };
+        if let Some(capabilities) = capabilities {
+            feed.send(ServerEvent::from_initialize(&mut capabilities.clone()));
+        }
+        let server = Server {
+            start,
+            started_at: self.now(),
+            documents: BTreeMap::new(),
+            feed: feed.clone(),
+        };
+        state.servers.insert(feed.id(), server);
+    }
+
+    /// Текст после правки диапазоном обязан совпасть с целым текстом, присланным вместе с ней.
+    fn notify_server(&self, server_id: SubscriptionId, notice: DocumentNotice) {
+        let mut state = self.state();
+        let notice_kind = match &notice {
+            DocumentNotice::Open { .. } => "open",
+            DocumentNotice::Change { .. } => "change",
+            DocumentNotice::Close(_) => "close",
+        };
+        let path = notice.path().to_owned();
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        state.notices.push(format!("{notice_kind} {file_name}"));
+        if let DocumentNotice::Change { part, .. } = &notice {
+            state.changes_by_range.push(part.is_some());
+        }
+        let Some(server) = state.servers.get_mut(&server_id) else {
+            return;
+        };
+        match notice {
+            DocumentNotice::Open { text, .. } => {
+                assert!(
+                    server.documents.insert(path, text).is_none(),
+                    "второй didOpen"
+                );
+            }
+            DocumentNotice::Change { text, part } => {
+                let old_snapshot = server.documents.insert(path, text.clone());
+                let old_text = old_snapshot.expect("didChange закрытого").text();
+                if let Some((part, range)) = part.and_then(|it| Some((it.clone(), it.range?))) {
+                    let (start, end) =
+                        (offset(&old_text, range.start), offset(&old_text, range.end));
+                    let edited = [&old_text[..start], &part.text, &old_text[end..]].concat();
+                    assert_eq!(edited, text.text(), "правка диапазоном");
+                }
+            }
+            DocumentNotice::Close(_) => {
+                assert!(
+                    server.documents.remove(&path).is_some(),
+                    "didClose закрытого"
+                );
+            }
+        }
+    }
+
+    fn ask_server(
+        &self,
+        server_id: SubscriptionId,
+        method: &'static str,
+        params: Value,
+        answer: PendingReply<Result<Value, String>>,
+    ) {
+        let visible_bytes = self.visible_bytes(server_id);
+        let mut state = self.state();
+        state.hover_requests += usize::from(method == HoverRequest::METHOD);
+        state.server_requests.push((method.into(), params.clone()));
+        let computed_reply = state
+            .computed_replies
+            .iter()
+            .find(|(reply_method, _)| reply_method == method);
+        let scripted_reply = state
+            .scripted_replies
+            .iter()
+            .find(|(reply_method, _)| reply_method == method);
+        let reply = match scripted_reply {
+            _ if computed_reply.is_some() => {
+                Ok(computed_reply.map(|(_, compute)| compute(&params)).unwrap())
+            }
+            Some((_, reply)) => reply.clone(),
+            None if state.recording.is_some() => match state.recorded_reply(server_id, method) {
+                Some(reply) => Ok(reply),
+                // Ответа в записи нет: сервер молчит.
+                None => return,
+            },
+            None => Ok(state.default_reply(server_id, (method, &params), visible_bytes)),
+        };
+        state.delayed_replies.push(DelayedReply {
+            id: answer.id(),
+            send: Box::new(move || answer.send(reply)),
+        });
+    }
+
+    fn find_or_install_server(
+        &self,
+        entry: &ServerEntry,
+        root: &Path,
+    ) -> Result<Vec<OsString>, String> {
+        let mut state = self.state();
+        state
+            .server_lookups
+            .push((entry.name.clone(), root.to_owned()));
+        if let Some(recording) = &state.recording {
+            let module = entry.modules[0];
+            assert!(
+                recording.servers.contains_key(&module),
+                "сервера в записи нет"
+            );
+
+            return Ok(vec![format!("{RECORDED_SERVER_PREFIX}{module}").into()]);
+        }
+        match &state.server_lookup_error {
+            Some(error) => Err(error.clone()),
+            // У модулей одной записи команда одна.
+            None => Ok(vec![Language::MODULES[entry.modules[0]].into()]),
+        }
+    }
+
+    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
+        let mut state = self.state();
+        state.environment_check_count += 1;
+        if let Some(recording) = &state.recording {
+            let is_installed = |name: &str| recording.programs.iter().any(|it| it == name);
+            let find_program =
+                |name: &str| is_installed(name).then(|| Path::new("/usr/bin").join(name));
+            let file_exists = |path: &Path| path.extension().is_some_and(|it| it == "so");
+            let grammar_path =
+                |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
+
+            return environment::check_environment(
+                claude,
+                servers,
+                find_program,
+                file_exists,
+                file_exists,
+                grammar_path,
+                Path::new("/d"),
+            );
+        }
+        let missing_programs = state.missing_programs.clone();
+        let is_installed = |name: &str| !missing_programs.iter().any(|it| it == name);
+        let find_program = |name: &str| is_installed(name).then(|| Path::new("/bin").join(name));
+        // Файлы каталога данных - установленные серверы.
+        let file_exists = |path: &Path| is_installed(&path.file_stem().unwrap().to_string_lossy());
+        let grammar_path = |name: &str| {
+            is_installed(name).then(|| Path::new("/data/grammars").join(format!("{name}.so")))
+        };
+
+        environment::check_environment(
+            claude,
+            servers,
+            find_program,
+            file_exists,
+            file_exists,
+            grammar_path,
+            Path::new("/data"),
+        )
+    }
+
+    fn install(&self, installable: Installable) -> InstallResult {
+        let mut state = self.state();
+        state.installs.push(installable);
+
+        state.install_result.take().unwrap_or(InstallResult::Done)
+    }
+
+    fn open_url(&self, address: &str) -> Result<(), String> {
+        self.state().opened_urls.push(address.to_owned());
+
+        Ok(())
+    }
+
+    fn picture(&self, path: &Path) -> Result<Picture, String> {
+        assert!(!path.ends_with("упадёт.png"), "чтение картинки упало");
+
+        viewers::picture::open(path)
+    }
+
+    /// Поддельные ffprobe и ffmpeg дают кадр 2 на 1 и сведения о видео, а из файла с текстом
+    /// "битое" кадра не получают.
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
+        let missing_programs = self.state().missing_programs.clone();
+        if let Some(name) = ["ffprobe", "ffmpeg"]
+            .iter()
+            .find(|it| missing_programs.iter().any(|missing| missing == *it))
+        {
+            let error = format!("{name}: не найден");
+            return Err(Phrase::NeedPackage {
+                error: &error,
+                package: "ffmpeg",
+            }
+            .to_string());
+        }
+        if fs::read_to_string(path).map_err(|error| error.to_string())? == "битое" {
+            return Err(t(UiText::FfmpegNoFrame).into());
+        }
+        let frame = Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_0000, 0xffff_ffff],
+            frames: Vec::new(),
+        };
+
+        Ok((frame, "0:01 · h264".into()))
+    }
+
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
+        (archive::list(path, format), archive::target_name(path))
+    }
+
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
+        let target = archive::target(path);
+        let result = archive::extract(path, format, &target);
+        let result = result.map(|skipped| UnpackedArchive { target, skipped });
+
+        (result, archive::target_name(path))
+    }
+
+    fn open_externally(&self, path: &Path) -> Result<(), String> {
+        self.state().externally_opened.push(path.to_owned());
+
+        Ok(())
+    }
+
+    fn git(&self, dir: &Path, arguments: &[&str], timeout: Duration) -> Result<String, String> {
+        let state = &mut self.state();
+        let is_missing = state.missing_programs.iter().any(|name| name == "git");
+
+        state.git.run(is_missing, dir, arguments, timeout)
+    }
+
+    fn checkout(&self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
+        self.state().git.checkout(root, name, is_remote)
+    }
+
+    fn prepare_review(
+        &self,
+        _: Option<&Path>,
+        target: &crate::system::ReviewTarget,
+        report_step: &dyn Fn(usize),
+    ) -> crate::system::PreparedReview {
+        let prepared = self.state().git.prepare(target);
+        report_step(1);
+
+        prepared
+    }
+
+    fn open_window(
+        &self,
+        root: &Path,
+        base: Option<&str>,
+        label: Option<&str>,
+    ) -> Result<(), String> {
+        self.state().git.launch(root, base, label)
+    }
+
+    fn run_checks(&self, mut job: CheckJob) -> CheckResults {
+        let must_panic = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
+        assert!(!job.targets.iter().any(must_panic), "проверка упала");
+        let mut state = self.state();
+        state.check_job_count += 1;
+        // По записи программы не запускаются: вместо каждой проверки идёт команда, которая молчит.
+        if state.recording.is_some() {
+            job.checks
+                .iter_mut()
+                .for_each(|check| check.command = "true".into());
+        }
+        drop(state);
+
+        pepe_lib::diag::checks::inspect_job(job)
+    }
+
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {
+        assert!(!text.contains("упадёт"), "разбор предпросмотра упал");
+        let preview = preview::parse(path, text, &mut images);
+
+        (preview, images)
+    }
+
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        Document::open(path)
+    }
+
+    /// Поддельная страница - квадрат, цвет которого зависит от её номера.
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
+        let _ = document;
+        self.state().rendered_pages.push((page, width));
+
+        Some(Picture {
+            width,
+            height: width,
+            pixels: vec![0x0010_2030 + page as u32; width * width],
+            frames: Vec::new(),
+        })
+    }
+
+    fn connections_report(&self, _: Option<&Path>, gitlab: &str) -> String {
+        assert!(gitlab != "упадёт", "отчёт о подключениях упал");
+
+        format!("git: есть\nGitLab {gitlab}: нет ключа")
+    }
+
+    fn cancel_request(&self, _: SubscriptionId, request: RequestId) {
+        let mut state = self.state();
+        let count_before = state.delayed_replies.len();
+        state.delayed_replies.retain(|reply| reply.id != request);
+        state.cancelled_requests += count_before - state.delayed_replies.len();
+    }
+
+    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
+        let mut state = self.state();
+        state.last_session += 1;
+        let transcript = home.join(format!("{}.md", state.last_session));
+        fs::create_dir_all(home).unwrap();
+        if !transcript.exists() {
+            fs::write(&transcript, title).unwrap();
+        }
+
+        Ok(transcript)
+    }
+
+    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
+        let mut state = self.state();
+        state.started_chats.push(start.clone());
+        let chat = Chat {
+            start,
+            feed,
+            messages: Vec::new(),
+            permission_answers: Vec::new(),
+        };
+        state.chats.insert(chat.feed.id(), chat);
+    }
+
+    fn send_to_chat(&self, chat_id: SubscriptionId, text: &str) {
+        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
+            chat.messages.push(text.to_owned());
+        }
+    }
+
+    fn answer_permission(&self, chat_id: SubscriptionId, id: &str, input: Option<Value>) {
+        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
+            chat.permission_answers
+                .push((id.to_owned(), input.is_some()));
+        }
+    }
+
+    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        system::saved_chats(home)
+    }
+
+    fn stop_subscription(&self, id: SubscriptionId) {
+        let mut state = self.state();
+        assert!(
+            state.servers.remove(&id).is_some()
+                | state.watches.remove(&id).is_some()
+                | state.chats.remove(&id).is_some(),
+            "погашено неоткрытое"
+        );
+    }
+}
+
+impl Drop for FakeSystem {
+    fn drop(&mut self) {
+        for dir in [&self.dir, &self.state_dir, &self.config_dir()] {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}

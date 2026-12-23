@@ -9,7 +9,7 @@ use pepe_lib::editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME};
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
-    exec::{ComponentId, ViewId, work::WorkQueue},
+    exec::{ComponentId, Counts, ViewId, work::WorkQueue},
     texts::view::{Text, Viewport},
 };
 
@@ -129,6 +129,8 @@ fn key_press_touches_one_text_out_of_three_hundred() {
 #[test]
 fn animation_wakes_the_watchers_once_and_moves_by_time() {
     in_both_orders(&[("a.rs", &"строка\n".repeat(200))], |h| {
+        // Без фокуса курсор не мигает: все сроки и кадры - прокрутки и полосы.
+        h.focus_window(false);
         h.open("a.rs", false);
         let (path, area) = (h.path("a.rs"), h.text_area("a.rs"));
         let at = h.at(&area, 0, 0);
@@ -257,5 +259,22 @@ fn key_press_without_problems_leaves_their_marks_alone() {
         h.key("x");
         h.settle();
         assert!(!h.exec.counts.views.contains_key(&marks));
+    });
+}
+
+/// Пробуждение раньше всех сроков никого не зовёт, а в срок - только тех, чей он.
+#[test]
+fn wake_reaches_only_those_whose_time_has_come() {
+    in_both_orders(&[("a.rs", "x")], |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.work();
+        let deadline = h.exec.next_deadline().expect("срок");
+        assert!(deadline > h.exec.now());
+        h.exec.counts = Counts::default();
+        h.exec.wake();
+        assert!(h.exec.counts.deliveries.is_empty(), "{:?}", h.exec.counts);
+        h.advance_and_wake(deadline - h.exec.now());
+        assert!(!h.exec.counts.deliveries.is_empty());
     });
 }

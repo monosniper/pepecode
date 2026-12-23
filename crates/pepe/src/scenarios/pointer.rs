@@ -594,6 +594,8 @@ fn modifiers_change_what_a_press_in_the_text_does() {
 #[test]
 fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
     in_both_orders(&[("a.txt", &long_text())], |h| {
+        // Без фокуса курсор не мигает: все сроки и кадры - прокрутки и полосы.
+        h.focus_window(false);
         h.open("a.txt", false);
         h.advance_and_wake(BAR_VISIBLE_TIME + BAR_FADE);
         let place = text_place(h, "a.txt");
@@ -1237,5 +1239,39 @@ fn right_press_keeps_the_selection() {
         assert!(initial_selection.is_some());
         h.click_at(h.at(&area, 2, 2), Button::Right);
         assert_eq!(selection(h, "a.txt"), initial_selection);
+    });
+}
+
+/// Меню проекта стоит у нажатой точки своей кнопки.
+#[test]
+fn project_menu_stands_at_the_pressed_point() {
+    in_both_orders(FILES, |h| {
+        let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
+        for x in [8.0, 40.0] {
+            let y = TITLE_BUTTON_Y;
+            h.click_at(Point { x, y }, Button::Left);
+            h.settle();
+            let place = place_of(&h.exec, &menu).expect("меню");
+            assert!((place.x - x).abs() < 10.0, "{x}: {place:?}");
+            h.key("Esc");
+        }
+    });
+}
+
+/// Другой компонент запаниковал, узнав о новом месте курсора, раньше, чем текст захватил указатель:
+/// протяжка всё равно выделяет.
+#[test]
+fn panic_of_another_component_does_not_let_the_pressed_button_go() {
+    in_both_orders(FILES, |h| {
+        h.open("a.txt", false);
+        let area = h.text_area("a.txt");
+        let (from, to) = (h.at(&area, 0, 1), h.at(&area, 0, 4));
+        h.panic_at(ComponentId::Hints, ComponentCall::Changed, 0);
+        h.exec.press(from, Button::Left);
+        h.assert_panicked();
+        h.exec.move_pointer(to);
+        h.exec.release(to, Button::Left);
+        let caret = h.see::<Caret>(&h.path("a.txt")).unwrap();
+        assert!(caret.carets[0].has_selection());
     });
 }

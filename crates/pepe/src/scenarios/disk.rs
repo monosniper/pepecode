@@ -307,8 +307,7 @@ fn transcript_of_a_live_chat_is_not_checked() {
             live: true,
         });
         h.change_on_disk("chat.md", "два\n");
-        h.focus_window(false);
-        h.focus_window(true);
+        h.return_to_window();
         h.settle();
         assert_eq!((h.text("chat.md"), h.questions()), ("раз\n".into(), 0));
         h.exec.send(DiskMsg::ChatTranscript { path, live: false });

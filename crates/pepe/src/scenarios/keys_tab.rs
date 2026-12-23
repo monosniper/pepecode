@@ -186,7 +186,6 @@ fn click_spot(h: &mut Harness, wanted: KeySpot, near: Point) {
 fn collision_offers_replace_and_writes_both_lines() {
     in_both_orders(FILES, |h| {
         apply_changed_shortcuts(h);
-        h.focus_window(true);
         open_keys_tab(h);
         h.type_in(KeyAction::CodeSignature.name());
         let (_, add_button) = spot_in_row(h, KeyAction::CodeSignature, |it| {

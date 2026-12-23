@@ -114,6 +114,8 @@ fn edit_in_the_middle_of_the_animation_stops_it_where_it_is_drawn() {
 #[test]
 fn last_frame_of_the_animation_shows_its_end() {
     in_both_orders(&[("a.rs", &numbered_lines())], |h| {
+        // Без фокуса курсор не мигает: все кадры - прокрутки.
+        h.focus_window(false);
         h.open("a.rs", false);
         scroll(h, 3.0);
         h.wait(80);

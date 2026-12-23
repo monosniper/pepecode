@@ -278,17 +278,38 @@ pub use bench::{fresh, transcripts_dir};
 
 #[cfg(feature = "tests")]
 mod bench {
-    use std::{cell::Cell, path::PathBuf};
+    use std::{cell::Cell, fs, path::PathBuf};
+
+    /// Каталог стенограмм потока: удаляется вместе с ним.
+    struct TranscriptsDir(PathBuf);
+
+    impl TranscriptsDir {
+        fn new() -> Self {
+            let thread_id = format!("{:?}", std::thread::current().id());
+            let thread_id: String = thread_id.chars().filter(char::is_ascii_digit).collect();
+            let name = format!("pepe-chats-{}-{thread_id}", std::process::id());
+
+            TranscriptsDir(std::env::temp_dir().join(name))
+        }
+
+        fn remove(&self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Drop for TranscriptsDir {
+        fn drop(&mut self) {
+            self.remove();
+        }
+    }
 
     thread_local! {
         static SESSIONS: Cell<u64> = const { Cell::new(0) };
+        static TRANSCRIPTS_DIR: TranscriptsDir = TranscriptsDir::new();
     }
 
     pub fn transcripts_dir() -> Option<PathBuf> {
-        let thread_id = format!("{:?}", std::thread::current().id());
-        let thread_id: String = thread_id.chars().filter(char::is_ascii_digit).collect();
-
-        Some(std::env::temp_dir().join(format!("pepe-chats-{}-{thread_id}", std::process::id())))
+        Some(TRANSCRIPTS_DIR.with(|dir| dir.0.clone()))
     }
 
     pub fn session() -> Option<String> {
@@ -299,9 +320,7 @@ mod bench {
 
     pub fn fresh() {
         SESSIONS.set(0);
-        if let Some(dir) = transcripts_dir() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        TRANSCRIPTS_DIR.with(TranscriptsDir::remove);
     }
 }
 

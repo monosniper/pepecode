@@ -289,7 +289,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         for name in ["kept.rs", "added.rs", "fresh.rs", "edited.rs"] {
             h.open(name, false);
         }
-        h.focus_window(true);
+        h.return_to_window();
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let theme = &DEFAULT_STYLE.theme;

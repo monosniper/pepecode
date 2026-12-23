@@ -229,8 +229,7 @@ fn changed_picture_is_read_again_by_the_watch_and_on_focus() {
             "по слежке"
         );
         std::fs::write(h.path("a.png"), PNG).unwrap();
-        h.focus_window(false);
-        h.focus_window(true);
+        h.return_to_window();
         h.settle();
         assert_eq!(
             picture_info(h, "a.png").map(|it| it.0),
@@ -388,11 +387,31 @@ fn drawn_frame(h: &Harness, name: &str) -> Option<usize> {
     })
 }
 
+/// У картинки и нечитаемого файла курсора нет: пока ничего не движется, окно спит и с фокусом.
+#[test]
+fn tab_without_a_caret_lets_the_window_sleep() {
+    in_both_orders(FILES, |h| {
+        write_binary_files(h);
+        std::fs::write(h.path("a.bin"), [0, 159, 146, 150]).unwrap();
+        for name in ["a.png", "a.bin"] {
+            h.open(name, false);
+            h.wait(2000);
+            assert_eq!(
+                h.exec.sleep_until_except(Some(ComponentId::Session)),
+                None,
+                "{name}"
+            );
+        }
+    });
+}
+
 /// Кадры анимации сменяются, только пока она видна в активной панели. В другой панели показан
 /// первый кадр, а скрытая вкладка и другая панель сроков не ставят.
 #[test]
 fn animation_runs_only_on_screen() {
     in_both_orders(FILES, |h| {
+        // Без фокуса курсор не мигает: сроки - только картинки.
+        h.focus_window(false);
         write_binary_files(h);
         h.open("a.gif", false);
         assert_eq!(drawn_frame(h, "a.gif"), Some(0));
@@ -1022,8 +1041,7 @@ fn changed_pdf_is_read_again() {
             "по слежке"
         );
         std::fs::write(h.path("a.pdf"), pdf_bytes(7)).unwrap();
-        h.focus_window(false);
-        h.focus_window(true);
+        h.return_to_window();
         h.settle();
         assert_eq!(
             pdf_position(h, "a.pdf").and_then(|it| it.0),

@@ -11,13 +11,13 @@ use pepe_ui::draw::{
     work_counts::{CountedLayout, take_work_counts},
 };
 
-use super::harness::{HEIGHT, Harness, ROW_HEIGHT, WIDTH, in_both_orders, window};
+use super::harness::{Harness, ROW_HEIGHT, in_both_orders};
 use crate::{
     exec::{
         ComponentId, ViewId,
         input::Button,
         place_of,
-        view::{AreaId, AreaKey, EDITOR, Point, WindowView},
+        view::{AreaId, AreaKey, EDITOR, Point},
     },
     texts::view::Viewport,
 };
@@ -164,14 +164,6 @@ fn open_big_file(h: &mut Harness) {
     assert_eq!(rows, VISIBLE_ROWS);
 }
 
-/// Курсор мигает только в окне с фокусом.
-fn focus_window(h: &mut Harness) {
-    h.exec.window(WindowView {
-        focused: true,
-        ..window(WIDTH, HEIGHT)
-    });
-}
-
 /// Тянет левой кнопкой от `from` и сравнивает работу каждого движения с `limits`.
 fn drag(h: &mut Harness, start: Point, limits: &Limits) {
     h.exec.move_pointer(start);
@@ -204,7 +196,6 @@ fn letter_in_a_big_file_lays_out_no_more_than_the_visible_lines() {
 #[test]
 fn caret_and_letter_redraw_only_their_rows() {
     in_both_orders(&[], |h| {
-        focus_window(h);
         open_big_file(h);
         h.click(&h.text_area("big.txt"), 3, 2);
         h.wait(3000);
@@ -229,7 +220,6 @@ fn caret_and_letter_redraw_only_their_rows() {
 #[test]
 fn covered_caret_does_not_ask_for_frames() {
     in_both_orders(&[("a.txt", "слово\n")], |h| {
-        focus_window(h);
         h.open("a.txt", false);
         for shortcut in ["Ctrl+Comma", "Ctrl+Shift+F"] {
             h.key(shortcut);

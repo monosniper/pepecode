@@ -457,7 +457,6 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
         assert_eq!(h.focus(), TREE);
         assert_eq!(h.pixels(), tree_pixels);
         // Вернувшийся курсор виден сразу, сколько бы времени ни прошло: мигание начинается заново.
-        h.focus_window(true);
         assert!(
             h.exec
                 .sleep_until_except(Some(crate::exec::ComponentId::Session))
@@ -1484,8 +1483,7 @@ fn folders_are_read_again_only_when_their_names_could_change() {
         h.settle();
         assert_eq!(h.listed().len(), 2);
         fs::write(h.path("new"), "").unwrap();
-        h.focus_window(false);
-        h.focus_window(true);
+        h.return_to_window();
         h.settle();
         assert!(h.tree().contains(&"new".to_owned()));
     });

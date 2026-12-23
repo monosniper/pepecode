@@ -10,7 +10,7 @@ use super::{
     harness::{HEIGHT, Harness, WIDTH, in_both_orders, window},
     viewers::PNG,
 };
-use crate::exec::view::WindowView;
+use crate::exec::view::{Window, WindowView};
 
 /// Размер окна в точках: при двойном масштабе в нём видно и текст.
 const SIZE: (usize, usize) = (WIDTH as usize, HEIGHT as usize);
@@ -42,7 +42,12 @@ fn assert_look_reaches_the_screen(name: &str, change_look: impl Fn(&mut Harness)
         std::fs::write(dir.join("a.png"), PNG).unwrap();
         let started = || {
             pepe_core::local_revisions(1);
-            let mut h = Harness::with_project(dir.clone(), window(WIDTH, HEIGHT), reversed);
+            // Без фокуса курсор не мигает: сверяется вид, а не фаза мигания.
+            let window = WindowView {
+                focused: false,
+                ..window(WIDTH, HEIGHT)
+            };
+            let mut h = Harness::with_project(dir.clone(), window, reversed);
             h.begin();
 
             h
@@ -120,9 +125,10 @@ fn theme_repaints_the_text_the_preview_and_the_picture() {
 fn scale_repaints_the_text_the_preview_and_the_picture() {
     for name in ["a.txt", "漢字.md", "a.png"] {
         assert_look_reaches_the_screen(name, |h| {
+            let window = *h.see::<Window>(&()).unwrap();
             h.exec.window(WindowView {
                 scale: 1.5,
-                ..window(WIDTH, HEIGHT)
+                ..window
             });
             h.settle();
         });

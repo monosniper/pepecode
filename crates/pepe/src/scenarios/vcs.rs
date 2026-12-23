@@ -166,7 +166,7 @@ fn names_of_tabs_take_the_colour_of_their_state() {
         for name in ["a.txt", "b.txt", "c.txt"] {
             h.open(name, false);
         }
-        h.focus_window(true);
+        h.return_to_window();
         h.advance_and_wake(STATUS_DELAY);
         h.work();
         let theme = &DEFAULT_STYLE.theme;
@@ -212,7 +212,7 @@ fn missing_git_is_asked_about_once_per_project() {
             h.title()
         );
         h.key("Esc");
-        h.focus_window(true);
+        h.return_to_window();
         h.settle();
         assert_eq!(h.title(), None, "второй раз не спрашивают");
         h.check();
@@ -297,7 +297,7 @@ fn a_change_inside_git_asks_the_states_again() {
     both_repo(FILES, |h| {
         std::fs::write(h.path("b.txt"), "правлен\n").unwrap();
         h.open("b.txt", false);
-        h.focus_window(true);
+        h.return_to_window();
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let tab_bar = h.tab_bar(0);
@@ -322,7 +322,7 @@ fn folders_with_changes_inside_are_painted_in_the_tree() {
     let files = &[("src/x.txt", "x\n"), ("a.txt", "a\n")];
     both_repo(files, |h| {
         std::fs::write(h.path("src/x.txt"), "y\n").unwrap();
-        h.focus_window(true);
+        h.return_to_window();
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let theme = &DEFAULT_STYLE.theme;
