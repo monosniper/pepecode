@@ -102,3 +102,17 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Без этой возможности серверы отдают структуру списком: без вложенности и мест имён.
+    #[test]
+    fn outline_is_asked_as_a_tree() {
+        let params = serde_json::to_value(params(Path::new("/p"), None)).unwrap();
+        let field = "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport";
+        assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
+        assert_eq!(params["rootUri"], "file:///p");
+    }
+}
