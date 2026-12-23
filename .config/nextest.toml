@@ -1,0 +1,19 @@
+# Быстрый набор для мутаций (tools/mutants.sh, crates/pepe/mut.sh): без таблицы клавиш, записей и
+# больших переборов паник - остальные тесты ловят почти всё за долю их времени. Прогон кончается на
+# первом упавшем.
+[profile.mutants]
+fail-fast = true
+failure-output = "never"
+status-level = "fail"
+final-status-level = "fail"
+# Мутация, от которой тест зависает, замечена.
+slow-timeout = { period = "60s", terminate-after = 2 }
+default-filter = '''
+not (
+    test(/^scenarios::keys_table::.*_today$/)
+    | test(/^scenarios::replay::replay/)
+    | test(/^scenarios::panics::every_owner_survives_/)
+    | test(/^scenarios::disk::typing_survives_a_panic_/)
+    | test(=scenarios::search::panicked_search_closes_its_line_and_opens_again)
+)
+'''

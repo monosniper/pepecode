@@ -1,7 +1,10 @@
 #!/bin/sh
 # Мутационное тестирование: mut.sh [--check] [--only <часть имени>] <список>...
-# Вносит мутации списка по одной в отдельную копию дерева: на каждой тесты крейта обязаны покраснеть,
-# а если она меняет pepe-lib - тесты pepe-lib или pepe.
+# Здесь - только то, чего cargo-mutants (tools/mutants.sh) не умеет: удалённый вызов, перестановка
+# шагов, чужая очередь, другая постоянная, снятая часть условия.
+# Вносит мутации списка по одной в отдельную копию дерева: на каждой тесты обязаны покраснеть. Идут
+# тесты крейта, который она меняет, а потом pepe: быстрый набор (профиль mutants в
+# .config/nextest.toml) до первой ошибки. Нужен cargo-nextest.
 # Печатает итог каждой мутации и в конце незамеченные. Код выхода: 0 - замечены все, 1 - есть
 # незамеченная, 2 - ошибка прогона: тесты красны и без мутаций, мутация не наложилась или не
 # собралась.
@@ -21,6 +24,7 @@
 #   MUT_CARGO    - команда вместо cargo
 #   MUT_WRAP     - команда, через которую запускаются сборка и тесты каждой мутации
 #   MUT_TESTS    - фильтры тестов через пробел; незамеченные с ними мутации надо прогнать без них
+#   MUT_PROFILE  - профиль nextest вместо mutants; незамеченную стоит прогнать с полным: default
 #   MUT_TIMEOUT  - предел прогона тестов с мутацией в секундах; по умолчанию втрое дольше прогона
 #                  без мутаций, у которого предела нет
 exec python3 - "$(dirname "$(readlink -f "$0")")" "$@" <<'PY'
@@ -42,7 +46,7 @@ test_filters = os.environ.get('MUT_TESTS', '').split()
 timeouts, test_seconds = {}, {}
 wrapper = shlex.split(os.environ.get('MUT_WRAP', ''))
 environment = dict(os.environ, PEPE_DIR=copy_directory,
-                   RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
+                   NEXTEST_PROFILE=os.environ.get('MUT_PROFILE', 'mutants'))
 copied_crate = os.path.join(copy_directory, os.path.relpath(crate_directory, repository))
 source_directory = os.path.join(crate_directory if check_only else copied_crate, 'src')
 
@@ -93,6 +97,10 @@ def write_texts(texts):
         open(path, 'w', encoding='utf-8').write(text)
 
 
+# Код выхода nextest: есть упавшие тесты.
+TESTS_FAILED = 100
+
+
 def run_tests(packages):
     """Собирает копию и прогоняет тесты крейтов по очереди: ('ok' | 'red' | 'build', подробности).
 
@@ -105,25 +113,32 @@ def run_tests(packages):
 
 
 def run_package_tests(package):
-    build = subprocess.run(wrapper + [cargo_command, 'test', '-p', package, '--lib', '--no-run'],
-                           cwd=copy_directory, env=environment, capture_output=True, text=True)
-    binary = re.search(r'Executable .*\((.*)\)', build.stderr)
-    if build.returncode or not binary:
+    nextest = [cargo_command, 'nextest', 'run', '-p', package, '--lib', '--no-tests=pass']
+    build = subprocess.run(wrapper + nextest + ['--no-run'], cwd=copy_directory, env=environment,
+                           capture_output=True, text=True)
+    if build.returncode:
         return 'build', '; '.join(re.findall(r'^error.*', build.stderr, re.M)[:3]) or build.stderr[-300:]
     timeout = timeouts.get(package, 0)
     start = time.monotonic()
-    run = subprocess.run(wrapper + ['timeout', '-k', '10', str(timeout), 'nice', '-n', '19',
-                                 os.path.join(copy_directory, binary[1]), *test_filters], cwd=copy_directory,
+    run = subprocess.run(wrapper + ['timeout', '-k', '10', str(timeout), 'nice', '-n', '19', *nextest,
+                                    *test_filters], cwd=copy_directory,
                          env=environment, capture_output=True, text=True)
     test_seconds[package] = time.monotonic() - start
     if run.returncode in (124, 137):
         return 'red', 'зависание'
-    failed_tests = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)
     if run.returncode == 0:
         return 'ok', ''
-    if failed_tests:
-        return 'red', f'{len(failed_tests)}: ' + ', '.join(failed_tests[:3])
-    return 'red', f'выход {run.returncode}'
+    failed_tests = re.findall(r'^ *(?:FAIL|TIMEOUT|SIG\w+|ABORT).*\] +(?:\(.*?\) +)?\S+ (\S+)$', run.stderr, re.M)
+    if run.returncode == TESTS_FAILED:
+        return 'red', ', '.join(dict.fromkeys(failed_tests)) or 'тест упал'
+    return 'build', f'выход {run.returncode}: {run.stderr[-300:]}'
+
+
+def packages_of(edits):
+    """Крейты, чьи тесты проверяют мутацию: свой, а потом pepe."""
+    crates = {'../../lib/': 'pepe-lib', '../../core/': 'pepe-core', '../../ui/': 'pepe-ui'}
+    own = {name for file, _ in edits for prefix, name in crates.items() if file.startswith(prefix)}
+    return sorted(own) + ['pepe']
 
 
 if not check_only:
@@ -132,7 +147,7 @@ if not check_only:
     # мутацией.
     subprocess.run(['rsync', '-a', '--no-times', '--checksum', '--delete', '--exclude', '/target', '--exclude', '/.git',
                     repository + '/', copy_directory + '/'], check=True)
-    outcome, details = run_tests(['pepe-lib', 'pepe'])
+    outcome, details = run_tests(['pepe-core', 'pepe-ui', 'pepe-lib', 'pepe'])
     if outcome != 'ok':
         sys.exit(print('без мутаций:', outcome, details) or 2)
     timeouts = {package: int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * seconds))
@@ -153,8 +168,7 @@ for path in arguments:
             continue
         try:
             write_texts(mutated_texts)
-            is_in_lib = any(file.startswith('../../lib/') for file, _ in mutation['edits'])
-            outcome, details = run_tests(['pepe-lib', 'pepe'] if is_in_lib else ['pepe'])
+            outcome, details = run_tests(packages_of(mutation['edits']))
         finally:
             write_texts(original_texts)
         if outcome == 'build':

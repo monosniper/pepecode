@@ -1,0 +1,16 @@
+# Мутанты проверяют тесты всего дерева: крейты ниже pepe проверяют и его сценарии.
+test_tool = "nextest"
+test_workspace = true
+# Тесты и то, что есть только в тестовой сборке и в замерах.
+exclude_globs = [
+    "crates/pepe/src/scenarios/**",
+    "crates/pepe/src/measure/**",
+    "crates/pepe/src/exec/screen.rs",
+    "crates/pepe/src/exec/panic_injection.rs",
+    "crates/pepe/src/system/headless.rs",
+    "crates/ui/src/measure.rs",
+    "crates/ui/src/draw/draw_log.rs",
+    "crates/ui/src/draw/work_counts.rs",
+    "tools/**",
+]
+timeout_multiplier = 3.0

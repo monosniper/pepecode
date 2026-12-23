@@ -1,0 +1,39 @@
+name: Мутанты ветки
+
+# Мутанты cargo-mutants в изменённых строках. Пропущенный мутант - вопрос к автору, а не красная
+# сборка.
+on:
+  push:
+    branches-ignore: [main]
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --allow-downgrades
+          fonts-noto-color-emoji=2.047-0ubuntu0.24.04.1 fonts-noto-cjk=1:20230817+repack1-3
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-mutants
+      - name: Пропущенные мутанты
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          tools/mutants.sh --in-place | tee mutants.txt
+      - run: |
+          { echo '```'; sed -n '/^пропущен/,$p' mutants.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        if: always()

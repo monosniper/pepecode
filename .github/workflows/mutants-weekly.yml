@@ -1,0 +1,63 @@
+name: Мутанты всего кода
+
+# Полный проход cargo-mutants раз в неделю, частями: одна машина его за срок задания не успевает.
+# Итог каждой части и общий список пропущенных - в артефактах.
+on:
+  schedule:
+    - cron: "17 1 * * 6"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  SHARDS: 60
+
+jobs:
+  part:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        tens: [0, 1, 2, 3, 4, 5]
+        ones: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mutants
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --allow-downgrades
+          fonts-noto-color-emoji=2.047-0ubuntu0.24.04.1 fonts-noto-cjk=1:20230817+repack1-3
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-mutants
+      # Пропущенный мутант (код 2) и остановленный по сроку (3) - итог, а не ошибка.
+      - run: |
+          cargo mutants --in-place --shard "$((${{ matrix.tens }} * 10 + ${{ matrix.ones }}))/$SHARDS" \
+            --output target/mutants || [ $? -eq 2 ] || [ $? -eq 3 ]
+        env:
+          NEXTEST_PROFILE: mutants
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.tens }}${{ matrix.ones }}
+          path: |
+            target/mutants/mutants.out/*.txt
+            target/mutants/mutants.out/outcomes.json
+
+  report:
+    needs: part
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - run: |
+          cat parts/*/missed.txt | sort > missed.txt
+          echo "пропущено $(wc -l < missed.txt), поймано $(cat parts/*/caught.txt | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: missed
+          path: missed.txt
