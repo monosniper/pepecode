@@ -617,9 +617,9 @@ mod tests {
         let base = AttrsList::new(&Attrs::new().family(Family::Name("JetBrains Mono")));
         let emoji_ranges = |fonts: &FontSystem| -> Vec<(usize, usize)> {
             let attrs = with_emoji_font(fonts, text, &base);
-            let spans = attrs.spans_iter().filter(|(_, attrs)| {
-                attrs.as_attrs().family == Family::Name("Noto Color Emoji")
-            });
+            let spans = attrs
+                .spans_iter()
+                .filter(|(_, attrs)| attrs.as_attrs().family == Family::Name("Noto Color Emoji"));
 
             spans.map(|(range, _)| (range.start, range.end)).collect()
         };

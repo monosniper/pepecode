@@ -282,6 +282,7 @@ impl Field {
         } else {
             self.anchor = None;
         }
+        self.composition = None;
         self.caret = boundary(&self.text, index, false);
     }
 
@@ -342,6 +343,7 @@ impl Field {
         if !Self::handles(action, text, mods) {
             return KeyOutcome::NotHandled;
         }
+        self.composition = None;
         let movement = match action {
             Some(KeyAction::CaretLeft | KeyAction::CaretLeftSelect) => Some(CaretMove::Left),
             Some(KeyAction::CaretRight | KeyAction::CaretRightSelect) => Some(CaretMove::Right),
@@ -487,6 +489,74 @@ mod tests {
         field.place(3, true);
         field.move_caret(CaretMove::Right, false);
         assert_eq!((field.caret, field.selection()), (3, None));
+    }
+
+    #[test]
+    fn steps_and_erasing_go_over_whole_signs() {
+        let mut field = Field::new("a👍\u{1f3fd}e\u{301}🇺🇿".into());
+        let mut carets = Vec::new();
+        for _ in 0..5 {
+            carets.push(field.caret);
+            field.move_caret(CaretMove::Left, false);
+        }
+        assert_eq!(carets, [7, 5, 3, 1, 0]);
+        field.place(2, false);
+        assert_eq!(field.caret, 1, "внутрь знака курсор не встаёт");
+        key(&mut field, "Delete");
+        assert_eq!(field.text, "ae\u{301}🇺🇿");
+        key(&mut field, "End");
+        key(&mut field, "Backspace");
+        key(&mut field, "Backspace");
+        assert_eq!((field.text.as_str(), field.caret), ("a", 1));
+    }
+
+    #[test]
+    fn arrows_follow_the_direction_of_the_text() {
+        let mut field = Field::new("שלום abc".into());
+        field.place(0, false);
+        key(&mut field, "Left");
+        assert_eq!(field.caret, 1);
+        key(&mut field, "Ctrl+Left");
+        assert_eq!(field.caret, 4);
+        key(&mut field, "Shift+Right");
+        assert_eq!(field.selection(), Some((3, 4)));
+        key(&mut field, "Ctrl+Right");
+        assert_eq!(field.caret, 0);
+        let mut field = Field::new("abc שלום".into());
+        key(&mut field, "Left");
+        assert_eq!(field.caret, 7, "строка слева направо");
+    }
+
+    #[test]
+    fn preedit_is_shown_in_place_of_the_selection_until_confirmed() {
+        let preedit = |text: &str, caret| Preedit {
+            text: text.into(),
+            caret,
+        };
+        let mut field = Field::new("раз два".into());
+        field.select_word(5);
+        field.compose(&preedit("你好", Some(1)));
+        let input = field.input();
+        assert_eq!((input.text, input.caret), ("раз 你好", Some(5)));
+        assert_eq!((input.preedit, input.selection), (Some((4, 6)), None));
+        assert_eq!(field.text, "раз два");
+        field.compose(&preedit("你", None));
+        assert_eq!((field.input().text, field.input().caret), ("раз 你", None));
+        field.compose(&Preedit::default());
+        assert_eq!(field.input().text, "раз два");
+        assert_eq!(field.input().selection, Some((4, 7)));
+        // Правка и движение курсора неподтверждённое убирают.
+        field.compose(&preedit("你", Some(1)));
+        field.insert("你");
+        assert_eq!(
+            (field.input().text, field.input().preedit),
+            ("раз 你", None)
+        );
+        field.compose(&preedit("好", Some(1)));
+        key(&mut field, "Home");
+        assert_eq!(field.input().text, "раз 你");
+        field.undo_or_redo(true);
+        assert_eq!(field.text, "раз два");
     }
 
     #[test]

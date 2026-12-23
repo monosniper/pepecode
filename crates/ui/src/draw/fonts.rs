@@ -16,6 +16,7 @@ use cosmic_text::FontSystem;
 use pepe_core::{
     TAB_WIDTH,
     bidi::{Direction, direction, has_right_to_left},
+    cells,
 };
 
 use super::{Face, FontDatabase, Scale};
@@ -169,6 +170,13 @@ impl Line {
             None => order.direction == Direction::RightToLeft,
         }
     }
+}
+
+/// Байты, с которых начинаются графемы текста: резать его можно только там.
+fn grapheme_starts(text: &str) -> Vec<usize> {
+    let graphemes = cells::graphemes(text, 0, TAB_WIDTH);
+
+    graphemes.map(|grapheme| grapheme.byte).collect()
 }
 
 /// Первый символ графемы, в которой стоит символ `column`. У всех символов графемы левый край один
@@ -373,10 +381,10 @@ impl Fonts {
         if full_line.width() <= max_width {
             return full_line;
         }
-        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        let starts = grapheme_starts(text);
         let shortened =
-            |count: usize| self.lay(face, &format!("{}…", &text[..char_starts[count]]), scale);
-        let (mut fitting_count, mut excess_count) = (0, char_starts.len());
+            |count: usize| self.lay(face, &format!("{}…", &text[..starts[count]]), scale);
+        let (mut fitting_count, mut excess_count) = (0, starts.len());
         while excess_count - fitting_count > 1 {
             let middle = (fitting_count + excess_count) / 2;
             match shortened(middle).width() <= max_width {
@@ -395,12 +403,12 @@ impl Fonts {
         if full_line.width() <= max_width {
             return full_line;
         }
-        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        let starts = grapheme_starts(text);
         let line_from = |from: usize| {
-            let rest = char_starts.get(from).map_or("", |&byte| &text[byte..]);
+            let rest = starts.get(from).map_or("", |&byte| &text[byte..]);
             self.lay(face, &format!("…{rest}"), scale)
         };
-        let (mut excess_start, mut fitting_start) = (0, char_starts.len());
+        let (mut excess_start, mut fitting_start) = (0, starts.len());
         while fitting_start - excess_start > 1 {
             let middle = (fitting_start + excess_start) / 2;
             match line_from(middle).width() <= max_width {
@@ -622,5 +630,18 @@ mod tests {
         assert!(cut.text().starts_with('…') && cut.text().ends_with("путь.rs"));
         assert!(cut.width() <= full.width() / 2.0);
         assert_eq!(fit_start(0.0).text(), "…");
+        // Знак из нескольких символов не режется.
+        for width in 0..60 {
+            let cut = fonts.fit(
+                Face::Body,
+                "👍\u{1f3fd}👍\u{1f3fd}",
+                width as f32,
+                Scale::DEFAULT,
+            );
+            assert_eq!(
+                cut.text().matches('👍').count(),
+                cut.text().matches('\u{1f3fd}').count()
+            );
+        }
     }
 }

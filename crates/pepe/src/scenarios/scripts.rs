@@ -481,3 +481,75 @@ fn place_of_the_caret_is_inside_the_area_that_takes_the_text() {
         assert!(is_inside(h, &INPUT_LINE));
     });
 }
+
+#[test]
+fn wrapped_right_to_left_line_is_reversed_row_by_row() {
+    let line = "שלום עולם ".repeat(30);
+    in_both_orders(&[("a.txt", &line)], |h| {
+        h.configure(|settings| settings.wrap = true);
+        h.open("a.txt", false);
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        assert!(viewport.rows.len() > 2);
+        for row in &viewport.rows {
+            let edges: Vec<f32> = (row.from..row.to).map(|it| row.char_edge(it)).collect();
+            assert!(edges.is_sorted_by(|a, b| a > b), "{edges:?}");
+            assert_eq!(edges[0], row.first_char_x + row.laid.width());
+        }
+        // Вниз курсор идёт по рядам, а в ряду стрелка влево ведёт влево.
+        let second_row = viewport.rows[1].from;
+        h.key("Down");
+        assert_eq!(caret_column(h, "a.txt"), second_row);
+        h.key("Left");
+        assert_eq!(caret_column(h, "a.txt"), second_row + 1);
+    });
+}
+
+#[test]
+fn view_follows_the_caret_of_a_long_right_to_left_line() {
+    let line = "שלום ".repeat(80);
+    in_both_orders(&[("a.txt", &line)], |h| {
+        h.open("a.txt", false);
+        let left = |h: &Harness| h.see::<Viewport>(&h.path("a.txt")).unwrap().left;
+        h.key("End");
+        assert_eq!(left(h), 0.0, "конец строки - слева");
+        h.key("Home");
+        h.settle();
+        h.wait(1000);
+        let shown_from = left(h);
+        assert!(shown_from > 100.0, "{shown_from}");
+        let caret = h.exec.text_caret().unwrap();
+        let place = crate::exec::place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+        assert!((place.x..place.x + place.width).contains(&caret.x));
+    });
+}
+
+/// Порядок показа считается по всей строке, поэтому у слишком длинной его нет.
+#[test]
+fn endless_line_is_shown_in_the_order_of_its_letters() {
+    let length = pepe_core::bidi::MAX_LEN;
+    let (longest, endless) = ("א".repeat(length), "א".repeat(length + 1));
+    in_both_orders(&[("a.txt", &longest), ("b.txt", &endless)], |h| {
+        h.open("a.txt", false);
+        assert!(row(h, "a.txt", 0).laid.is_reordered());
+        h.open("b.txt", false);
+        let row = row(h, "b.txt", 0);
+        assert!(!row.laid.is_reordered() && row.to < length);
+        h.key("Right");
+        assert_eq!(caret_column(h, "b.txt"), 1);
+    });
+}
+
+#[test]
+fn found_words_are_marked_where_their_letters_are() {
+    in_both_orders(&[("a.txt", "ab שלום cd\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+F");
+        h.type_in("b ש");
+        h.settle();
+        assert_eq!(carets_text(h, "a.txt"), "0:4-0:1");
+        // "b " стоит слева, а первая буква слова - у его правого края.
+        assert_eq!(selection(h, "a.txt"), [(1, 2, 0), (6, 1, 0)]);
+        let found = h.see::<Style>(&()).unwrap().theme.found;
+        assert_eq!(fills(h, "a.txt", found), [(1, 2, 0), (6, 1, 0)]);
+    });
+}
