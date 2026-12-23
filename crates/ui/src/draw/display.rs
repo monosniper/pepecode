@@ -258,3 +258,29 @@ impl DrawList {
         texts
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_caret_is_told_in_window_pixels() {
+        let part = |left, top| PixelRect {
+            left,
+            top,
+            width: 50,
+            height: 20,
+        };
+        let mut list = DrawList::default();
+        assert_eq!(list.text_caret(), None);
+        list.part(part(100, 200), |out| out.fill((0.0, 5.0), 0, 5, 0));
+        list.part(part(10, 30), |out| {
+            out.part(part(3, 4), |_| {});
+            out.part(part(5, 7), |out| {
+                out.mark_text_caret((2.5, 4.5), -1, 18);
+                out.fill((2.5, 4.5), -1, 18, 0);
+            });
+        });
+        assert_eq!(list.text_caret(), Some((17.5, 36, 2.0, 18)));
+    }
+}
