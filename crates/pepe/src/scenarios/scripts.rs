@@ -687,3 +687,36 @@ fn selected_line_break_of_a_right_to_left_line_is_shown() {
         assert_eq!(selection(h, "a.txt"), [(0, 3, 0), (3, 1, 0)]);
     });
 }
+
+/// Набор в конце длинной строки - сдвинутой вбок и перенесённой: он стоит у курсора.
+#[test]
+fn composed_text_stands_at_the_caret_of_a_long_line() {
+    in_both_orders(&[("a.txt", &"z".repeat(180))], |h| {
+        h.open("a.txt", false);
+        h.key("End");
+        for _ in ["без переноса", "с переносом"] {
+            let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+            let cell = f64::from(viewport.grid.cell);
+            assert!(viewport.rows.last().unwrap().from > 0);
+            for column in [180, 170] {
+                let caret = h.exec.text_caret().unwrap();
+                h.compose("ni", 1);
+                let area = h.text_area("a.txt");
+                let rows = h.rows(&area);
+                let (preedit, _) = rows.iter().find(|(_, text)| text == "ni").unwrap();
+                assert!(
+                    (preedit.x - caret.x).abs() < 1.0,
+                    "{column}: {preedit:?} {caret:?}"
+                );
+                let composing = h.exec.text_caret().unwrap();
+                assert_eq!((composing.y, preedit.y), (caret.y, caret.y));
+                assert!((composing.x - caret.x - cell).abs() < 1.0);
+                h.compose("", 0);
+                assert_eq!(h.exec.text_caret().unwrap(), caret);
+                (0..10).for_each(|_| h.key("Left"));
+            }
+            h.key("End");
+            h.key("Alt+Z");
+        }
+    });
+}

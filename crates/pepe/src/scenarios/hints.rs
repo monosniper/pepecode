@@ -465,6 +465,14 @@ fn inlay_opens_its_place_in_wrapped_and_shifted_lines() {
                 (row.char_edge(191) - row.char_edge(190)).round(),
                 viewport.grid.cell.round()
             );
+            let area = h.text_area("a.rs");
+            let place = crate::exec::place_of(&h.exec, &area).unwrap();
+            let rows = h.rows(&area);
+            let (label, _) = rows.iter().find(|(_, text)| text == "17 байт").unwrap();
+            let end = viewport.find((0, 190)).unwrap().x;
+            let start = end - f64::from(viewport.grid.cell) * inlay_cells as f64;
+            let label_left = label.x - place.x;
+            assert!(start <= label_left && label_left + label.width <= end);
             h.key("Alt+Z");
         }
     });
@@ -528,6 +536,38 @@ fn composed_text_stands_after_the_inlay() {
         assert!(preedit.0 >= inlay.1);
         let caret = h.exec.text_caret().unwrap();
         assert!((caret.x - preedit.1).abs() < 1.0, "{caret:?} {preedit:?}");
+    });
+}
+
+/// Справа налево порядок тот же: подсказка, набираемое, буква - но читается он справа.
+#[test]
+fn composed_text_follows_the_inlay_of_a_right_to_left_line() {
+    in_both_orders(&[("a.rs", "אבג\n"), ("b.rs", "b\n")], |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        let place = |h: &Harness, shown: &str| {
+            let rows = h.rows(&h.text_area("a.rs"));
+            let (rect, _) = rows
+                .into_iter()
+                .find(|(_, text)| text.contains(shown))
+                .unwrap();
+
+            (rect.x, rect.x + rect.width)
+        };
+        let old_inlay = place(h, "байт");
+        h.compose("ni", 2);
+        let (inlay, preedit) = (place(h, "байт"), place(h, "ni"));
+        let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
+        let area = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
+        let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+        let first_letter = area.x + viewport.find((0, 0)).unwrap().x;
+        assert!(
+            (preedit.0 - first_letter).abs() < 1.0,
+            "{preedit:?} {first_letter}"
+        );
+        assert!(preedit.1 <= inlay.0);
+        assert!((inlay.0 - old_inlay.0 - 2.0 * cell).abs() < 1.0);
     });
 }
 
