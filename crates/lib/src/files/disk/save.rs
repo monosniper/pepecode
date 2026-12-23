@@ -28,6 +28,15 @@ pub fn stamp(path: &Path) -> Option<FileStamp> {
     Some((metadata.modified().ok(), metadata.len()))
 }
 
+/// Каталог `directory`, который заперт, пока открыт. Если его нет, он создаётся.
+fn locked_directory(directory: &Path) -> io::Result<File> {
+    fs::create_dir_all(directory)?;
+    let directory = File::open(directory)?;
+    directory.lock()?;
+
+    Ok(directory)
+}
+
 /// Записывает значения `values` в файл настроек `path` (`None` удаляет строки ключа) и возвращает
 /// новый текст файла.
 pub fn write_settings(
@@ -37,10 +46,11 @@ pub fn write_settings(
 ) -> Result<String, String> {
     // Между чтением и записью файл не меняет другое окно.
     let _lock = path.parent().and_then(|directory| {
-        fs::create_dir_all(directory).ok()?;
-        let directory = File::open(directory).ok()?;
-
-        directory.lock().is_ok().then_some(directory)
+        locked_directory(directory)
+            .inspect_err(|error| {
+                crate::log!("{}: запись без блокировки: {error}", directory.display())
+            })
+            .ok()
     });
     let file_bytes =
         crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE);

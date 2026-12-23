@@ -39,7 +39,7 @@ pub fn load(name: &str) -> GrammarLoad {
 
 /// Файл грамматики `name`, если `load` её найдёт.
 pub fn available(name: &str) -> Option<PathBuf> {
-    let path = (crate::platform::data().unwrap_or_default())
+    let path = crate::platform::data()?
         .join("grammars")
         .join(format!("{name}.so"));
     #[cfg(not(feature = "tests"))]

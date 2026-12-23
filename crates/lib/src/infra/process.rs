@@ -155,6 +155,8 @@ fn launch(
             let end = loop {
                 match pipe.read(&mut chunk) {
                     Ok(0) => break ProcessEnd::Closed,
+                    // Буфер уже забрали: канал читается до конца, чтобы не остановить потомка.
+                    Ok(_) if Arc::strong_count(&thread_buffer) == 1 => {}
                     Ok(size) => {
                         let mut bytes = lock(&thread_buffer);
                         if bytes.len() + size > max_output {
