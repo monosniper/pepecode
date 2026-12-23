@@ -248,7 +248,7 @@ impl KeyLookup<'_> {
             }
             Context::Question if ctrl => KeyMeaning::NotForContext,
             // Подсказка параметров берёт стрелки с любыми модификаторами, кроме сочетаний, которые
-            // добавляют курсоры и переносят строки.
+            // добавляют курсоры, переносят строки и ходят по панелям.
             Context::Signature => {
                 let signature_action = context_action().filter(|_| {
                     let caret = self.find(&self.context_chain(Context::Editor));
@@ -259,6 +259,10 @@ impl KeyLookup<'_> {
                                 | KeyAction::CaretAddBelow
                                 | KeyAction::EditMoveLineUp
                                 | KeyAction::EditMoveLineDown
+                                | KeyAction::PaneUp
+                                | KeyAction::PaneDown
+                                | KeyAction::TabsToUpperPane
+                                | KeyAction::TabsToLowerPane
                         )
                     )
                 });

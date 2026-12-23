@@ -175,7 +175,6 @@ Ctrl+Alt+Left | запись настроек:; работа: SavingSettings
 Shift+Left | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Left | запись настроек:; работа: SavingSettings
 Alt+Shift+Left | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Shift+Left | запись настроек:; работа: SavingSettings
 Super+Left | запись настроек:; работа: SavingSettings
 Ctrl+Super+Left | запись настроек:; работа: SavingSettings
 Alt+Super+Left | запись настроек:; работа: SavingSettings
@@ -183,7 +182,6 @@ Ctrl+Alt+Super+Left | запись настроек:; работа: SavingSettin
 Shift+Super+Left | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Super+Left | запись настроек:; работа: SavingSettings
 Alt+Shift+Super+Left | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Shift+Super+Left | запись настроек:; работа: SavingSettings
 Right | запись настроек:; работа: SavingSettings
 Ctrl+Right | запись настроек:; работа: SavingSettings
 Alt+Right | запись настроек:; работа: SavingSettings
@@ -191,7 +189,6 @@ Ctrl+Alt+Right | запись настроек:; работа: SavingSettings
 Shift+Right | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Right | запись настроек:; работа: SavingSettings
 Alt+Shift+Right | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Shift+Right | запись настроек:; работа: SavingSettings
 Super+Right | запись настроек:; работа: SavingSettings
 Ctrl+Super+Right | запись настроек:; работа: SavingSettings
 Alt+Super+Right | запись настроек:; работа: SavingSettings
@@ -199,7 +196,6 @@ Ctrl+Alt+Super+Right | запись настроек:; работа: SavingSetti
 Shift+Super+Right | запись настроек:; работа: SavingSettings
 Ctrl+Shift+Super+Right | запись настроек:; работа: SavingSettings
 Alt+Shift+Super+Right | запись настроек:; работа: SavingSettings
-Ctrl+Alt+Shift+Super+Right | запись настроек:; работа: SavingSettings
 Down | настройки: Some((0, 3))
 Ctrl+Down | настройки: Some((0, 3))
 Alt+Down | настройки: Some((0, 3))
@@ -207,7 +203,6 @@ Ctrl+Alt+Down | настройки: Some((0, 3))
 Shift+Down | настройки: Some((0, 3))
 Ctrl+Shift+Down | настройки: Some((0, 3))
 Alt+Shift+Down | настройки: Some((0, 3))
-Ctrl+Alt+Shift+Down | настройки: Some((0, 3))
 Super+Down | настройки: Some((0, 3))
 Ctrl+Super+Down | настройки: Some((0, 3))
 Alt+Super+Down | настройки: Some((0, 3))
@@ -215,7 +210,6 @@ Ctrl+Alt+Super+Down | настройки: Some((0, 3))
 Shift+Super+Down | настройки: Some((0, 3))
 Ctrl+Shift+Super+Down | настройки: Some((0, 3))
 Alt+Shift+Super+Down | настройки: Some((0, 3))
-Ctrl+Alt+Shift+Super+Down | настройки: Some((0, 3))
 Space | запись настроек:; работа: SavingSettings
 Ctrl+Space | запись настроек:; работа: SavingSettings
 Alt+Space | запись настроек:; работа: SavingSettings
@@ -248,3 +242,11 @@ Ctrl+Super+Slash | статус: правка не сделана: открыт�
 Ctrl+Alt+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Shift+Super+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
+Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Shift+Super+Backslash | статус: разрезать нечего: в панели одна вкладка
