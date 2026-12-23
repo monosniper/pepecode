@@ -466,11 +466,11 @@ fn narrow_strip_is_scrolled_by_the_wheel_and_the_arrows() {
         assert!(drawn_tabs(h, 0).contains(&NAMES[0].to_owned()));
         h.click_at(point, Button::Left);
         assert!(!drawn_tabs(h, 0).contains(&NAMES[0].to_owned()));
-        // Вкладки под стрелками не лежат.
+        // Вкладки под стрелками не лежат: слева от имени у вкладки 34 точки, справа - 28.
         let tab_bar = area_place(h, &h.tab_bar(0));
         for (rect, name) in h.rows(&h.tab_bar(0)) {
-            assert!(rect.x > tab_bar.x + 20.0, "{name}");
-            assert!(rect.x + rect.width < tab_bar.x + tab_bar.width - 20.0);
+            assert!(rect.x - 34.0 >= tab_bar.x + 20.0, "{name}");
+            assert!(rect.x + rect.width + 28.0 <= tab_bar.x + tab_bar.width - 20.0);
         }
     });
 }
@@ -507,6 +507,11 @@ fn active_tab_of_a_narrow_strip_stays_visible() {
         for _ in 0..12 {
             h.key("Ctrl+Tab");
             assert_shown(h, "переход");
+        }
+        // Дальше показана вкладка в середине: её ряд меняют и ширина панели, и закрытие соседних.
+        let middle_tab = h.path(NAMES[8]);
+        while h.see::<Tabs>(&()).unwrap().panes[0].shown.as_ref() != Some(&middle_tab) {
+            h.key("Ctrl+Tab");
         }
         let far = Point { x: 0.0, y: 200.0 };
         drag_divider(h, 0, far);
