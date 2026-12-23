@@ -406,3 +406,35 @@
                      |sent_revision, max_changes| {
 -                        merge_changes(&journal?.changes_since(sent_revision)?, max_changes)
 +                        merge_changes(&journal?.changes_since(sent_revision)?, max_changes.min(0))
+
+# servers.9.73 замечания к прежней версии приходят без ревизии
+@ system/server_messages.rs
+-                let ControlFlow::Continue(revision) = document_revision(&path, version) else {
+-                    return None;
+-                };
++                let revision = document_revision(&path, version).continue_value().flatten();
+
+# servers.9.74 сервер без права запуска запускается
+@ system/server_processes.rs
+-    match platform::is_executable(&program) {
++    match program.is_file() {
+
+# servers.9.75 относительный путь сервера - не от проекта
+@ system/server_processes.rs
+-    let program = start.root.join(&start.command[0]);
++    let program = PathBuf::from(&start.command[0]);
+
+# servers.9.76 в каталоге сервера находится неисполняемое
+@ ../../lib/src/lsp/registry/mod.rs
+-                    .or(Some(path).filter(|path| is_executable(path)))
++                    .or(Some(path).filter(|path| file_exists(path)))
+
+# servers.9.77 сервер берётся по относительному пути
+@ ../../lib/src/lsp/registry/mod.rs
+-                    .filter(|path| path.is_absolute() && is_executable(path))
++                    .filter(|path| is_executable(path))
+
+# servers.9.78 сборка из настроек подходит только известной системе
+@ ../../lib/src/lsp/registry/install.rs
+-        .find(|build| build.system == ANY_SYSTEM || Some(build.system.as_str()) == system)
++        .find(|build| Some(build.system.as_str()) == system)

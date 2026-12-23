@@ -306,13 +306,13 @@ impl System for RealSystem {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
         let find_program = |name: &str| process::tool(name, &home);
-        let is_file = |path: &Path| path.is_file();
 
         environment::check_environment(
             claude,
             servers,
             find_program,
-            is_file,
+            platform::is_executable,
+            Path::is_file,
             grammars::available,
             &data,
         )

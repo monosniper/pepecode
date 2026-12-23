@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Install, ServerEntry, VersionedPackage};
+use super::{ANY_SYSTEM, Build, Install, ServerEntry, VersionedPackage};
 use crate::infra::process::{call, quoted};
 use crate::infra::util::unfinished_dir;
 use crate::lsp::Program;
@@ -42,7 +42,11 @@ fn prepare(
     find_program: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Result<Program, String> {
     let dir = entry.dir(servers);
-    let locate = || entry.located(&dir, home, find_program, &|path: &Path| path.is_file());
+    let locate = || {
+        let is_executable = &crate::platform::is_executable;
+
+        entry.located(&dir, home, find_program, is_executable, &Path::is_file)
+    };
     // Установлен ли компонент rustup, по файлам не узнать: его прокси-программа есть и без него.
     let always_installs = matches!(entry.install, Install::Rustup(_));
     if locate().is_err() || always_installs {
@@ -131,6 +135,13 @@ fn install(
     result
 }
 
+/// Сборка из `builds` для системы `system`; сборка из настроек подходит любой.
+fn build_for<'a>(builds: &'a [Build], system: Option<&str>) -> Option<&'a Build> {
+    builds
+        .iter()
+        .find(|build| build.system == ANY_SYSTEM || Some(build.system.as_str()) == system)
+}
+
 /// Скачивает или собирает файлы сервера в новый каталог `dir`.
 fn install_files(
     install: &Install,
@@ -142,9 +153,7 @@ fn install_files(
     match install {
         Install::Nothing | Install::Package(_) | Install::Rustup(_) => Ok(()),
         Install::Download { builds, .. } => {
-            let system = crate::platform::SYSTEM;
-            let build = (builds.iter())
-                .find(|build| Some(build.system.as_str()) == system)
+            let build = build_for(builds, crate::platform::SYSTEM)
                 .ok_or(t(text::UiText::NoBuildForSystem))?;
             let (curl, tar) = (required_program("curl")?, required_program("tar")?);
             create_dir(dir)?;
@@ -254,11 +263,7 @@ impl ServerEntry {
             Install::Nothing => self.command.clone(),
             Install::Package(package) => environment::apt(&quoted(package)),
             Install::Download { builds, .. } => {
-                let system = crate::platform::SYSTEM;
-                let Some(build) = builds
-                    .iter()
-                    .find(|build| Some(build.system.as_str()) == system)
-                else {
+                let Some(build) = build_for(builds, crate::platform::SYSTEM) else {
                     return t(text::UiText::NoBuildForSystem).into();
                 };
 
@@ -296,7 +301,6 @@ impl ServerEntry {
 mod tests {
     use super::*;
     use crate::infra::util::TempDir;
-    use crate::lsp::registry::Build;
 
     /// Создаёт в `bin` подставную программу `name` - сценарий оболочки.
     fn fake(bin: &Path, name: &str, script: &str) {
@@ -427,6 +431,26 @@ mod tests {
         (format!("file://{}", archive.display()), sum)
     }
 
+    #[test]
+    fn build_from_the_settings_suits_any_system() {
+        let builds = |install| match install {
+            Install::Download { builds, .. } => builds,
+            other => panic!("не сборка: {other:?}"),
+        };
+        let own = builds(Install::parse("download https://x/a.tar.gz 00 1.0").unwrap());
+        let builtin = builds(
+            super::super::entry(0, &vec![Default::default(); 26])
+                .unwrap()
+                .install,
+        );
+        let system = builtin[0].system.as_str();
+        assert_eq!(build_for(&own, None), own.first());
+        assert_eq!(build_for(&own, Some(system)), own.first());
+        assert_eq!(build_for(&builtin, None), None);
+        assert_eq!(build_for(&builtin, Some("другая")), None);
+        assert_eq!(build_for(&builtin, Some(system)), builtin.first());
+    }
+
     /// Программа, убитая посреди записи, не оставляет после себя сервер, похожий на готовый, а
     /// следующая установка доводит дело до конца - даже если каталог сервера уже занят.
     #[test]
@@ -445,7 +469,8 @@ mod tests {
         fake(&bin, "node", "true");
         let npm = format!(
             "while [ \"$1\" != --prefix ]; do shift; done; {crash_once} \"$2\"; \
-             echo half > \"$2/own-lsp\"; kill -9 $$; }}; echo whole > \"$2/own-lsp\""
+             echo half > \"$2/own-lsp\"; kill -9 $$; }}; echo whole > \"$2/own-lsp\"; \
+             chmod +x \"$2/own-lsp\""
         );
         fake(&bin, "npm", &npm);
         for (install, folder) in [
@@ -625,7 +650,8 @@ mod tests {
     #[test]
     fn cargo_installs_the_crate_under_its_root() {
         let (dir, find_program) = bench("cargo");
-        let script = "mkdir -p \"$3/bin\" && echo \"$4 $5\" > \"$3/bin/$6\"";
+        let script = "mkdir -p \"$3/bin\" && echo \"$4 $5\" > \"$3/bin/$6\" && \
+                      chmod +x \"$3/bin/$6\"";
         fake(&dir.join("bin"), "cargo", script);
         let servers = dir.join("servers");
         // Другая версия ставится в свой каталог, а не берётся прежняя.

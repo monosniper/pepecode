@@ -89,8 +89,8 @@ use crate::{
         self, ChatEvent, ChatStart, ChatUpdate, CheckJob, CheckResults, ClipboardReadFn,
         ClipboardText, DocumentNotice, FileChange, FileStamp, GrammarPool, HighlightRequest,
         InstallResult, Installable, ParseResult, ProjectMatches, ProjectQuery, Replacement,
-        Requirement, RescuedFile, RescuedFiles, ServerEvent, ServerStart, System, SystemClipboard,
-        UnpackedArchive, WatchEvent, WriteError, store,
+        Requirement, RescuedFile, RescuedFiles, ServerEvent, ServerNotification, ServerStart,
+        System, SystemClipboard, UnpackedArchive, WatchEvent, WriteError, store,
     },
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -700,6 +700,7 @@ impl System for FakeSystem {
                 servers,
                 find_program,
                 file_exists,
+                file_exists,
                 grammar_path,
                 Path::new("/d"),
             );
@@ -717,6 +718,7 @@ impl System for FakeSystem {
             claude,
             servers,
             find_program,
+            file_exists,
             file_exists,
             grammar_path,
             Path::new("/data"),
@@ -2487,7 +2489,8 @@ impl Harness {
             let open_revision = |path: &Path, _| {
                 ControlFlow::Continue(server.documents.get(path).map(Snapshot::revision))
             };
-            let event = ServerEvent::from_notification(&mut notification.clone(), open_revision);
+            let event = ServerNotification::parse(&mut notification.clone())
+                .and_then(|notification| notification.into_event(open_revision));
             server
                 .feed
                 .send(event.expect("уведомление нужно редактору"));

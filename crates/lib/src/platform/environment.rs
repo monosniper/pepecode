@@ -72,12 +72,13 @@ pub fn apt(package: &str) -> String {
 
 /// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `claude` - команда чата из
 /// настроек, `servers` - записи реестра языковых серверов, `find_program` ищет программу, а
-/// `find_grammar` - грамматику по имени, `file_exists` проверяет наличие файла, `data` - каталог
-/// данных редактора с серверами и грамматиками.
+/// `find_grammar` - грамматику по имени, `is_executable` проверяет, можно ли запустить файл,
+/// `file_exists` - есть ли он, `data` - каталог данных редактора с серверами и грамматиками.
 pub fn check_environment(
     claude: &str,
     servers: &[ServerEntry],
     find_program: impl Fn(&str) -> Option<PathBuf>,
+    is_executable: impl Fn(&Path) -> bool,
     file_exists: impl Fn(&Path) -> bool,
     find_grammar: impl Fn(&str) -> Option<PathBuf>,
     data: &Path,
@@ -96,7 +97,6 @@ pub fn check_environment(
             found,
             install: install.to_owned(),
         };
-    let existing_file = |path: PathBuf| Some(path).filter(|path| file_exists(path));
     let mut requirements: Vec<Requirement> = (PROGRAMS.iter())
         .map(|&(name, purpose, package)| {
             requirement(
@@ -110,7 +110,7 @@ pub fn check_environment(
         .collect();
     let chat_program = claude.split_whitespace().next().unwrap_or("claude");
     let chat_path = match chat_program.contains('/') {
-        true => existing_file(PathBuf::from(chat_program)),
+        true => Some(PathBuf::from(chat_program)).filter(|path| is_executable(path)),
         false => find_program(chat_program),
     };
     requirements.push(requirement(
@@ -142,7 +142,7 @@ pub fn check_environment(
     for entry in servers {
         let dir = entry.dir(&servers_dir);
         let found = entry
-            .located(&dir, &home, &find_program, &file_exists)
+            .located(&dir, &home, &find_program, &is_executable, &file_exists)
             .ok()
             .map(|command| {
                 let server_file = command
@@ -196,6 +196,7 @@ mod tests {
             "claude --x",
             &servers,
             find_program,
+            file_exists,
             file_exists,
             find_grammar,
             Path::new("/d"),

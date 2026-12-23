@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    fmt::Display,
     io::BufReader,
     iter,
     ops::ControlFlow,
@@ -26,7 +27,9 @@ use pepe_lib::{
 use pepe_ui::text::{Phrase, UiText, t};
 use serde_json::{Value, json};
 
-use super::{DocumentNotice, ServerEvent, ServerStart, WakeFn, notification, refusal};
+use super::{
+    DocumentNotice, ServerEvent, ServerNotification, ServerStart, WakeFn, notification, refusal,
+};
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Текст, который открыт у сервера: номер версии по протоколу и ревизия у редактора.
@@ -207,6 +210,22 @@ impl ServerProcesses {
     }
 }
 
+fn not_started(start: &ServerStart, error: &dyn Display) -> String {
+    let program = &lsp::shown(&start.command);
+
+    Phrase::NotStarted { program, error }.to_string()
+}
+
+/// Проверяет, что программу сервера можно запустить: `nice` запустился бы и без неё, и такая ошибка
+/// выглядела бы завершением сервера. Относительный путь отсчитывается от каталога проекта.
+fn check_program(start: &ServerStart) -> Result<(), String> {
+    let program = start.root.join(&start.command[0]);
+    match platform::is_executable(&program) {
+        true => Ok(()),
+        false => Err(not_started(start, &Phrase::NoProgram(&program.display()))),
+    }
+}
+
 /// Запускает сервер, отправляет приветствие и читает его вывод до конца. Ошибка - сервер не
 /// запустился.
 fn run_server(
@@ -215,6 +234,7 @@ fn run_server(
     (sender, wake): (&SubscriptionSender<ServerEvent>, &WakeFn),
 ) -> Result<(), String> {
     log!("запуск языкового сервера: {}", lsp::shown(&start.command));
+    check_program(start)?;
     // У сервера пониженный приоритет, чтобы индексация не замедляла окно.
     let command = platform::low_priority(&start.command);
     let mut process = Command::new(&command[0]);
@@ -224,15 +244,9 @@ fn run_server(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut process = process.spawn().map_err(|error| {
-        let program = &lsp::shown(&start.command);
-
-        Phrase::NotStarted {
-            program,
-            error: &error,
-        }
-        .to_string()
-    })?;
+    let mut process = process
+        .spawn()
+        .map_err(|error| not_started(start, &error))?;
     let pipes = process.stdin.take().zip(process.stdout.take());
     let mut unclaimed_process = Some(process);
     if let Some(connection) = lock(connections).get_mut(&sender.id()) {
@@ -245,9 +259,15 @@ fn run_server(
     }
     let (mut input, output) = pipes.ok_or(t(UiText::ServerNoPipes))?;
     let mut output = BufReader::new(output);
+    let server = sender.id();
     let send_event = |event: ServerEvent| {
         sender.send(event);
         wake();
+    };
+    let send_message = |message: Value| {
+        if let Some(connection) = lock(connections).get(&server) {
+            connection.send(message);
+        }
     };
 
     let params = initialize::params(&start.root, start.options.clone());
@@ -260,24 +280,27 @@ fn run_server(
             }
         }
     });
+    // Блокировка держится, только пока меняется связь: разбор большого сообщения и отправка событий
+    // не задерживают остальные серверы.
     while let Some(mut message) = lsp::read(&mut output) {
-        let mut connections = lock(connections);
-        let Some(connection) = connections.get_mut(&sender.id()) else {
+        if !lock(connections).contains_key(&server) {
             return Ok(());
-        };
+        }
         match (message.get("id"), message.get("method")) {
             (Some(id), Some(_)) => {
                 let result = lsp::empty_reply(&message);
-                connection.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+                send_message(json!({"jsonrpc": "2.0", "id": id, "result": result}));
             }
             (Some(id), None) if *id == json!(0) => {
-                connection.send(notification::<Initialized>(&InitializedParams {}));
+                send_message(notification::<Initialized>(&InitializedParams {}));
                 send_event(ServerEvent::from_initialize(&mut message));
             }
             (Some(id), None) => {
-                let pending_request = id
-                    .as_u64()
-                    .and_then(|id| connection.pending_requests.remove(&id));
+                let pending_request = id.as_u64().and_then(|id| {
+                    let mut connections = lock(connections);
+
+                    connections.get_mut(&server)?.pending_requests.remove(&id)
+                });
                 if let Some((method, reply)) = pending_request {
                     let refusal = refusal(&message);
                     if let Some(refusal) = &refusal {
@@ -289,8 +312,11 @@ fn run_server(
                 }
             }
             (None, _) => {
-                let event = ServerEvent::from_notification(&mut message, |path, version| {
-                    connection.document_revision(path, version)
+                let event = ServerNotification::parse(&mut message).and_then(|notification| {
+                    notification.into_event(|path, version| match lock(connections).get(&server) {
+                        Some(connection) => connection.document_revision(path, version),
+                        None => ControlFlow::Break(()),
+                    })
                 });
                 event.into_iter().for_each(send_event);
             }
@@ -298,4 +324,77 @@ fn run_server(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use pepe_lib::infra::util::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn server_without_the_right_to_run_is_refused_by_name() {
+        let root = TempDir::new("server-program");
+        let program = root.join("server");
+        fs::write(&program, "").unwrap();
+        for command in [program.clone().into_os_string(), "./server".into()] {
+            let start = ServerStart {
+                command: vec![command, "--stdio".into()],
+                root: root.to_owned(),
+                options: None,
+            };
+            platform::set_mode(&program, 0o644).unwrap();
+            let error = check_program(&start).unwrap_err();
+            assert!(error.contains(&lsp::shown(&start.command)), "{error}");
+            platform::set_mode(&program, 0o755).unwrap();
+            assert_eq!(check_program(&start), Ok(()));
+        }
+    }
+
+    /// Разбор замечаний идёт без связи с сервером, а версию текста сверяют с нею.
+    #[test]
+    fn problems_of_an_old_version_are_dropped() {
+        let path = Path::new("/p/a.rs");
+        let connection = ServerConnection {
+            outgoing: mpsc::channel().0,
+            documents: HashMap::from([(
+                path.to_owned(),
+                ServerDocument {
+                    version: 2,
+                    revision: 7,
+                },
+            )]),
+            pending_requests: HashMap::new(),
+            last_request_id: 0,
+            process: None,
+        };
+        // Ревизия текста, к которому пришло замечание; `None` - замечание отброшено.
+        let revision = |file: &str, version: Option<i32>| {
+            let place = json!({"line": 0, "character": 0});
+            let problem = json!({"range": {"start": place, "end": place}, "message": "плохо"});
+            let uri = format!("file://{file}");
+            let params = json!({"uri": uri, "version": version, "diagnostics": [problem]});
+            let mut message =
+                json!({"method": "textDocument/publishDiagnostics", "params": params});
+            let notification = ServerNotification::parse(&mut message).unwrap();
+            match notification
+                .into_event(|path, version| connection.document_revision(path, version))?
+            {
+                ServerEvent::Problems {
+                    revision, problems, ..
+                } => {
+                    assert_eq!(problems.len(), 1);
+                    Some(revision)
+                }
+                _ => panic!("не замечания"),
+            }
+        };
+        assert_eq!(revision("/p/a.rs", Some(1)), None);
+        assert_eq!(revision("/p/a.rs", Some(3)), None);
+        assert_eq!(revision("/p/a.rs", Some(2)), Some(Some(7)));
+        assert_eq!(revision("/p/a.rs", None), Some(Some(7)));
+        assert_eq!(revision("/p/b.rs", Some(1)), Some(None), "читан с диска");
+    }
 }

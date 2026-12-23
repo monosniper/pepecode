@@ -70,8 +70,8 @@ pub use project::{ProjectMatches, ProjectQuery, Replacement};
 pub(crate) use project::{has_matches, replace_in_file, search_project};
 pub use real_system::RealSystem;
 pub use server_messages::{
-    DocumentNotice, Inlays, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply,
-    ServerStart, notification, refusal,
+    DocumentNotice, Inlays, KnownServerFeatures, ServerAnswer, ServerEvent, ServerNotification,
+    ServerReply, ServerStart, notification, refusal,
 };
 #[cfg(test)]
 pub(crate) use window::title;

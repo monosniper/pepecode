@@ -84,7 +84,11 @@ fn is_exact_version(version: &str) -> bool {
         && label.chars().all(is_label_char)
 }
 
-/// Готовая сборка под систему `system` (`platform::SYSTEM`): адрес и SHA-256 архива.
+/// Система сборки из настроек: архив выбрал пользователь, и он подходит любой.
+const ANY_SYSTEM: &str = "any";
+
+/// Готовая сборка под систему `system` (`platform::SYSTEM` или `ANY_SYSTEM`): адрес и SHA-256
+/// архива.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Build {
     pub system: String,
@@ -251,7 +255,7 @@ impl Install {
             ["download", url, sha256, version] => Self::Download {
                 version: to_string(version),
                 builds: vec![Build {
-                    system: crate::platform::SYSTEM.unwrap_or_default().into(),
+                    system: ANY_SYSTEM.into(),
                     url: to_string(url),
                     sha256: to_string(sha256),
                 }],
@@ -305,13 +309,15 @@ impl ServerEntry {
     }
 
     /// Готовая команда запуска, если программа и файлы в каталоге сервера `dir` на месте; иначе
-    /// ошибка называет недостающее. `find_program` ищет программу по имени, `file_exists` проверяет
-    /// наличие файла.
+    /// ошибка называет недостающее. `find_program` ищет программу по имени, `is_executable`
+    /// проверяет, что файл можно запустить, `file_exists` - что он есть. Программа по относительному
+    /// пути не принимается: её подставил бы открытый проект.
     pub fn located(
         &self,
         dir: &Path,
         home: &Path,
         find_program: &dyn Fn(&str) -> Option<PathBuf>,
+        is_executable: &dyn Fn(&Path) -> bool,
         file_exists: &dyn Fn(&Path) -> bool,
     ) -> Result<Program, String> {
         let mut words = self.command.split_whitespace();
@@ -323,11 +329,11 @@ impl ServerEntry {
                     .and_then(|name| name.to_str());
                 let path = PathBuf::from(expand_dir(program_word, dir));
                 name.and_then(find_program)
-                    .or(Some(path).filter(|path| file_exists(path)))
+                    .or(Some(path).filter(|path| is_executable(path)))
             }
             None if program_word.contains('/') => {
                 Some(PathBuf::from(expand_home(program_word, home)))
-                    .filter(|path| path.is_relative() || file_exists(path))
+                    .filter(|path| path.is_absolute() && is_executable(path))
             }
             None => find_program(program_word),
         };
@@ -363,7 +369,10 @@ fn expand_dir(word: &str, dir: &Path) -> OsString {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use crate::platform::{is_executable, set_mode};
 
     fn custom() -> Vec<ServerOverride> {
         vec![ServerOverride::default(); Language::MODULES.len()]
@@ -519,35 +528,82 @@ mod tests {
                 .collect()
         };
         let in_server_dir =
-            entry("{dir}/bin/x --stdio").located(dir, home, &find_nothing, &all_exist);
+            entry("{dir}/bin/x --stdio").located(dir, home, &find_nothing, &all_exist, &all_exist);
         assert_eq!(words(in_server_dir.unwrap()), ["/d/s/x/bin/x", "--stdio"]);
-        let in_path = entry("{dir}/bin/x").located(dir, home, &find_in_bin, &none_exist);
+        let in_path =
+            entry("{dir}/bin/x").located(dir, home, &find_in_bin, &none_exist, &none_exist);
         assert_eq!(words(in_path.unwrap()), ["/bin/x"]);
         assert!(
             entry("{dir}/x")
-                .located(dir, home, &find_nothing, &none_exist)
+                .located(dir, home, &find_nothing, &none_exist, &none_exist)
                 .is_err()
         );
-        let script = entry("node {dir}/cli.js ~/conf").located(dir, home, &find_in_bin, &all_exist);
+        let script = entry("node {dir}/cli.js ~/conf").located(
+            dir,
+            home,
+            &find_in_bin,
+            &all_exist,
+            &all_exist,
+        );
         assert_eq!(
             words(script.unwrap()),
             ["/bin/node", "/d/s/x/cli.js", "/h/conf"]
         );
         assert!(
             entry("node {dir}/cli.js")
-                .located(dir, home, &find_in_bin, &none_exist)
+                .located(dir, home, &find_in_bin, &none_exist, &none_exist)
                 .is_err()
         );
         assert!(
             entry("node")
-                .located(dir, home, &find_nothing, &all_exist)
+                .located(dir, home, &find_nothing, &all_exist, &all_exist)
                 .is_err()
         );
         assert!(
             entry(" ")
-                .located(dir, home, &find_in_bin, &all_exist)
+                .located(dir, home, &find_in_bin, &all_exist, &all_exist)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn program_that_cannot_be_run_is_not_located() {
+        let dir = crate::infra::util::TempDir::new("located");
+        let (server, script) = (dir.join("server"), dir.join("cli.js"));
+        fs::write(&server, "").unwrap();
+        fs::write(&script, "").unwrap();
+        let located = |command: &str| {
+            let entry = ServerEntry {
+                name: "x".into(),
+                modules: Vec::new(),
+                command: command.into(),
+                install: Install::Nothing,
+                review: None,
+            };
+            let find_program = |name: &str| (name == "node").then(|| server.clone());
+
+            entry.located(&dir, &dir, &find_program, &is_executable, &Path::is_file)
+        };
+        for (mode, can_run) in [(0o644, false), (0o755, true)] {
+            set_mode(&server, mode).unwrap();
+            for command in ["{dir}/server", "~/server"] {
+                let error = Phrase::NoProgram(&command).to_string();
+                let expected = match can_run {
+                    true => Ok(vec![server.clone().into_os_string()]),
+                    false => Err(error),
+                };
+                assert_eq!(located(command), expected, "{mode:o}");
+            }
+        }
+        // Сценарию, который запускает другая программа, право запуска не нужно.
+        assert!(located("node {dir}/cli.js").is_ok());
+        let up = "../".repeat(std::env::current_dir().unwrap().components().count());
+        let relative = format!("{up}{}", server.strip_prefix("/").unwrap().display());
+        assert!(is_executable(Path::new(&relative)));
+        for command in ["./server", &relative] {
+            let error = Phrase::NoProgram(&command).to_string();
+            assert_eq!(located(command), Err(error));
+        }
     }
 
     #[test]

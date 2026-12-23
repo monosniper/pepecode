@@ -183,20 +183,26 @@ impl ServerEvent {
 
         ServerEvent::Ready(Box::new(KnownServerFeatures { features, legend }))
     }
+}
 
-    /// Разбирает уведомление; `None` - редактору оно не нужно. `document_revision` говорит, какой
-    /// текст открыт у сервера под этим путём; `Break` - версия уже другая, и замечания к ней не
-    /// нужны.
-    pub fn from_notification(
-        message: &mut Value,
-        document_revision: impl FnOnce(&Path, Option<i32>) -> ControlFlow<(), Option<u64>>,
-    ) -> Option<ServerEvent> {
+/// Уведомление сервера, разобранное без сверки с открытыми у него текстами.
+pub enum ServerNotification {
+    Progress(Progress, String, Option<u64>),
+    /// Замечания к версии файла; без версии - сервер её не назвал.
+    Problems {
+        path: PathBuf,
+        version: Option<i32>,
+        problems: Vec<Problem>,
+    },
+}
+
+impl ServerNotification {
+    /// Разбирает уведомление `message`; `None` - редактору оно не нужно.
+    pub fn parse(message: &mut Value) -> Option<Self> {
         if let Some((kind, percent)) = lsp::progress(message) {
-            return Some(ServerEvent::Progress(
-                kind,
-                lsp::progress_token(message),
-                percent,
-            ));
+            let token = lsp::progress_token(message);
+
+            return Some(Self::Progress(kind, token, percent));
         }
         if message.get("method")? != PublishDiagnostics::METHOD {
             return None;
@@ -205,16 +211,39 @@ impl ServerEvent {
         let params = serde_json::from_value::<PublishDiagnosticsParams>(params.unwrap_or_default())
             .inspect_err(|error| log!("замечания не по протоколу: {error}"))
             .ok()?;
-        let path = lsp::path(params.uri.as_str())?;
-        let ControlFlow::Continue(revision) = document_revision(&path, params.version) else {
-            return None;
-        };
-        let problems = problems(params.diagnostics);
 
-        Some(ServerEvent::Problems {
-            path,
-            revision,
-            problems,
+        Some(Self::Problems {
+            path: lsp::path(params.uri.as_str())?,
+            version: params.version,
+            problems: problems(params.diagnostics),
         })
+    }
+
+    /// Событие для редактора. `document_revision` говорит, какой текст открыт у сервера под этим
+    /// путём; `Break` - версия уже другая, и замечания к ней не нужны.
+    pub fn into_event(
+        self,
+        document_revision: impl FnOnce(&Path, Option<i32>) -> ControlFlow<(), Option<u64>>,
+    ) -> Option<ServerEvent> {
+        match self {
+            Self::Progress(kind, token, percent) => {
+                Some(ServerEvent::Progress(kind, token, percent))
+            }
+            Self::Problems {
+                path,
+                version,
+                problems,
+            } => {
+                let ControlFlow::Continue(revision) = document_revision(&path, version) else {
+                    return None;
+                };
+
+                Some(ServerEvent::Problems {
+                    path,
+                    revision,
+                    problems,
+                })
+            }
+        }
     }
 }
