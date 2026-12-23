@@ -1134,3 +1134,36 @@ fn preview_and_picture_stay_inside_their_pane() {
         }
     });
 }
+
+/// Черта цвета фокуса - только у вкладки активной панели.
+#[test]
+fn only_the_active_pane_has_the_accent_line() {
+    in_both_orders(FILES, |h| {
+        open_files(h, &["a.txt", "b.txt", "c.txt"]);
+        h.key("Ctrl+Backslash");
+        h.key("Ctrl+Shift+Backslash");
+        h.key("Ctrl+Alt+Shift+Left");
+        h.key("Ctrl+Shift+Backslash");
+        assert_eq!(h.tabs(), "*a.txt|!*b.txt|*c.txt");
+        let accent = h.exec.views().style().theme.accent;
+        let has_accent = |h: &Harness, index: usize| {
+            let tab_bar = h.tab_bar(index);
+            let mut draw_lists = h.exec.drawn(&tab_bar);
+
+            draw_lists.any(|list| {
+                let mut items = list.items().iter();
+
+                items.any(|item| matches!(item, Item::Fill { color, .. } if *color == accent))
+            })
+        };
+        assert_eq!(
+            [0, 1, 2].map(|index| has_accent(h, index)),
+            [false, true, false]
+        );
+        h.key("Ctrl+Alt+Shift+Right");
+        assert_eq!(
+            [0, 1, 2].map(|index| has_accent(h, index)),
+            [false, false, true]
+        );
+    });
+}
