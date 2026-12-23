@@ -389,7 +389,7 @@ fn smaller_window_shrinks_the_panes_down_to_the_limit() {
     });
 }
 
-/// Граница следует за указателем и тогда, когда соседняя панель держится наименьшей.
+/// Граница следует за указателем и тогда, когда панель перед ней держится наименьшей.
 #[test]
 fn border_follows_the_pointer_beside_a_held_pane() {
     in_both_orders(FILES, |h| {
@@ -402,15 +402,17 @@ fn border_follows_the_pointer_beside_a_held_pane() {
         h.exec.release(Point { x: 0.0, y: 200.0 }, Button::Left);
         h.resize(1200.0, HEIGHT);
         assert_eq!(widths(h)[0], MIN_WIDTH);
-        let gap = Rect::from(h.see::<SplitLayout>(&()).unwrap().dividers[1].gap);
+        let third_width = widths(h)[2];
+        let divider_gap =
+            |h: &Harness| Rect::from(h.see::<SplitLayout>(&()).unwrap().dividers[0].gap);
         let end = Point {
-            x: gap.x + 60.0,
+            x: divider_gap(h).x + 60.0,
             y: 200.0,
         };
-        drag_divider(h, 1, end);
-        let gap = Rect::from(h.see::<SplitLayout>(&()).unwrap().dividers[1].gap);
+        drag_divider(h, 0, end);
+        let gap = divider_gap(h);
         assert!((gap.x + gap.width / 2.0 - end.x).abs() <= 1.0, "{gap:?}");
-        assert_eq!(widths(h)[0], MIN_WIDTH, "соседняя стоит");
+        assert!(widths(h)[2].abs_diff(third_width) <= 1, "третья стоит");
         h.exec.release(end, Button::Left);
     });
 }
