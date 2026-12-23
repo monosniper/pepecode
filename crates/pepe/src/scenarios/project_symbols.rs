@@ -21,7 +21,7 @@ use crate::{
         input::{Action, Button, CursorIcon, HitSpot},
         view::{OpenCause, Point, PointerTarget},
     },
-    popup::view::OpenMenu,
+    popup::{msg::ItemIcon, view::OpenMenu},
     search::view::{INPUT_LINE, ResultsView, SearchKind, TYPING_DELAY},
     session::msg::SessionMsg,
     system::ServerEvent,
@@ -509,7 +509,9 @@ fn project_menu_opens_the_search() {
         h.settle();
         h.key("Down");
         let menu = h.see::<OpenMenu>(&()).unwrap();
-        assert_eq!(menu.items[menu.selected].text, KeyAction::FindSymbol.name());
+        let item = &menu.items[menu.selected];
+        assert_eq!(item.text, KeyAction::FindSymbol.name());
+        assert!(matches!(item.icon, Some(ItemIcon::Search)));
         h.key("Enter");
         h.settle();
         assert!(is_open(h));
