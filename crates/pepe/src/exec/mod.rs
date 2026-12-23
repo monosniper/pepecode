@@ -950,16 +950,20 @@ impl Exec {
             .min()
     }
 
-    /// Каждый компонент ещё раз получает `changed` по всем живым видам; `true` -
-    /// опубликованное не сменилось.
-    pub fn resend_changes_nothing(&mut self, components: &[ComponentId]) -> bool {
-        let version_before = self.published.version();
+    /// Повторяет компонентам `changed` по всем опубликованным видам и возвращает тех, чьё
+    /// опубликованное от этого сменилось: известие, которое уже получали, ничего не меняет.
+    pub fn changed_by_resend(&mut self, components: &[ComponentId]) -> Vec<ComponentId> {
         self.begin();
+        let mut changed = Vec::new();
         for &component in components {
+            let version_before = self.published.version();
             self.resend_views(component, Vec::new());
             self.run();
+            if self.published.version() != version_before {
+                changed.push(component);
+            }
         }
 
-        self.published.version() == version_before
+        changed
     }
 }

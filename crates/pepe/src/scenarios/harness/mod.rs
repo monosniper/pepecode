@@ -215,8 +215,9 @@ impl Harness {
             return;
         }
         let components: Vec<ComponentId> = editor_components().collect();
-        assert!(
-            self.exec.resend_changes_nothing(&components),
+        assert_eq!(
+            self.exec.changed_by_resend(&components),
+            [],
             "повтор changed сменил опубликованное"
         );
         self.settle();

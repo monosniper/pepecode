@@ -12,7 +12,10 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::harness::{Harness, in_both_orders};
+use super::{
+    harness::{Harness, in_both_orders},
+    resets::open_and_hold,
+};
 use crate::{
     exec::{
         ComponentId,
@@ -418,6 +421,21 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
             words(h, &input_line).is_empty(),
             "ветку окна просмотра не сменить"
         );
+    });
+}
+
+/// Файл перечитали с диска, пока git отвечал об изменённых строках: их спрашивают заново.
+#[test]
+fn changes_are_asked_again_when_the_file_was_reread_meanwhile() {
+    both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
+        let diff_work = open_and_hold(h, "diff");
+        h.change_on_disk("a.txt", "1\n2\nтри\n4\n5\n6\n7\n");
+        let finished_diff = diff_work.run(&*h.system);
+        h.exec.work_finished(finished_diff);
+        h.settle();
+        assert_eq!(h.text("a.txt"), "1\n2\nтри\n4\n5\n6\n7\n");
+        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
+        assert_eq!(decorations.unwrap().changed_lines[..], [2]);
     });
 }
 

@@ -16,6 +16,7 @@ use crate::{
     exec::{
         ComponentCall, ComponentId,
         view::{WorkIndicator, WorkIndicators},
+        work::RunnableWork,
     },
     files::view::{TREE, panel_list_area},
     requirements::view::Environment,
@@ -83,29 +84,49 @@ fn caret_line_note(h: &Harness, name: &str) -> Option<(usize, String)> {
     decorations.line_end_note.clone()
 }
 
+/// Открывает `a.txt` и возвращает работу `name`, которую это начало; прочие кончены.
+pub(super) fn open_and_hold(h: &mut Harness, name: &str) -> RunnableWork {
+    h.ask_open("a.txt", false);
+    let mut held_work = None;
+    for _ in 0..20 {
+        let works = h.exec.take_works();
+        let (held_works, other_works): (Vec<_>, Vec<_>) =
+            works.into_iter().partition(|it| it.name() == Some(name));
+        held_work = held_work.or(held_works.into_iter().next());
+        let finished_works: Vec<_> = other_works
+            .into_iter()
+            .map(|it| it.run(&*h.system))
+            .collect();
+        let is_idle = finished_works.is_empty();
+        h.finish(finished_works);
+        if !h.exec.receive_background() && is_idle && held_work.is_some() {
+            break;
+        }
+    }
+    held_work.expect("работа начата")
+}
+
+/// Файл перечитали с диска, пока git отвечал об авторах строк: их спрашивают заново.
+#[test]
+fn authors_are_asked_again_when_the_file_was_reread_meanwhile() {
+    both_repo(&[("a.txt", "один\nдва\n")], |h| {
+        let blame_work = open_and_hold(h, "blame");
+        h.change_on_disk("a.txt", "один\nдва\nтри\n");
+        let finished_blame = blame_work.run(&*h.system);
+        h.exec.work_finished(finished_blame);
+        h.settle();
+        assert_eq!(h.text("a.txt"), "один\nдва\nтри\n");
+        let note = caret_line_note(h, "a.txt");
+        assert!(note.is_some_and(|(line, _)| line == 0), "авторов нет");
+    });
+}
+
 /// `Vcs` запаниковал на ответе об авторах строк показанного текста: авторов спрашивают заново, и
 /// подпись появляется.
 #[test]
 fn panic_on_the_authors_asks_them_again() {
     both_repo(&[("a.txt", "один\nдва\n")], |h| {
-        h.ask_open("a.txt", false);
-        let mut blame_work = None;
-        for _ in 0..20 {
-            let works = h.exec.take_works();
-            let (blame_works, other_works): (Vec<_>, Vec<_>) =
-                works.into_iter().partition(|it| it.name() == Some("blame"));
-            blame_work = blame_work.or(blame_works.into_iter().next());
-            let finished_works: Vec<_> = other_works
-                .into_iter()
-                .map(|it| it.run(&*h.system))
-                .collect();
-            let is_idle = finished_works.is_empty();
-            h.finish(finished_works);
-            if !h.exec.receive_background() && is_idle && blame_work.is_some() {
-                break;
-            }
-        }
-        let blame_work = blame_work.expect("вопрос об авторах");
+        let blame_work = open_and_hold(h, "blame");
         assert_eq!(caret_line_note(h, "a.txt"), None);
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         let finished_blame = blame_work.run(&*h.system);

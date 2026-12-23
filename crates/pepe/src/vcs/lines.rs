@@ -126,7 +126,8 @@ impl Vcs {
             .read::<Journal>(&path)
             .and_then(|it| it.changes_since(revision))
         else {
-            return;
+            // Пока git отвечал, текст перечитали с диска.
+            return self.ask_blame(&path, cx);
         };
         let blames = git::blame(&output_or_empty(answer));
         // Без записанных строк (файл вне репозитория) авторов нет.
@@ -240,7 +241,9 @@ impl Vcs {
             .read::<Journal>(&path)
             .and_then(|it| it.changes_since(revision))
         else {
-            return;
+            // Пока git отвечал, текст перечитали с диска.
+            self.diff_requested.remove(&path);
+            return self.ask_diff(&path, cx);
         };
         let (current_revision, loaded_revision, line_count) =
             (text.revision(), text.loaded, text.snapshot.line_count());
