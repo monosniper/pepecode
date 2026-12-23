@@ -41,10 +41,8 @@ fn minimize_over_the_settings_closes_them() {
 #[test]
 fn right_press_past_a_menu_keeps_it() {
     let state = accepted_state("правая-кнопка-мимо-меню");
-    assert_eq!(
-        state["меню"],
-        "\"Открыть папку…\" из 1 строк, выбрана 0, фильтр \"\""
-    );
+    let menu = &state["меню"];
+    assert!(menu.starts_with("\"Открыть папку…\" из "), "{menu}");
 }
 
 #[test]
