@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Command, FileEncoding, TextPosition};
+use pepe_core::{Buffer, Command, FileEncoding, IndentationLayer, TextPosition};
 use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::DocBlock;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -12,7 +12,23 @@ use crate::{
     system::{ClipboardRead, FileStamp},
 };
 
-pub type Loaded = Result<(Buffer, FileStamp), String>;
+pub type Loaded = Result<LoadedFile, String>;
+
+/// Прочитанный файл и что известно о его отступе.
+#[derive(Debug)]
+pub struct LoadedFile {
+    pub buffer: Buffer,
+    pub stamp: FileStamp,
+    pub indentation: FileIndentation,
+}
+
+/// Отступ файла из источников, которые читаются вместе с ним: `.editorconfig` важнее настроек, а
+/// угаданный по тексту действует, когда молчат и они.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileIndentation {
+    pub editorconfig: IndentationLayer,
+    pub detected: IndentationLayer,
+}
 
 /// Место перехода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +98,8 @@ pub enum TextsMsg {
         path: PathBuf,
         answer: Answer<Loaded>,
     },
+    /// Отступы открытых файлов прочитаны из `.editorconfig` заново.
+    EditorconfigRead(Answer<Vec<(PathBuf, IndentationLayer)>>),
     /// Закрыть тексты; о правленых спрашивает `UnsavedChanges`.
     Close { paths: Vec<PathBuf> },
     /// Закрыть вместе с правками.

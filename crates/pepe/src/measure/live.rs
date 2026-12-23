@@ -60,7 +60,7 @@ fn launch() -> Option<Measure> {
 /// Прокручивает текст колесом вниз. После каждого шага рисует кадры плавной прокрутки, как
 /// настоящее окно: пока идёт анимация, будит исполнителя.
 fn scroll() -> Option<Measure> {
-    let sample = measure::scroll(false);
+    let sample = measure::long_file();
     let mut window = open_sample(&sample)?;
     window.point(sample.over);
     let pointer = Point {
@@ -97,7 +97,7 @@ fn scroll() -> Option<Measure> {
 /// Набирает букву в середине текста; время - нажатие и кадр. Между нажатиями ждёт, пока всё
 /// затихнет.
 fn typing() -> Option<Measure> {
-    let sample = measure::scroll(true);
+    let sample = measure::long_file();
     let mut window = open_sample(&sample)?;
     for shortcut in sample.setup_keys {
         window.key(shortcut);

@@ -4,12 +4,14 @@
 use std::{
     collections::{HashMap, VecDeque},
     ops::Range,
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
+    thread,
 };
 
 use super::{
     DrawList, Fonts, Item, PixelRect, Raster, Scale, UiStyle,
     canvas::Canvas,
+    fonts::glyphs::SharedFonts,
     placed::{PlacedItem, placed_items},
     work_counts::count_redrawn,
 };
@@ -23,10 +25,25 @@ const JOINED_GAP: usize = 4;
 /// проверять дороже, чем рисовать под ними.
 const COVER_SHARE: usize = 200;
 
+/// Сколько потоков рисует большую часть кадра.
+const MAX_THREADS: usize = 4;
+/// Площадь части кадра в точках, начиная с которой её полосы рисуют несколько потоков: меньшая
+/// рисуется быстрее, чем запускаются потоки.
+const PARALLEL_AREA: usize = 1 << 18;
+
+fn thread_count() -> usize {
+    static COUNT: OnceLock<usize> = OnceLock::new();
+
+    *COUNT.get_or_init(|| {
+        thread::available_parallelism().map_or(1, |count| count.get().min(MAX_THREADS))
+    })
+}
+
 /// Растр кадра, который помнит, что нарисовал в прошлый раз.
 #[derive(Default)]
 pub struct FrameRaster {
-    raster: Raster,
+    /// Свой растр у каждого потока; первый рисует и всё, что по частям не делится.
+    rasters: [Raster; MAX_THREADS],
     /// Последний нарисованный кадр; `None` - следующий рисуется целиком.
     last: Option<LastFrame>,
     /// Изменения последних кадров, начиная с нового.
@@ -63,7 +80,7 @@ impl FrameRaster {
         size: (usize, usize),
     ) {
         for list in lists {
-            self.raster.draw(list, look, pixels, size);
+            self.rasters[0].draw(list, look, pixels, size);
         }
     }
 
@@ -131,9 +148,8 @@ impl FrameRaster {
 
         let covers = covers(&items, window);
         fonts.with_font_system(|fonts| {
-            let mut painter = PartPainter {
-                raster: &mut self.raster,
-                look: (style, fonts),
+            let painter = PartPainter {
+                look: (style, &Mutex::new(fonts)),
                 items: &items,
                 covers: &covers,
                 stride: size.0,
@@ -143,12 +159,14 @@ impl FrameRaster {
             } else {
                 self.dimmed.resize(size.0 * size.1, 0);
                 for &part in &dimmed_damage {
-                    painter.paint(&mut self.dimmed, part, 0..dimmed_count, &[]);
+                    let target = (&mut self.dimmed[..], &mut self.rasters[..]);
+                    painter.paint(target, part, 0..dimmed_count, &[]);
                 }
             }
             for &part in &stale {
                 count_redrawn(part);
-                painter.paint(pixels, part, dimmed_count..items.len(), &self.dimmed);
+                let target = (&mut *pixels, &mut self.rasters[..]);
+                painter.paint(target, part, dimmed_count..items.len(), &self.dimmed);
             }
         });
         self.last = Some(LastFrame {
@@ -166,8 +184,7 @@ impl FrameRaster {
 
 /// Рисует части кадра из примитивов `items`.
 struct PartPainter<'a, 'f> {
-    raster: &'a mut Raster,
-    look: (&'a UiStyle, &'f mut cosmic_text::FontSystem),
+    look: (&'a UiStyle, &'a SharedFonts<'f>),
     items: &'a [PlacedItem<'a>],
     /// Номера больших непрозрачных примитивов и что они закрывают.
     covers: &'a [(usize, PixelRect)],
@@ -175,33 +192,88 @@ struct PartPainter<'a, 'f> {
 }
 
 impl PartPainter<'_, '_> {
-    /// Рисует в прямоугольнике `part` примитивы с номерами `range` поверх точек `under` или, если их
-    /// нет, поверх прежних. Того, что закроет примитив из того же `range`, не рисует.
-    fn paint(&mut self, pixels: &mut [u32], part: PixelRect, range: Range<usize>, under: &[u32]) {
+    /// Рисует в прямоугольнике `part` кадра `pixels` примитивы с номерами `range` поверх точек
+    /// `under` или, если их нет, поверх прежних. Большую часть рисуют полосами несколько потоков.
+    fn paint(
+        &self,
+        (pixels, rasters): (&mut [u32], &mut [Raster]),
+        part: PixelRect,
+        range: Range<usize>,
+        under: &[u32],
+    ) {
+        if part.is_empty() {
+            return;
+        }
+        // Уменьшенные картинки растр готовит целиком: у каждого потока эта работа была бы своя.
+        let has_scaled_picture = (self.items[range.clone()].iter()).any(|placed| {
+            matches!(
+                placed.item,
+                Item::ZoomedPicture { .. } | Item::ScaledPicture { .. }
+            )
+        });
+        let thread_count = match part.width * part.height >= PARALLEL_AREA && !has_scaled_picture {
+            true => thread_count(),
+            false => 1,
+        };
+        let rows_in_band = part.height.div_ceil(thread_count);
+        let rows = &mut pixels[part.top * self.stride..part.bottom() * self.stride];
+        let bands =
+            (rows.chunks_mut(rows_in_band * self.stride).enumerate()).map(|(index, rows)| {
+                let band = PixelRect {
+                    top: part.top + index * rows_in_band,
+                    height: rows.len() / self.stride,
+                    ..part
+                };
+
+                (rows, band)
+            });
+        let mut bands = bands.zip(rasters);
+        let own_band = bands.next();
+        thread::scope(|scope| {
+            for (band, raster) in bands {
+                let range = range.clone();
+                scope.spawn(move || self.paint_band(band, raster, range, under));
+            }
+            if let Some((band, raster)) = own_band {
+                self.paint_band(band, raster, range.clone(), under);
+            }
+        });
+    }
+
+    /// Рисует полосу `band`, строки которой лежат в `pixels`. Того, что закроет примитив из того же
+    /// `range`, не рисует.
+    fn paint_band(
+        &self,
+        (pixels, band): (&mut [u32], PixelRect),
+        raster: &mut Raster,
+        range: Range<usize>,
+        under: &[u32],
+    ) {
         let covers = |from: usize| {
             let covers = self.covers.iter();
 
             covers.filter(move |(index, _)| (from..range.end).contains(index))
         };
         if !under.is_empty() {
-            for part in visible_parts(part, covers(range.start).map(|(_, cover)| *cover)) {
+            for part in visible_parts(band, covers(range.start).map(|(_, cover)| *cover)) {
                 for y in part.top..part.bottom() {
                     let row = y * self.stride + part.left..y * self.stride + part.right();
-                    pixels[row.clone()].copy_from_slice(&under[row]);
+                    let first_pixel = band.top * self.stride;
+                    pixels[row.start - first_pixel..row.end - first_pixel]
+                        .copy_from_slice(&under[row]);
                 }
             }
         }
         for index in range.clone() {
             let placed = &self.items[index];
-            let visible = placed.bounds.intersection(part);
+            let visible = placed.bounds.intersection(band);
             if visible.is_empty() {
                 continue;
             }
             for clip in visible_parts(visible, covers(index + 1).map(|(_, cover)| *cover)) {
-                let mut canvas = Canvas::new(pixels, self.stride, placed.area).clipped(clip);
-                let (style, fonts) = (self.look.0, &mut *self.look.1);
-                self.raster
-                    .draw_item(placed.item, &mut canvas, style, fonts);
+                let canvas = Canvas::of_band(pixels, self.stride, placed.area, band);
+                let (style, fonts) = self.look;
+                raster.draw_item(placed.item, &mut canvas.clipped(clip), style, fonts);
             }
         }
     }
@@ -458,6 +530,86 @@ mod tests {
         }
 
         pixels
+    }
+
+    #[test]
+    fn window_without_points_has_nothing_to_paint() {
+        let fonts = Fonts::new();
+        let mut raster = FrameRaster::default();
+        for size in [(0, 0), (0, 40), (40, 0)] {
+            for scrim in [None, Some(Item::Scrim(None))] {
+                let items: Vec<Item> = [background(1)].into_iter().chain(scrim).collect();
+                let look = (&DEFAULT_STYLE, &fonts);
+                raster.redraw(vec![list_of(&items)], look, &mut [], size, 0);
+            }
+        }
+    }
+
+    /// Большую часть кадра рисуют полосами несколько потоков: текст, скругления и тень на стыках полос
+    /// те же, что в кадре, нарисованном целиком.
+    #[test]
+    fn frame_painted_by_bands_equals_the_whole_one() {
+        let size = (700, 501);
+        assert!(size.0 * size.1 >= PARALLEL_AREA);
+        let fonts = Fonts::new();
+        let look = (&DEFAULT_STYLE, &fonts);
+        let dialog = |top: i32| {
+            let (edges, height) = ((60.0, 640.0), 380);
+            let radius = FloatingShape::Dialog.radius_of(
+                Rect {
+                    left: edges.0,
+                    top,
+                    width: edges.1 - edges.0,
+                    height,
+                },
+                1.0,
+            );
+            let texts = (0..height as i32 / 13).map(|row| Item::Text {
+                line: fonts.lay(Face::Code, &format!("{row} qЙ|_ код {{}}"), Scale::DEFAULT),
+                at: (90.0 + row as f32, top + row * 13),
+                color: 0xddeeff,
+                font_style: 0,
+                tint: None,
+            });
+            let surface = [
+                Item::Shadow {
+                    edges,
+                    top,
+                    height,
+                    shape: FloatingShape::Dialog,
+                },
+                Item::Round {
+                    edges,
+                    top,
+                    height,
+                    radius,
+                    color: 0x22_2a30,
+                },
+            ];
+
+            surface.into_iter().chain(texts).collect::<Vec<Item>>()
+        };
+        let background = Item::Fill {
+            edges: (0.0, size.0 as f32),
+            top: 0,
+            height: size.1,
+            color: 0x33_4455,
+        };
+        let mut raster = FrameRaster::default();
+        let mut pixels = vec![1; size.0 * size.1];
+        for (age, (top, has_scrim)) in [(20, false), (47, true), (51, true), (33, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let scrim = has_scrim.then_some(Item::Scrim(None));
+            let items: Vec<Item> = (dialog(10).into_iter())
+                .chain(scrim)
+                .chain(dialog(top))
+                .collect();
+            let lists = vec![list_of(std::slice::from_ref(&background)), list_of(&items)];
+            raster.redraw(lists.clone(), look, &mut pixels, size, age.min(1));
+            assert!(pixels == whole(&lists, look, size), "кадр {age}");
+        }
     }
 
     /// Случайные списки меняются понемногу, а буферов то один, то три: кадр по частям в каждом

@@ -2,13 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::Command;
+use pepe_core::{Command, IndentationLayer};
 use pepe_lib::{infra::util::path_after_move, session::file_view_states::FileViewState};
 use pepe_ui::text::Phrase;
 
 use super::{
     Opening, Texts, is_unsaved, msg,
-    msg::{JumpCause, JumpTarget, Loaded, OpenParams, TextsEvent, TextsMsg},
+    msg::{
+        FileIndentation, JumpCause, JumpTarget, Loaded, LoadedFile, OpenParams, TextsEvent,
+        TextsMsg,
+    },
     open::{OpenText, PendingSave},
     opening_slot,
     places::OpeningLayer,
@@ -18,7 +21,7 @@ use crate::{
     exec::{
         Cx,
         view::{EDITOR, Place, PlaceId, WorkIndicator},
-        work::{Answer, Query, WorkQueue},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::{
         msg::{PanesMsg, TabOrder},
@@ -28,6 +31,8 @@ use crate::{
     status::msg::StatusMsg,
     unsaved_changes::msg::UnsavedChangesMsg,
 };
+
+const EDITORCONFIG: RequestSlot = RequestSlot::new("editorconfig");
 
 impl Texts {
     /// Ставит слой открытия, пока хоть один файл читается, и убирает его потом.
@@ -148,9 +153,21 @@ impl Texts {
         );
         let query = Query::new(WorkQueue::Reads, move |system| {
             let creation = template.map_or(Ok(()), |template| system.create(&file_path, template));
-            let loaded = creation.and_then(|()| system.read(&file_path, encoding));
+            let loaded = creation.and_then(|()| {
+                let (buffer, stamp) = system.read(&file_path, encoding)?;
+                let indentation = FileIndentation {
+                    editorconfig: system.editorconfig(&file_path),
+                    detected: IndentationLayer::detect(&buffer.snapshot()),
+                };
 
-            loaded.map_err(|error| format!("{}: {error}", file_path.display()))
+                Ok(LoadedFile {
+                    buffer,
+                    stamp,
+                    indentation,
+                })
+            });
+
+            loaded.map_err(|error: std::io::Error| format!("{}: {error}", file_path.display()))
         });
         let query = query
             .in_slot(opening_slot(&path))
@@ -168,7 +185,7 @@ impl Texts {
             return;
         };
         self.update_opening_layer(cx);
-        let (buffer, stamp) = match answer {
+        let file = match answer {
             Answer::Fresh(Ok(loaded)) => loaded,
             Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
             Answer::Cached(_) | Answer::Failed => {
@@ -177,7 +194,8 @@ impl Texts {
                 return cx.send(StatusMsg::Fail(message));
             }
         };
-        let mut open_text = OpenText::new(buffer, Some(stamp), opening.params.for_preview);
+        let mut open_text = OpenText::new(file, opening.params.for_preview);
+        open_text.update_indentation(&path, &cx.views(), cx.now);
         open_text.wraps = self.wraps.remove(&path);
         if let Some(text) = &opening.rescued_text {
             open_text.replace(text);
@@ -191,6 +209,38 @@ impl Texts {
         self.add_places(&path, cx);
         self.update_layout(&path, cx);
         self.show(path, opening, cx);
+    }
+
+    /// Читает `.editorconfig` всех открытых файлов заново.
+    pub(super) fn read_editorconfig(&mut self, cx: &mut Cx<Self>) {
+        let paths: Vec<PathBuf> = self.open_texts.ids();
+        if paths.is_empty() {
+            return;
+        }
+        let query = Query::new(WorkQueue::Reads, move |system| {
+            let layers = (paths.iter()).map(|path| (path.clone(), system.editorconfig(path)));
+
+            layers.collect()
+        });
+        cx.query(query.in_slot(EDITORCONFIG), TextsMsg::EditorconfigRead);
+    }
+
+    pub(super) fn editorconfig_read(
+        &mut self,
+        answer: Answer<Vec<(PathBuf, IndentationLayer)>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Answer::Fresh(layers) | Answer::Cached(layers)) = answer else {
+            return;
+        };
+        for (path, layer) in layers {
+            let views = cx.views();
+            let now = cx.now;
+            if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
+                open_text.set_editorconfig(layer);
+                open_text.update_indentation(&path, &views, now);
+            }
+        }
     }
 
     /// Открывает вкладки прошлого сеанса. В пустом окне восстанавливаются разрезы редактора и
@@ -324,12 +374,17 @@ impl Texts {
         };
         let moves = self.open_texts.iter().filter_map(new_path);
         let moves = moves.filter(|(_, to)| !is_kept(to));
+        let mut has_moved = false;
         for (from, to) in moves.collect::<Vec<_>>() {
             self.remove_places(&from, cx);
             self.add_places(&to, cx);
             if let Some(open_text) = self.open_texts.rename(&from, to.clone(), cx) {
                 open_text.apply(Command::SetPath(to));
+                has_moved = true;
             }
+        }
+        if has_moved {
+            self.read_editorconfig(cx);
         }
     }
 

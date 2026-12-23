@@ -96,3 +96,57 @@
 # redraw.19 изменения большого окна помнятся в уменьшенном
 @ ../../ui/src/draw/redraw.rs
 -            self.damage.clear();
+
+# redraw.20 каждая полоса большой части кадра рисуется с её первой строки
+@ ../../ui/src/draw/redraw.rs
+-                top: part.top + index * rows_in_band,
++                top: part.top,
+
+# redraw.21 растянутая тень повторяет не среднюю строку
+@ ../../ui/src/draw/canvas.rs
+-                false => (index.saturating_sub(extra_rows)).max(self.middle_row),
++                false => index.saturating_sub(extra_rows),
+
+# redraw.22 правый край растянутой тени стоит на месте уменьшенной
+@ ../../ui/src/draw/canvas.rs
+-        let extra_columns = (size.0 - self.size.0).round() as i32;
++        let extra_columns = 0;
+
+# redraw.23 маска тени одна на все размеры окошек
+@ ../../ui/src/draw/overlays.rs
+-            (width.to_bits(), height, fraction.to_bits()),
++            (0, 0, fraction.to_bits()),
+
+# redraw.24 строка с глифом шрифта системы равна строке с заглушкой
+@ ../../ui/src/draw/fonts.rs
+-            && self.laid.glyph_ids().eq(other.laid.glyph_ids())
+
+# redraw.25 подложка картинки остаётся от прежней темы
+@ ../../ui/src/draw/raster/zoomed_image.rs
+-        let key = (area, zoom.scale.to_bits(), center, frame, inset);
++        let key = (area, zoom.scale.to_bits(), center, frame, 0);
+
+# redraw.26 после прихода шрифтов прошлый кадр годится
+@ exec/mod.rs
+         self.painted_version = None;
+-        self.raster.forget();
+         self.publish(self.all_view_ids(), Vec::new());
+
+# redraw.27 после шрифтов, темы и масштаба второй буфер не рисуется целиком
+@ ../../ui/src/draw/redraw.rs
+-        self.damage.push_front(damage.clone());
++        self.damage.push_front(if last.is_none() { Vec::new() } else { damage.clone() });
+
+# redraw.28 после шрифтов, темы и масштаба композитору не названо всё окно
+@ ../../ui/src/draw/redraw.rs
+-            scale: style.scale,
+-            stamps,
+-            dimmed_count,
+-            _lists: lists,
+-        });
++            scale: style.scale,
++            stamps,
++            dimmed_count,
++            _lists: lists,
++        });
++        let damage = if last.is_none() { Vec::new() } else { damage };

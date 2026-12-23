@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
+use pepe_core::IndentationLayer;
 use pepe_lib::{
     config::settings::{Check, Settings},
     keymap::Bindings,
@@ -79,6 +80,32 @@ impl ViewType for WrapSetting {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = bool;
+}
+
+/// Отступы из файла настроек: общий и по модулям языков.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IndentationSettingView {
+    pub(super) common: IndentationLayer,
+    pub(super) by_module: Arc<[IndentationLayer]>,
+}
+
+impl IndentationSettingView {
+    /// Отступ файла `path`: заданный его языку поверх общего. Язык действует и выключенный: он
+    /// выключает подсветку и сервер, а не отступы.
+    #[expect(clippy::disallowed_methods, reason = "дом правила")]
+    pub fn of_file(&self, path: &Path) -> IndentationLayer {
+        let language_layer = Language::of(path).map(|language| self.by_module[language.module()]);
+
+        language_layer.unwrap_or_default().or(self.common)
+    }
+}
+
+pub struct IndentationSetting;
+
+impl ViewType for IndentationSetting {
+    type Publisher = SinglePublisher<super::Config>;
+    type Id = ();
+    type Value = IndentationSettingView;
 }
 
 /// Красить ли папки, внутри которых есть изменения.

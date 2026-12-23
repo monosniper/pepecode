@@ -3,7 +3,9 @@
 mod scaled_images;
 mod zoomed_image;
 
-use cosmic_text::{FontSystem, SwashCache};
+use std::sync::Mutex;
+
+use cosmic_text::SwashCache;
 
 use super::{
     DrawList, Fonts, UiStyle,
@@ -13,7 +15,7 @@ use super::{
 use crate::draw::{
     Rect,
     canvas::{Canvas, squiggle},
-    fonts::glyphs::draw_glyphs,
+    fonts::glyphs::{SharedFonts, draw_glyphs},
     icons::IconCache,
     overlays::{Shadows, is_dark, scrim},
     parts::viewer::image::ImageView,
@@ -58,6 +60,7 @@ impl Raster {
         (width, height): (usize, usize),
     ) {
         fonts.with_font_system(|fonts| {
+            let fonts = &Mutex::new(fonts);
             for PlacedItem { item, area, bounds } in placed_items([display], style, (width, height))
             {
                 let mut canvas = Canvas::new(pixels, width, area).clipped(bounds);
@@ -72,7 +75,7 @@ impl Raster {
         item: &Item,
         canvas: &mut Canvas,
         style: &UiStyle,
-        fonts: &mut FontSystem,
+        fonts: &SharedFonts,
     ) {
         match *item {
             Item::BeginClip(_) | Item::EndClip => {}
@@ -131,7 +134,7 @@ impl Raster {
             } => {
                 let tint = tint.as_ref();
                 let tint = tint.map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
-                let glyphs = (&mut *fonts, &mut self.glyphs);
+                let glyphs = (fonts, &mut self.glyphs);
                 draw_glyphs(canvas, glyphs, &line.laid, at, (color, font_style), tint);
             }
             Item::Icon {

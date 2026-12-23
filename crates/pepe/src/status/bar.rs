@@ -1,5 +1,6 @@
 //! Рисует строку статуса и определяет, что в ней под указателем.
 
+use pepe_core::{IndentStyle, Indentation};
 use pepe_lib::infra::{panics::NOTICE, util::relative};
 use pepe_ui::{
     draw::{
@@ -181,9 +182,14 @@ impl TextSummary {
             "\r" => "CR",
             _ => "LF",
         };
-        let indent = match caret.indent {
-            "\t" => t(UiText::Tab).to_owned(),
-            spaces => spaces.len().to_string(),
+        let Indentation {
+            style,
+            size,
+            tab_width,
+        } = text.indentation;
+        let indent = match style {
+            IndentStyle::Tabs => format!("{} {tab_width}", t(UiText::Tab)),
+            IndentStyle::Spaces => size.to_string(),
         };
         let encoding = Some(items.len());
         items.extend([

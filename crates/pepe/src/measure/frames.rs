@@ -18,10 +18,8 @@ use crate::{
 
 const SIZE: (usize, usize) = (1920, 1013);
 const DIALOG_WINDOW_SIZE: (usize, usize) = (1440, 900);
-/// Окошко с тенью из кэша, мс: полкадра.
+/// Окошко с тенью из кэша, мс: полкадра, остальное время - его содержимому.
 const CACHED_SHADOW_BUDGET: f64 = BUDGET / 2.0;
-/// Первое окошко, для которого маска тени строится, мс: два кадра.
-const FIRST_SHADOW_BUDGET: f64 = BUDGET * 2.0;
 /// Затемнение вокруг окошка, мс: полкадра.
 const BACKDROP_BUDGET: f64 = BUDGET / 2.0;
 
@@ -60,19 +58,15 @@ pub(super) fn frames() -> Vec<Measure> {
             continue;
         };
         let (lines, page) = (viewport.total as f64, viewport.rows.len() as f64);
-        let mut add_measure = |name: &str, times, percentile| {
-            out.push(Measure::of(
-                format!("{kind}, {name}"),
-                times,
-                BUDGET,
-                percentile,
-            ));
+        let mut add_measure = |name: &str, times| {
+            let name = format!("{kind}, {name}");
+            out.push(Measure::of(name, times, BUDGET, Percentile::P99));
         };
-        for (name, step, percentile) in [
-            ("доезд", 0.3, Percentile::P99),
-            ("скролл", 3.3, Percentile::P99),
-            ("страница", page, Percentile::P50),
-            ("прыжок", 7919.5 * 131.0, Percentile::P50),
+        for (name, step) in [
+            ("доезд", 0.3),
+            ("скролл", 3.3),
+            ("страница", page),
+            ("прыжок", 7919.5 * 131.0),
         ] {
             let times = (0..FRAMES)
                 .map(|_| {
@@ -81,7 +75,7 @@ pub(super) fn frames() -> Vec<Measure> {
                     window.timed(|window| window.edit(&path, Command::Scroll(target_top - top)))
                 })
                 .collect();
-            add_measure(name, times, percentile);
+            add_measure(name, times);
         }
         // Прокрутка вбок туда и обратно в пределах длины строки.
         let max_left = (measure::SAMPLE_LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
@@ -94,7 +88,7 @@ pub(super) fn frames() -> Vec<Measure> {
                 window.timed(|window| window.edit(&path, Command::ScrollSideways(step)))
             })
             .collect();
-        add_measure("вбок", times, Percentile::P99);
+        add_measure("вбок", times);
         // Страница, когда текст сдвинут к концу строк: все строки кадра новые.
         let left = window.left(&path);
         window.edit(&path, Command::ScrollSideways(max_left - left));
@@ -105,7 +99,7 @@ pub(super) fn frames() -> Vec<Measure> {
                 window.timed(|window| window.edit(&path, Command::Scroll(target_top - top)))
             })
             .collect();
-        add_measure("страница при сдвиге", times, Percentile::P50);
+        add_measure("страница при сдвиге", times);
         // Правка в середине файла: сначала при сдвиге к концу строк, затем без сдвига. Правит
         // команда, а не нажатие, поэтому текст за курсором не прокручивается; нажатия замеряет
         // `live`.
@@ -130,7 +124,7 @@ pub(super) fn frames() -> Vec<Measure> {
                 times.push(window.timed(|window| window.edit(&path, Command::Type("я".into()))));
                 window.run_until_idle();
             }
-            add_measure(name, times, Percentile::P50);
+            add_measure(name, times);
             let left = window.left(&path);
             window.edit(&path, Command::ScrollSideways(-left));
         }
@@ -201,7 +195,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
         Measure::of(
             name("первое с маской тени"),
             vec![first_time],
-            FIRST_SHADOW_BUDGET,
+            BUDGET,
             Percentile::P50,
         ),
         Measure::of(
@@ -278,7 +272,7 @@ pub(super) fn wrap() -> Vec<Measure> {
     vec![
         Measure::of(name("включение"), enable_times, WRAP, Percentile::P50),
         Measure::of(name("выключение"), disable_times, WRAP, Percentile::P50),
-        Measure::of(name("смена ширины"), resize_times, WRAP, Percentile::P50),
+        Measure::of(name("смена ширины"), resize_times, BUDGET, Percentile::P99),
         Measure::of(
             name("кадр прокрутки"),
             scroll_times,

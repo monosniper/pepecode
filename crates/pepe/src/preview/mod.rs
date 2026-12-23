@@ -38,8 +38,8 @@ use wide::WideScrolls;
 
 use crate::{
     exec::{
-        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
-        ViewId, ViewReader, ViewTypeId,
+        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackedValue,
+        TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, PlaceId, Point, Rect},
         views_from_state,
@@ -101,18 +101,10 @@ struct TextPreview {
     wide_scrolls: WideScrolls,
 }
 
+#[derive(Default)]
 pub struct Preview {
-    state: TrackedMap<PreviewData>,
+    state: TrackedValue<PreviewData>,
     text_previews: TrackedMap<TextPreview>,
-}
-
-impl Default for Preview {
-    fn default() -> Self {
-        Preview {
-            state: TrackedMap::with_initial([((), PreviewData::default())]),
-            text_previews: TrackedMap::default(),
-        }
-    }
 }
 
 views_from_state! { Preview {
@@ -215,16 +207,16 @@ impl Preview {
             return;
         }
         self.text_previews.remove(path, cx);
-        let state = self.state.get(&()).expect("одна доска");
+        let state = &self.state;
         if state.selection.as_ref().is_some_and(|it| it.path == *path) {
-            self.state.get_mut(&(), cx).expect("одна доска").selection = None;
+            self.state.get_mut(cx).selection = None;
         }
     }
 
     /// Отдаёт на разбор показанный текст, если его ревизия ещё не спрошена. Если уже идёт разбор,
     /// просьба повторится после ответа. Вместо слишком большого файла показывается надпись.
     fn request_parse(&mut self, cx: &mut Cx<Self>) {
-        let state = self.state.get(&()).expect("одна доска");
+        let state = &self.state;
         let views = cx.views();
         let Some(path) = active_preview_path(&views).filter(|_| state.is_enabled) else {
             return;
@@ -250,7 +242,7 @@ impl Preview {
             (text_preview.parsed, text_preview.revision) = (Some(too_large()), Some(revision));
             return;
         }
-        self.state.get_mut(&(), cx).expect("одна доска").is_parsing = true;
+        self.state.get_mut(cx).is_parsing = true;
         let file_path = path.clone();
         let query = Query::new(WorkQueue::Highlight, move |system| {
             system.preview(&file_path, &snapshot.text(), images)
@@ -276,7 +268,7 @@ impl Preview {
             Answer::Fresh(it) | Answer::Cached(it) => (Some(it.0), it.1),
             Answer::Failed => (None, Images::default()),
         };
-        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let state = self.state.get_mut(cx);
         (state.is_parsing, state.images) = (false, images);
         let is_latest = self
             .text_previews
@@ -301,7 +293,7 @@ impl Preview {
 
     /// Включает или выключает предпросмотр справа.
     fn toggle(&mut self, cx: &mut Cx<Self>) {
-        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let state = self.state.get_mut(cx);
         state.is_enabled = !state.is_enabled;
         self.request_parse(cx);
     }
@@ -334,7 +326,7 @@ impl Preview {
 
             Some((from, to, link))
         });
-        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let state = self.state.get_mut(cx);
         let Some((from, to, link)) = clicked else {
             state.selection = None;
             return cx.send(TextsMsg::Focus(path.clone()));
@@ -361,7 +353,7 @@ impl Preview {
         let Some(position) = layout.and_then(|layout| layout.position_at(at, &views)) else {
             return;
         };
-        let state = self.state.get(&()).expect("одна доска");
+        let state = &self.state;
         let is_end_moved = state
             .selection
             .as_ref()
@@ -369,7 +361,7 @@ impl Preview {
         if !is_end_moved {
             return;
         }
-        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let state = self.state.get_mut(cx);
         let selection = state.selection.as_mut().expect("выделение есть");
         selection.to = position;
         if selection.from != position {
@@ -379,11 +371,11 @@ impl Preview {
 
     /// Кнопку мыши отпустили: если нажали на ссылке и не выделяли, она открывается в браузере.
     fn release(&mut self, cx: &mut Cx<Self>) {
-        let state = self.state.get(&()).expect("одна доска");
+        let state = &self.state;
         if !state.selection.as_ref().is_some_and(|it| it.is_dragging) {
             return;
         }
-        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let state = self.state.get_mut(cx);
         let selection = state.selection.as_mut().expect("выделение есть");
         selection.is_dragging = false;
         let Some(url) = selection.link.take() else {
@@ -400,7 +392,7 @@ impl Preview {
     /// Копирует выделенное в предпросмотре текста `path`, если выделено что-нибудь.
     fn copy(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let views = cx.views();
-        let state = self.state.get(&()).expect("одна доска");
+        let state = &self.state;
         let selection = state.selection.as_ref().filter(|it| it.path == *path);
         let layout = self
             .text_previews
@@ -420,14 +412,14 @@ impl Preview {
     /// Снимает выделение, если клавиши перешли от предпросмотра к самому тексту. Если их на время
     /// взяла другая область, например дерево файлов, выделение остаётся.
     fn clear_selection(&mut self, cx: &mut Cx<Self>) {
-        let state = self.state.get(&()).expect("одна доска");
+        let state = &self.state;
         let Some(path) = state.selection.as_ref().map(|it| it.path.clone()) else {
             return;
         };
         let views = cx.views();
         let text = views.read::<Area>(&text_area(path.clone()));
         if text.and_then(|it| it.focused_child.as_ref()) != Some(&preview_area(path)) {
-            self.state.get_mut(&(), cx).expect("одна доска").selection = None;
+            self.state.get_mut(cx).selection = None;
         }
     }
 }
@@ -542,11 +534,10 @@ impl Component for Preview {
         let AreaId::Preview(path) = area else {
             return;
         };
-        let (Some(text_preview), Some(state)) = (self.text_previews.get(path), self.state.get(&()))
-        else {
+        let Some(text_preview) = self.text_previews.get(path) else {
             return;
         };
-        let selection = (state.selection.as_ref())
+        let selection = (self.state.selection.as_ref())
             .filter(|it| it.path == *path)
             .map(|it| (it.from, it.to));
         paint::paint(path, (text_preview, selection), now, (style, views), out);
@@ -576,9 +567,8 @@ impl Component for Preview {
             state: std::mem::take(&mut self.state),
             text_previews: std::mem::take(&mut self.text_previews),
         };
-        if let Some(state) = self.state.get_mut(&(), cx) {
-            (state.is_parsing, state.images, state.selection) = (false, Images::default(), None);
-        }
+        let state = self.state.get_mut(cx);
+        (state.is_parsing, state.images, state.selection) = (false, Images::default(), None);
         for path in self.text_previews.ids() {
             if let Some(text_preview) = self.text_previews.get_mut(&path, cx) {
                 (

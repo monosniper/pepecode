@@ -1,6 +1,10 @@
 //! Запуск: разбор аргументов командной строки, каталоги настроек и состояния.
 
-use std::{ffi::OsString, fs, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use pepe_lib::platform;
 use pepe_ui::text::Phrase;
@@ -30,9 +34,17 @@ fn is_revision(base: &str) -> bool {
     matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Ближайший к файлу `file` каталог с `.git` вверх от него. У рабочей копии git `.git` - файл.
+fn repository_root(file: &Path) -> Option<&Path> {
+    file.ancestors()
+        .skip(1)
+        .find(|folder| folder.join(".git").exists())
+}
+
 impl Launch {
     /// Разбирает аргументы: путь, ревизия и подпись. Путь - каталог проекта или файл, тогда
-    /// проект - его каталог. Без пути открывается проект `last_project`.
+    /// проект - его репозиторий git, а без репозитория файл открывается без проекта. Без пути
+    /// открывается проект `last_project`.
     pub fn parse(
         arguments: impl IntoIterator<Item = OsString>,
         last_project: impl FnOnce() -> Option<PathBuf>,
@@ -57,16 +69,19 @@ impl Launch {
         let to_error = |error| LaunchError(format!("pepe: {}: {error}", path.display()), 1);
         let path = fs::canonicalize(&path).map_err(to_error)?;
 
-        Ok(match path.parent() {
-            Some(parent) if !path.is_dir() => Launch {
-                root: parent.to_owned(),
-                file: Some(path),
-                ..launch
-            },
-            _ => Launch {
+        if path.is_dir() {
+            return Ok(Launch {
                 root: path,
                 ..launch
-            },
+            });
+        }
+
+        Ok(Launch {
+            root: repository_root(&path)
+                .map(Path::to_owned)
+                .unwrap_or_default(),
+            file: Some(path),
+            ..launch
         })
     }
 }
@@ -84,7 +99,31 @@ mod tests {
     }
 
     #[test]
-    fn path_is_a_project_or_a_file_in_it() {
+    fn project_of_a_file_is_its_nearest_repository() {
+        let dir = TempDir::new("launch-file");
+        let root = fs::canonicalize(&dir).unwrap();
+        let (repository, nested) = (root.join("repo"), root.join("repo/src/deep"));
+        let worktree = root.join("repo/worktree");
+        fs::create_dir_all(repository.join(".git")).unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(worktree.join(".git"), "gitdir: ../.git/worktrees/w").unwrap();
+        let project_of = |file: PathBuf| {
+            fs::write(&file, "").unwrap();
+            let launch = parse(&[file.to_str().unwrap()]).unwrap();
+            assert_eq!(launch.file, Some(file));
+
+            launch.root
+        };
+
+        assert_eq!(project_of(nested.join("a.rs")), repository);
+        assert_eq!(project_of(repository.join("b.rs")), repository);
+        assert_eq!(project_of(worktree.join("c.rs")), worktree);
+        assert_eq!(project_of(root.join("alone.rs")), PathBuf::new());
+    }
+
+    #[test]
+    fn path_is_a_project_or_a_file() {
         let dir = TempDir::new("launch");
         let root = fs::canonicalize(&dir).unwrap();
         fs::write(dir.join("a.rs"), "").unwrap();
@@ -96,7 +135,6 @@ mod tests {
         assert_eq!(parse(&[&dir_path]), Ok(project));
         let file = Launch {
             file: Some(root.join("a.rs")),
-            root,
             ..Launch::default()
         };
         assert_eq!(

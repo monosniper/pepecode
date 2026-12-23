@@ -331,3 +331,13 @@
 @ search/grep.rs
 -            let end = line.column + line.length;
 +            let end = line.column + line.found.1 - line.found.0;
+
+# search.14.66 поиск по проекту открывается без проекта
+@ search/grep.rs
+-        if cx.views().project().is_none() {
++        if cx.read::<Project>(&()).is_none() {
+
+# search.14.67 поиск файла открывается без проекта
+@ search/files.rs
+-        if cx.views().project().is_none() {
++        if cx.read::<Project>(&()).is_none() {

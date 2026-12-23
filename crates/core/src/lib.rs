@@ -5,6 +5,7 @@ mod buffer;
 pub mod cells;
 mod editor;
 mod encoding;
+mod indentation;
 mod search;
 mod tree;
 mod word;
@@ -17,6 +18,7 @@ pub use buffer::{
 pub use cells::TAB_WIDTH;
 pub use editor::{CaretRange, Command, CommentMarks, Editor, Fold, INLAY_SIZE, Inlay, Motion};
 pub use encoding::{FileEncoding, decode};
+pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};
 pub use tree::{DiskEntry, Node, Tree, is_outside_project};
 pub use word::{is_word, word_step_len};

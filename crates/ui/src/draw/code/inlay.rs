@@ -45,15 +45,15 @@ pub(crate) fn shift_for_inlays(
 /// Как `column_at_cell`, но в строке `index` редактора с её подсказками. Ячейки подсказки относятся
 /// к символу, перед которым она стоит.
 pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
-    let inlays = editor.inlays(index);
+    let (inlays, tab_width) = (editor.inlays(index), editor.indentation().tab_width);
     let chunks = editor.buffer().line_chunks(index);
     if inlays.is_empty() {
-        return column_at_cell(chunks, cell);
+        return column_at_cell(chunks, cell, tab_width);
     }
     let line = editor.buffer().line(index, 0..usize::MAX);
     let (mut end, mut inlay_cells) = ((0, 0), 0);
     let mut remaining = inlays.iter().peekable();
-    for grapheme in pepe_core::cells::graphemes(&line, 0) {
+    for grapheme in pepe_core::cells::graphemes(&line, 0, tab_width) {
         if end.1 + inlay_cells >= cell {
             break;
         }

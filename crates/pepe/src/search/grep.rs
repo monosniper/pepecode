@@ -18,6 +18,7 @@ use pepe_lib::{
         rows::{ResultRow, entries, entry_of},
     },
 };
+use pepe_ui::text::{UiText, t};
 
 use super::{
     Search,
@@ -40,6 +41,7 @@ use crate::{
         msg::{FileColorsRequest, FileLineColors},
     },
     search::view::Prompt,
+    status::msg::StatusMsg,
     system::{self, ProjectMatches},
     texts::{
         msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
@@ -165,8 +167,8 @@ impl Search {
     /// Открывает окошко поиска по проекту с выделенным искомым, а без выделения - с прежним и его
     /// списком.
     pub(super) fn open_grep(&mut self, cause: OpenCause, replace: bool, cx: &mut Cx<Self>) {
-        if cx.read::<Project>(&()).is_none() {
-            return;
+        if cx.views().project().is_none() {
+            return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
         }
         let selected_text = self.query_from_selection(cx);
         let grep = match self.line.remove(&(), cx) {

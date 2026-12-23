@@ -73,6 +73,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BadCodeSize(value) => {
             write!(f, "размер шрифта кода \"{value}\" не число от 8 до 40")
         }
+        Phrase::BadIndent(value) => {
+            write!(f, "отступ \"{value}\" - не auto, tab или число от 1 до 16")
+        }
+        Phrase::BadTabWidth(value) => {
+            write!(f, "ширина таба \"{value}\" не число от 1 до 16")
+        }
         Phrase::BadGitlabHost(value) => write!(f, "узел GitLab \"{value}\" - не имя узла"),
         Phrase::NoSetting(key) => write!(f, "нет настройки \"{key}\""),
         Phrase::NoCheckSetting(key) => write!(f, "у проверки нет настройки \"{key}\""),

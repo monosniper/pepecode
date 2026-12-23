@@ -77,6 +77,48 @@ fn work_without_parses(h: &mut Harness) -> Vec<RunnableWork> {
     }
 }
 
+/// Буква не двигает ни свёрток, ни имён в других строках: списки остаются теми же. Имя на
+/// правленой строке сдвигается, а новая строка двигает всё ниже себя.
+#[test]
+fn letter_leaves_the_lists_of_the_whole_file_alone() {
+    let source = "trait A {}\nfn a() {\n    b();\n}\n";
+    in_both_orders(&[("a.rs", source)], |h| {
+        h.open("a.rs", false);
+        let lists = |h: &Harness| {
+            let decorations = decorations(h, "a.rs").unwrap();
+
+            (
+                Arc::clone(&decorations.foldable),
+                Arc::clone(&decorations.interface_names),
+            )
+        };
+        let name_positions = |h: &Harness| {
+            let names = lists(h).1;
+
+            (names.iter().map(|name| (name.line, name.column))).collect::<Vec<_>>()
+        };
+        let (old_folds, old_names) = lists(h);
+        assert_eq!(
+            (old_folds.to_vec(), name_positions(h)),
+            (vec![(1, 2)], vec![(0, 6)])
+        );
+        h.key("Down");
+        h.key("x");
+        let (folds, names) = lists(h);
+        assert!(Arc::ptr_eq(&folds, &old_folds) && Arc::ptr_eq(&names, &old_names));
+        h.key("Up");
+        h.key("Home");
+        h.key("x");
+        assert_eq!(name_positions(h), [(0, 7)]);
+        h.key("Home");
+        h.key("Enter");
+        assert_eq!(
+            (lists(h).0.to_vec(), name_positions(h)),
+            (vec![(2, 3)], vec![(1, 7)])
+        );
+    });
+}
+
 /// Строка и границы её цвета прежние, сменился только вид: ключевое слово стало комментарием.
 #[test]
 fn word_that_became_a_comment_is_repainted() {

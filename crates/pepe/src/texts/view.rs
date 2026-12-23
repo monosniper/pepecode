@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{CaretRange, Snapshot, TextChange, TextPosition};
+use pepe_core::{CaretRange, Indentation, Snapshot, TextChange, TextPosition};
 use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::{Line, TextDecorations};
 
@@ -44,6 +44,7 @@ pub struct TextView {
     /// Прочитан ли файл как текст.
     pub supported: bool,
     pub line_break: &'static str,
+    pub indentation: Indentation,
     /// Перенос строк, если его переключали у этого текста; иначе - по настройке.
     pub wraps: Option<bool>,
 }
@@ -80,6 +81,7 @@ impl PartialEq for TextView {
                 it.disk,
                 it.language,
                 it.wraps,
+                it.indentation,
             )
         };
 
@@ -187,8 +189,11 @@ pub fn text_position(
         // Ограничение: в продолжении перенесённой строки ячейка считается от начала всей строки,
         // поэтому точка уходит вправо и остаётся у края текста. Если это станет мешать, ряд нужно
         // взять у `Texts`.
-        let text_before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
-        let cells = pepe_core::cells::advance(&text_before, 0) as f64;
+        let text_before = text.snapshot.line_before(TextPosition {
+            line: at.0,
+            column: at.1,
+        });
+        let cells = pepe_core::cells::advance(&text_before, 0, text.indentation.tab_width) as f64;
 
         return Some(PositionOnScreen::OutOfView(Point {
             x: place.rect.x
@@ -232,8 +237,6 @@ pub struct CaretView {
     pub cell: usize,
     /// Сколько символов выделено главным курсором.
     pub selected: usize,
-    /// Шаг отступа строки курсора.
-    pub indent: &'static str,
 }
 
 /// Последние правки текста.

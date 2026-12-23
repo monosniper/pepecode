@@ -14,6 +14,11 @@ use crate::text::{UiText, t};
 
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEARBY_LINES: usize = 2000;
+/// И не больше стольких символов в каждую сторону: в файле с длинными строками иначе читался бы
+/// весь файл.
+const NEARBY_LEN: usize = 1 << 18;
+/// В строке курсора длиннее слова не ищутся: она читается на каждую букву.
+const MAX_CARET_LINE_LEN: usize = 1 << 14;
 /// Пояснение у фразы кода, развёрнутой из сокращения.
 pub const PHRASE: &str = t(UiText::PhraseKind);
 /// Сокращение фразы - от двух до стольких букв.
@@ -112,15 +117,6 @@ fn tables(
     (active_path, line): (&Path, usize),
     cache: &mut PhraseCache,
 ) -> Vec<Arc<Table>> {
-    let phrases_of_lines =
-        |text: &Snapshot, lines: std::ops::Range<usize>, skipped_line: Option<usize>| {
-            let mut table = Table::new();
-            for line in lines.filter(|&line| Some(line) != skipped_line) {
-                count_phrases(&mut table, &text.line(line));
-            }
-
-            table
-        };
     let cached_tables = &mut cache.tables;
     cached_tables.retain(|path, _| texts.iter().any(|text| text.path() == path));
     let mut tables = Vec::with_capacity(texts.len());
@@ -130,10 +126,7 @@ fn tables(
             let table = match &cache.near {
                 Some((cached_key, table)) if *cached_key == near_key => Arc::clone(table),
                 _ => {
-                    let caret_line = near_key.1;
-                    let lines = caret_line.saturating_sub(NEARBY_LINES)
-                        ..(caret_line + NEARBY_LINES).min(near_key.2);
-                    let table = Arc::new(phrases_of_lines(text, lines, Some(caret_line)));
+                    let table = Arc::new(phrases_of(&nearby_text(text, line)));
                     cache.near = Some((near_key, Arc::clone(&table)));
                     table
                 }
@@ -148,11 +141,11 @@ fn tables(
         let table = match cached_revision {
             Some((_, table)) => Arc::clone(table),
             None => {
-                let table = Arc::new(phrases_of_lines(
-                    text,
-                    0..NEARBY_LINES.min(text.line_count()),
-                    None,
-                ));
+                let table = Arc::new(phrases_of(&[text.text_of_lines(
+                    0..NEARBY_LINES,
+                    NEARBY_LEN,
+                    false,
+                )]));
                 cached_tables.insert(text.path().to_owned(), (revision, Arc::clone(&table)));
                 table
             }
@@ -179,26 +172,46 @@ fn local_candidate(text: String, is_phrase: bool) -> Candidate {
     }
 }
 
+/// Текст строк вокруг строки `line`: выше неё и ниже. Самой её в нём нет: она набирается.
+fn nearby_text(text: &Snapshot, line: usize) -> [String; 2] {
+    let above = line.saturating_sub(NEARBY_LINES)..line;
+
+    [
+        text.text_of_lines(above, NEARBY_LEN, true),
+        text.text_of_lines(line + 1..line + NEARBY_LINES, NEARBY_LEN, false),
+    ]
+}
+
+/// Фразы строк текстов `texts`.
+fn phrases_of(texts: &[String]) -> Table {
+    let mut table = Table::new();
+    for line in texts.iter().flat_map(|text| text.split(['\n', '\r'])) {
+        count_phrases(&mut table, line);
+    }
+
+    table
+}
+
 /// Добавляет в `table` фразы строки `text`: подряд идущие слова из строчных букв в её начале,
 /// от двух слов.
 fn count_phrases(table: &mut Table, text: &str) {
     let body = text.trim_start();
     let indent = text.len() - body.len();
-    let mut phrase = String::new();
     let words = body
         .split(' ')
         .take_while(|word| !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase()));
+    let mut end = 0;
     for (index, word) in words.enumerate() {
-        if index > 0 {
-            phrase.push(' ');
+        end += word.len() + usize::from(index > 0);
+        if index == 0 {
+            continue;
         }
-        phrase.push_str(word);
-        if index > 0 {
-            *table
-                .entry(phrase.clone())
-                .or_default()
-                .entry(indent)
-                .or_default() += 1;
+        let phrase = &body[..end];
+        if !table.contains_key(phrase) {
+            table.insert(phrase.to_owned(), HashMap::new());
+        }
+        if let Some(indents) = table.get_mut(phrase) {
+            *indents.entry(indent).or_default() += 1;
         }
     }
 }
@@ -235,17 +248,15 @@ pub fn words(
     let near_words = match phrase_cache {
         Some((cached_key, near_words)) if *cached_key == key => Arc::clone(near_words),
         _ => {
-            let lines = line.saturating_sub(NEARBY_LINES)..(line + NEARBY_LINES).min(key.2);
-            let mut unique_words = HashSet::new();
-            for index in lines.filter(|&index| index != line) {
-                let text = text.line(index);
-                for word in text.split(|sign: char| !is_word(sign)) {
-                    if !word.is_empty() && !unique_words.contains(word) {
-                        unique_words.insert(word.to_owned());
-                    }
-                }
-            }
-            let near_words = Arc::new(unique_words.into_iter().collect::<Vec<_>>());
+            let nearby_text = nearby_text(text, line);
+            let words = (nearby_text.iter()).flat_map(|text| text.split(|sign| !is_word(sign)));
+            let unique_words: HashSet<&str> = words.filter(|word| !word.is_empty()).collect();
+            let near_words = Arc::new(
+                unique_words
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            );
             *phrase_cache = Some((key, Arc::clone(&near_words)));
             near_words
         }
@@ -258,7 +269,7 @@ pub fn words(
             .iter()
             .all(|sign| letters.next() == Some(*sign))
     };
-    let caret_words = text.line(line);
+    let caret_words = text.text_of_lines(line..line + 1, MAX_CARET_LINE_LEN, false);
     let caret_words = caret_words.split(|sign: char| !is_word(sign));
     let mut listed_words = HashSet::new();
     let mut matched_words = Vec::new();

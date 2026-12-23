@@ -6,16 +6,20 @@ use super::*;
 impl ClaudeChats {
     /// Отправляет сообщение `text`. Если показана стенограмма, его получает её чат, при
     /// необходимости запущенный заново с той же сессией. Из другой вкладки начинается новый чат в
-    /// каталоге проекта: сначала создаётся и открывается его стенограмма, потом запускается
+    /// каталоге проекта, а без него - показанного файла: сначала создаётся и открывается его стенограмма, потом запускается
     /// процесс, чтобы его ответы дописывались к уже открытому тексту.
     pub(super) fn send_message(&mut self, text: String, cx: &mut Cx<Self>) {
         let Some(dir) = chat::transcripts_dir().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let shown = cx
             .read::<ShownFiles>(&())
             .and_then(|shown_files| shown_files.active());
+        let file_folder = || shown.and_then(|path| path.parent());
+        let root = (cx.views().project().map(PathBuf::as_path))
+            .or_else(file_folder)
+            .map(Path::to_owned)
+            .unwrap_or_default();
         if let Some(transcript) = shown.filter(|path| path.starts_with(&dir)).cloned() {
             let text_view = cx.read::<Text>(&transcript);
             let first_line = text_view.map(|text| text.snapshot.line(0));

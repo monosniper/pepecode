@@ -368,7 +368,7 @@ impl ViewType for HeldModifiers {
     type Value = Mods;
 }
 
-/// Корень проекта.
+/// Корень проекта; пустой - окно без проекта (`ViewReader::project`).
 pub struct Project;
 
 impl ViewType for Project {

@@ -18,7 +18,7 @@ use lsp_types::{
     DocumentSymbolResponse, Position,
     request::{DocumentSymbolRequest, HoverRequest, InlayHintRequest, Request as _},
 };
-use pepe_core::{Buffer, FileEncoding, Snapshot};
+use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
     diag::Problem,
@@ -364,6 +364,10 @@ impl System for FakeSystem {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    fn editorconfig(&self, path: &Path) -> IndentationLayer {
+        pepe_lib::config::editorconfig::indentation(path)
     }
 
     fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {

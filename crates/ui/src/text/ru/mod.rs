@@ -241,6 +241,13 @@ font_size = 13
 # перенос переключается отдельно.
 wrap = off
 
+# Отступ: auto - как уже отступлено в файле, tab или число пробелов от 1 до 16. Ширина таба -
+# число от 1 до 16. То же для одного языка - с его именем. Файл .editorconfig проекта важнее.
+# indent = auto
+# tab_width = 4
+# indent.typescript = 2
+# tab_width.go = 8
+
 # Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
 # изменённого: on или off.
 changed_folders = on
@@ -366,6 +373,7 @@ done
         UiText::NoCacheDir => "не найден каталог кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::BranchNeedsProject => "ветку показывает открытый проект",
+        UiText::NoProject => "папка не открыта",
         UiText::CacheNoParent => "у каталога кэша нет родителя",
         UiText::NotResponding => "не отвечает",
         UiText::No => "нет",

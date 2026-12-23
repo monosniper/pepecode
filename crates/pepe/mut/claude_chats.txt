@@ -129,3 +129,7 @@
 @ ../../lib/src/infra/process.rs
 -            .filter(|path| path.is_absolute() && crate::platform::is_executable(path)),
 +            .filter(|path| path.is_absolute() && path.is_file()),
+
+# claude_chats.90.03 чат без проекта запускается в пустом каталоге
+@ claude_chats/chats.rs
+-            .or_else(file_folder)

@@ -269,6 +269,7 @@ pub enum UiText {
     NoCacheDir,
     ProcessKilled,
     BranchNeedsProject,
+    NoProject,
     CacheNoParent,
     NotResponding,
     No,
