@@ -59,7 +59,7 @@ Ctrl+Shift+V | меню:
 Ctrl+Alt+Shift+V | меню:
 Ctrl+W | вкладки:; курсоры:; меню:; текст:
 Alt+W | меню:
-Ctrl+Alt+W | вкладки:; курсоры:; меню:; текст:
+Ctrl+Alt+W | меню:; статус: панель не закрыта: она единственная
 Ctrl+Shift+W | вкладки:; курсоры:; меню:; текст:
 Alt+Shift+W | меню:
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; меню:; текст:
@@ -291,7 +291,7 @@ Ctrl+Alt+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; тек
 Ctrl+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
 Ctrl+Alt+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
 Ctrl+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | меню:; статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | меню:; статус: разрезать нечего: в панели одна вкладка
 Minus | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo-o bar foo\n    baz(foo, 2);\n"

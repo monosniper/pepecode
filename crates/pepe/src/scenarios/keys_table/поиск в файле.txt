@@ -30,7 +30,7 @@ Ctrl+Shift+V | чтение буфера:
 Ctrl+Alt+Shift+V | чтение буфера:
 Ctrl+W | вкладки:; курсоры:; строка:; текст:
 Alt+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+W | вкладки:; курсоры:; строка:; текст:
+Ctrl+Alt+W | статус: панель не закрыта: она единственная
 Ctrl+Shift+W | вкладки:; курсоры:; строка:; текст:
 Alt+Shift+W | поиск в файле:; работа: Searching; строка: Найти "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; строка:; текст:
@@ -117,7 +117,7 @@ Shift+Comma | поиск в файле:; работа: Searching; строка: 
 Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | поиск в файле:; работа: Searching; строка: Найти "foo-" [false, false, false] замена в фокусе false

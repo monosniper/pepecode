@@ -30,7 +30,7 @@ Ctrl+Shift+V | чтение буфера:
 Ctrl+Alt+Shift+V | чтение буфера:
 Ctrl+W | вкладки:; курсоры:; текст:
 Alt+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
-Ctrl+Alt+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+W | статус: панель не закрыта: она единственная
 Ctrl+Shift+W | вкладки:; курсоры:; текст:
 Alt+Shift+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
@@ -83,7 +83,7 @@ Shift+Comma | строка: Найти в проекте "foo<" [false, false, f
 Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | строка: Найти в проекте "foo-" [false, false, false] замена в фокусе false

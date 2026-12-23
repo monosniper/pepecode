@@ -77,12 +77,12 @@
 прямоугольник	00493a3d
 текст "Ctrl+W" JetBrains Mono 400	00b8b5b1
 текст "Закрыть" Onest 400	00ece9e5
-текст "Закрыть другие" Onest 400	00ece9e5
-текст "Закрыть вкладки справа" Onest 400	00ece9e5
-текст "Ctrl+Shift+W" JetBrains Mono 400	00908d89
-текст "Закрыть все" Onest 400	00ece9e5
+текст "Ctrl+Alt+Shift+W" JetBrains Mono 400	00908d89
+текст "Закрыть всё во всех панелях" Onest 400	00ece9e5
 текст "Alt+Shift+←" JetBrains Mono 400	00908d89
 текст "Вкладку в панель слева" Onest 400	00ece9e5
+текст "Ctrl+Alt+\\" JetBrains Mono 400	00908d89
+текст "Объединить панели" Onest 400	00ece9e5
 текст "Копировать абсолютный путь" Onest 400	00ece9e5
 текст "Копировать относительный путь" Onest 400	00ece9e5
 текст "Копировать имя" Onest 400	00ece9e5

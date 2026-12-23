@@ -25,7 +25,7 @@ Ctrl+Alt+V | чтение буфера:
 Ctrl+Shift+V | чтение буфера:
 Ctrl+Alt+Shift+V | чтение буфера:
 Ctrl+W | вкладки:; курсоры:; текст:
-Ctrl+Alt+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+W | статус: панель не закрыта: она единственная
 Ctrl+Shift+W | вкладки:; курсоры:; текст:
 Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
 0 | ранжирование:; строка: Файл "0" [false, false, false] замена в фокусе false
@@ -109,7 +109,7 @@ Shift+Comma | ранжирование:; строка: Файл "<" [false, fals
 Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
-Ctrl+Alt+Backslash | статус: разрезать нечего: в панели одна вкладка
+Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка
 Minus | ранжирование:; строка: Файл "-" [false, false, false] замена в фокусе false
