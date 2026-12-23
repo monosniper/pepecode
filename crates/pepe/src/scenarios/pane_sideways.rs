@@ -223,10 +223,10 @@ fn selection_rolls_every_pane_to_the_end_of_the_line() {
 }
 
 /// Широкие знаки и подсказки в коде занимают больше ячеек, чем символов, и таб - не единственная
-/// причина мерить строку в ячейках.
+/// причина мерить строку в ячейках. Самая длинная строка экрана может стоять в любом его ряду.
 #[test]
 fn wide_signs_and_inlays_count_in_the_width_of_the_line() {
-    let wide_line = "漢".repeat(40);
+    let wide_line = format!("коротко\n\n{}", "漢".repeat(40));
     let hinted_line = "x".repeat(50);
     let files = [
         ("a.txt", &*wide_line),
@@ -247,7 +247,7 @@ fn wide_signs_and_inlays_count_in_the_width_of_the_line() {
             let at = h.at(&h.text_area(name), 0, 3);
             h.sideways(at, 1000.0);
             h.wait(1000);
-            let row = &viewport(h, name).rows[0];
+            let row = viewport(h, name).rows.last().unwrap();
             let cell = f64::from(viewport(h, name).grid.cell);
             let width = f64::from(row.char_edge(usize::MAX)) / cell;
             let max_left = (width + 1.0 - visible_columns(h, name)).max(0.0);
