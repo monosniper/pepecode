@@ -86,6 +86,10 @@ pub fn is_process_alive(_: u32) -> bool {
     true
 }
 
+pub fn replace_process(_: &mut Command) -> io::Error {
+    unsupported()
+}
+
 pub fn running_programs() -> Vec<PathBuf> {
     Vec::new()
 }

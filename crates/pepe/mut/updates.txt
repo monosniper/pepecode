@@ -1,0 +1,44 @@
+## Обновление редактора.
+
+# updates.01 вопрос о правках при перезапуске забывает о перезапуске
+@ unsaved_changes/mod.rs
+-            UnsavedChangesMsg::QuitAnswered(after, reply)
++            UnsavedChangesMsg::QuitAnswered(AfterExit::Quit, reply)
+
+# updates.02 запрос загрузки не отменяется
+@ updates/mod.rs
+                     let description = description.clone();
+-                    cx.cancel(DOWNLOAD);
+
+# updates.03 установку отменяет сброс
+@ updates/mod.rs
+-                cx.query(query.in_slot(INSTALL).must_finish(), UpdatesMsg::Installed);
++                cx.query(query.in_slot(INSTALL), UpdatesMsg::Installed);
+
+# updates.04 отложенная версия не запоминается на диске
+@ updates/check.rs
+-    system.write_state(&[(POSTPONED_FILE.into(), version.to_string().into_bytes())]);
+
+# updates.05 после панических закрытий редактор перезапускается
+@ exec/mod.rs
+-        self.exit_requested == Some(AfterExit::Restart) && !self.crashed
++        self.exit_requested == Some(AfterExit::Restart)
+
+# updates.06 своя проверка без связи больше не повторяется
+@ updates/mod.rs
+-                self.schedule_check(MIN_CHECK_INTERVAL, cx);
+
+# updates.07 проверка не сохраняет описание
+@ updates/check.rs
+-            file(DESCRIPTION_FILE, signed.json),
+
+# updates.08 за каталогом версий не следят
+@ updates/mod.rs
+-            self.versions_watch = Some(watch);
++            drop(watch);
+
+# updates.09 сброс не начинает заново
+@ updates/mod.rs
+         if self.keeps_tabs.is_some() {
+-            self.prepare(cx);
+         }

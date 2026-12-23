@@ -84,16 +84,16 @@
 
 # exec_and_disk.1.16 Exit бросает остаток стека
 @ exec/mod.rs
--            Step::Exit => self.exit_requested = true,
-+            Step::Exit => {
-+                self.exit_requested = true;
+-            Step::Exit(after) => self.exit_requested = Some(after),
++            Step::Exit(after) => {
++                self.exit_requested = Some(after);
 +                self.step_stack.clear();
 +            }
 
 # exec_and_disk.1.17 окно не ждёт работ с keep
 @ exec/mod.rs
--        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
-+        self.exit_requested || self.crashed
+-        (self.exit_requested.is_some() || self.crashed) && !self.works.has_must_finish_work()
++        self.exit_requested.is_some() || self.crashed
 
 # exec_and_disk.1.18 нет кадра после конца плавной прокрутки
 @ exec/mod.rs
@@ -269,15 +269,15 @@
 
 # exec_and_disk.1.55 закрытие окна не ждёт записи
 @ unsaved_changes/mod.rs
--            self.exit_wait.insert((), ExitWait::WritesEnd, cx);
-+            cx.exit();
+-            self.exit_wait.insert((), ExitWait::WritesEnd(after), cx);
++            cx.exit(after);
 
 # exec_and_disk.1.56 проверок после записи нет
 @ unsaved_changes/mod.rs
                      && cx.ids::<PendingWrite>().next().is_none()
                  {
                      self.exit_wait.remove(&(), cx);
--                    self.quit(cx);
+-                    self.quit(after, cx);
 
 # exec_and_disk.1.57 действие не отменяет отложенное закрытие окна
 @ unsaved_changes/mod.rs
@@ -1067,8 +1067,8 @@
                      && cx.ids::<PendingWrite>().next().is_none()
                  {
                      self.exit_wait.remove(&(), cx);
--                    self.quit(cx);
-+                    cx.exit();
+-                    self.quit(after, cx);
++                    cx.exit(after);
 
 # exec_and_disk.5.16 вкладки сводятся в порядке имён
 @ panes/mod.rs
@@ -1082,8 +1082,8 @@
 
 # exec_and_disk.5.19 ответ "Не сохранять" закрывает окно, не дожидаясь начатой записи
 @ exec/mod.rs
--        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
-+        self.exit_requested || self.crashed && !self.works.has_must_finish_work()
+-        (self.exit_requested.is_some() || self.crashed) && !self.works.has_must_finish_work()
++        self.exit_requested.is_some() || self.crashed && !self.works.has_must_finish_work()
 
 # exec_and_disk.5.20 просьба записать ещё раз при закрытии вкладки забыта
 @ unsaved_changes/mod.rs

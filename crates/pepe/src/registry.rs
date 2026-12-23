@@ -17,7 +17,7 @@ pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
-        Msg, ViewReader,
+        AfterExit, Msg, ViewReader,
         input::{Action, HitSpot, KeyAction},
         view::{AreaKey, FileQuestionId, OpenCause, Point},
     },
@@ -66,6 +66,7 @@ macro_rules! components {
             Vcs: vcs = crate::vcs::Vcs;
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
+            Updates: updates = crate::updates::Updates;
             #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::EchoProbe;
             #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::ObserverProbe;
         }
@@ -183,6 +184,9 @@ macro_rules! view_types {
             SettingsWindow: settings_window = crate::settings_screen::view::SettingsWindow;
             SettingsKeys: settings_keys = crate::settings_screen::view::SettingsKeys;
             PermissionRequest: permission_request = crate::claude_chats::view::PermissionRequest;
+            UpdateStatus: update_status = crate::updates::view::UpdateStatus;
+            UpdateNotice: update_notice = crate::updates::view::UpdateNotice;
+            NewReleases: new_releases = crate::updates::view::NewReleases;
             #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
             #[cfg(test)] ObserverLog: observer_log = crate::scenarios::probes::ObserverLog;
             #[cfg(test)] TextPresence: text_presence = crate::scenarios::probes::TextPresence;
@@ -332,7 +336,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
     }
     let cause = OpenCause { action, spot };
     let key_action = match action {
-        Action::Quit => return Some(UnsavedChangesMsg::Quit.into()),
+        Action::Quit => return Some(UnsavedChangesMsg::Quit(AfterExit::Quit).into()),
         Action::MainMenu => {
             return Some(
                 SessionMsg::Menu {

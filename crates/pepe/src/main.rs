@@ -8,12 +8,14 @@ use std::{env, process::ExitCode};
 
 use pepe::{
     config::msg::ConfigMsg,
+    exec::Exec,
     layout::msg::LayoutMsg,
     servers::msg::ServersMsg,
     session::msg::SessionMsg,
     status::msg::StatusMsg,
     system::{self, ApplyFn, Launch, StartupTask},
     texts::msg::{OpenParams, TextsMsg},
+    updates::view::restart_arguments,
     vcs::msg::VcsMsg,
 };
 use pepe_lib::{
@@ -114,6 +116,12 @@ fn main() -> ExitCode {
             pepe_lib::infra::dirs::shorten_home(settings_file, &home.clone().unwrap_or_default())
         })
         .unwrap_or_default();
+    let review = (
+        launch.root.clone(),
+        launch.base.clone(),
+        launch.label.clone(),
+    );
+    let arguments = Box::new(move |exec: &Exec| restart_arguments(&exec.views(), &review));
     let result = system::run(
         launch.root,
         state,
@@ -149,6 +157,7 @@ fn main() -> ExitCode {
                 });
             }
         },
+        arguments,
     );
     if let Err(error) = &result {
         eprintln!("pepe: {error}");

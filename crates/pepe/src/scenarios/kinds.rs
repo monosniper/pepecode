@@ -12,6 +12,7 @@ use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
 use pepe_lib::{
     infra::util::size,
     lsp::registry::ServerEntry,
+    updates::{Description, SignedDescription, UpdateError, Version},
     viewers::{
         archive::{ArchiveContents, Format},
         pdf::Document,
@@ -183,6 +184,32 @@ impl Trash for PanickingSystem {
 }
 
 impl System for PanickingSystem {
+    fn local_time(&self) -> Option<pepe_lib::updates::local_time::LocalTime> {
+        panic_always()
+    }
+    fn update_setup(&self) -> crate::system::UpdateSetup {
+        panic_always()
+    }
+    fn linked_version(&self) -> Option<Version> {
+        panic_always()
+    }
+    fn fetch_description(&self) -> Result<SignedDescription, UpdateError> {
+        panic_always()
+    }
+    fn open_description(&self, _: &SignedDescription) -> Result<Description, UpdateError> {
+        panic_always()
+    }
+    fn download_update(
+        &self,
+        _: &Description,
+        _: &dyn Fn(usize),
+        _: &dyn Fn() -> bool,
+    ) -> Result<PathBuf, UpdateError> {
+        panic_always()
+    }
+    fn install_update(&self, _: &Version, _: &Path) -> Result<(), UpdateError> {
+        panic_always()
+    }
     fn now(&self) -> Instant {
         panic_always()
     }

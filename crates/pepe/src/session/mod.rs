@@ -268,7 +268,7 @@ impl Component for Session {
 
     fn handle(&mut self, msg: SessionMsg, cx: &mut Cx<Self>) {
         match msg {
-            SessionMsg::Exit => self.save(AfterSave::Exit, cx),
+            SessionMsg::Exit(after) => self.save(AfterSave::Exit(after), cx),
             SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::SwitchAnswered { root, reply } => {
                 // Без ответа проект не меняется.

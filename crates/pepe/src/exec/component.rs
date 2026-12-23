@@ -132,6 +132,15 @@ pub enum WindowOp {
     ToggleMaximize,
 }
 
+/// Что сделать, когда окно закрыто.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterExit {
+    /// Завершить процесс.
+    Quit,
+    /// Запустить на его месте установленную версию с тем же проектом.
+    Restart,
+}
+
 /// То, что исполнитель должен сделать дальше; шаги лежат на его стеке.
 pub(super) enum Step {
     Msg(Msg),
@@ -174,7 +183,7 @@ pub(super) enum Step {
         id: QuestionId,
         msg: Msg,
     },
-    Exit,
+    Exit(AfterExit),
     Project(std::path::PathBuf),
 }
 

@@ -30,6 +30,7 @@ pub mod status;
 pub mod symbol_rename;
 pub mod texts;
 pub mod unsaved_changes;
+pub mod updates;
 pub mod vcs;
 pub mod viewers;
 pub mod widget;

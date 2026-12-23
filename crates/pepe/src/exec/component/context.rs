@@ -118,10 +118,11 @@ impl<'a, C: Component> Cx<'a, C> {
             .push(Step::FileQuestionAnswered { key, choice });
     }
 
-    /// Закрывает окно: ввод больше не принимается, а начатые работы доходят до конца.
-    pub fn exit(&mut self) {
+    /// Закрывает окно, а затем делает `after`: ввод больше не принимается, а начатые работы доходят
+    /// до конца.
+    pub fn exit(&mut self, after: AfterExit) {
         panic_injection::checkpoint();
-        self.effects.steps.push(Step::Exit);
+        self.effects.steps.push(Step::Exit(after));
     }
 
     /// Открывает проект `root`. Вызывает только `Session`, когда `UnsavedChanges` согласился.
@@ -148,8 +149,7 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Ставит запрос `Query::with_progress`: номера начатых шагов приходят сообщениями `step` до
-    /// ответа.
+    /// Ставит запрос `Query::with_progress`: ход работы приходит сообщениями `step` до ответа.
     pub fn query_with_progress<V: Send + 'static>(
         &mut self,
         query: Query<V>,

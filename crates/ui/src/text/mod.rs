@@ -221,6 +221,7 @@ pub enum UiText {
     SettingsTemplate,
     CommandHelp,
     GrammarsOutdated,
+    CheckUpdates,
     UpdatesNotConfigured,
     NotInstalledVersion,
     BadUpdateSignature,

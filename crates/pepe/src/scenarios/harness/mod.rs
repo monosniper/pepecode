@@ -187,10 +187,12 @@ impl Harness {
             capabilities: Some(default_capabilities()),
             ..FakeState::default()
         };
+        let started = Instant::now();
         let system = Arc::new(FakeSystem {
             dir: dir.clone(),
             state_dir: dir.with_extension("state"),
-            now: Mutex::new(Instant::now()),
+            now: Mutex::new(started),
+            started,
             copies: Mutex::default(),
             state: Mutex::new(state),
         });
@@ -278,6 +280,9 @@ impl Harness {
         let git_dir = views.read::<Project>(&()).map(|root| root.join(".git"));
         let mut watched_dirs: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
         watched_dirs.retain(|dir| Some(*dir) != git_dir.as_deref());
+        // За каталогом версий следит `Updates`.
+        let versions = state.updates.setup.versions.as_deref();
+        watched_dirs.retain(|dir| Some(*dir) != versions);
         watched_dirs.sort();
         // Без проекта следить не за чем.
         let root = views.read::<Project>(&()).into_iter();

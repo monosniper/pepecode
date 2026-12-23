@@ -7,11 +7,12 @@ mod description;
 mod download;
 mod error;
 mod installation;
+pub mod local_time;
 mod public_key;
 #[cfg(test)]
 mod tests;
 
-pub use description::{Description, Source};
+pub use description::{Description, SignedDescription, Source};
 pub use error::UpdateError;
 pub use installation::Installation;
 /// Номер версии: сравнивается по правилам SemVer.

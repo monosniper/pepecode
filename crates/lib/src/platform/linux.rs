@@ -89,6 +89,11 @@ pub fn own_group(command: &mut Command) -> &mut Command {
     command.process_group(0)
 }
 
+/// Запускает `command` на месте этого процесса. Возвращается, только если это не удалось.
+pub fn replace_process(command: &mut Command) -> io::Error {
+    command.exec()
+}
+
 /// Посылает KILL группе процессов `group`. Группа существует, пока в ней есть хоть один процесс.
 pub fn kill_group(group: u32) -> io::Result<()> {
     let group = process_id(group).ok_or(io::ErrorKind::InvalidInput)?;
@@ -362,6 +367,37 @@ mod tests {
         assert_eq!(config(), Some("/home/u/.config/pepe".into()));
         assert_eq!(cache(), Some("/c/pepe".into()));
         assert_eq!(data(), Some("/home/u/.local/share/pepe".into()));
+    }
+
+    /// Процесс теста заменяет себя сценарием оболочки: дальше этой строки он не идёт.
+    #[test]
+    fn process_is_replaced_in_place() {
+        const DIRECTORY: &str = "PEPE_TEST_REPLACE";
+        let name = "platform::linux::tests::process_is_replaced_in_place";
+        let Some(directory) = env::var_os(DIRECTORY) else {
+            let directory = TempDir::new("replace-process");
+            let child = Command::new(env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(DIRECTORY, &*directory)
+                .stdout(std::process::Stdio::null())
+                .spawn();
+            let mut child = child.unwrap();
+            assert!(child.wait().unwrap().success());
+            let id = fs::read_to_string(directory.join("id")).unwrap();
+            assert_eq!(id.trim(), child.id().to_string());
+            return;
+        };
+        let file = Path::new(&directory).join("id");
+        let mut missing = Command::new("/nonexistent/pepe");
+        assert_eq!(
+            replace_process(&mut missing).kind(),
+            io::ErrorKind::NotFound
+        );
+        let script = format!("echo $$ > '{}'", file.display());
+        panic!(
+            "{}",
+            replace_process(Command::new("sh").args(["-c", &script]))
+        );
     }
 
     #[test]

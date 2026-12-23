@@ -28,6 +28,13 @@ const MAX_DESCRIPTION_SIZE: &str = "4000000";
 /// Сколько секунд ждать описания.
 const DESCRIPTION_TIMEOUT: u64 = 30;
 
+/// Описание выпуска, каким его отдал узел: байты и подпись.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignedDescription {
+    pub json: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
 /// Откуда берутся описания выпусков и чем проверяются.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
@@ -54,19 +61,34 @@ impl Source {
     }
 
     /// Скачивает описание последнего выпуска и проверяет его подпись.
+    #[cfg(test)]
     pub fn latest(
         &self,
         find_program: &dyn Fn(&str) -> Option<std::path::PathBuf>,
     ) -> Result<Description, UpdateError> {
+        self.open(&self.fetch(find_program)?)
+    }
+
+    /// Скачивает описание последнего выпуска; его подпись проверяет `open`.
+    pub fn fetch(
+        &self,
+        find_program: &dyn Fn(&str) -> Option<std::path::PathBuf>,
+    ) -> Result<SignedDescription, UpdateError> {
         if !self.is_configured() {
             return Err(UpdateError::NotConfigured);
         }
         let curl = curl(find_program)?;
         let json = fetch(&curl, &self.url)?;
         let signature = fetch(&curl, &format!("{}.minisig", self.url))?;
-        verify(&self.public_key, &json, &signature)?;
 
-        Description::parse(&json).ok_or(UpdateError::BadDescription)
+        Ok(SignedDescription { json, signature })
+    }
+
+    /// Проверяет подпись описания и разбирает его.
+    pub fn open(&self, signed: &SignedDescription) -> Result<Description, UpdateError> {
+        verify(&self.public_key, &signed.json, &signed.signature)?;
+
+        Description::parse(&signed.json).ok_or(UpdateError::BadDescription)
     }
 }
 
@@ -117,7 +139,8 @@ pub struct Description {
 }
 
 impl Description {
-    fn parse(json: &[u8]) -> Option<Self> {
+    /// Разбирает описание, подпись которого уже проверена.
+    pub fn parse(json: &[u8]) -> Option<Self> {
         let value: Value = serde_json::from_slice(json).ok()?;
         let text = |value: &Value, key: &str| Some(value.get(key)?.as_str()?.to_owned());
         let release = |value: &Value| {

@@ -1,18 +1,18 @@
 use std::path::PathBuf;
 
 use crate::{
-    exec::{QuestionId, Reply, Responder},
+    exec::{AfterExit, QuestionId, Reply, Responder},
     popup::msg::PopupAnswer,
 };
 
 #[derive(Debug)]
 pub enum UnsavedChangesMsg {
-    /// Закрыть окно.
-    Quit,
+    /// Закрыть окно и сделать названное.
+    Quit(AfterExit),
     /// Закрыть тексты с правками.
     Close(Vec<PathBuf>),
     /// Пользователь ответил о правках при закрытии окна.
-    QuitAnswered(Reply<PopupAnswer>),
+    QuitAnswered(AfterExit, Reply<PopupAnswer>),
     /// Пользователь ответил о правках при закрытии вкладок.
     CloseAnswered(Reply<PopupAnswer>),
     /// Спросить, можно ли сменить проект. Ответ приходит, когда правок нет, они записаны или

@@ -3,6 +3,7 @@
 use pepe_lib::editor::split_tree::{PaneId, Side, SplitTree};
 
 use super::*;
+use crate::exec::AfterExit;
 
 /// Наименьшая доля панели в сеансе прежнего вида: нулевую долю следующий сеанс не прочтёт.
 const MIN_PANE_SHARE: f32 = 0.15;
@@ -11,8 +12,8 @@ const MIN_PANE_SHARE: f32 = 0.15;
 pub(super) enum AfterSave {
     /// Ничего: запись была по сроку.
     Nothing,
-    /// Закрыть окно.
-    Exit,
+    /// Закрыть окно и сделать названное.
+    Exit(AfterExit),
     /// Открыть проект с этим корнем.
     OpenProject(PathBuf),
 }
@@ -154,12 +155,12 @@ impl Session {
         cx.send(SessionMsg::SaveQueued);
         match after {
             AfterSave::Nothing => {}
-            AfterSave::Exit => {
+            AfterSave::Exit(after) => {
                 // О правках уже спросили: оставшиеся отброшены.
                 self.forget_copies(cx, |_| true);
                 let restored = std::mem::take(&mut self.restored_copies);
                 self.forget_rescued(restored.into_values().collect(), cx);
-                cx.exit();
+                cx.exit(after);
             }
             AfterSave::OpenProject(root) => cx.set_project(root),
         }

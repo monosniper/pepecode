@@ -225,6 +225,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
   --version  напечатать версию
   --help     напечатать эту справку",
         UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",
+        UiText::CheckUpdates => "Проверять обновления",
         UiText::UpdatesNotConfigured => "проверка обновлений не настроена",
         UiText::NotInstalledVersion => "команда pepe ведёт не на установленную версию",
         UiText::BadUpdateSignature => "подпись не сошлась",
@@ -267,6 +268,9 @@ wrap = off
 # Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
 # изменённого: on или off.
 changed_folders = on
+
+# Проверять, не вышла ли новая версия, при запуске и раз в день: on или off. Сама она не ставится.
+check_updates = on
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,

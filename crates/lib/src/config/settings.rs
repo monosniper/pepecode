@@ -57,6 +57,8 @@ pub struct Settings {
     pub changed_folders: bool,
     /// Раскладка, в которой учтены переопределения `key.*`.
     pub keymap: keymap::Bindings,
+    /// Редактор сам проверяет, не вышла ли новая версия.
+    pub check_updates: bool,
     /// Ошибки в строках `key.*`: действие и текст ошибки с номером строки.
     pub key_problems: Vec<(pepe_ui::keys::KeyAction, String)>,
     /// Строки с незнакомыми ключами, текстом для журнала: их пишет другая версия редактора.
@@ -122,6 +124,7 @@ impl Default for Settings {
             inlays: true,
             changed_folders: true,
             keymap: keymap::Bindings::default(),
+            check_updates: true,
             key_problems: Vec::new(),
             unknown_keys: Vec::new(),
         }
@@ -280,6 +283,9 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
         "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
         "changed_folders" => {
             settings.changed_folders = switch(t(UiText::ChangedFolders), value)?;
+        }
+        "check_updates" => {
+            settings.check_updates = switch(t(UiText::CheckUpdates), value)?;
         }
         "gitlab" => {
             let is_host = value
