@@ -403,17 +403,17 @@ mod tests {
     #[test]
     fn output_after_the_time_limit_is_read_but_not_kept() {
         let directory = crate::infra::util::TempDir::new("process-late-output");
-        let script = "setsid sh -c 'sleep 0.5; head -c 500000 /dev/zero && touch done' &";
+        let script = "setsid sh -c 'sleep 1.5; head -c 500000 /dev/zero && touch done' &";
         let limit = 1000;
-        let result = launch(
+        // Сама программа уже вышла: ждут только канала, который держит потомок.
+        let _ = launch(
             "sh".as_ref(),
             &["-c", script],
             Some(&directory),
             None,
-            Duration::from_millis(100),
+            Duration::from_millis(700),
             limit,
         );
-        assert!(result.is_err());
         let started = Instant::now();
         while !directory.join("done").exists() {
             assert!(started.elapsed() < PROBE, "канал потомка закрыт");

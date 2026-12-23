@@ -26,7 +26,10 @@ missed=$out/mutants.out/missed.txt
 case $status in
     # 2 - есть пропущенные, 3 - есть остановленные по сроку: они замечены.
     0 | 2 | 3) ;;
-    *) exit 2 ;;
+    *)
+        echo "прогон не удался: код $status, журнал - $out/mutants.out/log"
+        exit 2
+        ;;
 esac
 if [ -s "$missed" ]; then
     echo "пропущены:"

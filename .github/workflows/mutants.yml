@@ -35,5 +35,5 @@ jobs:
           set -o pipefail
           tools/mutants.sh --in-place | tee mutants.txt
       - run: |
-          { echo '```'; sed -n '/^пропущен/,$p' mutants.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; sed -nE '/^(пропущен|прогон|исходники)/,$p' mutants.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
         if: always()
