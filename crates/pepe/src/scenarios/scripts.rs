@@ -141,7 +141,9 @@ fn confirmed_text_replaces_the_selection_and_reaches_every_caret() {
             "раз\nдва\n",
             "до подтверждения ничего не стёрто"
         );
+        // Подтверждают и без пустого набора перед этим: неподтверждённое всё равно убрано.
         h.commit("か");
+        assert_eq!(caret_cells(h, "a.txt", 1), [0, 2, 3, 4]);
         assert_eq!(h.text("a.txt"), "かаз\nかва\n");
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.txt"), "раз\nдва\n");
