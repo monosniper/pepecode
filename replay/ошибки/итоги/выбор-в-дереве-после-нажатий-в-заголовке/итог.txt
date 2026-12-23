@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -26,10 +25,9 @@
   работы: 
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
-== щелчок 56 19 трижды
+== щелчок надпись "scene" трижды
   меню: "Открыть папку…" из 1 строк, выбрана 0, фильтр ""
   указатель: pointer
   окно: 
-  шрифты - нет
-== щелчок 67 86
+== щелчок строка "a.ts"
   меню: 

@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.graphql*
   текст a.graphql: "# запрос\nquery Find($id: ID!, $many: Int = 10) {\n  user(id: $id) {\n    name\n    ...Rest @include(if: true)\n  }\n}\n\nfragment Rest on User {\n  posts(first: $many, kind: \"раз\") { id }\n}\n\ntype User implements Node {\n  id: ID!\n  posts: [Post!]!\n}\n"
   курсоры a.graphql: 0:0
@@ -25,7 +24,6 @@
   файл a.graphql: "# запрос\nquery Find($id: ID!, $many: Int = 10) {\n  user(id: $id) {\n    name\n    ...Rest @include(if: true)\n  }\n}\n\nfragment Rest on User {\n  posts(first: $many, kind: \"раз\") { id }\n}\n\ntype User implements Node {\n  id: ID!\n  posts: [Post!]!\n}\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.graphql: 1:0
 == клавиша Enter

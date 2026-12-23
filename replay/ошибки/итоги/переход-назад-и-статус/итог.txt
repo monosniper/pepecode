@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -26,14 +25,13 @@
   работы: 
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
-== щелчок 361 59 дважды
+== щелчок значок X №2 дважды
   вкладки: shape.ts*
   указатель: pointer
   окно: 
-  шрифты - нет
   текст a.ts - нет
   курсоры a.ts - нет
-== щелчок 42 86
+== щелчок строка "a.ts"
   дерево: клавиши false, строк 2, выбрана Some(0), отмечено 1
   работа: Opening
   работы: открытие файла

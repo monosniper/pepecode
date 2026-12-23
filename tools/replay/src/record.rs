@@ -12,6 +12,7 @@
 //!     alpha                    `без-перевода` - без перевода строки в конце
 //! сеанс                        файл прошлого сеанса: вкладки, панели; <проект> - корень
 //!     tab <проект>/src/a.txt
+//! точки                        суть записи - пиксели: у кадров сверяются места и отпечаток точек
 //! git                          каталог проекта - репозиторий с одним коммитом
 //! программы git rg             есть только эти программы
 //! буфер "текст"                буфер обмена
@@ -19,23 +20,39 @@
 //!     initialize {"capabilities": {}}
 //! ```
 //!
-//! После `---` идут шаги. К первому из них окно уже в фокусе, а вся начальная работа сделана. Точки
-//! заданы в пикселях окна. После каждого события окна рисуется кадр, поэтому нажатие попадает в то,
-//! что нарисовано.
+//! После `---` идут шаги. К первому из них окно уже в фокусе, а вся начальная работа сделана. После
+//! каждого события окна рисуется кадр, поэтому нажатие попадает в то, что нарисовано.
+//!
+//! Место указателя (ниже - `<место>`) называется тем, что под ним. Точка нужна там, где надписи нет
+//! или важны сами пиксели: край окна, полоса прокрутки, пустое место.
+//!
+//! ```text
+//! вкладка "a.txt"              имя вкладки
+//! строка "src/b.txt"           строка дерева: путь от корня проекта
+//! код "a.txt" 3:5              символ показанного файла: строка и столбец с нуля
+//! пункт "Закрыть"              строка открытого меню
+//! кнопка "Сохранить"           кнопка или другая надпись окошка либо вопроса
+//! надпись "foo" №2             любая надпись кадра; № - которая сверху вниз и слева направо, если
+//!                              их несколько
+//! значок ChevronLeft №2        значок кадра, № - так же
+//! 10 20                        точка в пикселях окна
+//! ... сдвиг 3 -1               после любого места: в пикселях от его точки
+//! ```
 //!
 //! ```text
 //! клавиша Ctrl+D               сочетание на раскладке US
 //! клавиша-ru Ctrl+С            на русской
 //! набрать "fo\n"               символы по одному, как с клавиатуры
 //! держать Ctrl                 модификаторы до следующего `держать`; `держать -` - отпустить
-//! указатель 10 20              движение в точку
+//! указатель <место>            движение
 //! указатель ушёл               из окна: отпускания кнопки не будет
-//! нажать 10 20 [право] [Ctrl]  движение, если указатель не там, и нажатие кнопки
-//! отпустить 10 20 [право]
-//! щелчок 10 20 [право] [Ctrl] [дважды|трижды]
-//! колесо 10 20 вниз 3 [Ctrl]   щелчки колеса: вниз, вверх, влево, вправо
-//! тачпад 10 20 0 -15.5         сдвиг пальцев в пикселях; `тачпад 10 20 конец` - оторваны
-//! щипок 10 20 0.08             доля жеста масштаба: больше нуля - пальцы разводят;
+//! нажать <место> [право] [Ctrl]
+//!                              движение, если указатель не там, и нажатие кнопки
+//! отпустить <место> [право]
+//! щелчок <место> [право] [Ctrl] [дважды|трижды]
+//! колесо <место> вниз 3 [Ctrl] щелчки колеса: вниз, вверх, влево, вправо
+//! тачпад <место> 0 -15.5       сдвиг пальцев в пикселях; `конец` вместо него - оторваны
+//! щипок <место> 0.08           доля жеста масштаба: больше нуля - пальцы разводят;
 //!                              `конец` - оторваны
 //! размер окна 800x600          окно стало такого размера
 //! время 16                     мс; кадр - один, в конце
@@ -58,7 +75,7 @@
 //! меню места                   меню с данными с этим именем, по тем же правилам
 //! упал тексты                  часть редактора запаниковала и сброшена; имена сводят
 //!                              помощники сценариев
-//! кадр имя                     точки и список нарисованного в итог
+//! кадр имя                     список нарисованного в итог
 //! ```
 
 /// Запасные шрифты прогона для эмодзи и широких символов. Код и интерфейс рисуются встроенными
@@ -77,6 +94,8 @@ pub struct Recording {
     /// Путь от корня и текст.
     pub files: Vec<(String, String)>,
     pub session: String,
+    /// Суть записи - пиксели: у кадров сверяются места нарисованного и точки.
+    pub checks_points: bool,
     pub git: bool,
     /// `None` - окружение не проверено.
     pub programs: Option<Vec<String>>,
@@ -105,6 +124,42 @@ pub enum RecordedButton {
 
 pub type Point = (f64, f64);
 
+/// Место указателя: что под ним и сдвиг от точки этого места.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub target: Target,
+    pub shift: Point,
+}
+
+/// Что под указателем.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Point(Point),
+    /// Вкладка с этим именем.
+    Tab(String),
+    /// Строка дерева: путь от корня проекта.
+    TreeRow(String),
+    /// Символ показанного файла, строка и столбец с нуля.
+    Code {
+        file: String,
+        line: usize,
+        column: usize,
+    },
+    MenuItem(Label),
+    /// Надпись окошка или вопроса.
+    Button(Label),
+    Label(Label),
+    Icon(Label),
+}
+
+/// Надпись или имя значка.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub text: String,
+    /// Который сверху вниз и слева направо, с единицы; `None` - он в кадре один.
+    pub number: Option<usize>,
+}
+
 /// Шаг; в `mods` имена модификаторов через плюс (`Ctrl+Shift`), без них строка пустая.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -114,18 +169,18 @@ pub enum Step {
     },
     Type(String),
     HoldModifiers(String),
-    Move(Point),
+    Move(Place),
     Press {
-        at: Point,
+        at: Place,
         button: RecordedButton,
         mods: String,
     },
     Release {
-        at: Point,
+        at: Place,
         button: RecordedButton,
     },
     Click {
-        at: Point,
+        at: Place,
         button: RecordedButton,
         mods: String,
         times: u32,
@@ -133,20 +188,20 @@ pub enum Step {
     /// Щелчки колеса в том виде, в каком их отдаёт окно: больше нуля - содержимое сдвигается вправо
     /// или вниз.
     Wheel {
-        at: Point,
+        at: Place,
         across: f32,
         along: f32,
         mods: String,
     },
     /// Сдвиг пальцев; `None` - оторваны.
     Touchpad {
-        at: Point,
+        at: Place,
         delta: Option<Point>,
         mods: String,
     },
     /// Доля жеста масштаба; `None` - пальцы оторваны.
     Pinch {
-        at: Point,
+        at: Place,
         delta: Option<f64>,
     },
     /// Указатель ушёл из окна.
@@ -189,6 +244,7 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         settings: String::new(),
         files: Vec::new(),
         session: String::new(),
+        checks_points: false,
         git: false,
         programs: None,
         clipboard: None,
@@ -264,6 +320,7 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
         "настройки" => recording.settings = joined_body(line, ""),
         "файл" => recording.files.push(parse_file(line, rest)?),
         "сеанс" => recording.session = joined_body(line, ""),
+        "точки" => recording.checks_points = true,
         "git" => recording.git = true,
         "программы" => {
             recording.programs = Some(rest.split_whitespace().map(Into::into).collect());
@@ -314,19 +371,9 @@ fn parse_step(line: &Line) -> Result<Step, String> {
 
             Step::Resize(parse_number(width)?, parse_number(height)?)
         }
-        "щипок" => match words[..] {
-            [x, y, delta] => Step::Pinch {
-                at: (parse_number(x)?, parse_number(y)?),
-                delta: match delta {
-                    "конец" => None,
-                    delta => Some(parse_number(delta)?),
-                },
-            },
-            _ => return Err("надо: щипок 10 20 0.08".into()),
-        },
-        "указатель" | "нажать" | "отпустить" | "щелчок" | "колесо" | "тачпад" =>
+        "указатель" | "нажать" | "отпустить" | "щелчок" | "колесо" | "тачпад" | "щипок" =>
         {
-            return parse_pointer_step(command, &words);
+            return parse_pointer_step(command, rest);
         }
         "время" => Step::Time(parse_number(rest)?),
         "работа" if rest.is_empty() => Step::Work(None),
@@ -367,12 +414,88 @@ fn parse_step(line: &Line) -> Result<Step, String> {
     Ok(step)
 }
 
-fn parse_pointer_step(command: &str, words: &[&str]) -> Result<Step, String> {
-    let [x, y, rest @ ..] = words else {
-        return Err(format!("надо: {command} x y"));
+/// Место в начале `text` и то, что идёт за ним.
+fn parse_place(text: &str) -> Result<(Place, &str), String> {
+    let (word, rest) = split_word(text);
+    let (target, rest) = match word {
+        "вкладка" => {
+            let (name, rest) = take_quoted(rest)?;
+
+            (Target::Tab(name), rest)
+        }
+        "строка" => {
+            let (path, rest) = take_quoted(rest)?;
+
+            (Target::TreeRow(path), rest)
+        }
+        "код" => {
+            let (file, rest) = take_quoted(rest)?;
+            let (position, rest) = split_word(rest);
+            let (line, column) = position.split_once(':').ok_or("код - \"a.txt\" 3:5")?;
+            let (line, column) = (parse_number(line)?, parse_number(column)?);
+
+            (Target::Code { file, line, column }, rest)
+        }
+        "пункт" | "кнопка" | "надпись" => {
+            let (text, rest) = take_quoted(rest)?;
+            let (number, rest) = take_number(rest)?;
+            let label = Label { text, number };
+            let target = match word {
+                "пункт" => Target::MenuItem(label),
+                "кнопка" => Target::Button(label),
+                _ => Target::Label(label),
+            };
+
+            (target, rest)
+        }
+        "значок" => {
+            let (name, rest) = split_word(rest);
+            let (number, rest) = take_number(rest)?;
+            let text = name.to_owned();
+
+            (Target::Icon(Label { text, number }), rest)
+        }
+        x => {
+            let (y, rest) = split_word(rest);
+
+            (Target::Point((parse_number(x)?, parse_number(y)?)), rest)
+        }
     };
-    let position = (parse_number(x)?, parse_number(y)?);
-    let (delta, rest) = match (command, rest) {
+    let (shift, rest) = match split_word(rest) {
+        ("сдвиг", shift) => {
+            let (x, rest) = split_word(shift);
+            let (y, rest) = split_word(rest);
+
+            ((parse_number(x)?, parse_number(y)?), rest)
+        }
+        _ => ((0.0, 0.0), rest),
+    };
+
+    Ok((Place { target, shift }, rest))
+}
+
+/// Номер `№2` в начале `text`, если он есть, и то, что идёт за ним.
+fn take_number(text: &str) -> Result<(Option<usize>, &str), String> {
+    let (word, rest) = split_word(text);
+    match word.strip_prefix('№') {
+        Some(number) => Ok((Some(parse_number(number)?), rest)),
+        None => Ok((None, text)),
+    }
+}
+
+fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
+    let (place, rest) = parse_place(rest).map_err(|error| format!("{command}: {error}"))?;
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    if command == "щипок" {
+        let delta = match words[..] {
+            ["конец"] => None,
+            [delta] => Some(parse_number(delta)?),
+            _ => return Err("надо: щипок <место> 0.08".into()),
+        };
+
+        return Ok(Step::Pinch { at: place, delta });
+    }
+    let (delta, rest) = match (command, &words[..]) {
         ("колесо", [direction, count, rest @ ..]) => {
             let count: f64 = parse_number(count)?;
             let delta = match *direction {
@@ -387,7 +510,7 @@ fn parse_pointer_step(command: &str, words: &[&str]) -> Result<Step, String> {
         ("тачпад", ["конец", rest @ ..]) => (None, rest),
         ("тачпад", [x, y, rest @ ..]) => (Some((parse_number(x)?, parse_number(y)?)), rest),
         ("колесо" | "тачпад", _) => return Err(format!("{command}: на сколько")),
-        _ => (None, rest),
+        (_, words) => (None, words),
     };
     let (mut button, mut modifiers, mut click_count) = (RecordedButton::Left, String::new(), 1);
     for option in rest {
@@ -406,18 +529,15 @@ fn parse_pointer_step(command: &str, words: &[&str]) -> Result<Step, String> {
     }
 
     Ok(match command {
-        "указатель" if rest.is_empty() => Step::Move(position),
+        "указатель" if rest.is_empty() => Step::Move(place),
         "нажать" => Step::Press {
-            at: position,
+            at: place,
             button,
             mods: modifiers,
         },
-        "отпустить" => Step::Release {
-            at: position,
-            button,
-        },
+        "отпустить" => Step::Release { at: place, button },
         "щелчок" => Step::Click {
-            at: position,
+            at: place,
             button,
             mods: modifiers,
             times: click_count,
@@ -425,14 +545,14 @@ fn parse_pointer_step(command: &str, words: &[&str]) -> Result<Step, String> {
         "колесо" => {
             let (across, along) = delta.unwrap_or_default();
             Step::Wheel {
-                at: position,
+                at: place,
                 across: across as f32,
                 along: along as f32,
                 mods: modifiers,
             }
         }
         "тачпад" => Step::Touchpad {
-            at: position,
+            at: place,
             delta,
             mods: modifiers,
         },
@@ -494,23 +614,31 @@ fn parse_modifiers(word: &str) -> Option<String> {
 
 /// Текст в прямых кавычках с `\n`, `\t`, `\"`, `\\`.
 fn parse_quoted(word: &str) -> Result<String, String> {
-    let content = (word.strip_prefix('"'))
-        .and_then(|rest| rest.strip_suffix('"'))
-        .ok_or_else(|| format!("надо в кавычках: {word}"))?;
-    let (mut out, mut signs) = (String::new(), content.chars());
+    match take_quoted(word)? {
+        (text, "") => Ok(text),
+        (_, rest) => Err(format!("лишнее после кавычек: {rest}")),
+    }
+}
+
+/// Текст в кавычках в начале `text` и то, что идёт за ним.
+fn take_quoted(text: &str) -> Result<(String, &str), String> {
+    let not_quoted = || format!("надо в кавычках: {text}");
+    let mut signs = text.strip_prefix('"').ok_or_else(not_quoted)?.chars();
+    let mut content = String::new();
     while let Some(sign) = signs.next() {
-        out.push(match sign {
+        content.push(match sign {
+            '"' => return Ok((content, signs.as_str().trim_start())),
             '\\' => match signs.next() {
                 Some('n') => '\n',
                 Some('t') => '\t',
                 Some(sign @ ('"' | '\\')) => sign,
-                _ => return Err(format!("нет такого знака после \\: {word}")),
+                _ => return Err(format!("нет такого знака после \\: {text}")),
             },
             sign => sign,
         });
     }
 
-    Ok(out)
+    Err(not_quoted())
 }
 
 #[cfg(test)]
@@ -545,6 +673,13 @@ mod tests {
     три
 работа "чтение файла"
 кадр первый
+нажать вкладка "a b.txt" сдвиг 3 -1.5 право
+щелчок надпись "a \"б\"" №2 Ctrl
+колесо код "src/a.txt" 3:5 вниз 2
+отпустить значок X №3
+указатель строка "src"
+щелчок пункт "Закрыть прочие"
+щелчок кнопка "Не сохранять" дважды
 "#;
 
     #[test]
@@ -564,8 +699,12 @@ mod tests {
         assert_eq!(recording.servers[0].replies[0].0, "initialize");
         let steps: Vec<Step> = recording.steps.into_iter().map(|(_, step)| step).collect();
         assert_eq!(steps[1], Step::Type("a\n\"б".into()));
+        let point = |x, y| Place {
+            target: Target::Point((x, y)),
+            shift: (0.0, 0.0),
+        };
         let click = Step::Click {
-            at: (10.0, 20.5),
+            at: point(10.0, 20.5),
             button: RecordedButton::Right,
             mods: "Ctrl+Shift".into(),
             times: 2,
@@ -575,7 +714,7 @@ mod tests {
         assert!(matches!(steps[4], Step::Touchpad { delta: None, .. }));
         let (path, text) = file("c.txt", "три\n");
         let pinch = |delta| Step::Pinch {
-            at: (1.0, 2.0),
+            at: point(1.0, 2.0),
             delta,
         };
         assert_eq!(steps[5..7], [pinch(Some(-0.08)), pinch(None)]);
@@ -585,11 +724,55 @@ mod tests {
     }
 
     #[test]
+    fn places_are_named_by_what_is_drawn() {
+        let label = |text: &str, number| Label {
+            text: text.into(),
+            number,
+        };
+        let code = Target::Code {
+            file: "src/a.txt".into(),
+            line: 3,
+            column: 5,
+        };
+        let expected = [
+            (Target::Tab("a b.txt".into()), (3.0, -1.5), "право"),
+            (Target::Label(label("a \"б\"", Some(2))), (0.0, 0.0), "Ctrl"),
+            (code, (0.0, 0.0), "вниз 2"),
+            (Target::Icon(label("X", Some(3))), (0.0, 0.0), ""),
+            (Target::TreeRow("src".into()), (0.0, 0.0), ""),
+            (
+                Target::MenuItem(label("Закрыть прочие", None)),
+                (0.0, 0.0),
+                "",
+            ),
+            (
+                Target::Button(label("Не сохранять", None)),
+                (0.0, 0.0),
+                "дважды",
+            ),
+        ];
+        let (_, steps) = RECORD.split_once("кадр первый\n").unwrap();
+        assert_eq!(steps.lines().count(), expected.len());
+        for (step, (target, shift, expected_rest)) in steps.lines().zip(expected) {
+            let (place, rest) = parse_place(split_word(step).1).unwrap();
+            assert_eq!((place, rest), (Place { target, shift }, expected_rest));
+        }
+    }
+
+    #[test]
     fn mistakes_are_reported_with_the_line() {
         for (text, error) in [
             ("окно 900\n---\n", "строка 1: надо"),
-            ("---\nнажать 1\n", "строка 2: надо: нажать x y"),
+            ("---\nнажать 1\n", "строка 2: нажать: не число"),
             ("---\nщелчок 1 2 Ctr\n", "строка 2: лишнее: Ctr"),
+            (
+                "---\nщелчок надпись \"a\n",
+                "строка 2: щелчок: надо в кавычках",
+            ),
+            (
+                "---\nщелчок код \"a\" 3\n",
+                "строка 2: щелчок: код - \"a.txt\" 3:5",
+            ),
             ("---\nкадр а\nкадр а\n", "строка 3: кадр а уже есть"),
             (
                 "---\nклавиша A\n    текст\n",

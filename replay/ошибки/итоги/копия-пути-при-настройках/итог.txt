@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -31,6 +30,5 @@
   работа: Connecting
   окно: 
   работы: подключения
-  шрифты - нет
 == клавиша Ctrl+Shift+C
   буфер: "const word = \"abc\";\n"

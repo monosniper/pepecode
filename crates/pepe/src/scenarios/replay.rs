@@ -2,15 +2,24 @@
 //! принятыми итогами, которые лежат рядом в `итоги/`, что видно после каждого шага и какими вышли
 //! отмеченные кадры. С `PEPE_ACCEPT=1` принимает итоги прогона. Паникует, если шаг исполнить нечем.
 
-use std::{fs, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    time::Duration,
+};
 
 use pepe_lib::{
     config::settings,
+    infra::util::TempDir,
     keymap::key_press::{KeyPress, press},
     lsp::registry,
     session::projects::session_name,
 };
-use pepe_replay::{DrawnEntry, FONTS, Frame, Outcome, RecordedButton, Recording, RunDir, Step};
+use pepe_replay::{
+    DrawnEntry, FONTS, Frame, Label, Outcome, Place, RecordedButton, Recording, RunDir, Step,
+    Target,
+};
 use pepe_ui::draw::{FONT_SIZE, FontDatabase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -24,7 +33,8 @@ use crate::{
     exec::{
         ComponentId, WindowOp,
         input::{Button, Mods},
-        view::{Point, Window, WindowView},
+        place_of,
+        view::{AreaId, AreaKey, FileQuestion, Point, Rect, Window, WindowView},
         work::{RunnableWork, WorkQueue},
     },
     panes::view::ShownFiles,
@@ -178,8 +188,16 @@ fn component_id(name: &str) -> ComponentId {
     }
 }
 
+/// Середина прямоугольника: левый, верхний, правый и нижний край.
+fn middle([left, top, right, bottom]: [f32; 4]) -> Point {
+    Point {
+        x: f64::from((left + right) / 2.0),
+        y: f64::from((top + bottom) / 2.0),
+    }
+}
+
 /// Исполнение одной записи.
-struct Player {
+pub(super) struct Player {
     harness: Harness,
     /// Взятые работы: они ждут шага `работа`.
     taken_works: Vec<RunnableWork>,
@@ -200,11 +218,13 @@ struct Player {
 
 /// Исполняет запись `recording` в каталоге `run_dir`, а итог пишет в каталог `outcome_dir`.
 fn play(name: &str, recording: &Recording, run_dir: &Path, outcome_dir: &Path) {
-    let mut outcome = Outcome::new(outcome_dir).expect("каталог итога");
+    let mut outcome = Outcome::new(outcome_dir, recording.checks_points).expect("каталог итога");
     pepe_core::local_revisions(1);
     let mut player = Player::new(recording, run_dir);
     let mut observation = player.observe();
-    observation.insert(0, ("шрифты".into(), pepe_replay::fonts()));
+    if recording.checks_points {
+        observation.insert(0, ("шрифты".into(), pepe_replay::fonts()));
+    }
     outcome.step("начало", observation);
     for (number, (line, step)) in recording.steps.iter().enumerate() {
         // Этот вывод виден только у упавшего теста: по нему понятно, на каком шаге он упал.
@@ -226,7 +246,7 @@ fn play(name: &str, recording: &Recording, run_dir: &Path, outcome_dir: &Path) {
 }
 
 impl Player {
-    fn new(recording: &Recording, run_dir: &Path) -> Player {
+    pub(super) fn new(recording: &Recording, run_dir: &Path) -> Player {
         let root = run_dir.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &recording.files {
@@ -354,13 +374,79 @@ impl Player {
         format!("{:?}", (zoom, code_size, None::<f32>))
     }
 
-    fn move_pointer(&mut self, at: (f64, f64)) -> Point {
-        let (x, y) = at;
-        if self.pointer.replace(at) != Some(at) {
-            self.harness.exec.move_pointer(Point { x, y });
+    fn move_pointer(&mut self, place: &Place) -> Point {
+        let at = self.point_of(place);
+        if self.pointer.replace((at.x, at.y)) != Some((at.x, at.y)) {
+            self.harness.exec.move_pointer(at);
         }
 
-        Point { x, y }
+        at
+    }
+
+    /// Точка места в нынешнем кадре.
+    fn point_of(&mut self, place: &Place) -> Point {
+        let window = self.window();
+        let whole_window = Rect::new(0.0, 0.0, window.width, window.height);
+        let h = &self.harness;
+        let popup = |area| AreaKey::new(ComponentId::Popup, area);
+        let target = match &place.target {
+            Target::Point((x, y)) => {
+                let (x, y) = (x + place.shift.0, y + place.shift.1);
+
+                return Point { x, y };
+            }
+            Target::Tab(name) => h.tab(name),
+            Target::TreeRow(path) => h.row(path),
+            Target::Code { file, line, column } => h.code(file, (*line, *column)),
+            Target::MenuItem(label) => {
+                let menu = place_of(&h.exec, &popup(AreaId::Menu));
+
+                self.label("текст", label, &[menu.expect("меню открыто")])
+            }
+            Target::Button(label) => {
+                let views = h.exec.views();
+                let questions = views.ids::<FileQuestion>().cloned();
+                let dialogs = questions.map(AreaId::FileQuestion).chain([AreaId::Modal]);
+                let places: Vec<Rect> = dialogs
+                    .filter_map(|area| place_of(&h.exec, &popup(area)))
+                    .collect();
+
+                self.label("текст", label, &places)
+            }
+            Target::Label(label) => self.label("текст", label, &[whole_window]),
+            Target::Icon(label) => self.label("значок", label, &[whole_window]),
+        };
+
+        Point {
+            x: target.x.floor() + place.shift.0,
+            y: target.y.floor() + place.shift.1,
+        }
+    }
+
+    /// Середина надписи или значка (`kind`) в нынешнем кадре внутри одного из мест `places`.
+    fn label(&mut self, kind: &str, label: &Label, places: &[Rect]) -> Point {
+        let what = match kind {
+            "текст" => format!("текст {:?} ", label.text),
+            _ => format!("{kind} {} ", label.text),
+        };
+        let drawn = self.picture().list;
+        let mut found: Vec<[f32; 4]> = (drawn.iter())
+            .filter(|entry| format!("{} ", entry.what).starts_with(&what))
+            .filter_map(|entry| entry.place)
+            .filter(|place| places.iter().any(|it| it.contains(middle(*place))))
+            .collect();
+        found.sort_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).expect("числа"));
+        found.dedup();
+        let index = match (label.number, found.len()) {
+            (Some(number), count) if (1..=count).contains(&number) => number - 1,
+            (None, 1) => 0,
+            (_, count) => {
+                let shown: Vec<&str> = drawn.iter().map(|entry| &*entry.what).collect();
+                panic!("{what}№{:?}: в кадре их {count}: {shown:#?}", label.number)
+            }
+        };
+
+        middle(found[index])
     }
 
     /// Зовёт `action` с зажатыми `names`: до него они нажимаются, после - отпускаются.
@@ -383,12 +469,7 @@ impl Player {
         self.harness.exec.modifiers(self.held_modifiers);
     }
 
-    fn scroll(
-        &mut self,
-        at: (f64, f64),
-        (delta, phase): (MouseScrollDelta, TouchPhase),
-        mods: &str,
-    ) {
+    fn scroll(&mut self, at: &Place, (delta, phase): (MouseScrollDelta, TouchPhase), mods: &str) {
         let at = self.move_pointer(at);
         self.with_modifiers(mods, |h| h.exec.wheel(at, delta, phase));
     }
@@ -406,7 +487,7 @@ impl Player {
         h.advance_and_wake(end - h.exec.now());
     }
 
-    fn step(&mut self, step: &Step) {
+    pub(super) fn step(&mut self, step: &Step) {
         let h = &mut self.harness;
         match step {
             Step::Key { shortcut, russian } => self.key(match russian {
@@ -424,13 +505,13 @@ impl Player {
                     self.take_works();
                 }
             }
-            Step::Move(at) => _ = self.move_pointer(*at),
+            Step::Move(at) => _ = self.move_pointer(at),
             Step::Press { at, button, mods } => {
-                let at = self.move_pointer(*at);
+                let at = self.move_pointer(at);
                 self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
             }
             Step::Release { at, button } => {
-                let at = self.move_pointer(*at);
+                let at = self.move_pointer(at);
                 self.harness.exec.release(at, to_button(*button));
             }
             Step::HoldModifiers(names) => {
@@ -438,7 +519,7 @@ impl Player {
                 self.harness.exec.modifiers(self.held_modifiers);
             }
             Step::Pinch { at, delta } => {
-                self.move_pointer(*at);
+                self.move_pointer(at);
                 let phase = match delta {
                     Some(_) => TouchPhase::Moved,
                     None => TouchPhase::Ended,
@@ -464,7 +545,7 @@ impl Player {
                 mods,
                 times,
             } => {
-                let at = self.move_pointer(*at);
+                let at = self.move_pointer(at);
                 for _ in 0..*times {
                     self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
                     self.harness.exec.release(at, to_button(*button));
@@ -477,7 +558,7 @@ impl Player {
                 mods,
             } => {
                 let delta = MouseScrollDelta::LineDelta(*across, *along);
-                self.scroll(*at, (delta, TouchPhase::Moved), mods);
+                self.scroll(at, (delta, TouchPhase::Moved), mods);
             }
             Step::Touchpad {
                 at,
@@ -489,7 +570,7 @@ impl Player {
                     Some(_) => TouchPhase::Moved,
                     None => TouchPhase::Ended,
                 };
-                self.scroll(*at, (delta, phase), mods);
+                self.scroll(at, (delta, phase), mods);
             }
             Step::Time(millis) => self.wait(Duration::from_millis(*millis)),
             Step::Work(None) => self.work(),
@@ -595,7 +676,42 @@ impl Player {
         }
     }
 
-    fn picture(&mut self) -> Frame {
+    pub(super) fn has_file(&self, path: &str) -> bool {
+        self.harness.path(path).exists()
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.harness.exec.should_close()
+    }
+
+    pub(super) fn has_panicked(&self) -> bool {
+        self.harness.exec.recent_panic_count() > 0
+    }
+
+    /// Проверяет, что кадр, нарисованный ещё раз, тот же.
+    pub(super) fn check_frame(&mut self) {
+        let exec = &mut self.harness.exec;
+        exec.show_on_screen();
+        exec.repaint();
+        let damage = exec.screen().damage();
+        assert!(damage.is_empty(), "второй кадр другой: {damage:?}");
+    }
+
+    /// Доводит начатое до конца и проверяет, что компоненты согласны между собой.
+    pub(super) fn settle_and_check(&mut self) {
+        self.work();
+        while self.harness.deliver_replies() > 0 {
+            self.take_works();
+            self.work();
+        }
+        self.check_frame();
+        self.harness.check();
+        self.take_works();
+        // Проверка повторяет компонентам известия, и мигание начинается заново.
+        self.harness.exec.repaint();
+    }
+
+    pub(super) fn picture(&mut self) -> Frame {
         let (width, height) = self.size;
         let mut points = vec![0; width * height];
         let drawn = draw_log::drawn_by(|| self.harness.exec.raster(&mut points, self.size));
@@ -730,12 +846,21 @@ impl Player {
     }
 }
 
-/// Каталог записей найденных ошибок: их исполняют и сценарии `found_bugs`.
+/// Каталог записей найденных ошибок: их проверяют и сценарии `found_bugs`.
 const FOUND_BUGS: &str = "ошибки";
 
-/// Исполняет запись `replay/ошибки/<name>.txt` и возвращает, что видно после последнего шага, и
-/// кадр.
-pub(super) fn played(name: &str) -> (std::collections::BTreeMap<String, String>, Frame) {
+/// Записи, в которых видны пути: подсказка с путём вкладки, дерево файлов, поиск по проекту, экран
+/// настроек, скопированный путь.
+const WITH_PATHS: [&str; 5] = [
+    "вкладки-протяжка",
+    "дерево-перенос",
+    "поиск-по-проекту",
+    "настройки-экран",
+    "вкладки-меню",
+];
+
+/// Исполняет запись `replay/ошибки/<name>.txt` и возвращает последний кадр.
+pub(super) fn last_frame(name: &str) -> Frame {
     let dir = pepe_replay::recordings_dir().join(FOUND_BUGS);
     let text = fs::read_to_string(dir.join(format!("{name}.txt"))).expect("запись");
     let recording = pepe_replay::parse(&text).expect("запись разобрана");
@@ -749,38 +874,37 @@ pub(super) fn played(name: &str) -> (std::collections::BTreeMap<String, String>,
         }
     }
 
-    (player.observe().into_iter().collect(), player.picture())
+    player.picture()
 }
 
-/// Исполняет все записи каталога `dir` в каталоге прогонов `run_dir_name`, а итоги пишет в
-/// `outcomes_dir`.
-fn play_all(run_dir_name: &str, dir: &Path, outcomes_dir: &Path) {
+/// Что видно после последнего шага записи `replay/ошибки/<name>.txt` по её принятому итогу: с ним
+/// прогон сверяет тест `replay`.
+pub(super) fn accepted_state(name: &str) -> BTreeMap<String, String> {
+    let dir = pepe_replay::recordings_dir().join(FOUND_BUGS).join("итоги");
+    let text = fs::read_to_string(dir.join(name).join("итог.txt")).expect("итог записи");
+
+    pepe_replay::last_state(&text)
+}
+
+/// Исполняет записи каталога `dir` с именами `names` (`None` - все) в каталоге прогонов
+/// `run_dir_name`, а итоги пишет в `outcomes_dir`. Возвращает имена исполненных.
+fn play_all(
+    run_dir_name: &str,
+    dir: &Path,
+    names: Option<&[&str]>,
+    outcomes_dir: &Path,
+) -> BTreeSet<String> {
     let run_dir = RunDir::lock(run_dir_name);
-    let recordings = pepe_replay::read(dir).expect("записи прочитаны");
+    let mut recordings = pepe_replay::read(dir).expect("записи прочитаны");
+    recordings.retain(|(name, _)| names.is_none_or(|names| names.contains(&&**name)));
+    assert_eq!(recordings.len(), names.map_or(recordings.len(), <[_]>::len));
     assert!(!recordings.is_empty(), "записей нет");
     for (name, recording) in &recordings {
         let _ = fs::remove_dir_all(&run_dir.dir);
         play(name, recording, &run_dir.dir, &outcomes_dir.join(name));
     }
-}
 
-/// Исполняет все записи и записи ошибок в каталоге прогонов `run_dir_name` и сравнивает итоги с
-/// принятыми, а с `PEPE_ACCEPT` - принимает новые.
-fn check_against_accepted(run_dir_name: &str, outcomes_dir: &Path) {
-    let recordings_dir = pepe_replay::recordings_dir();
-    for dir in [recordings_dir.clone(), recordings_dir.join(FOUND_BUGS)] {
-        let new_outcomes = outcomes_dir.join(dir.file_name().expect("каталог записей"));
-        play_all(run_dir_name, &dir, &new_outcomes);
-        let accepted_outcomes = dir.join("итоги");
-        if std::env::var_os("PEPE_ACCEPT").is_some() {
-            let _ = fs::remove_dir_all(&accepted_outcomes);
-            fs::rename(&new_outcomes, &accepted_outcomes)
-                .or_else(|_| copy_dir(&new_outcomes, &accepted_outcomes))
-                .expect("итоги приняты");
-        } else {
-            pepe_replay::assert_same(&accepted_outcomes, &new_outcomes);
-        }
-    }
+    recordings.into_iter().map(|(name, _)| name).collect()
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -797,11 +921,24 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Исполняет все записи и записи ошибок и сравнивает итоги с принятыми, а с `PEPE_ACCEPT` -
+/// принимает новые.
 #[test]
 fn replay() {
-    let out = std::env::temp_dir().join(format!("pepe-replay-out-{}", std::process::id()));
-    check_against_accepted(RunDir::SHARED_DIR_NAME, &out);
-    let _ = fs::remove_dir_all(out);
+    let outcomes_dir = TempDir::new("replay-out");
+    let recordings_dir = pepe_replay::recordings_dir();
+    for dir in [recordings_dir.clone(), recordings_dir.join(FOUND_BUGS)] {
+        let new_outcomes = outcomes_dir.join(dir.file_name().expect("каталог записей"));
+        let mut names = play_all(RunDir::SHARED_DIR_NAME, &dir, None, &new_outcomes);
+        let accepted_outcomes = dir.join("итоги");
+        if std::env::var_os("PEPE_ACCEPT").is_some() {
+            let _ = fs::remove_dir_all(&accepted_outcomes);
+            copy_dir(&new_outcomes, &accepted_outcomes).expect("итоги приняты");
+        } else {
+            names.extend(pepe_replay::outcome_names(&accepted_outcomes));
+            pepe_replay::assert_same(&accepted_outcomes, &new_outcomes, &names);
+        }
+    }
 }
 
 /// Итоги не зависят от каталога прогона: в другом каталоге байты те же.
@@ -810,7 +947,8 @@ fn replay_elsewhere() {
     if std::env::var_os("PEPE_ACCEPT").is_some() {
         return;
     }
-    let out = std::env::temp_dir().join(format!("pepe-replay-far-{}", std::process::id()));
-    check_against_accepted("pepe-replay-in-a-longer-place", &out);
-    let _ = fs::remove_dir_all(out);
+    let (outcomes_dir, dir) = (TempDir::new("replay-far"), pepe_replay::recordings_dir());
+    let run_dir_name = "pepe-replay-in-a-longer-place";
+    let names = play_all(run_dir_name, &dir, Some(&WITH_PATHS), &outcomes_dir);
+    pepe_replay::assert_same(&dir.join("итоги"), &outcomes_dir, &names);
 }

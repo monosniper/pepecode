@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt*
   текст a.txt: "строка 1: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 12: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 13: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 14: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 15: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 16: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 17: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 18: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 19: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 20: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 21: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 22: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 23: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 24: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 25: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 26: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 27: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 28: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 29: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\nстрока 30: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda\n"
   курсоры a.txt: 0:0
@@ -26,7 +25,6 @@
 == указатель 426 300
   указатель: text
   окно: 
-  шрифты - нет
 == нажать 426 300
   курсоры a.txt: 3:0
 == указатель 520 320
@@ -37,7 +35,7 @@
 == указатель 500 330
   курсоры a.txt: 3:50-3:0
 == отпустить 500 330
-== указатель 700 330
+== указатель код "a.txt" 3:59
 == нажать 494 330
   курсоры a.txt: 3:50
 == отпустить 494 330
@@ -49,7 +47,7 @@
 == указатель 520 320
 == указатель ушёл
   указатель: default
-== указатель 600 320
+== указатель код "a.txt" 3:3
   указатель: text
 == время 1000
   работы: запись сеанса
@@ -72,13 +70,13 @@
 == время 1000
 == щелчок 600 20 дважды
   окно: перенос окна, развернуть или вернуть
-== указатель 1170 28
+== указатель значок X №1
   указатель: pointer
   окно: 
-== указатель 1120 28
-== щелчок 1120 28
+== указатель значок WinMax
+== щелчок значок WinMax
   окно: развернуть или вернуть
-== щелчок 1070 28
+== щелчок значок WinMin
   окно: свернуть
 == размер окна 1000x600
   указатель: default

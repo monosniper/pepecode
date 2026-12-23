@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* b.txt c.txt
   текст a.txt: "один\nдва\nтри\nчетыре\n"
   курсоры a.txt: 0:0
@@ -31,17 +30,16 @@
   файл c.txt: "один\nдва\n"
 == время 11000
   окно: 
-  шрифты - нет
 == клавиша Alt+Left
-== щелчок 400 124
+== щелчок код "a.txt" 2:3
   курсоры a.txt: 2:3
   указатель: text
-== щелчок 420 58
+== щелчок вкладка "b.txt"
   вкладки: a.txt b.txt* c.txt
   указатель: pointer
 == клавиша Down
   курсоры b.txt: 1:0
-== щелчок 520 58
+== щелчок вкладка "c.txt"
   вкладки: a.txt b.txt c.txt*
 == клавиша Alt+Left
   вкладки: a.txt b.txt* c.txt

@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.rb*
   текст a.rb: "require 'set'\n\n# фигура\nmodule Shapes\n  class Square < Base\n    attr_reader :name\n    MANY = 2.5\n\n    def initialize(name, side: 1)\n      @name = name\n      @all = [1, nil, true]\n    end\n\n    def area\n      return \"#{@name} раз\" unless @all.empty?\n      @all.map { |one| one.to_i ** 2 }\n    end\n  end\nend\n"
   курсоры a.rb: 0:0
@@ -25,7 +24,6 @@
   файл a.rb: "require 'set'\n\n# фигура\nmodule Shapes\n  class Square < Base\n    attr_reader :name\n    MANY = 2.5\n\n    def initialize(name, side: 1)\n      @name = name\n      @all = [1, nil, true]\n    end\n\n    def area\n      return \"#{@name} раз\" unless @all.empty?\n      @all.map { |one| one.to_i ** 2 }\n    end\n  end\nend\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.rb: 1:0
 == клавиша Enter

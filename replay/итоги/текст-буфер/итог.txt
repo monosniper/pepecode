@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* b.txt
   текст a.txt: "один\nдва\nтри\nчетыре\nпять\n"
   курсоры a.txt: 0:0
@@ -29,7 +28,6 @@
 == клавиша Down
   курсоры a.txt: 1:0
   окно: 
-  шрифты - нет
 == клавиша Ctrl+V
   работы: чтение буфера
 == работа

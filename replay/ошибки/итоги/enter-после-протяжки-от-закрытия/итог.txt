@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -32,12 +31,11 @@
   курсоры a.ts: 0:1
   окно: 
   работы: подсветка
-  шрифты - нет
-== нажать 884 19
+== нажать значок X
   окошко: "Сохранить изменения перед выходом?" Button(2) [true]
   указатель: default
-== указатель 803 488
-== отпустить 803 488
+== указатель надпись "UTF-8"
+== отпустить надпись "UTF-8"
 == набрать "\n"
   окошко: 
   статус: окно закроется, когда файлы запишутся

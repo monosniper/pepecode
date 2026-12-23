@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.php*
   текст a.php: "<?php\n$a = 1;\n"
   курсоры a.php: 0:0
@@ -26,7 +25,6 @@
 == клавиша Esc
   окошко: 
   окно: 
-  шрифты - нет
 == набрать "x"
   вкладки: a.php+*
   текст a.php: "x<?php\n$a = 1;\n"

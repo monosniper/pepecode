@@ -1,6 +1,6 @@
 //! Пишет итог исполнения записи в каталог. В `итог.txt` - наблюдаемое после каждого шага, а на
-//! каждый отмеченный кадр - два файла: `<имя>.points` (размер и отпечаток точек) и `<имя>.list`
-//! (нарисованное по порядку).
+//! каждый отмеченный кадр - `<имя>.list`: нарисованное по порядку, без мест. У записи, суть которой -
+//! пиксели, в списке есть места, а рядом - `<имя>.points`: размер и отпечаток точек.
 
 use std::{
     fmt::{self, Display, Formatter, Write as _},
@@ -10,11 +10,12 @@ use std::{
 
 use pepe_ui::draw::draw_log::{DrawnItem, Kind};
 
-/// Нарисованный элемент: что это, где он (левый, верхний, правый, нижний край) и какого цвета.
+/// Нарисованный элемент: что это, где он (левый, верхний, правый, нижний край; `None` - в итоге место
+/// не записано) и какого цвета.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawnEntry {
     pub what: String,
-    pub place: [f32; 4],
+    pub place: Option<[f32; 4]>,
     pub color: u32,
 }
 
@@ -37,7 +38,7 @@ impl From<DrawnItem> for DrawnEntry {
             Kind::Picture => "картинка".into(),
             Kind::ColorGlyph => "цветной знак".into(),
         };
-        let place = [bounds.left, bounds.top, bounds.right, bounds.bottom];
+        let place = Some([bounds.left, bounds.top, bounds.right, bounds.bottom]);
 
         DrawnEntry { what, place, color }
     }
@@ -45,29 +46,32 @@ impl From<DrawnItem> for DrawnEntry {
 
 impl Display for DrawnEntry {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let [left, top, right, bottom] = self.place;
-        let color = self.color;
+        write!(f, "{}\t", self.what)?;
+        if let Some([left, top, right, bottom]) = self.place {
+            write!(f, "{left} {top} {right} {bottom}\t")?;
+        }
 
-        write!(
-            f,
-            "{}\t{left} {top} {right} {bottom}\t{color:08x}",
-            self.what
-        )
+        write!(f, "{:08x}", self.color)
     }
 }
 
 impl DrawnEntry {
     fn read(line: &str) -> Option<DrawnEntry> {
-        let mut parts = line.rsplitn(3, '\t');
-        let color = u32::from_str_radix(parts.next()?, 16).ok()?;
-        let place: Vec<f32> = (parts.next()?.split(' '))
-            .map(|side| side.parse().ok())
-            .collect::<Option<_>>()?;
+        let (rest, color) = line.rsplit_once('\t')?;
+        let (what, place) = match rest.split_once('\t') {
+            Some((what, place)) => {
+                let sides = place.split(' ').map(|side| side.parse().ok());
+                let sides: Vec<f32> = sides.collect::<Option<_>>()?;
+
+                (what, Some(sides.try_into().ok()?))
+            }
+            None => (rest, None),
+        };
 
         Some(DrawnEntry {
-            what: parts.next()?.to_owned(),
-            place: place.try_into().ok()?,
-            color,
+            what: what.to_owned(),
+            place,
+            color: u32::from_str_radix(color, 16).ok()?,
         })
     }
 }
@@ -100,9 +104,23 @@ impl Frame {
         entries.ok_or_else(|| io::Error::other(format!("кадр {name} испорчен")))
     }
 
-    pub fn write(&self, directory: &Path, name: &str) -> io::Result<()> {
-        fs::write(directory.join(format!("{name}.points")), self.fingerprint())?;
-        let lines: String = self.list.iter().map(|entry| format!("{entry}\n")).collect();
+    /// Пишет в каталог список кадра `name`; отпечаток точек и места - только с `with_points`.
+    pub fn write(&self, directory: &Path, name: &str, with_points: bool) -> io::Result<()> {
+        if with_points {
+            fs::write(directory.join(format!("{name}.points")), self.fingerprint())?;
+        }
+        let line = |entry: &DrawnEntry| {
+            let place = entry.place.filter(|_| with_points);
+
+            format!(
+                "{}\n",
+                DrawnEntry {
+                    place,
+                    ..entry.clone()
+                }
+            )
+        };
+        let lines: String = self.list.iter().map(line).collect();
 
         fs::write(directory.join(format!("{name}.list")), lines)
     }
@@ -111,13 +129,15 @@ impl Frame {
 /// Пишет итог по ходу исполнения записи.
 pub struct Outcome {
     directory: PathBuf,
+    /// Пишутся ли точки кадров и места нарисованного.
+    checks_points: bool,
     text: String,
     last_observed: Vec<(String, String)>,
 }
 
 impl Outcome {
     /// Начинает итог в каталоге `directory`; прежнее содержимое каталога удаляется.
-    pub fn new(directory: &Path) -> io::Result<Outcome> {
+    pub fn new(directory: &Path, checks_points: bool) -> io::Result<Outcome> {
         if directory.exists() {
             fs::remove_dir_all(directory)?;
         }
@@ -125,6 +145,7 @@ impl Outcome {
 
         Ok(Outcome {
             directory: directory.to_owned(),
+            checks_points,
             text: String::new(),
             last_observed: Vec::new(),
         })
@@ -152,7 +173,7 @@ impl Outcome {
     }
 
     pub fn frame(&self, name: &str, frame: &Frame) -> io::Result<()> {
-        frame.write(&self.directory, name)
+        frame.write(&self.directory, name, self.checks_points)
     }
 
     pub fn finish(self) -> io::Result<()> {

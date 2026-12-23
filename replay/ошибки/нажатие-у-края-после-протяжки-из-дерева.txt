@@ -21,7 +21,7 @@
     textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
-нажать 142 86
+нажать строка "a.ts"
 указатель 329 130
 отпустить 329 130
 щелчок 894 463 дважды

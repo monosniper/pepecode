@@ -21,8 +21,8 @@
     textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
-щелчок 361 59 дважды
-щелчок 42 86
+щелчок значок X №2 дважды
+щелчок строка "a.ts"
 клавиша Shift+Super+F3
 работа
 клавиша Ctrl+Alt+Left

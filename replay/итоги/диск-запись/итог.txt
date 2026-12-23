@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* b.txt
   текст a.txt: "один\nдва\n"
   курсоры a.txt: 0:0
@@ -31,7 +30,6 @@
   текст a.txt: "моё один\nдва\n"
   курсоры a.txt: 0:4
   окно: 
-  шрифты - нет
 == клавиша Ctrl+S
   работы: запись файлов
 == работа

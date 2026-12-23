@@ -22,6 +22,6 @@
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
 клавиша Ctrl+Shift+S
-щелчок 884 19
+щелчок значок X №1
 клавиша Ctrl+Shift+1
 работа

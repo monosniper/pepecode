@@ -10,13 +10,17 @@ mod outcome;
 mod record;
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fs::{self, File},
     path::{Path, PathBuf},
 };
 
-pub use compare::{Comparison, compare};
+pub use compare::{Comparison, compare, last_state};
 pub use outcome::{DrawnEntry, Frame, Outcome};
-pub use record::{FONTS, Point, RecordedButton, Recording, Server, Step, parse};
+pub use record::{
+    FONTS, Label, Place, Point, RecordedButton, Recording, Server, Step, Target, parse,
+};
 
 /// Каталог записей репозитория.
 pub fn recordings_dir() -> PathBuf {
@@ -137,34 +141,46 @@ fn walk(root: &Path, directory: &Path, files: &mut Vec<(String, String)>) {
     }
 }
 
-/// Проверяет, что итоги в `first_root` и `second_root` совпадают побайтно; иначе паникует и
-/// рассказывает, чем они отличаются.
-pub fn assert_same(first_root: &Path, second_root: &Path) {
-    let first_files = read_files(first_root);
-    assert!(!first_files.is_empty(), "записей нет");
-    if first_files != read_files(second_root) {
-        let differences = compare(first_root, second_root)
+/// Проверяет, что итоги записей `names` в каталогах `accepted` и `actual` совпадают побайтно; иначе
+/// паникует и рассказывает, чем они отличаются.
+pub fn assert_same(accepted: &Path, actual: &Path, names: &BTreeSet<String>) {
+    assert!(!names.is_empty(), "записей нет");
+    let is_same = |name: &String| {
+        let accepted_files = read_files(&accepted.join(name));
+
+        !accepted_files.is_empty() && accepted_files == read_files(&actual.join(name))
+    };
+    let differing: BTreeSet<String> = names
+        .iter()
+        .filter(|name| !is_same(name))
+        .cloned()
+        .collect();
+    if !differing.is_empty() {
+        let differences = compare(accepted, actual, &differing)
             .expect("итоги прочитаны")
             .lines;
         panic!("прогоны разошлись:\n{}", differences.join("\n"));
     }
 }
 
-fn read_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut files = Vec::new();
-    let mut pending_directories = vec![root.to_owned()];
-    while let Some(directory) = pending_directories.pop() {
-        for entry in fs::read_dir(directory).expect("каталог итогов") {
-            let path = entry.expect("итог").path();
-            if path.is_dir() {
-                pending_directories.push(path);
-            } else {
-                let relative_path = path.strip_prefix(root).expect("итог").to_owned();
-                files.push((relative_path, fs::read(&path).expect("итог")));
-            }
-        }
-    }
-    files.sort();
+/// Имена записей, у которых в каталоге `root` есть итоги.
+pub fn outcome_names(root: &Path) -> BTreeSet<String> {
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
 
-    files
+    entries
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Имена и содержимое файлов итога одной записи; нет каталога - нет и файлов.
+fn read_files(directory: &Path) -> BTreeMap<OsString, Vec<u8>> {
+    let entries = fs::read_dir(directory).into_iter().flatten();
+
+    entries
+        .map(|entry| {
+            let entry = entry.expect("итог");
+
+            (entry.file_name(), fs::read(entry.path()).expect("итог"))
+        })
+        .collect()
 }

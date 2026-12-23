@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt*
   текст a.txt: "один\n"
   курсоры a.txt: 0:0
@@ -30,7 +29,6 @@
 == клавиша Alt+1
   дерево: клавиши true, строк 3, выбрана None, отмечено 0
   окно: 
-  шрифты - нет
 == клавиша Ctrl+V
   статус: вставлять нечего: сначала Ctrl+C или Ctrl+X в дереве
 == клавиша Ctrl+Z

@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: shown.txt*
   текст shown.txt: "показанный\nтекст\n"
   курсоры shown.txt: 0:0
@@ -30,7 +29,6 @@
 == клавиша Ctrl+Shift+F
   строка: Найти в проекте "" [false, false, false] замена в фокусе false
   окно: 
-  шрифты - нет
 == набрать "foo"
   строка: Найти в проекте "foo" [false, false, false] замена в фокусе false
 == время 120

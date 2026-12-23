@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* b.txt c.txt
   текст a.txt: "строка 1: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 12: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 13: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 14: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 15: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 16: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 17: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 18: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 19: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 20: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 21: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 22: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 23: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 24: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 25: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 26: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 27: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 28: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 29: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 30: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\n"
   курсоры a.txt: 0:0
@@ -31,7 +30,6 @@
   файл c.txt: "третий\n"
   каталог d: есть
   файл d/e.txt: "четвёртый\n"
-== щелчок 1003 588 дважды
+== щелчок надпись "UTF-8" дважды
   указатель: pointer
   окно: 
-  шрифты - нет

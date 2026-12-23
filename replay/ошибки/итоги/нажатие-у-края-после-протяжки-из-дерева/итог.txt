@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -26,11 +25,10 @@
   работы: 
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
-== нажать 142 86
+== нажать строка "a.ts"
   дерево: клавиши true, строк 2, выбрана Some(0), отмечено 1
   указатель: pointer
   окно: 
-  шрифты - нет
 == указатель 329 130
   указатель: grabbing
 == отпустить 329 130

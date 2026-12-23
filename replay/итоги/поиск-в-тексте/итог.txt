@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: b.txt a.txt*
   текст b.txt: "другой foo\n"
   курсоры b.txt: 0:0
@@ -29,7 +28,6 @@
 == клавиша Ctrl+F
   строка: Найти "" [false, false, false] замена в фокусе false
   окно: 
-  шрифты - нет
 == набрать "foo"
   строка: Найти "foo" [false, false, false] замена в фокусе false
   работы: поиск в файле, поиск в файле, поиск в файле

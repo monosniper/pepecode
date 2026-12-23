@@ -21,7 +21,7 @@
     textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
-колесо 574 488 вниз 3
+колесо надпись "TypeScript · подложной сервер 2" вниз 3
 время 16
 время 16
 время 16

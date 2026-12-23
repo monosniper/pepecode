@@ -21,7 +21,7 @@
     textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
-нажать 332 59
+нажать вкладка "a.ts"
 указатель 774 337
 отпустить 774 337
-указатель 389 110
+указатель код "shape.ts" 1:0

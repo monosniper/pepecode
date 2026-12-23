@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -26,10 +25,9 @@
   работы: 
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
-== колесо 322 150 вниз 1
+== колесо надпись "4" вниз 1
   указатель: text
   окно: 
-  шрифты - нет
 == набрать "a"
   вкладки: a.ts+* shape.ts
   текст a.ts: "aconst word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"

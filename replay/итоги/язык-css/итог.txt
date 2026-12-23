@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.css*
   текст a.css: "@import url('b.css');\n\n/* карточка */\n.card > a:hover, #top::before {\n  color: #ff8800;\n  margin: 0 auto 2.5rem;\n  background: url(\"a.png\") no-repeat;\n  width: calc(100% - var(--gap));\n}\n\n@media (max-width: 600px) {\n  .card { display: none !important; }\n}\n"
   курсоры a.css: 0:0
@@ -25,7 +24,6 @@
   файл a.css: "@import url('b.css');\n\n/* карточка */\n.card > a:hover, #top::before {\n  color: #ff8800;\n  margin: 0 auto 2.5rem;\n  background: url(\"a.png\") no-repeat;\n  width: calc(100% - var(--gap));\n}\n\n@media (max-width: 600px) {\n  .card { display: none !important; }\n}\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.css: 1:0
 == клавиша Enter

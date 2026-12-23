@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* src/b.rs src/c.md
   текст a.txt: "alpha beta\nfoo bar foo\n    baz(1, 2);\n"
   курсоры a.txt: 0:0
@@ -37,7 +36,6 @@
   меню: "Git Blame" из 7 строк, выбрана 0, фильтр ""
   указатель: default
   окно: 
-  шрифты - нет
 == время 16
 == время 16
 == время 16

@@ -21,6 +21,6 @@
     textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
-щелчок 75 458
+щелчок надпись "Настройки"
 клавиша Ctrl+Alt+Shift+G
-колесо 142 86 вниз 3 Ctrl
+колесо надпись "ничего не найдено" вниз 3 Ctrl

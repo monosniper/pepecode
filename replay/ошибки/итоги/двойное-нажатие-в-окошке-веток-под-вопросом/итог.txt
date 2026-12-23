@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* src/b.rs src/c.md
   текст a.txt: "alpha beta\nfoo bar foo\n    baz(1, 2);\n"
   курсоры a.txt: 0:0
@@ -36,7 +35,6 @@
   окно: 
   работы: сверка с диском
   файл a.txt: "снаружи 1365 111\n"
-  шрифты - нет
 == набрать "\t"
   вкладки: a.txt+* src/b.rs src/c.md
   текст a.txt: "    alpha beta\nfoo bar foo\n    baz(1, 2);\n"
@@ -47,7 +45,7 @@
 == клавиша Ctrl+Alt+Shift+Super+G
   строка: Переключить ветку "" [false, false, false] замена в фокусе false
   работы: ветки, текущая ветка
-== щелчок 142 158 дважды
+== щелчок значок Branch №4 дважды
   строка: 
   статус: есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой ветки
   указатель: default

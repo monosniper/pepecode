@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.toml*
   текст a.toml: "# пакет\n[package]\nname = \"раз\"\nversion = '1.2'\nmany = [1, 2.5, true]\nwhen = 2025-12-15T10:00:00Z\n\n[dependencies.core]\npath = \"../core\"\nfeatures = { a = false }\n\n[[bin]]\nname = \"\"\"\nдве\nстроки\"\"\"\n"
   курсоры a.toml: 0:0
@@ -25,7 +24,6 @@
   файл a.toml: "# пакет\n[package]\nname = \"раз\"\nversion = '1.2'\nmany = [1, 2.5, true]\nwhen = 2025-12-15T10:00:00Z\n\n[dependencies.core]\npath = \"../core\"\nfeatures = { a = false }\n\n[[bin]]\nname = \"\"\"\nдве\nстроки\"\"\"\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.toml: 1:0
 == клавиша Enter

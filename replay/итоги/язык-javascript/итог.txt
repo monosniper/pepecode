@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.js*
   текст a.js: "import { read } from './b.js';\n\n// сумма\nexport async function sum(list, start = 0) {\n  const found = await read(`путь ${start}`);\n  for (const one of list) {\n    start += one.price * 1.5;\n  }\n  return found ?? start === null ? /a+b/g : 'нет';\n}\n\nclass Cart extends Map {\n  #all = [];\n  get size() { return this.#all.length; }\n}\n"
   курсоры a.js: 0:0
@@ -25,7 +24,6 @@
   файл a.js: "import { read } from './b.js';\n\n// сумма\nexport async function sum(list, start = 0) {\n  const found = await read(`путь ${start}`);\n  for (const one of list) {\n    start += one.price * 1.5;\n  }\n  return found ?? start === null ? /a+b/g : 'нет';\n}\n\nclass Cart extends Map {\n  #all = [];\n  get size() { return this.#all.length; }\n}\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.js: 1:0
 == клавиша Enter

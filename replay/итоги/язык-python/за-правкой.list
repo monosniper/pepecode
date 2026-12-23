@@ -1,101 +1,101 @@
-прямоугольник	0 0 900 74	00eeeeec
-прямоугольник	0 74 284 576	00eeeeec
-прямоугольник	894 74 900 576	00eeeeec
-прямоугольник	0 576 900 600	00eeeeec
-прямоугольник	284 74 894 576	00fbfbfa
-прямоугольник	284 38 894 74	00eeeeec
-прямоугольник	290 44 378.13 74	00fbfbfa
-прямоугольник	362.63 57 367.63 62	00494745
-значок LogoPython	302 51 318 67	0045793d
-текст "a.py" Onest 400	324 50 350.13 68	0024292f
-прямоугольник	298 44 370 46	000969da
-прямоугольник	284 80 894 576	00fbfbfa
-текст "import os" JetBrains Mono 400	374 80 444.2 100	0024292f
-прямоугольник	284 80 374 100	00fbfbfa
-текст "1" JetBrains Mono 400	318.2 80 326 100	007b8490
-прямоугольник	284 100 374 120	00fbfbfa
-текст "2" JetBrains Mono 400	318.2 100 326 120	007b8490
-прямоугольник	284 120 894 140	00f4f4f3
-текст "xfrom typing import List" JetBrains Mono 400	374 120 561.2 140	0024292f
-прямоугольник	382 120 384 140	000969da
-прямоугольник	284 120 374 140	00f4f4f3
-прямоугольник	284 120 286 140	000969da
-текст "3" JetBrains Mono 400	318.2 120 326 140	000969da
-прямоугольник	284 140 374 160	00fbfbfa
-текст "4" JetBrains Mono 400	318.2 140 326 160	007b8490
-текст "# сумма" JetBrains Mono 400	374 160 428.6 180	0024292f
-прямоугольник	284 160 374 180	00fbfbfa
-текст "5" JetBrains Mono 400	318.2 160 326 180	007b8490
-текст "@cached" JetBrains Mono 400	374 180 428.6 200	0024292f
-прямоугольник	284 180 374 200	00fbfbfa
-текст "6" JetBrains Mono 400	318.2 180 326 200	007b8490
-значок ChevronDown	355 184 367 196	007b8490
-текст "def total(items: List[int], *, start: float = 0.5) -> float:" JetBrains Mono 400	374 200 841.99994 220	0024292f
-прямоугольник	284 200 374 220	00fbfbfa
-текст "7" JetBrains Mono 400	318.2 200 326 220	007b8490
-текст "    \"\"\"Считает.\"\"\"" JetBrains Mono 400	374 220 514.4 240	0024292f
-прямоугольник	284 220 374 240	00fbfbfa
-текст "8" JetBrains Mono 400	318.2 220 326 240	007b8490
-текст "    for one in items:" JetBrains Mono 400	374 240 537.8 260	0024292f
-прямоугольник	284 240 374 260	00fbfbfa
-текст "9" JetBrains Mono 400	318.2 240 326 260	007b8490
-значок ChevronDown	355 244 367 256	007b8490
-текст "        if one is None or not one:" JetBrains Mono 400	374 260 639.2 280	0024292f
-прямоугольник	284 260 374 280	00fbfbfa
-текст "10" JetBrains Mono 400	310.4 260 326 280	007b8490
-текст "            continue" JetBrains Mono 400	374 280 530 300	0024292f
-прямоугольник	284 280 374 300	00fbfbfa
-текст "11" JetBrains Mono 400	310.4 280 326 300	007b8490
-текст "        start += one ** 2" JetBrains Mono 400	374 300 569 320	0024292f
-прямоугольник	284 300 374 320	00fbfbfa
-текст "12" JetBrains Mono 400	310.4 300 326 320	007b8490
-текст "    return f\"{start:.2f} {os.sep}\"" JetBrains Mono 400	374 320 639.2 340	0024292f
-прямоугольник	284 320 374 340	00fbfbfa
-текст "13" JetBrains Mono 400	310.4 320 326 340	007b8490
-прямоугольник	284 340 374 360	00fbfbfa
-текст "14" JetBrains Mono 400	310.4 340 326 360	007b8490
-текст "class Cart(dict):" JetBrains Mono 400	374 360 506.6 380	0024292f
-прямоугольник	284 360 374 380	00fbfbfa
-текст "15" JetBrains Mono 400	310.4 360 326 380	007b8490
-значок ChevronDown	355 364 367 376	007b8490
-текст "    SIZE = 10" JetBrains Mono 400	374 380 475.40002 400	0024292f
-прямоугольник	284 380 374 400	00fbfbfa
-текст "16" JetBrains Mono 400	310.4 380 326 400	007b8490
-прямоугольник	284 400 374 420	00fbfbfa
-текст "17" JetBrains Mono 400	310.4 400 326 420	007b8490
-текст "    def __init__(self):" JetBrains Mono 400	374 420 553.4 440	0024292f
-прямоугольник	284 420 374 440	00fbfbfa
-текст "18" JetBrains Mono 400	310.4 420 326 440	007b8490
-текст "        self.all = [x for x in range(3)]" JetBrains Mono 400	374 440 686 460	0024292f
-прямоугольник	284 440 374 460	00fbfbfa
-текст "19" JetBrains Mono 400	310.4 440 326 460	007b8490
-прямоугольник	284 460 374 480	00fbfbfa
-текст "20" JetBrains Mono 400	310.4 460 326 480	007b8490
-прямоугольник	882 102 892 104	000969da
-прямоугольник	6 38 278 74	00eeeeec
-значок Plus	222 48 238 64	00494745
-значок ChevronLeft	252 48 268 64	00494745
-прямоугольник	6 540 278 576	00eeeeec
-прямоугольник	6 540 278 541	00dbdcdb
-значок Sliders	20 550 36 566	00494745
-текст "Настройки" Onest 400	42 549 109.678 567	00494745
-прямоугольник	6 74 278 540	00eeeeec
-прямоугольник	12 74 272 98	00dfe3e8
-значок LogoPython	34 78 50 94	0045793d
-текст "a.py" Onest 400	56 77 82.13 95	0024292f
-прямоугольник	0 576 900 600	00eeeeec
-текст "a.py" Onest 400	12 580 36.12 596	007b8490
-текст "Окружение" Onest 400	66.119995 580 132 596	00494745
-текст "3:2" Onest 400	870.984 580 888 596	000969da
-текст "LF · 4" Onest 400	827.844 580 858.984 596	00494745
-текст "UTF-8" Onest 400	780.156 580 815.844 596	00494745
-текст "Python" Onest 400	727.668 580 768.156 596	00494745
-прямоугольник	0 0 900 38	00eeeeec
-текст "scene" Onest 560	38 10 74.725 28	0024292f
-значок ChevronDown	81 11 97 27	00494745
-прямоугольник	800 7 824 31	00e3e3e2
-значок WinMin	804 11 820 27	00494745
-прямоугольник	836 7 860 31	00e3e3e2
-значок WinMax	840 11 856 27	00494745
-прямоугольник	872 7 896 31	00e3e3e2
-значок X	876 11 892 27	00494745
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+прямоугольник	00494745
+значок LogoPython	0045793d
+текст "a.py" Onest 400	0024292f
+прямоугольник	000969da
+прямоугольник	00fbfbfa
+текст "import os" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "1" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "2" JetBrains Mono 400	007b8490
+прямоугольник	00f4f4f3
+текст "xfrom typing import List" JetBrains Mono 400	0024292f
+прямоугольник	000969da
+прямоугольник	00f4f4f3
+прямоугольник	000969da
+текст "3" JetBrains Mono 400	000969da
+прямоугольник	00fbfbfa
+текст "4" JetBrains Mono 400	007b8490
+текст "# сумма" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "5" JetBrains Mono 400	007b8490
+текст "@cached" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "6" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "def total(items: List[int], *, start: float = 0.5) -> float:" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "7" JetBrains Mono 400	007b8490
+текст "    \"\"\"Считает.\"\"\"" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "8" JetBrains Mono 400	007b8490
+текст "    for one in items:" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "9" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "        if one is None or not one:" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "10" JetBrains Mono 400	007b8490
+текст "            continue" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "11" JetBrains Mono 400	007b8490
+текст "        start += one ** 2" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "12" JetBrains Mono 400	007b8490
+текст "    return f\"{start:.2f} {os.sep}\"" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "13" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "14" JetBrains Mono 400	007b8490
+текст "class Cart(dict):" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "15" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "    SIZE = 10" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "16" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "17" JetBrains Mono 400	007b8490
+текст "    def __init__(self):" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "18" JetBrains Mono 400	007b8490
+текст "        self.all = [x for x in range(3)]" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "19" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "20" JetBrains Mono 400	007b8490
+прямоугольник	000969da
+прямоугольник	00eeeeec
+значок Plus	00494745
+значок ChevronLeft	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dbdcdb
+значок Sliders	00494745
+текст "Настройки" Onest 400	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dfe3e8
+значок LogoPython	0045793d
+текст "a.py" Onest 400	0024292f
+прямоугольник	00eeeeec
+текст "a.py" Onest 400	007b8490
+текст "Окружение" Onest 400	00494745
+текст "3:2" Onest 400	000969da
+текст "LF · 4" Onest 400	00494745
+текст "UTF-8" Onest 400	00494745
+текст "Python" Onest 400	00494745
+прямоугольник	00eeeeec
+текст "scene" Onest 560	0024292f
+значок ChevronDown	00494745
+прямоугольник	00e3e3e2
+значок WinMin	00494745
+прямоугольник	00e3e3e2
+значок WinMax	00494745
+прямоугольник	00e3e3e2
+значок X	00494745

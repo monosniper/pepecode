@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: vendor/lib.php*
   текст vendor/lib.php: "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n"
   курсоры vendor/lib.php: 0:0
@@ -24,9 +23,8 @@
   работы: 
   каталог vendor: есть
   файл vendor/lib.php: "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n"
-== указатель 450 175
+== указатель надпись "Описание."
   указатель: pointer
   окно: 
-  шрифты - нет
-== щелчок 450 175
+== щелчок надпись "Описание."
   указатель: text

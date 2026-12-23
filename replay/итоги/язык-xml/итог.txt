@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.xml*
   текст a.xml: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE a>\n<!-- список -->\n<list xmlns:x=\"http://a.b\">\n  <x:item id=\"1\">раз &lt;</x:item>\n  <item id='2'/>\n  <![CDATA[ два <b> ]]>\n</list>\n"
   курсоры a.xml: 0:0
@@ -25,7 +24,6 @@
   файл a.xml: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE a>\n<!-- список -->\n<list xmlns:x=\"http://a.b\">\n  <x:item id=\"1\">раз &lt;</x:item>\n  <item id='2'/>\n  <![CDATA[ два <b> ]]>\n</list>\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.xml: 1:0
 == клавиша Enter

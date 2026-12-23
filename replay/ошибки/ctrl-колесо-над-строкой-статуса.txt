@@ -21,5 +21,5 @@
     textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
-колесо 803 488 вверх 3 Ctrl
-колесо 56 19 вверх 1 Ctrl
+колесо надпись "UTF-8" вверх 3 Ctrl
+колесо надпись "scene" вверх 1 Ctrl

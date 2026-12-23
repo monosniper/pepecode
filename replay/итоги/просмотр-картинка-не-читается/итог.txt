@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: img/bad.png*
   текст img/bad.png: ""
   курсоры img/bad.png: 0:0
@@ -26,7 +25,6 @@
   файл img/bad.png: "не картинка\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша A
   статус: правка не сделана: текст этой вкладки сейчас не правится
 == указатель 450 300

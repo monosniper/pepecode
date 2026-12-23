@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.rs*
   текст a.rs: "use std::fmt;\n\n/// Фигура.\npub trait Shape {\n    fn area(&self, side: u32) -> f64;\n}\n\n#[derive(Debug)]\nstruct Square<'a> {\n    name: &'a str,\n}\n\nimpl Shape for Square<'_> {\n    fn area(&self, side: u32) -> f64 {\n        let many = side as f64 * 2.5; // много\n        println!(\"{many} {}\", self.name);\n        match side {\n            0 => 0.0,\n            _ => many,\n        }\n    }\n}\n"
   курсоры a.rs: 0:0
@@ -25,7 +24,6 @@
   файл a.rs: "use std::fmt;\n\n/// Фигура.\npub trait Shape {\n    fn area(&self, side: u32) -> f64;\n}\n\n#[derive(Debug)]\nstruct Square<'a> {\n    name: &'a str,\n}\n\nimpl Shape for Square<'_> {\n    fn area(&self, side: u32) -> f64 {\n        let many = side as f64 * 2.5; // много\n        println!(\"{many} {}\", self.name);\n        match side {\n            0 => 0.0,\n            _ => many,\n        }\n    }\n}\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.rs: 1:0
 == клавиша Enter

@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.txt* b.txt
   текст a.txt: "один\n"
   курсоры a.txt: 0:0
@@ -30,7 +29,6 @@
   окно: 
   работы: сверка с диском
   файл a.txt: "один снаружи\n"
-  шрифты - нет
 == работа
   текст a.txt: "один снаружи\n"
   работы: 

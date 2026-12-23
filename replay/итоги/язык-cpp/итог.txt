@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.cpp*
   текст a.cpp: "#include <vector>\nnamespace a {\n\n// фигура\ntemplate <typename T>\nclass Shape {\npublic:\n    virtual ~Shape() = default;\n    virtual T area(int side) const = 0;\nprivate:\n    std::vector<T> all_{};\n};\n\nauto twice = [](auto x) { return x * 2.5; };\n\nint main() {\n    constexpr int many = 3;\n    return many == nullptr ? 1 : static_cast<int>('a');\n}\n}\n"
   курсоры a.cpp: 0:0
@@ -25,7 +24,6 @@
   файл a.cpp: "#include <vector>\nnamespace a {\n\n// фигура\ntemplate <typename T>\nclass Shape {\npublic:\n    virtual ~Shape() = default;\n    virtual T area(int side) const = 0;\nprivate:\n    std::vector<T> all_{};\n};\n\nauto twice = [](auto x) { return x * 2.5; };\n\nint main() {\n    constexpr int many = 3;\n    return many == nullptr ? 1 : static_cast<int>('a');\n}\n}\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.cpp: 1:0
 == клавиша Enter

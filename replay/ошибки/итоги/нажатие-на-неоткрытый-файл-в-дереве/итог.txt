@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -30,11 +29,10 @@
   окно: 
   работы: чтение каталога
   файл other.ts: "снаружи 7 152\n"
-  шрифты - нет
 == работа
   дерево: клавиши false, строк 3, выбрана None, отмечено 0
   работы: 
-== щелчок 81 110
+== щелчок строка "other.ts"
   дерево: клавиши false, строк 3, выбрана Some(1), отмечено 1
   работа: Opening
   указатель: pointer

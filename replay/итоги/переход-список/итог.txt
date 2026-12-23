@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts*
   текст a.ts: "import { beta } from \"./b\";\nconst x = beta(1);\n"
   курсоры a.ts: 0:0
@@ -27,7 +26,6 @@
 == клавиша Down
   курсоры a.ts: 1:0
   окно: 
-  шрифты - нет
 == клавиша End
   курсоры a.ts: 1:18
 == клавиша Left

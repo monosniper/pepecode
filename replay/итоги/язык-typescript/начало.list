@@ -1,95 +1,95 @@
-прямоугольник	0 0 900 74	000e0c09
-прямоугольник	0 74 284 576	000e0c09
-прямоугольник	894 74 900 576	000e0c09
-прямоугольник	0 576 900 600	000e0c09
-прямоугольник	284 74 894 576	001d1b18
-прямоугольник	284 38 894 74	000e0c09
-прямоугольник	290 44 374.28198 74	001d1b18
-значок X	355 53 367 65	00908d89
-значок LogoTypescript	302 51 318 67	00cfa76c
-текст "a.ts" Onest 400	324 50 346.28198 68	00ece9e5
-прямоугольник	298 44 366 46	00fcaccb
-прямоугольник	284 80 894 576	001d1b18
-прямоугольник	284 80 894 100	0024221f
-текст "interface Shape<T> {" JetBrains Mono 400	374 80 530 100	00ece9e5
-прямоугольник	374 80 376 100	00fcaccb
-прямоугольник	284 80 374 100	0024221f
-прямоугольник	284 80 286 100	00fcaccb
-текст "1" JetBrains Mono 400	318.2 80 326 100	00fcaccb
-значок ImplDown	329 82 345 98	008dca80
-значок ChevronDown	355 84 367 96	00908d89
-текст "  readonly name: string;" JetBrains Mono 400	374 100 561.2 120	00ece9e5
-прямоугольник	284 100 374 120	001d1b18
-текст "2" JetBrains Mono 400	318.2 100 326 120	00908d89
-текст "  area(side: number): T;" JetBrains Mono 400	374 120 561.2 140	00ece9e5
-прямоугольник	284 120 374 140	001d1b18
-текст "3" JetBrains Mono 400	318.2 120 326 140	00908d89
-значок ImplDown	329 122 345 138	008dca80
-текст "}" JetBrains Mono 400	374 140 381.8 160	00ece9e5
-прямоугольник	284 140 374 160	001d1b18
-текст "4" JetBrains Mono 400	318.2 140 326 160	00908d89
-прямоугольник	284 160 374 180	001d1b18
-текст "5" JetBrains Mono 400	318.2 160 326 180	00908d89
-текст "type Id = string | number;" JetBrains Mono 400	374 180 576.80005 200	00ece9e5
-прямоугольник	284 180 374 200	001d1b18
-текст "6" JetBrains Mono 400	318.2 180 326 200	00908d89
-прямоугольник	284 200 374 220	001d1b18
-текст "7" JetBrains Mono 400	318.2 200 326 220	00908d89
-текст "enum Kind { One = 1, Two }" JetBrains Mono 400	374 220 576.80005 240	00ece9e5
-прямоугольник	284 220 374 240	001d1b18
-текст "8" JetBrains Mono 400	318.2 220 326 240	00908d89
-прямоугольник	284 240 374 260	001d1b18
-текст "9" JetBrains Mono 400	318.2 240 326 260	00908d89
-текст "export class Square implements Shape<number> {" JetBrains Mono 400	374 260 732.8 280	00ece9e5
-прямоугольник	284 260 374 280	001d1b18
-текст "10" JetBrains Mono 400	310.4 260 326 280	00908d89
-значок ChevronDown	355 264 367 276	00908d89
-текст "  constructor(public readonly name: string) {}" JetBrains Mono 400	374 280 732.80005 300	00ece9e5
-прямоугольник	284 280 374 300	001d1b18
-текст "11" JetBrains Mono 400	310.4 280 326 300	00908d89
-текст "  // площадь" JetBrains Mono 400	374 300 467.6 320	00ece9e5
-прямоугольник	284 300 374 320	001d1b18
-текст "12" JetBrains Mono 400	310.4 300 326 320	00908d89
-текст "  area(side: number): number {" JetBrains Mono 400	374 320 608 340	00ece9e5
-прямоугольник	284 320 374 340	001d1b18
-текст "13" JetBrains Mono 400	310.4 320 326 340	00908d89
-значок ChevronDown	355 324 367 336	00908d89
-текст "    return side ** 2 + (Kind.One as number);" JetBrains Mono 400	374 340 717.2 360	00ece9e5
-прямоугольник	284 340 374 360	001d1b18
-текст "14" JetBrains Mono 400	310.4 340 326 360	00908d89
-текст "  }" JetBrains Mono 400	374 360 397.4 380	00ece9e5
-прямоугольник	284 360 374 380	001d1b18
-текст "15" JetBrains Mono 400	310.4 360 326 380	00908d89
-текст "}" JetBrains Mono 400	374 380 381.8 400	00ece9e5
-прямоугольник	284 380 374 400	001d1b18
-текст "16" JetBrains Mono 400	310.4 380 326 400	00908d89
-прямоугольник	284 400 374 420	001d1b18
-текст "17" JetBrains Mono 400	310.4 400 326 420	00908d89
-прямоугольник	882 80 892 82	00fcaccb
-прямоугольник	6 38 278 74	000e0c09
-значок Plus	222 48 238 64	00b8b5b1
-значок ChevronLeft	252 48 268 64	00b8b5b1
-прямоугольник	6 540 278 576	000e0c09
-прямоугольник	6 540 278 541	00211f1c
-значок Sliders	20 550 36 566	00b8b5b1
-текст "Настройки" Onest 400	42 549 109.678 567	00b8b5b1
-прямоугольник	6 74 278 540	000e0c09
-прямоугольник	12 74 272 98	00262421
-значок LogoTypescript	34 78 50 94	00cfa76c
-текст "a.ts" Onest 400	56 77 78.282 95	00ece9e5
-прямоугольник	0 576 900 600	000e0c09
-текст "a.ts" Onest 400	12 580 32.568 596	00908d89
-текст "Окружение" Onest 400	62.568 580 128.448 596	00b8b5b1
-текст "1:1" Onest 400	876.252 580 888 596	00fcaccb
-текст "LF · 2" Onest 400	833.916 580 864.252 596	00b8b5b1
-текст "UTF-8" Onest 400	786.228 580 821.916 596	00b8b5b1
-текст "TypeScript" Onest 400	713.10004 580 774.228 596	00b8b5b1
-прямоугольник	0 0 900 38	000e0c09
-текст "scene" Onest 560	38 10 74.725 28	00ece9e5
-значок ChevronDown	81 11 97 27	00b8b5b1
-прямоугольник	800 7 824 31	00191714
-значок WinMin	804 11 820 27	00b8b5b1
-прямоугольник	836 7 860 31	00191714
-значок WinMax	840 11 856 27	00b8b5b1
-прямоугольник	872 7 896 31	00191714
-значок X	876 11 892 27	00b8b5b1
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+значок X	00908d89
+значок LogoTypescript	00cfa76c
+текст "a.ts" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	0024221f
+текст "interface Shape<T> {" JetBrains Mono 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	0024221f
+прямоугольник	00fcaccb
+текст "1" JetBrains Mono 400	00fcaccb
+значок ImplDown	008dca80
+значок ChevronDown	00908d89
+текст "  readonly name: string;" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "2" JetBrains Mono 400	00908d89
+текст "  area(side: number): T;" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "3" JetBrains Mono 400	00908d89
+значок ImplDown	008dca80
+текст "}" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "4" JetBrains Mono 400	00908d89
+прямоугольник	001d1b18
+текст "5" JetBrains Mono 400	00908d89
+текст "type Id = string | number;" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "6" JetBrains Mono 400	00908d89
+прямоугольник	001d1b18
+текст "7" JetBrains Mono 400	00908d89
+текст "enum Kind { One = 1, Two }" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "8" JetBrains Mono 400	00908d89
+прямоугольник	001d1b18
+текст "9" JetBrains Mono 400	00908d89
+текст "export class Square implements Shape<number> {" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "10" JetBrains Mono 400	00908d89
+значок ChevronDown	00908d89
+текст "  constructor(public readonly name: string) {}" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "11" JetBrains Mono 400	00908d89
+текст "  // площадь" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "12" JetBrains Mono 400	00908d89
+текст "  area(side: number): number {" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "13" JetBrains Mono 400	00908d89
+значок ChevronDown	00908d89
+текст "    return side ** 2 + (Kind.One as number);" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "14" JetBrains Mono 400	00908d89
+текст "  }" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "15" JetBrains Mono 400	00908d89
+текст "}" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "16" JetBrains Mono 400	00908d89
+прямоугольник	001d1b18
+текст "17" JetBrains Mono 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	000e0c09
+значок Plus	00b8b5b1
+значок ChevronLeft	00b8b5b1
+прямоугольник	000e0c09
+прямоугольник	00211f1c
+значок Sliders	00b8b5b1
+текст "Настройки" Onest 400	00b8b5b1
+прямоугольник	000e0c09
+прямоугольник	00262421
+значок LogoTypescript	00cfa76c
+текст "a.ts" Onest 400	00ece9e5
+прямоугольник	000e0c09
+текст "a.ts" Onest 400	00908d89
+текст "Окружение" Onest 400	00b8b5b1
+текст "1:1" Onest 400	00fcaccb
+текст "LF · 2" Onest 400	00b8b5b1
+текст "UTF-8" Onest 400	00b8b5b1
+текст "TypeScript" Onest 400	00b8b5b1
+прямоугольник	000e0c09
+текст "scene" Onest 560	00ece9e5
+значок ChevronDown	00b8b5b1
+прямоугольник	00191714
+значок WinMin	00b8b5b1
+прямоугольник	00191714
+значок WinMax	00b8b5b1
+прямоугольник	00191714
+значок X	00b8b5b1

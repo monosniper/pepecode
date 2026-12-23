@@ -18,22 +18,26 @@ pub struct Comparison {
     pub same: bool,
 }
 
-/// Сравнивает принятые итоги из каталога `accepted` с проверяемыми из каталога `actual`.
-pub fn compare(accepted: &Path, actual: &Path) -> io::Result<Comparison> {
+/// Сравнивает принятые итоги записей `names` из каталога `accepted` с проверяемыми из каталога
+/// `actual`.
+pub fn compare(accepted: &Path, actual: &Path, names: &BTreeSet<String>) -> io::Result<Comparison> {
     let mut comparison = Comparison {
         lines: Vec::new(),
         same: true,
     };
     let mut frame_count = 0;
-    let recordings = file_names(accepted, actual)?;
-    for (recording, presence) in &recordings {
-        if let Some(side) = missing_side(*presence) {
+    for recording in names {
+        let presence = (
+            accepted.join(recording).is_dir(),
+            actual.join(recording).is_dir(),
+        );
+        if let Some(side) = missing_side(presence) {
             comparison.add_failure(format!("{recording}: записи нет в {side}"));
             continue;
         }
         let (accepted, actual) = (accepted.join(recording), actual.join(recording));
         for (file, presence) in file_names(&accepted, &actual)? {
-            let name = file.strip_suffix(".points");
+            let name = file.strip_suffix(".list");
             if let Some(side) = missing_side(presence) {
                 comparison.add_failure(format!("{recording}: {file} нет в {side}"));
             } else if let Some(name) = name {
@@ -41,8 +45,12 @@ pub fn compare(accepted: &Path, actual: &Path) -> io::Result<Comparison> {
                 if are_files_equal(&accepted, &actual, name)? {
                     continue;
                 }
-                let read_frame = |directory: &Path| -> io::Result<(String, Vec<DrawnEntry>)> {
-                    let fingerprint = fs::read_to_string(directory.join(format!("{name}.points")))?;
+                let read_frame = |directory: &Path| -> io::Result<_> {
+                    let points = directory.join(format!("{name}.points"));
+                    let fingerprint = points
+                        .exists()
+                        .then(|| fs::read_to_string(points))
+                        .transpose()?;
 
                     Ok((fingerprint, Frame::list(directory, name)?))
                 };
@@ -57,10 +65,7 @@ pub fn compare(accepted: &Path, actual: &Path) -> io::Result<Comparison> {
             }
         }
     }
-    let recording_count = recordings.len();
-    if recording_count == 0 {
-        comparison.add_failure("записей нет".into());
-    }
+    let recording_count = names.len();
     let conclusion = match comparison.same {
         true => "СОВПАЛО",
         false => "РАЗОШЛОСЬ",
@@ -92,16 +97,14 @@ fn file_names(accepted: &Path, actual: &Path) -> io::Result<Vec<(String, (bool, 
 
 /// Одинаковы ли побайтно файлы кадра `name`: такие разбирать незачем.
 fn are_files_equal(accepted: &Path, actual: &Path, name: &str) -> io::Result<bool> {
-    for extension in ["points", "list"] {
-        let file = format!("{name}.{extension}");
-        if !actual.join(&file).exists()
-            || fs::read(accepted.join(&file))? != fs::read(actual.join(&file))?
-        {
-            return Ok(false);
-        }
-    }
+    let list = format!("{name}.list");
+    let points = format!("{name}.points");
+    let read_points = |directory: &Path| fs::read(directory.join(&points)).ok();
 
-    Ok(true)
+    Ok(
+        fs::read(accepted.join(&list))? == fs::read(actual.join(&list))?
+            && read_points(accepted) == read_points(actual),
+    )
 }
 
 fn missing_side(presence: (bool, bool)) -> Option<&'static str> {
@@ -118,17 +121,18 @@ impl Comparison {
         self.same = false;
     }
 
-    /// Сравнивает два кадра; у каждого - размер с отпечатком точек и список нарисованного.
+    /// Сравнивает два кадра; у каждого - размер с отпечатком точек, если их сверяют, и список
+    /// нарисованного.
     fn compare_frames(
         &mut self,
         title: &str,
-        accepted: &(String, Vec<DrawnEntry>),
-        actual: &(String, Vec<DrawnEntry>),
+        accepted: &(Option<String>, Vec<DrawnEntry>),
+        actual: &(Option<String>, Vec<DrawnEntry>),
     ) {
-        let size_of = |fingerprint: &str| {
-            fingerprint
-                .rsplit_once(' ')
-                .map(|(size, _)| size.to_owned())
+        let size_of = |fingerprint: &Option<String>| {
+            let size_and_hash = fingerprint.as_deref()?.rsplit_once(' ');
+
+            size_and_hash.map(|(size, _)| size.to_owned())
         };
         let sizes =
             [&accepted.0, &actual.0].map(|fingerprint| size_of(fingerprint).unwrap_or_default());
@@ -140,7 +144,13 @@ impl Comparison {
             .iter()
             .map(|change| change.description.as_str())
             .collect();
-        if accepted.0 != actual.0 {
+        if accepted.0.is_none() && actual.0.is_none() {
+            self.add_failure(format!("{title}: список другой"));
+            match descriptions.is_empty() {
+                true => self.lines.push("    порядок рисования другой".into()),
+                false => self.lines.extend(first_lines(&descriptions, "    ")),
+            }
+        } else if accepted.0 != actual.0 {
             self.add_failure(format!("{title}: точки другие"));
             match descriptions.is_empty() {
                 true => self.lines.push("    элементы списка одинаковые".into()),
@@ -238,6 +248,16 @@ fn parse_states<'a>(text: &'a str) -> Vec<(&'a str, State<'a>)> {
         .collect()
 }
 
+/// Наблюдаемое после последнего шага `итог.txt`.
+pub fn last_state(text: &str) -> BTreeMap<String, String> {
+    let state = parse_states(text).pop().map(|(_, state)| state);
+    let fields = state.unwrap_or_default().into_iter();
+
+    fields
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+}
+
 /// Изменения наблюдаемого: имя и новое значение; `None` - пропало.
 type Fields<'a> = Vec<(&'a str, Option<&'a str>)>;
 
@@ -323,7 +343,9 @@ fn find_changes(accepted: &[DrawnEntry], actual: &[DrawnEntry]) -> Vec<Change> {
     let mut changes = Vec::new();
     for entry in missing_entries {
         let distance_to = |candidate: &DrawnEntry| -> f32 {
-            (entry.place.iter().zip(candidate.place))
+            let sides = entry.place.iter().flatten();
+
+            (sides.zip(candidate.place.iter().flatten()))
                 .map(|(accepted, actual)| (accepted - actual).abs())
                 .sum()
         };
@@ -349,25 +371,27 @@ fn describe_difference(accepted: &DrawnEntry, actual: Option<&DrawnEntry>) -> St
         return format!("пропало: {}", describe_entry(accepted));
     };
     let mut out = shorten(&accepted.what);
-    if accepted.place != actual.place {
-        let shift: [f32; 4] = std::array::from_fn(|side| actual.place[side] - accepted.place[side]);
+    if let (Some(old_place), Some(new_place)) = (accepted.place, actual.place)
+        && old_place != new_place
+    {
+        let shift: [f32; 4] = std::array::from_fn(|side| new_place[side] - old_place[side]);
         out += &match shift[0] == shift[2] && shift[1] == shift[3] {
             true => format!(
-                " у {}: сдвиг на {} {}",
+                "{}: сдвиг на {} {}",
                 describe_place(accepted),
                 shift[0],
                 shift[1]
             ),
             false => format!(
-                ": место {} -> {}",
-                describe_place(accepted),
-                describe_place(actual)
+                ": место{} ->{}",
+                describe_place(accepted).trim_start_matches(" у"),
+                describe_place(actual).trim_start_matches(" у")
             ),
         };
     }
     if accepted.color != actual.color {
         out += &format!(
-            " у {}: цвет {:06x} -> {:06x}",
+            "{}: цвет {:06x} -> {:06x}",
             describe_place(accepted),
             accepted.color,
             actual.color
@@ -379,18 +403,20 @@ fn describe_difference(accepted: &DrawnEntry, actual: Option<&DrawnEntry>) -> St
 
 fn describe_entry(entry: &DrawnEntry) -> String {
     format!(
-        "{} у {} цвет {:06x}",
+        "{}{} цвет {:06x}",
         shorten(&entry.what),
         describe_place(entry),
         entry.color
     )
 }
 
-/// Место элемента: левый верхний угол и размер.
+/// Место элемента, если оно известно: левый верхний угол и размер.
 fn describe_place(entry: &DrawnEntry) -> String {
-    let [left, top, right, bottom] = entry.place;
+    let describe = |[left, top, right, bottom]: [f32; 4]| {
+        format!(" у {left} {top} {}x{}", right - left, bottom - top)
+    };
 
-    format!("{left} {top} {}x{}", right - left, bottom - top)
+    entry.place.map_or(String::new(), describe)
 }
 
 fn shorten(description: &str) -> String {
@@ -409,7 +435,7 @@ mod tests {
     fn frame() -> Frame {
         let entry = |what: &str, place, color| DrawnEntry {
             what: what.into(),
-            place,
+            place: Some(place),
             color,
         };
 
@@ -425,7 +451,7 @@ mod tests {
         let (width, height) = (64, 40);
         let mut points = vec![0; width * height];
         for entry in &entries {
-            let [left, top, right, bottom] = entry.place.map(|side| side as usize);
+            let [left, top, right, bottom] = entry.place.unwrap().map(|side| side as usize);
             for row in top..bottom {
                 points[row * width + left..row * width + right].fill(entry.color);
             }
@@ -439,18 +465,27 @@ mod tests {
         }
     }
 
-    /// Сравнивает пару кадров: рассказ и признак, что они совпали.
+    /// Сравнивает пару кадров с точками: рассказ и признак, что они совпали.
     fn compare_frames(accepted: &Frame, actual: &Frame) -> (String, bool) {
+        compare_written(accepted, actual, true)
+    }
+
+    fn compare_written(accepted: &Frame, actual: &Frame, checks_points: bool) -> (String, bool) {
         let run_directory = RunDir::lock("pepe-replay-compare");
         let directories = ["accepted", "actual"].map(|side| run_directory.dir.join(side));
         for (directory, frame) in directories.iter().zip([accepted, actual]) {
             let _ = fs::remove_dir_all(directory);
-            let mut outcome = Outcome::new(&directory.join("проба")).unwrap();
+            let mut outcome = Outcome::new(&directory.join("проба"), checks_points).unwrap();
             outcome.step("начало", vec![("текст a.txt".into(), "\"a\"".into())]);
             outcome.frame("один", frame).unwrap();
             outcome.finish().unwrap();
         }
-        let comparison = compare(&directories[0], &directories[1]).unwrap();
+        let comparison = compare(
+            &directories[0],
+            &directories[1],
+            &["проба".to_owned()].into(),
+        )
+        .unwrap();
 
         (comparison.lines.join("\n"), comparison.same)
     }
@@ -467,7 +502,7 @@ mod tests {
     #[test]
     fn shift_by_a_point_is_reported() {
         let mut entries = frame().list;
-        entries[2].place = [31.0, 20.0, 51.0, 30.0];
+        entries[2].place = Some([31.0, 20.0, 51.0, 30.0]);
         let (report, is_same) = compare_frames(&frame(), &painted(entries));
         assert!(!is_same);
         assert!(report.contains("проба, кадр один: точки другие"));
@@ -506,7 +541,7 @@ mod tests {
         assert!(
             report.contains("список другой, точки те же, элементов 1\n    лишнее: значок Folder")
         );
-        entries[3].place = [4.0, 30.0, 12.0, 38.0];
+        entries[3].place = Some([4.0, 30.0, 12.0, 38.0]);
         let (report, is_same) = compare_frames(&frame(), &painted(entries));
         assert!(!is_same);
         assert!(report.contains("    лишнее: значок Folder у 4 30 8x8"));
@@ -519,6 +554,31 @@ mod tests {
         let (report, is_same) = compare_frames(&frame(), &actual);
         assert!(!is_same);
         assert!(report.contains("точки другие\n    элементы списка одинаковые"));
+    }
+
+    /// Без точек сдвиг не виден, а надпись, цвет и порядок - видны.
+    #[test]
+    fn frames_without_points_are_compared_by_what_is_drawn() {
+        let changed = |change: fn(&mut Vec<DrawnEntry>)| {
+            let mut entries = frame().list;
+            change(&mut entries);
+
+            compare_written(&frame(), &painted(entries), false)
+        };
+        let (report, is_same) = changed(|list| list[2].place = Some([31.0, 20.0, 51.0, 30.0]));
+        assert!(is_same, "{report}");
+        let (report, is_same) = changed(|list| list[2].color = 0xfffffe);
+        assert!(!is_same);
+        assert!(report.contains("список другой\n    текст \"abc\": цвет ffffff -> fffffe"));
+        let (report, is_same) = changed(|list| list.swap(1, 2));
+        assert!(!is_same);
+        assert!(report.contains("порядок рисования другой"), "{report}");
+        let (report, is_same) = changed(|list| _ = list.pop());
+        assert!(!is_same);
+        assert!(
+            report.contains("пропало: текст \"abc\" цвет ffffff"),
+            "{report}"
+        );
     }
 
     fn compare_texts(accepted: &str, actual: &str) -> Comparison {

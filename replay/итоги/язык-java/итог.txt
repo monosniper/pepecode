@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.java*
   текст a.java: "package a.b;\n\nimport java.util.List;\n\n/** Фигура. */\npublic interface Shape {\n    double area(int side);\n}\n\n@Deprecated\nfinal class Square implements Shape {\n    private static final String NAME = \"квадрат\";\n\n    // площадь\n    public double area(int side) {\n        return this.many(side) * 2.5 + (side > 1 ? 'a' : 0x1F);\n    }\n}\n"
   курсоры a.java: 0:0
@@ -25,7 +24,6 @@
   файл a.java: "package a.b;\n\nimport java.util.List;\n\n/** Фигура. */\npublic interface Shape {\n    double area(int side);\n}\n\n@Deprecated\nfinal class Square implements Shape {\n    private static final String NAME = \"квадрат\";\n\n    // площадь\n    public double area(int side) {\n        return this.many(side) * 2.5 + (side > 1 ? 'a' : 0x1F);\n    }\n}\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.java: 1:0
 == клавиша Enter

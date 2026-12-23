@@ -22,6 +22,6 @@
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
 щелчок 379 402 право
-нажать 230 56
-указатель 42 86
-отпустить 42 86
+нажать значок Plus
+указатель строка "a.ts"
+отпустить строка "a.ts"

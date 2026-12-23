@@ -15,9 +15,9 @@
     textDocument/definition [{"uri": "file://<проект>/a.ts", "range": {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 7}}}]
 ---
 держать Ctrl
-указатель 450 90
+указатель код "a.ts" 0:9
 кадр адрес
-указатель 457 110
+указатель код "a.ts" 1:10
 работа
 сервер
 работа

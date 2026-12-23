@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.7z*
   текст a.7z: ""
   курсоры a.7z: 0:0
@@ -25,7 +24,6 @@
   файл a.7z: "7z\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Esc
   окошко: 
 == работа

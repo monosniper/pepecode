@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.po*
   текст a.po: "# переводы\nmsgid \"\"\nmsgstr \"Language: ru\\n\"\n\n#: a.php:10\n#, php-format\nmsgid \"%d apple\"\nmsgid_plural \"%d apples\"\nmsgstr[0] \"%d яблоко\"\nmsgstr[1] \"%d яблока\"\n\nmsgctxt \"меню\"\nmsgid \"Open\"\nmsgstr \"Открыть\"\n"
   курсоры a.po: 0:0
@@ -25,7 +24,6 @@
   файл a.po: "# переводы\nmsgid \"\"\nmsgstr \"Language: ru\\n\"\n\n#: a.php:10\n#, php-format\nmsgid \"%d apple\"\nmsgid_plural \"%d apples\"\nmsgstr[0] \"%d яблоко\"\nmsgstr[1] \"%d яблока\"\n\nmsgctxt \"меню\"\nmsgid \"Open\"\nmsgstr \"Открыть\"\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.po: 1:0
 == клавиша Enter

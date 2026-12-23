@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -26,14 +25,13 @@
   работы: 
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
-== колесо 803 488 вверх 3 Ctrl
+== колесо надпись "UTF-8" вверх 3 Ctrl
   статус: размер шрифта кода: 14
   масштаб: (1.0, 14.0, None)
   работа: SavingSettings
   указатель: pointer
   окно: 
   работы: запись настроек
-  шрифты - нет
-== колесо 56 19 вверх 1 Ctrl
+== колесо надпись "scene" вверх 1 Ctrl
   статус: размер шрифта кода: 15
   масштаб: (1.0, 15.0, None)

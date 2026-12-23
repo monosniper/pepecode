@@ -1,91 +1,91 @@
-прямоугольник	0 0 900 74	00eeeeec
-прямоугольник	0 74 284 576	00eeeeec
-прямоугольник	894 74 900 576	00eeeeec
-прямоугольник	0 576 900 600	00eeeeec
-прямоугольник	284 74 894 576	00fbfbfa
-прямоугольник	284 38 894 74	00eeeeec
-прямоугольник	290 44 372.436 74	00fbfbfa
-значок X	353 53 365 65	007b8490
-значок LogoJavascript	302 51 318 67	008b6536
-текст "a.js" Onest 400	324 50 344.436 68	0024292f
-прямоугольник	298 44 364 46	000969da
-прямоугольник	284 80 894 576	00fbfbfa
-прямоугольник	284 80 894 100	00f4f4f3
-текст "import { read } from './b.js';" JetBrains Mono 400	374 80 608 100	0024292f
-прямоугольник	374 80 376 100	000969da
-прямоугольник	284 80 374 100	00f4f4f3
-прямоугольник	284 80 286 100	000969da
-текст "1" JetBrains Mono 400	318.2 80 326 100	000969da
-прямоугольник	284 100 374 120	00fbfbfa
-текст "2" JetBrains Mono 400	318.2 100 326 120	007b8490
-текст "// сумма" JetBrains Mono 400	374 120 436.4 140	0024292f
-прямоугольник	284 120 374 140	00fbfbfa
-текст "3" JetBrains Mono 400	318.2 120 326 140	007b8490
-текст "export async function sum(list, start = 0) {" JetBrains Mono 400	374 140 717.19995 160	0024292f
-прямоугольник	284 140 374 160	00fbfbfa
-текст "4" JetBrains Mono 400	318.2 140 326 160	007b8490
-значок ChevronDown	355 144 367 156	007b8490
-текст "  const found = await read(`путь ${start}`);" JetBrains Mono 400	374 160 717.2 180	0024292f
-прямоугольник	284 160 374 180	00fbfbfa
-текст "5" JetBrains Mono 400	318.2 160 326 180	007b8490
-текст "  for (const one of list) {" JetBrains Mono 400	374 180 584.60004 200	0024292f
-прямоугольник	284 180 374 200	00fbfbfa
-текст "6" JetBrains Mono 400	318.2 180 326 200	007b8490
-значок ChevronDown	355 184 367 196	007b8490
-текст "    start += one.price * 1.5;" JetBrains Mono 400	374 200 600.2 220	0024292f
-прямоугольник	284 200 374 220	00fbfbfa
-текст "7" JetBrains Mono 400	318.2 200 326 220	007b8490
-текст "  }" JetBrains Mono 400	374 220 397.4 240	0024292f
-прямоугольник	284 220 374 240	00fbfbfa
-текст "8" JetBrains Mono 400	318.2 220 326 240	007b8490
-текст "  return found ?? start === null ? /a+b/g : 'нет';" JetBrains Mono 400	374 240 764 260	0024292f
-прямоугольник	284 240 374 260	00fbfbfa
-текст "9" JetBrains Mono 400	318.2 240 326 260	007b8490
-текст "}" JetBrains Mono 400	374 260 381.8 280	0024292f
-прямоугольник	284 260 374 280	00fbfbfa
-текст "10" JetBrains Mono 400	310.4 260 326 280	007b8490
-прямоугольник	284 280 374 300	00fbfbfa
-текст "11" JetBrains Mono 400	310.4 280 326 300	007b8490
-текст "class Cart extends Map {" JetBrains Mono 400	374 300 561.2 320	0024292f
-прямоугольник	284 300 374 320	00fbfbfa
-текст "12" JetBrains Mono 400	310.4 300 326 320	007b8490
-значок ChevronDown	355 304 367 316	007b8490
-текст "  #all = [];" JetBrains Mono 400	374 320 467.6 340	0024292f
-прямоугольник	284 320 374 340	00fbfbfa
-текст "13" JetBrains Mono 400	310.4 320 326 340	007b8490
-текст "  get size() { return this.#all.length; }" JetBrains Mono 400	374 340 693.80005 360	0024292f
-прямоугольник	284 340 374 360	00fbfbfa
-текст "14" JetBrains Mono 400	310.4 340 326 360	007b8490
-текст "}" JetBrains Mono 400	374 360 381.8 380	0024292f
-прямоугольник	284 360 374 380	00fbfbfa
-текст "15" JetBrains Mono 400	310.4 360 326 380	007b8490
-прямоугольник	284 380 374 400	00fbfbfa
-текст "16" JetBrains Mono 400	310.4 380 326 400	007b8490
-прямоугольник	882 80 892 82	000969da
-прямоугольник	6 38 278 74	00eeeeec
-значок Plus	222 48 238 64	00494745
-значок ChevronLeft	252 48 268 64	00494745
-прямоугольник	6 540 278 576	00eeeeec
-прямоугольник	6 540 278 541	00dbdcdb
-значок Sliders	20 550 36 566	00494745
-текст "Настройки" Onest 400	42 549 109.678 567	00494745
-прямоугольник	6 74 278 540	00eeeeec
-прямоугольник	12 74 272 98	00dfe3e8
-значок LogoJavascript	34 78 50 94	008b6536
-текст "a.js" Onest 400	56 77 76.436005 95	0024292f
-прямоугольник	0 576 900 600	00eeeeec
-текст "a.js" Onest 400	12 580 30.864 596	007b8490
-текст "Окружение" Onest 400	60.864 580 126.743996 596	00494745
-текст "1:1" Onest 400	876.252 580 888 596	000969da
-текст "LF · 2" Onest 400	833.916 580 864.252 596	00494745
-текст "UTF-8" Onest 400	786.228 580 821.916 596	00494745
-текст "JavaScript" Onest 400	714.76807 580 774.228 596	00494745
-прямоугольник	0 0 900 38	00eeeeec
-текст "scene" Onest 560	38 10 74.725 28	0024292f
-значок ChevronDown	81 11 97 27	00494745
-прямоугольник	800 7 824 31	00e3e3e2
-значок WinMin	804 11 820 27	00494745
-прямоугольник	836 7 860 31	00e3e3e2
-значок WinMax	840 11 856 27	00494745
-прямоугольник	872 7 896 31	00e3e3e2
-значок X	876 11 892 27	00494745
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+значок X	007b8490
+значок LogoJavascript	008b6536
+текст "a.js" Onest 400	0024292f
+прямоугольник	000969da
+прямоугольник	00fbfbfa
+прямоугольник	00f4f4f3
+текст "import { read } from './b.js';" JetBrains Mono 400	0024292f
+прямоугольник	000969da
+прямоугольник	00f4f4f3
+прямоугольник	000969da
+текст "1" JetBrains Mono 400	000969da
+прямоугольник	00fbfbfa
+текст "2" JetBrains Mono 400	007b8490
+текст "// сумма" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "3" JetBrains Mono 400	007b8490
+текст "export async function sum(list, start = 0) {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "4" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "  const found = await read(`путь ${start}`);" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "5" JetBrains Mono 400	007b8490
+текст "  for (const one of list) {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "6" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "    start += one.price * 1.5;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "7" JetBrains Mono 400	007b8490
+текст "  }" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "8" JetBrains Mono 400	007b8490
+текст "  return found ?? start === null ? /a+b/g : 'нет';" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "9" JetBrains Mono 400	007b8490
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "10" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "11" JetBrains Mono 400	007b8490
+текст "class Cart extends Map {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "12" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "  #all = [];" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "13" JetBrains Mono 400	007b8490
+текст "  get size() { return this.#all.length; }" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "14" JetBrains Mono 400	007b8490
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "15" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "16" JetBrains Mono 400	007b8490
+прямоугольник	000969da
+прямоугольник	00eeeeec
+значок Plus	00494745
+значок ChevronLeft	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dbdcdb
+значок Sliders	00494745
+текст "Настройки" Onest 400	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dfe3e8
+значок LogoJavascript	008b6536
+текст "a.js" Onest 400	0024292f
+прямоугольник	00eeeeec
+текст "a.js" Onest 400	007b8490
+текст "Окружение" Onest 400	00494745
+текст "1:1" Onest 400	000969da
+текст "LF · 2" Onest 400	00494745
+текст "UTF-8" Onest 400	00494745
+текст "JavaScript" Onest 400	00494745
+прямоугольник	00eeeeec
+текст "scene" Onest 560	0024292f
+значок ChevronDown	00494745
+прямоугольник	00e3e3e2
+значок WinMin	00494745
+прямоугольник	00e3e3e2
+значок WinMax	00494745
+прямоугольник	00e3e3e2
+значок X	00494745

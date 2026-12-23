@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.ts* shape.ts
   текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   курсоры a.ts: 0:0
@@ -29,12 +28,11 @@
 == диск удалить shape.ts
   окно: 
   работы: сверка с диском, чтение каталога
-  шрифты - нет
   файл shape.ts - нет
 == диск записать a.ts
   работы: сверка с диском, чтение каталога, сверка с диском
   файл a.ts: "снаружи 1012 103\n"
-== щелчок 40 458 трижды
+== щелчок надпись "Настройки" трижды
   настройки: Some((0, 1))
   работа: Opening
   указатель: pointer

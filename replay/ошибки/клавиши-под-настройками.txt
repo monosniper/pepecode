@@ -22,5 +22,5 @@
     textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
 ---
 клавиша Ctrl+Alt+R
-щелчок 75 458
+щелчок надпись "Настройки"
 клавиша M

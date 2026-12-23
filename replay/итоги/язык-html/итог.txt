@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.html*
   текст a.html: "<!DOCTYPE html>\n<html lang=\"ru\">\n  <head>\n    <title>Да &amp; нет</title>\n    <style>\n      .a { color: #fff; margin: 2px }\n    </style>\n  </head>\n  <body>\n    <!-- пусто -->\n    <a href=\"/b\" hidden>туда</a>\n    <script>\n      const x = 'раз';\n    </script>\n  </body>\n</html>\n"
   курсоры a.html: 0:0
@@ -25,7 +24,6 @@
   файл a.html: "<!DOCTYPE html>\n<html lang=\"ru\">\n  <head>\n    <title>Да &amp; нет</title>\n    <style>\n      .a { color: #fff; margin: 2px }\n    </style>\n  </head>\n  <body>\n    <!-- пусто -->\n    <a href=\"/b\" hidden>туда</a>\n    <script>\n      const x = 'раз';\n    </script>\n  </body>\n</html>\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.html: 1:0
 == клавиша Enter

@@ -30,7 +30,7 @@
 сервер сказал {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://<проект>/a.ts", "diagnostics": [{"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 10}}, "severity": 1, "message": "Ошибка в слове"}]}}
 кадр ошибка
 # Указатель над словом: подсказка после задержки.
-указатель 430 90
+указатель код "a.ts" 0:7
 время 1000
 сервер
 работа

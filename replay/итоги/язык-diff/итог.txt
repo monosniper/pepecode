@@ -1,5 +1,4 @@
 == начало
-  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
   вкладки: a.diff*
   текст a.diff: "diff --git a/a.rs b/a.rs\nindex 1234567..89abcde 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@ fn a()\n раз\n-два\n+три\n четыре\n"
   курсоры a.diff: 0:0
@@ -25,7 +24,6 @@
   файл a.diff: "diff --git a/a.rs b/a.rs\nindex 1234567..89abcde 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@ fn a()\n раз\n-два\n+три\n четыре\n"
 == работа
   окно: 
-  шрифты - нет
 == клавиша Down
   курсоры a.diff: 1:0
 == клавиша Enter
