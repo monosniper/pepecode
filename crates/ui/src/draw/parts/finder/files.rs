@@ -241,3 +241,101 @@ impl Painter<'_> {
 
 /// Отступ вложенного символа на каждый уровень.
 const SYMBOL_INDENT: f32 = 16.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, Item};
+
+    const ROW: Rect = Rect {
+        left: 100.0,
+        top: 40,
+        width: 400.0,
+        height: 36,
+    };
+
+    /// Левый край значка и надписи строки символа: текст, левый и правый края.
+    fn drawn(row: &FoundSymbolRow) -> (f32, Vec<(String, f32, f32)>) {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let background = RowBackground {
+            rect: ROW,
+            mark: row_state(false),
+            hovered: false,
+            surface: Surface::Raised,
+        };
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        painter.symbol_row(background, row);
+        let mut icons = out.items().iter().filter_map(|item| match item {
+            Item::Icon { at, .. } => Some(at.0),
+            _ => None,
+        });
+        let icon_left = icons.next().unwrap();
+        let texts = out.texts().into_iter();
+        let texts = texts.filter(|it| !it.text.is_empty());
+
+        (
+            icon_left,
+            texts
+                .map(|it| (it.text.to_owned(), it.left, it.left + it.width))
+                .collect(),
+        )
+    }
+
+    fn symbol<'a>(name: &'a str, container: &'a str, place: &'a str) -> FoundSymbolRow<'a> {
+        FoundSymbolRow {
+            icon: Icon::Class,
+            class: None,
+            name,
+            letters: &[],
+            container,
+            place,
+            depth: 0,
+        }
+    }
+
+    #[test]
+    fn symbol_row_goes_from_the_icon_to_the_file_at_the_right_edge() {
+        let (icon_left, texts) = drawn(&symbol("Runner", "process", "src/run.rs"));
+        assert_eq!(icon_left, ROW.left + 8.0);
+        let [name, container, place] = &texts[..] else {
+            panic!("{texts:?}");
+        };
+        assert_eq!((&*name.0, name.1), ("Runner", icon_left + 16.0 + 8.0));
+        assert_eq!((&*container.0, container.1), ("process", name.2 + 8.0));
+        assert_eq!(place.0, "src/run.rs");
+        assert!((place.2 - (ROW.right() - 8.0)).abs() < 0.01, "{place:?}");
+        // Вложенный символ отступает на ширину значка за каждый уровень.
+        let nested = FoundSymbolRow {
+            depth: 2,
+            ..symbol("Runner", "", "")
+        };
+        assert_eq!(drawn(&nested).0, icon_left + 2.0 * SYMBOL_INDENT);
+    }
+
+    /// Длинные контейнер и путь делят место поровну, путь обрезается слева, а без пути контейнеру
+    /// достаётся всё.
+    #[test]
+    fn long_texts_of_a_symbol_row_do_not_meet() {
+        let long = "abcdefghij".repeat(10);
+        let (_, texts) = drawn(&symbol("run", &long, &long));
+        let [name, container, place] = &texts[..] else {
+            panic!("{texts:?}");
+        };
+        let right = ROW.right() - 8.0;
+        let middle = (name.2 + 8.0 + right) / 2.0;
+        let is_near = |edge: f32, expected: f32| edge <= expected + 0.01 && edge > expected - 16.0;
+        assert!(is_near(container.2, middle), "{container:?} {middle}");
+        assert!(container.0.ends_with('…') && place.0.starts_with('…'));
+        assert!(place.1 >= container.2 + 8.0 - 0.01 && place.1 < container.2 + 24.0);
+        assert!((place.2 - right).abs() < 0.01);
+        let (_, texts) = drawn(&symbol("run", &long, ""));
+        assert!(is_near(texts[1].2, right), "{:?}", texts[1]);
+        // Имя длиннее строки обрезано её краем.
+        let (_, texts) = drawn(&symbol(&long, "", ""));
+        assert!(is_near(texts[0].2, right), "{:?}", texts[0]);
+    }
+}
