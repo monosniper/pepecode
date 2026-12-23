@@ -558,6 +558,15 @@ mod tests {
         assert_eq!(ranges(0, 4), [[0.0, 3.0], [5.0, 6.0]]);
         assert_eq!(ranges(0, 99), [[0.0, 6.0]]);
         assert_eq!(ranges(5, 5), [[4.0, 4.0]], "у пустого отрезка есть место");
+        let char_box = |index| {
+            let (left, right) = line.char_box(index);
+
+            in_cells(&fonts, &[left, right])
+        };
+        assert_eq!(char_box(1), [1.0, 2.0]);
+        assert_eq!(char_box(3), [5.0, 6.0]);
+        let latin = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
+        assert_eq!(latin.char_box(1), (latin.stops()[1], latin.stops()[2]));
         // Место символа не зависит от направления.
         let glyph_cells: Vec<f32> = line.laid.glyphs.iter().map(|glyph| glyph.x).collect();
         assert!(glyph_cells[3] > glyph_cells[4] && glyph_cells[4] > glyph_cells[5]);

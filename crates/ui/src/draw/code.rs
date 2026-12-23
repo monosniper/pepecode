@@ -64,7 +64,49 @@ pub fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    use pepe_core::{TAB_WIDTH, cells::column_at_cell};
+    use pepe_core::{Buffer, Command, Inlay, TAB_WIDTH, cells::column_at_cell};
+
+    use super::*;
+
+    fn editor(name: &str, text: &str) -> Editor {
+        let path = std::env::temp_dir().join(format!("pepe-ui-{name}-{}", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        Editor::new(buffer)
+    }
+
+    #[test]
+    fn caret_column_is_where_the_caret_is_drawn() {
+        let mut editor = editor("columns", "a漢b\nab אבג\n");
+        let columns = |editor: &Editor, line| -> Vec<f64> {
+            let len = editor.buffer().line_len(line);
+            let positions = (0..=len).map(|column| TextPosition { line, column });
+
+            positions
+                .map(|position| position_column(editor, position))
+                .collect()
+        };
+        assert_eq!(columns(&editor, 0), [0.0, 1.0, 3.0, 4.0]);
+        assert_eq!(columns(&editor, 1), [0.0, 1.0, 2.0, 6.0, 5.0, 4.0, 6.0]);
+        editor.apply(Command::SetCaret {
+            caret_position: TextPosition { line: 1, column: 4 },
+            select: false,
+        });
+        assert_eq!(caret_column(&editor), 5.0);
+        // Подсказка перед местом сдвигает его.
+        let inlay = Inlay {
+            at: TextPosition { line: 0, column: 1 },
+            label: "x:".into(),
+        };
+        let cells = inlay.cells() as f64;
+        editor.apply(Command::Inlays(vec![inlay]));
+        assert_eq!(
+            columns(&editor, 0),
+            [0.0, 1.0 + cells, 3.0 + cells, 4.0 + cells]
+        );
+    }
 
     #[test]
     fn seek_finds_the_character_at_a_cell() {
