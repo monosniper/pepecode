@@ -641,6 +641,25 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
     });
 }
 
+/// Отпущенный ползунок берут заново за другое место: текст стоит.
+#[test]
+fn released_thumb_is_taken_anew_by_another_place() {
+    in_both_orders(&[("a.txt", &long_text())], |h| {
+        h.open("a.txt", false);
+        let place = text_place(h, "a.txt");
+        for offset in [3.0, 12.0] {
+            let at = Point {
+                x: place.x + place.width - 7.0,
+                y: place.y + offset,
+            };
+            h.exec.press(at, Button::Left);
+            h.exec.move_pointer(at);
+            h.exec.release(at, Button::Left);
+            assert_eq!(text_top(h, "a.txt"), 0.0, "{offset}");
+        }
+    });
+}
+
 /// Над значком сворачивания указатель - рука, а нажатие сворачивает строки и не меняет выделения.
 #[test]
 fn fold_sign_is_hovered_and_folds_by_a_press() {

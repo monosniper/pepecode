@@ -1180,3 +1180,22 @@ fn closed_pdf_drops_late_pages() {
         assert_eq!(pdf_position(h, "b.pdf").and_then(|it| it.0), Some(2));
     });
 }
+
+/// Клавиши были у просмотра, а файл стал текстом с предпросмотром: набор достаётся тексту.
+#[test]
+fn text_renamed_from_a_picture_takes_the_keys() {
+    in_both_orders(FILES, |h| {
+        std::fs::write(h.path("b.png"), "# раз\n").unwrap();
+        h.open("b.png", false);
+        let viewer = h.text_area("b.png");
+        let place = crate::exec::place_of(&h.exec, &viewer).unwrap();
+        let at = Point {
+            x: place.x + place.width / 2.0,
+            y: place.y + place.height / 2.0,
+        };
+        h.click_at(at, Button::Left);
+        h.rename("b.png", "b.md");
+        h.settle();
+        assert_eq!(h.focus(), h.text_area("b.md"));
+    });
+}
