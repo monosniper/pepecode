@@ -8,7 +8,7 @@ use pepe_lib::editor::{
 use pepe_ui::{
     draw::{
         Face, FontDatabase, Item,
-        parts::{TAB_ROWS, Tone, tab_row_top, tab_width},
+        parts::{TAB_ROWS, TabStrip, Tone, tab_row_top, tab_width},
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -26,7 +26,9 @@ use crate::{
         msg::LayoutMsg,
         view::{DEFAULT_PANEL_WIDTH, PANE_CORNERS, WindowLayout},
     },
-    panes::view::{DropPreview, EDGE_SHARE, MIN_PANE_SHARE, PaneRects, SplitLayout, Tabs},
+    panes::view::{
+        DropPreview, EDGE_SHARE, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, PaneRects, SplitLayout, Tabs,
+    },
     popup::view::{OpenMenu, OpenMenuView},
 };
 
@@ -685,6 +687,13 @@ fn divider(h: &Harness, index: usize) -> PaneDivider {
     h.see::<SplitLayout>(&()).unwrap().dividers[index]
 }
 
+/// Ширина и высота каждой панели.
+fn pane_sizes(h: &Harness) -> Vec<(usize, usize)> {
+    let panes = h.see::<SplitLayout>(&()).unwrap().panes.iter();
+
+    panes.map(|(_, rect)| (rect.width, rect.height)).collect()
+}
+
 fn first_share(h: &Harness) -> f32 {
     match &h.see::<Tabs>(&()).unwrap().splits {
         SplitTree::Split(_, parts) => parts[0].0,
@@ -705,7 +714,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::EwResize);
         h.exec.press(drag_start, Button::Left);
         let drag_end = Point {
-            x: drag_start.x + 100.0,
+            x: drag_start.x + 20.0,
             ..drag_start
         };
         h.exec.move_pointer(drag_end);
@@ -724,9 +733,9 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
             area_place(h, &h.text_area("a.txt")).width,
             left_width as f64
         );
-        for (x, limit) in [(0.0, MIN_PANE_SHARE), (800.0, 1.0 - MIN_PANE_SHARE)] {
+        for (x, limited) in [(0.0, 0), (800.0, 1)] {
             h.exec.move_pointer(Point { x, ..drag_start });
-            assert_eq!(first_share(h), limit);
+            assert_eq!(pane_sizes(h)[limited].0, MIN_PANE_WIDTH as usize);
         }
         h.exec.release(drag_end, Button::Left);
         // Второе нажатие подряд делит панели поровну.
@@ -836,7 +845,15 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
             tab_width(name_width, 1.0)
         };
         let widths: Vec<f32> = names.iter().map(tab_width_of).collect();
-        let (rows, _) = tab_row(1.0, &widths, pane.tabs.width, 0);
+        let (rows, _) = tab_row(
+            TabStrip {
+                scale: 1.0,
+                width: pane.tabs.width,
+                has_arrows: false,
+            },
+            &widths,
+            0,
+        );
         assert_eq!(pane.tabs.height, tab_row_top(rows.min(3), 1.0));
     });
 }
@@ -1005,7 +1022,7 @@ fn border_between_stacked_panes_is_dragged_down() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::NsResize);
         h.exec.press(start, Button::Left);
         let end = Point {
-            y: start.y + 40.0,
+            y: start.y + 20.0,
             ..start
         };
         h.exec.move_pointer(end);
@@ -1014,9 +1031,9 @@ fn border_between_stacked_panes_is_dragged_down() {
             .map(|(_, text)| text)
             .collect();
         assert_eq!(labels[0], format!("{} px", divider(h, 0).sizes.0));
-        for (y, limit) in [(0.0, MIN_PANE_SHARE), (900.0, 1.0 - MIN_PANE_SHARE)] {
+        for (y, limited) in [(0.0, 0), (900.0, 1)] {
             h.exec.move_pointer(Point { y, ..start });
-            assert_eq!(first_share(h), limit);
+            assert_eq!(pane_sizes(h)[limited].1, MIN_PANE_HEIGHT as usize);
         }
         h.exec.release(end, Button::Left);
         let point = middle_of_gap(h);
@@ -1065,10 +1082,11 @@ fn margin_press_goes_to_the_nearest_pane() {
     });
 }
 
-/// Разрезов сколько угодно: окно остаётся целым и когда панелям уже нет места.
+/// Панелей столько, сколько помещается; окно остаётся целым и когда им уже нет места.
 #[test]
 fn many_splits_keep_the_window_whole() {
     in_both_orders(&many_files(), |h| {
+        h.resize(1400.0, 800.0);
         open_files(h, &MANY_NAMES);
         for index in 0..MANY_NAMES.len() - 1 {
             h.key(match index % 3 {

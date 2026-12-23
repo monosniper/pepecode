@@ -20,11 +20,14 @@ pub(super) enum DropTarget {
     Pane(PaneId),
     /// В новую панель у стороны `side` панели `beside`.
     NewPane { beside: PaneId, side: Side },
+    /// У края панели, где новой панели не хватит места: вкладка останется на своём.
+    NoRoom,
 }
 
 /// В каком порядке ищется соседняя панель, когда сторона не названа.
 const ASIDE: [Side; 4] = [Side::Right, Side::Left, Side::Bottom, Side::Top];
 
+#[derive(Clone)]
 pub(super) struct PanesState {
     /// Панели в том же порядке, что в `splits`.
     pub(super) panes: Vec<PaneTabs>,
@@ -237,6 +240,7 @@ impl PanesState {
         };
         let (to, drop_index) = match drop_target {
             DropTarget::NewPane { beside, side } => return self.try_split(path, beside, side),
+            DropTarget::NoRoom => return false,
             DropTarget::Pane(to) if to == from => return false,
             DropTarget::Pane(to) => {
                 self.move_to(path, to);

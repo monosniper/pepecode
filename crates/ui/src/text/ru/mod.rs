@@ -452,6 +452,7 @@ done
         UiText::EditInSettings => "правка не сделана: открыты настройки, Esc - вернуться к тексту",
         UiText::EditInFiles => "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту",
         UiText::NothingToSplit => "разрезать нечего: в панели одна вкладка",
+        UiText::NoRoomToSplit => "панель не разрезана: новой панели не хватит места",
         UiText::NothingToRename => "здесь нечего переименовать",
         UiText::ServerCannotRename => "языковой сервер не умеет переименовывать символы",
         UiText::ServerNotReady => "языковой сервер не готов",

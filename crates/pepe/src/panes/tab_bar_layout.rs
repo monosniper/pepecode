@@ -8,7 +8,9 @@ use pepe_lib::{
 };
 use pepe_ui::draw::{
     Face, Fonts, PixelRect, Rect, UiStyle,
-    parts::{TAB_ROWS, tab_rects, tab_row_top, tab_slot, tab_spread, tab_width},
+    parts::{
+        TAB_ROWS, TabArrow, TabStrip, tab_rects, tab_row_top, tab_slot, tab_spread, tab_width,
+    },
     work_counts::{CountedLayout, count_layout},
 };
 
@@ -26,19 +28,34 @@ fn tab_widths(paths: &[PathBuf], style: &UiStyle, fonts: &Fonts) -> Vec<f32> {
     paths.iter().map(|path| width(path)).collect()
 }
 
-/// Сколько рядов полосы шириной `width` видно, если в ней вкладки `paths`.
+/// Сколько рядов в полосе шириной `width`, если в ней вкладки `paths`.
 pub(super) fn row_count(paths: &[PathBuf], width: usize, style: &UiStyle, fonts: &Fonts) -> usize {
-    let (rows, _) = tab_row(style.scale.ui, &tab_widths(paths, style, fonts), width, 0);
+    let strip = TabStrip {
+        scale: style.scale.ui,
+        width,
+        has_arrows: false,
+    };
+    let (rows, _) = tab_row(strip, &tab_widths(paths, style, fonts), 0);
 
-    rows.min(TAB_ROWS)
+    rows
+}
+
+/// Как стоит показанная вкладка: её ряд, сколько рядов всего и сколько видно.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ShownTabRow {
+    row: Option<usize>,
+    rows: usize,
+    visible_rows: usize,
 }
 
 pub(super) struct TabBarLayout {
     pub(super) area: PixelRect,
-    ui_scale: f32,
+    strip: TabStrip,
     widths: Vec<f32>,
     /// Ряд, левый и правый край каждой вкладки.
     tab_edges: Vec<(usize, f32, f32)>,
+    rows: usize,
+    visible_rows: usize,
     /// Верхний видимый ряд.
     first_visible_row: usize,
 }
@@ -52,31 +69,88 @@ impl TabBarLayout {
         fonts: &Fonts,
     ) -> Self {
         count_layout(CountedLayout::TabBar);
-        let ui_scale = style.scale.ui;
-        let widths = tab_widths(paths, style, fonts);
+        let scale = style.scale.ui;
+        let mut strip = TabStrip {
+            scale,
+            width: rect.width,
+            has_arrows: false,
+        };
+        let mut widths = tab_widths(paths, style, fonts);
+        let row_height = tab_row_top(1, scale) - tab_row_top(0, scale);
+        let visible_rows = rect.height.saturating_sub(tab_row_top(0, scale)) / row_height;
+        let visible_rows = visible_rows.clamp(1, TAB_ROWS);
+        let (all_rows, _) = tab_row(strip, &widths, 0);
+        strip.has_arrows = visible_rows < TAB_ROWS && all_rows > visible_rows;
+        for width in &mut widths {
+            *width = width.min(strip.row_width());
+        }
+        let (rows, _) = tab_row(strip, &widths, 0);
 
         TabBarLayout {
             area: rect,
-            ui_scale,
-            tab_edges: tab_rects(ui_scale, &widths, rect.width),
+            strip,
+            tab_edges: tab_rects(strip, &widths),
             widths,
+            rows,
+            visible_rows: visible_rows.min(rows),
             first_visible_row,
         }
     }
 
-    /// Верхний ряд после прокрутки на `shift` рядов. Если есть `visible_tab`, ряд этой вкладки
-    /// остаётся виден.
-    pub(super) fn scrolled_top(&self, shift: isize, visible_tab: Option<usize>) -> usize {
-        let index = visible_tab.unwrap_or(usize::MAX);
-        let (rows, row) = tab_row(self.ui_scale, &self.widths, self.area.width, index);
+    /// Как стоит вкладка с номером `index`.
+    pub(super) fn shown_tab_row(&self, index: Option<usize>) -> ShownTabRow {
+        let tab_edges = index.and_then(|index| self.tab_edges.get(index));
 
-        tab_top(self.first_visible_row, shift, rows, rows.min(TAB_ROWS), row)
+        ShownTabRow {
+            row: tab_edges.map(|&(row, ..)| row),
+            rows: self.rows,
+            visible_rows: self.visible_rows,
+        }
+    }
+
+    /// Верхний ряд после прокрутки на `shift` рядов. Если есть `visible_tab`, её ряд остаётся виден.
+    pub(super) fn scrolled_top(&self, shift: isize, visible_tab: Option<ShownTabRow>) -> usize {
+        let row = visible_tab.and_then(|tab| tab.row);
+
+        tab_top(
+            self.first_visible_row,
+            shift,
+            self.rows,
+            self.visible_rows,
+            row,
+        )
+    }
+
+    /// Стоят ли по краям стрелки: полоса узкая, и видны не все ряды.
+    pub(super) fn has_arrows(&self) -> bool {
+        self.strip.has_arrows
+    }
+
+    /// Стрелки по краям полосы. Под указателем - `hovered`: та, что листает вперёд, или назад.
+    pub(super) fn arrows(&self, hovered: Option<bool>) -> Vec<TabArrow> {
+        if !self.has_arrows() {
+            return Vec::new();
+        }
+        let arrows = self.strip.arrows(self.area.height).into_iter();
+
+        arrows
+            .zip([false, true])
+            .map(|(rect, is_forward)| TabArrow {
+                rect,
+                is_forward,
+                is_enabled: match is_forward {
+                    true => self.first_visible_row + self.visible_rows < self.rows,
+                    false => self.first_visible_row > 0,
+                },
+                hovered: hovered == Some(is_forward),
+            })
+            .collect()
     }
 
     /// Левый верхний угол вкладки в окне.
     pub(super) fn corner(&self, index: usize) -> Option<(f32, f32)> {
         let &(row, left, _) = self.tab_edges.get(index)?;
-        let row_top = tab_row_top(row.saturating_sub(self.first_visible_row), self.ui_scale);
+        let row_top = tab_row_top(row.saturating_sub(self.first_visible_row), self.strip.scale);
 
         Some((
             self.area.left as f32 + left,
@@ -92,13 +166,13 @@ impl TabBarLayout {
 
     /// Высота одной вкладки.
     pub(super) fn height(&self) -> usize {
-        tab_row_top(1, self.ui_scale) - tab_row_top(0, self.ui_scale)
+        tab_row_top(1, self.strip.scale) - tab_row_top(0, self.strip.scale)
     }
 
     /// Место вкладки, сдвинутой на `shift`, от угла полосы; `None` - её ряда не видно.
     pub(super) fn rect(&self, index: usize, shift: (f32, f32)) -> Option<Rect> {
         let &(row, left, right) = self.tab_edges.get(index)?;
-        let (first_row_top, height) = (tab_row_top(0, self.ui_scale) as i32, self.height());
+        let (first_row_top, height) = (tab_row_top(0, self.strip.scale) as i32, self.height());
         let row = row as i32 - self.first_visible_row as i32;
         let top = first_row_top + row * height as i32 + shift.1.round() as i32;
         let is_visible = top + height as i32 > first_row_top && top < self.area.height as i32;
@@ -123,9 +197,9 @@ impl TabBarLayout {
     pub(super) fn drop_index(&self, point: (f64, f64), dragged: Option<usize>) -> usize {
         tab_slot(
             point,
-            self.ui_scale,
+            self.strip,
             &self.widths,
-            (self.area.width, self.first_visible_row),
+            self.first_visible_row,
             dragged,
         )
     }
@@ -137,6 +211,6 @@ impl TabBarLayout {
         dragged: Option<usize>,
         gap: Option<(usize, f32)>,
     ) -> Vec<(f32, f32)> {
-        tab_spread(self.ui_scale, &self.widths, self.area.width, dragged, gap)
+        tab_spread(self.strip, &self.widths, dragged, gap)
     }
 }

@@ -545,6 +545,32 @@ fn nested_splits_come_back_with_the_session() {
     }
 }
 
+/// Панели сеанса, которые меньше наименьшей, встают наименьшими, в сеансе прежнего вида тоже.
+#[test]
+fn tiny_panes_of_the_session_grow_to_the_limit() {
+    let min_width = crate::panes::view::MIN_PANE_WIDTH as usize;
+    let min_height = crate::panes::view::MIN_PANE_HEIGHT as usize;
+    let sessions = [
+        "tab <проект>/a.rs\npane 1 <проект>/b.rs\npane 2 <проект>/c.rs\nshown <проект>/c.rs\n\
+         splits (right 0.01 * 0.99 (down 0.98 * 0.02 *))\n",
+        "tab <проект>/a.rs\nside <проект>/c.rs\nshown <проект>/c.rs\nshare 0\n",
+    ];
+    for text in sessions {
+        for reversed in [false, true] {
+            let mut h = window_with_session(PROJECT_FILES, text, reversed);
+            h.settle();
+            let places = h.see::<crate::panes::view::SplitLayout>(&()).unwrap();
+            assert_eq!(places.panes[0].1.width, min_width);
+            for (pane, rect) in &places.panes {
+                assert!(rect.width >= min_width, "{pane:?}: {rect:?}");
+                assert!(rect.height >= min_height, "{pane:?}: {rect:?}");
+            }
+            assert_eq!(h.focus(), h.text_area("c.rs"));
+            h.check();
+        }
+    }
+}
+
 /// Испорченное дерево разрезов не мешает открыть вкладки первой панели.
 #[test]
 fn broken_splits_of_the_session_leave_one_pane() {

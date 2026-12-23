@@ -8,6 +8,7 @@ use std::{
 };
 
 use pepe_ui::{
+    draw::parts::{TabStrip, tab_rects},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -15,15 +16,10 @@ use pepe_ui::{
 use super::{caret_tracking::reveal, split_tree::Side};
 use crate::infra::util;
 
-/// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе шириной `width` и в каком ряду
-/// лежит вкладка `shown_tab`.
-pub fn tab_row(
-    scale: f32,
-    tab_widths: &[f32],
-    width: usize,
-    shown_tab: usize,
-) -> (usize, Option<usize>) {
-    let tab_rects = pepe_ui::draw::parts::tab_rects(scale, tab_widths, width);
+/// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе `strip` и в каком ряду лежит вкладка
+/// `shown_tab`.
+pub fn tab_row(strip: TabStrip, tab_widths: &[f32], shown_tab: usize) -> (usize, Option<usize>) {
+    let tab_rects = tab_rects(strip, tab_widths);
     let rows = (tab_rects.iter())
         .map(|&(row, ..)| row + 1)
         .max()

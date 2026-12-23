@@ -349,6 +349,7 @@ pub enum UiText {
     EditInSettings,
     EditInFiles,
     NothingToSplit,
+    NoRoomToSplit,
     NothingToRename,
     ServerCannotRename,
     ServerNotReady,

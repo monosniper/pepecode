@@ -65,7 +65,7 @@ use crate::{
     },
     panes::{
         msg::TabOrder,
-        view::{MIN_PANE_SHARE, PaneRects, PaneTabs, ShownFiles, Tabs, active_text_area},
+        view::{PaneRects, PaneTabs, ShownFiles, Tabs, active_text_area},
     },
     popup::{
         Popup,
