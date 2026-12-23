@@ -211,7 +211,7 @@ fn link_dependencies(repository: &Path, worktree: &Path) {
         let relative = relative.to_string_lossy();
         let is_ignored = git::run(
             repository,
-            &["check-ignore", "-q", &relative],
+            &["check-ignore", "-q", "--", &relative],
             LOCAL_TIMEOUT,
         )
         .is_ok();
@@ -493,20 +493,25 @@ mod tests {
             "app/vendor/psr",
             "frontend/node_modules/x",
             "app/src/vendor_like",
+            "-x/vendor",
             "lib",
         ] {
             fs::create_dir_all(project.join(directory)).unwrap();
         }
         fs::write(project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
         git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        fs::create_dir_all(worktree.join("app")).unwrap();
+        for directory in ["app", "-x"] {
+            fs::create_dir_all(worktree.join(directory)).unwrap();
+        }
         link_dependencies(&project, &worktree);
         assert!(worktree.join("app/vendor/psr").is_dir());
-        assert!(
-            fs::symlink_metadata(worktree.join("app/vendor"))
-                .unwrap()
-                .is_symlink()
-        );
+        for link in ["app/vendor", "-x/vendor"] {
+            let metadata = fs::symlink_metadata(worktree.join(link));
+            assert!(
+                metadata.is_ok_and(|metadata| metadata.is_symlink()),
+                "{link}"
+            );
+        }
         // Родителя `frontend` в просмотре нет - ссылка не кладётся.
         assert!(!worktree.join("frontend").exists());
     }

@@ -257,3 +257,8 @@
 # vcs.18.47 в отказе по сроку - доли секунды
 @ ../../lib/src/infra/process.rs
 -        seconds if seconds > 1.0 => seconds.ceil(),
+
+# vcs.18.48 каталог на дефис принимается за ключ git
+@ ../../lib/src/vcs/branch_review.rs
+-            &["check-ignore", "-q", "--", &relative],
++            &["check-ignore", "-q", &relative],
