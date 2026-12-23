@@ -177,7 +177,7 @@ impl Texts {
         let rect = Self::text_rect(path, cx);
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
             let is_editable = open_text.editor().buffer().is_supported();
-            open_text.preedit = Some(preedit).filter(|_| is_shown && is_editable);
+            open_text.preedit = (is_shown && is_editable).then_some(preedit);
             if open_text.preedit.is_some() {
                 let visible_size = rect.map(|rect| open_text.visible_size(rect, &cx.views()));
                 open_text.stop_animations(cx.now);
