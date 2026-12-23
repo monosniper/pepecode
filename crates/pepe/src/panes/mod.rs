@@ -20,16 +20,25 @@ use drag::{DraggedTab, PressedTab, TabShift};
 use msg::{PanesEvent, PanesMsg, TabOrder};
 use pepe_core::TextPosition;
 use pepe_lib::{
-    editor::scroll::wheel_of,
+    editor::{
+        scroll::wheel_of,
+        split_tree::{PaneId, Side},
+    },
     infra::util::{display_path, name},
     platform,
 };
-use pepe_ui::draw::{
-    self, DrawList, UiStyle,
-    parts::{NoFilesLayout, Painter, Tab, tab_cross},
+use pepe_ui::{
+    draw::{
+        self, DrawList, UiStyle,
+        parts::{NoFilesLayout, Painter, Tab, tab_cross},
+    },
+    text::{UiText, t},
 };
 use state::PanesState;
-use view::{NewPanePreview, PaneRects, ShownFiles, Tabs, tab_bar_area};
+use view::{
+    DropPreview, MIN_PANE_SHARE, PaneRects, ShownFiles, SplitLayout, Tabs, nearest_pane,
+    tab_bar_area,
+};
 
 use crate::{
     disk::msg::Overwrite,
@@ -43,6 +52,7 @@ use crate::{
     layout::view::Favicon,
     popup::msg::PopupAnswer,
     search::view::is_searching,
+    status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
@@ -95,18 +105,19 @@ views_from_state! { Panes {
     state: PanesState[id: ()] => {
         ShownFiles(id),
         Tabs(id),
+        SplitLayout(id),
         PaneRects(id),
         Area(AreaKey { component: ComponentId::Panes, area: AreaId::Editor }),
     }
     tabs: TabState[path: PathBuf] => {
         Place(PlaceId { area: AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: EDITOR }),
     }
-    tab_bars: TabBar[right: bool] => {
-        Area(AreaKey { component: ComponentId::Panes, area: AreaId::TabBar { right } }),
-        Place(PlaceId { area: AreaKey { component: ComponentId::Panes, area: AreaId::TabBar { right } }, parent: EDITOR }),
+    tab_bars: TabBar[pane: PaneId] => {
+        Area(AreaKey { component: ComponentId::Panes, area: AreaId::TabBar(pane) }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Panes, area: AreaId::TabBar(pane) }, parent: EDITOR }),
     }
     dragged_tab: DraggedTab[id: ()] => {
-        NewPanePreview(id),
+        DropPreview(id),
         Area(DRAGGED_TAB_AREA),
         Place(PlaceId { area: DRAGGED_TAB_AREA, parent: DRAGGED_TAB_AREA }),
     }
@@ -117,7 +128,7 @@ impl Default for Panes {
         Panes {
             state: TrackedMap::with_initial([((), PanesState::default())]),
             tabs: TrackedMap::default(),
-            tab_bars: TrackedMap::with_initial([(false, TabBar), (true, TabBar)]),
+            tab_bars: TrackedMap::with_initial([(PaneId::default(), TabBar)]),
             dragged_tab: TrackedMap::default(),
             pressed_tab: None,
             wheel: RowScroll::default(),
@@ -130,7 +141,11 @@ impl Panes {
     /// Приводит вкладки к открытым текстам: убирает вкладки закрытых, переименовывает вкладки
     /// переименованных, не сдвигая их, и заводит вкладки новым.
     fn sync_with_texts(&mut self, cx: &mut Cx<Self>) {
-        let shown_files = |panes: &Self| panes.state.get(&()).map(|state| state.shown.clone());
+        let shown_files = |panes: &Self| -> Option<Vec<(PaneId, Option<PathBuf>)>> {
+            let panes = panes.state.get(&())?.panes.iter();
+
+            Some(panes.map(|pane| (pane.id, pane.shown.clone())).collect())
+        };
         let shown_before = shown_files(self);
         let texts: BTreeMap<u64, &PathBuf> = cx
             .ids::<Text>()
@@ -174,8 +189,7 @@ impl Panes {
             }
             let mut tab = TabState::new(opened);
             // Вкладку прошлого сеанса расставит `restore_order`.
-            tab.is_placed = (self.saved_tabs.iter())
-                .any(|order| order.tabs.iter().flatten().any(|it| it == path));
+            tab.is_placed = (self.saved_tabs.iter()).any(|order| order.contains(path));
             self.tabs.insert(path.clone(), tab, cx);
             added.push(path.clone());
         }
@@ -195,7 +209,7 @@ impl Panes {
 
     /// Файл активной панели.
     fn shown(&self) -> Option<PathBuf> {
-        self.state.get(&())?.active().cloned()
+        self.state.get(&())?.shown().cloned()
     }
 
     #[cfg(test)]
@@ -206,8 +220,10 @@ impl Panes {
     }
 
     #[cfg(test)]
-    pub(crate) fn rows(&self) -> [Vec<PathBuf>; 2] {
-        (self.state.get(&())).map_or(Default::default(), |state| state.tabs.clone())
+    pub(crate) fn rows(&self) -> Vec<Vec<PathBuf>> {
+        let panes = self.state.get(&()).into_iter().flat_map(|it| &it.panes);
+
+        panes.map(|pane| pane.tabs.clone()).collect()
     }
 
     /// Файл активной панели и курсор в нём.
@@ -226,7 +242,7 @@ impl Panes {
             return;
         };
         update(state);
-        let active_path = state.active();
+        let active_path = state.shown();
         if let Some((path, position)) = location.filter(|(path, _)| Some(path) != active_path) {
             let searching = is_searching(&cx.views());
             cx.emit(PanesEvent::LocationLeft {
@@ -250,10 +266,10 @@ impl Panes {
         let is_in_active_pane = |state: &PanesState| {
             state
                 .find(&path)
-                .is_some_and(|(side, _)| side == state.active_index())
+                .is_some_and(|(pane, _)| pane == state.active)
         };
         if is_placed && in_other_pane && self.state.get(&()).is_some_and(is_in_active_pane) {
-            self.move_to_pane(&path, None, cx);
+            self.move_tab(cx, |state| state.try_move_aside(&path));
         }
         if let Some(state) = self.state.get_mut(&(), cx) {
             if !is_placed {
@@ -274,17 +290,74 @@ impl Panes {
         }
     }
 
-    /// Переносит вкладку `path` в другую панель, если есть куда: в правую или левую (`to_right`), а
-    /// без него в соседнюю.
-    fn move_to_pane(&mut self, path: &PathBuf, to_right: Option<bool>, cx: &mut Cx<Self>) {
-        if self
-            .state
-            .get_mut(&(), cx)
-            .is_some_and(|state| state.try_move_to_pane(path, to_right))
-        {
+    /// Переносит вкладку между панелями. `try_move` возвращает `false`, если переносить некуда.
+    fn move_tab(
+        &mut self,
+        cx: &mut Cx<Self>,
+        try_move: impl FnOnce(&mut PanesState) -> bool,
+    ) -> bool {
+        let is_moved = self.state.get_mut(&(), cx).is_some_and(try_move);
+        if is_moved {
             self.reset_shifts(cx);
             cx.send(PanesMsg::Reveal);
             cx.focus(EDITOR);
+        }
+
+        is_moved
+    }
+
+    /// Переносит вкладку `path` в новую панель со стороны `side`. Если вкладка в панели одна,
+    /// говорит об этом в строке статуса.
+    fn split(&mut self, path: &PathBuf, side: Side, cx: &mut Cx<Self>) {
+        let is_split = self.move_tab(cx, |state| {
+            let pane = state.find(path).map(|(pane, _)| pane);
+
+            pane.is_some_and(|pane| state.try_split(path, pane, side))
+        });
+        if !is_split {
+            cx.send(StatusMsg::Fail(t(UiText::NothingToSplit).into()));
+        }
+    }
+
+    /// Отдаёт фокус панели `pane`.
+    fn focus_pane(&mut self, pane: PaneId, cx: &mut Cx<Self>) {
+        self.switch_tab(cx, |state| state.select(pane));
+        cx.focus(EDITOR);
+    }
+
+    /// Отдаёт фокус панели, ближайшей к точке окна.
+    fn focus_at(&mut self, at: Point, cx: &mut Cx<Self>) {
+        let places = cx.read::<SplitLayout>(&());
+        if let Some(pane) = places.and_then(|places| nearest_pane(places, at)) {
+            self.focus_pane(pane, cx);
+        }
+    }
+
+    /// Ставит границу перед панелью `after` так, чтобы части перед ней досталась доля `share`.
+    fn share_out(&mut self, after: PaneId, share: f32, cx: &mut Cx<Self>) {
+        if let Some(state) = self.state.get_mut(&(), cx) {
+            let share = share.clamp(MIN_PANE_SHARE, 1.0 - MIN_PANE_SHARE);
+            state.splits.set_share(after, share);
+        }
+    }
+
+    /// Заводит полосы вкладок новым панелям и убирает полосы закрытых.
+    fn sync_tab_bars(&mut self, cx: &mut Cx<Self>) {
+        let state = self.state.get(&());
+        let panes: Vec<PaneId> = state
+            .into_iter()
+            .flat_map(|state| &state.panes)
+            .map(|pane| pane.id)
+            .collect();
+        for id in self.tab_bars.ids() {
+            if !panes.contains(&id) {
+                self.tab_bars.remove(&id, cx);
+            }
+        }
+        for id in panes {
+            if self.tab_bars.get(&id).is_none() {
+                self.tab_bars.insert(id, TabBar, cx);
+            }
         }
     }
 
@@ -295,8 +368,9 @@ impl Panes {
         views: &ViewReader,
     ) -> Option<(draw::PixelRect, NoFilesLayout)> {
         let project = views.read::<Project>(&())?;
-        let has_no_tabs = self.state.get(&())?.tabs[0].is_empty();
-        let pane = views.read::<PaneRects>(&())?.0[0]?;
+        let first_pane = self.state.get(&())?.panes.first()?;
+        let has_no_tabs = first_pane.tabs.is_empty();
+        let pane = views.read::<PaneRects>(&())?.pane(first_pane.id)?;
         let is_shown = has_no_tabs && !project.as_os_str().is_empty();
 
         is_shown.then(|| (pane.text, NoFilesLayout::new(painter, pane.text)))
@@ -338,7 +412,10 @@ impl Component for Panes {
                     self.saved_tabs = None;
                 }
             }
-            PanesMsg::RestoreOrder(order) => self.saved_tabs = Some(order),
+            PanesMsg::RestoreOrder(order) => {
+                let state = self.state.get_mut(&(), cx);
+                self.saved_tabs = state.map(|state| state.number_saved_panes(order));
+            }
             PanesMsg::Close(action) => {
                 if let Some(path) = self.shown() {
                     self.close(&path, action, cx);
@@ -352,37 +429,61 @@ impl Component for Panes {
                     });
                 }
             }
-            PanesMsg::FocusPane { right } => {
-                let is_other_pane =
-                    |state: &PanesState| !state.is_single() && state.right_active != right;
-                if self.state.get(&()).is_some_and(is_other_pane) {
-                    self.switch_tab(cx, |state| state.select(right));
-                    cx.focus(EDITOR);
+            PanesMsg::FocusNeighbour(side) => {
+                let state = self.state.get(&());
+                let neighbour = state.and_then(|it| it.splits.neighbour(it.active, side));
+                if let Some(pane) = neighbour {
+                    self.focus_pane(pane, cx);
                 }
             }
+            PanesMsg::FocusAt(at) => self.focus_at(at, cx),
             PanesMsg::Cycle(step) => {
                 if let Some(path) = self.state.get(&()).and_then(|it| it.next_tab(step)) {
                     self.switch_tab(cx, |state| state.show(&path));
                     cx.focus(EDITOR);
                 }
             }
-            PanesMsg::MoveTab { right } => {
+            PanesMsg::MoveTab(side) => {
                 if let Some(path) = self.shown() {
-                    self.move_to_pane(&path, Some(right), cx);
+                    self.move_tab(cx, |state| state.try_move(&path, side));
                 }
             }
+            PanesMsg::SplitPane(side) => {
+                if let Some(path) = self.shown() {
+                    self.split(&path, side, cx);
+                }
+            }
+            PanesMsg::DragDivider { after, at } => {
+                let places = cx.read::<SplitLayout>(&());
+                let divider = places.and_then(|places| {
+                    let mut dividers = places.dividers.iter();
+
+                    dividers.find(|divider| divider.after == after)
+                });
+                if let Some(share) = divider.map(|divider| divider.share_at((at.x, at.y))) {
+                    self.share_out(after, share, cx);
+                }
+            }
+            PanesMsg::ResetDivider(after) => self.share_out(after, 0.5, cx),
             PanesMsg::CopyPath(form) => {
                 if let Some(path) = self.shown() {
                     Self::copy_path(&path, form, cx);
                 }
             }
-            PanesMsg::MenuAnswered { opened, answer } => {
-                if let Reply::Answered(PopupAnswer::Item { item, .. }) = answer {
-                    self.menu_answered(opened, item, cx);
+            PanesMsg::MenuAnswered {
+                opened,
+                actions,
+                answer,
+            } => {
+                if let Reply::Answered(PopupAnswer::Item { item, .. }) = answer
+                    && let Some(&action) = actions.get(item)
+                {
+                    self.menu_answered(opened, action, cx);
                 }
             }
             PanesMsg::Reveal => self.scroll_rows(0, true, cx),
         }
+        self.sync_tab_bars(cx);
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
@@ -395,11 +496,11 @@ impl Component for Panes {
                 }),
             ) => self.switch_tab(cx, |state| state.show(&path)),
             (
-                AreaId::TabBar { right },
+                AreaId::TabBar(pane),
                 Input::Pointer {
                     at, button, spot, ..
                 },
-            ) => self.press(*right, (at, spot), button, cx),
+            ) => self.press(*pane, (at, spot), button, cx),
             (
                 AreaId::Editor,
                 Input::Pointer {
@@ -409,15 +510,12 @@ impl Component for Panes {
                     ..
                 },
             ) => self.margin_menu(at, cx),
-            (AreaId::TabBar { .. }, Input::Drag { at, .. }) => self.drag_to(at, cx),
-            (AreaId::TabBar { .. }, Input::Release { .. }) => self.release(false, cx),
-            (AreaId::TabBar { .. }, Input::Cancel(_)) => self.release(true, cx),
+            (AreaId::TabBar(_), Input::Drag { at, .. }) => self.drag_to(at, cx),
+            (AreaId::TabBar(_), Input::Release { .. }) => self.release(false, cx),
+            (AreaId::TabBar(_), Input::Cancel(_)) => self.release(true, cx),
             // Колесо листает полосу только активной панели.
-            (AreaId::TabBar { right }, Input::Wheel { delta, phase, .. }) => {
-                let is_active = self
-                    .state
-                    .get(&())
-                    .is_some_and(|it| it.right_active == *right);
+            (AreaId::TabBar(pane), Input::Wheel { delta, phase, .. }) => {
+                let is_active = self.state.get(&()).is_some_and(|it| it.active == *pane);
                 let wheel_input = wheel_of(delta, phase, cx.style().line() as f64);
                 if is_active {
                     let rows = self.wheel.wheel(wheel_input);
@@ -426,6 +524,7 @@ impl Component for Panes {
             }
             _ => {}
         }
+        self.sync_tab_bars(cx);
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
@@ -433,6 +532,7 @@ impl Component for Panes {
             ViewId::WindowLayout(()) | ViewId::Style(()) => self.scroll_rows(0, false, cx),
             _ => self.sync_with_texts(cx),
         }
+        self.sync_tab_bars(cx);
     }
 
     fn hit_test(
@@ -449,11 +549,11 @@ impl Component for Panes {
             ..HitInfo::default()
         };
         match area {
-            AreaId::TabBar { right } => {
-                let tab_bar = tab_bar_area(*right);
+            AreaId::TabBar(pane) => {
+                let tab_bar = tab_bar_area(*pane);
                 let tab_bar_rect = views.place(&tab_bar)?.1.rect;
                 let point = (at.x - tab_bar_rect.x, at.y - tab_bar_rect.y);
-                let mut tabs = self.visible_tabs(*right, now, views).into_iter().rev();
+                let mut tabs = self.visible_tabs(*pane, now, views).into_iter().rev();
                 let Some((index, path, rect)) = tabs.find(|(.., rect)| rect.contains(point)) else {
                     return Some(HitInfo::default());
                 };
@@ -482,7 +582,7 @@ impl Component for Panes {
                     }
                 });
                 let hit_spot = HitSpot::Tab {
-                    right: *right,
+                    pane: *pane,
                     index,
                     cross: is_cross,
                 };
@@ -543,13 +643,13 @@ impl Component for Panes {
         let fonts = views.fonts();
         let painter = &mut Painter { out, style, fonts };
         match area {
-            AreaId::TabBar { right } => {
+            AreaId::TabBar(pane) => {
                 let Some(state) = self.state.get(&()) else {
                     return;
                 };
-                let shown = state.shown[usize::from(*right)].as_ref();
-                let hovered_spot = views.hovered_spot(&tab_bar_area(*right));
-                let tabs = self.visible_tabs(*right, now, views);
+                let shown = state.pane(*pane).and_then(|pane| pane.shown.as_ref());
+                let hovered_spot = views.hovered_spot(&tab_bar_area(*pane));
+                let tabs = self.visible_tabs(*pane, now, views);
                 let names: Vec<String> = tabs.iter().map(|(_, path, _)| name(path)).collect();
                 let tabs = tabs
                     .iter()
@@ -570,7 +670,7 @@ impl Component for Panes {
                         }
                     });
                 let tabs: Vec<Tab> = tabs.collect();
-                let is_focused = *right == state.right_active && is_editor_focused(views);
+                let is_focused = *pane == state.active && is_editor_focused(views);
                 let pixel_rect = rect.area();
                 painter.part(pixel_rect, |painter| {
                     painter.tabs(pixel_rect, &tabs, is_focused)
@@ -635,8 +735,10 @@ impl Component for Panes {
         *self = Panes {
             state: std::mem::take(&mut self.state),
             tabs: std::mem::take(&mut self.tabs),
+            tab_bars: TrackedMap::default(),
             ..Panes::default()
         };
+        self.sync_tab_bars(cx);
         self.reset_shifts(cx);
     }
 }

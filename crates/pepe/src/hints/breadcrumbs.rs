@@ -120,12 +120,12 @@ impl Hints {
         let paths: Vec<PathBuf> = views
             .read::<ShownFiles>(&())
             .map_or(Vec::new(), |shown_files| {
-                let active_panel = usize::from(shown_files.right_active);
-                let panels = shown_files.shown.iter().enumerate();
-                let panels = panels.filter(|(panel, _)| !(is_grep_open && *panel == active_panel));
+                let active = shown_files.active().filter(|_| !is_grep_open);
+                let paths = shown_files.inactive().chain(active);
 
-                (panels.filter_map(|(_, path)| path.clone()))
+                paths
                     .filter(|path| has_breadcrumbs(path, &views))
+                    .cloned()
                     .collect()
             });
         for path in self.breadcrumbs.ids() {

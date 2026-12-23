@@ -8,6 +8,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::{
     disk::msg::Overwrite,
     exec::{view::Point, work::Answer},
+    panes::msg::TabOrder,
     system::{ClipboardRead, FileStamp},
 };
 
@@ -173,15 +174,10 @@ pub enum DocblockChange {
     Raw(bool),
 }
 
-/// Вкладки прошлого сеанса: порядок в панелях, показанные файлы активной и другой панели, доля
-/// панелей, кодировки и перенос строк.
+/// Вкладки прошлого сеанса, кодировки и перенос строк их файлов.
 #[derive(Debug, Default)]
 pub struct SavedTabs {
-    pub tabs: Vec<PathBuf>,
-    pub right_tabs: Vec<PathBuf>,
-    pub shown: Option<PathBuf>,
-    pub shown_in_other: Option<PathBuf>,
-    pub share: Option<f32>,
+    pub tabs: TabOrder,
     pub encodings: HashMap<PathBuf, FileEncoding>,
     pub wraps: Vec<(PathBuf, bool)>,
 }

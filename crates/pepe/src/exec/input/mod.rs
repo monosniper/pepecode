@@ -7,6 +7,7 @@ mod tooltip;
 
 use std::sync::Arc;
 
+use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, ViewerSpot};
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
@@ -73,10 +74,11 @@ pub enum HitSpot {
     PanelDivider,
     /// Правая граница колонки авторов строк.
     BlameDivider,
-    PaneDivider,
-    /// Вкладка левой или правой панели; `cross` - её значок закрытия.
+    /// Граница перед панелью редактора с этим номером.
+    PaneDivider(PaneId),
+    /// Вкладка панели; `cross` - её значок закрытия.
     Tab {
-        right: bool,
+        pane: PaneId,
         index: usize,
         cross: bool,
     },

@@ -627,9 +627,9 @@ impl Player {
             let is_shown = match previewed_file.filter(|path| h.see::<Text>(path).is_some()) {
                 // Файл предпросмотра показан, даже если вкладка не выбрана.
                 Some(previewed_file) => previewed_file == path,
-                None => shown.shown[pane].as_ref() == Some(path),
+                None => shown.panes[pane].1.as_ref() == Some(path),
             };
-            let is_active = usize::from(shown.right_active) == pane;
+            let is_active = shown.active_pane == shown.panes[pane].0;
             let marks = [
                 (text.dirty, "+"),
                 (is_shown && is_active, "*"),
@@ -646,9 +646,19 @@ impl Player {
 
             tabs.collect::<Vec<_>>().join(" ")
         };
-        let mut fields = vec![("вкладки".to_owned(), pane_words(0))];
-        if !panes[1].is_empty() {
-            fields.push(("вкладки справа".into(), pane_words(1)));
+        let mut fields: Vec<(String, String)> = (0..panes.len())
+            .map(|pane| {
+                let name = match (pane, panes.len()) {
+                    (0, _) => "вкладки".to_owned(),
+                    (_, 2) => "вкладки справа".to_owned(),
+                    (pane, _) => format!("вкладки {}", pane + 1),
+                };
+
+                (name, pane_words(pane))
+            })
+            .collect();
+        if panes.len() > 2 {
+            fields.push(("разрезы".into(), h.splits()));
         }
         for path in panes.iter().flatten() {
             let (name, text) = (

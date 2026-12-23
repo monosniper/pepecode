@@ -268,7 +268,7 @@ fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
         h.open("a.md", false);
         let tab_line_colors = |h: &Harness| {
             let theme = h.exec.views().style().theme;
-            let tab_bar = crate::panes::view::tab_bar_area(false);
+            let tab_bar = h.tab_bar(0);
             let fills: Vec<u32> = h
                 .exec
                 .drawn(&tab_bar)
@@ -475,7 +475,7 @@ fn table_is_an_island_with_its_cells() {
         // Полоса вкладок тянется над страницей панели, а не над всей панелью.
         let text = text_place(h, "a.csv");
         let place_id = PlaceId {
-            area: crate::panes::view::tab_bar_area(false),
+            area: h.tab_bar(0),
             parent: EDITOR,
         };
         let tab_bar = h.see::<Place>(&place_id).unwrap().rect;
@@ -599,7 +599,7 @@ fn pane_rect(h: &Harness) -> Rect {
     let pane_rects = h.see::<crate::panes::view::PaneRects>(&()).unwrap();
 
     pane_rects
-        .1
+        .preview
         .map_or(Rect::default(), |(pixel_rect, _)| pixel_rect.into())
 }
 

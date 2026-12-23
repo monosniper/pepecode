@@ -72,13 +72,8 @@
 
 # text_view.3a.16 фон окна берёт ввод
 @ layout/mod.rs
--                if let Some(gap) = window_layout.dividers.iter().position(is_under_pointer) {
-+                if let Some(gap) = window_layout
-+                    .dividers
-+                    .iter()
-+                    .position(is_under_pointer)
-+                    .or(Some(0))
-+                {
+-                    dividers.find(|(_, gap, _)| Rect::from(*gap).contains(at))
++                    dividers.find(|_| true)
 
 # text_view.3a.17 углы панелей под текстом
 @ exec/area_stack.rs
@@ -160,12 +155,12 @@
 +            let _ = is_same_row;
 +if true {
 
-# text_view.3a.31 правая панель - во всю ширину
+# text_view.3a.31 каждая панель - во всю ширину
 @ panes/places.rs
--                left: column.left,
--                width: column.width,
-+                left: if side == 1 { editor_rect.left } else { column.left },
-+width: if side == 1 { editor_rect.width } else { column.width },
+-            let mut parts = PaneParts::new(rect, style.scale.ui, rows);
++            let _ = rect;
++            let whole = views.place(&EDITOR).map(|(_, place)| place.rect.area());
++            let mut parts = PaneParts::new(whole.unwrap_or_default(), style.scale.ui, rows);
 
 # text_view.3a.32 кнопка заголовка нажимается мимо своего круга
 @ layout/title.rs

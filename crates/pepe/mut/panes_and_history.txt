@@ -65,63 +65,65 @@
 -        if self.back.len() > MAX_LOCATIONS {
 +        if self.back.len() > 2 * MAX_LOCATIONS {
 
-# panes_and_history.12.13 панель не закрывается с последней вкладкой
+# panes_and_history.12.13 с последней вкладкой фокус из закрытой панели не уходит
 @ panes/state.rs
--        if self.tabs[0].is_empty() {
--            self.swap_panes();
--            self.right_active = false;
--        }
+-                if self.active == id {
+-                    self.active = heir;
+-                }
++                let _ = heir;
 
 # panes_and_history.12.14 закрыта показанная - показана первая, а не соседняя
 @ panes/state.rs
--            self.shown[side] = tabs.get(index).or(tabs.last()).cloned();
-+            self.shown[side] = tabs.first().cloned();
+-                pane.shown = pane.tabs.get(index).or(pane.tabs.last()).cloned();
++                pane.shown = pane.tabs.first().cloned();
 
 # panes_and_history.12.15 перенос теряет прокрутку рядов
 @ panes/state.rs
-         self.tabs[to_side].push(path.clone());
-+        self.first_visible_rows = [0, 0];
+         self.push(to, path.clone());
++        for pane in &mut self.panes {
++            pane.first_visible_row = 0;
++        }
          self.collapse_empty();
-         self.show(path);
 
-# panes_and_history.12.16 ряды остаются, а панель сменила сторону
+# panes_and_history.12.16 панели стоят не в порядке разрезов
 @ panes/state.rs
--        self.first_visible_rows.swap(0, 1);
+         self.panes.push(PaneTabs {
+             id,
+             ..PaneTabs::default()
+         });
+-        self.sort_panes();
 
 # panes_and_history.12.17 перетаскивание бросает вкладку по старому ряду
 @ panes/state.rs
--        let drop_index = drop_index - usize::from(to_side == from_side && index < drop_index);
-+        let drop_index = drop_index .min(self.tabs[to_side].len() - usize::from(to_side == from_side));
+-        let drop_index = drop_index - usize::from(to == from && index < drop_index);
++        let row_length = self.pane(to).map_or(0, |pane| pane.tabs.len());
++        let drop_index = drop_index.min(row_length - usize::from(to == from));
 
 # panes_and_history.12.18 место броска считается вместе с самой вкладкой
 @ panes/drag.rs
--                let drop_index = tab_bar.drop_index(point, (side == from_side).then_some(index));
-+                let drop_index = tab_bar.drop_index(point, None);
-+                let _ = index;
+-                let index = tab_bar.drop_index(point, (pane == from).then_some(index));
++                let _ = (from, index);
++                let index = tab_bar.drop_index(point, None);
 
 # panes_and_history.12.19 одна вкладка уносится в новую панель
 @ panes/state.rs
--        if is_single && self.tabs[0].len() < 2 || !is_single && to_side == from_side {
-+        if !is_single && to_side == from_side {
+-        if from == beside && !self.can_split(from) {
++        if from == beside && !self.can_split(from) && self.panes.len() > 9 {
 
 # panes_and_history.12.20 влево при одной панели - вправо
 @ panes/state.rs
--        if is_single && to_side == 0 {
--            // Вкладка встанет в левую панель, поэтому остальные переходят в правую.
--            self.swap_panes();
--        }
+-        self.move_or_split(path, &[side], side)
++        self.move_or_split(path, &[side], Side::Right)
 
 # panes_and_history.12.21 предыдущая - следующая
 @ registry.rs
 -        KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
 +        KeyAction::TabsPrev => PanesMsg::Cycle(1).into(),
 
-# panes_and_history.12.22 выбор той же панели отдаёт ей фокус заново
-= фокус и так у редактора: дерева ещё нет
+# panes_and_history.12.22 фокус ходит только вбок
 @ panes/mod.rs
--                let is_other_pane =
--                    |state: &PanesState| !state.is_single() && state.right_active != right;
-+                let is_other_pane = |state: &PanesState| !state.is_single() ;
+-                let neighbour = state.and_then(|it| it.splits.neighbour(it.active, side));
++                let neighbour = state.and_then(|it| it.splits.neighbour(it.active, side)).filter(|_| !matches!(side, Side::Top | Side::Bottom));
 
 # panes_and_history.12.23 уход с вкладки не сказан
 @ panes/mod.rs
@@ -147,16 +149,12 @@
 
 # panes_and_history.12.26 показанная другой панели уходит с экрана
 @ panes/tab_bar.rs
--            first_rows[side] = tab_bar.scrolled_top(
--                row_shift,
--                shown_index.filter(|_| reveals_shown || !is_active),
--            );
-+            first_rows[side] = tab_bar.scrolled_top(row_shift, shown_index.filter(|_| reveals_shown &&is_active));
+-                    shown_index.filter(|_| reveals_shown || !is_active),
++                    shown_index.filter(|_| reveals_shown && is_active),
 
 # panes_and_history.12.27 колесо листает и полосу без фокуса
 @ panes/tab_bar.rs
--            let row_shift = if is_active { row_shift } else { 0 };
-+            let _ = is_active;
+-                let row_shift = if is_active { row_shift } else { 0 };
 @ panes/mod.rs
 -                if is_active {
 +                if is_active || !is_active {
@@ -204,10 +202,9 @@
 +        let drop_target = dragged_tab.drop_target.take();
 +let _ = is_cancelled;
 
-# panes_and_history.12.36 новая панель - с любой половины
+# panes_and_history.12.36 новая панель - из середины страницы
 @ panes/drag.rs
--        let is_right_half = at.x >= page.x + page.width / 2.0;
-+        let is_right_half = at.x >= page.x ;
+-        .filter(|(_, distance)| *distance < EDGE_SHARE)
 
 # panes_and_history.12.37 перетаскивание забывает переименованную
 @ panes/mod.rs
@@ -235,11 +232,11 @@
 +                    menu_action: None,
                      click_group: (index, usize::from(is_cross)),
 
-# panes_and_history.12.42 меню левой и правой вкладки - одно место
+# panes_and_history.12.42 меню вкладок разных панелей - одно место
 @ panes/mod.rs
                  let hit_spot = HitSpot::Tab {
--                    right: *right,
-+                    right: false,
+-                    pane: *pane,
++                    pane: PaneId::default(),
 
 # panes_and_history.12.43 крестик показывает, а не закрывает
 @ panes/tab_bar.rs
@@ -251,41 +248,31 @@
 -                let tooltip = (!is_cross && !is_dragged).then(|| {
 +                let tooltip = (!is_dragged).then(|| {
 
-# panes_and_history.12.45 черта вкладки яркая в обеих панелях
+# panes_and_history.12.45 черта вкладки яркая во всех панелях
 @ panes/mod.rs
--                let is_focused = *right == state.right_active && is_editor_focused(views);
-+                let is_focused =  is_editor_focused(views);
+-                let is_focused = *pane == state.active && is_editor_focused(views);
++                let is_focused = is_editor_focused(views);
 
 # panes_and_history.12.46 доля без пределов
-@ layout/mod.rs
-         let share = ((x - panes_left) / panes_width.max(1.0)) as f32;
--        self.resize(cx, |sizes| {
--            sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
--        });
-+        self.resize(cx, |sizes| sizes.left_share = share);
+@ panes/mod.rs
+-            let share = share.clamp(MIN_PANE_SHARE, 1.0 - MIN_PANE_SHARE);
++            let share = share.clamp(0.0 * MIN_PANE_SHARE, 1.0);
 
 # panes_and_history.12.47 граница панелей прыгает на половину зазора
-@ layout/mod.rs
--        let panes_left = left.left as f64 + gap.width as f64 / 2.0;
-+        let panes_left = left.left as f64 - 4.0 * gap.width as f64;
+@ ../../lib/src/editor/split_tree.rs
+-        let start = gap_start as f64 - self.sizes.0 as f64 + gap_size as f64 / 2.0;
++        let start = gap_start as f64 - self.sizes.0 as f64 - 4.0 * gap_size as f64;
 
 # panes_and_history.12.48 двойной щелчок по границе панелей молчит
 @ layout/mod.rs
--            (_, HitSpot::PaneDivider) if clicks > 1 => {
--                self.resize(cx, |sizes| sizes.left_share = DEFAULT_LEFT_SHARE)
+-            (_, HitSpot::PaneDivider(after)) if clicks > 1 => {
+-                cx.send(PanesMsg::ResetDivider(after))
 -            }
 
 # panes_and_history.12.49 спрятанная панель теряет ширину редактора
 @ layout/mod.rs
--        let is_panel_shown = !self.panel_collapsed && has_project(views.read::<Project>(&()));
-+        let _ = (
-+            self.panel_collapsed,
-+            has_project(views.read::<Project>(&())),
-+        );
- 
-         SplitView {
--            panel: if is_panel_shown { self.panel } else { 0.0 },
-+            panel: self.panel,
+-        if is_panel_shown { self.panel } else { 0.0 }
++        if is_panel_shown || true { self.panel } else { 0.0 }
 
 # panes_and_history.12.50 путь в буфере - всегда полный
 @ panes/menu.rs
@@ -303,3 +290,89 @@
 -            let shift = self.tabs.get(path)?.shift.at(now);
 +            let shift = (0.0, 0.0);
 +let _ = now;
+
+# panes_and_history.13.1 место закрытой панели остаётся пустым
+@ ../../lib/src/editor/split_tree.rs
+-                parts[heir].0 += share;
++                let _ = share;
+
+# panes_and_history.13.2 разрезы в одну сторону не сливаются
+@ ../../lib/src/editor/split_tree.rs
+-            Self::Split(inner_axis, inner_parts) if inner_axis == *axis => inner_parts
++            Self::Split(inner_axis, inner_parts) if inner_axis != *axis => inner_parts
+
+# panes_and_history.13.3 соседняя панель - первая, а не с самой длинной границей
+@ ../../lib/src/editor/split_tree.rs
+-                && best.is_none_or(|(best_length, _)| length > best_length)
++                && best.is_none()
+
+# panes_and_history.13.4 граница двигает не ту пару
+@ ../../lib/src/editor/split_tree.rs
+-        if parts[index].1.first_pane() != after || index == 0 {
++        if index == 0 {
+
+# panes_and_history.13.5 вкладка в чужой середине не встаёт в панель
+@ panes/drag.rs
+-            None => (pane != from).then_some(DropTarget::Pane(pane)),
++            None => None,
+
+# panes_and_history.13.6 место новой панели не подсвечено
+@ panes/drag.rs
+-        Some(side.map_or(page, |side| half(page, side)).into())
++        Some(side.map_or(page, |side| half(page, side)).into()).filter(|_| false)
+
+# panes_and_history.13.7 подсвечена вся страница, а не половина
+@ panes/drag.rs
+-        Some(side.map_or(page, |side| half(page, side)).into())
++        Some(side.map_or(page, |_| page).into())
+
+# panes_and_history.13.8 верхний край - это нижний
+@ panes/drag.rs
+-        (Side::Top, y),
+-        (Side::Bottom, 1.0 - y),
++        (Side::Bottom, y),
++        (Side::Top, 1.0 - y),
+
+# panes_and_history.13.9 разрезать нечего, и об этом ни слова
+@ panes/mod.rs
+-            cx.send(StatusMsg::Fail(t(UiText::NothingToSplit).into()));
++            let _ = &cx;
+
+# panes_and_history.13.10 полоса новой панели не заводится
+@ panes/mod.rs
+-                self.tab_bars.insert(id, TabBar, cx);
++                let _ = TabBar;
+
+# panes_and_history.13.11 разрез вниз режет вбок
+@ registry.rs
+-        KeyAction::TabsSplitDown => PanesMsg::SplitPane(Side::Bottom).into(),
++        KeyAction::TabsSplitDown => PanesMsg::SplitPane(Side::Right).into(),
+
+# panes_and_history.13.12 меню вкладки предлагает все стороны
+@ panes/state.rs
+-        Side::ALL.into_iter().filter(has_neighbour).collect()
++        Side::ALL.into_iter().filter(|side| has_neighbour(side) || true).collect()
+
+# panes_and_history.13.13 указатель над лежачей границей - как над стоячей
+@ layout/mod.rs
+-                            Axis::Down => CursorIcon::NsResize,
++                            Axis::Down => CursorIcon::EwResize,
+
+# panes_and_history.13.14 сеанс прежнего вида теряет правую панель
+@ session/storage.rs
+-            (splits, vec![existing_files("tab"), existing_files("side")])
++            (splits, vec![existing_files("tab"), Vec::new()])
+
+# panes_and_history.13.15 сеанс прежнего вида теряет долю
+@ session/storage.rs
+-            splits.set_share(PaneId(1), share);
++            let _ = share;
+
+# panes_and_history.13.16 показанные в остальных панелях забываются
+@ session/storage.rs
+-        text.extend(shown.inactive().flat_map(|path| entry("other", path)));
+
+# panes_and_history.13.17 поле окна относится к первой панели
+@ panes/view.rs
+-        (at.x - nearest_x).hypot(at.y - nearest_y)
++        0.0 * (at.x - nearest_x).hypot(at.y - nearest_y)

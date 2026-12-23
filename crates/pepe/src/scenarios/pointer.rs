@@ -28,7 +28,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip, WindowView},
     },
-    layout::view::{MIN_PANEL_WIDTH, PANE_CORNERS, Split, WINDOW_BACKGROUND},
+    layout::view::{FilesPanelWidth, MIN_PANEL_WIDTH, PANE_CORNERS, WINDOW_BACKGROUND},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -753,7 +753,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
 fn border_of_the_files_panel_is_dragged_within_its_limits() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let panel_width = |h: &Harness| h.see::<Split>(&()).unwrap().panel;
+        let panel_width = |h: &Harness| *h.see::<FilesPanelWidth>(&()).unwrap();
         let editor_left = |h: &Harness| place_of(&h.exec, &EDITOR).unwrap().x;
         let default_width = panel_width(h);
         let divider = Point {

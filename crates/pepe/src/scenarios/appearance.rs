@@ -23,7 +23,7 @@ use crate::{
     },
     files::view::TREE,
     layout::view::WindowLayout,
-    panes::view::tab_bar_area,
+    panes::view::SplitLayout,
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Decorations, Viewport},
@@ -293,7 +293,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
         let theme = &DEFAULT_STYLE.theme;
-        let tabs = tab_bar_area(false);
+        let tabs = h.tab_bar(0);
         assert_eq!(color(&h, &tabs, "edited.rs"), Some(theme.modified));
         assert_eq!(color(&h, &tabs, "added.rs"), Some(theme.added));
         assert_eq!(color(&h, &tabs, "fresh.rs"), Some(theme.untracked));
@@ -694,7 +694,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
             params,
         });
         h.settle();
-        let tabs = tab_bar_area(false);
+        let tabs = h.tab_bar(0);
         let plain = color(&h, &tabs, "own.rs").expect("own.rs");
         assert_eq!(plain, DEFAULT_STYLE.theme.muted);
         let foreign = blend(plain, DEFAULT_STYLE.theme.foreign, 170);
@@ -716,8 +716,9 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
             h.open("a.rs", false);
             h.open("b.rs", has_two_panes);
             let layout = *h.see::<WindowLayout>(&()).unwrap();
-            assert_eq!(layout.columns[1].width > 0, has_two_panes, "две панели");
-            let divider = layout.dividers[0].expect("зазор панели файлов");
+            let panes = &h.see::<SplitLayout>(&()).unwrap().panes;
+            assert_eq!(panes.len() > 1, has_two_panes, "две панели");
+            let divider = layout.panel_divider.expect("зазор панели файлов");
             let at = Point {
                 x: divider.left as f64 + divider.width as f64 / 2.0,
                 y: divider.top as f64 + divider.height as f64 / 2.0,
@@ -730,14 +731,8 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
                 .filter(|it| it.width <= 3.0 && it.height > 100.0)
                 .collect();
             assert!(!guides.is_empty(), "черта видна");
-            let panes = layout.columns.map(|it| {
-                Rect::new(
-                    it.left as f64,
-                    it.top as f64,
-                    it.width as f64,
-                    it.height as f64,
-                )
-            });
+            let panes = h.see::<SplitLayout>(&()).unwrap().panes.iter();
+            let panes: Vec<Rect> = panes.map(|(_, rect)| Rect::from(*rect)).collect();
             for guide in guides {
                 let (left, right) = (divider.left as f64, (divider.left + divider.width) as f64);
                 assert!(
@@ -745,9 +740,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
                     "{guide:?} {divider:?}"
                 );
                 assert!(
-                    panes
-                        .iter()
-                        .all(|pane| pane.width == 0.0 || !guide.meets(*pane)),
+                    panes.iter().all(|pane| !guide.meets(*pane)),
                     "не в редакторе: {guide:?} {panes:?}"
                 );
             }

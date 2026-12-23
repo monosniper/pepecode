@@ -467,7 +467,9 @@ impl Component for SettingsScreen {
                 let text_below = self.screen.get(&()).map(|screen| screen.text_below.clone());
                 let tabs = cx.read::<Tabs>(&());
                 let is_tab_open = |path: &PathBuf| {
-                    tabs.is_some_and(|tabs| tabs.tabs.iter().flatten().any(|tab| tab == path))
+                    tabs.is_some_and(|tabs| {
+                        (tabs.panes.iter()).any(|pane| pane.tabs.contains(path))
+                    })
                 };
                 if let (Some(shown_text), Some(text_below)) = (shown_text, text_below)
                     && Some(&shown_text) != text_below.as_ref()

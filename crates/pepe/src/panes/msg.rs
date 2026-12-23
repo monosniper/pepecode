@@ -1,9 +1,16 @@
 use std::path::PathBuf;
 
 use pepe_core::TextPosition;
-use pepe_lib::editor::tabs::{PathForm, TabsToClose};
+use pepe_lib::editor::{
+    split_tree::{PaneId, Side, SplitTree},
+    tabs::{PathForm, TabAction, TabsToClose},
+};
 
-use crate::{exec::Reply, popup::msg::PopupAnswer};
+use super::view::PaneTabs;
+use crate::{
+    exec::{Reply, view::Point},
+    popup::msg::PopupAnswer,
+};
 
 #[derive(Debug)]
 pub enum PanesMsg {
@@ -24,30 +31,52 @@ pub enum PanesMsg {
     Close(TabsToClose),
     /// Записать файл активной панели.
     SaveShown,
-    /// Отдать фокус левой или правой панели.
-    FocusPane { right: bool },
+    /// Отдать фокус соседней с активной панели с этой стороны.
+    FocusNeighbour(Side),
+    /// Отдать фокус панели у точки окна.
+    FocusAt(Point),
     /// Показать вкладку активной панели на столько дальше; за последней идёт первая.
     Cycle(isize),
-    /// Перенести показанную вкладку в левую или правую панель.
-    MoveTab { right: bool },
+    /// Перенести показанную вкладку в соседнюю панель с этой стороны; если панели там нет, она
+    /// появляется.
+    MoveTab(Side),
+    /// Перенести показанную вкладку в новую панель с этой стороны.
+    SplitPane(Side),
+    /// Поставить границу перед панелью `after` в точку окна.
+    DragDivider { after: PaneId, at: Point },
+    /// Разделить место поровну между панелями по обе стороны границы перед этой панелью.
+    ResetDivider(PaneId),
     /// Скопировать путь показанной вкладки.
     CopyPath(PathForm),
-    /// Ответ меню вкладки, чей текст открыт под номером `opened`.
+    /// Ответ меню с пунктами `actions` о вкладке, чей текст открыт под номером `opened`.
     MenuAnswered {
         opened: u64,
+        actions: Vec<TabAction>,
         answer: Reply<PopupAnswer>,
     },
     /// Прокрутить полосу к показанной вкладке: она сменилась.
     Reveal,
 }
 
-/// Порядок вкладок прошлого сеанса и показанные файлы: `shown` - в активной панели, `other` - в
-/// другой.
+/// Вкладки прошлого сеанса.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabOrder {
-    pub tabs: [Vec<PathBuf>; 2],
+    pub panes: Vec<PaneTabs>,
+    /// Дерево разрезов, где номер панели - её номер в `panes`. Без него нынешние панели остаются, а
+    /// вкладки встают в первую.
+    pub splits: Option<SplitTree>,
+    /// Файл, показанный в активной панели.
     pub shown: Option<PathBuf>,
-    pub other: Option<PathBuf>,
+}
+
+impl TabOrder {
+    pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.panes.iter().flat_map(|pane| &pane.tabs)
+    }
+
+    pub fn contains(&self, path: &PathBuf) -> bool {
+        self.paths().any(|it| it == path)
+    }
 }
 
 #[derive(Debug)]

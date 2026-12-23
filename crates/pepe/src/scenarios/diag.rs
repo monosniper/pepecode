@@ -25,7 +25,6 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     files::view::{FileDecorations, FileDecorationsView, TREE},
-    panes::view::tab_bar_area,
     system::ServerEvent,
     texts::{
         msg::TextsMsg,
@@ -581,7 +580,7 @@ fn count_waves(h: &Harness) -> (usize, usize) {
             .sum()
     };
 
-    (count(tab_bar_area(false)), count(TREE))
+    (count(h.tab_bar(0)), count(TREE))
 }
 
 #[test]

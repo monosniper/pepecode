@@ -35,8 +35,7 @@ use crate::{
         work::{Answer, RequestSlot, Subscription},
     },
     files::view::{FileDecorations, FileDecorationsView, PanelList, PanelTab, PanelTabView},
-    layout::view::WindowLayout,
-    panes::view::{ShownFiles, text_area},
+    panes::view::{pane_width, text_area},
     status::view::StatusInput,
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
@@ -204,12 +203,7 @@ impl ComputeView<Area> for BlameColumnState {
 
 impl ComputeView<Place> for BlameColumnState {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
-        let panes = views.read::<ShownFiles>(&()).cloned();
-        let pane_index =
-            panes.and_then(|it| it.shown.iter().position(|it| it.as_ref() == Some(path)));
-        let pane_width = pane_index
-            .zip(views.read::<WindowLayout>(&()))
-            .map(|(pane_index, layout)| layout.columns[pane_index].width);
+        let pane_width = pane_width(path, views);
         let text_rect = views
             .place(&text_area(path.clone()))
             .map(|(_, place)| place.rect);

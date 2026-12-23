@@ -22,7 +22,6 @@ use crate::{
     },
     files::view::TREE,
     layout::view::WINDOW_BACKGROUND,
-    panes::view::tab_bar_area,
     status::view::Notice,
     system::{PreparedReview, ReviewTarget},
     texts::view::{Caret, Decorations},
@@ -171,7 +170,7 @@ fn names_of_tabs_take_the_colour_of_their_state() {
         h.advance_and_wake(STATUS_DELAY);
         h.work();
         let theme = &DEFAULT_STYLE.theme;
-        let tab_bar = tab_bar_area(false);
+        let tab_bar = h.tab_bar(0);
         assert_eq!(text_color(h, &tab_bar, "b.txt"), Some(theme.modified));
         assert_eq!(text_color(h, &tab_bar, "c.txt"), Some(theme.untracked));
         assert_ne!(text_color(h, &tab_bar, "a.txt"), Some(theme.modified));
@@ -285,7 +284,7 @@ fn a_saved_text_asks_git_again() {
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
         assert_eq!(line_note(h, "a.txt"), None, "строка не записана в git");
-        let tab_bar = tab_bar_area(false);
+        let tab_bar = h.tab_bar(0);
         assert_eq!(
             text_color(h, &tab_bar, "a.txt"),
             Some(DEFAULT_STYLE.theme.modified)
@@ -301,7 +300,7 @@ fn a_change_inside_git_asks_the_states_again() {
         h.focus_window(true);
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
-        let tab_bar = tab_bar_area(false);
+        let tab_bar = h.tab_bar(0);
         assert_eq!(
             text_color(h, &tab_bar, "b.txt"),
             Some(DEFAULT_STYLE.theme.modified)
@@ -400,7 +399,7 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.work();
-        let tab_bar = tab_bar_area(false);
+        let tab_bar = h.tab_bar(0);
         assert_eq!(
             text_color(h, &tab_bar, "b.txt"),
             Some(DEFAULT_STYLE.theme.modified)
@@ -750,7 +749,7 @@ fn a_found_repository_paints_states_at_once() {
         h.begin();
         h.open("b.txt", false);
         h.work();
-        let tab_bar = tab_bar_area(false);
+        let tab_bar = h.tab_bar(0);
         assert_eq!(
             text_color(&h, &tab_bar, "b.txt"),
             Some(DEFAULT_STYLE.theme.modified)

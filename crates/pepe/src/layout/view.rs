@@ -12,10 +12,6 @@ use crate::exec::{
 pub(crate) const DEFAULT_PANEL_WIDTH: f32 = 272.0;
 pub(crate) const MIN_PANEL_WIDTH: f32 = 120.0;
 
-/// Доля левой панели редактора после двойного щелчка по границе и наименьшая доля любой из двух.
-pub(super) const DEFAULT_LEFT_SHARE: f32 = 0.5;
-pub(crate) const MIN_LEFT_SHARE: f32 = 0.15;
-
 pub const WINDOW_BACKGROUND: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::WindowBackground,
@@ -47,21 +43,13 @@ pub const TOOLTIP: AreaKey = AreaKey {
     area: AreaId::Tooltip,
 };
 
-/// Как ширина окна поделена между панелями.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SplitView {
-    /// Ширина панели файлов до масштабирования; ноль - её нет.
-    pub panel: f32,
-    /// Доля левой из двух панелей редактора.
-    pub left_share: f32,
-}
+/// Ширина панели файлов до масштабирования; ноль - её нет.
+pub struct FilesPanelWidth;
 
-pub struct Split;
-
-impl ViewType for Split {
+impl ViewType for FilesPanelWidth {
     type Publisher = SinglePublisher<super::Layout>;
     type Id = ();
-    type Value = SplitView;
+    type Value = f32;
 }
 
 /// Части окна между заголовком и строкой статуса. У той, которой нет, нулевая ширина.
@@ -69,10 +57,10 @@ impl ViewType for Split {
 pub struct WindowLayoutView {
     pub panel: PixelRect,
     pub collapsed_panel: PixelRect,
-    /// Левая и правая панели редактора.
-    pub columns: [PixelRect; 2],
-    /// Зазор за панелью файлов и зазор между панелями редактора. За них тянут границы.
-    pub dividers: [Option<PixelRect>; 2],
+    /// Место панелей редактора.
+    pub editor: PixelRect,
+    /// Зазор за панелью файлов: за него тянут её границу.
+    pub panel_divider: Option<PixelRect>,
 }
 
 pub struct WindowLayout;

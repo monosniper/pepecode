@@ -1,5 +1,7 @@
 //! Запись и чтение сеанса, места закрытых файлов, аварийная копия после сбоя.
 
+use pepe_lib::editor::split_tree::{PaneId, Side, SplitTree};
+
 use super::*;
 
 /// Что сделать после записи окна и сеанса.
@@ -25,32 +27,35 @@ fn session_file(root: &Path) -> PathBuf {
     Path::new("sessions").join(session_name(root))
 }
 
-/// Строки сеанса о виде окна: раскрытые каталоги, вкладки панелей, показанные файлы, доля левой
-/// панели (если панелей две) и свёрнута ли панель файлов.
+/// Вид строк о вкладках панели с этим номером.
+fn pane_kind(index: usize) -> String {
+    match index {
+        0 => "tab".to_owned(),
+        _ => format!("pane {index}"),
+    }
+}
+
+/// Строки сеанса о виде окна: раскрытые каталоги, вкладки панелей, показанные файлы, дерево
+/// разрезов (если панелей несколько) и свёрнута ли панель файлов.
 fn layout_lines(views: &ViewReader) -> Vec<u8> {
     let mut text = Vec::new();
     for dir in views.read::<ExpandedFolders>(&()).into_iter().flatten() {
         text.extend(entry("dir", dir));
     }
-    let tab_lists = views.read::<Tabs>(&()).map(|tabs| &tabs.tabs);
-    for (kind, tabs) in ["tab", "side"]
-        .into_iter()
-        .zip(tab_lists.into_iter().flatten())
-    {
-        text.extend(tabs.iter().flat_map(|path| entry(kind, path)));
+    let tabs = views.read::<Tabs>(&());
+    for (index, pane) in tabs.iter().flat_map(|tabs| &tabs.panes).enumerate() {
+        let kind = pane_kind(index);
+        text.extend(pane.tabs.iter().flat_map(|path| entry(&kind, path)));
     }
     if let Some(shown) = views.read::<ShownFiles>(&()) {
-        let active_pane = usize::from(shown.right_active);
-        for (kind, pane) in [("shown", active_pane), ("other", 1 - active_pane)] {
-            text.extend(shown.shown[pane].iter().flat_map(|path| entry(kind, path)));
-        }
+        text.extend(shown.active().iter().flat_map(|path| entry("shown", path)));
+        text.extend(shown.inactive().flat_map(|path| entry("other", path)));
     }
-    let split = views.read::<Split>(&());
-    let has_two_panes = tab_lists.is_some_and(|tab_lists| !tab_lists[1].is_empty());
-    if let Some(split) = split.filter(|_| has_two_panes) {
-        text.extend(format!("share {}\n", split.left_share).into_bytes());
+    if let Some(tabs) = tabs.filter(|tabs| tabs.panes.len() > 1) {
+        text.extend(format!("splits {}\n", tabs.splits.to_text()).into_bytes());
     }
-    if split.is_some_and(|split| split.panel == 0.0) {
+    let panel_width = views.read::<FilesPanelWidth>(&());
+    if panel_width.is_some_and(|width| *width == 0.0) {
         text.extend(b"hidden\n");
     }
 
@@ -244,10 +249,6 @@ impl Session {
         let SavedSession {
             dirs,
             tabs,
-            right_tabs,
-            shown,
-            shown_in_other,
-            share,
             panel_collapsed,
             encodings,
             wraps,
@@ -258,17 +259,13 @@ impl Session {
             cx.send(FilesMsg::RestoreExpanded(dirs));
         }
         let is_panel_expanded = cx
-            .read::<Split>(&())
-            .is_some_and(|split| split.panel != 0.0);
+            .read::<FilesPanelWidth>(&())
+            .is_some_and(|width| *width != 0.0);
         if panel_collapsed && is_panel_expanded {
             cx.send(LayoutMsg::CollapsePanel);
         }
         cx.send(TextsMsg::RestoreTabs(texts::msg::SavedTabs {
             tabs,
-            right_tabs,
-            shown,
-            shown_in_other,
-            share,
             encodings,
             wraps,
         }));
@@ -525,18 +522,53 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     };
     let is_file =
         |path: &PathBuf| matches!(system.stamp(path), Ok(Some(_))) && !system.is_dir(path);
-    let existing_files = |kind| paths_of(kind).into_iter().filter(is_file).collect();
-    let share = (lines())
-        .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
-        .find_map(|share| share.trim().parse().ok());
+    let existing_files =
+        |kind: &str| -> Vec<PathBuf> { paths_of(kind).into_iter().filter(is_file).collect() };
+    let value_of = |kind: &str| {
+        let value = lines().find_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
+
+        value.and_then(|value| std::str::from_utf8(value).ok())
+    };
+    let splits = value_of("splits").and_then(SplitTree::parse);
+    // В сеансе прежнего вида панелей не больше двух: вкладки правой - `side`, доля левой - `share`.
+    let (splits, tab_lists) = match splits {
+        Some(splits) => {
+            let panes = 0..splits.panes().len();
+            let tab_lists = panes.map(|index| existing_files(&pane_kind(index)));
+
+            (splits, tab_lists.collect())
+        }
+        None => {
+            let share = value_of("share").and_then(|share| share.trim().parse().ok());
+            let share = share
+                .filter(|share| (0.0..=1.0).contains(share))
+                .unwrap_or(0.5);
+            let share = f32::clamp(share, MIN_PANE_SHARE, 1.0 - MIN_PANE_SHARE);
+            let mut splits = SplitTree::default();
+            splits.insert(PaneId(1), PaneId(0), Side::Right);
+            splits.set_share(PaneId(1), share);
+
+            (splits, vec![existing_files("tab"), existing_files("side")])
+        }
+    };
+    let shown_in_panes: Vec<PathBuf> = [paths_of("shown"), paths_of("other")].concat();
+    let panes = tab_lists.into_iter().map(|tabs| PaneTabs {
+        shown: shown_in_panes
+            .iter()
+            .find(|path| tabs.contains(path))
+            .cloned(),
+        tabs,
+        ..PaneTabs::default()
+    });
+    let tabs = TabOrder {
+        panes: panes.collect(),
+        splits: Some(splits),
+        shown: paths_of("shown").pop(),
+    };
 
     SavedSession {
         dirs: paths_of("dir"),
-        tabs: existing_files("tab"),
-        right_tabs: existing_files("side"),
-        shown: paths_of("shown").pop(),
-        shown_in_other: paths_of("other").pop(),
-        share,
+        tabs,
         panel_collapsed: lines().any(|line| line == b"hidden"),
         encodings: encodings(text),
         wraps: wraps(text),

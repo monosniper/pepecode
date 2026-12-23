@@ -150,17 +150,18 @@
 
 # input.4.26 удержание повторяет любое действие
 @ exec/input/keys.rs
--        let is_ignored = |action| {
--            press.repeat && no_repeat.contains(&action) || has_extra_modifier(action, press.mods)
--        };
-+        let is_ignored = |action| no_repeat.is_empty() || has_extra_modifier(action, press.mods);
+-            press.repeat && no_repeat.contains(&action)
++            no_repeat.is_empty()
 
 # input.4.27 лишний модификатор действию не мешает
 @ exec/input/keys.rs
--        let is_ignored = |action| {
--            press.repeat && no_repeat.contains(&action) || has_extra_modifier(action, press.mods)
--        };
-+        let is_ignored = |action| press.repeat && no_repeat.contains(&action);
+-                || key_lookup.has_extra_modifier(action, press.mods)
+
+# input.4.27.1 модификатор своего сочетания - лишний
+@ exec/input/keys.rs
+-        has_extra_modifier(action, mods) && !self.shortcut.is_some_and(is_own)
++        let _ = is_own;
++        has_extra_modifier(action, mods)
 
 # input.4.28 набор с Ctrl+Alt идёт в текст
 @ exec/input/keys.rs

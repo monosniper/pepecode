@@ -20,10 +20,9 @@ use crate::{
         view::{EDITOR, Place, PlaceId, WorkIndicator},
         work::{Answer, Query, WorkQueue},
     },
-    layout::msg::LayoutMsg,
     panes::{
         msg::{PanesMsg, TabOrder},
-        view::text_area,
+        view::{PaneTabs, text_area},
     },
     session::view::ClosedFileState,
     status::msg::StatusMsg,
@@ -194,37 +193,29 @@ impl Texts {
         self.show(path, opening, cx);
     }
 
-    /// Открывает вкладки прошлого сеанса. В пустом окне восстанавливаются раскладка панелей,
-    /// показанные файлы и доля панелей, иначе только порядок вкладок. Файлы читаются в прежней
-    /// кодировке, открываются с прежним переносом и не попадают в историю переходов. Показанные
-    /// читаются первыми, чтобы не ждать остальных.
+    /// Открывает вкладки прошлого сеанса. В пустом окне восстанавливаются разрезы редактора и
+    /// показанные файлы, иначе только порядок вкладок. Файлы читаются в прежней кодировке,
+    /// открываются с прежним переносом и не попадают в историю переходов. Показанные читаются
+    /// первыми, чтобы не ждать остальных.
     pub(super) fn restore_tabs(&mut self, saved_tabs: msg::SavedTabs, cx: &mut Cx<Self>) {
         let msg::SavedTabs {
-            tabs,
-            right_tabs,
-            shown,
-            shown_in_other,
-            share,
+            tabs: saved_order,
             encodings,
             wraps,
         } = saved_tabs;
-        let all_tabs: Vec<PathBuf> = tabs.iter().chain(&right_tabs).cloned().collect();
+        let all_tabs: Vec<PathBuf> = saved_order.paths().cloned().collect();
         let is_empty = self.open_texts.iter().next().is_none() && self.opening.is_empty();
         let order = match is_empty {
-            true => TabOrder {
-                tabs: [tabs, right_tabs],
-                shown,
-                other: shown_in_other,
-            },
+            true => saved_order,
             false => TabOrder {
-                tabs: [all_tabs.clone(), Vec::new()],
+                panes: vec![PaneTabs {
+                    tabs: all_tabs.clone(),
+                    ..PaneTabs::default()
+                }],
                 ..TabOrder::default()
             },
         };
         if !all_tabs.is_empty() {
-            if let Some(share) = share.filter(|_| is_empty) {
-                cx.send(LayoutMsg::SetLeftShare(share));
-            }
             cx.send(PanesMsg::RestoreOrder(order.clone()));
         }
         self.encodings = encodings;
@@ -233,7 +224,9 @@ impl Texts {
             cause: JumpCause::NoHistory,
             ..OpenParams::default()
         };
-        let shown_files = [&order.shown, &order.other].into_iter().flatten();
+        let shown_in_panes = order.panes.iter().filter_map(|pane| pane.shown.as_ref());
+        let shown_in_panes = shown_in_panes.filter(|path| Some(*path) != order.shown.as_ref());
+        let shown_files = order.shown.iter().chain(shown_in_panes);
         let shown_tabs: Vec<PathBuf> = (shown_files.filter(|path| all_tabs.contains(path)))
             .cloned()
             .collect();

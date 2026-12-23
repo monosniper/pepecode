@@ -151,10 +151,10 @@ fn arrow_with_alt_moves_the_line_and_the_caret() {
         );
         choose_in_menu(h, "a.txt", 0, KeyAction::EditMoveLineDown);
         assert_eq!(h.text("a.txt"), "два\nраз\nтри");
-        // С Shift стрелка выделяет, а не переносит.
+        // С Shift это сочетание вкладки, а не строки.
         h.key("Alt+Shift+Down");
         assert_eq!(h.text("a.txt"), "два\nраз\nтри");
-        assert_eq!(carets_text(h, "a.txt"), "2:0-1:0");
+        assert_eq!(carets_text(h, "a.txt"), "1:0");
     });
 }
 

@@ -81,10 +81,8 @@ fn file_being_read_is_not_read_again_and_is_shown_as_asked_last() {
         h.settle();
         assert_eq!(h.reads(), 2);
         let shown_files = h.see::<ShownFiles>(&()).unwrap();
-        assert_eq!(
-            (shown_files.right_active, &shown_files.shown[1]),
-            (true, &Some(h.path("a.rs")))
-        );
+        assert_eq!(shown_files.active(), Some(&h.path("a.rs")));
+        assert_eq!(h.tabs(), "*b.rs|!*a.rs");
     });
 }
 

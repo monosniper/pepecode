@@ -50,7 +50,7 @@ impl ComputeView<Place> for PreviewPlace {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
         let preview_pane = views.read::<PreviewPane>(&()).cloned().flatten();
         let place = (views.read::<PaneRects>(&()))
-            .and_then(|pane_rects| pane_rects.1)
+            .and_then(|pane_rects| pane_rects.preview)
             .filter(|_| preview_pane.is_some_and(|preview_pane| preview_pane.path == *path));
         let (Some((area, gap)), Some((_, editor))) = (place, views.place(&EDITOR)) else {
             return PlaceView::default();

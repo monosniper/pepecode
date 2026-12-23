@@ -2,12 +2,14 @@
 
 # hover_and_menus.1.01 полоса хлебных крошек место текста не поднимает
 @ panes/places.rs
--                pane.text.height -= height;
+-                parts.text.height -= height;
++                let _ = height;
 
 # hover_and_menus.1.02 под окошком поиска по проекту полоса активной панели остаётся
 @ hints/breadcrumbs.rs
--            let panels = panels.filter(|(panel, _)| !(is_grep_open && *panel == active_panel));
-+            let panels = panels.filter(|(panel, _)| !(is_grep_open && *panel == active_panel && false));
+-                let active = shown_files.active().filter(|_| !is_grep_open);
++                let _ = is_grep_open;
++                let active = shown_files.active();
 
 # hover_and_menus.1.03 полоса и у сервера без структуры файла
 @ hints/breadcrumbs.rs

@@ -339,7 +339,7 @@ impl Components {
         self.panes.opened()
     }
 
-    pub(super) fn rows(&self) -> [Vec<std::path::PathBuf>; 2] {
+    pub(super) fn rows(&self) -> Vec<Vec<std::path::PathBuf>> {
         self.panes.rows()
     }
 }

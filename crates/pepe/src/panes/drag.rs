@@ -6,11 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_lib::editor::split_tree::{PaneId, PanePlaces, Side};
+use pepe_ui::draw::PixelRect;
+
 use super::{
     Panes,
     state::DropTarget,
     tab_bar_layout::TabBarLayout,
-    view::{NewPanePreview, PaneRects, Tabs},
+    view::{DropPreview, EDGE_SHARE, PaneRects, PaneRectsView, PaneTabs, SplitLayout, Tabs},
 };
 use crate::{
     exec::{
@@ -97,19 +100,84 @@ pub(super) struct DraggedTab {
 
 /// Полоса, в которой лежит вкладка `path`, и её номер там.
 fn find_in_tab_bar(path: &PathBuf, views: &mut TrackingReader) -> Option<(TabBarLayout, usize)> {
-    let tabs = views.read::<Tabs>(&())?;
-    let index_in = |side: &usize| tabs.tabs[*side].iter().position(|it| it == path);
-    let side = [0, 1].into_iter().find(|side| index_in(side).is_some())?;
-    let tab_bar_rect = views.read::<PaneRects>(&())?.0[side]?.tabs;
-    let tab_bar = TabBarLayout::new(
-        &tabs.tabs[side],
+    let panes = &views.read::<Tabs>(&())?.panes;
+    let (pane, index) = panes.iter().find_map(|pane| {
+        let index = pane.tabs.iter().position(|it| it == path)?;
+
+        Some((pane, index))
+    })?;
+    let rects = views.read::<PaneRects>(&())?;
+
+    Some((tab_bar_layout(pane, rects, &views.views())?, index))
+}
+
+fn tab_bar_layout(
+    pane: &PaneTabs,
+    rects: &PaneRectsView,
+    views: &ViewReader,
+) -> Option<TabBarLayout> {
+    let tab_bar_rect = rects.pane(pane.id)?.tabs;
+
+    Some(TabBarLayout::new(
+        &pane.tabs,
         tab_bar_rect,
-        tabs.first_visible_rows[side],
+        pane.first_visible_row,
         views.style(),
         views.fonts(),
-    );
+    ))
+}
 
-    Some((tab_bar, index_in(&side)?))
+/// Место панели `pane` под её полосой вкладок: вместе с предпросмотром.
+fn page_with_preview(
+    pane: PaneId,
+    places: &PanePlaces,
+    rects: &PaneRectsView,
+) -> Option<PixelRect> {
+    let (_, rect) = places.panes.iter().find(|(id, _)| *id == pane)?;
+    let top = rects.pane(pane)?.page.top;
+
+    Some(PixelRect {
+        top,
+        height: (rect.top + rect.height).saturating_sub(top),
+        ..*rect
+    })
+}
+
+/// Половина прямоугольника со стороны `side`.
+fn half(rect: PixelRect, side: Side) -> PixelRect {
+    let (width, height) = (rect.width / 2, rect.height / 2);
+    match side {
+        Side::Left => PixelRect { width, ..rect },
+        Side::Right => PixelRect {
+            left: rect.left + width,
+            width: rect.width - width,
+            ..rect
+        },
+        Side::Top => PixelRect { height, ..rect },
+        Side::Bottom => PixelRect {
+            top: rect.top + height,
+            height: rect.height - height,
+            ..rect
+        },
+    }
+}
+
+/// Край прямоугольника, у которого лежит точка; `None` - она в середине.
+fn edge_at(rect: Rect, at: Point) -> Option<Side> {
+    let (x, y) = ((at.x - rect.x) / rect.width, (at.y - rect.y) / rect.height);
+    let distances = [
+        (Side::Left, x),
+        (Side::Right, 1.0 - x),
+        (Side::Top, y),
+        (Side::Bottom, 1.0 - y),
+    ];
+    let nearest = distances
+        .into_iter()
+        .min_by(|(_, first), (_, second)| first.total_cmp(second));
+
+    nearest
+        .filter(|(_, distance)| *distance < EDGE_SHARE)
+        .map(|(side, _)| side)
 }
 
 impl ComputeView<Area> for DraggedTab {
@@ -144,50 +212,47 @@ impl ComputeView<Place> for DraggedTab {
     }
 }
 
-impl ComputeView<NewPanePreview> for DraggedTab {
-    /// Правая половина текста: там появится новая панель.
+impl ComputeView<DropPreview> for DraggedTab {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<Rect> {
-        let text_rect = views.read::<PaneRects>(&())?.0[0]?.text;
-        let half_width = text_rect.width / 2;
+        let (pane, side) = match self.drop_target? {
+            DropTarget::Row { .. } => return None,
+            DropTarget::Pane(pane) => (pane, None),
+            DropTarget::NewPane { beside, side } => (beside, Some(side)),
+        };
+        let places = views.read::<SplitLayout>(&())?;
+        let page = page_with_preview(pane, places, views.read::<PaneRects>(&())?)?;
 
-        (self.drop_target == Some(DropTarget::NewPane)).then(|| {
-            pepe_ui::draw::PixelRect {
-                left: text_rect.left + half_width,
-                width: text_rect.width - half_width,
-                ..text_rect
-            }
-            .into()
-        })
+        Some(side.map_or(page, |side| half(page, side)).into())
     }
 }
 
 impl Panes {
-    /// Раскладка полос обеих панелей.
-    pub(super) fn tab_bar_layouts(&self, views: &ViewReader) -> [Option<TabBarLayout>; 2] {
-        let panes = views.read::<PaneRects>(&());
+    /// Раскладка полосы панели `id`.
+    pub(super) fn tab_bar(&self, id: PaneId, views: &ViewReader) -> Option<TabBarLayout> {
+        let pane = self.state.get(&())?.pane(id)?;
 
-        [0, 1].map(|side| {
-            let state = self.state.get(&())?;
-            let tab_bar_rect = panes?.0[side]?.tabs;
-            let (paths, first_row) = (&state.tabs[side], state.first_visible_rows[side]);
+        tab_bar_layout(pane, views.read::<PaneRects>(&())?, views)
+    }
 
-            Some(TabBarLayout::new(
-                paths,
-                tab_bar_rect,
-                first_row,
-                views.style(),
-                views.fonts(),
-            ))
-        })
+    /// Раскладка полос всех панелей.
+    pub(super) fn tab_bars(&self, views: &ViewReader) -> Vec<(PaneId, TabBarLayout)> {
+        let (Some(state), Some(rects)) = (self.state.get(&()), views.read::<PaneRects>(&())) else {
+            return Vec::new();
+        };
+        let panes = state.panes.iter();
+
+        panes
+            .filter_map(|pane| Some((pane.id, tab_bar_layout(pane, rects, views)?)))
+            .collect()
     }
 
     /// Запоминает вкладку `path`, нажатую в точке `at`.
     pub(super) fn press_tab(&mut self, path: PathBuf, at: Point, cx: &Cx<Self>) {
         let tab_position = self.state.get(&()).and_then(|state| state.find(&path));
-        let corner = tab_position.and_then(|(side, index)| {
-            self.tab_bar_layouts(&cx.views())[side]
-                .as_ref()?
-                .corner(index)
+        let corner = tab_position.and_then(|(id, index)| {
+            let tab_bar = self.tab_bar(id, &cx.views())?;
+
+            tab_bar.corner(index)
         });
         self.pressed_tab = corner.map(|(left, top)| PressedTab {
             path,
@@ -196,29 +261,30 @@ impl Panes {
         });
     }
 
-    /// Куда встанет вкладка `path`, если отпустить её в точке `at`: в полосу под этой точкой. Если
-    /// панель одна, то правая половина страницы - это новая панель.
+    /// Куда встанет вкладка `path`, если отпустить её в точке `at`: в полосу под этой точкой, у края
+    /// страницы - в новую панель, в середине - в эту. `None` - вкладка останется на месте.
     fn drop_target(&self, path: &PathBuf, at: Point, views: &ViewReader) -> Option<DropTarget> {
         let state = self.state.get(&())?;
-        let (from_side, index) = state.find(path)?;
-        for (side, tab_bar) in self.tab_bar_layouts(views).iter().enumerate() {
-            if let Some((tab_bar, point)) = tab_bar
-                .as_ref()
-                .and_then(|tab_bar| Some((tab_bar, tab_bar.local_point(at)?)))
-            {
-                let drop_index = tab_bar.drop_index(point, (side == from_side).then_some(index));
+        let (from, index) = state.find(path)?;
+        for (pane, tab_bar) in self.tab_bars(views) {
+            if let Some(point) = tab_bar.local_point(at) {
+                let index = tab_bar.drop_index(point, (pane == from).then_some(index));
 
-                return Some(DropTarget::Row {
-                    right: side == 1,
-                    index: drop_index,
-                });
+                return Some(DropTarget::Row { pane, index });
             }
         }
-        let page = Rect::from(views.read::<PaneRects>(&())?.0[0]?.page);
-        let is_right_half = at.x >= page.x + page.width / 2.0;
-        let can_split = state.is_single() && state.tabs[0].len() > 1;
+        let places = views.read::<SplitLayout>(&())?;
+        let rects = views.read::<PaneRects>(&())?;
+        let (pane, page) = places.panes.iter().find_map(|(pane, _)| {
+            let page = Rect::from(page_with_preview(*pane, places, rects)?);
 
-        (can_split && page.contains(at) && is_right_half).then_some(DropTarget::NewPane)
+            page.contains(at).then_some((*pane, page))
+        })?;
+        match edge_at(page, at) {
+            Some(side) => (pane != from || state.can_split(from))
+                .then_some(DropTarget::NewPane { beside: pane, side }),
+            None => (pane != from).then_some(DropTarget::Pane(pane)),
+        }
     }
 
     /// Нажатую вкладку перетащили в точку `at`.
@@ -264,31 +330,32 @@ impl Panes {
         let Some(state) = self.state.get(&()) else {
             return;
         };
-        let tab_bars = self.tab_bar_layouts(&cx.views());
+        let tab_bars = self.tab_bars(&cx.views());
         let source = dragged.and_then(|(path, drop_target)| {
-            let (side, index) = state.find(path)?;
-            let width = tab_bars[side].as_ref()?.width(index)?;
+            let (source, index) = state.find(path)?;
+            let (_, tab_bar) = tab_bars.iter().find(|(id, _)| *id == source)?;
 
-            Some((side, index, width, drop_target))
+            Some((source, index, tab_bar.width(index)?, drop_target))
         });
         let mut targets: Vec<(PathBuf, TabCorner)> = Vec::new();
-        for (side, tab_bar) in tab_bars.iter().enumerate() {
-            let tabs = &state.tabs[side];
-            let shifts = tab_bar.as_ref().zip(source).map(
-                |(tab_bar, (source_side, index, width, drop_target))| {
-                    let gap = match drop_target {
-                        Some(DropTarget::Row {
-                            right,
-                            index: drop_index,
-                        }) if usize::from(right) == side => Some((drop_index, width)),
-                        _ => None,
-                    };
+        for pane in &state.panes {
+            let tab_bar = tab_bars.iter().find(|(id, _)| *id == pane.id);
+            let shifts =
+                tab_bar
+                    .zip(source)
+                    .map(|((_, tab_bar), (source, index, width, drop_target))| {
+                        let gap = match drop_target {
+                            Some(DropTarget::Row {
+                                pane: target,
+                                index: drop_index,
+                            }) if target == pane.id => Some((drop_index, width)),
+                            _ => None,
+                        };
 
-                    tab_bar.drag_shifts((source_side == side).then_some(index), gap)
-                },
-            );
-            let shifts = shifts.unwrap_or_else(|| vec![(0.0, 0.0); tabs.len()]);
-            targets.extend(tabs.iter().cloned().zip(shifts));
+                        tab_bar.drag_shifts((source == pane.id).then_some(index), gap)
+                    });
+            let shifts = shifts.unwrap_or_else(|| vec![(0.0, 0.0); pane.tabs.len()]);
+            targets.extend(pane.tabs.iter().cloned().zip(shifts));
         }
         for (path, target) in targets {
             let is_unchanged = |tab: &super::TabState| tab.shift.target == target;

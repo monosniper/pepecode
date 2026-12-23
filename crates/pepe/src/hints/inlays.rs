@@ -68,8 +68,8 @@ impl Hints {
         }
         let shown_files = cx
             .read::<ShownFiles>(&())
-            .map(|shown_files| shown_files.shown.clone());
-        for path in shown_files.into_iter().flatten().flatten() {
+            .map(|shown_files| shown_files.paths().cloned().collect::<Vec<_>>());
+        for path in shown_files.into_iter().flatten() {
             let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
                 continue;
             };

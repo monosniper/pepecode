@@ -76,14 +76,12 @@
 
 # mixed_bugs.15 поле окна справа от редактора ничьё
 @ layout/mod.rs
--                let is_in_margin = at.x >= column.x + column.width
+-                let is_in_margin = at.x >= editor.x + editor.width
 +                let is_in_margin = false
-+                    && at.x >= column.x + column.width
++                    && at.x >= editor.x + editor.width
 
 # mixed_bugs.16 нажатие в поле окна у редактора клавиш фокус не отдаёт
 @ layout/mod.rs
-                 cx.capture_pointer(PointerCapture::Drag)
-             }
-             (AreaId::PaneCorners, HitSpot::EditorMargin) => {
-                 cx.send(PanesMsg::FocusPane { right: true });
--                cx.focus(EDITOR);
+-            (AreaId::PaneCorners, HitSpot::EditorMargin) => cx.send(PanesMsg::FocusAt(at)),
++            (AreaId::PaneCorners, HitSpot::EditorMargin) => _ = at,
+## Переходы, реализации, значки методов.

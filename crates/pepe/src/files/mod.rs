@@ -45,7 +45,7 @@ use crate::{
         msg::FileOpsEvent,
         view::{FileClipboard, NAME, NameField},
     },
-    layout::{msg::LayoutMsg, view::Split},
+    layout::{msg::LayoutMsg, view::FilesPanelWidth},
     panes::view::ShownFiles,
     vcs::view::names,
 };
@@ -164,7 +164,9 @@ impl Files {
         if !self.tree.get(&()).is_some_and(has_project) {
             return;
         }
-        let is_collapsed = cx.read::<Split>(&()).is_none_or(|split| split.panel == 0.0);
+        let is_collapsed = cx
+            .read::<FilesPanelWidth>(&())
+            .is_none_or(|width| *width == 0.0);
         let has_focus = self
             .tree
             .get(&())

@@ -12,6 +12,7 @@ use pepe_lib::session::{
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, view::Project},
+    panes::{msg::TabOrder, view::PaneTabs},
     session::{msg::SessionMsg, view::SAVE_INTERVAL},
 };
 
@@ -492,8 +493,11 @@ fn session_written_by_main_is_read() {
         let mut h = window_with_session(PROJECT_FILES, SAVED_SESSION, reversed);
         h.settle();
         assert_eq!(h.tabs(), "!a.rs *c.rs|*b.rs");
-        let split = h.see::<crate::layout::view::Split>(&()).unwrap();
-        assert_eq!((split.panel, split.left_share), (0.0, 0.3));
+        assert_eq!(h.splits(), "(right 0.3 * 0.7 *)");
+        assert_eq!(
+            h.see::<crate::layout::view::FilesPanelWidth>(&()),
+            Some(&0.0)
+        );
         let file_path = h.path("c.rs");
         let caret = h
             .see::<crate::texts::view::Caret>(&file_path)
@@ -510,6 +514,44 @@ fn session_written_by_main_is_read() {
         assert!(expanded.contains(&h.path("sub")), "{expanded:?}");
         h.check();
     }
+}
+
+/// Панели в три разреза: файла второй уже нет, поэтому её место занимает первая.
+#[test]
+fn nested_splits_come_back_with_the_session() {
+    for reversed in [false, true] {
+        let session_text = "tab <проект>/a.rs\npane 1 <проект>/нет.rs\npane 2 <проект>/b.rs\n\
+                    pane 3 <проект>/c.rs\npane 3 <проект>/w.txt\nshown <проект>/c.rs\n\
+                    other <проект>/a.rs\nother <проект>/b.rs\n\
+                    splits (right 0.2 * 0.2 * 0.6 (down 0.3 * 0.7 *))\n";
+        let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
+        h.settle();
+        assert_eq!(h.tabs(), "*a.rs|*b.rs|!*c.rs w.txt");
+        assert_eq!(h.splits(), "(right 0.4 * 0.6 (down 0.3 * 0.7 *))");
+        assert_eq!(h.focus(), h.text_area("c.rs"));
+        h.key("Alt+1");
+        h.key("Alt+1");
+        pass_save_deadline(&mut h);
+        let saved_session = read_session(&h).unwrap();
+        for line in [
+            format!("pane 1 {}\n", h.path("b.rs").display()),
+            format!("pane 2 {}\n", h.path("w.txt").display()),
+            "splits (right 0.4 * 0.6 (down 0.3 * 0.7 *))\n".to_owned(),
+        ] {
+            assert!(saved_session.contains(&line), "{line}: {saved_session}");
+        }
+        h.check();
+    }
+}
+
+/// Испорченное дерево разрезов не мешает открыть вкладки первой панели.
+#[test]
+fn broken_splits_of_the_session_leave_one_pane() {
+    let session_text =
+        "tab <проект>/a.rs\ntab <проект>/c.rs\nshown <проект>/c.rs\nsplits (right 0.2 *\n";
+    let mut h = window_with_session(PROJECT_FILES, session_text, false);
+    h.settle();
+    assert_eq!(h.tabs(), "!a.rs *c.rs|");
 }
 
 #[test]
@@ -543,8 +585,7 @@ fn session_read_into_an_open_window_keeps_its_layout() {
         h.open("c.rs", false);
         h.settle();
         assert_eq!(h.tabs(), "!a.rs b.rs *c.rs|");
-        let split = h.see::<crate::layout::view::Split>(&()).unwrap();
-        assert_ne!(split.left_share, 0.2);
+        assert_eq!(h.splits(), "*");
     }
 }
 
@@ -1395,7 +1436,13 @@ fn second_answer_of_the_session_read_is_dropped() {
         let root = h.see::<Project>(&()).unwrap().clone();
         let answer =
             crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
-                tabs: vec![h.path("b.rs")],
+                tabs: TabOrder {
+                    panes: vec![PaneTabs {
+                        tabs: vec![h.path("b.rs")],
+                        ..PaneTabs::default()
+                    }],
+                    ..TabOrder::default()
+                },
                 ..Default::default()
             }));
         h.exec.send(SessionMsg::Read { root, answer });
@@ -1415,12 +1462,18 @@ fn hidden_panel_share_and_encoding_are_written() {
         h.key("Alt+1");
         h.key("Alt+1");
         h.settle();
-        assert_eq!(h.see::<crate::layout::view::Split>(&()).unwrap().panel, 0.0);
+        assert_eq!(
+            *h.see::<crate::layout::view::FilesPanelWidth>(&()).unwrap(),
+            0.0
+        );
         pass_save_deadline(&mut h);
         let saved_session = read_session(&h).unwrap();
         let file_path = h.path("a.rs").display().to_string();
         assert!(saved_session.contains("\nhidden\n"), "{saved_session}");
-        assert!(saved_session.contains("\nshare 0.3\n"), "{saved_session}");
+        assert!(
+            saved_session.contains("\nsplits (right 0.3 * 0.7 *)\n"),
+            "{saved_session}"
+        );
         assert!(
             saved_session.contains(&format!("\nencoding windows-1251 {file_path}\n")),
             "{saved_session}"

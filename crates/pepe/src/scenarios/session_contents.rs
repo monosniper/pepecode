@@ -22,7 +22,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, EDITOR, Point, Project, Tooltip},
     },
-    layout::view::Split,
+    layout::view::FilesPanelWidth,
     popup::view::OpenMenu,
     session::view::{MAX_REMEMBERED_FILES, RecentProjects, SAVE_INTERVAL, WELCOME},
     texts::view::{Caret, Text, Viewport},
@@ -461,7 +461,7 @@ fn project_switch_keeps_the_width_of_the_files_panel() {
             let drag_end = Point { x: 209.0, y: 200.0 };
             h.exec.move_pointer(drag_end);
             h.exec.release(drag_end, Button::Left);
-            let panel_width = |h: &Harness| h.see::<Split>(&()).unwrap().panel;
+            let panel_width = |h: &Harness| *h.see::<FilesPanelWidth>(&()).unwrap();
             assert_eq!(panel_width(h), 200.0);
             h.exec.set_project(h.path("src"));
             h.settle();

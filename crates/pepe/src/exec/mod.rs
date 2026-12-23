@@ -905,8 +905,8 @@ impl Exec {
         self.components.tabs()
     }
 
-    /// Вкладки левой и правой панели по порядку.
-    pub fn rows(&self) -> [Vec<PathBuf>; 2] {
+    /// Вкладки каждой панели по порядку.
+    pub fn rows(&self) -> Vec<Vec<PathBuf>> {
         self.components.rows()
     }
 

@@ -10,20 +10,19 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use labels::{paint_dividers, paint_tooltip};
 use msg::LayoutMsg;
+use pepe_lib::editor::split_tree::Axis;
 use pepe_ui::{
     draw::{
         self, DrawList, Item, UiStyle,
         code::FILL_SELECTED,
-        layout::PaneSplit,
         title::{Heading, TitleButton},
     },
     picture::Picture,
 };
 use title::TitleBar;
 use view::{
-    DEFAULT_LEFT_SHARE, DEFAULT_PANEL_WIDTH, Favicon, FaviconView, MIN_LEFT_SHARE, MIN_PANEL_WIDTH,
-    PANE_CORNERS, RESIZE_BORDER, Split, SplitView, TOOLTIP, WINDOW_BACKGROUND, WindowLayout,
-    WindowLayoutView,
+    DEFAULT_PANEL_WIDTH, Favicon, FaviconView, FilesPanelWidth, MIN_PANEL_WIDTH, PANE_CORNERS,
+    RESIZE_BORDER, TOOLTIP, WINDOW_BACKGROUND, WindowLayout, WindowLayoutView,
 };
 
 use crate::exec::{
@@ -41,13 +40,15 @@ use crate::exec::{
 };
 use crate::{
     files::view::{COLLAPSED_PANEL, PANEL},
-    panes::msg::PanesMsg,
-    panes::view::{NewPanePreview, PaneRects, ShownFiles},
+    panes::{
+        msg::PanesMsg,
+        view::{DropPreview, PaneRects, SplitLayout},
+    },
     status::view::STATUS_AREA,
     vcs::view::BranchLabel,
 };
 use geometry::{
-    DIVIDERS, areas_around_panes, pages, project_menu_point, project_name, resize_direction_at,
+    areas_around_panes, dividers, pages, project_menu_point, project_name, resize_direction_at,
     title_bar,
 };
 
@@ -63,7 +64,6 @@ struct Sizes {
     /// Ширина панели файлов; у свёрнутой - та, с которой она вернётся.
     panel: f32,
     panel_collapsed: bool,
-    left_share: f32,
 }
 
 impl Default for Sizes {
@@ -71,7 +71,6 @@ impl Default for Sizes {
         Sizes {
             panel: DEFAULT_PANEL_WIDTH,
             panel_collapsed: false,
-            left_share: DEFAULT_LEFT_SHARE,
         }
     }
 }
@@ -84,7 +83,7 @@ pub struct Layout {
 }
 
 views_from_state! { Layout {
-    sizes: Sizes[id: ()] => { Split(id), WindowLayout(id) }
+    sizes: Sizes[id: ()] => { FilesPanelWidth(id), WindowLayout(id) }
     favicon: Icon[id: ()] => { Favicon(id) }
     areas: AreaState[id: AreaId] => { Area(AreaKey { component: ComponentId::Layout, area: id }) }
     places: AreaPlace[id: AreaKey] => { Place(PlaceId { area: id, parent: ROOT }) }
@@ -100,53 +99,41 @@ fn has_project(root: Option<&PathBuf>) -> bool {
     root.is_some_and(|root| !root.as_os_str().is_empty())
 }
 
-impl ComputeView<Split> for Sizes {
-    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> SplitView {
+impl ComputeView<FilesPanelWidth> for Sizes {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> f32 {
         let is_panel_shown = !self.panel_collapsed && has_project(views.read::<Project>(&()));
 
-        SplitView {
-            panel: if is_panel_shown { self.panel } else { 0.0 },
-            left_share: self.left_share,
-        }
+        if is_panel_shown { self.panel } else { 0.0 }
     }
 }
 
 impl ComputeView<WindowLayout> for Sizes {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> WindowLayoutView {
         let window = views.read::<Window>(&());
-        let Some((window, split)) = window.zip(views.read::<Split>(&())) else {
+        let Some((window, panel_width)) = window.zip(views.read::<FilesPanelWidth>(&())) else {
             return WindowLayoutView::default();
         };
-        let shown_files = views.read::<ShownFiles>(&());
-        let (share, right) = (split.left_share, false);
-        let has_two_panes = shown_files.is_some_and(|shown_files| shown_files.shown[1].is_some());
         let layout = pepe_ui::draw::layout::layout(
             window.width as usize,
             window.height as usize,
             views.style().scale.ui,
-            split.panel,
+            *panel_width,
             has_project(views.read::<Project>(&())),
             1,
             0.0,
             0.0,
-            has_two_panes.then_some(PaneSplit { share, right }),
         );
-        let to_rect = |gap: Option<(usize, usize)>| {
-            gap.map(|(left, width)| draw::PixelRect {
-                left,
-                width,
-                ..layout.panel
-            })
-        };
+        let panel_gap = pepe_ui::draw::layout::panel_gap(&layout);
 
         WindowLayoutView {
             panel: layout.panel,
             collapsed_panel: layout.collapsed_panel,
-            columns: [layout.pane, layout.other_pane],
-            dividers: [
-                to_rect(pepe_ui::draw::layout::panel_gap(&layout)),
-                to_rect(pepe_ui::draw::layout::pane_gap(&layout)),
-            ],
+            editor: layout.pane,
+            panel_divider: panel_gap.map(|(left, width)| draw::PixelRect {
+                left,
+                width,
+                ..layout.panel
+            }),
         }
     }
 }
@@ -166,16 +153,8 @@ impl ComputeView<Place> for AreaPlace {
         let (width, height) = (window.width, window.height);
         let title_height = pepe_ui::draw::title::title_height(scale.ui) as f64;
         let window_layout = views.read::<WindowLayout>(&()).copied().unwrap_or_default();
-        let [left_pane, right_pane] = window_layout.columns;
-        let last_pane = if right_pane.width > 0 {
-            right_pane
-        } else {
-            left_pane
-        };
-        let (left, editor_width) = (
-            left_pane.left as f64,
-            (last_pane.right() - left_pane.left) as f64,
-        );
+        let editor = window_layout.editor;
+        let (left, editor_width) = (editor.left as f64, editor.width as f64);
         let status_height = (scale.size(pepe_ui::draw::parts::STATUS_BAR_HEIGHT) as f64)
             .min((height - title_height).max(0.0));
         let content_height = (height - title_height - status_height).max(0.0);
@@ -263,22 +242,18 @@ impl Component for Layout {
             }
             LayoutMsg::ExpandPanel => self.resize(cx, |sizes| sizes.panel_collapsed = false),
             LayoutMsg::CollapsePanel => self.resize(cx, |sizes| sizes.panel_collapsed = true),
-            LayoutMsg::SetLeftShare(share) => {
-                self.resize(cx, |sizes| {
-                    sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
-                });
-            }
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
             Input::Pointer {
+                at,
                 spot,
                 clicks,
                 button: Button::Left,
                 ..
-            } => self.press((area, spot), clicks, cx),
+            } => self.press((area, spot, at), clicks, cx),
             Input::Drag {
                 at,
                 spot: HitSpot::PanelDivider,
@@ -286,9 +261,9 @@ impl Component for Layout {
             } => self.drag_panel_divider(at.x, cx),
             Input::Drag {
                 at,
-                spot: HitSpot::PaneDivider,
+                spot: HitSpot::PaneDivider(after),
                 ..
-            } => self.drag_pane_divider(at.x, cx),
+            } => cx.send(PanesMsg::DragDivider { after, at }),
             _ => {}
         }
     }
@@ -338,7 +313,7 @@ impl Component for Layout {
             AreaId::Tooltip => paint_tooltip(style, views, out),
             // Нижние углы страниц скругляются здесь; границы рисуются поверх них.
             AreaId::PaneCorners => {
-                if let Some(preview_rect) = views.read::<NewPanePreview>(&()).copied().flatten() {
+                if let Some(preview_rect) = views.read::<DropPreview>(&()).copied().flatten() {
                     let draw::PixelRect {
                         left,
                         top,
@@ -394,27 +369,24 @@ impl Layout {
             AreaId::Root => Some(HitInfo::default()),
             // Границы проверяются первыми: зазор между панелями лежит в области редактора.
             AreaId::PaneCorners => {
-                let window_layout = views.read::<WindowLayout>(&())?;
-                let is_under_pointer = |gap: &Option<draw::PixelRect>| {
-                    gap.is_some_and(|gap| Rect::from(gap).contains(at))
-                };
-                if let Some(gap) = window_layout.dividers.iter().position(is_under_pointer) {
+                let mut dividers = dividers(views).into_iter();
+                if let Some((spot, _, axis)) =
+                    dividers.find(|(_, gap, _)| Rect::from(*gap).contains(at))
+                {
                     return Some(HitInfo {
-                        spot: DIVIDERS[gap],
-                        cursor_icon: CursorIcon::EwResize,
+                        spot,
+                        cursor_icon: match axis {
+                            Axis::Across => CursorIcon::EwResize,
+                            Axis::Down => CursorIcon::NsResize,
+                        },
                         ..HitInfo::default()
                     });
                 }
                 // Свободное место справа от редактора относится к нему.
-                let column = Rect::from(
-                    *window_layout
-                        .columns
-                        .iter()
-                        .rev()
-                        .find(|column| column.width > 0)?,
-                );
-                let is_in_margin = at.x >= column.x + column.width
-                    && (column.y..column.y + column.height).contains(&at.y);
+                let editor = views.read::<WindowLayout>(&())?.editor;
+                let editor = Some(Rect::from(editor)).filter(|editor| !editor.is_empty())?;
+                let is_in_margin = at.x >= editor.x + editor.width
+                    && (editor.y..editor.y + editor.height).contains(&at.y);
 
                 is_in_margin.then(|| HitInfo {
                     spot: HitSpot::EditorMargin,
@@ -458,7 +430,12 @@ impl Layout {
 impl Layout {
     /// Нажатие в заголовке, на границе окна или панели. Второе подряд разворачивает окно, если оно
     /// в заголовке, и возвращает ширину по умолчанию, если на границе панели.
-    fn press(&mut self, (area, spot): (&AreaId, HitSpot), clicks: usize, cx: &mut Cx<Self>) {
+    fn press(
+        &mut self,
+        (area, spot, at): (&AreaId, HitSpot, Point),
+        clicks: usize,
+        cx: &mut Cx<Self>,
+    ) {
         match (area, spot) {
             (_, HitSpot::WindowEdge(direction)) => cx.window(WindowOp::DragResize(direction)),
             (_, HitSpot::Minimize) => cx.window(WindowOp::Minimize),
@@ -470,16 +447,13 @@ impl Layout {
             (_, HitSpot::PanelDivider) if clicks > 1 => {
                 self.resize(cx, |sizes| sizes.panel = DEFAULT_PANEL_WIDTH)
             }
-            (_, HitSpot::PaneDivider) if clicks > 1 => {
-                self.resize(cx, |sizes| sizes.left_share = DEFAULT_LEFT_SHARE)
+            (_, HitSpot::PaneDivider(after)) if clicks > 1 => {
+                cx.send(PanesMsg::ResetDivider(after))
             }
-            (_, HitSpot::PanelDivider | HitSpot::PaneDivider) => {
+            (_, HitSpot::PanelDivider | HitSpot::PaneDivider(_)) => {
                 cx.capture_pointer(PointerCapture::Drag)
             }
-            (AreaId::PaneCorners, HitSpot::EditorMargin) => {
-                cx.send(PanesMsg::FocusPane { right: true });
-                cx.focus(EDITOR);
-            }
+            (AreaId::PaneCorners, HitSpot::EditorMargin) => cx.send(PanesMsg::FocusAt(at)),
             _ => {}
         }
     }
@@ -501,24 +475,6 @@ impl Layout {
         let width = pepe_ui::draw::layout::panel_width(x, scale);
         self.resize(cx, |sizes| {
             sizes.panel = width.min(half_window).max(MIN_PANEL_WIDTH)
-        });
-    }
-
-    /// Границу между панелями редактора тянут к точке `x` окна.
-    fn drag_pane_divider(&mut self, x: f64, cx: &mut Cx<Self>) {
-        let Some(WindowLayoutView {
-            columns: [left, right],
-            dividers: [_, Some(gap)],
-            ..
-        }) = cx.read::<WindowLayout>(&())
-        else {
-            return;
-        };
-        let panes_width = (left.width + right.width) as f64;
-        let panes_left = left.left as f64 + gap.width as f64 / 2.0;
-        let share = ((x - panes_left) / panes_width.max(1.0)) as f32;
-        self.resize(cx, |sizes| {
-            sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
         });
     }
 }

@@ -9,6 +9,7 @@ use crate::{
         view::{OpenCause, Point},
         work::Answer,
     },
+    panes::msg::TabOrder,
     popup::msg::PopupAnswer,
     system::RescuedFiles,
 };
@@ -68,14 +69,8 @@ pub enum SessionMsg {
 pub struct SavedSession {
     /// Каталоги, раскрытые в дереве.
     pub dirs: Vec<PathBuf>,
-    /// Вкладки левой (или единственной) и правой панели; только файлы, которые есть на диске.
-    pub tabs: Vec<PathBuf>,
-    pub right_tabs: Vec<PathBuf>,
-    /// Файл, показанный в активной панели, и файл в другой.
-    pub shown: Option<PathBuf>,
-    pub shown_in_other: Option<PathBuf>,
-    /// Доля ширины, которую занимает левая панель.
-    pub share: Option<f32>,
+    /// Вкладки панелей; только файлы, которые есть на диске.
+    pub tabs: TabOrder,
     /// Панель файлов свёрнута.
     pub panel_collapsed: bool,
     pub encodings: HashMap<PathBuf, FileEncoding>,

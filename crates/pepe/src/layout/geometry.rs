@@ -1,10 +1,26 @@
 //! Геометрия окна: его граница, имя проекта и меню в заголовке, фон вокруг страниц панелей.
 
+use pepe_lib::editor::split_tree::Axis;
+
 use super::*;
 use crate::widget::floating::{RESIZE_BORDER_WIDTH, edge_at};
 
-/// Какая граница у каждого зазора из `WindowLayoutView::dividers`.
-pub(super) const DIVIDERS: [HitSpot; 2] = [HitSpot::PanelDivider, HitSpot::PaneDivider];
+/// Границы, которые тянут: место под указателем, зазор и куда он тянется.
+pub(super) fn dividers(views: &ViewReader) -> Vec<(HitSpot, draw::PixelRect, Axis)> {
+    let panel_gap = views
+        .read::<WindowLayout>(&())
+        .and_then(|window_layout| window_layout.panel_divider);
+    let panel_divider = panel_gap.map(|gap| (HitSpot::PanelDivider, gap, Axis::Across));
+    let places = views.read::<SplitLayout>(&());
+    let pane_dividers = places.into_iter().flat_map(|places| &places.dividers);
+    let pane_dividers = pane_dividers.map(|divider| {
+        let spot = HitSpot::PaneDivider(divider.after);
+
+        (spot, divider.gap, divider.axis)
+    });
+
+    panel_divider.into_iter().chain(pane_dividers).collect()
+}
 
 /// Какая граница окна под точкой; у развёрнутого окна границ нет.
 pub(super) fn resize_direction_at(at: Point, views: &ViewReader) -> Option<ResizeDirection> {

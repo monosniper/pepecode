@@ -1,36 +1,72 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::layout::PaneParts;
+use pepe_lib::editor::split_tree::{PaneId, PanePlaces, SplitTree};
+use pepe_ui::draw::{PixelRect, layout::PaneParts};
 
 use crate::exec::{
-    ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{AreaId, AreaKey, Rect},
+    ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
+    view::{AreaId, AreaKey, Point, Rect},
 };
+
+/// Наименьшая доля части разреза от места двух соседних.
+pub(crate) const MIN_PANE_SHARE: f32 = 0.15;
+/// Какая доля страницы у каждого её края открывает новую панель для брошенной вкладки.
+pub(crate) const EDGE_SHARE: f64 = 0.2;
 
 /// Область текста файла `path`.
 pub fn text_area(path: PathBuf) -> AreaKey {
     AreaKey::new(ComponentId::Texts, AreaId::Text(path))
 }
 
-/// Полоса вкладок левой или правой (`right`) панели.
-pub const fn tab_bar_area(right: bool) -> AreaKey {
+/// Полоса вкладок панели.
+pub const fn tab_bar_area(pane: PaneId) -> AreaKey {
     AreaKey {
         component: ComponentId::Panes,
-        area: AreaId::TabBar { right },
+        area: AreaId::TabBar(pane),
     }
 }
 
-/// Какой файл показан в левой и в правой панели и какая панель активна.
+/// Какой файл показан в каждой панели и какая панель активна.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShownFilesView {
-    pub shown: [Option<PathBuf>; 2],
-    pub right_active: bool,
+    /// Панели слева направо и сверху вниз.
+    pub panes: Vec<(PaneId, Option<PathBuf>)>,
+    pub active_pane: PaneId,
 }
 
 impl ShownFilesView {
     /// Файл активной панели.
     pub fn active(&self) -> Option<&PathBuf> {
-        self.shown[usize::from(self.right_active)].as_ref()
+        let active = self
+            .panes
+            .iter()
+            .find(|(pane, _)| *pane == self.active_pane);
+
+        active.and_then(|(_, path)| path.as_ref())
+    }
+
+    /// Файлы, показанные в панелях.
+    pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.panes.iter().filter_map(|(_, path)| path.as_ref())
+    }
+
+    /// Файлы остальных панелей.
+    pub fn inactive(&self) -> impl Iterator<Item = &PathBuf> {
+        let panes = self.panes.iter();
+
+        panes
+            .filter(|(pane, _)| *pane != self.active_pane)
+            .filter_map(|(_, path)| path.as_ref())
+    }
+
+    /// Панель, в которой показан файл.
+    pub fn pane_of(&self, path: &PathBuf) -> Option<PaneId> {
+        let shown = self
+            .panes
+            .iter()
+            .find(|(_, shown)| shown.as_ref() == Some(path));
+
+        shown.map(|(pane, _)| *pane)
     }
 }
 
@@ -42,11 +78,21 @@ impl ViewType for ShownFiles {
     type Value = ShownFilesView;
 }
 
-/// Вкладки панелей по порядку и верхний видимый ряд каждой полосы.
+/// Вкладки одной панели.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneTabs {
+    pub id: PaneId,
+    pub tabs: Vec<PathBuf>,
+    pub shown: Option<PathBuf>,
+    /// Верхний видимый ряд полосы.
+    pub first_visible_row: usize,
+}
+
+/// Вкладки панелей по порядку и дерево разрезов.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabsView {
-    pub tabs: [Vec<PathBuf>; 2],
-    pub first_visible_rows: [usize; 2],
+    pub panes: Vec<PaneTabs>,
+    pub splits: SplitTree,
 }
 
 pub struct Tabs;
@@ -57,30 +103,66 @@ impl ViewType for Tabs {
     type Value = TabsView;
 }
 
-/// Из каких частей состоят левая и правая панель: полоса вкладок, страница, текст. Правой нет, пока
-/// в ней ничего не показано. Второе поле - место предпросмотра справа от текста активной панели и
-/// зазор между ними.
+/// Места панелей целиком и границ между ними.
+pub struct SplitLayout;
+
+impl ViewType for SplitLayout {
+    type Publisher = SinglePublisher<super::Panes>;
+    type Id = ();
+    type Value = PanePlaces;
+}
+
+/// Ширина панели, в которой показан файл `path`.
+pub fn pane_width(path: &PathBuf, views: &mut TrackingReader) -> Option<usize> {
+    let pane = views.read::<ShownFiles>(&())?.pane_of(path)?;
+    let places = views.read::<SplitLayout>(&())?;
+    let (_, rect) = places.panes.iter().find(|(id, _)| *id == pane)?;
+
+    Some(rect.width)
+}
+
+/// Панель, которая ближе всех к точке окна.
+pub(super) fn nearest_pane(places: &PanePlaces, at: Point) -> Option<PaneId> {
+    let distance = |rect: PixelRect| {
+        let rect = Rect::from(rect);
+        let nearest_x = at.x.clamp(rect.x, rect.x + rect.width);
+        let nearest_y = at.y.clamp(rect.y, rect.y + rect.height);
+
+        (at.x - nearest_x).hypot(at.y - nearest_y)
+    };
+    let nearest = (places.panes.iter())
+        .min_by(|(_, first), (_, second)| distance(*first).total_cmp(&distance(*second)));
+
+    nearest.map(|(pane, _)| *pane)
+}
+
+/// Из каких частей состоят панели: полоса вкладок, страница, текст.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PaneRectsView(
-    pub [Option<PaneParts>; 2],
-    pub Option<(pepe_ui::draw::PixelRect, usize)>,
-);
+pub struct PaneRectsView {
+    pub panes: Vec<(PaneId, PaneParts)>,
+    /// Место предпросмотра справа от текста активной панели и зазор между ними.
+    pub preview: Option<(PixelRect, usize)>,
+}
 
 impl PaneRectsView {
-    pub fn pages(&self) -> impl Iterator<Item = pepe_ui::draw::PixelRect> {
-        self.0.into_iter().flatten().map(|pane| pane.page)
+    pub fn pane(&self, id: PaneId) -> Option<PaneParts> {
+        let pane = self.panes.iter().find(|(pane, _)| *pane == id);
+
+        pane.map(|(_, parts)| *parts)
+    }
+
+    pub fn pages(&self) -> impl Iterator<Item = PixelRect> {
+        self.panes.iter().map(|(_, parts)| parts.page)
     }
 }
 
 pub struct PaneRects;
 
 /// Место текста активной панели.
-pub fn active_text_area(views: &ViewReader) -> pepe_ui::draw::PixelRect {
-    let right = views
-        .read::<ShownFiles>(&())
-        .is_some_and(|shown| shown.right_active);
-    let panes = views.read::<PaneRects>(&());
-    let active_pane = panes.and_then(|it| it.0[usize::from(right)]);
+pub fn active_text_area(views: &ViewReader) -> PixelRect {
+    let shown_files = views.read::<ShownFiles>(&());
+    let panes = shown_files.zip(views.read::<PaneRects>(&()));
+    let active_pane = panes.and_then(|(shown_files, panes)| panes.pane(shown_files.active_pane));
 
     active_pane.map_or(Default::default(), |active_pane| active_pane.text)
 }
@@ -91,10 +173,11 @@ impl ViewType for PaneRects {
     type Value = PaneRectsView;
 }
 
-/// Место, которое займёт новая панель, если отпустить перетаскиваемую вкладку сейчас.
-pub struct NewPanePreview;
+/// Место, которое займёт перетаскиваемая вкладка, если отпустить её сейчас: новая панель или
+/// страница нынешней.
+pub struct DropPreview;
 
-impl ViewType for NewPanePreview {
+impl ViewType for DropPreview {
     type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
     type Value = Option<Rect>;

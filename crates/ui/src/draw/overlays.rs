@@ -175,8 +175,8 @@ impl TooltipLabel<'_> {
     }
 }
 
-/// Рисует черту посередине зазора `gap` между частями окна, когда он под указателем или его тянут;
-/// справа от неё - подсказка `tooltip`.
+/// Рисует черту посередине зазора `gap` между частями окна, когда он под указателем или его тянут.
+/// Черта идёт вдоль длинной стороны зазора; за ней - подсказка `tooltip`.
 pub fn divider(
     out: &mut DrawList,
     (style, fonts): (&UiStyle, &Fonts),
@@ -190,17 +190,37 @@ pub fn divider(
         DividerState::Drag => style.theme.dim,
     };
     let (thickness, margin) = (scale.size(2.0), scale.size(12.0));
-    let left = (gap.left + gap.width.saturating_sub(thickness) / 2) as f32;
-    let rows = (
-        (gap.top + margin) as i32,
-        gap.height.saturating_sub(2 * margin),
-    );
-    let edges = (left, left + thickness as f32);
+    let is_horizontal = gap.width > gap.height;
+    let (edges, rows) = if is_horizontal {
+        let edges = (gap.left + margin, gap.right().saturating_sub(margin));
+        let top = gap.top + gap.height.saturating_sub(thickness) / 2;
+
+        (
+            (edges.0 as f32, edges.1.max(edges.0) as f32),
+            (top as i32, thickness),
+        )
+    } else {
+        let left = (gap.left + gap.width.saturating_sub(thickness) / 2) as f32;
+        let height = gap.height.saturating_sub(2 * margin);
+
+        (
+            (left, left + thickness as f32),
+            ((gap.top + margin) as i32, height),
+        )
+    };
     out.round(edges, rows, thickness as f32 / 2.0, color);
     if let Some(tooltip) = tooltip {
-        let top = (gap.top + gap.height / 2) as i32 - scale.size(TOOLTIP_HEIGHT) as i32 / 2;
-        let left = gap.left as f32 + 12.0 * scale.ui;
-        tooltip.paint(out, style, fonts, (left, top));
+        let offset = 12.0 * scale.ui;
+        let corner = if is_horizontal {
+            let center = gap.left as f32 + gap.width as f32 / 2.0;
+
+            (center, gap.top as i32 + offset as i32)
+        } else {
+            let top = (gap.top + gap.height / 2) as i32 - scale.size(TOOLTIP_HEIGHT) as i32 / 2;
+
+            (gap.left as f32 + offset, top)
+        };
+        tooltip.paint(out, style, fonts, corner);
     }
 }
 

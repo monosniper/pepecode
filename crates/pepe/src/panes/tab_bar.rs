@@ -6,10 +6,10 @@ use std::{
 };
 
 use pepe_core::is_outside_project;
-use pepe_lib::editor::tabs::TabsToClose;
+use pepe_lib::editor::{split_tree::PaneId, tabs::TabsToClose};
 use pepe_ui::draw::parts::{Tab, worst_problem_under};
 
-use super::{Panes, tab_bar_layout::TabBarLayout};
+use super::Panes;
 use crate::{
     exec::{
         Cx, ViewReader,
@@ -23,45 +23,50 @@ use crate::{
 
 impl Panes {
     /// Прокручивает полосу активной панели на `row_shift` рядов, а с `reveals_shown` - ещё и к
-    /// показанной вкладке. Полоса другой панели всегда прокручена к своей показанной.
+    /// показанной вкладке. Полосы других панелей всегда прокручены к своим показанным.
     pub(super) fn scroll_rows(&mut self, row_shift: isize, reveals_shown: bool, cx: &mut Cx<Self>) {
         let Some(state) = self.state.get(&()) else {
             return;
         };
-        let tab_bars = self.tab_bar_layouts(&cx.views());
-        let mut first_rows = state.first_visible_rows;
-        for (side, tab_bar) in tab_bars.iter().enumerate() {
-            let (Some(tab_bar), is_active) = (tab_bar, side == state.active_index()) else {
-                continue;
-            };
-            let shown = state.shown[side].as_ref();
-            let shown_index =
-                shown.and_then(|path| state.tabs[side].iter().position(|it| it == path));
-            let row_shift = if is_active { row_shift } else { 0 };
-            first_rows[side] = tab_bar.scrolled_top(
-                row_shift,
-                shown_index.filter(|_| reveals_shown || !is_active),
-            );
-        }
-        if first_rows != state.first_visible_rows
+        let first_rows: Vec<(PaneId, usize)> = self
+            .tab_bars(&cx.views())
+            .into_iter()
+            .filter_map(|(id, tab_bar)| {
+                let (pane, is_active) = (state.pane(id)?, id == state.active);
+                let shown = pane.shown.as_ref();
+                let shown_index = shown.and_then(|path| pane.tabs.iter().position(|it| it == path));
+                let row_shift = if is_active { row_shift } else { 0 };
+                let first_row = tab_bar.scrolled_top(
+                    row_shift,
+                    shown_index.filter(|_| reveals_shown || !is_active),
+                );
+
+                (first_row != pane.first_visible_row).then_some((id, first_row))
+            })
+            .collect();
+        if !first_rows.is_empty()
             && let Some(state) = self.state.get_mut(&(), cx)
         {
-            state.first_visible_rows = first_rows;
+            for (id, first_row) in first_rows {
+                if let Some(pane) = state.pane_mut(id) {
+                    pane.first_visible_row = first_row;
+                }
+            }
         }
     }
 
-    /// Файл вкладки с номером `index` в левой или правой (`right`) панели.
-    fn tab(&self, right: bool, index: usize) -> Option<PathBuf> {
-        let state = self.state.get(&())?;
+    /// Файл вкладки с номером `index` в панели `pane`.
+    fn tab(&self, pane: PaneId, index: usize) -> Option<PathBuf> {
+        let pane = self.state.get(&())?.pane(pane)?;
 
-        state.tabs[usize::from(right)].get(index).cloned()
+        pane.tabs.get(index).cloned()
     }
 
     /// Нажатие в полосе вкладок отдаёт фокус её панели. Левая кнопка показывает вкладку, которую
     /// потом можно перетащить, а на крестике закрывает её. Правая открывает меню.
     pub(super) fn press(
         &mut self,
-        right: bool,
+        pane: PaneId,
         (at, spot): (Point, HitSpot),
         button: Button,
         cx: &mut Cx<Self>,
@@ -72,15 +77,15 @@ impl Panes {
             ..
         } = spot
         else {
-            self.switch_tab(cx, |state| state.select(right));
+            self.switch_tab(cx, |state| state.select(pane));
             return cx.focus(EDITOR);
         };
-        let Some(path) = self.tab(right, index) else {
+        let Some(path) = self.tab(pane, index) else {
             return;
         };
         match button {
             Button::Left if is_cross => {
-                self.switch_tab(cx, |state| state.select(right));
+                self.switch_tab(cx, |state| state.select(pane));
                 self.close(&path, TabsToClose::This, cx);
             }
             Button::Left => {
@@ -89,8 +94,8 @@ impl Panes {
                 cx.capture_pointer(PointerCapture::DragItem);
             }
             Button::Right => {
-                self.switch_tab(cx, |state| state.select(right));
-                self.menu(&path, right, (at, spot), cx);
+                self.switch_tab(cx, |state| state.select(pane));
+                self.menu(&path, (at, spot), cx);
             }
             _ => return,
         }
@@ -100,21 +105,19 @@ impl Panes {
     /// Вкладки полосы, видимые в `now`: номер в панели, файл и место от угла полосы.
     pub(super) fn visible_tabs(
         &self,
-        right: bool,
+        pane: PaneId,
         now: Instant,
         views: &ViewReader,
     ) -> Vec<(usize, &PathBuf, pepe_ui::draw::Rect)> {
-        let side = usize::from(right);
-        let tab_bar: Option<TabBarLayout> =
-            self.tab_bar_layouts(views).into_iter().nth(side).flatten();
-        let Some((tab_bar, state)) = tab_bar.zip(self.state.get(&())) else {
+        let pane_tabs = self.state.get(&()).and_then(|state| state.pane(pane));
+        let Some((tab_bar, pane_tabs)) = self.tab_bar(pane, views).zip(pane_tabs) else {
             return Vec::new();
         };
         let dragged_path = self
             .dragged_tab
             .get(&())
             .map(|dragged_tab| &dragged_tab.path);
-        let tabs = state.tabs[side].iter().enumerate();
+        let tabs = pane_tabs.tabs.iter().enumerate();
         let tabs = tabs.filter(|(_, path)| Some(*path) != dragged_path);
 
         tabs.filter_map(|(index, path)| {

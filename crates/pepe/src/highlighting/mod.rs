@@ -167,7 +167,7 @@ impl Highlighting {
             };
             self.requests.insert(path.clone(), request);
             let shown = cx.read::<ShownFiles>(&());
-            if !shown.is_some_and(|it| it.shown.iter().flatten().any(|it| it == path)) {
+            if !shown.is_some_and(|it| it.pane_of(path).is_some()) {
                 self.request_parse(path, cx);
             }
             self.prioritize_visible(cx);
@@ -226,14 +226,7 @@ impl Highlighting {
         let Some(shown_files) = cx.read::<ShownFiles>(&()) else {
             return;
         };
-        let (active_side, other_side) = (
-            usize::from(shown_files.right_active),
-            usize::from(!shown_files.right_active),
-        );
-        for path in [other_side, active_side]
-            .iter()
-            .filter_map(|&side| shown_files.shown[side].as_ref())
-        {
+        for path in shown_files.inactive().chain(shown_files.active()) {
             if self
                 .requests
                 .get(path)

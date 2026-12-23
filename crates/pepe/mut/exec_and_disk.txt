@@ -853,10 +853,10 @@
 -            tab.is_placed = true;
 +            tab.is_placed = false;
 
-# exec_and_disk.3.64 опустевшая левая панель остаётся
+# exec_and_disk.3.64 опустевшая панель остаётся
 @ panes/state.rs
--        if self.tabs[0].is_empty() {
-+        if self.tabs[0].is_empty() && self.tabs[1].is_empty() {
+-            if let Some(heir) = self.splits.remove(id) {
++            if let Some(heir) = self.splits.remove(id).filter(|_| self.panes.len() > 9) {
 
 # exec_and_disk.3.65 курсор открытого файла не ставится на место
 @ texts/edit.rs
@@ -1043,11 +1043,18 @@
 -                    |path: &PathBuf, _: &mut _| root.is_none_or(|root| !path.starts_with(root));
 +                    |_: &PathBuf, _: &mut _| root.is_none();
 
-# exec_and_disk.5.09 фокус уходит в правую панель, которой нет
-= выбор панели зовут только Side, который сам смотрит, что панелей две, и нажатие в полосе, которая есть только у живой панели
+# exec_and_disk.5.09 фокус уходит в панель, которой нет
+= выбор панели зовут только с номером живой панели
 @ panes/state.rs
--        self.right_active = right && !self.is_single();
-+        self.right_active = right ;
+-        if self.pane(id).is_some() {
+-            self.active = id;
+-        }
+-    }
+-
++        self.active = id;
++    }
++
+     /// Вкладка активной панели на `step` дальше показанной; за последней идёт первая.
 
 # exec_and_disk.5.10 после бесконечного цикла сообщений никто не сводится
 @ exec/mod.rs

@@ -1173,28 +1173,18 @@ fn wheel_takes_the_question_off() {
 
 // Переименование.
 
-fn shown_names(h: &Harness) -> (Vec<String>, bool) {
+fn shown_name(h: &Harness) -> String {
     let shown_files = h.see::<ShownFiles>(&()).unwrap();
-    let file_name = |path: &Option<std::path::PathBuf>| {
-        let file_name = path.as_ref().and_then(|path| path.file_name());
+    let name = shown_files.active().and_then(|path| path.file_name());
 
-        file_name.map_or(String::new(), |file_name| {
-            file_name.to_string_lossy().into()
-        })
-    };
-
-    (
-        shown_files.shown.iter().map(file_name).collect(),
-        shown_files.right_active,
-    )
+    name.map_or(String::new(), |name| name.to_string_lossy().into())
 }
 
 /// Имена вкладок активной панели, начиная с показанной, в порядке, в каком их перебирает Ctrl+Tab.
 fn tab_names(h: &mut Harness) -> Vec<String> {
     let mut tab_names = Vec::new();
     loop {
-        let (names, is_right_active) = shown_names(h);
-        let name = names[usize::from(is_right_active)].clone();
+        let name = shown_name(h);
         if tab_names.contains(&name) {
             return tab_names;
         }
@@ -1268,11 +1258,11 @@ fn renamed_folder_takes_its_files_in_both_panels() {
         h.open("old/e.rs", false);
         h.open("old/f.rs", true);
         h.key("x");
-        let initial_names = shown_names(h);
-        assert_eq!(initial_names, (vec!["e.rs".into(), "f.rs".into()], true));
+        let initial_tabs = h.tabs();
+        assert!(initial_tabs.ends_with("*e.rs|!*f.rs"), "{initial_tabs}");
         h.rename("old", "new");
         h.settle();
-        assert_eq!(shown_names(h), initial_names);
+        assert_eq!(h.tabs(), initial_tabs);
         assert_eq!(
             (h.text("new/e.rs"), h.text("new/f.rs")),
             ("e".into(), "xf".into())
@@ -1361,11 +1351,7 @@ fn rename_is_survived_wherever_panes_or_texts_panic() {
         |h, panic_name| {
             h.check();
             assert_eq!(h.text("d.rs"), "xalpha\n", "{panic_name}");
-            assert_eq!(
-                shown_names(h),
-                (vec!["d.rs".into(), "c.rs".into()], true),
-                "{panic_name}"
-            );
+            assert_eq!(h.tabs(), "b.rs *d.rs|!*c.rs", "{panic_name}");
             h.key("Ctrl+1");
             assert_eq!(tab_names(h), ["d.rs", "b.rs"], "{panic_name}");
         },

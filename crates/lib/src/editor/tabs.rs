@@ -12,7 +12,7 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::caret_tracking::reveal;
+use super::{caret_tracking::reveal, split_tree::Side};
 use crate::infra::util;
 
 /// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе шириной `width` и в каком ряду
@@ -115,35 +115,40 @@ pub enum TabAction {
     Others,
     Right,
     All,
-    /// Перенести в соседнюю панель редактора.
-    MoveToOtherPane,
+    /// Перенести в новую панель с этой стороны.
+    Split(Side),
+    /// Перенести в соседнюю панель с этой стороны.
+    Move(Side),
     Path(PathForm),
 }
 
 impl TabAction {
-    pub const ALL: [TabAction; 8] = [
-        Self::Close,
-        Self::Others,
-        Self::Right,
-        Self::All,
-        Self::MoveToOtherPane,
-        Self::Path(PathForm::Full),
-        Self::Path(PathForm::FromRoot),
-        Self::Path(PathForm::Name),
-    ];
+    /// Пункты меню вкладки: разрезать панель можно, если `can_split`, а перенести вкладку - к
+    /// соседним панелям с этих сторон (`neighbours`).
+    pub fn menu(can_split: bool, neighbours: &[Side]) -> Vec<TabAction> {
+        let splits = [Side::Right, Side::Bottom].map(Self::Split);
+        let splits = splits.into_iter().filter(|_| can_split);
+        let moves = neighbours.iter().copied().map(Self::Move);
+        let paths = [PathForm::Full, PathForm::FromRoot, PathForm::Name].map(Self::Path);
 
-    /// Подпись пункта и действие, чьё сочетание показывается рядом; `is_right_pane` - вкладка лежит
-    /// в правой панели.
-    pub fn label(self, is_right_pane: bool) -> (&'static str, KeyAction) {
+        [Self::Close, Self::Others, Self::Right, Self::All]
+            .into_iter()
+            .chain(splits)
+            .chain(moves)
+            .chain(paths)
+            .collect()
+    }
+
+    /// Подпись пункта и действие, чьё сочетание показывается рядом.
+    pub fn label(self) -> (&'static str, KeyAction) {
+        let same_name = |action: KeyAction| (action.name(), action);
         match self {
             Self::Close => (t(UiText::CloseItem), KeyAction::TabsClose),
             Self::Others => (t(UiText::CloseOthers), KeyAction::TabsCloseOthers),
             Self::Right => (t(UiText::CloseRight), KeyAction::TabsCloseRight),
             Self::All => (t(UiText::CloseAll), KeyAction::TabsClosePane),
-            Self::MoveToOtherPane if is_right_pane => {
-                (t(UiText::MoveToOtherPane), KeyAction::TabsToLeftPane)
-            }
-            Self::MoveToOtherPane => (t(UiText::MoveToOtherPane), KeyAction::TabsToRightPane),
+            Self::Split(side) => same_name(split_action(side)),
+            Self::Move(side) => same_name(move_action(side)),
             Self::Path(form) => form.label(),
         }
     }
@@ -155,8 +160,26 @@ impl TabAction {
             Self::Others => Some(TabsToClose::Others),
             Self::Right => Some(TabsToClose::Right),
             Self::All => Some(TabsToClose::All),
-            Self::MoveToOtherPane | Self::Path(_) => None,
+            Self::Split(_) | Self::Move(_) | Self::Path(_) => None,
         }
+    }
+}
+
+/// Действие, которое переносит вкладку в новую панель со стороны `side`. Разрезают вправо и вниз.
+fn split_action(side: Side) -> KeyAction {
+    match side {
+        Side::Left | Side::Right => KeyAction::TabsSplitRight,
+        Side::Top | Side::Bottom => KeyAction::TabsSplitDown,
+    }
+}
+
+/// Действие, которое переносит вкладку в соседнюю панель со стороны `side`.
+fn move_action(side: Side) -> KeyAction {
+    match side {
+        Side::Left => KeyAction::TabsToLeftPane,
+        Side::Right => KeyAction::TabsToRightPane,
+        Side::Top => KeyAction::TabsToUpperPane,
+        Side::Bottom => KeyAction::TabsToLowerPane,
     }
 }
 
@@ -190,7 +213,28 @@ mod tests {
         assert_eq!(closed_tabs(TabAction::Others), [0, 2, 3]);
         assert_eq!(closed_tabs(TabAction::Right), [2, 3]);
         assert_eq!(closed_tabs(TabAction::All), [0, 1, 2, 3]);
-        assert!(closed_tabs(TabAction::MoveToOtherPane).is_empty());
+        assert!(closed_tabs(TabAction::Move(Side::Left)).is_empty());
+        assert!(closed_tabs(TabAction::Split(Side::Right)).is_empty());
+    }
+
+    #[test]
+    fn tab_menu_offers_only_possible_moves() {
+        let moves = |can_split, neighbours: &[Side]| {
+            let actions = TabAction::menu(can_split, neighbours).into_iter();
+
+            actions
+                .filter(|action| matches!(action, TabAction::Split(_) | TabAction::Move(_)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(moves(false, &[]), []);
+        assert_eq!(
+            moves(true, &[Side::Top]),
+            [
+                TabAction::Split(Side::Right),
+                TabAction::Split(Side::Bottom),
+                TabAction::Move(Side::Top)
+            ]
+        );
     }
 
     #[test]

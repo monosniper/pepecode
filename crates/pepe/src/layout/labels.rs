@@ -1,54 +1,63 @@
-//! Подписи поверх окна: ширина у границы, которую тянут, и подсказка места под указателем.
+//! Подписи поверх окна: размер у границы, которую тянут, и подсказка места под указателем.
 
 use pepe_ui::{
     draw::{DrawList, Face, TooltipLabel, UiStyle, divider, layout::DividerState},
     text::{Phrase, UiText, t},
 };
 
-use super::view::{PANE_CORNERS, Split, TOOLTIP, WindowLayout};
-use super::{DEFAULT_PANEL_WIDTH, DIVIDERS};
-use crate::exec::{
-    ViewReader,
-    input::{HitSpot, TooltipText},
-    view::Tooltip,
+use super::{
+    DEFAULT_PANEL_WIDTH,
+    geometry::dividers,
+    view::{FilesPanelWidth, PANE_CORNERS, TOOLTIP},
+};
+use crate::{
+    exec::{
+        ViewReader,
+        input::{HitSpot, TooltipText},
+        view::Tooltip,
+    },
+    panes::view::SplitLayout,
 };
 
-/// Рисует границу, которая под указателем или которую тянут. Пока тянут, рядом видна ширина того,
-/// что левее неё.
+/// Рисует границу, которая под указателем или которую тянут. Пока тянут, рядом виден размер того,
+/// что перед ней.
 pub(super) fn paint_dividers(style: &UiStyle, views: &ViewReader, out: &mut DrawList) {
-    let Some((window_layout, split)) = views
-        .read::<WindowLayout>(&())
-        .zip(views.read::<Split>(&()))
-    else {
-        return;
-    };
     let (hovered_spot, captured_spot) = (
         views.hovered_spot(&PANE_CORNERS),
         views.captured_source(&PANE_CORNERS),
     );
-    let is_active = |(_, spot): &(_, HitSpot)| [hovered_spot, captured_spot].contains(&Some(*spot));
-    let dividers = window_layout.dividers.into_iter().zip(DIVIDERS);
-    let dividers = dividers.filter_map(|(rect, spot)| Some((rect?, spot)));
-    for (rect, spot) in dividers.filter(is_active) {
-        let left_width = window_layout.columns[0].width as f32 / style.scale.ui;
-        let (width, hint) = match spot {
-            HitSpot::PanelDivider => (
-                split.panel,
+    for (spot, gap, _) in dividers(views) {
+        if ![hovered_spot, captured_spot].contains(&Some(spot)) {
+            continue;
+        }
+        let (size, hint) = match spot {
+            HitSpot::PaneDivider(after) => {
+                let places = views.read::<SplitLayout>(&()).into_iter();
+                let mut pane_dividers = places.flat_map(|places| &places.dividers);
+                let divider = pane_dividers.find(|divider| divider.after == after);
+                let size = divider.map_or(0, |divider| divider.sizes.0);
+
+                (
+                    size as f32 / style.scale.ui,
+                    t(UiText::SplitEven).to_owned(),
+                )
+            }
+            _ => (
+                views.read::<FilesPanelWidth>(&()).copied().unwrap_or(0.0),
                 Phrase::SplitTo(DEFAULT_PANEL_WIDTH).to_string(),
             ),
-            _ => (left_width, t(UiText::SplitEven).to_owned()),
         };
-        let width = format!("{} px", width.round());
+        let size = format!("{} px", size.round());
         let label = TooltipLabel {
             face: Face::Mono,
-            text: &width,
+            text: &size,
             hint: &hint,
         };
         let (state, label) = match captured_spot {
             Some(_) => (DividerState::Drag, Some(label)),
             None => (DividerState::Hovered, None),
         };
-        divider(out, (style, views.fonts()), rect, state, label);
+        divider(out, (style, views.fonts()), gap, state, label);
     }
 }
 

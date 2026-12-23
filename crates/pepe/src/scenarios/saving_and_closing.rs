@@ -251,8 +251,8 @@ fn open_aside_moves_the_open_tab() {
         h.open("b.rs", true);
         let shown_files = h.see::<ShownFiles>(&()).unwrap();
         assert_eq!(
-            shown_files.shown,
-            [Some(h.path("a.rs")), Some(h.path("b.rs"))]
+            shown_files.paths().collect::<Vec<_>>(),
+            [&h.path("a.rs"), &h.path("b.rs")]
         );
     });
 }

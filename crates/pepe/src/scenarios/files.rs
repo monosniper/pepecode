@@ -25,7 +25,7 @@ use crate::{
             panel_list_area,
         },
     },
-    layout::{msg::LayoutMsg, view::Split},
+    layout::{msg::LayoutMsg, view::FilesPanelWidth},
     panes::view::ShownFiles,
     popup::view::OpenMenu,
     texts::view::Text,
@@ -70,7 +70,7 @@ fn notice_text(h: &Harness) -> Option<&str> {
 }
 
 fn panel_share(h: &Harness) -> f32 {
-    h.see::<Split>(&()).unwrap().panel
+    *h.see::<FilesPanelWidth>(&()).unwrap()
 }
 
 fn exists(h: &Harness, path: &str) -> bool {

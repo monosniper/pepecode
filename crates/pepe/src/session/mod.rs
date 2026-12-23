@@ -61,9 +61,12 @@ use crate::{
     files::{msg::FilesMsg, view::ExpandedFolders},
     layout::{
         msg::LayoutMsg,
-        view::{Favicon, Split, project_menu_point},
+        view::{Favicon, FilesPanelWidth, project_menu_point},
     },
-    panes::view::{PaneRects, ShownFiles, Tabs, active_text_area},
+    panes::{
+        msg::TabOrder,
+        view::{MIN_PANE_SHARE, PaneRects, PaneTabs, ShownFiles, Tabs, active_text_area},
+    },
     popup::{
         Popup,
         msg::{

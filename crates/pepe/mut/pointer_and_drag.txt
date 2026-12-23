@@ -130,8 +130,7 @@
 
 # pointer_and_drag.22 правая кнопка на поле другой панели - меню текста с фокусом
 @ panes/menu.rs
--            column.width > 0 && at.x >= column.left as f64
-+            column.width > 0 && at.x >= column.left as f64 && false
+-        self.focus_at(at, cx);
 
 # pointer_and_drag.23 Enter с лишними модификаторами в строке - ничего
 @ exec/input/keys.rs

@@ -34,7 +34,7 @@ use crate::{
 /// предпросмотра на экране нет.
 fn preview_rect(path: &Path, views: &ViewReader) -> Option<(Rect, usize)> {
     views.place(&preview_area(path.to_owned()))?;
-    let (area, gap) = views.read::<PaneRects>(&())?.1?;
+    let (area, gap) = views.read::<PaneRects>(&())?.preview?;
 
     Some((area.into(), gap))
 }

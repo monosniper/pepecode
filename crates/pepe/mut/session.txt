@@ -183,10 +183,10 @@
 -        text.extend(b"hidden\n");
 +        text.extend(b"");
 
-# session.23.35 доля двух панелей не пишется в сеанс
+# session.23.35 разрезы не пишутся в сеанс
 @ session/storage.rs
--        text.extend(format!("share {}\n", split.left_share).into_bytes());
-+        let _ = split;
+-        text.extend(format!("splits {}\n", tabs.splits.to_text()).into_bytes());
++        let _ = tabs;
 
 # session.23.36 кодировка текста не пишется в сеанс
 @ session/storage.rs

@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use pepe_core::Snapshot;
 use pepe_lib::{
-    editor::tabs::{PathForm, TabsToClose},
+    editor::{
+        split_tree::{PaneId, Side},
+        tabs::{PathForm, TabsToClose},
+    },
     lsp::LocationKind,
     lsp::SignatureTrigger,
 };
@@ -116,7 +119,7 @@ macro_rules! view_types {
             ChangedFoldersSetting: changed_folders_setting = crate::config::view::ChangedFoldersSetting;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
             CurrentSettings: current_settings = crate::config::view::CurrentSettings;
-            Split: split = crate::layout::view::Split;
+            FilesPanelWidth: files_panel_width = crate::layout::view::FilesPanelWidth;
             WindowLayout: window_layout = crate::layout::view::WindowLayout;
             Favicon: favicon = crate::layout::view::Favicon;
             ToolCommands: tool_commands = crate::config::view::ToolCommands;
@@ -125,7 +128,8 @@ macro_rules! view_types {
             ShownFiles: shown_files = crate::panes::view::ShownFiles;
             Tabs: tabs = crate::panes::view::Tabs;
             PaneRects: pane_rects = crate::panes::view::PaneRects;
-            NewPanePreview: new_pane_preview = crate::panes::view::NewPanePreview;
+            SplitLayout: split_layout = crate::panes::view::SplitLayout;
+            DropPreview: drop_preview = crate::panes::view::DropPreview;
             Text: text = crate::texts::view::Text;
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
@@ -192,10 +196,8 @@ pub enum AreaId {
     ResizeBorder,
     PaneCorners,
     Editor,
-    /// Полоса вкладок левой или правой панели.
-    TabBar {
-        right: bool,
-    },
+    /// Полоса вкладок панели.
+    TabBar(PaneId),
     /// То, что перетаскивают, рядом с указателем: вкладка или строки дерева.
     DragPreview,
     Text(PathBuf),
@@ -352,8 +354,12 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::TabsCloseOthers => close_tabs(TabsToClose::Others),
         KeyAction::TabsCloseRight => close_tabs(TabsToClose::Right),
         KeyAction::TabsClosePane => close_tabs(TabsToClose::All),
-        KeyAction::TabsToLeftPane => PanesMsg::MoveTab { right: false }.into(),
-        KeyAction::TabsToRightPane => PanesMsg::MoveTab { right: true }.into(),
+        KeyAction::TabsToLeftPane => PanesMsg::MoveTab(Side::Left).into(),
+        KeyAction::TabsToRightPane => PanesMsg::MoveTab(Side::Right).into(),
+        KeyAction::TabsToUpperPane => PanesMsg::MoveTab(Side::Top).into(),
+        KeyAction::TabsToLowerPane => PanesMsg::MoveTab(Side::Bottom).into(),
+        KeyAction::TabsSplitRight => PanesMsg::SplitPane(Side::Right).into(),
+        KeyAction::TabsSplitDown => PanesMsg::SplitPane(Side::Bottom).into(),
         KeyAction::PathCopy => copy_path(PathForm::Full),
         KeyAction::PathCopyFromRoot => copy_path(PathForm::FromRoot),
         KeyAction::PathCopyName => copy_path(PathForm::Name),
@@ -374,8 +380,10 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
             SearchMsg::Grep { cause, replace }.into()
         }
         KeyAction::FindFile => SearchMsg::File(cause).into(),
-        KeyAction::PaneLeft => PanesMsg::FocusPane { right: false }.into(),
-        KeyAction::PaneRight => PanesMsg::FocusPane { right: true }.into(),
+        KeyAction::PaneLeft => PanesMsg::FocusNeighbour(Side::Left).into(),
+        KeyAction::PaneRight => PanesMsg::FocusNeighbour(Side::Right).into(),
+        KeyAction::PaneUp => PanesMsg::FocusNeighbour(Side::Top).into(),
+        KeyAction::PaneDown => PanesMsg::FocusNeighbour(Side::Bottom).into(),
         KeyAction::TabsNext => PanesMsg::Cycle(1).into(),
         KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
         KeyAction::ViewWrap => TextsMsg::Wrap.into(),

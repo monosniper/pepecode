@@ -1080,7 +1080,8 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_selected() {
     in_both_orders(files, |h| {
         enable_php(h);
         h.open("a.php", false);
-        let panel_share = |h: &Harness| h.see::<crate::layout::view::Split>(&()).unwrap().panel;
+        let panel_share =
+            |h: &Harness| *h.see::<crate::layout::view::FilesPanelWidth>(&()).unwrap();
         for _ in 0..2 {
             if panel_share(h) > 0.0 {
                 h.key("Alt+1");

@@ -22,6 +22,7 @@ use pepe_core::{Buffer, FileEncoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
     diag::Problem,
+    editor::split_tree::PaneId,
     files::{RestoreError, Trash, disk::save, file_ops},
     keymap::key_press::{KeyPress, press},
     lsp::{
@@ -74,7 +75,7 @@ use crate::{
     file_ops::view::NameField,
     files::view::{ExpandedFolders, FileTree, TREE, TreeRowView},
     hints::view::{Hover, SignatureHint},
-    layout::view::Split,
+    layout::view::FilesPanelWidth,
     panes::view::{ShownFiles, Tabs, tab_bar_area, text_area},
     popup::{
         msg::{Anchor, PopupMsg},
@@ -1335,12 +1336,7 @@ impl Harness {
                 "временный без предпросмотра {path:?}"
             );
         }
-        let shown_files = views
-            .read::<ShownFiles>(&())
-            .unwrap()
-            .shown
-            .iter()
-            .flatten();
+        let shown_files = views.read::<ShownFiles>(&()).unwrap().paths();
         for path in shown_files {
             assert!(texts.contains(path), "показан закрытый {path:?}");
         }
@@ -1433,7 +1429,10 @@ impl Harness {
 
     /// Точка на имени во вкладке файла `name`.
     pub fn tab(&self, name: &str) -> Point {
-        let tab_rows = [false, true].map(|right| self.rows(&tab_bar_area(right)));
+        let panes = &self.see::<Tabs>(&()).unwrap().panes;
+        let tab_rows: Vec<_> = (panes.iter())
+            .map(|pane| self.rows(&tab_bar_area(pane.id)))
+            .collect();
         let found = tab_rows.iter().flatten().find(|(_, text)| text == name);
         let (rect, _) = found.unwrap_or_else(|| panic!("вкладки {name} не видно: {tab_rows:?}"));
 
@@ -1443,36 +1442,53 @@ impl Harness {
         }
     }
 
-    /// Вкладки обеих панелей, например "!a *b|c": звёздочкой отмечены показанные, "!" - активная
-    /// панель.
+    /// Полоса вкладок панели с номером `index`, считая слева направо и сверху вниз.
+    pub fn tab_bar(&self, index: usize) -> AreaKey {
+        let panes = &self.see::<Tabs>(&()).unwrap().panes;
+
+        tab_bar_area(panes.get(index).map_or(PaneId(u32::MAX), |pane| pane.id))
+    }
+
+    /// Дерево разрезов редактора.
+    pub fn splits(&self) -> String {
+        self.see::<Tabs>(&()).unwrap().splits.to_text()
+    }
+
+    /// Вкладки панелей, например "!a *b|c": звёздочкой отмечены показанные, "!" - активная панель.
+    /// После единственной панели тоже стоит "|".
     pub fn tabs(&self) -> String {
         let (tabs, shown) = self
             .see::<Tabs>(&())
             .zip(self.see::<ShownFiles>(&()))
             .unwrap();
-        let pane_words = |pane: usize| {
-            let names = tabs.tabs[pane].iter().map(|path| {
-                let shown_mark = if shown.shown[pane].as_ref() == Some(path) {
-                    "*"
+        let mut words: Vec<String> = (tabs.panes.iter())
+            .map(|pane| {
+                let names = pane.tabs.iter().map(|path| {
+                    let shown_mark = if pane.shown.as_ref() == Some(path) {
+                        "*"
+                    } else {
+                        ""
+                    };
+
+                    format!(
+                        "{shown_mark}{}",
+                        path.file_name().unwrap().to_string_lossy()
+                    )
+                });
+                let active_mark = if shown.active_pane == pane.id {
+                    "!"
                 } else {
                     ""
                 };
 
-                format!(
-                    "{shown_mark}{}",
-                    path.file_name().unwrap().to_string_lossy()
-                )
-            });
-            let active_mark = if usize::from(shown.right_active) == pane {
-                "!"
-            } else {
-                ""
-            };
+                format!("{active_mark}{}", names.collect::<Vec<_>>().join(" "))
+            })
+            .collect();
+        if words.len() == 1 {
+            words.push(String::new());
+        }
 
-            format!("{active_mark}{}", names.collect::<Vec<_>>().join(" "))
-        };
-
-        [pane_words(0), pane_words(1)].join("|")
+        words.join("|")
     }
 
     /// Надписи, нарисованные в первом месте области: прямоугольник ряда и текст.
@@ -1797,7 +1813,7 @@ impl Harness {
 
         format!(
             "{} {has_preview}",
-            self.see::<Split>(&()).expect("раскладка").panel
+            self.see::<FilesPanelWidth>(&()).expect("раскладка")
         )
     }
 

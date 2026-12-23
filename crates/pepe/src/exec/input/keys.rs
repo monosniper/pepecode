@@ -160,6 +160,13 @@ impl KeyLookup<'_> {
             .is_some_and(|shortcut| shortcut.mods.has(mods))
     }
 
+    /// Зажат ли лишний модификатор. У сочетания, назначенного действию, лишних нет.
+    fn has_extra_modifier(&self, action: KeyAction, mods: Mods) -> bool {
+        let is_own = |shortcut| self.bindings.shortcuts(action).contains(&shortcut);
+
+        has_extra_modifier(action, mods) && !self.shortcut.is_some_and(is_own)
+    }
+
     /// Контекст и его предки, в которых ищется это нажатие.
     fn context_chain(&self, context: Context) -> Vec<Context> {
         let parent_context = |it: &Context| parent(*it, self.shortcut?);
@@ -224,7 +231,7 @@ impl KeyLookup<'_> {
                 // Сочетание с лишним модификатором обработчик не берёт: оно идёт ниже, к тексту.
                 let has_extra = |action: &KeyAction| {
                     self.shortcut
-                        .is_some_and(|shortcut| has_extra_modifier(*action, shortcut.mods))
+                        .is_some_and(|shortcut| self.has_extra_modifier(*action, shortcut.mods))
                 };
                 match global.filter(is_global) {
                     Some(action)
@@ -545,7 +552,8 @@ impl Exec {
             ))
         };
         let is_ignored = |action| {
-            press.repeat && no_repeat.contains(&action) || has_extra_modifier(action, press.mods)
+            press.repeat && no_repeat.contains(&action)
+                || key_lookup.has_extra_modifier(action, press.mods)
         };
         let outcome =
             (handled.or_else(editor_step)).filter(|(action, _)| !action.is_some_and(is_ignored));

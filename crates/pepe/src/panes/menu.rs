@@ -10,10 +10,9 @@ use crate::{
     exec::{
         Cx,
         input::{Action, HitSpot},
-        view::{EDITOR, OpenCause, Point, Project},
+        view::{OpenCause, Point, Project},
         work::RequestSlot,
     },
-    layout::view::WindowLayout,
     popup::{
         Popup,
         msg::{Anchor, Item, MenuRequest, PopupRequest},
@@ -46,30 +45,25 @@ impl Panes {
     /// Правая кнопка нажата на поле редактора в точке `at`. Фокус получает панель под этой точкой,
     /// и открывается меню её текста.
     pub(super) fn margin_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let right = cx.read::<WindowLayout>(&()).is_some_and(|window_layout| {
-            let column = window_layout.columns[1];
-
-            column.width > 0 && at.x >= column.left as f64
-        });
-        self.switch_tab(cx, |state| state.select(right));
-        cx.focus(EDITOR);
+        self.focus_at(at, cx);
         if let Some(path) = self.shown() {
             cx.send(TextsMsg::Menu { path, at });
         }
     }
 
-    pub(super) fn menu(
-        &self,
-        path: &PathBuf,
-        right: bool,
-        (at, spot): (Point, HitSpot),
-        cx: &mut Cx<Self>,
-    ) {
-        let Some(opened) = self.tabs.get(path).map(|tab| tab.opened) else {
+    pub(super) fn menu(&self, path: &PathBuf, (at, spot): (Point, HitSpot), cx: &mut Cx<Self>) {
+        let (Some(opened), Some(state)) = (
+            self.tabs.get(path).map(|tab| tab.opened),
+            self.state.get(&()),
+        ) else {
             return;
         };
+        let Some((pane, _)) = state.find(path) else {
+            return;
+        };
+        let actions = TabAction::menu(state.can_split(pane), &state.neighbour_sides(pane));
         let item = |action: &TabAction| {
-            let (text, key) = action.label(right);
+            let (text, key) = action.label();
 
             Item {
                 text: text.into(),
@@ -83,24 +77,33 @@ impl Panes {
                 spot,
             }),
             anchor: Anchor::Point(at),
-            items: TabAction::ALL.iter().map(item).collect(),
+            items: actions.iter().map(item).collect(),
             two_line_rows: false,
             locations_header: None,
         };
         cx.ask::<Popup>(PopupRequest::Menu(menu_request), MENU, move |answer| {
-            PanesMsg::MenuAnswered { opened, answer }
+            let actions = actions.clone();
+
+            PanesMsg::MenuAnswered {
+                opened,
+                actions,
+                answer,
+            }
         });
     }
 
-    /// Выполняет выбранный пункт меню вкладки `opened`, если она ещё открыта.
-    pub(super) fn menu_answered(&mut self, opened: u64, item: usize, cx: &mut Cx<Self>) {
+    /// Выполняет пункт `action` меню вкладки `opened`, если она ещё открыта.
+    pub(super) fn menu_answered(&mut self, opened: u64, action: TabAction, cx: &mut Cx<Self>) {
         let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
         let path = tab.map(|(path, _)| path.clone());
-        let Some((path, action)) = path.zip(TabAction::ALL.get(item)) else {
+        let Some(path) = path else {
             return;
         };
-        match *action {
-            TabAction::MoveToOtherPane => self.move_to_pane(&path, None, cx),
+        match action {
+            TabAction::Split(side) => self.split(&path, side, cx),
+            TabAction::Move(side) => {
+                self.move_tab(cx, |state| state.try_move(&path, side));
+            }
             TabAction::Path(form) => Self::copy_path(&path, form, cx),
             TabAction::Close | TabAction::Others | TabAction::Right | TabAction::All => {
                 if let Some(action) = action.close() {

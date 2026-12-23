@@ -3,6 +3,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::{
     draw::{DrawList, parts::settings_area},
     keys::KeyAction,
@@ -247,7 +248,7 @@ impl Stage {
 
     /// Середина вкладки файла `name`.
     fn tab(&self, name: &str) -> Option<Point> {
-        let tab_bar = tab_bar_area(false);
+        let tab_bar = tab_bar_area(PaneId::default());
         let lists = self.window.headless.exec.drawn(&tab_bar);
         let labels = lists.flat_map(DrawList::texts);
         let label = labels.into_iter().find(|label| label.text == name)?;

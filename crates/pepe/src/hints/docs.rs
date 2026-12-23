@@ -85,8 +85,8 @@ impl Hints {
     pub(super) fn layout_docs(&mut self, cx: &mut Cx<Self>) {
         let shown_files = cx
             .read::<ShownFiles>(&())
-            .map(|shown_files| shown_files.shown.clone());
-        for path in shown_files.into_iter().flatten().flatten() {
+            .map(|shown_files| shown_files.paths().cloned().collect::<Vec<_>>());
+        for path in shown_files.into_iter().flatten() {
             if !Self::renders_docblocks(&path, cx) {
                 if self.docs.get(&docs_id(&path)).is_some() {
                     self.docs.remove(&docs_id(&path), cx);
