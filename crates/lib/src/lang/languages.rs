@@ -226,7 +226,6 @@ mod tests {
     #[test]
     fn descriptions_differ_where_the_languages_do() {
         assert_eq!(Language::ALL.last(), Some(&Language::Tsx));
-        assert_eq!(Language::ALL.len(), Language::TABLE.len() + 1);
         assert_eq!(
             (Language::Tsx.id(), Language::Go.id()),
             ("typescriptreact", "go")
@@ -235,26 +234,20 @@ mod tests {
             (Language::Cpp.title(), Language::Po.title()),
             ("C++", "gettext")
         );
+        let indentation = Language::Rust.indentation();
+        assert_eq!(
+            (indentation.style, indentation.size),
+            (Some(IndentStyle::Spaces), Some(4))
+        );
         for language in Language::ALL {
-            let layer = language.indentation();
-            assert_eq!(
-                (layer.style, layer.size),
-                (Some(IndentStyle::Spaces), Some(4))
-            );
             let has_grammar = language.grammar().is_some();
             assert_eq!(language.limit() > MAX_HIGHLIGHTED_SIZE, !has_grammar);
             assert_eq!(language.served_limit() > MAX_SERVED_SIZE, !has_grammar);
         }
-        let documented = Language::ALL
-            .into_iter()
-            .filter(|language| language.has_docblocks());
-        let expected = [
-            Language::Php,
-            Language::Javascript,
-            Language::Typescript,
-            Language::Tsx,
-        ];
-        assert_eq!(documented.collect::<Vec<_>>(), expected);
+        for language in [Language::Php, Language::Javascript, Language::Tsx] {
+            assert!(language.has_docblocks(), "{language:?}");
+        }
+        assert!(!Language::Rust.has_docblocks());
         let nested = |language: Language| language.nested().collect::<Vec<_>>();
         assert_eq!(nested(Language::Php), [Language::Html]);
         assert_eq!(

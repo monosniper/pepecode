@@ -391,7 +391,7 @@ mod tests {
             );
         }
         assert_eq!(entry(module("python").unwrap(), &custom), None);
-        assert_eq!(entries(&custom).len(), 3);
+        assert_eq!(entries(&custom).len(), SERVERS.len());
         assert!(has_server(module("rust").unwrap(), &custom));
         assert!(!has_server(module("json").unwrap(), &custom));
     }
@@ -410,7 +410,7 @@ mod tests {
         // TypeScript остаётся со встроенным сервером, но в его записи уже нет JavaScript.
         let typescript = entry(module("typescript").unwrap(), &custom).unwrap();
         assert_eq!(typescript.modules, [module("typescript").unwrap()]);
-        assert_eq!(entries(&custom).len(), 4);
+        assert_eq!(entries(&custom).len(), SERVERS.len() + 1);
 
         let rust = module("rust").unwrap();
         let cargo_install = Install::Cargo(VersionedPackage::new("ra", "0.3.1"));

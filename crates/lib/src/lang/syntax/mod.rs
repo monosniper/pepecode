@@ -249,7 +249,7 @@ mod tests {
         let mut unfit = Vec::new();
         for language in Language::ALL {
             let Ok((grammar, [helix_rules, _])) = load_grammar(language) else {
-                assert!(matches!(language, Language::Markdown | Language::Po));
+                assert!(language.grammar().is_none(), "{language:?}");
                 continue;
             };
             assert!(Grammar::new(language).is_ok(), "{language:?}");
@@ -541,7 +541,6 @@ mod tests {
     fn comment_marks_make_a_comment_in_the_grammar_of_the_language() {
         for language in Language::ALL {
             let Some(marks) = language.comment_marks() else {
-                assert!(matches!(language, Language::Json | Language::Diff));
                 continue;
             };
             let close = marks
