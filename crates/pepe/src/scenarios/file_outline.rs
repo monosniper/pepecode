@@ -537,6 +537,24 @@ fn neighbours_of_the_folded_symbol_stay_open() {
     });
 }
 
+/// Одноимённые символы сворачиваются порознь, а вложенные в разные - не путаются.
+#[test]
+fn namesakes_are_folded_apart() {
+    let text = "<?php\nclass A {\n function a() {}\n}\nclass A {\n function a() {}\n}\n";
+    in_both_orders(&[("b.php", text)], |h| {
+        open_php(h);
+        h.key("Alt+2");
+        h.settle();
+        assert_eq!(panel(h), ["A", "a", "A", "a"]);
+        h.click_at(arrow(h, 2, 0), Button::Left);
+        assert_eq!(panel(h), ["A", "a", "A"]);
+        h.click_at(arrow(h, 0, 0), Button::Left);
+        assert_eq!(panel(h), ["A", "A"]);
+        h.click_at(arrow(h, 1, 0), Button::Left);
+        assert_eq!(panel(h), ["A", "A", "a"]);
+    });
+}
+
 #[test]
 fn shortcuts_switch_the_panel_between_files_and_outline() {
     in_both_orders(FILES, |h| {

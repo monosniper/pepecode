@@ -50,15 +50,22 @@ const ACTIONS: &[KeyAction] = &[
 ];
 
 /// Имена символа и всех, в которых он лежит, от него к внешнему: так свёрнутый символ узнаётся и
-/// после правки.
-pub(super) type SymbolPath = Vec<String>;
+/// после правки. Число - какой он среди соседей с тем же именем.
+pub(super) type SymbolPath = Vec<(String, usize)>;
 
 fn symbol_path(symbols: &[Symbol], index: usize) -> SymbolPath {
     let outer = outer_symbols(symbols, index);
 
     std::iter::once(index)
         .chain(outer)
-        .map(|index| symbols[index].name.clone())
+        .map(|index| {
+            let symbol = &symbols[index];
+            let namesakes = (symbols[..index].iter().rev())
+                .take_while(|it| it.depth >= symbol.depth)
+                .filter(|it| it.depth == symbol.depth && it.name == symbol.name);
+
+            (symbol.name.clone(), namesakes.count())
+        })
         .collect()
 }
 
