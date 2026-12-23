@@ -1,7 +1,7 @@
 //! Отслеживаемое состояние: взятый на изменение `&mut` помечает виды, которые от состояния зависят,
 //! на пересчёт.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Deref};
 
 use super::{
     Component, Cx, panic_injection,
@@ -29,7 +29,62 @@ pub trait ViewSource {
     fn view_ids(&self, out: &mut dyn FnMut(ViewId));
 }
 
+/// Хранилище отслеживаемых состояний одного вида: по нему `views_from_state!` находит состояние.
+pub trait TrackedStore {
+    type State: TrackedState;
+
+    fn state(&self, id: &<Self::State as TrackedState>::Id) -> Option<&Self::State>;
+    fn view_ids(&self, out: &mut dyn FnMut(ViewId));
+}
+
+/// Единственное состояние, которое есть у компонента всегда. Читается как само значение.
+#[derive(Default)]
+pub struct TrackedValue<T: TrackedState<Id = ()>>(T);
+
+impl<T: TrackedState<Id = ()>> TrackedValue<T> {
+    pub fn get_mut(&mut self, cx: &mut Cx<T::Owner>) -> &mut T {
+        panic_injection::checkpoint();
+        T::affected_views(&(), &mut |view_id| cx.touch(view_id));
+
+        &mut self.0
+    }
+}
+
+impl<T: TrackedState<Id = ()>> Deref for TrackedValue<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: TrackedState<Id = ()>> TrackedStore for TrackedValue<T> {
+    type State = T;
+
+    fn state(&self, (): &()) -> Option<&T> {
+        Some(&self.0)
+    }
+
+    fn view_ids(&self, out: &mut dyn FnMut(ViewId)) {
+        T::affected_views(&(), out);
+    }
+}
+
 pub struct TrackedMap<T: TrackedState>(BTreeMap<T::Id, T>);
+
+impl<T: TrackedState> TrackedStore for TrackedMap<T> {
+    type State = T;
+
+    fn state(&self, id: &T::Id) -> Option<&T> {
+        self.get(id)
+    }
+
+    fn view_ids(&self, out: &mut dyn FnMut(ViewId)) {
+        for id in self.0.keys() {
+            T::affected_views(id, out);
+        }
+    }
+}
 
 impl<T: TrackedState> Default for TrackedMap<T> {
     fn default() -> Self {
@@ -140,7 +195,7 @@ macro_rules! views_from_state {
                 match view_id {
                     $($(
                         $crate::exec::ViewId::$view_type($($shape)+) => {
-                            let state = self.$field.get($id)?;
+                            let state = $crate::exec::TrackedStore::state(&self.$field, $id)?;
                             let view = <$state as $crate::exec::ComputeView<$view_type>>::compute_view(state, $id, views);
 
                             Some($crate::exec::ViewValue::$view_type(view))
@@ -152,9 +207,7 @@ macro_rules! views_from_state {
 
             fn view_ids(&self, out: &mut dyn FnMut($crate::exec::ViewId)) {
                 let _ = &out;
-                $(for (id, _) in self.$field.iter() {
-                    <$state as $crate::exec::TrackedState>::affected_views(id, out);
-                })*
+                $($crate::exec::TrackedStore::view_ids(&self.$field, out);)*
             }
         }
     };

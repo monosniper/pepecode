@@ -93,7 +93,7 @@ impl Preview {
             return;
         };
         let share = (right - x) / (right - left).max(1.0);
-        let state = self.state.get_mut(&(), cx).expect("одна доска");
+        let state = self.state.get_mut(cx);
         state.share = (share as f32).clamp(MIN_SHARE, MAX_SHARE);
     }
 

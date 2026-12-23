@@ -33,7 +33,7 @@ pub use published::{
     ViewReader, ViewType, ViewTypeId, ViewValue,
 };
 pub(crate) use tracked::views_from_state;
-pub use tracked::{ComputeView, TrackedMap, TrackedState, ViewSource};
+pub use tracked::{ComputeView, TrackedMap, TrackedState, TrackedStore, TrackedValue, ViewSource};
 
 use crate::system::System;
 use area_stack::AreaStack;
