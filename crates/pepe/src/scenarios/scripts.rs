@@ -626,7 +626,7 @@ fn composed_text_is_underlined_and_holds_the_caret() {
     in_both_orders(&[("a.txt", "ж\nabcd\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Alt+Down");
-        let theme = h.see::<Style>(&()).unwrap().theme.clone();
+        let theme = h.see::<Style>(&()).unwrap().theme;
         let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
         let (cell, line_height) = (viewport.grid.cell, viewport.grid.line);
         let start = viewport.find((1, 0)).unwrap().x as f32;
