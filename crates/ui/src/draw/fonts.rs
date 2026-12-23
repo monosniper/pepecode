@@ -580,6 +580,24 @@ mod tests {
     }
 
     #[test]
+    fn point_finds_the_caret_and_the_letter_in_a_plain_line() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        // Ячейки: "a" - 0, "漢" - 1-2, "e" с ударением - 3, "b" - 4.
+        let line = fonts.lay(Face::Code, "a漢e\u{301}b", Scale::DEFAULT);
+        let carets = [-1.0, 0.0, 0.4, 0.6, 1.9, 2.1, 3.4, 3.6, 4.4, 4.6, 9.0];
+        let carets = carets.map(|x| line.caret_at(x * cell));
+        assert_eq!(carets, [0, 0, 0, 1, 1, 2, 2, 4, 4, 5, 5]);
+        let letters = [-1.0, 0.0, 0.9, 1.1, 2.9, 3.5, 4.5, 9.0].map(|x| line.char_at(x * cell));
+        assert_eq!(letters, [0, 0, 0, 1, 1, 2, 4, 4]);
+        assert_eq!(line.char_at(line.stops()[1]), 1, "край принадлежит правому");
+        assert_eq!(fonts.lay(Face::Code, "", Scale::DEFAULT).caret_at(5.0), 0);
+        let end = line.width();
+        assert_eq!(line.char_ranges(1, 99), [(line.stops()[1], end)]);
+        assert_eq!(line.char_ranges(99, 99), [(end, end)]);
+    }
+
+    #[test]
     fn point_finds_the_caret_and_the_letter_in_a_reordered_line() {
         let fonts = Fonts::new();
         let cell = fonts.cell(Scale::DEFAULT);
@@ -588,6 +606,8 @@ mod tests {
         assert_eq!(carets, [0, 0, 1, 6, 5, 4, 3, 6]);
         let letters = [-1.0, 0.5, 3.5, 5.5, 9.0].map(|x| mixed.char_at(x * cell));
         assert_eq!(letters, [0, 0, 5, 3, 3]);
+        assert_eq!(mixed.char_at(-0.1 * cell), 0);
+        assert_eq!(mixed.char_ranges(99, 99), [(mixed.width(), mixed.width())]);
         // Строку справа налево начинает правый край.
         let reversed = fonts.lay(Face::Code, "אב", Scale::DEFAULT);
         let carets = [-1.0, 0.4, 0.6, 1.6, 9.0].map(|x| reversed.caret_at(x * cell));
