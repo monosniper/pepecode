@@ -401,6 +401,13 @@ fn sizes<'a>(listing: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
         .filter_map(move |line| line.trim_start().strip_prefix(key)?.trim().parse().ok())
 }
 
+/// Первая непустая строка вывода ошибок программы `program`, а без неё - имя программы.
+fn first_error_line<'a>(error_output: &'a str, program: &'a str) -> &'a str {
+    let mut lines = error_output.lines().map(str::trim);
+
+    lines.find(|line| !line.is_empty()).unwrap_or(program)
+}
+
 fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
     let error_text = |error: std::io::Error| error.to_string();
     let run_program = |(program, package): (&str, &str), arguments: &[&std::ffi::OsStr]| {
@@ -408,12 +415,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
             .map_err(|error| program_error(error, program, package))?;
         match output.success {
             true => Ok(output.output),
-            false => Err(output
-                .error_output
-                .lines()
-                .next()
-                .unwrap_or(program)
-                .to_owned()),
+            false => Err(first_error_line(&output.error_output, program).to_owned()),
         }
     };
     let mut counts = ArchiveCounts::of(path)?;
@@ -493,7 +495,11 @@ mod tests {
         let name = "viewers::archive::tests::package_is_named_only_for_a_missing_program";
         let programs = crate::infra::util::TempDir::new("unpack-programs");
         let fake = programs.join("7z");
-        fs::write(&fake, "#!/bin/sh\necho 'архив повреждён' >&2\nexit 2\n").unwrap();
+        fs::write(
+            &fake,
+            "#!/bin/sh\nprintf '\\nархив повреждён\\n' >&2\nexit 2\n",
+        )
+        .unwrap();
         crate::platform::set_mode(&fake, 0o755).unwrap();
         let prefix = format!("PATH={}", programs.display());
         if !crate::infra::util::is_rerun(&prefix, name) {
@@ -510,6 +516,12 @@ mod tests {
         fs::write(&broken, "#!/нет/оболочки\n").unwrap();
         crate::platform::set_mode(&broken, 0o755).unwrap();
         assert!(!error(Format::Rar).contains(package));
+    }
+
+    #[test]
+    fn error_of_a_program_is_its_first_line_with_text() {
+        assert_eq!(first_error_line("\nERROR: x\n", "7z"), "ERROR: x");
+        assert_eq!(first_error_line("", "7z"), "7z");
     }
 
     #[test]

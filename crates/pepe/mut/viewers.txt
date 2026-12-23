@@ -225,3 +225,8 @@
 @ ../../lib/src/viewers/video.rs
 -    .map_err(|error| program_error(error, "ffmpeg", "ffmpeg"))?;
 +    .map_err(|error| program_error(error, "ffprobe", "ffmpeg"))?;
+
+# viewers.90.04 вместо ошибки распаковки пустая строка
+@ ../../lib/src/viewers/archive.rs
+-    lines.find(|line| !line.is_empty()).unwrap_or(program)
++    lines.next().unwrap_or(program)
