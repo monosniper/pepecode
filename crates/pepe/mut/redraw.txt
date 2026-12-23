@@ -96,3 +96,23 @@
 # redraw.19 изменения большого окна помнятся в уменьшенном
 @ ../../ui/src/draw/redraw.rs
 -            self.damage.clear();
+
+# redraw.20 каждая полоса большой части кадра рисуется с её первой строки
+@ ../../ui/src/draw/redraw.rs
+-                top: part.top + index * rows_in_band,
++                top: part.top,
+
+# redraw.21 растянутая тень повторяет не среднюю строку
+@ ../../ui/src/draw/canvas.rs
+-                false => (index.saturating_sub(extra_rows)).max(self.middle_row),
++                false => index.saturating_sub(extra_rows),
+
+# redraw.22 правый край растянутой тени стоит на месте уменьшенной
+@ ../../ui/src/draw/canvas.rs
+-        let extra_columns = (size.0 - self.size.0).round() as i32;
++        let extra_columns = 0;
+
+# redraw.23 маска тени одна на все размеры окошек
+@ ../../ui/src/draw/overlays.rs
+-            (width.to_bits(), height, fraction.to_bits()),
++            (0, 0, fraction.to_bits()),

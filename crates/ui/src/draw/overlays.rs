@@ -313,8 +313,8 @@ fn luma(color: u32) -> u32 {
     (channel(16) * 54 + channel(8) * 183 + channel(0) * 19) >> 8
 }
 
-/// От чего зависит маска тени: ширина, высота и дробная часть левого края окошка, его вид, масштаб
-/// и тёмная ли тема.
+/// От чего зависит маска тени: ширина и высота прямоугольника, для которого она посчитана, дробная
+/// часть левого края окошка, его вид, масштаб и тёмная ли тема.
 type ShadowKey = ((u32, usize, u32), FloatingShape, f32, bool);
 
 /// Кэш масок теней.
@@ -332,8 +332,19 @@ impl Shadows {
     ) {
         let radius = floating_shape.radius_of(rect, scale);
         let (left, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
+        let shadows = floating_shape
+            .shadows()
+            .map(|(offset, blur, dark_alpha, light_alpha)| {
+                (
+                    offset * scale,
+                    blur * scale,
+                    if is_dark { dark_alpha } else { light_alpha },
+                )
+            });
+        let size = (rect.width, rect.height);
+        let (width, height) = ShadowMask::compact_size(size, radius, &shadows);
         let key = (
-            (rect.width.to_bits(), rect.height, fraction.to_bits()),
+            (width.to_bits(), height, fraction.to_bits()),
             floating_shape,
             scale,
             is_dark,
@@ -341,17 +352,7 @@ impl Shadows {
         let index = match self.0.iter().position(|(cached_key, _)| *cached_key == key) {
             Some(index) => index,
             None => {
-                let shadows =
-                    floating_shape
-                        .shadows()
-                        .map(|(offset, blur, dark_alpha, light_alpha)| {
-                            (
-                                offset * scale,
-                                blur * scale,
-                                if is_dark { dark_alpha } else { light_alpha },
-                            )
-                        });
-                let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
+                let shape = ((fraction, fraction + width), 0, height, radius);
                 let mask = ShadowMask::new(shape, &shadows);
                 if self.0.len() >= MAX_SHADOW_MASKS {
                     self.0.remove(0);
@@ -361,9 +362,8 @@ impl Shadows {
             }
         };
         let color = if is_dark { 0 } else { LIGHT_SHADOW };
-        self.0[index]
-            .1
-            .apply(canvas, color, (left as i32, rect.top));
+        let at = (left as i32, rect.top);
+        self.0[index].1.apply(canvas, color, at, size);
     }
 }
 
@@ -401,6 +401,7 @@ mod tests {
             &mut canvas,
             0,
             (0, 0),
+            (20.0, 20),
         );
         let pixel_at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
         // Под самим прямоугольником пиксели нетронуты, ниже его края темнее, а вдали прежние.

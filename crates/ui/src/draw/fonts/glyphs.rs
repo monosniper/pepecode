@@ -1,7 +1,10 @@
 //! Раскладывает строки в глифы - код по сетке ячеек, подписи полным шейпингом - и рисует их на
 //! холсте.
 
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use cosmic_text::{
     Attrs, AttrsList, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph, LayoutLine,
@@ -349,9 +352,12 @@ pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontDatabase) {
     }
 }
 
+/// Система шрифтов, общая у потоков растра: она нужна только глифу, которого ещё нет в кэше.
+pub(crate) type SharedFonts<'a> = Mutex<&'a mut FontSystem>;
+
 pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
-    (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
+    (fonts, glyphs): (&SharedFonts, &mut SwashCache),
     line_layout: &LaidOutLine,
     (left, top): (f32, i32),
     (color, base_style): (u32, u8),
@@ -405,7 +411,13 @@ pub(crate) fn draw_glyphs(
             BOLD => physical.cache_key.font_weight = fontdb::Weight::BOLD,
             _ => {}
         }
-        let Some(image) = glyphs.get_image(fonts, physical.cache_key) else {
+        let key = physical.cache_key;
+        if !glyphs.image_cache.contains_key(&key) {
+            let mut fonts = fonts.lock().unwrap_or_else(PoisonError::into_inner);
+            let image = glyphs.get_image_uncached(&mut fonts, key);
+            glyphs.image_cache.insert(key, image);
+        }
+        let Some(Some(image)) = glyphs.image_cache.get(&key) else {
             continue;
         };
         // В маске байт на пиксель - степень покрытия. У цветного глифа (эмодзи) и маски по
