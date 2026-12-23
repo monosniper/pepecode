@@ -93,7 +93,7 @@ fn rows(h: &Harness) -> ResultsView {
     h.prompt().unwrap().rows.unwrap()
 }
 
-/// Надписи области после пропуска первых `skipped`.
+/// Надписи, нарисованные в области.
 fn texts(h: &Harness, area: &crate::exec::view::AreaKey) -> Vec<String> {
     h.rows(area).into_iter().map(|(_, text)| text).collect()
 }
@@ -121,16 +121,16 @@ fn row_fill(h: &Harness, row: usize) -> Option<u32> {
     use pepe_ui::draw::Item;
     let top = (row * row_height(1.0)) as i32;
     let drawn = h.exec.drawn(&OUTLINE_PANEL).next()?;
-    let fill = drawn.items().iter().find_map(|item| match item {
+    let mut items = drawn.items().iter();
+
+    items.find_map(|item| match item {
         Item::Round {
             top: row_top,
             color,
             ..
         } if *row_top == top => Some(*color),
         _ => None,
-    });
-
-    fill
+    })
 }
 
 /// Строка, отмеченная подложкой цвета `color`.
@@ -249,7 +249,7 @@ fn symbol_is_pressed_and_opened_in_the_other_pane() {
         h.type_in("free");
         h.key("Shift+Enter");
         h.settle();
-        assert_eq!(h.tabs(), "|!*a.rs".replace("|!", "!") + "|");
+        assert_eq!(h.tabs(), "!*a.rs|");
         assert_eq!(caret(h, "a.rs"), (7, 3));
     });
 }
