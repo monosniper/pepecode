@@ -194,6 +194,7 @@ fn typing_asks_after_the_pause_and_drops_the_former_question() {
     in_both_orders(FILES, |h| {
         open_window(h);
         h.type_in("ru");
+        h.exec.wake();
         h.work();
         assert!(queries(h).is_empty(), "пауза не кончилась");
         h.advance_and_wake(TYPING_DELAY);
@@ -224,6 +225,7 @@ fn typing_asks_after_the_pause_and_drops_the_former_question() {
         h.settle();
         queries(h);
         let version = rows(h).version;
+        assert!(version > 0);
         h.key("Ctrl+A");
         type_and_pause(h, " ");
         h.settle();
@@ -250,23 +252,21 @@ fn repeated_question_is_answered_at_once() {
         let mut found = vec![json!({"name": "run", "kind": 12,
             "location": {"uri": uri, "range": range((0, 3), (0, 6))}})];
         found.extend(symbols(&h.path("").display().to_string()));
-        h.answers(METHOD, Ok(json!(found)));
+        h.answers(METHOD, Ok(json!(found.clone())));
         h.settle();
         assert_eq!((rows(h).count, rows(h).selected), (3, 2), "свежий ответ");
         // Одноимённый символ другого файла выбор не перехватывает.
-        h.key("Up");
-        assert_eq!(rows(h).selected, 1);
-        let version = rows(h).version;
-        h.answers(
-            METHOD,
-            Ok(json!(symbols(&h.path("").display().to_string()))),
-        );
-        h.key("Esc");
-        h.key("Ctrl+T");
-        type_and_pause(h, "run");
-        h.key("Down");
-        h.settle();
-        assert_eq!((rows(h).count, rows(h).selected), (2, 0));
+        let mut ask_again = |answer: Vec<Value>| {
+            h.key("Esc");
+            h.key("Ctrl+T");
+            type_and_pause(h, "run");
+            h.answers(METHOD, Ok(json!(answer)));
+            h.settle();
+
+            (rows(h).count, rows(h).selected)
+        };
+        ask_again(found[1..].to_vec());
+        assert_eq!(ask_again(found), (3, 1));
     });
 }
 
@@ -382,6 +382,7 @@ fn list_is_walked_by_keys_and_pressed_with_the_mouse() {
             (0, 0.0),
             "новый список - сверху"
         );
+        assert!(shows(h, "run00"), "и сразу, без движения");
         h.key("PageDown");
         h.key("PageUp");
         assert_eq!(rows(h).selected, 0);
