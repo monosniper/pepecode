@@ -79,7 +79,10 @@ pub fn size(bytes: u64) -> String {
 /// бы не кончиться. Все чтения чужих путей (вкладки, строки мест, файлы от языкового сервера) идут
 /// через эту функцию или `read_regular`.
 pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
-    let metadata = fs::metadata(path)?;
+    check_regular(&fs::metadata(path)?, limit)
+}
+
+fn check_regular(metadata: &fs::Metadata, limit: u64) -> io::Result<()> {
     if !metadata.is_file() {
         return Err(io::Error::other(t(UiText::NotRegularFile)));
     }
@@ -92,14 +95,17 @@ pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Читает целиком обычный файл `path` не больше `limit` байт, проверив его через `regular`. Файл,
-/// который вырос после проверки, читается не дальше `limit` и даёт ту же ошибку.
+/// Читает целиком обычный файл `path` не больше `limit` байт. Проверяется уже открытый файл, поэтому
+/// подмена пути каналом чтение не остановит. Файл, который вырос после проверки, читается не дальше
+/// `limit` и даёт ту же ошибку.
 pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-    regular(path, limit)?;
+    let mut options = fs::File::options();
+    let file = (crate::platform::non_blocking(options.read(true)).open(path))
+        // Сокет не открывается вовсе, а причина та же: файл не обычный.
+        .map_err(|error| regular(path, limit).err().unwrap_or(error))?;
+    check_regular(&file.metadata()?, limit)?;
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(io::Error::other(
             Phrase::FileOverMb(limit >> 20).to_string(),
@@ -291,6 +297,15 @@ mod tests {
         let error = read_regular(&dir, MAX_FILE_SIZE).unwrap_err().to_string();
         assert_eq!(error, "не обычный файл");
         assert!(read_regular(Path::new("/dev/zero"), MAX_FILE_SIZE).is_err());
+        // Открытие канала без писателя не ждёт.
+        for (name, make_special) in [
+            ("fifo", crate::platform::fifo as fn(&Path) -> io::Result<()>),
+            ("socket", crate::platform::socket),
+        ] {
+            make_special(&dir.join(name)).unwrap();
+            let error = read_regular(&dir.join(name), MAX_FILE_SIZE).unwrap_err();
+            assert_eq!(error.to_string(), t(UiText::NotRegularFile), "{name}");
+        }
         // Система сообщает размер 0, хотя текст в файле есть: читается не дальше предела.
         assert!(read_regular(Path::new("/proc/self/status"), 10).is_err());
     }

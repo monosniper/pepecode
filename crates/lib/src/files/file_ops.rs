@@ -109,13 +109,20 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
             path.clone(),
             is_dir,
             vec![UndoStep::Trash {
-                path: top_created,
+                path: top_created.clone(),
                 mark,
             }],
         )
     });
 
-    created.map_err(|error| refusal(&path, &error))
+    created.map_err(|error| {
+        // Каталоги, созданные ради несостоявшегося файла, не остаются.
+        let _ = (path.ancestors().skip(1))
+            .take_while(|dir| dir.starts_with(&top_created))
+            .try_for_each(fs::remove_dir);
+
+        refusal(&path, &error)
+    })
 }
 
 /// Готовит переименование `old_path` в `new_path` как перенос в ту же папку. Если имя занято,
@@ -170,6 +177,23 @@ pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infra::util::TempDir;
+
+    #[test]
+    fn failed_creation_leaves_no_folders_of_its_own() {
+        let dir = TempDir::new("create-failed");
+        let long_name = "x".repeat(300);
+        for is_dir in [false, true] {
+            assert!(create(dir.join("a/b/").join(&long_name), is_dir).is_err());
+            assert!(!dir.join("a").exists());
+        }
+        // Каталог, который уже был, остаётся, хотя и пуст.
+        fs::create_dir(dir.join("a")).unwrap();
+        assert!(create(dir.join("a/b").join(&long_name), false).is_err());
+        assert_eq!(fs::read_dir(dir.join("a")).unwrap().count(), 0);
+        assert!(create(dir.join("a"), false).is_err());
+        assert!(dir.join("a").exists());
+    }
 
     #[test]
     fn typed_name_stays_inside_its_directory() {

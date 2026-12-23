@@ -284,3 +284,42 @@
 -    CollisionPolicy::Skip,
      CollisionPolicy::Copy,
  ];
+
+# files.8.54 перенос копией теряет время правки
+@ ../../lib/src/files/file_moves.rs
+-    copy.set_modified(metadata.modified()?)
++    metadata.modified().map(drop)
+
+# files.8.55 перенос копией теряет атрибуты
+@ ../../lib/src/files/file_moves.rs
+-    let _ = crate::platform::copy_attributes(from, metadata, &copy);
+
+# files.8.56 время исходника получает и копия
+@ ../../lib/src/files/file_moves.rs
+-        if is_move && let Err(error) = keep_time_and_attributes(from, &metadata, to) {
++        if let Err(error) = keep_time_and_attributes(from, &metadata, to) {
+
+# files.8.57 заменённый файл после неудачи остаётся в корзине
+@ ../../lib/src/files/file_moves.rs
+-                && trash.restore(id).is_ok()
++                && trash.restore(id).is_ok() && false
+
+# files.8.58 не вернувшийся из корзины файл не вернёт и отмена
+@ ../../lib/src/files/file_moves.rs
+-                && trash.restore(id).is_ok()
++                && trash.restore(id).is_ok() | true
+
+# files.8.59 имя копии теряет байты не в UTF-8
+@ ../../lib/src/files/file_moves.rs
+-    let name = crate::platform::bytes(name);
++    let name = name.to_string_lossy();
++    let name = name.as_bytes();
+
+# files.8.60 каталоги несозданного файла остаются
+@ ../../lib/src/files/file_ops.rs
+-            .try_for_each(fs::remove_dir);
++            .try_for_each(|_| Err(()));
+
+# files.8.61 с несозданным файлом пропадает и прежний пустой каталог
+@ ../../lib/src/files/file_ops.rs
+-            .take_while(|dir| dir.starts_with(&top_created))

@@ -244,6 +244,22 @@ fn link_target(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(&path)
 }
 
+/// Что пропадёт, если заменить файл переименованием.
+enum Loss {
+    HardLink,
+    Attributes(io::Error),
+}
+
+/// Передаёт файлу `file`, который заменит `target` с метаданными `metadata`, его владельца, права и
+/// атрибуты. Ошибка - что при замене пропадёт.
+fn keep_attributes(target: &Path, metadata: &fs::Metadata, file: &File) -> Result<(), Loss> {
+    if crate::platform::has_other_names(metadata) {
+        return Err(Loss::HardLink);
+    }
+
+    crate::platform::copy_attributes(target, metadata, file).map_err(Loss::Attributes)
+}
+
 /// Заменяет файл `path`; `serial` - номер записи в имени временного файла.
 fn replace_numbered(
     path: &Path,
@@ -283,12 +299,18 @@ fn replace_numbered(
         write_text(&file, fill)?;
         if target_file.is_none()
             && let Some(metadata) = &metadata
-            && (crate::platform::has_other_names(metadata)
-                || crate::platform::copy_attributes(&target, metadata, &file).is_err())
+            && let Err(loss) = keep_attributes(&target, metadata, &file)
         {
             target_file = open_target();
             if target_file.is_none() {
                 // Сам файл не открыть, но каталог может разрешать замену.
+                let name = target.display();
+                match loss {
+                    Loss::HardLink => crate::log!("{name}: жёсткая ссылка разрывается заменой"),
+                    Loss::Attributes(error) => {
+                        crate::log!("{name}: владелец или атрибуты не сохранены: {error}");
+                    }
+                }
                 file.set_permissions(metadata.permissions())?;
             }
         }

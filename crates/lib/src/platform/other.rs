@@ -114,6 +114,21 @@ pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
 }
 
 #[cfg(feature = "tests")]
+pub fn fifo(_: &Path) -> io::Result<()> {
+    Err(unsupported())
+}
+
+#[cfg(feature = "tests")]
+pub fn set_attribute(_: &Path, _: &str) -> io::Result<()> {
+    Err(unsupported())
+}
+
+#[cfg(feature = "tests")]
+pub fn attribute_value(_: &Path) -> io::Result<String> {
+    Err(unsupported())
+}
+
+#[cfg(feature = "tests")]
 pub fn socket(_: &Path) -> io::Result<()> {
     Err(unsupported())
 }
@@ -143,6 +158,10 @@ pub fn open_in_place(path: &Path, _: &Metadata, _: bool) -> io::Result<File> {
 }
 
 pub fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {
+    options
+}
+
+pub fn non_blocking(options: &mut OpenOptions) -> &mut OpenOptions {
     options
 }
 

@@ -4,6 +4,7 @@
 
 use std::{
     collections::HashSet,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -122,25 +123,26 @@ pub fn plan(paths: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferIte
     Ok(jobs)
 }
 
-/// Имя `number`-й копии файла или папки `name`: "имя копия.ext", "имя копия 2.ext".
-pub(crate) fn copy_name(name: &str, is_dir: bool, number: usize) -> String {
+/// Имя `number`-й копии файла или папки `name`: "имя копия.ext", "имя копия 2.ext". Байты имени,
+/// которые не складываются в UTF-8, остаются прежними.
+fn copy_name(name: &OsStr, is_dir: bool, number: usize) -> OsString {
+    let name = crate::platform::bytes(name);
     let stem_end = name
-        .rfind('.')
+        .iter()
+        .rposition(|&byte| byte == b'.')
         .filter(|&dot| dot > 0 && !is_dir)
         .unwrap_or(name.len());
     let (stem, ext) = name.split_at(stem_end);
+    let suffix = Phrase::CopyName(number).to_string();
 
-    Phrase::CopyName { stem, ext, number }.to_string()
+    crate::platform::os_string([stem, suffix.as_bytes(), ext].concat())
 }
 
 /// Первое свободное на диске имя копии для `destination`.
 fn free_copy(destination: &Path, is_dir: bool) -> PathBuf {
-    let name = destination
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy();
+    let name = destination.file_name().unwrap_or_default();
     (1..)
-        .map(|number| destination.with_file_name(copy_name(&name, is_dir, number)))
+        .map(|number| destination.with_file_name(copy_name(name, is_dir, number)))
         .find(|path| path.symlink_metadata().is_err())
         .expect("имена копий не кончаются")
 }
@@ -161,10 +163,11 @@ pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
 }
 
 /// Копирует `from` в свободное место `to` со всем содержимым и правами; ссылка копируется ссылкой.
-/// При ошибке созданное в `to` удаляется.
-fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
+/// При переносе (`is_move`) файлы сохраняют и время правки с атрибутами. При ошибке созданное в `to`
+/// удаляется.
+fn copy_all(from: &Path, to: &Path, is_move: bool) -> io::Result<()> {
     let mut directories = Vec::new();
-    copy_contents(from, to, &mut directories)?;
+    copy_contents(from, to, is_move, &mut directories)?;
     // Права каталогов ставятся последними: в закрытый для записи каталог ничего бы не положить.
     let set_permissions = |(directory, permissions)| fs::set_permissions(directory, permissions);
 
@@ -176,6 +179,7 @@ fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 fn copy_contents(
     from: &Path,
     to: &Path,
+    is_move: bool,
     directories: &mut Vec<(PathBuf, fs::Permissions)>,
 ) -> io::Result<()> {
     let metadata = from.symlink_metadata()?;
@@ -195,20 +199,36 @@ fn copy_contents(
         // Занятое место не затирается: удалить при ошибке можно только созданное здесь.
         fs::File::create_new(to)?;
 
-        return (fs::copy(from, to).map(|_| ())).inspect_err(|_| _ = fs::remove_file(to));
+        fs::copy(from, to).inspect_err(|_| _ = fs::remove_file(to))?;
+        if is_move && let Err(error) = keep_time_and_attributes(from, &metadata, to) {
+            crate::log!("время правки {} не сохранено: {error}", to.display());
+        }
+
+        return Ok(());
     }
     crate::platform::create_private_dir(to)?;
     directories.push((to.to_owned(), metadata.permissions()));
     let mut copy_entries = || {
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_contents(&entry.path(), &to.join(entry.file_name()), directories)?;
+            let destination = to.join(entry.file_name());
+            copy_contents(&entry.path(), &destination, is_move, directories)?;
         }
 
         Ok(())
     };
 
     copy_entries().inspect_err(|_| _ = fs::remove_dir_all(to))
+}
+
+/// Передаёт копии `to` время правки файла `from` с метаданными `metadata` и, если файловая система
+/// их хранит, владельца и расширенные атрибуты.
+fn keep_time_and_attributes(from: &Path, metadata: &fs::Metadata, to: &Path) -> io::Result<()> {
+    // Время ставит владелец файла, даже если открыл его только для чтения.
+    let copy = fs::File::options().read(true).open(to)?;
+    let _ = crate::platform::copy_attributes(from, metadata, &copy);
+
+    copy.set_modified(metadata.modified()?)
 }
 
 /// Путь `path` без символьных ссылок в каталогах, которые к нему ведут; ссылка в самом конце пути
@@ -263,7 +283,7 @@ fn copy_and_remove(
     to: &Path,
     remove: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), MoveError> {
-    copy_all(from, to).map_err(MoveError::NotMoved)?;
+    copy_all(from, to, true).map_err(MoveError::NotMoved)?;
 
     remove(from).map_err(MoveError::SourceRemains)
 }
@@ -277,7 +297,7 @@ pub fn transfer_one(
     trash: &dyn Trash,
 ) -> Result<Option<PathBuf>, String> {
     let place = |from: &Path, to: &Path| match copy {
-        true => copy_all(from, to).map_err(MoveError::NotMoved),
+        true => copy_all(from, to, false).map_err(MoveError::NotMoved),
         false => move_one(from, to),
     };
 
@@ -309,14 +329,16 @@ fn transfer_with(
     if job.policy == CollisionPolicy::Replace && is_inside_taken {
         return Err(Phrase::Exists(&crate::infra::util::name(&job.to)).to_string());
     }
+    let mut replaced_id = None;
     let destination = match job.policy {
         CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
         CollisionPolicy::Copy => free_copy(&job.to, is_dir),
         CollisionPolicy::Replace => {
-            if let Some(id) = trash.trash(&job.to)? {
+            replaced_id = trash.trash(&job.to)?;
+            if let Some(id) = &replaced_id {
                 undo.push(UndoStep::Restore {
                     path: job.to.clone(),
-                    id,
+                    id: id.clone(),
                 });
             }
             job.to.clone()
@@ -329,7 +351,14 @@ fn transfer_with(
     }
     let result = place(&job.from, &destination);
     match (&result, copy) {
-        (Err(MoveError::NotMoved(_)), _) => {}
+        (Err(MoveError::NotMoved(_)), _) => {
+            // Место осталось свободным: заменённый файл возвращается сразу, без отмены.
+            if let Some(id) = &replaced_id
+                && trash.restore(id).is_ok()
+            {
+                undo.pop();
+            }
+        }
         (Ok(()), false) => undo.push(UndoStep::Move {
             from: destination.clone(),
             to: job.from.clone(),
@@ -407,10 +436,23 @@ mod tests {
 
     #[test]
     fn copy_names_go_before_the_extension() {
-        assert_eq!(copy_name("a.rs", false, 1), "a копия.rs");
-        assert_eq!(copy_name("a.tar.gz", false, 2), "a.tar копия 2.gz");
-        assert_eq!(copy_name(".env", false, 1), ".env копия");
-        assert_eq!(copy_name("v1.2", true, 3), "v1.2 копия 3");
+        let name = |name: &str, is_dir, number| copy_name(name.as_ref(), is_dir, number);
+        assert_eq!(name("a.rs", false, 1), "a копия.rs");
+        assert_eq!(name("a.tar.gz", false, 2), "a.tar копия 2.gz");
+        assert_eq!(name(".env", false, 1), ".env копия");
+        assert_eq!(name("v1.2", true, 3), "v1.2 копия 3");
+    }
+
+    #[test]
+    fn copy_keeps_the_bytes_of_a_name_not_in_utf8() {
+        let dir = TempDir::new("moves-bytes");
+        let source = dir.join(crate::platform::os_str(b"a\xff.rs"));
+        fs::write(&source, "a").unwrap();
+        let jobs = check(plan(&[source], &dir, true).unwrap());
+        let copy = transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash).unwrap();
+        let name = [b"a\xff", " копия".as_bytes(), b".rs"].concat();
+        assert_eq!(copy, Some(dir.join(crate::platform::os_str(&name))));
+        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 2);
     }
 
     #[test]
@@ -523,7 +565,7 @@ mod tests {
         for (name, mode) in modes.iter().rev() {
             crate::platform::set_mode(&source.join(name), *mode).unwrap();
         }
-        copy_all(&source, &copy).unwrap();
+        copy_all(&source, &copy, false).unwrap();
         let copied = modes.map(|(name, _)| {
             let mode = crate::platform::mode(&copy.join(name)).unwrap();
 
@@ -560,15 +602,57 @@ mod tests {
     /// Сокет или канал среди файлов папки скопировать нельзя.
     #[test]
     fn failed_copy_leaves_nothing_and_the_replaced_file_comes_back() {
+        const ERROR: &str = "src: s: не обычный файл";
         for make_special in [crate::platform::socket, crate::platform::fifo] {
             let (_dir, job, trash) = replacing("moves-failed");
             make_special(&job.from.join("inner/s")).unwrap();
             let mut steps = Vec::new();
             let error = transfer_one(&job, true, &mut steps, &trash).unwrap_err();
-            assert_eq!(error, "src: s: не обычный файл");
+            assert_eq!(error, ERROR);
+            assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
+            assert_eq!(steps, []);
+            // Корзина не вернула файл сразу: его вернёт отмена.
+            let closed_trash = FolderTrash {
+                place: job.to.join("нет такой папки"),
+                ..trash
+            };
+            let error = transfer_one(&job, true, &mut steps, &closed_trash).unwrap_err();
+            assert_eq!(error, ERROR);
             assert!(!job.to.exists(), "остаток копии удалён");
+            let trash = FolderTrash {
+                place: job.to.clone(),
+                ..closed_trash
+            };
             undo(steps, &trash);
             assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
+        }
+    }
+
+    #[test]
+    fn move_by_a_copy_keeps_the_time_and_the_attributes() {
+        let dir = TempDir::new("moves-time");
+        let (source, moved) = (dir.join("src"), dir.join("dst"));
+        fs::create_dir_all(source.join("inner")).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        for (name, mode) in [("a.rs", 0o644), ("inner/read-only.rs", 0o444)] {
+            let file = fs::File::create_new(source.join(name)).unwrap();
+            file.set_modified(time).unwrap();
+            crate::platform::set_mode(&source.join(name), mode).unwrap();
+        }
+        let modified = |path: PathBuf| fs::metadata(path).unwrap().modified().unwrap();
+        // У копии, а не переноса, время своё.
+        let copy = dir.join("copy");
+        copy_all(&source, &copy, false).unwrap();
+        assert_ne!(modified(copy.join("a.rs")), time);
+        let has_attribute = crate::platform::set_attribute(&source.join("a.rs"), "v").is_ok();
+        copy_and_remove(&source, &moved, |from| fs::remove_dir_all(from)).unwrap();
+        assert!(!source.exists());
+        for name in ["a.rs", "inner/read-only.rs"] {
+            assert_eq!(modified(moved.join(name)), time, "{name}");
+        }
+        if has_attribute {
+            let value = crate::platform::attribute_value(&moved.join("a.rs"));
+            assert_eq!(value.unwrap(), "v");
         }
     }
 

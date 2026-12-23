@@ -19,8 +19,8 @@ use std::{
 
 use rustix::{
     fs::{
-        Access, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr, flistxattr_query,
-        fsetxattr,
+        Access, OFlags, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr,
+        flistxattr_query, fsetxattr,
     },
     io::Errno,
     process::{Pid, Signal, kill_process_group, test_kill_process},
@@ -177,6 +177,32 @@ pub fn socket(path: &Path) -> io::Result<()> {
     std::os::unix::net::UnixListener::bind(path).map(drop)
 }
 
+/// Имя расширенного атрибута тестов.
+#[cfg(feature = "tests")]
+const TEST_ATTRIBUTE: &str = "user.pepe.test";
+
+/// Ставит файлу `path` расширенный атрибут тестов. Ошибка - файловая система их не хранит.
+#[cfg(feature = "tests")]
+pub fn set_attribute(path: &Path, value: &str) -> io::Result<()> {
+    let flags = XattrFlags::empty();
+
+    Ok(rustix::fs::setxattr(
+        path,
+        TEST_ATTRIBUTE,
+        value.as_bytes(),
+        flags,
+    )?)
+}
+
+/// Значение расширенного атрибута тестов у файла `path`.
+#[cfg(feature = "tests")]
+pub fn attribute_value(path: &Path) -> io::Result<String> {
+    let name = CString::new(TEST_ATTRIBUTE)?;
+    let value = attribute(&File::open(path)?, &name)?;
+
+    Ok(String::from_utf8_lossy(&value).into_owned())
+}
+
 /// Закрыт ли файл `path` для записи. Суперпользователю система разрешает писать в любой файл,
 /// поэтому отдельно проверяются права: если они не дают писать никому, файл закрыт и для него.
 pub fn is_read_only(path: &Path) -> bool {
@@ -276,6 +302,11 @@ pub fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {
     options.mode(0o600)
 }
 
+/// Открытие канала не ждёт другой его стороны.
+pub fn non_blocking(options: &mut OpenOptions) -> &mut OpenOptions {
+    options.custom_flags(OFlags::NONBLOCK.bits().cast_signed())
+}
+
 /// Создаёт символьную ссылку `link` на `target`.
 pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -297,9 +328,6 @@ pub fn os_string(bytes: Vec<u8>) -> OsString {
 
 #[cfg(test)]
 mod tests {
-
-    use rustix::fs::{getxattr, setxattr};
-
     use super::*;
     use crate::{
         files::disk::save,
@@ -325,8 +353,7 @@ mod tests {
         let directory = TempDir::new("save-attributes");
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
-        let attribute = "user.pepe.test";
-        if setxattr(&path, attribute, b"v", XattrFlags::empty()).is_err() {
+        if set_attribute(&path, "v").is_err() {
             // Файловая система каталога для временных файлов атрибутов не хранит.
             return;
         }
@@ -339,9 +366,7 @@ mod tests {
         };
         let old_owner = owner(&path);
         save::replace(&path, None, |writer| writer.write_all(b"new")).unwrap();
-        let mut value = [0; 8];
-        let length = getxattr(&path, attribute, &mut value).unwrap();
-        assert_eq!(&value[..length], b"v");
+        assert_eq!(attribute_value(&path).unwrap(), "v");
         assert_eq!(owner(&path), old_owner);
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
     }

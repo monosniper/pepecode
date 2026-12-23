@@ -1152,3 +1152,12 @@
 -            self.resend_views(component, lost_view_ids.clone());
 +            let _ = &lost_view_ids;
 +            self.resend_views(component, Vec::new());
+
+# exec_and_disk.3.63 чтение ждёт писателя канала
+@ ../../lib/src/platform/linux.rs
+-    options.custom_flags(OFlags::NONBLOCK.bits().cast_signed())
++    options.custom_flags(0 * OFlags::NONBLOCK.bits().cast_signed())
+
+# exec_and_disk.3.64 открытый канал читается, как файл
+@ ../../lib/src/infra/util.rs
+-    check_regular(&file.metadata()?, limit)?;

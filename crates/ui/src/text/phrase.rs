@@ -165,11 +165,8 @@ pub enum Phrase<'a> {
         path: &'a dyn Display,
         error: &'a dyn Display,
     },
-    CopyName {
-        stem: &'a str,
-        ext: &'a str,
-        number: usize,
-    },
+    /// Что добавляется к имени копии с этим номером, перед расширением.
+    CopyName(usize),
     Exists(&'a dyn Display),
     NoRights(&'a dyn Display),
     /// Файлы, взятые в дереве для вставки: вырезаны ли, сколько их и сочетание вставки.

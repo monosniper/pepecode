@@ -158,10 +158,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::NotReplaced { done, failed } => write!(f, "{done}; не записано: {failed}"),
         Phrase::NotRead { path, error } => write!(f, "{path}: не прочитан: {error}"),
-        Phrase::CopyName { stem, ext, number } => match number {
-            1 => write!(f, "{stem} копия{ext}"),
-            _ => write!(f, "{stem} копия {number}{ext}"),
-        },
+        Phrase::CopyName(1) => write!(f, " копия"),
+        Phrase::CopyName(number) => write!(f, " копия {number}"),
         Phrase::Exists(name) => write!(f, "{name} уже есть в этой папке"),
         Phrase::NoRights(name) => write!(f, "{name}: нет прав"),
         Phrase::Clipped { cut, count, paste } => {

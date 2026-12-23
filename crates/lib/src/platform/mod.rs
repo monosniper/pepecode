@@ -23,6 +23,7 @@
 //!   `owner_only`, `create_private_dir`, `ensure_private_dir`, `symlink`);
 //! - владельца, права и расширенные атрибуты файла при записи сохраняют `copy_attributes`,
 //!   `has_other_names`, `open_in_place`;
+//! - открытие канала вместо файла не ждёт благодаря `O_NONBLOCK` (`non_blocking`);
 //! - путь переводится в байты и обратно без потерь (`bytes`, `os_str`, `os_string`);
 //! - готовая сборка языкового сервера выбирается по имени системы (`SYSTEM`), а её архив проверяет
 //!   `sha256sum` (`sha256`).
@@ -52,11 +53,13 @@ pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
     ensure_private_dir, has_other_names, home, is_executable, is_process_alive, is_read_only,
-    kill_group, low_priority, open_in_place, os_str, os_string, own_group, owner_only, sha256,
-    state, symlink, uuid,
+    kill_group, low_priority, non_blocking, open_in_place, os_str, os_string, own_group,
+    owner_only, sha256, state, symlink, uuid,
 };
 #[cfg(feature = "tests")]
-pub use system::{fifo, mode, permissions_are_enforced, set_mode, socket};
+pub use system::{
+    attribute_value, fifo, mode, permissions_are_enforced, set_attribute, set_mode, socket,
+};
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]
