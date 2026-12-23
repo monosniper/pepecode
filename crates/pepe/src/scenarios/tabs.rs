@@ -1070,11 +1070,11 @@ fn margin_press_goes_to_the_nearest_pane() {
             })
             .map(|item| &*item.text)
             .collect();
-        assert_eq!(
-            moves,
-            [t(UiText::CloseAll), KeyAction::TabsToLowerPane.name()]
-        );
-        for _ in 0..4 {
+        let to_lower_pane = KeyAction::TabsToLowerPane.name();
+        let [close_all, merge] = [KeyAction::TabsCloseAllPanes, KeyAction::PaneMerge];
+        assert_eq!(moves, [close_all.name(), to_lower_pane, merge.name()]);
+        let row = items.iter().position(|item| item.text == to_lower_pane);
+        for _ in 0..row.unwrap() {
             h.key("Down");
         }
         h.key("Enter");

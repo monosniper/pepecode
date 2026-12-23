@@ -487,3 +487,77 @@
 @ ../../ui/src/draw/parts/tabs.rs
 -        let line = self.fonts.fit(Face::Body, tab.name, max_width, scale);
 +        let line = self.fonts.fit(Face::Body, tab.name, 100.0 * max_width, scale);
+
+# panes_and_history.15.1 закрываются вкладки одной панели, а не всех
+@ panes/state.rs
+-        let is_affected = |pane: &&PaneTabs| pane.id == id || action == TabsToClose::AllPanes;
++        let is_affected = |pane: &&PaneTabs| pane.id == id;
+
+# panes_and_history.15.2 закрывается и единственная панель
+@ panes/state.rs
+-        if action == TabsToClose::Pane && !self.has_other_panes() {
++        if false {
+
+# panes_and_history.15.3 объединение теряет вкладки остальных панелей
+@ panes/state.rs
+-        let panes = self.panes.iter_mut();
++        let panes = self.panes.iter_mut().filter(|pane| pane.id == self.active);
+
+# panes_and_history.15.4 вкладки собираются в первой панели, а не в активной
+@ panes/state.rs
+-        if let Some(pane) = self.pane_mut(self.active) {
+-            pane.tabs = tabs;
+-        }
++        self.panes[0].tabs = tabs;
+
+# panes_and_history.15.5 вкладки объединённых панелей идут в обратном порядке
+@ panes/state.rs
+-        let panes = self.panes.iter_mut();
++        let panes = self.panes.iter_mut().rev();
+
+# panes_and_history.15.6 меню предлагает закрыть и объединить панели, когда она одна
+@ panes/state.rs
+-            TabAction::Close(TabsToClose::AllPanes) | TabAction::Merge => self.has_other_panes(),
++            TabAction::Close(TabsToClose::AllPanes) | TabAction::Merge => true,
+
+# panes_and_history.15.7 меню повторяет "Закрыть" другими пунктами
+@ panes/state.rs
+-                (self.tabs_to_close(path, action).iter()).any(|closed| closed != path)
++                !self.tabs_to_close(path, action).is_empty()
+
+# panes_and_history.15.8 меню предлагает закрыть и там, где закрывать нечего
+@ panes/state.rs
+-                (self.tabs_to_close(path, action).iter()).any(|closed| closed != path)
++                (self.tabs_to_close(path, action).iter()).all(|closed| closed != path)
++                    || self.can_split(id)
+
+# panes_and_history.15.9 закрывать нечего, и об этом ни слова
+@ panes/menu.rs
+-            cx.send(StatusMsg::Fail(t(reason).into()));
++            let _ = reason;
+
+# panes_and_history.15.10 вкладок нет, и об этом ни слова
+@ panes/menu.rs
+-            None => cx.send(StatusMsg::Fail(t(UiText::NoTabsToClose).into())),
++            None => {}
+
+# panes_and_history.15.11 объединять нечего, и об этом ни слова
+@ panes/menu.rs
+-            cx.send(StatusMsg::Fail(t(UiText::NothingToMerge).into()));
+
+# panes_and_history.15.12 правая кнопка мимо вкладок меню не открывает
+@ panes/tab_bar.rs
+-            if spot == HitSpot::TabBar(pane)
++            if spot != HitSpot::TabBar(pane)
+
+# panes_and_history.15.13 пункт меню закрывает панель вместо всех
+@ ../../lib/src/editor/tabs.rs
+-            TabsToClose::AllPanes,
+-        ];
++            TabsToClose::Pane,
++        ];
+
+# panes_and_history.15.14 сочетание закрывает все панели вместо одной
+@ registry.rs
+-        KeyAction::PaneClose => close_tabs(TabsToClose::Pane),
++        KeyAction::PaneClose => close_tabs(TabsToClose::AllPanes),
