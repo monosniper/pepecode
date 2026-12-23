@@ -205,3 +205,36 @@ pub(super) fn view(inputs: &ScreenInputs) -> AboutView {
         rows: rows.collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn released_version_has_its_day_and_a_built_one_its_commit() {
+        let line = |released, commit: Option<&str>, is_from_sources| {
+            let version = AppVersion {
+                number: "1.0.0".into(),
+                commit: commit.map(Into::into),
+                released,
+            };
+
+            version_line(&version, is_from_sources)
+        };
+        let day = Some((2026, 12, 21));
+        assert_eq!(
+            line(day, Some("0123abc"), false),
+            "Версия 1.0.0 от 21 декабря 2026"
+        );
+        assert_eq!(
+            line(day, Some("0123abc"), true),
+            "Версия 1.0.0 dev, коммит 0123abc"
+        );
+        assert_eq!(
+            line(None, Some("0123abc"), false),
+            "Версия 1.0.0, коммит 0123abc"
+        );
+        assert_eq!(line(None, None, false), "Версия 1.0.0");
+        assert_eq!(line(day, None, true), "Версия 1.0.0 dev");
+    }
+}
