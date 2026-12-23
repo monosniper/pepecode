@@ -194,7 +194,8 @@ impl Line {
     /// Раздвигает перед символом `column` место шириной `width`. Курсор перед этим символом стоит
     /// после раздвинутого.
     fn open_gap(&mut self, column: usize, width: f32) {
-        let gap = self.stops()[column.min(self.stops().len() - 1)] - MIN_GAP;
+        let column = column.min(self.stops().len() - 1);
+        let gap = self.stops()[column] - MIN_GAP;
         let byte = (self.text.char_indices().nth(column)).map_or(self.text.len(), |(byte, _)| byte);
         let LaidOutLine {
             glyphs,
@@ -638,13 +639,44 @@ mod tests {
         // В конце строки справа налево место раздвигается слева от неё.
         let (stops, gap, _) = open("אב", 2);
         assert_eq!((stops, gap), (vec![4.0, 3.0, 0.0], 0.0));
-        // Глифы едут со своими буквами.
-        let (_, _, line) = open("אבג", 1);
-        let old_line = fonts.lay(Face::Code, "אבג", Scale::DEFAULT);
-        let shifts = (line.laid.glyphs.iter())
-            .zip(&old_line.laid.glyphs)
-            .map(|(glyph, old_glyph)| ((glyph.x - old_glyph.x) / cell).round());
-        assert_eq!(shifts.collect::<Vec<_>>(), [2.0, 0.0, 0.0]);
+        // За концом строки - то же, что в её конце.
+        assert_eq!(open("ab", 99).1, 2.0);
+        assert_eq!(open("אב", 99).0, open("אב", 2).0);
+        // Глифы и места букв едут вместе.
+        let shifts = |text: &str, column| -> (Vec<f32>, Vec<f32>) {
+            let (_, _, line) = open(text, column);
+            let old_line = fonts.lay(Face::Code, text, Scale::DEFAULT);
+            let glyphs = line.laid.glyphs.iter().zip(&old_line.laid.glyphs);
+            let glyph_shifts = glyphs.map(|(glyph, old_glyph)| glyph.x - old_glyph.x);
+            let box_shifts = (0..text.chars().count()).map(|index| {
+                let ((left, right), old_box) = (line.char_box(index), old_line.char_box(index));
+                assert!((right - left - (old_box.1 - old_box.0)).abs() < MIN_GAP);
+
+                left - old_box.0
+            });
+
+            (
+                in_cells(&fonts, &glyph_shifts.collect::<Vec<_>>()),
+                in_cells(&fonts, &box_shifts.collect::<Vec<_>>()),
+            )
+        };
+        assert_eq!(shifts("אבג", 1), (vec![2.0, 0.0, 0.0], vec![2.0, 0.0, 0.0]));
+        assert_eq!(shifts("abc", 2).0, [0.0, 0.0, 2.0]);
+        assert_eq!(shifts("ab אב", 1).1, [0.0, 2.0, 2.0, 2.0, 2.0]);
+        // У символа без ширины направления нет: место раздвигается слева от курсора.
+        let line = fonts.lay(Face::Code, "א\u{200f}a", Scale::DEFAULT);
+        assert!(line.is_right_to_left_at(0) && !line.is_right_to_left_at(1));
+        assert!(!line.is_right_to_left_at(2) && line.is_right_to_left_at(3));
+    }
+
+    #[test]
+    fn lines_are_equal_when_they_look_the_same() {
+        let (fonts, other_fonts) = (Fonts::new(), Fonts::new());
+        let lay = |fonts: &Fonts, text: &str| fonts.lay(Face::Code, text, Scale::DEFAULT);
+        assert_eq!(lay(&fonts, "אb"), lay(&other_fonts, "אb"));
+        assert_ne!(lay(&fonts, "ab"), lay(&fonts, "ac"));
+        let line = lay(&fonts, "ab");
+        assert_ne!(line, fonts.spread(&line, &[(1, 5.0)]));
     }
 
     #[test]
