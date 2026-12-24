@@ -1,13 +1,6 @@
 //! Выбор проекта: открытие, выбор папки, недавние проекты, стартовый экран, меню проекта.
 
 use super::*;
-use crate::exec::view::EDITOR;
-
-/// Действия открытого проекта, которые предлагает его меню, и пояснения к ним.
-const PROJECT_ACTIONS: [(KeyAction, UiText); 2] = [
-    (KeyAction::FindSymbol, UiText::InAllFiles),
-    (KeyAction::FindSymbolInFile, UiText::InShownFile),
-];
 
 impl Session {
     /// Открывает проект `root` в этом окне; о правках в прежнем спросит `UnsavedChanges`.
@@ -88,15 +81,6 @@ impl Session {
             icon: Some(ItemIcon::FolderOpen),
             ..Item::default()
         });
-        if root.is_some() {
-            items.extend(PROJECT_ACTIONS.map(|(action, detail)| Item {
-                text: action.name().into(),
-                detail: t(detail).into(),
-                key: Some(action),
-                icon: Some(ItemIcon::Search),
-                ..Item::default()
-            }));
-        }
 
         (items, roots)
     }
@@ -129,13 +113,9 @@ impl Session {
         match reply {
             Reply::Answered(PopupAnswer::Item { item, .. }) => {
                 let roots = self.menu_projects.take().unwrap_or_default();
-                match (roots.get(item), item.checked_sub(roots.len() + 1)) {
-                    (Some(root), _) => self.open(root.clone(), cx),
-                    (None, Some(index)) => {
-                        let (action, _) = PROJECT_ACTIONS[index];
-                        cx.act(Action::Key(action), HitSpot::Unnamed, EDITOR);
-                    }
-                    (None, None) => self.choose_folder(cx),
+                match roots.get(item) {
+                    Some(root) => self.open(root.clone(), cx),
+                    None => self.choose_folder(cx),
                 }
             }
             Reply::Answered(PopupAnswer::RemoveItem(item)) => {

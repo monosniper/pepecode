@@ -82,8 +82,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Definitions => "Definitions",
         UiText::Implementations => "Implementations",
         UiText::Usages => "Usages",
-        UiText::InShownFile => "in the open file",
-        UiText::InAllFiles => "in all project files",
         UiText::InNewWindow => "in a new window",
         UiText::OpenFolderDots => "Open Folder…",
         UiText::QuitWithoutSaving => "Quit Without Saving",

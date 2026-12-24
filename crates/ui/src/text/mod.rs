@@ -86,8 +86,6 @@ pub enum UiText {
     Implementations,
     Usages,
     InNewWindow,
-    InAllFiles,
-    InShownFile,
     OpenFolderDots,
     QuitWithoutSaving,
     CloseWithoutSaving,

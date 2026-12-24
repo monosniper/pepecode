@@ -1,11 +1,8 @@
 //! Поиск символа по проекту: кого спрашивают и когда, как сводятся ответы, переход к символу, что
 //! видно, когда искать некому.
 
-use std::path::PathBuf;
-
 use pepe_ui::{
     draw::{Icon, Item, parts::FinderSpot},
-    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 use serde_json::{Value, json};
@@ -18,12 +15,10 @@ use crate::{
     config::view::Language,
     exec::{
         ComponentCall, ComponentId,
-        input::{Action, Button, CursorIcon, HitSpot},
-        view::{OpenCause, Point, PointerTarget},
+        input::{Button, CursorIcon, HitSpot},
+        view::{Point, PointerTarget},
     },
-    popup::{msg::ItemIcon, view::OpenMenu},
     search::view::{INPUT_LINE, ResultsView, SearchKind, TYPING_DELAY},
-    session::msg::SessionMsg,
     system::ServerEvent,
     texts::view::Caret,
 };
@@ -497,41 +492,6 @@ fn search_survives_a_panic_at_every_point() {
         );
         assert!(panic_count > 0, "{call:?}");
     }
-}
-
-/// Меню открытого проекта предлагает поиск символа, а без проекта такого пункта нет.
-#[test]
-fn project_menu_opens_the_search() {
-    in_both_orders(FILES, |h| {
-        prepare_server(h);
-        h.open("a.rs", false);
-        h.menu_button();
-        h.settle();
-        h.key("Down");
-        let menu = h.see::<OpenMenu>(&()).unwrap();
-        let item = &menu.items[menu.selected];
-        assert_eq!(item.text, KeyAction::FindSymbol.name());
-        assert!(matches!(item.icon, Some(ItemIcon::Search)));
-        h.key("Enter");
-        h.settle();
-        assert!(is_open(h));
-        assert_eq!(h.focus(), INPUT_LINE);
-        h.key("Esc");
-        assert_eq!(h.focus(), h.text_area("a.rs"));
-        h.close("a.rs");
-        h.settle();
-        h.exec.set_project(PathBuf::new());
-        h.settle();
-        let origin = OpenCause {
-            action: Action::MainMenu,
-            spot: HitSpot::Keyboard,
-        };
-        h.exec.send(SessionMsg::Menu { origin, at: None });
-        h.settle();
-        let items = &h.see::<OpenMenu>(&()).unwrap().items;
-        let mut actions = items.iter().filter_map(|item| item.key);
-        assert!(!actions.any(|action| action == KeyAction::FindSymbol));
-    });
 }
 
 /// Прежний список ещё плавно едет, а вопрос о набранном уходит серверу в свой срок.
