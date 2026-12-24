@@ -51,6 +51,18 @@ pub fn search(
             ..ProjectFiles::default()
         }
     });
+
+    search_in(root, &files, query, encodings, is_stale)
+}
+
+/// Строки файлов `files` проекта `root`, где есть искомое, не больше `MAX_LINES`.
+fn search_in(
+    root: &Path,
+    files: &ProjectFiles,
+    query: &Query,
+    encodings: &Encodings,
+    is_stale: &(dyn Fn() -> bool + Sync),
+) -> FoundLines {
     let search = |file: &Path, encoding| search_file(root, file, query, encoding);
     let (mut lines, is_incomplete) = search_files(
         root,
@@ -481,6 +493,32 @@ mod tests {
                 ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
             ]
         );
+    }
+
+    /// Список файлов обрезан: найденное есть, но просмотрено не всё.
+    #[test]
+    fn cut_list_of_files_makes_the_result_incomplete() {
+        let root = crate::infra::util::TempDir::new("grep-cut");
+        fs::write(root.join("a.txt"), "needle\n").unwrap();
+        let found = |is_truncated| {
+            let files = ProjectFiles {
+                paths: vec!["a.txt".into()],
+                is_truncated,
+            };
+
+            search_in(
+                &root,
+                &files,
+                &literal_query("needle"),
+                &Encodings::new(),
+                &|| false,
+            )
+        };
+        assert_eq!(
+            (found(true).lines.len(), found(true).is_incomplete),
+            (1, true)
+        );
+        assert!(!found(false).is_incomplete);
     }
 
     #[test]

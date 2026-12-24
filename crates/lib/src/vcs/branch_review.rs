@@ -650,7 +650,7 @@ mod tests {
             crate::platform::os_string(b"\xffview".into()),
         );
         let view = root.join(name);
-        repository_with_a_commit(&origin);
+        let _ = repository_with_a_commit(&origin);
         let add = ["worktree", "add", "-q", "--detach"].map(OsStr::new);
         let arguments = [&add[..], &[view.as_os_str()]].concat();
         git::run(&origin, &arguments, LOCAL_TIMEOUT).unwrap();
