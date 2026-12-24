@@ -43,3 +43,33 @@
 @ diffs/comparison.rs
 -        self.is_split = is_split;
 +        self.is_split = false;
+
+# diffs.10 удалённый на одной стороне файл решён без выбора
+@ diffs/merge.rs
+-            is_chosen: false,
++            is_chosen: true,
+
+# diffs.11 "Готово" действует при нерешённых конфликтах
+@ diffs/merge.rs
+-            && merge.is_some_and(|merge| merge.open_conflicts().is_empty())
++            && merge.is_some()
+
+# diffs.12 отказ от одной стороны решает конфликт
+@ diffs/merge.rs
+-            && !(is_refused(MergeSide::Ours) && is_refused(MergeSide::Theirs))
++            && !(is_refused(MergeSide::Ours) || is_refused(MergeSide::Theirs))
+
+# diffs.13 решённый файл не отмечается в индексе удалённым
+@ diffs/merge.rs
+-        let is_deleted = has_missing_side && text.snapshot.text().is_empty();
++        let is_deleted = has_missing_side && false;
+
+# diffs.14 колонки не выравниваются
+@ diffs/merge.rs
+-            gaps,
++            gaps: Vec::new(),
+
+# diffs.15 прерванное слияние окно не закрывает
+@ diffs/merge.rs
+-            if is_over {
++            if is_over && false {

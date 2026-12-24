@@ -331,6 +331,14 @@ impl TextPainter<'_> {
         if row.line == self.editor().caret_position().line {
             out.fill((0.0, width), top, height, theme.current);
         }
+        let fills = &self.decorations.line_fills;
+        let index = fills.partition_point(|(lines, _)| lines.end <= row.line);
+        if let Some((_, fill)) = fills
+            .get(index)
+            .filter(|(lines, _)| lines.contains(&row.line))
+        {
+            out.fill((grid.gutter, width), top, height, fill.color(theme));
+        }
         if let Some(folded_label) = folded_label {
             let edges = self.layout.folded_label_edges(row, folded_label);
             let fill = match self.hovered == Some(HitSpot::FoldedLines(row.line)) {

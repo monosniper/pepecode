@@ -394,6 +394,7 @@ impl Component for Vcs {
             VcsMsg::BranchMenuChosen(branch, chosen) => {
                 self.branch_menu_chosen(branch, chosen, cx);
             }
+            VcsMsg::AskAbort => self.ask_abort(cx),
             VcsMsg::BranchCompared(answer) => self.branch_compared(answer, cx),
             VcsMsg::BaseChosen(bases, reply) => self.base_chosen(&bases, reply, cx),
             VcsMsg::BranchAnswered(subject, reply) => self.branch_answered(subject, reply, cx),

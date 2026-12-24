@@ -661,6 +661,23 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{value} unchanged {}",
             if value == 1 { "line" } else { "lines" }
         ),
+        Phrase::SolvedOf { solved, total } => write!(f, "{solved} of {total} resolved"),
+        Phrase::ConflictOf { number, count } => write!(f, "Conflict {number} / {count}"),
+        Phrase::ConflictsLeft { conflicts, files } => write!(
+            f,
+            "{conflicts} {} in {files} {}",
+            if conflicts == 1 {
+                "conflict"
+            } else {
+                "conflicts"
+            },
+            files_word(files)
+        ),
+        Phrase::ConflictsInFile { value } => write!(
+            f,
+            "{value} {} left in this file",
+            if value == 1 { "conflict" } else { "conflicts" }
+        ),
     }
 }
 

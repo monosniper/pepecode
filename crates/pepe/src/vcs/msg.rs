@@ -50,6 +50,8 @@ pub enum VcsMsg {
     OpenBranches(OpenCause),
     /// Выбран пункт меню ветки; `None` - меню закрыли.
     BranchMenuChosen(ListedBranch, Option<BranchMenuItem>),
+    /// Спросить, прервать ли начатое слияние.
+    AskAbort,
     /// Известно, какие коммиты сравнивать: общий предок с веткой и её последний.
     BranchCompared(Answer<Result<(Option<String>, String), String>>),
     /// Выбрано, от чего отвести новую ветку.

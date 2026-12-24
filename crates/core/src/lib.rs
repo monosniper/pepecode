@@ -8,6 +8,7 @@ pub mod diff;
 mod editor;
 mod encoding;
 mod indentation;
+pub mod merge_result;
 mod search;
 mod tree;
 mod word;

@@ -1,7 +1,7 @@
 //! Уведомления git в правом нижнем углу: отказ сервера, остановленное слияние, ссылка на новый
 //! запрос на слияние. Уведомление стоит, пока его не закроют или не начнут то же дело заново.
 
-use std::{fmt, path::PathBuf, time::Instant};
+use std::{fmt, time::Instant};
 
 use pepe_ui::{
     draw::{
@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     config::view::Style,
+    diffs::msg::DiffsMsg,
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input},
@@ -24,7 +25,6 @@ use crate::{
         work::{Query, WorkQueue},
     },
     status::view::STATUS_AREA,
-    texts::msg::{JumpCause, OpenParams, TextsMsg},
     updates::view::UPDATE_CARD,
     widget::with_measuring_pen,
 };
@@ -265,27 +265,11 @@ impl Vcs {
             }
             Some(ToastAction::MergeAndPush) => self.merge_server(true, cx),
             Some(ToastAction::ShowServerCommits) => self.ask_server_commits(cx),
-            Some(ToastAction::ResolveConflicts(files)) => self.open_conflicts(&files, cx),
+            Some(ToastAction::ResolveConflicts(files)) => {
+                cx.send(DiffsMsg::Merge(files.into_iter().next()))
+            }
             Some(ToastAction::Abort) => self.ask_abort(cx),
         }
-    }
-
-    /// Открывает первый из файлов с конфликтами; пути - от корня репозитория.
-    fn open_conflicts(&mut self, files: &[String], cx: &mut Cx<Self>) {
-        let Some(file) = files.first() else {
-            return;
-        };
-        let path: PathBuf = self.local_branches.toplevel.join(file);
-        let params = OpenParams {
-            show: true,
-            cause: JumpCause::Jump,
-            ..OpenParams::default()
-        };
-        cx.send(TextsMsg::Open {
-            path,
-            at: None,
-            params,
-        });
     }
 
     pub(super) fn toast_hit_test(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {

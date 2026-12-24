@@ -1,12 +1,13 @@
 //! Оформление текста: всё, что другие части редактора показывают поверх кода.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use pepe_core::diff::LineChange;
 
 use crate::{
     draw::{DocBlock, MethodIcon},
     syntax::FileHighlight,
+    theme::Theme,
 };
 
 /// Оформление текста файла в одном его состоянии: цвета подсветки, вхождения поиска, значки свёртки
@@ -36,6 +37,8 @@ pub struct TextDecorations {
     pub line_end_note: Option<(usize, String)>,
     /// Изменения от записанной в git версии, по порядку: отмечены полосой слева от текста.
     pub line_changes: Arc<Vec<LineChange>>,
+    /// Подкрашенные строки, по порядку.
+    pub line_fills: Arc<Vec<(Range<usize>, LineFill)>>,
     /// Докблоки, которые можно показать оформленными, по порядку. У первой строки каждого стоит
     /// значок переключения вида; свёрнутый высокой строкой рисуется оформленным.
     pub docs: Arc<Vec<DocBlock>>,
@@ -67,6 +70,7 @@ impl TextDecorations {
             problem_lines: non_empty(self.problem_lines, &other.problem_lines),
             line_end_note: self.line_end_note.or_else(|| other.line_end_note.clone()),
             line_changes: non_empty(self.line_changes, &other.line_changes),
+            line_fills: non_empty(self.line_fills, &other.line_fills),
             docs: non_empty(self.docs, &other.docs),
         }
     }
@@ -91,9 +95,34 @@ impl PartialEq for TextDecorations {
             && Arc::ptr_eq(&self.problems, &other.problems)
             && Arc::ptr_eq(&self.problem_lines, &other.problem_lines)
             && Arc::ptr_eq(&self.line_changes, &other.line_changes)
+            && Arc::ptr_eq(&self.line_fills, &other.line_fills)
             && Arc::ptr_eq(&self.docs, &other.docs)
             && (self.link, &self.line_end_note) == (other.link, &other.line_end_note)
             && self.problem_counts == other.problem_counts
+    }
+}
+
+/// Чем подкрашена строка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineFill {
+    /// Добавлена; в слиянии - пришла с их стороны.
+    Added,
+    /// Взята своя сторона.
+    Ours,
+    /// Конфликт не решён.
+    Conflict,
+    /// Набрана руками на месте конфликта.
+    Edited,
+}
+
+impl LineFill {
+    pub fn color(self, theme: &Theme) -> u32 {
+        match self {
+            LineFill::Added => theme.changed,
+            LineFill::Ours => theme.tints().0,
+            LineFill::Conflict => theme.tints().1,
+            LineFill::Edited => theme.changed_words().0,
+        }
     }
 }
 

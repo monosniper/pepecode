@@ -24,6 +24,7 @@ mod git_branches;
 mod git_changes;
 mod git_diffs;
 mod git_lines;
+mod git_merge;
 mod git_remote;
 pub mod harness;
 mod hints;

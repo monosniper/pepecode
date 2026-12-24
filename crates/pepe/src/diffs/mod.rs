@@ -2,6 +2,8 @@
 //! рабочей копии, она узнаёт у `Changes`, а содержимое версий читает из git сама.
 
 mod comparison;
+mod merge;
+mod merge_page;
 pub mod msg;
 mod page;
 pub mod view;
@@ -20,12 +22,16 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{HitInfo, Input},
-        view::{Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Point, Rect},
+        view::{
+            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceId, Point, Rect,
+        },
         views_from_state,
     },
-    texts::view::Text,
+    texts::view::{Decorations, LineGaps, Text},
 };
 use comparison::Comparison;
+use merge::{MergeBackdrop, MergeWindow, MergedText};
+use merge_page::{MERGE, MERGE_BACKDROP};
 use msg::DiffsMsg;
 
 const SCROLL_DEADLINE: &str = "движение сравнения";
@@ -46,11 +52,28 @@ pub struct Diffs {
     pending_revert: Option<PendingRevert>,
     /// Вкладка, текст которой уже открыт: когда он закроется, закроется и сравнение.
     opened_page: Option<PathBuf>,
+    /// Окно "Слияние", затемнение под ним и текст результата по пути файла.
+    merge: TrackedMap<MergeWindow>,
+    merge_backdrop: TrackedMap<MergeBackdrop>,
+    merge_text: TrackedMap<MergedText>,
 }
 
 views_from_state! { Diffs {
     comparison: Comparison[path: PathBuf] => {
         Area(AreaKey { component: ComponentId::Diffs, area: AreaId::Viewer(path) }),
+    }
+    merge: MergeWindow[id: ()] => {
+        Area(MERGE),
+        Place(PlaceId { area: MERGE, parent: MERGE }),
+    }
+    merge_backdrop: MergeBackdrop[id: ()] => {
+        Area(MERGE_BACKDROP),
+        Place(PlaceId { area: MERGE_BACKDROP, parent: MERGE_BACKDROP }),
+    }
+    merge_text: MergedText[path: PathBuf] => {
+        Place(PlaceId { area: AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: MERGE }),
+        Decorations((ComponentId::Diffs, path)),
+        LineGaps((ComponentId::Diffs, path)),
     }
 } }
 
@@ -74,6 +97,7 @@ impl Component for Diffs {
         ViewTypeId::Text,
         ViewTypeId::ComparedCommit,
         ViewTypeId::ChangedFiles,
+        ViewTypeId::Repository,
         ViewTypeId::Style,
     ];
     type Msg = DiffsMsg;
@@ -86,6 +110,13 @@ impl Component for Diffs {
             DiffsMsg::VersionsRead(serial, answer) => self.versions_read(serial, answer, cx),
             DiffsMsg::Compared(serial, answer) => self.compared(serial, answer, cx),
             DiffsMsg::Colored(serial, side, reply) => self.colored(serial, side, reply, cx),
+            DiffsMsg::Merge(name) => self.open_merge(name, cx),
+            DiffsMsg::MergeInfo(answer) => self.merge_info_received(answer, cx),
+            DiffsMsg::ConflictRead(name, answer) => self.conflict_read(name, answer, cx),
+            DiffsMsg::MergeColored(name, side, reply) => {
+                self.merge_colored(name, side, reply, cx);
+            }
+            DiffsMsg::Solved(name, reply) => self.solved(name, reply, cx),
             DiffsMsg::FilesListed(source, answer) => self.files_listed(source, answer, cx),
         }
     }
@@ -117,12 +148,23 @@ impl Component for Diffs {
                     self.opened_page = Some(path.clone());
                 }
                 self.finish_revert(path, cx);
+                if self
+                    .shown_merge()
+                    .is_some_and(|(_, file)| file.path == *path)
+                {
+                    self.sync_merge(cx);
+                    self.result_saved(cx);
+                }
                 if self.compared_path(&cx.views()).as_ref() == Some(path) {
                     self.refresh(cx);
                 }
             }
             ViewId::ComparedCommit(()) => self.refresh(cx),
-            ViewId::ChangedFiles(()) => self.files_changed(cx),
+            ViewId::ChangedFiles(()) => {
+                self.files_changed(cx);
+                self.sync_merge_files(cx);
+            }
+            ViewId::Repository(()) => self.sync_merge_files(cx),
             ViewId::Style(()) => {
                 let style = cx.style();
                 self.edit_comparison(cx, |comparison| comparison.update_rows(style));
@@ -132,8 +174,10 @@ impl Component for Diffs {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        if let AreaId::Viewer(path) = area {
-            self.page_input(path, input, cx);
+        match area {
+            AreaId::Viewer(path) => self.page_input(path, input, cx),
+            AreaId::Merge => self.merge_input(input, cx),
+            _ => {}
         }
     }
 
@@ -146,6 +190,7 @@ impl Component for Diffs {
     ) -> Option<HitInfo> {
         match area {
             AreaId::Viewer(path) => Some(self.page_hit(path, at, now, views)),
+            AreaId::Merge => Some(self.merge_hit(at, now, views)),
             _ => None,
         }
     }
@@ -159,8 +204,11 @@ impl Component for Diffs {
         views: &ViewReader,
         out: &mut DrawList,
     ) {
-        if let AreaId::Viewer(path) = area {
-            self.paint_page(path, now, (style, views), out);
+        match area {
+            AreaId::Viewer(path) => self.paint_page(path, now, (style, views), out),
+            AreaId::Merge => self.merge_paint(now, (style, views), out),
+            AreaId::Backdrop => Self::paint_merge_backdrop(out),
+            _ => {}
         }
     }
 
@@ -185,6 +233,9 @@ impl Component for Diffs {
             is_split: self.is_split,
             request_count: self.request_count,
             opened_page: self.opened_page.take(),
+            merge: std::mem::take(&mut self.merge),
+            merge_backdrop: std::mem::take(&mut self.merge_backdrop),
+            merge_text: std::mem::take(&mut self.merge_text),
             ..Diffs::default()
         };
         self.refresh(cx);

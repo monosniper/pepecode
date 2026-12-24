@@ -687,6 +687,24 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{value} {} без изменений",
             plural(value, ["строка", "строки", "строк"])
         ),
+        Phrase::SolvedOf { solved, total } => write!(f, "{solved} из {total} решено"),
+        Phrase::ConflictOf { number, count } => write!(f, "Конфликт {number} / {count}"),
+        Phrase::ConflictsLeft { conflicts, files } => write!(
+            f,
+            "{conflicts} {} в {files} {}",
+            plural(conflicts, ["конфликт", "конфликта", "конфликтов"]),
+            plural(files, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::ConflictsInFile { value } => write!(
+            f,
+            "{} {value} {} в этом файле",
+            if value == 1 {
+                "остался"
+            } else {
+                "осталось"
+            },
+            plural(value, ["конфликт", "конфликта", "конфликтов"])
+        ),
     }
 }
 

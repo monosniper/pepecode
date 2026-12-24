@@ -27,7 +27,7 @@ pub mod work_counts;
 pub type FontDatabase = cosmic_text::fontdb::Database;
 
 pub use canvas::blend;
-pub use code::decorations::{ProblemLine, TextDecorations};
+pub use code::decorations::{LineFill, ProblemLine, TextDecorations};
 pub use code::gutter::MethodIcon;
 pub use display::{DrawList, DrawnText, Item, LineColors};
 pub use docblock::DocBlock;

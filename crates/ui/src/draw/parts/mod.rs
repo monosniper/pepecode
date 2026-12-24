@@ -19,6 +19,7 @@ pub(crate) mod finder;
 pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
+pub(crate) mod merge;
 pub(crate) mod modal;
 pub(crate) mod output_window;
 pub(crate) mod popup;
@@ -73,6 +74,7 @@ pub use list::{
 };
 pub use markdown::select::MarkdownPosition;
 pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
+pub use merge::{MergeLayout, MergeLine, MergeMark, MergeSpot, MergeTab, MergeView};
 pub use modal::{
     ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, RowAside,
     VISIBLE_ROWS, clamp_shifted,

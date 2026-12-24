@@ -114,14 +114,14 @@ impl Changes {
         Some(self.toplevel()?.join(&file.path))
     }
 
-    /// Показывает изменения выбранного файла во вкладке "Сравнение". Файл с конфликтом открывается
-    /// сам: сравнивать его не с чем, пока конфликт не решён.
+    /// Показывает изменения выбранного файла во вкладке "Сравнение", а файл с конфликтом - в окне
+    /// "Слияние".
     pub(super) fn compare_selected(&mut self, cx: &mut Cx<Self>) {
         let Some(file) = self.tab.get(&()).and_then(|tab| tab.selected_file()) else {
             return;
         };
         if file.group == Group::Conflicts {
-            return self.open_selected(false, cx);
+            return cx.send(DiffsMsg::Merge(Some(file.path.clone())));
         }
         cx.send(DiffsMsg::Compare(CompareRequest {
             source: ComparedSource::WorkingCopy,

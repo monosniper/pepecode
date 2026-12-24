@@ -12,8 +12,8 @@ pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{
-    BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, DiffTabSpot, FinderSpot, OutputSpot,
-    PreviewSpot, SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
+    BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, DiffTabSpot, FinderSpot, MergeSpot,
+    OutputSpot, PreviewSpot, SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
 };
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -118,6 +118,8 @@ pub enum HitSpot {
     Branches(BranchesSpot),
     /// Место окошка с именем ветки.
     BranchForm(BranchFormSpot),
+    /// Место окна "Слияние".
+    Merge(MergeSpot),
     /// Место вкладки "Сравнение".
     Diff(DiffTabSpot),
     /// Кнопка окошка изменения.

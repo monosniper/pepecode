@@ -534,6 +534,21 @@ pub enum Phrase<'a> {
     UnchangedLines {
         value: usize,
     },
+    SolvedOf {
+        solved: usize,
+        total: usize,
+    },
+    ConflictOf {
+        number: usize,
+        count: usize,
+    },
+    ConflictsLeft {
+        conflicts: usize,
+        files: usize,
+    },
+    ConflictsInFile {
+        value: usize,
+    },
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

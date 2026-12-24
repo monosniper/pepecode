@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
-use pepe_core::{Snapshot, diff::LineChange};
+use pepe_core::{Snapshot, diff::LineChange, merge_result::ResultBlock};
 use pepe_ui::git_status::GitStatus;
 
 use crate::{
     exec::{Reply, work::Answer},
     highlighting::msg::FileLineColors,
+    vcs::msg::WriteResult,
 };
 
 #[derive(Debug)]
@@ -20,6 +21,15 @@ pub enum DiffsMsg {
     Compared(u64, Answer<Vec<LineChange>>),
     /// Пришли цвета прежней версии или новой.
     Colored(u64, Side, Reply<FileLineColors>),
+    /// Открыть окно "Слияние" на файле; `None` - на первом с конфликтами.
+    Merge(Option<String>),
+    MergeInfo(Answer<Option<MergeInfo>>),
+    /// Прочитаны версии файла с конфликтом.
+    ConflictRead(String, Answer<Result<Box<ConflictVersions>, String>>),
+    /// Пришли цвета своей версии файла (0) или их (1).
+    MergeColored(String, usize, Reply<FileLineColors>),
+    /// Решённый файл отмечен в индексе.
+    Solved(String, Reply<WriteResult>),
     /// Пришёл список файлов, которые отличаются в двух коммитах.
     FilesListed(ComparedSource, Answer<Result<Vec<ComparedFile>, String>>),
 }
@@ -82,4 +92,25 @@ pub enum Version {
 pub struct Versions {
     pub old: Version,
     pub new: Version,
+}
+
+/// Чьи изменения вливаются.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MergeInfo {
+    /// Ветка или короткий хеш коммита.
+    pub name: String,
+    pub author: String,
+    pub date: String,
+}
+
+/// Файл с конфликтом: три версии и слитый текст, где на месте конфликтов стоит общий предок.
+#[derive(Clone, Debug)]
+pub struct ConflictVersions {
+    pub base: Snapshot,
+    pub ours: Snapshot,
+    pub theirs: Snapshot,
+    /// На какой-то стороне файл удалён.
+    pub has_missing_side: bool,
+    pub merged: Snapshot,
+    pub blocks: Vec<ResultBlock>,
 }

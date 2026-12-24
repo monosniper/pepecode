@@ -253,6 +253,13 @@ impl Component for Changes {
     fn handle(&mut self, msg: ChangesMsg, cx: &mut Cx<Self>) {
         match msg {
             ChangesMsg::Toggle => self.toggle(cx),
+            ChangesMsg::ShowMessage => match self.tab.get(&()) {
+                Some(_) => {
+                    self.focus_part(Part::Message, cx);
+                    cx.focus(tab::TAB);
+                }
+                None => self.toggle(cx),
+            },
             ChangesMsg::CommitAndPush => self.commit(true, cx),
             ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, cx),
             ChangesMsg::Totals(serial, answer) => self.totals_received(serial, answer, cx),

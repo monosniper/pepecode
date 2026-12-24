@@ -1,0 +1,890 @@
+//! Окно "Слияние": файлы с конфликтами, решение каждого конфликта и запись решённого файла.
+//! Результат - настоящий текст файла: окно даёт ему место, подкрашивает строки и раздвигает их так,
+//! чтобы все три версии стояли вровень.
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use pepe_core::{
+    Buffer, Command, FileEncoding, Gap, Snapshot, TextPosition,
+    diff::{Lines, MergeKind},
+    merge_result::{
+        ConflictState, MergeSide, ResultBlock, conflict_state, merged_text, placed_blocks,
+        shift_blocks, taken,
+    },
+};
+use pepe_lib::{
+    infra::process::LOCAL_TIMEOUT,
+    vcs::{objects::Object, repository::Operation},
+};
+use pepe_ui::{
+    draw::{LineFill, TextDecorations},
+    git_status::GitStatus,
+    syntax::FileHighlight,
+    text::{UiText, t},
+};
+
+use super::{
+    Diffs,
+    msg::{ConflictVersions, DiffsMsg, MergeInfo},
+};
+use crate::{
+    changes::{msg::ChangesMsg, view::ChangedFiles},
+    disk::msg::Overwrite,
+    exec::{
+        Cx, Reply,
+        work::{Answer, Query, RequestSlot, WorkQueue},
+    },
+    highlighting::{
+        Highlighting,
+        msg::{FileColorsRequest, FileLineColors},
+    },
+    status::msg::StatusMsg,
+    system::{System, UserResult},
+    texts::{
+        msg::{JumpCause, OpenParams, TextsMsg},
+        view::{Journal, Text},
+    },
+    vcs::{
+        Vcs,
+        msg::{GitWrite, WriteResult},
+        view::Repository,
+    },
+};
+
+const INFO: RequestSlot = RequestSlot::new("merge info");
+const CONFLICT: &str = "conflict";
+const MERGE_COLORS: &str = "merge colors";
+const SOLVED: RequestSlot = RequestSlot::new("solved");
+
+/// Открытое окно.
+pub(super) struct MergeWindow {
+    pub(super) files: Vec<MergeFile>,
+    pub(super) shown: usize,
+    pub(super) operation: Operation,
+    pub(super) branch: String,
+    /// Чьи изменения вливают; пока git не ответил, пусто.
+    pub(super) info: MergeInfo,
+    /// Конфликт показанного файла, на котором стоят.
+    pub(super) current: usize,
+    /// Нажали "Готово": файл записывается, и текст должен остаться этой ревизии.
+    finishing: Option<u64>,
+}
+
+pub(super) struct MergeFile {
+    /// Путь от корня репозитория и полный.
+    pub(super) name: String,
+    pub(super) path: PathBuf,
+    pub(super) is_solved: bool,
+    pub(super) merge: Option<FileMerge>,
+}
+
+/// Прочитанные версии файла и куски результата.
+pub(super) struct FileMerge {
+    base: Snapshot,
+    ours: Snapshot,
+    theirs: Snapshot,
+    /// На какой-то стороне файл удалён.
+    has_missing_side: bool,
+    /// Сторону уже выбирали. Удалённый на одной стороне файл git оставляет таким, каким он стал на
+    /// другой, и по тексту не видно, что выбора ещё не было.
+    is_chosen: bool,
+    /// Результат, где конфликты ещё не решены, и его куски.
+    merged: Snapshot,
+    initial_blocks: Vec<ResultBlock>,
+    /// Куски в нынешнем тексте; `None` - текст ещё не тот.
+    pub(super) placed: Option<PlacedBlocks>,
+    /// От каких изменений отказались: номер куска и сторона.
+    refused: BTreeSet<(usize, bool)>,
+    pub(super) colors: [Option<Arc<FileHighlight>>; 2],
+}
+
+pub(super) struct PlacedBlocks {
+    pub(super) blocks: Vec<ResultBlock>,
+    /// Что стоит на месте каждого куска; у куска без спора это `None`.
+    states: Vec<Option<ConflictState>>,
+    revision: u64,
+    line_count: usize,
+}
+
+/// Затемнение под окном.
+pub(super) struct MergeBackdrop;
+
+/// Что окно добавляет к тексту результата.
+pub(super) struct MergedText {
+    pub(super) fills: Arc<Vec<(std::ops::Range<usize>, LineFill)>>,
+    pub(super) gaps: Vec<Gap>,
+    pub(super) revision: u64,
+}
+
+impl MergedText {
+    pub(super) fn decorations(&self) -> TextDecorations {
+        TextDecorations {
+            line_fills: Arc::clone(&self.fills),
+            ..TextDecorations::default()
+        }
+    }
+}
+
+impl FileMerge {
+    pub(super) fn version(&self, side: MergeSide) -> &Snapshot {
+        match side {
+            MergeSide::Ours => &self.ours,
+            MergeSide::Theirs => &self.theirs,
+        }
+    }
+
+    pub(super) fn is_refused(&self, block: usize, side: MergeSide) -> bool {
+        self.refused.contains(&(block, side == MergeSide::Theirs))
+    }
+
+    /// Что стоит на месте куска `block`; `None` - спора о нём нет или текст ещё не тот.
+    pub(super) fn state(&self, block: usize) -> Option<ConflictState> {
+        let state = (*self.placed.as_ref()?.states.get(block)?)?;
+
+        Some(
+            match self.has_missing_side && !self.is_chosen && state != ConflictState::Edited {
+                true => ConflictState::Open,
+                false => state,
+            },
+        )
+    }
+
+    fn is_open(&self, block: usize) -> bool {
+        let is_refused = |side| self.is_refused(block, side);
+
+        self.state(block) == Some(ConflictState::Open)
+            && !(is_refused(MergeSide::Ours) && is_refused(MergeSide::Theirs))
+    }
+
+    /// Номера кусков со спором.
+    pub(super) fn conflicts(&self) -> Vec<usize> {
+        let blocks = self.initial_blocks.iter().enumerate();
+
+        (blocks.filter(|(_, block)| block.is_conflict()))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub(super) fn open_conflicts(&self) -> Vec<usize> {
+        match self.placed {
+            Some(_) => {
+                let conflicts = self.conflicts().into_iter();
+
+                conflicts.filter(|block| self.is_open(*block)).collect()
+            }
+            None => self.conflicts(),
+        }
+    }
+
+    /// Сколько рядов занимает кусок: по самой длинной версии. Кнопкам конфликта нужен хотя бы один.
+    pub(super) fn rows(&self, block: &ResultBlock) -> usize {
+        let sides = block.block.ours.len().max(block.block.theirs.len());
+
+        (block.lines.len().max(sides)).max(usize::from(block.is_conflict()))
+    }
+
+    /// Ставит куски в текст `text`, если он уже результат слияния, а не вывод git с отметками.
+    fn place(&mut self, text: &Snapshot, blocks: Vec<ResultBlock>) {
+        let versions = (&self.base, &self.ours, &self.theirs);
+        let states = blocks
+            .iter()
+            .map(|block| (block.is_conflict()).then(|| conflict_state(block, versions, text)));
+        self.placed = Some(PlacedBlocks {
+            states: states.collect(),
+            blocks,
+            revision: text.revision(),
+            line_count: text.line_count(),
+        });
+    }
+
+    fn merged_text(&self) -> Option<MergedText> {
+        let placed = self.placed.as_ref()?;
+        let mut fills = Vec::new();
+        let mut gaps: Vec<Gap> = Vec::new();
+        for (index, block) in placed.blocks.iter().enumerate() {
+            let fill = match (block.block.kind, self.state(index)) {
+                (MergeKind::Ours, _) => Some(LineFill::Ours),
+                (MergeKind::Theirs, _) => Some(LineFill::Added),
+                (_, Some(ConflictState::Taken(MergeSide::Ours))) => Some(LineFill::Ours),
+                (_, Some(ConflictState::Taken(MergeSide::Theirs))) => Some(LineFill::Added),
+                (_, Some(ConflictState::Edited)) => Some(LineFill::Edited),
+                (_, Some(ConflictState::Open)) if self.is_open(index) => Some(LineFill::Conflict),
+                _ => None,
+            };
+            if let Some(fill) = fill.filter(|_| !block.lines.is_empty()) {
+                fills.push((block.lines.clone(), fill));
+            }
+            let rows = self.rows(block) - block.lines.len();
+            match gaps.last_mut() {
+                Some(gap) if gap.before == block.lines.end => gap.rows += rows,
+                _ if rows > 0 => gaps.push(Gap {
+                    before: block.lines.end,
+                    rows,
+                }),
+                _ => {}
+            }
+        }
+
+        Some(MergedText {
+            fills: Arc::new(fills),
+            gaps,
+            revision: placed.revision,
+        })
+    }
+}
+
+/// Текст с отметками, которые git оставил на месте конфликтов.
+fn has_conflict_marks(text: &Snapshot) -> bool {
+    let has = |mark: &str| (0..text.line_count()).any(|line| text.line(line).starts_with(mark));
+
+    has("<<<<<<< ") && has(">>>>>>> ")
+}
+
+/// Правка, которая заменяет весь текст на `new`.
+fn whole_text(text: &Snapshot, new: String) -> Command {
+    let last = text.line_count() - 1;
+    let end = TextPosition {
+        line: last,
+        column: Lines::get(text, last).chars().count(),
+    };
+
+    Command::Replace(vec![(TextPosition { line: 0, column: 0 }, end, new)])
+}
+
+/// Версии файла `name` с конфликтом: они лежат в индексе. Слияние считается здесь же, в фоне.
+fn conflict_versions(
+    system: &dyn System,
+    root: &Path,
+    (name, encoding): (&str, Option<FileEncoding>),
+) -> Result<Box<ConflictVersions>, String> {
+    let read = |stage: usize| {
+        let object = system.git_object(root, &format!(":{stage}:{name}"))?;
+        let path = Path::new(name);
+
+        match object {
+            Object::Bytes(bytes) => {
+                let buffer = Buffer::decoded(path, &bytes, encoding);
+                if !buffer.is_supported() {
+                    return Err(t(UiText::NotMergeable).to_owned());
+                }
+
+                Ok((buffer.snapshot(), true))
+            }
+            Object::Missing => Ok((Buffer::empty(path).snapshot(), false)),
+            Object::TooLarge => Err(t(UiText::NotMergeable).to_owned()),
+        }
+    };
+    let ((base, _), (ours, has_ours), (theirs, has_theirs)) = (read(1)?, read(2)?, read(3)?);
+    let (merged, blocks) = merged_text(&base, &ours, &theirs);
+
+    Ok(Box::new(ConflictVersions {
+        merged: Buffer::decoded(Path::new(name), merged.as_bytes(), None).snapshot(),
+        base,
+        ours,
+        theirs,
+        has_missing_side: !(has_ours && has_theirs),
+        blocks,
+    }))
+}
+
+/// Чьи изменения вливаются: имя ветки или короткий хеш, автор и время.
+fn merge_info(system: &dyn System, root: &Path, operation: Operation) -> Option<MergeInfo> {
+    let head = match operation {
+        Operation::Merge => "MERGE_HEAD",
+        Operation::CherryPick => "CHERRY_PICK_HEAD",
+        Operation::Revert => "REVERT_HEAD",
+        Operation::Rebase => return None,
+    };
+    let format = [
+        "log",
+        "-1",
+        "--date=format:%d.%m.%Y %H:%M",
+        "--format=%h%x00%an%x00%ad",
+        head,
+    ];
+    let output = system.git(root, &format, LOCAL_TIMEOUT).ok()?;
+    let mut parts = output.trim_end().split('\0');
+    let (hash, author, date) = (parts.next()?, parts.next()?, parts.next()?);
+    let name = [
+        "name-rev",
+        "--name-only",
+        "--no-undefined",
+        "--exclude=HEAD",
+        head,
+    ];
+    let name = (system.git(root, &name, LOCAL_TIMEOUT).ok())
+        .map(|name| name.trim().trim_start_matches("remotes/").to_owned())
+        // Имя вида "ветка~2" указывает не на саму ветку.
+        .filter(|name| !name.contains(['~', '^']));
+
+    Some(MergeInfo {
+        name: name.unwrap_or_else(|| hash.to_owned()),
+        author: author.to_owned(),
+        date: date.to_owned(),
+    })
+}
+
+impl Diffs {
+    /// Открывает окно на файле `name` или на первом из файлов с конфликтами.
+    pub(super) fn open_merge(&mut self, name: Option<String>, cx: &mut Cx<Self>) {
+        let Some(repository) = cx.read::<Repository>(&()).cloned() else {
+            return;
+        };
+        let files = cx.read::<ChangedFiles>(&()).cloned().unwrap_or_default();
+        let conflicts = files
+            .iter()
+            .filter(|file| file.status == GitStatus::Conflict);
+        let files: Vec<MergeFile> = conflicts
+            .map(|file| MergeFile {
+                name: file.path.clone(),
+                path: repository.toplevel.join(&file.path),
+                is_solved: false,
+                merge: None,
+            })
+            .collect();
+        if files.is_empty() {
+            return cx.send(StatusMsg::Show(t(UiText::NoConflicts).into()));
+        }
+        let shown = files
+            .iter()
+            .position(|file| Some(&file.name) == name.as_ref());
+        let operation = repository.operation.unwrap_or(Operation::Merge);
+        let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
+        let window = MergeWindow {
+            files,
+            shown: shown.unwrap_or(0),
+            operation,
+            branch: repository.branch.clone(),
+            info: MergeInfo::default(),
+            current: 0,
+            finishing: None,
+        };
+        self.merge_backdrop.insert((), MergeBackdrop, cx);
+        self.merge.insert((), window, cx);
+        let root = repository.toplevel.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            merge_info(system, &root, operation)
+        });
+        cx.query(query.in_slot(INFO), DiffsMsg::MergeInfo);
+        for name in names {
+            let path = repository.toplevel.join(&name);
+            let encoding = cx.read::<Text>(&path).map(|text| text.snapshot.encoding());
+            let root = repository.toplevel.clone();
+            let slot = RequestSlot::for_file(CONFLICT, &path);
+            let read_name = name.clone();
+            let query = Query::new(WorkQueue::Git, move |system| {
+                conflict_versions(system, &root, (&read_name, encoding))
+            });
+            cx.query(query.in_slot(slot), move |answer| {
+                DiffsMsg::ConflictRead(name.clone(), answer)
+            });
+        }
+        self.show_merge_file(cx);
+    }
+
+    /// Показывает результат нынешнего файла: открывает его текст и даёт ему место.
+    fn show_merge_file(&mut self, cx: &mut Cx<Self>) {
+        for path in self.merge_text.ids() {
+            self.merge_text.remove(&path, cx);
+        }
+        let Some(file) = self
+            .merge
+            .get(&())
+            .map(|window| &window.files[window.shown])
+        else {
+            return;
+        };
+        let path = file.path.clone();
+        let text = MergedText {
+            fills: Arc::default(),
+            gaps: Vec::new(),
+            revision: 0,
+        };
+        self.merge_text.insert(path.clone(), text, cx);
+        cx.send(TextsMsg::Open {
+            path,
+            at: None,
+            params: OpenParams {
+                for_preview: true,
+                cause: JumpCause::NoHistory,
+                ..OpenParams::default()
+            },
+        });
+        self.ask_merge_colors(cx);
+        self.sync_merge(cx);
+    }
+
+    pub(super) fn close_merge(&mut self, cx: &mut Cx<Self>) {
+        self.merge.remove(&(), cx);
+        self.merge_backdrop.remove(&(), cx);
+        for path in self.merge_text.ids() {
+            self.merge_text.remove(&path, cx);
+        }
+    }
+
+    pub(super) fn shown_merge(&self) -> Option<(&MergeWindow, &MergeFile)> {
+        let window = self.merge.get(&())?;
+
+        Some((window, &window.files[window.shown]))
+    }
+
+    fn shown_merge_mut(&mut self, cx: &mut Cx<Self>) -> Option<&mut FileMerge> {
+        let window = self.merge.get_mut(&(), cx)?;
+
+        window.files[window.shown].merge.as_mut()
+    }
+
+    pub(super) fn merge_info_received(
+        &mut self,
+        answer: Answer<Option<MergeInfo>>,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Answer::Cached(Some(info)) | Answer::Fresh(Some(info)) = answer
+            && let Some(window) = self.merge.get_mut(&(), cx)
+        {
+            window.info = info;
+        }
+    }
+
+    pub(super) fn conflict_read(
+        &mut self,
+        name: String,
+        answer: Answer<Result<Box<ConflictVersions>, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let versions = match answer {
+            Answer::Cached(Ok(versions)) | Answer::Fresh(Ok(versions)) => versions,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return cx.send(StatusMsg::Fail(format!("{name}: {error}")));
+            }
+            Answer::Failed => return,
+        };
+        let Some(window) = self.merge.get_mut(&(), cx) else {
+            return;
+        };
+        let Some(file) = window.files.iter_mut().find(|file| file.name == name) else {
+            return;
+        };
+        file.merge = Some(FileMerge {
+            base: versions.base,
+            ours: versions.ours,
+            theirs: versions.theirs,
+            has_missing_side: versions.has_missing_side,
+            is_chosen: false,
+            merged: versions.merged,
+            initial_blocks: versions.blocks,
+            placed: None,
+            refused: BTreeSet::new(),
+            colors: [None, None],
+        });
+        if window.files[window.shown].name == name {
+            self.ask_merge_colors(cx);
+            self.sync_merge(cx);
+        }
+    }
+
+    fn ask_merge_colors(&self, cx: &mut Cx<Self>) {
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let Some(merge) = &file.merge else {
+            return;
+        };
+        for (index, side) in [MergeSide::Ours, MergeSide::Theirs].into_iter().enumerate() {
+            let request = FileColorsRequest {
+                path: file.path.clone(),
+                from_tabs: false,
+                text: Some(merge.version(side).clone()),
+            };
+            let name = file.name.clone();
+            let slot = RequestSlot::indexed(MERGE_COLORS, &file.path, index);
+            cx.ask::<Highlighting>(request, slot, move |reply| {
+                DiffsMsg::MergeColored(name.clone(), index, reply)
+            });
+        }
+    }
+
+    pub(super) fn merge_colored(
+        &mut self,
+        name: String,
+        side: usize,
+        reply: Reply<FileLineColors>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Reply::Answered(colors), Some(window)) = (reply, self.merge.get_mut(&(), cx)) else {
+            return;
+        };
+        let file = window.files.iter_mut().find(|file| file.name == name);
+        if let Some(merge) = file.and_then(|file| file.merge.as_mut()) {
+            merge.colors[side] = colors;
+        }
+    }
+
+    /// Текст результата сменился или прочитан: куски едут за правками, и по содержимому видно, что
+    /// стало с каждым конфликтом. Вывод git с отметками заменяется результатом слияния.
+    pub(super) fn sync_merge(&mut self, cx: &mut Cx<Self>) {
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let (path, Some(merge)) = (file.path.clone(), &file.merge) else {
+            return;
+        };
+        let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
+            return;
+        };
+        let current = text.snapshot.clone();
+        if file.is_solved || merge.is_synced(&current) {
+            return;
+        }
+        if has_conflict_marks(&current) {
+            cx.send(TextsMsg::Edit {
+                path,
+                revision: text.revision(),
+                command: whole_text(&current, merge.merged.text()),
+                reveal: false,
+            });
+            return;
+        }
+        let edits = (merge.placed.as_ref())
+            .and_then(|placed| cx.read::<Journal>(&path)?.changes_since(placed.revision));
+        let blocks = match (&merge.placed, edits) {
+            (Some(placed), Some(edits)) => {
+                let mut blocks = placed.blocks.clone();
+                let mut line_count = placed.line_count;
+                for edit in &edits {
+                    shift_blocks(&mut blocks, edit, line_count);
+                    line_count = line_count + edit.new_end.line - edit.old_end.line;
+                }
+
+                blocks
+            }
+            // Файл уже решали раньше: места кусков ищутся сравнением.
+            _ => placed_blocks(&merge.initial_blocks, &merge.merged, &current),
+        };
+        let is_first = merge.placed.is_none();
+        if let Some(merge) = self.shown_merge_mut(cx) {
+            merge.place(&current, blocks);
+        }
+        self.publish_merged_text(cx);
+        if is_first {
+            self.show_conflict(0, cx);
+        }
+    }
+
+    fn publish_merged_text(&mut self, cx: &mut Cx<Self>) {
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let path = file.path.clone();
+        if let Some(text) = file.merge.as_ref().and_then(FileMerge::merged_text) {
+            self.merge_text.insert(path, text, cx);
+        }
+    }
+
+    /// Исполняет правки результата; они идут с конца текста к началу.
+    fn edit_result(&self, edits: Vec<(TextPosition, TextPosition, String)>, cx: &mut Cx<Self>) {
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let Some(text) = cx.read::<Text>(&file.path).filter(|_| !edits.is_empty()) else {
+            return;
+        };
+        cx.send(TextsMsg::Edit {
+            path: file.path.clone(),
+            revision: text.revision(),
+            command: Command::Replace(edits),
+            reveal: false,
+        });
+    }
+
+    /// Ставит на место кусков `blocks` строки стороны `side`.
+    fn take_blocks(&self, side: MergeSide, blocks: &[usize], cx: &mut Cx<Self>) {
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let (Some(merge), Some(text)) = (&file.merge, cx.read::<Text>(&file.path)) else {
+            return;
+        };
+        let Some(placed) = &merge.placed else {
+            return;
+        };
+        let edits = blocks.iter().rev().filter_map(|&index| {
+            let block = placed.blocks.get(index)?;
+
+            taken(
+                block,
+                (merge.version(side), block.side(side)),
+                &text.snapshot,
+            )
+        });
+
+        self.edit_result(edits.collect(), cx);
+    }
+
+    pub(super) fn take(&mut self, side: MergeSide, block: usize, cx: &mut Cx<Self>) {
+        if let Some(merge) = self.shown_merge_mut(cx) {
+            merge.refused.retain(|(index, _)| *index != block);
+            merge.is_chosen = true;
+        }
+        self.take_blocks(side, &[block], cx);
+        self.publish_merged_text(cx);
+        self.set_current(block, cx);
+    }
+
+    /// Берёт со стороны `side` все конфликты файла.
+    pub(super) fn take_all(&mut self, side: MergeSide, cx: &mut Cx<Self>) {
+        let Some(merge) = self.shown_merge_mut(cx) else {
+            return;
+        };
+        merge.refused.clear();
+        merge.is_chosen = true;
+        let conflicts = merge.conflicts();
+        self.take_blocks(side, &conflicts, cx);
+        self.publish_merged_text(cx);
+    }
+
+    pub(super) fn refuse(&mut self, side: MergeSide, block: usize, cx: &mut Cx<Self>) {
+        if let Some(merge) = self.shown_merge_mut(cx) {
+            merge.refused.insert((block, side == MergeSide::Theirs));
+            merge.is_chosen = true;
+        }
+        self.set_current(block, cx);
+        self.publish_merged_text(cx);
+    }
+
+    fn set_current(&mut self, block: usize, cx: &mut Cx<Self>) {
+        if let Some(window) = self.merge.get_mut(&(), cx) {
+            let conflicts = (window.files[window.shown].merge.as_ref())
+                .map(FileMerge::conflicts)
+                .unwrap_or_default();
+            if let Some(index) = conflicts.iter().position(|it| *it == block) {
+                window.current = index;
+            }
+        }
+    }
+
+    pub(super) fn show_file(&mut self, index: usize, cx: &mut Cx<Self>) {
+        if let Some(window) = self.merge.get_mut(&(), cx) {
+            (window.shown, window.current) = (index, 0);
+            window.finishing = None;
+        }
+        self.show_merge_file(cx);
+        self.show_conflict(0, cx);
+    }
+
+    /// Ставит курсор на конфликт показанного файла с этим номером.
+    fn show_conflict(&mut self, index: usize, cx: &mut Cx<Self>) {
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let line = file.merge.as_ref().and_then(|merge| {
+            let block = *merge.conflicts().get(index)?;
+            let blocks = match &merge.placed {
+                Some(placed) => &placed.blocks,
+                None => &merge.initial_blocks,
+            };
+
+            Some(blocks[block].lines.start)
+        });
+        let (path, Some(line)) = (file.path.clone(), line) else {
+            return;
+        };
+        if let Some(window) = self.merge.get_mut(&(), cx) {
+            window.current = index;
+        }
+        cx.send(TextsMsg::MoveCaret {
+            path,
+            at: (line, 0).into(),
+            cause: JumpCause::NoHistory,
+        });
+    }
+
+    /// F7 и Shift+F7: следующий или прошлый конфликт, за последним - следующий нерешённый файл.
+    pub(super) fn step_conflict(&mut self, step: isize, cx: &mut Cx<Self>) {
+        let Some((window, file)) = self.shown_merge() else {
+            return;
+        };
+        let count = file
+            .merge
+            .as_ref()
+            .map_or(0, |merge| merge.conflicts().len());
+        let next = window.current.checked_add_signed(step);
+        if let Some(index) = next.filter(|index| *index < count) {
+            return self.show_conflict(index, cx);
+        }
+        match self.neighbour_file(step) {
+            Some(index) => {
+                self.show_file(index, cx);
+                let merge = self.shown_merge().and_then(|(_, file)| file.merge.as_ref());
+                let count = merge.map_or(0, |merge| merge.conflicts().len());
+                if step < 0 && count > 1 {
+                    self.show_conflict(count - 1, cx);
+                }
+            }
+            None if count > 0 => {
+                self.show_conflict(if step > 0 { 0 } else { count - 1 }, cx);
+            }
+            None => {}
+        }
+    }
+
+    /// Соседний по кругу файл, который ещё не решён.
+    fn neighbour_file(&self, step: isize) -> Option<usize> {
+        let window = self.merge.get(&())?;
+        let count = window.files.len() as isize;
+        let nearby = (1..count)
+            .map(|distance| (window.shown as isize + step * distance).rem_euclid(count) as usize);
+
+        { nearby }.find(|index| !window.files[*index].is_solved)
+    }
+
+    pub(super) fn can_finish(&self) -> bool {
+        let Some((window, file)) = self.shown_merge() else {
+            return false;
+        };
+        let is_placed = |merge: &&FileMerge| merge.placed.is_some();
+        let merge = file.merge.as_ref().filter(is_placed);
+
+        !file.is_solved
+            && window.finishing.is_none()
+            && merge.is_some_and(|merge| merge.open_conflicts().is_empty())
+    }
+
+    /// "Готово": записывает результат, а когда он на диске, отмечает файл решённым.
+    pub(super) fn finish_file(&mut self, cx: &mut Cx<Self>) {
+        if !self.can_finish() {
+            return;
+        }
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        let path = file.path.clone();
+        let Some(text) = cx.read::<Text>(&path) else {
+            return;
+        };
+        let (revision, is_dirty) = (text.revision(), text.dirty);
+        if let Some(window) = self.merge.get_mut(&(), cx) {
+            window.finishing = Some(revision);
+        }
+        match is_dirty {
+            true => cx.send(TextsMsg::Save {
+                paths: vec![path],
+                overwrite: Overwrite::default(),
+            }),
+            false => self.result_saved(cx),
+        }
+    }
+
+    /// Текст результата сменился: записан ли он после "Готово".
+    pub(super) fn result_saved(&mut self, cx: &mut Cx<Self>) {
+        let Some((window, file)) = self.shown_merge() else {
+            return;
+        };
+        let (Some(revision), Some(text)) = (window.finishing, cx.read::<Text>(&file.path)) else {
+            return;
+        };
+        if text.revision() != revision {
+            // После "Готово" текст правили: его надо решить заново.
+            if let Some(window) = self.merge.get_mut(&(), cx) {
+                window.finishing = None;
+            }
+            return;
+        }
+        if text.dirty {
+            return;
+        }
+        let name = file.name.clone();
+        let has_missing_side = file.merge.as_ref().is_some_and(|it| it.has_missing_side);
+        let is_deleted = has_missing_side && text.snapshot.text().is_empty();
+        let paths = format!("{name}\0");
+        let write = GitWrite::new(move |system, root, observer| {
+            let action: &[&str] = match is_deleted {
+                true => &["rm", "-f", "-q"],
+                false => &["add"],
+            };
+            let paths_from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+            let top = system.git(root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT)?;
+            let command = [&["--literal-pathspecs"], action, &paths_from_input].concat();
+
+            system.git_for_user(Path::new(top.trim_end()), &command, Some(&paths), observer)
+        });
+        if let Some(window) = self.merge.get_mut(&(), cx) {
+            window.finishing = None;
+        }
+        cx.ask::<Vcs>(write.changing_files(), SOLVED, move |reply| {
+            DiffsMsg::Solved(name.clone(), reply)
+        });
+    }
+
+    /// Файл отмечен решённым: следом идёт ближайший нерешённый, а после последнего - сообщение
+    /// слияния.
+    pub(super) fn solved(&mut self, name: String, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
+        match reply {
+            Reply::Answered(Ok(UserResult::Done { .. })) => {}
+            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
+                return cx.send(StatusMsg::Fail(log));
+            }
+            _ => return,
+        }
+        self.mark_solved(|file| file.name == name, cx);
+    }
+
+    fn mark_solved(&mut self, is_solved: impl Fn(&MergeFile) -> bool, cx: &mut Cx<Self>) {
+        let Some(window) = self.merge.get(&()) else {
+            return;
+        };
+        let is_new = |file: &MergeFile| !file.is_solved && is_solved(file);
+        if !window.files.iter().any(is_new) {
+            return;
+        }
+        if let Some(window) = self.merge.get_mut(&(), cx) {
+            for file in &mut window.files {
+                file.is_solved |= is_solved(file);
+            }
+        }
+        let Some((_, file)) = self.shown_merge() else {
+            return;
+        };
+        if !file.is_solved {
+            return;
+        }
+        match self.neighbour_file(1) {
+            Some(index) => self.show_file(index, cx),
+            None => {
+                self.close_merge(cx);
+                cx.send(StatusMsg::Done(t(UiText::ConflictsSolved).into()));
+                cx.send(ChangesMsg::ShowMessage);
+            }
+        }
+    }
+
+    /// Состояния файлов сменились: конфликты могли решить в терминале, а слияние - прервать.
+    pub(super) fn sync_merge_files(&mut self, cx: &mut Cx<Self>) {
+        if self.merge.get(&()).is_none() {
+            return;
+        }
+        let repository = cx.read::<Repository>(&());
+        let files = cx.read::<ChangedFiles>(&()).cloned().unwrap_or_default();
+        let has_conflict = |file: &MergeFile| {
+            (files.iter()).any(|it| it.path == file.name && it.status == GitStatus::Conflict)
+        };
+        if repository.is_none_or(|repository| repository.operation.is_none()) {
+            let is_over =
+                (self.merge.get(&())).is_some_and(|window| !window.files.iter().any(has_conflict));
+            if is_over {
+                return self.close_merge(cx);
+            }
+        }
+        self.mark_solved(|file| !has_conflict(file), cx);
+    }
+}
+
+impl FileMerge {
+    fn is_synced(&self, text: &Snapshot) -> bool {
+        (self.placed.as_ref()).is_some_and(|placed| placed.revision == text.revision())
+    }
+}

@@ -275,6 +275,26 @@ fn open_comparison(h: &mut Harness) {
     h.settle();
 }
 
+/// Начинает слияние с конфликтом и открывает окно "Слияние".
+fn open_merge(h: &mut Harness) {
+    let commit = |h: &Harness, text: &str| {
+        std::fs::write(h.path("a.rs"), text).unwrap();
+        super::vcs::git(h, &["commit", "-qam", "к"]);
+    };
+    super::vcs::git(h, &["checkout", "-q", "-b", "их"]);
+    commit(h, "// их\n");
+    super::vcs::git(h, &["checkout", "-q", "trunk"]);
+    commit(h, "// своё\n");
+    let mut merge = std::process::Command::new("git");
+    merge.args(["merge", "-q", "их"]).current_dir(h.path(""));
+    assert!(!merge.output().unwrap().status.success());
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+    h.exec.send(DiffsMsg::Merge(None));
+    h.settle();
+}
+
 /// Открывает окошко изменения.
 fn open_change_card(h: &mut Harness) {
     open_changes(h);
@@ -592,10 +612,10 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
                 h.settle();
             },
         ),
-        (
-            ComponentId::Diffs,
-            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
-        ) => (open_repository, open_comparison),
+        (ComponentId::Diffs, ComponentCall::Handle | ComponentCall::Paint) => {
+            (open_repository, open_comparison)
+        }
+        (ComponentId::Diffs, ComponentCall::ComputeView) => (open_repository, open_merge),
         (ComponentId::Diffs, ComponentCall::Changed) => (open_repository, open_changes),
         (ComponentId::Diffs, ComponentCall::Input) => (
             |h| {
