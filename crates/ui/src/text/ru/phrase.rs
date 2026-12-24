@@ -675,7 +675,36 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             plural(count, ["коммит есть", "коммита есть", "коммитов есть"])
         ),
         Phrase::FetchedAgo(value) => write!(f, "обновлено {value} назад"),
-        Phrase::ChangeNumber { number, count } => write!(f, "{number} из {count}"),
+        Phrase::ChangeNumber { number, count } => write!(f, "Изменение {number} из {count}"),
+        Phrase::ChangeExtent {
+            first,
+            last,
+            old,
+            new,
+        } => change_extent(f, (first, last), (old, new)),
+    }
+}
+
+/// Какие строки изменены, от `first` до `last`, и сколько их было и стало. У удалённого `last` -
+/// строка перед ним.
+fn change_extent(
+    f: &mut fmt::Formatter,
+    (first, last): (usize, usize),
+    (old, new): (usize, usize),
+) -> fmt::Result {
+    match (first, last) {
+        (_, 0) => write!(f, "· в начале файла")?,
+        (first, last) if last < first => write!(f, "· после строки {last}")?,
+        (first, last) if last == first => write!(f, "· строка {first}")?,
+        _ => write!(f, "· строки {first}-{last}")?,
+    }
+    let noun = |count| plural(count, ["строка", "строки", "строк"]);
+    match (old, new) {
+        (0, 1) => write!(f, " · добавлена 1 строка"),
+        (0, new) => write!(f, " · добавлено {new} {}", noun(new)),
+        (1, 0) => write!(f, " · удалена 1 строка"),
+        (old, 0) => write!(f, " · удалено {old} {}", noun(old)),
+        (old, new) => write!(f, " · было {old} {}, стало {new}", noun(old)),
     }
 }
 

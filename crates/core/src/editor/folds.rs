@@ -31,8 +31,11 @@ impl Editor {
         let wraps = &self.wraps;
         let folds_above = self.folds.iter().take_while(|fold| fold.head < line);
 
-        folds_above.fold(line + wraps.extra_before(line), |row, fold| {
-            let hidden_lines = fold.last - fold.head;
+        let own_rows = line + wraps.extra_before(line) + self.gaps.rows_above(line);
+
+        folds_above.fold(own_rows, |row, fold| {
+            let hidden_gaps = self.gaps.rows_above(fold.last) - self.gaps.rows_above(fold.head);
+            let hidden_lines = fold.last - fold.head + hidden_gaps;
             let hidden_extra_rows =
                 wraps.extra_before(fold.last + 1) - wraps.extra_before(fold.head + 1);
             let row = row - hidden_lines - hidden_extra_rows;
@@ -61,7 +64,8 @@ impl Editor {
             .is_ok_and(|index| self.folds[index].rows > 1)
     }
 
-    /// Строка файла, которая стоит на экране в ряду `row`.
+    /// Строка файла, которая стоит на экране в ряду `row`; у пустого ряда это строка над ним, а у
+    /// первого в файле - под ним.
     pub fn line_at(&self, row: usize) -> usize {
         // Ищется последняя строка, первый ряд которой не ниже `row`: первые ряды строк не убывают.
         let (mut line, mut end) = (0, self.buffer.line_count());

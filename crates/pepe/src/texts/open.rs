@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Command, Editor, IndentationLayer, TextPosition};
+use pepe_core::{Buffer, Command, Editor, Gap, IndentationLayer, TextPosition};
 use pepe_lib::{
     editor::scroll::WheelInput, keymap::Gesture, session::file_view_states::FileViewState,
 };
@@ -452,6 +452,20 @@ impl OpenText {
                 .scroll_into_view((row, row + 1.0), page_rows, self.editor.top(), now);
         let cell_shift = self.reveal_cell(columns, now);
         self.shift((cell_shift, row_shift));
+    }
+
+    pub(super) fn set_gaps(&mut self, gaps: Vec<Gap>, now: Instant) {
+        self.run_keeping_scroll(Command::Gaps(gaps), now);
+    }
+
+    /// Прокручивает текст так, чтобы промежуток был виден целиком вместе со строкой над ним.
+    pub(super) fn reveal_gap(&mut self, gap: Gap, visible_size: VisibleSize, now: Instant) {
+        let start = self.editor.gap_row(gap.before);
+        let end = (start + gap.rows) as f64;
+        let rows = (start.saturating_sub(1) as f64, end);
+        let page_rows = visible_size.page_rows;
+        let row_shift = (self.vertical).scroll_into_view(rows, page_rows, self.editor.top(), now);
+        self.shift((0.0, row_shift));
     }
 
     fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {

@@ -163,6 +163,7 @@ impl Component for Texts {
         ViewTypeId::Window,
         ViewTypeId::Stack,
         ViewTypeId::InlayHints,
+        ViewTypeId::LineGaps,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -366,6 +367,7 @@ impl Component for Texts {
             }
             ViewId::PendingWrite(path) => self.save_again(path, cx),
             ViewId::InlayHints(path) => self.update_inlays(path, cx),
+            ViewId::LineGaps((_, path)) => self.update_gaps(path, cx),
             ViewId::Project(()) => {
                 let root = cx.read::<Project>(&());
                 let is_foreign =

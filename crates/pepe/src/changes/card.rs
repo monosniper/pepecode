@@ -28,7 +28,8 @@ use crate::{
             TooltipText,
         },
         view::{
-            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceView, Point, Rect,
+            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, MoveAnimationXY, Place,
+            PlaceView, Point, Rect,
         },
         work::RequestSlot,
     },
@@ -54,9 +55,8 @@ pub(super) const CARD: AreaKey = AreaKey {
 
 const OLD_COLORS: RequestSlot = RequestSlot::new("old colors");
 
-/// Промежуток между окошком и строками изменения и поле до края текста, при масштабе 1.
-const GAP: f32 = 4.0;
-const MARGIN: f32 = 16.0;
+/// Под изменением длиннее окошко оказалось бы за краем экрана, поэтому оно стоит над ним.
+const MAX_LINES_ABOVE: usize = 10;
 /// Длиннее строки в окошке не показываются.
 const MAX_LINE_LEN: usize = 1000;
 /// По словам сравниваются изменения не больше этого числа строк.
@@ -96,7 +96,23 @@ fn old_lines(change: &LineChange, old: &Snapshot, new: &Snapshot) -> Vec<OldLine
     lines.collect()
 }
 
+/// Окошко в окне: раскладка от угла области текста, сама область и плавная прокрутка вместе с
+/// текстом.
+struct PlacedCard {
+    layout: ChangeCardLayout,
+    text_rect: Rect,
+    animation: MoveAnimationXY,
+}
+
 impl ShownChange {
+    /// Строка, перед которой раздвинут текст.
+    fn before(&self) -> usize {
+        match self.change.new.len() > MAX_LINES_ABOVE {
+            true => self.change.new.start,
+            false => self.change.new.end,
+        }
+    }
+
     fn title(&self) -> String {
         Phrase::ChangeNumber {
             number: self.number + 1,
@@ -105,25 +121,25 @@ impl ShownChange {
         .to_string()
     }
 
-    fn card<'a>(&'a self, title: &'a str) -> ChangeCard<'a> {
+    fn note(&self) -> String {
+        Phrase::ChangeExtent {
+            first: self.change.new.start + 1,
+            last: self.change.new.end,
+            old: self.change.old.len(),
+            new: self.change.new.len(),
+        }
+        .to_string()
+    }
+
+    fn card<'a>(&'a self, (title, note): (&'a str, &'a str)) -> ChangeCard<'a> {
         ChangeCard {
             title,
+            note,
             lines: &self.lines,
+            first_line: self.change.old.start + 1,
             tab_width: self.tab_width,
             revert_label: t(UiText::RevertChange),
         }
-    }
-
-    /// Раскладка в области текста `text_rect`, у которой слева от строк колонки шириной `gutter`.
-    fn layout(&self, painter: &Painter, text_rect: Rect, gutter: f32) -> ChangeCardLayout {
-        let title = self.title();
-        let max_width = text_rect.width as f32 - gutter - MARGIN * painter.style.scale.ui;
-
-        ChangeCardLayout::new(
-            painter,
-            &self.card(&title),
-            (max_width, text_rect.height as usize),
-        )
     }
 
     fn rows(&self, layout: &ChangeCardLayout) -> Rows<'static> {
@@ -131,6 +147,42 @@ impl ShownChange {
             count: self.lines.len(),
             page: layout.page,
         }
+    }
+
+    /// Где стоит окошко; `None` - промежутка под него не видно.
+    fn placed(&self, views: &mut TrackingReader) -> Option<PlacedCard> {
+        let text_rect = views.place(&text_area(self.path.clone()))?.1.rect;
+        let viewport = views.read::<Viewport>(&self.path)?;
+        let (gutter, line_height) = (viewport.grid.gutter, viewport.grid.line as f64);
+        let text = views.read::<Text>(&self.path)?;
+        let rows = ChangeCardLayout::rows(views.style(), self.lines.len()) as f64;
+        let before = self.before();
+        // Промежуток виден между строками: место берётся у той из них, что на экране.
+        let above = before.checked_sub(1).map(|line| {
+            let column = text.snapshot.line(line).chars().count();
+
+            ((line, column), 0.0)
+        });
+        let below = ((before, 0), -(rows + 1.0) * line_height);
+        let (top, animation) = (above.into_iter().chain([below])).find_map(|(at, shift)| {
+            match text_position(&self.path, at, views)? {
+                PositionOnScreen::Visible(point, animation) => Some((point.y + shift, animation)),
+                PositionOnScreen::OutOfView(_) => None,
+            }
+        })?;
+        let (title, note) = (self.title(), self.note());
+        let layout = with_measuring_pen(views.style(), views.fonts(), |pen| {
+            let size = (text_rect.width as f32, gutter);
+            let top = (top - text_rect.y).round() as i32;
+
+            ChangeCardLayout::new(pen, &self.card((&title, &note)), size, top)
+        });
+
+        Some(PlacedCard {
+            layout,
+            text_rect,
+            animation,
+        })
     }
 }
 
@@ -152,69 +204,24 @@ impl ComputeView<Area> for ShownChange {
 }
 
 impl ComputeView<Place> for ShownChange {
-    /// Окошко стоит под изменением, а если там тесно - над ним; его текст - ровно под нынешним.
-    /// Пока изменения не видно, не видно и окошка.
+    /// Видимая часть окошка.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
-        let hidden = PlaceView::default();
-        let Some((_, text_place)) = views.place(&text_area(self.path.clone())) else {
-            return hidden;
+        let Some(placed) = self.placed(views) else {
+            return PlaceView::default();
         };
-        let (Some(viewport), Some(text)) = (
-            views.read::<Viewport>(&self.path),
-            views.read::<Text>(&self.path),
-        ) else {
-            return hidden;
-        };
-        let (gutter, line_height) = (viewport.grid.gutter, viewport.grid.line as f64);
-        let (Some(first_row), Some(last_row)) = (viewport.rows.first(), viewport.rows.last())
-        else {
-            return hidden;
-        };
-        let first_line = self.change.line();
-        let last_line = self.change.new.end.saturating_sub(1).max(first_line);
-        let last_line = last_line.min(text.snapshot.line_count() - 1);
-        if last_line < first_row.line || first_line > last_row.line {
-            return hidden;
-        }
-        let last_column = text.snapshot.line(last_line).chars().count();
-        let position = |line, column, views: &mut TrackingReader| match text_position(
-            &self.path,
-            (line, column),
-            views,
-        )? {
-            PositionOnScreen::Visible(point, animation) => Some((point.y, Some(animation))),
-            PositionOnScreen::OutOfView(point) => Some((point.y, None)),
-        };
-        let (Some((bottom, bottom_animation)), Some((top, top_animation))) = (
-            position(last_line, last_column, views),
-            position(first_line, 0, views),
-        ) else {
-            return hidden;
-        };
-        let text_rect = text_place.rect;
-        let (style, fonts) = (views.style(), views.fonts());
-        let layout = with_measuring_pen(style, fonts, |pen| self.layout(pen, text_rect, gutter));
-        let (gap, height) = (f64::from(GAP * style.scale.ui), layout.height as f64);
-        let text_bottom = text_rect.y + text_rect.height;
-        let (below, above) = (bottom + gap, top - line_height - gap - height);
-        let y = if below + height <= text_bottom {
-            below
-        } else if above >= text_rect.y {
-            above
-        } else {
-            (text_bottom - height).max(text_rect.y)
-        };
-        let left = gutter - ChangeCardLayout::text_left(style);
-        let rect = Rect::new(
-            text_rect.x + f64::from(left),
-            y.round(),
-            layout.width.into(),
-            height,
+        let (text_rect, rect) = (placed.text_rect, placed.layout.rect);
+        let top = f64::from(rect.top).max(0.0);
+        let bottom = (f64::from(rect.top) + rect.height as f64).min(text_rect.height);
+        let visible = Rect::new(
+            text_rect.x + f64::from(rect.left),
+            text_rect.y + top,
+            rect.width.into(),
+            (bottom - top).max(0.0),
         );
 
         PlaceView {
-            animation: bottom_animation.or(top_animation).unwrap_or_default(),
-            ..rect.into()
+            animation: placed.animation,
+            ..visible.into()
         }
     }
 }
@@ -243,8 +250,9 @@ impl Changes {
             path: path.clone(),
         };
         let has_lines = !card.lines.is_empty();
+        self.close_card(cx);
         self.card.insert((), card, cx);
-        cx.cancel(OLD_COLORS);
+        self.sync_gap(cx);
         if let Some(old) = old.filter(|_| has_lines) {
             let request = FileColorsRequest {
                 path,
@@ -270,7 +278,24 @@ impl Changes {
 
     pub(super) fn close_card(&mut self, cx: &mut Cx<Self>) {
         cx.cancel(OLD_COLORS);
-        self.card.remove(&(), cx);
+        if let Some(card) = self.card.remove(&(), cx)
+            && let Some(changes) = self.texts.get_mut(&card.path, cx)
+        {
+            changes.card = None;
+        }
+    }
+
+    /// Раздвигает текст там, где стоит окошко.
+    fn sync_gap(&mut self, cx: &mut Cx<Self>) {
+        let Some(card) = self.card.get(&()) else {
+            return;
+        };
+        let gap = Some((card.before(), card.lines.len()));
+        if self.texts.get(&card.path).is_some_and(|it| it.card != gap)
+            && let Some(changes) = self.texts.get_mut(&card.path, cx)
+        {
+            changes.card = gap;
+        }
     }
 
     /// Изменения текста `path` сменились: окошко остаётся у того же изменения, а если его больше
@@ -292,6 +317,7 @@ impl Changes {
             (card.number, card.count) = (number, changes.len());
             card.change = changes[number].clone();
         }
+        self.sync_gap(cx);
     }
 
     /// Окошко закрывается вместе с показом своего текста.
@@ -328,22 +354,8 @@ impl Changes {
         self.close_card(cx);
     }
 
-    /// Выполняет `run` с раскладкой открытого окошка и его местом.
-    fn with_card<R>(
-        &self,
-        views: &ViewReader,
-        run: impl FnOnce(&ShownChange, &ChangeCardLayout, Rect) -> R,
-    ) -> Option<R> {
-        let card = self.card.get(&())?;
-        let (_, place) = views.place(&CARD)?;
-        let (_, text_place) = views.place(&text_area(card.path.clone()))?;
-        let gutter = views.read::<Viewport>(&card.path)?.grid.gutter;
-
-        Some(with_measuring_pen(views.style(), views.fonts(), |pen| {
-            let layout = card.layout(pen, text_place.rect, gutter);
-
-            run(card, &layout, place.rect)
-        }))
+    fn placed_card(&self, views: &ViewReader) -> Option<PlacedCard> {
+        self.card.get(&())?.placed(&mut views.as_tracking())
     }
 
     pub(super) fn card_input(&mut self, input: Input, cx: &mut Cx<Self>) {
@@ -357,6 +369,7 @@ impl Changes {
                 ChangeCardSpot::Previous => self.jump(-1, cx),
                 ChangeCardSpot::Next => self.jump(1, cx),
                 ChangeCardSpot::Revert => self.revert_change(cx),
+                ChangeCardSpot::Close => self.close_card(cx),
             },
             Input::Wheel { delta, phase, .. } => self.scroll_card((delta, phase), cx),
             _ => {}
@@ -364,7 +377,8 @@ impl Changes {
     }
 
     fn scroll_card(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let rows = self.with_card(&cx.views(), |card, layout, _| card.rows(layout));
+        let placed = self.placed_card(&cx.views());
+        let rows = (self.card.get(&()).zip(placed)).map(|(card, it)| card.rows(&it.layout));
         let (line, now) = (cx.style().line() as f64, cx.now);
         if let Some(rows) = rows
             && let Some(card) = self.card.get_mut(&(), cx)
@@ -374,34 +388,46 @@ impl Changes {
     }
 
     pub(super) fn card_hit_test(&self, at: Point, views: &ViewReader) -> HitInfo {
-        let found = self.with_card(views, |_, layout, rect| {
-            let spot = layout.under((at.x - rect.x, at.y - rect.y))?;
-            let button = layout.button_rect(spot);
-            let anchor = Rect::new(
-                rect.x + f64::from(button.left),
-                rect.y + f64::from(button.top),
-                button.width.into(),
-                button.height as f64,
-            );
-
-            Some((spot, anchor))
-        });
-        let Some((spot, anchor)) = found.flatten() else {
+        let Some(PlacedCard {
+            layout, text_rect, ..
+        }) = self.placed_card(views)
+        else {
             return HitInfo::default();
         };
+        let corner = (
+            text_rect.x + f64::from(layout.rect.left),
+            text_rect.y + f64::from(layout.rect.top),
+        );
+        let Some(spot) = layout.under((at.x - corner.0, at.y - corner.1)) else {
+            return HitInfo::default();
+        };
+        let button = layout.button_rect(spot);
+        let anchor = Rect::new(
+            corner.0 + f64::from(button.left),
+            corner.1 + f64::from(button.top),
+            button.width.into(),
+            button.height as f64,
+        );
         let button = match spot {
-            ChangeCardSpot::Previous => Some((UiText::PreviousChange, KeyAction::CodePrevChange)),
-            ChangeCardSpot::Next => Some((UiText::NextChange, KeyAction::CodeNextChange)),
-            ChangeCardSpot::Revert => None,
+            ChangeCardSpot::Previous => (UiText::PreviousChange, KeyAction::CodePrevChange),
+            ChangeCardSpot::Next => (UiText::NextChange, KeyAction::CodeNextChange),
+            ChangeCardSpot::Close => (UiText::CloseChange, KeyAction::CommonCancel),
+            ChangeCardSpot::Revert => {
+                return HitInfo {
+                    spot: HitSpot::ChangeCard(spot),
+                    cursor_icon: CursorIcon::Pointer,
+                    ..HitInfo::default()
+                };
+            }
         };
 
         HitInfo {
             spot: HitSpot::ChangeCard(spot),
             cursor_icon: CursorIcon::Pointer,
-            tooltip: button.map(|(name, action)| TooltipContent {
+            tooltip: Some(TooltipContent {
                 text: TooltipText::Button {
-                    name: t(name),
-                    action: Some(action),
+                    name: t(button.0),
+                    action: Some(button.1),
                 },
                 anchor,
             }),
@@ -409,9 +435,9 @@ impl Changes {
         }
     }
 
+    /// Рисует окошко внутри области его текста: за её край оно не выходит.
     pub(super) fn card_paint(
         &self,
-        rect: Rect,
         now: Instant,
         (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
@@ -420,17 +446,18 @@ impl Changes {
             Some(HitSpot::ChangeCard(spot)) => Some(spot),
             _ => None,
         };
-        let place = pepe_ui::draw::Rect {
-            left: rect.x as f32,
-            top: rect.y as i32,
-            width: rect.width as f32,
-            height: rect.height as usize,
+        let Some((card, placed)) = self.card.get(&()).zip(self.placed_card(views)) else {
+            return;
         };
+        let mut layout = placed.layout;
+        let shift = (placed.animation.y).map_or(0.0, |animation| animation.offset(now));
+        layout.rect.top += shift.round() as i32;
+        let (title, note) = (card.title(), card.note());
+        let top = card.scroll.drawn_top(now);
         let fonts = views.fonts();
-        self.with_card(views, |card, layout, _| {
-            let (title, top) = (card.title(), card.scroll.drawn_top(now));
-            let mut painter = Painter { out, style, fonts };
-            (card.card(&title)).paint(&mut painter, layout, (place, top), hovered);
+        let mut painter = Painter { out, style, fonts };
+        painter.part(placed.text_rect.area(), |painter| {
+            (card.card((&title, &note))).paint(painter, &layout, top, hovered);
         });
     }
 

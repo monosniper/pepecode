@@ -574,10 +574,12 @@ impl TextPainter<'_> {
         };
         let (theme, scale) = (&self.layout.style.theme, self.layout.style.scale);
         let line_height = self.layout.grid.line;
+        // У изменённого места строк бывает больше, чем было: лишние отмечены добавленными.
+        let is_extra = row.line - change.new.start.min(row.line) >= change.old.len();
         let color = match change.kind() {
-            ChangeKind::Added => theme.added,
-            ChangeKind::Modified => theme.modified,
             ChangeKind::Deleted => theme.deleted,
+            ChangeKind::Modified if !is_extra => theme.modified,
+            ChangeKind::Modified | ChangeKind::Added => theme.added,
         };
         let is_hovered = self.hovered == Some(HitSpot::LineChange(index));
         let color = match is_hovered {

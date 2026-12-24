@@ -715,5 +715,6 @@ done
         UiText::RevertChange => "Откатить",
         UiText::NextChange => "Следующее изменение",
         UiText::PreviousChange => "Предыдущее изменение",
+        UiText::CloseChange => "Закрыть",
     }
 }

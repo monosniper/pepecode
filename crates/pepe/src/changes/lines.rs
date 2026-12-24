@@ -4,12 +4,12 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{
-    Buffer, FileEncoding, TextPosition,
+    Buffer, FileEncoding, Gap, TextPosition,
     diff::{self, LineChange},
 };
 use pepe_lib::vcs::objects::Object;
 use pepe_ui::{
-    draw::TextDecorations,
+    draw::{TextDecorations, parts::ChangeCardLayout},
     text::{Phrase, UiText, t},
 };
 
@@ -26,7 +26,7 @@ use crate::{
     status::msg::StatusMsg,
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
-        view::{Caret, Decorations, Journal, Text},
+        view::{Caret, Decorations, Journal, LineGaps, LineGapsView, Text},
     },
     vcs::view::ComparedCommit,
 };
@@ -48,6 +48,23 @@ pub(super) struct TextChanges {
     pub(super) changes: Arc<Vec<LineChange>>,
     /// Изменения ещё ни разу не приходили.
     is_first: bool,
+    /// Перед какой строкой раздвинут текст под окошко изменения и сколько в окошке прежних строк.
+    pub(super) card: Option<(usize, usize)>,
+}
+
+impl ComputeView<LineGaps> for TextChanges {
+    fn compute_view(&self, _: &PathBuf, views: &mut TrackingReader) -> LineGapsView {
+        let gap = self.card.map(|(before, line_count)| Gap {
+            before,
+            rows: ChangeCardLayout::rows(views.style(), line_count),
+        });
+
+        LineGapsView {
+            revision: self.revision,
+            gaps: gap.into_iter().collect(),
+            is_revealed: true,
+        }
+    }
 }
 
 impl ComputeView<Decorations> for TextChanges {
@@ -115,6 +132,7 @@ impl Changes {
                 loaded,
                 changes: Arc::default(),
                 is_first: true,
+                card: None,
             };
             self.texts.insert(path.clone(), changes, cx);
 

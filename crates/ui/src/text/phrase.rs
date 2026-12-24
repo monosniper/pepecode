@@ -525,6 +525,12 @@ pub enum Phrase<'a> {
         number: usize,
         count: usize,
     },
+    ChangeExtent {
+        first: usize,
+        last: usize,
+        old: usize,
+        new: usize,
+    },
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

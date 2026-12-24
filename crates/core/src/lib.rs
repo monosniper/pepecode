@@ -18,7 +18,7 @@ pub use buffer::{
     Buffer, ByteChange, EditPoint, MAX_FILE_SIZE, Snapshot, TextChange, TextPosition, merge_changes,
 };
 pub use cells::TAB_WIDTH;
-pub use editor::{CaretRange, Command, CommentMarks, Editor, Fold, INLAY_SIZE, Inlay, Motion};
+pub use editor::{CaretRange, Command, CommentMarks, Editor, Fold, Gap, INLAY_SIZE, Inlay, Motion};
 pub use encoding::{FileEncoding, decode};
 pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};

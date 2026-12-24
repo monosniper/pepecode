@@ -10,7 +10,7 @@ use super::{
     Texts,
     msg::{CommandKind, JumpCause, JumpTarget, TextsEvent},
     open::ScrollMode,
-    view::search_preview_text,
+    view::{LineGaps, search_preview_text},
 };
 use crate::{
     exec::{
@@ -202,6 +202,32 @@ impl Texts {
         };
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
             open_text.apply(Command::Inlays(inlays));
+        }
+    }
+
+    /// Берёт опубликованные промежутки между строками, если они посчитаны для нынешнего текста.
+    pub(super) fn update_gaps(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let Some(open_text) = self.open_texts.get(path) else {
+            return;
+        };
+        let revision = open_text.editor().buffer().revision();
+        let views = cx.views();
+        let ids = views.ids::<LineGaps>().filter(|(_, it)| it == path);
+        let published: Vec<_> = ids.filter_map(|id| views.read::<LineGaps>(id)).collect();
+        if published.iter().any(|it| it.revision != revision) {
+            return;
+        }
+        let revealed = published.iter().find(|it| it.is_revealed);
+        let revealed = revealed.and_then(|it| it.gaps.first()).copied();
+        let gaps = published.iter().flat_map(|it| it.gaps.iter().copied());
+        let (gaps, now) = (gaps.collect(), cx.now);
+        let is_new = revealed.is_some_and(|gap| !open_text.editor().gaps().contains(&gap));
+        let visible_size = self.visible_size(path, cx);
+        if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+            open_text.set_gaps(gaps, now);
+            if let Some((gap, visible_size)) = revealed.filter(|_| is_new).zip(visible_size) {
+                open_text.reveal_gap(gap, visible_size, now);
+            }
         }
     }
 

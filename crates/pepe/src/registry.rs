@@ -168,6 +168,7 @@ macro_rules! view_types {
             FileClipboard: file_clipboard = crate::file_ops::view::FileClipboard;
             Hover: hover = crate::hints::view::Hover;
             CompletionList: completion_list = crate::completion::view::CompletionList;
+            LineGaps: line_gaps = crate::texts::view::LineGaps;
             InlayHints: inlay_hints = crate::hints::view::InlayHints;
             SignatureHint: signature_hint = crate::hints::view::SignatureHint;
             Breadcrumbs: breadcrumbs = crate::hints::view::Breadcrumbs;

@@ -82,3 +82,13 @@
 @ changes/lines.rs
 -            Some(card) if count > 0 => {
 +            Some(card) if count > 0 && card.number > count => {
+
+# changes.17 под окошком строки не раздвигаются
+@ changes/card.rs
+-            changes.card = gap;
++            changes.card = gap.filter(|_| false);
+
+# changes.18 новое окошко у нижнего края не прокручивает текст
+@ texts/edit.rs
+-        let is_new = revealed.is_some_and(|gap| !open_text.editor().gaps().contains(&gap));
++        let is_new = revealed.is_some_and(|gap| open_text.editor().gaps().contains(&gap));

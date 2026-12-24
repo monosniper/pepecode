@@ -304,6 +304,16 @@ impl<'a> ViewReader<'a> {
     }
 }
 
+impl<'a> ViewReader<'a> {
+    /// Чтение для расчёта, общего с вычислением вида; прочитанного здесь никто не запоминает.
+    pub fn as_tracking(self) -> TrackingReader<'a> {
+        TrackingReader {
+            views: self,
+            dependencies: Vec::new(),
+        }
+    }
+}
+
 /// Что вид прочёл при вычислении: когда оно сменится, вид надо вычислить заново.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Dependency {

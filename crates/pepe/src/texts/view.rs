@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{CaretRange, Indentation, Snapshot, TextChange, TextPosition};
+use pepe_core::{CaretRange, Gap, Indentation, Snapshot, TextChange, TextPosition};
 use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::{Line, TextDecorations};
 
@@ -292,6 +292,23 @@ pub(crate) fn decorations(path: &PathBuf, views: &ViewReader) -> TextDecorations
 
     ids.filter_map(|id| views.read::<Decorations>(id))
         .fold(TextDecorations::default(), TextDecorations::merged_with)
+}
+
+/// Пустые ряды, которые владелец просит раздвинуть в тексте `revision`, чтобы рисовать в них.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineGapsView {
+    pub revision: u64,
+    pub gaps: Vec<Gap>,
+    /// Прокрутить текст так, чтобы новый промежуток был виден.
+    pub is_revealed: bool,
+}
+
+pub struct LineGaps;
+
+impl ViewType for LineGaps {
+    type Publisher = AnyPublisher;
+    type Id = (ComponentId, PathBuf);
+    type Value = LineGapsView;
 }
 
 pub struct Text;

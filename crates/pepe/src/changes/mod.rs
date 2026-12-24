@@ -27,7 +27,7 @@ use crate::{
         work::Answer,
     },
     files::view::{PanelList, PanelTab, PanelTabView},
-    texts::view::Decorations,
+    texts::view::{Decorations, LineGaps},
     vcs::view::{Repository, RepositoryView},
     widget::{list::List, text_box::TextBox},
 };
@@ -84,7 +84,10 @@ views_from_state! { Changes {
         Area(AreaKey { component: ComponentId::Changes, area: AreaId::PanelList }),
     }
     segment: Segment[id: ()] => { PanelTab(ComponentId::Changes) }
-    texts: TextChanges[path: PathBuf] => { Decorations((ComponentId::Changes, path)) }
+    texts: TextChanges[path: PathBuf] => {
+        Decorations((ComponentId::Changes, path)),
+        LineGaps((ComponentId::Changes, path)),
+    }
     card: ShownChange[id: ()] => {
         Area(CARD),
         Place(PlaceId { area: CARD, parent: CARD }),
@@ -301,7 +304,7 @@ impl Component for Changes {
     ) {
         match area {
             AreaId::PanelList => self.tab_paint(rect, now, (style, views), out),
-            AreaId::ChangeCard => self.card_paint(rect, now, (style, views), out),
+            AreaId::ChangeCard => self.card_paint(now, (style, views), out),
             _ => {}
         }
     }

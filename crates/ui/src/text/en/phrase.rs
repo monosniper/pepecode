@@ -649,7 +649,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             count_noun(CountNoun::Commits, count)
         ),
         Phrase::FetchedAgo(value) => write!(f, "updated {value} ago"),
-        Phrase::ChangeNumber { number, count } => write!(f, "{number} of {count}"),
+        Phrase::ChangeNumber { number, count } => write!(f, "Change {number} of {count}"),
+        Phrase::ChangeExtent {
+            first,
+            last,
+            old,
+            new,
+        } => change_extent(f, (first, last), (old, new)),
     }
 }
 
@@ -669,5 +675,26 @@ const fn count_noun(noun: CountNoun, count: usize) -> &'static str {
         CountNoun::Words => plural(count, "word", "words"),
         CountNoun::Carets => plural(count, "cursor", "cursors"),
         CountNoun::Commits => plural(count, "commit", "commits"),
+    }
+}
+
+/// Какие строки изменены, от `first` до `last`, и сколько их было и стало. У удалённого `last` -
+/// строка перед ним.
+fn change_extent(
+    f: &mut fmt::Formatter,
+    (first, last): (usize, usize),
+    (old, new): (usize, usize),
+) -> fmt::Result {
+    match (first, last) {
+        (_, 0) => write!(f, "· at the start of the file")?,
+        (first, last) if last < first => write!(f, "· after line {last}")?,
+        (first, last) if last == first => write!(f, "· line {first}")?,
+        _ => write!(f, "· lines {first}-{last}")?,
+    }
+    let noun = |count| if count == 1 { "line" } else { "lines" };
+    match (old, new) {
+        (0, new) => write!(f, " · {new} {} added", noun(new)),
+        (old, 0) => write!(f, " · {old} {} deleted", noun(old)),
+        (old, new) => write!(f, " · was {old} {}, now {new}", noun(old)),
     }
 }

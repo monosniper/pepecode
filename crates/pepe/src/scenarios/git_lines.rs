@@ -92,7 +92,7 @@ fn button(h: &mut Harness, spot: ChangeCardSpot) -> Point {
     for step in 1..place.width as i32 {
         let at = Point {
             x: place.x + place.width - f64::from(step),
-            y: place.y + 16.0,
+            y: place.y + 14.0,
         };
         h.exec.move_pointer(at);
         if hovered(h) == Some(HitSpot::ChangeCard(spot)) {
@@ -173,13 +173,23 @@ fn new_and_renamed_files_are_compared_with_what_git_knows() {
 #[test]
 fn click_on_the_strip_opens_the_old_text() {
     both_repo(FILES, |h| {
+        h.resize(1200.0, 700.0);
         open_edited(h);
         h.exec.move_pointer(strip_point(h, 1));
         assert_eq!(hovered(h), Some(HitSpot::LineChange(0)));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         click_strip(h, 1);
         let texts = words(h, &CARD);
-        assert_eq!(texts, ["1 из 3", t(UiText::RevertChange), "два"]);
+        assert_eq!(
+            texts,
+            [
+                "Изменение 1 из 3",
+                "· строка 2 · было 1 строка, стало 1",
+                t(UiText::RevertChange),
+                "−",
+                "два"
+            ]
+        );
         assert_eq!(h.focus(), h.text_area("a.txt"), "клавиши у текста");
         press(h, "Esc");
         assert!(!h.visible(&CARD));
@@ -198,18 +208,18 @@ fn f7_walks_the_changes_and_shows_them() {
     both_repo(FILES, |h| {
         open_edited(h);
         for (key, line, title) in [
-            ("F7", 1, "1 из 3"),
-            ("F7", 2, "2 из 3"),
-            ("F7", 6, "3 из 3"),
-            ("F7", 1, "1 из 3"),
-            ("Shift+F7", 6, "3 из 3"),
+            ("F7", 1, "Изменение 1 из 3"),
+            ("F7", 2, "Изменение 2 из 3"),
+            ("F7", 6, "Изменение 3 из 3"),
+            ("F7", 1, "Изменение 1 из 3"),
+            ("Shift+F7", 6, "Изменение 3 из 3"),
         ] {
             press(h, key);
             assert_eq!(caret_line(h), line, "{key}");
             assert_eq!(words(h, &CARD)[0], title);
         }
         click_button(h, ChangeCardSpot::Previous);
-        assert_eq!(words(h, &CARD)[0], "2 из 3");
+        assert_eq!(words(h, &CARD)[0], "Изменение 2 из 3");
         button(h, ChangeCardSpot::Next);
         let tooltip = h.see::<Tooltip>(&()).unwrap().as_ref().unwrap();
         assert!(matches!(
@@ -217,7 +227,7 @@ fn f7_walks_the_changes_and_shows_them() {
             TooltipText::Button { name, .. } if *name == t(UiText::NextChange)
         ));
         click_button(h, ChangeCardSpot::Next);
-        assert_eq!(words(h, &CARD)[0], "3 из 3");
+        assert_eq!(words(h, &CARD)[0], "Изменение 3 из 3");
         h.open("b.txt", false);
         h.settle();
         assert!(!h.visible(&CARD), "окошко уходит вместе с текстом");
@@ -260,7 +270,7 @@ fn card_stays_with_its_change() {
         press(h, "F7");
         press(h, "End");
         press(h, "x");
-        assert_eq!(words(h, &CARD)[0], "1 из 3");
+        assert_eq!(words(h, &CARD)[0], "Изменение 1 из 3");
         for _ in 0.." словаx".chars().count() {
             press(h, "Backspace");
         }
@@ -289,6 +299,63 @@ fn long_old_text_is_scrolled() {
         h.wait(1000);
         assert!(words(h, &CARD).contains(&"старая 39".into()));
         assert_eq!(h.see::<Viewport>(&h.path("a.txt")).unwrap().top, 0.0);
+    });
+}
+
+/// Под окошком строки раздвигаются: оно ничего не закрывает, а курсор его перешагивает.
+#[test]
+fn card_pushes_the_lines_apart() {
+    both_repo(FILES, |h| {
+        open_edited(h);
+        let line_top = |h: &Harness, line| h.code("a.txt", (line, 0)).y;
+        let old_tops = [1, 2].map(|line| line_top(h, line));
+        press(h, "F7");
+        let place = place_of(&h.exec, &CARD).unwrap();
+        assert_eq!(line_top(h, 1), old_tops[0]);
+        assert!(
+            line_top(h, 2) > place.y + place.height,
+            "строка ниже окошка"
+        );
+        assert!(place.y > old_tops[0]);
+        press(h, "Down");
+        assert_eq!(caret_line(h), 2);
+        press(h, "Up");
+        assert_eq!(caret_line(h), 1);
+        press(h, "Esc");
+        assert_eq!(line_top(h, 2), old_tops[1], "строки снова рядом");
+    });
+}
+
+/// Изменение у нижнего края экрана: текст прокручивается, чтобы окошко было видно.
+#[test]
+fn card_at_the_bottom_is_scrolled_into_view() {
+    let old: String = (0..80).map(|line| format!("строка {line}\n")).collect();
+    both_repo(&[("a.txt", &old)], |h| {
+        std::fs::write(h.path("a.txt"), old.replace("строка 40\n", "другая\n")).unwrap();
+        h.open("a.txt", false);
+        refresh(h);
+        let area = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+        let row_count = (area.height / h.exec.views().style().line() as f64) as usize;
+        let at = Point {
+            x: area.x + 300.0,
+            y: area.y + 30.0,
+        };
+        // Изменённая строка - предпоследняя на экране.
+        h.exec.send(crate::texts::msg::TextsMsg::MoveCaret {
+            path: h.path("a.txt"),
+            at: (40, 0).into(),
+            cause: crate::texts::msg::JumpCause::Jump,
+        });
+        h.settle();
+        let top = h.see::<Viewport>(&h.path("a.txt")).unwrap().top;
+        let wanted = (40 + 2 - row_count) as f64;
+        h.wheel(at, ((wanted - top) / 3.0) as f32);
+        h.wait(1000);
+        click_strip(h, 40);
+        h.wait(1000);
+        let place = place_of(&h.exec, &CARD).unwrap();
+        assert!(place.height >= 60.0, "видно целиком: {place:?}");
+        assert!(place.y + place.height <= area.y + area.height);
     });
 }
 

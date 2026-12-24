@@ -582,6 +582,7 @@ pub enum UiText {
     RevertChange,
     NextChange,
     PreviousChange,
+    CloseChange,
 }
 
 /// Текст `key` на языке интерфейса.

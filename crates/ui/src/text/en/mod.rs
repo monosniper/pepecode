@@ -707,5 +707,6 @@ done
         UiText::RevertChange => "Revert",
         UiText::NextChange => "Next Change",
         UiText::PreviousChange => "Previous Change",
+        UiText::CloseChange => "Close",
     }
 }
