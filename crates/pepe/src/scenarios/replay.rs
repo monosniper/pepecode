@@ -108,6 +108,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Writes, _) => Some("запись файлов"),
         (WorkQueue::Rescue, Some("copy")) => Some("аварийная копия"),
         (WorkQueue::Rescue, _) => Some("восстановление"),
+        (WorkQueue::GitWrites, _) => Some("запись в git"),
         (WorkQueue::Highlight, Some("preview")) => Some("предпросмотр"),
         (WorkQueue::Highlight, _) => Some("подсветка"),
         (WorkQueue::Clipboard, _) => Some("чтение буфера"),

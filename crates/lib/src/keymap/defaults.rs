@@ -131,6 +131,8 @@ pub const DEFAULTS: &[Binding] = &[
     binding(GitCheckout, GLOBAL, &[ctrl_shift(letter(b'G'))]),
     binding(GitReview, GLOBAL, &[ctrl_shift(letter(b'M'))]),
     binding(GitBlame, GLOBAL, &[ctrl_alt(letter(b'A'))]),
+    binding(GitPush, GLOBAL, &[ctrl_shift(letter(b'K'))]),
+    binding(GitUpdate, GLOBAL, &[ctrl_alt(letter(b'U'))]),
     binding(EditCopy, &[Editor, Tree, Viewer], &[ctrl(letter(b'C'))]),
     binding(EditCut, EDITOR_AND_TREE, &[ctrl(letter(b'X'))]),
     binding(EditPaste, EDITOR_AND_TREE, &[ctrl(letter(b'V'))]),

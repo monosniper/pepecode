@@ -31,6 +31,7 @@ use crate::{
     texts::msg::{OpenParams, TextsEvent, TextsMsg},
     unsaved_changes::view::ExitPending,
     updates::msg::UpdatesMsg,
+    vcs::msg::VcsMsg,
 };
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
@@ -240,6 +241,9 @@ impl Component for Status {
                 cx.send(DiskMsg::Encoding { at: point });
             }
             return;
+        }
+        if spot == HitSpot::WorkIndicator {
+            return cx.send(VcsMsg::StopWrite);
         }
         if spot == HitSpot::UpdateMark {
             return cx.send(UpdatesMsg::ToggleCard);

@@ -169,6 +169,7 @@ fn the_earliest_work_is_shown() {
             indicator: WorkIndicator::ScanningProject,
             since: h.exec.now(),
             percent: Some(42),
+            can_stop: false,
         };
         h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
         h.wait(10);
@@ -207,6 +208,7 @@ fn activity_of_a_panicked_owner_is_cleared() {
             indicator: WorkIndicator::ScanningProject,
             since: h.exec.now(),
             percent: None,
+            can_stop: false,
         };
         h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
         assert_eq!(status_texts(h), ["Индексация"]);
@@ -252,6 +254,7 @@ fn sign_turns_by_a_frame_at_a_time() {
             indicator: WorkIndicator::ScanningProject,
             since: h.exec.now(),
             percent: None,
+            can_stop: false,
         };
         h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
         let activity_start = h.exec.now();
@@ -716,6 +719,9 @@ fn is_used(indicator: WorkIndicator) -> bool {
         | WorkIndicator::LoadingBranches
         | WorkIndicator::PreparingReview
         | WorkIndicator::SwitchingBranch
+        | WorkIndicator::Pushing
+        | WorkIndicator::Fetching
+        | WorkIndicator::Merging
         | WorkIndicator::ChoosingFolder
         | WorkIndicator::Connecting
         | WorkIndicator::Chatting => true,

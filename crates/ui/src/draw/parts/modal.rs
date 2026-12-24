@@ -353,11 +353,19 @@ impl ModalLayout {
         let (left, right) = (rect.left + padding, rect.right() - padding);
         for (index, file) in dialog.visible_files(self.page).iter().enumerate() {
             let top = rect.top + padding as i32 + (index * row_height) as i32;
-            let (icon, color) = painter.file_icon(file.name, theme.dim);
+            let (icon, color) = match file.icon {
+                Some(icon) => (icon, theme.dim),
+                None => painter.file_icon(file.name, theme.dim),
+            };
             let text_left = painter.row_icon(icon, (left, top, row_height), color);
-            let count = file.count.to_string();
-            let count_place = (right, top, row_height);
-            let count_left = painter.row_aside((Face::Small, &count), count_place, theme.dim);
+            let place = (right, top, row_height);
+            let count_left = match file.aside {
+                RowAside::Text(text) => painter.row_aside((Face::Small, text), place, theme.dim),
+                RowAside::Count(count) => {
+                    painter.row_aside((Face::Small, &count.to_string()), place, theme.dim)
+                }
+                RowAside::Lines(added, deleted) => painter.line_totals((added, deleted), place),
+            };
             let max_right = count_left - painter.scaled(ICON_GAP);
             let max_width = (max_right - text_left).max(0.0);
             let name = painter.fonts.fit(Face::Body, file.name, max_width, scale);
@@ -538,6 +546,27 @@ pub enum ButtonKind {
     Primary,
 }
 
+impl Painter<'_> {
+    /// Рисует у правого края `right`, сколько строк добавлено и удалено; возвращает левый край.
+    pub fn line_totals(
+        &mut self,
+        (added, deleted): (usize, usize),
+        (right, top, height): (f32, i32, usize),
+    ) -> f32 {
+        let theme = &self.style.theme;
+        let mut left = right;
+        for (sign, count, color) in [('-', deleted, theme.deleted), ('+', added, theme.added)] {
+            if count > 0 {
+                let gap = if left < right { self.scaled(6.0) } else { 0.0 };
+                let text = format!("{sign}{count}");
+                left = self.row_aside((Face::Small, &text), (left - gap, top, height), color);
+            }
+        }
+
+        left
+    }
+}
+
 impl ButtonKind {
     pub(crate) fn is_left(self) -> bool {
         matches!(self, ButtonKind::Quiet | ButtonKind::Danger)
@@ -573,12 +602,25 @@ pub struct Check<'a> {
 /// Сколько строк списка видно сразу самое большее.
 pub const VISIBLE_ROWS: usize = 12;
 
-/// Файл в списке окошка: имя, папка от корня проекта и число правок в нём.
+/// Сведения у правого края строки списка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowAside<'a> {
+    Text(&'a str),
+    /// Число правок в файле.
+    Count(usize),
+    /// Сколько строк добавлено и удалено.
+    Lines(usize, usize),
+}
+
+/// Строка списка окошка, которую только показывают: файл и папка от корня проекта либо коммит и
+/// его автор.
 #[derive(Clone, Copy, Debug)]
 pub struct ModalFile<'a> {
+    /// `None` - строка о файле, и значок выбирается по его имени.
+    pub icon: Option<Icon>,
     pub name: &'a str,
     pub dir: &'a str,
-    pub count: usize,
+    pub aside: RowAside<'a>,
 }
 
 /// Что показывает окошко.

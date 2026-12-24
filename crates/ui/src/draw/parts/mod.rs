@@ -15,12 +15,14 @@ pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod modal;
+pub(crate) mod output_window;
 pub(crate) mod popup;
 pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
 pub(crate) mod tabs;
+pub(crate) mod toast;
 pub(crate) mod update;
 pub(crate) mod viewer;
 pub(crate) mod welcome;
@@ -56,9 +58,10 @@ pub use list::{
 pub use markdown::select::MarkdownPosition;
 pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
 pub use modal::{
-    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_ROWS,
-    clamp_shifted,
+    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, RowAside,
+    VISIBLE_ROWS, clamp_shifted,
 };
+pub use output_window::{OutputLayout, OutputSpot, OutputWindow};
 pub use popup::PopupLayout;
 pub use popup::popup_page;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
@@ -82,6 +85,7 @@ pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
     tab_width,
 };
+pub use toast::{Toast, ToastSpot, ToastTone, ToastsLayout};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,
 };

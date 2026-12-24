@@ -64,6 +64,7 @@ pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
         indicator,
         since,
         percent: None,
+        can_stop: false,
     });
     let other_activities = views.ids::<Activity>();
     let other_activities =

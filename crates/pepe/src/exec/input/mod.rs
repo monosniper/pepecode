@@ -11,7 +11,9 @@ use std::sync::Arc;
 pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
-use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, UpdateCardSpot, ViewerSpot};
+use pepe_ui::draw::parts::{
+    FinderSpot, OutputSpot, PreviewSpot, SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
+};
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon, ResizeDirection};
@@ -103,8 +105,14 @@ pub enum HitSpot {
     Notice,
     /// Кодировка в строке статуса.
     Encoding,
+    /// Ход работы в строке статуса, который останавливает нажатие.
+    WorkIndicator,
     /// Метка об обновлении в строке статуса.
     UpdateMark,
+    /// Уведомление git по его номеру в стопке и место в нём.
+    Toast(usize, ToastSpot),
+    /// Место окошка с выводом git.
+    GitOutput(OutputSpot),
     /// Кнопка или ссылка плашки обновления.
     UpdateCard(UpdateCardSpot),
     /// Кнопка окошка по её номеру.

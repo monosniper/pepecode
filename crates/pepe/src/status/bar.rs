@@ -81,6 +81,9 @@ fn work_label(indicator: WorkIndicator) -> &'static str {
         WorkIndicator::LoadingBranches => UiText::WorkBranching,
         WorkIndicator::PreparingReview => UiText::WorkViewing,
         WorkIndicator::SwitchingBranch => UiText::WorkSwitching,
+        WorkIndicator::Pushing => UiText::WorkPushing,
+        WorkIndicator::Fetching => UiText::WorkFetching,
+        WorkIndicator::Merging => UiText::WorkMerging,
         WorkIndicator::Connecting => UiText::WorkConnecting,
         WorkIndicator::QueryingServer => UiText::WorkDefining,
         WorkIndicator::InstallingServer => UiText::WorkProviding,
@@ -310,7 +313,7 @@ impl<'a> Bar<'a> {
 
     /// Рисует строку: слева путь, счётчики замечаний, сообщение и значок работы, справа сведения о
     /// тексте и место курсора. Возвращает нажимаемые участки.
-    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 3] {
+    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 4] {
         let (theme, ui) = (&self.style.theme, self.style.scale.ui);
         let PixelRect { width, height, .. } = self.area;
         let gap = Status::GAP * ui;
@@ -348,8 +351,16 @@ impl<'a> Bar<'a> {
             ));
             left += gap;
         }
+        let mut work_item = None;
         if let Some((activity, spinner_frame)) = self.work_indicator {
-            left = self.paint_work_indicator(out, activity, spinner_frame, left) + gap;
+            let work_left = left;
+            left = self.paint_work_indicator(out, activity, spinner_frame, left);
+            work_item = (activity.can_stop).then_some((
+                HitSpot::WorkIndicator,
+                (work_left, left),
+                (0, height),
+            ));
+            left += gap;
         }
         if let Some(permission_text) = self.permission_text {
             self.write(out, Face::Caption, permission_text, left, theme.muted);
@@ -374,7 +385,7 @@ impl<'a> Bar<'a> {
             Painter { out, style, fonts }.field(layout, input, field_state);
         }
 
-        [notice_item, encoding_item, mark_item]
+        [notice_item, work_item, encoding_item, mark_item]
     }
 
     /// Рисует кольцо хода работы, подпись и проценты от левого края `left` и возвращает правый
@@ -402,6 +413,10 @@ impl<'a> Bar<'a> {
                 color,
             });
         }
+        let muted = match activity.can_stop && self.hovered == Some(HitSpot::WorkIndicator) {
+            true => self.style.theme.text,
+            false => muted,
+        };
         let label_left = left + 12.0 * ui + 6.0 * ui;
         let right = label_left
             + self.write(

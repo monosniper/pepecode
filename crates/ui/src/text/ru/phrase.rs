@@ -597,6 +597,38 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::RereadIn(encoding) => write!(f, "Перечитать в {encoding}?"),
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} не читается в {encoding}"),
+        Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
+        Phrase::PushNew(value) => write!(f, "{value} - новая ветка на сервере"),
+        Phrase::ServerAhead { upstream, count } => write!(
+            f,
+            "{upstream} впереди на {count} {}",
+            plural(count, forms(CountNoun::Commits))
+        ),
+        Phrase::Pushed { branch, count } => write!(
+            f,
+            "{branch}: отправлено {count} {}",
+            plural(count, forms(CountNoun::Commits))
+        ),
+        Phrase::Updated { branch, count } => write!(
+            f,
+            "{branch}: забрано {count} {}",
+            plural(count, forms(CountNoun::Commits))
+        ),
+        Phrase::Diverged { ahead, behind } => write!(
+            f,
+            "Не отправлено {ahead} {}, на сервере новых - {behind}",
+            plural(ahead, forms(CountNoun::Commits))
+        ),
+        Phrase::MergeStopped(value) => write!(
+            f,
+            "Слияние остановлено: конфликт в {value} {}",
+            plural(value, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::MoreCommits(value) => write!(
+            f,
+            "ещё {value} {}",
+            plural(value, forms(CountNoun::Commits))
+        ),
     }
 }
 
@@ -615,5 +647,6 @@ const fn forms(noun: CountNoun) -> [&'static str; 3] {
         CountNoun::Variables => ["переменная", "переменные", "переменных"],
         CountNoun::Words => ["слово", "слова", "слов"],
         CountNoun::Carets => ["курсор", "курсора", "курсоров"],
+        CountNoun::Commits => ["коммит", "коммита", "коммитов"],
     }
 }

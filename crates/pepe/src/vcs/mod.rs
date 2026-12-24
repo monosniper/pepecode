@@ -7,9 +7,13 @@ mod changes;
 mod lines;
 mod link;
 pub mod msg;
+mod output;
 mod project;
+mod remote;
 mod steps;
+mod toasts;
 pub mod view;
+mod writes;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,15 +32,15 @@ use crate::{
         TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
         view::{
-            Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Rect,
-            Window,
+            Activity, Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point,
+            Rect, Window,
         },
         views_from_state,
         work::{Answer, RequestSlot, Subscription},
     },
     files::view::{FileDecorations, FileDecorationsView, PanelList, PanelTab, PanelTabView},
     panes::view::{pane_rect, text_area},
-    status::view::StatusInput,
+    status::{msg::StatusMsg, view::StatusInput},
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
@@ -44,11 +48,15 @@ use branches::{BRANCHES_AREA, Branches};
 use changes::Changes;
 use link::{REVIEW_LINK_AREA, ReviewLinkLine};
 use msg::{LocalBranches, VcsMsg};
+use output::{OUTPUT_AREA, Output};
 use steps::{CurrentStep, STEPS_AREA};
+use toasts::{TOASTS_AREA, Toasts};
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
     BranchLabelView, DIVIDER_GRAB_WIDTH, ReviewStep, STATUS_DELAY, blame_column_width,
 };
+
+use writes::{Purpose, RunningWrite, WaitingWrites};
 
 const STATUS_DEADLINE: &str = "состояния файлов";
 const SCROLL_DEADLINE: &str = "движение списка";
@@ -119,6 +127,16 @@ pub struct Vcs {
     link: TrackedMap<ReviewLinkLine>,
     /// Сегмент "Изменения" в шапке панели файлов окна просмотра.
     changes_tab: TrackedMap<PanelTabView>,
+    /// Идущая запись и те, что её ждут.
+    running_write: TrackedMap<RunningWrite>,
+    waiting_writes: WaitingWrites,
+    /// Сколько записей началось: по этому числу они получают номера.
+    write_count: u64,
+    toasts: TrackedMap<Toasts>,
+    /// Окошко с выводом git.
+    output: TrackedMap<Output>,
+    /// В каталоге `.git` что-то сменилось, а о ветках ещё не спрошено.
+    has_git_dir_changed: bool,
 }
 
 views_from_state! { Vcs {
@@ -145,6 +163,15 @@ views_from_state! { Vcs {
         ReviewStep(id),
         Area(STEPS_AREA),
         Place(PlaceId { area: STEPS_AREA, parent: STEPS_AREA }),
+    }
+    running_write: RunningWrite[component: ComponentId] => { Activity(component) }
+    toasts: Toasts[id: ()] => {
+        Area(TOASTS_AREA),
+        Place(PlaceId { area: TOASTS_AREA, parent: TOASTS_AREA }),
+    }
+    output: Output[id: ()] => {
+        Area(OUTPUT_AREA),
+        Place(PlaceId { area: OUTPUT_AREA, parent: OUTPUT_AREA }),
     }
     changes_tab: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
     heading: BranchLabelView[id: ()] => { BranchLabel(id) }
@@ -351,7 +378,22 @@ impl Component for Vcs {
             } => self.toggle_branches(cause, checkout, cx),
             VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
             VcsMsg::RemoteBranches(answer) => self.remote_branches_received(answer, cx),
-            VcsMsg::Switched { name, answer } => self.switched(&name, answer, cx),
+            VcsMsg::Write(write, responder) => {
+                self.enqueue(write, Purpose::Asked(responder), cx);
+            }
+            VcsMsg::WriteWithdrawn(id) => self.write_withdrawn(id),
+            VcsMsg::WriteProgress(number, percent) => self.write_progress(number, percent, cx),
+            VcsMsg::WriteFinished(number, answer) => self.write_finished(number, answer, cx),
+            VcsMsg::StopWrite => self.stop_write(cx),
+            VcsMsg::Push => self.plan_push(cx),
+            VcsMsg::PushPlanned(answer) => self.push_planned(answer, cx),
+            VcsMsg::Update => self.update_branch(cx),
+            VcsMsg::RemoteAnswered(subject, reply) => self.remote_answered(subject, reply, cx),
+            VcsMsg::ServerCommits(answer) => self.server_commits_received(answer, cx),
+            VcsMsg::LinkOpened(Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
+                cx.send(StatusMsg::Fail(error));
+            }
+            VcsMsg::LinkOpened(_) => {}
             VcsMsg::Step(step) => {
                 if let Some(steps) = self.steps.get_mut(&(), cx) {
                     steps.0 = step;
@@ -387,6 +429,8 @@ impl Component for Vcs {
             (AreaId::InputLine, input) => self.branch_input(input, cx),
             (AreaId::PanelList, input) => self.change_input(input, cx),
             (AreaId::Status, input) => self.link_input(input, cx),
+            (AreaId::Toasts, input) => self.toast_input(input, cx),
+            (AreaId::GitOutput, input) => self.output_input(input, cx),
             (
                 AreaId::Blame(_),
                 Input::Pointer {
@@ -418,6 +462,8 @@ impl Component for Vcs {
             AreaId::InputLine => self.branch_hit_test(at, now, views),
             AreaId::PanelList => Some(self.change_hit_test(at, now, views)),
             AreaId::Status => self.link_hit_test(at, views),
+            AreaId::Toasts => self.toast_hit_test(at, views),
+            AreaId::GitOutput => self.output_hit_test(at, views),
             AreaId::Blame(path) => Some(Self::column_hit_test(path, at, views)),
             _ => None,
         }
@@ -437,6 +483,8 @@ impl Component for Vcs {
                 AreaId::InputLine => self.branch_paint(now, (style, views), out),
                 AreaId::PanelList => self.change_paint(now, (style, views), out),
                 AreaId::InfoPopup => self.steps_paint(rect, now, (style, views), out),
+                AreaId::Toasts => self.toast_paint(rect, now, (style, views), out),
+                AreaId::GitOutput => self.output_paint(rect, now, (style, views), out),
                 _ => {}
             }
             return;
@@ -490,7 +538,9 @@ impl Component for Vcs {
     /// Когда спросить состояния файлов или нарисовать следующий кадр: плавной прокрутки списка либо
     /// значка идущего шага подготовки.
     fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
-        let scroll_end = self.branch_deadline(now).or(self.change_deadline(now));
+        let scroll_end = (self.branch_deadline(now))
+            .or(self.change_deadline(now))
+            .or(self.output_deadline(now));
         let scroll = scroll_end.map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
@@ -510,8 +560,8 @@ impl Component for Vcs {
         Deadline::nearest([scroll, status, steps])
     }
 
-    /// Сбрасывает отложенный вопрос и окошко веток. Ветки, корень, сведения о строках, состояния
-    /// файлов и слежка остаются.
+    /// Сбрасывает отложенный вопрос, окошки и ждущие записи. Ветки, корень, сведения о строках,
+    /// состояния файлов, слежка и уведомления остаются, а идущая запись доживает до конца.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Vcs {
             root: std::mem::take(&mut self.root),
@@ -531,6 +581,9 @@ impl Component for Vcs {
             opened_count: self.opened_count,
             authors_width: self.authors_width,
             steps: std::mem::take(&mut self.steps),
+            running_write: std::mem::take(&mut self.running_write),
+            write_count: self.write_count,
+            toasts: std::mem::take(&mut self.toasts),
             ..Vcs::default()
         };
         self.schedule_statuses(cx);

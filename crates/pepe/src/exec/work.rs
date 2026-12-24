@@ -40,6 +40,8 @@ pub enum WorkQueue {
     /// Отправка уведомлений и вопросов процессу сервера языка, по одному за раз.
     Process(ProcessQueue),
     Git,
+    /// Команды git, которые меняют репозиторий, по одной за раз.
+    GitWrites,
     /// Рисование страниц PDF: новые просьбы идут первыми и не ждут чтения файлов.
     PdfPages,
 }
@@ -58,6 +60,7 @@ impl WorkQueue {
             // остальные работы. Отменённые поиски бросают работу на полпути.
             WorkQueue::Programs | WorkQueue::FileOps | WorkQueue::Search | WorkQueue::Git => 16,
             WorkQueue::Writes
+            | WorkQueue::GitWrites
             | WorkQueue::Rescue
             | WorkQueue::Clipboard
             | WorkQueue::Process(_) => 1,

@@ -20,6 +20,7 @@ mod files;
 mod focus;
 mod found_bugs;
 mod frame_work;
+mod git_remote;
 pub mod harness;
 mod hints;
 mod history;

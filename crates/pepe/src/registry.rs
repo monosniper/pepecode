@@ -85,6 +85,7 @@ macro_rules! services {
             Requirements = crate::requirements::Requirements;
             Disk = crate::disk::Disk;
             UnsavedChanges = crate::unsaved_changes::UnsavedChanges;
+            Vcs = crate::vcs::Vcs;
         }
     };
 }
@@ -230,6 +231,10 @@ pub enum AreaId {
     Tooltip,
     /// Плашка обновления редактора.
     UpdateCard,
+    /// Уведомления git в углу окна.
+    Toasts,
+    /// Окошко с выводом git.
+    GitOutput,
     /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
     Status,
@@ -267,6 +272,9 @@ pub enum WorkIndicator {
     LoadingBranches,
     PreparingReview,
     SwitchingBranch,
+    Pushing,
+    Fetching,
+    Merging,
     Connecting,
     QueryingServer,
     InstallingServer,
@@ -411,6 +419,8 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::ViewWrap => TextsMsg::Wrap.into(),
         KeyAction::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         KeyAction::GitBlame => VcsMsg::Blame.into(),
+        KeyAction::GitPush => VcsMsg::Push.into(),
+        KeyAction::GitUpdate => VcsMsg::Update.into(),
         KeyAction::GitReview => VcsMsg::OpenReview.into(),
         KeyAction::GitBranches | KeyAction::GitCheckout => {
             let checkout = key_action == KeyAction::GitCheckout;

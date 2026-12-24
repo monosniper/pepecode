@@ -17,7 +17,7 @@ use pepe_ui::{
 };
 
 use super::{
-    msg::{DialogWidth, PopupQuestion, QuestionOption},
+    msg::{DialogWidth, PopupQuestion, QuestionAside, QuestionOption, QuestionRow},
     view::DialogView,
 };
 use crate::{
@@ -213,7 +213,9 @@ pub(super) fn question_view(
         Focus::Button(_) => String::new(),
     };
     let width = match question.size {
-        _ if question.paths || !question.files.is_empty() => PATHS_WIDTH,
+        _ if question.paths || !question.files.is_empty() || !question.rows.is_empty() => {
+            PATHS_WIDTH
+        }
         DialogWidth::Small => SMALL_WIDTH,
         DialogWidth::Medium => MEDIUM_WIDTH,
         DialogWidth::Wide => WIDE_WIDTH,
@@ -228,7 +230,13 @@ pub(super) fn question_view(
         text: question.text.clone(),
         checks: question.checks.iter().map(to_row).collect(),
         files: (question.files.iter())
-            .map(|(path, count)| (name(path), folder(path, root), *count))
+            .map(|(path, count)| QuestionRow {
+                icon: None,
+                name: name(path),
+                detail: folder(path, root),
+                aside: QuestionAside::Count(*count),
+            })
+            .chain(question.rows.iter().cloned())
             .collect(),
         first_row: state.first_row,
         note,

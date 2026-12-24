@@ -1,11 +1,18 @@
 use std::path::PathBuf;
 
+use pepe_lib::vcs::repository::{Commit, LocalBranch, Operation};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
-    exec::{Reply, view::OpenCause, work::Answer},
+    exec::{QuestionId, Reply, Responder, view::OpenCause, work::Answer},
+    popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
     system::{ClipboardRead, GitOutput, PreparedReview, WatchEvent},
+};
+
+pub use super::{
+    remote::{PushPlan, RemoteQuestion},
+    writes::{GitWrite, WriteResult},
 };
 
 #[derive(Debug)]
@@ -52,11 +59,25 @@ pub enum VcsMsg {
     KnownRemoteBranches(Answer<GitOutput>),
     /// Пришли ветки origin с сервера.
     RemoteBranches(Answer<GitOutput>),
-    /// Проект переключён на ветку `name` либо причина отказа.
-    Switched {
-        name: String,
-        answer: Answer<Result<(), String>>,
-    },
+    /// Поставить запись другого компонента в очередь.
+    Write(GitWrite, Responder<super::Vcs>),
+    /// Спросивший отменил запись.
+    WriteWithdrawn(QuestionId),
+    /// Ход записи с этим номером в процентах.
+    WriteProgress(u64, usize),
+    WriteFinished(u64, Answer<WriteResult>),
+    /// Остановить идущую запись.
+    StopWrite,
+    /// Показать, что уйдёт на сервер, и отправить.
+    Push,
+    PushPlanned(Answer<Result<PushPlan, String>>),
+    /// Забрать ветку с сервера.
+    Update,
+    RemoteAnswered(RemoteQuestion, Reply<PopupAnswer>),
+    /// Пришли коммиты сервера, которых нет в ветке, и сколько их всего.
+    ServerCommits(Answer<Result<(Vec<Commit>, usize), String>>),
+    /// Страница открыта программой системы или не открылась.
+    LinkOpened(Answer<Result<(), String>>),
     /// Подготовка рабочего каталога просмотра начала шаг с этим номером.
     Step(usize),
     /// Рабочий каталог просмотра готов.
@@ -71,17 +92,23 @@ pub enum VcsMsg {
     Wheel((MouseScrollDelta, TouchPhase)),
 }
 
-/// Текущая ветка проекта (пустая строка - её нет), локальные ветки от свежих к старым и каталоги, в
-/// которых git хранит их.
+/// Текущая ветка проекта (пустая строка - её нет), локальные ветки от свежих к старым, начатое
+/// действие, корень рабочей копии и каталоги, в которых git всё это хранит.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalBranches {
     pub current_branch: String,
-    pub locals: Vec<String>,
+    pub locals: Vec<LocalBranch>,
+    pub operation: Option<Operation>,
+    pub toplevel: PathBuf,
     pub git_dirs: Vec<PathBuf>,
 }
 
 impl LocalBranches {
     pub fn has_repo(&self) -> bool {
         !self.git_dirs.is_empty()
+    }
+
+    pub fn current(&self) -> Option<&LocalBranch> {
+        (self.locals.iter()).find(|branch| branch.name == self.current_branch)
     }
 }

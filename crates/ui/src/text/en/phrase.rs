@@ -597,6 +597,36 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::RereadIn(encoding) => write!(f, "Reopen with {encoding}?"),
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
+        Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
+        Phrase::PushNew(value) => write!(f, "{value} is new on the server"),
+        Phrase::ServerAhead { upstream, count } => write!(
+            f,
+            "{upstream} is {count} {} ahead",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::Pushed { branch, count } => write!(
+            f,
+            "{branch}: {count} {} pushed",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::Updated { branch, count } => write!(
+            f,
+            "{branch}: {count} {} pulled",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::Diverged { ahead, behind } => write!(
+            f,
+            "{ahead} {} not pushed, {behind} new on the server",
+            count_noun(CountNoun::Commits, ahead)
+        ),
+        Phrase::MergeStopped(value) => write!(
+            f,
+            "Merge stopped: conflicts in {value} {}",
+            files_word(value)
+        ),
+        Phrase::MoreCommits(value) => {
+            write!(f, "{value} more {}", count_noun(CountNoun::Commits, value))
+        }
     }
 }
 
@@ -615,5 +645,6 @@ const fn count_noun(noun: CountNoun, count: usize) -> &'static str {
         CountNoun::Variables => plural(count, "variable", "variables"),
         CountNoun::Words => plural(count, "word", "words"),
         CountNoun::Carets => plural(count, "cursor", "cursors"),
+        CountNoun::Commits => plural(count, "commit", "commits"),
     }
 }

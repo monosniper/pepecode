@@ -42,6 +42,8 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::GitCheckout => "Переключить ветку",
         KeyAction::GitReview => "Просмотр ветки",
         KeyAction::GitBlame => "Авторы строк",
+        KeyAction::GitPush => "Отправить ветку",
+        KeyAction::GitUpdate => "Обновить ветку",
         KeyAction::EditCopy => "Копировать",
         KeyAction::EditCut => "Вырезать",
         KeyAction::EditPaste => "Вставить",

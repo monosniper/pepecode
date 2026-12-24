@@ -475,6 +475,29 @@ pub enum Phrase<'a> {
     },
     /// Сколько действий изменено.
     ChangedCount(usize),
+    PushTo {
+        branch: &'a dyn Display,
+        upstream: &'a dyn Display,
+    },
+    PushNew(&'a dyn Display),
+    ServerAhead {
+        upstream: &'a dyn Display,
+        count: usize,
+    },
+    Pushed {
+        branch: &'a dyn Display,
+        count: usize,
+    },
+    Updated {
+        branch: &'a dyn Display,
+        count: usize,
+    },
+    Diverged {
+        ahead: usize,
+        behind: usize,
+    },
+    MergeStopped(usize),
+    MoreCommits(usize),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.
@@ -492,6 +515,7 @@ pub enum CountNoun {
     Variables,
     Words,
     Carets,
+    Commits,
 }
 
 impl fmt::Display for Phrase<'_> {

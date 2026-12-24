@@ -1,0 +1,340 @@
+//! Уведомления в углу окна: значок, заголовок, пояснение и действия. Стоят стопкой, нижнее -
+//! последнее.
+
+use super::{FilledButton, FilledButtonKind, GhostButton, Painter, modal::wrap};
+use crate::draw::{Face, FloatingShape, Icon, Item, PixelRect, Rect, Size};
+
+/// Размеры при масштабе 1: ширина, поля (сверху, справа, слева), промежуток между колонками и
+/// между уведомлениями, строки заголовка и пояснения, высота кнопки и крестика.
+const WIDTH: f32 = 380.0;
+const PAD: f32 = 12.0;
+const PAD_RIGHT: f32 = 8.0;
+const GAP: f32 = 8.0;
+const TITLE_LINE: f32 = 18.0;
+const NOTE_LINE: f32 = 16.0;
+const NOTE_GAP: f32 = 2.0;
+const BUTTON: f32 = 24.0;
+const BUTTON_GAP: f32 = 4.0;
+/// Место стопки: поля до правого края окна и до строки статуса.
+const MARGIN: f32 = 8.0;
+
+/// О чём уведомление: цвет значка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastTone {
+    Info,
+    Success,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toast<'a> {
+    pub icon: Icon,
+    pub tone: ToastTone,
+    pub title: &'a str,
+    pub note: &'a str,
+    /// Действия слева направо; первое - с рамкой.
+    pub buttons: &'a [String],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastSpot {
+    Close,
+    Button(usize),
+}
+
+/// Раскладка одного уведомления от его угла.
+struct ToastLayout {
+    top: i32,
+    height: usize,
+    title: Vec<String>,
+    note: Vec<String>,
+    close: Rect,
+    buttons: Vec<Rect>,
+}
+
+/// Раскладка стопки; места отсчитываются от её угла.
+pub struct ToastsLayout {
+    width: f32,
+    height: usize,
+    toasts: Vec<ToastLayout>,
+}
+
+impl ToastsLayout {
+    pub fn new(painter: &Painter, toasts: &[Toast]) -> Self {
+        let mut top = 0;
+        let mut layouts = Vec::new();
+        for toast in toasts {
+            let layout = ToastLayout::new(painter, toast, top);
+            top += layout.height as i32 + painter.scaled(GAP) as i32;
+            layouts.push(layout);
+        }
+
+        ToastsLayout {
+            width: painter.scaled(WIDTH),
+            height: (layouts.last()).map_or(0, |last| last.top as usize + last.height),
+            toasts: layouts,
+        }
+    }
+
+    /// Место стопки в окне шириной `window_width` над тем, что начинается на высоте `bottom`.
+    pub fn place(&self, painter: &Painter, (window_width, bottom): (f32, f32)) -> PixelRect {
+        let margin = painter.scaled(MARGIN);
+
+        PixelRect {
+            left: (window_width - margin - self.width).max(0.0) as usize,
+            top: (bottom - margin - self.height as f32).max(0.0) as usize,
+            width: self.width as usize,
+            height: self.height,
+        }
+    }
+
+    /// Какое уведомление под точкой `at` от угла стопки и что в нём; `None` - точка между ними.
+    pub fn under(&self, at: (f64, f64)) -> Option<(usize, Option<ToastSpot>)> {
+        let index = self.toasts.iter().position(|toast| {
+            let rows = f64::from(toast.top)..f64::from(toast.top) + toast.height as f64;
+
+            rows.contains(&at.1)
+        })?;
+        let toast = &self.toasts[index];
+        let button = toast.buttons.iter().position(|rect| rect.contains(at));
+        let close = toast.close.contains(at).then_some(ToastSpot::Close);
+
+        Some((index, button.map(ToastSpot::Button).or(close)))
+    }
+
+    /// Рисует стопку с левым верхним углом `corner`.
+    pub fn paint(
+        &self,
+        painter: &mut Painter,
+        toasts: &[Toast],
+        corner: (usize, usize),
+        hovered: Option<(usize, ToastSpot)>,
+    ) {
+        for (index, (toast, layout)) in toasts.iter().zip(&self.toasts).enumerate() {
+            let hovered = hovered.filter(|(hovered, _)| *hovered == index);
+            layout.paint(
+                painter,
+                toast,
+                (corner, self.width),
+                hovered.map(|(_, spot)| spot),
+            );
+        }
+    }
+}
+
+impl ToastLayout {
+    fn new(painter: &Painter, toast: &Toast, top: i32) -> Self {
+        let scale = painter.style.scale;
+        let px = |size: f32| scale.size(size) as i32;
+        let text_left = painter.scaled(PAD + GAP) + scale.icon(Size::S16);
+        let close = Rect {
+            left: painter.scaled(WIDTH - PAD_RIGHT - BUTTON),
+            top: top + px(PAD - 4.0),
+            width: painter.scaled(BUTTON),
+            height: scale.size(BUTTON),
+        };
+        let text_width = close.left - painter.scaled(GAP) - text_left;
+        let lines = |face, text: &str| match text.is_empty() {
+            true => Vec::new(),
+            false => wrap((painter.style, painter.fonts, face), text, text_width, 0.0),
+        };
+        let (title, note) = (
+            lines(Face::Strong, toast.title),
+            lines(Face::Caption, toast.note),
+        );
+        let mut bottom = top + px(PAD) + title.len() as i32 * px(TITLE_LINE);
+        if !note.is_empty() {
+            bottom += px(NOTE_GAP) + note.len() as i32 * px(NOTE_LINE);
+        }
+        let mut buttons = Vec::new();
+        // Ряд кнопок выступает влево на поле тихой кнопки; лишние переносятся.
+        let row_left = text_left - painter.scaled(GAP);
+        let mut left = row_left;
+        for (index, label) in toast.buttons.iter().enumerate() {
+            let width = painter.solid_width(BUTTON, (None, label, None));
+            let is_over = left > row_left && left + width > close.left;
+            if index == 0 {
+                bottom += px(GAP);
+            }
+            if index == 0 || is_over {
+                left = row_left;
+                bottom += px(BUTTON) + if is_over { px(BUTTON_GAP) } else { 0 };
+            }
+            buttons.push(Rect {
+                left,
+                top: bottom - px(BUTTON),
+                width,
+                height: scale.size(BUTTON),
+            });
+            left += width + painter.scaled(BUTTON_GAP);
+        }
+
+        ToastLayout {
+            top,
+            height: (bottom + px(PAD) - top) as usize,
+            title,
+            note,
+            close,
+            buttons,
+        }
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter,
+        toast: &Toast,
+        (corner, width): ((usize, usize), f32),
+        hovered: Option<ToastSpot>,
+    ) {
+        let theme = painter.style.theme;
+        let edges = (corner.0 as f32, corner.0 as f32 + width);
+        let top = corner.1 as i32 + self.top;
+        let shape = FloatingShape::Card;
+        painter.out.push(Item::Shadow {
+            edges,
+            top,
+            height: self.height,
+            shape,
+        });
+        let border = painter.style.scale.size(1.0);
+        painter.bordered_rect(
+            (edges.0 - border as f32, edges.1 + border as f32),
+            (top - border as i32, self.height + 2 * border),
+            (
+                painter.scaled(shape.radius()) + border as f32,
+                border as f32,
+            ),
+            (theme.strong, theme.raised),
+        );
+        let area = PixelRect {
+            left: corner.0,
+            top: corner.1,
+            width: width as usize,
+            height: self.top as usize + self.height,
+        };
+        painter.part(area, |painter| self.paint_content(painter, toast, hovered));
+    }
+
+    fn paint_content(&self, painter: &mut Painter, toast: &Toast, hovered: Option<ToastSpot>) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let icon_color = match toast.tone {
+            ToastTone::Info => theme.info,
+            ToastTone::Success => theme.success,
+            ToastTone::Error => theme.error,
+        };
+        let (title_line, note_line) = (scale.size(TITLE_LINE), scale.size(NOTE_LINE));
+        let mut top = self.top + scale.size(PAD) as i32;
+        let icon_row = (painter.scaled(PAD), top, title_line);
+        painter.icon(toast.icon, Size::S16, icon_row, icon_color);
+        let left = painter.scaled(PAD + GAP) + scale.icon(Size::S16);
+        for line in &self.title {
+            let at = (left, scale.centered(Face::Strong, top, title_line));
+            painter.write(Face::Strong, line.trim_end(), at, theme.text);
+            top += title_line as i32;
+        }
+        top += scale.size(NOTE_GAP) as i32;
+        for line in &self.note {
+            let at = (left, scale.centered(Face::Caption, top, note_line));
+            painter.write(Face::Caption, line.trim_end(), at, theme.muted);
+            top += note_line as i32;
+        }
+        for (index, (label, &rect)) in toast.buttons.iter().zip(&self.buttons).enumerate() {
+            let is_hovered = hovered == Some(ToastSpot::Button(index));
+            painter.text_button((label, rect), index == 0, (theme.raised, is_hovered));
+        }
+        let ghost = GhostButton {
+            rect: self.close,
+            radius: 4.0,
+            surface: theme.raised,
+            hovered: hovered == Some(ToastSpot::Close),
+            is_on: false,
+            disabled: false,
+        };
+        painter.icon_button((Icon::X, theme.dim), ghost);
+    }
+}
+
+impl Painter<'_> {
+    /// Рисует кнопку с надписью: с рамкой (`is_framed`) или без неё, на поверхности цвета
+    /// `surface`. Ширину ей считает `solid_width` без значка и клавиши.
+    pub(crate) fn text_button(
+        &mut self,
+        (label, rect): (&str, Rect),
+        is_framed: bool,
+        (surface, is_hovered): (u32, bool),
+    ) {
+        if is_framed {
+            return self.solid(FilledButton {
+                rect,
+                kind: FilledButtonKind::Secondary,
+                surface,
+                hovered: is_hovered,
+                disabled: false,
+                focus: false,
+                icon: None,
+                label,
+                key: None,
+            });
+        }
+        let ghost = GhostButton {
+            rect,
+            radius: 4.0,
+            surface,
+            hovered: is_hovered,
+            is_on: false,
+            disabled: false,
+        };
+        let color = self.ghost(ghost, self.style.theme.text);
+        let padding = (rect.width - self.width(Face::Strong, label)) / 2.0;
+        let top = (self.style.scale).centered(Face::Strong, rect.top, rect.height);
+        self.write(Face::Strong, label, (rect.left + padding, top), color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+
+    #[test]
+    fn long_titles_and_buttons_wrap_and_every_button_is_found() {
+        let fonts = Fonts::new();
+        let painter = Painter {
+            out: &mut DrawList::default(),
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let labels = ["Слить с сервера и отправить", "Посмотреть коммиты сервера"];
+        let labels = labels.map(str::to_owned);
+        let toast = Toast {
+            icon: Icon::CloudOff,
+            tone: ToastTone::Error,
+            title: "Отправка отклонена: на сервере есть новые коммиты",
+            note: "origin/x",
+            buttons: &labels,
+        };
+        let short = Toast {
+            title: "Готово",
+            note: "",
+            buttons: &labels[..1],
+            ..toast.clone()
+        };
+        let layout = ToastsLayout::new(&painter, &[toast, short]);
+        assert_eq!(layout.toasts[0].title.len(), 2);
+        assert_eq!(layout.toasts[1].title.len(), 1);
+        for (index, toast) in layout.toasts.iter().enumerate() {
+            for (button, rect) in toast.buttons.iter().enumerate() {
+                let at = (f64::from(rect.left + 2.0), f64::from(rect.top + 2));
+                let spot = Some(ToastSpot::Button(button));
+                assert_eq!(layout.under(at), Some((index, spot)));
+                assert!(rect.right() <= toast.close.left);
+            }
+        }
+        let [first, second] = &layout.toasts[0].buttons[..] else {
+            panic!("две кнопки");
+        };
+        assert!(second.top > first.top, "вторая перенесена");
+        let between = f64::from(layout.toasts[1].top) - 2.0;
+        assert_eq!(layout.under((100.0, between)), None);
+    }
+}

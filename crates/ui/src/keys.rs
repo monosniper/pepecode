@@ -362,6 +362,8 @@ define_actions!(
     GitCheckout "git.checkout" Git,
     GitReview "git.review" Git,
     GitBlame "git.blame" Git,
+    GitPush "git.push" Git,
+    GitUpdate "git.update" Git,
     EditCopy "edit.copy" Edit,
     EditCut "edit.cut" Edit,
     EditPaste "edit.paste" Edit,

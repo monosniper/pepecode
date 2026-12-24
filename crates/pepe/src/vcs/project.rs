@@ -10,6 +10,7 @@ use pepe_lib::{
     vcs::{
         branch_review::GIT_NETWORK_TIMEOUT,
         git,
+        repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
         status::{STATUS_COMMAND, of_letter, parse},
     },
 };
@@ -95,6 +96,9 @@ impl Vcs {
         self.branches.remove(&(), cx);
         self.changes.remove(&(), cx);
         self.remote_branches.clear();
+        self.forget_waiting_writes(cx);
+        self.toasts.remove(&(), cx);
+        self.output.remove(&(), cx);
         self.forget_repo(cx);
         self.git_watches.clear();
         // Ветки origin прежнего проекта больше не нужны, а чтение у нового начинается сразу.
@@ -210,20 +214,20 @@ impl Vcs {
                 &["symbolic-ref", "--short", "-q", "HEAD"],
                 LOCAL_TIMEOUT,
             );
-            let arguments = [
-                "for-each-ref",
-                "--sort=-committerdate",
-                "--format=%(refname:short)",
-                "refs/heads",
-            ];
-            let branches = system
-                .git(&root, &arguments, LOCAL_TIMEOUT)
-                .unwrap_or_default();
+            let branches = system.git(&root, &LOCAL_BRANCHES_COMMAND, LOCAL_TIMEOUT);
+            let git_dirs = git_dirs(system, &root);
+            let exists = |path: &Path| system.stamp(path).is_ok_and(|stamp| stamp.is_some());
+            let toplevel = match git_dirs.is_empty() {
+                true => Err(String::new()),
+                false => system.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT),
+            };
 
             LocalBranches {
                 current_branch: current_branch.unwrap_or_default().trim().to_owned(),
-                locals: branches.lines().map(str::to_owned).collect(),
-                git_dirs: git_dirs(system, &root),
+                locals: local_branches(&branches.unwrap_or_default()),
+                operation: (git_dirs.first()).and_then(|git_dir| operation(git_dir, exists)),
+                toplevel: toplevel.map_or_else(|_| root.clone(), |it| it.trim_end().into()),
+                git_dirs,
             }
         });
         cx.query(query.in_slot(LOCAL_BRANCHES), VcsMsg::LocalBranches);
@@ -266,6 +270,10 @@ impl Vcs {
     /// Спрашивает состояния файлов: сначала придёт сохранённый ответ, за ним свежий.
     pub(super) fn ask_statuses(&mut self, cx: &mut Cx<Self>) {
         self.status_deadline = None;
+        // Вместе с индексом могли смениться ветка, её место и начатое слияние.
+        if std::mem::take(&mut self.has_git_dir_changed) {
+            self.ask_local_branches(cx);
+        }
         if !self.has_project() || self.review.is_some() {
             return;
         }
@@ -367,7 +375,10 @@ impl Vcs {
     /// Каталог `.git` сменился: всё, что было известно от git, устарело.
     pub(super) fn git_dir_changed(&mut self, event: WatchEvent, cx: &mut Cx<Self>) {
         match event {
-            WatchEvent::Paths(_) => self.outdate(&[], true, cx),
+            WatchEvent::Paths(_) => {
+                self.outdate(&[], true, cx);
+                self.has_git_dir_changed = true;
+            }
             WatchEvent::EventsLost => {
                 self.outdate(&[], true, cx);
                 self.ask_local_branches(cx);

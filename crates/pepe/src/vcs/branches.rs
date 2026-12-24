@@ -18,7 +18,13 @@ use pepe_ui::{
 use rows::{branches_anchor, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Vcs, msg::VcsMsg, output_or_none, view::BranchLabel};
+use super::{
+    Vcs,
+    msg::VcsMsg,
+    output_or_none,
+    view::BranchLabel,
+    writes::{GitWrite, Purpose, WriteResult},
+};
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
@@ -33,7 +39,7 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     status::msg::StatusMsg,
-    system::{ClipboardRead, GitOutput, Review, ReviewTarget},
+    system::{ClipboardRead, GitOutput, Review, ReviewTarget, UserResult},
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -49,7 +55,6 @@ pub(super) const BRANCHES_AREA: AreaKey = AreaKey {
 
 pub(super) const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
 pub(super) const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
-const SWITCH: RequestSlot = RequestSlot::new("switch");
 const VIEW: RequestSlot = RequestSlot::new("view");
 const LAUNCH: RequestSlot = RequestSlot::new("launch");
 
@@ -342,42 +347,28 @@ impl Vcs {
         if !pepe_lib::vcs::git::is_branch(&name) {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
-        if crate::registry::edited(&cx.views()).next().is_some() {
-            let save = cx.style().keys.get(KeyAction::FileSave);
-            let refusal = Phrase::SaveBeforeBranch(&save).to_string();
-
-            return cx.send(StatusMsg::Show(refusal));
+        if !self.is_ready_for_files_change(cx) {
+            return;
         }
-        let root = self.root.clone();
         let branch = name.clone();
-        let query = Query::new(WorkQueue::Git, move |system| {
-            system.checkout(&root, &branch, remote)
+        let write = GitWrite::new(move |system, root, _| {
+            system.checkout(root, &branch, remote)?;
+
+            Ok(UserResult::Done {
+                output: String::new(),
+                log: String::new(),
+            })
         });
-        let query = query
-            .must_finish()
-            .indicator(WorkIndicator::SwitchingBranch)
-            .in_slot(SWITCH);
-        cx.query(query, move |answer| VcsMsg::Switched {
-            name: name.clone(),
-            answer,
-        });
+        let write = write
+            .shown_as(WorkIndicator::SwitchingBranch)
+            .changing_files();
+        self.enqueue(write, Purpose::Switch(name), cx);
     }
 
     /// Переход на ветку кончился, успешно или нет: файлы проекта могли смениться вместе с ней.
-    pub(super) fn switched(
-        &mut self,
-        name: &str,
-        answer: Answer<Result<(), String>>,
-        cx: &mut Cx<Self>,
-    ) {
-        self.ask_local_branches(cx);
-        self.recheck_everything(cx);
-        let result = match answer {
-            Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
-        };
+    pub(super) fn switched(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
         match result {
-            Ok(()) => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
+            Ok(_) => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
             Err(error) => cx.send(StatusMsg::Fail(Phrase::NotSwitched(&error).to_string())),
         }
     }

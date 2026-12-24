@@ -213,6 +213,7 @@ impl ComputeView<Activity> for WaitingQuestions {
                 indicator,
                 since,
                 percent,
+                can_stop: false,
             })
         };
         let mut is_server_running = |waiting_question: &&WaitingQuestion| {
@@ -229,6 +230,7 @@ impl ComputeView<Activity> for WaitingQuestions {
                 indicator: WorkIndicator::QueryingServer,
                 since: waiting_question.since,
                 percent: None,
+                can_stop: false,
             });
         if let Some(activity) =
             busy_activity(WorkIndicator::ScanningProject, true).or(location_query)
