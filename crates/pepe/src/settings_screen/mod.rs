@@ -36,8 +36,8 @@ use crate::registry::AreaId;
 use crate::{
     config::{msg::ConfigMsg, view::CurrentSettings},
     exec::{
-        Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewId, ViewReader,
-        ViewTypeId,
+        Component, ComponentId, ComputeView, Cx, Event, ExecEvent, TrackedMap, TrackingReader,
+        ViewId, ViewReader, ViewTypeId,
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
         view::{
             Area, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
@@ -453,6 +453,25 @@ impl Component for SettingsScreen {
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
         }
         self.sync_field(cx);
+    }
+
+    /// Карточки стилей и отчёт о подключениях составлены на прежнем языке, поэтому забываются.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if !matches!(event, Event::Exec(ExecEvent::LanguageChanged)) {
+            return;
+        }
+        self.cards = None;
+        cx.cancel(CONNECT);
+        self.is_connecting = false;
+        self.report.clear();
+        let (Some(screen), Some(inputs)) = (self.screen.get(&()), self.screen_inputs(&cx.views()))
+        else {
+            return;
+        };
+        if screen.section == CONNECTIONS {
+            self.check_connections(cx);
+        }
+        self.update_cards(&inputs.settings);
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {

@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -14,7 +14,7 @@ use pepe_lib::{
     infra::util::TempDir,
     keymap::key_press::{KeyPress, press},
     lsp::registry,
-    session::projects::session_name,
+    session::projects::{self, session_name},
     updates::UpdateError,
 };
 use pepe_replay::{
@@ -280,7 +280,17 @@ impl Player {
         let sessions_dir = root.with_extension("state").join("sessions");
         fs::create_dir_all(&sessions_dir).expect("каталог сеансов");
         fs::write(sessions_dir.join(session_name(&root)), session).expect("файл сеанса");
-        let mut harness = Harness::with_project(root, window, false);
+        let opened_root = match recording.has_project {
+            true => root.clone(),
+            false => {
+                let recent_file = projects::recent_file(&root.with_extension("state"));
+                let recent_list = projects::promote(&root, b"");
+                fs::write(recent_file, recent_list).expect("файл недавних");
+
+                PathBuf::new()
+            }
+        };
+        let mut harness = Harness::with_root(root, opened_root, window, false);
         let servers = recording.servers.iter().map(|server| {
             let module = registry::module(&server.language).expect("модуль языка");
             let replies = server.replies.iter().map(|(method, reply)| {

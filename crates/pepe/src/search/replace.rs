@@ -4,7 +4,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Snapshot};
-use pepe_lib::infra::panics::NOTICE;
+use pepe_lib::infra::panics::internal_error;
 use pepe_ui::text::{UiText, t};
 
 use super::{
@@ -119,7 +119,7 @@ impl Search {
     /// общий итог.
     pub(super) fn plan_received(&mut self, answer: Answer<ReplacePlan>, cx: &mut Cx<Self>) {
         let (Answer::Fresh(plan) | Answer::Cached(plan)) = answer else {
-            let failures = vec![NOTICE.into()];
+            let failures = vec![internal_error().into()];
             let summary = ReplaceSummary {
                 failed: failures,
                 ..ReplaceSummary::default()

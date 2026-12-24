@@ -173,12 +173,12 @@ pub(super) fn paint_card(
 }
 
 /// Подписи тем на карточках - имя и пояснение - в порядке `theme::NAMES`.
-const THEMES: [(&str, &str); 5] = [
-    (t(UiText::ThemeGraphite), t(UiText::ThemeDark)),
-    (t(UiText::ThemePaper), t(UiText::ThemeLight)),
-    (t(UiText::ThemeMidnight), t(UiText::ThemeForOled)),
-    (t(UiText::ThemeSand), t(UiText::ThemeWarm)),
-    (t(UiText::ThemeForest), t(UiText::ThemeDarkGreen)),
+const THEMES: [(UiText, UiText); 5] = [
+    (UiText::ThemeGraphite, UiText::ThemeDark),
+    (UiText::ThemePaper, UiText::ThemeLight),
+    (UiText::ThemeMidnight, UiText::ThemeForOled),
+    (UiText::ThemeSand, UiText::ThemeWarm),
+    (UiText::ThemeForest, UiText::ThemeDarkGreen),
 ];
 
 /// Карточки тем: имя, пояснение и образец кода в цветах темы.
@@ -191,8 +191,8 @@ pub fn theme_cards() -> Vec<Card> {
             let color = |kind: HighlightKind| theme.syntax[kind.index()];
 
             Some(Card {
-                name: title.to_owned(),
-                note: note.to_owned(),
+                name: t(title).to_owned(),
+                note: t(note).to_owned(),
                 background: theme.background,
                 chrome: theme.chrome,
                 text: theme.text,
@@ -265,7 +265,7 @@ pub fn style_cards(theme: Theme) -> Vec<Card> {
         };
 
         Card {
-            name: theme::label(style).to_owned(),
+            name: theme::label(name, style).to_owned(),
             note: note.to_owned(),
             background: theme.background,
             chrome: theme.chrome,

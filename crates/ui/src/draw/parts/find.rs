@@ -95,7 +95,7 @@ impl FindLayout {
         let (text, has_error) = match (view.bad, view.counter) {
             (Some(error), _) => (error.to_owned(), true),
             (None, None) => (String::new(), false),
-            (None, Some((_, 0))) => (WIDEST_COUNTER.to_owned(), true),
+            (None, Some((_, 0))) => (t(WIDEST_COUNTER).to_owned(), true),
             (None, Some((Some(index), total))) => (
                 Phrase::OfTotal {
                     at: index + 1,
@@ -136,7 +136,7 @@ impl FindLayout {
             *button = button_at(right);
             right -= painter.scaled(GAP);
         }
-        let min_counter_width = painter.width(Face::Small, WIDEST_COUNTER);
+        let min_counter_width = painter.width(Face::Small, t(WIDEST_COUNTER));
         let counter_width =
             min_counter_width.max(painter.width(Face::Small, &text)) + painter.scaled(12.0);
         let counter = (right - counter_width, counter_width);
@@ -366,7 +366,7 @@ pub(crate) const EDGE_GAP: f32 = 22.0;
 pub(crate) const BUTTON: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
 /// Самая широкая надпись на месте счётчика: место под него не меняется от числа найденного.
-pub(crate) const WIDEST_COUNTER: &str = t(UiText::NoMatchesTitle);
+pub(crate) const WIDEST_COUNTER: UiText = UiText::NoMatchesTitle;
 
 /// Кнопки окошка по порядку и их действия.
 pub(crate) const BUTTONS: [(FindButton, Icon, KeyAction); 3] = [

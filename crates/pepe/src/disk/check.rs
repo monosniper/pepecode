@@ -19,7 +19,7 @@ use crate::{
         view::{Text, TextView},
     },
 };
-use pepe_lib::{diag::COPY_PREFIX, files::disk::save::is_temporary, infra::panics::NOTICE};
+use pepe_lib::{diag::COPY_PREFIX, files::disk::save::is_temporary, infra::panics::internal_error};
 use pepe_ui::text::Phrase;
 use std::{
     collections::BTreeSet,
@@ -326,7 +326,7 @@ impl Disk {
             return;
         }
         let Answer::Fresh(disk_state) = answer else {
-            return cx.send(StatusMsg::Fail(NOTICE.into()));
+            return cx.send(StatusMsg::Fail(internal_error().into()));
         };
         if let DiskState::Unreadable {
             error: Some(error), ..

@@ -22,7 +22,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DrawList, Face, TooltipLabel, UiStyle},
-    text::Phrase,
+    text::{Phrase, t},
 };
 
 use crate::{
@@ -413,7 +413,7 @@ impl Component for Nav {
             NavMsg::LinesRead(id, answer) => self.show_lines(id, answer, cx),
             NavMsg::ColorsReceived { id, path, reply } => self.apply_colors((id, path), reply, cx),
             NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Reveal(dir)),
-            NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(NOTHING_FOUND.into(), cx),
+            NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(t(NOTHING_FOUND).into(), cx),
             NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error)),
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }

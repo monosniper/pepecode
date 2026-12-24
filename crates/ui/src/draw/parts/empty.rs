@@ -17,7 +17,7 @@ pub struct NoFilesLayout {
     pub logo: Rect,
     title: (f32, i32),
     /// Кнопки действий: место кнопки, верх строки в ней, подпись, действие.
-    rows: [(Rect, i32, &'static str, KeyAction); EMPTY_KEYS.len()],
+    rows: [(Rect, i32, UiText, KeyAction); EMPTY_KEYS.len()],
     /// Левый край подписей и правый край клавиш.
     edges: (f32, f32),
 }
@@ -55,7 +55,7 @@ impl NoFilesLayout {
         next_top += title_height + gap;
         let max_width = |widths: [f32; EMPTY_KEYS.len()]| widths.into_iter().fold(0.0, f32::max);
         let labels_width =
-            max_width(EMPTY_KEYS.map(|(_, label, _)| painter.width(Face::Body, label)));
+            max_width(EMPTY_KEYS.map(|(_, label, _)| painter.width(Face::Body, t(label))));
         let keys_width = max_width(EMPTY_KEYS.map(|(.., action)| painter.kbd_width(action)));
         let column_gap = painter.scaled(KEY_COLUMN_GAP);
         let left = center - (labels_width + column_gap + keys_width) / 2.0;
@@ -128,7 +128,7 @@ impl NoFilesLayout {
                 self.edges.0,
                 painter.style.scale.centered(Face::Body, top, row_height),
             );
-            painter.write(Face::Body, label, at, color);
+            painter.write(Face::Body, t(label), at, color);
             let left = self.edges.1 - painter.kbd_width(action);
             painter.kbd(action, (left, top, row_height), None);
         }

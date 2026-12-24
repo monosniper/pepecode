@@ -2,7 +2,7 @@
 
 use pepe_core::{IndentStyle, Indentation};
 use pepe_lib::{
-    infra::{panics::NOTICE, util::relative},
+    infra::{panics::internal_error, util::relative},
     viewers::markdown_page::is_markdown_page,
 };
 use pepe_ui::{
@@ -343,8 +343,11 @@ impl<'a> Bar<'a> {
                 left += self.icon(out, icon, left, icon_color) + 6.0 * ui;
             }
             left += self.write(out, Face::Caption, text, left, color);
-            notice_item =
-                (text == NOTICE).then_some((HitSpot::Notice, (notice_left, left), (0, height)));
+            notice_item = (text == internal_error()).then_some((
+                HitSpot::Notice,
+                (notice_left, left),
+                (0, height),
+            ));
             left += gap;
         }
         if let Some((activity, spinner_frame)) = self.work_indicator {

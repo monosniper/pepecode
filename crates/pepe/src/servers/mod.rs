@@ -20,7 +20,7 @@ use std::{
 use pepe_core::merge_changes;
 use pepe_lib::{
     hints::breadcrumbs,
-    infra::panics::NOTICE,
+    infra::panics::internal_error,
     lsp::{
         self, Program, Progress,
         registry::{self, Install, ServerOverride},

@@ -110,7 +110,7 @@ impl BranchesLayout {
         let padding = painter.scaled(8.0);
         self.list.part(painter, self.area_width, |painter| {
             if view.lines.is_empty() {
-                painter.list_empty((row_edges, 0, row_height), EMPTY_LIST_TEXT);
+                painter.list_empty((row_edges, 0, row_height), t(EMPTY_LIST_TEXT));
             }
             for (index, row_top) in
                 visible_rows(view.top, row_height, self.list.height, view.lines.len())

@@ -371,7 +371,7 @@ impl Vcs {
         self.recheck_everything(cx);
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::NOTICE.to_owned()),
+            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
         };
         match result {
             Ok(()) => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
@@ -406,7 +406,7 @@ impl Vcs {
         self.steps.remove(&(), cx);
         let prepared = match answer {
             Answer::Cached(prepared) | Answer::Fresh(prepared) => prepared,
-            Answer::Failed => Err(pepe_lib::infra::panics::NOTICE.to_owned()),
+            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
         };
         let Review {
             worktree: root,

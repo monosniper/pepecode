@@ -227,7 +227,7 @@ impl Nav {
             return self.find_locations(LocationKind::References, Some(request.position), cx);
         }
         match locations.as_slice() {
-            [] => self.show_hint(NOTHING_FOUND.into(), cx),
+            [] => self.show_hint(t(NOTHING_FOUND).into(), cx),
             [(file, position, revision)] => {
                 Self::jump((file.clone(), *position, *revision), false, cx)
             }

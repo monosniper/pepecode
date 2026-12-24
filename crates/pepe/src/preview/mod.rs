@@ -38,8 +38,8 @@ use wide::WideScrolls;
 
 use crate::{
     exec::{
-        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackedValue,
-        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
+        TrackedMap, TrackedValue, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, PlaceId, Point, Rect},
         views_from_state,
@@ -455,6 +455,19 @@ impl Component for Preview {
                 Answer::Failed => {}
             },
         }
+    }
+
+    /// Надписи вместо содержимого составлены на прежнем языке, поэтому тексты разбираются заново.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if !matches!(event, Event::Exec(ExecEvent::LanguageChanged)) {
+            return;
+        }
+        for path in self.text_previews.ids() {
+            if let Some(text_preview) = self.text_previews.get_mut(&path, cx) {
+                text_preview.requested_revision = None;
+            }
+        }
+        self.request_parse(cx);
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {

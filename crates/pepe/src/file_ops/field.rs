@@ -46,7 +46,7 @@ impl FileOps {
                 }
                 let job = disk_job("places", move |_| match rename_path(old, new)? {
                     FileOpResult::DestinationsChecked(transfer) => Ok(transfer),
-                    _ => Err(NOTICE.into()),
+                    _ => Err(internal_error().into()),
                 });
                 cx.query(job, move |answer| FileOpsMsg::TransferPlan {
                     name: number,

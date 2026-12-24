@@ -78,22 +78,22 @@ Shift+Esc | настройки: None
 Ctrl+Shift+Esc | настройки: None
 Alt+Shift+Esc | настройки: None
 Ctrl+Alt+Shift+Esc | настройки: None
-End | настройки: Some((0, 12))
-Ctrl+End | настройки: Some((0, 12))
-Alt+End | настройки: Some((0, 12))
-Ctrl+Alt+End | настройки: Some((0, 12))
-Shift+End | настройки: Some((0, 12))
-Ctrl+Shift+End | настройки: Some((0, 12))
-Alt+Shift+End | настройки: Some((0, 12))
-Ctrl+Alt+Shift+End | настройки: Some((0, 12))
-PageDown | настройки: Some((0, 10))
-Ctrl+PageDown | настройки: Some((0, 10))
-Alt+PageDown | настройки: Some((0, 10))
-Ctrl+Alt+PageDown | настройки: Some((0, 10))
-Shift+PageDown | настройки: Some((0, 10))
-Ctrl+Shift+PageDown | настройки: Some((0, 10))
-Alt+Shift+PageDown | настройки: Some((0, 10))
-Ctrl+Alt+Shift+PageDown | настройки: Some((0, 10))
+End | настройки: Some((0, 14))
+Ctrl+End | настройки: Some((0, 14))
+Alt+End | настройки: Some((0, 14))
+Ctrl+Alt+End | настройки: Some((0, 14))
+Shift+End | настройки: Some((0, 14))
+Ctrl+Shift+End | настройки: Some((0, 14))
+Alt+Shift+End | настройки: Some((0, 14))
+Ctrl+Alt+Shift+End | настройки: Some((0, 14))
+PageDown | настройки: Some((0, 11))
+Ctrl+PageDown | настройки: Some((0, 11))
+Alt+PageDown | настройки: Some((0, 11))
+Ctrl+Alt+PageDown | настройки: Some((0, 11))
+Shift+PageDown | настройки: Some((0, 11))
+Ctrl+Shift+PageDown | настройки: Some((0, 11))
+Alt+Shift+PageDown | настройки: Some((0, 11))
+Ctrl+Alt+Shift+PageDown | настройки: Some((0, 11))
 Left | запись настроек:; работа: SavingSettings
 Ctrl+Left | запись настроек:; работа: SavingSettings
 Alt+Left | запись настроек:; работа: SavingSettings

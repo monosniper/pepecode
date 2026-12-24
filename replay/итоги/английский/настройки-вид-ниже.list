@@ -1,0 +1,327 @@
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+текст "Environment" Onest 400	00b8b5b1
+прямоугольник	00282622
+значок ArrowUp	00fcaccb
+текст "Restart" Onest 400	00fcaccb
+текст "PepeCode" Onest 600	00ece9e5
+текст "version 1.0.0-beta.1 (0123abc)" JetBrains Mono 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00b8b5b1
+значок Folder	000e0c09
+текст "Open Folder" Onest 560	000e0c09
+прямоугольник	00403e3a
+прямоугольник	00b8b5b1
+текст "Ctrl+O" JetBrains Mono 400	00403e3a
+текст "Recent projects" Onest 600	00ece9e5
+текст "Enter to open" Onest 400	00908d89
+текст "scene" Onest 560	00ece9e5
+текст "/tmp/pepe-replay/record/scene" JetBrains Mono 400	00908d89
+прямоугольник	000e0c09
+прямоугольник	00191714
+значок WinMin	00b8b5b1
+прямоугольник	00191714
+значок WinMax	00b8b5b1
+прямоугольник	00191714
+значок X	00b8b5b1
+прямоугольник	003c3a37
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+текст "Settings" Onest 600	00ece9e5
+прямоугольник	00262421
+текст "Appearance" Onest 560	00ece9e5
+текст "Keyboard" Onest 400	00b8b5b1
+текст "Languages" Onest 400	00b8b5b1
+текст "Connections" Onest 400	00b8b5b1
+текст "Checks" Onest 400	00b8b5b1
+текст "Environment" Onest 400	00b8b5b1
+текст "About" Onest 400	00b8b5b1
+прямоугольник	00302e2a
+текст "Stored in file" Onest 400	00908d89
+текст "~/.config/pepe/settings.conf" JetBrains Mono 400	00b8b5b1
+значок External	00b8b5b1
+прямоугольник	00302e2a
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	003b3936
+прямоугольник	001d1b18
+текст "public " JetBrains Mono 400	00b8b5b1
+текст "function " JetBrains Mono 400	00b8b5b1
+текст "logout" JetBrains Mono 400	00ebc88e
+текст "(" JetBrains Mono 400	009e9b97
+текст "$s" JetBrains Mono 400	00ece9e5
+текст ")" JetBrains Mono 400	009e9b97
+текст "{" JetBrains Mono 400	009e9b97
+текст "    // TTL from config" JetBrains Mono 400	00978f86
+текст "    $ttl" JetBrains Mono 400	00ece9e5
+текст " = " JetBrains Mono 400	009e9b97
+текст "config" JetBrains Mono 400	00ebc88e
+текст "(" JetBrains Mono 400	009e9b97
+текст "'session'" JetBrains Mono 400	00a6ca93
+текст "}" JetBrains Mono 400	009e9b97
+текст "public " JetBrains Mono 400	00cc7832
+текст "function " JetBrains Mono 400	00cc7832
+текст "logout" JetBrains Mono 400	00ffc66d
+текст "(" JetBrains Mono 400	00a9b7c6
+текст "$s" JetBrains Mono 400	009876aa
+текст ")" JetBrains Mono 400	00a9b7c6
+текст "{" JetBrains Mono 400	00a9b7c6
+текст "    // TTL from config" JetBrains Mono 400	00808080
+текст "    $ttl" JetBrains Mono 400	009876aa
+текст " = " JetBrains Mono 400	00a9b7c6
+текст "config" JetBrains Mono 400	00ffc66d
+текст "(" JetBrains Mono 400	00a9b7c6
+текст "'session'" JetBrains Mono 400	006a8759
+текст "}" JetBrains Mono 400	00a9b7c6
+текст "public " JetBrains Mono 400	00cc7832
+текст "function " JetBrains Mono 400	00cc7832
+текст "logout" JetBrains Mono 400	00eedd82
+текст "(" JetBrains Mono 400	00ece9e5
+текст "$s" JetBrains Mono 400	00d0d0d0
+текст ")" JetBrains Mono 400	00ece9e5
+текст "{" JetBrains Mono 400	00ece9e5
+текст "    // TTL from config" JetBrains Mono 400	00808080
+текст "    $ttl" JetBrains Mono 400	00d0d0d0
+текст " = " JetBrains Mono 400	00ece9e5
+текст "config" JetBrains Mono 400	00eedd82
+текст "(" JetBrains Mono 400	00ece9e5
+текст "'session'" JetBrains Mono 400	00629755
+текст "}" JetBrains Mono 400	00ece9e5
+текст "public " JetBrains Mono 400	00e06c75
+текст "function " JetBrains Mono 400	00e06c75
+текст "logout" JetBrains Mono 400	0061afef
+текст "(" JetBrains Mono 400	00abb2bf
+текст "$s" JetBrains Mono 400	00abb2bf
+текст ")" JetBrains Mono 400	00abb2bf
+текст "{" JetBrains Mono 400	00abb2bf
+текст "    // TTL from config" JetBrains Mono 400	005c6370
+текст "    $ttl" JetBrains Mono 400	00abb2bf
+текст " = " JetBrains Mono 400	00abb2bf
+текст "config" JetBrains Mono 400	0061afef
+текст "(" JetBrains Mono 400	00abb2bf
+текст "'session'" JetBrains Mono 400	0098c379
+текст "}" JetBrains Mono 400	00abb2bf
+текст "public " JetBrains Mono 400	00f92672
+текст "function " JetBrains Mono 400	00f92672
+текст "logout" JetBrains Mono 400	00a6e22e
+текст "(" JetBrains Mono 400	00f8f8f2
+текст "$s" JetBrains Mono 400	00f8f8f2
+текст ")" JetBrains Mono 400	00f8f8f2
+текст "{" JetBrains Mono 400	00f8f8f2
+текст "    // TTL from config" JetBrains Mono 400	0088846f
+текст "    $ttl" JetBrains Mono 400	00f8f8f2
+текст " = " JetBrains Mono 400	00f8f8f2
+текст "config" JetBrains Mono 400	00a6e22e
+текст "(" JetBrains Mono 400	00f8f8f2
+текст "'session'" JetBrains Mono 400	00e6db74
+текст "}" JetBrains Mono 400	00f8f8f2
+текст "public " JetBrains Mono 400	00ff79c6
+текст "function " JetBrains Mono 400	00ff79c6
+текст "logout" JetBrains Mono 400	0050fa7b
+текст "(" JetBrains Mono 400	00f8f8f2
+текст "$s" JetBrains Mono 400	00f8f8f2
+текст ")" JetBrains Mono 400	00f8f8f2
+текст "{" JetBrains Mono 400	00f8f8f2
+текст "    // TTL from config" JetBrains Mono 400	006272a4
+текст "    $ttl" JetBrains Mono 400	00f8f8f2
+текст " = " JetBrains Mono 400	00f8f8f2
+текст "config" JetBrains Mono 400	0050fa7b
+текст "(" JetBrains Mono 400	00f8f8f2
+текст "'session'" JetBrains Mono 400	00f1fa8c
+текст "}" JetBrains Mono 400	00f8f8f2
+текст "public " JetBrains Mono 400	0081a1c1
+текст "function " JetBrains Mono 400	0081a1c1
+текст "logout" JetBrains Mono 400	0088c0d0
+текст "(" JetBrains Mono 400	00eceff4
+текст "$s" JetBrains Mono 400	00d8dee9
+текст ")" JetBrains Mono 400	00eceff4
+текст "{" JetBrains Mono 400	00eceff4
+текст "    // TTL from config" JetBrains Mono 400	00616e88
+текст "    $ttl" JetBrains Mono 400	00d8dee9
+текст " = " JetBrains Mono 400	00eceff4
+текст "config" JetBrains Mono 400	0088c0d0
+текст "(" JetBrains Mono 400	00eceff4
+текст "'session'" JetBrains Mono 400	00a3be8c
+текст "}" JetBrains Mono 400	00eceff4
+текст "public " JetBrains Mono 400	00859900
+текст "function " JetBrains Mono 400	00859900
+текст "logout" JetBrains Mono 400	00268bd2
+текст "(" JetBrains Mono 400	00ece9e5
+текст "$s" JetBrains Mono 400	00ece9e5
+текст ")" JetBrains Mono 400	00ece9e5
+текст "{" JetBrains Mono 400	00ece9e5
+текст "    // TTL from config" JetBrains Mono 400	00586e75
+текст "    $ttl" JetBrains Mono 400	00ece9e5
+текст " = " JetBrains Mono 400	00ece9e5
+текст "config" JetBrains Mono 400	00268bd2
+текст "(" JetBrains Mono 400	00ece9e5
+текст "'session'" JetBrains Mono 400	002aa198
+текст "}" JetBrains Mono 400	00ece9e5
+текст "public " JetBrains Mono 400	00fb4934
+текст "function " JetBrains Mono 400	00fb4934
+текст "logout" JetBrains Mono 400	00b8bb26
+текст "(" JetBrains Mono 400	00fe8019
+текст "$s" JetBrains Mono 400	00ebdbb2
+текст ")" JetBrains Mono 400	00fe8019
+текст "{" JetBrains Mono 400	00fe8019
+текст "    // TTL from config" JetBrains Mono 400	00928374
+текст "    $ttl" JetBrains Mono 400	00ebdbb2
+текст " = " JetBrains Mono 400	00fe8019
+текст "config" JetBrains Mono 400	00b8bb26
+текст "(" JetBrains Mono 400	00fe8019
+текст "'session'" JetBrains Mono 400	00b8bb26
+текст "}" JetBrains Mono 400	00fe8019
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+текст "public " JetBrains Mono 400	00cba6f7
+текст "function " JetBrains Mono 400	00cba6f7
+текст "logout" JetBrains Mono 400	0089b4fa
+текст "(" JetBrains Mono 400	009399b2
+текст "$s" JetBrains Mono 400	00cdd6f4
+текст ")" JetBrains Mono 400	009399b2
+текст "{" JetBrains Mono 400	009399b2
+текст "    // TTL from config" JetBrains Mono 400	009399b2
+текст "    $ttl" JetBrains Mono 400	00cdd6f4
+текст " = " JetBrains Mono 400	009399b2
+текст "config" JetBrains Mono 400	0089b4fa
+текст "(" JetBrains Mono 400	009399b2
+текст "'session'" JetBrains Mono 400	00a6e3a1
+текст "}" JetBrains Mono 400	009399b2
+прямоугольник	002f2d2a
+текст "Catppuccin" Onest 400	00ece9e5
+текст "Helix" Onest 400	00908d89
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+текст "public " JetBrains Mono 400	009d7cd8
+текст "function " JetBrains Mono 400	009d7cd8
+текст "logout" JetBrains Mono 400	007aa2f7
+текст "(" JetBrains Mono 400	0089ddff
+текст "$s" JetBrains Mono 400	00c0caf5
+текст ")" JetBrains Mono 400	0089ddff
+текст "{" JetBrains Mono 400	0089ddff
+текст "    // TTL from config" JetBrains Mono 400	00565f89
+текст "    $ttl" JetBrains Mono 400	00c0caf5
+текст " = " JetBrains Mono 400	0089ddff
+текст "config" JetBrains Mono 400	007aa2f7
+текст "(" JetBrains Mono 400	0089ddff
+текст "'session'" JetBrains Mono 400	009ece6a
+текст "}" JetBrains Mono 400	0089ddff
+прямоугольник	002f2d2a
+текст "Tokyo Night" Onest 400	00ece9e5
+текст "Helix" Onest 400	00908d89
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+текст "public " JetBrains Mono 400	00ff7b72
+текст "function " JetBrains Mono 400	00ff7b72
+текст "logout" JetBrains Mono 400	00d2a8ff
+текст "(" JetBrains Mono 400	00c9d1d9
+текст "$s" JetBrains Mono 400	00c9d1d9
+текст ")" JetBrains Mono 400	00c9d1d9
+текст "{" JetBrains Mono 400	00c9d1d9
+текст "    // TTL from config" JetBrains Mono 400	008b949e
+текст "    $ttl" JetBrains Mono 400	00c9d1d9
+текст " = " JetBrains Mono 400	00c9d1d9
+текст "config" JetBrains Mono 400	00d2a8ff
+текст "(" JetBrains Mono 400	00c9d1d9
+текст "'session'" JetBrains Mono 400	00a5d6ff
+текст "}" JetBrains Mono 400	00c9d1d9
+прямоугольник	002f2d2a
+текст "GitHub Dark" Onest 400	00ece9e5
+текст "Helix" Onest 400	00908d89
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+прямоугольник	001d1b18
+текст "public " JetBrains Mono 400	00cf222e
+текст "function " JetBrains Mono 400	00cf222e
+текст "logout" JetBrains Mono 400	008250df
+текст "(" JetBrains Mono 400	0024292f
+текст "$s" JetBrains Mono 400	0024292f
+текст ")" JetBrains Mono 400	0024292f
+текст "{" JetBrains Mono 400	0024292f
+текст "    // TTL from config" JetBrains Mono 400	0057606a
+текст "    $ttl" JetBrains Mono 400	0024292f
+текст " = " JetBrains Mono 400	0024292f
+текст "config" JetBrains Mono 400	008250df
+текст "(" JetBrains Mono 400	0024292f
+текст "'session'" JetBrains Mono 400	000a3069
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	002f2d2a
+текст "GitHub Light" Onest 400	00ece9e5
+текст "Helix" Onest 400	00908d89
+текст "Language" Onest 560	00ece9e5
+текст "Interface language" Onest 400	00ece9e5
+прямоугольник	002f2d2a
+прямоугольник	00181613
+текст "System" Onest 400	00b8b5b1
+текст "Русский" Onest 400	00b8b5b1
+прямоугольник	0045423f
+прямоугольник	00282523
+текст "English" Onest 400	00ece9e5
+текст "Font" Onest 560	00ece9e5
+текст "Font size" Onest 400	00ece9e5
+текст "Scales the whole interface · 8 to 40" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00181613
+значок Minus	00908d89
+значок Plus	00908d89
+текст "13" JetBrains Mono 400	00ece9e5
+прямоугольник	002f2d2a
+текст "Code font size" Onest 400	00ece9e5
+текст "Editor text only · Ctrl+Scroll, Ctrl+0 to match the interface" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00181613
+значок Minus	00908d89
+значок Plus	00908d89
+текст "13" JetBrains Mono 400	00ece9e5
+прямоугольник	002f2d2a
+текст "Custom colors on top of the theme" Onest 400	00ece9e5
+текст "color.* keys in the settings file" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Open File" Onest 560	00ece9e5
+текст "Editor" Onest 560	00ece9e5
+текст "Wrap lines" Onest 400	00ece9e5
+текст "Wrap long lines to the pane width in tabs by default · Alt+Z for one tab" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00181613
+прямоугольник	00b8b5b1
+прямоугольник	002f2d2a
+текст "Inlay hints" Onest 400	00ece9e5
+текст "Parameter names in calls, from the language server" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00181613
+прямоугольник	00b8b5b1
+прямоугольник	002f2d2a
+текст "Highlight changed folders" Onest 400	00ece9e5
+текст "Folders with modified or new files are blue in the tree" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	002f2d2a
+текст "Invisible characters" Onest 400	00ece9e5
+текст "Zero-width spaces and text direction marks" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00302e2a
+текст "Appearance" Onest 600	00ece9e5
+текст "changes apply instantly" Onest 400	00908d89
+значок X	00908d89

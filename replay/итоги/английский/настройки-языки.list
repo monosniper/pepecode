@@ -1,0 +1,169 @@
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+текст "Environment" Onest 400	00b8b5b1
+прямоугольник	00282622
+значок ArrowUp	00fcaccb
+текст "Restart" Onest 400	00fcaccb
+текст "PepeCode" Onest 600	00ece9e5
+текст "version 1.0.0-beta.1 (0123abc)" JetBrains Mono 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00b8b5b1
+значок Folder	000e0c09
+текст "Open Folder" Onest 560	000e0c09
+прямоугольник	00403e3a
+прямоугольник	00b8b5b1
+текст "Ctrl+O" JetBrains Mono 400	00403e3a
+текст "Recent projects" Onest 600	00ece9e5
+текст "Enter to open" Onest 400	00908d89
+текст "scene" Onest 560	00ece9e5
+текст "/tmp/pepe-replay/record/scene" JetBrains Mono 400	00908d89
+прямоугольник	000e0c09
+прямоугольник	00191714
+значок WinMin	00b8b5b1
+прямоугольник	00191714
+значок WinMax	00b8b5b1
+прямоугольник	00191714
+значок X	00b8b5b1
+прямоугольник	003c3a37
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+текст "Settings" Onest 600	00ece9e5
+текст "Appearance" Onest 400	00b8b5b1
+текст "Keyboard" Onest 400	00b8b5b1
+прямоугольник	00262421
+текст "Languages" Onest 560	00ece9e5
+текст "Connections" Onest 400	00b8b5b1
+текст "Checks" Onest 400	00b8b5b1
+текст "Environment" Onest 400	00b8b5b1
+текст "About" Onest 400	00b8b5b1
+прямоугольник	00302e2a
+текст "Stored in file" Onest 400	00908d89
+текст "~/.config/pepe/settings.conf" JetBrains Mono 400	00b8b5b1
+значок External	00b8b5b1
+прямоугольник	00302e2a
+текст "With a language server" Onest 560	00ece9e5
+текст "navigation, usages, errors" Onest 400	00908d89
+текст "php" Onest 400	00ece9e5
+текст "server starts with the first file" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "javascript" Onest 400	00ece9e5
+текст "server starts with the first file" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "typescript" Onest 400	00ece9e5
+текст "server starts with the first file" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "rust" Onest 400	00ece9e5
+текст "server starts with the first file" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "Highlighting only" Onest 560	00ece9e5
+текст "html" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "json" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "css" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "sql" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "markdown" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "yaml" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "shell" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "make" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "toml" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "xml" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "python" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "go" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "ini" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "java" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "c" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "cpp" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "lua" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "diff" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "graphql" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "ruby" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "twig" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "po" Onest 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+текст "The server provides go to definition (Ctrl+B), go to implementation (Ctrl+Alt+B), and find usages (Alt+F7)." Onest 400	00908d89
+текст "Missing servers are installed automatically." Onest 400	00908d89
+прямоугольник	00302e2a
+текст "Languages" Onest 600	00ece9e5
+текст "changes apply instantly" Onest 400	00908d89
+значок X	00908d89

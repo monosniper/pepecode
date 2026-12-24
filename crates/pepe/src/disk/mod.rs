@@ -14,7 +14,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use pepe_lib::infra::panics::NOTICE;
+use pepe_lib::infra::panics::internal_error;
 use pepe_ui::text::{Phrase, UiText, t};
 
 use crate::{
@@ -39,7 +39,7 @@ use crate::{
 use check::compare;
 use msg::{
     ClosedFileWrite, DiskEvent, DiskMsg, DiskReply, DiskRequest, DiskState, Overwrite,
-    ReplaceSummary, SettingsWrite, WriteResult,
+    ReplaceSummary, SaveFailure, SettingsWrite, WriteResult,
 };
 use view::{OWN_CHANGE_PERIOD, PendingWrite};
 
@@ -310,26 +310,19 @@ impl Disk {
 
                 None
             }
-            Answer::Fresh(WriteResult::Refused) => {
-                Some(Phrase::ChangedOutside(&path.display()).to_string())
-            }
+            Answer::Fresh(WriteResult::Refused) => Some(SaveFailure::ChangedOutside),
             Answer::Fresh(WriteResult::ReadOnly { stamp, overwrite }) => {
                 self.ask_write_read_only(path.clone(), stamp, overwrite, cx);
-                let (path, error) = (&path.display(), &t(UiText::FileIsReadOnly).to_lowercase());
 
-                Some(Phrase::NotSaved { path, error }.to_string())
+                Some(SaveFailure::ReadOnly)
             }
             Answer::Fresh(WriteResult::Unencodable(character)) => {
                 self.ask_save_utf8(path.clone(), character, cx);
 
-                Some(Phrase::Unencodable(&path.display(), character).to_string())
+                Some(SaveFailure::Unencodable(character))
             }
-            Answer::Fresh(WriteResult::Failed(error)) => {
-                let (path, error) = (&path.display(), &error);
-
-                Some(Phrase::NotSaved { path, error }.to_string())
-            }
-            Answer::Cached(_) | Answer::Failed => Some(NOTICE.into()),
+            Answer::Fresh(WriteResult::Failed(error)) => Some(SaveFailure::Io(error)),
+            Answer::Cached(_) | Answer::Failed => Some(SaveFailure::Panicked),
         };
         let write_ended = DiskMsg::WriteEnded {
             path: path.clone(),
@@ -416,7 +409,9 @@ impl Disk {
                 }
                 Answer::Fresh(Err(error)) => summary.failed.push(error),
                 Answer::Cached(_) | Answer::Failed => {
-                    summary.failed.push(format!("{}: {NOTICE}", path.display()));
+                    summary
+                        .failed
+                        .push(format!("{}: {}", path.display(), internal_error()));
                 }
             }
         }
@@ -523,7 +518,7 @@ impl Component for Disk {
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::Settings(match answer {
                         Answer::Fresh(written) => written,
-                        Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
+                        Answer::Cached(_) | Answer::Failed => Err(internal_error().into()),
                     })
                 });
             }
@@ -535,7 +530,9 @@ impl Component for Disk {
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::ClosedFile(match answer {
                         Answer::Fresh(result) => result,
-                        Answer::Cached(_) | Answer::Failed => WriteResult::Failed(NOTICE.into()),
+                        Answer::Cached(_) | Answer::Failed => {
+                            WriteResult::Failed(internal_error().into())
+                        }
                     })
                 });
             }

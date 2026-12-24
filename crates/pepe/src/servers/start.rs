@@ -128,7 +128,7 @@ impl Servers {
     ) {
         let command = match command {
             Answer::Cached(command) | Answer::Fresh(command) => command,
-            Answer::Failed => Err(NOTICE.into()),
+            Answer::Failed => Err(internal_error().into()),
         };
         match command {
             Ok(command) => {

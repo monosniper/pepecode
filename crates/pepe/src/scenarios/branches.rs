@@ -321,7 +321,7 @@ fn is_link_line_open(h: &Harness) -> bool {
 
 /// Надпись шага `index` среди надписей окошка шагов.
 fn step_line(texts: &[String], index: usize) -> String {
-    let name = STEPS[index];
+    let name = t(STEPS[index]);
     let line = texts
         .iter()
         .find(|it| it.ends_with(name) || it.ends_with(&format!("{name}…")));
@@ -343,12 +343,12 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         assert_eq!(initial.len(), 6, "пять шагов и секунды: {initial:?}");
         assert_eq!(
             step_line(&initial, 0),
-            format!("| {}…", STEPS[0]),
+            format!("| {}…", t(STEPS[0])),
             "{initial:?}"
         );
         assert_eq!(
             step_line(&initial, 1),
-            format!("  {}", STEPS[1]),
+            format!("  {}", t(STEPS[1])),
             "{initial:?}"
         );
         let seconds = Phrase::Seconds(&0).to_string();
@@ -357,12 +357,20 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         let finished = h.run_works();
         while h.exec.receive_background() {}
         let next = steps(h);
-        assert_eq!(step_line(&next, 0), format!("+ {}", STEPS[0]), "{next:?}");
-        assert_eq!(step_line(&next, 1), format!("| {}…", STEPS[1]), "{next:?}");
+        assert_eq!(
+            step_line(&next, 0),
+            format!("+ {}", t(STEPS[0])),
+            "{next:?}"
+        );
+        assert_eq!(
+            step_line(&next, 1),
+            format!("| {}…", t(STEPS[1])),
+            "{next:?}"
+        );
         h.advance_and_wake(SPINNER_INTERVAL);
         assert_eq!(
             step_line(&steps(h), 1),
-            format!("/ {}…", STEPS[1]),
+            format!("/ {}…", t(STEPS[1])),
             "знак вращается"
         );
         h.finish(finished);
@@ -389,7 +397,7 @@ fn steps_of_a_replaced_review_do_not_come() {
         let shown = words(h, &STEPS_AREA);
         assert_eq!(
             step_line(&shown, 0),
-            format!("| {}…", STEPS[0]),
+            format!("| {}…", t(STEPS[0])),
             "{shown:?}"
         );
         h.finish(finished);

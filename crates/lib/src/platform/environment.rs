@@ -2,7 +2,10 @@
 //! их установки в Ubuntu и Debian. Языковой сервер ставится способом из его записи в реестре,
 //! грамматика - скриптом редактора.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use crate::lang::syntax::Language;
 use crate::lsp::registry::ServerEntry;
@@ -22,14 +25,33 @@ pub struct Requirement {
     /// Имя программы или грамматики.
     pub name: String,
     pub kind: Kind,
-    /// Функция, которой он нужен, словами для показа.
-    pub purpose: String,
+    pub purpose: RequirementPurpose,
     /// Модули языков, которым он нужен; пусто - нужен любому проекту.
     pub modules: Vec<usize>,
     /// Где найден; `None` - не найден.
     pub found: Option<PathBuf>,
     /// Команда установки.
     pub install: String,
+}
+
+/// Функция редактора, которой что-то нужно.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RequirementPurpose {
+    Feature(UiText),
+    /// Языковой сервер языков с этими названиями.
+    Server(String),
+    /// Подсветка языка с этим названием.
+    Highlight(&'static str),
+}
+
+impl fmt::Display for RequirementPurpose {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            RequirementPurpose::Feature(text) => out.write_str(t(*text)),
+            RequirementPurpose::Server(titles) => Phrase::ServerFor(titles).fmt(out),
+            RequirementPurpose::Highlight(title) => Phrase::HighlightFor(title).fmt(out),
+        }
+    }
 }
 
 /// Программы, которые ищутся в PATH: имя, функция, системный пакет.
@@ -89,23 +111,17 @@ pub fn check_environment(
             .position(|candidate| *candidate == name)
     };
     let requirement =
-        |name: &str, purpose: String, modules: &[&str], found, install: &str| Requirement {
+        |name: &str, purpose: UiText, modules: &[&str], found, install: &str| Requirement {
             name: name.to_owned(),
             kind: Kind::Program,
-            purpose,
+            purpose: RequirementPurpose::Feature(purpose),
             modules: modules.iter().filter_map(|name| module(name)).collect(),
             found,
             install: install.to_owned(),
         };
     let mut requirements: Vec<Requirement> = (PROGRAMS.iter())
         .map(|&(name, purpose, package)| {
-            requirement(
-                name,
-                t(purpose).into(),
-                &[],
-                find_program(name),
-                &apt(package),
-            )
+            requirement(name, purpose, &[], find_program(name), &apt(package))
         })
         .collect();
     let chat_program = claude.split_whitespace().next().unwrap_or("claude");
@@ -115,7 +131,7 @@ pub fn check_environment(
     };
     requirements.push(requirement(
         chat_program,
-        t(UiText::UseClaude).into(),
+        UiText::UseClaude,
         &[],
         chat_path,
         CLAUDE,
@@ -130,7 +146,7 @@ pub fn check_environment(
             modules: npm_modules.clone(),
             ..requirement(
                 name,
-                t(UiText::UseNode).into(),
+                UiText::UseNode,
                 &[],
                 find_program(name),
                 &apt(NODE_PACKAGE),
@@ -154,7 +170,7 @@ pub fn check_environment(
         requirements.push(Requirement {
             name: entry.name.clone(),
             kind: Kind::Server,
-            purpose: Phrase::ServerFor(&entry.titles()).to_string(),
+            purpose: RequirementPurpose::Server(entry.titles()),
             modules: entry.modules.clone(),
             found,
             install: entry.install_command(&servers_dir),
@@ -164,7 +180,7 @@ pub fn check_environment(
         requirements.push(Requirement {
             name: name.to_owned(),
             kind: Kind::Grammar,
-            purpose: Phrase::HighlightFor(&languages[0].title()).to_string(),
+            purpose: RequirementPurpose::Highlight(languages[0].title()),
             modules: languages.iter().map(|language| language.module()).collect(),
             found: find_grammar(name),
             install: "tools/grammars.py".into(),
@@ -227,7 +243,7 @@ mod tests {
         );
         assert_eq!(
             requirement("PHPantom").purpose,
-            Phrase::ServerFor(&"PHP").to_string()
+            RequirementPurpose::Server("PHP".into())
         );
         assert_eq!(
             requirement("rust-analyzer").install,

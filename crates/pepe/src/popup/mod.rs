@@ -375,7 +375,7 @@ impl Popup {
             PopupSpot::Row(_) => None,
             PopupSpot::Name => name().map(TooltipText::Text),
             PopupSpot::Filter(bit) => Some(TooltipText::Button {
-                name: USAGE_KINDS[bit].1,
+                name: t(USAGE_KINDS[bit].1),
                 action: None,
             }),
             PopupSpot::Forget(_) => Some(TooltipText::Button {

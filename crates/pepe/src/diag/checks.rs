@@ -13,7 +13,7 @@ use pepe_lib::{
         CheckProblem, CheckResults, CheckRun,
         checks::{EDIT_PAUSE, applies_to, coalesce},
     },
-    infra::panics::NOTICE,
+    infra::panics::internal_error,
 };
 use pepe_ui::text::Phrase;
 
@@ -229,7 +229,7 @@ impl Diag {
                 self.report_failures(&results.runs, cx);
                 self.apply_results(results, cx);
             }
-            Answer::Failed => cx.send(StatusMsg::Fail(NOTICE.into())),
+            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
         }
         self.start_next_job(cx);
     }

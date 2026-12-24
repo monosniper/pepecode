@@ -15,12 +15,12 @@ use crate::{
 };
 
 /// Шаги подготовки просмотра по порядку; номер шага приходит событием `ReviewStep`.
-pub const STEPS: [&str; 5] = [
-    t(UiText::StepRepository),
-    t(UiText::StepMainBranch),
-    t(UiText::StepFetch),
-    t(UiText::StepWorktree),
-    t(UiText::StepDiff),
+pub const STEPS: [UiText; 5] = [
+    UiText::StepRepository,
+    UiText::StepMainBranch,
+    UiText::StepFetch,
+    UiText::StepWorktree,
+    UiText::StepDiff,
 ];
 
 /// Срок команды git, которая обращается к сети.

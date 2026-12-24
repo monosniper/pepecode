@@ -12,7 +12,7 @@ use crate::{
     status::msg::StatusMsg,
 };
 use pepe_core::DiskEntry;
-use pepe_lib::infra::panics::NOTICE;
+use pepe_lib::infra::panics::internal_error;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -93,7 +93,7 @@ impl Files {
     ) {
         let result = match answer {
             Answer::Fresh(result) | Answer::Cached(result) => result,
-            Answer::Failed => Err(NOTICE.into()),
+            Answer::Failed => Err(internal_error().into()),
         };
         let entries = match result {
             Ok(entries) => entries,

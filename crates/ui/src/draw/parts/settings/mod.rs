@@ -249,7 +249,7 @@ impl SettingsLayout {
             theme.text,
         );
         let row_height = scale.size(NAV_ROW);
-        for (index, name) in form.sections.iter().enumerate() {
+        for (index, &name) in form.sections.iter().enumerate() {
             let row_top = (NAV_TOP * ui) as i32 + (index * row_height) as i32;
             let row_edges = (padding - 6.0 * ui, frame.nav - padding + 6.0 * ui);
             let is_chosen = index == form.section;
@@ -270,7 +270,7 @@ impl SettingsLayout {
                 false => (Face::Body, theme.muted),
             };
             let text_top = scale.centered(face, row_top, row_height);
-            painter.write(face, name, (padding + 2.0 * ui, text_top), color);
+            painter.write(face, t(name), (padding + 2.0 * ui, text_top), color);
         }
         let footer_top = height as f32 - FOOTER_HEIGHT * ui;
         painter.out.fill(
@@ -372,7 +372,7 @@ impl SettingsLayout {
             scale.size(1.0),
             theme.hair,
         );
-        let name = form.sections.get(form.section).copied().unwrap_or_default();
+        let name = form.sections.get(form.section).map_or("", |&name| t(name));
         let title_top = scale.centered(Face::Title, 0, body);
         let title_left = frame.nav + 16.0 * ui;
         let title_width = painter.write(Face::Title, name, (title_left, title_top), theme.text);

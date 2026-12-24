@@ -5,14 +5,17 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
+use pepe_ui::text;
+
 use super::{
-    ComponentCall, Exec,
+    ComponentCall, Event, Exec, ExecEvent,
     component::{InterruptedDelivery, Step},
     input::Input,
     panic_injection,
     published::{Dependency, PutResult, StoredView, TrackingReader, ViewId, ViewTypeId, ViewValue},
     view::{Area, AreaKey, Place, StackView},
 };
+use crate::registry::UiLanguageSetting;
 
 /// Предел пересчётов одного вида за публикацию. Больше бывает, только если виды зависят друг от
 /// друга по кругу.
@@ -145,6 +148,16 @@ impl Exec {
         }
     }
 
+    /// Делает действующим язык из настроек; возвращает, сменился ли он.
+    fn apply_ui_language(&self) -> bool {
+        let choice = self.read::<UiLanguageSetting>(&()).copied();
+        let language = choice
+            .unwrap_or_default()
+            .resolve(self.system.ui_language());
+
+        text::set_language(language)
+    }
+
     /// Публикует `Stack` заново после выбора ребёнка корня.
     pub(super) fn republish_stack(&mut self) {
         let (view, _) = self.stack_view();
@@ -186,6 +199,11 @@ impl Exec {
                     .dependents_of(&Dependency::ViewList(view_type))
                     .cloned(),
             );
+        }
+        if *view_id == ViewId::UiLanguageSetting(()) && self.apply_ui_language() {
+            publication.queue.extend(self.all_view_ids());
+            self.painted_version = None;
+            self.push(Step::Event(Event::Exec(ExecEvent::LanguageChanged)));
         }
         publication.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&view_type);
     }

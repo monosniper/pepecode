@@ -219,7 +219,7 @@ impl Painter<'_> {
         let scale = self.style.scale;
         let bar_height = scale.size(ZOOM_BAR_HEIGHT);
         let button_side = scale.size(ZOOM_BAR_BUTTON);
-        let fit_width = self.labeled_width(Face::Caption, FIT);
+        let fit_width = self.labeled_width(Face::Caption, t(FIT));
         let gap = self.scaled(ZOOM_BAR_GAP);
         let widths = [
             button_side as f32,
@@ -405,7 +405,7 @@ impl Painter<'_> {
             border_color,
         );
         self.labeled_button(
-            (Icon::Fit, FIT, Face::Caption),
+            (Icon::Fit, t(FIT), Face::Caption),
             ghost_button(fit, 4.0),
             text,
         );

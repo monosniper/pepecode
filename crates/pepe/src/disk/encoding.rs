@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, FileEncoding};
-use pepe_lib::infra::{panics::NOTICE, util::name};
+use pepe_lib::infra::{panics::internal_error, util::name};
 use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
@@ -275,7 +275,9 @@ impl Disk {
         let (buffer, stamp) = match answer {
             Answer::Fresh(Ok(content)) => content,
             Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
-            Answer::Cached(_) | Answer::Failed => return cx.send(StatusMsg::Fail(NOTICE.into())),
+            Answer::Cached(_) | Answer::Failed => {
+                return cx.send(StatusMsg::Fail(internal_error().into()));
+            }
         };
         let Some(text) = cx
             .read::<Text>(&path)

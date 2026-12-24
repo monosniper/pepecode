@@ -6,7 +6,7 @@ use crate::{
     draw::{FILL_HOVER, Face, Icon, LineColors, Rect, Size, canvas::blend, code::rows_from},
     keys::KeyAction,
     syntax::Span,
-    text::{UiText, t},
+    text::UiText,
     util::byte,
 };
 
@@ -82,7 +82,7 @@ impl Painter<'_> {
         let left = x + (self.scaled(ICON_WIDTH) - self.style.scale.icon(Size::S16)) / 2.0;
         self.icon(icon, Size::S16, (left, top, height), color);
 
-        x + self.scaled(ICON_WIDTH + ICON_GAP)
+        x + self.scaled(ROW_ICON_ROOM)
     }
 
     /// Рисует подпись, прижатую к правому краю `right` строки. Возвращает её левый край.
@@ -201,6 +201,8 @@ pub(crate) const SELECTED_ALPHA: u32 = 0x29;
 /// Место под значок в начале строки и промежуток после него, при масштабе 1.
 pub(crate) const ICON_WIDTH: f32 = 16.0;
 pub(crate) const ICON_GAP: f32 = 8.0;
+/// Место, которое значок занимает перед подписью строки.
+pub(crate) const ROW_ICON_ROOM: f32 = ICON_WIDTH + ICON_GAP;
 /// Строка выше `TALL` (при масштабе 1) получает скругление `TALL_RADIUS`, остальные - `RADIUS`.
 pub(crate) const TALL: f32 = 32.0;
 pub(crate) const RADIUS: f32 = 4.0;
@@ -209,7 +211,7 @@ pub(crate) const TALL_RADIUS: f32 = 6.0;
 pub(crate) const ROW_BUTTON: f32 = 24.0;
 pub const ROW_BUTTON_ROOM: f32 = 32.0;
 /// Надпись пустого списка, если владелец не задал свою.
-pub const EMPTY_LIST_TEXT: &str = t(UiText::NothingFound);
+pub const EMPTY_LIST_TEXT: UiText = UiText::NothingFound;
 
 /// Поверхность под списком: от неё считаются подложки строк.
 #[derive(Clone, Copy, Debug, PartialEq)]

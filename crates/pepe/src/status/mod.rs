@@ -8,7 +8,7 @@ use std::{path::PathBuf, time::Instant};
 
 use bar::Bar;
 use msg::StatusMsg;
-use pepe_lib::infra::panics::NOTICE;
+use pepe_lib::infra::panics::internal_error;
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
@@ -17,7 +17,7 @@ use view::{Notice, NoticeView, SPINNER_INTERVAL, STATUS_AREA, current_indicator}
 
 use crate::{
     disk::{
-        msg::{DiskEvent, DiskMsg},
+        msg::{DiskEvent, DiskMsg, SaveFailure},
         view::PendingWrite,
     },
     exec::{
@@ -40,7 +40,7 @@ const SPINNER_DEADLINE: &str = "кадр знака работы";
 #[derive(Default)]
 struct StatusMessages {
     notice: Option<NoticeView>,
-    unsaved: Option<String>,
+    unsaved: Vec<(PathBuf, SaveFailure)>,
 }
 
 struct StatusArea;
@@ -49,7 +49,7 @@ pub struct Status {
     messages: TrackedMap<StatusMessages>,
     area: TrackedMap<StatusArea>,
     /// Ошибки записей, которые ещё идут.
-    write_failures: Vec<String>,
+    write_failures: Vec<(PathBuf, SaveFailure)>,
     /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
     indicator_since: Option<Instant>,
     journal: Option<PathBuf>,
@@ -70,7 +70,16 @@ impl ComputeView<Notice> for StatusMessages {
             tone: Tone::Plain,
         });
         let write_failure = || {
-            let text = self.unsaved.clone()?;
+            let (path, failure) = self.unsaved.first()?;
+            let first = failure.text(path);
+            let text = match self.unsaved.len() {
+                1 => first,
+                count => {
+                    let first = &first;
+
+                    Phrase::NotWrittenFiles { first, count }.to_string()
+                }
+            };
             let tone = Tone::Error;
 
             Some(NoticeView { text, tone })
@@ -120,20 +129,11 @@ impl Status {
         }
     }
 
-    /// Все записи кончились: собирает их ошибки в одну строку, а если ошибок нет, убирает прежнюю.
+    /// Все записи кончились: их ошибки сменяют прежние.
     fn writes_finished(&mut self, cx: &mut Cx<Self>) {
         let write_failures = std::mem::take(&mut self.write_failures);
-        let unsaved = match &write_failures[..] {
-            [] => None,
-            [only] => Some(only.clone()),
-            [first, ..] => {
-                let count = write_failures.len();
-
-                Some(Phrase::NotWrittenFiles { first, count }.to_string())
-            }
-        };
         if let Some(messages) = self.messages.get_mut(&(), cx) {
-            messages.unsaved = unsaved;
+            messages.unsaved = write_failures;
         }
     }
 
@@ -185,19 +185,20 @@ impl Component for Status {
                 self.clear_notice(cx);
             }
             Event::Exec(ExecEvent::ComponentPanicked(_) | ExecEvent::InternalError) => {
-                self.show_notice(NOTICE.into(), Tone::Error, cx);
+                self.show_notice(internal_error().into(), Tone::Error, cx);
                 self.shows_internal_error = true;
             }
             Event::Exec(ExecEvent::ActionRefused(reason)) => {
                 self.show_notice(t(*reason).into(), Tone::Plain, cx)
             }
+            Event::Exec(ExecEvent::LanguageChanged) => self.clear_notice(cx),
             Event::Highlighting(HighlightingEvent::Failed(text)) => {
                 self.show_notice(text.clone(), Tone::Error, cx)
             }
             Event::Disk(DiskEvent::Written {
-                failure: Some(text),
-                ..
-            }) => self.write_failures.push(text.clone()),
+                path,
+                failure: Some(failure),
+            }) => self.write_failures.push((path.clone(), failure.clone())),
             _ => {}
         }
     }

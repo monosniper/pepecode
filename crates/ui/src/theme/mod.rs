@@ -33,10 +33,13 @@ pub const STYLES: [(&str, &str); 13] = [
     ),
 ];
 
-/// Подпись стиля - первая строка его текста. У пустого стиля это `UiText::StyleOfTheme`.
-pub fn label(style: &str) -> &str {
-    if style.is_empty() {
-        return t(UiText::StyleOfTheme);
+/// Подпись стиля `name` с текстом `style`: первая строка текста, если её не надо переводить.
+pub fn label(name: &str, style: &'static str) -> &'static str {
+    match name {
+        "theme" => return t(UiText::StyleOfTheme),
+        "github_dark" => return t(UiText::StyleGithubDark),
+        "github_light" => return t(UiText::StyleGithubLight),
+        _ => {}
     }
 
     style
@@ -382,7 +385,7 @@ mod tests {
         assert_eq!(scope_color("punctuation.bracket"), 0xa9b7c6);
         // Вид, которого в стиле нет, получает цвет текста.
         assert_eq!(scope_color("special"), Theme::DARK.text);
-        assert_eq!(label(idea_style), "IDEA Darcula");
+        assert_eq!(label("idea", idea_style), "IDEA Darcula");
         assert_eq!(theme.font_style, [ROMAN; SCOPES.len()]);
         // Во встроенной теме вид берёт цвет ближайшего вида выше по точкам, а если его нет - цвет
         // текста.

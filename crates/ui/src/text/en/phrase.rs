@@ -1,0 +1,583 @@
+//! Фразы с подстановками и числом на английском.
+
+use std::fmt::{self, Formatter};
+
+use super::text;
+use crate::text::{CountNoun, Phrase, UiText};
+use pepe_core::PatternErrorKind;
+
+/// Месяц `month` сокращённо: "Dec 21".
+fn month_name(month: u8) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    NAMES
+        .get(usize::from(month).wrapping_sub(1))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Слово при числе `count`: `one` для единицы, иначе `many`.
+const fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
+    match count {
+        1 => one,
+        _ => many,
+    }
+}
+
+const fn files_word(count: usize) -> &'static str {
+    plural(count, "file", "files")
+}
+
+const fn edits_word(count: usize) -> &'static str {
+    plural(count, "edit", "edits")
+}
+
+pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
+    match phrase {
+        Phrase::AndMore(count) => write!(f, "and {count} more"),
+        Phrase::Version(version) => write!(f, "version {version}"),
+        Phrase::OfTotal { at, total } => write!(f, "{at} of {total}"),
+        Phrase::MatchesInFiles {
+            matches,
+            more,
+            files,
+        } => write!(
+            f,
+            "{matches}{} {} · {files} {}",
+            if more { "+" } else { "" },
+            plural(matches, "result", "results"),
+            files_word(files)
+        ),
+        Phrase::Page(page) => write!(f, "Page {page}"),
+        Phrase::FoldedLines(hidden) => {
+            write!(f, "… {hidden} {}", plural(hidden, "line", "lines"))
+        }
+        Phrase::Count(noun, count) => write!(f, "{count} {}", count_noun(noun, count)),
+        Phrase::OfTotalHidden { at, total, hidden } => {
+            write!(f, "{at} of {total} · {hidden} hidden")
+        }
+        Phrase::SaveAnd { count, exit } => {
+            let verb = if exit { "Quit" } else { "Close" };
+            match count {
+                1 => write!(f, "Save and {verb}"),
+                _ => write!(f, "Save {count} and {verb}"),
+            }
+        }
+        Phrase::SaveWithout { count, skipped } => write!(f, "Save {count}, Skip {skipped}"),
+        Phrase::SaveOf { count, total } => write!(f, "Save {count} of {total}"),
+        Phrase::ForAllTaken(left) => write!(f, "Apply to all conflicts ({left})"),
+        Phrase::RescueFound(count) => write!(
+            f,
+            "Unsaved changes found after a crash: {count} {}",
+            files_word(count)
+        ),
+        Phrase::RescueUnreadable(paths) => {
+            write!(f, "Couldn't read unsaved changes after a crash: {paths}")
+        }
+        Phrase::FileSpoiled {
+            error,
+            old_text,
+            new_text,
+        } => write!(
+            f,
+            "{error}; the file is damaged, the old text is in {old_text}, the new one is in {new_text}"
+        ),
+        Phrase::SettingsUnreadable(error) => write!(f, "Settings: {error}"),
+        Phrase::NoColor(name) => write!(f, "no color \"{name}\""),
+        Phrase::BadColor(value) => write!(f, "color \"{value}\" isn't in the #rrggbb format"),
+        Phrase::SettingsLine { line, problem } => write!(f, "Settings, line {line}: {problem}"),
+        Phrase::NoTheme(value) => write!(f, "no theme \"{value}\""),
+        Phrase::NoStyle(value) => write!(f, "no highlighting style \"{value}\""),
+        Phrase::NoLanguage(value) => {
+            write!(
+                f,
+                "interface language is system, ru, or en, not \"{value}\""
+            )
+        }
+        Phrase::BadScope(value) => {
+            write!(f, "check scope is changed or project, not \"{value}\"")
+        }
+        Phrase::BadFontSize(value) => {
+            write!(f, "font size \"{value}\" isn't a number from 8 to 40")
+        }
+        Phrase::BadCodeSize(value) => {
+            write!(f, "code font size \"{value}\" isn't a number from 8 to 40")
+        }
+        Phrase::BadIndent(value) => write!(
+            f,
+            "indentation \"{value}\" isn't auto, tab, or a number from 1 to 16"
+        ),
+        Phrase::BadTabWidth(value) => {
+            write!(f, "tab width \"{value}\" isn't a number from 1 to 16")
+        }
+        Phrase::BadGitlabHost(value) => write!(f, "GitLab host \"{value}\" isn't a host name"),
+        Phrase::NoSetting(key) => write!(f, "no setting \"{key}\""),
+        Phrase::NoCheckSetting(key) => write!(f, "checks have no setting \"{key}\""),
+        Phrase::UnknownModule(name) => write!(f, "no language \"{name}\""),
+        Phrase::NoAct(id) => write!(f, "no action \"{id}\""),
+        Phrase::BadShortcut(piece) => write!(
+            f,
+            "shortcut \"{piece}\" not recognized: use names for punctuation and Latin letters"
+        ),
+        Phrase::FixedAct(name) => write!(f, "\"{name}\" can't be reassigned"),
+        Phrase::LockedShortcut { shortcut, context } => {
+            write!(f, "{shortcut} can't be reassigned {context}")
+        }
+        Phrase::TypingShortcut { shortcut, context } => write!(
+            f,
+            "{shortcut} types text {context}: add Ctrl, Alt, or Super"
+        ),
+        Phrase::ShortcutCollision {
+            shortcut,
+            context,
+            first,
+            second,
+        } => write!(
+            f,
+            "{shortcut} is assigned to two actions {context}: \"{first}\" and \"{second}\", \
+             \"{first}\" is used"
+        ),
+        Phrase::OnOff { what, value } => write!(f, "{what} can be on or off, not \"{value}\""),
+        Phrase::CheckCode(name) => write!(f, "Code of {name}"),
+        Phrase::Missing(count) => write!(f, "Missing: {count}"),
+        Phrase::NeedFor { purpose, what } => write!(f, "{what} is required for {purpose}"),
+        Phrase::GrammarOf(name) => write!(f, "{name}.so grammar"),
+        Phrase::AptPackage(package) => write!(f, "{package} package"),
+        Phrase::ForArchives(extension) => write!(f, "{extension} archives"),
+        Phrase::ForServer(title) => write!(f, "{title} code insight"),
+        Phrase::ForHighlight(title) => write!(f, "{title} highlighting"),
+        Phrase::NotInstalledBecause(error) => write!(f, "Not installed: {error}"),
+        Phrase::ServerFor(language) => write!(f, "{language} language server"),
+        Phrase::HighlightFor(language) => write!(f, "{language} highlighting"),
+        Phrase::CopiedText(text) => write!(f, "Copied: {text}"),
+        Phrase::CodeSizeIs(size) => write!(f, "Code font size: {size}"),
+        Phrase::NotWatched(error) => write!(
+            f,
+            "Can't watch the folder: {error}; changes on disk show up when you return to the window"
+        ),
+        Phrase::SettingsNotWritten(error) => write!(f, "Settings not saved: {error}"),
+        Phrase::CheckNotRun { check, reason } => write!(
+            f,
+            "Check \"{check}\" didn't run, keeping its previous issues: {reason}"
+        ),
+        Phrase::ExitCode(code) => write!(f, "exit code {code}"),
+        Phrase::ReviewsKept(paths) => write!(
+            f,
+            "Old review kept because it has uncommitted changes: {paths}"
+        ),
+        Phrase::Seconds(spent) => write!(f, "{spent}s"),
+        Phrase::ClaudeAsks(about) => write!(
+            f,
+            "Ctrl+Enter to allow, Ctrl+Delete to deny: Claude asks for permission: {about}"
+        ),
+        Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
+        Phrase::Selected { chars, lines } => match lines {
+            1 => write!(f, "{chars} selected"),
+            _ => write!(f, "{chars} selected, {lines} lines"),
+        },
+        Phrase::ChangedOutside(path) => {
+            write!(
+                f,
+                "{path} was changed on disk by another program: not saved"
+            )
+        }
+        Phrase::NotWrittenFiles { first, count } => write!(f, "{first}; files not saved: {count}"),
+        Phrase::PatternError { at, problem } => {
+            write!(f, "Character {}: ", at + 1)?;
+            match problem {
+                PatternErrorKind::Unclosed(bracket) => write!(f, "unclosed {bracket}"),
+                PatternErrorKind::Unopened => write!(f, "unmatched )"),
+                PatternErrorKind::NothingToRepeat => write!(f, "nothing to repeat"),
+                PatternErrorKind::Escape => write!(f, "unknown escape after \\"),
+                PatternErrorKind::Other => write!(f, "invalid expression"),
+            }
+        }
+        Phrase::Replaced { count, files } => {
+            write!(f, "Replaced {count} in {files} {}", files_word(files))
+        }
+        Phrase::RenameTo { name, count, files } => write!(
+            f,
+            "to {name}: {count} {} in {files} {}",
+            edits_word(count),
+            files_word(files)
+        ),
+        Phrase::Renamed { count, files } => write!(
+            f,
+            "Symbol renamed: {count} {} in {files} {}",
+            edits_word(count),
+            files_word(files)
+        ),
+        Phrase::NotRenamed(reason) => write!(f, "Symbol not renamed: {reason}"),
+        Phrase::NotReplaced { done, failed } => write!(f, "{done}; not saved: {failed}"),
+        Phrase::NotRead { path, error } => write!(f, "{path}: can't be read: {error}"),
+        Phrase::CopyName(1) => write!(f, " copy"),
+        Phrase::CopyName(number) => write!(f, " copy {number}"),
+        Phrase::Exists(name) => write!(f, "{name} already exists in this folder"),
+        Phrase::NoRights(name) => write!(f, "{name}: permission denied"),
+        Phrase::Clipped { cut, count, paste } => {
+            let what = if cut { "Cut" } else { "Copied" };
+            match count {
+                1 => write!(f, "{what}")?,
+                _ => write!(f, "{what}: {count}")?,
+            }
+            match paste.to_string().as_str() {
+                "" => Ok(()),
+                paste => write!(f, ", press {paste} to paste into the selected folder"),
+            }
+        }
+        Phrase::NoLongerText(name) => write!(
+            f,
+            "{name}: the file on disk is no longer text, the tab wasn't updated"
+        ),
+        Phrase::BadName(name) => write!(f, "\"{name}\" isn't a valid name"),
+        Phrase::UnsavedIn(name) => write!(
+            f,
+            "\"{name}\" has unsaved changes: save them or close the tab first"
+        ),
+        Phrase::Act { act, name } => write!(f, "{} {name}", text(act)),
+        Phrase::ActCount { act, count } => write!(f, "{} {count} items", text(act)),
+        Phrase::Done { is_undo, what } => match is_undo {
+            true => write!(f, "Undone: {what}"),
+            false => write!(f, "Redone: {what}"),
+        },
+        Phrase::NotDone {
+            is_undo,
+            what,
+            reason,
+        } => match is_undo {
+            true => write!(f, "Not undone: {what}: {reason}"),
+            false => write!(f, "Not redone: {what}: {reason}"),
+        },
+        Phrase::NotInPlace(name) => write!(f, "{name} is no longer where it was"),
+        Phrase::PlaceTaken(name) => write!(f, "something else is now at {name}"),
+        Phrase::Gone(name) => write!(f, "{name} no longer exists"),
+        Phrase::ChangedSince(name) => write!(f, "{name} has changed since then"),
+        Phrase::NotInTrash(name) => write!(f, "{name} is no longer in the trash"),
+        Phrase::SourceRemains { name, error } => write!(
+            f,
+            "{name}: fully copied, but the original wasn't completely removed: {error}"
+        ),
+        Phrase::NotCopied { name, reason } => write!(f, "{name}: {reason}"),
+        Phrase::CheckCopyFailed { name, error } => {
+            write!(f, "{name}: couldn't save a copy to check: {error}")
+        }
+        Phrase::LostCommits { commit, worktree } => write!(
+            f,
+            "the review has commits that aren't on any branch; to keep them on a branch: git -C \
+             {worktree} branch <name> {commit}"
+        ),
+        Phrase::NotSaved { path, error } => write!(f, "Couldn't save {path}: {error}"),
+        Phrase::Capitalized(text) => {
+            let mut chars = text.chars();
+            if let Some(first) = chars.next() {
+                write!(f, "{}", first.to_uppercase())?;
+            }
+
+            f.write_str(chars.as_str())
+        }
+        Phrase::VersionIsOut(number) => write!(f, "Version {number} is available"),
+        Phrase::YouHaveVersion(number) => write!(f, "You have {number}"),
+        Phrase::DownloadOf(number) => write!(f, "Downloading {number}"),
+        Phrase::InstallationOf(number) => write!(f, "Installing {number}"),
+        Phrase::VersionInstalled(number) => write!(f, "Version {number} installed"),
+        Phrase::MegabytesOf { done, total } => write!(f, "{done} of {total} MB"),
+        Phrase::OldVersionWorks { reason, version } => {
+            write!(
+                f,
+                "{reason}. The previous version, {version}, is still running."
+            )
+        }
+        Phrase::More(count) => write!(f, "{count} more"),
+        Phrase::VersionOf(number, (year, month, day)) => {
+            write!(f, "Version {number}, {} {day}, {year}", month_name(month))
+        }
+        Phrase::VersionOfCommit(number, commit) => write!(f, "Version {number}, commit {commit}"),
+        Phrase::Date { year, month, day } => {
+            let month = month_name(u8::try_from(month).unwrap_or_default());
+
+            write!(f, "{month} {day}, {year}")
+        }
+        Phrase::CheckedToday(hour, minute) => write!(
+            f,
+            "{}. Checked today at {hour}:{minute:02}",
+            text(UiText::LatestVersion)
+        ),
+        Phrase::CheckedOn((month, day), (hour, minute)) => write!(
+            f,
+            "{}. Checked {} {day} at {hour}:{minute:02}",
+            text(UiText::LatestVersion),
+            month_name(month)
+        ),
+        Phrase::CheckFailed(reason) => write!(f, "Couldn't check: {reason}"),
+        Phrase::UpdateFailedBecause(reason) => {
+            write!(f, "{}: {reason}", text(UiText::UpdateFailed))
+        }
+        Phrase::NoConnectionTo(host) => write!(f, "can't connect to {host}"),
+        Phrase::VersionsNotWritable(error) => {
+            write!(f, "the versions folder isn't writable: {error}")
+        }
+        Phrase::VersionDoesNotStart(error) => {
+            write!(f, "the new version doesn't start on this system: {error}")
+        }
+        Phrase::UnknownFlag(flag) => {
+            write!(
+                f,
+                "pepe: unknown option {flag}, see pepe --help for the list"
+            )
+        }
+        Phrase::NotRevision(base) => write!(
+            f,
+            "pepe: the second argument \"{base}\" isn't a git revision: a commit hash is required"
+        ),
+        Phrase::TrashFailed { path, reason } => write!(f, "trash: {path}: {reason}"),
+        Phrase::NotStarted { program, error } => {
+            write!(f, "couldn't start \"{program}\": {error}")
+        }
+        Phrase::GitSettingRefused(setting) => write!(
+            f,
+            "a repository setting runs a program and can't be turned off: {setting}"
+        ),
+        Phrase::ExitUnknown { program, error } => {
+            write!(f, "can't tell how \"{program}\" finished: {error}")
+        }
+        Phrase::NoAnswerIn(seconds) => write!(f, "no response in {seconds}s"),
+        Phrase::NoProgram(program) => write!(f, "{program} not found"),
+        Phrase::FileOverMb(megabytes) => write!(f, "the file is over {megabytes} MB"),
+        Phrase::ServerSays(reason) => write!(f, "language server: {reason}"),
+        Phrase::ServerRestartsBy { failure, key } => match key.to_string().as_str() {
+            "" => write!(f, "{failure}: go to a definition to start it again"),
+            key => write!(f, "{failure}: press {key} to start it again"),
+        },
+        Phrase::OpenBy(key) => match key.to_string().as_str() {
+            "" => write!(f, "open"),
+            key => write!(f, "{key} to open"),
+        },
+        Phrase::RowNotButton { enter, tab } => {
+            write!(
+                f,
+                "{enter} doesn't press the button here: {tab} moves to it"
+            )
+        }
+        Phrase::CodeSizeNote { wheel, reset } => {
+            write!(f, "Editor text only · {wheel}Scroll")?;
+            match reset.to_string().as_str() {
+                "" => Ok(()),
+                reset => write!(f, ", {reset} to match the interface"),
+            }
+        }
+        Phrase::WrapNote(key) => {
+            write!(f, "Wrap long lines to the pane width in tabs by default")?;
+            match key.to_string().as_str() {
+                "" => Ok(()),
+                key => write!(f, " · {key} for one tab"),
+            }
+        }
+        Phrase::ServerGives {
+            definition,
+            implementation,
+            usages,
+        } => {
+            let in_brackets = |key: &dyn fmt::Display| match key.to_string() {
+                key if key.is_empty() => key,
+                key => format!(" ({key})"),
+            };
+            write!(
+                f,
+                "The server provides go to definition{}, go to implementation{}, and find usages{}.",
+                in_brackets(definition),
+                in_brackets(implementation),
+                in_brackets(usages)
+            )
+        }
+        Phrase::NothingToPaste { copy, cut } => match (copy.to_string(), cut.to_string()) {
+            (copy, cut) if copy.is_empty() || cut.is_empty() => {
+                write!(f, "Nothing to paste: copy or cut files in the tree first")
+            }
+            (copy, cut) => write!(
+                f,
+                "Nothing to paste: press {copy} or {cut} in the tree first"
+            ),
+        },
+        Phrase::SaveBeforeProject(key) => {
+            write!(f, "There are unsaved files: save them")?;
+            match key.to_string().as_str() {
+                "" => {}
+                key => write!(f, " ({key})")?,
+            }
+            write!(f, " before switching projects")
+        }
+        Phrase::ServerNotInstalled { name, why } => {
+            write!(f, "Language server {name} not installed: {why}")
+        }
+        Phrase::ServerNeeds(program) => {
+            write!(f, "{program} is required to install the language server")
+        }
+        Phrase::DownloadFailed(why) => write!(f, "couldn't download the archive: {why}"),
+        Phrase::BadServerFolder(path) => {
+            write!(f, "the server folder is outside the servers folder: {path}")
+        }
+        Phrase::InstallPackage(package) => write!(f, "sudo apt install {package}"),
+        Phrase::InstallArchive { place, url, sum } => write!(
+            f,
+            "mkdir -p {place} && cd {place} && curl -sSfLo p.tar.gz {url} && \
+             echo {sum} | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
+        ),
+        Phrase::InstallNpm { place, packages } => {
+            write!(f, "npm install --prefix {place} {packages}")
+        }
+        Phrase::InstallCargo {
+            place,
+            name,
+            version,
+        } => write!(
+            f,
+            "cargo install --root {place} --version {version} {name} --locked"
+        ),
+        Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
+        Phrase::BadServerInstall(value) => write!(
+            f,
+            "server install method \"{value}\" isn't download url sha256 version, npm package@version, \
+             cargo crate@version, rustup component, or package name"
+        ),
+        Phrase::ServerPackageNeedsVersion(package) => write!(
+            f,
+            "server package \"{package}\" has no exact version: use name@version, for example \
+             taplo-cli@0.10.0"
+        ),
+        Phrase::WalkLimit(limit) => write!(
+            f,
+            "The project has no git and over {limit} files: only the first ones are searched"
+        ),
+        Phrase::OfFiles { found, files } => write!(f, "{found} of {files} {}", files_word(files)),
+        Phrase::Symbols(count) => write!(f, "{count} {}", plural(count, "symbol", "symbols")),
+        Phrase::GitUser(name) => write!(f, "user {name}"),
+        Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
+        Phrase::Locals(count) => write!(f, "Local · {count}"),
+        Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
+        Phrase::NotSwitched(error) => write!(f, "Branch not switched: {error}"),
+        Phrase::ChatRefusal(said) => write!(f, "[denied] {said}"),
+        Phrase::ChatHook { hook, code, said } => write!(f, "[hook {hook}, code {code}] {said}"),
+        Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
+        Phrase::ChatError(cause) => write!(f, "[error] {cause}"),
+        Phrase::ServerNotAsked(why) => write!(f, "No language server for this file: {why}"),
+        Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),
+        Phrase::Opening(url) => write!(f, "Opening {url}"),
+        Phrase::OnlyInLibraries(hidden) => {
+            write!(f, "Implementations only in libraries: {hidden}")
+        }
+        Phrase::Overrides { owner, method } => write!(f, "Overrides {owner}::{method}"),
+        Phrase::Implements { owner, method } => write!(f, "Implements {owner}::{method}"),
+        Phrase::OverriddenIn(classes) => write!(
+            f,
+            "Overridden in {classes} {}",
+            count_noun(CountNoun::Classes, classes)
+        ),
+        Phrase::Overload(at, of) => write!(f, "{at} of {of}"),
+        Phrase::ChangedActs(count) => write!(f, "Changed · {count}"),
+        Phrase::KeyErrors(count) => write!(f, "Errors · {count}"),
+        Phrase::NothingOn(shortcut) => write!(f, "{shortcut} isn't assigned"),
+        Phrase::ShortcutTakenBy(act) => write!(f, "Already used by \"{act}\""),
+        Phrase::WorksHere { context, act } => {
+            write!(f, "Used for this {context}, for \"{act}\" elsewhere")
+        }
+        Phrase::WorksThere { context, act } => {
+            write!(f, "Used for \"{act}\" {context}, for this elsewhere")
+        }
+        Phrase::OverlappedBy { context, act } => write!(f, "overridden {context} by \"{act}\""),
+        Phrase::TakenBy(act) => write!(f, "used by \"{act}\""),
+        Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
+        Phrase::TakenFrom { shortcut, act } => write!(f, "{shortcut} removed from \"{act}\""),
+        Phrase::ChangedCount(count) => write!(f, "Changed: {count}"),
+        Phrase::Deprecated(text) => write!(f, "**Deprecated.** {text}"),
+        Phrase::NoGrammarFile(name) => {
+            write!(f, "no {name} grammar; {}", text(UiText::InstallGrammars))
+        }
+        Phrase::GrammarFailed { name, error } => write!(f, "{name} grammar: {error}"),
+        Phrase::GrammarAbi {
+            name,
+            abi,
+            min,
+            max,
+        } => write!(
+            f,
+            "{name} grammar: ABI version {abi}, the editor reads {min}-{max}; {}",
+            text(UiText::InstallGrammars)
+        ),
+        Phrase::Package(name) => write!(f, "package: {name}"),
+        Phrase::HighlightFailed { language, error } => {
+            write!(f, "{language} highlighting: {error}")
+        }
+        Phrase::NeedPackage { error, package } => write!(f, "{error} ({package} package)"),
+        Phrase::UnpackToFile(name) => write!(f, "Unpack to File {name}"),
+        Phrase::UnpackToFolder(name) => write!(f, "Unpack to Folder {name}/"),
+        Phrase::AfterUnpack(size) => write!(f, "{size} unpacked"),
+        Phrase::Unpacked(target) => write!(f, "Unpacked: {target}"),
+        Phrase::UnpackedPartly { target, skipped } => write!(
+            f,
+            "Unpacked: {target}; skipped entries with paths outside the folder: {skipped}"
+        ),
+        Phrase::NotUnpacked(error) => write!(f, "Not unpacked: {error}"),
+        Phrase::ArchiveOver(limit) => {
+            write!(f, "over {limit} when unpacked: looks like a zip bomb")
+        }
+        Phrase::ArchiveFiles(count) => write!(f, "the archive has over {count} files"),
+        Phrase::OutputOverMb { program, megabytes } => {
+            write!(f, "{program}: output is over {megabytes} MB")
+        }
+        Phrase::LineSkipped(megabytes) => {
+            write!(f, "an output line over {megabytes} MB was skipped")
+        }
+        Phrase::PdfNotParsedBecause(error) => {
+            write!(f, "{}: {error:?}", text(UiText::PdfNotParsed))
+        }
+        Phrase::PictureTooBig { width, height } => {
+            write!(f, "a {width}x{height} image is too large")
+        }
+        Phrase::UnexpectedColor(kind) => write!(f, "unexpected color type {kind:?}"),
+        Phrase::PreviewTooBig(kilobytes) => {
+            write!(f, "The file is over {kilobytes} KB: no preview available.")
+        }
+        Phrase::SplitTo(width) => write!(f, "· double-click for {width}"),
+        Phrase::ShownFirst(count) => write!(f, "showing the first {count}"),
+        Phrase::Branches(count) => {
+            write!(f, "{count} {}", plural(count, "branch", "branches"))
+        }
+        Phrase::Clipboard(error) => write!(f, "Clipboard: {error}"),
+        Phrase::ReadFailed(path) => {
+            write!(f, "{path}: can't be read, reading stopped with an error")
+        }
+        Phrase::SecondWindowFailed(status) => {
+            write!(f, "the other window exited with an error: {status}")
+        }
+        Phrase::WindowNotOpened(error) => write!(f, "couldn't open a window: {error}"),
+        Phrase::Unencodable(path, sign) => write!(
+            f,
+            "{path}: the file's encoding has no \"{sign}\" character: not saved"
+        ),
+        Phrase::NotInEncoding { sign, encoding } => {
+            write!(f, "{encoding} has no \"{sign}\" character")
+        }
+        Phrase::RereadIn(encoding) => write!(f, "Reopen with {encoding}?"),
+        Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
+    }
+}
+
+/// Слово `noun` при числе `count`.
+const fn count_noun(noun: CountNoun, count: usize) -> &'static str {
+    match noun {
+        CountNoun::Files => files_word(count),
+        CountNoun::Frames => plural(count, "frame", "frames"),
+        CountNoun::Pages => plural(count, "page", "pages"),
+        CountNoun::Phrases => plural(count, "phrase", "phrases"),
+        CountNoun::Methods => plural(count, "method", "methods"),
+        CountNoun::Properties => plural(count, "property", "properties"),
+        CountNoun::Classes => plural(count, "class", "classes"),
+        CountNoun::Constants => plural(count, "constant", "constants"),
+        CountNoun::Keywords => plural(count, "keyword", "keywords"),
+        CountNoun::Variables => plural(count, "variable", "variables"),
+        CountNoun::Words => plural(count, "word", "words"),
+        CountNoun::Carets => plural(count, "cursor", "cursors"),
+    }
+}

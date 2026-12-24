@@ -13,6 +13,7 @@
 //!                              `данные имя` - текст из `crates/pepe/tests/data/имя`
 //! сеанс                        файл прошлого сеанса: вкладки, панели; <проект> - корень
 //!     tab <проект>/src/a.txt
+//! без-проекта                  окно открыто без проекта, а каталог проекта - в списке недавних
 //! точки                        суть записи - пиксели: у кадров сверяются места и отпечаток точек
 //! git                          каталог проекта - репозиторий с одним коммитом
 //! программы git rg             есть только эти программы
@@ -103,6 +104,8 @@ pub struct Recording {
     /// Путь от корня и текст.
     pub files: Vec<(String, String)>,
     pub session: String,
+    /// Окно открыто с проектом; без него проект - в списке недавних.
+    pub has_project: bool,
     /// Суть записи - пиксели: у кадров сверяются места нарисованного и точки.
     pub checks_points: bool,
     pub git: bool,
@@ -273,6 +276,7 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         settings: String::new(),
         files: Vec::new(),
         session: String::new(),
+        has_project: true,
         checks_points: false,
         git: false,
         programs: None,
@@ -353,6 +357,7 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
         "настройки" => recording.settings = joined_body(line, ""),
         "файл" => recording.files.push(parse_file(line, rest)?),
         "сеанс" => recording.session = joined_body(line, ""),
+        "без-проекта" => recording.has_project = false,
         "точки" => recording.checks_points = true,
         "git" => recording.git = true,
         "программы" => {

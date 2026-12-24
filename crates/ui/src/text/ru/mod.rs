@@ -48,6 +48,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Fit => "Вписать",
         UiText::DashInsert => "- вставить",
         UiText::StyleOfTheme => "как в теме",
+        UiText::StyleGithubDark => "GitHub тёмный",
+        UiText::StyleGithubLight => "GitHub светлый",
         UiText::Cut => "Вырезать",
         UiText::Copy => "Копировать",
         UiText::Paste => "Вставить",
@@ -57,6 +59,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::SelectEveryOccurrence => "Выделить все вхождения",
         UiText::SingleCaret => "Оставить один курсор",
         UiText::WrapLines => "Переносить строки",
+        UiText::WrapSetting => "Переносить строки",
         UiText::NoWrapLines => "Не переносить строки",
         UiText::CloseItem => "Закрыть",
         UiText::CloseOthers => "Закрыть другие",
@@ -225,6 +228,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::CheckSubject => "проверка",
         UiText::ModuleSubject => "модуль языка",
         UiText::NoEquals => "нет знака равенства",
+        UiText::LanguageGroup => "Язык",
+        UiText::LanguageOfSystem => "Как в системе",
+        UiText::InterfaceLanguage => "Язык интерфейса",
         UiText::CommandHelp => "\
 Использование: pepe [ПУТЬ]
 
@@ -275,6 +281,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
 
 # Тема: dark, light, midnight, sand, forest.
 theme = dark
+
+# Язык интерфейса: system (как в системе), ru (русский), en (английский).
+ui_language = system
 
 # Стиль подсветки синтаксиса поверх темы: theme (как в теме), idea (Darcula из IDEA), темы
 # Helix darcula, onedark, monokai, dracula, nord, solarized_dark, gruvbox, catppuccin_mocha,

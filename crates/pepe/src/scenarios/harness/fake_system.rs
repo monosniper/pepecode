@@ -382,6 +382,11 @@ impl System for FakeSystem {
         store::write_state(Some(&self.state_dir), files);
     }
 
+    /// Принятые итоги сценариев сняты на русском.
+    fn ui_language(&self) -> UiLanguage {
+        UiLanguage::Russian
+    }
+
     fn is_dir(&self, path: &Path) -> bool {
         path.is_dir()
     }

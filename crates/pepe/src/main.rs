@@ -26,7 +26,7 @@ use pepe_lib::{
     updates::app_version::AppVersion,
     viewers::picture,
 };
-use pepe_ui::text::{UiText, t};
+use pepe_ui::text::{self, UiText, t};
 
 /// Ищет запасные шрифты системы (эмодзи, CJK). Пока их нет, вместо таких символов рисуется
 /// заглушка.
@@ -78,6 +78,8 @@ fn main() -> ExitCode {
     {
         return pepe::measure::run();
     }
+    let system_language = pepe_lib::platform::ui_language();
+    text::set_language(system_language);
     // Ключи не трогают ни журнала, ни каталогов: `--version` спрашивают и у версии, которую ещё не
     // поставили.
     if let Some(answer) = system::flag_answer(env::args_os().nth(1).as_deref()) {
@@ -105,7 +107,11 @@ fn main() -> ExitCode {
     };
     log!("запуск {}: {launch:?}", AppVersion::current());
     let settings_file = config.map(|config| config.join("settings.conf"));
-    let (settings, problems) = settings::load(settings_file.as_deref());
+    let (mut settings, mut problems) = settings::load(settings_file.as_deref());
+    if text::set_language(settings.ui_language.resolve(system_language)) {
+        // Ошибки в файле говорят на его языке.
+        (settings, problems) = settings::load(settings_file.as_deref());
+    }
     for problem in problems.iter().chain(&settings.unknown_keys) {
         log!("{problem}");
     }

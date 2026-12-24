@@ -44,7 +44,7 @@ impl WelcomeLayout {
     pub fn new(painter: &Painter, rect: PixelRect, recent_count: usize) -> Self {
         let scale = painter.style.scale.ui;
         let (left, top) = origin(rect.width, scale);
-        let width = painter.solid_width(BUTTON, (Some(Icon::Folder), OPEN, Some(OPEN_KEY)));
+        let width = painter.solid_width(BUTTON, (Some(Icon::Folder), t(OPEN), Some(OPEN_KEY)));
         let button = Rect {
             left,
             top: (top + BUTTON_TOP * scale) as i32,
@@ -134,7 +134,7 @@ impl WelcomeLayout {
             disabled: false,
             focus: selected == 0,
             icon: Some(Icon::Folder),
-            label: OPEN,
+            label: t(OPEN),
             key: Some(OPEN_KEY),
         });
         if self.rows.is_empty() {
@@ -200,7 +200,7 @@ pub(crate) const HEADING_TOP: f32 = 184.0;
 pub(crate) const ROWS_TOP: f32 = 218.0;
 pub(crate) const ROW: f32 = 52.0;
 pub(crate) const BOTTOM: f32 = 24.0;
-pub(crate) const OPEN: &str = t(UiText::OpenFolder);
+pub(crate) const OPEN: UiText = UiText::OpenFolder;
 pub(crate) const OPEN_KEY: KeyAction = KeyAction::ProjectOpen;
 
 /// Размеры пустого редактора при масштабе 1: значок 56, промежутки между значком, заголовком и
@@ -211,11 +211,11 @@ pub(crate) const KEY_ROW: f32 = 18.0;
 pub(crate) const KEY_ROW_GAP: f32 = 8.0;
 pub(crate) const KEY_COLUMN_GAP: f32 = 24.0;
 /// Строки пустого редактора по порядку: пункт, подпись и действие, сочетание которого показано.
-pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, KeyAction); 2] = [
-    (EmptyItem::File, t(UiText::FindFile), KeyAction::FindFile),
+pub(crate) const EMPTY_KEYS: [(EmptyItem, UiText, KeyAction); 2] = [
+    (EmptyItem::File, UiText::FindFile, KeyAction::FindFile),
     (
         EmptyItem::Grep,
-        t(UiText::ProjectSearch),
+        UiText::ProjectSearch,
         KeyAction::FindProject,
     ),
 ];

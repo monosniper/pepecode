@@ -13,7 +13,10 @@ use crate::text::{UiText, t};
 use crate::updates::app_version::AppVersion;
 
 /// Сообщение в строке статуса о перехваченной панике; щелчок по нему открывает журнал.
-pub const NOTICE: &str = t(UiText::InternalError);
+pub fn internal_error() -> &'static str {
+    t(UiText::InternalError)
+}
+
 /// Имя потока журнала. При панике в нём самом нельзя ждать записи журнала.
 pub const LOG_THREAD: &str = "журнал";
 /// Куда фоновый поток отправляет своё имя, если запаниковал.

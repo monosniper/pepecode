@@ -17,6 +17,7 @@ use pepe_lib::{
     platform::{mode, set_mode},
     session::rescue_files,
 };
+use pepe_ui::text::{LanguageChoice, UiLanguage};
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
@@ -98,10 +99,9 @@ fn open_project(
         wake_receiver,
         temp_dir,
     };
-    project
-        .window_loop
-        .exec
-        .send(ConfigMsg::Settings(settings(&project)));
+    let mut settings = settings(&project);
+    settings.ui_language = LanguageChoice::Fixed(UiLanguage::Russian);
+    project.window_loop.exec.send(ConfigMsg::Settings(settings));
     let (path, params) = (
         project.path(file),
         OpenParams {

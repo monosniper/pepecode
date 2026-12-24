@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Debug, Display};
 
-use super::{UiText, lang};
+use super::{UiLanguage, UiText, en, language, ru};
 
 /// Фраза интерфейса с подстановками. Показывается через `Display` (`format!`, `to_string`).
 #[derive(Clone, Copy)]
@@ -81,6 +81,7 @@ pub enum Phrase<'a> {
     },
     NoTheme(&'a dyn Display),
     NoStyle(&'a dyn Display),
+    NoLanguage(&'a dyn Display),
     BadScope(&'a dyn Display),
     BadFontSize(&'a dyn Display),
     BadCodeSize(&'a dyn Display),
@@ -244,6 +245,12 @@ pub enum Phrase<'a> {
     VersionOf(&'a dyn Display, (u16, u8, u8)),
     /// Версия и коммит её сборки.
     VersionOfCommit(&'a dyn Display, &'a dyn Display),
+    /// Дата в колонке и подписи авторов строк.
+    Date {
+        year: u64,
+        month: u64,
+        day: u64,
+    },
     /// Проверено сегодня в это время.
     CheckedToday(u8, u8),
     /// Проверено в этот день: месяц и день, час и минута.
@@ -474,6 +481,9 @@ pub enum CountNoun {
 
 impl fmt::Display for Phrase<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        lang::phrase(*self, f)
+        match language() {
+            UiLanguage::Russian => ru::phrase(*self, f),
+            UiLanguage::English => en::phrase(*self, f),
+        }
     }
 }

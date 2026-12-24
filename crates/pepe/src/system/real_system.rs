@@ -36,7 +36,11 @@ use pepe_lib::{
         preview_images::Images,
     },
 };
-use pepe_ui::{markdown::Block, picture::Picture, text::Phrase};
+use pepe_ui::{
+    markdown::Block,
+    picture::Picture,
+    text::{Phrase, UiLanguage},
+};
 use serde_json::Value;
 
 use super::{
@@ -159,6 +163,10 @@ impl System for RealSystem {
 
     fn app_version(&self) -> AppVersion {
         AppVersion::current()
+    }
+
+    fn ui_language(&self) -> UiLanguage {
+        platform::ui_language()
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {

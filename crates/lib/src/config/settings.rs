@@ -11,7 +11,7 @@ use pepe_ui::draw::FONT_SIZE;
 
 use crate::keymap;
 use crate::lsp::registry::{Install, ServerOverride};
-use crate::text::{Phrase, UiText, t};
+use crate::text::{self, LanguageChoice, Phrase, UiText, t};
 use crate::{lang::syntax::Language, theme::Theme};
 
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
@@ -20,7 +20,23 @@ pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
-pub const TEMPLATE: &str = t(UiText::SettingsTemplate);
+pub fn template() -> &'static str {
+    t(UiText::SettingsTemplate)
+}
+
+/// То же для файла, который создаёт запись значений `values`: если среди них язык интерфейса,
+/// образец уже на нём.
+pub fn new_file_template(values: &[(String, Option<String>)]) -> &'static str {
+    let choice = (values.iter())
+        .find(|(key, _)| key == "ui_language")
+        .and_then(|(_, value)| LanguageChoice::from_id(value.as_deref()?));
+    let language = match choice {
+        Some(LanguageChoice::Fixed(language)) => language,
+        Some(LanguageChoice::System) | None => text::language(),
+    };
+
+    text::text_in(language, UiText::SettingsTemplate)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -29,6 +45,7 @@ pub struct Settings {
     pub theme_name: String,
     /// Имя стиля подсветки синтаксиса из `theme::STYLES`.
     pub syntax_name: String,
+    pub ui_language: LanguageChoice,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,
     /// Размер шрифта кода в пикселях; `None` - как у интерфейса.
@@ -112,6 +129,7 @@ impl Default for Settings {
             theme: Theme::DARK,
             theme_name: "dark".into(),
             syntax_name: "theme".into(),
+            ui_language: LanguageChoice::default(),
             zoom: 1.0,
             code_size: None,
             languages: [true; Language::MODULES.len()],
@@ -268,6 +286,10 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             true => settings.syntax_name = value.to_owned(),
             false => return Err(Phrase::NoStyle(&value).to_string().into()),
         },
+        "ui_language" => {
+            settings.ui_language =
+                LanguageChoice::from_id(value).ok_or(Phrase::NoLanguage(&value).to_string())?;
+        }
         "checks.scope" => match value {
             "changed" | "project" => settings.whole_project = value == "project",
             other => return Err(Phrase::BadScope(&other).to_string().into()),
@@ -281,7 +303,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             _ => return Err(Phrase::BadCodeSize(&value).to_string().into()),
         },
         "claude" => settings.claude = value.to_owned(),
-        "wrap" => settings.wrap = switch(t(UiText::WrapLines), value)?,
+        "wrap" => settings.wrap = switch(t(UiText::WrapSetting), value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
         "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
         "invisible_characters" => {
@@ -512,6 +534,7 @@ fn strip_comment(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::UiLanguage;
 
     #[test]
     fn plain_keys_are_known_and_applied() {
@@ -546,7 +569,10 @@ mod tests {
 
     #[test]
     fn template_is_the_default_settings() {
-        assert_eq!(parse(TEMPLATE), (Settings::default(), Vec::new()));
+        for language in [UiLanguage::Russian, UiLanguage::English] {
+            let template = text::text_in(language, UiText::SettingsTemplate);
+            assert_eq!(parse(template), (Settings::default(), Vec::new()));
+        }
         assert_eq!(parse(""), (Settings::default(), Vec::new()));
     }
 
@@ -695,9 +721,9 @@ mod tests {
             "theme = dark\r\n# x\r\nfont_size = 16\r\n"
         );
         assert_eq!(set("", "theme", "sand"), "theme = sand\n");
-        assert!(!parse(&set(TEMPLATE, "language.php", "off")).0.languages[0]);
+        assert!(!parse(&set(template(), "language.php", "off")).0.languages[0]);
         assert_eq!(
-            parse(&set(TEMPLATE, "theme", "forest")).0.theme_name,
+            parse(&set(template(), "theme", "forest")).0.theme_name,
             "forest"
         );
     }
@@ -745,7 +771,7 @@ mod tests {
         );
         assert_eq!(unset("theme = dark\nkey.a = 1", "key.a"), "theme = dark\n");
         assert_eq!(unset("theme = dark\n", "key.a"), "theme = dark\n");
-        let new_text = set(&unset(TEMPLATE, "theme"), "key.edit.duplicate", "Alt+D");
+        let new_text = set(&unset(template(), "theme"), "key.edit.duplicate", "Alt+D");
         assert_eq!(parse(&new_text).1, Vec::<String>::new());
     }
 

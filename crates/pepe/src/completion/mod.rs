@@ -28,7 +28,7 @@ use pepe_ui::{
         parts::{POPUP_ROWS, Painter, PopupLayout, PopupSpot, PopupView},
     },
     keys::KeyAction,
-    text::UiText,
+    text::{UiText, t},
 };
 use view::{CompletionList, CompletionListView, Row};
 

@@ -57,7 +57,7 @@ pub use pepe_lib::{
     files::disk::save::{FileStamp, WriteError},
     lang::syntax::{HighlightRequest, Language, ParseResult},
 };
-use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight};
+use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight, text::UiLanguage};
 use serde_json::Value;
 
 #[cfg(test)]
@@ -150,6 +150,8 @@ pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
     /// Версия запущенного редактора.
     fn app_version(&self) -> AppVersion;
+    /// Язык интерфейса, принятый в системе.
+    fn ui_language(&self) -> UiLanguage;
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>>;
 

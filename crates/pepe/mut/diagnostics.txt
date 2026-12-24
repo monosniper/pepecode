@@ -98,8 +98,8 @@
 
 # diagnostics.15.19 запаниковавший прогон держит очередь
 @ diag/checks.rs
--            Answer::Failed => cx.send(StatusMsg::Fail(NOTICE.into())),
-+            Answer::Failed => return cx.send(StatusMsg::Fail(NOTICE.into())),
+-            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
++            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
 
 # diagnostics.15.20 волна не рисуется во вкладках
 @ panes/tab_bar.rs

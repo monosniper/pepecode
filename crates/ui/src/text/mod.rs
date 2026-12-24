@@ -1,11 +1,12 @@
-//! Тексты интерфейса: их ключи и выбор языка. Сами фразы лежат в файле языка (`ru/mod.rs`). Для
-//! второго языка нужен такой же файл с теми же `text` и `phrase`, а выбирается он строкой `use ...
-//! as lang`.
+//! Тексты интерфейса: их ключи и выбор языка. Сами фразы лежат в каталогах языков, `ru` и `en`, с
+//! одинаковыми функциями.
 
+mod en;
+mod language;
 mod phrase;
 mod ru;
-use ru as lang;
 
+pub use language::{LanguageChoice, UiLanguage, language, set_language};
 pub use phrase::{CountNoun, Phrase};
 
 /// Текст интерфейса без подстановок.
@@ -49,6 +50,8 @@ pub enum UiText {
     Fit,
     DashInsert,
     StyleOfTheme,
+    StyleGithubDark,
+    StyleGithubLight,
     Cut,
     Copy,
     Paste,
@@ -58,6 +61,8 @@ pub enum UiText {
     SelectEveryOccurrence,
     SingleCaret,
     WrapLines,
+    /// Подпись той же настройки на экране настроек.
+    WrapSetting,
     NoWrapLines,
     CloseItem,
     CloseOthers,
@@ -228,6 +233,9 @@ pub enum UiText {
     NoEquals,
     SettingsTemplate,
     CommandHelp,
+    LanguageGroup,
+    LanguageOfSystem,
+    InterfaceLanguage,
     GrammarsOutdated,
     CheckUpdates,
     CheckUpdatesNote,
@@ -463,21 +471,38 @@ pub enum UiText {
 }
 
 /// Текст `key` на языке интерфейса.
-pub const fn t(key: UiText) -> &'static str {
-    lang::text(key)
+pub fn t(key: UiText) -> &'static str {
+    text_in(language(), key)
+}
+
+/// Текст `key` на языке `language`.
+pub const fn text_in(language: UiLanguage, key: UiText) -> &'static str {
+    match language {
+        UiLanguage::Russian => ru::text(key),
+        UiLanguage::English => en::text(key),
+    }
 }
 
 /// Имя действия.
-pub const fn act(action: crate::keys::KeyAction) -> &'static str {
-    lang::act(action)
+pub fn act(action: crate::keys::KeyAction) -> &'static str {
+    match language() {
+        UiLanguage::Russian => ru::act(action),
+        UiLanguage::English => en::act(action),
+    }
 }
 
 /// Имя группы действий.
-pub const fn group(group: crate::keys::Group) -> &'static str {
-    lang::group(group)
+pub fn group(group: crate::keys::Group) -> &'static str {
+    match language() {
+        UiLanguage::Russian => ru::group(group),
+        UiLanguage::English => en::group(group),
+    }
 }
 
 /// Название места, где действует сочетание, для пояснений, например "в редакторе".
-pub const fn context(context: crate::keys::Context) -> &'static str {
-    lang::context(context)
+pub fn context(context: crate::keys::Context) -> &'static str {
+    match language() {
+        UiLanguage::Russian => ru::context(context),
+        UiLanguage::English => en::context(context),
+    }
 }

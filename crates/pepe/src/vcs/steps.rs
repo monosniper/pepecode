@@ -9,7 +9,7 @@ use pepe_ui::{
         DrawList, UiStyle,
         parts::{Painter, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon},
     },
-    text::Phrase,
+    text::{Phrase, t},
 };
 
 use super::{
@@ -82,6 +82,7 @@ fn rows(step: usize, since: Instant, now: Instant) -> Vec<(String, String)> {
         SPINNER[(elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
     let rows = STEPS
         .iter()
+        .map(|&text| t(text))
         .enumerate()
         .map(|(index, text)| match index.cmp(&step) {
             std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),

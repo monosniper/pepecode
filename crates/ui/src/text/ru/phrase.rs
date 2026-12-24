@@ -88,6 +88,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::SettingsLine { line, problem } => write!(f, "настройки, строка {line}: {problem}"),
         Phrase::NoTheme(value) => write!(f, "нет темы \"{value}\""),
         Phrase::NoStyle(value) => write!(f, "нет стиля подсветки \"{value}\""),
+        Phrase::NoLanguage(value) => {
+            write!(f, "язык интерфейса - system, ru или en, а не \"{value}\"")
+        }
         Phrase::BadScope(value) => write!(
             f,
             "область проверок - changed или project, а не \"{value}\""
@@ -287,6 +290,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "Версия {number} от {day} {} {year}", month_name(month))
         }
         Phrase::VersionOfCommit(number, commit) => write!(f, "Версия {number}, коммит {commit}"),
+        Phrase::Date { year, month, day } => write!(f, "{day:02}.{month:02}.{year}"),
         Phrase::CheckedToday(hour, minute) => {
             write!(
                 f,

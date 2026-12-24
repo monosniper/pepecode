@@ -156,10 +156,10 @@ fn missing_settings_file_opens_from_the_template() {
         h.exec.send(crate::config::msg::ConfigMsg::OpenFile);
         h.work();
         let file = h.settings_file();
-        assert_eq!(settings_text(h), settings::TEMPLATE);
+        assert_eq!(settings_text(h), settings::template());
         assert_eq!(
             h.see::<Text>(&file).unwrap().snapshot.text(),
-            settings::TEMPLATE
+            settings::template()
         );
     });
 }

@@ -25,6 +25,7 @@ use std::{
 };
 
 use pepe_lib::{config::settings::Settings, lsp::registry};
+use pepe_ui::text::{self, UiLanguage};
 
 use crate::{
     config::{
@@ -183,6 +184,7 @@ impl Harness {
         panic_injection::inject(None);
         // У потока теста могли остаться стенограммы чатов прошлого сценария.
         pepe_lib::chat::fresh();
+        text::set_language(UiLanguage::Russian);
         let state = FakeState {
             capabilities: Some(default_capabilities()),
             ..FakeState::default()

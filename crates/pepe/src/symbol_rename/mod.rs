@@ -16,7 +16,7 @@ use msg::{ClosedFile, RenamePlan, RenameRequest, SymbolRenameMsg};
 use pepe_core::{Command, Snapshot, TextPosition};
 use pepe_lib::{
     diag::marks::chars,
-    infra::panics::NOTICE,
+    infra::panics::internal_error,
     lsp::rename::{RenameTarget, UnsupportedEdit},
 };
 use pepe_ui::{
@@ -244,7 +244,7 @@ impl SymbolRename {
                 }
                 return;
             }
-            Reply::ServiceReset => return fail(NOTICE, cx),
+            Reply::ServiceReset => return fail(internal_error(), cx),
             Reply::Withdrawn => return,
         };
         let ServerAnswer::RenameTarget(target) = &*answer.found else {
@@ -318,7 +318,7 @@ impl SymbolRename {
 
                 return self.show_error(error, cx);
             }
-            Reply::ServiceReset => return self.show_error(NOTICE.into(), cx),
+            Reply::ServiceReset => return self.show_error(internal_error().into(), cx),
             Reply::Withdrawn => return,
         };
         let ServerAnswer::Renamed(files) = &*answer.found else {
@@ -364,7 +364,9 @@ impl SymbolRename {
         let plan = match answer {
             Answer::Fresh(Ok(plan)) => plan,
             Answer::Fresh(Err(error)) => return self.show_error(error, cx),
-            Answer::Cached(_) | Answer::Failed => return self.show_error(NOTICE.into(), cx),
+            Answer::Cached(_) | Answer::Failed => {
+                return self.show_error(internal_error().into(), cx);
+            }
         };
         let Some(rename_field) = self.field.remove(&(), cx) else {
             return;
@@ -484,7 +486,7 @@ impl SymbolRename {
                 writes.failed.push(failure(&error));
             }
             Reply::Answered(DiskReply::Settings(_)) | Reply::Withdrawn | Reply::ServiceReset => {
-                writes.failed.push(failure(NOTICE));
+                writes.failed.push(failure(internal_error()));
             }
         }
         self.finish_writes(cx);

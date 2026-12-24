@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::text::Phrase;
+
 /// Кто и когда последним менял строку.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blame {
@@ -17,11 +19,11 @@ pub struct Blame {
 /// Строки одного коммита делят одну запись.
 pub type Blames = Vec<Option<Arc<Blame>>>;
 
-/// Дата правки в виде `ДД.ММ.ГГГГ` (UTC) по числу секунд с начала 1970 года.
+/// Дата правки (UTC) по числу секунд с начала 1970 года.
 pub fn date(time: u64) -> String {
     let (year, month, day) = crate::util::date(time);
 
-    format!("{day:02}.{month:02}.{year}")
+    Phrase::Date { year, month, day }.to_string()
 }
 
 #[cfg(test)]

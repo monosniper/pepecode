@@ -189,6 +189,9 @@ impl System for PanickingSystem {
     fn changelog(&self) -> &'static str {
         panic_always()
     }
+    fn ui_language(&self) -> pepe_ui::text::UiLanguage {
+        panic_always()
+    }
     fn local_time(&self) -> Option<pepe_lib::updates::local_time::LocalTime> {
         panic_always()
     }

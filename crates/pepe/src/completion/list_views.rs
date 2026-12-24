@@ -5,7 +5,7 @@ use super::*;
 /// Строка списка для варианта `item`; `typed` - набранное, его буквы в подписи подсвечиваются.
 fn row(item: &Candidate, typed: &str) -> Row {
     let (letter, class, _) = kind_of(item);
-    let hint = if item.phrase { PHRASE } else { &item.hint };
+    let hint = if item.phrase { t(PHRASE) } else { &item.hint };
     let marks = find(typed, &item.label).map(|fuzzy_match| fuzzy_match.letters());
 
     Row {

@@ -25,14 +25,14 @@ use crate::{
 
 /// Виды использований в шапке списка мест: значок и подсказка. Вид с номером `n` скрывает бит `n`
 /// или цифра `n + 1`.
-pub(super) const USAGE_KINDS: [(Icon, &str); 7] = [
-    (Icon::Object, t(UiText::ViaThis)),
-    (Icon::Class, t(UiText::ViaSelf)),
-    (Icon::ClassStatic, t(UiText::ViaStatic)),
-    (Icon::ImplUp, t(UiText::ViaParent)),
-    (Icon::Import, t(UiText::InUseImports)),
-    (Icon::Eye, t(UiText::Reading)),
-    (Icon::Pencil, t(UiText::Writing)),
+pub(super) const USAGE_KINDS: [(Icon, UiText); 7] = [
+    (Icon::Object, UiText::ViaThis),
+    (Icon::Class, UiText::ViaSelf),
+    (Icon::ClassStatic, UiText::ViaStatic),
+    (Icon::ImplUp, UiText::ViaParent),
+    (Icon::Import, UiText::InUseImports),
+    (Icon::Eye, UiText::Reading),
+    (Icon::Pencil, UiText::Writing),
 ];
 
 /// Действия, которые меню выполняет само; остальные его закрывают.

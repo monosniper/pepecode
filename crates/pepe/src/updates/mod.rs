@@ -14,7 +14,7 @@ use std::{
 
 use msg::{CheckResult, UpdatesMsg};
 use pepe_lib::{
-    infra::panics::NOTICE,
+    infra::panics::internal_error,
     updates::{
         Description, UpdateError, Version,
         changelog::{self, Release},
@@ -562,7 +562,7 @@ impl Component for Updates {
                 self.checked(result, cx);
             }
             UpdatesMsg::Checked(Answer::Failed) => {
-                self.checked(Err(UpdateError::Other(NOTICE.into())), cx);
+                self.checked(Err(UpdateError::Other(internal_error().into())), cx);
             }
             UpdatesMsg::Update => self.update(cx),
             UpdatesMsg::Progress(size) => {
@@ -577,13 +577,13 @@ impl Component for Updates {
                 self.downloaded(result, cx);
             }
             UpdatesMsg::Downloaded(Answer::Failed) => {
-                self.downloaded(Err(UpdateError::Other(NOTICE.into())), cx);
+                self.downloaded(Err(UpdateError::Other(internal_error().into())), cx);
             }
             UpdatesMsg::Installed(Answer::Fresh(result) | Answer::Cached(result)) => {
                 self.installed(result, cx);
             }
             UpdatesMsg::Installed(Answer::Failed) => {
-                self.installed(Err(UpdateError::Other(NOTICE.into())), cx);
+                self.installed(Err(UpdateError::Other(internal_error().into())), cx);
             }
             UpdatesMsg::Cancel => {
                 if let Stage::Downloading { description, .. } = self.stage() {

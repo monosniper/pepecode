@@ -95,13 +95,15 @@
 
 # status_bar.7.18 отказ записи остаётся после удачной
 @ status/mod.rs
--            [] => None,
-+            [] => return,
+-            messages.unsaved = write_failures;
++            if !write_failures.is_empty() {
++                messages.unsaved = write_failures;
++            }
 
 # status_bar.7.19 отказ - последнего файла, без счёта
 @ status/mod.rs
--            [only] => Some(only.clone()),
-+            [only, ..] if !only.is_empty() => Some(only.clone()),
+-                1 => first,
++                _ if !first.is_empty() => first,
 
 # status_bar.7.20 отказ записи важнее сообщения
 @ status/mod.rs
@@ -130,8 +132,11 @@
 
 # status_bar.7.26 нажимается любое сообщение
 @ status/bar.rs
--            notice_item =
--                (text == NOTICE).then_some((HitSpot::Notice, (notice_left, left), (0, height)));
+-            notice_item = (text == internal_error()).then_some((
+-                HitSpot::Notice,
+-                (notice_left, left),
+-                (0, height),
+-            ));
 +            notice_item = Some((HitSpot::Notice, (notice_left, left), (0, height)));
 
 # status_bar.7.27 файл не открылся молча
@@ -157,10 +162,10 @@
 -            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
 +            let _ = error;
 
-# status_bar.7.32 изменение снаружи на диске: отказ записи молчит
+# status_bar.7.32 изменение снаружи на диске: отказ записи без причины
 @ disk/mod.rs
--                Some(Phrase::ChangedOutside(&path.display()).to_string())
-+                Some(String::new())
+-            Answer::Fresh(WriteResult::Refused) => Some(SaveFailure::ChangedOutside),
++            Answer::Fresh(WriteResult::Refused) => Some(SaveFailure::Io(String::new())),
 
 # status_bar.7.35 выделенное видно и при строке ввода
 @ status/bar.rs

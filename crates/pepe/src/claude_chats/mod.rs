@@ -16,7 +16,7 @@ use std::{
 
 use pepe_lib::{
     chat::{self, ChatUpdate},
-    infra::{panics::NOTICE, util::path_after_move},
+    infra::{panics::internal_error, util::path_after_move},
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},

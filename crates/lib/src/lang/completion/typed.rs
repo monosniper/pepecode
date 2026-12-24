@@ -117,7 +117,7 @@ pub fn matches(filter: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::completion::words::PHRASE;
+    use crate::{lang::completion::words::PHRASE, text::t};
 
     #[test]
     fn typed_letters_match_in_order_from_the_first() {
@@ -159,7 +159,7 @@ mod tests {
     fn narrowing_drops_phrases_by_kind_not_by_hint() {
         let mut items = words_of(&["foreach", "format"]);
         items[0].phrase = true;
-        items[1].hint = PHRASE.into();
+        items[1].hint = t(PHRASE).into();
         narrow(&mut items, "fo");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].label, "format");

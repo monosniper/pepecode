@@ -11,7 +11,7 @@ use crate::{
     draw::{
         Face, FloatingShape, Fonts, Icon, PixelRect, Rect, UiStyle,
         parts::{
-            list::LIST_FOOTER_HEIGHT,
+            list::{LIST_FOOTER_HEIGHT, ROW_ICON_ROOM},
             popup::view::{
                 BADGE, COMPLETION_WIDTH, FILTER, GAP, HEADER_HEIGHT, INSET, KEY_GAP,
                 LOCATIONS_WIDTH, MENU_MIN, PAD, POPUP_ROWS, PopupKind, PopupRow, PopupSpot,
@@ -67,7 +67,12 @@ impl PopupLayout {
                     let label_width =
                         text_width(Face::Body, row.text).max(text_width(Face::Caption, row.sub));
 
-                    label_width + key_width + forget_width
+                    let icon_width = match row.icon {
+                        RowIcon::None => 0.0,
+                        _ => ROW_ICON_ROOM * ui,
+                    };
+
+                    icon_width + label_width + key_width + forget_width
                 };
                 let max_row_width = view.rows.iter().map(row_width).fold(0.0, f32::max);
                 let list_width = (max_row_width + 2.0 * (PAD * ui + inset)).max(MENU_MIN * ui);
@@ -250,7 +255,7 @@ impl PopupLayout {
         painter.part(list_rect, |painter| {
             if view.rows.is_empty() {
                 let row_edges = (rect.left + self.inset, rect.right() - self.inset);
-                painter.list_empty((row_edges, 0, row_height), EMPTY_LIST_TEXT);
+                painter.list_empty((row_edges, 0, row_height), t(EMPTY_LIST_TEXT));
             }
             for (index, row_top) in visible_rows(view.scrolled, row_height, height, view.rows.len())
             {

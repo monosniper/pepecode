@@ -12,7 +12,7 @@ use pepe_ui::{
         parts::{Card, Control, SettingRow, theme_cards},
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{LanguageChoice, Phrase, UiText, t},
     theme,
 };
 
@@ -22,14 +22,14 @@ use crate::{
 };
 
 /// Разделы по порядку.
-pub(super) const SECTIONS: [&str; 7] = [
-    t(UiText::SectionView),
-    t(UiText::SectionKeys),
-    t(UiText::SectionLanguages),
-    t(UiText::SectionConnections),
-    t(UiText::SectionChecks),
-    t(UiText::SectionEnvironment),
-    t(UiText::SectionAbout),
+pub(super) const SECTIONS: [UiText; 7] = [
+    UiText::SectionView,
+    UiText::SectionKeys,
+    UiText::SectionLanguages,
+    UiText::SectionConnections,
+    UiText::SectionChecks,
+    UiText::SectionEnvironment,
+    UiText::SectionAbout,
 ];
 pub(super) const VIEW: usize = 0;
 pub(super) const KEYS: usize = 1;
@@ -51,6 +51,7 @@ pub(super) enum RowAction {
     Inlays,
     Invisibles,
     ChangedFolders,
+    UiLanguage,
     Language(usize),
     Gitlab,
     Connectors,
@@ -132,6 +133,22 @@ fn size_buttons_disabled(size: f32) -> [bool; 2] {
     [size <= *sizes.start(), size >= *sizes.end()]
 }
 
+/// Названия языков - на них самих: их узнают и при непонятном языке интерфейса.
+fn language_name(choice: LanguageChoice) -> String {
+    let name = match choice {
+        LanguageChoice::System => t(UiText::LanguageOfSystem),
+        LanguageChoice::Fixed(language) => language.name(),
+    };
+
+    name.to_owned()
+}
+
+fn language_index(settings: &Settings) -> usize {
+    let index = (LanguageChoice::ALL.iter()).position(|choice| *choice == settings.ui_language);
+
+    index.unwrap_or(0)
+}
+
 fn view(
     settings: &Settings,
     style_cards: Option<&(String, Vec<Card>)>,
@@ -161,6 +178,16 @@ fn view(
             Control::Cards(current_style_cards, style_index.unwrap_or(0)),
             RowAction::SyntaxStyle,
         ),
+        group(t(UiText::LanguageGroup), ""),
+        row(
+            t(UiText::InterfaceLanguage),
+            "",
+            Control::Segments(
+                LanguageChoice::ALL.map(language_name).into(),
+                language_index(settings),
+            ),
+            RowAction::UiLanguage,
+        ),
         group(t(UiText::Font), ""),
         row(
             t(UiText::FontSize),
@@ -189,7 +216,7 @@ fn view(
         ),
         group(t(UiText::EditorGroup), ""),
         row(
-            t(UiText::WrapLines),
+            t(UiText::WrapSetting),
             &Phrase::WrapNote(&key_label(KeyAction::ViewWrap)).to_string(),
             Control::Toggle(settings.wrap),
             RowAction::Wrap,
@@ -404,6 +431,14 @@ pub(super) fn row_effect(
             (
                 "syntax".to_owned(),
                 next_name(&names, &settings.syntax_name),
+            )
+        }
+        RowAction::UiLanguage => {
+            let ids = LanguageChoice::ALL.map(LanguageChoice::id);
+
+            (
+                "ui_language".to_owned(),
+                next_name(&ids, settings.ui_language.id()),
             )
         }
         RowAction::FontSize | RowAction::CodeSize => {

@@ -14,10 +14,8 @@ use super::FileChange;
 use crate::infra::proxy::Proxy;
 use crate::text::{UiText, t};
 
-const UNSUPPORTED: &str = t(UiText::Unsupported);
-
 fn unsupported() -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED)
+    io::Error::new(io::ErrorKind::Unsupported, t(UiText::Unsupported))
 }
 
 /// Имя системы, по которому выбирается готовая сборка языкового сервера; для этой системы сборок
@@ -103,11 +101,11 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 pub fn uuid() -> Result<String, String> {
-    Err(UNSUPPORTED.into())
+    Err(t(UiText::Unsupported).into())
 }
 
 pub fn sha256(_: &Path, _: Duration) -> Result<String, String> {
-    Err(UNSUPPORTED.into())
+    Err(t(UiText::Unsupported).into())
 }
 
 #[cfg(feature = "tests")]

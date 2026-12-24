@@ -9,7 +9,7 @@ use pepe_lib::{
     keymap::Bindings,
     lsp::registry::ServerOverride,
 };
-use pepe_ui::draw::UiStyle;
+use pepe_ui::{draw::UiStyle, text::LanguageChoice};
 
 use crate::exec::{SinglePublisher, ViewType};
 pub use crate::system::Language;
@@ -71,6 +71,15 @@ impl ViewType for Keymap {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = Arc<Bindings>;
+}
+
+/// Язык интерфейса из настроек. Когда он меняется, исполнитель вычисляет все виды заново.
+pub struct UiLanguageSetting;
+
+impl ViewType for UiLanguageSetting {
+    type Publisher = SinglePublisher<super::Config>;
+    type Id = ();
+    type Value = LanguageChoice;
 }
 
 /// Переносятся ли строки текстов по ширине.

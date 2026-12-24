@@ -19,6 +19,8 @@
 //!   `statvfs` (`free_space`);
 //! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
 //!   `state`, `cache`, `data_home`, `data`);
+//! - язык интерфейса, если он не выбран в настройках, - по `LC_ALL`, `LC_MESSAGES` и `LANG`
+//!   (`ui_language`);
 //! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
 //! - закрыт ли файл для записи и можно ли его запустить, проверяет `access` (`is_read_only`,
 //!   `is_executable`);
@@ -42,6 +44,7 @@ mod desktop;
 pub mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
+mod locale;
 pub mod requirements;
 #[cfg(target_os = "linux")]
 use linux as system;
@@ -53,6 +56,7 @@ use other as system;
 use std::path::PathBuf;
 
 pub use desktop::{choose_folder, open, restore, system_fonts, trash};
+pub use locale::ui_language;
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
     ensure_private_dir, free_space, has_other_names, home, is_executable, is_process_alive,

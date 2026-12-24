@@ -5,7 +5,7 @@ use std::{path::PathBuf, time::Duration};
 
 use pepe_core::local_revisions;
 use pepe_lib::{
-    infra::panics::NOTICE,
+    infra::panics::internal_error,
     updates::{UpdateError, Version},
 };
 
@@ -1048,7 +1048,7 @@ fn panicked_work_is_a_refusal() {
         h.start_updates();
         assert!(h.is_card_open());
 
-        let failed = UpdateStatusView::UpdateFailed(NOTICE.into());
+        let failed = UpdateStatusView::UpdateFailed(internal_error().into());
         h.click_label(&UPDATE_CARD, "Обновить");
         h.exec.send(UpdatesMsg::Downloaded(Answer::Failed));
         assert_eq!(h.update_status(), failed);

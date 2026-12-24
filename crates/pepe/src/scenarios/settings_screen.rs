@@ -11,7 +11,7 @@ use pepe_ui::{
         parts::{KeySpot, RowPart, SETTINGS_MIN_SIZE, SettingsPart, SettingsSpot, settings_area},
     },
     keys::KeyAction,
-    text::{UiText, t},
+    text::{self, LanguageChoice, UiLanguage, UiText, t, text_in},
 };
 
 use super::{
@@ -104,7 +104,7 @@ fn keys_pick_rows_sections_and_edits_are_refused() {
         h.key("Down");
         assert_eq!(selected_row(h), Some((0, 3)));
         h.key("End");
-        assert_eq!(selected_row(h), Some((0, 12)));
+        assert_eq!(selected_row(h), Some((0, 14)));
         h.key("Home");
         assert_eq!(selected_row(h), Some((0, 1)));
         h.key("Tab");
@@ -129,17 +129,17 @@ fn selected_value_is_stored_and_applied() {
         let new_wrap = !h.see::<WrapSetting>(&()).copied().unwrap();
         h.key("End");
         (0..3).for_each(|_| h.key("Up"));
-        assert_eq!(selected_row(h), Some((0, 9)));
+        assert_eq!(selected_row(h), Some((0, 11)));
         h.key("Right");
         h.work();
         assert_eq!(h.see::<WrapSetting>(&()).copied(), Some(new_wrap));
         assert_eq!(settings::parse(&settings_text(h)).0.wrap, new_wrap);
         let initial_size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
-        click_spot(h, screen_spot(SettingsPart::Row(6, Some(RowPart::More))));
+        click_spot(h, screen_spot(SettingsPart::Row(8, Some(RowPart::More))));
         h.work();
         let new_size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         assert_eq!(new_size, initial_size + 1.0);
-        assert_eq!(selected_row(h), Some((0, 6)));
+        assert_eq!(selected_row(h), Some((0, 8)));
     });
 }
 
@@ -735,4 +735,55 @@ fn ctrl_tab_closes_the_screen_even_with_one_tab() {
         h.key("Ctrl+Tab");
         assert_eq!(selected_row(h), None);
     });
+}
+
+/// Язык интерфейса меняется нажатием на экране настроек: видимое сразу на новом, как и образец,
+/// из которого создан файл настроек. То, что компоненты хранят готовым текстом, тоже переведено.
+#[test]
+fn language_is_switched_at_once() {
+    let files = [("a.txt", "один\n"), ("битый.png", "не картинка")];
+    in_both_orders(&files, |h| {
+        h.open("битый.png", false);
+        h.work();
+        let shown = |h: &Harness| -> Vec<String> {
+            let texts = h.exec.frame().flat_map(|list| list.texts());
+
+            texts.map(|it| it.text.to_owned()).collect()
+        };
+        let visible_texts = [
+            UiText::Settings,
+            UiText::SectionView,
+            UiText::InterfaceLanguage,
+            UiText::LanguageGroup,
+            UiText::Files,
+            UiText::PictureUnreadable,
+        ];
+        h.key("Ctrl+Comma");
+        (0..2).for_each(|_| h.key("Down"));
+        assert_eq!(selected_row(h), Some((0, 5)));
+        for language in [UiLanguage::English, UiLanguage::Russian] {
+            let choice = LanguageChoice::ALL
+                .iter()
+                .position(|choice| *choice == LanguageChoice::Fixed(language));
+            click_spot(
+                h,
+                screen_spot(SettingsPart::Row(5, choice.map(RowPart::Pick))),
+            );
+            assert_eq!(text::language(), language);
+            let shown_texts = shown(h);
+            for key in visible_texts {
+                let expected = text_in(language, key);
+                assert!(shown_texts.iter().any(|it| it == expected), "{expected}");
+            }
+            let saved = settings_text(h);
+            assert!(saved.contains(&format!("ui_language = {}", language_id(language))));
+            // Файл создан первым нажатием.
+            let template = text_in(UiLanguage::English, UiText::SettingsTemplate);
+            assert_eq!(saved.lines().next(), template.lines().next());
+        }
+    });
+}
+
+fn language_id(language: UiLanguage) -> &'static str {
+    LanguageChoice::Fixed(language).id()
 }

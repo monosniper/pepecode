@@ -10,7 +10,7 @@ use std::{
 use pepe_core::{Snapshot, is_word};
 
 use super::Candidate;
-use crate::text::{UiText, t};
+use crate::text::UiText;
 
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEARBY_LINES: usize = 2000;
@@ -20,7 +20,7 @@ const NEARBY_LEN: usize = 1 << 18;
 /// В строке курсора длиннее слова не ищутся: она читается на каждую букву.
 const MAX_CARET_LINE_LEN: usize = 1 << 14;
 /// Пояснение у фразы кода, развёрнутой из сокращения.
-pub const PHRASE: &str = t(UiText::PhraseKind);
+pub const PHRASE: UiText = UiText::PhraseKind;
 /// Сокращение фразы - от двух до стольких букв.
 const MAX_ABBREVIATION_LETTERS: usize = 6;
 

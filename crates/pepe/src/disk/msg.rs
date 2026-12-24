@@ -1,7 +1,11 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::{Buffer, FileEncoding, Snapshot};
-use pepe_ui::text::Phrase;
+use pepe_lib::infra::panics::internal_error;
+use pepe_ui::text::{Phrase, UiText, t};
 
 use crate::{
     exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
@@ -221,6 +225,37 @@ impl ReplaceSummary {
     }
 }
 
+/// Почему файл не записан.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SaveFailure {
+    ChangedOutside,
+    ReadOnly,
+    /// Символа нет в кодировке файла.
+    Unencodable(char),
+    Io(String),
+    Panicked,
+}
+
+impl SaveFailure {
+    /// Текст об ошибке записи файла `path`.
+    pub fn text(&self, path: &Path) -> String {
+        let path = &path.display();
+        match self {
+            SaveFailure::ChangedOutside => Phrase::ChangedOutside(path).to_string(),
+            SaveFailure::ReadOnly => {
+                let error = &t(UiText::FileIsReadOnly).to_lowercase();
+
+                Phrase::NotSaved { path, error }.to_string()
+            }
+            SaveFailure::Unencodable(character) => {
+                Phrase::Unencodable(path, *character).to_string()
+            }
+            SaveFailure::Io(error) => Phrase::NotSaved { path, error }.to_string(),
+            SaveFailure::Panicked => internal_error().into(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum DiskEvent {
     /// Файлы изменены снаружи; `moved` - те из них, что появились, пропали или переименованы.
@@ -230,10 +265,10 @@ pub enum DiskEvent {
         moved: Vec<PathBuf>,
         all: bool,
     },
-    /// Запись файла кончилась; `failure` - описание ошибки.
+    /// Запись файла кончилась; `failure` - почему она не удалась.
     Written {
         path: PathBuf,
-        failure: Option<String>,
+        failure: Option<SaveFailure>,
     },
     /// Замена по проекту кончилась.
     ReplaceFinished,

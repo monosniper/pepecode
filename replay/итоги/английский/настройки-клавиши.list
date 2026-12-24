@@ -1,0 +1,141 @@
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+текст "Environment" Onest 400	00b8b5b1
+прямоугольник	00282622
+значок ArrowUp	00fcaccb
+текст "Restart" Onest 400	00fcaccb
+текст "PepeCode" Onest 600	00ece9e5
+текст "version 1.0.0-beta.1 (0123abc)" JetBrains Mono 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00b8b5b1
+значок Folder	000e0c09
+текст "Open Folder" Onest 560	000e0c09
+прямоугольник	00403e3a
+прямоугольник	00b8b5b1
+текст "Ctrl+O" JetBrains Mono 400	00403e3a
+текст "Recent projects" Onest 600	00ece9e5
+текст "Enter to open" Onest 400	00908d89
+текст "scene" Onest 560	00ece9e5
+текст "/tmp/pepe-replay/record/scene" JetBrains Mono 400	00908d89
+прямоугольник	000e0c09
+прямоугольник	00191714
+значок WinMin	00b8b5b1
+прямоугольник	00191714
+значок WinMax	00b8b5b1
+прямоугольник	00191714
+значок X	00b8b5b1
+прямоугольник	003c3a37
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+текст "Settings" Onest 600	00ece9e5
+текст "Appearance" Onest 400	00b8b5b1
+прямоугольник	00262421
+текст "Keyboard" Onest 560	00ece9e5
+текст "Languages" Onest 400	00b8b5b1
+текст "Connections" Onest 400	00b8b5b1
+текст "Checks" Onest 400	00b8b5b1
+текст "Environment" Onest 400	00b8b5b1
+текст "About" Onest 400	00b8b5b1
+прямоугольник	00302e2a
+текст "Stored in file" Onest 400	00908d89
+текст "~/.config/pepe/settings.conf" JetBrains Mono 400	00b8b5b1
+значок External	00b8b5b1
+прямоугольник	00302e2a
+текст "General" Onest 560	00ece9e5
+текст "everywhere" Onest 400	00908d89
+прямоугольник	0033312e
+текст "Settings" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+," JetBrains Mono 400	00ece9e5
+значок Plus	00908d89
+текст "Connections" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+," JetBrains Mono 400	00ece9e5
+текст "Open Project" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+O" JetBrains Mono 400	00ece9e5
+текст "Save" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+S" JetBrains Mono 400	00ece9e5
+текст "Go to File" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+N" JetBrains Mono 400	00ece9e5
+текст "Go to Symbol in Project" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+T" JetBrains Mono 400	00ece9e5
+текст "Go to Symbol in File" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+O" JetBrains Mono 400	00ece9e5
+текст "Find in Files" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+F" JetBrains Mono 400	00ece9e5
+текст "Replace in Files" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+R" JetBrains Mono 400	00ece9e5
+текст "Toggle Preview" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+V" JetBrains Mono 400	00ece9e5
+текст "Reset Code Font Size" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+0" JetBrains Mono 400	00ece9e5
+текст "File Panel" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Alt+1" JetBrains Mono 400	00ece9e5
+текст "Структура файла" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Alt+2" JetBrains Mono 400	00ece9e5
+текст "Focus Left Pane" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Alt+Shift+←" JetBrains Mono 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+1" JetBrains Mono 400	00ece9e5
+текст "Focus Right Pane" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Alt+Shift+→" JetBrains Mono 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+2" JetBrains Mono 400	00ece9e5
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	0073706d
+прямоугольник	00181613
+прямоугольник	00fcaccb
+значок Search	00908d89
+текст "Find an action or shortcut" Onest 400	00908d89
+значок Keyboard	00908d89
+прямоугольник	002f2d2a
+прямоугольник	00181613
+прямоугольник	0045423f
+прямоугольник	00282523
+текст "All" Onest 400	00ece9e5
+текст "Changed · 0" Onest 400	00b8b5b1
+значок RotateCcw	0063605d
+текст "Reset All" Onest 400	0063605d
+прямоугольник	00302e2a
+прямоугольник	00302e2a
+текст "Keyboard" Onest 600	00ece9e5
+текст "changes apply instantly" Onest 400	00908d89
+значок X	00908d89

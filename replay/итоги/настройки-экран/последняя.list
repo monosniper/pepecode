@@ -73,6 +73,8 @@
 прямоугольник	001d1b18
 прямоугольник	003b3936
 прямоугольник	001d1b18
+прямоугольник	003b3936
+прямоугольник	001d1b18
 текст "public " JetBrains Mono 400	00b8b5b1
 текст "function " JetBrains Mono 400	00b8b5b1
 текст "logout" JetBrains Mono 400	00ebc88e
@@ -243,8 +245,6 @@
 текст "}" JetBrains Mono 400	00c9d1d9
 прямоугольник	003b3936
 прямоугольник	001d1b18
-прямоугольник	001d1b18
-прямоугольник	001d1b18
 текст "public " JetBrains Mono 400	00cf222e
 текст "function " JetBrains Mono 400	00cf222e
 текст "logout" JetBrains Mono 400	008250df
@@ -259,9 +259,15 @@
 текст "(" JetBrains Mono 400	0024292f
 текст "'session'" JetBrains Mono 400	000a3069
 текст "}" JetBrains Mono 400	0024292f
+текст "Язык" Onest 560	00ece9e5
+текст "Язык интерфейса" Onest 400	00ece9e5
 прямоугольник	002f2d2a
-текст "GitHub светлый" Onest 400	00ece9e5
-текст "Helix" Onest 400	00908d89
+прямоугольник	00181613
+прямоугольник	0045423f
+прямоугольник	00282523
+текст "Как в системе" Onest 400	00ece9e5
+текст "Русский" Onest 400	00b8b5b1
+текст "English" Onest 400	00b8b5b1
 текст "Шрифт" Onest 560	00ece9e5
 текст "Размер шрифта" Onest 400	00ece9e5
 текст "Весь интерфейс крупнее или мельче вместе …" Onest 400	00908d89

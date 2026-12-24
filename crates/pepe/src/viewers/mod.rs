@@ -42,8 +42,8 @@ use view::{ACTS, ViewerContent, ViewerContentView, viewer_area};
 
 use crate::{
     exec::{
-        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
-        ViewId, ViewReader, ViewTypeId,
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input},
         view::{
             Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, PlaceId, Point, Project, Rect,
@@ -412,6 +412,13 @@ impl Component for Viewers {
                     self.requirement_answered(&path, retry, answer, cx);
                 }
             }
+        }
+    }
+
+    /// Ошибки чтения сказаны на прежнем языке, поэтому такие файлы читаются заново.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if matches!(event, Event::Exec(ExecEvent::LanguageChanged)) {
+            self.reread_failed(cx);
         }
     }
 

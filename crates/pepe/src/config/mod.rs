@@ -19,12 +19,13 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{FONT_SIZE, Scale, UiStyle},
     keys::ShortcutLabels,
-    text::{Phrase, UiText, t},
+    text::{LanguageChoice, Phrase, UiText, t},
 };
 use view::{
     ChangedFoldersSetting, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
     IndentationSetting, IndentationSettingView, InlaySetting, InvisiblesSetting, Keymap, Language,
-    Languages, LanguagesView, Style, ToolCommands, ToolCommandsView, WrapSetting,
+    Languages, LanguagesView, Style, ToolCommands, ToolCommandsView, UiLanguageSetting,
+    WrapSetting,
 };
 
 use crate::{
@@ -136,6 +137,7 @@ views_from_state! { Config {
     enabled_languages: EnabledLanguages[id: ()] => { Languages(id) }
     applied_settings: AppliedSettings[id: ()] => {
         Style(id),
+        UiLanguageSetting(id),
         WrapSetting(id),
         IndentationSetting(id),
         Keymap(id),
@@ -176,6 +178,12 @@ impl ComputeView<Style> for AppliedSettings {
             },
             keys: self.key_labels.clone(),
         })
+    }
+}
+
+impl ComputeView<UiLanguageSetting> for AppliedSettings {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> LanguageChoice {
+        self.settings.ui_language
     }
 }
 
@@ -284,12 +292,18 @@ impl Config {
     }
 
     /// Применяет настройки из текста `text`. Первая ошибка разбора показывается в строке статуса,
-    /// остальные и незнакомые ключи идут в журнал.
+    /// остальные и незнакомые ключи идут в журнал. Если сменился язык интерфейса, текст
+    /// разбирается ещё раз, уже на новом: ошибки говорят на нём.
     fn apply(&mut self, text: String, cx: &mut Cx<Self>) {
         let (settings, problems) = settings::parse(&text);
         self.applied_text = text;
         let unknown_keys = settings.unknown_keys.clone();
+        let is_language_changed =
+            (self.settings()).is_some_and(|current| current.ui_language != settings.ui_language);
         self.set_settings(settings, cx);
+        if is_language_changed {
+            return cx.send(ConfigMsg::LanguageChanged);
+        }
         for problem in problems.iter().skip(1).chain(&unknown_keys) {
             log!("{problem}");
         }
@@ -350,7 +364,7 @@ impl Config {
         };
         let params = OpenParams {
             show: true,
-            template: Some(settings::TEMPLATE),
+            template: Some(settings::template()),
             ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {
@@ -492,6 +506,10 @@ impl Component for Config {
                 self.apply_if_changed(text, cx);
             }
             ConfigMsg::Reread(..) => {}
+            ConfigMsg::LanguageChanged => {
+                let text = std::mem::take(&mut self.applied_text);
+                self.apply(text, cx);
+            }
         }
     }
 

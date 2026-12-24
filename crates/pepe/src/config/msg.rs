@@ -36,4 +36,6 @@ pub enum ConfigMsg {
     AddCheck,
     /// Файл настроек перечитан после сброса; число - `apply_count`, при котором чтение начато.
     Reread(u64, Answer<Option<String>>),
+    /// Язык интерфейса из применённого текста уже действует.
+    LanguageChanged,
 }

@@ -3,11 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::{
-    draw::buttons::ZoomButton,
-    picture::Picture,
-    text::{UiText, t},
-};
+use crate::{draw::buttons::ZoomButton, picture::Picture, text::UiText};
 
 /// Кнопки панели масштаба по порядку.
 pub(crate) const ZOOM_BUTTONS: [ZoomButton; 4] = [
@@ -25,7 +21,7 @@ pub(crate) const ZOOM_BAR_GAP: f32 = 2.0;
 pub(crate) const ZOOM_BAR_BUTTON: f32 = 24.0;
 pub(crate) const PERCENT: (f32, f32) = (52.0, 28.0);
 pub(crate) const RULE: f32 = 9.0;
-pub(crate) const FIT: &str = t(UiText::Fit);
+pub(crate) const FIT: UiText = UiText::Fit;
 /// Диаметр кнопки проигрывания.
 pub(crate) const PLAY: f32 = 64.0;
 /// Непрозрачность слоя, который приглушает последнюю удачную картинку SVG, когда разобрать новую не

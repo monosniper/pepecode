@@ -50,7 +50,7 @@ impl ClaudeChats {
     ) {
         let transcript = match answer {
             Answer::Cached(created) | Answer::Fresh(created) => created,
-            Answer::Failed => Err(NOTICE.into()),
+            Answer::Failed => Err(internal_error().into()),
         };
         match transcript {
             Ok(transcript) => {

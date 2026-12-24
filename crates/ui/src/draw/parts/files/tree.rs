@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     draw::{InputView, canvas::blend},
     git_status::{GitStatus, GitStatuses},
-    text::{UiText, t},
+    text::UiText,
     theme::Theme,
 };
 
@@ -113,7 +113,7 @@ impl TreeEdit<'_> {
 /// Поля внутри сегмента переключателя шапки, слева и справа.
 pub(crate) const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
-pub(crate) const SETTINGS: &str = t(UiText::Settings);
+pub(crate) const SETTINGS: UiText = UiText::Settings;
 
 /// Высота подвала панели (`size-head`).
 pub fn footer_height(scale: f32) -> usize {

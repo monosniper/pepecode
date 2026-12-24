@@ -107,7 +107,7 @@
 
 # saving_and_closing.13.20 отказ записи настроек не доходит
 @ disk/mod.rs
--                    Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
+-                    Answer::Cached(_) | Answer::Failed => Err(internal_error().into()),
 +                    Answer::Cached(_) | Answer::Failed => Ok(String::new()),
 
 # saving_and_closing.13.21 перечитанное то же - перечитывается заново

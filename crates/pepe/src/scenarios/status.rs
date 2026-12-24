@@ -3,7 +3,7 @@
 
 use std::{fs, sync::Arc};
 
-use pepe_lib::infra::panics::NOTICE;
+use pepe_lib::infra::panics::internal_error;
 use pepe_ui::{
     draw::{TextDecorations, parts::Tone},
     text::{UiText, t},
@@ -93,7 +93,7 @@ fn sign_goes_out_at_every_end_of_the_work() {
         assert_eq!(work_indicators(h), [WorkIndicator::Saving]);
         h.settle();
         assert_eq!(work_indicators(h), [], "поток упал");
-        assert_eq!(h.notice(), Some((NOTICE, Tone::Error)));
+        assert_eq!(h.notice(), Some((internal_error(), Tone::Error)));
         h.key("Ctrl+Z");
 
         h.ask_open("b.txt", false);
@@ -198,7 +198,7 @@ fn activity_of_a_panicked_owner_is_cleared() {
         h.panic_at(ComponentId::ObserverProbe, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_panicked();
-        assert_eq!(status_texts(h), [NOTICE]);
+        assert_eq!(status_texts(h), [internal_error()]);
     });
 }
 
@@ -523,19 +523,23 @@ fn failure_leads_to_the_journal() {
                 h.panic_at(component, ComponentCall::OnEvent, 0);
                 h.key("Down");
                 h.assert_panicked();
-                assert_eq!(h.notice(), Some((NOTICE, Tone::Error)), "{component:?}");
+                assert_eq!(
+                    h.notice(),
+                    Some((internal_error(), Tone::Error)),
+                    "{component:?}"
+                );
                 h.advance_and_wake(PANIC_WINDOW);
             }
             h.key("Down");
             assert_eq!(h.notice(), None);
             h.exec.handle_internal_panic();
             h.exec.sleep_until();
-            assert_eq!(h.notice(), Some((NOTICE, Tone::Error)));
+            assert_eq!(h.notice(), Some((internal_error(), Tone::Error)));
 
             let path_point = text_center(h, "a.txt");
             h.exec.move_pointer(path_point);
             assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
-            let message_point = text_center(h, NOTICE);
+            let message_point = text_center(h, internal_error());
             h.exec.move_pointer(message_point);
             assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
             h.click_at(message_point, crate::exec::input::Button::Left);

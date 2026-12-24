@@ -11,6 +11,7 @@ use crate::draw::{
         layout::{setting_row_layouts, settings_columns},
     },
 };
+use crate::text::UiText;
 
 /// Чем управляет строка экрана и как она выглядит.
 pub enum Control {
@@ -103,7 +104,7 @@ pub enum Body<'a, A> {
 /// Что показывает экран настроек: разделы и номер выбранного, содержимое раздела и выбранная
 /// строка, прокрутка, путь файла настроек.
 pub struct SettingsView<'a, A> {
-    pub sections: &'a [&'a str],
+    pub sections: &'a [UiText],
     pub section: usize,
     pub body: Body<'a, A>,
     /// Сколько первых строк закреплено над прокручиваемой колонкой.

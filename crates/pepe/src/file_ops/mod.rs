@@ -19,7 +19,7 @@ use pepe_lib::{
         file_ops::{act, create, rename_path, transfer_paths, transferred_what, trash, valid_name},
         file_undo::{FileOpResult, FileUndoHistory, UndoOutcome, UndoRecord, UndoStep, run},
     },
-    infra::{panics::NOTICE, util::name},
+    infra::{panics::internal_error, util::name},
 };
 use pepe_ui::{
     keys::Mods,
@@ -345,7 +345,7 @@ impl FileOps {
                     effects: Vec::new(),
                     inverse: Vec::new(),
                     remaining: steps,
-                    failed: Some(NOTICE.into()),
+                    failed: Some(internal_error().into()),
                 }
             }
         };
@@ -391,7 +391,7 @@ impl FileOps {
         match answer {
             Answer::Fresh(Ok(result)) => self.apply_result(name, result, cx),
             Answer::Fresh(Err(error)) => self.show_refusal(name, error, cx),
-            _ => self.show_refusal(name, NOTICE.into(), cx),
+            _ => self.show_refusal(name, internal_error().into(), cx),
         }
     }
 
@@ -511,7 +511,7 @@ impl Component for FileOps {
             FileOpsMsg::TransferPlan { name, answer } => match answer {
                 Answer::Fresh(Ok(transfer)) => self.continue_transfer(name, transfer, cx),
                 Answer::Fresh(Err(error)) => self.show_refusal(name, error, cx),
-                _ => self.show_refusal(name, NOTICE.into(), cx),
+                _ => self.show_refusal(name, internal_error().into(), cx),
             },
             FileOpsMsg::CollisionAnswered { number, answer } => {
                 self.apply_collision_answer(number, answer, cx)

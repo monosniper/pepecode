@@ -135,6 +135,22 @@ impl Viewers {
         }
     }
 
+    /// Читает заново файлы, вместо содержимого которых показана ошибка.
+    pub(super) fn reread_failed(&mut self, cx: &mut Cx<Self>) {
+        let is_failed = |tab: &ViewerTab| match &tab.content {
+            TabContent::Broken(_) | TabContent::Frame(Some(_)) => true,
+            TabContent::Archive(archive_tab) => matches!(archive_tab.listing, Some(Err(_))),
+            _ => false,
+        };
+        let failed_tabs: Vec<_> = (self.tabs.iter())
+            .filter(|(_, tab)| is_failed(tab))
+            .map(|(path, tab)| (path.clone(), (tab.opened, tab.disk)))
+            .collect();
+        for (path, read_params) in failed_tabs {
+            self.read(&path, read_params, cx);
+        }
+    }
+
     /// Приводит вкладку к тексту `path`: заводит её, перечитывает, если файл на диске сменился,
     /// убирает, если текст закрыт, а если он переименован - переносит под новое имя.
     pub(super) fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {

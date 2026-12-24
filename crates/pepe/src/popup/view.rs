@@ -1,11 +1,14 @@
 use std::{path::Path, sync::Arc};
 
-use pepe_ui::draw::{
-    self, PixelRect, UiStyle,
-    parts::{
-        ButtonKind, Check, Focus, ModalDialog, ModalFile, PopupKind, PopupLayout, PopupRow,
-        PopupView, RowIcon,
+use pepe_ui::{
+    draw::{
+        self, PixelRect, UiStyle,
+        parts::{
+            ButtonKind, Check, Focus, ModalDialog, ModalFile, PopupKind, PopupLayout, PopupRow,
+            PopupView, RowIcon,
+        },
     },
+    text::t,
 };
 
 use super::{
@@ -181,7 +184,7 @@ impl OpenMenuView {
             let usages = USAGE_KINDS.iter().enumerate();
 
             usages
-                .map(|(bit, &(icon, tip))| (icon, tip, hidden & 1 << bit != 0))
+                .map(|(bit, &(icon, tip))| (icon, t(tip), hidden & 1 << bit != 0))
                 .collect()
         });
         let kind = match &self.places {

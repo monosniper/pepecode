@@ -1,0 +1,78 @@
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+прямоугольник	000e0c09
+текст "Environment" Onest 400	00b8b5b1
+прямоугольник	00282622
+значок ArrowUp	00fcaccb
+текст "Restart" Onest 400	00fcaccb
+текст "PepeCode" Onest 600	00ece9e5
+текст "version 1.0.0-beta.1 (0123abc)" JetBrains Mono 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	00b8b5b1
+значок Folder	000e0c09
+текст "Open Folder" Onest 560	000e0c09
+прямоугольник	00403e3a
+прямоугольник	00b8b5b1
+текст "Ctrl+O" JetBrains Mono 400	00403e3a
+текст "Recent projects" Onest 600	00ece9e5
+текст "Enter to open" Onest 400	00908d89
+текст "scene" Onest 560	00ece9e5
+текст "/tmp/pepe-replay/record/scene" JetBrains Mono 400	00908d89
+прямоугольник	000e0c09
+прямоугольник	00191714
+значок WinMin	00b8b5b1
+прямоугольник	00191714
+значок WinMax	00b8b5b1
+прямоугольник	00191714
+значок X	00b8b5b1
+прямоугольник	003c3a37
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	000e0c09
+текст "Settings" Onest 600	00ece9e5
+текст "Appearance" Onest 400	00b8b5b1
+текст "Keyboard" Onest 400	00b8b5b1
+текст "Languages" Onest 400	00b8b5b1
+текст "Connections" Onest 400	00b8b5b1
+прямоугольник	00262421
+текст "Checks" Onest 560	00ece9e5
+текст "Environment" Onest 400	00b8b5b1
+текст "About" Onest 400	00b8b5b1
+прямоугольник	00302e2a
+текст "Stored in file" Onest 400	00908d89
+текст "~/.config/pepe/settings.conf" JetBrains Mono 400	00b8b5b1
+значок External	00b8b5b1
+прямоугольник	00302e2a
+прямоугольник	003b3936
+прямоугольник	001d1b18
+прямоугольник	003b3936
+прямоугольник	001d1b18
+текст "When and what" Onest 560	00ece9e5
+текст "Check in the background" Onest 400	00ece9e5
+текст "Lines changed since HEAD or all project files" Onest 400	00908d89
+прямоугольник	00fcaccb
+прямоугольник	001d1b18
+прямоугольник	002f2d2a
+прямоугольник	00181613
+прямоугольник	0045423f
+прямоугольник	00282523
+текст "Changed Lines" Onest 400	00ece9e5
+текст "Whole Project" Onest 400	00b8b5b1
+текст "Checks" Onest 560	00ece9e5
+текст "commands that take file paths and print \"file:line: message\"" Onest 400	00908d89
+текст "New check" Onest 400	00ece9e5
+текст "Opens a sample sh script in a tab" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Add" Onest 560	00ece9e5
+текст "Issues get a yellow underline, a mark by the scrollbar, and a tooltip." Onest 400	00908d89
+текст "In the settings file: check.name = command {files}." Onest 400	00908d89
+прямоугольник	00302e2a
+текст "Checks" Onest 600	00ece9e5
+текст "changes apply instantly" Onest 400	00908d89
+значок X	00908d89

@@ -21,6 +21,7 @@ use crate::draw::{
         },
     },
 };
+use crate::text::t;
 
 /// Раскладка шапки панели файлов. Переключатель из одного варианта не показывается, а варианты, для
 /// которых не хватило ширины, пропускаются: включённый и "Файлы" - последними.
@@ -135,7 +136,7 @@ pub fn settings_button_rect((style, fonts): (&UiStyle, &Fonts), rect: PixelRect)
         fonts,
     };
     let left = SPACE * scale.ui;
-    let right = left + painter.labeled_width(Face::Body, SETTINGS);
+    let right = left + painter.labeled_width(Face::Body, t(SETTINGS));
 
     Rect {
         left,
@@ -311,7 +312,7 @@ impl Painter<'_> {
             is_on: false,
             disabled: false,
         };
-        self.labeled_button((Icon::Sliders, SETTINGS, Face::Body), ghost, theme.muted);
+        self.labeled_button((Icon::Sliders, t(SETTINGS), Face::Body), ghost, theme.muted);
     }
 
     /// Рисует свёрнутую панель `rect`; `hovered` - номер кнопки под указателем.
