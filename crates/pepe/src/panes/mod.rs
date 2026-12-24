@@ -648,9 +648,10 @@ impl Component for Panes {
                     rect.height as f64,
                 );
                 // Пока вкладку тянут, подсказки у неё нет.
-                let is_dragged = self.pressed_tab.as_ref().is_some_and(|pressed_tab| {
-                    pressed_tab.is_dragged || pressed_tab.pressed_at != at
-                });
+                let is_dragged = self
+                    .pressed_tab
+                    .as_ref()
+                    .is_some_and(|pressed_tab| pressed_tab.pressed_at != at);
                 let tooltip = (!is_cross && !is_dragged).then(|| {
                     let root = views
                         .read::<Project>(&())

@@ -237,8 +237,8 @@ const RECENT_WRITE: &str = "recent write";
 
 impl Disk {
     /// Записывает снимок; если файла нет, создаёт его. Если отметка файла не та, что знает текст или
-    /// видел пользователь, соглашаясь писать поверх, файл изменён снаружи, и запись отказывает - кроме случая, когда в нём лежит то, что мы
-    /// записали сами.
+    /// видел пользователь, соглашаясь писать поверх, файл изменён снаружи, и запись отказывает -
+    /// кроме случая, когда в нём лежит то, что мы записали сами.
     fn write(&mut self, snapshot: Snapshot, state: u64, overwrite: Overwrite, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
         let content = Some(SavedContent {

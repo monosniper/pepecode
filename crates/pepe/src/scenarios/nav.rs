@@ -2,7 +2,10 @@
 //! имён PHP, иерархия типов и значки у методов.
 
 use crate::exec::input::CursorIcon;
-use pepe_ui::draw::code::{FOLD, GIT, MARK, TEXT_PAD};
+use pepe_ui::draw::{
+    Item,
+    code::{FOLD, GIT, MARK, TEXT_PAD},
+};
 use std::time::Duration;
 
 use pepe_core::TextPosition;
@@ -13,7 +16,8 @@ use super::harness::{Harness, default_capabilities, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        view::{Area, AreaId, AreaKey},
+        input::HitSpot,
+        view::{Area, AreaId, AreaKey, Point},
     },
     nav::msg::NavMsg,
     panes::view::ShownFiles,
@@ -684,4 +688,58 @@ fn usages_and_implementations_after_new_are_all_listed() {
             assert_eq!(menu_rows(&menu).len(), 2, "{method}");
         });
     }
+}
+
+/// Файл переписали снаружи, и строк методов по прежней структуре уже не узнать: значков нет, пока
+/// не придёт новая, даже если иерархия тем временем стала известна.
+#[test]
+fn signs_wait_for_a_fresh_outline_when_the_edits_are_unknown() {
+    in_both_orders(TYPES, |h| {
+        start_hierarchy_server(h);
+        h.open("h/a.rs", false);
+        h.settle();
+        assert_eq!(method_icons(h, "h/a.rs"), [(2, true)]);
+        let text = format!("\n\n\n{}", h.text("h/a.rs"));
+        h.rewrite("h/a.rs", &text);
+        h.watched(&["h/a.rs"]);
+        h.work();
+        assert_eq!(method_icons(h, "h/a.rs"), []);
+        // Состояние сервера сменилось: значки всех текстов составляются снова.
+        h.exec.panic_component(ComponentId::Nav);
+        h.work();
+        assert_eq!(method_icons(h, "h/a.rs"), []);
+    });
+}
+
+/// Наведение на значок свёртки подсвечивает его, а не соседний значок реализаций.
+#[test]
+fn only_the_pointed_icon_of_the_line_is_lit() {
+    in_both_orders(FILES, |h| {
+        h.open("t.rs", false);
+        h.settle();
+        let area = h.text_area("t.rs");
+        let lit_count = |h: &Harness| {
+            let active = h.exec.views().style().theme.active;
+            let items = h.exec.drawn(&area).next().unwrap().items().to_vec();
+            let is_lit =
+                |item: &&Item| matches!(item, Item::Round { color, .. } if *color == active);
+
+            items.iter().filter(is_lit).count()
+        };
+        let text_start = h.at(&area, 0, 0);
+        for (offset, spot) in [
+            (TEXT_PAD + FOLD / 2.0, HitSpot::Fold(0)),
+            (
+                TEXT_PAD + FOLD + GIT + MARK / 2.0,
+                HitSpot::ImplementationIcon(0),
+            ),
+        ] {
+            h.exec.move_pointer(Point {
+                x: text_start.x - f64::from(offset) - 3.0,
+                ..text_start
+            });
+            assert_eq!(h.exec.views().hovered_spot(&area), Some(spot));
+            assert_eq!(lit_count(h), 1);
+        }
+    });
 }

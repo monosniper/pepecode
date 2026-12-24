@@ -202,10 +202,12 @@ fn answer_to_the_first_write_does_not_undo_the_second() {
     in_both_orders(&[], |h| {
         write_settings_file(h, "code_size = 13\n");
         h.configure(|settings| settings.code_size = Some(13.0));
-        h.key("Ctrl+Equal");
-        h.key("Ctrl+Equal");
+        for _ in 0..2 {
+            h.exec.send(ConfigMsg::CodeSize { step: Some(1) });
+        }
         let code_size = |h: &Harness| h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         let chosen = code_size(h);
+        assert_eq!(chosen, 15.0);
         for _ in 0..2 {
             let finished = h.run_works();
             h.finish(finished);

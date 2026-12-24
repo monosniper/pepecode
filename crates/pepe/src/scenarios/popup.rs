@@ -2,7 +2,7 @@
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
-    draw::parts::{Focus, POPUP_ROWS},
+    draw::parts::{ButtonKind, Focus, POPUP_ROWS},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -27,6 +27,7 @@ use crate::{
         view::{Dialog, DialogView, OpenMenu, OpenMenuView},
     },
     status::msg::StatusMsg,
+    texts::view::Viewport,
 };
 
 const MODAL: AreaKey = AreaKey {
@@ -801,5 +802,49 @@ fn window_edge_lies_over_a_menu_at_the_edge() {
             h.exec.cursor_icon(),
             CursorIcon::from(ResizeDirection::East)
         );
+    });
+}
+
+/// Набранное сузило длинное меню до нескольких строк: листать в нём нечего, и колесо достаётся
+/// тексту под ним.
+#[test]
+fn wheel_over_a_narrowed_menu_rolls_the_text() {
+    let text = "строка\n".repeat(100);
+    in_both_orders(&[("a.txt", &text)], |h| {
+        h.open("a.txt", false);
+        let mut items: Vec<Item> = (0..30)
+            .map(|number| menu_item(&format!("p{number}")))
+            .collect();
+        items.push(menu_item("особый"));
+        ask(h, PopupRequest::Menu(menu_request(items)));
+        let top = |h: &Harness| h.see::<Viewport>(&h.path("a.txt")).unwrap().top;
+        let at = h.label(&MENU, "p1");
+        h.wheel(at, 1.0);
+        h.wait(1000);
+        assert_eq!(top(h), 0.0, "листается меню");
+        h.type_in("ос");
+        let at = h.label(&MENU, "особый");
+        h.wheel(at, 1.0);
+        h.wait(1000);
+        assert!(top(h) > 0.0, "листается текст");
+    });
+}
+
+/// Без отмеченных файлов кнопка ничего не сохраняет, и основной она не выглядит.
+#[test]
+fn button_that_saves_nothing_is_not_primary() {
+    in_both_orders(&[("a.txt", "а")], |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        h.quit();
+        let save_button = |h: &Harness| dialog(h).buttons.last().cloned().unwrap();
+        let (saving, kind) = save_button(h);
+        assert_eq!(kind, ButtonKind::Primary);
+        h.key("Tab");
+        h.key("Space");
+        assert!(!dialog(h).checks[0].2, "отметка снята");
+        let (discarding, kind) = save_button(h);
+        assert_ne!(discarding, saving);
+        assert_eq!(kind, ButtonKind::Secondary);
     });
 }

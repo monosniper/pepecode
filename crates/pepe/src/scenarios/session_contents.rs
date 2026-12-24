@@ -8,6 +8,7 @@ use std::{
 };
 
 use pepe_core::CaretRange;
+use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
 use pepe_lib::session::{
     file_view_states::file_view_states,
     projects::{parse, session_name},
@@ -476,4 +477,23 @@ fn project_switch_keeps_the_width_of_the_files_panel() {
             assert_eq!(panel_width(h), 200.0);
         },
     );
+}
+
+/// Кодировка из сеанса действует на первое открытие. Файл, закрытый и открытый снова, читается по
+/// своим байтам: его могли перевести в другую.
+#[test]
+fn encoding_of_the_session_is_used_once() {
+    for reversed in [false, true] {
+        let koi8 = pepe_core::FileEncoding::named("KOI8-R").unwrap();
+        let mut h = Harness::not_started(&[], reversed);
+        let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
+        std::fs::write(h.path("a.txt"), encoded(SAMPLE, cp1251)).unwrap();
+        write_session(&h, "tab <проект>/a.txt\nencoding KOI8-R <проект>/a.txt\n");
+        h.begin();
+        let encoding = |h: &Harness| h.see::<Text>(&h.path("a.txt")).unwrap().snapshot.encoding();
+        assert_eq!(encoding(&h), koi8);
+        h.close("a.txt");
+        h.open("a.txt", false);
+        assert_eq!(encoding(&h), cp1251);
+    }
 }

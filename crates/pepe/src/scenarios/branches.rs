@@ -458,12 +458,15 @@ fn branches_of_the_former_project_are_not_shown() {
         let former = h.run_works();
         h.key("Esc");
         h.exec.set_project(other_root);
-        h.finish(former);
-        h.settle();
+        h.work();
         h.key("Ctrl+Shift+G");
         h.work();
         let shown = words(h, &INPUT_AREA);
         assert!(shown.contains(&"новая".into()), "{shown:?}");
+        assert!(!shown.contains(&"прежняя".into()), "{shown:?}");
+        h.finish(former);
+        h.work();
+        let shown = words(h, &INPUT_AREA);
         assert!(!shown.contains(&"прежняя".into()), "{shown:?}");
     });
 }
@@ -488,5 +491,17 @@ fn footer_names_what_enter_does() {
             assert!(shown.iter().any(|it| it == t(expected)), "{shown:?}");
             assert!(!shown.iter().any(|it| it == t(other)), "{shown:?}");
         });
+    }
+}
+
+/// У корня диска нет имени, но окошко веток под заголовком открывается и в таком проекте.
+#[test]
+fn branches_of_the_root_project_are_shown() {
+    for reversed in [false, true] {
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let mut h = Harness::with_root(Harness::folder(FILES), "/".into(), window, reversed);
+        h.begin();
+        h.key("Ctrl+Shift+G");
+        assert!(is_popup_open(&h));
     }
 }

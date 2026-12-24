@@ -3,10 +3,13 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use pepe_lib::session::{
-    file_view_states::file_view_states,
-    projects::{parse, session_name},
-    rescue_files,
+use pepe_lib::{
+    infra::util::MAX_STATE_FILE_SIZE,
+    session::{
+        file_view_states::file_view_states,
+        projects::{parse, session_name},
+        rescue_files,
+    },
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -1609,11 +1612,12 @@ fn tab_of_an_unavailable_file_stays_in_the_session() {
 fn unreadable_recent_projects_are_not_written_over() {
     in_both_orders(FILES, |h| {
         let recent = h.state_file("recent");
-        fs::remove_file(&recent).unwrap();
-        fs::create_dir(&recent).unwrap();
+        let too_large = MAX_STATE_FILE_SIZE + 1;
+        let file = fs::File::options().write(true).open(&recent).unwrap();
+        file.set_len(too_large).unwrap();
         let other_root = create_other_project(h);
         h.exec.send(SessionMsg::Open(other_root));
         h.settle();
-        assert!(recent.is_dir());
+        assert_eq!(fs::metadata(&recent).unwrap().len(), too_large);
     });
 }

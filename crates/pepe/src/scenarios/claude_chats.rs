@@ -564,3 +564,22 @@ fn chat_works_in_the_folder_of_its_first_line() {
         );
     });
 }
+
+/// Строка списка сохранённых чатов нажимается, и указатель над ней - рука.
+#[test]
+fn saved_chat_is_pointed_by_a_hand() {
+    in_both_orders(FILES, |h| {
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        h.exec.send(ClaudeChatsMsg::List);
+        h.settle();
+        let list = crate::files::view::panel_list_area(ComponentId::ClaudeChats);
+        let row = h.label(&list, "раз");
+        h.exec.move_pointer(row);
+        assert_eq!(
+            h.exec.cursor_icon(),
+            crate::exec::input::CursorIcon::Pointer
+        );
+    });
+}

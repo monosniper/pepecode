@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -42,6 +43,7 @@ use crate::{
     layout::msg::LayoutMsg,
     panes::view::ShownFiles,
     popup::msg::PopupRequest,
+    system::store,
     texts::view::{Caret, Text, search_preview_text},
     updates::msg::UpdatesMsg,
     viewers::view::{ViewerContent, ViewerContentView},
@@ -931,6 +933,7 @@ pub(super) fn last_frame(name: &str) -> Frame {
 /// Что видно после последнего шага записи `replay/ошибки/<name>.txt` по её принятому итогу: с ним
 /// прогон сверяет `found_bugs_stay_fixed`.
 pub(super) fn accepted_state(name: &str) -> BTreeMap<String, String> {
+    let _guard = store::lock(&ACCEPTED_OUTCOMES);
     let dir = pepe_replay::recordings_dir().join(FOUND_BUGS).join("итоги");
     let text = fs::read_to_string(dir.join(name).join("итог.txt")).expect("итог записи");
 
@@ -972,6 +975,9 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Занят, пока принятые итоги читают или заменяют.
+static ACCEPTED_OUTCOMES: Mutex<()> = Mutex::new(());
+
 /// Исполняет записи каталога `dir` в каталоге прогонов `run_dir_name` и сравнивает итоги с
 /// принятыми, а с `PEPE_ACCEPT` - принимает новые.
 fn check_against_accepted(run_dir_name: &str, dir: &Path) {
@@ -979,6 +985,8 @@ fn check_against_accepted(run_dir_name: &str, dir: &Path) {
     let mut names = play_all(run_dir_name, dir, None, &new_outcomes);
     let accepted_outcomes = dir.join("итоги");
     if std::env::var_os("PEPE_ACCEPT").is_some() {
+        // Другие тесты читают принятое: они ждут, пока каталог заменят.
+        let _guard = store::lock(&ACCEPTED_OUTCOMES);
         let _ = fs::remove_dir_all(&accepted_outcomes);
         copy_dir(&new_outcomes, &accepted_outcomes).expect("итоги приняты");
     } else {

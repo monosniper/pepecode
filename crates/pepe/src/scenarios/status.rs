@@ -733,24 +733,29 @@ fn awaited_signs_are_not_shown() {
     }
 }
 
-/// Первая запись файла не удалась, а вторая прошла, пока пишется другой: старой ошибки в строке
+/// Первая запись файла не удалась, а вторая прошла, пока писался другой: старой ошибки в строке
 /// нет.
 #[test]
 fn error_of_a_write_goes_with_the_next_write_of_the_file() {
     in_both_orders(&[("a.txt", "a\n"), ("b.txt", "b\n")], |h| {
-        let save = |h: &mut Harness, name: &str| {
+        for name in ["a.txt", "b.txt"] {
             h.open(name, false);
             h.key("x");
-            h.key("Ctrl+S");
-        };
-        save(h, "b.txt");
-        let slow_write = h.run_works();
+        }
+        h.exec.send(TextsMsg::Save {
+            paths: vec![h.path("a.txt"), h.path("b.txt")],
+            overwrite: Default::default(),
+        });
+        // Записи идут по одной: первая отказала, пока вторая ждёт.
         h.no_writes(true);
-        save(h, "a.txt");
+        let first_write = h.run_works();
+        h.finish(first_write);
         h.no_writes(false);
-        h.key("Ctrl+S");
-        h.settle();
-        h.finish(slow_write);
+        let failed = if h.dirty("a.txt") { "a.txt" } else { "b.txt" };
+        h.exec.send(TextsMsg::Save {
+            paths: vec![h.path(failed)],
+            overwrite: Default::default(),
+        });
         h.settle();
         assert_eq!((h.dirty("a.txt"), h.dirty("b.txt")), (false, false));
         assert_eq!(h.notice(), None);

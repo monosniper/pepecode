@@ -1294,3 +1294,22 @@ fn panic_of_another_component_does_not_let_the_pressed_button_go() {
         assert!(caret.carets[0].has_selection());
     });
 }
+
+/// Пальцы, оторванные на ходу, продолжают прокрутку и вбок, как вниз.
+#[test]
+fn text_glides_sideways_after_the_fingers_are_lifted() {
+    let long_line = "слово ".repeat(200);
+    in_both_orders(&[("a.txt", &long_line)], |h| {
+        h.open("a.txt", false);
+        let point = cell_point(h, "a.txt", 0, 1);
+        for _ in 0..4 {
+            h.touch(point, Some((-30.0, 0.0)));
+            h.advance_and_wake(Duration::from_millis(10));
+        }
+        assert!(!h.exec.is_animating());
+        h.touch(point, None);
+        assert!(h.exec.is_animating(), "движение продолжается");
+        h.wait(3000);
+        assert!(!h.exec.is_animating());
+    });
+}

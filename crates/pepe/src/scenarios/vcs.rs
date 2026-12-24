@@ -64,7 +64,7 @@ impl Git {
         if is_missing {
             return Err("git: нет такой программы".into());
         }
-        if arguments.first() == Some(&self.failing) {
+        if arguments.contains(&self.failing) {
             return Err("нет ответа".into());
         }
 

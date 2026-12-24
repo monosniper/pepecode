@@ -15,6 +15,7 @@ use crate::{
     config::view::CurrentSettings,
     exec::{
         ComponentCall, ComponentId,
+        panic_injection::{self, InjectedPanic},
         view::{WorkIndicator, WorkIndicators},
         work::RunnableWork,
     },
@@ -275,5 +276,25 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         );
         assert_eq!(h.surveys(), surveys + 1);
         h.set_missing_programs(&[]);
+    });
+}
+
+/// Компонент паникует при рисовании первой из своих областей: остальные в этом кадре не рисуются, и
+/// вторая паника случается только в следующем.
+#[test]
+fn component_panics_in_painting_once_per_frame() {
+    in_both_orders(&[("a.txt", "а\n")], |h| {
+        h.open("a.txt", false);
+        let frames_before = h.exec.frame_count();
+        panic_injection::inject(Some(InjectedPanic {
+            component: ComponentId::Layout,
+            method: ComponentCall::Paint,
+            call_number: 0,
+            checkpoint: 0,
+            times: 2,
+        }));
+        h.exec.repaint();
+        assert_eq!(h.exec.recent_panic_count(), 2);
+        assert_eq!(h.exec.frame_count(), frames_before + 3);
     });
 }

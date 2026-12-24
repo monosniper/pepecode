@@ -729,22 +729,22 @@ fn inlays_come_when_a_project_is_opened_after_the_file() {
     }
 }
 
-/// `Servers` запаниковал с вопросом о подсказках в коде: после сброса они спрошены снова.
+/// `Servers` запаниковал, пока вопрос о подсказках в коде ждал готовности сервера: после сброса они
+/// спрошены снова.
 #[test]
 fn inlays_are_asked_again_after_a_reset_of_the_servers() {
     in_both_orders(FILES, |h| {
+        h.set_initialize_result(None);
         enable_inlays(h);
         h.open("a.rs", false);
-        h.settle();
-        h.set_reply_mark("!");
-        h.key("z");
-        h.wait(1000);
-        h.work();
         h.exec.panic_component(ComponentId::Servers);
+        h.work();
+        h.set_initialize_result(Some(harness::default_capabilities()));
+        h.servers_ready();
         h.settle();
         h.wait(1000);
         h.settle();
-        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "18 байт!".into())]);
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "17 байт".into())]);
     });
 }
 
