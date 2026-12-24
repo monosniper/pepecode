@@ -438,12 +438,10 @@ impl Diffs {
         };
         if comparison.file.path.is_empty() {
             // Файлы двух коммитов ещё не перечислены.
-            let is_listed = comparison.source == ComparedSource::WorkingCopy;
-
-            return match is_listed {
-                true => self.show_note(t(UiText::NothingToCompare).into(), cx),
-                false => {}
-            };
+            if comparison.source == ComparedSource::WorkingCopy {
+                self.show_note(t(UiText::NothingToCompare).into(), cx);
+            }
+            return;
         }
         let (root, file) = (compared.toplevel.clone(), comparison.file.clone());
         let old_name = file.original.clone().unwrap_or_else(|| file.path.clone());

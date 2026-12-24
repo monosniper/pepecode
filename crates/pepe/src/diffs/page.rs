@@ -429,7 +429,7 @@ impl Diffs {
         let is_sideways = views.are_modifiers_held(Gesture::Sideways.mods());
         let (sideways, down) = wheel_by_axis(wheel, is_sideways, (cell, line));
         if let Some(WheelInput::Notch(cells) | WheelInput::Fingers(cells)) = sideways {
-            let max_left = self.max_left(path, &views);
+            let max_left = self.max_left(path, cx.now, &views);
             self.edit_comparison(cx, |comparison| {
                 comparison.left = (comparison.left + cells * cell).clamp(0.0, max_left);
             });
@@ -439,12 +439,12 @@ impl Diffs {
         }
     }
 
-    fn max_left(&self, path: &PathBuf, views: &ViewReader) -> f64 {
+    fn max_left(&self, path: &PathBuf, now: Instant, views: &ViewReader) -> f64 {
         let (Some(comparison), Some(parts)) = (self.comparison.get(path), self.parts(path, views))
         else {
             return 0.0;
         };
-        let view = comparison.view(None, Instant::now(), self.tab_width(views));
+        let view = comparison.view(None, now, self.tab_width(views));
 
         view.map_or(0.0, |view| {
             with_measuring_pen(views.style(), views.fonts(), |pen| {
