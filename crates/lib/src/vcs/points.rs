@@ -161,7 +161,11 @@ pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint,
     let commit = git(&commit)?;
     let time = git(&["show", "-s", "--format=%ct", &commit])?;
     let time: u64 = time.parse().map_err(|_| time)?;
-    git(&["update-ref", &reference(time, &commit), &commit])?;
+    git(&[
+        "update-ref",
+        &reference(now_in_milliseconds(), &commit),
+        &commit,
+    ])?;
     for point in outdated(&known, time) {
         // Старая точка, которую не удалось удалить, удалится в другой раз.
         let _ = git(&["update-ref", "-d", &point.reference]);
@@ -171,12 +175,19 @@ pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint,
     (current.into_iter().find(|point| point.commit == commit)).ok_or(commit)
 }
 
-/// Имя ссылки точки, поставленной в `time` (секунды от начала эпохи): по имени точки стоят по
+/// Время от начала эпохи. Секунд мало: по ним две точки подряд не упорядочить.
+fn now_in_milliseconds() -> u128 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+
+    now.map_or(0, |time| time.as_millis())
+}
+
+/// Имя ссылки точки, поставленной в `time` (миллисекунды от начала эпохи): по имени точки стоят по
 /// порядку.
-pub fn reference(time: u64, commit: &str) -> String {
+pub fn reference(time: u128, commit: &str) -> String {
     let hash = &commit[..commit.len().min(8)];
 
-    format!("{POINT_REFERENCES}{time:012}-{hash}")
+    format!("{POINT_REFERENCES}{time:015}-{hash}")
 }
 
 /// Точки старше `POINT_LIFETIME` к моменту `now`.
@@ -249,16 +260,26 @@ mod tests {
         assert_eq!(make(&directory, &git_dir, "ещё раз").unwrap(), first);
         write("2\n");
         // Точка, поставленная месяц назад, уходит вместе с появлением новой.
-        let old = reference(first.time - 30 * 24 * 60 * 60, &first.commit);
-        let old_commit = git(
-            &directory,
-            &["rev-parse", &format!("{}^{{commit}}", first.reference)],
-        );
-        git(&directory, &["update-ref", &old, &old_commit]);
+        let month_ago = first.time - 30 * 24 * 60 * 60;
+        let tree = format!("{}^{{tree}}", first.commit);
+        let old = Command::new("git")
+            .args(["commit-tree", &tree, "-m", "старая"])
+            .current_dir(&*directory)
+            .env("GIT_AUTHOR_NAME", "Тест")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "Тест")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_DATE", format!("{month_ago} +0000"))
+            .output()
+            .unwrap();
+        let old = String::from_utf8(old.stdout).unwrap();
+        let old_reference = reference(u128::from(month_ago) * 1000, old.trim());
+        git(&directory, &["update-ref", &old_reference, old.trim()]);
+        assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
         let second = make(&directory, &git_dir, "перед откатом").unwrap();
         assert_ne!(second.commit, first.commit);
         let known = points(&git(&directory, &POINTS_COMMAND));
-        assert_eq!(known[0], second);
+        assert_eq!(known, [second, first]);
         assert_eq!(git(&directory, &["stash", "list"]), "");
     }
 
@@ -268,13 +289,16 @@ mod tests {
         let line = |time: u64| {
             format!(
                 "abc\0{}\0{time}\001.02.2026 10:00\0перед откатом",
-                reference(time, "abcdef0123")
+                reference(u128::from(time) * 1000, "abcdef0123")
             )
         };
         let output = [line(20 * day), line(5 * day)].join("\n");
         let found = points(&output);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[0].reference, "refs/pepe/points/000001728000-abcdef01");
+        assert_eq!(
+            found[0].reference,
+            "refs/pepe/points/000001728000000-abcdef01"
+        );
         assert_eq!(found[1].reason, "перед откатом");
         let old: Vec<u64> = outdated(&found, 20 * day).map(|it| it.time).collect();
         assert_eq!(old, [5 * day]);
