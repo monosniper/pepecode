@@ -124,6 +124,8 @@
 значок Branch	00b8b5b1
 текст "main" Onest 400	00b8b5b1
 значок ChevronDown	00b8b5b1
+значок Merge	00b8b5b1
+текст "Открыть MR" Onest 400	00b8b5b1
 прямоугольник	00191714
 значок WinMin	00b8b5b1
 прямоугольник	00191714

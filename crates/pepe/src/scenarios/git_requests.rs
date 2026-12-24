@@ -338,3 +338,23 @@ fn untouched_file_has_no_diff() {
         assert_eq!(shown(h).as_deref(), Some("z.txt"), "F7 ведёт к изменённым");
     });
 }
+
+/// Запрос открывается и из проекта без git: он скачивается в кэш. Без проекта окошка нет.
+#[test]
+fn request_is_asked_for_in_any_project() {
+    let mut h = Harness::new(&[("a.txt", "а\n")], false);
+    press(&mut h, "Ctrl+Shift+M");
+    assert!(h.visible(&POPUP));
+    h.type_in("слово");
+    h.settle();
+    let texts = words(&h, &POPUP);
+    assert!(
+        texts.contains(&t(UiText::PasteRequestLink).into()),
+        "{texts:?}"
+    );
+    press(&mut h, "Esc");
+    h.exec.set_project(std::path::PathBuf::new());
+    h.settle();
+    press(&mut h, "Ctrl+Shift+M");
+    assert!(!h.visible(&POPUP));
+}

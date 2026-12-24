@@ -261,13 +261,11 @@ impl ComputeView<Place> for Requests {
 }
 
 impl Vcs {
-    /// Открывает окошко, а открытое закрывает.
+    /// Открывает окошко, а открытое закрывает. Репозиторий проекту не нужен: запрос скачивается в
+    /// кэш. Без проекта ничего не делает.
     pub(super) fn toggle_requests(&mut self, cx: &mut Cx<Self>) {
-        if self.requests.remove(&(), cx).is_some() {
+        if self.requests.remove(&(), cx).is_some() || !self.has_project() {
             return;
-        }
-        if !self.can_open_requests() {
-            return cx.refuse(UiText::NoRepository);
         }
         self.opened_count += 1;
         let popup = Requests {

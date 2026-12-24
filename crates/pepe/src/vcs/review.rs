@@ -334,11 +334,6 @@ impl Vcs {
             },
         });
     }
-
-    /// Есть ли у проекта сервер, с которого берут запросы.
-    pub(super) fn can_open_requests(&self) -> bool {
-        self.has_project() && (self.local_branches.has_repo() || self.review().is_some())
-    }
 }
 
 /// Каталог запроса на диске: git его ещё не удалил.
