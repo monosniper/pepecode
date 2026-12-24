@@ -190,10 +190,22 @@ fn slack() -> f64 {
 }
 
 /// Проводит замеры групп `groups` и печатает таблицу. Если задана `PEPE_MEASURE=frames,live`,
-/// берутся только названные в ней группы. Код выхода 1 означает, что какой-то порог превышен.
+/// берутся только названные в ней группы. Код выхода 1 означает, что какой-то порог превышен или
+/// названной группы нет. Файлы замеров после них удаляются.
 pub fn run(groups: &[Group]) -> ExitCode {
-    print_header();
     let chosen_names = std::env::var("PEPE_MEASURE").ok();
+    let unknown_names = unknown_groups(chosen_names.as_deref(), groups);
+    if !unknown_names.is_empty() {
+        let names: Vec<&str> = groups.iter().map(|(name, _)| *name).collect();
+        eprintln!(
+            "PEPE_MEASURE: нет группы {}; есть {}",
+            unknown_names.join(", "),
+            names.join(", ")
+        );
+
+        return ExitCode::FAILURE;
+    }
+    print_header();
     let is_chosen = |name: &str| {
         (chosen_names.as_deref())
             .is_none_or(|chosen_names| chosen_names.split(',').any(|chosen| chosen == name))
@@ -204,11 +216,24 @@ pub fn run(groups: &[Group]) -> ExitCode {
         is_within_limits &= print_within_limits(run_measures(), slack);
     }
 
+    // Замерам без файлов удалять нечего.
+    _ = std::fs::remove_dir_all(temp_root());
+
     if is_within_limits {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Имена из `chosen_names`, которых нет среди групп.
+fn unknown_groups<'a>(chosen_names: Option<&'a str>, groups: &[Group]) -> Vec<&'a str> {
+    let is_unknown = |name: &&str| groups.iter().all(|(group, _)| group != name);
+
+    (chosen_names.into_iter())
+        .flat_map(|names| names.split(','))
+        .filter(is_unknown)
+        .collect()
 }
 
 fn print_header() {
@@ -281,10 +306,15 @@ impl Sample {
     }
 }
 
+/// Каталог всех файлов замеров этого процесса.
+fn temp_root() -> PathBuf {
+    std::env::temp_dir().join(format!("pepe-measure-{}", std::process::id()))
+}
+
 /// Создаёт во временном каталоге проект `name` с файлами `files` (имя, текст) и каталог состояния.
 /// Возвращает пути обоих.
 pub fn create_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
-    let temp_root = std::env::temp_dir().join(format!("pepe-measure-{}", std::process::id()));
+    let temp_root = temp_root();
     let (root, state) = (
         temp_root.join(name),
         temp_root.join(format!("{name}-state")),
@@ -323,4 +353,17 @@ pub const NEW_LINE: [&str; 3] = ["Esc", "End", "Enter"];
 /// Замер прокрутки и набора: файл Rust в 21 тыс. строк, ещё не слишком большой для подсветки.
 pub fn long_file() -> Sample {
     Sample::new("scroll", "long.rs", &RUST.repeat(25), BUDGET)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_group_is_an_error() {
+        let groups: [Group; 2] = [("frames", Vec::new), ("live", Vec::new)];
+        assert!(unknown_groups(None, &groups).is_empty());
+        assert!(unknown_groups(Some("live,frames"), &groups).is_empty());
+        assert_eq!(unknown_groups(Some("live,frame,"), &groups), ["frame", ""]);
+    }
 }
