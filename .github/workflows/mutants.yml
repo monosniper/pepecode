@@ -1,10 +1,10 @@
 name: Мутанты ветки
 
-# Мутанты cargo-mutants в изменённых строках. Пропущенный мутант - вопрос к автору, а не красная
-# сборка.
+# Мутанты cargo-mutants в строках, изменённых относительно main, перед слиянием ветки: запуск
+# вручную (`gh workflow run mutants.yml --ref <ветка>`). Дифф идёт частями параллельно. Пропущенный
+# мутант - вопрос к автору, а не красная сборка; общий список - в итоге запуска.
 on:
-  push:
-    branches-ignore: [main]
+  workflow_dispatch:
 
 concurrency:
   group: mutants-${{ github.ref }}
@@ -12,17 +12,24 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  SHARDS: 8
 
 jobs:
-  changed:
+  part:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mutants
       - run: >-
           sudo apt-get update && sudo apt-get install -y --allow-downgrades
           fonts-noto-color-emoji=2.047-0ubuntu0.24.04.1 fonts-noto-cjk=1:20230817+repack1-3 brotli
@@ -31,9 +38,32 @@ jobs:
           tool: cargo-nextest,cargo-mutants
       - name: Пропущенные мутанты
         continue-on-error: true
-        run: |
-          set -o pipefail
-          tools/mutants.sh --in-place | tee mutants.txt
-      - run: |
-          { echo '```'; sed -nE '/^(пропущен|прогон|исходники)/,$p' mutants.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        run: tools/mutants.sh --in-place --shard "${{ matrix.shard }}/$SHARDS"
+      - uses: actions/upload-artifact@v4
         if: always()
+        with:
+          name: part-${{ matrix.shard }}
+          path: target/mutants/mutants.out/*.txt
+          if-no-files-found: ignore
+
+  report:
+    needs: part
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - run: |
+          touch missed.txt
+          cat parts/*/missed.txt 2>/dev/null | sort > missed.txt
+          {
+            echo "пропущено $(wc -l < missed.txt), поймано $(cat parts/*/caught.txt 2>/dev/null | wc -l)"
+            echo '```'
+            cat missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: missed
+          path: missed.txt
