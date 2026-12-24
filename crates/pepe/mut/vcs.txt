@@ -2,13 +2,12 @@
 
 # vcs.18.01 авторы прежней ревизии: ответ о тексте до правок не сдвинут
 @ vcs/lines.rs
--        let mut unused_changes = Arc::default();
--        git::shift(&mut unused_changes, &mut lines.blame, &edits, line_count);
+-        git::shift(&mut lines.blame, &edits, line_count);
 +        let _ = (&edits, line_count);
 
 # vcs.18.02 авторы не едут за правками текста
 @ vcs/lines.rs
--            Some(edits) => git::shift(&mut lines.changes, &mut lines.blame, &edits, line_count),
+-            Some(edits) => git::shift(&mut lines.blame, &edits, line_count),
 +            Some(_) => {},
 
 # vcs.18.03 подпись строки - у любого текста, а не у показанного активной панели
@@ -56,18 +55,18 @@
 
 # vcs.18.10 F7 идёт назад
 @ registry.rs
--        KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
-+        KeyAction::CodeNextChange => VcsMsg::Jump(-1).into(),
+-        KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),
++        KeyAction::CodeNextChange => ChangesMsg::Jump(-1).into(),
 
 # vcs.18.11 курсор встаёт на первое изменённое место и не у только что открытого
-@ vcs/lines.rs
--        let first_change = changes.first().copied().filter(|_| is_caret_at_start);
-+        let first_change = changes.first().copied().filter(|_| is_caret_at_start || true);
+@ changes/lines.rs
+-        let Some(change) = first.filter(|_| is_review && is_shown && is_untouched) else {
++        let Some(change) = first.filter(|_| is_review && is_shown) else {
 
 # vcs.18.12 F7 без изменённых мест молчит
-@ vcs/lines.rs
--            None => cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into())),
-+            None => {},
+@ changes/lines.rs
+-            return cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into()));
++            return;
 
 # vcs.18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
 @ vcs/project.rs

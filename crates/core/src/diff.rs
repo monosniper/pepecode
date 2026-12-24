@@ -4,7 +4,7 @@ use std::{borrow::Cow, ops::Range};
 
 use imara_diff::{Algorithm, Diff, InternedInput};
 
-use crate::{Buffer, Snapshot, is_word};
+use crate::{Buffer, Snapshot, TextChange, TextPosition, is_word};
 
 /// Одно изменение: строки `old` прежнего текста заменены строками `new` нового. Одна из сторон
 /// бывает пустой.
@@ -27,6 +27,15 @@ impl LineChange {
             (true, _) => ChangeKind::Added,
             (_, true) => ChangeKind::Deleted,
             _ => ChangeKind::Modified,
+        }
+    }
+
+    /// Строка нового текста, у которой изменение отмечено: первая изменённая, а у удалённого -
+    /// строка перед ним.
+    pub fn line(&self) -> usize {
+        match self.new.is_empty() {
+            true => self.new.start.saturating_sub(1),
+            false => self.new.start,
         }
     }
 }
@@ -105,6 +114,76 @@ pub fn line_totals(changes: &[LineChange]) -> (usize, usize) {
     let deleted = changes.iter().map(|change| change.old.len()).sum();
 
     (added, deleted)
+}
+
+/// Сдвигает изменения вслед за правками `edits` нового текста. Правка внутри изменения или у его
+/// края расширяет его; нового изменения из правки не получается: его найдёт следующее сравнение.
+pub fn shift_changes(changes: &[LineChange], edits: &[TextChange]) -> Vec<LineChange> {
+    let mut shifted = changes.to_vec();
+    for edit in edits {
+        let (first, last) = (edit.start.line, edit.old_end.line);
+        let moved = |line: usize| line - last + edit.new_end.line;
+        let mut merged: Vec<LineChange> = Vec::with_capacity(shifted.len());
+        for mut change in shifted {
+            if change.new.start > last {
+                change.new = moved(change.new.start)..moved(change.new.end);
+            } else if change.new.end > first {
+                let end = moved(change.new.end.max(last + 1));
+                change.new = change.new.start.min(first)..end;
+            }
+            match merged.last_mut() {
+                Some(previous) if previous.new.end > change.new.start => {
+                    previous.new.end = previous.new.end.max(change.new.end);
+                    previous.old.end = change.old.end;
+                }
+                _ => merged.push(change),
+            }
+        }
+        shifted = merged;
+    }
+
+    shifted
+}
+
+/// Правка, которая возвращает строкам изменения `change` текста `new` прежний вид из `old`: место
+/// от и до и новый текст.
+pub fn reverted(
+    change: &LineChange,
+    old: &impl Lines,
+    new: &impl Lines,
+) -> (TextPosition, TextPosition, String) {
+    let old_lines: Vec<_> = change.old.clone().map(|line| old.get(line)).collect();
+    let text = old_lines.join("\n");
+    let line_start = |line| TextPosition { line, column: 0 };
+    let line_end = |line| TextPosition {
+        line,
+        column: new.get(line).chars().count(),
+    };
+    let (start, end) = (change.new.start, change.new.end);
+    let is_at_end = end >= new.count();
+    match change.kind() {
+        ChangeKind::Modified => (line_start(start), line_end(end - 1), text),
+        ChangeKind::Deleted if is_at_end => {
+            let at = line_end(new.count() - 1);
+
+            (at, at, format!("\n{text}"))
+        }
+        ChangeKind::Deleted => (line_start(start), line_start(start), format!("{text}\n")),
+        ChangeKind::Added if !is_at_end => (line_start(start), line_start(end), text),
+        ChangeKind::Added if start > 0 => (line_end(start - 1), line_end(end - 1), text),
+        ChangeKind::Added => (line_start(0), line_end(end - 1), text),
+    }
+}
+
+/// Номер изменения, которое стоит следующим (`step > 0`) или предыдущим от строки `line`, по кругу.
+pub fn next_change(changes: &[LineChange], line: usize, step: isize) -> Option<usize> {
+    let last = changes.len().checked_sub(1)?;
+    let found = match step > 0 {
+        true => changes.iter().position(|change| change.line() > line),
+        false => changes.iter().rposition(|change| change.line() < line),
+    };
+
+    Some(found.unwrap_or(if step > 0 { 0 } else { last }))
 }
 
 /// Изменённые части двух строк: символы прежней и символы новой.
@@ -328,6 +407,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::Command;
 
     fn text(text: &str) -> Snapshot {
         Buffer::decoded(Path::new("a"), text.as_bytes(), None).snapshot()
@@ -400,6 +480,81 @@ mod tests {
             changed_words("при вет", "при  вет"),
             (vec![" ".into()], vec!["  ".into()])
         );
+    }
+
+    fn edit(start: usize, old_end: usize, new_end: usize) -> TextChange {
+        let point = |line| crate::EditPoint {
+            line,
+            byte: 0,
+            utf16: 0,
+            chars: 0,
+        };
+
+        TextChange {
+            from: 0,
+            start: point(start),
+            old_end: point(old_end),
+            new_end: point(new_end),
+            bytes: crate::ByteChange {
+                start: 0,
+                old_end: 0,
+                new_end: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn changes_move_with_the_edits_of_the_text() {
+        let changes = [change(1..2, 1..2), change(5..7, 5..5), change(9..9, 7..9)];
+        assert_eq!(
+            shift_changes(&changes, &[edit(3, 3, 5)]),
+            [change(1..2, 1..2), change(5..7, 7..7), change(9..9, 9..11)]
+        );
+        // Набор в самом изменении: оно остаётся на месте или растёт.
+        assert_eq!(shift_changes(&changes, &[edit(1, 1, 1)]), changes);
+        assert_eq!(
+            shift_changes(&changes, &[edit(8, 8, 9)])[2],
+            change(9..9, 7..10)
+        );
+        // Удалено всё от первого изменения до середины последнего.
+        assert_eq!(
+            shift_changes(&changes, &[edit(1, 8, 1)]),
+            [change(1..9, 1..2)]
+        );
+    }
+
+    #[test]
+    fn reverted_change_gives_the_old_text_back() {
+        for (old, new) in [
+            ("а\nб\nв", "а\nБ\nв"),
+            ("а\nб\nв", "а\nв"),
+            ("а\nб\nв", "а\nб"),
+            ("а\nб", "0\nа\nб"),
+            ("а\nб", "а\nб\nв\nг"),
+            ("а\nб\n", "а\n1\n2\nб\n"),
+            ("", "а\nб"),
+            ("а\nб", ""),
+        ] {
+            let (old_text, new_text) = (text(old), text(new));
+            let changes = line_changes(&old_text, &new_text);
+            assert_eq!(changes.len(), 1, "{old:?} {new:?}");
+            let edit = reverted(&changes[0], &old_text, &new_text);
+            let mut editor =
+                crate::Editor::new(Buffer::decoded(Path::new("a"), new.as_bytes(), None));
+            editor.apply(Command::Replace(vec![edit]));
+            assert_eq!(editor.buffer().snapshot().text(), old, "{new:?}");
+        }
+    }
+
+    #[test]
+    fn next_change_goes_in_a_circle() {
+        let changes = [change(2..3, 2..5), change(9..10, 11..11)];
+        assert_eq!(next_change(&changes, 0, 1), Some(0));
+        assert_eq!(next_change(&changes, 3, 1), Some(1));
+        assert_eq!(next_change(&changes, 10, 1), Some(0));
+        assert_eq!(next_change(&changes, 10, -1), Some(0));
+        assert_eq!(next_change(&changes, 2, -1), Some(1));
+        assert_eq!(next_change(&[], 2, 1), None);
     }
 
     /// Куски слияния: вид и строки каждой версии.

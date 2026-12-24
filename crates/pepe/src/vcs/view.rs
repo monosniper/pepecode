@@ -95,6 +95,24 @@ impl ViewType for ReviewStep {
     type Value = usize;
 }
 
+/// С чем сравнивают открытые файлы: последний коммит, а в окне просмотра - ревизия, от которой
+/// считают изменения. Вида нет, если сравнивать не с чем.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparedCommitView {
+    /// Корень рабочей копии.
+    pub toplevel: PathBuf,
+    pub commit: String,
+    pub is_review: bool,
+}
+
+pub struct ComparedCommit;
+
+impl ViewType for ComparedCommit {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ();
+    type Value = ComparedCommitView;
+}
+
 /// Репозиторий проекта, каким его видит git; вида нет, если репозитория нет или это окно просмотра.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RepositoryView {

@@ -261,6 +261,15 @@ fn open_changes(h: &mut Harness) {
     h.settle();
 }
 
+/// Открывает окошко изменения.
+fn open_change_card(h: &mut Harness) {
+    open_changes(h);
+    h.key("Ctrl+K");
+    h.open("a.rs", false);
+    h.key("F7");
+    h.settle();
+}
+
 fn focus_window(h: &mut Harness) {
     h.return_to_window();
     h.settle();
@@ -545,10 +554,10 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Vcs, ComponentCall::Input | ComponentCall::HitTest) => {
             return Err("колонка авторов ввода не берёт");
         }
-        (
-            ComponentId::Changes,
-            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
-        ) => (open_repository, open_changes),
+        (ComponentId::Changes, ComponentCall::Handle | ComponentCall::ComputeView) => {
+            (open_repository, open_changes)
+        }
+        (ComponentId::Changes, ComponentCall::Paint) => (open_repository, open_change_card),
         (ComponentId::Changes, ComponentCall::Changed) => (init_repository, focus_window),
         (ComponentId::Changes, ComponentCall::Input) => (
             |h| {

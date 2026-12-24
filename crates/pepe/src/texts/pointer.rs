@@ -26,6 +26,7 @@ use super::{
     view::{Row, Text, decorations, search_preview_text},
 };
 use crate::{
+    changes::msg::ChangesMsg,
     config::msg::ConfigMsg,
     diag::msg::DiagMsg,
     exec::{
@@ -113,6 +114,11 @@ impl RowLayout<'_> {
             HitSpot::ImplementationIcon(line),
             (icons_left, icons_left + MARK * ui),
         ));
+        let change_mark = (decorations.line_change(line, row.last)).map(|(index, _)| {
+            let left = icons_left + MARK * ui;
+
+            (HitSpot::LineChange(index), (left, left + GIT * ui))
+        });
         let folded_label = folded_lines_label(self.editor, line).filter(|_| row.last);
         let folded_badge = folded_label.map(|folded_label| {
             (
@@ -128,6 +134,7 @@ impl RowLayout<'_> {
             fold_icon,
             docblock_icon,
             implementation_icon,
+            change_mark,
             rendered_block,
             folded_badge,
         ]
@@ -420,6 +427,7 @@ impl Texts {
                 spot,
                 text_area(path.clone()),
             ),
+            HitSpot::LineChange(change) => cx.send(ChangesMsg::ShowChange(path.clone(), change)),
             HitSpot::ProblemMark(line) => cx.send(DiagMsg::Mark {
                 path: path.clone(),
                 line,

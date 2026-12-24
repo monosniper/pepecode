@@ -18,7 +18,7 @@ pub mod view;
 mod writes;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -56,8 +56,8 @@ use steps::{CurrentStep, STEPS_AREA};
 use toasts::{TOASTS_AREA, Toasts};
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
-    BranchLabelView, DIVIDER_GRAB_WIDTH, Repository, RepositoryView, ReviewStep, STATUS_DELAY,
-    blame_column_width,
+    BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, Repository,
+    RepositoryView, ReviewStep, STATUS_DELAY, blame_column_width,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
@@ -71,9 +71,8 @@ const LOCAL_BRANCHES: RequestSlot = RequestSlot::new("heads");
 const REVIEWED: RequestSlot = RequestSlot::new("reviewed");
 const REQUIREMENT_REQUEST: RequestSlot = RequestSlot::new("need");
 const BLAME: &str = "blame";
-const DIFF: &str = "diff";
 
-/// Сведения git о тексте: авторы строк и изменённые строки, сдвинутые до ревизии `revision`.
+/// Авторы строк текста, сдвинутые до ревизии `revision`.
 struct LineInfo {
     revision: u64,
     /// Ревизия, с которой текст загружен с диска: у перечитанного она другая, и git спрашивают
@@ -81,7 +80,6 @@ struct LineInfo {
     loaded_revision: u64,
     /// `None` - git ещё не спрошен; пустой список - авторов у строк нет.
     blame: Option<Arc<Blames>>,
-    changes: Arc<Vec<usize>>,
 }
 
 /// Что показывает окно просмотра: ревизия, с которой сравнивают, и название.
@@ -109,8 +107,6 @@ pub struct Vcs {
     focused: bool,
     /// Слежка за каталогами git проекта.
     git_watches: BTreeMap<PathBuf, Subscription>,
-    /// Тексты, об изменённых строках которых git уже спрошен.
-    diff_requested: BTreeSet<PathBuf>,
     blame_columns: TrackedMap<BlameColumnState>,
     branches: TrackedMap<Branches>,
     /// Ветки origin для окошка веток.
@@ -143,6 +139,7 @@ pub struct Vcs {
     output: TrackedMap<Output>,
     /// Последний ответ git о состояниях файлов вместе с веткой и начатым действием.
     repository: TrackedMap<RepositoryView>,
+    compared_commit: TrackedMap<ComparedCommitView>,
     /// В каталоге `.git` что-то сменилось, а о ветках ещё не спрошено.
     has_git_dir_changed: bool,
 }
@@ -186,6 +183,7 @@ views_from_state! { Vcs {
         Place(PlaceId { area: OUTPUT_AREA, parent: OUTPUT_AREA }),
     }
     repository: RepositoryView[id: ()] => { Repository(id) }
+    compared_commit: ComparedCommitView[id: ()] => { ComparedCommit(id) }
     changes_tab: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
     heading: BranchLabelView[id: ()] => { BranchLabel(id) }
     file_decorations: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
@@ -200,6 +198,12 @@ impl ComputeView<BranchLabel> for BranchLabelView {
 
 impl ComputeView<Repository> for RepositoryView {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> RepositoryView {
+        self.clone()
+    }
+}
+
+impl ComputeView<ComparedCommit> for ComparedCommitView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ComparedCommitView {
         self.clone()
     }
 }
@@ -360,6 +364,7 @@ impl Component for Vcs {
             VcsMsg::ReviewWindow { base, label } => {
                 self.review = Some(Review { base, label });
                 self.publish_heading(cx);
+                self.publish_compared_commit(cx);
                 self.review_files(cx);
             }
             VcsMsg::ChangedFilesListed(answer) => self.changed_files_received(answer, cx),
@@ -378,12 +383,6 @@ impl Component for Vcs {
                 answer,
             } => self.blame_received(path, revision, answer, cx),
             VcsMsg::GitDirChanged(watch_event) => self.git_dir_changed(watch_event, cx),
-            VcsMsg::Diffed {
-                path,
-                revision,
-                answer,
-            } => self.diff_requested(path, revision, answer, cx),
-            VcsMsg::Jump(step) => self.jump(step, cx),
             VcsMsg::RequirementAnswered(reply) => self.requirement_answered(reply, cx),
             VcsMsg::OpenReview if self.review.is_none() => self.toggle_link(cx),
             VcsMsg::OpenReview => {
@@ -611,6 +610,7 @@ impl Component for Vcs {
             write_count: self.write_count,
             toasts: std::mem::take(&mut self.toasts),
             repository: std::mem::take(&mut self.repository),
+            compared_commit: std::mem::take(&mut self.compared_commit),
             ..Vcs::default()
         };
         self.schedule_statuses(cx);

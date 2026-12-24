@@ -649,6 +649,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             count_noun(CountNoun::Commits, count)
         ),
         Phrase::FetchedAgo(value) => write!(f, "updated {value} ago"),
+        Phrase::ChangeNumber { number, count } => write!(f, "{number} of {count}"),
     }
 }
 

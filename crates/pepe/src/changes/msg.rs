@@ -1,7 +1,10 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
+
+use pepe_core::{Snapshot, diff::LineChange};
 
 use crate::{
     exec::{Reply, work::Answer},
+    highlighting::msg::FileLineColors,
     popup::msg::PopupAnswer,
     system::ClipboardRead,
     vcs::msg::WriteResult,
@@ -36,8 +39,36 @@ pub enum ChangesMsg {
     MergeMessage(Answer<Option<String>>),
     RevertAnswered(String, Reply<PopupAnswer>),
     Reverted(Reply<WriteResult>),
+    /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменению показанного текста.
+    Jump(isize),
+    /// Нажали отметку изменения с этим номером в тексте.
+    ShowChange(PathBuf, usize),
+    /// Пришёл прежний текст файла, который git знает как `source`.
+    OldText {
+        path: PathBuf,
+        source: String,
+        answer: Answer<Result<OldText, String>>,
+    },
+    /// Текст `revision` сравнен с прежним.
+    Compared {
+        path: PathBuf,
+        revision: u64,
+        answer: Answer<Vec<LineChange>>,
+    },
+    /// Пришли цвета прежнего текста для окошка изменения.
+    OldColors(Reply<FileLineColors>),
     /// Прочитанное из буфера обмена - сообщению.
     Pasted(ClipboardRead),
+}
+
+/// Файл, каким он записан в коммите.
+#[derive(Clone, Debug)]
+pub enum OldText {
+    Known(Snapshot),
+    /// Файла тогда не было.
+    Missing,
+    /// Файл двоичный или слишком большой.
+    Unreadable,
 }
 
 /// Сколько строк добавлено и удалено в файлах: в индексе, в рабочей копии и в новых. Пути - от

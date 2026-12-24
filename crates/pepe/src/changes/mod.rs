@@ -1,8 +1,10 @@
 //! Рабочая копия и индекс: вкладка "Изменения" в панели файлов, сообщение и коммит. Команды git
 //! исполняет очередь записи `Vcs`, а состояние репозитория он публикует видом `Repository`.
 
+mod card;
 mod commit;
 mod index;
+mod lines;
 pub mod msg;
 mod rows;
 mod tab;
@@ -20,14 +22,17 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
         ViewId, ViewReader, ViewTypeId,
         input::{HitInfo, Input},
-        view::{Area, AreaId, AreaKey, Point, Rect},
+        view::{Area, AreaId, AreaKey, Place, PlaceId, Point, Rect},
         views_from_state,
         work::Answer,
     },
     files::view::{PanelList, PanelTab, PanelTabView},
+    texts::view::Decorations,
     vcs::view::{Repository, RepositoryView},
     widget::{list::List, text_box::TextBox},
 };
+use card::{CARD, ShownChange};
+use lines::TextChanges;
 use msg::{ChangeTotals, ChangesMsg, CommitRequest};
 use rows::{Group, Row, files, rows};
 use tab::{Part, Tab};
@@ -67,6 +72,10 @@ pub struct Changes {
     is_committing: bool,
     /// Сколько просьб к индексу уже было: по этому числу у каждой своё место.
     index_request_count: usize,
+    /// Изменения открытых текстов.
+    texts: TrackedMap<TextChanges>,
+    /// Окошко изменения.
+    card: TrackedMap<ShownChange>,
 }
 
 views_from_state! { Changes {
@@ -75,6 +84,11 @@ views_from_state! { Changes {
         Area(AreaKey { component: ComponentId::Changes, area: AreaId::PanelList }),
     }
     segment: Segment[id: ()] => { PanelTab(ComponentId::Changes) }
+    texts: TextChanges[path: PathBuf] => { Decorations((ComponentId::Changes, path)) }
+    card: ShownChange[id: ()] => {
+        Area(CARD),
+        Place(PlaceId { area: CARD, parent: CARD }),
+    }
 } }
 
 /// Сегмент шапки: сколько файлов изменено.
@@ -116,9 +130,11 @@ impl Changes {
                 tab: std::mem::take(&mut self.tab),
                 segment: std::mem::take(&mut self.segment),
                 index_request_count: self.index_request_count,
+                texts: std::mem::take(&mut self.texts),
+                card: std::mem::take(&mut self.card),
                 ..Changes::default()
             };
-            return;
+            return self.sync_texts(cx);
         };
         let is_other = old
             .as_ref()
@@ -133,6 +149,7 @@ impl Changes {
         self.update_rows(cx);
         self.ask_totals(cx);
         self.ask_merge_message(cx);
+        self.sync_texts(cx);
     }
 
     fn update_rows(&mut self, cx: &mut Cx<Self>) {
@@ -191,7 +208,12 @@ impl Changes {
 
 impl Component for Changes {
     const ID: ComponentId = ComponentId::Changes;
-    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Repository];
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Repository,
+        ViewTypeId::ComparedCommit,
+        ViewTypeId::Text,
+        ViewTypeId::ShownFiles,
+    ];
     type Msg = ChangesMsg;
     type Event = crate::exec::Never;
 
@@ -216,19 +238,41 @@ impl Component for Changes {
             ChangesMsg::MergeMessage(answer) => self.merge_message_received(answer, cx),
             ChangesMsg::RevertAnswered(path, reply) => self.revert_answered(path, reply, cx),
             ChangesMsg::Reverted(reply) => self.reverted(reply, cx),
+            ChangesMsg::Jump(step) => self.jump(step, cx),
+            ChangesMsg::ShowChange(path, change) => self.show_card(path, change, cx),
+            ChangesMsg::OldText {
+                path,
+                source,
+                answer,
+            } => self.old_text_received(path, source, answer, cx),
+            ChangesMsg::Compared {
+                path,
+                revision,
+                answer,
+            } => self.compared(path, revision, answer, cx),
+            ChangesMsg::OldColors(reply) => self.old_colors_received(reply, cx),
             ChangesMsg::Pasted(pasted) => self.pasted(pasted, cx),
         }
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
-        if let ViewId::Repository(()) = view_id {
-            self.repository_changed(cx);
+        match view_id {
+            ViewId::Repository(()) => self.repository_changed(cx),
+            ViewId::ComparedCommit(()) => self.sync_texts(cx),
+            ViewId::Text(path) => self.text_changed(path, cx),
+            ViewId::ShownFiles(()) => {
+                self.sync_texts(cx);
+                self.sync_card_with_panes(cx);
+            }
+            _ => {}
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        if *area == AreaId::PanelList {
-            self.tab_input(input, cx);
+        match area {
+            AreaId::PanelList => self.tab_input(input, cx),
+            AreaId::ChangeCard => self.card_input(input, cx),
+            _ => {}
         }
     }
 
@@ -239,7 +283,11 @@ impl Component for Changes {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        (*area == AreaId::PanelList).then(|| self.tab_hit_test(at, now, views))
+        match area {
+            AreaId::PanelList => Some(self.tab_hit_test(at, now, views)),
+            AreaId::ChangeCard => Some(self.card_hit_test(at, views)),
+            _ => None,
+        }
     }
 
     fn paint(
@@ -251,13 +299,16 @@ impl Component for Changes {
         views: &ViewReader,
         out: &mut DrawList,
     ) {
-        if *area == AreaId::PanelList {
-            self.tab_paint(rect, now, (style, views), out);
+        match area {
+            AreaId::PanelList => self.tab_paint(rect, now, (style, views), out),
+            AreaId::ChangeCard => self.card_paint(rect, now, (style, views), out),
+            _ => {}
         }
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        let at = self.tab.get(&())?.list.animation_end(now)?;
+        let list_end = (self.tab.get(&())).and_then(|tab| tab.list.animation_end(now));
+        let at = list_end.or(self.card_animation_end(now))?;
 
         Some(Deadline {
             at,
@@ -276,6 +327,7 @@ impl Component for Changes {
             message: self.message.take(),
             prefix: std::mem::take(&mut self.prefix),
             index_request_count: self.index_request_count,
+            texts: std::mem::take(&mut self.texts),
             ..Changes::default()
         };
         self.repository_changed(cx);

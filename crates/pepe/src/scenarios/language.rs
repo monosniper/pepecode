@@ -1340,12 +1340,6 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
         h.open("a.txt", false);
         h.key("Ctrl+Alt+A");
         h.settle();
-        let changed_lines = |h: &Harness| {
-            let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-            decorations
-                .map(|it| it.changed_lines.to_vec())
-                .unwrap_or_default()
-        };
         let authors_area = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
@@ -1361,12 +1355,16 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
 
             lines
         };
-        assert_eq!(changed_lines(&h), [3]);
+        assert_eq!(h.changed_lines("a.txt"), [3]);
         assert_eq!(signed_lines(&h), [0, 1, 2, 3, 4]);
         h.key("Ctrl+Home");
         h.key("Enter");
         h.work();
-        assert_eq!(changed_lines(&h), [4], "отметка уехала");
+        assert_eq!(
+            h.changed_lines("a.txt"),
+            [0, 4],
+            "отметка уехала, новая строка отмечена"
+        );
         assert_eq!(
             signed_lines(&h),
             [1, 2, 3, 4, 5],

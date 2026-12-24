@@ -187,6 +187,7 @@ macro_rules! view_types {
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
             ReviewStep: review_step = crate::vcs::view::ReviewStep;
             Repository: repository = crate::vcs::view::Repository;
+            ComparedCommit: compared_commit = crate::vcs::view::ComparedCommit;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;
             PreviewSelection: preview_selection = crate::preview::view::PreviewSelection;
@@ -251,6 +252,8 @@ pub enum AreaId {
     NameField,
     /// Просмотр вкладки не с текстом.
     Viewer(PathBuf),
+    /// Окошко изменения у полосы git.
+    ChangeCard,
     /// Колонка авторов строк слева от текста.
     Blame(PathBuf),
     Preview(PathBuf),
@@ -431,8 +434,8 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
         KeyAction::GitReview => VcsMsg::OpenReview.into(),
         KeyAction::GitBranches => VcsMsg::OpenBranches(cause).into(),
-        KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
-        KeyAction::CodePrevChange => VcsMsg::Jump(-1).into(),
+        KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),
+        KeyAction::CodePrevChange => ChangesMsg::Jump(-1).into(),
         KeyAction::ViewPreview => PreviewMsg::Toggle.into(),
         KeyAction::SettingsOpen | KeyAction::SettingsConnections => {
             let connections = key_action == KeyAction::SettingsConnections;

@@ -7,6 +7,7 @@ pub(crate) mod branch_form;
 pub(crate) mod branches;
 pub(crate) mod breadcrumbs;
 pub(crate) mod button;
+pub(crate) mod change_card;
 pub(crate) mod changes;
 pub(crate) mod empty;
 pub(crate) mod field;
@@ -37,6 +38,7 @@ pub use branches::{
 };
 pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
+pub use change_card::{ChangeCard, ChangeCardLayout, ChangeCardSpot, OldLine};
 pub use changes::{
     ChangeRow, ChangedFileRow, ChangesLayout, ChangesSpot, CommitView, change_row_edges,
     status_letter,

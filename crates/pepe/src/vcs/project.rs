@@ -25,7 +25,7 @@ use super::{
     branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
     output_or_none,
-    view::{BranchLabelView, RepositoryView},
+    view::{BranchLabelView, ComparedCommitView, RepositoryView},
 };
 use crate::{
     disk::msg::DiskMsg,
@@ -126,6 +126,7 @@ impl Vcs {
         cx.cancel(REMOTE_BRANCHES);
         (self.is_fetching_branches, self.has_remote_branches) = (false, false);
         self.ask_local_branches(cx);
+        self.publish_compared_commit(cx);
         self.review_files(cx);
     }
 
@@ -198,7 +199,32 @@ impl Vcs {
             self.file_decorations.remove(&ComponentId::Vcs, cx);
         }
         self.repository.remove(&(), cx);
+        self.compared_commit.remove(&(), cx);
         self.publish_heading(cx);
+    }
+
+    pub(super) fn publish_compared_commit(&mut self, cx: &mut Cx<Self>) {
+        let (toplevel, commit) = match &self.review {
+            Some(review) => (&self.root, Some(&review.base)),
+            None => (
+                &self.local_branches.toplevel,
+                (self.local_branches.head.as_ref()).filter(|_| self.local_branches.has_repo()),
+            ),
+        };
+        let compared = commit
+            .filter(|_| self.has_project())
+            .map(|commit| ComparedCommitView {
+                toplevel: toplevel.clone(),
+                commit: commit.clone(),
+                is_review: self.review.is_some(),
+            });
+        match compared {
+            Some(compared) if self.compared_commit.get(&()) != Some(&compared) => {
+                _ = self.compared_commit.insert((), compared, cx);
+            }
+            Some(_) => {}
+            None => _ = self.compared_commit.remove(&(), cx),
+        }
     }
 
     /// Метки ветки: сколько коммитов не отправлено и не забрано, начато ли слияние.
@@ -260,6 +286,11 @@ impl Vcs {
                 &["symbolic-ref", "--short", "-q", "HEAD"],
                 LOCAL_TIMEOUT,
             );
+            let head = system.git(
+                &root,
+                &["rev-parse", "-q", "--verify", "HEAD"],
+                LOCAL_TIMEOUT,
+            );
             let branches = system.git(&root, &LOCAL_BRANCHES_COMMAND, LOCAL_TIMEOUT);
             let git_dirs = git_dirs(system, &root);
             let exists = |path: &Path| system.stamp(path).is_ok_and(|stamp| stamp.is_some());
@@ -273,6 +304,7 @@ impl Vcs {
                 locals: local_branches(&branches.unwrap_or_default()),
                 operation: (git_dirs.first()).and_then(|git_dir| operation(git_dir, exists)),
                 toplevel: toplevel.map_or_else(|_| root.clone(), |it| it.trim_end().into()),
+                head: head.ok().map(|head| head.trim().to_owned()),
                 main_branch: main_branch(system, &root),
                 git_dirs,
             }
@@ -297,6 +329,7 @@ impl Vcs {
         }
         self.publish_heading(cx);
         self.publish_repository(None, cx);
+        self.publish_compared_commit(cx);
         self.update_rows(true, cx);
         if self.local_branches.has_repo() {
             self.require_git(cx);

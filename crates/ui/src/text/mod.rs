@@ -579,6 +579,9 @@ pub enum UiText {
     MergeAccept,
     RunAction,
     BranchMoved,
+    RevertChange,
+    NextChange,
+    PreviousChange,
 }
 
 /// Текст `key` на языке интерфейса.

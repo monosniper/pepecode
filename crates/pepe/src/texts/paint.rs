@@ -6,6 +6,7 @@ use std::{path::Path, sync::Arc};
 use pepe_core::{
     Editor, Inlay, TextPosition,
     cells::{graphemes, has_invisible},
+    diff::ChangeKind,
 };
 use pepe_lib::{
     infra::util::{name, size},
@@ -13,10 +14,11 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        DrawList, Face, Icon, Item, LineColors, PixelRect, Size, TextDecorations, UiStyle,
+        DrawList, Face, Icon, Item, LineColors, PixelRect, Size, TextDecorations, UiStyle, blend,
         code::{
-            CARET_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD, GIT, INLAY_MARGIN,
-            INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span, inlays_between,
+            CARET_WIDTH, CHANGE_MARK_ALPHA, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD, GIT,
+            INLAY_MARGIN, INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span,
+            inlays_between,
         },
         docblock,
         parts::{Notice, Painter},
@@ -36,6 +38,9 @@ use crate::{
         scrollbar::{self, ScrollbarAxis, ScrollbarMark},
     },
 };
+
+/// Отступ отметки изменения от края колонки.
+const CHANGE_MARK_LEFT: f32 = 2.0;
 
 /// Рисует вместо файла `path`, который открыт не как текст, надпись "двоичный файл" с форматом и
 /// размером.
@@ -122,6 +127,9 @@ impl TextPainter<'_> {
                     self.paint_row(row, &selections, width, out);
                 }
                 self.paint_gutter(row, out);
+            }
+            for row in rows {
+                self.paint_change_mark(row, out);
             }
             for row in rows.iter().filter(|row| row.row_in_line == 0) {
                 self.paint_docblock(row, rect, out);
@@ -308,7 +316,7 @@ impl TextPainter<'_> {
         self.layout.is_line_end(row)
     }
 
-    /// Рисует фоны под текстом: строки курсора, изменённой строки, подписи свёрнутых строк,
+    /// Рисует фоны под текстом: строки курсора, подписи свёрнутых строк,
     /// найденного и слова-ссылки.
     fn paint_backgrounds(
         &self,
@@ -322,14 +330,6 @@ impl TextPainter<'_> {
         let (top, height) = (row.top, grid.line);
         if row.line == self.editor().caret_position().line {
             out.fill((0.0, width), top, height, theme.current);
-        }
-        if self
-            .decorations
-            .changed_lines
-            .binary_search(&row.line)
-            .is_ok()
-        {
-            out.fill((grid.gutter, width), top, height, theme.changed);
         }
         if let Some(folded_label) = folded_label {
             let edges = self.layout.folded_label_edges(row, folded_label);
@@ -564,6 +564,50 @@ impl TextPainter<'_> {
             FOLD,
             theme.dim,
         );
+    }
+
+    /// Рисует отметку изменения у ряда: полосу, а под последним рядом перед удалённым - уголок. Под
+    /// указателем отметка ярче и шире.
+    fn paint_change_mark(&self, row: &Row, out: &mut DrawList) {
+        let Some((index, change)) = self.decorations.line_change(row.line, row.last) else {
+            return;
+        };
+        let (theme, scale) = (&self.layout.style.theme, self.layout.style.scale);
+        let line_height = self.layout.grid.line;
+        let color = match change.kind() {
+            ChangeKind::Added => theme.added,
+            ChangeKind::Modified => theme.modified,
+            ChangeKind::Deleted => theme.deleted,
+        };
+        let is_hovered = self.hovered == Some(HitSpot::LineChange(index));
+        let color = match is_hovered {
+            true => color,
+            false => blend(theme.background, color, CHANGE_MARK_ALPHA),
+        };
+        let left = self.icons_left() + (MARK + CHANGE_MARK_LEFT) * scale.ui;
+        if change.kind() == ChangeKind::Deleted {
+            let (width, height) = (6.0 * scale.ui, scale.size(8.0));
+            // Удалено начало файла: строки до отметки нет, и она стоит у верхнего края.
+            let edge = match change.new.start {
+                0 => row.top - ((row.row_in_line * line_height) as i32),
+                _ => row.top + line_height as i32,
+            };
+            let half = height as f32 / 2.0;
+            for step in 0..height {
+                let distance = (step as f32 + 0.5 - half).abs() / half;
+                let right = left + width * (1.0 - distance);
+                let top = edge + step as i32 - height as i32 / 2;
+                out.fill((left, right), top, 1, color);
+            }
+            return;
+        }
+        let width = if is_hovered { 5.0 } else { 3.0 };
+        let is_first = row.line == change.new.start && row.row_in_line == 0;
+        let is_last = row.line + 1 == change.new.end && row.last;
+        let inset = scale.size(2.0);
+        let top = row.top + if is_first { inset as i32 } else { 0 };
+        let height = line_height - inset * (usize::from(is_first) + usize::from(is_last));
+        out.fill((left, left + width * scale.ui), top, height, color);
     }
 
     /// Левый край колонок значков.

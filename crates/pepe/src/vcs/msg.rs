@@ -42,14 +42,6 @@ pub enum VcsMsg {
         revision: u64,
         answer: Answer<GitOutput>,
     },
-    /// Пришли строки текста `revision`, изменённые от ревизии просмотра.
-    Diffed {
-        path: PathBuf,
-        revision: u64,
-        answer: Answer<GitOutput>,
-    },
-    /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменённому месту показанного текста.
-    Jump(isize),
     /// Что-то сменилось в каталоге `.git`.
     GitDirChanged(WatchEvent),
     /// `Requirements` ответил, установлена ли программа git.
@@ -110,6 +102,8 @@ pub struct LocalBranches {
     pub locals: Vec<LocalBranch>,
     pub operation: Option<Operation>,
     pub toplevel: PathBuf,
+    /// Последний коммит; `None` - коммитов ещё нет.
+    pub head: Option<String>,
     /// Основная ветка сервера вместе с его именем: `origin/main`.
     pub main_branch: Option<String>,
     pub git_dirs: Vec<PathBuf>,

@@ -97,6 +97,10 @@ impl Git {
     }
 
     pub fn object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        if self.failing == "cat-file" {
+            return Err("git не ответил".into());
+        }
+
         self.objects.read(dir, name, GIT_LIMIT)
     }
 
@@ -472,14 +476,13 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
 #[test]
 fn changes_are_asked_again_when_the_file_was_reread_meanwhile() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
-        let diff_work = open_and_hold(h, "diff");
+        let diff_work = open_and_hold(h, "comparison");
         h.change_on_disk("a.txt", "1\n2\nтри\n4\n5\n6\n7\n");
         let finished_diff = diff_work.run(&*h.system);
         h.exec.work_finished(finished_diff);
         h.settle();
         assert_eq!(h.text("a.txt"), "1\n2\nтри\n4\n5\n6\n7\n");
-        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [2, 6]);
+        assert_eq!(h.changed_lines("a.txt"), [2, 6]);
     });
 }
 
@@ -846,7 +849,7 @@ fn a_found_repository_paints_states_at_once() {
 #[test]
 fn changes_not_received_are_told_about_and_asked_again() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
-        h.git(|git| git.failing = "diff");
+        h.git(|git| git.failing = "cat-file");
         h.open("a.txt", false);
         let (notice, tone) = h.notice().expect("отказ git");
         assert!(notice.contains("a.txt"), "{notice}");
@@ -855,8 +858,7 @@ fn changes_not_received_are_told_about_and_asked_again() {
         h.key("Ctrl+End");
         h.key("x");
         h.settle();
-        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [2]);
+        assert_eq!(h.changed_lines("a.txt"), [2, 6]);
     });
 }
 
@@ -898,8 +900,7 @@ fn changes_of_a_review_follow_the_saved_file() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
         std::fs::write(h.path("a.txt"), "ноль\n1\n2\nтри\n4\n5\n6\n").unwrap();
         h.open("a.txt", false);
-        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [0, 3]);
+        assert_eq!(h.changed_lines("a.txt"), [0, 3]);
     });
 }
 

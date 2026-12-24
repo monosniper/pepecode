@@ -332,13 +332,37 @@ impl Highlighting {
         responder: Responder<Self>,
         cx: &mut Cx<Self>,
     ) {
-        let FileColorsRequest { path, from_tabs } = question;
+        let FileColorsRequest {
+            path,
+            from_tabs,
+            text: other_text,
+        } = question;
         let language = cx
             .read::<Languages>(&())
             .and_then(|languages| languages.language_of(&path));
         let Some(language) = language else {
             return cx.answer(responder, Reply::Answered(None));
         };
+        let grammar_generation = self.grammar_generation;
+        if let Some(text) = other_text {
+            let request = HighlightRequest {
+                language,
+                text,
+                previous: None,
+            };
+            let colors = Query::new(WorkQueue::Highlight, move |system| {
+                let is_small = request.text.len_bytes() <= language.limit();
+                let parsed = is_small
+                    .then(|| system.highlight(&request, grammar_generation, false).ok())
+                    .flatten();
+
+                parsed.map(|parsed| Arc::new(parsed.colors))
+            });
+            return cx.answer_with_query(responder, colors, |answer| match answer {
+                Answer::Cached(colors) | Answer::Fresh(colors) => colors,
+                Answer::Failed => None,
+            });
+        }
         let text = cx.read::<Text>(&path);
         let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
         let parsed_text = self.parsed_texts.get(&path).filter(|_| is_same_content);
@@ -347,7 +371,6 @@ impl Highlighting {
         {
             return cx.answer(responder, Reply::Answered(Some(line_colors)));
         }
-        let grammar_generation = self.grammar_generation;
         let query_key = format!("{language:?} {grammar_generation}");
         let dependency = DependsOn::File(path.clone());
         let colors = Query::revalidating(

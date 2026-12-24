@@ -704,5 +704,8 @@ done
         UiText::MergeAccept => "merge",
         UiText::RunAction => "run",
         UiText::BranchMoved => "the branch has new commits: it was kept",
+        UiText::RevertChange => "Revert",
+        UiText::NextChange => "Next Change",
+        UiText::PreviousChange => "Previous Change",
     }
 }

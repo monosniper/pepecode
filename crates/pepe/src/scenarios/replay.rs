@@ -109,6 +109,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Rescue, Some("copy")) => Some("аварийная копия"),
         (WorkQueue::Rescue, _) => Some("восстановление"),
         (WorkQueue::GitWrites, _) => Some("запись в git"),
+        (WorkQueue::Highlight, Some("comparison")) => None,
         (WorkQueue::Highlight, Some("preview")) => Some("предпросмотр"),
         (WorkQueue::Highlight, _) => Some("подсветка"),
         (WorkQueue::Clipboard, _) => Some("чтение буфера"),
@@ -132,10 +133,11 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
             "status" => "состояния файлов",
             "heads" => "текущая ветка",
             "reviewed" => "файлы просмотра",
-            "diff" => "изменённые строки",
             "known" => "ветки",
             // Спросить ветки у сервера и прочитать известные локально - для итогов одна работа.
             "served" => return None,
+            // Прежний текст для полосы изменений читается сам: для итогов это не работа.
+            "old text" => return None,
             "switch" => "переход на ветку",
             "view" => "просмотр ветки",
             other => panic!("работы git `{other}` нет"),

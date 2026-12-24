@@ -12,8 +12,8 @@ pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{
-    BranchFormSpot, BranchesSpot, ChangesSpot, FinderSpot, OutputSpot, PreviewSpot, SettingsSpot,
-    ToastSpot, UpdateCardSpot, ViewerSpot,
+    BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, FinderSpot, OutputSpot, PreviewSpot,
+    SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
 };
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -58,6 +58,8 @@ pub enum HitSpot {
     FoldedLines(usize),
     /// Значок реализаций у строки.
     ImplementationIcon(usize),
+    /// Отметка изменения слева от текста; число - его номер.
+    LineChange(usize),
     /// Отметка замечаний у полосы прокрутки с номером строки.
     ProblemMark(usize),
     /// Значок докблока и сам оформленный блок; число - его первая строка.
@@ -116,6 +118,8 @@ pub enum HitSpot {
     Branches(BranchesSpot),
     /// Место окошка с именем ветки.
     BranchForm(BranchFormSpot),
+    /// Кнопка окошка изменения.
+    ChangeCard(ChangeCardSpot),
     /// Место вкладки "Изменения".
     Changes(ChangesSpot),
     /// Место окошка с выводом git.

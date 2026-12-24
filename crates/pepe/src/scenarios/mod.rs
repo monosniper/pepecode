@@ -22,6 +22,7 @@ mod found_bugs;
 mod frame_work;
 mod git_branches;
 mod git_changes;
+mod git_lines;
 mod git_remote;
 pub mod harness;
 mod hints;

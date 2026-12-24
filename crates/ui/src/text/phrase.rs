@@ -521,6 +521,10 @@ pub enum Phrase<'a> {
         count: usize,
     },
     FetchedAgo(&'a dyn Display),
+    ChangeNumber {
+        number: usize,
+        count: usize,
+    },
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

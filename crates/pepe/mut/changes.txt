@@ -45,3 +45,40 @@
 @ changes/mod.rs
 -    let is_counted = |file: &rows::ChangedFile| !(file.is_partial && file.group == Group::Modified);
 +    let is_counted = |_: &rows::ChangedFile| true;
+
+# changes.10 отметки ждут сравнения и не едут за набором
+@ changes/lines.rs
+-            Some(edits) => Some(diff::shift_changes(&known.changes, edits)),
++            Some(_) => None,
+
+# changes.11 после правки текст заново не сравнивается
+@ changes/lines.rs
+-            true => self.compare(path, cx),
++            true => {}
+
+# changes.12 новый файл не из индекса весь отмечен добавленным
+@ changes/lines.rs
+-            Some(OldText::Missing) if changes.is_tracked => Buffer::empty(path).snapshot(),
++            Some(OldText::Missing) => Buffer::empty(path).snapshot(),
+
+# changes.13 переименованный файл сравнивается с новым именем
+@ changes/lines.rs
+-        let old_name = (entry.and_then(|entry| entry.original.as_deref())).unwrap_or(name);
++        let old_name = (entry.and_then(|entry| entry.original.as_deref()).filter(|_| false)).unwrap_or(name);
+
+# changes.14 окошко остаётся, когда его изменения больше нет
+@ changes/card.rs
+-            return self.close_card(cx);
++            return;
+         };
+         let state = (number, changes.len(), &changes[number]);
+
+# changes.15 окошко остаётся над другим текстом
+@ changes/card.rs
+-        if (self.card.get(&())).is_some_and(|card| !is_shown(&card.path)) {
++        if (self.card.get(&())).is_some_and(|card| !is_shown(&card.path) && false) {
+
+# changes.16 F7 при открытом окошке считает от курсора
+@ changes/lines.rs
+-            Some(card) if count > 0 => {
++            Some(card) if count > 0 && card.number > count => {

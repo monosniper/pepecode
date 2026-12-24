@@ -712,5 +712,8 @@ done
         UiText::MergeAccept => "слить",
         UiText::RunAction => "выполнить",
         UiText::BranchMoved => "на ветке появились новые коммиты: она осталась",
+        UiText::RevertChange => "Откатить",
+        UiText::NextChange => "Следующее изменение",
+        UiText::PreviousChange => "Предыдущее изменение",
     }
 }

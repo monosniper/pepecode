@@ -675,6 +675,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             plural(count, ["коммит есть", "коммита есть", "коммитов есть"])
         ),
         Phrase::FetchedAgo(value) => write!(f, "обновлено {value} назад"),
+        Phrase::ChangeNumber { number, count } => write!(f, "{number} из {count}"),
     }
 }
 
