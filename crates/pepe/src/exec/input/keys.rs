@@ -70,7 +70,7 @@ fn has_extra_modifier(action: KeyAction, mods: Mods) -> bool {
 
 /// Очередь обработчика при нажатии: меньше - раньше.
 fn context_priority(context: Context) -> usize {
-    const ORDER: [Context; 16] = [
+    const ORDER: [Context; 18] = [
         Context::Drag,
         Context::Completion,
         Context::Modal,
@@ -79,10 +79,12 @@ fn context_priority(context: Context) -> usize {
         Context::Peek,
         Context::PromptList,
         Context::Prompt,
+        Context::Message,
         Context::Settings,
         Context::Welcome,
         Context::Opening,
         Context::Tree,
+        Context::Changes,
         Context::Viewer,
         Context::Signature,
         Context::Editor,
@@ -118,7 +120,7 @@ fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
             UiText::EditWhileOpening,
             &[KeyAction::CodeDefinition, KeyAction::CodeImplementation],
         )),
-        Context::Tree => Some((UiText::EditInFiles, &[])),
+        Context::Tree | Context::Changes => Some((UiText::EditInFiles, &[])),
         _ => None,
     }
 }
@@ -185,7 +187,7 @@ impl KeyLookup<'_> {
             action.map_or(KeyMeaning::Nothing, KeyMeaning::ContextAction)
         };
         match context {
-            Context::Prompt | Context::PromptList => {
+            Context::Prompt | Context::Message | Context::PromptList => {
                 let global = global.filter(|action| ctrl || *action == KeyAction::PanelFiles);
                 // Сочетания, которыми открывают строки ввода, действуют раньше, чем сочетания поля.
                 let opens_input = |action: &KeyAction| {
@@ -216,6 +218,7 @@ impl KeyLookup<'_> {
             | Context::Welcome
             | Context::Opening
             | Context::Tree
+            | Context::Changes
             | Context::Viewer => {
                 let shortcuts_of = |action: &KeyAction| self.bindings.shortcuts(*action);
                 let has_ctrl_shortcut = |action: &KeyAction| {
@@ -283,6 +286,7 @@ impl KeyLookup<'_> {
             | Context::Modal
             | Context::Menu
             | Context::Prompt
+            | Context::Message
             | Context::PromptList => Unhandled::Stop,
             Context::Question if *meaning != KeyMeaning::NotForContext => Unhandled::Stop,
             Context::Welcome => Unhandled::Stop,

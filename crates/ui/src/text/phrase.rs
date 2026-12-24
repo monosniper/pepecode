@@ -498,6 +498,11 @@ pub enum Phrase<'a> {
     },
     MergeStopped(usize),
     MoreCommits(usize),
+    CommitFiles(usize),
+    Committed(&'a dyn Display),
+    Lasted(f64),
+    IndexRefused(&'a dyn Display),
+    NotReverted(&'a dyn Display),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

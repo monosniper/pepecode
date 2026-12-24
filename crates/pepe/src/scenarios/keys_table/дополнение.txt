@@ -31,6 +31,8 @@ Alt+J | курсоры: 1:3-1:0; меню:
 Ctrl+Alt+J | меню:
 Alt+Shift+J | меню:
 Ctrl+Alt+Shift+J | курсоры: 1:11-1:8 2:11-2:8 1:3-1:0; меню:
+Ctrl+K | меню:; статус: в проекте нет репозитория git
+Ctrl+Alt+K | меню:; статус: в проекте нет репозитория git
 Ctrl+Shift+K | меню:
 Ctrl+Alt+Shift+K | меню:
 Ctrl+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false

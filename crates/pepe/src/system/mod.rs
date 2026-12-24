@@ -320,6 +320,8 @@ pub trait System: Trash + Send + Sync {
     /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
     /// `:0:путь`, где путь - от корня репозитория.
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String>;
+    /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
+    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и
     /// заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;

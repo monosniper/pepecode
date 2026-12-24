@@ -61,6 +61,9 @@ pub struct PanelListView {
     pub label: UiText,
     /// Сколько в списке строк.
     pub count: usize,
+    /// Это вкладка панели, а не список на время: она занимает и место подвала и не закрывается,
+    /// когда открывают строку со своим списком.
+    pub is_tab: bool,
 }
 
 pub struct PanelList;

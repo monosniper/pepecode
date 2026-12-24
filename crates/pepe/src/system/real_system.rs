@@ -31,6 +31,7 @@ use pepe_lib::{
         branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
         objects::Objects,
+        status,
         user_command::{self, USER_TIMEOUT},
     },
     viewers::{
@@ -414,6 +415,10 @@ impl System for RealSystem {
 
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
         self.git_objects.read(dir, name, LOCAL_TIMEOUT)
+    }
+
+    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
+        status::line_counts(root, paths)
     }
 
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {

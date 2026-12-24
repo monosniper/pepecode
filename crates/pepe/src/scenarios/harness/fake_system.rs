@@ -823,6 +823,10 @@ impl System for FakeSystem {
         self.state().git.object(dir, name)
     }
 
+    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
+        pepe_lib::vcs::status::line_counts(root, paths)
+    }
+
     fn checkout(&self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
         self.state().git.checkout(root, name, is_remote)
     }

@@ -111,10 +111,9 @@ impl Files {
         }
         let views = cx.views();
         let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-        for &component in lists
-            .iter()
-            .filter(|component| views.read::<PanelList>(component).is_some())
-        {
+        for &component in lists.iter().filter(|component| {
+            (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
+        }) {
             cx.act(
                 Action::Key(KeyAction::CommonCancel),
                 HitSpot::Unnamed,

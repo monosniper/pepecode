@@ -84,6 +84,7 @@ fn work_label(indicator: WorkIndicator) -> &'static str {
         WorkIndicator::Pushing => UiText::WorkPushing,
         WorkIndicator::Fetching => UiText::WorkFetching,
         WorkIndicator::Merging => UiText::WorkMerging,
+        WorkIndicator::Committing => UiText::WorkCommitting,
         WorkIndicator::Connecting => UiText::WorkConnecting,
         WorkIndicator::QueryingServer => UiText::WorkDefining,
         WorkIndicator::InstallingServer => UiText::WorkProviding,

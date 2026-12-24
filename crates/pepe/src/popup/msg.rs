@@ -157,6 +157,8 @@ pub enum ItemIcon {
     Check,
     Fix,
     Search,
+    /// Значок действия.
+    Action(Icon),
 }
 
 /// Что просят у `Popup`.

@@ -1,0 +1,47 @@
+## Вкладка "Изменения": индекс, коммит, откат файла
+
+# changes.01 файл с несохранёнными правками уходит в индекс прежним
+@ changes/index.rs
+-        if is_staging && self.refuse_unsaved(&files, cx) {
++        if false && self.refuse_unsaved(&files, cx) {
+
+# changes.02 из индекса убирается только новое имя переименованного
+@ changes/index.rs
+-            let original = file.original.as_deref().filter(|_| !is_staging);
++            let original = file.original.as_deref().filter(|_| is_staging);
+
+# changes.03 новый файл при откате удаляется мимо корзины
+@ changes/index.rs
+-                system.trash(&root.join(&file.path))?;
+
+# changes.04 отправленный коммит дополняется без предупреждения
+@ changes/commit.rs
+-            LastCommitPurpose::Amend if commit.is_pushed => {
++            LastCommitPurpose::Amend if commit.is_pushed && false => {
+
+# changes.05 отправленный коммит отменяется
+@ changes/commit.rs
+-            LastCommitPurpose::Undo if commit.is_pushed => {
++            LastCommitPurpose::Undo if commit.is_pushed && false => {
+
+# changes.06 повтор коммита всегда идёт без хуков
+@ changes/commit.rs
+             message,
+-            without_hooks,
++            without_hooks: true || without_hooks,
+             ..request
+
+# changes.07 сообщение пропадает вместе с закрытой вкладкой
+@ changes/mod.rs
+-            self.message = Some(tab.message);
++            self.message = Some(tab.message).filter(|_| false);
+
+# changes.08 смена ветки стирает набранное сообщение
+@ changes/commit.rs
+-        if !has_message {
++        if true || !has_message {
+
+# changes.09 частично добавленный файл посчитан дважды
+@ changes/mod.rs
+-    let is_counted = |file: &rows::ChangedFile| !(file.is_partial && file.group == Group::Modified);
++    let is_counted = |_: &rows::ChangedFile| true;

@@ -44,6 +44,7 @@ pub(super) struct SavedChats {
 impl ComputeView<PanelList> for SavedChats {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
+            is_tab: false,
             label: UiText::List,
             count: self.rows.len(),
         }

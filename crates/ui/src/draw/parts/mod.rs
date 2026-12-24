@@ -6,6 +6,7 @@ pub(crate) mod blame;
 pub(crate) mod branches;
 pub(crate) mod breadcrumbs;
 pub(crate) mod button;
+pub(crate) mod changes;
 pub(crate) mod empty;
 pub(crate) mod field;
 pub(crate) mod files;
@@ -22,6 +23,7 @@ pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
 pub(crate) mod tabs;
+pub(crate) mod text_box;
 pub(crate) mod toast;
 pub(crate) mod update;
 pub(crate) mod viewer;
@@ -31,6 +33,10 @@ pub use crate::draw::overlays::anchor_by;
 pub use branches::{BranchLine, BranchesLayout, BranchesSpot, BranchesView};
 pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
+pub use changes::{
+    ChangeRow, ChangedFileRow, ChangesLayout, ChangesSpot, CommitView, change_row_edges,
+    status_letter,
+};
 pub use empty::NoFilesLayout;
 pub use field::{
     FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,
@@ -85,6 +91,7 @@ pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
     tab_width,
 };
+pub use text_box::TextBoxLayout;
 pub use toast::{Toast, ToastSpot, ToastTone, ToastsLayout};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,

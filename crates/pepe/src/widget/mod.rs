@@ -6,6 +6,7 @@ pub mod floating;
 pub mod list;
 pub mod scroll;
 pub mod scrollbar;
+pub mod text_box;
 pub mod zoom;
 
 use pepe_ui::{

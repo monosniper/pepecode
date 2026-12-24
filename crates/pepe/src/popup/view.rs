@@ -244,6 +244,7 @@ fn row_icon(item: &Item) -> RowIcon<'_> {
         (None, Some(ItemIcon::FolderOpen)) => RowIcon::Icon(Icon::FolderOpen),
         (None, Some(ItemIcon::Check)) => RowIcon::Icon(Icon::Check),
         (None, Some(ItemIcon::Search)) => RowIcon::Icon(Icon::Search),
+        (None, Some(ItemIcon::Action(icon))) => RowIcon::Icon(icon),
         (None, Some(ItemIcon::Fix)) => RowIcon::Warning(Icon::Bulb),
     }
 }

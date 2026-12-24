@@ -1,0 +1,283 @@
+//! Рабочая копия и индекс: вкладка "Изменения" в панели файлов, сообщение и коммит. Команды git
+//! исполняет очередь записи `Vcs`, а состояние репозитория он публикует видом `Repository`.
+
+mod commit;
+mod index;
+pub mod msg;
+mod rows;
+mod tab;
+
+use std::{path::PathBuf, sync::Arc, time::Instant};
+
+use pepe_ui::{
+    draw::{DrawList, UiStyle},
+    keys::KeyAction,
+    text::UiText,
+};
+
+use crate::{
+    exec::{
+        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
+        ViewId, ViewReader, ViewTypeId,
+        input::{HitInfo, Input},
+        view::{Area, AreaId, AreaKey, Point, Rect},
+        views_from_state,
+        work::Answer,
+    },
+    files::view::{PanelList, PanelTab, PanelTabView},
+    vcs::view::{Repository, RepositoryView},
+    widget::{list::List, text_box::TextBox},
+};
+use msg::{ChangeTotals, ChangesMsg, CommitRequest};
+use rows::{Group, Row, files, rows};
+use tab::{Part, Tab};
+
+const SCROLL_DEADLINE: &str = "движение списка изменений";
+
+/// Сколько файлов в строках: частично добавленный считается один раз.
+fn file_count(rows: &[Row]) -> usize {
+    let is_counted = |file: &rows::ChangedFile| !(file.is_partial && file.group == Group::Modified);
+
+    (rows.iter().filter_map(Row::file))
+        .filter(|file| is_counted(file))
+        .count()
+}
+
+#[derive(Default)]
+pub struct Changes {
+    repository: Option<Arc<RepositoryView>>,
+    totals: ChangeTotals,
+    /// Открытая вкладка.
+    tab: TrackedMap<Tab>,
+    /// Сегмент "Изменения" в шапке панели файлов.
+    segment: TrackedMap<Segment>,
+    /// Сообщение коммита, пока вкладка закрыта.
+    message: Option<TextBox>,
+    /// Подставленное начало сообщения: ключ задачи из имени ветки.
+    prefix: String,
+    /// Сообщения прошлых коммитов, новые первыми; `None` - git ещё не спрошен.
+    past_messages: Option<Vec<String>>,
+    /// Которое из прошлых сообщений показано и что было набрано до них.
+    shown_past: Option<(usize, String)>,
+    /// Просили показать прошлое сообщение, а они ещё не пришли.
+    is_past_awaited: bool,
+    /// Коммит, которому отказал хук: его можно повторить.
+    refused_commit: Option<CommitRequest>,
+    /// Коммит идёт: второй не начинается.
+    is_committing: bool,
+    /// Сколько просьб к индексу уже было: по этому числу у каждой своё место.
+    index_request_count: usize,
+}
+
+views_from_state! { Changes {
+    tab: Tab[id: ()] => {
+        PanelList(ComponentId::Changes),
+        Area(AreaKey { component: ComponentId::Changes, area: AreaId::PanelList }),
+    }
+    segment: Segment[id: ()] => { PanelTab(ComponentId::Changes) }
+} }
+
+/// Сегмент шапки: сколько файлов изменено.
+#[derive(PartialEq)]
+struct Segment(usize);
+
+impl ComputeView<PanelTab> for Segment {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelTabView {
+        PanelTabView {
+            label: UiText::Changes,
+            count: self.0,
+            act: KeyAction::GitChanges,
+        }
+    }
+}
+
+impl Changes {
+    fn toplevel(&self) -> Option<PathBuf> {
+        Some(self.repository.as_ref()?.toplevel.clone())
+    }
+
+    fn staged_count(&self) -> usize {
+        let entries = self.repository.as_ref().map(|it| &it.entries);
+        let entries = entries.into_iter().flat_map(|entries| entries.iter());
+
+        entries.filter(|entry| entry.staged.is_some()).count()
+    }
+
+    /// Состояние репозитория сменилось: список составляется заново, а числа строк спрашиваются.
+    fn repository_changed(&mut self, cx: &mut Cx<Self>) {
+        let old = std::mem::replace(
+            &mut self.repository,
+            cx.read::<Repository>(&()).cloned().map(Arc::new),
+        );
+        let Some(repository) = self.repository.clone() else {
+            self.close(cx);
+            self.segment.remove(&(), cx);
+            *self = Changes {
+                tab: std::mem::take(&mut self.tab),
+                segment: std::mem::take(&mut self.segment),
+                index_request_count: self.index_request_count,
+                ..Changes::default()
+            };
+            return;
+        };
+        let is_other = old
+            .as_ref()
+            .is_none_or(|old| old.toplevel != repository.toplevel);
+        if is_other {
+            self.totals = ChangeTotals::default();
+            self.past_messages = None;
+        }
+        if old.is_none_or(|old| old.branch != repository.branch) {
+            self.branch_changed(&repository.branch, cx);
+        }
+        self.update_rows(cx);
+        self.ask_totals(cx);
+        self.ask_merge_message(cx);
+    }
+
+    fn update_rows(&mut self, cx: &mut Cx<Self>) {
+        let Some(repository) = &self.repository else {
+            return;
+        };
+        let rows = rows(files(&repository.entries, &self.totals));
+        let segment = Segment(file_count(&rows));
+        if self.segment.get(&()) != Some(&segment) {
+            self.segment.insert((), segment, cx);
+        }
+        if self.tab.get(&()).is_some_and(|tab| tab.rows != rows)
+            && let Some(tab) = self.tab.get_mut(&(), cx)
+        {
+            tab.replace_rows(rows);
+            let selected = tab.list.selected();
+            // Список мог стать короче: прокрутка возвращается к его краю.
+            self.edit_list(cx, |list, rows, now| list.select(selected, rows, now));
+        }
+    }
+
+    /// Открывает вкладку с курсором в сообщении; из него самого возвращает дерево файлов.
+    fn toggle(&mut self, cx: &mut Cx<Self>) {
+        let Some(repository) = &self.repository else {
+            return cx.refuse(UiText::NoRepository);
+        };
+        if let Some(tab) = self.tab.get(&()) {
+            let has_focus = (cx.read::<crate::exec::view::Stack>(&()))
+                .is_some_and(|stack| stack.focused_area == tab::TAB);
+            if has_focus && tab.part == Part::Message {
+                return self.close(cx);
+            }
+            self.focus_part(Part::Message, cx);
+
+            return cx.focus(tab::TAB);
+        }
+        let rows = rows(files(&repository.entries, &self.totals));
+        let first_file = rows.iter().position(|row| row.file().is_some());
+        let message = self.message.take();
+        let tab = Tab {
+            rows,
+            list: List::new(first_file.unwrap_or(0)),
+            part: Part::Message,
+            message: message.unwrap_or_else(|| TextBox::new(self.prefix.clone())),
+        };
+        self.tab.insert((), tab, cx);
+    }
+
+    /// Закрывает вкладку; набранное сообщение остаётся до следующего открытия.
+    fn close(&mut self, cx: &mut Cx<Self>) {
+        if let Some(tab) = self.tab.remove(&(), cx) {
+            self.message = Some(tab.message);
+        }
+    }
+}
+
+impl Component for Changes {
+    const ID: ComponentId = ComponentId::Changes;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Repository];
+    type Msg = ChangesMsg;
+    type Event = crate::exec::Never;
+
+    fn handle(&mut self, msg: ChangesMsg, cx: &mut Cx<Self>) {
+        match msg {
+            ChangesMsg::Toggle => self.toggle(cx),
+            ChangesMsg::CommitAndPush => self.commit(true, cx),
+            ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, cx),
+            ChangesMsg::Totals(serial, answer) => self.totals_received(serial, answer, cx),
+            ChangesMsg::IndexChanged(reply) => self.index_changed(reply, cx),
+            ChangesMsg::Committed(request, reply) => self.committed(request, reply, cx),
+            ChangesMsg::RepeatCommit { without_hooks } => self.repeat_commit(without_hooks, cx),
+            ChangesMsg::LastCommit(purpose, answer) => {
+                self.last_commit_received(purpose, answer, cx);
+            }
+            ChangesMsg::AmendAnswered(commit, reply) => self.amend_answered(commit, reply, cx),
+            ChangesMsg::Undone(message, reply) => self.undone(message, reply, cx),
+            ChangesMsg::PastMessages(Answer::Cached(messages) | Answer::Fresh(messages)) => {
+                self.past_messages_received(messages, cx);
+            }
+            ChangesMsg::PastMessages(Answer::Failed) => self.is_past_awaited = false,
+            ChangesMsg::MergeMessage(answer) => self.merge_message_received(answer, cx),
+            ChangesMsg::RevertAnswered(path, reply) => self.revert_answered(path, reply, cx),
+            ChangesMsg::Reverted(reply) => self.reverted(reply, cx),
+            ChangesMsg::Pasted(pasted) => self.pasted(pasted, cx),
+        }
+    }
+
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        if let ViewId::Repository(()) = view_id {
+            self.repository_changed(cx);
+        }
+    }
+
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if *area == AreaId::PanelList {
+            self.tab_input(input, cx);
+        }
+    }
+
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        (*area == AreaId::PanelList).then(|| self.tab_hit_test(at, now, views))
+    }
+
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        now: Instant,
+        style: &UiStyle,
+        views: &ViewReader,
+        out: &mut DrawList,
+    ) {
+        if *area == AreaId::PanelList {
+            self.tab_paint(rect, now, (style, views), out);
+        }
+    }
+
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
+        let at = self.tab.get(&())?.list.animation_end(now)?;
+
+        Some(Deadline {
+            at,
+            redraw: RedrawNeed::UntilDeadline,
+            name: SCROLL_DEADLINE,
+        })
+    }
+
+    /// Вкладка вместе с набранным сообщением остаётся; забывается, что было начато.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+        *self = Changes {
+            repository: self.repository.take(),
+            totals: std::mem::take(&mut self.totals),
+            tab: std::mem::take(&mut self.tab),
+            segment: std::mem::take(&mut self.segment),
+            message: self.message.take(),
+            prefix: std::mem::take(&mut self.prefix),
+            index_request_count: self.index_request_count,
+            ..Changes::default()
+        };
+        self.repository_changed(cx);
+    }
+}

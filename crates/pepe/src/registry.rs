@@ -15,6 +15,7 @@ use pepe_lib::{
 
 pub(crate) use crate::config::view::{Keymap, Style, UiLanguageSetting};
 use crate::{
+    changes::msg::{ChangesMsg, LastCommitPurpose},
     config::msg::ConfigMsg,
     exec::{
         AfterExit, Msg, ViewReader,
@@ -65,6 +66,7 @@ macro_rules! components {
             UnsavedChanges: unsaved_changes = crate::unsaved_changes::UnsavedChanges;
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
+            Changes: changes = crate::changes::Changes;
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
             Updates: updates = crate::updates::Updates;
@@ -184,6 +186,7 @@ macro_rules! view_types {
             BranchLabel: branch_label = crate::vcs::view::BranchLabel;
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
             ReviewStep: review_step = crate::vcs::view::ReviewStep;
+            Repository: repository = crate::vcs::view::Repository;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;
             PreviewSelection: preview_selection = crate::preview::view::PreviewSelection;
@@ -275,6 +278,7 @@ pub enum WorkIndicator {
     Pushing,
     Fetching,
     Merging,
+    Committing,
     Connecting,
     QueryingServer,
     InstallingServer,
@@ -421,6 +425,10 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::GitBlame => VcsMsg::Blame.into(),
         KeyAction::GitPush => VcsMsg::Push.into(),
         KeyAction::GitUpdate => VcsMsg::Update.into(),
+        KeyAction::GitChanges => ChangesMsg::Toggle.into(),
+        KeyAction::GitCommitAndPush => ChangesMsg::CommitAndPush.into(),
+        KeyAction::GitAmend => ChangesMsg::AskLastCommit(LastCommitPurpose::Amend).into(),
+        KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
         KeyAction::GitReview => VcsMsg::OpenReview.into(),
         KeyAction::GitBranches | KeyAction::GitCheckout => {
             let checkout = key_action == KeyAction::GitCheckout;

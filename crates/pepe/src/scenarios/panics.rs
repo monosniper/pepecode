@@ -251,6 +251,16 @@ fn init_repository(h: &mut Harness) {
 }
 
 /// Возвращается в окно: редактор находит репозиторий.
+/// Правит файл репозитория и открывает вкладку "Изменения".
+fn open_changes(h: &mut Harness) {
+    std::fs::write(h.path("a.rs"), "// правка\n").unwrap();
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+    h.key("Ctrl+K");
+    h.settle();
+}
+
 fn focus_window(h: &mut Harness) {
     h.return_to_window();
     h.settle();
@@ -535,6 +545,30 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Vcs, ComponentCall::Input | ComponentCall::HitTest) => {
             return Err("колонка авторов ввода не берёт");
         }
+        (
+            ComponentId::Changes,
+            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
+        ) => (open_repository, open_changes),
+        (ComponentId::Changes, ComponentCall::Changed) => (init_repository, focus_window),
+        (ComponentId::Changes, ComponentCall::Input) => (
+            |h| {
+                open_repository(h);
+                open_changes(h);
+            },
+            |h| h.type_in("правка"),
+        ),
+        (ComponentId::Changes, ComponentCall::HitTest) => (
+            |h| {
+                open_repository(h);
+                open_changes(h);
+            },
+            |h| {
+                let tab = crate::files::view::panel_list_area(ComponentId::Changes);
+                let point = h.label(&tab, "a.rs");
+                h.exec.move_pointer(point);
+                h.settle();
+            },
+        ),
         (ComponentId::Diag, ComponentCall::Handle) => (open_text, ask_fixes),
         (ComponentId::Nav, ComponentCall::Handle) => (open_text, find_no_definition),
         (ComponentId::Nav, ComponentCall::Changed) => (do_nothing, open_file),

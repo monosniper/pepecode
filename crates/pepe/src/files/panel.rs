@@ -63,6 +63,11 @@ impl ComputeView<Place> for ContentPlace {
             .and_then(|it| it.focused_child.as_ref());
         let panel_place = views.place(&PANEL).filter(|_| active == Some(area));
         let header_height = footer_height(views.style().scale.ui) as f64;
+        let list = views.read::<PanelList>(&area.component);
+        let footer_height = match list.is_some_and(|list| list.is_tab) {
+            true => 0.0,
+            false => header_height,
+        };
 
         panel_place.map_or(PlaceView::default(), |(_, place)| {
             let Rect {
@@ -76,7 +81,7 @@ impl ComputeView<Place> for ContentPlace {
                 x,
                 y + header_height,
                 width,
-                (height - 2.0 * header_height).max(0.0),
+                (height - header_height - footer_height).max(0.0),
             )
             .into()
         })
@@ -104,7 +109,7 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> Vec<(String, Option
         .and_then(|component| views.read::<PanelList>(component));
     let list = list.map(|it| (it.label, it.count));
     let list = list.or_else(|| panel_tab(lists, views).map(|it| (it.label, it.count)));
-    let list = list.map(|(label, count)| (t(label).to_owned(), Some(count)));
+    let list = list.map(|(label, count)| (t(label).to_owned(), (count > 0).then_some(count)));
 
     [(t(UiText::Files).to_owned(), None)]
         .into_iter()
@@ -113,6 +118,13 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> Vec<(String, Option
 }
 
 impl Panel {
+    /// Есть ли у панели подвал: место показанной вкладки доходит до самого низа.
+    fn has_footer(&self, views: &ViewReader) -> bool {
+        let list = (self.lists.last()).and_then(|component| views.read::<PanelList>(component));
+
+        !list.is_some_and(|list| list.is_tab)
+    }
+
     /// Вызывает `use_header` с шапкой панели. Кнопка нового файла в ней есть, только пока видно
     /// дерево.
     fn with_header<R>(&self, views: &ViewReader, use_header: impl FnOnce(&FilesHeader) -> R) -> R {
@@ -121,7 +133,7 @@ impl Panel {
         use_header(&FilesHeader {
             segments: &segments,
             on: usize::from(!self.lists.is_empty()),
-            add: segments.len() == 1,
+            add: self.lists.is_empty(),
         })
     }
 
@@ -140,7 +152,8 @@ impl Panel {
         let panel = views.place(&PANEL)?.1.rect;
         let style_and_fonts = (views.style(), views.fonts());
         let point = (at.x - panel.x, at.y - panel.y);
-        if settings_button_rect(style_and_fonts, panel.area()).contains(point) {
+        let button = settings_button_rect(style_and_fonts, panel.area());
+        if self.has_footer(views) && button.contains(point) {
             return Some(settings_button_hit(None));
         }
         let layout = self.with_header(views, |header| {
@@ -166,7 +179,9 @@ impl Panel {
             self.with_header(views, |header| {
                 painter.files_head(panel.width, header, hovered)
             });
-            painter.files_footer(panel, hovered_spot == Some(HitSpot::SettingsButton));
+            if self.has_footer(views) {
+                painter.files_footer(panel, hovered_spot == Some(HitSpot::SettingsButton));
+            }
         });
     }
 }

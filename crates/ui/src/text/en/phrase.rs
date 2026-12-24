@@ -627,6 +627,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::MoreCommits(value) => {
             write!(f, "{value} more {}", count_noun(CountNoun::Commits, value))
         }
+        Phrase::CommitFiles(value) => write!(f, "Commit {value} {}", files_word(value)),
+        Phrase::Committed(value) => write!(f, "committed: {value}"),
+        Phrase::Lasted(value) => write!(f, "{value:.1} s"),
+        Phrase::IndexRefused(value) => write!(f, "the index was not changed: {value}"),
+        Phrase::NotReverted(value) => write!(f, "the file was not reverted: {value}"),
     }
 }
 

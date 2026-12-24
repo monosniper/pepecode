@@ -1,0 +1,75 @@
+use std::collections::BTreeMap;
+
+use crate::{
+    exec::{Reply, work::Answer},
+    popup::msg::PopupAnswer,
+    system::ClipboardRead,
+    vcs::msg::WriteResult,
+};
+
+#[derive(Debug)]
+pub enum ChangesMsg {
+    /// Открыть вкладку "Изменения" и поставить курсор в сообщение; если он уже там - вернуть
+    /// дерево файлов.
+    Toggle,
+    /// Закоммитить с набранным сообщением и отправить.
+    CommitAndPush,
+    /// Узнать о последнем коммите, чтобы дополнить его или отменить.
+    AskLastCommit(LastCommitPurpose),
+    /// Пришло, сколько строк изменено; число - номер состояния репозитория, о котором спросили.
+    Totals(u64, Answer<Option<ChangeTotals>>),
+    /// Файлы добавлены в индекс или убраны из него.
+    IndexChanged(Reply<WriteResult>),
+    /// Коммит кончился.
+    Committed(CommitRequest, Reply<WriteResult>),
+    /// Отказ хука: повторить коммит с хуками или без них.
+    RepeatCommit {
+        without_hooks: bool,
+    },
+    /// Пришло, каков последний коммит.
+    LastCommit(LastCommitPurpose, Answer<Result<LastCommit, String>>),
+    AmendAnswered(LastCommit, Reply<PopupAnswer>),
+    Undone(String, Reply<WriteResult>),
+    /// Пришли сообщения последних коммитов, новые первыми.
+    PastMessages(Answer<Vec<String>>),
+    /// Пришло сообщение, которое git заготовил для начатого слияния.
+    MergeMessage(Answer<Option<String>>),
+    RevertAnswered(String, Reply<PopupAnswer>),
+    Reverted(Reply<WriteResult>),
+    /// Прочитанное из буфера обмена - сообщению.
+    Pasted(ClipboardRead),
+}
+
+/// Сколько строк добавлено и удалено в файлах: в индексе, в рабочей копии и в новых. Пути - от
+/// корня репозитория.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangeTotals {
+    pub staged: BTreeMap<String, (usize, usize)>,
+    pub unstaged: BTreeMap<String, (usize, usize)>,
+    /// Все новые файлы: `git status` называет новую папку целиком.
+    pub untracked: BTreeMap<String, usize>,
+}
+
+/// Какой коммит просили.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommitRequest {
+    pub message: String,
+    pub amends: bool,
+    pub without_hooks: bool,
+    pub then_push: bool,
+}
+
+/// Зачем спросили о последнем коммите.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastCommitPurpose {
+    Amend,
+    Undo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastCommit {
+    pub message: String,
+    pub is_pushed: bool,
+    /// Есть ли коммит до него.
+    pub has_parent: bool,
+}

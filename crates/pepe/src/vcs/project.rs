@@ -11,7 +11,7 @@ use pepe_lib::{
         branch_review::GIT_NETWORK_TIMEOUT,
         git,
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
-        status::{STATUS_COMMAND, of_letter, parse},
+        status::{STATUS_COMMAND, StatusEntry, entries, name_statuses, of_letter},
     },
 };
 use pepe_ui::{
@@ -24,7 +24,7 @@ use super::{
     branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
     output_or_none,
-    view::BranchLabelView,
+    view::{BranchLabelView, RepositoryView},
 };
 use crate::{
     disk::msg::DiskMsg,
@@ -177,6 +177,7 @@ impl Vcs {
             self.local_branches = LocalBranches::default();
             self.file_decorations.remove(&ComponentId::Vcs, cx);
         }
+        self.repository.remove(&(), cx);
         self.publish_heading(cx);
     }
 
@@ -249,6 +250,7 @@ impl Vcs {
             }
         }
         self.publish_heading(cx);
+        self.publish_repository(None, cx);
         self.update_rows(true, cx);
         if self.local_branches.has_repo() {
             self.require_git(cx);
@@ -313,10 +315,12 @@ impl Vcs {
         {
             return;
         }
-        let statuses = Arc::new(GitStatuses::new(
-            &self.root,
-            parse(&output.unwrap_or_default()),
-        ));
+        let output = output.unwrap_or_default();
+        let (toplevel, records) = output.split_once('\0').unwrap_or_default();
+        let entries = Arc::new(entries(records));
+        let statuses = name_statuses(Path::new(toplevel), &entries);
+        let statuses = Arc::new(GitStatuses::new(&self.root, statuses));
+        self.publish_repository(Some(entries), cx);
         let decorations = FileDecorationsView::Git {
             root: self.root.clone(),
             statuses,
@@ -324,6 +328,31 @@ impl Vcs {
         if self.file_decorations.get(&ComponentId::Vcs) != Some(&decorations) {
             self.file_decorations
                 .insert(ComponentId::Vcs, decorations, cx);
+        }
+    }
+
+    /// Публикует репозиторий с состояниями `entries`; без них остаются прежние. Пока состояний нет,
+    /// вида нет: список изменений был бы пуст, а это неправда.
+    fn publish_repository(&mut self, entries: Option<Arc<Vec<StatusEntry>>>, cx: &mut Cx<Self>) {
+        let old = self.repository.get(&());
+        let is_fresh = entries.is_some();
+        let entries = entries.or_else(|| old.map(|old| Arc::clone(&old.entries)));
+        let git_dir = self.local_branches.git_dirs.first();
+        let (Some(entries), Some(git_dir)) = (entries, git_dir) else {
+            self.repository.remove(&(), cx);
+            return;
+        };
+        let serial = old.map_or(0, |old| old.serial) + u64::from(is_fresh);
+        let repository = RepositoryView {
+            toplevel: self.local_branches.toplevel.clone(),
+            git_dir: git_dir.clone(),
+            branch: self.local_branches.current_branch.clone(),
+            operation: self.local_branches.operation,
+            entries,
+            serial,
+        };
+        if old != Some(&repository) {
+            self.repository.insert((), repository, cx);
         }
     }
 

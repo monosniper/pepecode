@@ -48,6 +48,7 @@ impl ComputeView<PanelList> for Changes {
         PanelListView {
             label: UiText::Changes,
             count: self.rows.len(),
+            is_tab: false,
         }
     }
 }

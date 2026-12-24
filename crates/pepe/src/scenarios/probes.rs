@@ -467,6 +467,7 @@ impl ComputeView<Place> for Screen {
 impl ComputeView<PanelList> for FileList {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
+            is_tab: false,
             label: UiText::List,
             count: self.0.len(),
         }

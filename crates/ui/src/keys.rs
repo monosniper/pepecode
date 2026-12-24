@@ -269,6 +269,8 @@ pub enum Context {
     Peek,
     /// Строка ввода.
     Prompt,
+    /// Сообщение коммита.
+    Message,
     /// Список под строкой ввода.
     PromptList,
     /// Всё окно.
@@ -281,6 +283,8 @@ pub enum Context {
     Opening,
     /// Панель файлов.
     Tree,
+    /// Список вкладки "Изменения".
+    Changes,
     /// Картинка, PDF, архив.
     Viewer,
     /// Текст вкладки.
@@ -364,6 +368,15 @@ define_actions!(
     GitBlame "git.blame" Git,
     GitPush "git.push" Git,
     GitUpdate "git.update" Git,
+    GitChanges "git.changes" Git,
+    GitCommit "git.commit" Git,
+    GitStage "git.stage" Git,
+    GitCommitAndPush "git.commit_and_push" Git,
+    GitAmend "git.amend" Git,
+    GitUndoCommit "git.undo_commit" Git,
+    GitRevertFile "git.revert_file" Git,
+    GitMessagePrev "git.message_prev" Git,
+    GitMessageNext "git.message_next" Git,
     EditCopy "edit.copy" Edit,
     EditCut "edit.cut" Edit,
     EditPaste "edit.paste" Edit,

@@ -95,10 +95,25 @@ const PHP_STATES: &[&str] = &["дополнение", "перегрузки"];
 
 type Fields = BTreeMap<String, String>;
 
+/// Открывает файл проекта в репозитории, где он правлен после коммита.
+fn changed_repository(h: &mut Harness) {
+    for arguments in [
+        &["init", "-q", "-b", "trunk"][..],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "начало"],
+    ] {
+        super::vcs::git(h, arguments);
+    }
+    std::fs::write(h.path("b.txt"), "правка\n").unwrap();
+    h.return_to_window();
+    h.settle();
+    h.open("a.txt", false);
+}
+
 /// Название состояния и функция, которая приводит в него окно.
 type State = (&'static str, fn(&mut Harness));
 
-const STATES: [State; 17] = [
+const STATES: [State; 19] = [
     ("редактор", editor),
     ("курсоры", |h| {
         editor(h);
@@ -133,6 +148,16 @@ const STATES: [State; 17] = [
         h.watched(&["a.txt"]);
         h.work();
         assert_eq!(h.questions(), 1);
+    }),
+    ("сообщение коммита", |h| {
+        changed_repository(h);
+        h.key("Ctrl+K");
+        h.type_in("слово");
+    }),
+    ("изменения", |h| {
+        changed_repository(h);
+        h.key("Ctrl+K");
+        h.key("Esc");
     }),
     ("меню текста", text_menu),
     ("настройки", |h| {
@@ -358,6 +383,7 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
             (WorkQueue::Writes, _) => Some("запись файлов"),
             (WorkQueue::Rescue, _) => None,
+            (WorkQueue::Reads, Some("open")) => Some("открытие файла"),
             (WorkQueue::Reads, Some("dir")) => Some("чтение каталога"),
             (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)
@@ -371,6 +397,11 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Search, Some("rank")) => Some("ранжирование"),
             (WorkQueue::Git, Some("known")) => Some("ветки"),
             (WorkQueue::Git, Some("heads")) => Some("текущая ветка"),
+            (WorkQueue::Git, Some("push-plan")) => Some("что отправить"),
+            (WorkQueue::Git, Some("last-commit")) => Some("последний коммит"),
+            (WorkQueue::Git, Some("past-messages")) => Some("прошлые сообщения"),
+            (WorkQueue::Git, Some("blame")) => Some("авторы строк"),
+            (WorkQueue::GitWrites, _) => Some("запись в git"),
             // Спросить ветки у сервера и прочитать известные локально - для таблицы одна работа.
             (WorkQueue::Git, Some("served")) => None,
             (queue, name) => panic!("{queue:?} {name:?}: работы нет в таблице"),
@@ -492,6 +523,8 @@ states! {
     files_today = "выбор файла";
     window_today = "окошко";
     question_today = "вопрос о файле";
+    message_today = "сообщение коммита";
+    changes_today = "изменения";
     text_menu_today = "меню текста";
     settings_today = "настройки";
     projects_menu_today = "меню проектов";

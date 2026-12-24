@@ -776,17 +776,6 @@ fn files_segment_closes_the_lists_opened_over_each_other() {
 }
 
 #[test]
-fn a_project_window_has_no_changes_segment() {
-    both_repo(FILES, |h| {
-        let panel_texts = words(h, &crate::files::view::PANEL);
-        assert!(
-            !panel_texts.contains(&t(UiText::Changes).to_owned()),
-            "{panel_texts:?}"
-        );
-    });
-}
-
-#[test]
 fn a_review_without_changes_says_so() {
     both_reviews(&[], |h| {
         h.key("Ctrl+Shift+M");

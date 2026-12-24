@@ -629,6 +629,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "ещё {value} {}",
             plural(value, forms(CountNoun::Commits))
         ),
+        Phrase::CommitFiles(value) => write!(
+            f,
+            "Закоммитить {value} {}",
+            plural(value, forms(CountNoun::Files))
+        ),
+        Phrase::Committed(value) => write!(f, "коммит создан: {value}"),
+        Phrase::Lasted(value) => write!(f, "{value:.1} с"),
+        Phrase::IndexRefused(value) => write!(f, "индекс не изменён: {value}"),
+        Phrase::NotReverted(value) => write!(f, "файл не откачен: {value}"),
     }
 }
 

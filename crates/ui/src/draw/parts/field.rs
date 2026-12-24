@@ -78,6 +78,23 @@ pub fn status_field((style, fonts): (&UiStyle, &Fonts), width: usize, label: &st
 }
 
 impl Painter<'_> {
+    /// Рисует рамку поля `rect`: с фокусом вокруг неё кольцо.
+    pub(crate) fn field_frame(&mut self, rect: Rect, frame: FieldBorder, state: FieldState) {
+        let (theme, scale) = (&self.style.theme, self.style.scale);
+        let radius = self.scaled(frame.radius);
+        if state.focus {
+            self.focus_ring(rect, radius, frame.surface_color);
+        }
+        let border_color = match (state.is_error, state.hovered) {
+            (true, _) => theme.error,
+            (false, true) => theme.dim,
+            _ => theme.control,
+        };
+        let border = scale.size(1.0) as f32;
+        let (edges, rows) = ((rect.left, rect.right()), (rect.top, rect.height));
+        self.bordered_rect(edges, rows, (radius, border), (border_color, theme.inset));
+    }
+
     /// Рисует строку запроса окошка: значок, поле в фокусе, черту снизу; в пустом поле - надпись
     /// `placeholder`.
     pub fn query_bar(
@@ -119,18 +136,7 @@ impl Painter<'_> {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let (rect, face) = (layout.rect, layout.face);
         if let Some(frame) = layout.frame {
-            let radius = self.scaled(frame.radius);
-            if state.focus {
-                self.focus_ring(rect, radius, frame.surface_color);
-            }
-            let border_color = match (state.is_error, state.hovered) {
-                (true, _) => theme.error,
-                (false, true) => theme.dim,
-                _ => theme.control,
-            };
-            let border = scale.size(1.0) as f32;
-            let (edges, rows) = ((rect.left, rect.right()), (rect.top, rect.height));
-            self.bordered_rect(edges, rows, (radius, border), (border_color, theme.inset));
+            self.field_frame(rect, frame, state);
         }
         let (x, width) = layout.text;
         let (left, text_top) = (x.max(0.0), scale.centered(face, rect.top, rect.height));

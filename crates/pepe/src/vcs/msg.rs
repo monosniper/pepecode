@@ -72,6 +72,8 @@ pub enum VcsMsg {
     WriteFinished(u64, Answer<WriteResult>),
     /// Остановить идущую запись.
     StopWrite,
+    /// Показать вывод программы окошком.
+    ShowOutput(OutputState),
     /// Показать, что уйдёт на сервер, и отправить.
     Push,
     PushPlanned(Answer<Result<PushPlan, String>>),

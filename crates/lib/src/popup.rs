@@ -114,6 +114,8 @@ pub fn menu_label(action: KeyAction, is_on: bool) -> (&'static str, KeyAction) {
         KeyAction::ViewWrap if is_on => (t(UiText::NoWrapLines), action),
         KeyAction::ViewWrap => (t(UiText::WrapLines), action),
         KeyAction::GitBlame => ("Git Blame", action),
+        KeyAction::GitStage if is_on => (t(UiText::UnstageOne), action),
+        KeyAction::GitStage => (t(UiText::StageOne), action),
         KeyAction::EditCut => (t(UiText::Cut), action),
         KeyAction::EditCopy => (t(UiText::Copy), action),
         KeyAction::EditPaste => (t(UiText::Paste), action),

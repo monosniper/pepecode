@@ -53,7 +53,8 @@ use steps::{CurrentStep, STEPS_AREA};
 use toasts::{TOASTS_AREA, Toasts};
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
-    BranchLabelView, DIVIDER_GRAB_WIDTH, ReviewStep, STATUS_DELAY, blame_column_width,
+    BranchLabelView, DIVIDER_GRAB_WIDTH, Repository, RepositoryView, ReviewStep, STATUS_DELAY,
+    blame_column_width,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
@@ -135,6 +136,8 @@ pub struct Vcs {
     toasts: TrackedMap<Toasts>,
     /// Окошко с выводом git.
     output: TrackedMap<Output>,
+    /// Последний ответ git о состояниях файлов вместе с веткой и начатым действием.
+    repository: TrackedMap<RepositoryView>,
     /// В каталоге `.git` что-то сменилось, а о ветках ещё не спрошено.
     has_git_dir_changed: bool,
 }
@@ -173,6 +176,7 @@ views_from_state! { Vcs {
         Area(OUTPUT_AREA),
         Place(PlaceId { area: OUTPUT_AREA, parent: OUTPUT_AREA }),
     }
+    repository: RepositoryView[id: ()] => { Repository(id) }
     changes_tab: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
     heading: BranchLabelView[id: ()] => { BranchLabel(id) }
     file_decorations: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
@@ -181,6 +185,12 @@ views_from_state! { Vcs {
 
 impl ComputeView<BranchLabel> for BranchLabelView {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> BranchLabelView {
+        self.clone()
+    }
+}
+
+impl ComputeView<Repository> for RepositoryView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> RepositoryView {
         self.clone()
     }
 }
@@ -385,6 +395,7 @@ impl Component for Vcs {
             VcsMsg::WriteProgress(number, percent) => self.write_progress(number, percent, cx),
             VcsMsg::WriteFinished(number, answer) => self.write_finished(number, answer, cx),
             VcsMsg::StopWrite => self.stop_write(cx),
+            VcsMsg::ShowOutput(state) => self.show_output(state, cx),
             VcsMsg::Push => self.plan_push(cx),
             VcsMsg::PushPlanned(answer) => self.push_planned(answer, cx),
             VcsMsg::Update => self.update_branch(cx),
@@ -584,6 +595,7 @@ impl Component for Vcs {
             running_write: std::mem::take(&mut self.running_write),
             write_count: self.write_count,
             toasts: std::mem::take(&mut self.toasts),
+            repository: std::mem::take(&mut self.repository),
             ..Vcs::default()
         };
         self.schedule_statuses(cx);

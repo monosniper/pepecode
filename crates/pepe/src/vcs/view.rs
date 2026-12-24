@@ -1,5 +1,6 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
+use pepe_lib::vcs::{repository::Operation, status::StatusEntry};
 use pepe_ui::draw::NameColors;
 
 use crate::{
@@ -85,4 +86,28 @@ impl ViewType for ReviewStep {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
     type Value = usize;
+}
+
+/// Репозиторий проекта, каким его видит git; вида нет, если репозитория нет или это окно просмотра.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepositoryView {
+    /// Корень рабочей копии.
+    pub toplevel: PathBuf,
+    /// Каталог, где git хранит индекс и начатое слияние.
+    pub git_dir: PathBuf,
+    /// Открытая ветка; пустая строка - открыт отдельный коммит.
+    pub branch: String,
+    pub operation: Option<Operation>,
+    /// Изменённые, новые и игнорируемые пути.
+    pub entries: Arc<Vec<StatusEntry>>,
+    /// Номер ответа git о состояниях: файл мог смениться, а его состояние остаться прежним.
+    pub serial: u64,
+}
+
+pub struct Repository;
+
+impl ViewType for Repository {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ();
+    type Value = RepositoryView;
 }
