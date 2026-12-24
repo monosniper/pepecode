@@ -1,7 +1,10 @@
 //! Изменения открытых текстов от записанной в git версии. Прежний текст читается один раз на
 //! коммит, сравнение идёт в фоне, а пока его нет, известные изменения сдвигаются за правками.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::{
     Buffer, FileEncoding, Gap, TextPosition,
@@ -98,7 +101,7 @@ impl Changes {
 
     /// Как git назовёт прежний текст файла и есть ли файл в индексе; `None` - файл не из этой
     /// рабочей копии.
-    fn old_text_name(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<(String, bool)> {
+    fn old_text_name(&self, path: &Path, cx: &Cx<Self>) -> Option<(String, bool)> {
         let compared = cx.read::<ComparedCommit>(&())?;
         let name = path.strip_prefix(&compared.toplevel).ok()?;
         if name.starts_with(".git") {

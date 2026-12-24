@@ -68,7 +68,7 @@ fn changes(h: &Harness) -> Vec<(ChangeKind, std::ops::Range<usize>)> {
 /// Точка на полосе у строки `line`.
 fn strip_point(h: &Harness, line: usize) -> Point {
     let mut point = h.code("a.txt", (line, 0));
-    let grid = h.see::<Viewport>(&h.path("a.txt")).unwrap().grid.clone();
+    let grid = h.see::<Viewport>(&h.path("a.txt")).unwrap().grid;
     let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
     point.x = place.x + f64::from(grid.gutter - TEXT_PAD - FOLD - GIT / 2.0);
 
