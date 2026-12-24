@@ -8,7 +8,8 @@ use pepe_core::TextPosition;
 use crate::lang::syntax::snippets;
 
 /// Строка кода места, прочитанная в фоне: `row` - номер строки списка, `text` - текст без отступа,
-/// `range` - его место в строке файла, `found` - границы найденного имени в `text`, `kinds` - виды
+/// а у длинной строки - только часть вокруг имени, с многоточием у обрезанного края; `range` -
+/// место этой части в строке файла, `found` - границы найденного имени в `text`, `kinds` - виды
 /// использования битами по порядку `USAGE_KINDS`.
 #[derive(Debug)]
 pub struct LocationLine {
@@ -90,17 +91,22 @@ pub fn location_line(
 ) -> LocationLine {
     let column = crate::lsp::column(line, utf16_column);
     let indent = line.chars().take_while(|sign| sign.is_whitespace()).count();
-    let text: String = line.chars().skip(indent).take(MAX_CODE).collect::<String>();
-    let text = text.trim_end().to_owned();
-    let name_start = column.saturating_sub(indent);
+    let window_start = match column + name_length <= indent + MAX_CODE {
+        true => indent,
+        false => column.saturating_sub(MAX_CODE / 2).max(indent),
+    };
+    let window: String = line.chars().skip(window_start).take(MAX_CODE).collect();
+    let window = window.trim_end();
+    let ellipsis = if window_start > indent { "…" } else { "" };
+    let name_start = column.saturating_sub(window_start) + ellipsis.chars().count();
     let text_before: String = line.chars().take(column).collect();
     let text_after: String = line.chars().skip(column + name_length).collect();
 
-    let indent_bytes = pepe_ui::util::byte(line, indent);
+    let window_bytes = pepe_ui::util::byte(line, window_start);
     let range = snippets::SnippetRange {
-        start: indent_bytes,
-        end: indent_bytes + text.len(),
-        snippet_start: 0,
+        start: window_bytes,
+        end: window_bytes + window.len(),
+        snippet_start: ellipsis.len(),
     };
 
     LocationLine {
@@ -108,7 +114,7 @@ pub fn location_line(
         range,
         found: (name_start, name_start + name_length),
         kinds: usage_kinds(&text_before, &text_after),
-        text,
+        text: format!("{ellipsis}{window}"),
     }
 }
 
@@ -180,5 +186,19 @@ mod tests {
             ),
             (3, "$this->revokeAll();", (7, 16), through_this | read)
         );
+    }
+
+    #[test]
+    fn name_far_in_a_long_line_stays_in_the_shown_part() {
+        for (before, is_cut) in [(MAX_CODE - 4, false), (MAX_CODE, true), (9000, true)] {
+            let source = format!("  {}name;{}", "я".repeat(before), "б".repeat(400));
+            let line = location_line(0, &source, 2 + before, 4);
+            let (start, end) = line.found;
+            let found: String = line.text.chars().skip(start).take(end - start).collect();
+            assert_eq!(found, "name", "{before}");
+            assert_eq!(line.text.starts_with('…'), is_cut);
+            let shown = &line.text[line.range.snippet_start..];
+            assert_eq!(&source[line.range.start..line.range.end], shown);
+        }
     }
 }
