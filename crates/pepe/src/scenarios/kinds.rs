@@ -369,6 +369,18 @@ impl System for PanickingSystem {
     fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, String> {
         panic_always()
     }
+    fn git_for_user(
+        &self,
+        _: &Path,
+        _: &[&str],
+        _: Option<&str>,
+        _: &crate::system::Observer,
+    ) -> Result<crate::system::UserResult, String> {
+        panic_always()
+    }
+    fn git_object(&self, _: &Path, _: &str) -> Result<crate::system::Object, String> {
+        panic_always()
+    }
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
         panic_always()
     }

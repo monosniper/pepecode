@@ -1,0 +1,394 @@
+//! Команды git, о которых попросил пользователь: коммит, переключение ветки, отправка. Хуки,
+//! фильтры и программы доступа репозитория работают в них, как в терминале, но спросить ничего не
+//! могут: ни пароль, ни текст в редакторе. Идущую команду можно остановить, а её ход виден в
+//! процентах.
+
+use std::{
+    cell::{Cell, RefCell},
+    env,
+    ffi::{OsStr, OsString},
+    path::Path,
+    process::Command,
+    time::Duration,
+};
+
+use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch};
+
+/// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а зависшую команду
+/// останавливает пользователь.
+pub const USER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// Чем кончилась команда пользователя.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UserResult {
+    Done {
+        output: String,
+        /// Сообщения git и хуков без строк хода.
+        log: String,
+    },
+    Refused {
+        output: String,
+        log: String,
+    },
+    /// Команду остановили.
+    Stopped,
+}
+
+/// Кто следит за идущей командой.
+pub struct Observer<'a> {
+    /// Получает ход команды в процентах; он только растёт.
+    pub on_percent: &'a dyn Fn(usize),
+    pub is_needed: &'a dyn Fn() -> bool,
+}
+
+impl Observer<'_> {
+    /// Ход не нужен, остановить нельзя.
+    pub const NONE: Observer<'static> = Observer {
+        on_percent: &|_| {},
+        is_needed: &|| true,
+    };
+}
+
+/// Сколько ждать, прежде чем повторить команду, которой помешал чужой замок индекса.
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(300);
+
+/// Отказал ли git потому, что индекс или ссылку занимает другая его команда.
+fn is_locked(result: &UserResult) -> bool {
+    matches!(result, UserResult::Refused { log, .. }
+        if log.contains(".lock': File exists") && log.contains("Unable to create"))
+}
+
+/// Запускает команду git `arguments` в каталоге `directory` и ждёт её не дольше `limit`; `input`
+/// передаётся в stdin. Если индекс занят, повторяет её один раз. `Err` - git не запустился или не
+/// уложился в срок.
+pub fn run_for_user(
+    directory: &Path,
+    arguments: &[impl AsRef<OsStr>],
+    input: Option<&str>,
+    limit: Duration,
+    observer: &Observer,
+) -> Result<UserResult, String> {
+    let result = run_once(directory, arguments, input, limit, observer)?;
+    if !is_locked(&result) || !(observer.is_needed)() {
+        return Ok(result);
+    }
+    std::thread::sleep(LOCK_RETRY_DELAY);
+
+    run_once(directory, arguments, input, limit, observer)
+}
+
+fn run_once(
+    directory: &Path,
+    arguments: &[impl AsRef<OsStr>],
+    input: Option<&str>,
+    limit: Duration,
+    observer: &Observer,
+) -> Result<UserResult, String> {
+    let progress = Progress::new(observer.on_percent);
+    let watch = Watch {
+        on_error_output: &|bytes| progress.read(bytes),
+        is_needed: observer.is_needed,
+    };
+    let result = process::run_watched(command(directory, arguments), input, limit, &watch)?;
+
+    Ok(match result {
+        None => UserResult::Stopped,
+        Some(ProcessOutput {
+            success,
+            output,
+            error_output,
+            ..
+        }) => {
+            let log = without_progress(&error_output);
+            match success {
+                true => UserResult::Done { output, log },
+                false => UserResult::Refused { output, log },
+            }
+        }
+    })
+}
+
+/// То же, что `run_for_user`, без наблюдения: вывод команды или текст отказа.
+pub fn call_for_user(
+    directory: &Path,
+    arguments: &[impl AsRef<OsStr>],
+    limit: Duration,
+) -> Result<String, String> {
+    match run_for_user(directory, arguments, None, limit, &Observer::NONE)? {
+        UserResult::Done { output, .. } => Ok(output),
+        UserResult::Refused { output, log } => {
+            let message = if log.trim().is_empty() { output } else { log };
+
+            Err(message.trim().to_owned())
+        }
+        UserResult::Stopped => Err(String::new()),
+    }
+}
+
+fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(["-c", "core.fsmonitor=false"])
+        .args(arguments)
+        .current_dir(directory)
+        // Сообщения git разбирает редактор; кодировку вывода эта настройка не меняет.
+        .env("LANGUAGE", "en")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .env("GIT_MERGE_AUTOEDIT", "no");
+    if let Some(ssh_command) = ssh_command(directory) {
+        command.env("GIT_SSH_COMMAND", ssh_command);
+    }
+
+    command
+}
+
+/// Команда ssh из настроек пользователя с ключом, который запрещает ей спрашивать. `None` - своя
+/// программа вместо ssh: её ключей редактор не знает.
+fn ssh_command(directory: &Path) -> Option<OsString> {
+    let from_config = || {
+        let arguments = ["config", "--get", "core.sshCommand"];
+        let output = process::call("git", &arguments, Some(directory), None, LOCAL_TIMEOUT).ok()?;
+
+        Some(OsString::from(output.trim_end_matches('\n')))
+    };
+    let user_command = env::var_os("GIT_SSH_COMMAND").or_else(from_config);
+    if user_command.is_none() && env::var_os("GIT_SSH").is_some() {
+        return None;
+    }
+
+    silent_ssh(user_command.unwrap_or_else(|| "ssh".into()))
+}
+
+/// Добавляет команде `ssh` ключ `BatchMode`: с ним ssh отказывает там, где спросил бы.
+fn silent_ssh(mut ssh_command: OsString) -> Option<OsString> {
+    let program = (ssh_command.as_encoded_bytes().split(|&byte| byte == b' ')).next()?;
+    let is_ssh = program == b"ssh" || program.ends_with(b"/ssh");
+    if is_ssh {
+        ssh_command.push(" -o BatchMode=yes");
+    }
+
+    is_ssh.then_some(ssh_command)
+}
+
+/// Разбор хода по кускам stderr.
+struct Progress<'a> {
+    report: &'a dyn Fn(usize),
+    /// Начало строки, конец которой ещё не пришёл.
+    line_start: RefCell<Vec<u8>>,
+    percent: Cell<Option<usize>>,
+}
+
+impl<'a> Progress<'a> {
+    fn new(report: &'a dyn Fn(usize)) -> Self {
+        Progress {
+            report,
+            line_start: RefCell::default(),
+            percent: Cell::new(None),
+        }
+    }
+
+    fn read(&self, bytes: &[u8]) {
+        /// Строка длиннее ходом не бывает.
+        const MAX_LINE: usize = 1024;
+        let mut line = self.line_start.borrow_mut();
+        for &byte in bytes {
+            match byte {
+                b'\r' | b'\n' => {
+                    let percent = percent(&String::from_utf8_lossy(&line));
+                    line.clear();
+                    if percent.is_some() && percent > self.percent.get() {
+                        self.percent.set(percent);
+                        percent.into_iter().for_each(self.report);
+                    }
+                }
+                _ if line.len() < MAX_LINE => line.push(byte),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Шаги git, которые занимают почти всё время, и какая доля хода приходится на каждый: с какого
+/// процента и сколько.
+const STAGES: [(&str, usize, usize); 4] = [
+    ("Writing objects:", 0, 100),
+    ("Receiving objects:", 0, 90),
+    ("Resolving deltas:", 90, 10),
+    ("Updating files:", 0, 100),
+];
+
+/// Ход всей команды по строке git `Writing objects:  45% (9/20)`; `None` - строка не о ходе.
+fn percent(line: &str) -> Option<usize> {
+    let (rest, start, share) = STAGES
+        .iter()
+        .find_map(|&(title, start, share)| Some((line.strip_prefix(title)?, start, share)))?;
+    let done: usize = rest.trim_start().split_once('%')?.0.parse().ok()?;
+
+    Some(start + done.min(100) * share / 100)
+}
+
+/// Сообщения из stderr: из строк, которые git переписывал возвратом каретки, остаётся последняя, а
+/// законченный ход пропадает.
+fn without_progress(error_output: &str) -> String {
+    let lines = error_output.lines().filter_map(|line| {
+        let shown = line.trim_end_matches('\r').rsplit('\r').next()?;
+        let message = shown.strip_prefix("remote: ").unwrap_or(shown);
+        let is_progress = message.contains("% (") && message.contains(": ")
+            || message.starts_with("Enumerating objects:")
+            || message.starts_with("Total ") && message.contains("(delta ")
+            || message.starts_with("Delta compression using");
+
+        (!is_progress).then_some(shown)
+    });
+    let mut log: String = lines.flat_map(|line| [line, "\n"]).collect();
+    log.truncate(log.trim_end().len());
+
+    log
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::infra::util::TempDir;
+
+    const AUTHOR: [&str; 4] = ["-c", "user.name=t", "-c", "user.email=t@t"];
+
+    fn run(directory: &Path, arguments: &[&str]) -> UserResult {
+        let arguments = [&AUTHOR[..], arguments].concat();
+
+        run_for_user(directory, &arguments, None, LOCAL_TIMEOUT, &Observer::NONE).unwrap()
+    }
+
+    fn repository(name: &str) -> TempDir {
+        let root = TempDir::new(name);
+        run(&root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("a"), "раз\n").unwrap();
+        run(&root, &["add", "-A"]);
+
+        root
+    }
+
+    fn set_hook(root: &Path, name: &str, script: &str) {
+        let hook = root.join(".git/hooks").join(name);
+        fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        crate::platform::set_mode(&hook, 0o755).unwrap();
+    }
+
+    #[test]
+    fn refusal_of_a_hook_brings_its_whole_output() {
+        let root = repository("user-hook");
+        set_hook(&root, "pre-commit", "echo проверка; echo плохо >&2; exit 1");
+        let refused = run(&root, &["commit", "-m", "a"]);
+        let UserResult::Refused { log, .. } = &refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(log, "проверка\nплохо");
+        let done = run(&root, &["commit", "--no-verify", "-q", "-m", "a"]);
+        assert!(matches!(done, UserResult::Done { .. }), "{done:?}");
+    }
+
+    /// Команда, которой нужен текст, не открывает редактор и не зависает.
+    #[test]
+    fn commands_never_open_an_editor() {
+        let root = repository("user-editor");
+        run(&root, &["config", "core.editor", "sleep 60 #"]);
+        run(&root, &["commit", "-q", "-m", "a"]);
+        let amended = run(&root, &["commit", "-q", "--amend"]);
+        assert!(matches!(amended, UserResult::Done { .. }), "{amended:?}");
+    }
+
+    #[test]
+    fn stopped_command_releases_the_index() {
+        let root = repository("user-stop");
+        set_hook(&root, "pre-commit", "touch started; sleep 60");
+        let observer = Observer {
+            on_percent: &|_| {},
+            is_needed: &|| !root.join("started").exists(),
+        };
+        let arguments = [&AUTHOR[..], &["commit", "-m", "a"]].concat();
+        let result = run_for_user(&root, &arguments, None, LOCAL_TIMEOUT, &observer);
+        assert_eq!(result, Ok(UserResult::Stopped));
+        assert!(!root.join(".git/index.lock").exists());
+    }
+
+    /// Чужая команда git освобождает индекс, пока идёт ожидание; а если не освободила - отказ.
+    #[test]
+    fn busy_index_is_tried_once_more() {
+        let root = repository("user-lock");
+        let lock = root.join(".git/index.lock");
+        fs::write(&lock, "").unwrap();
+        let refused = run(&root, &["add", "a"]);
+        assert!(is_locked(&refused), "{refused:?}");
+        let done = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(LOCK_RETRY_DELAY / 2);
+                fs::remove_file(&lock).unwrap();
+            });
+
+            run(&root, &["add", "a"])
+        });
+        assert!(matches!(done, UserResult::Done { .. }), "{done:?}");
+    }
+
+    #[test]
+    fn message_is_read_from_the_input() {
+        let root = repository("user-input");
+        let arguments = [&AUTHOR[..], &["commit", "-q", "-F", "-"]].concat();
+        let message = Some("Тема\n\nПодробности");
+        run_for_user(&root, &arguments, message, LOCAL_TIMEOUT, &Observer::NONE).unwrap();
+        let log = call_for_user(&root, &["log", "-1", "--format=%B"], LOCAL_TIMEOUT).unwrap();
+        assert_eq!(log.trim(), "Тема\n\nПодробности");
+    }
+
+    #[test]
+    fn push_reports_its_progress_up_to_the_end() {
+        let root = repository("user-push");
+        run(&root, &["commit", "-q", "-m", "a"]);
+        run(&root, &["init", "-q", "--bare", "server"]);
+        let server = root.join("server").display().to_string();
+        run(&root, &["remote", "add", "origin", &server]);
+        let seen = RefCell::new(Vec::new());
+        let observer = Observer {
+            on_percent: &|percent| seen.borrow_mut().push(percent),
+            is_needed: &|| true,
+        };
+        let push = ["push", "--progress", "origin", "main"];
+        let result = run_for_user(&root, &push, None, LOCAL_TIMEOUT, &observer).unwrap();
+        let UserResult::Done { log, .. } = result else {
+            panic!("{result:?}");
+        };
+        let seen = seen.into_inner();
+        assert_eq!(seen.last(), Some(&100));
+        assert!(seen.is_sorted_by(|one, next| one < next), "{seen:?}");
+        assert!(!log.contains('%') && log.contains("main -> main"), "{log}");
+    }
+
+    #[test]
+    fn progress_is_read_across_the_chunks() {
+        let seen = RefCell::new(Vec::new());
+        let report = |percent| seen.borrow_mut().push(percent);
+        let progress = Progress::new(&report);
+        let chunks = [
+            "remote: Counting objects: 50% (1/2)\rReceiving obj",
+            "ects:  50% (1/2)\rReceiving objects: 40% (1/2)\r",
+            "Resolving deltas: 50% (1/2)\r\nУзел: 99% (x)\n",
+        ];
+        chunks
+            .iter()
+            .for_each(|chunk| progress.read(chunk.as_bytes()));
+        assert_eq!(*seen.borrow(), [45, 95]);
+    }
+
+    #[test]
+    fn own_ssh_options_stay_and_other_programs_are_not_touched() {
+        let silent = |command: &str| silent_ssh(command.into());
+        assert_eq!(silent("ssh"), Some("ssh -o BatchMode=yes".into()));
+        let with_key = "/usr/bin/ssh -i key";
+        let expected = "/usr/bin/ssh -i key -o BatchMode=yes";
+        assert_eq!(silent(with_key), Some(expected.into()));
+        assert_eq!(silent("plink -batch"), None);
+    }
+}

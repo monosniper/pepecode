@@ -139,12 +139,48 @@ pub fn output(
     })
 }
 
+/// Наблюдение за идущей программой с потока, который её ждёт.
+pub struct Watch<'a> {
+    /// Получает каждый прочитанный кусок stderr.
+    pub on_error_output: &'a dyn Fn(&[u8]),
+    /// Нужна ли ещё программа: ненужную просят завершиться, как не уложившуюся в срок.
+    pub is_needed: &'a dyn Fn() -> bool,
+}
+
+/// Сколько под наблюдением ждут конца вывода, когда сама программа уже вышла: его может держать
+/// процесс, который она оставила работать.
+const OUTPUT_GRACE: Duration = Duration::from_secs(1);
+
+/// Как часто проверяется, нужна ли ещё программа.
+const NEED_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+/// То же, что `run`, для готовой команды и под наблюдением `watch`. `None` - программу остановили:
+/// она стала не нужна.
+pub fn run_watched(
+    command: Command,
+    input: Option<&str>,
+    timeout: Duration,
+    watch: &Watch,
+) -> Result<Option<ProcessOutput>, String> {
+    let result = launch_command(command, input, (timeout, OUTPUT), Some(watch))?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+
+    Ok(result.map(|(status, output, error_output)| ProcessOutput {
+        success: status.success(),
+        code: status.code(),
+        output: text(output),
+        error_output: text(error_output),
+    }))
+}
+
 /// Событие о завершении программы или конце одного из её каналов вывода.
 enum ProcessEnd {
     Exited(std::io::Result<ExitStatus>),
     Closed,
     /// Канал дал больше предела, дальше его не читают.
     Overflow,
+    /// Кусок stderr для наблюдателя.
+    ErrorOutput(Vec<u8>),
 }
 
 /// Запрещает git и ssh спрашивать пароль: ответить на вопрос служебной команды некому.
@@ -167,8 +203,26 @@ fn launch(
     max_output: usize,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
     let mut command = Command::new(program);
+    command.args(arguments);
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    let result = launch_command(command, input, (timeout, max_output), None)?;
+
+    result.ok_or_else(|| Phrase::NoAnswerIn(&timeout.as_secs_f64()).to_string())
+}
+
+type RawOutput = (ExitStatus, Vec<u8>, Vec<u8>);
+
+/// Запускает готовую команду. `None` бывает только под наблюдением: программа стала не нужна.
+fn launch_command(
+    mut command: Command,
+    input: Option<&str>,
+    (timeout, max_output): (Duration, usize),
+    watch: Option<&Watch>,
+) -> Result<Option<RawOutput>, String> {
+    let program = command.get_program().to_owned();
     crate::platform::own_group(&mut command)
-        .args(arguments)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -177,9 +231,6 @@ fn launch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     never_ask(&mut command);
-    if let Some(directory) = directory {
-        command.current_dir(directory);
-    }
     let mut child = command.spawn().map_err(|error| {
         Phrase::NotStarted {
             program: &program.display(),
@@ -191,7 +242,7 @@ fn launch(
     let (end_sender, end_receiver) = mpsc::channel();
     // Вывод читают отдельные потоки, иначе заполненный канал остановил бы программу. Прочитанное
     // копится в общем буфере, чтобы забрать его, не дожидаясь конца канала.
-    let spawn_reader = |mut pipe: Box<dyn Read + Send>| {
+    let spawn_reader = |mut pipe: Box<dyn Read + Send>, is_watched: bool| {
         let buffer = Arc::new(Mutex::new(Vec::new()));
         let thread_buffer = Arc::clone(&buffer);
         let end_sender = end_sender.clone();
@@ -208,6 +259,10 @@ fn launch(
                             break ProcessEnd::Overflow;
                         }
                         bytes.extend_from_slice(&chunk[..size]);
+                        drop(bytes);
+                        if is_watched {
+                            let _ = end_sender.send(ProcessEnd::ErrorOutput(chunk[..size].into()));
+                        }
                     }
                     Err(error) if error.kind() == ErrorKind::Interrupted => {}
                     Err(_) => break ProcessEnd::Closed,
@@ -218,8 +273,9 @@ fn launch(
 
         buffer
     };
-    let output = child.stdout.take().map(|pipe| spawn_reader(Box::new(pipe)));
-    let error_output = child.stderr.take().map(|pipe| spawn_reader(Box::new(pipe)));
+    let output = (child.stdout.take()).map(|pipe| spawn_reader(Box::new(pipe), false));
+    let error_output =
+        (child.stderr.take()).map(|pipe| spawn_reader(Box::new(pipe), watch.is_some()));
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         let input = input.to_owned();
         // Программа может закрыть ввод раньше: тогда об ошибке скажет она сама.
@@ -234,9 +290,33 @@ fn launch(
     let started = Instant::now();
     let mut open_pipes = usize::from(output.is_some()) + usize::from(error_output.is_some());
     let (mut status, mut is_overflow, mut wait_error) = (None, false, None);
+    let mut is_stopped = false;
+    let mut deadline = timeout;
     while status.is_none() || open_pipes > 0 {
-        match end_receiver.recv_timeout(timeout.saturating_sub(started.elapsed())) {
-            Ok(ProcessEnd::Exited(Ok(exit_status))) => status = Some(exit_status),
+        let time_left = deadline.saturating_sub(started.elapsed());
+        let wait = watch.map_or(time_left, |_| time_left.min(NEED_CHECK_INTERVAL));
+        let end = end_receiver.recv_timeout(wait);
+        if let Some(watch) = watch
+            && !(watch.is_needed)()
+        {
+            is_stopped = true;
+            if let Ok(ProcessEnd::Exited(Ok(exit_status))) = end {
+                status = Some(exit_status);
+            }
+            break;
+        }
+        match end {
+            Ok(ProcessEnd::ErrorOutput(bytes)) => {
+                if let Some(watch) = watch {
+                    (watch.on_error_output)(&bytes);
+                }
+            }
+            Ok(ProcessEnd::Exited(Ok(exit_status))) => {
+                status = Some(exit_status);
+                if watch.is_some() {
+                    deadline = deadline.min(started.elapsed() + OUTPUT_GRACE);
+                }
+            }
             Ok(ProcessEnd::Closed) => open_pipes -= 1,
             Ok(ProcessEnd::Overflow) => {
                 is_overflow = true;
@@ -246,6 +326,7 @@ fn launch(
                 wait_error = Some(error);
                 break;
             }
+            Err(_) if wait < time_left => {}
             Err(_) => break,
         }
     }
@@ -257,12 +338,17 @@ fn launch(
         while let Ok(end) =
             end_receiver.recv_timeout(TERMINATION_GRACE.saturating_sub(asked.elapsed()))
         {
-            if matches!(end, ProcessEnd::Exited(_)) {
+            if let ProcessEnd::Exited(exit) = end {
+                // Программа могла успеть кончить дело, когда её попросили остановиться.
+                status = exit.ok().filter(|_| is_stopped);
                 break;
             }
         }
     }
+    // Процесс, который оставила работать программа под наблюдением, живёт дальше.
+    let is_left_running = watch.is_some() && status.is_some() && !is_stopped;
     if (status.is_none() || open_pipes > 0)
+        && !is_left_running
         && let Err(error) = crate::platform::kill_group(group_id)
     {
         log!("{} не остановлена: {error}", program.display());
@@ -278,6 +364,9 @@ fn launch(
         }
         .to_string());
     }
+    if is_stopped && !status.is_some_and(|status| status.success()) {
+        return Ok(None);
+    }
     if let Some(error) = wait_error {
         return Err(Phrase::ExitUnknown {
             program: &program.display(),
@@ -292,7 +381,7 @@ fn launch(
     };
     let status = status.ok_or_else(|| Phrase::NoAnswerIn(&shown_timeout).to_string())?;
 
-    Ok((status, output, error_output))
+    Ok(Some((status, output, error_output)))
 }
 
 fn lock(bytes: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
@@ -440,6 +529,54 @@ mod tests {
         assert!(words("~/.cargo/bin/missing").is_err());
         crate::platform::set_mode(&server_path, 0o644).unwrap();
         assert!(words("~/.cargo/bin/own-server").is_err(), "не исполняемый");
+    }
+
+    /// Запускает сценарий оболочки под наблюдением: итог и куски stderr.
+    fn watch_script(
+        script: &str,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Result<Option<ProcessOutput>, String>, String) {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let watch = Watch {
+            on_error_output: &|bytes| seen.borrow_mut().extend_from_slice(bytes),
+            is_needed,
+        };
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        let result = run_watched(command, None, PROBE, &watch);
+
+        (result, String::from_utf8(seen.into_inner()).unwrap())
+    }
+
+    #[test]
+    fn watched_program_shows_its_errors_and_stops_when_not_needed() {
+        let (result, seen) = watch_script("printf a >&2; printf b >&2; echo c; exit 4", &|| true);
+        let output = result.unwrap().unwrap();
+        assert_eq!((output.success, output.code), (false, Some(4)));
+        assert_eq!((output.output.as_str(), seen.as_str()), ("c\n", "ab"));
+        assert_eq!(output.error_output, "ab");
+
+        let started = Instant::now();
+        let is_needed = || started.elapsed() < Duration::from_millis(200);
+        let (result, _) = watch_script("sleep 30", &is_needed);
+        assert!(result.unwrap().is_none());
+        assert!(started.elapsed() < TERMINATION_GRACE);
+    }
+
+    /// Хук может оставить работать свой процесс: итога программы он не задерживает и сам жив.
+    #[test]
+    fn process_left_by_a_watched_program_does_not_hold_its_result() {
+        let directory = crate::infra::util::TempDir::new("process-left");
+        let marker = directory.join("done");
+        let script = format!("(sleep 2; touch {}) & exit 0", marker.display());
+        let started = Instant::now();
+        let (result, _) = watch_script(&script, &|| true);
+        assert!(result.unwrap().unwrap().success);
+        assert!(started.elapsed() < Duration::from_millis(1900));
+        while !marker.exists() {
+            assert!(started.elapsed() < PROBE, "оставленный процесс убит");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Программу, не уложившуюся в срок, сначала просят завершиться: она успевает убрать за собой.

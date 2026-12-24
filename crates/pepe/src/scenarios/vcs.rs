@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use pepe_lib::chat;
+use pepe_lib::{
+    chat,
+    vcs::{objects::Objects, user_command::run_for_user},
+};
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::Tone},
     text::{UiText, t},
@@ -28,7 +31,7 @@ use crate::{
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
-    system::{PreparedReview, ReviewTarget},
+    system::{Object, Observer, PreparedReview, ReviewTarget, UserResult},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Decorations},
@@ -38,6 +41,9 @@ use crate::{
         view::{AUTHORS_MIN, AUTHORS_WIDTH, DIVIDER_GRAB_WIDTH, STATUS_DELAY},
     },
 };
+
+/// Срок команд git в сценариях.
+const GIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// Git поддельной системы. Команды исполняет настоящая программа в каталоге сценария, а просмотр
 /// веток и запуск окон только записываются.
@@ -50,6 +56,7 @@ pub struct Git {
     pub prepared: Option<PreparedReview>,
     /// Запущенные окна: проект, ревизия, от которой смотрят изменения, и подпись.
     pub launches: Vec<(PathBuf, Option<String>, Option<String>)>,
+    objects: Objects,
 }
 
 impl Git {
@@ -71,10 +78,32 @@ impl Git {
         pepe_lib::vcs::git::run(dir, arguments, limit)
     }
 
+    /// Команда пользователя: настоящая, с автором сценария вместо настроек машины.
+    pub fn run_for_user(
+        &mut self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String> {
+        self.calls.push(arguments.join(" "));
+        if arguments.contains(&self.failing) {
+            return Err("нет ответа".into());
+        }
+        let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
+        let arguments = [&author[..], arguments].concat();
+
+        run_for_user(dir, &arguments, input, GIT_LIMIT, observer)
+    }
+
+    pub fn object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        self.objects.read(dir, name, GIT_LIMIT)
+    }
+
     pub fn checkout(&mut self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
         self.calls.push(format!("checkout {name} {is_remote}"));
         let arguments = ["checkout", name, "--"];
-        let result = pepe_lib::vcs::git::run_for_user(root, &arguments, Duration::from_secs(20));
+        let result = pepe_lib::vcs::user_command::call_for_user(root, &arguments, GIT_LIMIT);
 
         result.map(drop)
     }

@@ -180,6 +180,7 @@ pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextP
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vcs::user_command;
     use crate::{infra::util::TempDir, search::fuzzy::rank};
 
     #[test]
@@ -231,7 +232,7 @@ mod tests {
         let list = || project_files(&root, &|| false).unwrap().paths;
         assert_eq!(list(), [PathBuf::from("свой.txt")], "без git");
         for arguments in [&["init", "-q"][..], &["add", "."]] {
-            git::run_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
+            user_command::call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
         }
         assert_eq!(list(), [PathBuf::from("свой.txt")], "с git");
     }
@@ -240,7 +241,7 @@ mod tests {
     #[test]
     fn silent_git_is_an_error_and_not_a_walk() {
         let root = TempDir::new("silent-git");
-        git::run_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
         fs::write(root.join(".gitignore"), "dist.js\n").unwrap();
         fs::write(root.join("dist.js"), "").unwrap();
         let list = |timeout| files_within(&root, &|| false, (MAX_FILES, timeout));

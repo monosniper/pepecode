@@ -43,9 +43,9 @@ use crate::{
     system::{
         self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
-        ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, UpdateSetup,
-        WatchEvent, WriteError, store,
+        Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
+        RescuedFiles, ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive,
+        UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
 
@@ -805,6 +805,22 @@ impl System for FakeSystem {
         let is_missing = state.missing_programs.iter().any(|name| name == "git");
 
         state.git.run(is_missing, dir, arguments, timeout)
+    }
+
+    fn git_for_user(
+        &self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String> {
+        let state = &mut self.state();
+
+        state.git.run_for_user(dir, arguments, input, observer)
+    }
+
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        self.state().git.object(dir, name)
     }
 
     fn checkout(&self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {

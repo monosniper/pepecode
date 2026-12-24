@@ -136,20 +136,6 @@ pub fn command(
     Ok((command, limit))
 }
 
-/// Запускает команду git, о которой попросил пользователь, например переключение ветки. Хуки,
-/// фильтры и программы доступа репозитория работают в ней, как в терминале, выключен только
-/// `core.fsmonitor`.
-pub fn run_for_user(
-    directory: &Path,
-    arguments: &[&str],
-    limit: Duration,
-) -> Result<String, String> {
-    let monitor_off = ["-c", "core.fsmonitor=false"];
-    let arguments: Vec<&str> = monitor_off.iter().chain(arguments).copied().collect();
-
-    process::call("git", &arguments, Some(directory), None, limit)
-}
-
 /// Разбирает вывод `git blame --porcelain`.
 pub fn blame(porcelain: &str) -> Blames {
     // Поля коммита git печатает один раз, перед первой его строкой. Готовая запись общая для всех
@@ -434,6 +420,7 @@ pub fn shift(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vcs::user_command::call_for_user;
 
     #[test]
     fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {
@@ -654,7 +641,7 @@ mod tests {
     fn branch_switch_keeps_hooks_and_filters_but_not_the_monitor() {
         let hostile = Hostile::new("hostile-switch");
         let project = hostile.directory.join("project");
-        let switch = |limit| run_for_user(&project, &["checkout", "-q", "--detach"], limit);
+        let switch = |limit| call_for_user(&project, &["checkout", "-q", "--detach"], limit);
         let program = hostile.program();
         hostile.set("project", "core.fsmonitor", &program);
         switch(process::LOCAL_TIMEOUT).unwrap();
@@ -668,7 +655,7 @@ mod tests {
         hostile.run_unguarded("project", &["commit", "-q", "-a", "-m", "b"]);
         hostile.set("project", "filter.f.smudge", &format!("{program} cat"));
         let checkout = ["checkout", "-q", "--detach", "HEAD~1"];
-        run_for_user(&project, &checkout, process::LOCAL_TIMEOUT).unwrap();
+        call_for_user(&project, &checkout, process::LOCAL_TIMEOUT).unwrap();
         assert!(hostile.has_program_run());
         assert_eq!(std::fs::read_to_string(project.join("a")).unwrap(), "раз\n");
     }

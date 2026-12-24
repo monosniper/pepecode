@@ -14,7 +14,10 @@ use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
-    infra::{clipboard::ClipboardHandle, process},
+    infra::{
+        clipboard::ClipboardHandle,
+        process::{self, LOCAL_TIMEOUT},
+    },
     lang::grammars,
     lsp::registry::{self, ServerEntry},
     platform::{self, environment, requirements},
@@ -27,6 +30,8 @@ use pepe_lib::{
     vcs::{
         branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
+        objects::Objects,
+        user_command::{self, USER_TIMEOUT},
     },
     viewers::{
         self,
@@ -45,10 +50,10 @@ use serde_json::Value;
 
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
-    PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-    ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, WakeFn,
-    WatchEvent, WriteError,
+    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, Object, Observer,
+    ParseResult, PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement,
+    RescuedFiles, ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
+    UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -75,6 +80,8 @@ pub struct RealSystem {
     system_clipboard: Mutex<SystemClipboard>,
     /// Аварийные копии этого окна.
     copies: Mutex<WindowCopies>,
+    /// Процессы, которые читают содержимое файлов из git.
+    git_objects: Objects,
     /// На сколько замер перевёл часы вперёд.
     #[cfg(feature = "measure")]
     clock_shift: Mutex<std::time::Duration>,
@@ -89,6 +96,7 @@ impl RealSystem {
             chats: ChatProcesses::new(wake),
             system_clipboard: Mutex::default(),
             copies: Mutex::default(),
+            git_objects: Objects::default(),
             #[cfg(feature = "measure")]
             clock_shift: Mutex::default(),
         }
@@ -394,8 +402,22 @@ impl System for RealSystem {
         git::run(dir, arguments, limit)
     }
 
+    fn git_for_user(
+        &self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String> {
+        user_command::run_for_user(dir, arguments, input, USER_TIMEOUT, observer)
+    }
+
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        self.git_objects.read(dir, name, LOCAL_TIMEOUT)
+    }
+
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
-        let run = |arguments: &[&str], limit| git::run_for_user(root, arguments, limit);
+        let run = |arguments: &[&str], limit| user_command::call_for_user(root, arguments, limit);
         let remote_branch = format!("origin/{name}");
         let result = match remote {
             true => {
@@ -576,7 +598,8 @@ mod tests {
         let git = |root: &Path, arguments: &[&str]| {
             let identity = ["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"];
             let arguments = [&identity, arguments].concat();
-            let output = git::run_for_user(root, &arguments, GIT_NETWORK_TIMEOUT).unwrap();
+            let output =
+                user_command::call_for_user(root, &arguments, GIT_NETWORK_TIMEOUT).unwrap();
 
             output.trim().to_owned()
         };
@@ -610,7 +633,7 @@ mod tests {
     fn checkout_of_a_missing_branch_spares_the_file_of_its_name() {
         let project = TempDir::new("checkout-file");
         let run = |arguments: &[&str]| {
-            git::run_for_user(&project, arguments, GIT_NETWORK_TIMEOUT).unwrap()
+            user_command::call_for_user(&project, arguments, GIT_NETWORK_TIMEOUT).unwrap()
         };
         run(&["init", "-q", "-b", "main"]);
         fs::write(project.join("docs"), "записано\n").unwrap();

@@ -47,6 +47,10 @@ use pepe_lib::updates::{
     local_time::LocalTime,
 };
 pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
+pub use pepe_lib::vcs::{
+    objects::Object,
+    user_command::{Observer, UserResult},
+};
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
     pdf::Document,
@@ -303,6 +307,19 @@ pub trait System: Trash + Send + Sync {
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
     /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
+    /// Выполняет команду git, о которой попросил пользователь: хуки и фильтры репозитория работают,
+    /// как в терминале. `input` передаётся ей в stdin, а ход и остановка идут через `observer`.
+    /// `Err` - git не запустился.
+    fn git_for_user(
+        &self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String>;
+    /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
+    /// `:0:путь`, где путь - от корня репозитория.
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String>;
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и
     /// заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
