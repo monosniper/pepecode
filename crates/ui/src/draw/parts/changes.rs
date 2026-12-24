@@ -693,7 +693,7 @@ mod tests {
             height: 800,
         };
         let layout = ChangesLayout::new(&painter, area, ("", "", false));
-        assert_eq!(layout.list_height, 800 - 124);
+        assert_eq!(layout.list_height, 800 - 156);
         let row = ChangeRow::File(file("a.rs", "src"));
         let at = |x: f32, y: i32, row| layout.under(&painter, (x.into(), y.into()), row);
         let rect = layout.row_button(&painter, &row, 48).unwrap();
