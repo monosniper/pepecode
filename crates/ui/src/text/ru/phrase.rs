@@ -713,6 +713,22 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{files} {} снова будут такими, как {time}, а новые с тех пор уйдут в корзину. Перед откатом ставится точка: к ней можно вернуться.",
             plural(files, forms(CountNoun::Files))
         ),
+        Phrase::LineHistory(value) => write!(f, "История строки {value}"),
+        Phrase::LinesHistory { first, last } => write!(f, "История строк {first}-{last}"),
+        Phrase::HistoryOf(value) => write!(f, "{value} · с учётом переименований"),
+        Phrase::PickStopped(value) => write!(
+            f,
+            "Перенос остановлен: конфликт в {value} {}",
+            plural(value, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::RevertStopped(value) => write!(
+            f,
+            "Отмена остановлена: конфликт в {value} {}",
+            plural(value, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::CommitCount(value) => {
+            write!(f, "{value} {}", plural(value, forms(CountNoun::Commits)))
+        }
     }
 }
 

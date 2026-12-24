@@ -2,13 +2,14 @@
 //! рабочей копии, она узнаёт у `Changes`, а содержимое версий читает из git сама.
 
 mod comparison;
+mod history;
 mod merge;
 mod merge_page;
 pub mod msg;
 mod page;
 pub mod view;
 
-use std::{path::PathBuf, time::Instant};
+use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use pepe_core::{Snapshot, TextPosition};
 use pepe_ui::{
@@ -30,6 +31,7 @@ use crate::{
     texts::view::{Decorations, LineGaps, Text},
 };
 use comparison::Comparison;
+use history::Subject;
 use merge::{MergeBackdrop, MergeWindow, MergedText};
 use merge_page::{MERGE, MERGE_BACKDROP};
 use msg::DiffsMsg;
@@ -41,17 +43,17 @@ type PendingRevert = (PathBuf, (TextPosition, TextPosition, String), Snapshot);
 
 #[derive(Default)]
 pub struct Diffs {
-    /// Открытое сравнение по пути его вкладки; больше одного не бывает.
+    /// Вкладки "Сравнение" и "История" по их путям; больше одной каждого вида не бывает.
     comparison: TrackedMap<Comparison>,
     /// Вид новых сравнений: рядом или одной колонкой.
     is_split: bool,
     /// Сколько раз спрашивали версии: по этому числу вопросы получают номера.
     request_count: u64,
-    /// Версии, которые сейчас сопоставляются.
-    pending_texts: Option<(Snapshot, Snapshot)>,
     pending_revert: Option<PendingRevert>,
-    /// Вкладка, текст которой уже открыт: когда он закроется, закроется и сравнение.
-    opened_page: Option<PathBuf>,
+    /// Чью историю показать, когда страница вкладки будет записана.
+    pending_history: Option<Subject>,
+    /// Вкладки, тексты которых уже открыты: когда текст закроется, закроется и сравнение.
+    opened_pages: BTreeSet<PathBuf>,
     /// Окно "Слияние", затемнение под ним и текст результата по пути файла.
     merge: TrackedMap<MergeWindow>,
     merge_backdrop: TrackedMap<MergeBackdrop>,
@@ -81,11 +83,17 @@ impl ComputeView<Area> for Comparison {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
         AreaView {
             key_handling: Some(KeyHandling {
-                context: Context::Comparison,
-                accepts_text: false,
+                context: match self.history {
+                    Some(_) => Context::History,
+                    None => Context::Comparison,
+                },
+                accepts_text: self.history.is_some(),
                 sees_unhandled: false,
             }),
-            actions: page::ACTIONS,
+            actions: match self.history {
+                Some(_) => history::ACTIONS,
+                None => page::ACTIONS,
+            },
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
@@ -108,9 +116,13 @@ impl Component for Diffs {
         match msg {
             DiffsMsg::Compare(request) => self.compare(request, cx),
             DiffsMsg::PageReady(request, answer) => self.page_ready(request, answer, cx),
-            DiffsMsg::VersionsRead(serial, answer) => self.versions_read(serial, answer, cx),
-            DiffsMsg::Compared(serial, answer) => self.compared(serial, answer, cx),
-            DiffsMsg::Colored(serial, side, reply) => self.colored(serial, side, reply, cx),
+            DiffsMsg::VersionsRead(page, serial, answer) => {
+                self.versions_read(&page, serial, answer, cx);
+            }
+            DiffsMsg::Compared(page, serial, answer) => self.compared(&page, serial, answer, cx),
+            DiffsMsg::Colored(page, serial, side, reply) => {
+                self.colored(&page, serial, side, reply, cx);
+            }
             DiffsMsg::Merge(name) => self.open_merge(name, cx),
             DiffsMsg::MergeInfo(answer) => self.merge_info_received(answer, cx),
             DiffsMsg::ConflictRead(name, answer) => self.conflict_read(name, answer, cx),
@@ -118,7 +130,16 @@ impl Component for Diffs {
                 self.merge_colored(name, side, reply, cx);
             }
             DiffsMsg::Solved(name, reply) => self.solved(name, reply, cx),
-            DiffsMsg::FilesListed(source, answer) => self.files_listed(source, answer, cx),
+            DiffsMsg::FilesListed(page, source, answer) => {
+                self.files_listed(&page, source, answer, cx);
+            }
+            DiffsMsg::ShowHistory(request) => self.show_history(request, cx),
+            DiffsMsg::HistoryPage(answer) => self.history_page_ready(answer, cx),
+            DiffsMsg::HistoryRead(page, answer) => self.history_read(&page, answer, cx),
+            DiffsMsg::HistoryPasted(page, text) => self.history_pasted(&page, text, cx),
+            DiffsMsg::CommitMenuChosen(page, hash, chosen) => {
+                self.commit_menu_chosen(&page, hash, chosen, cx);
+            }
         }
     }
 
@@ -141,12 +162,11 @@ impl Component for Diffs {
             ViewId::Text(path) => {
                 // Вкладку закрыли: сравнение закрывается вместе с ней.
                 if self.comparison.get(path).is_some() && cx.read::<Text>(path).is_none() {
-                    let is_opened = self.opened_page.take_if(|it| it == path).is_some();
-                    if is_opened {
+                    if self.opened_pages.remove(path) {
                         self.comparison.remove(path, cx);
                     }
                 } else if self.comparison.get(path).is_some() {
-                    self.opened_page = Some(path.clone());
+                    self.opened_pages.insert(path.clone());
                 }
                 self.finish_revert(path, cx);
                 if self
@@ -160,7 +180,10 @@ impl Component for Diffs {
                     self.refresh(cx);
                 }
             }
-            ViewId::ComparedCommit(()) => self.refresh(cx),
+            ViewId::ComparedCommit(()) => {
+                self.refresh(cx);
+                self.refresh_history(cx);
+            }
             ViewId::ChangedFiles(()) => {
                 self.files_changed(cx);
                 self.sync_merge_files(cx);
@@ -169,7 +192,10 @@ impl Component for Diffs {
             ViewId::Repository(()) => self.sync_merge_files(cx),
             ViewId::Style(()) => {
                 let style = cx.style();
-                self.edit_comparison(cx, |comparison| comparison.update_rows(style));
+                let pages: Vec<PathBuf> = self.comparison.ids().into_iter().collect();
+                for page in pages {
+                    self.edit_comparison(&page, cx, |comparison| comparison.update_rows(style));
+                }
             }
             _ => {}
         }
@@ -215,8 +241,18 @@ impl Component for Diffs {
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        let (_, comparison) = self.open_comparison()?;
-        let (at, is_moving) = comparison.vertical.next_redraw(now)?;
+        let redraws = self.comparison.iter().flat_map(|(_, comparison)| {
+            let list = comparison.history.as_ref();
+            let list = list.and_then(|history| history.list.animation_end(now));
+
+            [
+                comparison.vertical.next_redraw(now),
+                list.map(|at| (at, true)),
+            ]
+        });
+        // Пока что-то движется, нужен каждый кадр.
+        let (at, is_moving) =
+            (redraws.flatten()).min_by_key(|(at, is_moving)| (!is_moving, *at))?;
 
         Some(Deadline {
             at,
@@ -234,12 +270,13 @@ impl Component for Diffs {
             comparison: std::mem::take(&mut self.comparison),
             is_split: self.is_split,
             request_count: self.request_count,
-            opened_page: self.opened_page.take(),
+            opened_pages: std::mem::take(&mut self.opened_pages),
             merge: std::mem::take(&mut self.merge),
             merge_backdrop: std::mem::take(&mut self.merge_backdrop),
             merge_text: std::mem::take(&mut self.merge_text),
             ..Diffs::default()
         };
         self.refresh(cx);
+        self.refresh_history(cx);
     }
 }

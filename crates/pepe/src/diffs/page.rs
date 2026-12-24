@@ -12,7 +12,7 @@ use pepe_ui::{
         DrawList, Face, Icon, PixelRect, UiStyle,
         parts::{
             DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffSide, DiffSpot, DiffTabSpot,
-            DiffView, Notice, Painter,
+            DiffView, HistoryLayout, HistorySpot, Notice, Painter,
         },
     },
     text::{UiText, t},
@@ -36,6 +36,7 @@ use crate::{
     panes::view::page_rect,
     texts::view::Text,
     widget::{
+        field::Field,
         scroll::{ScrollRange, ScrollbarGeometry, wheel_by_axis},
         scrollbar::{self, ScrollbarAxis},
         with_measuring_pen,
@@ -60,7 +61,9 @@ pub(super) const ACTIONS: &[KeyAction] = &[
 const ARROW: f64 = 1.0;
 
 /// Место шапки и место строк под ней.
-struct Parts {
+pub(super) struct Parts {
+    /// Список коммитов и его место.
+    pub(super) history: Option<(HistoryLayout, PixelRect)>,
     header: DiffHeaderLayout,
     page: PixelRect,
     body: PixelRect,
@@ -72,10 +75,25 @@ struct HeaderText {
     name: String,
     lines: (usize, usize),
     position: String,
+    /// Сообщение коммита.
+    note: String,
+    is_of_commit: bool,
 }
 
 impl HeaderText {
     fn new(comparison: &Comparison) -> Self {
+        if let Some(history) = &comparison.history {
+            let commit = history.selected().map(|it| &it.commit);
+
+            return HeaderText {
+                dir: String::new(),
+                name: commit.map_or_else(String::new, |it| it.short_hash.clone()),
+                lines: (0, 0),
+                position: String::new(),
+                note: commit.map_or_else(String::new, |it| it.subject.clone()),
+                is_of_commit: commit.is_some(),
+            };
+        }
         let path = &comparison.file.path;
         let (dir, name) = path
             .rsplit_once('/')
@@ -92,18 +110,22 @@ impl HeaderText {
             lines: (comparison.texts()).map_or((0, 0), |texts| line_totals(&texts.changes)),
             position: match count {
                 0 => String::new(),
-                count => format!("{} / {count}", comparison.current + 1),
+                count => format!("{} / {count}", comparison.current_index() + 1),
             },
+            note: String::new(),
+            is_of_commit: false,
         }
     }
 
-    fn view(&self, is_split: bool) -> DiffHeader<'_> {
+    fn view(&self, comparison: &Comparison) -> DiffHeader<'_> {
         DiffHeader {
+            note: &self.note,
+            button: self.is_of_commit.then(|| t(UiText::OpenCommit)),
             dir: &self.dir,
             name: &self.name,
             lines: self.lines,
             position: &self.position,
-            is_split: Some(is_split),
+            is_split: (comparison.history.is_none()).then_some(comparison.is_split),
         }
     }
 }
@@ -149,16 +171,35 @@ impl Comparison {
 }
 
 impl Diffs {
-    fn parts(&self, path: &PathBuf, views: &ViewReader) -> Option<Parts> {
+    pub(super) fn parts(&self, path: &PathBuf, views: &ViewReader) -> Option<Parts> {
         let comparison = self.comparison.get(path)?;
         let place = views.place(&diff_area(path.clone()))?.1.rect;
-        let page = page_rect(place, views);
+        let whole = page_rect(place, views);
+        let history = comparison.history.as_ref().map(|_| {
+            with_measuring_pen(views.style(), views.fonts(), |pen| {
+                HistoryLayout::new(pen, (whole.width, whole.height))
+            })
+        });
+        let list_width = history.as_ref().map_or(0, |layout| layout.width);
+        let page = PixelRect {
+            left: whole.left + list_width,
+            width: whole.width - list_width,
+            ..whole
+        };
+        let history = history.map(|layout| {
+            let area = PixelRect {
+                width: list_width,
+                ..whole
+            };
+
+            (layout, area)
+        });
         if page.width == 0 || page.height == 0 {
             return None;
         }
         let text = HeaderText::new(comparison);
         let header = with_measuring_pen(views.style(), views.fonts(), |pen| {
-            DiffHeaderLayout::new(pen, &text.view(comparison.is_split), page.width as f32)
+            DiffHeaderLayout::new(pen, &text.view(comparison), page.width as f32)
         });
         let body = PixelRect {
             top: page.top + header.height,
@@ -166,15 +207,17 @@ impl Diffs {
             ..page
         };
 
-        Some(Parts { header, page, body })
+        Some(Parts {
+            history,
+            header,
+            page,
+            body,
+        })
     }
 
     /// Высота места строк; ноль - вкладки не видно.
-    pub(super) fn view_height(&self, views: &ViewReader) -> f64 {
-        let path = self.open_comparison().map(|(path, _)| path.clone());
-        let parts = path.and_then(|path| self.parts(&path, views));
-
-        parts.map_or(0.0, |parts| parts.body.height as f64)
+    pub(super) fn view_height(&self, page: &PathBuf, views: &ViewReader) -> f64 {
+        (self.parts(page, views)).map_or(0.0, |parts| parts.body.height as f64)
     }
 
     /// Ширина таба сравниваемого файла.
@@ -203,13 +246,22 @@ impl Diffs {
         let (header_spot, body_spot) = match hovered {
             Some(DiffTabSpot::Header(spot)) => (Some(spot), None),
             Some(DiffTabSpot::Body(spot)) => (None, Some(spot)),
-            Some(DiffTabSpot::Scrollbar) | None => (None, None),
+            Some(DiffTabSpot::Scrollbar | DiffTabSpot::History(_)) | None => (None, None),
+        };
+        let list_spot = match hovered {
+            Some(DiffTabSpot::History(spot)) => Some(spot),
+            _ => None,
         };
         let fonts = views.fonts();
         let mut painter = Painter { out, style, fonts };
         let text = HeaderText::new(comparison);
+        if let Some((history, (layout, area))) = comparison.history.as_ref().zip(parts.history) {
+            painter.part(area, |painter| {
+                history.paint(painter, &layout, now, list_spot)
+            });
+        }
         painter.part(parts.page, |painter| {
-            let header = text.view(comparison.is_split);
+            let header = text.view(comparison);
             let width = parts.page.width as f32;
             (parts.header).paint(painter, &header, (width, header_spot));
         });
@@ -268,6 +320,27 @@ impl Diffs {
             cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         };
+        if let Some((history, (layout, area))) = comparison.history.as_ref().zip(parts.history)
+            && at.x < parts.page.left as f64
+        {
+            let point = (at.x - area.left as f64, at.y - area.top as f64);
+            let spot = with_measuring_pen(views.style(), views.fonts(), |pen| {
+                history.under(pen, &layout, (point, now))
+            });
+
+            return match spot {
+                Some(spot @ HistorySpot::Field) => HitInfo {
+                    cursor_icon: CursorIcon::Text,
+                    ..on_spot(DiffTabSpot::History(spot))
+                },
+                Some(spot @ HistorySpot::Commit(row)) => HitInfo {
+                    click_group: (1, row),
+                    ..on_spot(DiffTabSpot::History(spot))
+                },
+                Some(spot) => on_spot(DiffTabSpot::History(spot)),
+                None => HitInfo::default(),
+            };
+        }
         if at.y < parts.body.top as f64 {
             let point = (at.x - parts.page.left as f64, at.y - parts.page.top as f64);
             let Some((spot, rect)) = parts.header.under(point) else {
@@ -280,6 +353,8 @@ impl Diffs {
                 DiffHeaderSpot::Next => (UiText::NextChange, Some(KeyAction::CodeNextChange)),
                 DiffHeaderSpot::Unified => (UiText::UnifiedView, None),
                 DiffHeaderSpot::Split => (UiText::SplitView, None),
+                // На кнопке всё написано.
+                DiffHeaderSpot::OpenCommit => return on_spot(DiffTabSpot::Header(spot)),
             };
             let anchor = Rect::new(
                 parts.page.left as f64 + f64::from(rect.left),
@@ -327,18 +402,20 @@ impl Diffs {
                 at,
                 button: Button::Left,
                 spot: HitSpot::Diff(spot),
-                ..
+                clicks,
             } => {
                 cx.focus(crate::panes::view::text_area(path.clone()));
                 match spot {
-                    DiffTabSpot::Header(DiffHeaderSpot::Previous) => self.step(-1, cx),
-                    DiffTabSpot::Header(DiffHeaderSpot::Next) => self.step(1, cx),
-                    DiffTabSpot::Header(DiffHeaderSpot::Unified) => self.set_split(false, cx),
-                    DiffTabSpot::Header(DiffHeaderSpot::Split) => self.set_split(true, cx),
-                    DiffTabSpot::Body(DiffSpot::Fold(line)) => self.expand(line, cx),
+                    DiffTabSpot::Header(DiffHeaderSpot::Previous) => self.step(path, -1, cx),
+                    DiffTabSpot::Header(DiffHeaderSpot::Next) => self.step(path, 1, cx),
+                    DiffTabSpot::Header(DiffHeaderSpot::Unified) => self.set_split(path, false, cx),
+                    DiffTabSpot::Header(DiffHeaderSpot::Split) => self.set_split(path, true, cx),
+                    DiffTabSpot::Header(DiffHeaderSpot::OpenCommit) => self.open_commit(path, cx),
+                    DiffTabSpot::History(spot) => self.history_press(path, (spot, at, clicks), cx),
+                    DiffTabSpot::Body(DiffSpot::Fold(line)) => self.expand(path, line, cx),
                     DiffTabSpot::Body(DiffSpot::Revert(change)) => self.revert(change, cx),
                     DiffTabSpot::Body(DiffSpot::Change(change)) => {
-                        self.edit_comparison(cx, |comparison| comparison.current = change);
+                        self.edit_comparison(path, cx, |comparison| comparison.current = change);
                     }
                     DiffTabSpot::Scrollbar => {
                         cx.capture_pointer(PointerCapture::Drag);
@@ -346,6 +423,18 @@ impl Diffs {
                     }
                 }
             }
+            Input::Pointer {
+                at,
+                button: Button::Right,
+                spot: HitSpot::Diff(DiffTabSpot::History(HistorySpot::Commit(row))),
+                ..
+            } => self.open_commit_menu(path, (row, at), cx),
+            Input::Text(text) => self.edit_search(path, cx, |field, _| field.insert_typed(&text)),
+            Input::Drag {
+                at,
+                spot: HitSpot::Diff(DiffTabSpot::History(HistorySpot::Field)),
+                ..
+            } => self.with_search_at(path, at, cx, Field::drag_selection),
             Input::Pointer { .. } => cx.focus(crate::panes::view::text_area(path.clone())),
             Input::Drag {
                 at,
@@ -356,23 +445,37 @@ impl Diffs {
                 spot: HitSpot::Diff(DiffTabSpot::Scrollbar),
                 ..
             } => self.drag_bar(path, None, cx),
-            Input::Enter(HitSpot::Diff(DiffTabSpot::Scrollbar)) => self.hover_bar(true, cx),
-            Input::Leave(HitSpot::Diff(DiffTabSpot::Scrollbar)) => self.hover_bar(false, cx),
-            Input::Wheel { delta, phase, .. } => self.wheel(path, (delta, phase), cx),
+            Input::Enter(HitSpot::Diff(DiffTabSpot::Scrollbar)) => self.hover_bar(path, true, cx),
+            Input::Leave(HitSpot::Diff(DiffTabSpot::Scrollbar)) => self.hover_bar(path, false, cx),
+            Input::Wheel {
+                at, delta, phase, ..
+            } => {
+                let parts = self.parts(path, &cx.views());
+                let is_over_list = parts.is_some_and(|parts| at.x < parts.page.left as f64);
+                match is_over_list {
+                    true => self.history_wheel(path, (delta, phase), cx),
+                    false => self.wheel(path, (delta, phase), cx),
+                }
+            }
             _ => {}
         }
     }
 
     fn page_action(&mut self, path: &PathBuf, action: KeyAction, cx: &mut Cx<Self>) {
+        let has_history = (self.comparison.get(path)).is_some_and(|it| it.history.is_some());
+        let is_page = matches!(action, KeyAction::ListPageUp | KeyAction::ListPageDown);
         match action {
-            KeyAction::CodeNextChange => self.step(1, cx),
-            KeyAction::CodePrevChange => self.step(-1, cx),
+            KeyAction::CodeNextChange => self.step(path, 1, cx),
+            KeyAction::CodePrevChange => self.step(path, -1, cx),
+            _ if has_history && !is_page => self.history_action(path, action, cx),
             KeyAction::GitOpenFile => self.open_compared_file(cx),
             KeyAction::EditUndo => self.undo(Command::Undo, cx),
             KeyAction::EditRedo => self.undo(Command::Redo, cx),
             _ => {
                 let line = cx.style().line() as f64;
-                let page = (self.view_height(&cx.views()) / line).floor().max(1.0);
+                let page = (self.view_height(path, &cx.views()) / line)
+                    .floor()
+                    .max(1.0);
                 if let Some(lines) = scroll_lines(Some(action), ARROW, page) {
                     self.scroll(path, WheelInput::Notch(lines * line), cx);
                 }
@@ -385,7 +488,7 @@ impl Diffs {
             return;
         };
         let (scale, now) = (cx.style().scale.ui, cx.now);
-        self.edit_comparison(cx, |comparison| match at {
+        self.edit_comparison(path, cx, |comparison| match at {
             Some(at) => {
                 let geometry = comparison.scrollbar(parts.body, scale);
                 let y = at.y - parts.body.top as f64;
@@ -396,9 +499,9 @@ impl Diffs {
         });
     }
 
-    fn hover_bar(&mut self, is_hovered: bool, cx: &mut Cx<Self>) {
+    fn hover_bar(&mut self, path: &PathBuf, is_hovered: bool, cx: &mut Cx<Self>) {
         let now = cx.now;
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(path, cx, |comparison| {
             comparison.vertical.hover_bar(is_hovered, now);
         });
     }
@@ -409,7 +512,7 @@ impl Diffs {
             return;
         };
         let (view_height, now) = (parts.body.height as f64, cx.now);
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(path, cx, |comparison| {
             let range = ScrollRange {
                 position: comparison.top,
                 max: comparison.max_top(view_height),
@@ -429,7 +532,7 @@ impl Diffs {
         let (sideways, down) = wheel_by_axis(wheel, is_sideways, (cell, line));
         if let Some(WheelInput::Notch(cells) | WheelInput::Fingers(cells)) = sideways {
             let max_left = self.max_left(path, cx.now, &views);
-            self.edit_comparison(cx, |comparison| {
+            self.edit_comparison(path, cx, |comparison| {
                 comparison.left = (comparison.left + cells * cell).clamp(0.0, max_left);
             });
         }

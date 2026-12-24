@@ -556,6 +556,15 @@ pub enum Phrase<'a> {
         files: usize,
         time: &'a dyn Display,
     },
+    LineHistory(usize),
+    LinesHistory {
+        first: usize,
+        last: usize,
+    },
+    HistoryOf(&'a dyn Display),
+    PickStopped(usize),
+    RevertStopped(usize),
+    CommitCount(usize),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

@@ -40,6 +40,7 @@ use crate::{
     hints::msg::HintsMsg,
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
+    vcs::view::ComparedCommit,
     widget::{scroll::ScrollbarGeometry, scrollbar},
 };
 
@@ -548,8 +549,12 @@ impl Texts {
         let has_server = cx
             .read::<Text>(path)
             .is_some_and(|text| text.served_as().is_some());
+        let has_history = (cx.read::<ComparedCommit>(&()))
+            .is_some_and(|repository| path.starts_with(&repository.toplevel));
         let actions = [
             (KeyAction::GitBlame, true),
+            (KeyAction::GitFileHistory, has_history),
+            (KeyAction::GitLinesHistory, has_history),
             (KeyAction::EditCut, has_selection),
             (KeyAction::EditCopy, has_selection),
             (KeyAction::EditPaste, true),

@@ -3,6 +3,7 @@
 
 use std::{fmt, time::Instant};
 
+use pepe_lib::vcs::repository::Operation;
 use pepe_ui::{
     draw::{
         DrawList, Icon, UiStyle,
@@ -52,6 +53,8 @@ pub(super) enum ToastTitle {
     Key(UiText),
     Pushed { branch: String, count: usize },
     MergeStopped(usize),
+    PickStopped(usize),
+    RevertStopped(usize),
 }
 
 impl fmt::Display for ToastTitle {
@@ -64,6 +67,8 @@ impl fmt::Display for ToastTitle {
             }
             .fmt(f),
             ToastTitle::MergeStopped(count) => Phrase::MergeStopped(*count).fmt(f),
+            ToastTitle::PickStopped(count) => Phrase::PickStopped(*count).fmt(f),
+            ToastTitle::RevertStopped(count) => Phrase::RevertStopped(*count).fmt(f),
         }
     }
 }
@@ -86,7 +91,7 @@ pub(super) enum ToastAction {
     MergeAndPush,
     ShowServerCommits,
     ResolveConflicts(Vec<String>),
-    Abort,
+    Abort(Operation),
 }
 
 impl ToastAction {
@@ -97,7 +102,9 @@ impl ToastAction {
             ToastAction::MergeAndPush => UiText::MergeAndPush,
             ToastAction::ShowServerCommits => UiText::ShowServerCommits,
             ToastAction::ResolveConflicts(_) => UiText::ResolveConflicts,
-            ToastAction::Abort => UiText::AbortMerge,
+            ToastAction::Abort(Operation::CherryPick) => UiText::AbortPick,
+            ToastAction::Abort(Operation::Revert) => UiText::AbortRevert,
+            ToastAction::Abort(_) => UiText::AbortMerge,
         }
     }
 }
@@ -268,7 +275,7 @@ impl Vcs {
             Some(ToastAction::ResolveConflicts(files)) => {
                 cx.send(DiffsMsg::Merge(files.into_iter().next()))
             }
-            Some(ToastAction::Abort) => self.ask_abort(cx),
+            Some(ToastAction::Abort(_)) => self.ask_abort(cx),
         }
     }
 

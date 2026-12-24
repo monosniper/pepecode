@@ -23,6 +23,7 @@ mod frame_work;
 mod git_branches;
 mod git_changes;
 mod git_diffs;
+mod git_history;
 mod git_lines;
 mod git_merge;
 mod git_points;

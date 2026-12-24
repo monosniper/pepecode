@@ -287,6 +287,8 @@ pub enum Context {
     Changes,
     /// Вкладка "Сравнение".
     Comparison,
+    /// Вкладка "История": набранное ищет коммит.
+    History,
     /// Картинка, PDF, архив.
     Viewer,
     /// Текст вкладки.
@@ -377,6 +379,8 @@ define_actions!(
     GitUndoCommit "git.undo_commit" Git,
     GitRevertFile "git.revert_file" Git,
     GitOpenFile "git.open_file" Git,
+    GitFileHistory "git.file_history" Git,
+    GitLinesHistory "git.lines_history" Git,
     GitMessagePrev "git.message_prev" Git,
     GitMessageNext "git.message_next" Git,
     EditCopy "edit.copy" Edit,

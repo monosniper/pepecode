@@ -73,3 +73,29 @@
 @ diffs/merge.rs
 -            if is_over {
 +            if is_over && false {
+
+# diffs.16 история строк спрашивается по номерам текста с правками
+@ diffs/history.rs
+-    match old_lines(&changes, lines) {
++    match old_lines(&[], lines) {
+
+# diffs.17 коммит показан целиком, а не только спрошенные строки
+@ diffs/history.rs
+-            comparison.only = lines;
++            drop(lines);
+
+# diffs.18 после поиска показан прежний коммит
+@ diffs/history.rs
+-        if history.selected().map(|it| &it.commit.hash) != old_commit.as_ref() {
++        if false && old_commit.is_some() {
+
+# diffs.19 новый коммит в открытой истории не появляется
+@ diffs/mod.rs
+             ViewId::ComparedCommit(()) => {
+                 self.refresh(cx);
+-                self.refresh_history(cx);
+
+# diffs.20 пустой перенос оставляет репозиторий на полпути
+@ vcs/remote.rs
+-            if is_empty {
++            if is_empty && false {

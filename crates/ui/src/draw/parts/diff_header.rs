@@ -1,7 +1,7 @@
 //! Шапка сравнения: путь файла, сколько строк добавлено и удалено, номер изменения со стрелками и
 //! переключатель вида.
 
-use super::{DiffSpot, GhostButton, Painter};
+use super::{DiffSpot, FilledButton, FilledButtonKind, GhostButton, HistorySpot, Painter};
 use crate::{
     draw::{Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect},
     keys::KeyAction,
@@ -24,6 +24,10 @@ pub struct DiffHeader<'a> {
     pub position: &'a str,
     /// `None` - вид не переключают.
     pub is_split: Option<bool>,
+    /// Сообщение коммита после имени.
+    pub note: &'a str,
+    /// Надпись кнопки, которая открывает коммит.
+    pub button: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +36,7 @@ pub enum DiffHeaderSpot {
     Next,
     Unified,
     Split,
+    OpenCommit,
 }
 
 /// Место вкладки сравнения.
@@ -40,6 +45,8 @@ pub enum DiffTabSpot {
     Header(DiffHeaderSpot),
     Body(DiffSpot),
     Scrollbar,
+    /// Список коммитов вкладки "История".
+    History(HistorySpot),
 }
 
 /// Раскладка шапки в области; места отсчитываются от её угла.
@@ -59,6 +66,18 @@ impl DiffHeaderLayout {
         let top = ((height - side) / 2) as i32;
         let mut right = width - painter.scaled(PAD_RIGHT);
         let mut buttons = Vec::new();
+        if let Some(label) = header.button {
+            let width = painter.solid_width(BUTTON, (Some(Icon::External), label, None));
+            right -= width;
+            let rect = Rect {
+                left: right,
+                top,
+                width,
+                height: side,
+            };
+            buttons.push((DiffHeaderSpot::OpenCommit, rect));
+            right -= painter.scaled(GAP);
+        }
         let mut push = |spot, right: &mut f32| {
             *right -= painter.scaled(BUTTON);
             let rect = Rect {
@@ -135,6 +154,10 @@ impl DiffHeaderLayout {
                     left += painter.scaled(GAP / 2.0);
                 }
             }
+            let room = self.text_right - left;
+            let note = painter.fonts.fit(Face::Caption, header.note, room, scale);
+            let at = (left, scale.centered(Face::Caption, 0, height));
+            painter.out.text(&note, at, theme.muted);
         });
         if !header.position.is_empty() {
             let at = (self.position_left, scale.centered(Face::Small, 0, height));
@@ -143,6 +166,20 @@ impl DiffHeaderLayout {
         }
         for &(spot, rect) in &self.buttons {
             let (icon, is_on) = match spot {
+                DiffHeaderSpot::OpenCommit => {
+                    painter.solid(FilledButton {
+                        rect,
+                        kind: FilledButtonKind::Secondary,
+                        surface: theme.background,
+                        hovered: hovered == Some(spot),
+                        disabled: false,
+                        focus: false,
+                        icon: Some(Icon::External),
+                        label: header.button.unwrap_or_default(),
+                        key: None,
+                    });
+                    continue;
+                }
                 DiffHeaderSpot::Previous => (Icon::ArrowUp, false),
                 DiffHeaderSpot::Next => (Icon::ArrowDown, false),
                 DiffHeaderSpot::Unified => (Icon::ViewUnified, header.is_split == Some(false)),

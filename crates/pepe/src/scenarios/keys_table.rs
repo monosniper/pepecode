@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     config::view::Language,
-    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, HistoryOf, HistoryRequest, StartAt},
     exec::{
         Reply,
         input::{Action, Button, HitSpot},
@@ -114,7 +114,7 @@ fn changed_repository(h: &mut Harness) {
 /// Название состояния и функция, которая приводит в него окно.
 type State = (&'static str, fn(&mut Harness));
 
-const STATES: [State; 20] = [
+const STATES: [State; 21] = [
     ("редактор", editor),
     ("курсоры", |h| {
         editor(h);
@@ -167,6 +167,14 @@ const STATES: [State; 20] = [
             file: None,
             start_at: StartAt::First,
             keeps_focus: false,
+        }));
+        h.settle();
+    }),
+    ("история", |h| {
+        changed_repository(h);
+        h.exec.send(DiffsMsg::ShowHistory(HistoryRequest {
+            path: Some(h.path("a.php")),
+            of: HistoryOf::File,
         }));
         h.settle();
     }),
@@ -540,6 +548,7 @@ states! {
     message_today = "сообщение коммита";
     changes_today = "изменения";
     comparison_today = "сравнение";
+    history_today = "история";
     text_menu_today = "меню текста";
     settings_today = "настройки";
     projects_menu_today = "меню проектов";

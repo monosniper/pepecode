@@ -7,6 +7,7 @@ pub mod branch_review;
 mod config_overrides;
 pub mod connections;
 pub mod git;
+pub mod history;
 pub mod objects;
 pub mod points;
 pub mod remote;

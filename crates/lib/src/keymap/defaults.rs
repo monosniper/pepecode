@@ -81,25 +81,25 @@ const UNDOABLE: &[Context] = &[Editor, Tree, Comparison];
 /// Контексты, в которых работает Esc.
 const EVERYWHERE: &[Context] = &[
     Drag, Completion, Modal, Menu, Question, Peek, Prompt, Message, PromptList, Global, Settings,
-    Welcome, Opening, Tree, Changes, Comparison, Viewer, Editor, Signature,
+    Welcome, Opening, Tree, Changes, Comparison, History, Viewer, Editor, Signature,
 ];
 /// Списки, по строкам которых ходят стрелки.
 const LISTS: &[Context] = &[
     Completion, Modal, Menu, Prompt, Message, PromptList, Settings, Welcome, Tree, Changes,
-    Comparison, Viewer,
+    Comparison, History, Viewer,
 ];
 /// Списки, в которых Home и End ведут к первой и последней строке.
 const PICKS: &[Context] = &[
     Modal, Menu, Settings, Welcome, Tree, Changes, Comparison, Viewer,
 ];
 /// Контексты, где листают изменения.
-const CHANGED_TEXTS: &[Context] = &[Editor, Comparison];
+const CHANGED_TEXTS: &[Context] = &[Editor, Comparison, History];
 const BUTTONS: &[Context] = &[Modal, Question];
 /// Контексты, части которых обходят Tab и Shift+Tab.
 const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt, Message, Changes];
 const PROMPT: &[Context] = &[Prompt];
 /// Поля ввода: в одну строку и в несколько.
-const FIELDS: &[Context] = &[Prompt, Message];
+const FIELDS: &[Context] = &[Prompt, Message, History];
 
 pub const DEFAULTS: &[Binding] = &[
     binding(SettingsOpen, GLOBAL, &[ctrl(Comma)]),
@@ -149,7 +149,9 @@ pub const DEFAULTS: &[Binding] = &[
     binding(GitCommit, &[Message, Changes], &[ctrl(Enter)]),
     binding(GitStage, &[Changes], &[plain(Space)]),
     binding(GitRevertFile, &[Changes], &[]),
-    binding(GitOpenFile, &[Changes, Comparison], &[plain(F(4))]),
+    binding(GitOpenFile, &[Changes, Comparison, History], &[plain(F(4))]),
+    binding(GitFileHistory, GLOBAL, &[]),
+    binding(GitLinesHistory, GLOBAL, &[]),
     binding(GitCommitAndPush, GLOBAL, &[]),
     binding(GitAmend, GLOBAL, &[]),
     binding(GitUndoCommit, GLOBAL, &[]),
@@ -237,7 +239,7 @@ pub const DEFAULTS: &[Binding] = &[
     fixed(CaretLineEndSelect, FIELDS, &[shift(End)]),
     fixed(
         EditBackspace,
-        &[Prompt, Message, Completion, Menu],
+        &[Prompt, Message, History, Completion, Menu],
         &[plain(Backspace)],
     ),
     fixed(EditDelete, FIELDS, &[plain(Delete)]),
@@ -285,7 +287,7 @@ pub const DEFAULTS: &[Binding] = &[
     fixed(
         ListAccept,
         &[
-            Menu, Modal, Question, Prompt, Message, PromptList, Welcome, Tree, Changes,
+            Menu, Modal, Question, Prompt, Message, PromptList, Welcome, Tree, Changes, History,
         ],
         &[plain(Enter)],
     ),
@@ -365,6 +367,7 @@ pub fn parent(context: Context, shortcut: Shortcut) -> Option<Context> {
         | Context::Message
         | Context::Changes
         | Context::Comparison
+        | Context::History
         | Context::Settings
         | Context::Welcome
         | Context::Opening
@@ -387,6 +390,7 @@ fn types_in(context: Context) -> bool {
             | Context::Completion
             | Context::Prompt
             | Context::Message
+            | Context::History
             | Context::PromptList
             | Context::Menu
     )

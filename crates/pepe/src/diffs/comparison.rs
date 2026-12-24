@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeSet,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -28,6 +29,7 @@ use pepe_ui::{
 
 use super::{
     Diffs,
+    history::History,
     msg::{
         CompareRequest, ComparedFile, ComparedSource, DiffsMsg, Side, StartAt, Version, Versions,
     },
@@ -53,12 +55,15 @@ use crate::{
 };
 
 const PAGE: RequestSlot = RequestSlot::new("git page");
-const VERSIONS: RequestSlot = RequestSlot::new("versions");
-const COMPARISON: RequestSlot = RequestSlot::new("comparison");
-const OLD_COLORS: RequestSlot = RequestSlot::new("old colors");
-const NEW_COLORS: RequestSlot = RequestSlot::new("new colors");
+/// Вопросы о версиях: у каждой вкладки свои.
+const VERSIONS: &str = "versions";
+const COMPARISON: &str = "comparison";
+const OLD_COLORS: &str = "old colors";
+const NEW_COLORS: &str = "new colors";
 const FILES: RequestSlot = RequestSlot::new("compared files");
 
+/// Сколько строк видно вокруг строк, чью историю показывают.
+const CONTEXT: usize = 2;
 /// Доля высоты, на которой встаёт изменение, к которому перешли.
 const CHANGE_SHARE: f64 = 0.25;
 
@@ -84,6 +89,14 @@ pub(super) struct Comparison {
     pub(super) top: f64,
     pub(super) left: f64,
     pub(super) vertical: Scroll,
+    /// Версии, которые сейчас сопоставляются.
+    pending: Option<(Snapshot, Snapshot)>,
+    /// Показать только эти строки прежней версии и новой.
+    pub(super) only: Option<(Range<usize>, Range<usize>)>,
+    /// Номера показанных изменений.
+    shown_changes: Range<usize>,
+    /// Список коммитов слева: есть только у вкладки "История".
+    pub(super) history: Option<History>,
 }
 
 pub(super) enum Content {
@@ -117,6 +130,53 @@ impl ComparedTexts {
 }
 
 impl Comparison {
+    pub(super) fn new(source: ComparedSource, file: ComparedFile) -> Self {
+        Comparison {
+            source,
+            file,
+            files: Arc::default(),
+            serial: 0,
+            content: Content::Loading,
+            is_split: false,
+            expanded: BTreeSet::new(),
+            rows: Vec::new(),
+            edges: Vec::new(),
+            current: 0,
+            start_at: None,
+            top: 0.0,
+            left: 0.0,
+            vertical: Scroll::default(),
+            pending: None,
+            only: None,
+            shown_changes: 0..0,
+            history: None,
+        }
+    }
+
+    /// Прежнее содержимое не относится к новому файлу.
+    pub(super) fn forget_texts(&mut self) {
+        (self.content, self.left) = (Content::Loading, 0.0);
+        self.expanded.clear();
+        (self.rows, self.edges) = (Vec::new(), Vec::new());
+        self.shown_changes = 0..0;
+    }
+
+    /// Номера изменений, которые задевают строки `only`.
+    fn changes_in(
+        (old, new): &(Range<usize>, Range<usize>),
+        changes: &[LineChange],
+    ) -> Range<usize> {
+        let is_shared = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+        let is_shown =
+            |change: &LineChange| is_shared(&change.old, old) || is_shared(&change.new, new);
+        let first = changes.iter().position(is_shown);
+        let last = changes.iter().rposition(is_shown);
+
+        first
+            .zip(last)
+            .map_or(0..0, |(first, last)| first..last + 1)
+    }
+
     pub(super) fn texts(&self) -> Option<&ComparedTexts> {
         match &self.content {
             Content::Texts(texts) => Some(texts),
@@ -135,24 +195,40 @@ impl Comparison {
         (texts.and_then(|texts| longest(&texts.old).max(longest(&texts.new)))).unwrap_or(0)
     }
 
+    /// Каким по счёту из показанных стоит изменение, на котором стоят.
+    pub(super) fn current_index(&self) -> usize {
+        self.current.saturating_sub(self.shown_changes.start)
+    }
+
     pub(super) fn change_count(&self) -> usize {
-        self.texts().map_or(0, |texts| texts.changes.len())
+        self.shown_changes.len()
     }
 
     /// Составляет строки заново: сменились версии, вид или развёрнутое.
     pub(super) fn update_rows(&mut self, style: &UiStyle) {
-        self.rows = match &self.content {
+        (self.rows, self.shown_changes) = match &self.content {
             Content::Texts(texts) => {
-                let is_expanded = |line| self.expanded.contains(&line);
+                let all = 0..texts.changes.len();
+                let only = self.only.as_ref().map(|lines| {
+                    let changes = Self::changes_in(lines, &texts.changes);
 
-                diff_rows(
-                    &texts.changes,
-                    texts.line_counts(),
-                    self.is_split,
-                    is_expanded,
-                )
+                    (lines, changes)
+                });
+                let only = only.filter(|(_, changes)| !changes.is_empty());
+                let is_expanded = |line| only.is_some() || self.expanded.contains(&line);
+                let counts = texts.line_counts();
+                let mut rows = diff_rows(&texts.changes, counts, self.is_split, is_expanded);
+                if let Some(((_, lines), changes)) = &only {
+                    let near = lines.start.saturating_sub(CONTEXT)..lines.end + CONTEXT;
+                    rows.retain(|row| match row {
+                        DiffRow::Same { new, .. } => near.contains(new),
+                        row => row.change().is_some_and(|change| changes.contains(&change)),
+                    });
+                }
+
+                (rows, only.map_or(all, |(_, changes)| changes))
             }
-            Content::Loading | Content::Note(_) => Vec::new(),
+            Content::Loading | Content::Note(_) => (Vec::new(), 0..0),
         };
         self.edges = diff_row_edges(style, &self.rows);
     }
@@ -320,25 +396,16 @@ impl Diffs {
             .or_else(|| known_files.first().cloned());
         let old = self.comparison.remove(&path, cx);
         let is_split = old.as_ref().is_some_and(|old| old.is_split) || self.is_split;
+        let file = file.unwrap_or(ComparedFile {
+            path: String::new(),
+            original: None,
+            status: GitStatus::Modified,
+        });
         let comparison = Comparison {
-            source: request.source.clone(),
-            file: file.unwrap_or(ComparedFile {
-                path: String::new(),
-                original: None,
-                status: GitStatus::Modified,
-            }),
             files: known_files,
-            serial: 0,
-            content: Content::Loading,
             is_split,
-            expanded: BTreeSet::new(),
-            rows: Vec::new(),
-            edges: Vec::new(),
-            current: 0,
             start_at: Some(request.start_at),
-            top: 0.0,
-            left: 0.0,
-            vertical: Scroll::default(),
+            ..Comparison::new(request.source.clone(), file)
         };
         self.comparison.insert(path.clone(), comparison, cx);
         cx.send(TextsMsg::Open {
@@ -352,24 +419,23 @@ impl Diffs {
             },
         });
         if let ComparedSource::Commits { old, new } = request.source.clone() {
-            self.ask_files((old, new), cx);
+            self.ask_files(&path, (old, new), cx);
         }
-        self.read_versions(cx);
+        self.read_versions(&path, cx);
     }
 
-    /// Открытое сравнение и путь его вкладки.
+    /// Вкладка "Сравнение" и её путь.
     pub(super) fn open_comparison(&self) -> Option<(&PathBuf, &Comparison)> {
-        self.comparison.iter().next()
+        (self.comparison.iter()).find(|(_, comparison)| comparison.history.is_none())
     }
 
     pub(super) fn edit_comparison(
         &mut self,
+        page: &PathBuf,
         cx: &mut Cx<Self>,
         edit: impl FnOnce(&mut Comparison),
     ) {
-        if let Some(path) = self.open_comparison().map(|(path, _)| path.clone())
-            && let Some(comparison) = self.comparison.get_mut(&path, cx)
-        {
+        if let Some(comparison) = self.comparison.get_mut(page, cx) {
             edit(comparison);
         }
     }
@@ -382,7 +448,7 @@ impl Diffs {
         (comparison.source.is_working_copy()).then(|| toplevel.join(&comparison.file.path))
     }
 
-    fn ask_files(&self, (old, new): (Option<String>, String), cx: &mut Cx<Self>) {
+    fn ask_files(&self, page: &Path, (old, new): (Option<String>, String), cx: &mut Cx<Self>) {
         let Some(root) = cx.read::<ComparedCommit>(&()).map(|it| it.toplevel.clone()) else {
             return;
         };
@@ -393,13 +459,15 @@ impl Diffs {
         let query = Query::new(WorkQueue::Git, move |system| {
             compared_files(system, &root, (old.as_deref(), &new))
         });
+        let page = page.to_owned();
         cx.query(query.in_slot(FILES), move |answer| {
-            DiffsMsg::FilesListed(source.clone(), answer)
+            DiffsMsg::FilesListed(page.clone(), source.clone(), answer)
         });
     }
 
     pub(super) fn files_listed(
         &mut self,
+        page: &PathBuf,
         source: ComparedSource,
         answer: Answer<Result<Vec<ComparedFile>, String>>,
         cx: &mut Cx<Self>,
@@ -411,13 +479,13 @@ impl Diffs {
             }
             Answer::Failed => return,
         };
-        if (self.open_comparison()).is_none_or(|(_, comparison)| comparison.source != source) {
+        if (self.comparison.get(page)).is_none_or(|comparison| comparison.source != source) {
             return;
         }
         let first = files.first().cloned();
         let first_is_missing = first.is_none();
         let mut opens_first = false;
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(page, cx, |comparison| {
             comparison.files = Arc::new(files);
             opens_first = comparison.file.path.is_empty();
             if let Some(first) = first.filter(|_| opens_first) {
@@ -425,27 +493,29 @@ impl Diffs {
             }
         });
         match opens_first {
-            true if first_is_missing => self.show_note(t(UiText::NothingToCompare).into(), cx),
-            true => self.read_versions(cx),
+            true if first_is_missing => {
+                self.show_note(page, t(UiText::NothingToCompare).into(), cx)
+            }
+            true => self.read_versions(page, cx),
             false => {}
         }
     }
 
     /// Читает версии файла; пока их нет, остаётся прежнее.
-    pub(super) fn read_versions(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn read_versions(&mut self, page: &PathBuf, cx: &mut Cx<Self>) {
         self.request_count += 1;
         let serial = self.request_count;
-        self.edit_comparison(cx, |comparison| comparison.serial = serial);
+        self.edit_comparison(page, cx, |comparison| comparison.serial = serial);
         let Some(compared) = cx.read::<ComparedCommit>(&()) else {
-            return self.show_note(t(UiText::NoCommitsYet).into(), cx);
+            return self.show_note(page, t(UiText::NoCommitsYet).into(), cx);
         };
-        let Some((_, comparison)) = self.open_comparison() else {
+        let Some(comparison) = self.comparison.get(page) else {
             return;
         };
         if comparison.file.path.is_empty() {
             // Файлы двух коммитов ещё не перечислены.
             if comparison.source.is_working_copy() {
-                self.show_note(t(UiText::NothingToCompare).into(), cx);
+                self.show_note(page, t(UiText::NothingToCompare).into(), cx);
             }
             return;
         }
@@ -485,95 +555,108 @@ impl Diffs {
                 })
             }
         };
-        cx.query(query.in_slot(VERSIONS), move |answer| {
-            DiffsMsg::VersionsRead(serial, answer)
+        let slot = RequestSlot::for_file(VERSIONS, page);
+        let page = page.clone();
+        cx.query(query.in_slot(slot), move |answer| {
+            DiffsMsg::VersionsRead(page.clone(), serial, answer)
         });
     }
 
-    fn show_note(&mut self, note: String, cx: &mut Cx<Self>) {
+    pub(super) fn show_note(&mut self, page: &PathBuf, note: String, cx: &mut Cx<Self>) {
         let style = cx.style();
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(page, cx, |comparison| {
             comparison.content = Content::Note(note);
             comparison.update_rows(style);
         });
     }
 
-    fn is_wanted(&self, serial: u64) -> bool {
-        (self.open_comparison()).is_some_and(|(_, comparison)| comparison.serial == serial)
+    fn is_wanted(&self, page: &PathBuf, serial: u64) -> bool {
+        (self.comparison.get(page)).is_some_and(|comparison| comparison.serial == serial)
     }
 
     pub(super) fn versions_read(
         &mut self,
+        page: &PathBuf,
         serial: u64,
         answer: Answer<Result<Versions, String>>,
         cx: &mut Cx<Self>,
     ) {
-        if !self.is_wanted(serial) {
+        if !self.is_wanted(page, serial) {
             return;
         }
         let versions = match answer {
             Answer::Cached(Ok(versions)) | Answer::Fresh(Ok(versions)) => versions,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return self.show_note(error, cx);
+                return self.show_note(page, error, cx);
             }
             Answer::Failed => return,
         };
-        let Some((_, comparison)) = self.open_comparison() else {
+        let Some(comparison) = self.comparison.get(page) else {
             return;
         };
         let file = PathBuf::from(&comparison.file.path);
         let empty = || Buffer::empty(&file).snapshot();
         let (old, new) = match (versions.old, versions.new) {
             (Version::Unreadable, _) | (_, Version::Unreadable) => {
-                return self.show_note(t(UiText::NotComparable).into(), cx);
+                return self.show_note(page, t(UiText::NotComparable).into(), cx);
             }
             (Version::Missing, Version::Missing) => {
-                return self.show_note(t(UiText::NothingToCompare).into(), cx);
+                return self.show_note(page, t(UiText::NothingToCompare).into(), cx);
             }
             (Version::Text(old), Version::Text(new)) => (old, new),
             (Version::Text(old), Version::Missing) => (old, empty()),
             (Version::Missing, Version::Text(new)) => (empty(), new),
         };
-        self.compare_texts((old, new), serial, cx);
+        self.compare_texts(page, (old, new), serial, cx);
     }
 
     /// Сопоставляет версии в фоне; пока ответа нет, показано прежнее.
-    fn compare_texts(&mut self, (old, new): (Snapshot, Snapshot), serial: u64, cx: &mut Cx<Self>) {
+    fn compare_texts(
+        &mut self,
+        page: &PathBuf,
+        (old, new): (Snapshot, Snapshot),
+        serial: u64,
+        cx: &mut Cx<Self>,
+    ) {
         let compared = (old.clone(), new.clone());
-        self.pending_texts = Some(compared);
+        self.edit_comparison(page, cx, |comparison| comparison.pending = Some(compared));
         let query = Query::new(WorkQueue::Highlight, move |_| {
             diff::line_changes(&old, &new)
         });
-        cx.query(query.in_slot(COMPARISON), move |answer| {
-            DiffsMsg::Compared(serial, answer)
+        let slot = RequestSlot::for_file(COMPARISON, page);
+        let page = page.clone();
+        cx.query(query.in_slot(slot), move |answer| {
+            DiffsMsg::Compared(page.clone(), serial, answer)
         });
     }
 
     pub(super) fn compared(
         &mut self,
+        page: &PathBuf,
         serial: u64,
         answer: Answer<Vec<LineChange>>,
         cx: &mut Cx<Self>,
     ) {
-        if !self.is_wanted(serial) {
+        if !self.is_wanted(page, serial) {
             return;
         }
         let (Answer::Cached(changes) | Answer::Fresh(changes)) = answer else {
             return;
         };
-        let Some((old, new)) = self.pending_texts.take() else {
+        let mut pending = None;
+        self.edit_comparison(page, cx, |comparison| pending = comparison.pending.take());
+        let Some((old, new)) = pending else {
             return;
         };
         let style = cx.style();
-        let view_height = self.view_height(&cx.views());
+        let view_height = self.view_height(page, &cx.views());
         let texts = [old.clone(), new.clone()];
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(page, cx, |comparison| {
             // Прежние цвета остаются, пока не придут новые.
             let (old_colors, new_colors) = match &comparison.content {
                 Content::Texts(texts) => (texts.old_colors.clone(), texts.new_colors.clone()),
                 Content::Loading | Content::Note(_) => (None, None),
             };
-            let count = changes.len();
             comparison.content = Content::Texts(ComparedTexts {
                 old,
                 new,
@@ -582,18 +665,20 @@ impl Diffs {
                 new_colors,
             });
             comparison.update_rows(style);
-            comparison.current = comparison.current.min(count.saturating_sub(1));
+            let shown = comparison.shown_changes.clone();
+            let last = shown.end.saturating_sub(1).max(shown.start);
+            comparison.current = comparison.current.clamp(shown.start, last);
             comparison.top = comparison.top.min(comparison.max_top(view_height));
             let start = comparison.start_at.take().map(|start_at| match start_at {
-                StartAt::First => 0,
-                StartAt::Last => count.saturating_sub(1),
-                StartAt::Change(change) => change.min(count.saturating_sub(1)),
+                StartAt::First => shown.start,
+                StartAt::Last => last,
+                StartAt::Change(change) => change.clamp(shown.start, last),
             });
             if let Some(change) = start {
                 comparison.show_change(change, view_height);
             }
         });
-        let Some((_, comparison)) = self.open_comparison() else {
+        let Some(comparison) = self.comparison.get(page) else {
             return;
         };
         let path = PathBuf::from(&comparison.file.path);
@@ -604,14 +689,17 @@ impl Diffs {
                 from_tabs: false,
                 text: Some(text),
             };
+            let slot = RequestSlot::for_file(slot, page);
+            let page = page.clone();
             cx.ask::<Highlighting>(request, slot, move |reply| {
-                DiffsMsg::Colored(serial, side, reply)
+                DiffsMsg::Colored(page.clone(), serial, side, reply)
             });
         }
     }
 
     pub(super) fn colored(
         &mut self,
+        page: &PathBuf,
         serial: u64,
         side: Side,
         reply: Reply<FileLineColors>,
@@ -620,10 +708,10 @@ impl Diffs {
         let Reply::Answered(colors) = reply else {
             return;
         };
-        if !self.is_wanted(serial) {
+        if !self.is_wanted(page, serial) {
             return;
         }
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(page, cx, |comparison| {
             if let Content::Texts(texts) = &mut comparison.content {
                 match side {
                     Side::Old => texts.old_colors = colors,
@@ -635,35 +723,36 @@ impl Diffs {
 
     /// Текст, файл на диске или коммит сменились: сравнение обновляется на том же месте.
     pub(super) fn refresh(&mut self, cx: &mut Cx<Self>) {
-        let is_working_copy = (self.open_comparison())
-            .is_some_and(|(_, comparison)| comparison.source.is_working_copy());
-        if is_working_copy {
-            self.read_versions(cx);
+        let page = self.open_comparison();
+        let page = page.filter(|(_, comparison)| comparison.source.is_working_copy());
+        if let Some(page) = page.map(|(page, _)| page.clone()) {
+            self.read_versions(&page, cx);
         }
     }
 
     /// Сменился список изменённых файлов рабочей копии.
     pub(super) fn files_changed(&mut self, cx: &mut Cx<Self>) {
-        let source = self.open_comparison().map(|(_, it)| it.source.clone());
-        let Some(source) = source.filter(ComparedSource::is_working_copy) else {
+        let page = self.open_comparison();
+        let page = page.filter(|(_, comparison)| comparison.source.is_working_copy());
+        let Some((page, files)) =
+            page.map(|(page, comparison)| (page.clone(), working_files(&comparison.source, cx)))
+        else {
             return;
         };
-        let files = working_files(&source, cx);
-        self.edit_comparison(cx, |comparison| comparison.files = files);
+        self.edit_comparison(&page, cx, |comparison| comparison.files = files);
         self.refresh(cx);
     }
 
     /// Идёт к следующему (`step` 1) или прошлому (-1) изменению, а с последнего - к соседнему
     /// файлу.
-    pub(super) fn step(&mut self, step: isize, cx: &mut Cx<Self>) {
-        let view_height = self.view_height(&cx.views());
-        let Some((_, comparison)) = self.open_comparison() else {
+    pub(super) fn step(&mut self, page: &PathBuf, step: isize, cx: &mut Cx<Self>) {
+        let view_height = self.view_height(page, &cx.views());
+        let Some(comparison) = self.comparison.get(page) else {
             return;
         };
-        let count = comparison.change_count();
         let target = comparison.current.checked_add_signed(step);
-        if let Some(change) = target.filter(|change| *change < count) {
-            return self.edit_comparison(cx, |comparison| {
+        if let Some(change) = target.filter(|change| comparison.shown_changes.contains(change)) {
+            return self.edit_comparison(page, cx, |comparison| {
                 comparison.show_change(change, view_height);
             });
         }
@@ -679,27 +768,31 @@ impl Diffs {
         } else {
             StartAt::Last
         };
-        self.open_file(file, start_at, cx);
+        self.open_file(page, file, start_at, cx);
     }
 
     /// Показывает в той же вкладке другой файл.
-    pub(super) fn open_file(&mut self, file: ComparedFile, start_at: StartAt, cx: &mut Cx<Self>) {
-        self.edit_comparison(cx, |comparison| {
+    pub(super) fn open_file(
+        &mut self,
+        page: &PathBuf,
+        file: ComparedFile,
+        start_at: StartAt,
+        cx: &mut Cx<Self>,
+    ) {
+        self.edit_comparison(page, cx, |comparison| {
             if comparison.file != file {
-                (comparison.content, comparison.left) = (Content::Loading, 0.0);
-                comparison.expanded.clear();
-                (comparison.rows, comparison.edges) = (Vec::new(), Vec::new());
+                comparison.forget_texts();
             }
             (comparison.file, comparison.start_at) = (file, Some(start_at));
             comparison.current = 0;
         });
-        self.read_versions(cx);
+        self.read_versions(page, cx);
     }
 
-    pub(super) fn set_split(&mut self, is_split: bool, cx: &mut Cx<Self>) {
+    pub(super) fn set_split(&mut self, page: &PathBuf, is_split: bool, cx: &mut Cx<Self>) {
         self.is_split = is_split;
-        let (style, view_height) = (cx.style(), self.view_height(&cx.views()));
-        self.edit_comparison(cx, |comparison| {
+        let (style, view_height) = (cx.style(), self.view_height(page, &cx.views()));
+        self.edit_comparison(page, cx, |comparison| {
             comparison.is_split = is_split;
             comparison.left = 0.0;
             comparison.update_rows(style);
@@ -709,9 +802,9 @@ impl Diffs {
 
     /// Разворачивает строки без изменений, начиная со строки `line` прежней версии. Видимое сверху
     /// остаётся на месте.
-    pub(super) fn expand(&mut self, line: usize, cx: &mut Cx<Self>) {
+    pub(super) fn expand(&mut self, page: &PathBuf, line: usize, cx: &mut Cx<Self>) {
         let style = cx.style();
-        self.edit_comparison(cx, |comparison| {
+        self.edit_comparison(page, cx, |comparison| {
             comparison.expanded.insert(line);
             comparison.update_rows(style);
         });

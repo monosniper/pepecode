@@ -17,6 +17,7 @@ pub(crate) use crate::config::view::{Keymap, Style, UiLanguageSetting};
 use crate::{
     changes::msg::{ChangesMsg, LastCommitPurpose},
     config::msg::ConfigMsg,
+    diffs::msg::{DiffsMsg, HistoryOf, HistoryRequest},
     exec::{
         AfterExit, Msg, ViewReader,
         input::{Action, HitSpot, KeyAction},
@@ -432,6 +433,16 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::ViewWrap => TextsMsg::Wrap.into(),
         KeyAction::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         KeyAction::GitBlame => VcsMsg::Blame.into(),
+        KeyAction::GitFileHistory => DiffsMsg::ShowHistory(HistoryRequest {
+            path: None,
+            of: HistoryOf::File,
+        })
+        .into(),
+        KeyAction::GitLinesHistory => DiffsMsg::ShowHistory(HistoryRequest {
+            path: None,
+            of: HistoryOf::Selection,
+        })
+        .into(),
         KeyAction::GitPush => VcsMsg::Push.into(),
         KeyAction::GitUpdate => VcsMsg::Update.into(),
         KeyAction::GitChanges => ChangesMsg::Toggle.into(),

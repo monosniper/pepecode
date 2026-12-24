@@ -24,15 +24,25 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::git::Blames};
+use pepe_lib::{
+    infra::process::LOCAL_TIMEOUT,
+    vcs::{
+        git::{Blame, Blames},
+        repository::Operation,
+    },
+};
 use pepe_ui::draw::{DrawList, UiStyle, parts::Painter};
 
 use crate::{
+    diffs::msg::{DiffsMsg, HistoryOf, HistoryRequest},
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Button, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
+        input::{
+            Button, CursorIcon, HitInfo, HitSpot, Input, PointerCapture, TooltipContent,
+            TooltipText,
+        },
         view::{
             Activity, Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point,
             Rect, Window,
@@ -331,8 +341,8 @@ impl Vcs {
     }
 
     /// Полоса у правого края колонки, за которую её тянут.
-    fn column_hit_test(path: &Path, at: Point, views: &ViewReader) -> HitInfo {
-        let place = views.place(&column_area(path.to_owned()));
+    fn column_hit_test(&self, path: &PathBuf, at: Point, views: &ViewReader) -> HitInfo {
+        let place = views.place(&column_area(path.clone()));
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * views.style().scale.ui);
         match place {
             Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grab_width => {
@@ -342,8 +352,45 @@ impl Vcs {
                     ..HitInfo::default()
                 }
             }
-            _ => HitInfo::default(),
+            Some((_, place)) => {
+                let line = self.blamed_line(path, at.y - place.rect.y, views);
+
+                line.map_or_else(HitInfo::default, |(line, row_top, blame)| HitInfo {
+                    spot: HitSpot::BlamedLine(line),
+                    cursor_icon: CursorIcon::Pointer,
+                    tooltip: Some(TooltipContent {
+                        text: TooltipText::Text(
+                            format!("{}, {} · {}", blame.author, blame.date(), blame.summary)
+                                .into(),
+                        ),
+                        anchor: Rect::new(
+                            place.rect.x,
+                            place.rect.y + f64::from(row_top),
+                            place.rect.width,
+                            views.style().line() as f64,
+                        ),
+                    }),
+                    ..HitInfo::default()
+                })
+            }
+            None => HitInfo::default(),
         }
+    }
+
+    /// Строка колонки авторов на высоте `y`, у которой подписан автор, и верх её ряда.
+    fn blamed_line(
+        &self,
+        path: &PathBuf,
+        y: f64,
+        views: &ViewReader,
+    ) -> Option<(usize, i32, Arc<Blame>)> {
+        let line_height = views.style().line() as i32;
+        let rows = &views.read::<Viewport>(path)?.rows;
+        let row = (rows.iter())
+            .find(|row| (row.top..row.top + line_height).contains(&(y.floor() as i32)))?;
+        let blames = self.lines.get(path)?.blame.as_ref()?;
+
+        Some((row.line, row.top, blames.get(row.line)?.clone()?))
     }
 }
 
@@ -372,6 +419,8 @@ impl Component for Vcs {
                 self.blame_enabled = !self.blame_enabled;
                 self.ask_shown_blame(cx);
             }
+            VcsMsg::PickCommit(hash) => self.apply_commit(Operation::CherryPick, hash, cx),
+            VcsMsg::RevertCommit(hash) => self.apply_commit(Operation::Revert, hash, cx),
             VcsMsg::LocalBranches(Answer::Cached(branches) | Answer::Fresh(branches)) => {
                 self.local_branches_received(branches, cx)
             }
@@ -466,6 +515,17 @@ impl Component for Vcs {
             ) => cx.capture_pointer(PointerCapture::Drag),
             (
                 AreaId::Blame(path),
+                Input::Pointer {
+                    button: Button::Left,
+                    spot: HitSpot::BlamedLine(line),
+                    ..
+                },
+            ) => cx.send(DiffsMsg::ShowHistory(HistoryRequest {
+                path: Some(path.clone()),
+                of: HistoryOf::Line(line),
+            })),
+            (
+                AreaId::Blame(path),
                 Input::Drag {
                     at,
                     spot: HitSpot::BlameDivider,
@@ -490,7 +550,7 @@ impl Component for Vcs {
             AreaId::Toasts => self.toast_hit_test(at, views),
             AreaId::GitOutput => self.output_hit_test(at, views),
             AreaId::Modal => self.form_hit_test(at, views),
-            AreaId::Blame(path) => Some(Self::column_hit_test(path, at, views)),
+            AreaId::Blame(path) => Some(self.column_hit_test(path, at, views)),
             _ => None,
         }
     }
@@ -529,11 +589,15 @@ impl Component for Vcs {
             style,
             fonts: views.fonts(),
         };
+        let hovered_line = match views.hovered_spot(&column_area(path.clone())) {
+            Some(HitSpot::BlamedLine(line)) => Some(line),
+            _ => None,
+        };
         // Правее колонки, над текстом, лежит только полоса перетаскивания.
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
         let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
         painter.part(column_area, |painter| {
-            painter.authors(column_area, style.line(), blames, rows)
+            painter.authors(column_area, style.line(), (blames, hovered_line), rows)
         });
     }
 

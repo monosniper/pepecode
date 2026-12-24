@@ -686,6 +686,22 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{files} {} will be as of {time}, and the files created since go to the trash. A point is made first, so you can come back.",
             files_word(files)
         ),
+        Phrase::LineHistory(value) => write!(f, "History of Line {value}"),
+        Phrase::LinesHistory { first, last } => write!(f, "History of Lines {first}-{last}"),
+        Phrase::HistoryOf(value) => write!(f, "{value} · renames included"),
+        Phrase::PickStopped(value) => write!(
+            f,
+            "Cherry-pick stopped: conflicts in {value} {}",
+            files_word(value)
+        ),
+        Phrase::RevertStopped(value) => write!(
+            f,
+            "Revert stopped: conflicts in {value} {}",
+            files_word(value)
+        ),
+        Phrase::CommitCount(value) => {
+            write!(f, "{value} {}", count_noun(CountNoun::Commits, value))
+        }
     }
 }
 

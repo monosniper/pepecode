@@ -3,6 +3,8 @@
 
 use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
 
+use pepe_lib::vcs::repository::Operation;
+
 use super::{
     Vcs,
     msg::{GitWrite, PushPlan, VcsMsg, WriteResult},
@@ -30,6 +32,8 @@ pub(super) enum Purpose {
     MergeServer {
         then_push: bool,
     },
+    /// Перенос или отмена коммита.
+    Apply(Operation),
     Push(PushPlan),
     /// Прерывает начатое слияние.
     Abort,
@@ -193,6 +197,7 @@ impl Vcs {
             Purpose::Switch(name) => self.switched(&name, result, cx),
             Purpose::Update { branch } => self.updated(branch, result, cx),
             Purpose::MergeServer { then_push } => self.server_merged(then_push, result, cx),
+            Purpose::Apply(operation) => self.merged(operation, result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
             Purpose::Fetch => self.fetched(result, cx),

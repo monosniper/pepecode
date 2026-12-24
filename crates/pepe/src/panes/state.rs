@@ -94,7 +94,7 @@ impl PanesState {
             return false;
         };
         match action {
-            TabAction::Close(TabsToClose::This) | TabAction::Path(_) => true,
+            TabAction::Close(TabsToClose::This) | TabAction::Path(_) | TabAction::History => true,
             TabAction::Close(TabsToClose::AllPanes) | TabAction::Merge => self.has_other_panes(),
             TabAction::Close(action) => {
                 (self.tabs_to_close(path, action).iter()).any(|closed| closed != path)

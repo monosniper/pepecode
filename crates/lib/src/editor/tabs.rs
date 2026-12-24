@@ -118,6 +118,8 @@ pub enum TabAction {
     Move(Side),
     /// Собрать вкладки всех панелей в активной.
     Merge,
+    /// Показать историю файла.
+    History,
     Path(PathForm),
 }
 
@@ -139,7 +141,7 @@ impl TabAction {
         (closes.map(Self::Close).into_iter())
             .chain(splits)
             .chain(moves)
-            .chain([Self::Merge])
+            .chain([Self::Merge, Self::History])
             .chain(paths)
     }
 
@@ -158,6 +160,7 @@ impl TabAction {
             Self::Split(side) => same_name(split_action(side)),
             Self::Move(side) => same_name(move_action(side)),
             Self::Merge => same_name(KeyAction::PaneMerge),
+            Self::History => same_name(KeyAction::GitFileHistory),
             Self::Path(form) => form.label(),
         }
     }

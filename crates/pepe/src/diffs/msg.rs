@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
 use pepe_core::{Snapshot, diff::LineChange, merge_result::ResultBlock};
+use pepe_lib::vcs::history::FileCommit;
 use pepe_ui::git_status::GitStatus;
 
 use crate::{
     exec::{Reply, work::Answer},
     highlighting::msg::FileLineColors,
+    system::ClipboardRead,
     vcs::msg::WriteResult,
 };
 
@@ -16,11 +18,11 @@ pub enum DiffsMsg {
     /// Файл страницы вкладки записан.
     PageReady(CompareRequest, Answer<Result<PathBuf, String>>),
     /// Пришли версии файла на вопрос с этим номером.
-    VersionsRead(u64, Answer<Result<Versions, String>>),
+    VersionsRead(PathBuf, u64, Answer<Result<Versions, String>>),
     /// Версии с этим номером вопроса сопоставлены.
-    Compared(u64, Answer<Vec<LineChange>>),
+    Compared(PathBuf, u64, Answer<Vec<LineChange>>),
     /// Пришли цвета прежней версии или новой.
-    Colored(u64, Side, Reply<FileLineColors>),
+    Colored(PathBuf, u64, Side, Reply<FileLineColors>),
     /// Открыть окно "Слияние" на файле; `None` - на первом с конфликтами.
     Merge(Option<String>),
     MergeInfo(Answer<Option<MergeInfo>>),
@@ -31,7 +33,51 @@ pub enum DiffsMsg {
     /// Решённый файл отмечен в индексе.
     Solved(String, Reply<WriteResult>),
     /// Пришёл список файлов, которые отличаются в двух коммитах.
-    FilesListed(ComparedSource, Answer<Result<Vec<ComparedFile>, String>>),
+    FilesListed(
+        PathBuf,
+        ComparedSource,
+        Answer<Result<Vec<ComparedFile>, String>>,
+    ),
+    /// Показать историю файла или его строк.
+    ShowHistory(HistoryRequest),
+    /// Файл страницы вкладки "История" записан.
+    HistoryPage(Answer<Result<PathBuf, String>>),
+    /// Пришли коммиты истории.
+    HistoryRead(PathBuf, Answer<Result<Vec<FileCommit>, String>>),
+    /// Прочитанное из буфера обмена - полю поиска.
+    HistoryPasted(PathBuf, ClipboardRead),
+    /// Выбран пункт меню коммита с этим хешем.
+    CommitMenuChosen(PathBuf, String, Option<CommitMenuItem>),
+}
+
+/// Чью историю показать.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryRequest {
+    /// `None` - показанного файла.
+    pub path: Option<PathBuf>,
+    pub of: HistoryOf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryOf {
+    File,
+    /// Выделенные строки, а без выделения - строка курсора.
+    Selection,
+    /// Строка с этим номером.
+    Line(usize),
+}
+
+/// Пункт меню коммита.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitMenuItem {
+    Open,
+    CopyHash,
+    /// Повторить в текущей ветке.
+    Pick,
+    /// Отменить новым коммитом.
+    Revert,
+    /// Убрать последний коммит, правки оставить.
+    Undo,
 }
 
 /// Какие версии сравнивают.

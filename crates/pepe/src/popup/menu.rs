@@ -96,6 +96,7 @@ fn action_icon(action: KeyAction) -> Option<Icon> {
         KeyAction::GitAmend => Icon::Pencil,
         KeyAction::GitUndoCommit | KeyAction::GitRevertFile => Icon::Undo,
         KeyAction::GitOpenFile => Icon::File,
+        KeyAction::GitFileHistory | KeyAction::GitLinesHistory => Icon::History,
         _ => return None,
     })
 }

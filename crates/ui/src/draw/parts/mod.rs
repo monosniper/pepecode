@@ -16,6 +16,7 @@ pub(crate) mod field;
 pub(crate) mod files;
 pub(crate) mod find;
 pub(crate) mod finder;
+mod history;
 pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
@@ -67,6 +68,7 @@ pub use finder::{
     FinderSpot, FoundFileRow, FoundSymbolRow, GrepLayout, ListArea, NameFinderLayout,
     NameFinderView, NameRow, files_rows,
 };
+pub use history::{CommitRow, HistoryLayout, HistorySpot, HistoryView, commit_row_height};
 pub use key_chip::{ChipState, KEY_CHIP_HEIGHT, KeyChip};
 pub use list::{
     EMPTY_LIST_TEXT, LIST_FOOTER_HEIGHT, ROW_BUTTON_ROOM, RowBackground, RowColors, RowState,

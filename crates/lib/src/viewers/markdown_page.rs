@@ -27,15 +27,17 @@ pub fn is_markdown_page(path: &Path) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GitPage {
     Comparison,
+    History,
 }
 
 impl GitPage {
-    const ALL: [GitPage; 1] = [GitPage::Comparison];
+    const ALL: [GitPage; 2] = [GitPage::Comparison, GitPage::History];
 
     /// Имя файла страницы: по нему вкладку узнают.
     pub fn file_name(self) -> &'static str {
         match self {
             GitPage::Comparison => "comparison.git",
+            GitPage::History => "history.git",
         }
     }
 
@@ -43,6 +45,7 @@ impl GitPage {
     pub fn title(self) -> UiText {
         match self {
             GitPage::Comparison => UiText::ComparisonTab,
+            GitPage::History => UiText::HistoryTab,
         }
     }
 

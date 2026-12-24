@@ -8,7 +8,7 @@ use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         remote::{RemoteRefusal, new_request_link, refusal},
-        repository::{COMMIT_FORMAT, Commit, commits, is_protected},
+        repository::{COMMIT_FORMAT, Commit, Operation, commits, is_protected},
     },
 };
 use pepe_ui::{
@@ -449,14 +449,48 @@ impl Vcs {
         if matches!(result, Ok(UserResult::Done { .. })) && then_push {
             return self.plan_push(cx);
         }
-        self.merged(result, cx);
+        self.merged(Operation::Merge, result, cx);
+    }
+
+    /// Повторяет коммит `hash` в текущей ветке или отменяет его новым коммитом.
+    pub(super) fn apply_commit(&mut self, operation: Operation, hash: String, cx: &mut Cx<Self>) {
+        if !self.is_ready_for_files_change(cx) {
+            return;
+        }
+        self.close_toasts(ToastTopic::Merge, cx);
+        let write = GitWrite::new(move |system, root, observer| {
+            let arguments = match operation {
+                Operation::Revert => ["revert", "--no-edit", &hash],
+                _ => ["cherry-pick", "--allow-empty", &hash],
+            };
+            let result = system.git_for_user(root, &arguments, None, observer)?;
+            let result = with_conflicts(system, root, result);
+            // Повторять нечего: git ждёт, что делать с пустым коммитом, а в ветке уже всё есть.
+            let is_empty = matches!(&result, UserResult::Refused { output, log }
+                if output.is_empty() && !log.contains("error: "));
+            if is_empty {
+                let skip = [arguments[0], "--skip"];
+                system.git_for_user(root, &skip, None, observer)?;
+
+                return Err(t(UiText::NothingToApply).to_owned());
+            }
+
+            Ok(result)
+        });
+        let write = write.shown_as(WorkIndicator::Merging).changing_files();
+        self.enqueue(write, Purpose::Apply(operation), cx);
     }
 
     /// Слияние кончилось: удалось, остановилось на конфликте или не началось.
-    pub(super) fn merged(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
+    pub(super) fn merged(&mut self, operation: Operation, result: WriteResult, cx: &mut Cx<Self>) {
+        let (done, failed) = match operation {
+            Operation::Merge | Operation::Rebase => (UiText::MergeDone, UiText::MergeFailed),
+            Operation::CherryPick => (UiText::PickDone, UiText::PickFailed),
+            Operation::Revert => (UiText::RevertDone, UiText::RevertFailed),
+        };
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                return cx.send(StatusMsg::Done(t(UiText::MergeDone).into()));
+                return cx.send(StatusMsg::Done(t(done).into()));
             }
             Ok(UserResult::Stopped) => {
                 return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
@@ -468,10 +502,16 @@ impl Vcs {
                     note: ToastNote::Text(conflicts.join(", ")),
                     actions: vec![
                         ToastAction::ResolveConflicts(conflicts.clone()),
-                        ToastAction::Abort,
+                        ToastAction::Abort(operation),
                     ],
-                    title: ToastTitle::MergeStopped(conflicts.len()),
-                    ..ToastState::failed(ToastTopic::Merge, UiText::MergeFailed)
+                    title: match operation {
+                        Operation::Merge | Operation::Rebase => {
+                            ToastTitle::MergeStopped(conflicts.len())
+                        }
+                        Operation::CherryPick => ToastTitle::PickStopped(conflicts.len()),
+                        Operation::Revert => ToastTitle::RevertStopped(conflicts.len()),
+                    },
+                    ..ToastState::failed(ToastTopic::Merge, failed)
                 };
 
                 return self.show_toast(toast, cx);
@@ -479,7 +519,7 @@ impl Vcs {
             Ok(UserResult::Refused { log, .. }) => log,
             Err(error) => error,
         };
-        let refusal = (UiText::MergeFailed, refusal(&log));
+        let refusal = (failed, refusal(&log));
         self.show_refusal(ToastTopic::Merge, refusal, log, cx);
     }
 
