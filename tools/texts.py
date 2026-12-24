@@ -2,7 +2,8 @@
 """Проверяет, что все тексты интерфейса лежат в каталоге crates/ui/src/text/. Кириллица в строковом
 литерале .rs вне этого каталога - ошибка, если это не тест, не комментарий и не журнал.
 В самом каталоге проверяет, что редактор не говорит о себе: глагол от первого лица или "я", "мы",
-"мой", "наш" в литерале - ошибка с подсказкой.
+"мой", "наш" в русском литерале, "I", "we", "my", "our" в английском - ошибка с подсказкой. Ещё в
+английских текстах (en/) не должно быть кириллицы, а в русских (ru/) - латиницы вместо русских слов.
 Запуск: texts.py <каталог>. Печатает "файл:строка: литерал"; если что-то нашлось, код выхода 1."""
 import os
 import re
@@ -25,6 +26,8 @@ SKIPPED_PATHS = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/lib/build.
                  'crates/lib/examples/', 'crates/ui/src/measure.rs',
                  'crates/pepe/src/measure/')
 TEXTS_PATH = 'crates/ui/src/text/'
+RUSSIAN_PATH, ENGLISH_PATH = TEXTS_PATH + 'ru/', TEXTS_PATH + 'en/'
+ANY_TEXT = re.compile('')
 WORD = re.compile('[А-Яа-яЁё]+')
 PRONOUNS = set("""я меня мне мной мною мы нас нам нами мой моя моё мое мои моего моей моему моим
 моих моими мою наш наша наше наши нашего нашей нашему нашим наших нашими нашу""".split())
@@ -44,6 +47,53 @@ NOUN_FOR = {'ищу': 'Поиск', 'ищем': 'Поиск', 'нахожу': '�
             'получаю': 'Получение', 'открываю': 'Открытие', 'проверяю': 'Проверка',
             'спрашиваю': 'Запрос', 'устанавливаю': 'Установка', 'ставлю': 'Установка',
             'достаю': 'Получение', 'раскладываю': 'Раскладка', 'ждём': 'Ожидание'}
+
+ENGLISH_FIRST_PERSON = re.compile(
+    r"\b(?:I'(?:m|ll|ve|d)|I|we'(?:re|ll|ve|d)|we|let's|me|us|my|mine|our|ours|myself|ourselves)\b",
+    re.IGNORECASE)
+# Латиница, у которой в русском тексте нет замены: названия, клавиши, программы, значения настроек.
+LATIN_NAMES = set("""ABI Claude Code GIF Git GitHub GitLab HEAD HOME JPEG JavaScript Linux OLED PDF PNG
+PepeCode RAR SSH SVG SesLoTe TTL TypeScript Wayland Alt Ctrl Delete Enter Esc Super bzip claude curl
+ffmpeg git npm cargo rustup package download component pdf pepe rar sh sha so tar xz zstd use origin
+merge pull request branch width height viewBox auto tab changed project check on off system ru en""".split())
+# Куски литерала, которые не слова: подстановки, экранирование, пути, ключи программ, код.
+CODE_PIECE = re.compile(r'\{[^}]*\}|\\.|\S*\w[._/@$:=-]+[A-Za-z0-9*]\S*|\S*[$#]\S*|\w+::|--?\w+')
+SHELL_COMMAND = re.compile(r'(?:sudo|mkdir|npm install|cargo install|rustup) ')
+LATIN_WORD = re.compile('[A-Za-z]{2,}')
+MIXED_WORD = re.compile('[A-Za-z]+[А-Яа-яЁё]|[А-Яа-яЁё]+[A-Za-z]')
+
+
+def without_code(text):
+    """Литерал, в котором вместо кусков кода пробелы: сдвиги слов прежние."""
+    return CODE_PIECE.sub(lambda piece: ' ' * len(piece.group()), text)
+
+
+def latin_words(text):
+    """Латинские слова русского литерала: (сдвиг в тексте, слово). Литерал из многих строк - образец
+    файла или справка: в нём проверяются только слова из букв обоих алфавитов."""
+    if SHELL_COMMAND.match(text):
+        return []
+    words = without_code(text)
+    found_words = [(match.start(), match.group()) for match in MIXED_WORD.finditer(words)]
+    if text.count('\n') < 2:
+        found_words += [(match.start(), match.group()) for match in LATIN_WORD.finditer(words)
+                        if match.group() not in LATIN_NAMES]
+    return found_words
+
+
+def text_problems(relative_path, text):
+    """Ошибки литерала каталога текстов: (сдвиг в тексте, описание)."""
+    problems = [(offset, f'"{word}" от первого лица: {hint(word)}') for offset, word in first_person(text)]
+    if relative_path.startswith(ENGLISH_PATH):
+        problems += [(match.start(), f'"{match.group()}": кириллица в английском тексте')
+                     for match in WORD.finditer(text)]
+        problems += [(match.start(), f'"{match.group()}" от первого лица: идущая работа - "Searching…", '
+                                     'итог - безлично ("Not found")')
+                     for match in ENGLISH_FIRST_PERSON.finditer(without_code(text))]
+    elif relative_path.startswith(RUSSIAN_PATH):
+        problems += [(offset, f'"{word}": латиница в русском тексте; название - в LATIN_NAMES')
+                     for offset, word in latin_words(text)]
+    return problems
 
 
 def first_person(text):
@@ -67,8 +117,8 @@ def hint(word):
     return 'идущая работа - существительным ("Поиск…"), итог - безлично ("не удалось открыть")'
 
 
-def find_literals(source):
-    """Литералы с кириллицей вне тестов, комментариев и журнала: (строка, литерал)."""
+def find_literals(source, pattern=CYRILLIC):
+    """Литералы, в которых есть `pattern`, вне тестов, комментариев и журнала: (строка, литерал)."""
     index, length, line = 0, len(source), 1
     depth = 0          # глубина скобок {}()[]
     skipped_depth = None  # на этой глубине кончается пропускаемый элемент
@@ -102,7 +152,7 @@ def find_literals(source):
             closing_quote = '"' + match.group(1)
             end = source.find(closing_quote, match.end())
             literal = source[match.end():end]
-            if skipped_depth is None and journal_depth is None and not is_test_pending and CYRILLIC.search(literal):
+            if skipped_depth is None and journal_depth is None and not is_test_pending and pattern.search(literal):
                 found_literals.append((line, literal))
             line += literal.count('\n')
             index = end + len(closing_quote)
@@ -112,7 +162,7 @@ def find_literals(source):
             while source[end] != '"':
                 end += 2 if source[end] == '\\' else 1
             literal = source[index + 1:end]
-            if skipped_depth is None and journal_depth is None and not is_test_pending and CYRILLIC.search(literal):
+            if skipped_depth is None and journal_depth is None and not is_test_pending and pattern.search(literal):
                 found_literals.append((line, literal))
             line += literal.count('\n')
             index = end + 1
@@ -179,10 +229,10 @@ def main():
             relative_path = os.path.relpath(path, root)
             if relative_path.startswith(TEXTS_PATH):
                 with open(path, encoding='utf-8') as file:
-                    for line, text in find_literals(file.read()):
-                        for offset, word in first_person(text):
+                    for line, text in find_literals(file.read(), ANY_TEXT):
+                        for offset, problem in text_problems(relative_path, text):
                             word_line = line + text.count('\n', 0, offset)
-                            print(f'{relative_path}:{word_line}: "{word}" от первого лица: {hint(word)}')
+                            print(f'{relative_path}:{word_line}: {problem}')
                             finding_count += 1
                 continue
             is_in_test_directory = any(
