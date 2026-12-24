@@ -12,7 +12,6 @@ use crate::{
         view::{HeldModifiers, Point},
     },
     file_ops::view::NameField,
-    file_outline::msg::FileOutlineMsg,
     layout::msg::LayoutMsg,
     texts::msg::{OpenParams, TextsMsg},
     vcs::msg::VcsMsg,
@@ -193,7 +192,6 @@ impl Files {
     /// владельцу.
     pub(super) fn list_wheel(&self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         match self.panel.get(&()).and_then(|it| it.lists.last()) {
-            Some(ComponentId::FileOutline) => cx.send(FileOutlineMsg::Wheel(wheel)),
             Some(ComponentId::Vcs) => cx.send(VcsMsg::Wheel(wheel)),
             Some(ComponentId::ClaudeChats) => cx.send(ClaudeChatsMsg::Wheel(wheel)),
             _ => {}

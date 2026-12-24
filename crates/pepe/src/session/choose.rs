@@ -4,10 +4,9 @@ use super::*;
 use crate::exec::view::EDITOR;
 
 /// Действия открытого проекта, которые предлагает его меню, и пояснения к ним.
-const PROJECT_ACTIONS: [(KeyAction, UiText); 3] = [
+const PROJECT_ACTIONS: [(KeyAction, UiText); 2] = [
     (KeyAction::FindSymbol, UiText::InAllFiles),
     (KeyAction::FindSymbolInFile, UiText::InShownFile),
-    (KeyAction::PanelOutline, UiText::InPanel),
 ];
 
 impl Session {

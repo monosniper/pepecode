@@ -19,10 +19,7 @@ use crate::{
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction},
         view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
-    files::{
-        msg::FilesMsg,
-        view::{PanelList, PanelListView, panel_list_area},
-    },
+    files::view::{PanelList, PanelListView, panel_list_area},
     status::msg::StatusMsg,
     texts::msg::{JumpCause, OpenParams, TextsMsg},
     widget::list::{List, Rows},
@@ -50,7 +47,7 @@ impl ComputeView<PanelList> for Changes {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
             label: UiText::Changes,
-            count: Some(self.rows.len()),
+            count: self.rows.len(),
         }
     }
 }
@@ -93,7 +90,6 @@ impl Vcs {
             list: List::new(0),
         };
         self.changes.insert((), changes, cx);
-        cx.send(FilesMsg::ShowList(ComponentId::Vcs));
     }
 
     fn rows(&self, views: &ViewReader) -> Rows<'static> {

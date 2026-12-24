@@ -4,14 +4,10 @@ use pepe_lib::hints::breadcrumbs::Symbol;
 use pepe_ui::text::UiText;
 
 use crate::{
-    exec::{ComponentId, SinglePublisher, ViewReader, ViewType, view::AreaKey},
-    files::view::panel_list_area,
+    exec::{SinglePublisher, ViewReader, ViewType},
     highlighting::view::ParsedTree,
     texts::view::Text,
 };
-
-/// Структура файла в панели файлов.
-pub const OUTLINE_PANEL: AreaKey = panel_list_area(ComponentId::FileOutline);
 
 /// Символы текста `revision` по порядку, вложенные - сразу за внешним; места - в символах.
 #[derive(Clone, Debug)]
@@ -42,10 +38,8 @@ pub fn file_symbols<'a>(
     path: Option<&PathBuf>,
     views: &ViewReader<'a>,
 ) -> Result<&'a FileSymbolsView, UiText> {
-    let text = path.and_then(|path| Some((path, views.read::<Text>(path)?)));
-    let Some((path, text)) = text else {
-        return Err(UiText::NoFileOutline);
-    };
+    let path = path.ok_or(UiText::FileNotOpen)?;
+    let text = views.read::<Text>(path).ok_or(UiText::NoFileOutline)?;
     if let Some(Some(symbols)) = views.read::<FileSymbols>(path) {
         return match symbols.symbols.is_empty() {
             true => Err(UiText::NoSymbolsInFile),

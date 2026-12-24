@@ -1,16 +1,12 @@
 use std::path::PathBuf;
 
 use pepe_core::TextPosition;
-use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::view::FileSymbolsView;
 use crate::exec::work::Answer;
 
 #[derive(Debug)]
 pub enum FileOutlineMsg {
-    /// Показать структуру в панели файлов и поставить в неё фокус; если он уже там - свернуть
-    /// панель.
-    TogglePanel,
     /// Объявления файла собраны по дереву разбора.
     DeclarationsFound {
         path: PathBuf,
@@ -24,6 +20,4 @@ pub enum FileOutlineMsg {
         at: TextPosition,
         aside: bool,
     },
-    /// Колесо над шапкой или подвалом панели.
-    Wheel((MouseScrollDelta, TouchPhase)),
 }

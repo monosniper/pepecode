@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use pepe_core::DiskEntry;
 
-use crate::exec::{ComponentId, work::Answer};
+use crate::exec::work::Answer;
 
 #[derive(Debug)]
 pub enum FilesMsg {
@@ -14,8 +14,6 @@ pub enum FilesMsg {
     },
     /// Поставить фокус в панель файлов, раскрыв её; если он уже там - свернуть её.
     TogglePanelFocus,
-    /// Показать список компонента, если он закрыт другим, и поставить в него фокус.
-    ShowList(ComponentId),
     /// Показать в дереве каталог или файл проекта.
     Reveal(PathBuf),
     /// Раскрыть каталоги прошлого сеанса, как только они появятся в дереве.

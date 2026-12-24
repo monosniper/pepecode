@@ -43,7 +43,7 @@ use crate::{
         },
     },
     file_ops::msg::FileOpsEvent,
-    files::{msg::FilesMsg, view::PanelList},
+    files::view::PanelList,
     panes::view::ShownFiles,
     requirements::{
         Requirements,
@@ -249,7 +249,6 @@ impl ClaudeChats {
             list: crate::widget::list::List::new(0),
         };
         self.saved_chats.insert((), saved_chats, cx);
-        cx.send(FilesMsg::ShowList(ComponentId::ClaudeChats));
     }
 
     /// Открывает выбранную стенограмму, при `in_other_pane` - в соседней панели. Список остаётся.

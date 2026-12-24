@@ -15,7 +15,6 @@ pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod modal;
-pub(crate) mod outline;
 pub(crate) mod popup;
 pub(crate) mod settings;
 pub(crate) mod status;
@@ -60,7 +59,6 @@ pub use modal::{
     ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_FILES,
     clamp_shifted,
 };
-pub use outline::{OutlineRow, OutlineView, is_outline_arrow};
 pub use popup::PopupLayout;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
 pub use settings::about::{

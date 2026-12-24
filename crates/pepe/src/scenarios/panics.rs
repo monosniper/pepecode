@@ -592,7 +592,8 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
             | ComponentId::UnsavedChanges
             | ComponentId::Highlighting
             | ComponentId::History
-            | ComponentId::Diag,
+            | ComponentId::Diag
+            | ComponentId::FileOutline,
             ComponentCall::Input,
         ) => {
             return Err(NO_AREA);
@@ -656,7 +657,8 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
             | ComponentId::UnsavedChanges
             | ComponentId::Highlighting
             | ComponentId::History
-            | ComponentId::Diag,
+            | ComponentId::Diag
+            | ComponentId::FileOutline,
             ComponentCall::HitTest | ComponentCall::Paint,
         ) => {
             return Err(NO_AREA);
@@ -730,12 +732,7 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         }
         (
             ComponentId::FileOutline,
-            ComponentCall::Handle
-            | ComponentCall::Input
-            | ComponentCall::Changed
-            | ComponentCall::ComputeView
-            | ComponentCall::HitTest
-            | ComponentCall::Paint,
+            ComponentCall::Handle | ComponentCall::Changed | ComponentCall::ComputeView,
         ) => (open_text, file_outline::use_outline),
         (ComponentId::EchoProbe | ComponentId::ObserverProbe, _) => return Err("пробный"),
     })
