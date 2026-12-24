@@ -34,6 +34,11 @@ mod tests {
         };
         assert_eq!(of(&[("LANG", "ru_RU.UTF-8")]), UiLanguage::Russian);
         assert_eq!(of(&[("LANG", "de_DE.UTF-8")]), UiLanguage::English);
+        // Русинский - другой язык.
+        assert_eq!(of(&[("LANG", "rue_UA.UTF-8")]), UiLanguage::English);
+        for locale in ["ru", "ru.UTF-8", "ru@euro", "ru_UA"] {
+            assert_eq!(of(&[("LANG", locale)]), UiLanguage::Russian, "{locale}");
+        }
         assert_eq!(of(&[]), UiLanguage::English);
         let messages = ("LC_MESSAGES", "en_US.UTF-8");
         assert_eq!(of(&[("LANG", "ru"), messages]), UiLanguage::English);

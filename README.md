@@ -67,6 +67,7 @@ ln -sfn ~/.local/share/pepe/versions/<номер>/pepe ~/.local/bin/pepe
 ```
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p pepe -- -D warnings
 cargo test --workspace
 cargo run -p pepe-arch
 python3 tools/texts.py .

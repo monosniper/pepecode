@@ -22,5 +22,5 @@ measure = ["pepe-lib/measure", "pepe-ui/measure"]
 pepe-core = { path = "../core", features = ["local-revisions"] }
 pepe-lib = { path = "../lib", features = ["tests"] }
 pepe-replay = { path = "../../tools/replay" }
-pepe-ui = { path = "../ui", features = ["drawn"] }
+pepe-ui = { path = "../ui", features = ["drawn", "local-language"] }
 png = { version = "0.18", default-features = false }
