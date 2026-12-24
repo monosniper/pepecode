@@ -294,6 +294,17 @@ impl Component for Files {
 
     fn handle(&mut self, msg: FilesMsg, cx: &mut Cx<Self>) {
         match msg {
+            FilesMsg::RaiseList(component) => {
+                let is_covered = |panel: &Panel| {
+                    panel.lists.contains(&component) && panel.lists.last() != Some(&component)
+                };
+                if self.panel.get(&()).is_some_and(is_covered)
+                    && let Some(panel) = self.panel.get_mut(&(), cx)
+                {
+                    panel.lists.retain(|it| *it != component);
+                    panel.lists.push(component);
+                }
+            }
             FilesMsg::FolderContents {
                 dir,
                 report_errors,

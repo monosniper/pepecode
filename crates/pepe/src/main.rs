@@ -10,13 +10,10 @@ use pepe::{
     config::msg::ConfigMsg,
     exec::Exec,
     layout::msg::LayoutMsg,
-    servers::msg::ServersMsg,
-    session::msg::SessionMsg,
     status::msg::StatusMsg,
     system::{self, ApplyFn, Launch, StartupTask},
     texts::msg::{OpenParams, TextsMsg},
     updates::{msg::UpdatesMsg, view::restart_arguments},
-    vcs::msg::VcsMsg,
 };
 use pepe_lib::{
     config::settings,
@@ -122,13 +119,7 @@ fn main() -> ExitCode {
             pepe_lib::infra::dirs::shorten_home(settings_file, &home.clone().unwrap_or_default())
         })
         .unwrap_or_default();
-    let review = (
-        launch.root.clone(),
-        launch.base.clone(),
-        launch.label.clone(),
-    );
-    let is_review = launch.base.is_some();
-    let arguments = Box::new(move |exec: &Exec| restart_arguments(&exec.views(), &review));
+    let arguments = Box::new(|exec: &Exec| restart_arguments(&exec.views()));
     let result = system::run(
         launch.root,
         state,
@@ -143,13 +134,7 @@ fn main() -> ExitCode {
             if let Some(problem) = problems.into_iter().next() {
                 exec.send(StatusMsg::Show(problem));
             }
-            if let Some(base) = launch.base {
-                exec.send(ServersMsg::Review);
-                exec.send(SessionMsg::Review);
-                let label = launch.label;
-                exec.send(VcsMsg::ReviewWindow { base, label });
-            }
-            exec.send(UpdatesMsg::Start { is_review });
+            exec.send(UpdatesMsg::Start);
             if let Some(path) = log_path {
                 exec.send(StatusMsg::Journal(path));
             }

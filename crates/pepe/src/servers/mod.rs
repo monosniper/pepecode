@@ -425,7 +425,7 @@ impl Component for Servers {
                         .retain(|waiting_question| waiting_question.responder.id() != id);
                 }
             }
-            ServersMsg::Review => self.review = true,
+            ServersMsg::Review(is_review) => self.review = is_review,
             ServersMsg::RequirementAnswered(module, reply) => {
                 self.requirement_answered(module, reply, cx)
             }

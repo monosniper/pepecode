@@ -5,14 +5,14 @@
 mod branch_actions;
 mod branch_form;
 mod branches;
-mod changes;
 mod lines;
-mod link;
 pub mod msg;
 mod output;
 mod project;
 mod remote;
-mod steps;
+pub mod request_panel;
+mod requests;
+pub mod review;
 mod toasts;
 pub mod view;
 mod writes;
@@ -28,6 +28,7 @@ use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         git::{Blame, Blames},
+        merge_requests::PreparedRequest,
         repository::Operation,
     },
 };
@@ -52,29 +53,28 @@ use crate::{
     },
     files::view::{FileDecorations, FileDecorationsView, PanelList, PanelTab, PanelTabView},
     panes::view::{pane_rect, text_area},
-    status::{msg::StatusMsg, view::StatusInput},
+    status::msg::StatusMsg,
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
-use changes::Changes;
-use link::{REVIEW_LINK_AREA, ReviewLinkLine};
 use msg::{LocalBranches, VcsMsg};
 use output::{OUTPUT_AREA, Output};
-use steps::{CurrentStep, STEPS_AREA};
+use request_panel::RequestPanel;
+use requests::{REQUESTS_AREA, Requests};
+use review::Review;
 use toasts::{TOASTS_AREA, Toasts};
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
-    BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, Repository,
-    RepositoryView, ReviewStep, STATUS_DELAY, blame_column_width,
+    BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, OpenedRequest,
+    Repository, RepositoryView, STATUS_DELAY, blame_column_width,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
 
 const STATUS_DEADLINE: &str = "состояния файлов";
 const SCROLL_DEADLINE: &str = "движение списка";
-const STEPS_DEADLINE: &str = "кадр шага подготовки";
 
 const STATUSES: RequestSlot = RequestSlot::new("status");
 const LOCAL_BRANCHES: RequestSlot = RequestSlot::new("heads");
@@ -92,17 +92,23 @@ struct LineInfo {
     blame: Option<Arc<Blames>>,
 }
 
-/// Что показывает окно просмотра: ревизия, с которой сравнивают, и название.
-struct Review {
-    base: String,
-    label: Option<String>,
-}
-
 #[derive(Default)]
 pub struct Vcs {
     /// Корень открытого проекта; пустой - проекта нет.
     root: PathBuf,
-    review: Option<Review>,
+    /// Открытый запрос на слияние и тот, чей каталог сейчас открывается.
+    review: TrackedMap<Review>,
+    pending_review: Option<Review>,
+    /// Запрос только что открыли: его изменения ещё не показаны.
+    has_unseen_review: bool,
+    /// Вкладки запроса в панели файлов и показанная из них.
+    request_tabs: TrackedMap<RequestTabs>,
+    request_panel: TrackedMap<RequestPanel>,
+    /// Показанный файл, за которым панель уже последовала.
+    followed_file: Option<String>,
+    /// Окошко "Открыть MR" и недавние запросы.
+    requests: TrackedMap<Requests>,
+    recent_requests: Vec<PreparedRequest>,
     local_branches: LocalBranches,
     heading: TrackedMap<BranchLabelView>,
     file_decorations: TrackedMap<FileDecorationsView>,
@@ -126,17 +132,8 @@ pub struct Vcs {
     is_fetching_branches: bool,
     /// Сколько раз открывали окошко веток и строку ссылки: по этому числу они получают номера.
     opened_count: u64,
-    changes: TrackedMap<Changes>,
-    /// Список изменённых файлов просят показать в панели, когда он придёт.
-    show_list_pending: bool,
     /// Ширина колонки авторов, выбранная перетаскиванием; `None` - обычная.
     authors_width: Option<f32>,
-    /// Идущий шаг подготовки окна просмотра.
-    steps: TrackedMap<CurrentStep>,
-    /// Строка ссылки на запрос в строке статуса.
-    link: TrackedMap<ReviewLinkLine>,
-    /// Сегмент "Изменения" в шапке панели файлов окна просмотра.
-    changes_tab: TrackedMap<PanelTabView>,
     /// Идущая запись и те, что её ждут.
     running_write: TrackedMap<RunningWrite>,
     waiting_writes: WaitingWrites,
@@ -165,19 +162,15 @@ views_from_state! { Vcs {
         Area(BRANCHES_AREA),
         Place(PlaceId { area: BRANCHES_AREA, parent: BRANCHES_AREA }),
     }
-    changes: Changes[id: ()] => {
+    review: Review[id: ()] => { OpenedRequest(id) }
+    request_tabs: RequestTabs[id: ()] => { PanelTab(ComponentId::Vcs) }
+    request_panel: RequestPanel[id: ()] => {
         PanelList(ComponentId::Vcs),
         Area(AreaKey { component: ComponentId::Vcs, area: AreaId::PanelList }),
     }
-    link: ReviewLinkLine[id: ()] => {
-        StatusInput(ComponentId::Vcs),
-        Area(REVIEW_LINK_AREA),
-        Place(PlaceId { area: REVIEW_LINK_AREA, parent: REVIEW_LINK_AREA }),
-    }
-    steps: CurrentStep[id: ()] => {
-        ReviewStep(id),
-        Area(STEPS_AREA),
-        Place(PlaceId { area: STEPS_AREA, parent: STEPS_AREA }),
+    requests: Requests[id: ()] => {
+        Area(REQUESTS_AREA),
+        Place(PlaceId { area: REQUESTS_AREA, parent: REQUESTS_AREA }),
     }
     running_write: RunningWrite[component: ComponentId] => { Activity(component) }
     toasts: Toasts[id: ()] => {
@@ -194,7 +187,6 @@ views_from_state! { Vcs {
     }
     repository: RepositoryView[id: ()] => { Repository(id) }
     compared_commit: ComparedCommitView[id: ()] => { ComparedCommit(id) }
-    changes_tab: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
     heading: BranchLabelView[id: ()] => { BranchLabel(id) }
     file_decorations: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
     lines: LineInfo[path: PathBuf] => { Decorations((ComponentId::Vcs, path)) }
@@ -218,9 +210,12 @@ impl ComputeView<ComparedCommit> for ComparedCommitView {
     }
 }
 
-impl ComputeView<PanelTab> for PanelTabView {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelTabView {
-        self.clone()
+/// Вкладки панели файлов, пока открыт запрос.
+struct RequestTabs(Vec<PanelTabView>);
+
+impl ComputeView<PanelTab> for RequestTabs {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Vec<PanelTabView> {
+        self.0.clone()
     }
 }
 
@@ -407,14 +402,7 @@ impl Component for Vcs {
 
     fn handle(&mut self, msg: VcsMsg, cx: &mut Cx<Self>) {
         match msg {
-            VcsMsg::Wheel(wheel) => self.change_wheel(wheel, cx),
-            VcsMsg::ReviewWindow { base, label } => {
-                self.review = Some(Review { base, label });
-                self.publish_heading(cx);
-                self.publish_compared_commit(cx);
-                self.review_files(cx);
-            }
-            VcsMsg::ChangedFilesListed(answer) => self.changed_files_received(answer, cx),
+            VcsMsg::Wheel(wheel) => self.panel_wheel(wheel, cx),
             VcsMsg::Blame => {
                 self.blame_enabled = !self.blame_enabled;
                 self.ask_shown_blame(cx);
@@ -433,12 +421,24 @@ impl Component for Vcs {
             } => self.blame_received(path, revision, answer, cx),
             VcsMsg::GitDirChanged(watch_event) => self.git_dir_changed(watch_event, cx),
             VcsMsg::RequirementAnswered(reply) => self.requirement_answered(reply, cx),
-            VcsMsg::OpenReview if self.review.is_none() => self.toggle_link(cx),
-            VcsMsg::OpenReview => {
-                self.show_list_pending = true;
-                self.review_files(cx);
-            }
-            VcsMsg::LinkPasted(number, pasted) => self.link_pasted(number, pasted, cx),
+            VcsMsg::OpenRequests => self.toggle_requests(cx),
+            VcsMsg::CloseRequest => self.close_request(cx),
+            VcsMsg::ShowRequest(view) => self.toggle_request_panel(view, cx),
+            VcsMsg::NeighbourFile(path, step) => self.open_neighbour_file(Some(&path), step, cx),
+            VcsMsg::RecentRequests(answer) => self.recent_requests_received(answer, cx),
+            VcsMsg::RequestsKept => {}
+            VcsMsg::RequestPrepared(answer) => self.request_prepared(answer, cx),
+            VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
+            VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),
+            VcsMsg::Reviewed(answer) => self.review_received(answer, cx),
+            VcsMsg::RequestPasted(number, pasted) => self.request_pasted(number, pasted, cx),
+            VcsMsg::FilterPasted(pasted) => match pasted {
+                Ok(Some(clip)) => self.filter_pasted(&clip.text, cx),
+                Ok(None) => {}
+                Err(error) => cx.send(StatusMsg::Fail(
+                    pepe_ui::text::Phrase::Clipboard(&error).to_string(),
+                )),
+            },
             VcsMsg::OpenBranches(cause) => self.toggle_branches(cause, cx),
             VcsMsg::BranchMenuChosen(branch, chosen) => {
                 self.branch_menu_chosen(branch, chosen, cx);
@@ -467,13 +467,6 @@ impl Component for Vcs {
                 cx.send(StatusMsg::Fail(error));
             }
             VcsMsg::LinkOpened(_) => {}
-            VcsMsg::Step(step) => {
-                if let Some(steps) = self.steps.get_mut(&(), cx) {
-                    steps.0 = step;
-                }
-            }
-            VcsMsg::Prepared(answer) => self.prepared(answer, cx),
-            VcsMsg::Launched(answer) => self.launched(answer, cx),
             VcsMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
         }
         self.update_blame_columns(cx);
@@ -500,8 +493,8 @@ impl Component for Vcs {
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match (area, input) {
             (AreaId::InputLine, input) => self.branch_input(input, cx),
-            (AreaId::PanelList, input) => self.change_input(input, cx),
-            (AreaId::Status, input) => self.link_input(input, cx),
+            (AreaId::PanelList, input) => self.panel_input(input, cx),
+            (AreaId::Requests, input) => self.requests_input(input, cx),
             (AreaId::Toasts, input) => self.toast_input(input, cx),
             (AreaId::GitOutput, input) => self.output_input(input, cx),
             (AreaId::Modal, input) => self.form_input(input, cx),
@@ -545,8 +538,8 @@ impl Component for Vcs {
     ) -> Option<HitInfo> {
         match area {
             AreaId::InputLine => self.branch_hit_test(at, now, views),
-            AreaId::PanelList => Some(self.change_hit_test(at, now, views)),
-            AreaId::Status => self.link_hit_test(at, views),
+            AreaId::PanelList => Some(self.panel_hit_test(at, now, views)),
+            AreaId::Requests => self.requests_hit_test(at, now, views),
             AreaId::Toasts => self.toast_hit_test(at, views),
             AreaId::GitOutput => self.output_hit_test(at, views),
             AreaId::Modal => self.form_hit_test(at, views),
@@ -567,8 +560,8 @@ impl Component for Vcs {
         let AreaId::Blame(path) = area else {
             match area {
                 AreaId::InputLine => self.branch_paint(now, (style, views), out),
-                AreaId::PanelList => self.change_paint(now, (style, views), out),
-                AreaId::InfoPopup => self.steps_paint(rect, now, (style, views), out),
+                AreaId::PanelList => self.panel_paint(now, (style, views), out),
+                AreaId::Requests => self.requests_paint(now, (style, views), out),
                 AreaId::Toasts => self.toast_paint(rect, now, (style, views), out),
                 AreaId::GitOutput => self.output_paint(rect, now, (style, views), out),
                 AreaId::Modal => self.form_paint(rect, now, (style, views), out),
@@ -614,7 +607,10 @@ impl Component for Vcs {
                 self.focused = focused;
             }
             ViewId::Text(path) => self.text_changed(path, cx),
-            ViewId::ShownFiles(()) => self.ask_shown_blame(cx),
+            ViewId::ShownFiles(()) => {
+                self.ask_shown_blame(cx);
+                self.follow_shown_file(cx);
+            }
             _ => {}
         }
         self.update_blame_columns(cx);
@@ -626,11 +622,11 @@ impl Component for Vcs {
         }
     }
 
-    /// Когда спросить состояния файлов или нарисовать следующий кадр: плавной прокрутки списка либо
-    /// значка идущего шага подготовки.
-    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
+    /// Когда спросить состояния файлов или нарисовать следующий кадр: плавной прокрутки списка.
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let scroll_end = (self.branch_deadline(now))
-            .or(self.change_deadline(now))
+            .or(self.panel_deadline(now))
+            .or(self.requests_deadline(now))
             .or(self.output_deadline(now));
         let scroll = scroll_end.map(|at| Deadline {
             at,
@@ -642,13 +638,7 @@ impl Component for Vcs {
             redraw: RedrawNeed::Nothing,
             name: STATUS_DEADLINE,
         });
-        let steps = self.steps_deadline(now, views).map(|at| Deadline {
-            at,
-            redraw: RedrawNeed::AtDeadline,
-            name: STEPS_DEADLINE,
-        });
-
-        Deadline::nearest([scroll, status, steps])
+        Deadline::nearest([scroll, status])
     }
 
     /// Сбрасывает отложенный вопрос, окошки и ждущие записи. Ветки, корень, сведения о строках,
@@ -656,10 +646,13 @@ impl Component for Vcs {
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Vcs {
             root: std::mem::take(&mut self.root),
-            review: self.review.take(),
+            review: std::mem::take(&mut self.review),
+            pending_review: self.pending_review.take(),
+            has_unseen_review: self.has_unseen_review,
+            request_tabs: std::mem::take(&mut self.request_tabs),
+            recent_requests: std::mem::take(&mut self.recent_requests),
             local_branches: std::mem::take(&mut self.local_branches),
             heading: std::mem::take(&mut self.heading),
-            changes_tab: std::mem::take(&mut self.changes_tab),
             file_decorations: std::mem::take(&mut self.file_decorations),
             lines: std::mem::take(&mut self.lines),
             blame_columns: std::mem::take(&mut self.blame_columns),
@@ -671,7 +664,6 @@ impl Component for Vcs {
             remote_branches: std::mem::take(&mut self.remote_branches),
             opened_count: self.opened_count,
             authors_width: self.authors_width,
-            steps: std::mem::take(&mut self.steps),
             running_write: std::mem::take(&mut self.running_write),
             write_count: self.write_count,
             toasts: std::mem::take(&mut self.toasts),
@@ -680,5 +672,6 @@ impl Component for Vcs {
             ..Vcs::default()
         };
         self.schedule_statuses(cx);
+        self.ask_review(cx);
     }
 }

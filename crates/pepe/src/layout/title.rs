@@ -5,8 +5,9 @@ use std::sync::Arc;
 use pepe_ui::draw::{
     DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
     code::{FILL_ACTIVE, FILL_HOVER},
-    title::{Heading, HeadingMark, MarkKind, TitleBarLayout, TitleButton},
+    title::{Heading, HeadingMark, MarkKind, RequestHeading, TitleBarLayout, TitleButton},
 };
+use pepe_ui::text::t;
 
 use super::view::TitleIconView;
 use crate::exec::input::HitSpot;
@@ -24,14 +25,14 @@ pub(super) struct TitleBar<'a> {
 
 impl TitleBar<'_> {
     /// Левый и правый край кнопок проекта и ветки, считая от левого края заголовка.
-    fn button_edges(&self) -> [(f32, f32); 2] {
+    fn button_edges(&self) -> [(f32, f32); 3] {
         let scale = self.style.scale;
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
 
         TitleBarLayout::button_edges(&mut measure, (self.area.width, scale.ui), self.heading)
     }
 
-    pub(super) fn project_button_edges(&self) -> [(f32, f32); 2] {
+    pub(super) fn project_button_edges(&self) -> [(f32, f32); 3] {
         self.button_edges()
     }
 
@@ -51,10 +52,15 @@ impl TitleBar<'_> {
         if window_button.is_some() {
             return window_button;
         }
-        let project_buttons = self
-            .button_edges()
-            .into_iter()
-            .zip([TitleButton::Project, TitleButton::Branch]);
+        let request_button = match self.heading.request {
+            Some(_) => TitleButton::CloseRequest,
+            None => TitleButton::OpenRequest,
+        };
+        let project_buttons = self.button_edges().into_iter().zip([
+            TitleButton::Project,
+            TitleButton::Branch,
+            request_button,
+        ]);
         let mut project_buttons =
             project_buttons.map(|((left, right), button)| (left, right, button));
         let button_span = TitleBarLayout::button(title_height, ui);
@@ -74,32 +80,33 @@ impl TitleBar<'_> {
         out.part(self.area, |out| {
             let PixelRect { width, height, .. } = self.area;
             out.fill((0.0, width as f32), 0, height, self.style.theme.chrome);
-            let [project, branch] = self.button_edges();
-            if project.1 > project.0 {
-                if hovered == Some(HitSpot::MenuButton) {
+            let [project, branch, request] = self.button_edges();
+            let mut backdrop = |edges: (f32, f32), is_shown: bool| {
+                if is_shown && edges.1 > edges.0 {
                     let vertical_span = TitleBarLayout::button(height, self.style.scale.ui);
                     let radius = 6.0 * self.style.scale.ui;
-                    out.round(
-                        project,
-                        vertical_span,
-                        radius,
-                        self.style.on_chrome(FILL_HOVER),
-                    );
+                    let fill = self.style.on_chrome(FILL_HOVER);
+                    out.round(edges, vertical_span, radius, fill);
                 }
+            };
+            backdrop(project, hovered == Some(HitSpot::MenuButton));
+            backdrop(branch, hovered == Some(HitSpot::Branch));
+            let request_spots = [HitSpot::OpenRequest, HitSpot::CloseRequest];
+            backdrop(
+                request,
+                hovered.is_some_and(|spot| request_spots.contains(&spot)),
+            );
+            if project.1 > project.0 {
                 self.project(project, icon, out);
             }
             if branch.1 > branch.0 {
-                if hovered == Some(HitSpot::Branch) {
-                    let vertical_span = TitleBarLayout::button(height, self.style.scale.ui);
-                    let radius = 6.0 * self.style.scale.ui;
-                    out.round(
-                        branch,
-                        vertical_span,
-                        radius,
-                        self.style.on_chrome(FILL_HOVER),
-                    );
+                match self.heading.request {
+                    Some(heading) => self.request(branch, heading, out),
+                    None => self.branch(branch, out),
                 }
-                self.branch(branch, out);
+            }
+            if request.1 > request.0 {
+                self.request_button(request, out);
             }
             self.window(hovered, out);
         });
@@ -173,6 +180,59 @@ impl TitleBar<'_> {
         }
         let arrow_position = (mark_left, icon_top);
         out.icon(Icon::ChevronDown, Size::S16, arrow_position, muted);
+    }
+
+    /// Плашка открытого запроса: номер, название и ветки.
+    fn request(&self, (left, right): (f32, f32), heading: RequestHeading, out: &mut DrawList) {
+        let (style, height) = (self.style, self.area.height);
+        let (scale, gap) = (style.scale, TitleBarLayout::GAP * style.scale.ui);
+        let icon_left = left + TitleBarLayout::PAD * scale.ui;
+        let icon_top = scale.icon_top(Size::S16, 0, height);
+        out.icon(
+            Icon::Merge,
+            Size::S16,
+            (icon_left, icon_top),
+            style.theme.muted,
+        );
+        let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
+        let least = TitleBarLayout::request_width(&mut measure, scale.ui, heading);
+        let room = right - left - least - gap + ROUNDING;
+        let title = self.fonts.fit(Face::Body, heading.title, room, scale);
+        let mut text_left = icon_left + scale.icon(Size::S16) + gap;
+        let top = scale.centered(Face::Body, 0, height);
+        let number = self.fonts.lay(Face::Body, heading.number, scale);
+        let branches = self.fonts.lay(Face::Body, heading.branches, scale);
+        let (text, dim) = (style.theme.text, style.theme.dim);
+        for (line, color) in [(&number, text), (&title, text), (&branches, dim)] {
+            out.text(line, (text_left, top), color);
+            if line.width() > 0.0 {
+                text_left += line.width() + gap;
+            }
+        }
+    }
+
+    /// Кнопка "Открыть MR" или "Закрыть MR".
+    fn request_button(&self, (left, _): (f32, f32), out: &mut DrawList) {
+        let Some(label) = self.heading.request_label() else {
+            return;
+        };
+        let (style, height) = (self.style, self.area.height);
+        let scale = style.scale;
+        let icon = match self.heading.request {
+            Some(_) => Icon::X,
+            None => Icon::Merge,
+        };
+        let icon_left = left + TitleBarLayout::PAD * scale.ui;
+        let icon_top = scale.icon_top(Size::S16, 0, height);
+        let color = style.theme.muted;
+        out.icon(icon, Size::S16, (icon_left, icon_top), color);
+        let text_left = icon_left + scale.icon(Size::S16) + TitleBarLayout::GAP * scale.ui;
+        let line = self.fonts.lay(Face::Body, t(label), scale);
+        out.text(
+            &line,
+            (text_left, scale.centered(Face::Body, 0, height)),
+            color,
+        );
     }
 
     /// Круглые кнопки окна.

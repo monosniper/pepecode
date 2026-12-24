@@ -36,6 +36,7 @@ use crate::{
     texts::{msg::TextsMsg, view::Text},
     unsaved_changes::msg::UnsavedChangesMsg,
     vcs::msg::VcsMsg,
+    vcs::request_panel::PanelView,
 };
 
 /// Компоненты: имя, поле в `Components`, тип.
@@ -185,10 +186,9 @@ macro_rules! view_types {
             Environment: environment = crate::requirements::view::Environment;
             Notice: notice = crate::status::view::Notice;
             ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
-            StatusInput: status_input = crate::status::view::StatusInput;
             BranchLabel: branch_label = crate::vcs::view::BranchLabel;
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
-            ReviewStep: review_step = crate::vcs::view::ReviewStep;
+            OpenedRequest: opened_request = crate::vcs::view::OpenedRequest;
             Repository: repository = crate::vcs::view::Repository;
             ChangedFiles: changed_files = crate::changes::view::ChangedFiles;
             FilesSincePoint: files_since_point = crate::changes::view::FilesSincePoint;
@@ -236,6 +236,8 @@ pub enum AreaId {
     Completion,
     FileQuestion(FileQuestionId),
     InfoPopup,
+    /// Окошко "Открыть MR".
+    Requests,
     Signature,
     Tooltip,
     /// Плашка обновления редактора.
@@ -449,7 +451,9 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::GitCommitAndPush => ChangesMsg::CommitAndPush.into(),
         KeyAction::GitAmend => ChangesMsg::AskLastCommit(LastCommitPurpose::Amend).into(),
         KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
-        KeyAction::GitReview => VcsMsg::OpenReview.into(),
+        KeyAction::GitReview => VcsMsg::OpenRequests.into(),
+        KeyAction::GitCloseRequest => VcsMsg::CloseRequest.into(),
+        KeyAction::GitRequestCommits => VcsMsg::ShowRequest(PanelView::Commits).into(),
         KeyAction::GitBranches => VcsMsg::OpenBranches(cause).into(),
         KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),
         KeyAction::CodePrevChange => ChangesMsg::Jump(-1).into(),

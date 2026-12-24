@@ -646,6 +646,20 @@ pub enum UiText {
     RevertDone,
     RevertFailed,
     NothingToApply,
+    NoCommonAncestor,
+    AskRequest,
+    OpenVerb,
+    CloseVerb,
+    FromCache,
+    FilterByPath,
+    RecentRequests,
+    OpenRequest,
+    CloseRequest,
+    RequestChanges,
+    RequestCommits,
+    NoSshAccess,
+    RequestNotFound,
+    PasteRequestLink,
 }
 
 /// Текст `key` на языке интерфейса.

@@ -7,14 +7,14 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        DrawList, Face, Fonts, Icon, InputView, Item, PixelRect, Size, UiStyle,
+        DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
         code::{FILL_ACTIVE, FILL_HOVER},
-        parts::{FieldState, Painter, Status, Tone, status_field},
+        parts::{Painter, Status, Tone},
     },
     text::{CountNoun, Phrase, UiText, t},
 };
 
-use super::view::{NoticeView, STATUS_AREA, StatusInputView, open_input_line};
+use super::view::{NoticeView, STATUS_AREA};
 use crate::{
     claude_chats::view::PermissionRequest,
     config::view::Language,
@@ -23,10 +23,12 @@ use crate::{
         input::HitSpot,
         view::{ActivityView, Point, Project, WorkIndicator},
     },
+    panes::view::ShownFiles,
     search::view::Prompt,
     servers::view::LanguageServer,
     texts::view::{Caret, CaretView, Text, TextView, current_text, decorations},
     updates::view::{UpdateMark, UpdateNotice},
+    vcs::view::OpenedRequest,
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
@@ -62,8 +64,8 @@ pub(super) struct Bar<'a> {
     update_mark: Option<&'a UpdateMark>,
     /// Что под указателем.
     hovered: Option<HitSpot>,
-    /// Строка ввода, которая заняла место сообщения.
-    input_line: Option<&'a StatusInputView>,
+    /// Открытый запрос на слияние и меняет ли он показанный файл.
+    request: Option<String>,
     style: &'a UiStyle,
     fonts: &'a Fonts,
 }
@@ -222,6 +224,25 @@ impl TextSummary {
     }
 }
 
+/// Номер открытого запроса; если показанный файл он не меняет, это сказано рядом.
+fn request_text(views: &ViewReader) -> Option<String> {
+    let request = views.read::<OpenedRequest>(&())?;
+    let shown = views
+        .read::<ShownFiles>(&())
+        .and_then(|shown| shown.active());
+    let name = shown.and_then(|path| path.strip_prefix(&request.worktree).ok());
+    let is_untouched = name.is_some_and(|name| {
+        let name = name.to_string_lossy();
+
+        !request.files.iter().any(|file| file.file.path == name)
+    });
+
+    Some(match is_untouched {
+        true => Phrase::UntouchedInRequest(request.number).to_string(),
+        false => Phrase::RequestInStatus(request.number).to_string(),
+    })
+}
+
 impl<'a> Bar<'a> {
     pub(super) fn new(
         rect: PixelRect,
@@ -229,31 +250,13 @@ impl<'a> Bar<'a> {
         indicator: Option<(ActivityView, usize)>,
         views: &ViewReader<'a>,
     ) -> Self {
-        let summary = TextSummary::for_shown_file(views).unwrap_or_default();
-        let input_line = open_input_line(views);
-        // Пока открыта строка ввода, кроме неё показаны только счётчики замечаний.
-        let (text_summary, notice, work_indicator) = match input_line {
-            Some(_) => {
-                let problems = summary.problems;
-
-                (
-                    TextSummary {
-                        problems,
-                        ..TextSummary::default()
-                    },
-                    None,
-                    None,
-                )
-            }
-            None => (summary, notice, indicator),
-        };
-
+        let text_summary = TextSummary::for_shown_file(views).unwrap_or_default();
         Bar {
             area: rect,
             text_summary,
             notice,
-            work_indicator,
-            input_line,
+            work_indicator: indicator,
+            request: request_text(views),
             permission_text: views
                 .read::<PermissionRequest>(&())
                 .and_then(Option::as_deref),
@@ -364,28 +367,16 @@ impl<'a> Bar<'a> {
             left += gap;
         }
         if let Some(permission_text) = self.permission_text {
-            self.write(out, Face::Caption, permission_text, left, theme.muted);
+            left = self.write(out, Face::Caption, permission_text, left, theme.muted) + gap;
+        }
+        if let Some(request) = &self.request {
+            let icon_top = self.style.scale.icon_top(Size::S16, 0, height);
+            out.icon(Icon::Merge, Size::S16, (left, icon_top), theme.muted);
+            let text_left = left + self.style.scale.icon(Size::S16) + gap / 2.0;
+            self.write(out, Face::Small, request, text_left, theme.muted);
         }
         let (encoding_item, items_left) = self.paint_items(out);
         let mark_item = self.paint_update_mark(out, items_left);
-        if let Some(input_line) = self.input_line {
-            let label = format!("{}: ", input_line.label);
-            self.write(out, Face::Caption, &label, left, theme.muted);
-            let (style, fonts) = (self.style, self.fonts);
-            let input = InputView {
-                text: &input_line.text,
-                caret: input_line.caret,
-                selection: input_line.selection,
-                preedit: input_line.preedit,
-            };
-            let field_state = FieldState {
-                focus: true,
-                ..FieldState::default()
-            };
-            let layout = status_field((style, fonts), width, &label);
-            Painter { out, style, fonts }.field(layout, input, field_state);
-        }
-
         [notice_item, work_item, encoding_item, mark_item]
     }
 

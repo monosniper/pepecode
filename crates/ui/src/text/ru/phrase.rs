@@ -729,6 +729,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CommitCount(value) => {
             write!(f, "{value} {}", plural(value, forms(CountNoun::Commits)))
         }
+        Phrase::NoRecentRequest(value) => {
+            write!(f, "!{value} нет среди недавних: вставьте ссылку на MR")
+        }
+        Phrase::FilesIn(value) => write!(f, "{value} {}", plural(value, forms(CountNoun::Files))),
+        Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
+        Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),
     }
 }
 

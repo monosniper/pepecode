@@ -7,7 +7,7 @@ use pepe_ui::{
     draw::{
         Icon, PixelRect, UiStyle,
         parts::{BranchLine, BranchRow, BranchesLayout, Painter, branch_row_edges},
-        title::{Heading, TitleBarLayout},
+        title::TitleBarLayout,
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -19,12 +19,8 @@ use crate::{
         ViewReader,
         view::{Project, Window},
     },
-    layout::view::{WINDOW_BACKGROUND, project_name},
-    vcs::{
-        Vcs,
-        msg::ListedBranch,
-        view::{BranchLabel, heading_marks},
-    },
+    layout::view::{HeadingTexts, WINDOW_BACKGROUND},
+    vcs::{Vcs, msg::ListedBranch},
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
@@ -69,30 +65,28 @@ impl BranchAction {
 
 /// Где стоит окошко: область окна под заголовком и левый край кнопки ветки.
 #[derive(Clone, Copy)]
-pub(super) struct BranchesAnchor {
-    pub(super) top: usize,
-    pub(super) area: PixelRect,
-    pub(super) left: f32,
+pub(in crate::vcs) struct BranchesAnchor {
+    pub(in crate::vcs) top: usize,
+    pub(in crate::vcs) area: PixelRect,
+    pub(in crate::vcs) left: f32,
 }
 
 pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
+    title_anchor(views, 1)
+}
+
+/// Место под кнопкой заголовка с номером `button`.
+pub(in crate::vcs) fn title_anchor(views: &ViewReader, button: usize) -> Option<BranchesAnchor> {
     let window = views.read::<Window>(&())?;
     let (_, background) = views.place(&WINDOW_BACKGROUND)?;
     let top = background.rect.height as usize;
     views.read::<Project>(&())?;
-    let project = project_name(views);
-    let label = views.read::<BranchLabel>(&());
-    let marks = heading_marks(label);
+    let texts = HeadingTexts::new(views);
     let (style, fonts) = (views.style(), views.fonts());
-    let heading = Heading {
-        project: &project,
-        branch: label.map_or("", |it| it.branch.as_str()),
-        marks: &marks,
-        checkout: true,
-    };
     let title_size = (background.rect.width as usize, style.scale.ui);
     let measure = &mut |face, text: &str| fonts.width(face, text, style.scale);
-    let left = TitleBarLayout::button_edges(measure, title_size, heading)[1].0;
+    let buttons = TitleBarLayout::button_edges(measure, title_size, texts.heading());
+    let left = buttons[button].0;
     let area = PixelRect {
         left: 0,
         top: 0,

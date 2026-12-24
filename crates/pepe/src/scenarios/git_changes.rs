@@ -233,7 +233,7 @@ fn partly_staged_file_is_marked_in_both_groups() {
         let count = |text: &str| texts.iter().filter(|it| *it == text).count();
         assert_eq!((count("a.txt"), count(t(UiText::PartlyStaged))), (2, 2));
         let segment = h.see::<PanelTab>(&ComponentId::Changes).unwrap();
-        assert_eq!(segment.count, 1, "файл один");
+        assert_eq!(segment[0].count, 1, "файл один");
     });
 }
 
@@ -567,5 +567,23 @@ fn folder_without_a_repository_has_no_tab() {
         press(h, "Ctrl+K");
         assert!(!h.visible(&TAB));
         assert_eq!(h.notice(), Some((t(UiText::NoRepository), Tone::Plain)));
+    });
+}
+
+/// Поверх вкладки открыли список чатов: Ctrl+K возвращает её.
+#[test]
+fn covered_tab_is_shown_again() {
+    both_repo(&[("a.txt", "а\n")], |h| {
+        h.key("Ctrl+K");
+        h.settle();
+        let chats_dir = pepe_lib::chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        h.exec.send(crate::claude_chats::msg::ClaudeChatsMsg::List);
+        h.settle();
+        assert!(!h.visible(&TAB));
+        h.key("Ctrl+K");
+        h.settle();
+        assert!(h.visible(&TAB));
     });
 }

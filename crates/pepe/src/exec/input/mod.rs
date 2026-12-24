@@ -13,7 +13,7 @@ use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{
     BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, DiffTabSpot, FinderSpot, MergeSpot,
-    OutputSpot, PreviewSpot, SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
+    OutputSpot, PreviewSpot, RequestsSpot, SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
 };
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -73,6 +73,11 @@ pub enum HitSpot {
     MenuButton,
     /// Кнопка ветки в заголовке.
     Branch,
+    /// Кнопки "Открыть MR" и "Закрыть MR".
+    OpenRequest,
+    CloseRequest,
+    /// Место окошка "Открыть MR".
+    Requests(RequestsSpot),
     CloseButton,
     Minimize,
     Maximize,

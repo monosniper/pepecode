@@ -1,12 +1,12 @@
 //! Окошко под кнопкой ветки: действия с ветками и сами ветки, локальные и с сервера. Enter
 //! переключает на выбранную, стрелка вправо открывает её меню.
 
-mod rows;
+pub(super) mod rows;
 mod views;
 
 use std::time::Instant;
 
-use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::branch_review::GIT_NETWORK_TIMEOUT};
+use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::merge_requests::GIT_NETWORK_TIMEOUT};
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, PixelRect, UiStyle,
@@ -16,6 +16,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 use rows::{BranchAction, branches_anchor, rows};
+pub(super) use rows::{BranchesAnchor, title_anchor};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -36,7 +37,7 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     status::msg::StatusMsg,
-    system::{ClipboardRead, GitOutput, Review, ReviewTarget},
+    system::{ClipboardRead, GitOutput},
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -52,8 +53,6 @@ pub(super) const BRANCHES_AREA: AreaKey = AreaKey {
 
 pub(super) const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
 pub(super) const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
-const VIEW: RequestSlot = RequestSlot::new("view");
-const LAUNCH: RequestSlot = RequestSlot::new("launch");
 
 const OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
@@ -385,64 +384,6 @@ impl Vcs {
             }
         });
         self.ask_branch_menu(branch, point, cx);
-    }
-
-    /// Готовит отдельный от проекта рабочий каталог с веткой или запросом на слияние; затем
-    /// откроется окно с ним.
-    pub(super) fn start_review(&mut self, target: ReviewTarget, cx: &mut Cx<Self>) {
-        if let ReviewTarget::Branch(name) = &target
-            && !pepe_lib::vcs::git::is_branch(name)
-        {
-            return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
-        }
-        let root = self.has_project().then(|| self.root.clone());
-        let query = Query::with_progress(WorkQueue::Git, move |system, step, _| {
-            system.prepare_review(root.as_deref(), &target, step)
-        });
-        self.steps.insert((), super::CurrentStep(0), cx);
-        let query = query
-            .indicator(WorkIndicator::PreparingReview)
-            .in_slot(VIEW);
-        cx.query_with_progress(query, VcsMsg::Step, VcsMsg::Prepared);
-    }
-
-    pub(super) fn prepared(
-        &mut self,
-        answer: Answer<crate::system::PreparedReview>,
-        cx: &mut Cx<Self>,
-    ) {
-        self.steps.remove(&(), cx);
-        let prepared = match answer {
-            Answer::Cached(prepared) | Answer::Fresh(prepared) => prepared,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
-        };
-        let Review {
-            worktree: root,
-            base,
-            label,
-            kept_worktrees,
-        } = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => return cx.send(StatusMsg::Fail(error)),
-        };
-        if !kept_worktrees.is_empty() {
-            let paths: Vec<String> = (kept_worktrees.iter())
-                .map(|path| path.display().to_string())
-                .collect();
-            cx.send(StatusMsg::Show(
-                Phrase::ReviewsKept(&paths.join(", ")).to_string(),
-            ));
-        }
-        let query = Query::new(WorkQueue::Programs, move |system| {
-            system.open_window(&root, base.as_deref(), Some(&label))
-        });
-        cx.query(query.in_slot(LAUNCH), VcsMsg::Launched);
-    }
-
-    pub(super) fn launched(&mut self, answer: Answer<Result<(), String>>, cx: &mut Cx<Self>) {
-        if let Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) = answer {
-            cx.send(StatusMsg::Fail(error));
-        }
     }
 
     fn branch_press(&mut self, at: Point, (spot, clicks): (HitSpot, usize), cx: &mut Cx<Self>) {

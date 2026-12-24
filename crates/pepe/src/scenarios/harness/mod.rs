@@ -128,13 +128,6 @@ impl Harness {
         self.send_settings();
     }
 
-    /// Открывает окно просмотра ветки, как при запуске с ревизией: `Session` знает о нём с начала.
-    pub fn begin_review(&mut self) {
-        self.exec.start();
-        self.exec.send(crate::session::msg::SessionMsg::Review);
-        self.send_settings();
-    }
-
     fn send_settings(&mut self) {
         self.exec
             .send(ConfigMsg::Settings(scenario_settings("pylsp")));

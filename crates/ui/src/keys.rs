@@ -368,6 +368,8 @@ define_actions!(
     PathCopyName "path.copy_name" General,
     GitBranches "git.branches" Git,
     GitReview "git.review" Git,
+    GitCloseRequest "git.close_mr" Git,
+    GitRequestCommits "git.mr_commits" Git,
     GitBlame "git.blame" Git,
     GitPush "git.push" Git,
     GitUpdate "git.update" Git,

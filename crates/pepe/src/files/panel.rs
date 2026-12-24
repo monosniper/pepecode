@@ -88,33 +88,47 @@ impl ComputeView<Place> for ContentPlace {
     }
 }
 
-/// Сегмент шапки, который откроет список. Пока какой-нибудь список показан, его нет.
-pub(super) fn panel_tab<'a>(
-    lists: &[ComponentId],
-    views: &ViewReader<'a>,
-) -> Option<&'a PanelTabView> {
-    if !lists.is_empty() {
-        return None;
-    }
+/// Сегменты шапки, которые откроют списки компонента: того, чей список показан, а без списков -
+/// любого.
+pub(super) fn panel_tabs<'a>(lists: &[ComponentId], views: &ViewReader<'a>) -> &'a [PanelTabView] {
+    let tabs = match lists.last() {
+        Some(component) => views.read::<PanelTab>(component),
+        None => views
+            .ids::<PanelTab>()
+            .find_map(|component| views.read::<PanelTab>(component)),
+    };
 
-    views
-        .ids::<PanelTab>()
-        .find_map(|component| views.read::<PanelTab>(component))
+    tabs.map_or(&[], |tabs| tabs)
 }
 
-/// Подписи сегментов шапки: "Файлы" и показанный список либо тот, что можно открыть.
-fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> Vec<(String, Option<usize>)> {
+/// Подписи сегментов шапки: "Файлы", показанный список и те, что можно открыть, и номер
+/// показанного.
+fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> (Vec<(String, Option<usize>)>, usize) {
     let list = lists
         .last()
         .and_then(|component| views.read::<PanelList>(component));
-    let list = list.map(|it| (it.label, it.count));
-    let list = list.or_else(|| panel_tab(lists, views).map(|it| (it.label, it.count)));
-    let list = list.map(|(label, count)| (t(label).to_owned(), (count > 0).then_some(count)));
-
-    [(t(UiText::Files).to_owned(), None)]
+    let tabs = panel_tabs(lists, views);
+    let shown = list.and_then(|list| tabs.iter().position(|tab| tab.label == list.label));
+    let tabs = tabs.iter().map(|tab| (tab.label, tab.count));
+    // Список на время стоит вместо вкладок.
+    let list = list
+        .filter(|_| shown.is_none())
+        .map(|it| (it.label, it.count));
+    let is_temporary = list.is_some();
+    let segments = tabs.filter(|_| !is_temporary).chain(list);
+    let segments =
+        segments.map(|(label, count)| (t(label).to_owned(), (count > 0).then_some(count)));
+    let segments = [(t(UiText::Files).to_owned(), None)]
         .into_iter()
-        .chain(list)
-        .collect()
+        .chain(segments);
+
+    (
+        segments.collect(),
+        match lists.is_empty() {
+            true => 0,
+            false => 1 + shown.unwrap_or(0),
+        },
+    )
 }
 
 impl Panel {
@@ -128,11 +142,11 @@ impl Panel {
     /// Вызывает `use_header` с шапкой панели. Кнопка нового файла в ней есть, только пока видно
     /// дерево.
     fn with_header<R>(&self, views: &ViewReader, use_header: impl FnOnce(&FilesHeader) -> R) -> R {
-        let segments = header_tabs(&self.lists, views);
+        let (segments, on) = header_tabs(&self.lists, views);
 
         use_header(&FilesHeader {
             segments: &segments,
-            on: usize::from(!self.lists.is_empty()),
+            on,
             add: self.lists.is_empty(),
         })
     }

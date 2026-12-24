@@ -565,6 +565,10 @@ pub enum Phrase<'a> {
     PickStopped(usize),
     RevertStopped(usize),
     CommitCount(usize),
+    NoRecentRequest(&'a dyn Display),
+    FilesIn(usize),
+    RequestInStatus(u64),
+    UntouchedInRequest(u64),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

@@ -3,11 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_lib::vcs::repository::{Commit, LocalBranch, Operation};
+use pepe_lib::vcs::{
+    merge_requests::PreparedRequest,
+    repository::{Commit, LocalBranch, Operation},
+};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use pepe_ui::text::{UiText, t};
 
+use super::{request_panel::PanelView, review::ReviewContents};
 use crate::{
     exec::{
         Msg, QuestionId, Reply, Responder,
@@ -16,27 +20,40 @@ use crate::{
     },
     popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
-    system::{ClipboardRead, GitOutput, Observer, PreparedReview, System, UserResult, WatchEvent},
+    system::{ClipboardRead, GitOutput, Observer, System, UserResult, WatchEvent},
 };
 
 #[derive(Debug)]
 pub enum VcsMsg {
-    /// Это окно просмотра: показывает изменения от ревизии `base`; `label` - его название.
-    ReviewWindow {
-        base: String,
-        label: Option<String>,
-    },
     /// Показать или скрыть колонку авторов строк.
     Blame,
     /// Повторить в текущей ветке коммит с этим хешем.
     PickCommit(String),
     /// Отменить коммит с этим хешем новым коммитом.
     RevertCommit(String),
-    /// Открыть строку ссылки на запрос в строке статуса; в окне просмотра - показать список
-    /// изменённых файлов в панели.
-    OpenReview,
-    /// Пришли файлы, изменённые от ревизии просмотра: вывод `git diff --name-status`.
-    ChangedFilesListed(Answer<GitOutput>),
+    /// Открыть окошко "Открыть MR" или закрыть открытое.
+    OpenRequests,
+    /// Закрыть запрос на слияние: вернуть рабочую копию.
+    CloseRequest,
+    /// Показать в панели изменения или коммиты открытого запроса.
+    ShowRequest(PanelView),
+    /// F7 на последнем изменении: показать следующий (1) или прошлый (-1) файл запроса.
+    NeighbourFile(PathBuf, isize),
+    /// Пришли недавние запросы.
+    RecentRequests(Answer<Vec<PreparedRequest>>),
+    /// Список недавних записан.
+    RequestsKept,
+    /// Запрос скачан или не скачался.
+    RequestPrepared(Answer<Result<PreparedRequest, String>>),
+    /// Пришло свежее состояние запроса, открытого из кэша.
+    RequestRefreshed(Answer<Result<PreparedRequest, String>>),
+    /// Есть ли ещё в кэше недавний запрос.
+    RequestChecked(PreparedRequest, Answer<bool>),
+    /// Пришло, что поменял открытый запрос.
+    Reviewed(Answer<Result<ReviewContents, String>>),
+    /// Прочитанное из буфера обмена - окошку "Открыть MR" с этим номером и фильтру изменений.
+    RequestPasted(u64, ClipboardRead),
+    FilterPasted(ClipboardRead),
     LocalBranches(Answer<LocalBranches>),
     /// Пришли состояния файлов на вопрос с этим номером.
     Statuses(u64, Answer<GitOutput>),
@@ -88,17 +105,9 @@ pub enum VcsMsg {
     ServerCommits(Answer<Result<(Vec<Commit>, usize), String>>),
     /// Страница открыта программой системы или не открылась.
     LinkOpened(Answer<Result<(), String>>),
-    /// Подготовка рабочего каталога просмотра начала шаг с этим номером.
-    Step(usize),
-    /// Рабочий каталог просмотра готов.
-    Prepared(Answer<PreparedReview>),
-    /// Окно просмотра закрылось либо не открылось: тогда здесь причина.
-    Launched(Answer<Result<(), String>>),
     /// Прочитанное из буфера обмена - окошку с этим номером.
     Pasted(u64, ClipboardRead),
-    /// Прочитанное из буфера обмена - строке ссылки с этим номером.
-    LinkPasted(u64, ClipboardRead),
-    /// Колесо над шапкой или подвалом панели файлов: прокручивает список изменённых файлов.
+    /// Колесо над шапкой или подвалом панели файлов: прокручивает список запроса.
     Wheel((MouseScrollDelta, TouchPhase)),
 }
 

@@ -24,6 +24,8 @@ pub(crate) mod merge;
 pub(crate) mod modal;
 pub(crate) mod output_window;
 pub(crate) mod popup;
+mod request_panel;
+mod requests;
 pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod surface;
@@ -85,6 +87,8 @@ pub use output_window::{OutputLayout, OutputSpot, OutputWindow};
 pub use popup::PopupLayout;
 pub use popup::popup_page;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
+pub use request_panel::{RequestPanelRow, request_filter, request_row_heights};
+pub use requests::{RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height};
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
 };

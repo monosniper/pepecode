@@ -1313,30 +1313,15 @@ fn language_row_tells_what_its_server_is_doing() {
 
 // Git.
 
-/// В окне просмотра ветки отметки изменённых строк и авторы строк сдвигаются вслед за текстом ниже
+/// У запроса на слияние отметки изменённых строк и авторы строк сдвигаются вслед за текстом ниже
 /// вставленной строки.
 #[test]
 fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
         let files = &[("a.txt", "1\n2\n3\n4\n5\n"), ("b.txt", "б\n")];
-        let mut h = Harness::not_started(files, reversed);
-        git(&h, &["init", "-q", "-b", "trunk"]);
-        git(&h, &["add", "-A"]);
-        git(&h, &["commit", "-q", "-m", "начало"]);
-        let output = std::process::Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(h.path(""))
-            .output()
-            .expect("git");
-        let base = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        std::fs::write(h.path("a.txt"), "1\n2\n3\nчетыре\n5\n").unwrap();
-        git(&h, &["commit", "-q", "-am", "ветка"]);
-        h.begin();
-        let label = Some("ветка".into());
-        h.exec
-            .send(crate::vcs::msg::VcsMsg::ReviewWindow { base, label });
-        h.settle();
+        let changed = &[("a.txt", "1\n2\n3\nчетыре\n5\n")];
+        let mut h = super::vcs::review_window(files, changed, reversed);
         h.open("a.txt", false);
         h.key("Ctrl+Alt+A");
         h.settle();

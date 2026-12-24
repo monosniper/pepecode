@@ -191,11 +191,7 @@ impl Harness {
     /// Проекты, открытые в новых окнах с прошлого вызова.
     pub fn launched(&self) -> Vec<PathBuf> {
         let launches = std::mem::take(&mut self.system.state().git.launches);
-        let root = |(root, base, label): (PathBuf, Option<String>, Option<String>)| {
-            assert_eq!((base, label), (None, None), "окно без просмотра ветки");
-            root
-        };
-        launches.into_iter().map(root).collect()
+        launches
     }
 
     /// Чтение (`read_panics`) или запись (`write_panics`) каталога состояния паникуют.

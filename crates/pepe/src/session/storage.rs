@@ -6,7 +6,7 @@ use pepe_lib::{
 };
 
 use super::*;
-use crate::exec::AfterExit;
+use crate::{exec::AfterExit, servers::msg::ServersMsg};
 
 /// Наименьшая доля панели в сеансе прежнего вида: нулевую долю следующий сеанс не прочтёт.
 const MIN_PANE_SHARE: f32 = 0.15;
@@ -180,7 +180,11 @@ impl Session {
                 self.forget_rescued(restored.into_values().collect(), cx);
                 cx.exit(after);
             }
-            AfterSave::OpenProject(root) => cx.set_project(root),
+            AfterSave::OpenProject(root) => {
+                // Чужой код серверам языка доверять нельзя.
+                cx.send(ServersMsg::Review(self.review_root.as_ref() == Some(&root)));
+                cx.set_project(root);
+            }
         }
     }
 
@@ -214,7 +218,7 @@ impl Session {
             root: requested_root.clone(),
             answer,
         });
-        if root.as_os_str().is_empty() {
+        if root.as_os_str().is_empty() || self.review_root.as_ref() == Some(&root) {
             return;
         }
         let promoted_root = root.clone();
@@ -230,9 +234,9 @@ impl Session {
         self.read_session(root, cx);
     }
 
-    /// Читает файл сеанса проекта `root`.
+    /// Читает файл сеанса проекта `root`; у запроса на слияние его нет.
     pub(super) fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
-        if self.is_review {
+        if self.review_root.as_ref() == Some(&root) {
             return;
         }
         let session = (session_file(&root), root.clone());

@@ -702,6 +702,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CommitCount(value) => {
             write!(f, "{value} {}", count_noun(CountNoun::Commits, value))
         }
+        Phrase::NoRecentRequest(value) => write!(
+            f,
+            "!{value} is not among the recent ones: paste a link to the MR"
+        ),
+        Phrase::FilesIn(value) => write!(f, "{value} {}", files_word(value)),
+        Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
+        Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · file not changed in the MR"),
     }
 }
 

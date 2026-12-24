@@ -178,7 +178,7 @@ impl HistoryLayout {
                     index == selected,
                     hovered == Some(HistorySpot::Commit(index)),
                 );
-                painter.commit_row(&row, (edges.1, top, row_height), marks);
+                painter.commit_row(&row, (edges.1, top, row_height, 0.0), marks);
             }
             let at = (left, scale.centered(Face::Body, 0, row_height));
             painter.write(Face::Body, view.note, at, theme.dim);
@@ -267,10 +267,11 @@ impl HistoryLayout {
 }
 
 impl Painter<'_> {
-    fn commit_row(
+    /// Рисует коммит; правее надписей остаётся `reserved` свободного места.
+    pub(super) fn commit_row(
         &mut self,
         row: &CommitRow,
-        (width, top, height): (f32, i32, usize),
+        (width, top, height, reserved): (f32, i32, usize, f32),
         (is_selected, hovered): (bool, bool),
     ) {
         let (theme, scale) = (self.style.theme, self.style.scale);
@@ -294,7 +295,7 @@ impl Painter<'_> {
         let hash_top = scale.centered(Face::Small, top, height);
         let hash_width = self.write(Face::Small, row.hash, (left, hash_top), theme.dim);
         let text_left = left + hash_width + self.scaled(ROW_PAD);
-        let room = rect.right() - self.scaled(ROW_PAD) - text_left;
+        let room = rect.right() - self.scaled(ROW_PAD) - reserved - text_left;
         let half = height / 2;
         let lift = scale.size(ROW_PAD) as i32;
         let lines = [

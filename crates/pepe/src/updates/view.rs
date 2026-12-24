@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::PathBuf, time::Duration};
+use std::{ffi::OsString, time::Duration};
 
 use pepe_lib::updates::{changelog::Release, local_time::LocalTime};
 
@@ -8,6 +8,7 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     panes::view::ShownFiles,
+    vcs::view::OpenedRequest,
 };
 
 /// Как часто редактор проверяет обновления сам.
@@ -122,14 +123,13 @@ impl ViewType for NewReleases {
     type Value = Vec<Release>;
 }
 
-/// С чем открыть это окно снова. У просмотра `review` (корень, ревизия, подпись) - они же, пока
-/// проект прежний; у окна без проекта - показанный файл.
-pub fn restart_arguments(
-    views: &ViewReader,
-    review: &(PathBuf, Option<String>, Option<String>),
-) -> Vec<OsString> {
-    let (review_root, base, label) = review;
-    let Some(root) = views.project() else {
+/// С чем открыть это окно снова; у окна без проекта - показанный файл.
+pub fn restart_arguments(views: &ViewReader) -> Vec<OsString> {
+    // Вместо запроса на слияние откроется проект, из которого его открыли.
+    let request = views
+        .read::<OpenedRequest>(&())
+        .map(|request| &request.home);
+    let Some(root) = request.or_else(|| views.project()) else {
         let shown_files = views.read::<ShownFiles>(&());
 
         return shown_files
@@ -138,11 +138,6 @@ pub fn restart_arguments(
             .into_iter()
             .collect();
     };
-    let mut arguments = vec![root.into()];
-    if let Some(base) = base.as_ref().filter(|_| root == review_root) {
-        arguments.push(base.into());
-        arguments.extend(label.as_ref().map(Into::into));
-    }
 
-    arguments
+    vec![root.into()]
 }

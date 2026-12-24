@@ -29,11 +29,8 @@ impl Harness {
         if let Some(words) = self.branch_popup_words() {
             return [("строка", words), ("список", String::new())];
         }
-        if let Some(input_line) = crate::status::view::open_input_line(&self.exec.views()) {
-            let (label, text) = (&input_line.label, &input_line.text);
-            let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
-
-            return [("строка", words), ("список", previous_list.into())];
+        if let Some(words) = self.requests_popup_words() {
+            return [("строка", words), ("список", String::new())];
         }
         let Some(prompt) = self.prompt() else {
             // Поле имени в дереве для итогов - такая же строка ввода.
@@ -106,6 +103,24 @@ impl Harness {
         Some(format!(
             "{} {typed:?} [false, false, false] замена в фокусе false",
             t(UiText::AskCheckout)
+        ))
+    }
+
+    /// Окошко "Открыть MR", описанное как строка ввода.
+    fn requests_popup_words(&self) -> Option<String> {
+        let popup_area = AreaKey {
+            component: ComponentId::Vcs,
+            area: AreaId::Requests,
+        };
+        self.see::<Area>(&popup_area)?;
+        let typed = self.rows(&popup_area).into_iter().next();
+        let typed = typed.map(|(_, text)| text);
+        let typed = typed.filter(|it| it != t(UiText::AskRequest));
+
+        Some(format!(
+            "{} {:?}",
+            t(UiText::OpenRequest),
+            typed.unwrap_or_default()
         ))
     }
 

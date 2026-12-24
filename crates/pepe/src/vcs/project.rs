@@ -1,4 +1,4 @@
-//! Вопросы git о проекте: ветки, состояния файлов, изменённые файлы просмотра; слежка за `.git`.
+//! Вопросы git о проекте: ветки, состояния файлов, слежка за `.git`.
 
 use std::{
     path::{Path, PathBuf},
@@ -8,10 +8,8 @@ use std::{
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
-        branch_review::GIT_NETWORK_TIMEOUT,
-        git,
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
-        status::{STATUS_COMMAND, StatusEntry, entries, name_statuses, of_letter},
+        status::{STATUS_COMMAND, StatusEntry, entries, name_statuses},
     },
 };
 use pepe_ui::{
@@ -21,7 +19,7 @@ use pepe_ui::{
 };
 
 use super::{
-    LOCAL_BRANCHES, REQUIREMENT_REQUEST, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
+    LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, Vcs,
     branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
     output_or_none,
@@ -31,14 +29,13 @@ use crate::{
     disk::msg::DiskMsg,
     exec::{
         ComponentId, Cx, Reply,
-        input::KeyAction,
         view::Project,
         work::{
             Answer, DependsOn, Invalidation, Query, SubscriptionSender, SubscriptionSource,
             WorkQueue,
         },
     },
-    files::view::{FileDecorationsView, PanelTabView},
+    files::view::FileDecorationsView,
     requirements::{
         Requirements,
         msg::{Purpose, RequirementAnswer, RequirementQuestion},
@@ -114,7 +111,8 @@ impl Vcs {
         self.git_requirement_asked = false;
         self.branches.remove(&(), cx);
         self.branch_form.remove(&(), cx);
-        self.changes.remove(&(), cx);
+        self.requests.remove(&(), cx);
+        self.sync_review(cx);
         self.remote_branches.clear();
         self.forget_waiting_writes(cx);
         self.toasts.remove(&(), cx);
@@ -127,68 +125,7 @@ impl Vcs {
         (self.is_fetching_branches, self.has_remote_branches) = (false, false);
         self.ask_local_branches(cx);
         self.publish_compared_commit(cx);
-        self.review_files(cx);
-    }
-
-    /// Спрашивает git о файлах, изменённых от ревизии просмотра: их имена красятся по состоянию.
-    pub(super) fn review_files(&mut self, cx: &mut Cx<Self>) {
-        let Some(Review { base, .. }) = &self.review else {
-            return;
-        };
-        if !self.has_project() {
-            return;
-        }
-        let (root, base) = (self.root.clone(), base.clone());
-        let query = Query::new(WorkQueue::Git, move |system| {
-            // Рабочий каталог просмотра - частичный клон: недостающее git дочитывает с сервера.
-            let arguments = [
-                "diff",
-                "--relative",
-                "--name-status",
-                "--no-renames",
-                "-z",
-                &base,
-                "HEAD",
-            ];
-
-            GitOutput(system.git(&root, &arguments, GIT_NETWORK_TIMEOUT).ok())
-        });
-        cx.query(query.in_slot(REVIEWED), VcsMsg::ChangedFilesListed);
-    }
-
-    pub(super) fn changed_files_received(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
-        let Some(output) = output_or_none(answer) else {
-            self.show_list_pending = false;
-
-            return cx.send(StatusMsg::Fail(t(UiText::ChangedFilesUnknown).into()));
-        };
-        let files = git::statuses(&output);
-        if let Some(Review { label: Some(_), .. }) = &self.review {
-            let tab = PanelTabView {
-                label: UiText::Changes,
-                count: files.len(),
-                act: KeyAction::GitReview,
-            };
-            if self.changes_tab.get(&()) != Some(&tab) {
-                self.changes_tab.insert((), tab, cx);
-            }
-        }
-        if std::mem::take(&mut self.show_list_pending) {
-            let rows = (files.iter())
-                .map(|(status, file)| (format!("{status}  {file}"), self.root.join(file)));
-            let rows = rows.collect();
-            self.list_changes(rows, cx);
-        }
-        let statuses =
-            (files.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
-        let decorations = FileDecorationsView::Git {
-            root: self.root.clone(),
-            statuses: Arc::new(GitStatuses::new(&self.root, statuses)),
-        };
-        if self.file_decorations.get(&ComponentId::Vcs) != Some(&decorations) {
-            self.file_decorations
-                .insert(ComponentId::Vcs, decorations, cx);
-        }
+        self.ask_review(cx);
     }
 
     /// Забывает репозиторий прежнего проекта: без него не бывает ни состояний, ни авторов.
@@ -204,8 +141,8 @@ impl Vcs {
     }
 
     pub(super) fn publish_compared_commit(&mut self, cx: &mut Cx<Self>) {
-        let (toplevel, commit) = match &self.review {
-            Some(review) => (&self.root, Some(&review.base)),
+        let (toplevel, commit) = match self.review() {
+            Some(review) => (&self.root, Some(&review.request.base)),
             None => (
                 &self.local_branches.toplevel,
                 (self.local_branches.head.as_ref()).filter(|_| self.local_branches.has_repo()),
@@ -216,7 +153,7 @@ impl Vcs {
             .map(|commit| ComparedCommitView {
                 toplevel: toplevel.clone(),
                 commit: commit.clone(),
-                is_review: self.review.is_some(),
+                is_review: self.review().is_some(),
             });
         match compared {
             Some(compared) if self.compared_commit.get(&()) != Some(&compared) => {
@@ -251,32 +188,22 @@ impl Vcs {
     }
 
     pub(super) fn publish_heading(&mut self, cx: &mut Cx<Self>) {
-        if !self.has_project() {
+        if !self.has_project() || self.review().is_some() {
             self.heading.remove(&(), cx);
             return;
         }
-        let heading = match &self.review {
-            Some(Review {
-                label: Some(label), ..
-            }) => BranchLabelView {
-                branch: label.clone(),
-                review: true,
-                marks: Vec::new(),
-            },
-            review => BranchLabelView {
-                branch: self.local_branches.current_branch.clone(),
-                review: review.is_some(),
-                marks: self.marks(),
-            },
+        let heading = BranchLabelView {
+            branch: self.local_branches.current_branch.clone(),
+            marks: self.marks(),
         };
         if self.heading.get(&()) != Some(&heading) {
             self.heading.insert((), heading, cx);
         }
     }
 
-    /// Спрашивает текущую и локальные ветки проекта; в окне просмотра они не нужны.
+    /// Спрашивает текущую и локальные ветки проекта; у запроса на слияние они не нужны.
     pub(super) fn ask_local_branches(&self, cx: &mut Cx<Self>) {
-        if !self.has_project() || self.review.is_some() {
+        if !self.has_project() || self.review().is_some() {
             return;
         }
         let root = self.root.clone();
@@ -313,8 +240,8 @@ impl Vcs {
     }
 
     pub(super) fn local_branches_received(&mut self, branches: LocalBranches, cx: &mut Cx<Self>) {
-        // Вопрос мог уйти до того, как окно узнало, что оно окно просмотра.
-        if self.review.is_some() {
+        // Вопрос мог уйти до того, как открыли запрос на слияние.
+        if self.review().is_some() {
             return;
         }
         let repo_appeared = branches.has_repo() && !self.local_branches.has_repo();
@@ -343,7 +270,7 @@ impl Vcs {
     /// Состояния файлов могли смениться: спросить о них через `STATUS_DELAY`, если срок ещё не
     /// назначен.
     pub(super) fn schedule_statuses(&mut self, cx: &Cx<Self>) {
-        if self.local_branches.has_repo() && self.review.is_none() {
+        if self.local_branches.has_repo() && self.review().is_none() {
             self.status_deadline.get_or_insert(cx.now + STATUS_DELAY);
         }
     }
@@ -355,7 +282,7 @@ impl Vcs {
         if std::mem::take(&mut self.has_git_dir_changed) {
             self.ask_local_branches(cx);
         }
-        if !self.has_project() || self.review.is_some() {
+        if !self.has_project() || self.review().is_some() {
             return;
         }
         self.status_request += 1;

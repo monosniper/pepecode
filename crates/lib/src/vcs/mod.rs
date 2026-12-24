@@ -3,14 +3,15 @@
 //! репозитория (`repository`), ответы сервера (`remote`), защита от программ из настроек
 //! репозитория (`config_overrides`), отчёт о подключениях и просмотр ветки в отдельном окне.
 
-pub mod branch_review;
 mod config_overrides;
 pub mod connections;
 pub mod git;
 pub mod history;
+pub mod merge_requests;
 pub mod objects;
 pub mod points;
 pub mod remote;
 pub mod repository;
 pub mod status;
+pub mod tokens;
 pub mod user_command;

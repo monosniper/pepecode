@@ -119,7 +119,7 @@ pub fn status_letter(status: GitStatus) -> &'static str {
     }
 }
 
-fn status_color(theme: &Theme, status: GitStatus) -> u32 {
+pub(super) fn status_color(theme: &Theme, status: GitStatus) -> u32 {
     match status {
         GitStatus::Modified | GitStatus::Renamed => theme.modified,
         GitStatus::Added => theme.added,

@@ -1,7 +1,10 @@
 //! Заголовок окна: места кнопок проекта и ветки слева и кнопок окна справа. Рамку окна рисует сам
 //! редактор.
 
-use crate::draw::{Face, Size};
+use crate::{
+    draw::{Face, Size},
+    text::{UiText, t},
+};
 
 /// Высота заголовка (`size-titlebar`).
 const HEIGHT: f32 = 38.0;
@@ -24,6 +27,8 @@ pub enum TitleButton {
     Project,
     /// Ветка: переключение ветки.
     Branch,
+    OpenRequest,
+    CloseRequest,
     Minimize,
     Maximize,
     Close,
@@ -53,15 +58,35 @@ pub enum MarkKind {
     Merging,
 }
 
-/// Что написано на кнопках проекта и ветки. Если имя пустое, кнопки нет.
+/// Что написано на кнопках слева. Если имя пустое, кнопки нет.
 #[derive(Clone, Copy)]
 pub struct Heading<'a> {
     pub project: &'a str,
     pub branch: &'a str,
     /// Метки после имени ветки: сколько не отправлено, сколько не забрано, идёт ли слияние.
     pub marks: &'a [HeadingMark],
-    /// Ветку можно переключить: тогда кнопка ветки нажимается.
-    pub checkout: bool,
+    /// Открытый запрос на слияние: его плашка стоит вместо кнопки ветки.
+    pub request: Option<RequestHeading<'a>>,
+}
+
+/// Плашка запроса на слияние.
+#[derive(Clone, Copy)]
+pub struct RequestHeading<'a> {
+    pub number: &'a str,
+    pub title: &'a str,
+    /// Какая ветка в какую идёт.
+    pub branches: &'a str,
+}
+
+impl Heading<'_> {
+    /// Надпись кнопки, которая открывает запрос или закрывает открытый.
+    pub fn request_label(&self) -> Option<UiText> {
+        match self.request {
+            Some(_) => Some(UiText::CloseRequest),
+            None if self.branch.is_empty() => None,
+            None => Some(UiText::OpenRequest),
+        }
+    }
 }
 
 pub struct TitleBarLayout;
@@ -102,43 +127,83 @@ impl TitleBarLayout {
         ]
     }
 
-    /// Левый и правый край кнопок проекта и ветки в заголовке шириной `width`. Если кнопки нет, её
-    /// края совпадают. Кнопки не заходят на кнопки окна: длинным именам достаётся поровну, а
-    /// короткое место уступает. `measure` измеряет ширину текста начертанием.
+    /// Ширина плашки запроса без названия.
+    pub fn request_width(
+        measure: &mut dyn FnMut(Face, &str) -> f32,
+        scale: f32,
+        request: RequestHeading,
+    ) -> f32 {
+        let parts = [request.number, request.branches];
+        let texts: f32 = (parts.into_iter().filter(|text| !text.is_empty()))
+            .map(|text| measure(Face::Body, text) + GAP * scale)
+            .sum();
+
+        2.0 * PAD * scale + Size::S16.width(scale) + texts
+    }
+
+    /// Левый и правый край кнопки проекта, кнопки ветки или плашки запроса и кнопки, которая
+    /// открывает или закрывает запрос, в заголовке шириной `width`. Если кнопки нет, её края
+    /// совпадают. Кнопки не заходят на кнопки окна: длинным именам достаётся поровну, а короткое
+    /// место уступает. `measure` измеряет ширину текста начертанием.
     pub fn button_edges(
         measure: &mut dyn FnMut(Face, &str) -> f32,
         (width, scale): (usize, f32),
         heading: Heading,
-    ) -> [(f32, f32); 2] {
+    ) -> [(f32, f32); 3] {
         let left = LEFT * scale;
         let window_left = window_center(0, width, scale) - WINDOW_BUTTON_SIZE / 2.0 * scale;
         let room = window_left - left - 2.0 * GAP * scale;
+        let request_button = heading.request_label().map_or(0.0, |label| {
+            (2.0 * PAD + 2.0 * GAP) * scale + Size::S16.width(scale) + measure(Face::Body, t(label))
+        });
         let icons_widths = Self::icons_widths(scale);
         let mut full_width = |face, name: &str, icons_width: f32| match name {
             "" => 0.0,
             name => icons_width + measure(face, name),
         };
-        let full_widths = [
-            full_width(Face::Strong, heading.project, icons_widths[0]),
-            full_width(Face::Body, heading.branch, icons_widths[1]),
-        ];
-        let marks = heading.marks.iter().filter(|_| !heading.branch.is_empty());
-        let marks_width: f32 = marks
-            .map(|mark| measure(Face::Caption, &mark.text) + GAP * scale)
-            .sum();
-        let full_widths = [full_widths[0], full_widths[1] + marks_width];
+        let project_full = full_width(Face::Strong, heading.project, icons_widths[0]);
+        let (branch_full, branch_least) = match heading.request {
+            Some(request) => {
+                let least = Self::request_width(measure, scale, request);
+                let title = measure(Face::Body, request.title) + GAP * scale;
+
+                (least + title, least)
+            }
+            None => {
+                let marks = heading.marks.iter().filter(|_| !heading.branch.is_empty());
+                let marks_width: f32 = marks
+                    .map(|mark| measure(Face::Caption, &mark.text) + GAP * scale)
+                    .sum();
+                let name = match heading.branch {
+                    "" => 0.0,
+                    name => icons_widths[1] + measure(Face::Body, name),
+                };
+
+                (name + marks_width, icons_widths[1])
+            }
+        };
         // Кнопка, в которой не осталось места имени, не показывается.
-        let fitted = |index: usize, max_width: f32| match full_widths[index].min(max_width) {
-            width if width > icons_widths[index] => width,
+        let fitted = |full: f32, least: f32, max_width: f32| match full.min(max_width) {
+            width if width > least => width,
             _ => 0.0,
         };
-        let project_width = fitted(0, (room - full_widths[1]).max(room / 2.0));
-        let branch_width = fitted(1, room - project_width);
+        let names_room = room - request_button;
+        let project_room = (names_room - branch_full).max(names_room / 2.0);
+        let project_width = fitted(project_full, icons_widths[0], project_room);
+        let branch_width = fitted(branch_full, branch_least, names_room - project_width);
         let branch_left = left + project_width + GAP * scale;
+        let request_left = branch_left + branch_width;
+        // Без имени ветки или запроса его кнопка непонятна.
+        let request_width = if branch_width > 0.0 {
+            request_button
+        } else {
+            0.0
+        };
 
         [
             (left, left + project_width),
             (branch_left, branch_left + branch_width),
+            (request_left, request_left + request_width),
         ]
     }
 }
@@ -159,7 +224,7 @@ mod tests {
                 project,
                 branch,
                 marks: &[],
-                checkout: true,
+                request: None,
             };
             let measure = &mut |_, text: &str| 10.0 * text.chars().count() as f32;
 
@@ -169,11 +234,12 @@ mod tests {
         for (project, branch) in [(short, &*long), (&*long, short), (&long, &long)] {
             let wide = edges(4000, project, branch);
             for width in 100..1000 {
-                let [project_edges, branch_edges] = edges(width, project, branch);
+                let [project_edges, branch_edges, request_edges] = edges(width, project, branch);
                 let window_left = window_center(0, width, 1.0) - WINDOW_BUTTON_SIZE / 2.0;
                 assert!(branch_edges.1 < window_left || branch_edges.0 == branch_edges.1);
                 assert!(project_edges.1 < window_left || project_edges.0 == project_edges.1);
                 assert!(project_edges.1 < branch_edges.0);
+                assert!(request_edges.1 < window_left || request_edges.0 == request_edges.1);
                 if width > 500 && project == short {
                     assert_eq!(project_edges, wide[0], "короткое имя видно целиком");
                 }

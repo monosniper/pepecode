@@ -28,6 +28,7 @@ mod git_lines;
 mod git_merge;
 mod git_points;
 mod git_remote;
+mod git_requests;
 pub mod harness;
 mod hints;
 mod history;

@@ -155,8 +155,8 @@ pub struct Session {
     copy_at: Option<Instant>,
     /// О том, что копии не пишутся, уже сказано; после удачной записи скажут снова.
     is_copy_failure_reported: bool,
-    /// Окно просмотра ветки: сеанс проекта в нём не читается и не пишется.
-    is_review: bool,
+    /// Каталог запроса на слияние: пока открыт он, сеанс не читается и не пишется.
+    review_root: Option<PathBuf>,
 }
 
 /// Текст с несохранёнными правками.
@@ -205,7 +205,7 @@ impl Default for Session {
             edited_texts: BTreeMap::new(),
             copy_at: None,
             is_copy_failure_reported: false,
-            is_review: false,
+            review_root: None,
         }
     }
 }
@@ -316,7 +316,7 @@ impl Component for Session {
                     // В открытом проекте папка открывается в новом окне.
                     Some(_) => {
                         let query = Query::new(WorkQueue::Programs, move |system| {
-                            system.open_window(&root, None, None)
+                            system.open_window(&root)
                         });
                         cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
                     }
@@ -348,9 +348,9 @@ impl Component for Session {
                 answer,
             } => self.copy_written(&path, revision, answer, cx),
             SessionMsg::SaveQueued => self.is_saving = false,
-            SessionMsg::Review => {
-                self.is_review = true;
-                cx.cancel(READ_SESSION);
+            SessionMsg::OpenReview(root) => {
+                self.review_root = Some(root.clone());
+                self.open(root, cx);
             }
         }
     }
@@ -565,7 +565,7 @@ impl Component for Session {
             is_copy_failure_reported: self.is_copy_failure_reported,
             copy_at: (!self.edited_texts.is_empty()).then_some(cx.now),
             edited_texts: std::mem::take(&mut self.edited_texts),
-            is_review: self.is_review,
+            review_root: self.review_root.take(),
             ..Session::default()
         };
         if let Some(root) = self.project().filter(|_| !self.is_read).cloned() {

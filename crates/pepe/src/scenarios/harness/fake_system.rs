@@ -844,25 +844,19 @@ impl System for FakeSystem {
         self.state().git.checkout(root, name, is_remote)
     }
 
-    fn prepare_review(
+    fn prepare_request(
         &self,
         _: Option<&Path>,
-        target: &crate::system::ReviewTarget,
-        report_step: &dyn Fn(usize),
-    ) -> crate::system::PreparedReview {
-        let prepared = self.state().git.prepare(target);
-        report_step(1);
-
-        prepared
+        request: &crate::system::MergeRequest,
+        _: &str,
+    ) -> Result<crate::system::PreparedRequest, String> {
+        self.state().git.prepare(request)
     }
 
-    fn open_window(
-        &self,
-        root: &Path,
-        base: Option<&str>,
-        label: Option<&str>,
-    ) -> Result<(), String> {
-        self.state().git.launch(root, base, label)
+    fn open_window(&self, root: &Path) -> Result<(), String> {
+        self.state().git.launches.push(root.to_owned());
+
+        Ok(())
     }
 
     fn run_checks(&self, mut job: CheckJob) -> CheckResults {

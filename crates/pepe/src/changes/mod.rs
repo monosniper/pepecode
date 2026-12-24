@@ -29,9 +29,11 @@ use crate::{
         views_from_state,
         work::Answer,
     },
+    files::msg::FilesMsg,
     files::view::{PanelList, PanelTab, PanelTabView},
     texts::view::{Decorations, LineGaps},
     vcs::view::{Repository, RepositoryView},
+    vcs::{msg::VcsMsg, request_panel::PanelView, view::OpenedRequest},
     widget::{list::List, text_box::TextBox},
 };
 use card::{CARD, ShownChange};
@@ -144,12 +146,12 @@ fn compared_files(rows: &[Row]) -> Vec<ComparedFile> {
 struct Segment(usize);
 
 impl ComputeView<PanelTab> for Segment {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelTabView {
-        PanelTabView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Vec<PanelTabView> {
+        vec![PanelTabView {
             label: UiText::Changes,
             count: self.0,
             act: KeyAction::GitChanges,
-        }
+        }]
     }
 }
 
@@ -252,6 +254,10 @@ impl Changes {
 
     /// Открывает вкладку с курсором в сообщении; из него самого возвращает дерево файлов.
     fn toggle(&mut self, cx: &mut Cx<Self>) {
+        // У запроса на слияние свои изменения.
+        if cx.read::<OpenedRequest>(&()).is_some() {
+            return cx.send(VcsMsg::ShowRequest(PanelView::Files));
+        }
         let Some(repository) = &self.repository else {
             return cx.refuse(UiText::NoRepository);
         };
@@ -262,6 +268,7 @@ impl Changes {
                 return self.close(cx);
             }
             self.focus_part(Part::Message, cx);
+            cx.send(FilesMsg::RaiseList(ComponentId::Changes));
 
             return cx.focus(tab::TAB);
         }

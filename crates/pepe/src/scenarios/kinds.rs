@@ -39,9 +39,9 @@ use crate::{
     preview::view::{PreviewPane, preview_area},
     system::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, ParseResult,
-        PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-        ReviewTarget, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
+        DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, MergeRequest,
+        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, Requirement,
+        RescuedFiles, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
         WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
@@ -393,15 +393,15 @@ impl System for PanickingSystem {
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
         panic_always()
     }
-    fn prepare_review(
+    fn prepare_request(
         &self,
         _: Option<&Path>,
-        _: &ReviewTarget,
-        _: &dyn Fn(usize),
-    ) -> PreparedReview {
+        _: &MergeRequest,
+        _: &str,
+    ) -> Result<PreparedRequest, String> {
         panic_always()
     }
-    fn open_window(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
+    fn open_window(&self, _: &Path) -> Result<(), String> {
         panic_always()
     }
     fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {

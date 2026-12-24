@@ -346,7 +346,7 @@ impl Player {
                     harness.updates(|updates| updates.setup.is_configured = true);
                 }
             }
-            harness.exec.send(UpdatesMsg::Start { is_review: false });
+            harness.exec.send(UpdatesMsg::Start);
         }
         // Значок редактора рисуют стартовый экран и раздел "О программе".
         if recording.release.is_some() {

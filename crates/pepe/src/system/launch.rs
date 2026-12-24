@@ -19,10 +19,6 @@ pub struct Launch {
     /// Корень проекта; пустой - окно без проекта.
     pub root: PathBuf,
     pub file: Option<PathBuf>,
-    /// Ревизия git, от которой окно показывает изменения: её полный хеш.
-    pub base: Option<String>,
-    /// Подпись просмотра: имя ветки или запроса на слияние.
-    pub label: Option<String>,
 }
 
 /// Почему редактор не запустился: текст и код выхода.
@@ -45,11 +41,6 @@ pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchErro
     }
 }
 
-/// Полный ли это хеш коммита: 40 или 64 шестнадцатеричных символа.
-fn is_revision(base: &str) -> bool {
-    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 /// Ближайший к файлу `file` каталог с `.git` вверх от него. У рабочей копии git `.git` - файл.
 fn repository_root(file: &Path) -> Option<&Path> {
     file.ancestors()
@@ -58,7 +49,7 @@ fn repository_root(file: &Path) -> Option<&Path> {
 }
 
 impl Launch {
-    /// Разбирает аргументы: путь, ревизия и подпись. Путь - каталог проекта или файл, тогда
+    /// Разбирает аргументы. Путь - каталог проекта или файл, тогда
     /// проект - его репозиторий git, а без репозитория файл открывается без проекта. Без пути
     /// открывается проект `last_project`.
     pub fn parse(
@@ -67,20 +58,10 @@ impl Launch {
     ) -> Result<Launch, LaunchError> {
         let mut arguments = arguments.into_iter();
         let path = arguments.next().map(PathBuf::from);
-        let mut next_argument = || Some(arguments.next()?.to_string_lossy().into_owned());
-        let (base, label) = (next_argument(), next_argument());
-        if let Some(base) = base.as_ref().filter(|base| !is_revision(base)) {
-            return Err(LaunchError(Phrase::NotRevision(&base).to_string(), 2));
-        }
-        let launch = Launch {
-            base,
-            label,
-            ..Launch::default()
-        };
         let Some(path) = path else {
             let root = last_project().unwrap_or_default();
 
-            return Ok(Launch { root, ..launch });
+            return Ok(Launch { root, file: None });
         };
         let to_error = |error| LaunchError(format!("pepe: {}: {error}", path.display()), 1);
         let path = fs::canonicalize(&path).map_err(to_error)?;
@@ -88,7 +69,7 @@ impl Launch {
         if path.is_dir() {
             return Ok(Launch {
                 root: path,
-                ..launch
+                file: None,
             });
         }
 
@@ -97,7 +78,6 @@ impl Launch {
                 .map(Path::to_owned)
                 .unwrap_or_default(),
             file: Some(path),
-            ..launch
         })
     }
 }
@@ -185,15 +165,5 @@ mod tests {
         assert_eq!(answer("проект"), None);
         assert_eq!(answer("./-v"), None);
         assert_eq!(flag_answer(None), None);
-    }
-
-    #[test]
-    fn revision_is_a_whole_hash() {
-        let hash = "0123456789abcdef0123456789abcdef01234567";
-        let launch = parse(&["/", hash, "ветка"]).unwrap();
-        assert_eq!(launch.base.as_deref(), Some(hash));
-        assert_eq!(launch.label.as_deref(), Some("ветка"));
-        assert_eq!(parse(&["/", "main"]).unwrap_err().1, 2);
-        assert_eq!(parse(&["/", &hash[1..]]).unwrap_err().1, 2);
     }
 }

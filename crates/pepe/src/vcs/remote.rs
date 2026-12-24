@@ -139,7 +139,7 @@ impl Vcs {
 
     /// Имя открытой ветки; если открыт отдельный коммит, говорит об этом.
     fn current_branch(&self, cx: &mut Cx<Self>) -> Option<String> {
-        if !self.local_branches.has_repo() || self.review.is_some() {
+        if !self.local_branches.has_repo() || self.review().is_some() {
             return None;
         }
         let branch = self.local_branches.current_branch.clone();
@@ -536,7 +536,7 @@ impl Vcs {
             let _ = system.git(
                 &root,
                 &fetch,
-                pepe_lib::vcs::branch_review::GIT_NETWORK_TIMEOUT,
+                pepe_lib::vcs::merge_requests::GIT_NETWORK_TIMEOUT,
             );
             let pair = format!("origin/{branch}");
             let (_, behind) = distance(system, &root, &pair)?;

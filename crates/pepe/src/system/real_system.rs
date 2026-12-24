@@ -28,10 +28,10 @@ use pepe_lib::{
         app_version::AppVersion, changelog, local_time::LocalTime,
     },
     vcs::{
-        branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
+        merge_requests::{self, GIT_NETWORK_TIMEOUT},
         objects::Objects,
-        status,
+        status, tokens,
         user_command::{self, USER_TIMEOUT},
     },
     viewers::{
@@ -51,10 +51,10 @@ use serde_json::Value;
 
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, Object, Observer,
-    ParseResult, PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement,
-    RescuedFiles, ReviewTarget, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive,
-    UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, MergeRequest, Object,
+    Observer, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, Requirement,
+    RescuedFiles, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
+    UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -456,31 +456,25 @@ impl System for RealSystem {
         result.map(drop)
     }
 
-    fn prepare_review(
+    fn prepare_request(
         &self,
         root: Option<&Path>,
-        target: &ReviewTarget,
-        report_step: &dyn Fn(usize),
-    ) -> PreparedReview {
-        branch_review::prepare(root, target, report_step)
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<PreparedRequest, String> {
+        // Чужому узлу токен не отправляется.
+        let token = (request.host == gitlab)
+            .then(|| tokens::token(gitlab))
+            .flatten();
+
+        merge_requests::prepare(root, request, token.as_deref())
     }
 
-    fn open_window(
-        &self,
-        root: &Path,
-        base: Option<&str>,
-        label: Option<&str>,
-    ) -> Result<(), String> {
+    fn open_window(&self, root: &Path) -> Result<(), String> {
         // Берём команду, которой запущено это окно: путь к собственному файлу после пересборки уже
         // не действует.
         let command = env::args_os().next().unwrap_or_default();
-        // Подпись - третий аргумент. Без ревизии она заняла бы её место.
-        let label = label.filter(|_| base.is_some());
-        let window = Command::new(command)
-            .arg(root)
-            .args(base)
-            .args(label)
-            .spawn();
+        let window = Command::new(command).arg(root).spawn();
 
         match window.and_then(|mut window| window.wait()) {
             Ok(status) if status.success() => Ok(()),
@@ -711,18 +705,16 @@ mod tests {
             fs::write(&command, script).unwrap();
             platform::set_mode(&command, 0o755).unwrap();
         };
-        let open = |base, label| {
-            let result = system().open_window(Path::new("/проект"), base, label);
+        let open = || {
+            let result = system().open_window(Path::new("/проект"));
 
             (result, fs::read_to_string(&called).unwrap_or_default())
         };
-        assert!(open(None, None).0.is_err(), "команды нет");
+        assert!(open().0.is_err(), "команды нет");
         write_command(0);
-        let review = open(Some("main"), Some("моя ветка"));
-        assert_eq!(review, (Ok(()), "/проект|main|моя ветка|".into()));
-        assert_eq!(open(None, Some("подпись")), (Ok(()), "/проект|".into()));
+        assert_eq!(open(), (Ok(()), "/проект|".into()));
         write_command(3);
-        let error = open(None, None).0.unwrap_err();
+        let error = open().0.unwrap_err();
         assert!(error.contains('3'), "{error}");
     }
 }

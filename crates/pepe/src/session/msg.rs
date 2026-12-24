@@ -20,6 +20,9 @@ pub enum SessionMsg {
     Exit(AfterExit),
     /// Открыть проект `root` в этом окне; о правках прежнего спросит `UnsavedChanges`.
     Open(PathBuf),
+    /// Открыть каталог запроса на слияние `root`: сеанса у него нет, и среди недавних проектов его
+    /// не бывает.
+    OpenReview(PathBuf),
     /// `UnsavedChanges` ответил, можно ли сменить проект на `root`.
     SwitchAnswered { root: PathBuf, reply: Reply<bool> },
     /// Прочитан сеанс проекта `root`.
@@ -66,8 +69,6 @@ pub enum SessionMsg {
         root: PathBuf,
         reply: Reply<PopupAnswer>,
     },
-    /// Это окно просмотра ветки: сеанс проекта в нём не читается и не пишется.
-    Review,
 }
 
 /// Прочитанный сеанс проекта.

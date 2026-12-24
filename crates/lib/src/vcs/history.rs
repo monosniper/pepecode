@@ -149,6 +149,33 @@ pub fn line_commits(output: &str) -> Vec<FileCommit> {
     commits.collect()
 }
 
+/// Команда, которая перечисляет коммиты после `base`, старые первыми, и сколько строк в каждом
+/// файле они добавили и удалили.
+pub fn commits_after_command(base: &str) -> Vec<String> {
+    let range = format!("{base}..HEAD");
+
+    with_format(&["log", "--reverse", "--numstat", &range], &[])
+}
+
+/// Коммиты из вывода `commits_after_command` и сколько строк добавил и удалил каждый.
+pub fn commits_with_totals(output: &str) -> Vec<(FileCommit, (usize, usize))> {
+    let commits = records(output).map(|(commit, stats)| {
+        let counts = stats.lines().filter_map(|line| {
+            let mut fields = line.split('\t');
+            let mut count = || Some(fields.next()?.parse::<usize>().unwrap_or(0));
+
+            Some((count()?, count()?))
+        });
+        let totals = counts.fold((0, 0), |sum, (added, deleted)| {
+            (sum.0 + added, sum.1 + deleted)
+        });
+
+        (commit, totals)
+    });
+
+    commits.collect()
+}
+
 /// Строки из шапки изменения: "12,3" или "12".
 fn hunk_range(text: &str) -> Option<Range<usize>> {
     let (start, count) = text.split_once(',').unwrap_or((text, "1"));
@@ -248,6 +275,20 @@ mod tests {
             ]
         );
         assert_eq!(lines[1].old_path, None);
+
+        let base = &commits[3].commit.hash;
+        let after = commits_with_totals(&call(commits_after_command(base)));
+        let shown: Vec<_> = (after.iter())
+            .map(|(it, totals)| (&*it.commit.subject, *totals))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("вторая строка", (1, 1)),
+                ("имя", (0, 0)),
+                ("четвёртая", (1, 1))
+            ]
+        );
     }
 
     #[test]

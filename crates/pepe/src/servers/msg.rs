@@ -133,8 +133,8 @@ pub enum ServersMsg {
     AskProjectSymbols(ProjectSymbolsQuestion, Responder<super::Servers>),
     /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
-    /// Окно открыто для просмотра чужого кода: у серверов должны быть настройки для просмотра.
-    Review,
+    /// Открывается ли чужой код: тогда у серверов должны быть настройки для просмотра.
+    Review(bool),
     /// Можно ли ставить сервер модуля.
     RequirementAnswered(usize, Reply<requirements::msg::RequirementAnswer>),
     /// Команда сервера модуля готова или не нашлась.

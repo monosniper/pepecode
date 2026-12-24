@@ -3,7 +3,7 @@ use std::time::Duration;
 use pepe_ui::draw::parts::Tone;
 
 use crate::exec::{
-    AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
+    ComponentId, SinglePublisher, ViewReader, ViewType,
     view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicators},
 };
 
@@ -28,33 +28,6 @@ impl ViewType for Notice {
     type Publisher = SinglePublisher<super::Status>;
     type Id = ();
     type Value = Option<NoticeView>;
-}
-
-/// Строка ввода на месте строки статуса; курсор и выделение - в символах.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StatusInputView {
-    pub label: String,
-    pub text: String,
-    pub caret: Option<usize>,
-    pub selection: Option<(usize, usize)>,
-    /// Неподтверждённый текст IME.
-    pub preedit: Option<(usize, usize)>,
-}
-
-/// Строка ввода, которую компонент показывает на месте строки статуса.
-pub struct StatusInput;
-
-impl ViewType for StatusInput {
-    type Publisher = AnyPublisher;
-    type Id = ComponentId;
-    type Value = StatusInputView;
-}
-
-/// Открытая строка ввода на месте строки статуса.
-pub fn open_input_line<'a>(views: &ViewReader<'a>) -> Option<&'a StatusInputView> {
-    views
-        .ids::<StatusInput>()
-        .find_map(|id| views.read::<StatusInput>(id))
 }
 
 /// Какой значок работы показан: из работ редактора и чужих процессов - начавшаяся раньше всех.

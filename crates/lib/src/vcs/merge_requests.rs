@@ -1,6 +1,6 @@
-//! Просмотр ветки и запроса на слияние, который не трогает рабочий каталог проекта: ветка
-//! забирается с сервера в служебную ссылку и раскладывается в отдельный рабочий каталог в кэше
-//! редактора. Здесь же находится ревизия, от которой считать изменения.
+//! Запрос на слияние в кэше редактора: git скачивает его в служебную ссылку и раскладывает в
+//! отдельный рабочий каталог, а рабочий каталог проекта не меняется. Здесь же название запроса и
+//! ветка, в которую он идёт, от GitLab и список недавних.
 
 use std::{
     ffi::OsStr,
@@ -15,85 +15,167 @@ use crate::{
     vcs::git::{self, MergeRequest},
 };
 
-/// Шаги подготовки просмотра по порядку; номер шага приходит событием `ReviewStep`.
-pub const STEPS: [UiText; 5] = [
-    UiText::StepRepository,
-    UiText::StepMainBranch,
-    UiText::StepFetch,
-    UiText::StepWorktree,
-    UiText::StepDiff,
-];
-
 /// Срок команды git, которая обращается к сети.
 pub const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Рабочий каталог просмотра, к которому не обращались и в котором ничего не менялось дольше этого,
 /// удаляется.
 const MAX_WORKTREE_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 
-/// Что показать в отдельном окне, не трогая рабочий каталог проекта.
-#[derive(Debug)]
-pub enum ReviewTarget {
-    /// Ветка из origin.
-    Branch(String),
-    /// Запрос на слияние по ссылке.
-    Review(MergeRequest),
+/// Сколько ждать ответа GitLab о названии и ветках.
+const INFO_TIMEOUT: Duration = Duration::from_secs(8);
+/// Сколько недавних запросов помнится.
+const MAX_RECENT: usize = 20;
+/// Файл недавних запросов в каталоге состояния.
+pub const RECENT_FILE: &str = "merge-requests";
+
+/// Название и ветки запроса; пустые - GitLab их не назвал.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RequestInfo {
+    pub title: String,
+    pub source: String,
+    pub target: String,
 }
 
-/// Готовый просмотр.
-#[derive(Clone, Debug)]
-pub struct Review {
-    /// Рабочий каталог с показываемым.
+/// Готовый запрос на слияние: он разложен в своём каталоге кэша.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreparedRequest {
+    pub link: String,
+    pub number: u64,
+    pub info: RequestInfo,
     pub worktree: PathBuf,
-    /// Ревизия, от которой считать изменения: общий предок с основной веткой сервера.
-    pub base: Option<String>,
-    pub label: String,
-    /// Старые рабочие каталоги, которые не удалены: в них есть незакоммиченные правки.
-    pub kept_worktrees: Vec<PathBuf>,
+    /// Ревизия, от которой считать изменения: общий предок с веткой, в которую идёт запрос.
+    pub base: String,
 }
 
-/// Готовит в кэше редактора рабочий каталог с тем, что просили показать в `target`.
+/// Недавние запросы из файла `text`, последние первыми. Запрос, чьего каталога больше нет, тоже
+/// помнится: его скачают снова.
+pub fn recent(text: &str) -> Vec<PreparedRequest> {
+    let request = |line: &str| {
+        let mut fields = line.split('\t');
+        let mut next = || Some(fields.next()?.to_owned());
+
+        Some(PreparedRequest {
+            link: next()?,
+            number: next()?.parse().ok()?,
+            info: RequestInfo {
+                title: next()?,
+                source: next()?,
+                target: next()?,
+            },
+            base: next()?,
+            worktree: next()?.into(),
+        })
+    };
+
+    text.lines().filter_map(request).collect()
+}
+
+/// Содержимое файла недавних запросов, где `opened` стоит первым.
+pub fn with_recent(known: &[PreparedRequest], opened: &PreparedRequest) -> Vec<PreparedRequest> {
+    let others = known.iter().filter(|it| it.link != opened.link);
+
+    ([opened].into_iter().chain(others))
+        .take(MAX_RECENT)
+        .cloned()
+        .collect()
+}
+
+pub fn recent_text(requests: &[PreparedRequest]) -> String {
+    let plain = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+    let lines = requests.iter().map(|request| {
+        let RequestInfo {
+            title,
+            source,
+            target,
+        } = &request.info;
+        let fields = [
+            plain(&request.link),
+            request.number.to_string(),
+            plain(title),
+            plain(source),
+            plain(target),
+            request.base.clone(),
+            request.worktree.to_string_lossy().into_owned(),
+        ];
+
+        fields.join("\t") + "\n"
+    });
+
+    lines.collect()
+}
+
+/// Ссылка на запрос без вкладки и параметров.
+pub fn plain_link(request: &MergeRequest) -> String {
+    let path = match request.reference.starts_with("refs/pull/") {
+        true => "pull",
+        false => "-/merge_requests",
+    };
+
+    format!(
+        "https://{}/{}/{path}/{}",
+        request.host, request.repository, request.number
+    )
+}
+
+/// Название и ветки запроса по ответу GitLab `answer`.
+fn info(answer: &str) -> Option<RequestInfo> {
+    let answer: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let field = |name: &str| Some(answer.get(name)?.as_str()?.to_owned());
+
+    Some(RequestInfo {
+        title: field("title")?,
+        source: field("source_branch")?,
+        target: field("target_branch")?,
+    })
+}
+
+/// Спрашивает GitLab о запросе. Без токена и у чужого узла ответа нет.
+fn ask_info(request: &MergeRequest, token: Option<&str>) -> Option<RequestInfo> {
+    let project = request.repository.replace('/', "%2F");
+    let address = format!(
+        "https://{}/api/v4/projects/{project}/merge_requests/{}",
+        request.host, request.number
+    );
+    // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
+    let header = format!("PRIVATE-TOKEN: {}", token?);
+    let arguments = ["-s", "--max-time", "6", "--header", "@-", &address];
+    let answer = crate::infra::process::call("curl", &arguments, None, Some(&header), INFO_TIMEOUT);
+
+    info(&answer.ok()?)
+}
+
+/// Скачивает запрос и раскладывает его в каталог кэша. Токен GitLab необязателен: с ним известны
+/// название и ветка, в которую запрос идёт, а без него изменения считаются от основной ветки.
 ///
-/// В репозиторий добавляются только служебные записи: ссылки `refs/pepe/*` на показанные ветки,
-/// ссылки `refs/pepe-base/*` на основную ветку сервера на момент просмотра и запись о рабочем
-/// каталоге. Ветки, метки, индекс и рабочий каталог проекта не меняются.
+/// В репозиторий добавляются только служебные записи: ссылки `refs/pepe/*` на показанные запросы,
+/// ссылки `refs/pepe-base/*` на ветку, в которую они идут, и запись о рабочем каталоге. Ветки,
+/// метки, индекс и рабочий каталог проекта не меняются.
 pub fn prepare(
     root: Option<&Path>,
-    target: &ReviewTarget,
-    report_step: &dyn Fn(usize),
-) -> Result<Review, String> {
+    request: &MergeRequest,
+    token: Option<&str>,
+) -> Result<PreparedRequest, String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
-    report_step(0);
-    let (repository, reference, name) = match target {
-        ReviewTarget::Branch(branch) => {
-            let root = root.ok_or(t(UiText::BranchNeedsProject))?;
 
-            (
-                root.to_owned(),
-                format!("refs/heads/{branch}"),
-                format!("branch-{branch}"),
-            )
-        }
-        ReviewTarget::Review(review) => {
-            let name = format!("review-{}", review.number);
+    let repository = repository(root, request, &cache)?;
 
-            (
-                repository(root, review, &cache)?,
-                review.reference.clone(),
-                name,
-            )
-        }
-    };
-    let label = match target {
-        ReviewTarget::Branch(branch) => branch.clone(),
-        ReviewTarget::Review(review) => format!("{} №{}", review.repository, review.number),
-    };
-    report_step(1);
+    lay_out(&cache, &repository, request, ask_info(request, token))
+}
+
+/// Скачивает запрос в `repository` и раскладывает его в каталоге кэша `cache`.
+fn lay_out(
+    cache: &Path,
+    repository: &Path,
+    request: &MergeRequest,
+    info: Option<RequestInfo>,
+) -> Result<PreparedRequest, String> {
+    let name = safe_name(&format!("review-{}", request.number));
     let worktree = cache
         .join("worktrees")
         .join(safe_name(&repository.to_string_lossy()))
-        .join(safe_name(&name));
+        .join(&name);
     // Проверяется до `fetch`: он двигает ссылку просмотра, и её прежняя голова стала бы ничьей.
-    let is_worktree_ready = is_worktree_ready(&repository, &worktree);
+    let is_worktree_ready = is_worktree_ready(repository, &worktree);
     if is_worktree_ready && let Some(commit) = lost_commit(&worktree)? {
         let worktree = &crate::infra::process::quoted(&worktree.to_string_lossy());
 
@@ -103,93 +185,84 @@ pub fn prepare(
         }
         .to_string());
     }
-    // Изменения считаются от основной ветки сервера. Она забирается вместе с показываемой,
-    // иначе общий предок считался бы от устаревшей локальной копии.
-    let remote_head = git::run(
-        &repository,
-        &["ls-remote", "--symref", "origin", "HEAD"],
-        GIT_NETWORK_TIMEOUT,
-    )?;
-    let main_branch = remote_head
-        .lines()
-        .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next());
-    let main_branch = main_branch.filter(|main_branch| {
-        main_branch.starts_with("refs/heads/") && git::is_branch(&main_branch[11..])
-    });
-    // Головы и основная ветка кладутся в ссылки просмотра: общие FETCH_HEAD и ссылка основной
-    // ветки перезаписывались бы соседним просмотром между `fetch_arguments` и `merge-base`.
+    // Ветка, в которую идёт запрос, забирается вместе с ним, иначе общий предок считался бы от
+    // устаревшей локальной копии.
+    let known_target = (info.as_ref().map(|info| info.target.clone()))
+        .filter(|target| git::is_branch(target))
+        .map(|target| format!("refs/heads/{target}"));
+    let target = match known_target {
+        Some(target) => Some(target),
+        None => main_branch(repository)?,
+    };
+    // Головы кладутся в ссылки просмотра: общий FETCH_HEAD перезаписывался бы соседним просмотром.
     let (head_reference, base_reference) = (
-        format!("refs/pepe/{}", safe_name(&name)),
-        format!("refs/pepe-base/{}", safe_name(&name)),
+        format!("refs/pepe/{name}"),
+        format!("refs/pepe-base/{name}"),
     );
-    let mut fetch_arguments = vec![
-        "fetch".to_owned(),
-        "--no-tags".into(),
-        "origin".into(),
-        format!("+{reference}:{head_reference}"),
-    ];
-    fetch_arguments
-        .extend(main_branch.map(|main_branch| format!("+{main_branch}:{base_reference}")));
-    report_step(2);
-    let fetch_arguments: Vec<&str> = fetch_arguments.iter().map(String::as_str).collect();
-    git::run(&repository, &fetch_arguments, GIT_NETWORK_TIMEOUT)?;
-    let resolve_revision =
-        |name: &str| git::run(&repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
-    let head_revision = resolve_revision(&head_reference)?.trim().to_owned();
-    report_step(3);
-    let kept_worktrees = prune_stale_reviews(&repository, &worktree);
+    let head = format!("+{}:{head_reference}", request.reference);
+    let target_reference = target.as_ref().map(|it| format!("+{it}:{base_reference}"));
+    let mut arguments = vec!["fetch", "--no-tags", "origin", &head];
+    arguments.extend(target_reference.as_deref());
+    git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
+    let resolve = |name: &str| {
+        let revision = git::run(repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
+
+        revision.map(|revision| revision.trim().to_owned())
+    };
+    let head_revision = resolve(&head_reference)?;
+    for kept in prune_stale_reviews(repository, &worktree) {
+        crate::log!("каталог запроса с правками остаётся: {}", kept.display());
+    }
     if is_worktree_ready {
-        git::run(
-            &worktree,
-            &["checkout", "--detach", &head_revision],
-            GIT_NETWORK_TIMEOUT,
-        )?;
+        let checkout = ["checkout", "--detach", &head_revision];
+        git::run(&worktree, &checkout, GIT_NETWORK_TIMEOUT)?;
     } else {
         let parent = worktree.parent().ok_or(t(UiText::CacheNoParent))?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        git::run(
-            &repository,
-            &[
-                OsStr::new("worktree"),
-                OsStr::new("add"),
-                OsStr::new("--detach"),
-                worktree.as_os_str(),
-                OsStr::new(&head_revision),
-            ],
-            GIT_NETWORK_TIMEOUT,
-        )?;
+        let add = [
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            OsStr::new("--detach"),
+            worktree.as_os_str(),
+            OsStr::new(&head_revision),
+        ];
+        git::run(repository, &add, GIT_NETWORK_TIMEOUT)?;
     }
     // Языковому серверу нужны зависимости. У проекта они установлены, а у клона в кэше их нет.
-    if !repository.starts_with(&cache) {
-        link_dependencies(&repository, &worktree);
+    if !repository.starts_with(cache) {
+        link_dependencies(repository, &worktree);
     }
     // Время изменения каталога служит временем обращения: по нему `prune_stale_reviews` находит
     // забытые.
     if let Ok(worktree_file) = fs::File::open(&worktree) {
         let _ = worktree_file.set_modified(SystemTime::now());
     }
-    report_step(4);
-    let merge_base = main_branch.and_then(|_| {
-        git::run(
-            &repository,
-            &["merge-base", &head_revision, &base_reference],
-            LOCAL_TIMEOUT,
-        )
-        .inspect_err(|error| {
-            crate::log!("merge-base {head_revision} {base_reference}: {error}");
-        })
-        .ok()
-    });
-    let merge_base = merge_base
-        .map(|merge_base| merge_base.trim().to_owned())
-        .filter(|merge_base| *merge_base != head_revision);
+    let ancestor = ["merge-base", &head_revision, &base_reference];
+    let base = git::run(repository, &ancestor, LOCAL_TIMEOUT)
+        .map_err(|_| t(UiText::NoCommonAncestor).to_owned())?;
+    let target_name = target.map(|it| it.trim_start_matches("refs/heads/").to_owned());
 
-    Ok(Review {
+    Ok(PreparedRequest {
+        link: plain_link(request),
+        number: request.number,
+        info: info.unwrap_or(RequestInfo {
+            target: target_name.unwrap_or_default(),
+            ..RequestInfo::default()
+        }),
         worktree,
-        base: merge_base,
-        label,
-        kept_worktrees,
+        base: base.trim().to_owned(),
     })
+}
+
+/// Основная ветка сервера: `refs/heads/...`.
+fn main_branch(repository: &Path) -> Result<Option<String>, String> {
+    let arguments = ["ls-remote", "--symref", "origin", "HEAD"];
+    let remote_head = git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
+    let branch = (remote_head.lines())
+        .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next())
+        .filter(|branch| (branch.strip_prefix("refs/heads/")).is_some_and(git::is_branch));
+
+    Ok(branch.map(str::to_owned))
 }
 
 /// Каталоги зависимостей, которых нет в git: их ссылки кладутся в рабочий каталог просмотра.
@@ -488,6 +561,90 @@ fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opened(number: u64, title: &str) -> PreparedRequest {
+        PreparedRequest {
+            link: format!("https://git.x/a/b/-/merge_requests/{number}"),
+            number,
+            info: RequestInfo {
+                title: title.to_owned(),
+                source: "ветка".into(),
+                target: "main".into(),
+            },
+            worktree: "/кэш/view".into(),
+            base: "abc".into(),
+        }
+    }
+
+    #[test]
+    fn recent_requests_are_kept_with_the_last_one_first() {
+        let known = [opened(1, "раз"), opened(2, "два")];
+        let updated = with_recent(&known, &opened(2, "два\tновое"));
+        let read = recent(&recent_text(&updated));
+        let titles: Vec<&str> = read.iter().map(|it| &*it.info.title).collect();
+        assert_eq!(titles, ["два новое", "раз"]);
+        assert_eq!(read[1], known[0]);
+        assert_eq!(recent("мусор\n"), []);
+        let many: Vec<_> = (0..30).map(|number| opened(number, "")).collect();
+        assert_eq!(with_recent(&many, &opened(99, "")).len(), MAX_RECENT);
+    }
+
+    #[test]
+    fn answer_of_gitlab_names_the_request() {
+        let answer = r#"{"title": "Отзыв", "source_branch": "f/x", "target_branch": "main"}"#;
+        assert_eq!(info(answer).unwrap().title, "Отзыв");
+        assert_eq!(info(r#"{"message": "401 Unauthorized"}"#), None);
+        assert_eq!(info("<html>"), None);
+    }
+
+    /// Запрос скачивается с сервера, а рабочая копия проекта остаётся прежней.
+    #[test]
+    fn request_is_laid_out_in_the_cache() {
+        let root = crate::infra::util::TempDir::new("request");
+        let root = fs::canonicalize(&root).unwrap();
+        let (server, project, cache) = (
+            root.join("server"),
+            root.join("project"),
+            root.join("cache"),
+        );
+        let run = |directory: &Path, arguments: &[&str]| {
+            let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+
+            git::run(directory, &[&author[..], arguments].concat(), LOCAL_TIMEOUT).unwrap()
+        };
+        for directory in [&server, &project] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        run(&server, &["init", "-q", "-b", "main"]);
+        fs::write(server.join("a"), "1\n").unwrap();
+        run(&server, &["add", "-A"]);
+        run(&server, &["commit", "-q", "-m", "начало"]);
+        let base = run(&server, &["rev-parse", "HEAD"]).trim().to_owned();
+        run(&server, &["checkout", "-q", "-b", "x"]);
+        fs::write(server.join("a"), "2\n").unwrap();
+        run(&server, &["commit", "-q", "-am", "правка"]);
+        run(
+            &server,
+            &["update-ref", "refs/merge-requests/7/head", "HEAD"],
+        );
+        run(&server, &["checkout", "-q", "main"]);
+        run(&project, &["init", "-q", "-b", "work"]);
+        let address = server.to_string_lossy();
+        run(&project, &["remote", "add", "origin", &address]);
+        let link = "https://git.x/a/b/-/merge_requests/7/diffs";
+        let request = git::parse_merge_request(link).unwrap();
+        let prepared = lay_out(&cache, &project, &request, None).unwrap();
+        assert_eq!(prepared.link, "https://git.x/a/b/-/merge_requests/7");
+        assert_eq!((&*prepared.base, &*prepared.info.target), (&*base, "main"));
+        assert_eq!(
+            fs::read_to_string(prepared.worktree.join("a")).unwrap(),
+            "2\n"
+        );
+        assert!(!project.join("a").exists());
+        let missing = git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
+        let error = lay_out(&cache, &project, &missing, None).unwrap_err();
+        assert!(error.contains("couldn't find remote ref"), "{error}");
+    }
 
     #[test]
     fn ignored_dependencies_are_linked_into_the_review() {
