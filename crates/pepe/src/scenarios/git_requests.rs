@@ -364,3 +364,16 @@ fn request_is_asked_for_in_any_project() {
     press(&mut h, "Ctrl+Shift+M");
     assert!(!h.visible(&POPUP));
 }
+
+/// Enter с любыми модификаторами открывает выбранный запрос.
+#[test]
+fn enter_with_all_modifiers_opens_the_request() {
+    both_requests(|h| {
+        h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
+        h.settle();
+        press(h, "Ctrl+Shift+M");
+        press(h, "Ctrl+Alt+Shift+Super+Enter");
+        assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_some());
+        assert!(!h.visible(&POPUP));
+    });
+}

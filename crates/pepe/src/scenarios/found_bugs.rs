@@ -46,14 +46,6 @@ fn right_press_past_a_menu_keeps_it() {
 }
 
 #[test]
-fn enter_with_all_modifiers_runs_the_prompt() {
-    let state = accepted_state("enter-с-модификаторами-в-строке");
-    let message = "не похоже на ссылку merge request или pull request";
-    assert_eq!(state["статус"], message);
-    assert_eq!(state["строка"], "");
-}
-
-#[test]
 fn right_press_over_the_text_top_opens_its_menu() {
     let state = accepted_state("правая-кнопка-над-верхом-текста");
     assert_eq!(state["курсоры a.ts"], "0:0", "курсор не сдвинут");
@@ -499,9 +491,11 @@ fn tree_press_past_the_name_field() {
     );
 }
 
-/// Нажатие в текст не закрывает строку ссылки и не отнимает у неё фокус: набранное идёт в её поле.
+/// Нажатие мимо окошка "Открыть MR" закрывает его, и набранное идёт в текст, а не пропадает.
 #[test]
-fn typing_after_a_text_press_goes_to_the_link_line() {
+fn typing_after_a_press_past_the_requests_goes_to_the_text() {
     let state = accepted_state("набор-в-строку-ссылки-после-нажатия-в-текст");
-    assert!(state["строка"].contains("\"x\""), "{}", state["строка"]);
+    assert_eq!(state["строка"], "");
+    assert_eq!(state["курсоры a.txt"], "4:1");
+    assert!(state["текст a.txt"].contains("\\nxстрока 5"));
 }
