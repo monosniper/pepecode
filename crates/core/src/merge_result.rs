@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn typing_inside_a_conflict_is_a_solution_and_outside_is_not() {
         let mut result = Result::new([BASE, OURS, THEIRS]);
-        let mut place = |result: &mut Result, line, column| {
+        let place = |result: &mut Result, line, column| {
             result.run(Command::SetCaret {
                 caret_position: TextPosition { line, column },
                 select: false,
