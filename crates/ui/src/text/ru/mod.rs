@@ -204,7 +204,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ServerInstalled => "Сервера нет - редактор ставит его сам.",
         UiText::NotSet => "не задан",
         UiText::GitlabHost => "Узел GitLab",
-        UiText::ConnectionsNote => "git, GitHub, GitLab и ключи SSH",
+        UiText::ConnectionsNote => "git, GitHub и ключи SSH",
         UiText::Check => "Проверить",
         UiText::Report => "Отчёт",
         UiText::ChangedLines => "Изменённые строки",
