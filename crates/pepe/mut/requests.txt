@@ -54,3 +54,12 @@
 @ texts/edit.rs
 -                cx.send(ChangesMsg::Unfolded(path.clone(), head));
 +                let _ = head;
+
+# requests.12 после отказа под ссылкой остаются недавние
+@ vcs/requests.rs
+-                    popup.recent.clear();
+
+# requests.13 после отказа Enter не спрашивает снова
+@ vcs/requests.rs
+-            return self.update_requests(cx);
++            return;

@@ -359,7 +359,9 @@ impl Vcs {
             Err(error) => {
                 *refusal = Some(Refusal::of(&error));
                 if let Some(popup) = self.requests.get_mut(&(), cx) {
+                    // Набрана ссылка: недавние к ней не относятся, и Enter их не открывает.
                     popup.download = None;
+                    popup.recent.clear();
                 }
             }
         }
@@ -386,7 +388,8 @@ impl Vcs {
             row -= 1;
         }
         let Some(request) = popup.recent.get(row).cloned() else {
-            return;
+            // После отказа Enter спрашивает сервер снова.
+            return self.update_requests(cx);
         };
         let checked = request.clone();
         let query = Query::new(WorkQueue::Git, move |system| is_cached(system, &checked));

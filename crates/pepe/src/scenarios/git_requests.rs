@@ -209,7 +209,13 @@ fn refused_download_is_explained() {
         press(h, "Ctrl+Shift+M");
         h.type_in("https://git.example.ru/core/app/-/merge_requests/9999");
         h.settle();
-        assert!(words(h, &POPUP).contains(&t(UiText::RequestNotFound).into()));
+        let texts = words(h, &POPUP);
+        assert!(texts.contains(&t(UiText::RequestNotFound).into()));
+        assert!(!texts.contains(&"Отзыв токенов".into()), "{texts:?}");
+        h.git(|git| git.calls.clear());
+        press(h, "Enter");
+        assert_eq!(h.git(|git| git.calls.clone()), ["prepare 9999"]);
+        assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_none());
     });
 }
 
