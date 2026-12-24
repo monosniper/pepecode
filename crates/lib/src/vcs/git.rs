@@ -14,7 +14,7 @@ use std::{
 use super::config_overrides;
 use crate::infra::process::{self, ProcessOutput};
 
-pub use pepe_ui::blame::{Blame, Blames, date};
+pub use pepe_ui::blame::{Blame, Blames};
 
 /// Команда git, которая печатает все настройки, перед каждой - откуда она взята.
 const LIST_SETTINGS: [&str; 4] = ["config", "--list", "--show-scope", "-z"];
@@ -146,6 +146,7 @@ pub fn blame(porcelain: &str) -> Blames {
             }
             ("author", Some((blame, _))) => blame.author = value.to_owned(),
             ("author-time", Some((blame, _))) => blame.time = value.parse().unwrap_or(0),
+            ("author-tz", Some((blame, _))) => blame.utc_offset = utc_offset(value).unwrap_or(0),
             ("summary", Some((blame, _))) => blame.summary = value.to_owned(),
             // Сведения о строке начинаются с хеша коммита (SHA-1 или SHA-256) и номеров строк.
             (hash, _)
@@ -156,6 +157,7 @@ pub fn blame(porcelain: &str) -> Blames {
                 let empty = Blame {
                     author: String::new(),
                     time: 0,
+                    utc_offset: 0,
                     summary: String::new(),
                     label: String::new(),
                 };
@@ -166,6 +168,18 @@ pub fn blame(porcelain: &str) -> Blames {
     }
 
     lines
+}
+
+/// Сколько секунд в часовом поясе, записанном как `+0300`.
+fn utc_offset(zone: &str) -> Option<i64> {
+    let digits: i64 = zone.get(1..)?.parse().ok()?;
+    let seconds = (digits / 100 * 60 + digits % 100) * 60;
+
+    Some(if zone.starts_with('-') {
+        -seconds
+    } else {
+        seconds
+    })
 }
 
 /// Имя автора с первой буквой вместо имени: "Мария Котова" - "М. Котова".
@@ -649,7 +663,7 @@ mod tests {
     fn blame_follows_repeated_commits_and_skips_uncommitted_lines() {
         let hash = "a".repeat(40);
         let porcelain = format!(
-            "{hash} 1 1 2\nauthor Равиль\nauthor-mail <r@x>\nauthor-time 1700000000\nsummary Первый коммит\nfilename a.rs\n\tfn main() {{\n\
+            "{hash} 1 1 2\nauthor Равиль\nauthor-mail <r@x>\nauthor-time 1700000000\nauthor-tz +0300\nsummary Первый коммит\nfilename a.rs\n\tfn main() {{\n\
              {hash} 2 2\n\t}}\n\
              {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1700000500\nsummary Version of a.rs\n\tновая строка\n",
             zero = "0".repeat(40)
@@ -667,6 +681,9 @@ mod tests {
             (line.author.as_str(), line.time, line.summary.as_str()),
             ("Равиль", 1_700_000_000, "Первый коммит")
         );
+        assert_eq!(line.utc_offset, 3 * 3600);
+        assert_eq!(utc_offset("-0330"), Some(-(3 * 60 + 30) * 60));
+        assert_eq!(utc_offset(""), None);
         assert_eq!(lines[2], None);
         assert_eq!(blame(""), []);
         // Репозиторий на SHA-256.
