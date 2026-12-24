@@ -733,7 +733,10 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (
             ComponentId::FileOutline,
             ComponentCall::Handle | ComponentCall::Changed | ComponentCall::ComputeView,
-        ) => (open_text, file_outline::use_outline),
+        ) => (do_nothing, |h| {
+            open_text(h);
+            file_outline::use_outline(h);
+        }),
         (ComponentId::EchoProbe | ComponentId::ObserverProbe, _) => return Err("пробный"),
     })
 }

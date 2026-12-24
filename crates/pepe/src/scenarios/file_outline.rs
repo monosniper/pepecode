@@ -106,7 +106,6 @@ fn notice(h: &Harness) -> Option<String> {
 pub(super) fn use_outline(h: &mut Harness) {
     h.key("Ctrl+Shift+O");
     h.settle();
-    h.type_in("a");
     h.key("Enter");
     h.settle();
 }
