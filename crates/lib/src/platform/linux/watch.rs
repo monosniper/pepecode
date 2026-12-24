@@ -15,7 +15,7 @@ use std::{
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
-use crate::{infra::proxy::Proxy, platform::FileChange};
+use crate::{infra::proxy::Proxy, platform::FileChange, text::Phrase};
 
 /// Сколько поток ждёт продолжения пачки событий. `git checkout` и запись через временный файл дают
 /// сразу много событий, и редактор получает их одним сообщением.
@@ -64,10 +64,7 @@ impl Watcher {
                     Ok(events) => events,
                     Err(error) => {
                         log!("слежка за диском остановлена: {error}");
-                        let message = format!(
-                            "слежка за диском остановлена: {error}; изменения на диске видны \
-                             при возврате в окно"
-                        );
+                        let message = Phrase::WatchStopped(&error).to_string();
                         let _ = proxy.send_event(Err(message));
                         return;
                     }

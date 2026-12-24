@@ -102,6 +102,11 @@ mod tests {
         let name = session_name(&deep_path);
         assert!(name.len() <= 255, "{}", name.len());
         assert_ne!(name, session_name(&deep_path.join("x")));
+        // `%` в самом пути не путается с `%` вместо `/`.
+        assert_ne!(
+            session_name(Path::new("/x/a%b")),
+            session_name(Path::new("/x/a/b"))
+        );
     }
 
     #[test]

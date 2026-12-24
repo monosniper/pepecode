@@ -633,7 +633,9 @@ mod tests {
         let relative = format!("{up}{}", server.strip_prefix("/").unwrap().display());
         assert!(is_executable(Path::new(&relative)));
         for command in ["./server", &relative] {
-            let error = Phrase::NoProgram(&command).to_string();
+            // Слова команды разделяет пробел, а он бывает и в пути каталога теста.
+            let program = command.split(' ').next().unwrap();
+            let error = Phrase::NoProgram(&program).to_string();
             assert_eq!(located(command), Err(error));
         }
     }

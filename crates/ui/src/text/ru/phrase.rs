@@ -465,6 +465,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{text}… (ещё {lines} {})",
             plural(lines, ["строка", "строки", "строк"])
         ),
+        Phrase::WatchStopped(error) => write!(
+            f,
+            "слежка за диском остановлена: {error}; изменения на диске видны при возврате в окно"
+        ),
         Phrase::InstallMayGoOn(error) => {
             write!(f, "{error}; установка могла продолжиться без редактора")
         }

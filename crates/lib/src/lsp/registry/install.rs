@@ -409,7 +409,7 @@ mod tests {
         // Подставной curl копирует готовый архив по пути из ключа `-o`.
         let script = format!(
             "while [ \"$1\" != -o ]; do shift; done; cp {} \"$2\"",
-            archive.display()
+            quoted(&archive.to_string_lossy())
         );
         fake(&dir.join("bin"), "curl", &script);
         let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT).unwrap();
@@ -457,7 +457,7 @@ mod tests {
         call("tar", &pack, None, None, SERVER_INSTALL_STEP_TIMEOUT).unwrap();
         let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT).unwrap();
 
-        (format!("file://{}", archive.display()), sum)
+        (crate::lsp::uri(&archive).as_str().to_owned(), sum)
     }
 
     #[test]
@@ -615,8 +615,8 @@ mod tests {
     #[test]
     fn failed_download_tells_the_reason() {
         let (dir, find_program) = bench("refused");
-        let absent_url = format!("file://{}", dir.join("absent.tar.gz").display());
-        let server = entry("{dir}/own-lsp", download(&absent_url, "00"));
+        let absent_url = crate::lsp::uri(&dir.join("absent.tar.gz"));
+        let server = entry("{dir}/own-lsp", download(absent_url.as_str(), "00"));
         let error = prepare(&server, &dir, &dir, &dir.join("servers"), &find_program).unwrap_err();
         assert!(error.contains("curl: (37)"), "{error}");
         assert!(

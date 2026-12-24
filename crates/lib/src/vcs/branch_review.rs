@@ -642,6 +642,23 @@ mod tests {
         run
     }
 
+    #[test]
+    fn worktree_outside_utf8_is_made_and_removed_in_its_place() {
+        let root = crate::infra::util::TempDir::new("review-bytes");
+        let (origin, name) = (
+            root.join("origin"),
+            crate::platform::os_string(b"\xffview".into()),
+        );
+        let view = root.join(name);
+        repository_with_a_commit(&origin);
+        let add = ["worktree", "add", "-q", "--detach"].map(OsStr::new);
+        let arguments = [&add[..], &[view.as_os_str()]].concat();
+        git::run(&origin, &arguments, LOCAL_TIMEOUT).unwrap();
+        assert!(view.join("a").is_file());
+        assert_eq!(remove_clean_worktree(&origin, &view), Ok(true));
+        assert!(!view.exists());
+    }
+
     /// Первый адрес не отвечает в срок, а от прежней попытки остался недоделанный клон.
     #[test]
     fn interrupted_clone_is_not_taken_for_a_finished_one() {

@@ -462,6 +462,11 @@ mod tests {
             self.directory.join(name).display().to_string()
         }
 
+        /// Программа, следящая за своими запусками, словом для оболочки.
+        fn program(&self) -> String {
+            process::quoted(&self.path("program"))
+        }
+
         fn marker(&self) -> std::path::PathBuf {
             self.directory.join("marker")
         }
@@ -552,7 +557,7 @@ mod tests {
         let mut fired_keys = Vec::new();
         for (key, value, address) in PROGRAMS {
             let hostile = Hostile::new("hostile");
-            let program = hostile.path("program");
+            let program = hostile.program();
             hostile.set("project", key, &value.replace('@', &program));
             if !address.is_empty() {
                 let address = address.replace('@', &program);
@@ -569,7 +574,7 @@ mod tests {
     #[test]
     fn filters_marked_required_do_not_fail_the_call() {
         let hostile = Hostile::new("hostile-required");
-        let program = hostile.path("program");
+        let program = hostile.program();
         hostile.set("project", "filter.f.clean", &format!("{program} cat"));
         hostile.set("project", "filter.f.required", "true");
         let project = hostile.directory.join("project");
@@ -587,7 +592,7 @@ mod tests {
         let hostile = Hostile::new("hostile-alternates");
         let alternates = hostile.path("project/.git/objects/info/alternates");
         std::fs::write(alternates, hostile.path("server/.git/objects")).unwrap();
-        let program = hostile.path("program");
+        let program = hostile.program();
         hostile.set("project", "core.alternateRefsCommand", &program);
         hostile.set("project", "hook.own.command", &program);
         hostile.set("project", "hook.own.event", "post-index-change");
@@ -608,7 +613,7 @@ mod tests {
             hostile.run_unguarded("project", &["submodule", "--quiet", "add", &server, "sub"]);
             hostile.run_unguarded("project", &["commit", "-q", "-m", "sub"]);
             std::fs::write(hostile.path("project/sub/a"), "три\n").unwrap();
-            let program = hostile.path("program");
+            let program = hostile.program();
             hostile.set("project/sub", key, &value.replace('@', &program));
             hostile.has_program_run();
             hostile.call_everything();
@@ -619,7 +624,7 @@ mod tests {
     #[test]
     fn setting_that_cannot_be_overridden_refuses_the_call() {
         let hostile = Hostile::new("hostile-equals");
-        let program = hostile.path("program");
+        let program = hostile.program();
         let attributes = hostile.path("project/.gitattributes");
         std::fs::write(attributes, "* filter=x=y\n").unwrap();
         hostile.set("project", "filter.x=y.clean", &format!("{program} cat"));
@@ -636,12 +641,12 @@ mod tests {
         let hostile = Hostile::new("hostile-switch");
         let project = hostile.directory.join("project");
         let switch = |limit| run_for_user(&project, &["checkout", "-q", "--detach"], limit);
-        let program = hostile.path("program");
+        let program = hostile.program();
         hostile.set("project", "core.fsmonitor", &program);
         switch(process::LOCAL_TIMEOUT).unwrap();
         assert!(!hostile.has_program_run());
         let hook = project.join(".git/hooks/post-checkout");
-        std::fs::copy(&program, &hook).unwrap();
+        std::fs::copy(hostile.path("program"), &hook).unwrap();
         switch(process::LOCAL_TIMEOUT).unwrap();
         assert!(hostile.has_program_run());
         std::fs::remove_file(&hook).unwrap();

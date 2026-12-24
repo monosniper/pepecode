@@ -351,6 +351,7 @@ pub enum Phrase<'a> {
     },
     NoTrashUndo(&'a dyn Display),
     InstallMayGoOn(&'a dyn Display),
+    WatchStopped(&'a dyn Display),
     ChatPermission(&'a dyn Display),
     HiddenLines {
         text: &'a dyn Display,

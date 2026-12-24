@@ -465,6 +465,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{text}… ({lines} more {})",
             plural(lines, "line", "lines")
         ),
+        Phrase::WatchStopped(error) => write!(
+            f,
+            "watching for file changes stopped: {error}; changes on disk are noticed when you return to the window"
+        ),
         Phrase::InstallMayGoOn(error) => {
             write!(f, "{error}; the installation may still be running")
         }
