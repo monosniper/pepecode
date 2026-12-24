@@ -10,7 +10,7 @@ use std::{
 const ALLOWED: &[(&str, usize)] = &[
     // Окно узнаёт кнопки мыши по их именам, но действия им назначает раскладка.
     ("crates/pepe/src/system/window_loop.rs", 2),
-    ("crates/ui/src/text/en/mod.rs", 4),
+    ("crates/ui/src/text/en/mod.rs", 2),
     ("crates/ui/src/text/en/phrase.rs", 1),
     ("crates/ui/src/text/ru/mod.rs", 4),
     ("crates/ui/src/text/ru/phrase.rs", 1),
