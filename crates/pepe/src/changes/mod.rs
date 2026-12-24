@@ -8,8 +8,9 @@ mod lines;
 pub mod msg;
 mod rows;
 mod tab;
+pub mod view;
 
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_ui::{
     draw::{DrawList, UiStyle},
@@ -18,6 +19,7 @@ use pepe_ui::{
 };
 
 use crate::{
+    diffs::msg::ComparedFile,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
         ViewId, ViewReader, ViewTypeId,
@@ -36,6 +38,7 @@ use lines::TextChanges;
 use msg::{ChangeTotals, ChangesMsg, CommitRequest};
 use rows::{Group, Row, files, rows};
 use tab::{Part, Tab};
+use view::ChangedFiles;
 
 const SCROLL_DEADLINE: &str = "движение списка изменений";
 
@@ -76,6 +79,8 @@ pub struct Changes {
     texts: TrackedMap<TextChanges>,
     /// Окошко изменения.
     card: TrackedMap<ShownChange>,
+    /// Изменённые файлы для вкладки "Сравнение".
+    files: TrackedMap<ComparedFiles>,
 }
 
 views_from_state! { Changes {
@@ -88,11 +93,31 @@ views_from_state! { Changes {
         Decorations((ComponentId::Changes, path)),
         LineGaps((ComponentId::Changes, path)),
     }
+    files: ComparedFiles[id: ()] => { ChangedFiles(id) }
     card: ShownChange[id: ()] => {
         Area(CARD),
         Place(PlaceId { area: CARD, parent: CARD }),
     }
 } }
+
+/// Изменённые файлы по порядку групп; частично добавленный в индекс назван один раз.
+struct ComparedFiles(Arc<Vec<ComparedFile>>);
+
+impl ComputeView<ChangedFiles> for ComparedFiles {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Arc<Vec<ComparedFile>> {
+        Arc::clone(&self.0)
+    }
+}
+
+fn compared_files(rows: &[Row]) -> Vec<ComparedFile> {
+    let mut seen = BTreeSet::new();
+    let files = rows.iter().filter_map(Row::file);
+
+    files
+        .filter(|file| seen.insert(&file.path))
+        .map(rows::ChangedFile::compared)
+        .collect()
+}
 
 /// Сегмент шапки: сколько файлов изменено.
 #[derive(PartialEq)]
@@ -129,6 +154,7 @@ impl Changes {
         let Some(repository) = self.repository.clone() else {
             self.close(cx);
             self.segment.remove(&(), cx);
+            self.files.remove(&(), cx);
             *self = Changes {
                 tab: std::mem::take(&mut self.tab),
                 segment: std::mem::take(&mut self.segment),
@@ -163,6 +189,10 @@ impl Changes {
         let segment = Segment(file_count(&rows));
         if self.segment.get(&()) != Some(&segment) {
             self.segment.insert((), segment, cx);
+        }
+        let files = compared_files(&rows);
+        if self.files.get(&()).is_none_or(|known| *known.0 != files) {
+            self.files.insert((), ComparedFiles(Arc::new(files)), cx);
         }
         if self.tab.get(&()).is_some_and(|tab| tab.rows != rows)
             && let Some(tab) = self.tab.get_mut(&(), cx)
@@ -331,6 +361,7 @@ impl Component for Changes {
             prefix: std::mem::take(&mut self.prefix),
             index_request_count: self.index_request_count,
             texts: std::mem::take(&mut self.texts),
+            files: std::mem::take(&mut self.files),
             ..Changes::default()
         };
         self.repository_changed(cx);

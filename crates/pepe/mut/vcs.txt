@@ -75,8 +75,8 @@
 
 # vcs.18.14 цвет имени во вкладке не по состоянию git
 @ panes/tab_bar.rs
--            tint: names(views).map(|names| (path, names)),
-+            tint: None,
+-                .filter(|_| !is_own_page(path))
++                .filter(|_| false)
 
 # vcs.18.15 цвет имени в дереве не по состоянию git
 @ files/mod.rs

@@ -708,5 +708,11 @@ done
         UiText::NextChange => "Next Change",
         UiText::PreviousChange => "Previous Change",
         UiText::CloseChange => "Close",
+        UiText::ComparisonTab => "Comparison",
+        UiText::NothingToCompare => "No changes",
+        UiText::NotComparable => "A binary or oversized file can't be compared",
+        UiText::UnifiedView => "Unified View",
+        UiText::SplitView => "Split View",
+        UiText::BranchNotFetched => "The branch isn't fetched yet: use \"Fetch from Origin\" first",
     }
 }

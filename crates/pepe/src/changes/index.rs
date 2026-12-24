@@ -15,6 +15,7 @@ use super::{
     rows::{ChangedFile, Group, Row},
 };
 use crate::{
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         Cx, Reply,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -111,6 +112,23 @@ impl Changes {
 
     fn file_path(&self, file: &ChangedFile) -> Option<PathBuf> {
         Some(self.toplevel()?.join(&file.path))
+    }
+
+    /// Показывает изменения выбранного файла во вкладке "Сравнение". Файл с конфликтом открывается
+    /// сам: сравнивать его не с чем, пока конфликт не решён.
+    pub(super) fn compare_selected(&mut self, cx: &mut Cx<Self>) {
+        let Some(file) = self.tab.get(&()).and_then(|tab| tab.selected_file()) else {
+            return;
+        };
+        if file.group == Group::Conflicts {
+            return self.open_selected(false, cx);
+        }
+        cx.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::WorkingCopy,
+            file: Some(file.compared()),
+            start_at: StartAt::First,
+            keeps_focus: true,
+        }));
     }
 
     /// Открывает выбранный файл; удалённого на диске нет.

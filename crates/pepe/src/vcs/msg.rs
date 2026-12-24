@@ -50,6 +50,8 @@ pub enum VcsMsg {
     OpenBranches(OpenCause),
     /// Выбран пункт меню ветки; `None` - меню закрыли.
     BranchMenuChosen(ListedBranch, Option<BranchMenuItem>),
+    /// Известно, какие коммиты сравнивать: общий предок с веткой и её последний.
+    BranchCompared(Answer<Result<(Option<String>, String), String>>),
     /// Выбрано, от чего отвести новую ветку.
     BaseChosen(Vec<BranchBase>, Reply<PopupAnswer>),
     BranchAnswered(BranchQuestion, Reply<PopupAnswer>),
@@ -277,6 +279,7 @@ pub enum BranchMenuItem {
     Switch,
     NewFrom,
     Merge,
+    Compare,
     Rename,
     Delete,
 }

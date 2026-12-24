@@ -1,10 +1,11 @@
 //! Раскладка полосы вкладок: ряды, вкладка под точкой и место для перетаскиваемой.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pepe_lib::{
     editor::tabs::{tab_row, tab_top},
     infra::util::name,
+    viewers::markdown_page::GitPage,
 };
 use pepe_ui::draw::{
     Face, Fonts, PixelRect, Rect, UiStyle,
@@ -15,12 +16,18 @@ use pepe_ui::draw::{
 };
 
 use crate::exec::view::Point;
+use pepe_ui::text::t;
+
+/// Надпись вкладки: имя файла, а у вкладки git - её название.
+pub(super) fn tab_name(path: &Path) -> String {
+    GitPage::of(path).map_or_else(|| name(path), |page| t(page.title()).to_owned())
+}
 
 /// Ширины вкладок файлов `paths`.
 fn tab_widths(paths: &[PathBuf], style: &UiStyle, fonts: &Fonts) -> Vec<f32> {
     let width = |path| {
         tab_width(
-            fonts.width(Face::Body, &name(path), style.scale),
+            fonts.width(Face::Body, &tab_name(path), style.scale),
             style.scale.ui,
         )
     };

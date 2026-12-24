@@ -62,6 +62,7 @@ const LIST_OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::ListOpenAside,
     KeyAction::GitStage,
     KeyAction::GitRevertFile,
+    KeyAction::GitOpenFile,
     KeyAction::PathCopy,
     KeyAction::PathCopyFromRoot,
     KeyAction::PathCopyName,
@@ -266,7 +267,8 @@ impl Changes {
 
     fn list_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         match action {
-            KeyAction::ListAccept => self.open_selected(false, cx),
+            KeyAction::ListAccept => self.compare_selected(cx),
+            KeyAction::GitOpenFile => self.open_selected(false, cx),
             KeyAction::ListOpenAside => self.open_selected(true, cx),
             KeyAction::GitStage => self.toggle_selected(cx),
             KeyAction::GitRevertFile => self.ask_revert(cx),
@@ -328,7 +330,10 @@ impl Changes {
                 let aside = cx
                     .views()
                     .are_modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
-                self.open_selected(aside, cx);
+                match aside {
+                    true => self.open_selected(true, cx),
+                    false => self.compare_selected(cx),
+                }
             }
             ChangesSpot::RowButton(row) => self.press_row_button(row, cx),
             ChangesSpot::Message => {
@@ -390,6 +395,7 @@ impl Changes {
         let acts = [
             (KeyAction::GitStage, has_button),
             (KeyAction::GitRevertFile, has_button),
+            (KeyAction::GitOpenFile, true),
             (KeyAction::ListOpenAside, true),
             (KeyAction::PathCopy, true),
             (KeyAction::PathCopyFromRoot, true),

@@ -531,6 +531,9 @@ pub enum Phrase<'a> {
         old: usize,
         new: usize,
     },
+    UnchangedLines {
+        value: usize,
+    },
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

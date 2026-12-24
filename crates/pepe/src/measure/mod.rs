@@ -4,6 +4,7 @@
 //! `PEPE_MEASURE=frames,live` идут только эти группы, с `PEPE_REDRAW_CHECK=1` каждый кадр по частям
 //! сверяется с целым; время при этом не показательно.
 
+mod diff;
 mod drag;
 mod frames;
 mod highlighting;
@@ -47,6 +48,7 @@ pub fn run() -> ExitCode {
     measure::run(&[
         ("frames", frames::frames),
         ("floats", frames::dialog_frames),
+        ("diff", diff::rows),
         ("drag", drag::rows),
         ("redraw", redraw::rows),
         ("wrap", frames::wrap),

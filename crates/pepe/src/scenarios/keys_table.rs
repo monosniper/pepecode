@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     config::view::Language,
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         Reply,
         input::{Action, Button, HitSpot},
@@ -113,7 +114,7 @@ fn changed_repository(h: &mut Harness) {
 /// Название состояния и функция, которая приводит в него окно.
 type State = (&'static str, fn(&mut Harness));
 
-const STATES: [State; 19] = [
+const STATES: [State; 20] = [
     ("редактор", editor),
     ("курсоры", |h| {
         editor(h);
@@ -158,6 +159,16 @@ const STATES: [State; 19] = [
         changed_repository(h);
         h.key("Ctrl+K");
         h.key("Esc");
+    }),
+    ("сравнение", |h| {
+        changed_repository(h);
+        h.exec.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::WorkingCopy,
+            file: None,
+            start_at: StartAt::First,
+            keeps_focus: false,
+        }));
+        h.settle();
     }),
     ("меню текста", text_menu),
     ("настройки", |h| {
@@ -384,6 +395,8 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Writes, _) => Some("запись файлов"),
             (WorkQueue::Rescue, _) => None,
             (WorkQueue::Reads, Some("open")) => Some("открытие файла"),
+            (WorkQueue::Reads, Some("git page")) => Some("открытие сравнения"),
+            (WorkQueue::Git, Some("versions")) => Some("чтение версий"),
             (WorkQueue::Reads, Some("dir")) => Some("чтение каталога"),
             (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)
@@ -525,6 +538,7 @@ states! {
     question_today = "вопрос о файле";
     message_today = "сообщение коммита";
     changes_today = "изменения";
+    comparison_today = "сравнение";
     text_menu_today = "меню текста";
     settings_today = "настройки";
     projects_menu_today = "меню проектов";

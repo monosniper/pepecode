@@ -6,6 +6,7 @@ use pepe_lib::viewers::kind::ContentKind;
 
 use super::open::OpenText;
 use crate::{
+    diffs::view::diff_area,
     exec::{
         ComputeView, TrackingReader,
         input::{Context, KeyAction},
@@ -71,9 +72,10 @@ const ACTS: &[KeyAction] = &[
 
 impl ComputeView<Area> for OpenText {
     fn compute_view(&self, path: &PathBuf, _: &mut TrackingReader) -> AreaView {
-        let focused_child = match ContentKind::of(path).edits_text() {
-            false => Some(viewer_area(path.clone())),
-            true => self.preview_focused.then(|| preview_area(path.clone())),
+        let focused_child = match ContentKind::of(path) {
+            ContentKind::GitPage => Some(diff_area(path.clone())),
+            kind if !kind.edits_text() => Some(viewer_area(path.clone())),
+            _ => self.preview_focused.then(|| preview_area(path.clone())),
         };
         AreaView {
             focused_child,

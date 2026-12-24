@@ -11,6 +11,7 @@ use pepe_ui::{
 };
 
 use super::msg::ChangeTotals;
+use crate::diffs::msg::ComparedFile;
 
 /// Группа файлов; порядок тот же, что на экране.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,6 +66,16 @@ pub(super) struct ChangedFile {
     pub(super) is_partial: bool,
     /// В последнем коммите его нет.
     pub(super) is_new: bool,
+}
+
+impl ChangedFile {
+    pub(super) fn compared(&self) -> ComparedFile {
+        ComparedFile {
+            path: self.path.clone(),
+            original: self.original.clone(),
+            status: self.status,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

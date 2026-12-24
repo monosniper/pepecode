@@ -28,33 +28,14 @@ use crate::{
         input::{CursorIcon, HitInfo, HitSpot},
         view::{Point, Project, Rect},
     },
-    panes::view::{PaneRects, ShownFiles},
+    panes::view::{ShownFiles, page_rect},
     texts::view::Text,
     widget::with_measuring_pen,
 };
 
-/// Место текста `rect` вместе с полем над ним: от верха страницы панели.
-pub(super) fn full_rect(rect: Rect, views: &ViewReader) -> draw::PixelRect {
-    let area = rect.area();
-    let panes = views.read::<PaneRects>(&());
-    let page = panes.and_then(|panes| {
-        panes.pages().find(|page| {
-            let is_same_column = page.left <= area.left && area.left < page.left + page.width;
-            is_same_column && page.top <= area.top && area.top <= page.top + page.height
-        })
-    });
-    let top = page.map_or(area.top, |page| page.top);
-
-    draw::PixelRect {
-        top,
-        height: area.top + area.height - top,
-        ..area
-    }
-}
-
 /// Делит место текста `rect` на полосу просмотрщика и содержимое.
 pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::PixelRect) {
-    let full_rect = full_rect(rect, views);
+    let full_rect = page_rect(rect, views);
 
     with_measuring_pen(views.style(), views.fonts(), |painter| {
         painter.viewer_parts(full_rect)

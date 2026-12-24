@@ -9,6 +9,7 @@ pub mod claude_chats;
 pub mod completion;
 pub mod config;
 pub mod diag;
+mod diffs;
 pub mod disk;
 pub mod exec;
 pub mod file_ops;

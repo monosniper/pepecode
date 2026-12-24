@@ -172,7 +172,7 @@ pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness))
 }
 
 /// Цвет первого текста `text`, нарисованного в области `area`.
-fn text_color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
+pub fn text_color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let draw_list = h.exec.drawn(area).next()?;
     let texts = draw_list.texts();
 

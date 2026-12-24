@@ -716,5 +716,11 @@ done
         UiText::NextChange => "Следующее изменение",
         UiText::PreviousChange => "Предыдущее изменение",
         UiText::CloseChange => "Закрыть",
+        UiText::ComparisonTab => "Сравнение",
+        UiText::NothingToCompare => "Изменений нет",
+        UiText::NotComparable => "Двоичный или слишком большой файл не сравнивается",
+        UiText::UnifiedView => "Одной колонкой",
+        UiText::SplitView => "Рядом",
+        UiText::BranchNotFetched => "Ветка ещё не получена с сервера: сначала \"Получить из origin\"",
     }
 }

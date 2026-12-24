@@ -12,6 +12,7 @@ use pepe_ui::{
         DrawList, LineColors, UiStyle,
         parts::{ChangeCard, ChangeCardLayout, ChangeCardSpot, OldLine, Painter},
     },
+    git_status::GitStatus,
     text::{Phrase, UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -21,6 +22,7 @@ use super::{
     msg::{ChangesMsg, OldText},
 };
 use crate::{
+    diffs::msg::{CompareRequest, ComparedFile, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentId, ComputeView, Cx, Reply, TrackingReader, ViewReader,
         input::{
@@ -42,6 +44,7 @@ use crate::{
         msg::TextsMsg,
         view::{PositionOnScreen, Text, Viewport, text_position},
     },
+    vcs::view::ComparedCommit,
     widget::{
         list::{ListScroll, Rows},
         with_measuring_pen,
@@ -139,6 +142,7 @@ impl ShownChange {
             first_line: self.change.old.start + 1,
             tab_width: self.tab_width,
             revert_label: t(UiText::RevertChange),
+            compare_label: t(UiText::ComparisonTab),
         }
     }
 
@@ -354,6 +358,32 @@ impl Changes {
         self.close_card(cx);
     }
 
+    /// Открывает файл во вкладке "Сравнение" на изменении из окошка.
+    fn compare_change(&mut self, cx: &mut Cx<Self>) {
+        let Some(card) = self.card.get(&()) else {
+            return;
+        };
+        let toplevel = cx.read::<ComparedCommit>(&()).map(|it| &it.toplevel);
+        let name = toplevel.and_then(|toplevel| card.path.strip_prefix(toplevel).ok()?.to_str());
+        let Some(name) = name else {
+            return;
+        };
+        let files = self.files.get(&()).map(|files| Arc::clone(&files.0));
+        let known = files.and_then(|files| files.iter().find(|file| file.path == name).cloned());
+        let file = known.unwrap_or(ComparedFile {
+            path: name.to_owned(),
+            original: None,
+            status: GitStatus::Modified,
+        });
+        cx.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::WorkingCopy,
+            file: Some(file),
+            start_at: StartAt::Change(card.number),
+            keeps_focus: false,
+        }));
+        self.close_card(cx);
+    }
+
     fn placed_card(&self, views: &ViewReader) -> Option<PlacedCard> {
         self.card.get(&())?.placed(&mut views.as_tracking())
     }
@@ -369,6 +399,7 @@ impl Changes {
                 ChangeCardSpot::Previous => self.jump(-1, cx),
                 ChangeCardSpot::Next => self.jump(1, cx),
                 ChangeCardSpot::Revert => self.revert_change(cx),
+                ChangeCardSpot::Compare => self.compare_change(cx),
                 ChangeCardSpot::Close => self.close_card(cx),
             },
             Input::Wheel { delta, phase, .. } => self.scroll_card((delta, phase), cx),
@@ -412,7 +443,7 @@ impl Changes {
             ChangeCardSpot::Previous => (UiText::PreviousChange, KeyAction::CodePrevChange),
             ChangeCardSpot::Next => (UiText::NextChange, KeyAction::CodeNextChange),
             ChangeCardSpot::Close => (UiText::CloseChange, KeyAction::CommonCancel),
-            ChangeCardSpot::Revert => {
+            ChangeCardSpot::Revert | ChangeCardSpot::Compare => {
                 return HitInfo {
                     spot: HitSpot::ChangeCard(spot),
                     cursor_icon: CursorIcon::Pointer,

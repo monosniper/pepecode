@@ -9,6 +9,8 @@ pub(crate) mod breadcrumbs;
 pub(crate) mod button;
 pub(crate) mod change_card;
 pub(crate) mod changes;
+pub(crate) mod diff;
+pub(crate) mod diff_header;
 pub(crate) mod empty;
 pub(crate) mod field;
 pub(crate) mod files;
@@ -43,6 +45,8 @@ pub use changes::{
     ChangeRow, ChangedFileRow, ChangesLayout, ChangesSpot, CommitView, change_row_edges,
     status_letter,
 };
+pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows};
+pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot};
 pub use empty::NoFilesLayout;
 pub use field::{
     FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,

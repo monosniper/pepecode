@@ -12,10 +12,45 @@ use crate::{
 /// Каталог страниц в каталоге состояния.
 pub const PAGES_DIR: &str = ".pepe-pages";
 
-pub fn is_markdown_page(path: &Path) -> bool {
+/// Своя ли это страница редактора, а не файл пользователя.
+pub fn is_own_page(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
         .is_some_and(|directory| directory == PAGES_DIR)
+}
+
+pub fn is_markdown_page(path: &Path) -> bool {
+    is_own_page(path) && GitPage::of(path).is_none()
+}
+
+/// Вкладка git: её содержимое - не файл страницы, а то, что читает из репозитория `Diffs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GitPage {
+    Comparison,
+}
+
+impl GitPage {
+    const ALL: [GitPage; 1] = [GitPage::Comparison];
+
+    /// Имя файла страницы: по нему вкладку узнают.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            GitPage::Comparison => "comparison.git",
+        }
+    }
+
+    /// Заголовок вкладки.
+    pub fn title(self) -> UiText {
+        match self {
+            GitPage::Comparison => UiText::ComparisonTab,
+        }
+    }
+
+    pub fn of(path: &Path) -> Option<GitPage> {
+        let name = path.file_name().filter(|_| is_own_page(path))?;
+
+        (Self::ALL.into_iter()).find(|page| name == page.file_name())
+    }
 }
 
 /// Читает и разбирает страницу. Вызывать не из UI-потока.
@@ -41,5 +76,9 @@ mod tests {
         )));
         assert!(!is_markdown_page(Path::new("/state/.pepe-pages")));
         assert!(!is_markdown_page(Path::new("/")));
+        let comparison = Path::new("/state/.pepe-pages/comparison.git");
+        assert_eq!(GitPage::of(comparison), Some(GitPage::Comparison));
+        assert!(is_own_page(comparison) && !is_markdown_page(comparison));
+        assert_eq!(GitPage::of(Path::new("/project/comparison.git")), None);
     }
 }

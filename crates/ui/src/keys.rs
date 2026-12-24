@@ -285,6 +285,8 @@ pub enum Context {
     Tree,
     /// Список вкладки "Изменения".
     Changes,
+    /// Вкладка "Сравнение".
+    Comparison,
     /// Картинка, PDF, архив.
     Viewer,
     /// Текст вкладки.
@@ -374,6 +376,7 @@ define_actions!(
     GitAmend "git.amend" Git,
     GitUndoCommit "git.undo_commit" Git,
     GitRevertFile "git.revert_file" Git,
+    GitOpenFile "git.open_file" Git,
     GitMessagePrev "git.message_prev" Git,
     GitMessageNext "git.message_next" Git,
     EditCopy "edit.copy" Edit,

@@ -50,7 +50,7 @@
 
 # updates.11 страница со списком изменений попадает в сеанс
 @ session/storage.rs
--    !is_markdown_page(path)
+-    !is_own_page(path)
 +    true
 
 # updates.12 версия из другого окна прерывает установку следующей

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentCall, ComponentId, PANIC_WINDOW,
         input::Button,
@@ -258,6 +259,19 @@ fn open_changes(h: &mut Harness) {
     h.advance_and_wake(STATUS_DELAY);
     h.settle();
     h.key("Ctrl+K");
+    h.settle();
+}
+
+/// Открывает вкладку "Сравнение".
+fn open_comparison(h: &mut Harness) {
+    open_changes(h);
+    h.key("Ctrl+K");
+    h.exec.send(DiffsMsg::Compare(CompareRequest {
+        source: ComparedSource::WorkingCopy,
+        file: None,
+        start_at: StartAt::First,
+        keeps_focus: false,
+    }));
     h.settle();
 }
 
@@ -577,6 +591,25 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
                 h.exec.move_pointer(point);
                 h.settle();
             },
+        ),
+        (
+            ComponentId::Diffs,
+            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
+        ) => (open_repository, open_comparison),
+        (ComponentId::Diffs, ComponentCall::Changed) => (open_repository, open_changes),
+        (ComponentId::Diffs, ComponentCall::Input) => (
+            |h| {
+                open_repository(h);
+                open_comparison(h);
+            },
+            |h| h.key("F7"),
+        ),
+        (ComponentId::Diffs, ComponentCall::HitTest) => (
+            |h| {
+                open_repository(h);
+                open_comparison(h);
+            },
+            |h| h.exec.move_pointer(Point { x: 500.0, y: 200.0 }),
         ),
         (ComponentId::Diag, ComponentCall::Handle) => (open_text, ask_fixes),
         (ComponentId::Nav, ComponentCall::Handle) => (open_text, find_no_definition),

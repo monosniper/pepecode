@@ -45,6 +45,7 @@ pub struct ChangeCard<'a> {
     pub first_line: usize,
     pub tab_width: usize,
     pub revert_label: &'a str,
+    pub compare_label: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub enum ChangeCardSpot {
     Previous,
     Next,
     Revert,
+    Compare,
     Close,
 }
 
@@ -65,6 +67,7 @@ pub struct ChangeCardLayout {
     next: Rect,
     separator: f32,
     revert: Rect,
+    compare: Rect,
     close: Rect,
 }
 
@@ -118,7 +121,9 @@ impl ChangeCardLayout {
         let (gap, side) = (painter.scaled(GAP), painter.scaled(BUTTON));
         let close = button(rect.width - painter.scaled(PAD_RIGHT), side);
         let revert_width = painter.labeled_width(Face::Label, card.revert_label);
-        let revert = button(close.left - gap, revert_width);
+        let compare_width = painter.labeled_width(Face::Label, card.compare_label);
+        let compare = button(close.left - gap, compare_width);
+        let revert = button(compare.left - gap, revert_width);
         let separator = revert.left - gap - painter.scaled(LINE_PAD / 2.0);
         let next = button(separator - painter.scaled(LINE_PAD), side);
         let previous = button(next.left - gap, side);
@@ -131,6 +136,7 @@ impl ChangeCardLayout {
             next,
             separator,
             revert,
+            compare,
             close,
         }
     }
@@ -140,6 +146,7 @@ impl ChangeCardLayout {
             ChangeCardSpot::Previous,
             ChangeCardSpot::Next,
             ChangeCardSpot::Revert,
+            ChangeCardSpot::Compare,
             ChangeCardSpot::Close,
         ];
 
@@ -151,6 +158,7 @@ impl ChangeCardLayout {
             ChangeCardSpot::Previous => self.previous,
             ChangeCardSpot::Next => self.next,
             ChangeCardSpot::Revert => self.revert,
+            ChangeCardSpot::Compare => self.compare,
             ChangeCardSpot::Close => self.close,
         }
     }
@@ -219,8 +227,12 @@ impl ChangeCard<'_> {
         ] {
             painter.icon_button((icon, theme.muted), ghost(spot));
         }
-        let revert = (Icon::Undo, self.revert_label, Face::Label);
-        painter.labeled_button(revert, ghost(ChangeCardSpot::Revert), theme.text);
+        for (spot, icon, label) in [
+            (ChangeCardSpot::Revert, Icon::Undo, self.revert_label),
+            (ChangeCardSpot::Compare, Icon::Split, self.compare_label),
+        ] {
+            painter.labeled_button((icon, label, Face::Label), ghost(spot), theme.text);
+        }
         let (border, inset) = (scale.size(1.0), scale.size(LINE_PAD));
         let separator_left = corner.0 + layout.separator;
         let hair = painter.raised_hair();

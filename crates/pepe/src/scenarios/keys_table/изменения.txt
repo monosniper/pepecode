@@ -64,15 +64,23 @@ Alt+1 | дерево: клавиши false, строк 4, выбрана None, �
 Ctrl+Alt+1 | дерево: клавиши false, строк 4, выбрана None, отмечено 0; панель: 0 false
 Alt+Shift+1 | дерево: клавиши false, строк 4, выбрана None, отмечено 0; панель: 0 false
 Ctrl+Alt+Shift+1 | дерево: клавиши false, строк 4, выбрана None, отмечено 0; панель: 0 false
-Enter | открытие файла:; работа: Opening
+F4 | открытие файла:; работа: Opening
+Ctrl+F4 | открытие файла:; работа: Opening
+Alt+F4 | открытие файла:; работа: Opening
+Ctrl+Alt+F4 | открытие файла:; работа: Opening
+Shift+F4 | открытие файла:; работа: Opening
+Ctrl+Shift+F4 | открытие файла:; работа: Opening
+Alt+Shift+F4 | открытие файла:; работа: Opening
+Ctrl+Alt+Shift+F4 | открытие файла:; работа: Opening
+Enter | открытие сравнения:
 Ctrl+Enter | статус: в индексе ничего нет: добавьте файлы
-Alt+Enter | открытие файла:; работа: Opening
+Alt+Enter | открытие сравнения:
 Ctrl+Alt+Enter | статус: в индексе ничего нет: добавьте файлы
 Shift+Enter | открытие файла:; работа: Opening
 Ctrl+Shift+Enter | статус: в индексе ничего нет: добавьте файлы
 Alt+Shift+Enter | открытие файла:; работа: Opening
 Ctrl+Alt+Shift+Enter | статус: в индексе ничего нет: добавьте файлы
-Super+Enter | открытие файла:; работа: Opening
+Super+Enter | открытие сравнения:
 Ctrl+Tab | дерево: клавиши false, строк 4, выбрана None, отмечено 0
 Ctrl+Alt+Tab | дерево: клавиши false, строк 4, выбрана None, отмечено 0
 Ctrl+Shift+Tab | дерево: клавиши false, строк 4, выбрана None, отмечено 0

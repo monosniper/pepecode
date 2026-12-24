@@ -19,6 +19,8 @@ pub enum ContentKind {
     Pdf,
     /// Оформленный Markdown на всю вкладку (`markdown_page`).
     MarkdownPage,
+    /// Вкладка git: сравнение версий (`GitPage`).
+    GitPage,
     Archive(crate::viewers::archive::Format),
 }
 
@@ -28,6 +30,7 @@ impl ContentKind {
             return Self::Archive(format);
         }
         match () {
+            _ if crate::viewers::markdown_page::GitPage::of(path).is_some() => Self::GitPage,
             _ if crate::viewers::markdown_page::is_markdown_page(path) => Self::MarkdownPage,
             _ if crate::viewers::pdf::is_pdf(path) => Self::Pdf,
             _ if crate::viewers::video::is_video(path) => Self::Video,

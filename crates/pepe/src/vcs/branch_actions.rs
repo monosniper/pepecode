@@ -24,6 +24,7 @@ use super::{
     writes::Purpose,
 };
 use crate::{
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         Cx, Reply,
         view::{Point, WorkIndicator},
@@ -42,6 +43,7 @@ use crate::{
 
 const BRANCH_MENU: RequestSlot = RequestSlot::new("branch-menu");
 const BRANCH_QUESTION: RequestSlot = RequestSlot::new("branch-question");
+const COMPARED: RequestSlot = RequestSlot::new("compared branch");
 const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
 
 /// Варианты окошка о правках.
@@ -481,6 +483,46 @@ impl Vcs {
         self.enqueue(write, Purpose::MergeServer { then_push: false }, cx);
     }
 
+    /// Сравнивает ветку с текущей: показывает, что появилось в ней после общего предка.
+    fn compare_branch(&self, branch: &ListedBranch, cx: &mut Cx<Self>) {
+        let reference = match branch.is_remote {
+            true => format!("refs/remotes/origin/{}", branch.name),
+            false => format!("refs/heads/{}", branch.name),
+        };
+        let root = self.root.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let verify = ["rev-parse", "-q", "--verify", &reference];
+            let new = (system.git(&root, &verify, LOCAL_TIMEOUT))
+                .map_err(|_| t(UiText::BranchNotFetched).to_owned())?;
+            let new = new.trim().to_owned();
+            // У веток без общего предка он пуст: тогда новым считается всё.
+            let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
+
+            Ok((ancestor.ok().map(|it| it.trim().to_owned()), new))
+        });
+        cx.query(query.in_slot(COMPARED), VcsMsg::BranchCompared);
+    }
+
+    pub(super) fn branch_compared(
+        &mut self,
+        answer: Answer<Result<(Option<String>, String), String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (old, new) = match answer {
+            Answer::Cached(Ok(commits)) | Answer::Fresh(Ok(commits)) => commits,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
+            Answer::Failed => return,
+        };
+        cx.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::Commits { old, new },
+            file: None,
+            start_at: StartAt::First,
+            keeps_focus: false,
+        }));
+    }
+
     pub(super) fn ask_branch_menu(&self, branch: ListedBranch, at: Point, cx: &mut Cx<Self>) {
         let is_free = !branch.is_current && !branch.is_in_worktree;
         let is_own = !branch.is_remote;
@@ -502,6 +544,12 @@ impl Vcs {
                 BranchMenuItem::Merge,
                 Icon::Merge,
                 Phrase::MergeInto(&branch.name).to_string(),
+                !branch.is_current,
+            ),
+            (
+                BranchMenuItem::Compare,
+                Icon::Split,
+                t(UiText::CompareItem).to_owned(),
                 !branch.is_current,
             ),
             (
@@ -567,6 +615,7 @@ impl Vcs {
                 self.open_new_branch(base, cx);
             }
             BranchMenuItem::Merge => self.merge_branch(&branch, cx),
+            BranchMenuItem::Compare => self.compare_branch(&branch, cx),
             BranchMenuItem::Rename => self.open_rename(branch.name, cx),
             BranchMenuItem::Delete => self.check_deletion(branch.name, cx),
         }

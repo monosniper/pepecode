@@ -67,6 +67,7 @@ macro_rules! components {
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
             Changes: changes = crate::changes::Changes;
+            Diffs: diffs = crate::diffs::Diffs;
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
             Updates: updates = crate::updates::Updates;
@@ -188,6 +189,7 @@ macro_rules! view_types {
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
             ReviewStep: review_step = crate::vcs::view::ReviewStep;
             Repository: repository = crate::vcs::view::Repository;
+            ChangedFiles: changed_files = crate::changes::view::ChangedFiles;
             ComparedCommit: compared_commit = crate::vcs::view::ComparedCommit;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;

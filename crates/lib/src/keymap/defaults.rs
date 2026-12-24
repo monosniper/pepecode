@@ -76,17 +76,24 @@ const fn letter(letter: u8) -> KeyName {
 const GLOBAL: &[Context] = &[Global];
 const EDITOR: &[Context] = &[Editor];
 const EDITOR_AND_TREE: &[Context] = &[Editor, Tree];
+/// Контексты, где отменяют правки.
+const UNDOABLE: &[Context] = &[Editor, Tree, Comparison];
 /// Контексты, в которых работает Esc.
 const EVERYWHERE: &[Context] = &[
     Drag, Completion, Modal, Menu, Question, Peek, Prompt, Message, PromptList, Global, Settings,
-    Welcome, Opening, Tree, Changes, Viewer, Editor, Signature,
+    Welcome, Opening, Tree, Changes, Comparison, Viewer, Editor, Signature,
 ];
 /// Списки, по строкам которых ходят стрелки.
 const LISTS: &[Context] = &[
-    Completion, Modal, Menu, Prompt, Message, PromptList, Settings, Welcome, Tree, Changes, Viewer,
+    Completion, Modal, Menu, Prompt, Message, PromptList, Settings, Welcome, Tree, Changes,
+    Comparison, Viewer,
 ];
 /// Списки, в которых Home и End ведут к первой и последней строке.
-const PICKS: &[Context] = &[Modal, Menu, Settings, Welcome, Tree, Changes, Viewer];
+const PICKS: &[Context] = &[
+    Modal, Menu, Settings, Welcome, Tree, Changes, Comparison, Viewer,
+];
+/// Контексты, где листают изменения.
+const CHANGED_TEXTS: &[Context] = &[Editor, Comparison];
 const BUTTONS: &[Context] = &[Modal, Question];
 /// Контексты, части которых обходят Tab и Shift+Tab.
 const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt, Message, Changes];
@@ -142,6 +149,7 @@ pub const DEFAULTS: &[Binding] = &[
     binding(GitCommit, &[Message, Changes], &[ctrl(Enter)]),
     binding(GitStage, &[Changes], &[plain(Space)]),
     binding(GitRevertFile, &[Changes], &[]),
+    binding(GitOpenFile, &[Changes, Comparison], &[plain(F(4))]),
     binding(GitCommitAndPush, GLOBAL, &[]),
     binding(GitAmend, GLOBAL, &[]),
     binding(GitUndoCommit, GLOBAL, &[]),
@@ -150,10 +158,10 @@ pub const DEFAULTS: &[Binding] = &[
     binding(EditCopy, &[Editor, Tree, Viewer], &[ctrl(letter(b'C'))]),
     binding(EditCut, EDITOR_AND_TREE, &[ctrl(letter(b'X'))]),
     binding(EditPaste, EDITOR_AND_TREE, &[ctrl(letter(b'V'))]),
-    binding(EditUndo, EDITOR_AND_TREE, &[ctrl(letter(b'Z'))]),
+    binding(EditUndo, UNDOABLE, &[ctrl(letter(b'Z'))]),
     binding(
         EditRedo,
-        EDITOR_AND_TREE,
+        UNDOABLE,
         &[ctrl_shift(letter(b'Z')), ctrl(letter(b'Y'))],
     ),
     binding(EditSelectAll, EDITOR_AND_TREE, &[ctrl(letter(b'A'))]),
@@ -207,8 +215,8 @@ pub const DEFAULTS: &[Binding] = &[
     binding(CodeRename, EDITOR, &[shift(F(6))]),
     binding(CodeSignature, EDITOR, &[ctrl(letter(b'P'))]),
     binding(CodeFixes, EDITOR, &[alt(Enter)]),
-    binding(CodeNextChange, EDITOR, &[plain(F(7))]),
-    binding(CodePrevChange, EDITOR, &[shift(F(7))]),
+    binding(CodeNextChange, CHANGED_TEXTS, &[plain(F(7))]),
+    binding(CodePrevChange, CHANGED_TEXTS, &[shift(F(7))]),
     binding(DocsRaw, EDITOR, &[]),
     binding(DocsRendered, EDITOR, &[]),
     binding(ViewWrap, EDITOR, &[alt(letter(b'Z'))]),
@@ -356,6 +364,7 @@ pub fn parent(context: Context, shortcut: Shortcut) -> Option<Context> {
         Context::Prompt
         | Context::Message
         | Context::Changes
+        | Context::Comparison
         | Context::Settings
         | Context::Welcome
         | Context::Opening

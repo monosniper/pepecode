@@ -1,0 +1,192 @@
+//! Вкладка "Сравнение": изменения файла сплошным текстом, переход по ним и откат. Что изменено в
+//! рабочей копии, она узнаёт у `Changes`, а содержимое версий читает из git сама.
+
+mod comparison;
+pub mod msg;
+mod page;
+pub mod view;
+
+use std::{path::PathBuf, time::Instant};
+
+use pepe_core::{Snapshot, TextPosition};
+use pepe_ui::{
+    draw::{DrawList, UiStyle},
+    keys::Context,
+};
+
+use crate::{
+    disk::msg::DiskEvent,
+    exec::{
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, TrackedMap,
+        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        input::{HitInfo, Input},
+        view::{Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Point, Rect},
+        views_from_state,
+    },
+    texts::view::Text,
+};
+use comparison::Comparison;
+use msg::DiffsMsg;
+
+const SCROLL_DEADLINE: &str = "движение сравнения";
+
+/// Правка файла, который открывается ради неё: место, новый текст и каким текст должен быть.
+type PendingRevert = (PathBuf, (TextPosition, TextPosition, String), Snapshot);
+
+#[derive(Default)]
+pub struct Diffs {
+    /// Открытое сравнение по пути его вкладки; больше одного не бывает.
+    comparison: TrackedMap<Comparison>,
+    /// Вид новых сравнений: рядом или одной колонкой.
+    is_split: bool,
+    /// Сколько раз спрашивали версии: по этому числу вопросы получают номера.
+    request_count: u64,
+    /// Версии, которые сейчас сопоставляются.
+    pending_texts: Option<(Snapshot, Snapshot)>,
+    pending_revert: Option<PendingRevert>,
+    /// Вкладка, текст которой уже открыт: когда он закроется, закроется и сравнение.
+    opened_page: Option<PathBuf>,
+}
+
+views_from_state! { Diffs {
+    comparison: Comparison[path: PathBuf] => {
+        Area(AreaKey { component: ComponentId::Diffs, area: AreaId::Viewer(path) }),
+    }
+} }
+
+impl ComputeView<Area> for Comparison {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
+        AreaView {
+            key_handling: Some(KeyHandling {
+                context: Context::Comparison,
+                accepts_text: false,
+                sees_unhandled: false,
+            }),
+            actions: page::ACTIONS,
+            ..AreaView::without_keys(AreaKind::Pane)
+        }
+    }
+}
+
+impl Component for Diffs {
+    const ID: ComponentId = ComponentId::Diffs;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::ComparedCommit,
+        ViewTypeId::ChangedFiles,
+        ViewTypeId::Style,
+    ];
+    type Msg = DiffsMsg;
+    type Event = crate::exec::Never;
+
+    fn handle(&mut self, msg: DiffsMsg, cx: &mut Cx<Self>) {
+        match msg {
+            DiffsMsg::Compare(request) => self.compare(request, cx),
+            DiffsMsg::PageReady(request, answer) => self.page_ready(request, answer, cx),
+            DiffsMsg::VersionsRead(serial, answer) => self.versions_read(serial, answer, cx),
+            DiffsMsg::Compared(serial, answer) => self.compared(serial, answer, cx),
+            DiffsMsg::Colored(serial, side, reply) => self.colored(serial, side, reply, cx),
+            DiffsMsg::FilesListed(source, answer) => self.files_listed(source, answer, cx),
+        }
+    }
+
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        let Event::Disk(DiskEvent::Changed { paths, all, .. }) = event else {
+            return;
+        };
+        // Об открытом тексте скажет он сам.
+        let path = self.compared_path(&cx.views());
+        let is_changed = path.is_some_and(|path| {
+            (*all || paths.contains(&path)) && cx.read::<Text>(&path).is_none()
+        });
+        if is_changed {
+            self.refresh(cx);
+        }
+    }
+
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
+            ViewId::Text(path) => {
+                // Вкладку закрыли: сравнение закрывается вместе с ней.
+                if self.comparison.get(path).is_some() && cx.read::<Text>(path).is_none() {
+                    let is_opened = self.opened_page.take_if(|it| it == path).is_some();
+                    if is_opened {
+                        self.comparison.remove(path, cx);
+                    }
+                } else if self.comparison.get(path).is_some() {
+                    self.opened_page = Some(path.clone());
+                }
+                self.finish_revert(path, cx);
+                if self.compared_path(&cx.views()).as_ref() == Some(path) {
+                    self.refresh(cx);
+                }
+            }
+            ViewId::ComparedCommit(()) => self.refresh(cx),
+            ViewId::ChangedFiles(()) => self.files_changed(cx),
+            ViewId::Style(()) => {
+                let style = cx.style();
+                self.edit_comparison(cx, |comparison| comparison.update_rows(style));
+            }
+            _ => {}
+        }
+    }
+
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if let AreaId::Viewer(path) = area {
+            self.page_input(path, input, cx);
+        }
+    }
+
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        match area {
+            AreaId::Viewer(path) => Some(self.page_hit(path, at, now, views)),
+            _ => None,
+        }
+    }
+
+    fn paint(
+        &self,
+        area: &AreaId,
+        _: Rect,
+        now: Instant,
+        style: &UiStyle,
+        views: &ViewReader,
+        out: &mut DrawList,
+    ) {
+        if let AreaId::Viewer(path) = area {
+            self.paint_page(path, now, (style, views), out);
+        }
+    }
+
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
+        let (_, comparison) = self.open_comparison()?;
+        let (at, is_moving) = comparison.vertical.next_redraw(now)?;
+
+        Some(Deadline {
+            at,
+            redraw: match is_moving {
+                true => RedrawNeed::UntilDeadline,
+                false => RedrawNeed::AtDeadline,
+            },
+            name: SCROLL_DEADLINE,
+        })
+    }
+
+    /// Открытое сравнение остаётся и читается заново; начатый откат забывается.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+        *self = Diffs {
+            comparison: std::mem::take(&mut self.comparison),
+            is_split: self.is_split,
+            request_count: self.request_count,
+            opened_page: self.opened_page.take(),
+            ..Diffs::default()
+        };
+        self.refresh(cx);
+    }
+}

@@ -583,6 +583,12 @@ pub enum UiText {
     NextChange,
     PreviousChange,
     CloseChange,
+    ComparisonTab,
+    NothingToCompare,
+    NotComparable,
+    UnifiedView,
+    SplitView,
+    BranchNotFetched,
 }
 
 /// Текст `key` на языке интерфейса.

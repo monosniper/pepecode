@@ -3,7 +3,7 @@
 use pepe_core::{IndentStyle, Indentation};
 use pepe_lib::{
     infra::{panics::internal_error, util::relative},
-    viewers::markdown_page::is_markdown_page,
+    viewers::markdown_page::is_own_page,
 };
 use pepe_ui::{
     draw::{
@@ -135,7 +135,7 @@ impl TextSummary {
         let path_parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         let summary = TextSummary {
             // Где лежит страница, пользователю неважно: её пишет сам редактор.
-            path: match is_markdown_page(file) {
+            path: match is_own_page(file) {
                 true => String::new(),
                 false => path_parts.join(" / "),
             },

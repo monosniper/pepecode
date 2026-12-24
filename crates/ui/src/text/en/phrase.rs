@@ -656,6 +656,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             old,
             new,
         } => change_extent(f, (first, last), (old, new)),
+        Phrase::UnchangedLines { value } => write!(
+            f,
+            "{value} unchanged {}",
+            if value == 1 { "line" } else { "lines" }
+        ),
     }
 }
 
