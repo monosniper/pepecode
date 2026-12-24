@@ -3,7 +3,6 @@
 use lsp_types::request::{DocumentSymbolRequest, Request as _};
 use pepe_ui::{
     draw::parts::FinderSpot,
-    keys::KeyAction,
     text::{UiText, t},
 };
 use serde_json::{Value, json};
@@ -18,7 +17,6 @@ use crate::{
     file_outline::view::FileSymbols,
     files::view::TREE,
     highlighting::view::ParsedTree,
-    popup::view::OpenMenu,
     search::view::{INPUT_LINE, ResultsView, SearchKind},
     texts::view::Caret,
 };
@@ -319,29 +317,5 @@ fn alt_2_opens_nothing() {
             h.key("Alt+1");
         }
         assert_eq!(h.text("a.rs"), text);
-    });
-}
-
-#[test]
-fn project_menu_offers_the_window() {
-    in_both_orders(FILES, |h| {
-        prepare_server(h);
-        h.open("a.rs", false);
-        h.menu_button();
-        h.settle();
-        let menu = h.see::<OpenMenu>(&()).unwrap();
-        let actions: Vec<_> = menu.items.iter().filter_map(|it| it.key).collect();
-        let expected = [
-            KeyAction::ProjectOpen,
-            KeyAction::FindSymbol,
-            KeyAction::FindSymbolInFile,
-        ];
-        assert_eq!(actions, expected);
-        h.key("Down");
-        h.key("Down");
-        h.key("Enter");
-        h.settle();
-        assert!(is_window_open(h));
-        assert_eq!(h.focus(), INPUT_LINE);
     });
 }
