@@ -307,6 +307,9 @@ wrap = off
 # indent.typescript = 2
 # tab_width.go = 8
 
+# Подсказки сервера прямо в коде - типы и имена параметров: on или off.
+inlay_hints = on
+
 # Отмечать в тексте невидимые символы - пробелы нулевой ширины и знаки, управляющие
 # направлением текста: on или off.
 invisible_characters = on
@@ -321,8 +324,7 @@ check_updates = on
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
 # hover, active, shown, current, cursor, accent, selection, picked, primary, primary_hover,
-# on_primary, thumb, thumb_hover, found, found_current, changed, changed_word, removed,
-# removed_word, error, error_tint, warning, warning_tint, success, info, info_tint, added,
+# on_primary, thumb, found, changed, removed, error, warning, success, info, added,
 # modified, deleted, untracked, conflict, foreign, blame_new, blame_old,
 # значки типов файлов - file.php, file.script, file.json, file.markdown, file.style,
 # file.markup, file.rust, file.config, file.sql, file.image, file.archive, file.shell,
@@ -368,6 +370,8 @@ language.sql = on
 # Расширения файлов проверки (через пробел) - в .files, без него проверяются все файлы.
 # check.my-rule = ~/.config/pepe/checks/my-rule.sh {files}
 # check.my-rule.files = расширение другое
+# Выключенная проверка не запускается, но остаётся в настройках.
+# check.my-rule.enabled = off
 
 # Клавиши: key.<действие> = сочетания через запятую, none - без сочетания. Пишутся только
 # отличия от умолчаний; вкладка Клавиши экрана настроек пишет их сама. Сочетание - модификаторы
@@ -388,7 +392,9 @@ language.sql = on
 # или всему проекту (настройки, раздел \"Проверки\").
 # Пример: строки длиннее 120 символов.
 for file in \"$@\"; do
-    awk -v file=\"$file\" 'length > 120 { print file \":\" NR \": строка длиннее 120 символов\" }' \"$file\"
+    # Символы считаются и там, где awk считает байты: байты продолжения UTF-8 убраны.
+    FILE=\"$file\" LC_ALL=C awk '{ gsub(/[\\200-\\277]/, \"\") }
+        length > 120 { print ENVIRON[\"FILE\"] \":\" NR \": строка длиннее 120 символов\" }' < \"$file\"
 done
 ",
         UiText::FileChangedOnDisk => "Файл изменён на диске",
@@ -454,7 +460,6 @@ done
         UiText::IsSet => "задан",
         UiText::ApiNoAnswer => "не отвечает или токен не принят",
         UiText::Recent => "Недавние",
-        UiText::SaveBeforeBranch => "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой ветки",
         UiText::NoChangesFromBase => "от ревизии просмотра изменений нет",
         UiText::NoChangedLines => "в этом файле нет изменённых строк",
         UiText::ChatEnded => "чат Claude завершился: следующее сообщение в его вкладке запустит его заново",
@@ -506,6 +511,8 @@ done
         UiText::BinaryFile => "двоичный файл",
         UiText::OpenInPlayer => "Открыть в плеере",
         UiText::PdfNotParsed => "PDF не разобран",
+        UiText::PdfEncrypted => "PDF зашифрован и не открывается",
+        UiText::UnexpectedColor => "неожиданный вид цвета",
         UiText::PdfNoPages => "в PDF нет страниц",
         UiText::DecoderFailed => "декодер картинки остановился с ошибкой",
         UiText::NotPicture => "не PNG, не JPEG и не GIF",

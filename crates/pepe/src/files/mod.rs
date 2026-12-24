@@ -389,7 +389,10 @@ impl Component for Files {
         views: &ViewReader,
     ) -> Option<HitInfo> {
         match area {
-            AreaId::FilesPanel => self.panel.get(&())?.hit_test(at, views),
+            AreaId::FilesPanel => Some(HitInfo {
+                tooltip: self.name_error_tooltip(at, now, views),
+                ..self.panel.get(&())?.hit_test(at, views)?
+            }),
             AreaId::CollapsedPanel => CollapsedPanel::hit_test(at, views),
             AreaId::Tree => {
                 // Перетаскивая строки, указатель могут увести за край дерева: оно прокручивается.

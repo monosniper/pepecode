@@ -162,15 +162,17 @@ impl TextSetter<'_> {
     pub(crate) fn wrap_code(&mut self, row: &InfoRow, max_width: f32, scale: f32) -> Vec<CodeLine> {
         let text = row.text;
         let cell = self.measure(Face::Mono, "x", scale).max(1.0);
-        let columns = ((max_width / cell).floor() as usize).max(CONTINUATION_INDENT + 8);
+        let columns = ((max_width / cell).floor() as usize).max(1);
         let indent = text.len() - text.trim_start().len();
-        let continuation_prefix = " ".repeat(indent + CONTINUATION_INDENT);
+        // В узкой карточке отступ оставляет строке не меньше половины ширины.
+        let continuation_indent = (indent + CONTINUATION_INDENT).min(columns / 2);
+        let continuation_prefix = " ".repeat(continuation_indent);
         let mut lines = Vec::new();
         let mut start = 0;
         let mut prefix = String::new();
         while start < text.len() {
             let rest_of_text = &text[start..];
-            let max_chars = columns.saturating_sub(prefix.chars().count()).max(8);
+            let max_chars = columns.saturating_sub(prefix.chars().count()).max(1);
             let end = match rest_of_text.chars().count() <= max_chars {
                 true => rest_of_text.len(),
                 false => {
@@ -383,6 +385,21 @@ impl TextSetter<'_> {
         }
 
         laid_blocks
+    }
+
+    /// Ширина описания `source` (Markdown), разложенного на строки не шире `max_width`.
+    pub(crate) fn doc_width(&mut self, source: &str, max_width: f32, scale: f32) -> f32 {
+        let lines = self.lay_doc(source, max_width, scale);
+        let rights = lines.iter().filter_map(|line| line.last()).map(|run| {
+            let padding = match run.style {
+                RunStyle::Code => 2.0 * CARD.pad * scale,
+                _ => 0.0,
+            };
+
+            run.x + self.measure(run.face, run.text.trim_end(), scale) + padding
+        });
+
+        rights.fold(0.0, f32::max)
     }
 
     /// Раскладывает описание `source` (Markdown) на строки не шире `max_width`. Между блоками

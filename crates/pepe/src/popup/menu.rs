@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use pepe_lib::{popup::menu_label, search::fuzzy::find};
 use pepe_ui::{
-    draw::{Icon, parts::POPUP_ROWS},
+    draw::{Icon, parts::PopupKind},
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -13,11 +13,11 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::{
     Popup,
     msg::{Anchor, Item, ItemIcon, LocationsHeader, MenuRequest},
-    view::{LocationsView, OpenMenuView, VisibleItem},
+    view::{LocationsView, OpenMenuView, VisibleItem, page_at},
 };
 use crate::{
     exec::{
-        Responder,
+        Responder, ViewReader,
         view::{AreaKey, OpenCause},
     },
     widget::list::{List, Rows},
@@ -139,25 +139,44 @@ impl Menu {
         menu
     }
 
-    /// Листает ли меню колесо: строк больше, чем помещается.
-    pub(super) fn is_scrollable(&self) -> bool {
-        self.items.len() > POPUP_ROWS
+    /// Сколько строк меню видно сразу.
+    pub(super) fn page(&self, views: &ViewReader) -> usize {
+        let kind = match self.locations_header {
+            Some(_) => PopupKind::Locations {
+                title: "",
+                name: "",
+                typed: "",
+                counter: "",
+                filters: &[],
+                wide: false,
+            },
+            None => PopupKind::Menu {
+                tall: self.two_line_rows,
+            },
+        };
+
+        page_at(&self.anchor, kind, views)
+    }
+
+    /// Листает ли меню колесо: строк больше, чем помещается (`page`).
+    pub(super) fn is_scrollable(&self, page: usize) -> bool {
+        self.items.len() > page
     }
 
     /// Выбирает строку нынешнего значения, если такая есть.
-    pub(super) fn select_checked(&mut self, now: Instant) {
+    pub(super) fn select_checked(&mut self, page: usize, now: Instant) {
         let is_checked = |visible_item: &VisibleItem| {
             self.items[visible_item.item].icon == Some(ItemIcon::Check)
         };
         if let Some(row) = self.visible_items.iter().position(is_checked) {
-            self.list.select(row, self.rows(), now);
+            self.list.select(row, self.rows(page), now);
         }
     }
 
-    fn rows(&self) -> Rows<'static> {
+    fn rows(&self, page: usize) -> Rows<'static> {
         Rows::Even {
             count: self.visible_items.len(),
-            page: POPUP_ROWS,
+            page,
         }
     }
 
@@ -190,7 +209,7 @@ impl Menu {
 
     /// Заменяет строки меню. Выбранной остаётся строка с тем же местом в файле, а если её больше
     /// нет - строка с тем же номером.
-    pub(super) fn replace_items(&mut self, items: Vec<Item>, now: Instant) {
+    pub(super) fn replace_items(&mut self, items: Vec<Item>, page: usize, now: Instant) {
         let selected = self.list.selected();
         let location = (self.visible_items.get(selected))
             .and_then(|row| self.items[row.item].location.clone());
@@ -202,7 +221,7 @@ impl Menu {
             .is_some()
             .then(|| self.visible_items.iter().position(is_same_location));
         let row = same_row.flatten().unwrap_or(selected);
-        self.list.select(row, self.rows(), now);
+        self.list.select(row, self.rows(page), now);
     }
 
     /// Скрывает использования вида `bit` или показывает их снова.
@@ -243,7 +262,7 @@ impl Menu {
         &mut self,
         action: KeyAction,
         is_shift_held: bool,
-        now: Instant,
+        (page, now): (usize, Instant),
     ) -> MenuOutcome {
         let has_removable = self.items.iter().any(|item| item.removable);
         let selected = self
@@ -280,9 +299,9 @@ impl Menu {
                     }
                 })
             }
-            _ => match self.list.step(action, self.rows(), true, |_| false) {
+            _ => match self.list.step(action, self.rows(page), true, |_| false) {
                 Some(row) => {
-                    self.list.select(row, self.rows(), now);
+                    self.list.select(row, self.rows(page), now);
 
                     MenuOutcome::Nothing
                 }
@@ -311,9 +330,10 @@ impl Menu {
         &mut self,
         wheel: (MouseScrollDelta, TouchPhase),
         line_height: usize,
-        now: Instant,
+        (page, now): (usize, Instant),
     ) {
-        self.list.wheel(wheel, line_height as f64, self.rows(), now);
+        self.list
+            .wheel(wheel, line_height as f64, self.rows(page), now);
     }
 
     /// Верх видимой части, нарисованный в `now`.

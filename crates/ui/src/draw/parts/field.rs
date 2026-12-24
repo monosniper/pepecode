@@ -16,9 +16,11 @@ pub struct FieldState {
     pub is_error: bool,
 }
 
-/// На сколько сдвинуть текст поля влево, чтобы курсор всегда был виден.
+/// На сколько сдвинуть текст поля влево, чтобы курсор всегда был виден, а скрытый методом ввода -
+/// конец набираемого.
 fn scroll_left(char_edges: &[f32], (width, scale): (f32, Scale), input: InputView) -> f32 {
-    let caret_left = char_edge(char_edges, input.caret.unwrap_or(0));
+    let caret = input.caret.or(input.preedit.map(|(_, end)| end));
+    let caret_left = char_edge(char_edges, caret.unwrap_or(0));
 
     (caret_left + CARET * scale.ui - width).max(0.0)
 }
@@ -290,6 +292,25 @@ mod tests {
         assert!(list.text_caret().unwrap().0 < caret_left);
         let (_, list) = fills(composing(Some(4)), false);
         assert_eq!(list.text_caret(), None, "без фокуса не набирают");
+    }
+
+    /// Метод ввода скрыл курсор: длинное поле остаётся у набираемого.
+    #[test]
+    fn long_field_stays_at_the_unconfirmed_text() {
+        let text = "a".repeat(100);
+        let composing = |caret| InputView {
+            text: &text,
+            caret,
+            selection: None,
+            preedit: Some((90, 95)),
+        };
+        let text_left = |caret| {
+            let (_, list) = fills(composing(caret), true);
+
+            list.texts().first().map_or(0.0, |text| text.left)
+        };
+        assert!(text_left(Some(95)) < 0.0);
+        assert_eq!(text_left(None), text_left(Some(95)));
     }
 
     #[test]

@@ -176,24 +176,28 @@ impl Painter<'_> {
         );
         let right = background.rect.right() - self.scaled(8.0);
         let name_top = scale.centered(Face::Plain, top, height);
-        let name = self
-            .fonts
-            .fit(Face::Plain, row.name, right - name_left, scale);
+        let position_label = row
+            .position
+            .map_or(String::new(), |position| match position.column {
+                0 => format!(":{}", position.line + 1),
+                column => format!(":{}:{}", position.line + 1, column + 1),
+            });
+        let name_width = right - name_left - self.width(Face::Plain, &position_label);
+        let name = self.fonts.fit(Face::Plain, row.name, name_width, scale);
         self.out.text(&name, (name_left, name_top), text);
         self.underline(
             Face::Plain,
-            (name.text(), row.letters),
+            (name.text(), row.name, row.letters),
             (name_left, name_top),
         );
-        let mut next_left = name_left + name.width();
-        if let Some(position) = row.position {
-            let position_label = match position.column {
-                0 => format!(":{}", position.line + 1),
-                column => format!(":{}:{}", position.line + 1, column + 1),
-            };
-            next_left += self.write(Face::Plain, &position_label, (next_left, name_top), faint);
-        }
-        let next_left = next_left + self.scaled(8.0);
+        let position_left = name_left + name.width();
+        let position_width = self.write(
+            Face::Plain,
+            &position_label,
+            (position_left, name_top),
+            faint,
+        );
+        let next_left = position_left + position_width + self.scaled(8.0);
         let dir = self
             .fonts
             .fit_start(Face::Small, row.dir, right - next_left, scale);
@@ -218,7 +222,7 @@ impl Painter<'_> {
         self.out.text(&name, (name_left, name_top), theme.text);
         self.underline(
             Face::Plain,
-            (name.text(), row.letters),
+            (name.text(), row.name, row.letters),
             (name_left, name_top),
         );
         let gap = self.scaled(8.0);
@@ -314,6 +318,44 @@ mod tests {
             ..symbol("Runner", "", "")
         };
         assert_eq!(drawn(&nested).0, icon_left + 2.0 * SYMBOL_INDENT);
+    }
+
+    #[test]
+    fn long_file_name_leaves_room_for_the_position() {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let background = RowBackground {
+            rect: ROW,
+            mark: row_state(false),
+            hovered: false,
+            surface: Surface::Raised,
+        };
+        let position = pepe_core::TextPosition {
+            line: 1233,
+            column: 56,
+        };
+        painter.file_row(
+            background,
+            &FoundFileRow {
+                path: std::path::Path::new(""),
+                name: &"abcdefghij".repeat(10),
+                dir: "src",
+                letters: &[],
+                position: Some(position),
+            },
+        );
+        let texts = out.texts();
+        assert!(texts.iter().any(|it| it.text == ":1234:57"));
+        for text in texts.iter().filter(|it| !it.text.is_empty()) {
+            assert!(
+                text.left + text.width <= ROW.right() - 8.0 + 0.01,
+                "{text:?}"
+            );
+        }
     }
 
     /// Длинные контейнер и путь делят место поровну, путь обрезается слева, а без пути контейнеру

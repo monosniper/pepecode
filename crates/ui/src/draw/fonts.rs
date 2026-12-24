@@ -1,6 +1,5 @@
 //! Шрифты и кэш разложенных строк: по нему же измеряется ширина текста.
 
-mod code_zoom;
 pub(crate) mod face;
 pub(crate) mod glyphs;
 pub(crate) mod visual_order;
@@ -21,7 +20,7 @@ use pepe_core::{
 
 use super::{Face, FontDatabase, Scale};
 use crate::draw::{
-    fonts::glyphs::{LaidOutLine, add_system, own_fonts, shape_at},
+    fonts::glyphs::{LaidOutLine, Tabs, add_system, own_fonts, shape_at},
     work_counts::count_laid_line,
 };
 
@@ -253,9 +252,9 @@ impl Debug for Line {
     }
 }
 
-/// Как разложена строка: начертание, ширина таба, направление строки с письмом справа налево,
+/// Как разложена строка: начертание, табы, направление строки с письмом справа налево,
 /// масштаб интерфейса и размер кода.
-type LineStyleKey = (Face, usize, Option<Direction>, u32, u32);
+type LineStyleKey = (Face, Tabs, Option<Direction>, u32, u32);
 
 /// Разложенные строки по тексту: каждая с номером кадра, которому она понадобилась последней.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
@@ -368,23 +367,39 @@ impl Fonts {
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
         let direction = has_right_to_left(text).then(|| direction(text.chars()));
 
-        self.lay_in_direction((face, TAB_WIDTH, direction), text, scale)
+        let tabs = Tabs {
+            width: TAB_WIDTH,
+            start_cell: 0,
+        };
+
+        self.lay_in_direction((face, tabs, direction), text, scale)
     }
 
-    /// Строка кода `text`; таб тянется до ячейки, кратной `tab_width`. `direction` - направление
+    /// Часть `text` строки кода, начатая с её ячейки `start_cell`; таб тянется до ячейки, кратной
+    /// `tab_width`. `direction` - направление
     /// строки, в которой есть письмо справа налево; `None` - символы стоят в своём порядке.
     pub fn lay_code(
         &self,
         text: &str,
-        (tab_width, direction): (usize, Option<Direction>),
+        (tab_width, start_cell, direction): (usize, usize, Option<Direction>),
         scale: Scale,
     ) -> Arc<Line> {
-        self.lay_in_direction((Face::Code, tab_width, direction), text, scale)
+        // Без табов строка не зависит от того, где начинается.
+        let start_cell = match text.contains('\t') {
+            true => start_cell % tab_width,
+            false => 0,
+        };
+        let tabs = Tabs {
+            width: tab_width,
+            start_cell,
+        };
+
+        self.lay_in_direction((Face::Code, tabs, direction), text, scale)
     }
 
     fn lay_in_direction(
         &self,
-        (face, tab_width, direction): (Face, usize, Option<Direction>),
+        (face, tabs, direction): (Face, Tabs, Option<Direction>),
         text: &str,
         scale: Scale,
     ) -> Arc<Line> {
@@ -396,7 +411,7 @@ impl Fonts {
         } = &mut *self.inner.borrow_mut();
         let style = (
             face,
-            tab_width,
+            tabs,
             direction,
             scale.ui.to_bits(),
             scale.code.to_bits(),
@@ -412,7 +427,7 @@ impl Fonts {
             laid: shape_at(
                 system,
                 text,
-                (face, tab_width, direction),
+                (face, tabs, direction),
                 (scale.ui, scale.code),
             ),
             text: text.into(),
@@ -426,12 +441,15 @@ impl Fonts {
         self.lay(face, text, scale).width()
     }
 
-    /// Строка `text`, укороченная с многоточием на конце до ширины `max_width`. Подходящая длина
-    /// ищется делением пополам.
+    /// Строка `text`, укороченная с многоточием на конце до ширины `max_width`; пустая, если не
+    /// помещается и многоточие. Подходящая длина ищется делением пополам.
     pub fn fit(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
         let full_line = self.lay(face, text, scale);
         if full_line.width() <= max_width {
             return full_line;
+        }
+        if self.width(face, "…", scale) > max_width {
+            return self.lay(face, "", scale);
         }
         let starts = grapheme_starts(text);
         let shortened =
@@ -449,11 +467,14 @@ impl Fonts {
     }
 
     /// Строка `text`, укороченная с начала до ширины `max_width`, с многоточием впереди: у пути
-    /// важен конец.
+    /// важен конец. Пустая, если не помещается и многоточие.
     pub fn fit_start(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
         let full_line = self.lay(face, text, scale);
         if full_line.width() <= max_width {
             return full_line;
+        }
+        if self.width(face, "…", scale) > max_width {
+            return self.lay(face, "", scale);
         }
         let starts = grapheme_starts(text);
         let line_from = |from: usize| {
@@ -523,12 +544,34 @@ mod tests {
         let cell = fonts.cell(Scale::DEFAULT);
         for text in ["a\tb", "я\tb"] {
             for tab_width in [2, 4, 8] {
-                let line = fonts.lay_code(text, (tab_width, None), Scale::DEFAULT);
+                let line = fonts.lay_code(text, (tab_width, 0, None), Scale::DEFAULT);
                 let cells: Vec<f32> = (line.stops().iter())
                     .map(|stop| (stop / cell).round())
                     .collect();
                 let tab_end = tab_width as f32;
                 assert_eq!(cells, [0.0, 1.0, tab_end, tab_end + 1.0], "{text:?}");
+            }
+        }
+    }
+
+    /// В части строки табы стоят там же, где в целой строке.
+    #[test]
+    fn tab_of_a_line_part_is_counted_from_the_line_start() {
+        let fonts = Fonts::new();
+        for text in ["a\tb\t漢c", "a\tb\tc", "\t\tя"] {
+            for start_cell in 0..9 {
+                let part = fonts.lay_code(text, (4, start_cell, None), Scale::DEFAULT);
+                let line = format!("{}{text}", " ".repeat(start_cell));
+                let whole = fonts.lay_code(&line, (4, 0, None), Scale::DEFAULT);
+                let start = start_cell as f32;
+                let expected = in_cells(&fonts, &whole.stops()[start_cell..]);
+                let expected: Vec<f32> = expected.iter().map(|cell| cell - start).collect();
+                assert_eq!(
+                    in_cells(&fonts, part.stops()),
+                    expected,
+                    "{text:?} {start_cell}"
+                );
+                assert_eq!(part.laid.glyphs.len(), whole.laid.glyphs.len() - start_cell);
             }
         }
     }
@@ -575,7 +618,7 @@ mod tests {
             assert!((left..right).contains(&middle), "{index}: {middle}");
         }
         // Тот же текст в порядке символов.
-        let plain = fonts.lay_code("ab אבג", (TAB_WIDTH, None), Scale::DEFAULT);
+        let plain = fonts.lay_code("ab אבג", (TAB_WIDTH, 0, None), Scale::DEFAULT);
         assert!(!plain.is_reordered() && plain != line);
         assert_eq!(
             in_cells(&fonts, plain.stops()),
@@ -765,7 +808,15 @@ mod tests {
         let cut = fit_start(full.width() / 2.0);
         assert!(cut.text().starts_with('…') && cut.text().ends_with("путь.rs"));
         assert!(cut.width() <= full.width() / 2.0);
-        assert_eq!(fit_start(0.0).text(), "…");
+        let ellipsis_width = fonts.width(Face::Body, "…", Scale::DEFAULT);
+        assert_eq!(fit_start(ellipsis_width).text(), "…");
+        assert_eq!(fit_end(ellipsis_width).text(), "…");
+        for no_room in [ellipsis_width - 0.1, 0.0, -8.0] {
+            assert_eq!(
+                (fit_start(no_room).text(), fit_end(no_room).text()),
+                ("", "")
+            );
+        }
         // Знак из нескольких символов не режется.
         for width in 0..60 {
             let cut = fonts.fit(

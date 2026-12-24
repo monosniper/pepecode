@@ -4,8 +4,8 @@ use pepe_ui::{
     draw::{
         self, PixelRect, UiStyle,
         parts::{
-            ButtonKind, Check, Focus, ModalDialog, ModalFile, PopupKind, PopupLayout, PopupRow,
-            PopupView, RowIcon,
+            ButtonKind, Check, Focus, ModalDialog, ModalFile, POPUP_ROWS, PopupKind, PopupLayout,
+            PopupRow, PopupView, RowIcon, popup_page,
         },
     },
     text::t,
@@ -34,8 +34,8 @@ pub struct DialogView {
     pub checks: Vec<(String, String, bool)>,
     /// Файлы: имя, папка, число правок.
     pub files: Vec<(String, String, usize)>,
-    /// Верхний видимый файл.
-    pub first_file: usize,
+    /// Верхняя видимая строка с флажком или файл.
+    pub first_row: usize,
     /// Подсказка под строками с флажками.
     pub note: String,
     pub buttons: Vec<(String, ButtonKind)>,
@@ -50,6 +50,17 @@ pub struct DialogView {
 }
 
 impl DialogView {
+    /// Сколько строк в списке окошка.
+    pub(super) fn row_count(&self) -> usize {
+        self.checks.len().max(self.files.len())
+    }
+
+    /// Листается ли список окошка: файлы - всегда, строки с флажками - когда видны не
+    /// все, а только `page`.
+    pub(super) fn is_scrollable(&self, page: usize) -> bool {
+        !self.files.is_empty() || self.checks.len() > page
+    }
+
     pub(super) fn with<R>(&self, callback: impl FnOnce(&ModalDialog) -> R) -> R {
         let check = |(name, dir, on)| Check { name, dir, on };
         let checks = self
@@ -75,7 +86,7 @@ impl DialogView {
             text: &self.text,
             checks: &checks,
             files: &files,
-            first_file: self.first_file,
+            first_row: self.first_row,
             note: &self.note,
             buttons: &buttons,
             focus: self.focus,
@@ -273,6 +284,13 @@ fn available_area(anchor: &Anchor, views: &ViewReader) -> Option<PixelRect> {
             Some(place.rect.area())
         }
     }
+}
+
+/// Сколько строк списка вида `kind` у якоря `anchor` видно сразу.
+pub(crate) fn page_at(anchor: &Anchor, kind: PopupKind, views: &ViewReader) -> usize {
+    available_area(anchor, views).map_or(POPUP_ROWS, |area| {
+        popup_page(views.style(), kind, area.height)
+    })
 }
 
 /// Место списка `content` у якоря `anchor`. Список у места текста стоит под ним и сдвигается вместе

@@ -25,7 +25,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         DrawList, PixelRect, UiStyle,
-        parts::{POPUP_ROWS, Painter, PopupLayout, PopupSpot, PopupView},
+        parts::{Painter, PopupKind, PopupLayout, PopupSpot, PopupView},
     },
     keys::KeyAction,
     text::{UiText, t},
@@ -47,7 +47,7 @@ use crate::{
     },
     popup::{
         msg::Anchor,
-        view::{Dialog, OpenMenu, lay_list, place_list},
+        view::{Dialog, OpenMenu, lay_list, page_at, place_list},
     },
     servers::{
         Servers,
@@ -147,10 +147,12 @@ impl Completion {
 }
 
 impl OpenList {
-    fn rows(&self) -> Rows<'static> {
+    fn rows(&self, views: &ViewReader) -> Rows<'static> {
+        let kind = PopupKind::Completion { summary: "" };
+
         Rows::Even {
             count: self.candidates.items.len(),
-            page: POPUP_ROWS,
+            page: page_at(&self.anchor(), kind, views),
         }
     }
 
@@ -405,14 +407,19 @@ impl Completion {
         }
     }
 
+    /// Строки открытого списка.
+    fn rows(&self, cx: &Cx<Self>) -> Option<Rows<'static>> {
+        Some(self.open_list.get(&())?.rows(&cx.views()))
+    }
+
     fn handle_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let now = cx.now;
+        let Some(rows) = self.rows(cx) else {
+            return;
+        };
         let selected = match self.open_list.get_mut(&(), cx) {
-            Some(open_list) => match open_list
-                .list
-                .step(action, open_list.rows(), false, |_| false)
-            {
-                Some(row) => return open_list.list.select(row, open_list.rows(), now),
+            Some(open_list) => match open_list.list.step(action, rows, false, |_| false) {
+                Some(row) => return open_list.list.select(row, rows, now),
                 None => open_list.list.selected(),
             },
             None => return,
@@ -503,9 +510,10 @@ impl Component for Completion {
             }
             Input::Close => self.close(cx),
             Input::Wheel { delta, phase, .. } => {
-                let now = cx.now;
-                if let Some(open_list) = self.open_list.get_mut(&(), cx) {
-                    let rows = open_list.rows();
+                let (now, rows) = (cx.now, self.rows(cx));
+                if let Some(rows) = rows
+                    && let Some(open_list) = self.open_list.get_mut(&(), cx)
+                {
                     open_list
                         .list
                         .wheel((delta, phase), line_height as f64, rows, now);
@@ -530,7 +538,8 @@ impl Component for Completion {
     ) -> Option<HitInfo> {
         let hit_info = self.list_hit_test(area, point, now, views)?;
         let is_scrollable = (self.open_list.get(&()))
-            .is_some_and(|open_list| open_list.candidates.items.len() > POPUP_ROWS);
+            .map(|open_list| open_list.rows(views))
+            .is_some_and(|rows| rows.is_scrollable());
 
         Some(if is_scrollable {
             hit_info

@@ -1,16 +1,11 @@
 //! Начертания текста: шрифт, кегль, высота строки, насыщенность.
 
-use crate::draw::{fonts::code_zoom, geom::scaled};
+use crate::draw::geom::scaled;
 
 /// Кегль кода при масштабе 1: от него считается масштаб из размера шрифта в настройках.
 pub const FONT_SIZE: f32 = 13.0;
 /// Высота строки кода при масштабе 1.
 const LINE_HEIGHT: f32 = 20.0;
-
-/// Высота строки кода.
-pub fn line_height(scale: f32) -> usize {
-    Face::Code.line(scale)
-}
 
 /// Начертание текста по стилям шрифтов дизайн-системы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,11 +97,6 @@ impl Face {
             Self::Heading2 => ("Onest", 18.0, 26.0, 600),
             Self::TableHead => ("Onest", 12.0, 18.0, 560),
         }
-    }
-
-    /// Высота строки начертания в пикселях.
-    pub(crate) fn line(self, scale: f32) -> usize {
-        self.line_at(scale, code_zoom::get())
     }
 
     /// Высота строки начертания в пикселях при размере кода `code`.

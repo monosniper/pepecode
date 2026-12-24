@@ -270,7 +270,7 @@ impl Popup {
     /// Открывает меню вместо прежнего.
     fn open(&mut self, mut menu: Menu, cx: &mut Cx<Self>) {
         self.close(cx);
-        menu.select_checked(cx.now);
+        menu.select_checked(menu.page(&cx.views()), cx.now);
         self.menu.insert((), menu, cx);
     }
 
@@ -302,6 +302,14 @@ fn dialog_hit_spot(spot: ModalSpot) -> HitSpot {
         ModalSpot::Close => HitSpot::CloseButton,
         ModalSpot::Head => HitSpot::DragHandle,
     }
+}
+
+/// Сколько строк списка окошка `area` видно сразу.
+fn dialog_page(area: &AreaId, views: &ViewReader) -> usize {
+    let look = (views.style(), views.fonts());
+    let view = views.read::<Dialog>(area);
+
+    view.map_or(0, |view| view.layout(look, window(views)).page)
 }
 
 fn menu_hit_spot(spot: PopupSpot) -> HitSpot {
@@ -400,20 +408,22 @@ impl Popup {
 }
 
 impl Popup {
-    /// Лежит ли точка над списком файлов окошка.
-    fn is_over_files(area: &AreaId, at: Point, views: &ViewReader) -> bool {
+    /// Лежит ли точка над списком окошка, который листается.
+    fn is_over_list(area: &AreaId, at: Point, views: &ViewReader) -> bool {
         let (style, fonts) = (views.style(), views.fonts());
         let dialog = views.read::<Dialog>(area);
-        let with_files = dialog.filter(|view| !view.files.is_empty());
-        let files_rect = with_files.and_then(|view| {
+        let list_rect = dialog.and_then(|view| {
             let layout = view.layout((style, fonts), window(views));
+            if !view.is_scrollable(layout.page) {
+                return None;
+            }
 
             view.with(|dialog| {
-                with_measuring_pen(style, fonts, |painter| layout.files_rect(painter, dialog))
+                with_measuring_pen(style, fonts, |painter| layout.list_rect(painter, dialog))
             })
         });
 
-        files_rect.is_some_and(|rect| rect.contains((at.x, at.y)))
+        list_rect.is_some_and(|rect| rect.contains((at.x, at.y)))
     }
 }
 
@@ -451,12 +461,12 @@ impl Component for Popup {
                 cx,
             ),
             PopupMsg::ReplaceItems { owner, items } => {
-                let now = cx.now;
+                let (page, now) = (self.menu_page(cx), cx.now);
                 let is_asked_by_owner = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.component() == owner);
                 if self.menu.get(&()).is_some_and(is_asked_by_owner)
                     && let Some(menu) = self.menu.get_mut(&(), cx)
                 {
-                    menu.replace_items(items, now);
+                    menu.replace_items(items, page, now);
                 }
             }
         }
@@ -491,9 +501,10 @@ impl Component for Popup {
             Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
             Input::Wheel { delta, phase, .. } => {
                 let wheel = wheel_of(delta, phase, cx.style().line() as f64);
-                let count = cx.read::<Dialog>(area).map_or(0, |view| view.files.len());
+                let count = cx.read::<Dialog>(area).map_or(0, |view| view.row_count());
+                let page = dialog_page(area, &cx.views());
                 if let Some(state) = self.dialog_state(area, cx) {
-                    state.wheel(wheel, count);
+                    state.wheel(wheel, count, page);
                 }
             }
             Input::Release { .. } | Input::Cancel(_) => {
@@ -505,7 +516,7 @@ impl Component for Popup {
         }
     }
 
-    /// Колесо листает меню, которое не помещается целиком, и список файлов окошка. Остальное оно не
+    /// Колесо листает меню, которое не помещается целиком, и длинный список окошка. Остальное оно не
     /// листает и достаётся тексту.
     fn hit_test(
         &self,
@@ -520,8 +531,8 @@ impl Component for Popup {
             .flatten();
 
         Some(match menu {
-            Some(menu) if menu.is_scrollable() => hit,
-            None if Self::is_over_files(area, at, views) => hit,
+            Some(menu) if menu.is_scrollable(menu.page(views)) => hit,
+            None if Self::is_over_list(area, at, views) => hit,
             _ => hit.with_wheel_to_text(),
         })
     }

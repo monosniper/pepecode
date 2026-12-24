@@ -13,7 +13,7 @@ use pepe_ui::{
         parts::{BranchLine, BranchesSpot, BranchesView, FindSpot, FinderSpot, Painter},
     },
     keys::Mods,
-    text::{Phrase, UiText, t},
+    text::Phrase,
 };
 use rows::{branches_anchor, output_or_none, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -343,7 +343,10 @@ impl Vcs {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
         if crate::registry::edited(&cx.views()).next().is_some() {
-            return cx.send(StatusMsg::Show(t(UiText::SaveBeforeBranch).into()));
+            let save = cx.style().keys.get(KeyAction::FileSave);
+            let refusal = Phrase::SaveBeforeBranch(&save).to_string();
+
+            return cx.send(StatusMsg::Show(refusal));
         }
         let root = self.root.clone();
         let branch = name.clone();

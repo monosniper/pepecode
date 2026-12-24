@@ -292,6 +292,23 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
     });
 }
 
+/// В узком окне длинное имя проекта укорочено, и кнопка закрытия закрывает окно.
+#[test]
+fn close_button_of_a_narrow_window_works_under_a_long_name() {
+    in_both_orders(&[], |h| {
+        h.resize(240.0, HEIGHT);
+        let names: Vec<String> = h
+            .rows(&crate::layout::view::WINDOW_BACKGROUND)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        assert!(names.iter().any(|name| name.ends_with('…')), "{names:?}");
+        h.click_at(Point { x: 222.0, y: 19.0 }, Button::Left);
+        h.settle();
+        assert!(h.exec.should_close());
+    });
+}
+
 /// Значок сайта читается один раз, поэтому после паники раскладки он должен остаться.
 #[test]
 fn favicon_outlives_the_panic_of_the_layout() {

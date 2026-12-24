@@ -164,10 +164,11 @@ impl BranchesLayout {
                             row_colors.faint,
                         );
                         let max_width = note_left - painter.scaled(8.0) - x;
-                        let name = painter.fonts.fit(Face::Body, name, max_width, scale);
+                        let shown_name = painter.fonts.fit(Face::Body, name, max_width, scale);
                         let top = scale.centered(Face::Body, row_top, row_height);
-                        painter.out.text(&name, (x, top), theme.text);
-                        painter.underline(Face::Body, (name.text(), marks), (x, top));
+                        painter.out.text(&shown_name, (x, top), theme.text);
+                        let marked = (shown_name.text(), name, marks);
+                        painter.underline(Face::Body, marked, (x, top));
                     }
                 }
             }

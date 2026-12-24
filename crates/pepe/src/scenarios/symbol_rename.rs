@@ -2,7 +2,7 @@
 //! текстов и запись закрытых файлов, отказы сервера и чужие изменения.
 
 use pepe_ui::{
-    draw::parts::{Tone, VISIBLE_FILES},
+    draw::parts::{Tone, VISIBLE_ROWS},
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -537,9 +537,9 @@ fn long_list_of_files_scrolls() {
         prepare_server_with(h, json!({"prepareProvider": true}), &TEXTS);
         open_field(h);
         submit(h, "beta");
-        let first_file = |h: &Harness| dialog(h).unwrap().first_file;
-        let last = TEXTS.len() - VISIBLE_FILES;
-        assert_eq!(first_file(h), 0);
+        let first_row = |h: &Harness| dialog(h).unwrap().first_row;
+        let last = TEXTS.len() - VISIBLE_ROWS;
+        assert_eq!(first_row(h), 0);
         let modal = AreaKey {
             component: ComponentId::Popup,
             area: AreaId::Modal,
@@ -548,18 +548,18 @@ fn long_list_of_files_scrolls() {
         assert!(place.y + place.height < 700.0, "{place:?}");
         let on_list = h.label(&modal, "f05.rs");
         h.wheel(on_list, 1.0);
-        assert_eq!(first_file(h), 1);
+        assert_eq!(first_row(h), 1);
         h.key("PageDown");
-        assert_eq!(first_file(h), 1 + VISIBLE_FILES);
+        assert_eq!(first_row(h), 1 + VISIBLE_ROWS);
         h.key("End");
-        assert_eq!(first_file(h), last);
+        assert_eq!(first_row(h), last);
         h.key("Down");
-        assert_eq!(first_file(h), last);
+        assert_eq!(first_row(h), last);
         assert!(h.rows(&modal).iter().any(|(_, text)| text == "f29.rs"));
         h.key("Up");
-        assert_eq!(first_file(h), last - 1);
+        assert_eq!(first_row(h), last - 1);
         h.key("Home");
-        assert_eq!(first_file(h), 0);
+        assert_eq!(first_row(h), 0);
         h.key("Esc");
     });
 }

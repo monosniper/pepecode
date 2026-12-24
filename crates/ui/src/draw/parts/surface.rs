@@ -84,16 +84,22 @@ impl Painter<'_> {
         (file_icon(name), color)
     }
 
-    /// Подчёркивает символы `marks` подписи `text`, написанной от точки `at`.
-    pub fn underline(&mut self, face: Face, (text, marks): (&str, &[usize]), at: (f32, i32)) {
+    /// Подчёркивает символы `marks` подписи `full`, от которой показано `text`: вся она или
+    /// укороченная с одного края. `at` - откуда написано показанное.
+    pub fn underline(
+        &mut self,
+        face: Face,
+        (text, full, marks): (&str, &str, &[usize]),
+        at: (f32, i32),
+    ) {
+        let marks = shown_marks(text, full, marks);
         if marks.is_empty() {
             return;
         }
         let scale = self.style.scale;
         let line = self.fonts.lay(face, text, scale);
         let rule_top = at.1 + line.baseline().round() as i32 + scale.size(3.0) as i32 - 1;
-        let count = text.chars().count();
-        for &mark in marks.iter().filter(|&&mark| mark < count) {
+        for mark in marks {
             let (left, right) = line.char_box(mark);
             let edges = (at.0 + left, at.0 + right);
             self.out
@@ -102,5 +108,43 @@ impl Painter<'_> {
     }
 }
 
+/// Номера символов `marks` подписи `full` в показанном от неё тексте `text`. Многоточие и то, что им
+/// заменено, не входит.
+fn shown_marks(text: &str, full: &str, marks: &[usize]) -> Vec<usize> {
+    let count = |text: &str| text.chars().count();
+    let shown_start = text
+        .strip_suffix('…')
+        .filter(|start| full.starts_with(start));
+    let (kept, moved_left, moved_right) = match (shown_start, text.strip_prefix('…')) {
+        _ if text == full => (0..count(full), 0, 0),
+        (Some(start), _) => (0..count(start), 0, 0),
+        (None, Some(end)) => {
+            let hidden = count(full).saturating_sub(count(end));
+
+            (hidden..count(full), hidden, 1)
+        }
+        (None, None) => (0..0, 0, 0),
+    };
+    let shown = marks.iter().filter(|mark| kept.contains(mark));
+
+    shown.map(|mark| mark - moved_left + moved_right).collect()
+}
+
 /// На сколько кольцо фокуса выступает за элемент: зазор 1 и кольцо 2.
 pub(crate) const FOCUS_OUTSET: f32 = 3.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_follow_the_shown_part_of_a_label() {
+        let marks = [0, 2, 5];
+        assert_eq!(shown_marks("abcdef", "abcdef", &marks), marks);
+        assert_eq!(shown_marks("abc…", "abcdef", &marks), [0, 2]);
+        assert_eq!(shown_marks("ab…", "abcdef", &marks), [0], "многоточие");
+        assert_eq!(shown_marks("…cdef", "abcdef", &marks), [1, 4]);
+        assert_eq!(shown_marks("…", "abcdef", &marks), []);
+        assert_eq!(shown_marks("", "abcdef", &marks), []);
+    }
+}

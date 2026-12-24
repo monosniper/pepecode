@@ -492,14 +492,16 @@ pub(super) fn paint_control(
                 (switch_height as f32 / 2.0, border),
                 (switch_border_color, track_color),
             );
-            let knob_size = switch_height as f32 - 6.0 * ui;
+            let inset = scale.size(3.0);
+            let knob_height = switch_height - 2 * inset;
+            let knob_size = knob_height as f32;
             let knob_left = match is_on {
-                true => left + switch_width - 3.0 * ui - knob_size,
-                false => left + 3.0 * ui,
+                true => left + switch_width - inset as f32 - knob_size,
+                false => left + inset as f32,
             };
             painter.out.round(
                 (knob_left, knob_left + knob_size),
-                (switch_top + (3.0 * ui) as i32, knob_size as usize),
+                (switch_top + inset as i32, knob_height),
                 knob_size / 2.0,
                 knob_color,
             );
@@ -574,11 +576,12 @@ pub(super) fn paint_control(
                 (segments_border_color, theme.inset),
             );
             let segments = segment_edges(painter, items, left);
-            let segment_height = height - scale.size(4.0);
+            let segment_inset = scale.size(2.0);
+            let segment_height = height - 2 * segment_inset;
             for (index, (item, (segment_left, segment_right))) in
                 items.iter().zip(segments).enumerate()
             {
-                let segment_top = top + (2.0 * ui) as i32;
+                let segment_top = top + segment_inset as i32;
                 let is_segment_hovered = is_hovered && hovered_part == Some(RowPart::Pick(index));
                 let color = match () {
                     _ if index == *chosen => {
@@ -620,5 +623,53 @@ pub(super) fn paint_control(
             painter.icon(icon, Size::S16, (left, top, height), color);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, Item};
+
+    /// Скруглённые прямоугольники управления `control`: верх и высота.
+    fn rounds(control: &Control, scale: f32) -> Vec<(i32, usize)> {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let mut style = DEFAULT_STYLE.clone();
+        style.scale.ui = scale;
+        let mut painter = Painter {
+            out: &mut out,
+            style: &style,
+            fonts: &fonts,
+        };
+        paint_control(
+            &mut painter,
+            control,
+            (10.0, 300.0, 10),
+            (false, false, None),
+        );
+        let items = out.items().iter().filter_map(|item| match item {
+            Item::Round { top, height, .. } => Some((*top, *height)),
+            _ => None,
+        });
+
+        items.collect()
+    }
+
+    /// Ручка стоит посередине дорожки, а выбранный сегмент - посередине рамки при любом масштабе.
+    #[test]
+    fn inner_parts_are_centered_at_any_scale() {
+        let controls = [
+            Control::Toggle(true),
+            Control::Segments(vec!["а".into(), "б".into()], 0),
+        ];
+        for control in controls {
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                let rounds = rounds(&control, scale);
+                let (outer, inner) = (rounds[0], rounds[2]);
+                let above = inner.0 - outer.0;
+                let below = outer.0 + outer.1 as i32 - inner.0 - inner.1 as i32;
+                assert_eq!(above, below, "{scale}");
+            }
+        }
     }
 }

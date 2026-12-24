@@ -612,7 +612,7 @@ mod tests {
         }
     }
 
-    /// Случайные списки меняются понемногу, а буферов то один, то три: кадр по частям в каждом
+    /// Случайные списки меняются понемногу, а буферов пять, и возраст у них разный: кадр по частям в каждом
     /// равен целому, а вне названных изменений равен прошлому.
     #[test]
     fn redrawn_frame_equals_the_whole_one_at_any_age() {
@@ -687,7 +687,13 @@ mod tests {
             at: (5.0, 5),
             color: 0xff_ffff,
         };
-        let lists = [list_of(&[background(0x33_4455), icon])];
+        let background = Item::Fill {
+            edges: (0.0, SIZE.0 as f32),
+            top: 0,
+            height: 2 * SIZE.1,
+            color: 0x33_4455,
+        };
+        let lists = [list_of(&[background, icon])];
         let mut light = DEFAULT_STYLE.clone();
         light.theme = Theme::LIGHT;
         let mut large = light.clone();
@@ -695,6 +701,7 @@ mod tests {
         let narrow = (SIZE.0 / 2, SIZE.1 * 2);
         let mut raster = FrameRaster::default();
         let mut pixels = vec![1; SIZE.0 * SIZE.1];
+        assert_eq!(pixels.len(), narrow.0 * narrow.1);
         let steps = [
             (&DEFAULT_STYLE, SIZE),
             (&light, SIZE),
@@ -711,14 +718,13 @@ mod tests {
                 ..PixelRect::default()
             };
             assert_eq!(redraw(&mut pixels), [everything], "шаг {index}");
-            if size == SIZE {
-                assert!(
-                    pixels == whole(&lists, (style, &fonts), size),
-                    "шаг {index}"
-                );
-            }
+            assert!(
+                pixels == whole(&lists, (style, &fonts), size),
+                "шаг {index}"
+            );
             assert_eq!(redraw(&mut pixels), []);
         }
+        raster.redraw(lists.to_vec(), (&large, &fonts), &mut pixels, SIZE, 1);
         raster.forget();
         pixels.fill(1);
         raster.redraw(lists.to_vec(), (&large, &fonts), &mut pixels, SIZE, 1);

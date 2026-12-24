@@ -10,7 +10,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         Fonts, PixelRect, UiStyle,
-        parts::{ButtonKind, Focus, ModalLayout, VISIBLE_FILES},
+        parts::{ButtonKind, Focus, ModalLayout},
     },
     keys::KeyAction,
     text::Phrase,
@@ -52,8 +52,8 @@ pub(super) enum DialogOutcome {
 pub(super) struct DialogState {
     focus: Option<Focus>,
     window: FloatingWindow,
-    /// Верхний видимый файл списка.
-    first_file: usize,
+    /// Верхняя видимая строка списка.
+    first_row: usize,
     wheel: RowScroll,
 }
 
@@ -63,7 +63,7 @@ impl DialogState {
         DialogState {
             focus,
             window: FloatingWindow::default(),
-            first_file: 0,
+            first_row: 0,
             wheel: RowScroll::default(),
         }
     }
@@ -73,25 +73,25 @@ impl DialogState {
     }
 
     /// Выполняет действие клавиши в окошке с видом `view`. `cancel` - вариант отказа, `checks` -
-    /// строки с флажками, которые можно переключить.
+    /// строки с флажками, которые можно переключить, `page` - сколько строк списка видно.
     pub(super) fn act(
         &mut self,
         action: KeyAction,
         (view, cancel): (&DialogView, Option<usize>),
         checks: &mut [(String, bool)],
+        page: usize,
     ) -> DialogOutcome {
-        let page = VISIBLE_FILES as isize;
         let file_shift = match action {
             KeyAction::ListUp => -1,
             KeyAction::ListDown => 1,
-            KeyAction::ListPageUp => -page,
-            KeyAction::ListPageDown => page,
+            KeyAction::ListPageUp => -(page as isize),
+            KeyAction::ListPageDown => page as isize,
             KeyAction::ListFirst => isize::MIN,
             KeyAction::ListLast => isize::MAX,
             _ => 0,
         };
         if file_shift != 0 && !view.files.is_empty() {
-            self.scroll_files(file_shift, view.files.len());
+            self.scroll_rows(file_shift, view.files.len(), page);
             return DialogOutcome::Nothing;
         }
         match key(
@@ -100,7 +100,13 @@ impl DialogState {
             (checks.len(), view.buttons.len(), cancel),
         ) {
             ModalAction::Stay => {}
-            ModalAction::Moved(focus) => self.focus = Some(focus),
+            ModalAction::Moved(focus) => {
+                self.focus = Some(focus);
+                if let Focus::Row(row) = focus {
+                    let first_visible = (row + 1).saturating_sub(page);
+                    self.first_row = self.first_row.clamp(first_visible, row);
+                }
+            }
             ModalAction::Press(option) => return DialogOutcome::Press(option),
             ModalAction::Toggle(row) => checks[row].1 ^= true,
         }
@@ -108,16 +114,16 @@ impl DialogState {
         DialogOutcome::Nothing
     }
 
-    /// Листает список из `count` файлов на `shift` строк.
-    fn scroll_files(&mut self, shift: isize, count: usize) {
-        let last = count.saturating_sub(VISIBLE_FILES);
-        self.first_file = self.first_file.saturating_add_signed(shift).min(last);
+    /// Листает список из `count` строк, из которых видно `page`, на `shift` строк.
+    fn scroll_rows(&mut self, shift: isize, count: usize, page: usize) {
+        let last = count.saturating_sub(page);
+        self.first_row = self.first_row.saturating_add_signed(shift).min(last);
     }
 
-    /// Листает список из `count` файлов колесом.
-    pub(super) fn wheel(&mut self, wheel: WheelInput, count: usize) {
+    /// Листает список из `count` строк, из которых видно `page`, колесом.
+    pub(super) fn wheel(&mut self, wheel: WheelInput, count: usize, page: usize) {
         let rows = self.wheel.wheel(wheel);
-        self.scroll_files(rows, count);
+        self.scroll_rows(rows, count, page);
     }
 
     /// Нажали шапку, `clicks`-й раз подряд.
@@ -220,7 +226,7 @@ pub(super) fn question_view(
         files: (question.files.iter())
             .map(|(path, count)| (name(path), folder(path, root), *count))
             .collect(),
-        first_file: state.first_file,
+        first_row: state.first_row,
         note,
         buttons,
         focus,
@@ -246,7 +252,7 @@ pub(super) fn file_question_view(question: &FileQuestionView, state: &DialogStat
         text: question.text.clone(),
         checks: Vec::new(),
         files: Vec::new(),
-        first_file: 0,
+        first_row: 0,
         note: String::new(),
         buttons: buttons(&popup_question, ButtonKind::Quiet),
         focus: state.focus(question.primary),

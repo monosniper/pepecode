@@ -487,6 +487,7 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::{UiLanguage, text_in};
 
     #[test]
     fn queued_jobs_merge_by_kind_and_path() {
@@ -769,6 +770,31 @@ mod tests {
         ] {
             let (check_run, found) = run(command);
             assert_eq!((check_run.failure, found.len()), (None, count), "{command}");
+        }
+    }
+
+    /// Образец своей проверки считает символы, а не байты, и верно называет файл с `\\` и `=` в
+    /// пути.
+    #[test]
+    fn template_finds_only_long_lines() {
+        let root = crate::infra::util::TempDir::new("check-template");
+        let script = root.join("check.sh");
+        for language in [UiLanguage::Russian, UiLanguage::English] {
+            fs::write(&script, text_in(language, UiText::CheckTemplate)).unwrap();
+            for name in ["a.txt", "a\\tb.txt", "a=b.txt"] {
+                let file = root.join(name);
+                let text = [120, 121].map(|length| "я".repeat(length)).join("\n");
+                fs::write(&file, text).unwrap();
+                let check = Check {
+                    name: "long".into(),
+                    command: format!("sh '{}'", script.display()),
+                    extensions: Vec::new(),
+                    enabled: true,
+                };
+                let remarks = run_check(&root, &check, &[&file]).unwrap();
+                let lines: Vec<_> = remarks.iter().map(|it| (&it.0, it.1)).collect();
+                assert_eq!(lines, [(&file, 1)]);
+            }
         }
     }
 

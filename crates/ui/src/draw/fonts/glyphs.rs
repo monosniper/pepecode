@@ -7,8 +7,8 @@ use std::{
 };
 
 use cosmic_text::{
-    Attrs, AttrsList, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph, LayoutLine,
-    ShapeLine, Shaping, SwashCache, SwashContent, Wrap, fontdb,
+    Attrs, AttrsList, CacheKey, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph,
+    LayoutLine, ShapeLine, Shaping, SwashCache, SwashContent, SwashImage, Wrap, fontdb,
 };
 use pepe_core::{
     TAB_WIDTH,
@@ -23,7 +23,7 @@ use crate::{
         fonts::visual_order::{VisualOrder, order_of_glyphs, reorder_grid},
     },
     syntax::Span,
-    theme::{BOLD, ITALIC, ROMAN, Theme},
+    theme::{BOLD, ITALIC, Theme},
 };
 
 const CODE_FONT: &[u8] = include_bytes!("../../../assets/JetBrainsMono.ttf");
@@ -147,13 +147,21 @@ fn without_paragraph_breaks(text: &str) -> Cow<'_, str> {
         .into()
 }
 
-/// Раскладывает строку начертанием `face` при масштабе `scale` и размере кода `code`; таб - шириной
-/// `tab_width` ячеек. `direction` - направление строки, в которой есть письмо справа налево; `None` -
+/// Ширина таба в ячейках и сколько ячеек от края таба до начала текста: в строке, разложенной не с
+/// начала, до первого таба ближе, чем полная его ширина.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Tabs {
+    pub(crate) width: usize,
+    pub(crate) start_cell: usize,
+}
+
+/// Раскладывает строку начертанием `face` при масштабе `scale` и размере кода `code`; табы -
+/// `tabs`. `direction` - направление строки, в которой есть письмо справа налево; `None` -
 /// символы ставятся в своём порядке.
 pub(crate) fn shape_at(
     fonts: &mut FontSystem,
     text: &str,
-    (face, tab_width, direction): (Face, usize, Option<Direction>),
+    (face, tabs, direction): (Face, Tabs, Option<Direction>),
     (scale, code): (f32, f32),
 ) -> LaidOutLine {
     let (family, size, _, weight) = face.spec();
@@ -162,25 +170,27 @@ pub(crate) fn shape_at(
         size: size * scale * face.zoom(code),
         line: face.line_at(scale, code) as f32,
         weight,
-        tab_width,
+        tabs,
     };
 
     shape_font(fonts, text, font, direction)
 }
 
-/// Шрифт строки в пикселях: семейство, кегль, высота строки, вес - и ширина таба в ячейках.
+/// Шрифт строки в пикселях: семейство, кегль, высота строки, вес - и табы.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Font {
     pub(crate) family: &'static str,
     pub(crate) size: f32,
     pub(crate) line: f32,
     pub(crate) weight: u16,
-    pub(crate) tab_width: usize,
+    pub(crate) tabs: Tabs,
 }
 
 /// Раскладывает строку шрифтом `font`. Onest раскладывается полным шейпингом: у вариативного шрифта
 /// простой берёт ширины исходного начертания, без учёта веса. Моноширинные раскладываются простым,
-/// а строки не из ASCII - ещё и по сетке ячеек (`lay_on_grid`).
+/// а строки не из ASCII и
+/// с табами - ещё и по сетке ячеек (`lay_on_grid`): табы простого шейпинга сбиваются от
+/// округления.
 fn shape_font(
     fonts: &mut FontSystem,
     text: &str,
@@ -211,17 +221,11 @@ fn shape_font(
         &shaped_text,
         &attrs,
         shaping,
-        (font.size, font.tab_width),
+        (font.size, font.tabs.width),
     );
-    let (mut glyphs, char_edges, width, ascent_and_descent) = match is_monospace && !text.is_ascii()
-    {
-        true => lay_on_grid(
-            fonts,
-            &text,
-            &attrs,
-            (font.size, font.tab_width),
-            line.glyphs,
-        ),
+    let is_on_grid = is_monospace && (!text.is_ascii() || text.contains('\t'));
+    let (mut glyphs, char_edges, width, ascent_and_descent) = match is_on_grid {
+        true => lay_on_grid(fonts, &text, &attrs, (font.size, font.tabs), line.glyphs),
         false => {
             let char_edges = char_edges(&text, &line.glyphs, line.w);
             let ascent_and_descent = (line.max_ascent, line.max_descent);
@@ -234,9 +238,9 @@ fn shape_font(
     if let Some(direction) = direction {
         let (order, caret_edges) = match is_monospace {
             true => {
-                let cell = shape_line(fonts, "0", &attrs, shaping, (font.size, font.tab_width)).w;
+                let cell = shape_line(fonts, "0", &attrs, shaping, (font.size, font.tabs.width)).w;
 
-                reorder_grid(&text, &mut glyphs, (cell, font.tab_width), direction)
+                reorder_grid(&text, &mut glyphs, (cell, font.tabs.width), direction)
             }
             false => order_of_glyphs(&text, &glyphs, width, direction),
         };
@@ -351,22 +355,23 @@ fn lay_on_grid(
     fonts: &mut FontSystem,
     text: &str,
     attrs: &AttrsList,
-    (size, tab_width): (f32, usize),
+    (size, tabs): (f32, Tabs),
     mut simple_glyphs: Vec<LayoutGlyph>,
 ) -> Grid {
-    let zero_line = shape_line(fonts, "0", attrs, Shaping::Basic, (size, tab_width));
+    let zero_line = shape_line(fonts, "0", attrs, Shaping::Basic, (size, tabs.width));
     let (cell, code_font) = (zero_line.glyphs.first())
         .map_or((zero_line.w, None), |glyph| (glyph.w, Some(glyph.font_id)));
     simple_glyphs.sort_by_key(|glyph| glyph.start);
     let mut simple_glyphs = simple_glyphs.into_iter().peekable();
     let (mut glyphs, mut char_edges, mut complex_run) = (Vec::new(), Vec::new(), Vec::new());
-    let mut end_cell = 0;
-    for grapheme in cells::graphemes(text, 0, tab_width) {
+    let mut end_cell = tabs.start_cell;
+    let left_of = |cell_index: usize| (cell_index - tabs.start_cell) as f32 * cell;
+    for grapheme in cells::graphemes(text, tabs.start_cell, tabs.width) {
         let grapheme_end = grapheme.byte + grapheme.text.len();
         let grapheme_glyphs: Vec<LayoutGlyph> =
             std::iter::from_fn(|| simple_glyphs.next_if(|glyph| glyph.start < grapheme_end))
                 .collect();
-        let left = grapheme.cell as f32 * cell;
+        let left = left_of(grapheme.cell);
         char_edges.extend(std::iter::repeat_n(left, grapheme.next() - grapheme.column));
         end_cell = grapheme.end;
         let is_single_cell = match &grapheme_glyphs[..] {
@@ -379,7 +384,12 @@ fn lay_on_grid(
             _ => false,
         };
         if is_single_cell || grapheme.text == "\t" {
-            push_centered(fonts, (text, attrs, size, cell), &complex_run, &mut glyphs);
+            push_centered(
+                fonts,
+                (text, attrs, size, &left_of),
+                &complex_run,
+                &mut glyphs,
+            );
             complex_run.clear();
         }
         match (is_single_cell, grapheme_glyphs.into_iter().next()) {
@@ -391,22 +401,27 @@ fn lay_on_grid(
             _ => complex_run.push(grapheme),
         }
     }
-    push_centered(fonts, (text, attrs, size, cell), &complex_run, &mut glyphs);
-    char_edges.push(end_cell as f32 * cell);
+    push_centered(
+        fonts,
+        (text, attrs, size, &left_of),
+        &complex_run,
+        &mut glyphs,
+    );
+    char_edges.push(left_of(end_cell));
 
     (
         glyphs,
         char_edges,
-        end_cell as f32 * cell,
+        left_of(end_cell),
         (zero_line.max_ascent, zero_line.max_descent),
     )
 }
 
 /// Раскладывает подряд идущие графемы `graphemes` строки `text` полным шейпингом и ставит глифы
-/// каждой посередине её ячеек шириной `cell`.
+/// каждой посередине её ячеек; `left_of` - левый край ячейки.
 fn push_centered(
     fonts: &mut FontSystem,
-    (text, attrs, size, cell): (&str, &AttrsList, f32, f32),
+    (text, attrs, size, left_of): (&str, &AttrsList, f32, &dyn Fn(usize) -> f32),
     graphemes: &[cells::Grapheme],
     out: &mut Vec<LayoutGlyph>,
 ) {
@@ -445,8 +460,8 @@ fn push_centered(
             .take_while(|it| Some(it.byte - run_start) < glyphs_end)
             .last();
         let end_cell = covered.map_or(grapheme.end, |last| last.end);
-        let cells_width = (end_cell - grapheme.cell) as f32 * cell;
-        let offset = grapheme.cell as f32 * cell + (cells_width - (right - left)) / 2.0 - left;
+        let cells_width = left_of(end_cell) - left_of(grapheme.cell);
+        let offset = left_of(grapheme.cell) + (cells_width - (right - left)) / 2.0 - left;
         for glyph in &mut grapheme_glyphs {
             glyph.x += offset;
             (glyph.start, glyph.end) = (glyph.start + run_start, glyph.end + run_start);
@@ -469,9 +484,54 @@ pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontDatabase) {
 /// Система шрифтов, общая у потоков растра: она нужна только глифу, которого ещё нет в кэше.
 pub(crate) type SharedFonts<'a> = Mutex<&'a mut FontSystem>;
 
+/// Сколько байтов занимают растры глифов в кэше одного потока. Когда их больше, кэш набирается
+/// заново: в нём остались глифы прежних масштабов и текстов.
+const MAX_GLYPH_BYTES: usize = 16 << 20;
+/// Во сколько байтов обходится сама запись кэша: у пробела растра нет.
+const GLYPH_ENTRY_BYTES: usize = size_of::<(CacheKey, Option<SwashImage>)>();
+
+/// Растры глифов.
+pub(crate) struct GlyphCache {
+    swash: SwashCache,
+    /// Сколько байтов занято растрами.
+    used_bytes: usize,
+}
+
+impl Default for GlyphCache {
+    fn default() -> Self {
+        GlyphCache {
+            swash: SwashCache::new(),
+            used_bytes: 0,
+        }
+    }
+}
+
+impl GlyphCache {
+    /// Растр глифа `key`; `None` - рисовать нечего.
+    fn image(&mut self, fonts: &SharedFonts, key: CacheKey) -> Option<&SwashImage> {
+        if !self.swash.image_cache.contains_key(&key) {
+            let mut fonts = fonts.lock().unwrap_or_else(PoisonError::into_inner);
+            let image = self.swash.get_image_uncached(&mut fonts, key);
+            self.insert(key, image);
+        }
+
+        self.swash.image_cache.get(&key)?.as_ref()
+    }
+
+    fn insert(&mut self, key: CacheKey, image: Option<SwashImage>) {
+        let bytes = GLYPH_ENTRY_BYTES + image.as_ref().map_or(0, |image| image.data.len());
+        if self.used_bytes + bytes > MAX_GLYPH_BYTES {
+            self.swash.image_cache.clear();
+            self.used_bytes = 0;
+        }
+        self.used_bytes += bytes;
+        self.swash.image_cache.insert(key, image);
+    }
+}
+
 pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
-    (fonts, glyphs): (&SharedFonts, &mut SwashCache),
+    (fonts, glyphs): (&SharedFonts, &mut GlyphCache),
     line_layout: &LaidOutLine,
     (left, top): (f32, i32),
     (color, base_style): (u32, u8),
@@ -509,7 +569,7 @@ pub(crate) fn draw_glyphs(
                 Some(&(start, _, kind)) if start <= byte => {
                     (theme.syntax[kind.index()], theme.font_style[kind.index()])
                 }
-                _ => (color, ROMAN),
+                _ => (color, base_style),
             }
         });
         // Глифы за левым и правым краем кадра пропускаются, чтобы не искать их в кэше растров.
@@ -525,13 +585,7 @@ pub(crate) fn draw_glyphs(
             BOLD => physical.cache_key.font_weight = fontdb::Weight::BOLD,
             _ => {}
         }
-        let key = physical.cache_key;
-        if !glyphs.image_cache.contains_key(&key) {
-            let mut fonts = fonts.lock().unwrap_or_else(PoisonError::into_inner);
-            let image = glyphs.get_image_uncached(&mut fonts, key);
-            glyphs.image_cache.insert(key, image);
-        }
-        let Some(Some(image)) = glyphs.image_cache.get(&key) else {
+        let Some(image) = glyphs.image(fonts, physical.cache_key) else {
             continue;
         };
         // В маске байт на пиксель - степень покрытия. У цветного глифа (эмодзи) и маски по
@@ -642,6 +696,29 @@ mod tests {
         system.push_face_info(face);
         add_system(&mut fonts, &system);
         assert_eq!(emoji_ranges(&fonts), [(1, 5), (6, 14)]);
+    }
+
+    #[test]
+    fn glyph_images_do_not_grow_without_bound() {
+        let mut fonts = own_fonts();
+        let font_id = fonts.db().faces().next().unwrap().id;
+        let shared = Mutex::new(&mut fonts);
+        let mut cache = GlyphCache::default();
+        let image = SwashImage {
+            data: vec![0; MAX_GLYPH_BYTES / 4],
+            ..SwashImage::new()
+        };
+        for size in 1..=20 {
+            let position = (0.0, 0.0);
+            let weight = fontdb::Weight::NORMAL;
+            let flags = CacheKeyFlags::empty();
+            let (key, ..) = CacheKey::new(font_id, 5, size as f32, position, weight, flags);
+            cache.insert(key, Some(image.clone()));
+            let cached = cache.swash.image_cache.values().flatten();
+            let bytes: usize = cached.map(|image| image.data.len()).sum();
+            assert!(bytes <= MAX_GLYPH_BYTES);
+            assert!(cache.image(&shared, key).is_some(), "новый глиф на месте");
+        }
     }
 
     #[test]

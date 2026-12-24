@@ -90,9 +90,9 @@
 
 # symbol_rename.19 список файлов листается за конец
 @ popup/modal.rs
--        self.first_file = self.first_file.saturating_add_signed(shift).min(last);
+-        self.first_row = self.first_row.saturating_add_signed(shift).min(last);
 +        let _ = last;
-+        self.first_file = self.first_file.saturating_add_signed(shift);
++        self.first_row = self.first_row.saturating_add_signed(shift);
 
 # symbol_rename.20 колесо над списком файлов достаётся тексту
 @ popup/mod.rs

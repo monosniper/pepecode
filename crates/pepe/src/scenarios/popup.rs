@@ -2,7 +2,7 @@
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
-    draw::parts::{Focus, POPUP_ROWS},
+    draw::parts::{Focus, POPUP_ROWS, VISIBLE_ROWS},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -319,6 +319,83 @@ fn unsaved_window_names_files_and_saves_the_checked_ones() {
         assert_eq!(h.on_disk("a.rs"), "xa\n");
         assert_eq!(h.on_disk("src/b.rs"), "b\n");
         assert!(h.exec.should_close());
+    });
+}
+
+/// В низком окне меню не выходит за край, а страница не уводит выбор за видимое.
+#[test]
+fn page_of_a_menu_is_what_fits_the_window() {
+    in_both_orders(FILES, |h| {
+        let height = 200.0;
+        h.resize(WIDTH, height);
+        let items = (0..40).map(|row| menu_item(&format!("пункт {row:02}")));
+        ask_menu(h, items.collect());
+        let place = crate::exec::place_of(&h.exec, &MENU).unwrap();
+        assert!(
+            place.y >= 0.0 && place.y + place.height <= height,
+            "{place:?}"
+        );
+        for key in ["PageDown", "PageDown", "PageUp", "End", "Home"] {
+            h.key(key);
+            h.settle();
+            let selected = format!("пункт {:02}", open_menu(h).selected);
+            let rows = h.rows(&MENU);
+            assert!(
+                rows.iter().any(|(_, text)| *text == selected),
+                "{key}: {selected}"
+            );
+        }
+    });
+}
+
+/// Строк с флажками больше, чем помещается: видна часть, список идёт за выбором и колесом, а кнопки
+/// остаются в окне.
+#[test]
+fn long_list_of_checks_scrolls_and_keeps_the_buttons_in_sight() {
+    in_both_orders(FILES, |h| {
+        let count = 3 * VISIBLE_ROWS;
+        let checks = (0..count).map(|row| (format!("строка {row:02}"), false));
+        ask(
+            h,
+            PopupRequest::Question(PopupQuestion {
+                checks: checks.collect(),
+                ..sample_question()
+            }),
+        );
+        let place = crate::exec::place_of(&h.exec, &MODAL).unwrap();
+        assert!(place.y + place.height <= HEIGHT, "{place:?}");
+        let shown = |h: &Harness| {
+            let rows = h.rows(&MODAL).into_iter().map(|(_, text)| text);
+
+            rows.filter(|text| text.starts_with("строка"))
+                .collect::<Vec<String>>()
+        };
+        let page = shown(h).len();
+        assert!(
+            (3..VISIBLE_ROWS).contains(&page),
+            "в низком окне меньше: {page}"
+        );
+        h.key("Tab");
+        for _ in 0..page {
+            h.key("Down");
+        }
+        assert_eq!(dialog(h).focus, Focus::Row(page));
+        assert_eq!(dialog(h).first_row, 1, "список идёт за выбором");
+        h.key("Space");
+        assert!(dialog(h).checks[page].2);
+        for _ in 0..page {
+            h.key("Up");
+        }
+        assert_eq!(dialog(h).first_row, 0);
+        for _ in 0..3 {
+            h.wheel(h.label(&MODAL, "строка 03"), 1.0);
+        }
+        assert_eq!(dialog(h).first_row, 3);
+        let last = page + 2;
+        h.click_label(&MODAL, &format!("строка {last:02}"));
+        assert!(dialog(h).checks[last].2, "щелчок - по видимой строке");
+        h.click_label(&MODAL, "Нет");
+        assert!(!h.popup(AreaId::Modal));
     });
 }
 

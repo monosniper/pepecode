@@ -53,23 +53,29 @@ impl Popup {
         }
     }
 
+    /// Сколько строк открытого меню видно сразу; без меню - ноль.
+    pub(super) fn menu_page(&self, cx: &Cx<Self>) -> usize {
+        self.menu.get(&()).map_or(0, |menu| menu.page(&cx.views()))
+    }
+
     pub(super) fn menu_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         let is_shift_held = cx
             .read::<HeldModifiers>(&())
             .is_some_and(|mods| mods.has(Mods::SHIFT));
         let (line, now) = (cx.style().line(), cx.now);
+        let page = self.menu_page(cx);
         let Some(menu) = self.menu.get_mut(&(), cx) else {
             return;
         };
         let outcome = match input {
-            Input::Action(action, _) => menu.act(action, is_shift_held, now),
+            Input::Action(action, _) => menu.act(action, is_shift_held, (page, now)),
             Input::Text(TextInput::Typed(text) | TextInput::Composed(text)) => {
                 menu.type_text(&text)
             }
             Input::UnhandledKey { .. } => menu.unhandled_key(),
             Input::Close => menu::MenuOutcome::Close,
             Input::Wheel { delta, phase, .. } => {
-                menu.wheel((delta, phase), line, now);
+                menu.wheel((delta, phase), line, (page, now));
 
                 menu::MenuOutcome::Nothing
             }

@@ -14,7 +14,6 @@ use crate::{
     draw::{
         Face, FieldLayout, FloatingShape, Icon, PixelRect, Rect, Size,
         buttons::{FindButton, SearchToggle},
-        fonts::face::line_height,
         geom::scaled,
         parts::{
             button::CHECK, field::FieldBorder, find::switches::switches_width, finder::LIST_PAD,
@@ -61,7 +60,7 @@ impl GrepLayout {
         let full_field = Rect {
             left: rect.left + padding,
             top,
-            width: width - 2.0 * padding - switches_width(scale.ui) - gap,
+            width: width - 2.0 * padding - switches_width(scale) - gap,
             height: scale.size(FIELD),
         };
         let widest_status = Phrase::MatchesInFiles {
@@ -131,7 +130,7 @@ impl GrepLayout {
             width: preview_header.width.max(0.0) as usize,
             height: body.height - header_height,
         };
-        let has_preview = preview.height >= line_height(scale.ui) && preview_header.width >= 1.0;
+        let has_preview = preview.height >= painter.style.line() && preview_header.width >= 1.0;
         let row_height = scale.size(ROW);
 
         GrepLayout {

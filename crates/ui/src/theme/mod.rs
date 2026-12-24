@@ -199,25 +199,18 @@ pub struct Theme {
     pub primary: u32,
     pub primary_hover: u32,
     pub on_primary: u32,
-    /// Ползунок полосы прокрутки и он же под указателем.
+    /// Ползунок полосы прокрутки.
     pub thumb: u32,
-    pub thumb_hover: u32,
-    /// Вхождения поиска и текущее вхождение.
+    /// Вхождения поиска.
     pub found: u32,
-    pub found_current: u32,
-    /// Добавленные строки и слова, удалённые строки и слова в просмотре ветки.
+    /// Добавленные и удалённые строки в просмотре ветки.
     pub changed: u32,
-    pub changed_word: u32,
     pub removed: u32,
-    pub removed_word: u32,
-    /// Ошибки, предупреждения, успех, сведения и их подложки.
+    /// Ошибки, предупреждения, успех, сведения.
     pub error: u32,
-    pub error_tint: u32,
     pub warning: u32,
-    pub warning_tint: u32,
     pub success: u32,
     pub info: u32,
-    pub info_tint: u32,
     /// Фон колонки авторов у самого свежего и у самого старого коммита файла. Остальные получают
     /// цвет между ними по давности правки.
     pub blame_new: u32,
@@ -302,20 +295,13 @@ impl Theme {
             "primary_hover" => &mut self.primary_hover,
             "on_primary" => &mut self.on_primary,
             "thumb" => &mut self.thumb,
-            "thumb_hover" => &mut self.thumb_hover,
             "found" => &mut self.found,
-            "found_current" => &mut self.found_current,
             "changed" => &mut self.changed,
-            "changed_word" => &mut self.changed_word,
             "removed" => &mut self.removed,
-            "removed_word" => &mut self.removed_word,
             "error" => &mut self.error,
-            "error_tint" => &mut self.error_tint,
             "warning" => &mut self.warning,
-            "warning_tint" => &mut self.warning_tint,
             "success" => &mut self.success,
             "info" => &mut self.info,
-            "info_tint" => &mut self.info_tint,
             "blame_new" => &mut self.blame_new,
             "blame_old" => &mut self.blame_old,
             "added" => &mut self.added,

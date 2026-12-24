@@ -76,30 +76,43 @@ impl TitleBarLayout {
         window_center(index, width, scale)
     }
 
-    /// Левый и правый край кнопок проекта и ветки. Если кнопки нет, её края совпадают. `measure`
-    /// измеряет ширину текста начертанием.
+    /// Ширина кнопок проекта и ветки без имени: поля, значки и промежутки.
+    pub fn icons_widths(scale: f32) -> [f32; 2] {
+        let icon = Size::S16.width(scale);
+
+        [
+            (2.0 * PAD + ICON + 2.0 * GAP) * scale + icon,
+            (2.0 * PAD + 2.0 * GAP) * scale + 2.0 * icon,
+        ]
+    }
+
+    /// Левый и правый край кнопок проекта и ветки в заголовке шириной `width`. Если кнопки нет, её
+    /// края совпадают. Кнопки не заходят на кнопки окна: длинным именам достаётся поровну, а
+    /// короткое место уступает. `measure` измеряет ширину текста начертанием.
     pub fn button_edges(
         measure: &mut dyn FnMut(Face, &str) -> f32,
-        scale: f32,
+        (width, scale): (usize, f32),
         heading: Heading,
     ) -> [(f32, f32); 2] {
-        let project_width = match heading.project {
-            "" => 0.0,
-            name => {
-                let name_width = measure(Face::Strong, name);
-                let chevron = Size::S16.width(scale);
-                (2.0 * PAD + ICON + 2.0 * GAP) * scale + name_width + chevron
-            }
-        };
-        let branch_width = match heading.branch {
-            "" => 0.0,
-            name => {
-                let name_width = measure(Face::Body, name);
-                let icons_width = Size::S16.width(scale) + Size::S16.width(scale);
-                (2.0 * PAD + 2.0 * GAP) * scale + name_width + icons_width
-            }
-        };
         let left = LEFT * scale;
+        let window_left = window_center(0, width, scale) - WINDOW_BUTTON_SIZE / 2.0 * scale;
+        let room = window_left - left - 2.0 * GAP * scale;
+        let icons_widths = Self::icons_widths(scale);
+        let mut full_width = |face, name: &str, icons_width: f32| match name {
+            "" => 0.0,
+            name => icons_width + measure(face, name),
+        };
+        let full_widths = [
+            full_width(Face::Strong, heading.project, icons_widths[0]),
+            full_width(Face::Body, heading.branch, icons_widths[1]),
+        ];
+        // Кнопка, в которой не осталось места имени, не показывается.
+        let fitted = |index: usize, max_width: f32| match full_widths[index].min(max_width) {
+            width if width > icons_widths[index] => width,
+            _ => 0.0,
+        };
+        let project_width = fitted(0, (room - full_widths[1]).max(room / 2.0));
+        let branch_width = fitted(1, room - project_width);
         let branch_left = left + project_width + GAP * scale;
 
         [
@@ -112,4 +125,37 @@ impl TitleBarLayout {
 fn window_center(index: usize, width: usize, scale: f32) -> f32 {
     width as f32
         - (RIGHT + WINDOW_BUTTON_SIZE / 2.0 + (2 - index) as f32 * WINDOW_BUTTON_STEP) * scale
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_names_give_way_to_the_window_buttons() {
+        let edges = |width: usize, project: &str, branch: &str| {
+            let heading = Heading {
+                project,
+                branch,
+                checkout: true,
+            };
+            let measure = &mut |_, text: &str| 10.0 * text.chars().count() as f32;
+
+            TitleBarLayout::button_edges(measure, (width, 1.0), heading)
+        };
+        let (short, long) = ("имя", "x".repeat(100));
+        for (project, branch) in [(short, &*long), (&*long, short), (&long, &long)] {
+            let wide = edges(4000, project, branch);
+            for width in 100..1000 {
+                let [project_edges, branch_edges] = edges(width, project, branch);
+                let window_left = window_center(0, width, 1.0) - WINDOW_BUTTON_SIZE / 2.0;
+                assert!(branch_edges.1 < window_left || branch_edges.0 == branch_edges.1);
+                assert!(project_edges.1 < window_left || project_edges.0 == project_edges.1);
+                assert!(project_edges.1 < branch_edges.0);
+                if width > 500 && project == short {
+                    assert_eq!(project_edges, wide[0], "короткое имя видно целиком");
+                }
+            }
+        }
+    }
 }

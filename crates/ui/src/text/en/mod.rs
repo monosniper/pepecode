@@ -301,6 +301,9 @@ wrap = off
 # indent.typescript = 2
 # tab_width.go = 8
 
+# Language server hints right in the code, such as types and parameter names: on or off.
+inlay_hints = on
+
 # Mark invisible characters in the text, such as zero-width spaces and text direction marks:
 # on or off.
 invisible_characters = on
@@ -315,8 +318,7 @@ check_updates = on
 # A single color on top of the theme, as #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
 # hover, active, shown, current, cursor, accent, selection, picked, primary, primary_hover,
-# on_primary, thumb, thumb_hover, found, found_current, changed, changed_word, removed,
-# removed_word, error, error_tint, warning, warning_tint, success, info, info_tint, added,
+# on_primary, thumb, found, changed, removed, error, warning, success, info, added,
 # modified, deleted, untracked, conflict, foreign, blame_new, blame_old,
 # file type icons: file.php, file.script, file.json, file.markdown, file.style,
 # file.markup, file.rust, file.config, file.sql, file.image, file.archive, file.shell,
@@ -362,6 +364,8 @@ language.sql = on
 # File extensions for a check, separated by spaces, go to .files; without it all files are checked.
 # check.my-rule = ~/.config/pepe/checks/my-rule.sh {files}
 # check.my-rule.files = extension another
+# A check that is off doesn't run but stays in the settings.
+# check.my-rule.enabled = off
 
 # Keyboard: key.<action> = shortcuts separated by commas, none for no shortcut. Only differences
 # from the defaults are written; the Keyboard section in settings does it for you. A shortcut is
@@ -382,7 +386,9 @@ language.sql = on
 # files or the whole project (settings, \"Checks\" section).
 # Example: lines longer than 120 characters.
 for file in \"$@\"; do
-    awk -v file=\"$file\" 'length > 120 { print file \":\" NR \": line longer than 120 characters\" }' \"$file\"
+    # Counts characters even if awk counts bytes: UTF-8 continuation bytes are removed.
+    FILE=\"$file\" LC_ALL=C awk '{ gsub(/[\\200-\\277]/, \"\") }
+        length > 120 { print ENVIRON[\"FILE\"] \":\" NR \": line longer than 120 characters\" }' < \"$file\"
 done
 ",
         UiText::FileChangedOnDisk => "File changed on disk",
@@ -448,7 +454,6 @@ done
         UiText::IsSet => "set",
         UiText::ApiNoAnswer => "not responding or the token was rejected",
         UiText::Recent => "Recent",
-        UiText::SaveBeforeBranch => "There are unsaved files: save them (Ctrl+S) before switching branches",
         UiText::NoChangesFromBase => "No changes since the review revision",
         UiText::NoChangedLines => "No changed lines in this file",
         UiText::ChatEnded => "Claude chat ended: the next message in its tab will start it again",
@@ -500,6 +505,8 @@ done
         UiText::BinaryFile => "Binary file",
         UiText::OpenInPlayer => "Open in Player",
         UiText::PdfNotParsed => "PDF can't be parsed",
+        UiText::PdfEncrypted => "the PDF is encrypted and can't be opened",
+        UiText::UnexpectedColor => "unexpected color type",
         UiText::PdfNoPages => "the PDF has no pages",
         UiText::DecoderFailed => "the image decoder stopped with an error",
         UiText::NotPicture => "not a PNG, JPEG, or GIF",

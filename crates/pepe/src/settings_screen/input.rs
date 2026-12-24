@@ -248,7 +248,7 @@ impl SettingsScreen {
             return;
         };
         let (total_height, visible_height, row_edges) = self.column_extent(screen, &inputs);
-        let line_height = f64::from(pepe_ui::draw::line_height(inputs.style.scale.ui) as u32);
+        let line_height = inputs.style.line() as f64;
         let now = cx.now;
         if let Some(screen) = self.screen.get_mut(&(), cx) {
             let rows = Rows::Uneven {

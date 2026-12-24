@@ -3,12 +3,13 @@
 use std::{path::Path, sync::Arc};
 
 use hayro::{
-    PixmapSettings, RenderCache, RenderSettings, hayro_syntax::Pdf,
+    PixmapSettings, RenderCache, RenderSettings,
+    hayro_syntax::{LoadPdfError, Pdf},
     vello_cpu::color::palette::css::WHITE,
 };
-use pepe_ui::draw::PixelRect;
+use pepe_ui::draw::{PixelRect, UiStyle};
 
-use crate::text::{Phrase, UiText, t};
+use crate::text::{UiText, t};
 use crate::viewers::picture::Picture;
 
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
@@ -18,14 +19,25 @@ pub fn is_pdf(path: &Path) -> bool {
     (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
+/// Почему документ не открылся.
+fn load_error(error: &LoadPdfError) -> &'static str {
+    t(match error {
+        LoadPdfError::Decryption(_) => UiText::PdfEncrypted,
+        LoadPdfError::Invalid => UiText::PdfNotParsed,
+    })
+}
+
 /// Документ файла `path` и размеры его страниц в пунктах.
 pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
     let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)
         .map_err(|error| error.to_string())?;
     // Паника на кривом файле не должна завершить поток открытия: вкладка появится с ошибкой.
     let (pdf, pages) = crate::infra::panics::guarded(t(UiText::PdfNotParsed), || {
-        let pdf =
-            Pdf::new(bytes).map_err(|error| Phrase::PdfNotParsedBecause(&error).to_string())?;
+        let pdf = Pdf::new(bytes).map_err(|error| {
+            log!("PDF {}: {error:?}", path.display());
+
+            load_error(&error)
+        })?;
         let pages = (pdf.pages().iter())
             .map(|page| page.render_dimensions())
             .collect::<Vec<_>>();
@@ -139,9 +151,9 @@ pub const THUMBS_AROUND: usize = 10;
 /// На сколько строк прокручивает нажатие стрелки.
 pub const ARROW: f64 = 3.0;
 
-/// Раскладка PDF в области вкладки `rect` при масштабе `scale` и ширине символа кода `cell_width`.
-pub fn pdf_frame(rect: PixelRect, scale: f32, cell_width: f32) -> PdfLayout {
-    let line = pepe_ui::draw::line_height(scale);
+/// Раскладка PDF в области вкладки `rect` в стиле `style` при ширине символа кода `cell_width`.
+pub fn pdf_frame(rect: PixelRect, style: &UiStyle, cell_width: f32) -> PdfLayout {
+    let scale = style.scale.ui;
     let (thumb, thumbnails_width) = (
         (THUMB * scale) as usize,
         (THUMBNAILS_WIDTH * scale) as usize,
@@ -156,7 +168,7 @@ pub fn pdf_frame(rect: PixelRect, scale: f32, cell_width: f32) -> PdfLayout {
         gap: (PAGE_GAP * scale) as usize,
         thumb_gap: (THUMB_GAP * scale) as usize,
         view: rect.height,
-        line,
+        line: style.line(),
         strip,
         thumb,
         pad,
@@ -262,6 +274,31 @@ mod tests {
         assert_eq!(picture.pixels[150], 0xffffff);
         assert_eq!(picture.pixels[99 * 200 + 5], 0);
         assert!(draw(&pdf, &cache, 1, 200).is_none());
+    }
+
+    #[test]
+    fn broken_file_is_explained_in_words() {
+        let root = crate::infra::util::TempDir::new("pdf-broken");
+        let file = root.join("a.pdf");
+        std::fs::write(&file, "не PDF").unwrap();
+        let error = parse(&file).err().unwrap();
+        assert_eq!(error, t(UiText::PdfNotParsed));
+    }
+
+    #[test]
+    fn line_of_the_layout_follows_the_code_size() {
+        let line = |code| {
+            let mut style = pepe_ui::draw::DEFAULT_STYLE.clone();
+            style.scale.code = code;
+            let rect = PixelRect {
+                width: 800,
+                height: 600,
+                ..PixelRect::default()
+            };
+
+            pdf_frame(rect, &style, 8.0).line
+        };
+        assert_eq!(line(2.0), 2 * line(1.0));
     }
 
     #[test]

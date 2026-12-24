@@ -140,7 +140,7 @@ impl FindLayout {
         let counter_width =
             min_counter_width.max(painter.width(Face::Small, &text)) + painter.scaled(12.0);
         let counter = (right - counter_width, counter_width);
-        let switches_left = counter.0 - painter.scaled(GAP) - switches_width(scale.ui);
+        let switches_left = counter.0 - painter.scaled(GAP) - switches_width(scale);
         let expand = button_at(left + painter.scaled(LEFT));
         let field_left = expand.right() + painter.scaled(8.0);
         let field = (

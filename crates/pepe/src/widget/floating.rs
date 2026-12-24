@@ -33,9 +33,8 @@ pub struct FloatingWindowView {
 
 #[derive(Clone, Copy, Debug)]
 enum Pull {
-    /// Место нажатия и сдвиг окна в этот момент: сдвиг округляется до пикселя, и сложенный из мелких
-    /// шагов он отставал бы от указателя.
-    Move { start: Point, offset: (f32, f32) },
+    /// Точка, в которой указатель держит шапку.
+    Move(Point),
     /// Место нажатия и окно в этот момент.
     Resize {
         direction: ResizeDirection,
@@ -62,10 +61,7 @@ impl FloatingWindow {
             *self = Self::default();
             return None;
         }
-        self.pull = Some(Pull::Move {
-            start: at,
-            offset: self.view.offset,
-        });
+        self.pull = Some(Pull::Move(at));
 
         Some(PointerCapture::MoveDialog)
     }
@@ -90,11 +86,11 @@ impl FloatingWindow {
     pub fn drag(&mut self, at: Point, bounds: &Bounds) {
         match self.pull {
             None => {}
-            Some(Pull::Move { start, offset }) => {
-                self.view.offset = (
-                    offset.0 + (at.x - start.x) as f32,
-                    offset.1 + (at.y - start.y) as f32,
-                );
+            Some(Pull::Move(last)) => {
+                self.pull = Some(Pull::Move(at));
+                let offset = &mut self.view.offset;
+                offset.0 += (at.x - last.x) as f32;
+                offset.1 += (at.y - last.y) as f32;
                 self.view.offset = self.view.placed(bounds).1;
             }
             Some(Pull::Resize {

@@ -43,9 +43,9 @@ impl ZoomState {
 /// Масштаб, при котором картинка размера `size` помещается в область `area` целиком, но не крупнее
 /// 100%.
 pub fn fit_zoom(size: (usize, usize), area: (usize, usize)) -> f32 {
-    let (fitted_width, _) = crate::picture::fit(size, area);
+    let ratio = |room: usize, side: usize| room.max(1) as f32 / side.max(1) as f32;
 
-    fitted_width as f32 / size.0.max(1) as f32
+    ratio(area.0, size.0).min(ratio(area.1, size.1)).min(1.0)
 }
 
 /// Какую картинку и как рисовать в этом кадре.
@@ -57,4 +57,24 @@ pub struct ImageView<'a> {
     pub frame: usize,
     /// Картинка - это кадр видео: поверх неё нужна кнопка проигрывания.
     pub video: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_picture_is_inside_the_room() {
+        assert_eq!(fit_zoom((100, 50), (400, 400)), 1.0);
+        assert_eq!(fit_zoom((800, 400), (400, 400)), 0.5);
+        for size in [(100, 16_000), (16_000, 100), (333, 1001), (1, 16_000)] {
+            let zoom = fit_zoom(size, (1000, 1000));
+            let sides = (size.0 as f32 * zoom, size.1 as f32 * zoom);
+            assert!(
+                sides.0 <= 1000.5 && sides.1 <= 1000.5,
+                "{size:?}: {sides:?}"
+            );
+            assert!(sides.0.max(sides.1) > 999.0);
+        }
+    }
 }

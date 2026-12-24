@@ -44,20 +44,6 @@ impl Picture {
     }
 }
 
-/// Размер, при котором картинка `width` x `height` помещается в область `area`. Маленькая картинка
-/// не увеличивается.
-pub(crate) fn fit((width, height): (usize, usize), area: (usize, usize)) -> (usize, usize) {
-    if width <= area.0 && height <= area.1 {
-        return (width, height);
-    }
-    // Стороны сравниваются в целых числах: так видно, какая упирается в край области первой.
-    if width * area.1 >= height * area.0 {
-        (area.0, (height * area.0 / width).max(1))
-    } else {
-        ((width * area.1 / height).max(1), area.1)
-    }
-}
-
 /// Сколько точек исходной картинки по стороне участка берётся самое большее. Из-за этого предела
 /// время уменьшения не зависит от размера картинки.
 const MAX_SAMPLES: usize = 4;
@@ -111,14 +97,5 @@ mod tests {
         assert_eq!(shrink(&picture, (1, 1)), vec![0x7fff_ffff]);
         // В каждой колонке один белый и один прозрачный пиксель.
         assert_eq!(shrink(&picture, (2, 1)), vec![0x7fff_ffff; 2]);
-    }
-
-    #[test]
-    fn picture_fits_the_room_without_growing() {
-        assert_eq!(fit((100, 50), (400, 400)), (100, 50));
-        assert_eq!(fit((800, 400), (400, 400)), (400, 200));
-        assert_eq!(fit((400, 800), (400, 400)), (200, 400));
-        assert_eq!(fit((10_000, 1), (100, 100)), (100, 1));
-        assert_eq!(fit((5, 5), (0, 0)), (0, 1));
     }
 }

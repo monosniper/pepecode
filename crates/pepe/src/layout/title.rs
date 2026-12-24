@@ -11,6 +11,9 @@ use pepe_ui::{
 
 use crate::exec::input::HitSpot;
 
+/// Запас на округление ширины имени, которое помещается целиком.
+const ROUNDING: f32 = 0.01;
+
 pub(super) struct TitleBar<'a> {
     pub(super) heading: Heading<'a>,
     pub(super) maximized: bool,
@@ -25,7 +28,7 @@ impl TitleBar<'_> {
         let scale = self.style.scale;
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
 
-        TitleBarLayout::button_edges(&mut measure, scale.ui, self.heading)
+        TitleBarLayout::button_edges(&mut measure, (self.area.width, scale.ui), self.heading)
     }
 
     pub(super) fn project_button_edges(&self) -> [(f32, f32); 2] {
@@ -37,6 +40,17 @@ impl TitleBar<'_> {
         let contains = |left: f32, right: f32, (top, height): (i32, usize)| {
             (left..right).contains(&x) && (top as f32..(top as usize + height) as f32).contains(&y)
         };
+        let window_button_span = TitleBarLayout::window_button(title_height, ui);
+        let mut buttons = TitleBarLayout::WINDOW.into_iter().enumerate();
+        let window_button = buttons.find_map(|(index, button)| {
+            let center = TitleBarLayout::center(index, self.area.width, ui);
+            let radius = window_button_span.1 as f32 / 2.0;
+
+            contains(center - radius, center + radius, window_button_span).then_some(button)
+        });
+        if window_button.is_some() {
+            return window_button;
+        }
         let project_buttons = self
             .button_edges()
             .into_iter()
@@ -44,20 +58,10 @@ impl TitleBar<'_> {
         let mut project_buttons =
             project_buttons.map(|((left, right), button)| (left, right, button));
         let button_span = TitleBarLayout::button(title_height, ui);
-        if let Some((.., button)) =
-            project_buttons.find(|&(left, right, _)| contains(left, right, button_span))
-        {
-            return Some(button);
-        }
-        let window_button_span = TitleBarLayout::window_button(title_height, ui);
-        let mut buttons = TitleBarLayout::WINDOW.into_iter().enumerate();
 
-        buttons.find_map(|(index, button)| {
-            let center = TitleBarLayout::center(index, self.area.width, ui);
-            let radius = window_button_span.1 as f32 / 2.0;
-
-            contains(center - radius, center + radius, window_button_span).then_some(button)
-        })
+        project_buttons
+            .find(|&(left, right, _)| contains(left, right, button_span))
+            .map(|(.., button)| button)
     }
 
     /// Рисует заголовок; `hovered` - что в нём под указателем.
@@ -82,7 +86,7 @@ impl TitleBar<'_> {
                         self.style.on_chrome(FILL_HOVER),
                     );
                 }
-                self.project(project.0, favicon, out);
+                self.project(project, favicon, out);
             }
             if branch.1 > branch.0 {
                 if hovered == Some(HitSpot::Branch) {
@@ -95,14 +99,14 @@ impl TitleBar<'_> {
                         self.style.on_chrome(FILL_HOVER),
                     );
                 }
-                self.branch(branch.0, out);
+                self.branch(branch, out);
             }
             self.window(hovered, out);
         });
     }
 
     /// Кнопка проекта: значок приложения, имя, стрелка.
-    fn project(&self, left: f32, favicon: Option<&Picture>, out: &mut DrawList) {
+    fn project(&self, (left, right): (f32, f32), favicon: Option<&Picture>, out: &mut DrawList) {
         let (style, height) = (self.style, self.area.height);
         let (scale, ui) = (style.scale, style.scale.ui);
         let icon_left = left + TitleBarLayout::PAD * ui;
@@ -114,7 +118,9 @@ impl TitleBar<'_> {
                 at: (icon_left as usize, height.saturating_sub(icon_size) / 2),
             });
         }
-        let name = self.fonts.lay(Face::Strong, self.heading.project, scale);
+        let name_width = right - left - TitleBarLayout::icons_widths(ui)[0] + ROUNDING;
+        let project = self.heading.project;
+        let name = (self.fonts).fit(Face::Strong, project, name_width, scale);
         let name_left = icon_left + (TitleBarLayout::ICON + TitleBarLayout::GAP) * ui;
         let top = scale.centered(Face::Strong, 0, height);
         out.text(&name, (name_left, top), style.theme.text);
@@ -131,7 +137,7 @@ impl TitleBar<'_> {
     }
 
     /// Кнопка ветки: значок, имя, стрелка.
-    fn branch(&self, left: f32, out: &mut DrawList) {
+    fn branch(&self, (left, right): (f32, f32), out: &mut DrawList) {
         let (style, height) = (self.style, self.area.height);
         let (scale, gap, muted) = (
             style.scale,
@@ -141,7 +147,9 @@ impl TitleBar<'_> {
         let icon_top = scale.icon_top(Size::S16, 0, height);
         let icon_left = left + TitleBarLayout::PAD * scale.ui;
         out.icon(Icon::Branch, Size::S16, (icon_left, icon_top), muted);
-        let name = self.fonts.lay(Face::Body, self.heading.branch, scale);
+        let name_width = right - left - TitleBarLayout::icons_widths(scale.ui)[1] + ROUNDING;
+        let branch = self.heading.branch;
+        let name = self.fonts.fit(Face::Body, branch, name_width, scale);
         let name_left = icon_left + scale.icon(Size::S16) + gap;
         out.text(
             &name,
