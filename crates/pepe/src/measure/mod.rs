@@ -10,6 +10,7 @@ mod frames;
 mod highlighting;
 mod live;
 mod redraw;
+mod request;
 mod work;
 
 use std::{
@@ -49,6 +50,7 @@ pub fn run() -> ExitCode {
         ("frames", frames::frames),
         ("floats", frames::dialog_frames),
         ("diff", diff::rows),
+        ("request", request::rows),
         ("drag", drag::rows),
         ("redraw", redraw::rows),
         ("wrap", frames::wrap),

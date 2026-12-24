@@ -35,8 +35,8 @@ Ctrl+K | меню:; статус: в проекте нет репозитори�
 Ctrl+Alt+K | меню:; статус: в проекте нет репозитория git
 Ctrl+Shift+K | меню:
 Ctrl+Alt+Shift+K | меню:
-Ctrl+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+M | меню:; недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | меню:; недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | меню:; работа: Choosing; фоновая работа:

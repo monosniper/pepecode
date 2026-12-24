@@ -25,8 +25,8 @@ Alt+J | курсоры: 1:7-1:4
 Ctrl+Alt+Shift+J | курсоры: 1:7-1:4
 Ctrl+K | статус: в проекте нет репозитория git
 Ctrl+Alt+K | статус: в проекте нет репозитория git
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

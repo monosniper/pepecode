@@ -405,11 +405,12 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Reads, Some("open")) => Some("открытие файла"),
             (WorkQueue::Reads, Some("git page")) => Some("открытие сравнения"),
             (WorkQueue::Git, Some("versions")) => Some("чтение версий"),
+            (WorkQueue::Reads, Some("recent requests")) => Some("недавние запросы"),
             (WorkQueue::Reads, Some("dir")) => Some("чтение каталога"),
             (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)
             }
-            (WorkQueue::Programs, Some("connections")) => Some("подключения"),
+            (WorkQueue::Programs, Some("connections" | "gitlab status")) => Some("подключения"),
             (WorkQueue::Programs, Some("survey")) => Some("проверка окружения"),
             (WorkQueue::Clipboard, _) => Some("чтение буфера"),
             (WorkQueue::FileOps, Some("unpack")) => Some("распаковка"),

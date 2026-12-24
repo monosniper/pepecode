@@ -47,10 +47,18 @@ impl Editor {
         &self.gaps.list
     }
 
+    /// Промежутки перед строками с `first` по `last` и сразу после неё.
+    pub fn gaps_between(&self, first: usize, last: usize) -> &[Gap] {
+        let start = self.gaps().partition_point(|gap| gap.before < first);
+        let end = self.gaps().partition_point(|gap| gap.before <= last + 1);
+
+        &self.gaps()[start..end]
+    }
+
     /// Ряд, с которого начинается промежуток перед строкой `before`.
     pub fn gap_row(&self, before: usize) -> usize {
-        let is_same = |gap: &&Gap| gap.before == before;
-        let rows = (self.gaps().iter()).find(is_same).map_or(0, |gap| gap.rows);
+        let index = self.gaps().binary_search_by_key(&before, |gap| gap.before);
+        let rows = index.map_or(0, |index| self.gaps()[index].rows);
 
         self.row_of(before) - rows
     }

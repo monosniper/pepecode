@@ -1,7 +1,7 @@
 //! Рисование текста: ряды с фонами, подсветкой и подсказками, курсоры, колонки слева, докблоки и
 //! подпись строки.
 
-use std::{path::Path, sync::Arc};
+use std::{ops::RangeInclusive, path::Path, sync::Arc};
 
 use pepe_core::{
     Editor, Inlay, TextPosition,
@@ -143,7 +143,7 @@ impl TextPainter<'_> {
                 self.paint_gutter(row, inline.as_ref(), out);
             }
             if let Some(painter) = &inline {
-                self.paint_inline_diff(painter, rect.height, out);
+                self.paint_inline_diff(painter, (visible_lines.clone(), rect.height), out);
             }
             for row in rows {
                 self.paint_change_mark(row, out);
@@ -544,9 +544,16 @@ impl TextPainter<'_> {
     }
 
     /// Рисует в пустых рядах удалённые строки и подписи свёрнутых.
-    fn paint_inline_diff(&self, painter: &InlinePainter, height: usize, out: &mut DrawList) {
+    fn paint_inline_diff(
+        &self,
+        painter: &InlinePainter,
+        (lines, height): (RangeInclusive<usize>, usize),
+        out: &mut DrawList,
+    ) {
         let (editor, line) = (self.editor(), self.layout.grid.line);
-        for gap in editor.gaps() {
+        // Свёрнутое под последней видимой строкой кончается дальше неё.
+        let last = folded_span(editor, *lines.end()).map_or(*lines.end(), |(_, last)| last);
+        for gap in editor.gaps_between(*lines.start(), last) {
             let top = self.layout.row_top(editor.gap_row(gap.before));
             if top >= height as i32 {
                 break;

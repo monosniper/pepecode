@@ -21,8 +21,8 @@ Ctrl+Shift+G | ветки:; дерево: клавиши false, строк 4, в
 Ctrl+Alt+Shift+G | ветки:; дерево: клавиши false, строк 4, выбрана None, отмечено 0; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Shift+K | что отправить:
 Ctrl+Alt+Shift+K | что отправить:
-Ctrl+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | дерево: клавиши false, строк 4, выбрана None, отмечено 0; индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | дерево: клавиши false, строк 4, выбрана None, отмечено 0; индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

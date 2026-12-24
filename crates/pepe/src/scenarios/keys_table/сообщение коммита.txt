@@ -10,8 +10,8 @@ Ctrl+K | дерево: клавиши false, строк 4, выбрана None, 
 Ctrl+Alt+K | дерево: клавиши false, строк 4, выбрана None, отмечено 0
 Ctrl+Shift+K | что отправить:
 Ctrl+Alt+Shift+K | что отправить:
-Ctrl+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | дерево: клавиши false, строк 4, выбрана None, отмечено 0; недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | дерево: клавиши false, строк 4, выбрана None, отмечено 0; индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | дерево: клавиши false, строк 4, выбрана None, отмечено 0; индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

@@ -12,8 +12,8 @@ Ctrl+Shift+G | ветки:; работа: Branching; строка: Перекл�
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+K | статус: в проекте нет репозитория git
 Ctrl+Alt+K | статус: в проекте нет репозитория git
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
