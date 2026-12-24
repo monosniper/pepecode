@@ -251,13 +251,9 @@ fn enter_after_a_pull_from_the_close_button_says_nothing() {
 }
 
 #[test]
-fn branches_over_the_checkout_line_show_the_branches() {
+fn second_branches_shortcut_closes_the_popup() {
     let state = accepted_state("ветки-после-переключения");
-    assert!(
-        state["строка"].starts_with("Показать ветку"),
-        "{}",
-        state["строка"]
-    );
+    assert_eq!(state["строка"], "");
 }
 
 /// Записи снаружи просят проверить файлы на диске трижды, из них `shape.ts` - дважды. Новая
@@ -419,8 +415,7 @@ fn wheel_after_an_outside_delete_keeps_the_text() {
 fn branch_selected_under_the_disk_question() {
     let state = accepted_state("двойное-нажатие-в-окошке-веток-под-вопросом");
     assert_eq!(state["строка"], "");
-    let message = "есть несохранённые файлы";
-    assert!(state["статус"].starts_with(message), "{}", state["статус"]);
+    assert!(state["вопрос"].starts_with("\"Файл изменён на диске\""));
 }
 
 /// Переход назад ставит курсор на прежнее место, но сообщение в строке статуса не убирает.

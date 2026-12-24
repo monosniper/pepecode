@@ -433,3 +433,25 @@ fn menu_opens_from_the_row() {
         assert!(h.see::<OpenMenu>(&()).is_some());
     });
 }
+
+/// Вопрос о файле пропускает щелчки к окошку веток: ветка выбрана, но с несохранённым текстом на
+/// неё не перейти.
+#[test]
+fn branch_is_clicked_under_the_disk_question() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "другая"]);
+        refresh(h);
+        h.open("a.txt", false);
+        h.type_in("правка");
+        h.rewrite("a.txt", "снаружи\n");
+        h.watched(&["a.txt"]);
+        h.settle();
+        assert_eq!(h.questions(), 1);
+        press(h, "Ctrl+Shift+B");
+        click(h, &BRANCHES, "другая");
+        assert!(!h.visible(&BRANCHES));
+        assert_eq!(branch(h), "trunk");
+        let save = Phrase::SaveBeforeBranch(&"Ctrl+S").to_string();
+        assert_eq!(h.notice().map(|(text, _)| text), Some(&*save));
+    });
+}
