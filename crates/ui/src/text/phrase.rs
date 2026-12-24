@@ -145,8 +145,6 @@ pub enum Phrase<'a> {
         reason: &'a dyn Display,
     },
     ExitCode(i32),
-    /// Рабочие каталоги просмотра с правками, которые пора было удалить.
-    ReviewsKept(&'a dyn Display),
     Seconds(&'a dyn Display),
     ClaudeAsks(&'a dyn Display),
     PageOf {
@@ -228,7 +226,6 @@ pub enum Phrase<'a> {
         path: &'a dyn Display,
         error: &'a dyn Display,
     },
-    NotRevision(&'a dyn Display),
     /// Текст с большой буквы.
     Capitalized(&'a str),
     VersionIsOut(&'a dyn Display),
@@ -348,7 +345,6 @@ pub enum Phrase<'a> {
         files: usize,
     },
     Symbols(usize),
-    GitUser(&'a dyn Display),
     BranchIs(&'a dyn Display),
     Locals(usize),
     BadBranchName(&'a dyn Display),
@@ -478,10 +474,6 @@ pub enum Phrase<'a> {
         upstream: &'a dyn Display,
     },
     PushNew(&'a dyn Display),
-    ServerAhead {
-        upstream: &'a dyn Display,
-        count: usize,
-    },
     Pushed {
         branch: &'a dyn Display,
         count: usize,
@@ -520,7 +512,6 @@ pub enum Phrase<'a> {
         name: &'a dyn Display,
         count: usize,
     },
-    FetchedAgo(&'a dyn Display),
     ChangeNumber {
         number: usize,
         count: usize,
@@ -569,6 +560,9 @@ pub enum Phrase<'a> {
     FilesIn(usize),
     RequestInStatus(u64),
     UntouchedInRequest(u64),
+    SshWorks(&'a dyn Display),
+    TokenUntil(&'a dyn Display),
+    TokenNotSaved(&'a dyn Display),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

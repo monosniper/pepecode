@@ -8,7 +8,7 @@ use super::{DrawList, Face, Fonts, Item, PixelRect, Rect, Scale, UiStyle};
 use crate::{
     draw::{
         canvas::blend,
-        code::gutter::{digits, gutter_width},
+        code::gutter::gutter_width,
         hover_card::{
             InfoStyle, RunStyle,
             text_layout::{InfoColors, TextRun, TextSetter},
@@ -313,7 +313,7 @@ pub(crate) fn indent_and_width(
     width: usize,
     (scale, cell): (f32, f32),
 ) -> (f32, f32) {
-    let gutter = gutter_width(digits(editor), scale, cell);
+    let gutter = gutter_width(editor, scale, cell);
     let line = editor
         .buffer()
         .line(head, 0..editor.buffer().line_len(head));

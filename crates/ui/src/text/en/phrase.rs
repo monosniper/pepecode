@@ -182,10 +182,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Check \"{check}\" didn't run, keeping its previous issues: {reason}"
         ),
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
-        Phrase::ReviewsKept(paths) => write!(
-            f,
-            "Old review kept because it has uncommitted changes: {paths}"
-        ),
         Phrase::Seconds(spent) => write!(f, "{spent}s"),
         Phrase::ClaudeAsks(about) => write!(f, "Claude asks for permission: {about}"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
@@ -343,10 +339,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 "pepe: unknown option {flag}, see pepe --help for the list"
             )
         }
-        Phrase::NotRevision(base) => write!(
-            f,
-            "pepe: the second argument \"{base}\" isn't a git revision: a commit hash is required"
-        ),
         Phrase::TrashFailed { path, reason } => write!(f, "trash: {path}: {reason}"),
         Phrase::NotStarted { program, error } => {
             write!(f, "couldn't start \"{program}\": {error}")
@@ -477,7 +469,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::OfFiles { found, files } => write!(f, "{found} of {files} {}", files_word(files)),
         Phrase::Symbols(count) => write!(f, "{count} {}", plural(count, "symbol", "symbols")),
-        Phrase::GitUser(name) => write!(f, "user {name}"),
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
@@ -595,11 +586,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
         Phrase::PushNew(value) => write!(f, "{value} is new on the server"),
-        Phrase::ServerAhead { upstream, count } => write!(
-            f,
-            "{upstream} is {count} {} ahead",
-            count_noun(CountNoun::Commits, count)
-        ),
         Phrase::Pushed { branch, count } => write!(
             f,
             "{branch}: {count} {} pushed",
@@ -648,7 +634,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{count} {} only on it and will be lost: {name}",
             count_noun(CountNoun::Commits, count)
         ),
-        Phrase::FetchedAgo(value) => write!(f, "updated {value} ago"),
         Phrase::ChangeNumber { number, count } => write!(f, "Change {number} of {count}"),
         Phrase::ChangeExtent {
             first,
@@ -709,6 +694,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::FilesIn(value) => write!(f, "{value} {}", files_word(value)),
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · file not changed in the MR"),
+        Phrase::SshWorks(value) => write!(f, "SSH key works · signed in as {value}"),
+        Phrase::TokenUntil(value) => write!(f, "The token works until {value}"),
+        Phrase::TokenNotSaved(value) => write!(f, "the token was not saved: {value}"),
     }
 }
 

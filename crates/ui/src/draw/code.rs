@@ -5,12 +5,13 @@
 pub(crate) mod decorations;
 pub(crate) mod gutter;
 pub(crate) mod inlay;
+pub mod inline_diff;
 pub(crate) mod row;
 
 pub use crate::draw::{
     FILL_ACTIVE, FILL_HOVER, FILL_SELECTED,
     code::{
-        gutter::{CHANGE_MARK_ALPHA, FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD, digits, gutter_width},
+        gutter::{CHANGE_MARK_ALPHA, FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD, gutter_width},
         inlay::{INLAY_MARGIN, INLAY_PAD, inlays_between, seek_line},
         row::{FOLD_BADGE_PAD, fold_badge_right, folded_lines_label, note_left},
     },

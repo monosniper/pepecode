@@ -1338,7 +1338,11 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
                 .collect();
             lines.dedup();
 
-            lines
+            // Над изменённой строкой стоит её прежний вид: он занимает ряд.
+            let changed = h.changed_lines("a.txt").last().copied().unwrap_or(0);
+            (lines.into_iter())
+                .map(|row| if row > changed { row - 1 } else { row })
+                .collect::<Vec<usize>>()
         };
         assert_eq!(h.changed_lines("a.txt"), [3]);
         assert_eq!(signed_lines(&h), [0, 1, 2, 3, 4]);

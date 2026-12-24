@@ -19,6 +19,7 @@ use pepe_ui::{
 use crate::{
     config::view::Language,
     servers::view::{LanguageServerView, ServerState},
+    system::{GitlabStatus, TokenStatus},
 };
 
 /// Разделы по порядку.
@@ -54,6 +55,13 @@ pub(super) enum RowAction {
     UiLanguage,
     Language(usize),
     Gitlab,
+    GitlabToken,
+    /// Убрать токен GitLab из связки ключей.
+    ForgetToken,
+    /// Проверить подключение к GitLab.
+    CheckGitlab,
+    /// Открыть страницу GitLab, где создают токен.
+    CreateToken,
     Connectors,
     Scope,
     /// Включить или выключить проверку с этим номером.
@@ -78,6 +86,8 @@ pub(super) struct RowInputs<'a> {
     pub(super) key_label: &'a dyn Fn(KeyAction) -> String,
     pub(super) language_server: &'a dyn Fn(usize) -> Option<LanguageServerView>,
     pub(super) typed_gitlab: Option<&'a str>,
+    /// Подключение к GitLab; `None` - ещё не проверено.
+    pub(super) gitlab: Option<&'a GitlabStatus>,
 }
 
 /// Пустые данные - когда нужны только действия или высоты строк.
@@ -85,6 +95,7 @@ pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
     key_label: &|_| String::new(),
     language_server: &|_| None,
     typed_gitlab: None,
+    gitlab: None,
 };
 
 /// Строки раздела `section`; строк "Окружения" и "О программе" здесь нет: их дают `Requirements` и
@@ -98,7 +109,7 @@ pub(super) fn rows(
     match section {
         VIEW => view(settings, cards, row_inputs.key_label),
         LANGUAGES => languages(settings, row_inputs.language_server, row_inputs.key_label),
-        CONNECTIONS => connections(settings, row_inputs.typed_gitlab, report),
+        CONNECTIONS => connections(settings, row_inputs, report),
         CHECKS => checks(settings),
         _ => Vec::new(),
     }
@@ -292,31 +303,100 @@ fn languages(
     rows
 }
 
+/// Карточка GitLab: вход по SSH, адрес и токен. Без токена всё работает, но запросы на слияние
+/// видны без названий.
+fn gitlab_card(settings: &Settings, inputs: &RowInputs) -> Vec<SettingRow<RowAction>> {
+    let host = &settings.gitlab;
+    let shown_host = match inputs.typed_gitlab {
+        Some(typed_host) => typed_host.to_owned(),
+        None if host.is_empty() => t(UiText::NotSet).to_owned(),
+        None => host.clone(),
+    };
+    let title = match host.is_empty() {
+        true => t(UiText::GitlabGroup).to_owned(),
+        false => format!("{} · {host}", t(UiText::GitlabGroup)),
+    };
+    let address = row(
+        t(UiText::GitlabHost),
+        "",
+        Control::Value(shown_host),
+        RowAction::Gitlab,
+    );
+    let mut rows = vec![group(&title, t(UiText::GitlabNote)), address];
+    if host.is_empty() {
+        return rows;
+    }
+    let name = host.split(':').next().unwrap_or(host);
+    let ssh = inputs.gitlab.map(|status| &status.ssh);
+    let label = match ssh {
+        None => t(UiText::CheckingSsh).to_owned(),
+        Some(Ok(user)) => Phrase::SshWorks(user).to_string(),
+        Some(Err(_)) => t(UiText::SshRefused).to_owned(),
+    };
+    rows.push(row(
+        &label,
+        &format!("ssh -T git@{name}"),
+        Control::Button(t(UiText::CheckAgain).into()),
+        RowAction::CheckGitlab,
+    ));
+    if let Some(Err(error)) = ssh {
+        rows.push(note(error));
+    }
+    let token = inputs.gitlab.map(|status| &status.token);
+    let mask = match token {
+        Some(TokenStatus::Valid { mask, .. } | TokenStatus::Refused { mask }) => mask.clone(),
+        Some(TokenStatus::Missing) | None => t(UiText::NotSet).to_owned(),
+    };
+    rows.push(row(
+        t(UiText::AccessToken),
+        t(UiText::TokenOptional),
+        Control::Value(mask),
+        RowAction::GitlabToken,
+    ));
+    rows.push(match token {
+        Some(TokenStatus::Valid { .. } | TokenStatus::Refused { .. }) => row(
+            t(UiText::StoredToken),
+            "",
+            Control::Button(t(UiText::ForgetToken).into()),
+            RowAction::ForgetToken,
+        ),
+        Some(TokenStatus::Missing) | None => row(
+            t(UiText::NewToken),
+            t(UiText::TokenRights),
+            Control::Button(t(UiText::CreateToken).into()),
+            RowAction::CreateToken,
+        ),
+    });
+    rows.extend(token.map(|token| {
+        note(&match token {
+            TokenStatus::Missing => t(UiText::WithoutToken).to_owned(),
+            TokenStatus::Valid { until: None, .. } => t(UiText::TokenWorks).to_owned(),
+            TokenStatus::Valid {
+                until: Some(until), ..
+            } => Phrase::TokenUntil(until).to_string(),
+            TokenStatus::Refused { .. } => t(UiText::TokenRefused).to_owned(),
+        })
+    }));
+
+    rows
+}
+
 fn connections(
     settings: &Settings,
-    typed_host: Option<&str>,
+    inputs: &RowInputs,
     report: &[String],
 ) -> Vec<SettingRow<RowAction>> {
-    let host = match typed_host {
-        Some(typed_host) => typed_host.to_owned(),
-        None if settings.gitlab.is_empty() => t(UiText::NotSet).to_owned(),
-        None => settings.gitlab.clone(),
-    };
-    let mut rows = vec![
-        group(t(UiText::GitlabGroup), ""),
-        row(
-            t(UiText::GitlabHost),
-            t(UiText::GitlabHostNote),
-            Control::Value(host),
-            RowAction::Gitlab,
-        ),
+    let mut rows = gitlab_card(settings, inputs);
+    rows.extend([
+        note(t(UiText::TokensNote)),
+        group(t(UiText::OtherConnections), ""),
         row(
             t(UiText::SectionConnections),
             t(UiText::ConnectionsNote),
             Control::Button(t(UiText::Check).into()),
             RowAction::Connectors,
         ),
-    ];
+    ]);
     if !report.is_empty() {
         rows.push(group(t(UiText::Report), ""));
         rows.extend(report.iter().map(|line| note(line)));
@@ -394,6 +474,11 @@ pub(super) enum RowEffect {
     OpenSettings,
     /// Открыть поле узла GitLab с нынешним значением.
     EditGitlab(String),
+    /// Открыть пустое поле токена.
+    EditToken,
+    ForgetToken,
+    CheckGitlab,
+    CreateToken,
     Connectors,
     /// Открыть скрипт проверки по этому пути; `None` - в команде нет скрипта.
     CheckCode(Option<String>),
@@ -483,6 +568,10 @@ pub(super) fn row_effect(
         }
         RowAction::OpenSettings => return RowEffect::OpenSettings,
         RowAction::Gitlab => return RowEffect::EditGitlab(settings.gitlab.clone()),
+        RowAction::GitlabToken => return RowEffect::EditToken,
+        RowAction::ForgetToken => return RowEffect::ForgetToken,
+        RowAction::CheckGitlab => return RowEffect::CheckGitlab,
+        RowAction::CreateToken => return RowEffect::CreateToken,
         RowAction::Connectors => return RowEffect::Connectors,
         RowAction::CheckCode(number) => {
             return RowEffect::CheckCode(script(&settings.checks[number].command));

@@ -13,6 +13,7 @@ use super::{
     view::{LineGaps, search_preview_text},
 };
 use crate::{
+    changes::msg::ChangesMsg,
     exec::{
         Cx, ViewReader,
         input::{HitSpot, KeyAction, Preedit},
@@ -157,6 +158,9 @@ impl Texts {
                 open_text.apply(Command::Wrap(visible_size.wrap_width));
             }
             open_text.apply_scroll_mode(scroll_mode, visible_size, cx.now);
+            for head in open_text.take_unfolded() {
+                cx.send(ChangesMsg::Unfolded(path.clone(), head));
+            }
             open_text.temporary &= open_text.editor().buffer().revision() == old_revision;
             // Предпросмотр сам показывает нужное место: команды пользователя тут не было.
             if !matches!(scroll_mode, ScrollMode::UpperThird) {
@@ -221,9 +225,15 @@ impl Texts {
         let revealed = revealed.and_then(|it| it.gaps.first()).copied();
         let gaps = published.iter().flat_map(|it| it.gaps.iter().copied());
         let (gaps, now) = (gaps.collect(), cx.now);
+        let folds: Vec<_> = (published.iter())
+            .flat_map(|it| it.folds.iter().copied())
+            .collect();
+        let old_line_count = published.iter().find_map(|it| it.old_line_count);
         let is_new = revealed.is_some_and(|gap| !open_text.editor().gaps().contains(&gap));
         let visible_size = self.visible_size(path, cx);
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+            open_text.set_old_numbers(old_line_count, now);
+            open_text.set_asked_folds(folds, now);
             open_text.set_gaps(gaps, now);
             if let Some((gap, visible_size)) = revealed.filter(|_| is_new).zip(visible_size) {
                 open_text.reveal_gap(gap, visible_size, now);

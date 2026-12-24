@@ -24,8 +24,7 @@ use pepe_ui::{
 
 use super::{
     REVIEWED, Vcs,
-    msg::VcsMsg,
-    request_panel::PanelView,
+    msg::{PanelView, ReviewContents, VcsMsg},
     view::{OpenedRequest, OpenedRequestView, ReviewedCommit, ReviewedFile},
 };
 use crate::{
@@ -78,13 +77,6 @@ impl ComputeView<OpenedRequest> for Review {
             files: Arc::clone(&self.files),
         }
     }
-}
-
-/// Что поменял запрос: файлы и коммиты.
-#[derive(Clone, Debug, Default)]
-pub struct ReviewContents {
-    files: Vec<ReviewedFile>,
-    commits: Vec<ReviewedCommit>,
 }
 
 fn contents(system: &dyn System, root: &Path, base: &str) -> Result<ReviewContents, String> {

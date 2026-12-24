@@ -22,9 +22,9 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Vcs,
-    branches::{BranchesAnchor, title_anchor},
     msg::VcsMsg,
     review::is_cached,
+    title_anchor::{TitleAnchor, title_anchor},
 };
 use crate::{
     exec::{
@@ -199,7 +199,7 @@ impl Requests {
         })
     }
 
-    fn layout(&self, painter: &Painter, anchor: BranchesAnchor) -> RequestsLayout {
+    fn layout(&self, painter: &Painter, anchor: TitleAnchor) -> RequestsLayout {
         self.with_view(|view| RequestsLayout::new(painter, anchor.area, anchor.left, view))
     }
 
@@ -212,7 +212,7 @@ impl Requests {
 }
 
 /// Место под кнопкой "Открыть MR", а при открытом запросе - под его плашкой.
-fn anchor(views: &ViewReader) -> Option<BranchesAnchor> {
+fn anchor(views: &ViewReader) -> Option<TitleAnchor> {
     let is_open = views.read::<super::view::OpenedRequest>(&()).is_some();
 
     title_anchor(views, if is_open { 1 } else { 2 })

@@ -402,6 +402,51 @@ pub fn merge(base: &impl Lines, ours: &impl Lines, theirs: &impl Lines) -> Vec<M
     blocks
 }
 
+/// Номер строки `line` нового текста в прежнем; `None` - строка новая.
+pub fn old_line(changes: &[LineChange], line: usize) -> Option<usize> {
+    let index = changes.partition_point(|change| change.new.end <= line);
+    if changes
+        .get(index)
+        .is_some_and(|change| change.new.contains(&line))
+    {
+        return None;
+    }
+    let (old_end, new_end) = match index.checked_sub(1) {
+        Some(index) => (changes[index].old.end, changes[index].new.end),
+        None => (0, 0),
+    };
+
+    Some(line - new_end + old_end)
+}
+
+/// Длинные куски нового текста из `line_count` строк без изменений: видимая строка перед скрытыми и
+/// последняя скрытая. Вокруг каждого изменения видно `context` строк.
+pub fn unchanged_folds(
+    changes: &[LineChange],
+    line_count: usize,
+    context: usize,
+) -> Vec<(usize, usize)> {
+    /// Меньше строк прятать незачем.
+    const MIN_HIDDEN: usize = 4;
+    let starts = [0]
+        .into_iter()
+        .chain(changes.iter().map(|change| change.new.end));
+    let ends = (changes.iter().map(|change| change.new.start)).chain([line_count]);
+    let folds = starts.zip(ends).filter_map(|(start, end)| {
+        // Перед скрытыми всегда видна строка: на ней держится свёртка.
+        let first = if start == 0 { 1 } else { start + context };
+        let last = if end == line_count {
+            end
+        } else {
+            end.saturating_sub(context)
+        };
+
+        (last >= first + MIN_HIDDEN).then(|| (first - 1, last - 1))
+    });
+
+    folds.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -653,5 +698,17 @@ mod tests {
             let counts = (base.line_count(), ours.line_count(), theirs.line_count());
             assert_eq!(ends, counts, "{seed}");
         }
+    }
+
+    #[test]
+    fn old_numbers_and_unchanged_lines_go_around_the_changes() {
+        let change = |old, new| LineChange { old, new };
+        let changes = [change(10..11, 10..12), change(20..23, 21..21)];
+        let numbers = [0, 9, 10, 11, 12, 20, 21].map(|line| old_line(&changes, line));
+        let expected = [Some(0), Some(9), None, None, Some(11), Some(19), Some(23)];
+        assert_eq!(numbers, expected);
+        assert_eq!(unchanged_folds(&changes, 40, 3), [(0, 6), (23, 39)]);
+        assert_eq!(unchanged_folds(&changes, 25, 1), [(0, 8), (12, 19)]);
+        assert_eq!(unchanged_folds(&[], 0, 3), []);
     }
 }

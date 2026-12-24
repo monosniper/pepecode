@@ -3,7 +3,7 @@
 
 use super::{DiffSpot, FilledButton, FilledButtonKind, GhostButton, HistorySpot, Painter};
 use crate::{
-    draw::{Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect},
+    draw::{Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect, UiStyle},
     keys::KeyAction,
 };
 
@@ -60,8 +60,13 @@ pub struct DiffHeaderLayout {
 }
 
 impl DiffHeaderLayout {
+    /// Высота любой шапки.
+    pub fn height_of(style: &UiStyle) -> usize {
+        style.scale.size(HEIGHT)
+    }
+
     pub fn new(painter: &Painter, header: &DiffHeader, width: f32) -> Self {
-        let height = painter.style.scale.size(HEIGHT);
+        let height = Self::height_of(painter.style);
         let side = painter.style.scale.size(BUTTON);
         let top = ((height - side) / 2) as i32;
         let mut right = width - painter.scaled(PAD_RIGHT);

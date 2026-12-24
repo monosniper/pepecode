@@ -54,16 +54,23 @@ impl TextDecorations {
 }
 
 /// Ширина колонки номеров для файла, в номерах строк которого `digits` цифр шириной `cell`.
-fn numbers_width(digits: usize, scale: f32, cell: f32) -> f32 {
+pub(super) fn numbers_width(digits: usize, scale: f32, cell: f32) -> f32 {
     (NUMBERS * scale).max(digits as f32 * cell + NUMBER_PAD * scale)
 }
 
-/// Общая ширина колонок слева от текста: с неё начинается текст.
-pub fn gutter_width(digits: usize, scale: f32, cell: f32) -> f32 {
-    numbers_width(digits, scale, cell) + (MARK + GIT + FOLD + TEXT_PAD) * scale
+/// Общая ширина колонок слева от текста: с неё начинается текст. У сравнения прямо в тексте есть и
+/// колонка прежних номеров.
+pub fn gutter_width(editor: &Editor, scale: f32, cell: f32) -> f32 {
+    let old_numbers = editor.old_line_count().map_or(0.0, |count| {
+        numbers_width(count.max(1).ilog10() as usize + 1, scale, cell)
+    });
+
+    old_numbers
+        + numbers_width(digits(editor), scale, cell)
+        + (MARK + GIT + FOLD + TEXT_PAD) * scale
 }
 
 /// Число цифр в номерах строк редактора.
-pub fn digits(editor: &Editor) -> usize {
+fn digits(editor: &Editor) -> usize {
     editor.buffer().line_count().ilog10() as usize + 1
 }

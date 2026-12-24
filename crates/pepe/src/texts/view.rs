@@ -295,12 +295,16 @@ pub(crate) fn decorations(path: &PathBuf, views: &ViewReader) -> TextDecorations
 }
 
 /// Пустые ряды, которые владелец просит раздвинуть в тексте `revision`, чтобы рисовать в них.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineGapsView {
     pub revision: u64,
     pub gaps: Vec<Gap>,
     /// Прокрутить текст так, чтобы новый промежуток был виден.
     pub is_revealed: bool,
+    /// Что свернуть: видимая строка и последняя скрытая под ней.
+    pub folds: Vec<(usize, usize)>,
+    /// Сколько строк в прежнем тексте, чьи номера нужны слева.
+    pub old_line_count: Option<usize>,
 }
 
 pub struct LineGaps;

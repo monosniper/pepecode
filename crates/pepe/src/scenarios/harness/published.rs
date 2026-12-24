@@ -119,7 +119,10 @@ impl Harness {
         let decorations = self.see::<Decorations>(&(ComponentId::Changes, self.path(name)));
         let changes = decorations
             .into_iter()
-            .flat_map(|it| it.line_changes.iter());
+            .flat_map(|it| match &it.inline_diff {
+                Some(diff) => diff.changes.iter(),
+                None => it.line_changes.iter(),
+            });
 
         changes.flat_map(|change| change.new.clone()).collect()
     }

@@ -176,10 +176,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "проверка \"{check}\" не выполнена, прежние замечания оставлены: {reason}"
         ),
         Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
-        Phrase::ReviewsKept(paths) => write!(
-            f,
-            "старый просмотр не удалён, в нём есть незакоммиченные правки: {paths}"
-        ),
         Phrase::Seconds(spent) => write!(f, "{spent} с"),
         Phrase::ClaudeAsks(about) => write!(f, "Claude просит разрешения на {about}"),
         Phrase::PageOf { page, pages } => write!(f, "стр. {page} из {pages}"),
@@ -337,10 +333,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 "pepe: незнакомый ключ {flag}, список ключей: pepe --help"
             )
         }
-        Phrase::NotRevision(base) => write!(
-            f,
-            "pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита"
-        ),
         Phrase::TrashFailed { path, reason } => write!(f, "корзина: {path}: {reason}"),
         Phrase::NotStarted { program, error } => {
             write!(f, "не удалось запустить \"{program}\": {error}")
@@ -477,7 +469,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{count} {}",
             plural(count, ["символ", "символа", "символов"])
         ),
-        Phrase::GitUser(name) => write!(f, "пользователь {name}"),
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" не годится как имя ветки"),
@@ -597,11 +588,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} не читается в {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
         Phrase::PushNew(value) => write!(f, "{value} - новая ветка на сервере"),
-        Phrase::ServerAhead { upstream, count } => write!(
-            f,
-            "{upstream} впереди на {count} {}",
-            plural(count, forms(CountNoun::Commits))
-        ),
         Phrase::Pushed { branch, count } => write!(
             f,
             "{branch}: отправлено {count} {}",
@@ -674,7 +660,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{count} {} только на ней и пропадут: {name}",
             plural(count, ["коммит есть", "коммита есть", "коммитов есть"])
         ),
-        Phrase::FetchedAgo(value) => write!(f, "обновлено {value} назад"),
         Phrase::ChangeNumber { number, count } => write!(f, "Изменение {number} из {count}"),
         Phrase::ChangeExtent {
             first,
@@ -735,6 +720,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::FilesIn(value) => write!(f, "{value} {}", plural(value, forms(CountNoun::Files))),
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),
+        Phrase::SshWorks(value) => write!(f, "Ключ SSH работает · вход как {value}"),
+        Phrase::TokenUntil(value) => write!(f, "Токен действует до {value}"),
+        Phrase::TokenNotSaved(value) => write!(f, "токен не записан: {value}"),
     }
 }
 

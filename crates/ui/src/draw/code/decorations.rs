@@ -1,5 +1,6 @@
 //! Оформление текста: всё, что другие части редактора показывают поверх кода.
 
+use super::inline_diff::InlineDiff;
 use std::{ops::Range, sync::Arc};
 
 use pepe_core::diff::LineChange;
@@ -42,6 +43,8 @@ pub struct TextDecorations {
     /// Докблоки, которые можно показать оформленными, по порядку. У первой строки каждого стоит
     /// значок переключения вида; свёрнутый высокой строкой рисуется оформленным.
     pub docs: Arc<Vec<DocBlock>>,
+    /// Сравнение с другой версией прямо в тексте.
+    pub inline_diff: Option<Arc<InlineDiff>>,
 }
 
 impl TextDecorations {
@@ -72,6 +75,7 @@ impl TextDecorations {
             line_changes: non_empty(self.line_changes, &other.line_changes),
             line_fills: non_empty(self.line_fills, &other.line_fills),
             docs: non_empty(self.docs, &other.docs),
+            inline_diff: self.inline_diff.or_else(|| other.inline_diff.clone()),
         }
     }
 }
@@ -97,6 +101,7 @@ impl PartialEq for TextDecorations {
             && Arc::ptr_eq(&self.line_changes, &other.line_changes)
             && Arc::ptr_eq(&self.line_fills, &other.line_fills)
             && Arc::ptr_eq(&self.docs, &other.docs)
+            && self.inline_diff == other.inline_diff
             && (self.link, &self.line_end_note) == (other.link, &other.line_end_note)
             && self.problem_counts == other.problem_counts
     }

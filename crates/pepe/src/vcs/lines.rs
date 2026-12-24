@@ -69,7 +69,8 @@ impl Vcs {
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
-        if !self.local_branches.has_repo() || !text.supported || text.dirty {
+        let has_repo = self.local_branches.has_repo() || self.review().is_some();
+        if !has_repo || !text.supported || text.dirty {
             return;
         }
         let revision = text.revision();

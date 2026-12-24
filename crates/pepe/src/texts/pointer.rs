@@ -10,10 +10,7 @@ use pepe_core::Command;
 use pepe_lib::{editor::caret_tracking::drag_speed, keymap::Gesture};
 use pepe_ui::draw::{
     TextDecorations,
-    code::{
-        FOLD, FOLD_BADGE_PAD, GIT, MARK, TEXT_PAD, fold_badge_right, folded_lines_label,
-        folded_span,
-    },
+    code::{FOLD, FOLD_BADGE_PAD, GIT, MARK, TEXT_PAD, fold_badge_right, folded_span},
     docblock,
 };
 
@@ -81,6 +78,11 @@ impl RowLayout<'_> {
         rect: Rect,
     ) -> Option<(HitSpot, HorizontalRange, Row)> {
         let (x, y) = ((at.x - rect.x) as f32, at.y - rect.y);
+        if let Some((head, _)) = self.unchanged_fold(decorations, y) {
+            let row = self.row_at_height(y)?;
+
+            return Some((HitSpot::UnchangedLines(head), (0.0, f32::INFINITY), row));
+        }
         let row = self.row_at_height(y)?;
         // Ссылки оформленного докблока лежат поверх него.
         if let Some((index, _, edges)) = self.link(decorations, at, rect) {
@@ -97,7 +99,11 @@ impl RowLayout<'_> {
                 .is_ok()
         };
         let has_implementation = || decorations.method_icon(line).is_some() || has_interface();
-        let fold_icon = (is_first_row && fold_at(self, decorations, line).is_some()).then_some((
+        let is_unchanged =
+            (decorations.inline_diff.as_ref()).is_some_and(|diff| diff.is_folded_after(line));
+        let has_fold_icon =
+            is_first_row && !is_unchanged && fold_at(self, decorations, line).is_some();
+        let fold_icon = has_fold_icon.then_some((
             HitSpot::Fold(line),
             (gutter_right - FOLD * ui, gutter_right),
         ));
@@ -120,7 +126,7 @@ impl RowLayout<'_> {
 
             (HitSpot::LineChange(index), (left, left + GIT * ui))
         });
-        let folded_label = folded_lines_label(self.editor, line).filter(|_| row.last);
+        let folded_label = super::paint::folded_label(self.editor, decorations, &row);
         let folded_badge = folded_label.map(|folded_label| {
             (
                 HitSpot::FoldedLines(line),
@@ -421,7 +427,9 @@ impl Texts {
                 cx.capture_pointer(PointerCapture::Drag);
                 self.drag_thumb(path, Some(at), cx);
             }
-            HitSpot::Fold(line) | HitSpot::FoldedLines(line) => self.toggle_fold(path, line, cx),
+            HitSpot::Fold(line) | HitSpot::FoldedLines(line) | HitSpot::UnchangedLines(line) => {
+                self.toggle_fold(path, line, cx);
+            }
             // Значок у метода или интерфейса открывает переход.
             HitSpot::ImplementationIcon(_) => cx.act(
                 Action::Key(KeyAction::CodeDefinition),

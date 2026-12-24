@@ -1,11 +1,12 @@
-//! Составляет для экрана настроек отчёт о подключениях: git, GitHub, GitLab, ключи SSH.
+//! Составляет для экрана настроек отчёт о подключениях: git, GitHub, ключи SSH; отдельно проверяет подключение
+//! к GitLab.
 
-use std::{env, fs, path::Path, thread, time::Duration};
+use std::{fs, path::Path, thread, time::Duration};
 
-use crate::text::{Phrase, UiText, t};
+use crate::text::{UiText, t};
 use crate::{
     infra::process::{LOCAL_TIMEOUT, call},
-    vcs::git,
+    vcs::{git, tokens::token},
 };
 
 /// Сколько отчёт ждёт ответа одного подключения.
@@ -18,10 +19,120 @@ fn ssh_target(host: &str) -> String {
     format!("git@{name}")
 }
 
+/// Подключение к GitLab: ключ SSH нужен самому git, токен - только для названий запросов.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GitlabStatus {
+    /// Под кем сервер пускает по ключу или что он ответил.
+    pub ssh: Result<String, String>,
+    pub token: TokenStatus,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TokenStatus {
+    Missing,
+    /// GitLab его принял: видимая часть токена и последний день, если он есть.
+    Valid {
+        mask: String,
+        until: Option<String>,
+    },
+    /// GitLab его не принял или не ответил.
+    Refused {
+        mask: String,
+    },
+}
+
+/// Токен, у которого видны начало и последние знаки.
+fn masked(token: &str) -> String {
+    /// Короче токенов не бывает: у такого не видно ничего.
+    const MIN_LEN: usize = 12;
+    const PREFIX: &str = "glpat-";
+    let count = token.chars().count();
+    let (prefix, end) = match count >= MIN_LEN {
+        true => (
+            if token.starts_with(PREFIX) {
+                PREFIX
+            } else {
+                ""
+            },
+            token.chars().skip(count - 4).collect(),
+        ),
+        false => ("", String::new()),
+    };
+
+    format!("{prefix}••••••••{end}")
+}
+
+/// Имя из приветствия "Welcome to GitLab, @имя!".
+fn greeted_user(greeting: &str) -> Option<&str> {
+    let (_, name) = greeting.lines().find_map(|line| line.split_once(", @"))?;
+
+    Some(name.trim_end().trim_end_matches('!'))
+}
+
+fn ask_ssh(host: &str) -> String {
+    let target = ssh_target(host);
+    let arguments = [
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=5",
+        &target,
+    ];
+    let output = call("ssh", &arguments, None, None, PROBE_TIMEOUT);
+
+    // Узел не даёт оболочки: он здоровается и завершает команду, бывает, с кодом отказа.
+    output.unwrap_or_else(|error| error)
+}
+
+fn token_status(host: &str) -> TokenStatus {
+    let Some(token) = token(host) else {
+        return TokenStatus::Missing;
+    };
+    let mask = masked(&token);
+    // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
+    let header = format!("PRIVATE-TOKEN: {token}");
+    let address = format!("https://{host}/api/v4/personal_access_tokens/self");
+    let arguments = ["-s", "--max-time", "5", "--header", "@-", &address];
+    let answer = call("curl", &arguments, None, Some(&header), PROBE_TIMEOUT).ok();
+    let answer = answer.and_then(|it| serde_json::from_str::<serde_json::Value>(&it).ok());
+    let is_active = (answer.as_ref())
+        .and_then(|answer| answer.get("active")?.as_bool())
+        .unwrap_or(false);
+    let until = answer.and_then(|answer| Some(answer.get("expires_at")?.as_str()?.to_owned()));
+
+    match is_active {
+        true => TokenStatus::Valid { mask, until },
+        false => TokenStatus::Refused { mask },
+    }
+}
+
+/// Проверяет подключение к узлу GitLab `host`. Спрашивает сервер, поэтому вызывается из фонового
+/// потока; токен отправляется только на этот узел.
+pub fn gitlab_status(host: &str) -> GitlabStatus {
+    let (greeting, token) = thread::scope(|scope| {
+        let greeting = scope.spawn(|| ask_ssh(host));
+
+        (greeting.join().unwrap_or_default(), token_status(host))
+    });
+    let last_line = || {
+        greeting
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+
+    GitlabStatus {
+        ssh: (greeted_user(&greeting)).map_or_else(|| Err(last_line()), |name| Ok(name.into())),
+        token,
+    }
+}
+
 /// Отчёт о подключениях проекта `root`. Спрашивает программы и серверы, поэтому вызывается из
-/// фонового потока. Значения токенов и пароль из адреса origin в отчёт не попадают; токен GitLab
-/// отправляется только на узел `gitlab` из настроек.
-pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
+/// фонового потока. Пароль из адреса origin в отчёт не попадает.
+pub fn connectors(root: Option<&Path>) -> String {
     let run_program = |program: &str, arguments: &[&str]| {
         call(program, arguments, None, None, PROBE_TIMEOUT).ok()
     };
@@ -33,26 +144,8 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             .unwrap_or(fallback.into())
     };
     let ssh_greeting = |host: &str| {
-        let target = ssh_target(host);
-        let output = call(
-            "ssh",
-            &[
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=5",
-                &target,
-            ],
-            None,
-            None,
-            PROBE_TIMEOUT,
-        );
-        // Узел не даёт оболочки: он здоровается и завершает команду с кодом отказа.
-        let output = output.unwrap_or_else(|error| error);
-
         answer_or(
-            output.lines().last().map(str::to_owned),
+            ask_ssh(host).lines().last().map(str::to_owned),
             t(UiText::NotResponding),
         )
     };
@@ -62,49 +155,21 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     let origin = origin.map_or(t(UiText::No).into(), |(host, path)| {
         format!("{host}: {path}")
     });
-    let token = env::var("GITLAB_TOKEN")
-        .ok()
-        .filter(|token| !token.is_empty());
-    let gitlab_user = || {
-        // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
-        let header = format!("PRIVATE-TOKEN: {}", token.as_ref()?);
-        let address = format!("https://{gitlab}/api/v4/user");
-        let arguments = ["-s", "--max-time", "5", "--header", "@-", &address];
-        let output = call("curl", &arguments, None, Some(&header), PROBE_TIMEOUT).ok()?;
-        let output: serde_json::Value = serde_json::from_str(&output).ok()?;
-        let name = output.get("username")?.as_str()?;
-
-        Some(Phrase::GitUser(&name).to_string())
-    };
     // Узлы спрашиваются одновременно, чтобы без сети отчёт ждал один срок, а не их сумму.
-    let (version, name, email, gh_login, github_ssh, gitlab_answers) = thread::scope(|scope| {
+    let (version, name, email, gh_login, github_ssh) = thread::scope(|scope| {
         let gh_login = scope.spawn(|| run_program("gh", &["api", "user", "--jq", ".login"]));
         let github_ssh = scope.spawn(|| ssh_greeting("github.com"));
-        let gitlab_answers = (!gitlab.is_empty()).then(|| {
-            (
-                scope.spawn(gitlab_user),
-                scope.spawn(|| ssh_greeting(gitlab)),
-            )
-        });
         let git_output =
             |arguments: &[&str]| git::run(Path::new("/"), arguments, PROBE_TIMEOUT).ok();
         let version = git_output(&["--version"]);
         let name = git_output(&["config", "--global", "user.name"]);
         let email = git_output(&["config", "--global", "user.email"]);
-        let gitlab_answers = gitlab_answers.map(|(user_probe, ssh_probe)| {
-            (
-                user_probe.join().ok().flatten(),
-                ssh_probe.join().unwrap_or_default(),
-            )
-        });
-
         (
             version,
             name,
             email,
             gh_login.join().ok().flatten(),
             github_ssh.join().unwrap_or_default(),
-            gitlab_answers,
         )
     });
     let mut report = vec![
@@ -124,28 +189,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         "GitHub".to_owned(),
         format!("  gh: {}", answer_or(gh_login, t(UiText::GhNotInstalled))),
         format!("  SSH: {github_ssh}"),
-        String::new(),
     ];
-    match gitlab_answers {
-        None => report.push(t(UiText::GitlabNoHost).into()),
-        Some((api_user, ssh_answer)) => report.extend([
-            format!("GitLab ({gitlab})"),
-            format!(
-                "  {}: {}",
-                t(UiText::GitlabToken),
-                if token.is_some() {
-                    t(UiText::IsSet)
-                } else {
-                    t(UiText::NotSet)
-                }
-            ),
-            format!(
-                "  API: {}",
-                api_user.unwrap_or(t(UiText::ApiNoAnswer).into())
-            ),
-            format!("  SSH: {ssh_answer}"),
-        ]),
-    }
     let keys = crate::platform::home().and_then(|home| fs::read_dir(home.join(".ssh")).ok());
     let keys = keys.into_iter().flatten().flatten();
     let keys = keys.map(|entry| entry.file_name().to_string_lossy().into_owned());
@@ -164,6 +208,20 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_is_shown_only_by_its_ends() {
+        assert_eq!(masked("glpat-abcdefgh3f9a"), "glpat-••••••••3f9a");
+        assert_eq!(masked("abcdefghijklmnop"), "••••••••mnop");
+        assert_eq!(masked("короткий"), "••••••••");
+    }
+
+    #[test]
+    fn greeting_names_the_user() {
+        let greeting = "Warning: что-то\nWelcome to GitLab, @d.belov!\n";
+        assert_eq!(greeted_user(greeting), Some("d.belov"));
+        assert_eq!(greeted_user("git@h: Permission denied (publickey)."), None);
+    }
 
     #[test]
     fn port_of_the_site_is_not_told_to_ssh() {

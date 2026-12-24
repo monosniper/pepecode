@@ -35,8 +35,8 @@ use crate::{
     symbol_rename::msg::SymbolRenameMsg,
     texts::{msg::TextsMsg, view::Text},
     unsaved_changes::msg::UnsavedChangesMsg,
+    vcs::msg::PanelView,
     vcs::msg::VcsMsg,
-    vcs::request_panel::PanelView,
 };
 
 /// Компоненты: имя, поле в `Components`, тип.
@@ -192,6 +192,7 @@ macro_rules! view_types {
             Repository: repository = crate::vcs::view::Repository;
             ChangedFiles: changed_files = crate::changes::view::ChangedFiles;
             FilesSincePoint: files_since_point = crate::changes::view::FilesSincePoint;
+            InlineHeader: inline_header = crate::changes::view::InlineHeader;
             ComparedCommit: compared_commit = crate::vcs::view::ComparedCommit;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;
@@ -238,6 +239,8 @@ pub enum AreaId {
     InfoPopup,
     /// Окошко "Открыть MR".
     Requests,
+    /// Шапка сравнения над текстом файла запроса на слияние.
+    DiffHeader(PathBuf),
     Signature,
     Tooltip,
     /// Плашка обновления редактора.

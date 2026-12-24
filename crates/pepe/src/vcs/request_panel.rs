@@ -20,7 +20,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Vcs,
-    msg::VcsMsg,
+    msg::{PanelView, VcsMsg},
     view::{ReviewedCommit, ReviewedFile},
 };
 use crate::{
@@ -59,12 +59,6 @@ const LIST_ACTIONS: &[KeyAction] = &[
 ];
 const ACTIONS: &[KeyAction] =
     &concat_actions::<{ LIST_ACTIONS.len() + field::ACTS.len() }>(&[LIST_ACTIONS, field::ACTS]);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanelView {
-    Files,
-    Commits,
-}
 
 /// Строка дерева: папка или файл с этим номером.
 #[derive(Clone, Debug, PartialEq)]

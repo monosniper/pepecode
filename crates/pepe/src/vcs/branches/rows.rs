@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 use pepe_lib::{search::fuzzy, vcs::repository::LocalBranch};
 use pepe_ui::{
     draw::{
-        Icon, PixelRect, UiStyle,
+        Icon, UiStyle,
         parts::{BranchLine, BranchRow, BranchesLayout, Painter, branch_row_edges},
-        title::TitleBarLayout,
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -15,12 +14,12 @@ use pepe_ui::{
 
 use super::{Branches, Purpose, Row};
 use crate::{
-    exec::{
-        ViewReader,
-        view::{Project, Window},
+    exec::ViewReader,
+    vcs::{
+        Vcs,
+        msg::ListedBranch,
+        title_anchor::{TitleAnchor, title_anchor},
     },
-    layout::view::{HeadingTexts, WINDOW_BACKGROUND},
-    vcs::{Vcs, msg::ListedBranch},
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
@@ -63,38 +62,8 @@ impl BranchAction {
     }
 }
 
-/// Где стоит окошко: область окна под заголовком и левый край кнопки ветки.
-#[derive(Clone, Copy)]
-pub(in crate::vcs) struct BranchesAnchor {
-    pub(in crate::vcs) top: usize,
-    pub(in crate::vcs) area: PixelRect,
-    pub(in crate::vcs) left: f32,
-}
-
-pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
+pub(super) fn branches_anchor(views: &ViewReader) -> Option<TitleAnchor> {
     title_anchor(views, 1)
-}
-
-/// Место под кнопкой заголовка с номером `button`.
-pub(in crate::vcs) fn title_anchor(views: &ViewReader, button: usize) -> Option<BranchesAnchor> {
-    let window = views.read::<Window>(&())?;
-    let (_, background) = views.place(&WINDOW_BACKGROUND)?;
-    let top = background.rect.height as usize;
-    views.read::<Project>(&())?;
-    let texts = HeadingTexts::new(views);
-    let (style, fonts) = (views.style(), views.fonts());
-    let title_size = (background.rect.width as usize, style.scale.ui);
-    let measure = &mut |face, text: &str| fonts.width(face, text, style.scale);
-    let buttons = TitleBarLayout::button_edges(measure, title_size, texts.heading());
-    let left = buttons[button].0;
-    let area = PixelRect {
-        left: 0,
-        top: 0,
-        width: window.width as usize,
-        height: (window.height as usize).saturating_sub(top),
-    };
-
-    Some(BranchesAnchor { top, area, left })
 }
 
 impl Row {
@@ -130,7 +99,7 @@ impl Branches {
         branch_row_edges(style, self.rows.iter().map(|row| *row == Row::Separator))
     }
 
-    pub(super) fn layout(&self, painter: &Painter, anchor: BranchesAnchor) -> BranchesLayout {
+    pub(super) fn layout(&self, painter: &Painter, anchor: TitleAnchor) -> BranchesLayout {
         let height = (self.edges(painter.style).last()).map_or(0.0, |edges| edges.1);
 
         BranchesLayout::new(painter, anchor.area, (anchor.left, height))

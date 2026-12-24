@@ -15,6 +15,7 @@ use super::{
     },
 };
 use crate::{
+    changes::view::{InlineHeader, header_height},
     exec::{
         ComputeView, TrackingReader,
         view::{Area, AreaKind, AreaView, EDITOR, Place, PlaceView, Rect},
@@ -74,6 +75,15 @@ impl ComputeView<PaneRects> for PanesState {
                 let width = blame_column_width(*blame_column, style.scale.ui, rect.width);
                 parts.text.left += width;
                 parts.text.width -= width;
+            }
+            // У файла запроса на слияние над текстом стоит шапка сравнения.
+            if shown
+                .and_then(|it| views.read::<InlineHeader>(it))
+                .is_some()
+            {
+                let height = header_height(style).min(parts.text.height);
+                parts.text.top += height;
+                parts.text.height -= height;
             }
             // Предпросмотр берёт место справа от текста активной панели. Тексту и ему остаётся не
             // меньше наименьшей ширины панели, а где на двоих места нет, предпросмотра нет.

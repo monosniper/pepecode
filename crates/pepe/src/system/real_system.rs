@@ -28,7 +28,7 @@ use pepe_lib::{
         app_version::AppVersion, changelog, local_time::LocalTime,
     },
     vcs::{
-        git,
+        connections, git,
         merge_requests::{self, GIT_NETWORK_TIMEOUT},
         objects::Objects,
         status, tokens,
@@ -51,10 +51,10 @@ use serde_json::Value;
 
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, MergeRequest, Object,
-    Observer, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, Requirement,
-    RescuedFiles, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
-    UserResult, WakeFn, WatchEvent, WriteError,
+    FileStamp, GitlabStatus, GrammarPool, HighlightRequest, InstallResult, Installable,
+    MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
+    Replacement, Requirement, RescuedFiles, SavedPoint, ServerEvent, ServerStart, System,
+    UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -505,8 +505,16 @@ impl System for RealSystem {
         document.page(page, width)
     }
 
-    fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String {
-        pepe_lib::vcs::connections::connectors(root, gitlab)
+    fn connections_report(&self, root: Option<&Path>) -> String {
+        connections::connectors(root)
+    }
+
+    fn gitlab_status(&self, host: &str) -> GitlabStatus {
+        connections::gitlab_status(host)
+    }
+
+    fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
+        tokens::save_token(host, token)
     }
 
     fn changelog(&self) -> &'static str {

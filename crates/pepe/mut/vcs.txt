@@ -46,13 +46,6 @@
              WatchEvent::EventsLost => {
 -                self.outdate(&[], true, cx);
 
-# vcs.18.09 окно просмотра подписывает ветку, а не просматриваемое
-@ vcs/project.rs
-             Some(Review {
-                 label: Some(label), ..
--            }) => BranchLabelView {
-+            }) if false => BranchLabelView {
-
 # vcs.18.10 F7 идёт назад
 @ registry.rs
 -        KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),
@@ -68,11 +61,6 @@
 -            return cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into()));
 +            return;
 
-# vcs.18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
-@ vcs/project.rs
--            (files.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
-+            (files.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
-
 # vcs.18.14 цвет имени во вкладке не по состоянию git
 @ panes/tab_bar.rs
 -                .filter(|_| !is_own_page(path))
@@ -84,8 +72,8 @@
 +                            None,
 
 # vcs.18.16 заголовок без ветки
-@ layout/geometry.rs
--            branch: branch.map_or("", |label| label.branch.as_str()),
+@ layout/view.rs
+-            branch: &self.branch.branch,
 +            branch: "",
 
 # vcs.18.17 найденный репозиторий не спрашивает состояний сразу
@@ -112,9 +100,9 @@
 -                self.outdate(paths, *all || !moved.is_empty(), cx);
 +                self.outdate(paths,  !moved.is_empty(), cx);
 
-# vcs.18.21 список просмотра остаётся после закрытия проекта
-@ vcs/project.rs
--        self.changes.remove(&(), cx);
+# vcs.18.21 вкладки запроса остаются после его закрытия
+@ vcs/review.rs
+-        self.request_panel.remove(&(), cx);
 
 # vcs.18.22 переход на ветку с правками в открытых текстах
 @ vcs/remote.rs
@@ -149,11 +137,6 @@
 -        .unwrap_or(true);
 +    let colors_folders = true;
 
-# vcs.18.30 Esc не убирает список изменений
-@ vcs/changes.rs
--            KeyAction::CommonCancel => _ = self.changes.remove(&(), cx),
-+            KeyAction::CommonCancel => {},
-
 # vcs.18.31 выбор стоит не на ветке, а на шапке группы
 @ vcs/branches.rs
 -        let selected = kept_row.or(first_choice).unwrap_or(0);
@@ -164,57 +147,10 @@
 -            BackgroundMessage::Progress(id, msg) => self.requests.contains_key(&id).then_some(msg),
 +            BackgroundMessage::Progress(_, msg) => Some(msg),
 
-# vcs.18.33 подготовка просмотра шагов не отдаёт
-@ vcs/branches.rs
--            system.prepare_review(root.as_deref(), &target, step)
-+            system.prepare_review(root.as_deref(), &target, &|_| drop(step))
-
-# vcs.18.34 окошко шагов остаётся после готовности просмотра
-@ vcs/branches.rs
--        self.steps.remove(&(), cx);
-+        drop(cx.now);
-
-# vcs.18.35 значок идущего шага не вращается
-@ vcs/steps.rs
--    let spinner =
--        SPINNER[(elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
-+    let spinner = SPINNER[0];
-
-# vcs.18.36 ссылка на запрос не открывает просмотр
-@ vcs/link.rs
--            Some(review) => self.start_review(ReviewTarget::Review(review), cx),
-+            Some(review) => drop(review),
-
-# vcs.18.37 нажатие мимо закрывает строку ссылки
-@ vcs/link.rs
--                closes_on_outside_click: false,
-+                closes_on_outside_click: true,
-
-# vcs.18.38 при строке ссылки в строке статуса остаётся путь
-@ status/bar.rs
--            Some(_) => {
--                let problems = summary.problems;
--
--                (
--                    TextSummary {
--                        problems,
--                        ..TextSummary::default()
--                    },
--                    None,
--                    None,
--                )
--            }
-+            Some(_) => (summary, None, None),
-
-# vcs.18.39 повторное Ctrl+Shift+M не закрывает строку ссылки
-@ vcs/link.rs
--            KeyAction::CommonCancel | KeyAction::GitReview => _ = self.link.remove(&(), cx),
-+            KeyAction::CommonCancel  => _ = self.link.remove(&(), cx),
-
 # vcs.18.40 сегмента "Изменения" без списка нет
 @ files/panel.rs
--        .find_map(|component| views.read::<PanelTab>(component))
-+        .find_map(|_| None)
+-            .find_map(|component| views.read::<PanelTab>(component)),
++            .find_map(|_| None),
 
 # vcs.18.41 нажатие сегмента без списка ничего не делает
 @ files/acts.rs
@@ -237,11 +173,6 @@
 -        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
 +        let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width + grab_width, rect.height).area();
 
-# vcs.18.45 об оставленных просмотрах с правками не сказано
-@ vcs/branches.rs
--        if !kept_worktrees.is_empty() {
-+        if kept_worktrees.is_empty() && !label.is_empty() && false {
-
 # vcs.18.46 срок команды git не убывает за чтение настроек
 @ ../../lib/src/vcs/git.rs
 -    limit.saturating_sub(elapsed)
@@ -252,7 +183,7 @@
 -        seconds if seconds > 1.0 => seconds.ceil(),
 
 # vcs.18.48 каталог на дефис принимается за ключ git
-@ ../../lib/src/vcs/branch_review.rs
+@ ../../lib/src/vcs/merge_requests.rs
 -            &["check-ignore", "-q", "--", &relative],
 +            &["check-ignore", "-q", &relative],
 

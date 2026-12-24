@@ -61,6 +61,10 @@ pub enum ChangesMsg {
     },
     /// Пришли цвета прежнего текста для окошка изменения.
     OldColors(Reply<FileLineColors>),
+    /// В тексте запроса на слияние развернули строки без изменений под этой строкой.
+    Unfolded(PathBuf, usize),
+    /// Пришли цвета прежнего текста файла запроса.
+    RequestColors(PathBuf, Reply<FileLineColors>),
     /// Пришли точки, новые первыми.
     Points(Answer<Vec<SavedPoint>>),
     PointMade(PointPurpose, Reply<WriteResult>),

@@ -4,6 +4,7 @@
 mod card;
 mod commit;
 mod index;
+mod inline;
 mod lines;
 pub mod msg;
 mod points;
@@ -19,6 +20,7 @@ use pepe_ui::{
     text::UiText,
 };
 
+use crate::exec::input::{Button, HitSpot};
 use crate::{
     diffs::msg::ComparedFile,
     exec::{
@@ -33,17 +35,22 @@ use crate::{
     files::view::{PanelList, PanelTab, PanelTabView},
     texts::view::{Decorations, LineGaps},
     vcs::view::{Repository, RepositoryView},
-    vcs::{msg::VcsMsg, request_panel::PanelView, view::OpenedRequest},
+    vcs::{
+        msg::{PanelView, VcsMsg},
+        view::OpenedRequest,
+    },
     widget::{list::List, text_box::TextBox},
 };
 use card::{CARD, ShownChange};
+use inline::Header;
 use lines::TextChanges;
 use msg::{ChangeTotals, ChangesMsg, CommitRequest};
 use pepe_lib::vcs::points::SavedPoint;
+use pepe_ui::draw::parts::DiffTabSpot;
 use points::SincePoint;
 use rows::{Group, Row, files, rows};
 use tab::{Part, Tab};
-use view::{ChangedFiles, FilesSincePoint};
+use view::{ChangedFiles, FilesSincePoint, InlineHeader};
 
 const SCROLL_DEADLINE: &str = "движение списка изменений";
 
@@ -82,6 +89,11 @@ pub struct Changes {
     index_request_count: usize,
     /// Изменения открытых текстов.
     texts: TrackedMap<TextChanges>,
+    /// Шапки над файлами запроса на слияние.
+    headers: TrackedMap<Header>,
+    /// F7 увела в соседний файл запроса: шаг и файл, из которого ушли.
+    arriving_step: Option<isize>,
+    arrived_from: Option<PathBuf>,
     /// Окошко изменения.
     card: TrackedMap<ShownChange>,
     /// Изменённые файлы для вкладки "Сравнение": с последнего коммита и с выбранной точки.
@@ -105,6 +117,12 @@ views_from_state! { Changes {
         Decorations((ComponentId::Changes, path)),
         LineGaps((ComponentId::Changes, path)),
     }
+    headers: Header[path: PathBuf] => {
+        InlineHeader(path),
+        Area(AreaKey { component: ComponentId::Changes, area: AreaId::DiffHeader(path) }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Changes, area: AreaId::DiffHeader(path) }, .. })
+            = header_place(path),
+    }
     files: ComparedFiles[id: ()] => { ChangedFiles(id) }
     since_files: FilesSince[commit: String] => { FilesSincePoint(commit) }
     card: ShownChange[id: ()] => {
@@ -112,6 +130,19 @@ views_from_state! { Changes {
         Place(PlaceId { area: CARD, parent: CARD }),
     }
 } }
+
+/// Место шапки задаёт она сама.
+fn header_place(path: PathBuf) -> PlaceId {
+    let area = AreaKey {
+        component: ComponentId::Changes,
+        area: AreaId::DiffHeader(path),
+    };
+
+    PlaceId {
+        parent: area.clone(),
+        area,
+    }
+}
 
 /// Изменённые файлы по порядку групп; частично добавленный в индекс назван один раз.
 struct ComparedFiles(Arc<Vec<ComparedFile>>);
@@ -185,6 +216,7 @@ impl Changes {
                 segment: std::mem::take(&mut self.segment),
                 index_request_count: self.index_request_count,
                 texts: std::mem::take(&mut self.texts),
+                headers: std::mem::take(&mut self.headers),
                 card: std::mem::take(&mut self.card),
                 ..Changes::default()
             };
@@ -350,6 +382,10 @@ impl Component for Changes {
                 answer,
             } => self.compared(path, revision, answer, cx),
             ChangesMsg::OldColors(reply) => self.old_colors_received(reply, cx),
+            ChangesMsg::Unfolded(path, head) => self.unfolded(&path, head, cx),
+            ChangesMsg::RequestColors(path, reply) => {
+                self.request_colors_received(&path, reply, cx);
+            }
             ChangesMsg::Points(answer) => self.points_received(answer, cx),
             ChangesMsg::PointMade(purpose, reply) => self.point_made(purpose, reply, cx),
             ChangesMsg::SourceChosen(points, reply) => self.source_chosen(points, reply, cx),
@@ -372,6 +408,7 @@ impl Component for Changes {
             ViewId::ShownFiles(()) => {
                 self.sync_texts(cx);
                 self.sync_card_with_panes(cx);
+                self.finish_jump(cx);
             }
             _ => {}
         }
@@ -381,6 +418,16 @@ impl Component for Changes {
         match area {
             AreaId::PanelList => self.tab_input(input, cx),
             AreaId::ChangeCard => self.card_input(input, cx),
+            AreaId::DiffHeader(path) => {
+                if let Input::Pointer {
+                    button: Button::Left,
+                    spot: HitSpot::Diff(DiffTabSpot::Header(spot)),
+                    ..
+                } = input
+                {
+                    self.header_press(path, spot, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -395,6 +442,7 @@ impl Component for Changes {
         match area {
             AreaId::PanelList => Some(self.tab_hit_test(at, now, views)),
             AreaId::ChangeCard => Some(self.card_hit_test(at, views)),
+            AreaId::DiffHeader(path) => self.header_hit_test(path, at, views),
             _ => None,
         }
     }
@@ -411,6 +459,7 @@ impl Component for Changes {
         match area {
             AreaId::PanelList => self.tab_paint(rect, now, (style, views), out),
             AreaId::ChangeCard => self.card_paint(now, (style, views), out),
+            AreaId::DiffHeader(path) => self.header_paint((path, rect), now, (style, views), out),
             _ => {}
         }
     }

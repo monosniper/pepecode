@@ -1,7 +1,7 @@
 //! Окошко под кнопкой ветки: действия с ветками и сами ветки, локальные и с сервера. Enter
 //! переключает на выбранную, стрелка вправо открывает её меню.
 
-pub(super) mod rows;
+mod rows;
 mod views;
 
 use std::time::Instant;
@@ -16,7 +16,6 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 use rows::{BranchAction, branches_anchor, rows};
-pub(super) use rows::{BranchesAnchor, title_anchor};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{

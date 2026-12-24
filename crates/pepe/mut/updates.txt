@@ -39,7 +39,7 @@
 
 # updates.09 сброс не начинает заново
 @ updates/mod.rs
-         if self.is_review.is_some() {
+         if self.is_started {
 -            self.prepare(cx);
          }
 

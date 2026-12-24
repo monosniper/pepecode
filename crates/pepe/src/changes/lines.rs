@@ -12,12 +12,13 @@ use pepe_core::{
 };
 use pepe_lib::vcs::objects::Object;
 use pepe_ui::{
-    draw::{TextDecorations, parts::ChangeCardLayout},
+    draw::{LineFill, TextDecorations, parts::ChangeCardLayout},
     text::{Phrase, UiText, t},
 };
 
 use super::{
     Changes,
+    inline::Inline,
     msg::{ChangesMsg, OldText},
 };
 use crate::{
@@ -31,7 +32,7 @@ use crate::{
         msg::{JumpCause, JumpTarget, TextsMsg},
         view::{Caret, Decorations, Journal, LineGaps, LineGapsView, Text},
     },
-    vcs::view::ComparedCommit,
+    vcs::view::{ComparedCommit, OpenedRequest},
 };
 
 const OLD_TEXT: &str = "old text";
@@ -50,9 +51,11 @@ pub(super) struct TextChanges {
     loaded: u64,
     pub(super) changes: Arc<Vec<LineChange>>,
     /// Изменения ещё ни разу не приходили.
-    is_first: bool,
+    pub(super) is_first: bool,
     /// Перед какой строкой раздвинут текст под окошко изменения и сколько в окошке прежних строк.
     pub(super) card: Option<(usize, usize)>,
+    /// Сравнение, показанное прямо в тексте: только у запроса на слияние.
+    pub(super) inline: Option<Inline>,
 }
 
 impl ComputeView<LineGaps> for TextChanges {
@@ -62,16 +65,42 @@ impl ComputeView<LineGaps> for TextChanges {
             rows: ChangeCardLayout::rows(views.style(), line_count),
         });
 
+        if let Some(inline) = &self.inline {
+            return LineGapsView {
+                revision: self.revision,
+                gaps: inline.gaps(),
+                is_revealed: false,
+                folds: inline.diff.folds.clone(),
+                old_line_count: Some(inline.diff.old.line_count()),
+            };
+        }
+
         LineGapsView {
             revision: self.revision,
             gaps: gap.into_iter().collect(),
             is_revealed: true,
+            ..LineGapsView::default()
         }
     }
 }
 
 impl ComputeView<Decorations> for TextChanges {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
+        if let Some(inline) = &self.inline {
+            let added = inline
+                .diff
+                .changes
+                .iter()
+                .filter(|change| !change.new.is_empty());
+            let added = added.map(|change| (change.new.clone(), LineFill::Added));
+
+            return TextDecorations {
+                inline_diff: Some(Arc::clone(&inline.diff)),
+                line_fills: Arc::new(added.collect()),
+                ..TextDecorations::default()
+            };
+        }
+
         TextDecorations {
             line_changes: Arc::clone(&self.changes),
             ..TextDecorations::default()
@@ -121,6 +150,7 @@ impl Changes {
         let text = cx.read::<Text>(path).filter(|text| text.supported);
         let Some((text, (name, is_tracked))) = text.zip(self.old_text_name(path, cx)) else {
             self.texts.remove(path, cx);
+            self.sync_inline(path, cx);
             return self.sync_card(path, cx);
         };
         let source = (name, text.snapshot.encoding());
@@ -136,6 +166,7 @@ impl Changes {
                 changes: Arc::default(),
                 is_first: true,
                 card: None,
+                inline: None,
             };
             self.texts.insert(path.clone(), changes, cx);
 
@@ -171,6 +202,7 @@ impl Changes {
             true => self.compare(path, cx),
             false => self.ask_old_text(path, cx),
         }
+        self.sync_inline(path, cx);
         self.sync_card(path, cx);
     }
 
@@ -228,6 +260,7 @@ impl Changes {
             Answer::Cached(Err(_)) | Answer::Fresh(Err(_)) | Answer::Failed => {
                 // Вопрос повторится, когда текст сменится или откроется снова.
                 self.texts.remove(&path, cx);
+                self.sync_inline(&path, cx);
                 self.sync_card(&path, cx);
                 let message = Phrase::ChangedLinesUnknown(&path.display()).to_string();
                 cx.send(StatusMsg::Fail(message));
@@ -294,13 +327,15 @@ impl Changes {
                 (changes.changes, changes.is_first) = (found, false);
             }
         }
+        self.sync_inline(&path, cx);
         self.sync_card(&path, cx);
-        if is_first {
+        if is_first && self.arriving_step.is_none() {
             self.show_first_change(&path, cx);
         }
+        self.finish_jump(cx);
     }
 
-    /// В окне просмотра курсор показанного файла, если его ещё не двигали, переходит на первое
+    /// У запроса на слияние курсор показанного файла, если его ещё не двигали, переходит на первое
     /// изменение.
     fn show_first_change(&self, path: &PathBuf, cx: &mut Cx<Self>) {
         let start = TextPosition { line: 0, column: 0 };
@@ -331,6 +366,9 @@ impl Changes {
         let Some(path) = Self::shown_path(cx) else {
             return;
         };
+        if cx.read::<OpenedRequest>(&()).is_some() {
+            return self.jump_in_request(path, step, cx);
+        }
         let changes = self.texts.get(&path).map(|it| Arc::clone(&it.changes));
         let changes = changes.unwrap_or_default();
         let line = (cx.read::<Caret>(&path)).map_or(0, |caret| caret.position.line);

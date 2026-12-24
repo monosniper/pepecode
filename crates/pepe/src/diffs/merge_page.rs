@@ -166,7 +166,7 @@ impl ComputeView<LineGaps> for MergedText {
         LineGapsView {
             revision: self.revision,
             gaps: self.gaps.clone(),
-            is_revealed: false,
+            ..LineGapsView::default()
         }
     }
 }

@@ -38,6 +38,11 @@ impl Gaps {
 }
 
 impl Editor {
+    /// Сколько строк в прежнем тексте, чьи номера стоят слева от своих.
+    pub fn old_line_count(&self) -> Option<usize> {
+        self.old_line_count
+    }
+
     pub fn gaps(&self) -> &[Gap] {
         &self.gaps.list
     }

@@ -1,0 +1,56 @@
+## Режим MR: окошко "Открыть MR", вкладки панели, сравнение прямо в тексте
+
+# requests.01 номер не отбирает недавние
+@ vcs/requests.rs
+-            (None, Some(number)) => it.number.to_string().starts_with(number),
++            (None, Some(_)) => true,
+
+# requests.02 набранное с Enter до конца загрузки не открывается
+@ vcs/requests.rs
+-                    None => download.is_wanted = true,
++                    None => {}
+
+# requests.03 файл не из запроса оставляет панель на его изменениях
+@ vcs/request_panel.rs
+-            false if shows_files => _ = self.request_panel.remove(&(), cx),
+
+# requests.04 закрытый запрос не возвращает проект
+@ vcs/review.rs
+-            cx.send(SessionMsg::Open(review.home.clone()));
++            cx.send(SessionMsg::Open(review.request.worktree.clone()));
+
+# requests.05 сеанс каталога запроса читается
+@ session/storage.rs
+     pub(super) fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
+-        if self.review_root.as_ref() == Some(&root) {
++        if false {
+
+# requests.06 запрос попадает в недавние проекты
+@ session/storage.rs
+-        if root.as_os_str().is_empty() || self.review_root.as_ref() == Some(&root) {
++        if root.as_os_str().is_empty() {
+
+# requests.07 F7 с последнего изменения остаётся в файле
+@ changes/inline.rs
+-                cx.send(VcsMsg::NeighbourFile(path, step));
++                let _ = (path, step);
+
+# requests.08 назад F7 приходит на первое изменение
+@ changes/inline.rs
+-            false => known.changes.last(),
++            false => known.changes.first(),
+
+# requests.09 развёрнутое сворачивается снова
+@ changes/inline.rs
+-            inline.expanded.insert(key);
++            let _ = key;
+
+# requests.10 удалённые строки места не занимают
+@ changes/inline.rs
+-            rows: change.old.len(),
++            rows: 0,
+
+# requests.11 о развёрнутом переходом не сказано: подпись остаётся
+@ texts/edit.rs
+-                cx.send(ChangesMsg::Unfolded(path.clone(), head));
++                let _ = head;

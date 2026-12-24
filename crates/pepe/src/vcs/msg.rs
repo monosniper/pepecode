@@ -11,7 +11,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use pepe_ui::text::{UiText, t};
 
-use super::{request_panel::PanelView, review::ReviewContents};
+use super::view::{ReviewedCommit, ReviewedFile};
 use crate::{
     exec::{
         Msg, QuestionId, Reply, Responder,
@@ -109,6 +109,20 @@ pub enum VcsMsg {
     Pasted(u64, ClipboardRead),
     /// Колесо над шапкой или подвалом панели файлов: прокручивает список запроса.
     Wheel((MouseScrollDelta, TouchPhase)),
+}
+
+/// Вкладка панели файлов у открытого запроса на слияние.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelView {
+    Files,
+    Commits,
+}
+
+/// Что поменял запрос на слияние: файлы и коммиты.
+#[derive(Clone, Debug, Default)]
+pub struct ReviewContents {
+    pub files: Vec<ReviewedFile>,
+    pub commits: Vec<ReviewedCommit>,
 }
 
 /// Текущая ветка проекта (пустая строка - её нет), локальные ветки от свежих к старым, начатое

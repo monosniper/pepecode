@@ -105,6 +105,9 @@ pub struct FakeUpdates {
 
 #[derive(Default)]
 pub(super) struct FakeState {
+    /// Токены GitLab по узлам и упадёт ли отчёт о подключениях.
+    pub tokens: std::collections::BTreeMap<String, String>,
+    pub breaks_report: bool,
     pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
     pub(super) chats: BTreeMap<SubscriptionId, Chat>,
@@ -903,10 +906,38 @@ impl System for FakeSystem {
         })
     }
 
-    fn connections_report(&self, _: Option<&Path>, gitlab: &str) -> String {
-        assert!(gitlab != "упадёт", "отчёт о подключениях упал");
+    fn connections_report(&self, _: Option<&Path>) -> String {
+        assert!(!self.state().breaks_report, "отчёт о подключениях упал");
 
-        format!("git: есть\nGitLab {gitlab}: {}", t(UiText::NotResponding))
+        format!("git: есть\nGitHub: {}", t(UiText::NotResponding))
+    }
+
+    fn gitlab_status(&self, host: &str) -> crate::system::GitlabStatus {
+        let tokens = &self.state().tokens;
+
+        crate::system::GitlabStatus {
+            ssh: match host {
+                "git.нет" => Err("Permission denied (publickey).".into()),
+                _ => Ok("d.belov".into()),
+            },
+            token: match tokens.get(host) {
+                Some(token) => crate::system::TokenStatus::Valid {
+                    mask: format!("glpat-••••••••{}", &token[token.len() - 4..]),
+                    until: Some("2027-03-14".into()),
+                },
+                None => crate::system::TokenStatus::Missing,
+            },
+        }
+    }
+
+    fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
+        let mut state = self.state();
+        match token {
+            "" => state.tokens.remove(host),
+            token => state.tokens.insert(host.to_owned(), token.to_owned()),
+        };
+
+        Ok(())
     }
 
     fn cancel_request(&self, _: SubscriptionId, request: RequestId) {

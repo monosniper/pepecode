@@ -79,9 +79,26 @@ impl SettingsScreen {
             RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
             RowEffect::EditGitlab(text) => {
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
-                    screen.gitlab = Some(Field::new(text));
+                    (screen.gitlab, screen.edits_token) = (Some(Field::new(text)), false);
                 }
                 self.sync_field(cx);
+            }
+            RowEffect::EditToken => {
+                if let Some(screen) = self.screen.get_mut(&(), cx) {
+                    (screen.gitlab, screen.edits_token) = (Some(Field::new("")), true);
+                }
+                self.sync_field(cx);
+            }
+            RowEffect::ForgetToken => self.save_token(String::new(), cx),
+            RowEffect::CheckGitlab => self.check_gitlab(cx),
+            RowEffect::CreateToken => {
+                let address = format!(
+                    "https://{}/-/user_settings/personal_access_tokens?name=PepeCode&scopes=read_api",
+                    inputs.settings.gitlab
+                );
+                let query =
+                    Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
+                cx.query(query, SettingsScreenMsg::LinkOpened);
             }
             RowEffect::Connectors => self.check_connections(cx),
             RowEffect::CheckCode(Some(path)) => {

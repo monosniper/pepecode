@@ -15,6 +15,10 @@ use crate::{
     layout::view::WINDOW_BACKGROUND,
     panes::view::ShownFiles,
     status::view::STATUS_AREA,
+    texts::{
+        msg::{JumpCause, TextsMsg},
+        view::Caret,
+    },
 };
 
 const POPUP: AreaKey = AreaKey {
@@ -206,5 +210,131 @@ fn refused_download_is_explained() {
         h.type_in("https://git.example.ru/core/app/-/merge_requests/9999");
         h.settle();
         assert!(words(h, &POPUP).contains(&t(UiText::RequestNotFound).into()));
+    });
+}
+
+/// Строки "строка 0" ... "строка 59".
+fn long_text() -> String {
+    (0..60).map(|line| format!("строка {line}\n")).collect()
+}
+
+fn both_long(scenario: impl Fn(&mut Harness)) {
+    let old = long_text();
+    let new = old
+        .replace("строка 20\n", "линия 20\n")
+        .replace("строка 40\nстрока 41\n", "");
+    for reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let files = &[("a.txt", &*old), ("b.txt", "б\n")];
+        let mut h = review_window(files, &[("a.txt", &new), ("b.txt", "в\n")], reversed);
+        h.resize(1200.0, 800.0);
+        h.settle();
+        scenario(&mut h);
+        h.check();
+    }
+}
+
+fn code(h: &Harness) -> Vec<String> {
+    words(h, &h.text_area("a.txt"))
+}
+
+fn caret_line(h: &Harness, name: &str) -> usize {
+    h.see::<Caret>(&h.path(name)).unwrap().position.line
+}
+
+/// Удалённые строки стоят в тексте без нового номера, а неизменённое свёрнуто, пока не щёлкнут.
+#[test]
+fn diff_is_shown_right_in_the_text() {
+    both_long(|h| {
+        let texts = code(h);
+        for text in [
+            "строка 20",
+            "линия 20",
+            "строка 40",
+            "строка 41",
+            "строка 0",
+        ] {
+            assert!(texts.contains(&text.into()), "{text}: {texts:?}");
+        }
+        assert!(!texts.contains(&"строка 10".into()));
+        let folded = Phrase::UnchangedLines { value: 16 }.to_string();
+        assert!(texts.contains(&folded), "{texts:?}");
+        assert_eq!(caret_line(h, "a.txt"), 20, "первое изменение");
+        let area = h.text_area("a.txt");
+        h.click_label(&area, &folded);
+        h.settle();
+        assert!(code(h).contains(&"строка 10".into()), "{:?}", code(h));
+        assert!(!code(h).contains(&folded));
+        // Курсор идёт мимо удалённых строк.
+        press(h, "F7");
+        assert_eq!(caret_line(h, "a.txt"), 39, "строка перед удалёнными");
+        press(h, "Down");
+        assert_eq!(caret_line(h, "a.txt"), 40);
+        press(h, "Up");
+        assert_eq!(caret_line(h, "a.txt"), 39);
+    });
+}
+
+/// F7 с последнего изменения ведёт в следующий файл, Shift+F7 с первого - на последнее в прошлом.
+#[test]
+fn f7_goes_through_the_files_of_the_request() {
+    both_long(|h| {
+        let header = AreaKey {
+            component: ComponentId::Changes,
+            area: AreaId::DiffHeader(h.path("a.txt")),
+        };
+        assert!(
+            words(h, &header).contains(&"1 / 2".into()),
+            "{:?}",
+            words(h, &header)
+        );
+        press(h, "F7");
+        assert!(
+            words(h, &header).contains(&"2 / 2".into()),
+            "{:?}",
+            words(h, &header)
+        );
+        press(h, "F7");
+        assert_eq!(shown(h).as_deref(), Some("b.txt"));
+        press(h, "Shift+F7");
+        assert_eq!(
+            (shown(h).as_deref(), caret_line(h, "a.txt")),
+            (Some("a.txt"), 39)
+        );
+        press(h, "Shift+F7");
+        assert_eq!(caret_line(h, "a.txt"), 20);
+    });
+}
+
+/// Переход к строке в свёрнутом разворачивает её.
+#[test]
+fn hidden_line_unfolds_when_it_is_visited() {
+    both_long(|h| {
+        h.exec.send(TextsMsg::MoveCaret {
+            path: h.path("a.txt"),
+            at: (10, 0).into(),
+            cause: JumpCause::Jump,
+        });
+        h.settle();
+        assert_eq!(caret_line(h, "a.txt"), 10);
+        let texts = code(h);
+        assert!(texts.contains(&"строка 10".into()), "{texts:?}");
+        let folded = Phrase::UnchangedLines { value: 16 }.to_string();
+        assert!(!texts.contains(&folded), "{texts:?}");
+    });
+}
+
+/// Файл, который запрос не менял, открыт как обычно.
+#[test]
+fn untouched_file_has_no_diff() {
+    both_requests(|h| {
+        h.open("прочее.txt", false);
+        h.settle();
+        assert!(!h.visible(&AreaKey {
+            component: ComponentId::Changes,
+            area: AreaId::DiffHeader(h.path("прочее.txt")),
+        }));
+        press(h, "F7");
+        assert_eq!(shown(h).as_deref(), Some("z.txt"), "F7 ведёт к изменённым");
     });
 }

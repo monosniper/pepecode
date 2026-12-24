@@ -64,6 +64,8 @@ pub(super) struct OpenText {
     pub(super) preview_focused: bool,
     /// Неподтверждённый текст IME: показан у главного курсора.
     pub(super) preedit: Option<Preedit>,
+    /// Свёртки, о которых просили другие компоненты.
+    asked_folds: Vec<(usize, usize)>,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -127,6 +129,7 @@ impl OpenText {
             pending_save: None,
             preview_focused: false,
             preedit: None,
+            asked_folds: Vec::new(),
         }
     }
 
@@ -456,6 +459,43 @@ impl OpenText {
 
     pub(super) fn set_gaps(&mut self, gaps: Vec<Gap>, now: Instant) {
         self.run_keeping_scroll(Command::Gaps(gaps), now);
+    }
+
+    pub(super) fn set_old_numbers(&mut self, line_count: Option<usize>, now: Instant) {
+        if self.editor.old_line_count() != line_count {
+            self.run_keeping_scroll(Command::OldNumbers(line_count), now);
+        }
+    }
+
+    /// Сворачивает то, что просят другие компоненты, и разворачивает то, о чём больше не просят.
+    pub(super) fn set_asked_folds(&mut self, folds: Vec<(usize, usize)>, now: Instant) {
+        let is_folded = |editor: &Editor, fold: &(usize, usize)| {
+            editor.folds().iter().any(|it| (it.head, it.last) == *fold)
+        };
+        let old = std::mem::take(&mut self.asked_folds);
+        for fold in old.iter().filter(|fold| !folds.contains(fold)) {
+            if is_folded(&self.editor, fold) {
+                self.run_keeping_scroll(Command::Fold(fold.0, fold.1), now);
+            }
+        }
+        for &(head, last) in &folds {
+            if !is_folded(&self.editor, &(head, last)) {
+                let rows = 1;
+                self.run_keeping_scroll(Command::FoldTall { head, last, rows }, now);
+            }
+        }
+        self.asked_folds = folds;
+    }
+
+    /// Видимые строки свёрток, о которых просили, а команда их развернула.
+    pub(super) fn take_unfolded(&mut self) -> Vec<usize> {
+        let editor = &self.editor;
+        let is_folded = |head: usize| editor.folds().iter().any(|fold| fold.head == head);
+        let (kept, unfolded): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.asked_folds).into_iter()).partition(|fold| is_folded(fold.0));
+        self.asked_folds = kept;
+
+        unfolded.into_iter().map(|fold| fold.0).collect()
     }
 
     /// Прокручивает текст так, чтобы промежуток был виден целиком вместе со строкой над ним.

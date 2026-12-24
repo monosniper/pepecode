@@ -88,6 +88,8 @@ pub enum Command {
     Inlays(Vec<Inlay>),
     /// Заменяет пустые ряды между строками.
     Gaps(Vec<Gap>),
+    /// Показывать слева и номера прежнего текста из стольких строк; `None` - не показывать.
+    OldNumbers(Option<usize>),
     /// Двигает каждый курсор. При `select` выделение тянется за ним, иначе снимается. В строке
     /// справа налево движения влево и вправо меняются местами: курсор идёт туда, куда стрелка.
     Move {
@@ -258,6 +260,8 @@ pub struct Editor {
     /// Свёртки по порядку, без пересечений.
     folds: Vec<Fold>,
     gaps: gaps::Gaps,
+    /// Сколько строк в прежнем тексте, чьи номера стоят слева.
+    old_line_count: Option<usize>,
     wraps: wrap::LineWraps,
     indentation: Indentation,
     /// Подсказки в тексте по порядку мест.
@@ -303,6 +307,7 @@ impl Editor {
             is_typing: false,
             folds: Vec::new(),
             gaps: gaps::Gaps::default(),
+            old_line_count: None,
             wraps: wrap::LineWraps::default(),
             indentation: Indentation::default(),
             inlays: Vec::new(),
@@ -477,6 +482,9 @@ impl Editor {
             }
             Command::Inlays(inlays) => return self.set_inlays(inlays),
             Command::Gaps(gaps) => return self.set_gaps(gaps),
+            Command::OldNumbers(lines) => {
+                return std::mem::replace(&mut self.old_line_count, lines) != lines;
+            }
             Command::SetPath(path) => {
                 self.buffer.path = path;
 

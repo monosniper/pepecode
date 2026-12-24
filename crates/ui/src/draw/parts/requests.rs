@@ -214,8 +214,8 @@ impl RequestsLayout {
             ..self.rect
         };
         let keys = [
-            (KeyAction::ListAccept, t(UiText::OpenVerb)),
-            (KeyAction::CommonCancel, t(UiText::CloseVerb)),
+            (KeyAction::ListAccept, t(UiText::Open)),
+            (KeyAction::CommonCancel, t(UiText::Close)),
         ];
         painter.list_foot(footer, &keys, "");
     }

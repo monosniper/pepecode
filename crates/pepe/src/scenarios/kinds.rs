@@ -416,7 +416,13 @@ impl System for PanickingSystem {
     fn page(&self, _: &Document, _: usize, _: usize) -> Option<Picture> {
         panic_always()
     }
-    fn connections_report(&self, _: Option<&Path>, _: &str) -> String {
+    fn connections_report(&self, _: Option<&Path>) -> String {
+        panic_always()
+    }
+    fn gitlab_status(&self, _: &str) -> crate::system::GitlabStatus {
+        panic_always()
+    }
+    fn save_token(&self, _: &str, _: &str) -> Result<(), String> {
         panic_always()
     }
     fn stop_subscription(&self, _: SubscriptionId) {
