@@ -97,6 +97,7 @@ impl Component for Diffs {
         ViewTypeId::Text,
         ViewTypeId::ComparedCommit,
         ViewTypeId::ChangedFiles,
+        ViewTypeId::FilesSincePoint,
         ViewTypeId::Repository,
         ViewTypeId::Style,
     ];
@@ -164,6 +165,7 @@ impl Component for Diffs {
                 self.files_changed(cx);
                 self.sync_merge_files(cx);
             }
+            ViewId::FilesSincePoint(_) => self.files_changed(cx),
             ViewId::Repository(()) => self.sync_merge_files(cx),
             ViewId::Style(()) => {
                 let style = cx.style();

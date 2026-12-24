@@ -1,0 +1,282 @@
+//! Точки: снимки рабочей копии вместе с новыми файлами. Снимок собирается через временный индекс, и
+//! ни индекс, ни ветки, ни stash пользователя он не трогает.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use super::user_command::call_for_user;
+use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput};
+
+/// Каталог ссылок, под которыми лежат точки.
+pub const POINT_REFERENCES: &str = "refs/pepe/points/";
+/// Сколько точка хранится.
+pub const POINT_LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// Первый снимок большого проекта с новыми файлами длится дольше обычной команды.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Команда, которая перечисляет точки: новые первыми.
+pub const POINTS_COMMAND: [&str; 4] = [
+    "for-each-ref",
+    "--sort=-refname",
+    "--format=%(objectname)%00%(refname)%00%(committerdate:unix)%00%(committerdate:format-local:%d.%m.%Y %H:%M)%00%(contents:subject)",
+    POINT_REFERENCES,
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedPoint {
+    pub commit: String,
+    pub reference: String,
+    /// Секунды от начала эпохи и то же время для человека.
+    pub time: u64,
+    pub shown_time: String,
+    /// Перед чем поставлена.
+    pub reason: String,
+}
+
+/// Точки из вывода `POINTS_COMMAND`.
+pub fn points(output: &str) -> Vec<SavedPoint> {
+    let lines = output.lines().filter_map(|line| {
+        let mut parts = line.splitn(5, '\0');
+
+        Some(SavedPoint {
+            commit: parts.next()?.to_owned(),
+            reference: parts.next()?.to_owned(),
+            time: parts.next()?.parse().ok()?,
+            shown_time: parts.next()?.to_owned(),
+            reason: parts.next()?.to_owned(),
+        })
+    });
+
+    lines.collect()
+}
+
+/// Временный индекс; удаляется вместе со значением.
+struct TemporaryIndex(PathBuf);
+
+impl TemporaryIndex {
+    /// Копия индекса `index`: с ней git перечитывает только изменённые файлы.
+    fn copy_of(index: &Path, directory: &Path) -> io::Result<Self> {
+        let nanoseconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        let name = format!("pepe-index-{}-{nanoseconds}", std::process::id());
+        let copy = TemporaryIndex(directory.join(name));
+        match fs::copy(index, &copy.0) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        Ok(copy)
+    }
+}
+
+impl Drop for TemporaryIndex {
+    fn drop(&mut self) {
+        let mut lock = self.0.clone().into_os_string();
+        lock.push(".lock");
+        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(lock);
+    }
+}
+
+fn call(command: Command) -> Result<String, String> {
+    let watch = process::Watch {
+        on_error_output: &|_| {},
+        is_needed: &|| true,
+    };
+    let result = process::run_watched(command, None, SNAPSHOT_TIMEOUT, &watch)?;
+    let Some(ProcessOutput {
+        success,
+        output,
+        error_output,
+        ..
+    }) = result
+    else {
+        return Err(String::new());
+    };
+
+    match success {
+        true => Ok(output),
+        false => Err(error_output.trim().to_owned()),
+    }
+}
+
+/// Записывает дерево всей рабочей копии `toplevel`, как если бы её целиком добавили в индекс, и
+/// возвращает его имя. `git_dir` - каталог git этой копии.
+pub fn write_working_tree(toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+    let index = TemporaryIndex::copy_of(&git_dir.join("index"), git_dir)
+        .map_err(|error| error.to_string())?;
+    let run = |arguments: &[&str]| {
+        let mut command = Command::new("git");
+        command
+            .args([
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "advice.addEmbeddedRepo=false",
+            ])
+            .args(arguments)
+            .current_dir(toplevel)
+            .env("LANGUAGE", "en")
+            .env("GIT_INDEX_FILE", &index.0);
+
+        call(command)
+    };
+    run(&["add", "-A", "--", "."])?;
+
+    Ok(run(&["write-tree"])?.trim().to_owned())
+}
+
+/// Ставит точку перед тем, что названо в `reason`, и удаляет слишком старые. Если с прошлой точки
+/// ничего не менялось, новая не нужна.
+pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint, String> {
+    let git = |arguments: &[&str]| {
+        call_for_user(toplevel, arguments, LOCAL_TIMEOUT).map(|output| output.trim().to_owned())
+    };
+    let tree = write_working_tree(toplevel, git_dir)?;
+    let known = points(&git(&POINTS_COMMAND)?);
+    if let Some(last) = known.first() {
+        let last_tree = git(&["rev-parse", &format!("{}^{{tree}}", last.commit)])?;
+        if last_tree == tree {
+            return Ok(last.clone());
+        }
+    }
+    // Имя автора в настройках git бывает не задано, а точка нужна всё равно.
+    let author = [
+        "-c",
+        "user.name=PepeCode",
+        "-c",
+        "user.email=pepe@localhost",
+    ];
+    let mut commit = [&author[..], &["commit-tree", &tree, "-m", reason]].concat();
+    let head = git(&["rev-parse", "-q", "--verify", "HEAD"]).ok();
+    if let Some(head) = &head {
+        commit.extend(["-p", head]);
+    }
+    let commit = git(&commit)?;
+    let time = git(&["show", "-s", "--format=%ct", &commit])?;
+    let time: u64 = time.parse().map_err(|_| time)?;
+    git(&["update-ref", &reference(time, &commit), &commit])?;
+    for point in outdated(&known, time) {
+        // Старая точка, которую не удалось удалить, удалится в другой раз.
+        let _ = git(&["update-ref", "-d", &point.reference]);
+    }
+    let current = points(&git(&POINTS_COMMAND)?);
+
+    (current.into_iter().find(|point| point.commit == commit)).ok_or(commit)
+}
+
+/// Имя ссылки точки, поставленной в `time` (секунды от начала эпохи): по имени точки стоят по
+/// порядку.
+pub fn reference(time: u64, commit: &str) -> String {
+    let hash = &commit[..commit.len().min(8)];
+
+    format!("{POINT_REFERENCES}{time:012}-{hash}")
+}
+
+/// Точки старше `POINT_LIFETIME` к моменту `now`.
+pub fn outdated(points: &[SavedPoint], now: u64) -> impl Iterator<Item = &SavedPoint> {
+    let oldest = now.saturating_sub(POINT_LIFETIME.as_secs());
+
+    points.iter().filter(move |point| point.time < oldest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{infra::util::TempDir, vcs::user_command::call_for_user};
+
+    fn git(directory: &Path, arguments: &[&str]) -> String {
+        let output = call_for_user(directory, arguments, SNAPSHOT_TIMEOUT).unwrap();
+
+        output.trim_end().to_owned()
+    }
+
+    #[test]
+    fn snapshot_has_new_files_and_leaves_the_index_alone() {
+        let directory = TempDir::new("points");
+        let write = |name: &str, text: &str| fs::write(directory.join(name), text).unwrap();
+        git(&directory, &["init", "-q"]);
+        for (key, value) in [("user.name", "Тест"), ("user.email", "t@example.com")] {
+            git(&directory, &["config", key, value]);
+        }
+        // Коммитов ещё нет, индекса тоже.
+        write("a.txt", "1\n");
+        let git_dir = directory.join(".git");
+        let first = write_working_tree(&directory, &git_dir).unwrap();
+        assert_eq!(
+            git(&directory, &["ls-tree", "--name-only", &first]),
+            "a.txt"
+        );
+        git(&directory, &["add", "-A"]);
+        git(&directory, &["commit", "-q", "-m", "начало"]);
+        write("a.txt", "2\n");
+        write("новый.txt", "н\n");
+        write(".gitignore", "скрыт.txt\n");
+        write("скрыт.txt", "с\n");
+        let status = git(&directory, &["status", "--porcelain"]);
+        let tree = write_working_tree(&directory, &git_dir).unwrap();
+        assert_eq!(git(&directory, &["show", &format!("{tree}:a.txt")]), "2");
+        assert_eq!(
+            git(&directory, &["show", &format!("{tree}:новый.txt")]),
+            "н"
+        );
+        let names = git(&directory, &["ls-tree", "-z", "--name-only", &tree]);
+        assert!(!names.contains("скрыт.txt"));
+        assert_eq!(git(&directory, &["status", "--porcelain"]), status);
+        let leftovers = fs::read_dir(&git_dir).unwrap().filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+
+            name.to_string_lossy().starts_with("pepe-index")
+        });
+        assert_eq!(leftovers.count(), 0, "временный индекс удалён");
+    }
+
+    #[test]
+    fn point_is_made_once_for_the_same_files() {
+        let directory = TempDir::new("points-made");
+        git(&directory, &["init", "-q"]);
+        let git_dir = directory.join(".git");
+        let write = |text: &str| fs::write(directory.join("a.txt"), text).unwrap();
+        write("1\n");
+        let first = make(&directory, &git_dir, "вручную").unwrap();
+        assert_eq!(first.reason, "вручную");
+        assert_eq!(make(&directory, &git_dir, "ещё раз").unwrap(), first);
+        write("2\n");
+        // Точка, поставленная месяц назад, уходит вместе с появлением новой.
+        let old = reference(first.time - 30 * 24 * 60 * 60, &first.commit);
+        let old_commit = git(
+            &directory,
+            &["rev-parse", &format!("{}^{{commit}}", first.reference)],
+        );
+        git(&directory, &["update-ref", &old, &old_commit]);
+        let second = make(&directory, &git_dir, "перед откатом").unwrap();
+        assert_ne!(second.commit, first.commit);
+        let known = points(&git(&directory, &POINTS_COMMAND));
+        assert_eq!(known[0], second);
+        assert_eq!(git(&directory, &["stash", "list"]), "");
+    }
+
+    #[test]
+    fn points_are_read_newest_first_and_grow_old() {
+        let day = 24 * 60 * 60;
+        let line = |time: u64| {
+            format!(
+                "abc\0{}\0{time}\001.02.2026 10:00\0перед откатом",
+                reference(time, "abcdef0123")
+            )
+        };
+        let output = [line(20 * day), line(5 * day)].join("\n");
+        let found = points(&output);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].reference, "refs/pepe/points/000001728000-abcdef01");
+        assert_eq!(found[1].reason, "перед откатом");
+        let old: Vec<u64> = outdated(&found, 20 * day).map(|it| it.time).collect();
+        assert_eq!(old, [5 * day]);
+    }
+}

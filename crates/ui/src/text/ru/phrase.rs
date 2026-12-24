@@ -705,6 +705,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             },
             plural(value, ["конфликт", "конфликта", "конфликтов"])
         ),
+        Phrase::PointFailed(value) => write!(f, "точка не поставлена: {value}"),
+        Phrase::SincePoint(value) => write!(f, "С точки {value}"),
+        Phrase::BeforeFileRevert(value) => write!(f, "перед откатом файла {value}"),
+        Phrase::RevertAllNote { files, time } => write!(
+            f,
+            "{files} {} снова будут такими, как {time}, а новые с тех пор уйдут в корзину. Перед откатом ставится точка: к ней можно вернуться.",
+            plural(files, forms(CountNoun::Files))
+        ),
     }
 }
 

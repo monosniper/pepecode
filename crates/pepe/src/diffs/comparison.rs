@@ -33,7 +33,7 @@ use super::{
     },
 };
 use crate::{
-    changes::view::ChangedFiles,
+    changes::view::{ChangedFiles, FilesSincePoint},
     exec::{
         Cx, Reply, ViewReader,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -278,6 +278,17 @@ fn compared_files(
     Ok(files.collect())
 }
 
+/// Изменённые файлы рабочей копии: с последнего коммита или с точки.
+fn working_files(source: &ComparedSource, cx: &Cx<Diffs>) -> Arc<Vec<ComparedFile>> {
+    let files = match source {
+        ComparedSource::WorkingCopy => cx.read::<ChangedFiles>(&()),
+        ComparedSource::SincePoint(commit) => cx.read::<FilesSincePoint>(commit),
+        ComparedSource::Commits { .. } => None,
+    };
+
+    files.cloned().unwrap_or_default()
+}
+
 impl Diffs {
     /// Открывает вкладку: сначала записывается файл её страницы.
     pub(super) fn compare(&mut self, request: CompareRequest, cx: &mut Cx<Self>) {
@@ -302,11 +313,7 @@ impl Diffs {
             }
             Answer::Failed => return,
         };
-        let known_files = match &request.source {
-            ComparedSource::WorkingCopy => cx.read::<ChangedFiles>(&()).cloned(),
-            ComparedSource::Commits { .. } => None,
-        };
-        let known_files = known_files.unwrap_or_default();
+        let known_files = working_files(&request.source, cx);
         let file = request
             .file
             .clone()
@@ -372,8 +379,7 @@ impl Diffs {
         let (_, comparison) = self.open_comparison()?;
         let toplevel = &views.read::<ComparedCommit>(&())?.toplevel;
 
-        (comparison.source == ComparedSource::WorkingCopy)
-            .then(|| toplevel.join(&comparison.file.path))
+        (comparison.source.is_working_copy()).then(|| toplevel.join(&comparison.file.path))
     }
 
     fn ask_files(&self, (old, new): (Option<String>, String), cx: &mut Cx<Self>) {
@@ -438,7 +444,7 @@ impl Diffs {
         };
         if comparison.file.path.is_empty() {
             // Файлы двух коммитов ещё не перечислены.
-            if comparison.source == ComparedSource::WorkingCopy {
+            if comparison.source.is_working_copy() {
                 self.show_note(t(UiText::NothingToCompare).into(), cx);
             }
             return;
@@ -455,8 +461,11 @@ impl Diffs {
 
                 Ok(Versions { old, new })
             }),
-            ComparedSource::WorkingCopy => {
-                let commit = compared.commit.clone();
+            source @ (ComparedSource::WorkingCopy | ComparedSource::SincePoint(_)) => {
+                let commit = match source {
+                    ComparedSource::SincePoint(commit) => commit,
+                    _ => compared.commit.clone(),
+                };
                 let path = root.join(&file.path);
                 let text = cx.read::<Text>(&path).filter(|text| text.supported);
                 let text = text.map(|text| text.snapshot.clone());
@@ -627,7 +636,7 @@ impl Diffs {
     /// Текст, файл на диске или коммит сменились: сравнение обновляется на том же месте.
     pub(super) fn refresh(&mut self, cx: &mut Cx<Self>) {
         let is_working_copy = (self.open_comparison())
-            .is_some_and(|(_, comparison)| comparison.source == ComparedSource::WorkingCopy);
+            .is_some_and(|(_, comparison)| comparison.source.is_working_copy());
         if is_working_copy {
             self.read_versions(cx);
         }
@@ -635,12 +644,12 @@ impl Diffs {
 
     /// Сменился список изменённых файлов рабочей копии.
     pub(super) fn files_changed(&mut self, cx: &mut Cx<Self>) {
-        let files = cx.read::<ChangedFiles>(&()).cloned().unwrap_or_default();
-        self.edit_comparison(cx, |comparison| {
-            if comparison.source == ComparedSource::WorkingCopy {
-                comparison.files = files;
-            }
-        });
+        let source = self.open_comparison().map(|(_, it)| it.source.clone());
+        let Some(source) = source.filter(ComparedSource::is_working_copy) else {
+            return;
+        };
+        let files = working_files(&source, cx);
+        self.edit_comparison(cx, |comparison| comparison.files = files);
         self.refresh(cx);
     }
 

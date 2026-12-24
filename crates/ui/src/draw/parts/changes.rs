@@ -26,6 +26,8 @@ const NAME_LEFT: f32 = 24.0;
 /// Метка "частично".
 const BADGE: f32 = 18.0;
 const BADGE_PAD: f32 = 6.0;
+/// Ряд под списком: с чем сравнивают рабочую копию и кнопка точки.
+const BAR: f32 = 32.0;
 /// Поле коммита: поля вокруг, высота поля сообщения и ряда кнопок.
 const COMMIT_PAD: f32 = 12.0;
 const MESSAGE: f32 = 64.0;
@@ -58,7 +60,25 @@ pub struct ChangedFileRow<'a> {
     pub button: Option<Icon>,
 }
 
-/// Нижняя часть вкладки: сообщение и кнопка коммита.
+/// Нижняя часть вкладки.
+pub struct ChangesFooter<'a> {
+    /// С чем сравнивают рабочую копию: с коммитом или с точкой.
+    pub source: &'a str,
+    pub content: FooterContent<'a>,
+}
+
+pub enum FooterContent<'a> {
+    Commit(CommitView<'a>),
+    /// Файлы показаны с точки: что с ними сделать.
+    Point {
+        accept: &'a str,
+        revert: &'a str,
+        /// С точки ничего не изменилось.
+        is_empty: bool,
+    },
+}
+
+/// Сообщение и кнопка коммита.
 pub struct CommitView<'a> {
     pub input: InputView<'a>,
     /// Первый видимый ряд сообщения.
@@ -78,6 +98,12 @@ pub enum ChangesSpot {
     Commit,
     /// Стрелка у кнопки коммита.
     CommitMenu,
+    /// Кнопка, у которой выбирают, с чем сравнивать.
+    Source,
+    /// Кнопка, которая ставит точку.
+    MakePoint,
+    AcceptAll,
+    RevertAll,
 }
 
 /// Буква состояния, как в `git status`.
@@ -119,32 +145,88 @@ pub fn change_row_edges(style: &UiStyle, is_group: impl Iterator<Item = bool>) -
 
 /// Раскладка вкладки в области `size`; места отсчитываются от её угла.
 pub struct ChangesLayout {
-    /// Высота списка над полем коммита.
+    /// Высота списка над нижней частью.
     pub list_height: usize,
+    height: usize,
     width: f32,
+    source: Rect,
+    point: Rect,
+    /// Показаны изменения с точки: вместо сообщения и коммита - две кнопки.
+    is_since_point: bool,
     pub message: TextBoxLayout,
     commit: Rect,
     menu: Rect,
 }
 
 impl ChangesLayout {
-    pub fn new(painter: &Painter, area: PixelRect, message: &str) -> Self {
+    pub fn new(
+        painter: &Painter,
+        area: PixelRect,
+        (message, source, is_since_point): (&str, &str, bool),
+    ) -> Self {
         let scale = painter.style.scale;
         let px = |size: f32| scale.size(size);
         let width = area.width as f32;
-        let commit_height = px(COMMIT_PAD) * 2 + px(MESSAGE) + px(GAP) + px(COMMIT_BUTTON);
-        let list_height = area.height.saturating_sub(commit_height);
+        let message_height = if is_since_point {
+            0
+        } else {
+            px(MESSAGE) + px(GAP)
+        };
+        let commit_height = px(COMMIT_PAD) * 2 + message_height + px(COMMIT_BUTTON);
+        let list_height = area.height.saturating_sub(commit_height + px(BAR));
+        let bar_top = list_height as i32 + (px(BAR) - px(BUTTON)) as i32 / 2 + px(1.0) as i32;
         let (left, right) = (
             painter.scaled(COMMIT_PAD),
             width - painter.scaled(COMMIT_PAD),
         );
         let message_rect = Rect {
             left,
-            top: (list_height + px(COMMIT_PAD)) as i32,
+            top: (list_height + px(BAR)) as i32
+                + if is_since_point {
+                    px(COMMIT_PAD) as i32
+                } else {
+                    0
+                },
             width: (right - left).max(1.0),
-            height: px(MESSAGE),
+            height: if is_since_point { 0 } else { px(MESSAGE) },
         };
-        let buttons_top = message_rect.top + (px(MESSAGE) + px(GAP)) as i32;
+        let buttons_top = message_rect.top + message_height as i32;
+        let point = Rect {
+            left: right - painter.scaled(BUTTON),
+            top: bar_top,
+            width: painter.scaled(BUTTON),
+            height: px(BUTTON),
+        };
+        let source_width = painter.width(Face::Caption, source)
+            + painter.style.scale.icon(Size::S12)
+            + painter.scaled(3.0 * COMMIT_GAP);
+        let source = Rect {
+            left: left - painter.scaled(COMMIT_GAP),
+            top: bar_top,
+            width: source_width.min(point.left - left).max(0.0),
+            height: px(BUTTON),
+        };
+        if is_since_point {
+            let half = ((right - left - painter.scaled(COMMIT_GAP)) / 2.0).max(0.0);
+            let button = |left| Rect {
+                left,
+                top: buttons_top,
+                width: half,
+                height: px(COMMIT_BUTTON),
+            };
+
+            return ChangesLayout {
+                list_height,
+                height: area.height,
+                width,
+                source,
+                point,
+                is_since_point,
+                message: TextBoxLayout::new(painter, message_rect, message),
+                commit: button(left),
+                menu: button(right - half),
+            };
+        }
         let menu = Rect {
             left: right - painter.scaled(COMMIT_BUTTON),
             top: buttons_top,
@@ -154,7 +236,11 @@ impl ChangesLayout {
 
         ChangesLayout {
             list_height,
+            height: area.height,
             width,
+            source,
+            point,
+            is_since_point,
             message: TextBoxLayout::new(painter, message_rect, message),
             commit: Rect {
                 left,
@@ -218,14 +304,19 @@ impl ChangesLayout {
         at: (f64, f64),
         row: Option<(usize, &ChangeRow, i32)>,
     ) -> Option<ChangesSpot> {
-        if self.message.rect.contains(at) {
-            return Some(ChangesSpot::Message);
-        }
-        if self.commit.contains(at) {
-            return Some(ChangesSpot::Commit);
-        }
-        if self.menu.contains(at) {
-            return Some(ChangesSpot::CommitMenu);
+        let [first, second] = match self.is_since_point {
+            true => [ChangesSpot::AcceptAll, ChangesSpot::RevertAll],
+            false => [ChangesSpot::Commit, ChangesSpot::CommitMenu],
+        };
+        let places = [
+            (self.source, ChangesSpot::Source),
+            (self.point, ChangesSpot::MakePoint),
+            (self.message.rect, ChangesSpot::Message),
+            (self.commit, first),
+            (self.menu, second),
+        ];
+        if let Some((_, spot)) = places.into_iter().find(|(rect, _)| rect.contains(at)) {
+            return Some(spot);
         }
         let (index, row, top) = row.filter(|_| at.1 < self.list_height as f64)?;
         let is_on_button =
@@ -246,8 +337,10 @@ impl ChangesLayout {
         row: Option<(&ChangeRow, i32)>,
     ) -> Option<Rect> {
         match spot {
-            ChangesSpot::Commit => Some(self.commit),
-            ChangesSpot::CommitMenu => Some(self.menu),
+            ChangesSpot::Commit | ChangesSpot::AcceptAll => Some(self.commit),
+            ChangesSpot::CommitMenu | ChangesSpot::RevertAll => Some(self.menu),
+            ChangesSpot::Source => Some(self.source),
+            ChangesSpot::MakePoint => Some(self.point),
             ChangesSpot::Message => Some(self.message.rect),
             ChangesSpot::Row(_) | ChangesSpot::RowButton(_) => {
                 let (row, top) = row?;
@@ -264,20 +357,18 @@ impl ChangesLayout {
         painter: &mut Painter,
         rows: impl Iterator<Item = (usize, ChangeRow<'a>, i32)>,
         (selected, hovered): (Option<(usize, bool)>, Option<ChangesSpot>),
-        commit: &CommitView,
+        footer: &ChangesFooter,
     ) {
         let theme = painter.style.theme;
         let edges = (0.0, self.width);
         let commit_top = self.list_height as i32;
-        let commit_height =
-            (self.commit.top - commit_top) as usize + 2 * painter.style.scale.size(COMMIT_BUTTON);
         let list = PixelRect {
             left: 0,
             top: 0,
             width: self.width as usize,
             height: self.list_height,
         };
-        (painter.out).fill(edges, 0, self.list_height + commit_height, theme.chrome);
+        (painter.out).fill(edges, 0, self.height, theme.chrome);
         painter.part(list, |painter| {
             for (index, row, top) in rows {
                 let hovered = match hovered {
@@ -308,7 +399,60 @@ impl ChangesLayout {
         let hair = painter.style.on_chrome(HAIRLINE_ALPHA);
         let border = painter.style.scale.size(1.0);
         painter.out.fill(edges, commit_top, border, hair);
-        self.paint_commit(painter, commit, hovered);
+        self.paint_bar(painter, footer.source, hovered);
+        match &footer.content {
+            FooterContent::Commit(commit) => self.paint_commit(painter, commit, hovered),
+            FooterContent::Point {
+                accept,
+                revert,
+                is_empty,
+            } => {
+                let button = |rect, kind, label, spot| FilledButton {
+                    rect,
+                    kind,
+                    surface: theme.chrome,
+                    hovered: hovered == Some(spot),
+                    disabled: *is_empty,
+                    focus: false,
+                    icon: None,
+                    label,
+                    key: None,
+                };
+                let primary = FilledButtonKind::Primary;
+                let accept = button(self.commit, primary, *accept, ChangesSpot::AcceptAll);
+                painter.centered_solid(accept, None);
+                let secondary = FilledButtonKind::Secondary;
+                painter.solid(button(self.menu, secondary, "", ChangesSpot::RevertAll));
+                let color = if *is_empty {
+                    theme.disabled
+                } else {
+                    theme.text
+                };
+                let left =
+                    self.menu.left + (self.menu.width - painter.width(Face::Strong, revert)) / 2.0;
+                let scale = painter.style.scale;
+                let top = scale.centered(Face::Strong, self.menu.top, self.menu.height);
+                painter.write(Face::Strong, revert, (left, top), color);
+            }
+        }
+    }
+
+    fn paint_bar(&self, painter: &mut Painter, source: &str, hovered: Option<ChangesSpot>) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let is_hovered = |spot| hovered == Some(spot);
+        let button = ghost(self.source, theme.chrome, is_hovered(ChangesSpot::Source));
+        let color = painter.ghost(button, theme.muted);
+        let rect = self.source;
+        let icon_left = rect.right() - painter.scaled(COMMIT_GAP) - scale.icon(Size::S12);
+        let left = rect.left + painter.scaled(COMMIT_GAP);
+        let room = icon_left - painter.scaled(COMMIT_GAP) - left;
+        let label = (painter.fonts).fit(Face::Caption, source, room, scale);
+        let top = scale.centered(Face::Caption, rect.top, rect.height);
+        painter.out.text(&label, (left, top), color);
+        let row = (icon_left, rect.top, rect.height);
+        painter.icon(Icon::ChevronDown, Size::S12, row, color);
+        let button = ghost(self.point, theme.chrome, is_hovered(ChangesSpot::MakePoint));
+        painter.icon_button((Icon::Commit, theme.muted), button);
     }
 
     fn paint_group(
@@ -548,7 +692,7 @@ mod tests {
             width: 340,
             height: 800,
         };
-        let layout = ChangesLayout::new(&painter, area, "");
+        let layout = ChangesLayout::new(&painter, area, ("", "", false));
         assert_eq!(layout.list_height, 800 - 124);
         let row = ChangeRow::File(file("a.rs", "src"));
         let at = |x: f32, y: i32, row| layout.under(&painter, (x.into(), y.into()), row);
@@ -592,7 +736,7 @@ mod tests {
                 width,
                 height: 400,
             };
-            let layout = ChangesLayout::new(painter, area, "");
+            let layout = ChangesLayout::new(painter, area, ("", "", false));
             let file = ChangedFileRow {
                 badge: "частично",
                 ..file("ОченьДлинноеИмяФайла.php", "app/Services/Security")

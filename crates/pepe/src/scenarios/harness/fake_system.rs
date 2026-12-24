@@ -44,8 +44,8 @@ use crate::{
         self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
         Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
-        RescuedFiles, ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive,
-        UpdateSetup, UserResult, WatchEvent, WriteError, store,
+        RescuedFiles, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
+        UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
 
@@ -821,6 +821,19 @@ impl System for FakeSystem {
 
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
         self.state().git.object(dir, name)
+    }
+
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+        pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
+    }
+
+    fn make_point(
+        &self,
+        toplevel: &Path,
+        git_dir: &Path,
+        reason: &str,
+    ) -> Result<SavedPoint, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
     }
 
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {

@@ -549,6 +549,13 @@ pub enum Phrase<'a> {
     ConflictsInFile {
         value: usize,
     },
+    PointFailed(&'a dyn Display),
+    SincePoint(&'a dyn Display),
+    BeforeFileRevert(&'a dyn Display),
+    RevertAllNote {
+        files: usize,
+        time: &'a dyn Display,
+    },
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

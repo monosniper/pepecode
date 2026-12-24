@@ -39,8 +39,20 @@ pub enum DiffsMsg {
 pub enum ComparedSource {
     /// Последний коммит и рабочая копия вместе с несохранённым.
     WorkingCopy,
+    /// Точка с этим коммитом и рабочая копия вместе с несохранённым.
+    SincePoint(String),
     /// Два коммита; `None` - у первого коммита прежнего нет.
     Commits { old: Option<String>, new: String },
+}
+
+impl ComparedSource {
+    /// Новая версия - рабочая копия: её можно править.
+    pub fn is_working_copy(&self) -> bool {
+        matches!(
+            self,
+            ComparedSource::WorkingCopy | ComparedSource::SincePoint(_)
+        )
+    }
 }
 
 /// Изменённый файл: пути - от корня репозитория.

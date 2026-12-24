@@ -20,6 +20,8 @@ pub(super) enum Group {
     Staged,
     Modified,
     Untracked,
+    /// Всё, что изменилось с выбранной точки.
+    SincePoint,
 }
 
 impl Group {
@@ -29,13 +31,14 @@ impl Group {
             Group::Staged => UiText::GroupStaged,
             Group::Modified => UiText::GroupModified,
             Group::Untracked => UiText::GroupUntracked,
+            Group::SincePoint => UiText::GroupSincePoint,
         }
     }
 
     /// Кнопка, которая переносит файлы группы; у конфликтов её нет: их решают.
     pub(super) fn button(self) -> Option<Icon> {
         match self {
-            Group::Conflicts => None,
+            Group::Conflicts | Group::SincePoint => None,
             Group::Staged => Some(Icon::Minus),
             Group::Modified | Group::Untracked => Some(Icon::Plus),
         }

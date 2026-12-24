@@ -6,6 +6,7 @@ mod commit;
 mod index;
 mod lines;
 pub mod msg;
+mod points;
 mod rows;
 mod tab;
 pub mod view;
@@ -36,9 +37,11 @@ use crate::{
 use card::{CARD, ShownChange};
 use lines::TextChanges;
 use msg::{ChangeTotals, ChangesMsg, CommitRequest};
+use pepe_lib::vcs::points::SavedPoint;
+use points::SincePoint;
 use rows::{Group, Row, files, rows};
 use tab::{Part, Tab};
-use view::ChangedFiles;
+use view::{ChangedFiles, FilesSincePoint};
 
 const SCROLL_DEADLINE: &str = "движение списка изменений";
 
@@ -79,8 +82,15 @@ pub struct Changes {
     texts: TrackedMap<TextChanges>,
     /// Окошко изменения.
     card: TrackedMap<ShownChange>,
-    /// Изменённые файлы для вкладки "Сравнение".
+    /// Изменённые файлы для вкладки "Сравнение": с последнего коммита и с выбранной точки.
     files: TrackedMap<ComparedFiles>,
+    since_files: TrackedMap<FilesSince>,
+    /// Точки, новые первыми.
+    points: Vec<SavedPoint>,
+    /// Точка, изменения с которой показаны; без неё показаны изменения с последнего коммита.
+    since: Option<SincePoint>,
+    /// Коммит точки, которую надо выбрать, когда придёт их список.
+    awaited_point: Option<String>,
 }
 
 views_from_state! { Changes {
@@ -94,6 +104,7 @@ views_from_state! { Changes {
         LineGaps((ComponentId::Changes, path)),
     }
     files: ComparedFiles[id: ()] => { ChangedFiles(id) }
+    since_files: FilesSince[commit: String] => { FilesSincePoint(commit) }
     card: ShownChange[id: ()] => {
         Area(CARD),
         Place(PlaceId { area: CARD, parent: CARD }),
@@ -105,6 +116,15 @@ struct ComparedFiles(Arc<Vec<ComparedFile>>);
 
 impl ComputeView<ChangedFiles> for ComparedFiles {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Arc<Vec<ComparedFile>> {
+        Arc::clone(&self.0)
+    }
+}
+
+/// То же с точки.
+struct FilesSince(Arc<Vec<ComparedFile>>);
+
+impl ComputeView<FilesSincePoint> for FilesSince {
+    fn compute_view(&self, _: &String, _: &mut TrackingReader) -> Arc<Vec<ComparedFile>> {
         Arc::clone(&self.0)
     }
 }
@@ -155,6 +175,9 @@ impl Changes {
             self.close(cx);
             self.segment.remove(&(), cx);
             self.files.remove(&(), cx);
+            for commit in self.since_files.ids() {
+                self.since_files.remove(&commit, cx);
+            }
             *self = Changes {
                 tab: std::mem::take(&mut self.tab),
                 segment: std::mem::take(&mut self.segment),
@@ -178,6 +201,8 @@ impl Changes {
         self.update_rows(cx);
         self.ask_totals(cx);
         self.ask_merge_message(cx);
+        self.ask_points(cx);
+        self.ask_since_point(cx);
         self.sync_texts(cx);
     }
 
@@ -185,15 +210,20 @@ impl Changes {
         let Some(repository) = &self.repository else {
             return;
         };
-        let rows = rows(files(&repository.entries, &self.totals));
-        let segment = Segment(file_count(&rows));
+        let commit_rows = rows(files(&repository.entries, &self.totals));
+        let segment = Segment(file_count(&commit_rows));
         if self.segment.get(&()) != Some(&segment) {
             self.segment.insert((), segment, cx);
         }
-        let files = compared_files(&rows);
+        let files = compared_files(&commit_rows);
         if self.files.get(&()).is_none_or(|known| *known.0 != files) {
             self.files.insert((), ComparedFiles(Arc::new(files)), cx);
         }
+        let rows = match &self.since {
+            Some(since) => rows(since.files.clone()),
+            None => commit_rows,
+        };
+        self.publish_since_files(&rows, cx);
         if self.tab.get(&()).is_some_and(|tab| tab.rows != rows)
             && let Some(tab) = self.tab.get_mut(&(), cx)
         {
@@ -201,6 +231,22 @@ impl Changes {
             let selected = tab.list.selected();
             // Список мог стать короче: прокрутка возвращается к его краю.
             self.edit_list(cx, |list, rows, now| list.select(selected, rows, now));
+        }
+    }
+
+    fn publish_since_files(&mut self, rows: &[Row], cx: &mut Cx<Self>) {
+        let commit = (self.since.as_ref()).map(|since| since.point.commit.clone());
+        for known in self.since_files.ids() {
+            if Some(&known) != commit.as_ref() {
+                self.since_files.remove(&known, cx);
+            }
+        }
+        if let Some(commit) = commit {
+            let files = compared_files(rows);
+            if (self.since_files.get(&commit)).is_none_or(|known| *known.0 != files) {
+                self.since_files
+                    .insert(commit, FilesSince(Arc::new(files)), cx);
+            }
         }
     }
 
@@ -219,13 +265,19 @@ impl Changes {
 
             return cx.focus(tab::TAB);
         }
-        let rows = rows(files(&repository.entries, &self.totals));
+        let rows = match &self.since {
+            Some(since) => rows(since.files.clone()),
+            None => rows(files(&repository.entries, &self.totals)),
+        };
         let first_file = rows.iter().position(|row| row.file().is_some());
         let message = self.message.take();
         let tab = Tab {
             rows,
             list: List::new(first_file.unwrap_or(0)),
-            part: Part::Message,
+            part: match self.since {
+                Some(_) => Part::List,
+                None => Part::Message,
+            },
             message: message.unwrap_or_else(|| TextBox::new(self.prefix.clone())),
         };
         self.tab.insert((), tab, cx);
@@ -291,6 +343,16 @@ impl Component for Changes {
                 answer,
             } => self.compared(path, revision, answer, cx),
             ChangesMsg::OldColors(reply) => self.old_colors_received(reply, cx),
+            ChangesMsg::Points(answer) => self.points_received(answer, cx),
+            ChangesMsg::PointMade(purpose, reply) => self.point_made(purpose, reply, cx),
+            ChangesMsg::SourceChosen(points, reply) => self.source_chosen(points, reply, cx),
+            ChangesMsg::SinceFiles(commit, answer) => {
+                self.since_files_received(commit, answer, cx);
+            }
+            ChangesMsg::RevertAllAnswered(commit, reply) => {
+                self.revert_all_answered(commit, reply, cx);
+            }
+            ChangesMsg::RevertedAll(reply) => self.reverted_all(reply, cx),
             ChangesMsg::Pasted(pasted) => self.pasted(pasted, cx),
         }
     }
@@ -369,6 +431,9 @@ impl Component for Changes {
             index_request_count: self.index_request_count,
             texts: std::mem::take(&mut self.texts),
             files: std::mem::take(&mut self.files),
+            since_files: std::mem::take(&mut self.since_files),
+            points: std::mem::take(&mut self.points),
+            since: self.since.take(),
             ..Changes::default()
         };
         self.repository_changed(cx);

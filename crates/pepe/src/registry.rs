@@ -190,6 +190,7 @@ macro_rules! view_types {
             ReviewStep: review_step = crate::vcs::view::ReviewStep;
             Repository: repository = crate::vcs::view::Repository;
             ChangedFiles: changed_files = crate::changes::view::ChangedFiles;
+            FilesSincePoint: files_since_point = crate::changes::view::FilesSincePoint;
             ComparedCommit: compared_commit = crate::vcs::view::ComparedCommit;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;

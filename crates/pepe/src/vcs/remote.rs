@@ -558,7 +558,16 @@ impl Vcs {
             return;
         };
         self.close_toasts(ToastTopic::Merge, cx);
-        let write = GitWrite::command(operation.abort_command()).changing_files();
+        let Some(git_dir) = self.local_branches.git_dirs.first().cloned() else {
+            return;
+        };
+        let toplevel = self.local_branches.toplevel.clone();
+        let write = GitWrite::new(move |system, root, observer| {
+            system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort))?;
+
+            system.git_for_user(root, &operation.abort_command(), None, observer)
+        });
+        let write = write.changing_files();
         self.enqueue(write, Purpose::Abort, cx);
     }
 

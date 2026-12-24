@@ -53,8 +53,8 @@ use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, Object, Observer,
     ParseResult, PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement,
-    RescuedFiles, ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
-    UserResult, WakeFn, WatchEvent, WriteError,
+    RescuedFiles, ReviewTarget, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive,
+    UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -415,6 +415,19 @@ impl System for RealSystem {
 
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
         self.git_objects.read(dir, name, LOCAL_TIMEOUT)
+    }
+
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+        pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
+    }
+
+    fn make_point(
+        &self,
+        toplevel: &Path,
+        git_dir: &Path,
+        reason: &str,
+    ) -> Result<SavedPoint, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
     }
 
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {

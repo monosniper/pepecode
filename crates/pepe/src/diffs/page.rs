@@ -22,7 +22,6 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::{
     Diffs,
     comparison::{Comparison, Content},
-    msg::ComparedSource,
     view::diff_area,
 };
 use crate::{
@@ -117,7 +116,7 @@ impl Comparison {
         tab_width: usize,
     ) -> Option<DiffView<'a>> {
         let texts = self.texts()?;
-        let is_editable = self.source == ComparedSource::WorkingCopy;
+        let is_editable = self.source.is_working_copy();
 
         Some(DiffView {
             old: DiffSide {

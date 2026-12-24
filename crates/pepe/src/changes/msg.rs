@@ -1,8 +1,10 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_core::{Snapshot, diff::LineChange};
+use pepe_lib::vcs::points::SavedPoint;
 
 use crate::{
+    diffs::msg::ComparedFile,
     exec::{Reply, work::Answer},
     highlighting::msg::FileLineColors,
     popup::msg::PopupAnswer,
@@ -59,6 +61,15 @@ pub enum ChangesMsg {
     },
     /// Пришли цвета прежнего текста для окошка изменения.
     OldColors(Reply<FileLineColors>),
+    /// Пришли точки, новые первыми.
+    Points(Answer<Vec<SavedPoint>>),
+    PointMade(PointPurpose, Reply<WriteResult>),
+    /// Выбрано, с чем сравнивать рабочую копию: с коммитом или с одной из точек.
+    SourceChosen(Vec<SavedPoint>, Reply<PopupAnswer>),
+    /// Пришло, что изменилось с точки, чей коммит назван.
+    SinceFiles(String, Answer<Result<Vec<FileSincePoint>, String>>),
+    RevertAllAnswered(String, Reply<PopupAnswer>),
+    RevertedAll(Reply<WriteResult>),
     /// Прочитанное из буфера обмена - сообщению.
     Pasted(ClipboardRead),
 }
@@ -81,6 +92,22 @@ pub struct ChangeTotals {
     pub unstaged: BTreeMap<String, (usize, usize)>,
     /// Все новые файлы: `git status` называет новую папку целиком.
     pub untracked: BTreeMap<String, usize>,
+}
+
+/// Файл, который изменился с точки, и сколько в нём добавлено и удалено строк.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileSincePoint {
+    pub file: ComparedFile,
+    pub lines: (usize, usize),
+}
+
+/// Зачем ставится точка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointPurpose {
+    /// По кнопке.
+    Manual,
+    /// Изменения приняты: дальше считать от неё.
+    Accept,
 }
 
 /// Какой коммит просили.

@@ -6,7 +6,10 @@ use std::time::Instant;
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
-        parts::{ChangesLayout, ChangesSpot, CommitView, Painter, change_row_edges},
+        parts::{
+            ChangesFooter, ChangesLayout, ChangesSpot, CommitView, FooterContent, Painter,
+            change_row_edges,
+        },
     },
     keys::Mods,
     text::{Phrase, UiText, t},
@@ -15,7 +18,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Changes,
-    msg::ChangesMsg,
+    msg::{ChangesMsg, PointPurpose},
     rows::{Row, kept_selection},
 };
 use crate::{
@@ -188,7 +191,30 @@ impl Tab {
     }
 }
 
+/// От чего зависит нижняя часть вкладки.
+struct FooterShape {
+    source: String,
+    is_since_point: bool,
+}
+
+impl FooterShape {
+    fn layout(&self, painter: &Painter, area: draw::PixelRect, message: &str) -> ChangesLayout {
+        ChangesLayout::new(painter, area, (message, &self.source, self.is_since_point))
+    }
+}
+
 impl Changes {
+    fn footer_shape(&self) -> FooterShape {
+        FooterShape {
+            source: self.source_label(),
+            is_since_point: self.since.is_some(),
+        }
+    }
+
+    fn layout(&self, painter: &Painter, area: draw::PixelRect, message: &str) -> ChangesLayout {
+        self.footer_shape().layout(painter, area, message)
+    }
+
     fn with_layout<R>(
         &self,
         views: &ViewReader,
@@ -201,7 +227,7 @@ impl Changes {
             views.style(),
             views.fonts(),
             |painter| {
-                let layout = ChangesLayout::new(painter, rect.area(), tab.message.input().text);
+                let layout = self.layout(painter, rect.area(), tab.message.input().text);
 
                 callback(painter, &layout, tab, rect)
             },
@@ -233,13 +259,14 @@ impl Changes {
             return;
         };
         let (style, fonts) = (cx.style(), cx.fonts());
+        let shape = self.footer_shape();
         let Some(tab) = self.tab.get_mut(&(), cx) else {
             return;
         };
         with_measuring_pen(style, fonts, |painter| {
-            let layout = ChangesLayout::new(painter, area, tab.message.text());
+            let layout = shape.layout(painter, area, tab.message.text());
             edit(&mut tab.message, painter, &layout.message, cx);
-            let layout = ChangesLayout::new(painter, area, tab.message.text());
+            let layout = shape.layout(painter, area, tab.message.text());
             tab.message.show_caret(&layout.message);
         });
     }
@@ -248,11 +275,12 @@ impl Changes {
         let Some(area) = cx.views().place(&TAB).map(|(_, place)| place.rect.area()) else {
             return;
         };
+        let shape = self.footer_shape();
         self.edit_message(cx, |message, painter, _, cx| {
             message.act(
                 action,
                 painter,
-                |painter, text| ChangesLayout::new(painter, area, text).message,
+                |painter, text| shape.layout(painter, area, text).message,
                 ChangesMsg::Pasted,
                 cx,
             );
@@ -308,6 +336,8 @@ impl Changes {
             (KeyAction::GitUndoCommit, _) => {
                 self.ask_last_commit(super::msg::LastCommitPurpose::Undo, cx);
             }
+            // У изменений с точки сообщения нет.
+            (KeyAction::FocusNext, _) if self.since.is_some() => {}
             (KeyAction::FocusNext, Part::List) => self.focus_part(Part::Message, cx),
             (KeyAction::FocusNext, Part::Message) => self.focus_part(Part::List, cx),
             // Esc из сообщения возвращает к списку, а сегмент "Файлы" закрывает вкладку сразу.
@@ -351,6 +381,17 @@ impl Changes {
             }
             ChangesSpot::Commit => self.commit(false, cx),
             ChangesSpot::CommitMenu => self.open_commit_menu(cx),
+            ChangesSpot::Source => {
+                if let Some(at) = self.button_corner(ChangesSpot::Source, cx) {
+                    self.open_source_menu(at, cx);
+                }
+            }
+            ChangesSpot::MakePoint => self.make_point(PointPurpose::Manual, cx),
+            ChangesSpot::AcceptAll if self.is_changed_since_point() => {
+                self.make_point(PointPurpose::Accept, cx);
+            }
+            ChangesSpot::RevertAll => self.ask_revert_all(cx),
+            ChangesSpot::AcceptAll => {}
         }
     }
 
@@ -360,16 +401,22 @@ impl Changes {
         Some((at.x - rect.x, at.y - rect.y))
     }
 
-    fn open_commit_menu(&self, cx: &mut Cx<Self>) {
+    /// Левый верхний угол кнопки `spot` в окне.
+    fn button_corner(&self, spot: ChangesSpot, cx: &Cx<Self>) -> Option<Point> {
         let place = self.with_layout(&cx.views(), |painter, layout, _, rect| {
-            let button = layout.button_rect(painter, ChangesSpot::Commit, None)?;
+            let button = layout.button_rect(painter, spot, None)?;
 
             Some(Point {
                 x: rect.x + f64::from(button.left),
                 y: rect.y + f64::from(button.top),
             })
         });
-        let Some(point) = place.flatten() else {
+
+        place.flatten()
+    }
+
+    fn open_commit_menu(&self, cx: &mut Cx<Self>) {
+        let Some(point) = self.button_corner(ChangesSpot::Commit, cx) else {
             return;
         };
         cx.send(PopupMsg::Menu {
@@ -442,9 +489,10 @@ impl Changes {
                 return;
             };
             let (style, fonts) = (cx.style(), cx.fonts());
+            let shape = self.footer_shape();
             if let Some(tab) = self.tab.get_mut(&(), cx) {
                 with_measuring_pen(style, fonts, |painter| {
-                    let layout = ChangesLayout::new(painter, area, tab.message.text());
+                    let layout = shape.layout(painter, area, tab.message.text());
                     tab.message.scroll(rows, &layout.message);
                 });
             }
@@ -552,7 +600,13 @@ impl Changes {
                 Row::File(file) => (file.group.button_name(false), Some(KeyAction::GitStage)),
             }),
             ChangesSpot::CommitMenu => Some((UiText::MoreCommitActions, None)),
-            ChangesSpot::Row(_) | ChangesSpot::Message | ChangesSpot::Commit => None,
+            ChangesSpot::MakePoint => Some((UiText::MakePoint, None)),
+            ChangesSpot::Source => Some((UiText::ChooseSource, None)),
+            ChangesSpot::Row(_)
+            | ChangesSpot::Message
+            | ChangesSpot::Commit
+            | ChangesSpot::AcceptAll
+            | ChangesSpot::RevertAll => None,
         }
     }
 
@@ -581,17 +635,29 @@ impl Changes {
             label: &label,
             can_commit: self.commit_refusal().is_none(),
         };
+        let source = self.source_label();
+        let footer = ChangesFooter {
+            source: &source,
+            content: match self.since {
+                Some(_) => FooterContent::Point {
+                    accept: t(UiText::AcceptAll),
+                    revert: t(UiText::RevertAll),
+                    is_empty: !self.is_changed_since_point(),
+                },
+                None => FooterContent::Commit(commit),
+            },
+        };
         let fonts = views.fonts();
         let mut painter = Painter { out, style, fonts };
         let area = rect.area();
         painter.part(area, |painter| {
-            let layout = ChangesLayout::new(painter, area, tab.message.input().text);
+            let layout = self.layout(painter, area, tab.message.input().text);
             let rows = tab.visible_rows(style, layout.list_height, now);
             let rows = rows
                 .into_iter()
                 .map(|(index, row, top)| (index, row.view(), top));
             let selected = Some((tab.list.selected(), has_focus && tab.part == Part::List));
-            layout.paint(painter, rows, (selected, hovered), &commit);
+            layout.paint(painter, rows, (selected, hovered), &footer);
         });
     }
 }

@@ -49,6 +49,7 @@ use pepe_lib::updates::{
 pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
 pub use pepe_lib::vcs::{
     objects::Object,
+    points::SavedPoint,
     user_command::{Observer, UserResult},
 };
 use pepe_lib::viewers::{
@@ -320,6 +321,15 @@ pub trait System: Trash + Send + Sync {
     /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
     /// `:0:путь`, где путь - от корня репозитория.
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String>;
+    /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String>;
+    /// Ставит точку - снимок рабочей копии перед тем, что названо в `reason`.
+    fn make_point(
+        &self,
+        toplevel: &Path,
+        git_dir: &Path,
+        reason: &str,
+    ) -> Result<SavedPoint, String>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и

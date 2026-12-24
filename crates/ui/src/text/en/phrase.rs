@@ -678,6 +678,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{value} {} left in this file",
             if value == 1 { "conflict" } else { "conflicts" }
         ),
+        Phrase::PointFailed(value) => write!(f, "the point was not made: {value}"),
+        Phrase::SincePoint(value) => write!(f, "Since Point {value}"),
+        Phrase::BeforeFileRevert(value) => write!(f, "before {value} was reverted"),
+        Phrase::RevertAllNote { files, time } => write!(
+            f,
+            "{files} {} will be as of {time}, and the files created since go to the trash. A point is made first, so you can come back.",
+            files_word(files)
+        ),
     }
 }
 

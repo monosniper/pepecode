@@ -43,8 +43,8 @@ pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
 pub use change_card::{ChangeCard, ChangeCardLayout, ChangeCardSpot, OldLine};
 pub use changes::{
-    ChangeRow, ChangedFileRow, ChangesLayout, ChangesSpot, CommitView, change_row_edges,
-    status_letter,
+    ChangeRow, ChangedFileRow, ChangesFooter, ChangesLayout, ChangesSpot, CommitView,
+    FooterContent, change_row_edges, status_letter,
 };
 pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows};
 pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot};

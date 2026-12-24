@@ -124,7 +124,10 @@ impl Changes {
             return cx.send(DiffsMsg::Merge(Some(file.path.clone())));
         }
         cx.send(DiffsMsg::Compare(CompareRequest {
-            source: ComparedSource::WorkingCopy,
+            source: match &self.since {
+                Some(since) => ComparedSource::SincePoint(since.point.commit.clone()),
+                None => ComparedSource::WorkingCopy,
+            },
             file: Some(file.compared()),
             start_at: StartAt::First,
             keeps_focus: true,
@@ -228,7 +231,7 @@ impl Changes {
     }
 
     /// Говорит, что у файлов есть несохранённые правки: git их не увидит.
-    fn refuse_unsaved(&self, files: &[ChangedFile], cx: &mut Cx<Self>) -> bool {
+    pub(super) fn refuse_unsaved(&self, files: &[ChangedFile], cx: &mut Cx<Self>) -> bool {
         let is_dirty = |file: &ChangedFile| {
             let path = self.file_path(file);
             let text = path.and_then(|path| cx.read::<Text>(&path));
@@ -259,6 +262,9 @@ impl Changes {
         let Some(file) = self.tab.get(&()).and_then(|tab| tab.selected_file()) else {
             return;
         };
+        if file.group == Group::SincePoint {
+            return;
+        }
         if file.group == Group::Conflicts {
             return cx.send(StatusMsg::Show(t(UiText::ConflictsRemain).into()));
         }
@@ -305,10 +311,13 @@ impl Changes {
         // Пока окошко было открыто, список мог смениться.
         let files = self.tab.get(&()).map(|tab| &tab.rows).into_iter().flatten();
         let file = (files.filter_map(Row::file)).find(|file| file.path == path);
-        let (Some(file), Some(root)) = (file.cloned(), self.toplevel()) else {
+        let (Some(file), Some(repository)) = (file.cloned(), &self.repository) else {
             return;
         };
+        let (root, git_dir) = (repository.toplevel.clone(), repository.git_dir.clone());
+        let reason = Phrase::BeforeFileRevert(&file.path).to_string();
         let write = GitWrite::new(move |system, _, observer| {
+            system.make_point(&root, &git_dir, &reason)?;
             let paths = [Some(&*file.path), file.original.as_deref()];
             let input = |paths: &[Option<&str>]| -> String {
                 (paths.iter().flatten())
@@ -339,11 +348,13 @@ impl Changes {
     }
 
     pub(super) fn reverted(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
-        let error = match reply {
-            Reply::Answered(Ok(UserResult::Refused { log, .. })) => log,
-            Reply::Answered(Err(error)) => error,
+        self.ask_points(cx);
+        cx.send(match reply {
+            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
+                StatusMsg::Fail(Phrase::NotReverted(&log).to_string())
+            }
+            Reply::Answered(Ok(_)) => StatusMsg::Done(t(UiText::FileReverted).into()),
             _ => return,
-        };
-        cx.send(StatusMsg::Fail(Phrase::NotReverted(&error).to_string()));
+        });
     }
 }

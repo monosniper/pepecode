@@ -138,6 +138,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
             "served" => return None,
             // Прежний текст для полосы изменений читается сам: для итогов это не работа.
             "old text" => return None,
+            // И список точек тоже.
+            "points" => return None,
             "switch" => "переход на ветку",
             "view" => "просмотр ветки",
             other => panic!("работы git `{other}` нет"),

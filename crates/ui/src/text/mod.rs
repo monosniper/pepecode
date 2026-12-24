@@ -612,6 +612,21 @@ pub enum UiText {
     RefuseChange,
     SolveFirst,
     ConflictsSolved,
+    GroupSincePoint,
+    SinceCommit,
+    ManualPoint,
+    AcceptedPoint,
+    BeforeRevertAll,
+    BeforeAbort,
+    PointMade,
+    ChangesAccepted,
+    RevertAllTitle,
+    RevertAll,
+    AcceptAll,
+    RevertedAll,
+    FileReverted,
+    MakePoint,
+    ChooseSource,
 }
 
 /// Текст `key` на языке интерфейса.

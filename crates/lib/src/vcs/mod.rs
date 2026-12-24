@@ -8,6 +8,7 @@ mod config_overrides;
 pub mod connections;
 pub mod git;
 pub mod objects;
+pub mod points;
 pub mod remote;
 pub mod repository;
 pub mod status;

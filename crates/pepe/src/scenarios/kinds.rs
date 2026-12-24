@@ -381,6 +381,12 @@ impl System for PanickingSystem {
     fn git_object(&self, _: &Path, _: &str) -> Result<crate::system::Object, String> {
         panic_always()
     }
+    fn working_tree(&self, _: &Path, _: &Path) -> Result<String, String> {
+        panic_always()
+    }
+    fn make_point(&self, _: &Path, _: &Path, _: &str) -> Result<crate::system::SavedPoint, String> {
+        panic_always()
+    }
     fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {
         panic_always()
     }

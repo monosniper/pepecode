@@ -13,3 +13,12 @@ impl ViewType for ChangedFiles {
     type Id = ();
     type Value = Arc<Vec<ComparedFile>>;
 }
+
+/// Файлы, которые изменились с точки; ключ - её коммит.
+pub struct FilesSincePoint;
+
+impl ViewType for FilesSincePoint {
+    type Publisher = SinglePublisher<super::Changes>;
+    type Id = String;
+    type Value = Arc<Vec<ComparedFile>>;
+}
