@@ -45,7 +45,7 @@ impl ComputeView<PanelList> for SavedChats {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
             label: UiText::List,
-            count: Some(self.rows.len()),
+            count: self.rows.len(),
         }
     }
 }

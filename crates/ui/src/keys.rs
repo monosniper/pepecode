@@ -334,7 +334,6 @@ define_actions!(
     ViewPreview "view.preview" General,
     CodeSizeReset "view.code_size_reset" General,
     PanelFiles "panel.files" General,
-    PanelOutline "panel.outline" General,
     PaneLeft "pane.left" General,
     PaneRight "pane.right" General,
     PaneUp "pane.up" General,

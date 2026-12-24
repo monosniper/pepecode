@@ -105,7 +105,6 @@ pub const DEFAULTS: &[Binding] = &[
     binding(ViewPreview, GLOBAL, &[ctrl_shift(letter(b'V'))]),
     binding(CodeSizeReset, GLOBAL, &[ctrl(Digit(0))]),
     binding(PanelFiles, GLOBAL, &[alt(Digit(1))]),
-    binding(PanelOutline, GLOBAL, &[alt(Digit(2))]),
     binding(PaneLeft, GLOBAL, &[ctrl_alt_shift(Left), ctrl(Digit(1))]),
     binding(PaneRight, GLOBAL, &[ctrl_alt_shift(Right), ctrl(Digit(2))]),
     binding(PaneUp, GLOBAL, &[ctrl_alt_shift(Up)]),

@@ -51,12 +51,6 @@ const EDIT_ACTIONS: &[KeyAction] = &[
     KeyAction::EditMoveLineDown,
 ];
 
-/// Переключает ли действие панель файлов: его сочетание работает и без Ctrl в строке ввода, в самой
-/// панели и на экранах без текста.
-fn switches_panel(action: KeyAction) -> bool {
-    matches!(action, KeyAction::PanelFiles | KeyAction::PanelOutline)
-}
-
 /// Есть ли среди зажатых модификаторов такой, которого нет в сочетании действия: тогда нажатие его
 /// не вызывает.
 fn has_extra_modifier(action: KeyAction, mods: Mods) -> bool {
@@ -192,7 +186,7 @@ impl KeyLookup<'_> {
         };
         match context {
             Context::Prompt | Context::PromptList => {
-                let global = global.filter(|action| ctrl || switches_panel(*action));
+                let global = global.filter(|action| ctrl || *action == KeyAction::PanelFiles);
                 // Сочетания, которыми открывают строки ввода, действуют раньше, чем сочетания поля.
                 let opens_input = |action: &KeyAction| {
                     matches!(
@@ -230,7 +224,7 @@ impl KeyLookup<'_> {
                         .any(|shortcut| shortcut.mods.has(Mods::CTRL))
                 };
                 let is_global = |action: &KeyAction| {
-                    ctrl && has_ctrl_shortcut(action) || switches_panel(*action)
+                    ctrl && has_ctrl_shortcut(action) || *action == KeyAction::PanelFiles
                 };
                 // Копирование и вырезание с Shift относятся не к файлам дерева, а к тексту под ним.
                 let is_shifted = context == Context::Tree && self.are_modifiers_held(Mods::SHIFT);

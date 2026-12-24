@@ -1,5 +1,5 @@
 //! Структура файла из ответа сервера на `textDocument/documentSymbol`: по ней строятся хлебные
-//! крошки, окошко символов файла и панель структуры.
+//! крошки и окошко символов файла.
 
 use std::cmp::Reverse;
 
@@ -104,20 +104,6 @@ pub fn innermost_symbol(symbols: &[Symbol], position: TextPosition) -> Option<us
         .filter(|(_, symbol)| symbol.start <= position && position <= symbol.end)
         .max_by_key(|(_, symbol)| (symbol.start, Reverse(symbol.end)))
         .map(|(index, _)| index)
-}
-
-/// Номера частей, в которых лежит часть `index`, от ближайшей к внешней.
-pub fn outer_symbols(symbols: &[Symbol], index: usize) -> impl Iterator<Item = usize> {
-    let mut depth = symbols.get(index).map_or(0, |symbol| symbol.depth);
-
-    (0..index).rev().filter(move |&outer| {
-        let is_outer = symbols[outer].depth < depth;
-        if is_outer {
-            depth = symbols[outer].depth;
-        }
-
-        is_outer
-    })
 }
 
 /// Часть структуры, подходящая под набранное: её номер и номера совпавших символов имени.
@@ -312,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn innermost_part_and_the_parts_around_it() {
+    fn innermost_part_is_found_by_position() {
         let symbols = [
             part("A", (0, 9), 0),
             part("one", (1, 2), 1),
@@ -325,9 +311,6 @@ mod tests {
         assert_eq!(innermost(6), Some(2));
         assert_eq!(innermost(9), Some(0));
         assert_eq!(innermost(13), None);
-        let outer = |index| outer_symbols(&symbols, index).collect::<Vec<_>>();
-        assert_eq!(outer(3), [2, 0]);
-        assert!(outer(4).is_empty() && outer(0).is_empty());
     }
 
     #[test]

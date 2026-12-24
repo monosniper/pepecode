@@ -468,7 +468,7 @@ impl ComputeView<PanelList> for FileList {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
             label: UiText::List,
-            count: Some(self.0.len()),
+            count: self.0.len(),
         }
     }
 }

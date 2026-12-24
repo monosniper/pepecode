@@ -1,9 +1,6 @@
 //! Имена действий, их групп и мест, где действуют сочетания, на английском.
 
-use crate::{
-    keys::{Context, Group, KeyAction},
-    text::ru,
-};
+use crate::keys::{Context, Group, KeyAction};
 
 pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
     match action {
@@ -144,7 +141,6 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::ButtonPress => "Press Button",
         KeyAction::CompletionInsert => "Insert Suggestion",
         KeyAction::UsagesFilter => "Usage Kind",
-        KeyAction::PanelOutline => ru::act(action),
     }
 }
 

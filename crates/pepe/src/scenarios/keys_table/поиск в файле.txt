@@ -51,11 +51,7 @@ Shift+1 | поиск в файле:; работа: Searching; строка: На
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 2 | поиск в файле:; работа: Searching; строка: Найти "foo2" [false, false, false] замена в фокусе false
-Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Shift+2 | поиск в файле:; работа: Searching; строка: Найти "foo@" [false, false, false] замена в фокусе false
-Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 3 | поиск в файле:; работа: Searching; строка: Найти "foo3" [false, false, false] замена в фокусе false
 Shift+3 | поиск в файле:; работа: Searching; строка: Найти "foo#" [false, false, false] замена в фокусе false
 4 | поиск в файле:; работа: Searching; строка: Найти "foo4" [false, false, false] замена в фокусе false

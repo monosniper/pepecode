@@ -6,7 +6,7 @@ mod phrase;
 pub(super) use keys::{act, context, group};
 pub(super) use phrase::phrase;
 
-use super::{UiText, ru};
+use super::UiText;
 
 pub(super) const fn text(key: UiText) -> &'static str {
     match key {
@@ -583,6 +583,6 @@ done
         UiText::TypesText => "Without Ctrl or Alt, this key types text",
         UiText::SystemTakes => "No key press received: the system intercepts it",
         UiText::UnknownKey => "Unknown key",
-        UiText::Outline | UiText::InPanel => ru::text(key),
+        UiText::FileNotOpen => "no file is open",
     }
 }

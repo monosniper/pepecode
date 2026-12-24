@@ -29,9 +29,6 @@
 значок ArrowUp	00fcaccb
 текст "Restart" Onest 400	00fcaccb
 прямоугольник	000e0c09
-прямоугольник	00312f2c
-текст "Files" Onest 560	00ece9e5
-текст "Структура" Onest 560	00b8b5b1
 значок Plus	00b8b5b1
 значок ChevronLeft	00b8b5b1
 прямоугольник	000e0c09
@@ -68,7 +65,3 @@
 текст "Ctrl+Shift+O" JetBrains Mono 400	00908d89
 текст "Go to Symbol in File" Onest 400	00ece9e5
 текст "in the open file" Onest 400	00908d89
-значок Search	00908d89
-текст "Alt+2" JetBrains Mono 400	00908d89
-текст "Структура файла" Onest 400	00ece9e5
-текст "в панели файлов" Onest 400	00908d89

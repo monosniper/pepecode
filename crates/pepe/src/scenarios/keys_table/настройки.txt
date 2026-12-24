@@ -49,10 +49,6 @@ Alt+1 | дерево: клавиши true, строк 3, выбрана None, о
 Ctrl+Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
-Ctrl+Alt+Shift+2 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
 Enter | запись настроек:; работа: SavingSettings
 Ctrl+Enter | запись настроек:; работа: SavingSettings
 Alt+Enter | запись настроек:; работа: SavingSettings

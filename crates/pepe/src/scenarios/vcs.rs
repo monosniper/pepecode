@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use pepe_lib::chat;
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item},
     text::{UiText, t},
@@ -17,6 +18,7 @@ use super::{
     resets::open_and_hold,
 };
 use crate::{
+    claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot},
@@ -698,34 +700,24 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
     });
 }
 
-/// Структура файла и список изменений открыты вместе: виден открытый последним, а сочетание,
-/// сегмент шапки и Alt+1 показывают нужное.
+/// Список изменений открывается и поверх списка чатов, а сегмент "Файлы" закрывает оба.
 #[test]
-fn the_list_of_changes_and_the_outline_take_turns() {
+fn files_segment_closes_the_lists_opened_over_each_other() {
     both_reviews(&[("b.txt", "в\n")], |h| {
         let changes = panel_list_area(ComponentId::Vcs);
-        let outline = panel_list_area(ComponentId::FileOutline);
-        h.open("a.txt", false);
-        h.key("Alt+2");
-        assert_eq!(h.focus(), outline);
+        let chats = panel_list_area(ComponentId::ClaudeChats);
+        let chats_dir = chat::transcripts_dir().unwrap();
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        h.exec.send(ClaudeChatsMsg::List);
+        h.settle();
+        assert!(h.visible(&chats));
         h.key("Ctrl+Shift+M");
         h.work();
-        assert_eq!(h.focus(), changes);
-        assert!(!h.visible(&outline));
-        h.key("Alt+2");
-        assert_eq!(h.focus(), outline, "перекрытый поднят");
-        h.key("Ctrl+Shift+M");
-        h.work();
-        assert_eq!(h.focus(), changes);
-        h.key("Alt+2");
-        h.key("Alt+1");
-        assert_eq!(h.focus(), TREE, "закрыты оба");
-        assert!(!h.visible(&changes) && !h.visible(&outline));
-        h.key("Alt+2");
-        h.key("Ctrl+Shift+M");
-        h.work();
+        assert!(h.visible(&changes) && !h.visible(&chats));
         h.click_label(&PANEL, t(UiText::Files));
         assert!(h.visible(&TREE));
+        assert!(!h.visible(&changes) && !h.visible(&chats));
     });
 }
 

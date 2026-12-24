@@ -63,8 +63,8 @@ pub fn is_covered_by_list(views: &ViewReader) -> bool {
 pub struct PanelListView {
     /// Подпись сегмента.
     pub label: UiText,
-    /// Сколько в списке строк; `None` - число не показывается.
-    pub count: Option<usize>,
+    /// Сколько в списке строк.
+    pub count: usize,
 }
 
 pub struct PanelList;
@@ -75,13 +75,13 @@ impl ViewType for PanelList {
     type Value = PanelListView;
 }
 
-/// Сегмент шапки, который откроет список компонента `ComponentId` действием `act`. Пока список
-/// показан, сегмент остаётся и включён.
+/// Сегмент шапки, который откроет список компонента `ComponentId` действием `act`. Пока
+/// какой-нибудь список показан, таких сегментов нет.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelTabView {
     pub label: UiText,
-    /// Сколько строк будет в списке; `None` - число не показывается.
-    pub count: Option<usize>,
+    /// Сколько строк будет в списке.
+    pub count: usize,
     pub act: KeyAction,
 }
 

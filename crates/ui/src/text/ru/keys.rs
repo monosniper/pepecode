@@ -16,7 +16,6 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::ViewPreview => "Предпросмотр",
         KeyAction::CodeSizeReset => "Обычный размер кода",
         KeyAction::PanelFiles => "Панель файлов",
-        KeyAction::PanelOutline => "Структура файла",
         KeyAction::PaneLeft => "Панель редактора слева",
         KeyAction::PaneRight => "Панель редактора справа",
         KeyAction::PaneUp => "Панель редактора сверху",

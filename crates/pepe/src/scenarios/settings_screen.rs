@@ -755,7 +755,6 @@ fn language_is_switched_at_once() {
             UiText::SectionView,
             UiText::InterfaceLanguage,
             UiText::LanguageGroup,
-            UiText::Files,
             UiText::PictureUnreadable,
         ];
         h.key("Ctrl+Comma");
