@@ -171,12 +171,12 @@
 
 # text_view.3a.35 таб в строке кода рисуется шириной по умолчанию
 @ ../../ui/src/draw/fonts.rs
--        self.lay_in_direction((Face::Code, tab_width, direction), text, scale)
-+        self.lay_in_direction((Face::Code, tab_width.min(TAB_WIDTH), direction), text, scale)
+-            width: tab_width,
++            width: tab_width.min(TAB_WIDTH),
 
 # text_view.3a.36 кэш строк не различает ширину таба
 @ ../../ui/src/draw/fonts.rs
--            tab_width,
-+            0,
+-            tabs,
++            Tabs { width: 0, ..tabs },
              direction,
              scale.ui.to_bits(),

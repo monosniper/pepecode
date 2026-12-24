@@ -59,7 +59,7 @@
 
 # scripts.12 кэш строк не различает направление строки
 @ ../../ui/src/draw/fonts.rs
-             tab_width,
+             tabs,
 -            direction,
 +            None,
              scale.ui.to_bits(),

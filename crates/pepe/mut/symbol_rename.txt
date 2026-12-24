@@ -96,7 +96,7 @@
 
 # symbol_rename.20 колесо над списком файлов достаётся тексту
 @ popup/mod.rs
--            None if Self::is_over_files(area, at, views) => hit,
+-            None if Self::is_over_list(area, at, views) => hit,
 
 # symbol_rename.21 файл, который не прочитать, пропущен
 @ symbol_rename/mod.rs
