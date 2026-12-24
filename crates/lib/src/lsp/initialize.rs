@@ -3,12 +3,14 @@
 use std::path::Path;
 
 use lsp_types::{
-    ClientCapabilities, CompletionClientCapabilities, CompletionItemCapability,
-    DocumentSymbolClientCapabilities, GotoCapability, InitializeParams,
-    InlayHintClientCapabilities, PrepareSupportDefaultBehavior, RenameClientCapabilities,
-    SemanticTokenType, SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
-    SemanticTokensFullOptions, TextDocumentClientCapabilities, TokenFormat,
-    TypeHierarchyClientCapabilities, WindowClientCapabilities, WorkspaceFolder,
+    ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
+    CodeActionKind, CodeActionKindLiteralSupport, CodeActionLiteralSupport,
+    CompletionClientCapabilities, CompletionItemCapability, DocumentSymbolClientCapabilities,
+    GotoCapability, InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
+    RenameClientCapabilities, SemanticTokenType, SemanticTokensClientCapabilities,
+    SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
+    TextDocumentClientCapabilities, TokenFormat, TypeHierarchyClientCapabilities,
+    WindowClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -60,6 +62,18 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             },
             token_types: TOKEN_TYPES.map(SemanticTokenType::new).into(),
             formats: vec![TokenFormat::RELATIVE],
+            ..Default::default()
+        }),
+        code_action: Some(CodeActionClientCapabilities {
+            code_action_literal_support: Some(CodeActionLiteralSupport {
+                code_action_kind: CodeActionKindLiteralSupport {
+                    value_set: vec![CodeActionKind::QUICKFIX.as_str().into()],
+                },
+            }),
+            data_support: Some(true),
+            resolve_support: Some(CodeActionCapabilityResolveSupport {
+                properties: vec!["edit".into()],
+            }),
             ..Default::default()
         }),
         definition: goto_capability,
@@ -114,5 +128,21 @@ mod tests {
         let field = "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport";
         assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
         assert_eq!(params["rootUri"], "file:///p");
+    }
+
+    /// Без этой возможности серверы отвечают командами вместо исправлений или не отвечают ничем.
+    #[test]
+    fn fixes_are_asked_as_edits() {
+        let params = serde_json::to_value(params(Path::new("/p"), None)).unwrap();
+        let actions = &params["capabilities"]["textDocument"]["codeAction"];
+        assert_eq!(
+            actions["codeActionLiteralSupport"]["codeActionKind"]["valueSet"],
+            serde_json::json!(["quickfix"])
+        );
+        assert_eq!(
+            actions["resolveSupport"]["properties"],
+            serde_json::json!(["edit"])
+        );
+        assert_eq!(actions["dataSupport"], true);
     }
 }

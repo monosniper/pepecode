@@ -48,10 +48,11 @@ pub enum SearchMsg {
         revision: u64,
         all: Option<usize>,
     },
-    /// Пришли пути файлов проекта `root` от него и признак, что список обрезан.
+    /// Пришли пути файлов проекта `root` от него и признак, что список обрезан. Ошибка - git не
+    /// ответил.
     FilesListed {
         root: PathBuf,
-        answer: Answer<(Vec<String>, bool)>,
+        answer: Answer<Result<(Vec<String>, bool), String>>,
     },
     /// Пришли файлы, подходящие под набранное, лучшие первыми.
     Ranked(Answer<Vec<String>>),
@@ -66,7 +67,7 @@ pub enum SearchMsg {
         reply: Reply<FileLineColors>,
     },
     /// Готов план замены по проекту.
-    Planned(Answer<ReplacePlan>),
+    Planned(Answer<Result<ReplacePlan, String>>),
     /// Прочитан буфер обмена для строки поиска с этим номером.
     Pasted(u64, ClipboardRead),
 }

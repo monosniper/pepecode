@@ -68,6 +68,8 @@ pub enum Process {
 /// Что получает поток чата: строки для ввода процесса и ячейка, куда он положит запущенный процесс.
 pub struct ChatThreadInput {
     pub lines: Receiver<String>,
+    /// Ответы, которые процессу даёт сам поток чата.
+    pub replies: Sender<String>,
     pub process: Arc<Mutex<Process>>,
 }
 
@@ -169,6 +171,7 @@ impl Chat {
         let process = Arc::new(Mutex::new(Process::Starting));
         let thread_input = ChatThreadInput {
             lines,
+            replies: input.clone(),
             process: process.clone(),
         };
 
@@ -184,17 +187,49 @@ impl Chat {
     pub fn answer(&self, id: &str, input: Option<Value>) {
         let verdict = match input {
             Some(input) => json!({"behavior": "allow", "updatedInput": input}),
-            None => {
-                json!({"behavior": "deny", "message": t(UiText::UserDenied), "interrupt": false})
-            }
+            None => denial(t(UiText::UserDenied)),
         };
-        let response = json!({"subtype": "success", "request_id": id, "response": verdict});
-        self.send(json!({"type": "control_response", "response": response}));
+        self.send(permission_answer(id, verdict));
     }
 
     fn send(&self, message: Value) {
         // Ошибка означает, что процесс завершился: об этом сообщит событие `Ended`.
         let _ = self.input.send(message.to_string());
+    }
+}
+
+fn denial(reason: &str) -> Value {
+    json!({"behavior": "deny", "message": reason, "interrupt": false})
+}
+
+/// Ответ на запрос разрешения `id`.
+fn permission_answer(id: &str, verdict: Value) -> Value {
+    let response = json!({"subtype": "success", "request_id": id, "response": verdict});
+
+    json!({"type": "control_response", "response": response})
+}
+
+/// Что сделать вместо события, строка которого длиннее `MAX_OUTPUT_LINE`: `head` - её начало.
+/// Конец хода освобождает чат, а запрос разрешения получает отказ с причиной `reason` - его текст
+/// для процесса возвращается вторым.
+pub fn skipped_event(head: &[u8], reason: &str) -> (Option<ChatUpdate>, Option<String>) {
+    /// Вид и номер события стоят в начале строки.
+    const HEAD_LEN: usize = 4096;
+    let head = String::from_utf8_lossy(&head[..head.len().min(HEAD_LEN)]);
+    let field = |name: &str| {
+        let (_, value) = head.split_once(&format!("\"{name}\":"))?;
+        let (value, _) = value.trim_start().strip_prefix('"')?.split_once('"')?;
+
+        Some(value)
+    };
+    match field("type") {
+        Some("result") => (Some(ChatUpdate::Done), None),
+        Some("control_request") => {
+            let answer = field("request_id").map(|id| permission_answer(id, denial(reason)));
+
+            (None, answer.map(|answer| answer.to_string()))
+        }
+        _ => (None, None),
     }
 }
 
@@ -349,7 +384,7 @@ pub fn read(is_answer_open: &mut bool, event: &Value) -> (String, Option<ChatUpd
                 lines += &format!(
                     "[{}] {}\n",
                     text(&call["name"]),
-                    tool_summary(&call["input"])
+                    input_summary(&call["input"])
                 );
             }
         }
@@ -396,7 +431,7 @@ pub fn read(is_answer_open: &mut bool, event: &Value) -> (String, Option<ChatUpd
             let question = format!(
                 "{}: {}",
                 text(&request["tool_name"]),
-                tool_summary(&request["input"])
+                input_summary(&request["input"])
             );
             lines += &format!("{}\n", Phrase::ChatPermission(&question));
             update = Some(ChatUpdate::PermissionAsked(
@@ -430,9 +465,33 @@ pub fn read(is_answer_open: &mut bool, event: &Value) -> (String, Option<ChatUpd
     (lines, update)
 }
 
-/// Короткое пояснение в одну строку: главное поле входных данных инструмента, а если его нет - сам
-/// текст.
+/// Пояснение к вызову инструмента: как `tool_summary`, но с числом скрытых строк. По нему
+/// соглашаются на вызов, поэтому видно, что показано не всё.
+fn input_summary(value: &Value) -> String {
+    let hidden_lines = main_text(value).trim().lines().count().saturating_sub(1);
+    let summary = tool_summary(value);
+    match hidden_lines {
+        0 => summary,
+        lines => Phrase::HiddenLines {
+            text: &summary.trim_end_matches('…'),
+            lines,
+        }
+        .to_string(),
+    }
+}
+
+/// Короткое пояснение в одну строку: начало `main_text`.
 fn tool_summary(value: &Value) -> String {
+    let text = main_text(value);
+    let line = text.trim().lines().next().unwrap_or_default();
+    match line.char_indices().nth(MAX_TOOL_SUMMARY) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
+/// Главное поле входных данных инструмента, а если его нет - сам текст.
+fn main_text(value: &Value) -> String {
     let keys = [
         "file_path",
         "command",
@@ -443,7 +502,7 @@ fn tool_summary(value: &Value) -> String {
         "prompt",
     ];
     let main_field = keys.iter().find_map(|key| value.get(key)?.as_str());
-    let text = match (main_field.or(value.as_str()), value) {
+    match (main_field.or(value.as_str()), value) {
         (Some(text), _) => text.to_owned(),
         // Итог инструмента бывает списком блоков текста.
         (None, Value::Array(blocks)) => blocks
@@ -452,11 +511,6 @@ fn tool_summary(value: &Value) -> String {
             .collect(),
         (None, Value::Null) => String::new(),
         (None, other) => other.to_string(),
-    };
-    let line = text.trim().lines().next().unwrap_or_default();
-    match line.char_indices().nth(MAX_TOOL_SUMMARY) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.to_owned(),
     }
 }
 
@@ -505,17 +559,45 @@ mod tests {
 
         assert_eq!(
             transcript,
-            "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls\n\
+            "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls… (ещё 1 строка)\n\
              [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n[ошибка] error_max_turns\n\n"
         );
         assert!(
             matches!(&updates[0], ChatUpdate::PermissionAsked(id, question, input)
-            if id == "r1" && question == "Bash: ls" && input["command"] == "ls\n-la")
+            if id == "r1" && question == "Bash: ls… (ещё 1 строка)" && input["command"] == "ls\n-la")
         );
         assert!(
             matches!(&updates[1], ChatUpdate::FileEdited(path) if path == Path::new("/p/a.rs"))
         );
         assert!(matches!(updates[2], ChatUpdate::Done) && updates.len() == 3);
+    }
+
+    #[test]
+    fn hidden_lines_of_a_call_are_counted() {
+        let command = |text: &str| input_summary(&json!({"command": text}));
+        assert_eq!(command("ls"), "ls");
+        assert_eq!(command("ls\n"), "ls");
+        assert_eq!(command("ls\nrm -rf ~\npwd"), "ls… (ещё 2 строки)");
+        let long = "я".repeat(MAX_TOOL_SUMMARY + 5);
+        assert!(command(&format!("{long}\nrm")).ends_with("я… (ещё 1 строка)"));
+        assert!(command(&long).ends_with("я…"));
+    }
+
+    #[test]
+    fn skipped_event_does_not_leave_the_chat_busy() {
+        let (update, reply) =
+            skipped_event(br#"{"type":"result","subtype":"success","result":"x"#, "");
+        assert!(matches!(update, Some(ChatUpdate::Done)) && reply.is_none());
+        let request = br#"{"type":"control_request","request_id":"r7","request":{"subtype":"can"#;
+        let (update, reply) = skipped_event(request, "длинно");
+        assert!(update.is_none());
+        let reply: Value = serde_json::from_str(&reply.unwrap()).unwrap();
+        assert_eq!(reply["response"]["request_id"], "r7");
+        assert_eq!(reply["response"]["response"]["behavior"], "deny");
+        assert_eq!(reply["response"]["response"]["message"], "длинно");
+        let (update, reply) =
+            skipped_event(br#"{"type":"assistant","message":{"type":"result""#, "");
+        assert!(update.is_none() && reply.is_none());
     }
 
     #[test]

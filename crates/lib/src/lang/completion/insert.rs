@@ -72,9 +72,13 @@ pub fn insertion(
         word_start.column -= 1;
     }
     // Вариант заменяет слово целиком: и набранное начало, и хвост справа от курсора.
+    let word_end = word_end(&line, position.column);
+    // После ключевого слова ставится пробел; уже стоящий за словом заменяется им же, и курсор
+    // встаёт за ним.
+    let has_space = candidate.keyword && line.chars().nth(word_end) == Some(' ');
     let replaced_end = TextPosition {
         line: position.line,
-        column: word_end(&line, position.column),
+        column: word_end + usize::from(has_space),
     };
     let overlaps_word = |(edit_start, edit_end, _): &(TextPosition, TextPosition, String)| {
         sort_key(*edit_start) < sort_key(replaced_end) && sort_key(*edit_end) > sort_key(word_start)
@@ -104,4 +108,55 @@ pub fn insertion(
         word: word_start,
         text,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::util::TempDir;
+
+    /// Текст первой строки `line` после вставки ключевого слова `if` у столбца `column` и место за
+    /// вставленным.
+    fn with_keyword(line: &str, column: usize) -> (String, usize) {
+        let directory = TempDir::new("insert-keyword");
+        let path = directory.join("a.rs");
+        std::fs::write(&path, line).unwrap();
+        let snapshot = pepe_core::Buffer::open(&path).unwrap().snapshot();
+        let candidate = Candidate {
+            label: "if".into(),
+            hint: String::new(),
+            filter: "if".into(),
+            text: "if".into(),
+            caret: None,
+            from: None,
+            keyword: true,
+            phrase: false,
+            kind: None,
+            edits: Vec::new(),
+        };
+        let candidates = CandidateList {
+            file: path,
+            line: 0,
+            start: 0,
+            items: Vec::new(),
+        };
+        let position = TextPosition { line: 0, column };
+        let insertion = insertion(&snapshot, position, &candidates, &candidate);
+        let Some(Ok(insertion)) = insertion else {
+            panic!("вставки нет");
+        };
+        let [(start, end, text)] = &insertion.all[..] else {
+            panic!("{:?}", insertion.all);
+        };
+        let rest: String = line.chars().skip(end.column).collect();
+
+        (format!("{text}{rest}"), start.column + text.chars().count())
+    }
+
+    #[test]
+    fn space_after_a_keyword_is_not_doubled() {
+        assert_eq!(with_keyword("i", 1), ("if ".into(), 3));
+        assert_eq!(with_keyword("i x", 1), ("if x".into(), 3));
+        assert_eq!(with_keyword("i(x", 1), ("if (x".into(), 3));
+    }
 }

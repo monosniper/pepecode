@@ -162,6 +162,12 @@ impl Language {
         index.expect("модуль языка есть в таблице")
     }
 
+    /// Есть ли правила подсветки в описании языка; без них красят правила рядом с грамматикой.
+    pub fn has_own_highlights(self) -> bool {
+        self.grammar()
+            .is_some_and(|rules| !rules.highlights.is_empty())
+    }
+
     pub fn grammar(self) -> Option<&'static GrammarRules> {
         self.description().grammar.as_ref()
     }

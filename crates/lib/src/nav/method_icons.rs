@@ -3,7 +3,7 @@
 //! строке один значок: подсказка перечисляет все эти связи, щелчок ведёт ко всем местам.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -69,12 +69,13 @@ impl Hierarchy {
         steps: &mut Vec<HierarchyStep>,
     ) -> Vec<TypeKey> {
         let mut subtypes: Vec<TypeKey> = Vec::new();
+        let mut seen = BTreeSet::from([key.clone()]);
         let mut current_level = vec![key.clone()];
         for _ in 0..MAX_DEPTH {
             let mut next_level = Vec::new();
             for type_key in &current_level {
                 for subtype in self.related_types(type_key, true, steps) {
-                    if subtype != key && !subtypes.contains(subtype) {
+                    if seen.insert(subtype.clone()) {
                         subtypes.push(subtype.clone());
                         next_level.push(subtype.clone());
                     }

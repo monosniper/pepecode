@@ -84,7 +84,13 @@ pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
     let labels = match checkout {
         true => groups(&vcs.local_branches.locals, &vcs.remote_branches, typed),
         false => {
-            let labels = fuzzy::rank(&vcs.remote_branches, typed, false, MAX_REMOTE_BRANCHES);
+            let labels = fuzzy::rank(
+                &vcs.remote_branches,
+                typed,
+                false,
+                MAX_REMOTE_BRANCHES,
+                &|| false,
+            );
 
             (labels.into_iter())
                 .map(|name| (name.clone(), Some(false)))

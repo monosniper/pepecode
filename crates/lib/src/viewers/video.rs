@@ -42,7 +42,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         None,
         VIDEO_TOOL_TIMEOUT,
     )
-    .map_err(|error| program_error(error, "ffprobe", "ffmpeg"))?;
+    .map_err(|error| program_error(error.into(), "ffprobe", "ffmpeg"))?;
     let text = String::from_utf8_lossy(&probe_output);
     let field_value = |key: &str| {
         text.lines()
@@ -71,7 +71,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         None,
         VIDEO_TOOL_TIMEOUT,
     )
-    .map_err(|error| program_error(error, "ffmpeg", "ffmpeg"))?;
+    .map_err(|error| program_error(error.into(), "ffmpeg", "ffmpeg"))?;
     if frame.is_empty() {
         return Err(t(UiText::FfmpegNoFrame).into());
     }

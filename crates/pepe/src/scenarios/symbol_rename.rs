@@ -23,6 +23,7 @@ use crate::{
     texts::{
         msg::{JumpCause, TextsMsg},
         view::Caret,
+        view::Text,
     },
 };
 
@@ -457,6 +458,33 @@ fn file_that_is_not_written_is_named() {
         assert_eq!(tone, Tone::Error);
         assert_eq!(h.text("a.rs"), "fn beta() {}\nbeta(); beta();\n");
         h.no_writes(false);
+    });
+}
+
+/// Другой открытый текст сменился, пока сервер считал правки: их места уже не те.
+#[test]
+fn text_edited_before_the_answer_stops_the_whole_rename() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("b.rs", false);
+        open_field(h);
+        h.key("Ctrl+A");
+        h.type_in("beta");
+        h.key("Enter");
+        let path = h.path("b.rs");
+        let revision = h.see::<Text>(&path).unwrap().revision();
+        let start = pepe_core::TextPosition { line: 0, column: 0 };
+        h.exec.send(TextsMsg::Edit {
+            path,
+            revision,
+            command: pepe_core::Command::Replace(vec![(start, start, "новое ".into())]),
+            reveal: false,
+        });
+        h.settle();
+        assert!(dialog(h).is_none());
+        let expected = t(UiText::FilesChangedMeanwhile);
+        assert_eq!(field_error(h).as_deref(), Some(expected));
+        assert_eq!(h.text("b.rs"), "новое ы alpha();\n");
     });
 }
 

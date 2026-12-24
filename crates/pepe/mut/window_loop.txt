@@ -63,20 +63,19 @@
 +    if outcome == DispatchOutcome::Sent && false {
 
 # window_loop.3c.17 файла нет и не узнать - одно
-@ system/store.rs
--        Err(error) if is_not_found(&error) => Ok(None),
--        Err(error) => Err(error),
-+        Err(_) => Ok(None),
+@ ../../lib/src/files/disk/save.rs
+-        Err(error) if is_not_found(&error) => return Ok(None),
++        Err(_) => return Ok(None),
 
 # window_loop.3c.18 файл на месте каталога - не узнать
-@ system/store.rs
+@ ../../lib/src/files/disk/save.rs
 -    matches!(error.kind(), NotFound | NotADirectory)
 +    matches!(error.kind(), NotFound ) && !matches!(error.kind(), NotADirectory)
 
 # window_loop.3c.19 читается и не обычный файл
 @ ../../lib/src/viewers/kind.rs
--        crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
-+        let _ = crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE);
+-                util::regular(path, u64::MAX)?;
++                let _ = util::regular(path, u64::MAX);
 
 # window_loop.3c.21 правки пропавшего окна не записаны в аварийную копию
 @ exec/mod.rs

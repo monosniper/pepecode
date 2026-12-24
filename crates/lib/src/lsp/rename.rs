@@ -1,6 +1,6 @@
 //! Переименование символа: что сервер предлагает переименовать и какие правки файлов он прислал.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use lsp_types::{
     DocumentChangeOperation, DocumentChanges, PrepareRenameResponse, Range, Uri, WorkspaceEdit,
@@ -61,7 +61,8 @@ pub enum UnsupportedEdit {
     NotFile,
 }
 
-/// Правки файлов по порядку путей. Повторы одной замены убираются. Если применить можно не всё, не
+/// Правки файлов по порядку путей; один файл бывает записан адресами по-разному (`%20` и пробел).
+/// Повторы одной замены убираются. Если применить можно не всё, не
 /// возвращается ничего: переименованное наполовину имя ломает код.
 pub fn file_edits(edit: &WorkspaceEdit) -> Result<Vec<FileEdits>, UnsupportedEdit> {
     let mut uris: Vec<&Uri> = match &edit.document_changes {
@@ -85,22 +86,21 @@ pub fn file_edits(edit: &WorkspaceEdit) -> Result<Vec<FileEdits>, UnsupportedEdi
     };
     uris.sort_by_key(|uri| uri.as_str());
     uris.dedup();
-    let mut files = Vec::new();
+    let mut files: BTreeMap<PathBuf, Vec<(TextPosition, TextPosition, String)>> = BTreeMap::new();
     for uri in uris {
         let path = super::path(uri.as_str()).ok_or(UnsupportedEdit::NotFile)?;
-        let mut edits: Vec<(TextPosition, TextPosition, String)> = Vec::new();
+        let edits = files.entry(path).or_default();
         for edit in text_edits(edit, uri) {
             if edit.0 == edit.1 || !edits.contains(&edit) {
                 edits.push(edit);
             }
         }
-        if !edits.is_empty() {
-            files.push(FileEdits { path, edits });
-        }
     }
-    files.sort_by(|first, second| first.path.cmp(&second.path));
+    let files = files.into_iter().filter(|(_, edits)| !edits.is_empty());
 
-    Ok(files)
+    Ok(files
+        .map(|(path, edits)| FileEdits { path, edits })
+        .collect())
 }
 
 #[cfg(test)]
@@ -185,5 +185,18 @@ mod tests {
             Err(UnsupportedEdit::NotFile)
         );
         assert_eq!(parse(json!({})), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn one_file_under_two_addresses_is_edited_once() {
+        let edit = |start: usize| json!([{"range": range(0, start, start + 1), "newText": "b"}]);
+        let changes = json!({"changes": {
+            "file:///p/%D0%B0%20b.rs": edit(0),
+            "file:///p/%d0%b0%20b.rs": edit(4),
+        }});
+        let files = file_edits(&serde_json::from_value(changes).unwrap()).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, PathBuf::from("/p/а b.rs"));
+        assert_eq!(files[0].edits.len(), 2);
     }
 }

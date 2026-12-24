@@ -60,6 +60,7 @@ use signature::{SIGNATURE_REQUEST, SignatureState, signature_hint_view, signatur
 use view::{Breadcrumbs, Hover, HoverView, InlayHints, InlayHintsView, SignatureHint};
 
 const HOVER_REQUEST: RequestSlot = RequestSlot::new("hover");
+const HOVER_LINES_REQUEST: RequestSlot = RequestSlot::new("hover lines");
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
 const CARD_AREA: AreaKey = AreaKey {
@@ -190,6 +191,7 @@ impl Hints {
 
     fn clear_hover(&mut self, cx: &mut Cx<Self>) {
         cx.cancel(HOVER_REQUEST);
+        cx.cancel(HOVER_LINES_REQUEST);
         (self.word, self.hover_deadline) = (None, None);
         self.hover.remove(&(), cx);
         self.update_card(cx);
@@ -237,7 +239,8 @@ impl Hints {
         });
     }
 
-    /// Показывает ответ о слове, если оно всё ещё под указателем.
+    /// Показывает ответ о слове, если оно всё ещё под указателем. Код в нём красится долго, поэтому
+    /// ответ с кодом сначала уходит на разбор.
     fn hover_answered(
         &mut self,
         word: HoveredWord,
@@ -256,8 +259,39 @@ impl Hints {
         }
         let markup = (hover.as_ref()).map_or_else(String::new, |it| markdown(it.contents.clone()));
         let language = cx.read::<Text>(&word.path).and_then(|text| text.language);
-        let lines: Arc<[InfoLine]> = lines(&markup, language).into();
-        if markup.trim().is_empty() || lines.is_empty() {
+        // Раскраска сохранённого ответа не должна прийти после свежего.
+        cx.cancel(HOVER_LINES_REQUEST);
+        // Текст без кода раскраски не ждёт.
+        if !markup.contains("```") {
+            let lines = Answer::Fresh(lines(&markup, None).into());
+
+            return self.hover_lines_ready(word, markup, lines, cx);
+        }
+        let text = markup.clone();
+        let query = Query::new(WorkQueue::Highlight, move |_| {
+            lines(&markup, language).into()
+        });
+        cx.query(query.in_slot(HOVER_LINES_REQUEST), move |answer| {
+            HintsMsg::HoverLinesReady(word.clone(), text.clone(), answer)
+        });
+    }
+
+    /// Показывает строки ответа о слове, если оно всё ещё под указателем и текст прежний.
+    fn hover_lines_ready(
+        &mut self,
+        word: HoveredWord,
+        text: String,
+        answer: Answer<Arc<[InfoLine]>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Answer::Cached(lines) | Answer::Fresh(lines)) = answer else {
+            return;
+        };
+        let revision = cx.read::<Text>(&word.path).map(|text| text.revision());
+        if self.word.as_ref() != Some(&word) || revision != Some(word.revision) {
+            return;
+        }
+        if lines.is_empty() {
             // Сохранённый ответ мог уже показать подсказку, которой больше нет.
             self.hover.remove(&(), cx);
 
@@ -266,7 +300,7 @@ impl Hints {
         let view = HoverView {
             path: word.path,
             at: (word.line, word.column),
-            text: markup,
+            text,
             lines,
         };
         self.hover.insert((), HoverState(view), cx);
@@ -310,6 +344,9 @@ impl Component for Hints {
     fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
         match msg {
             HintsMsg::HoverAnswered(word, reply) => self.hover_answered(word, reply, cx),
+            HintsMsg::HoverLinesReady(word, text, answer) => {
+                self.hover_lines_ready(word, text, answer, cx)
+            }
             HintsMsg::Signature(trigger) => self.ask_signature(trigger, cx),
             HintsMsg::SignatureAnswered(position, reply) => {
                 self.signature_answered(position, reply, cx)

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +15,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NUMBER = "1.2.0-beta.3"
 NAME = f"pepe-{NUMBER}-x86_64-linux"
+RELEASE_KEY = re.search('PUBLIC_KEY: &str = "([^"]*)"',
+                        (ROOT / "crates/lib/src/updates/public_key.rs").read_text()).group(1)
 CHANGELOG = f"# Список изменений\n\n## {NUMBER} - 2026-12-21\n\n- Первое\n- Второе,\n  длинное\n\n## 1.1.0 - 2026-01-02\n\n- Старое\n"
 
 
@@ -327,19 +330,53 @@ class Install(Directory):
         self.assert_refused(self.install("--archive", archive), "не распакован")
         self.assertFalse(self.command.exists())
 
-    def test_release_is_downloaded_and_its_sum_checked(self):
+    def publish(self):
+        """Архив и его описание, составленное сценарием выпуска, с подписью "подпись"."""
         archive = make_archive(self.dir, f"pepe {NUMBER} (0123abc)")
         changelog, latest = self.dir / "CHANGELOG.md", self.dir / "latest.json"
         changelog.write_text(CHANGELOG)
         description = run("python3", ROOT / "tools/release.py", "describe", NUMBER, archive, archive.as_uri(), changelog)
         latest.write_text(description.stdout)
-        result = self.install(PEPE_UPDATE_URL=latest.as_uri())
+        (self.dir / "latest.json.minisig").write_text("подпись")
+        return archive, latest
+
+    def install_latest(self, latest):
+        """Ставит версию из описания `latest`. Подставной minisign сверяет ключ и принимает подпись,
+        в которой стоит "подпись"."""
+        script(self.dir / "bin/minisign", '[ "$1" = -Vqm ] && [ "$3" = -x ] && [ "$5" = -P ] || exit 3\n'
+               f'[ "$6" = {RELEASE_KEY} ] && [ -f "$2" ] && grep -q "^подпись$" "$4"')
+        return self.install(PEPE_UPDATE_URL=latest.as_uri(), PATH=f"{self.dir}/bin:{os.environ['PATH']}")
+
+    def test_release_is_downloaded_and_its_sum_checked(self):
+        archive, latest = self.publish()
+        result = self.install_latest(latest)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Подпись", result.stderr)
         self.assertEqual(self.version(), f"pepe {NUMBER} (0123abc)")
         archive.write_bytes(archive.read_bytes() + b"x")
-        self.assert_refused(self.install(PEPE_UPDATE_URL=latest.as_uri()), "сумма не сошлась")
-        missing = (self.dir / "missing.json").as_uri()
-        self.assert_refused(self.install(PEPE_UPDATE_URL=missing), "не скачано")
+        self.assert_refused(self.install_latest(latest), "сумма не сошлась")
+        self.assert_refused(self.install_latest(self.dir / "missing.json"), "не скачано")
+
+    def test_foreign_signature_is_refused(self):
+        _, latest = self.publish()
+        signature = self.dir / "latest.json.minisig"
+        signature.write_text("чужая")
+        self.assert_refused(self.install_latest(latest), "подпись описания не сошлась")
+        signature.unlink()
+        self.assert_refused(self.install_latest(latest), "подпись описания не скачана")
+        self.assertFalse(self.command.exists())
+
+    @unittest.skipIf(shutil.which("minisign"), "minisign стоит в системе")
+    def test_without_minisign_the_signature_is_said_to_be_unchecked(self):
+        _, latest = self.publish()
+        result = self.install(PEPE_UPDATE_URL=latest.as_uri())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Подпись выпуска не проверена", result.stderr)
+
+    def test_description_is_read_with_any_indent(self):
+        _, latest = self.publish()
+        latest.write_text(json.dumps(json.loads(latest.read_text()), ensure_ascii=False, indent=4))
+        self.assertEqual(self.install_latest(latest).returncode, 0)
 
     def test_other_systems_are_refused(self):
         script(self.dir / "bin/uname", '[ "$1" = -s ] && echo Linux || echo aarch64')

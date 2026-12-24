@@ -9,8 +9,8 @@ use super::sync;
 /// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
 #[derive(Debug, Default)]
 pub struct ServerFeatures {
-    /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
-    pub sync: Option<sync::PositionEncoding>,
+    /// Принимает правки диапазонами; иначе - только весь текст.
+    pub accepts_ranges: bool,
     /// Символы, после набора которых нужно спросить о параметрах вызова; `None` - сервер их не
     /// подсказывает.
     pub signature: Option<Vec<char>>,
@@ -44,7 +44,7 @@ impl ServerFeatures {
         };
 
         Self {
-            sync: sync::incremental(capabilities),
+            accepts_ranges: sync::accepts_ranges(capabilities),
             signature,
             symbols: matches!(
                 capabilities.document_symbol_provider,
@@ -164,7 +164,7 @@ mod tests {
             "inlayHintProvider": {"resolveProvider": false},
         }));
         assert_eq!(features.signature, Some(vec!['(', ',']));
-        assert!(features.symbols && features.project_symbols && features.sync.is_none());
+        assert!(features.symbols && features.project_symbols && !features.accepts_ranges);
         assert!(features.actions && features.inlays);
         let bare = features_of(json!({
             "documentSymbolProvider": false,

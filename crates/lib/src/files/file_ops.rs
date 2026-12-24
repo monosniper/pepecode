@@ -12,7 +12,7 @@ use pepe_core::DiskEntry;
 use crate::{
     files::{
         Trash,
-        file_moves::{CollisionPolicy, Transfer, TransferItem, transfer_one},
+        file_moves::{CollisionPolicy, Transfer, TransferItem, is_taken, transfer_one},
         file_undo::{FileOpResult, UndoStep, describe, fingerprint},
     },
     infra::util::name,
@@ -128,7 +128,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
 /// Готовит переименование `old_path` в `new_path` как перенос в ту же папку. Если имя занято,
 /// возвращает ошибку.
 pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<FileOpResult, String> {
-    if new_path.symlink_metadata().is_ok() {
+    if is_taken(&old_path, &new_path) {
         return Err(refusal(&new_path, &io::ErrorKind::AlreadyExists.into()));
     }
     let jobs = vec![TransferItem {
@@ -143,13 +143,19 @@ pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<FileOpResult,
     }))
 }
 
+/// Убирает `path` в корзину. Если вернуть его оттуда редактор не сможет, итог говорит об этом.
 pub fn trash(path: PathBuf, trash: &dyn Trash) -> Result<FileOpResult, String> {
     trash.trash(&path).map(|id| {
+        let notice = (id.is_none()).then(|| Phrase::NoTrashUndo(&name(&path)).to_string());
         let undo_step = id.map(|id| UndoStep::Restore {
             path: path.clone(),
             id,
         });
-        FileOpResult::Trashed(path, undo_step.into_iter().collect())
+        FileOpResult::Trashed {
+            path,
+            undo: undo_step.into_iter().collect(),
+            notice,
+        }
     })
 }
 

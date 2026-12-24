@@ -11,6 +11,13 @@ use crate::{
 /// Сколько отчёт ждёт ответа одного подключения.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Адрес узла `host` для ssh. Порт в нём - порт сайта, у ssh он свой.
+fn ssh_target(host: &str) -> String {
+    let name = host.split(':').next().unwrap_or(host);
+
+    format!("git@{name}")
+}
+
 /// Отчёт о подключениях проекта `root`. Спрашивает программы и серверы, поэтому вызывается из
 /// фонового потока. Значения токенов и пароль из адреса origin в отчёт не попадают; токен GitLab
 /// отправляется только на узел `gitlab` из настроек.
@@ -26,7 +33,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             .unwrap_or(fallback.into())
     };
     let ssh_greeting = |host: &str| {
-        let target = format!("git@{host}");
+        let target = ssh_target(host);
         let output = call(
             "ssh",
             &[
@@ -152,4 +159,15 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     report.extend([String::new(), format!("{}: {keys}", t(UiText::SshKeys))]);
 
     report.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_of_the_site_is_not_told_to_ssh() {
+        assert_eq!(ssh_target("git.x:80"), "git@git.x");
+        assert_eq!(ssh_target("github.com"), "git@github.com");
+    }
 }

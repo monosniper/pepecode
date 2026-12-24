@@ -12,9 +12,7 @@ use std::{
 
 use pepe_lib::{
     lsp::registry,
-    platform::requirements::{
-        self, CLAUDE_SETUP, MissingRequirement, lacking, lacking_grammar, lacking_server,
-    },
+    platform::requirements::{self, MissingRequirement, lacking, lacking_grammar, lacking_server},
 };
 use pepe_ui::text::{Phrase, UiText, t};
 
@@ -149,7 +147,7 @@ fn dialog(
     let (name, text) = missing_requirement.dialog_text(terminal_command);
     let options: &[UiText] = match (terminal_command, missing_requirement.missing) {
         (Some(_), _) => &[UiText::Understood],
-        (None, Installable::Claude) => &[UiText::Cancel, UiText::OpenLink],
+        (None, missing) if missing.setup_page().is_some() => &[UiText::Cancel, UiText::OpenLink],
         (None, _) => &[UiText::Cancel, UiText::Install],
     };
     PopupQuestion {
@@ -252,8 +250,8 @@ impl Requirements {
         };
         let is_terminal = matches!(question.subject, QuestionSubject::Terminal(..));
         match (option, is_terminal, missing_requirement.missing) {
-            (CONFIRM_BUTTON, false, Installable::Claude) => {
-                let query = Query::new(WorkQueue::Programs, |system| system.open_url(CLAUDE_SETUP));
+            (CONFIRM_BUTTON, false, missing) if let Some(page) = missing.setup_page() => {
+                let query = Query::new(WorkQueue::Programs, move |system| system.open_url(page));
                 cx.query(query, RequirementsMsg::Browsed);
                 answer_question(question, RequirementAnswer::Declined, cx);
             }

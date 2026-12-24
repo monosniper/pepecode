@@ -15,7 +15,7 @@ use pepe_lib::{
     files::{RestoreError, Trash, disk::save, file_ops},
     lsp::registry::ServerEntry,
     platform::environment,
-    search::files::project_files,
+    search::files::{ProjectFiles, project_files},
     session::rescue_files::{WindowCopies, remove_copy},
     updates::{
         Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
@@ -182,12 +182,16 @@ pub(super) struct FakeState {
     pub(super) stale_search_count: usize,
     /// Обход проекта сообщает, что показал не всё.
     pub(super) scan_is_truncated: bool,
+    /// Чем кончается обход проекта; `None` - удачно.
+    pub(super) scan_error: Option<String>,
     /// Прочитанные каталоги по порядку.
     pub(super) listed_dirs: Vec<PathBuf>,
     /// Сколько файлов убрано в корзину.
     pub(super) trashed_count: usize,
     /// Корзина отказывает.
     pub(super) trash_fails: bool,
+    /// Корзина не даёт меток: вернуть убранное нельзя.
+    pub(super) trash_hides_ids: bool,
     /// Возврат из корзины паникует.
     pub(super) restore_panics: bool,
     pub(super) git: crate::scenarios::vcs::Git,
@@ -277,12 +281,13 @@ impl Trash for FakeSystem {
         }
         state.trashed_count += 1;
         let id = state.trashed_count.to_string();
+        drop(state);
         let entry_dir = self.trash_dir().join(&id);
         fs::create_dir_all(&entry_dir).unwrap();
         fs::write(entry_dir.join("откуда"), path.to_str().unwrap()).unwrap();
         fs::rename(path, entry_dir.join("что")).map_err(|error| error.to_string())?;
 
-        Ok(Some(id.into()))
+        Ok((!self.state().trash_hides_ids).then(|| id.into()))
     }
 
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
@@ -486,15 +491,20 @@ impl System for FakeSystem {
         &self,
         root: &Path,
         is_needed: &dyn Fn() -> bool,
-    ) -> (Vec<PathBuf>, bool) {
+    ) -> Result<ProjectFiles, String> {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
         let mut state = self.state();
         state.project_scan_count += 1;
         let is_truncated = state.scan_is_truncated;
+        if let Some(error) = state.scan_error.clone() {
+            return Err(error);
+        }
         drop(state);
-        let (files, _) = project_files(root, &|| !is_needed());
 
-        (files, is_truncated)
+        Ok(ProjectFiles {
+            is_truncated,
+            ..project_files(root, &|| !is_needed())?
+        })
     }
 
     fn search_project(

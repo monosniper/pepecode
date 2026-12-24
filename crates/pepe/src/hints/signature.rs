@@ -185,7 +185,10 @@ impl Hints {
             return;
         }
         match signature_help.and_then(SignatureList::of) {
-            Some(signatures) => {
+            Some(mut signatures) => {
+                if let Some(shown) = self.signature.get(&()) {
+                    signatures.keep_choice(&shown.signatures);
+                }
                 _ = self.signature.insert(
                     (),
                     SignatureState {

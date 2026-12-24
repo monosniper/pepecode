@@ -7,7 +7,10 @@ use std::{
     time::SystemTime,
 };
 
-use crate::files::{RestoreError, Trash, file_moves::Transfer};
+use crate::files::{
+    RestoreError, Trash,
+    file_moves::{MoveError, Transfer, is_taken, move_one},
+};
 use crate::infra::util::name;
 use crate::text::{Phrase, UiText};
 
@@ -25,8 +28,12 @@ pub enum FileOpResult {
         failed: Vec<String>,
         undo: Vec<UndoStep>,
     },
-    /// Путь убран в корзину; второе поле - шаги отмены.
-    Trashed(PathBuf, Vec<UndoStep>),
+    /// Путь убран в корзину; `notice` - что об этом сказать пользователю.
+    Trashed {
+        path: PathBuf,
+        undo: Vec<UndoStep>,
+        notice: Option<String>,
+    },
     /// Отмена или повтор выполнены.
     Undone(UndoOutcome),
 }
@@ -97,6 +104,19 @@ impl FileUndoHistory {
 
 /// Выполняет шаги записи по порядку до первой ошибки.
 pub fn run(record: UndoRecord, is_undo: bool, trash: &dyn Trash) -> UndoOutcome {
+    run_with(record, is_undo, trash, &move_one)
+}
+
+/// Переносит путь с одного места на другое.
+type MoveFn<'a> = &'a dyn Fn(&Path, &Path) -> Result<(), MoveError>;
+
+/// `run`, который переносит пути функцией `move_path`.
+fn run_with(
+    record: UndoRecord,
+    is_undo: bool,
+    trash: &dyn Trash,
+    move_path: MoveFn,
+) -> UndoOutcome {
     let mut outcome = UndoOutcome {
         what: record.what,
         is_undo,
@@ -107,10 +127,14 @@ pub fn run(record: UndoRecord, is_undo: bool, trash: &dyn Trash) -> UndoOutcome 
     };
     let mut steps = record.steps.into_iter();
     for step in steps.by_ref() {
-        match run_step(&step, trash) {
-            Ok((effect, inverse)) => {
-                outcome.effects.push(effect);
-                outcome.inverse.splice(0..0, inverse);
+        match run_step(&step, trash, move_path) {
+            Ok(result) => {
+                outcome.effects.push(result.effect);
+                outcome.inverse.splice(0..0, result.inverse);
+                if result.failed.is_some() {
+                    outcome.failed = result.failed;
+                    break;
+                }
             }
             Err(reason) => {
                 outcome.failed = Some(reason);
@@ -124,34 +148,54 @@ pub fn run(record: UndoRecord, is_undo: bool, trash: &dyn Trash) -> UndoOutcome 
     outcome
 }
 
-/// Выполняет шаг и возвращает, что изменилось на диске, и обратный шаг. Путь, который с тех пор
-/// изменили или заняли, не трогает.
-fn run_step(
-    step: &UndoStep,
-    trash: &dyn Trash,
-) -> Result<(FileOpResult, Option<UndoStep>), String> {
+/// Итог шага, который изменил диск.
+struct StepResult {
+    effect: FileOpResult,
+    inverse: Option<UndoStep>,
+    /// Что в шаге не удалось.
+    failed: Option<String>,
+}
+
+/// Выполняет шаг. `Err` - на диске ничего не изменилось. Путь, который с тех пор изменили или
+/// заняли, не трогает.
+fn run_step(step: &UndoStep, trash: &dyn Trash, move_path: MoveFn) -> Result<StepResult, String> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
         UndoStep::Move { from, to } => {
             if !exists(from) {
                 return Err(Phrase::NotInPlace(&name(from)).to_string());
             }
-            if exists(to) {
+            if is_taken(from, to) {
                 return Err(Phrase::PlaceTaken(&name(to)).to_string());
             }
-            crate::files::file_moves::move_one(from, to).map_err(|error| error.message(from))?;
+            let failed = match move_path(from, to) {
+                Ok(()) => None,
+                Err(error @ MoveError::SourceRemains(_)) => Some(error.message(from)),
+                Err(error) => return Err(error.message(from)),
+            };
             let effect = FileOpResult::Transferred {
                 copy: false,
                 pairs: vec![(from.clone(), to.clone())],
                 failed: Vec::new(),
                 undo: Vec::new(),
             };
-            let inverse = UndoStep::Move {
-                from: to.clone(),
-                to: from.clone(),
+            // Путь уже на прежнем месте целиком: от нового осталось только убрать остатки.
+            let inverse = match failed {
+                None => UndoStep::Move {
+                    from: to.clone(),
+                    to: from.clone(),
+                },
+                Some(_) => UndoStep::Trash {
+                    path: from.clone(),
+                    mark: fingerprint(from),
+                },
             };
 
-            Ok((effect, Some(inverse)))
+            Ok(StepResult {
+                effect,
+                inverse: Some(inverse),
+                failed,
+            })
         }
         UndoStep::Trash {
             path,
@@ -169,7 +213,15 @@ fn run_step(
                 id,
             });
 
-            Ok((FileOpResult::Trashed(path.clone(), Vec::new()), inverse))
+            Ok(StepResult {
+                effect: FileOpResult::Trashed {
+                    path: path.clone(),
+                    undo: Vec::new(),
+                    notice: None,
+                },
+                inverse,
+                failed: None,
+            })
         }
         UndoStep::Restore { path, id } => {
             if exists(path) {
@@ -184,10 +236,11 @@ fn run_step(
                 mark: fingerprint(path),
             };
 
-            Ok((
-                FileOpResult::Created(path.clone(), path.is_dir(), Vec::new()),
-                Some(inverse),
-            ))
+            Ok(StepResult {
+                effect: FileOpResult::Created(path.clone(), path.is_dir(), Vec::new()),
+                inverse: Some(inverse),
+                failed: None,
+            })
         }
     }
 }
@@ -225,7 +278,7 @@ pub fn describe(action: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::SystemTrash, infra::util::TempDir};
+    use crate::{files::tests::NoTrash, infra::util::TempDir};
 
     #[test]
     fn run_keeps_the_steps_after_a_refusal() {
@@ -239,27 +292,45 @@ mod tests {
             what: "перенос".into(),
             steps: vec![step("a", "b"), step("x", "y"), step("b", "c")],
         };
-        let outcome = run(record, true, &SystemTrash);
+        let outcome = run(record, true, &NoTrash);
         assert!(dir.join("b").exists());
         assert_eq!(outcome.inverse, vec![step("b", "a")]);
         assert_eq!(outcome.remaining, vec![step("x", "y"), step("b", "c")]);
         assert_eq!(outcome.failed.as_deref(), Some("x уже не на месте"));
     }
 
+    /// Перенос между дисками: копия уже на прежнем месте, а новое удалено не до конца.
+    #[test]
+    fn remains_of_a_moved_path_are_a_step_of_their_own() {
+        let dir = TempDir::new("undo-remains");
+        fs::write(dir.join("b"), "x").unwrap();
+        let record = UndoRecord {
+            what: "перенос".into(),
+            steps: vec![UndoStep::Move {
+                from: dir.join("b"),
+                to: dir.join("a"),
+            }],
+        };
+        let outcome = run_with(record, true, &NoTrash, &|from, to| {
+            fs::copy(from, to).unwrap();
+
+            Err(MoveError::SourceRemains(std::io::Error::other("занят")))
+        });
+        assert!(outcome.failed.unwrap().contains("занят"));
+        assert_eq!(outcome.remaining, []);
+        assert!(matches!(
+            &outcome.effects[..],
+            [FileOpResult::Transferred { pairs, .. }] if pairs == &[(dir.join("b"), dir.join("a"))]
+        ));
+        let remains = UndoStep::Trash {
+            path: dir.join("b"),
+            mark: fingerprint(&dir.join("b")),
+        };
+        assert_eq!(outcome.inverse, [remains]);
+    }
+
     #[test]
     fn path_without_a_fingerprint_is_not_trashed() {
-        struct NoTrash;
-
-        impl Trash for NoTrash {
-            fn trash(&self, path: &Path) -> Result<Option<std::ffi::OsString>, String> {
-                panic!("в корзину: {}", path.display())
-            }
-
-            fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
-                Ok(())
-            }
-        }
-
         // Путь к самой глубокой папке длиннее предела системы, поэтому отпечатка у `closed` нет.
         let dir = TempDir::new("undo-unmarked");
         let deep_path = |root: &str| {

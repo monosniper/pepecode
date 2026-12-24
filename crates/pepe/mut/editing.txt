@@ -244,8 +244,8 @@
 
 # editing.11.47 разрывы строк считаются по прежней ширине таба
 @ ../../core/src/editor/wrap.rs
-         change(self);
--        self.rewrap_all();
+             change(editor);
+-            editor.rewrap_all();
 
 # editing.11.48 Enter после скобки отступает четырьмя пробелами
 @ ../../core/src/editor/typing.rs

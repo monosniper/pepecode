@@ -672,7 +672,6 @@ impl Player {
                 while h.exec.receive_background() {}
             }
             Step::Work(Some(name)) => self.work_named(name),
-            Step::WorkPanics(_) => panic!("шаг исполнить нечем: {step:?}"),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         self.take_works();

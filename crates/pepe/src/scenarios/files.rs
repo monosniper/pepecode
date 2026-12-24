@@ -993,6 +993,22 @@ fn refused_trash_leaves_everything() {
     });
 }
 
+/// Файл в корзине, но вернуть его оттуда редактор не сможет: об этом сказано сразу.
+#[test]
+fn trash_without_labels_warns_that_undo_is_impossible() {
+    in_both_orders(FILES, |h| {
+        h.hide_trash_ids();
+        select_row(h, "a.txt");
+        h.key("Delete");
+        press_key(h, "Enter");
+        assert!(!exists(h, "a.txt"));
+        assert_eq!(
+            notice_text(h),
+            Some("a.txt в корзине, но отмена вернуть его не сможет")
+        );
+    });
+}
+
 #[test]
 fn cut_and_copied_are_pasted_into_the_selected_folder() {
     in_both_orders(FILES, |h| {

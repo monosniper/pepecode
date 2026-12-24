@@ -32,6 +32,11 @@ impl Harness {
         self.system.state().scan_is_truncated = true;
     }
 
+    /// Чем отныне кончается обход проекта; `None` - удачно.
+    pub fn fail_scans(&self, error: Option<&str>) {
+        self.system.state().scan_error = error.map(str::to_owned);
+    }
+
     /// Во время замены в файле `name` его текст снаружи изменят на `text`.
     pub fn change_during_replace(&self, name: &str, text: &str) {
         self.system.state().changed_during_replace = Some((self.path(name), text.into()));
@@ -114,6 +119,11 @@ impl Harness {
     /// Корзина отказывает (`is_refused`) или снова работает.
     pub fn no_bin(&self, is_refused: bool) {
         self.system.state().trash_fails = is_refused;
+    }
+
+    /// Отныне корзина не говорит, как вернуть убранное.
+    pub fn hide_trash_ids(&self) {
+        self.system.state().trash_hides_ids = true;
     }
 
     /// Возврат из корзины паникует (`must_panic`) или снова удаётся.

@@ -186,6 +186,12 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         h.type_in("1");
         h.settle();
         assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
+        // Выбранная перегрузка остаётся и в новом ответе.
+        h.key("Down");
+        h.type_in("2");
+        h.settle();
+        assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
+        assert_eq!(h.signature_hint(), "f($a, $b) 2 из 2");
         h.key("Esc");
         assert_eq!(h.signature_hint(), "");
         h.key("Up");
@@ -751,17 +757,21 @@ fn inlays_are_asked_again_after_a_reset_of_the_servers() {
 /// Свежий ответ о слове пуст: подсказка из сохранённого ответа уходит.
 #[test]
 fn hint_goes_when_the_fresh_answer_is_empty() {
-    in_both_orders(FILES, |h| {
-        show_hint(h);
-        h.point("a.rs", 5, 0);
-        h.settle();
-        assert_eq!(h.hint(), None);
-        h.answers("textDocument/hover", Ok(json!(null)));
-        h.point("a.rs", 0, 0);
-        h.settle();
-        assert_eq!(h.hint(), None);
-        assert_eq!(card_rect(h), None);
-    });
+    // Код в подсказке красится в фоне: раскраска сохранённого ответа не возвращает её.
+    for contents in ["текст", "```rust\nfn a()\n```"] {
+        in_both_orders(FILES, |h| {
+            h.answers("textDocument/hover", Ok(json!({ "contents": contents })));
+            show_hint(h);
+            h.point("a.rs", 5, 0);
+            h.settle();
+            assert_eq!(h.hint(), None);
+            h.answers("textDocument/hover", Ok(json!(null)));
+            h.point("a.rs", 0, 0);
+            h.settle();
+            assert_eq!(h.hint(), None);
+            assert_eq!(card_rect(h), None);
+        });
+    }
 }
 
 /// После сброса `Texts` пункты меню о виде докблоков остаются.

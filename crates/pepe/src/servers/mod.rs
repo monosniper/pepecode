@@ -303,7 +303,7 @@ impl RunningServer {
             Some(sent_revision) => {
                 let journal = cx.read::<Journal>(path);
                 let change = range_change(
-                    known_features.features.sync,
+                    known_features.features.accepts_ranges,
                     sent_revision,
                     &snapshot,
                     |sent_revision, max_changes| {

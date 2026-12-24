@@ -13,7 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pepe_core::Snapshot;
+use pepe_core::{FileEncoding, Snapshot};
 
 use crate::files::disk::save;
 
@@ -73,20 +73,21 @@ impl Drop for HeldCopy {
 }
 
 impl HeldCopy {
-    /// Пишет в каталог `directory` копию файла `source`; её содержимое пишет `fill`. Каталог и файл
-    /// доступны только владельцу.
+    /// Пишет в каталог `directory` копию файла `source`; её содержимое пишет `fill`. Кодировка
+    /// `encoding` остаётся в копии, если известна. Каталог и файл доступны только владельцу.
     pub fn create(
         directory: &Path,
         source: &Path,
+        encoding: Option<FileEncoding>,
         fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
-        Self::write(directory, source, &unique_suffix(), fill)
+        Self::write(directory, (source, encoding), &unique_suffix(), fill)
     }
 
     /// Как `create`, но с заданным концом имени: копия с тем же концом заменяется.
     fn write(
         directory: &Path,
-        source: &Path,
+        (source, encoding): (&Path, Option<FileEncoding>),
         suffix: &str,
         fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
@@ -98,7 +99,11 @@ impl HeldCopy {
 
             save::replace_private(&path, |writer| {
                 writer.write_all(&swap_bytes(source, b'\n', 0))?;
-                write!(writer, "\n{}\n", nanoseconds())?;
+                write!(writer, "\n{}", nanoseconds())?;
+                if let Some(encoding) = encoding {
+                    write!(writer, " {}", encoding.name())?;
+                }
+                writeln!(writer)?;
 
                 fill(writer)
             })
@@ -143,7 +148,7 @@ impl WindowCopies {
     /// Пишет в каталог `directory` копию текста взамен прежней копии того же файла.
     pub fn write(&mut self, directory: &Path, text: &Snapshot) -> io::Result<()> {
         let source = text.path();
-        let copy = HeldCopy::write(directory, source, &self.suffix, |writer| {
+        let copy = HeldCopy::write(directory, (source, None), &self.suffix, |writer| {
             text.byte_chunks(0..text.len_bytes())
                 .try_for_each(|chunk| writer.write_all(chunk.as_bytes()))
         })?;
@@ -168,7 +173,7 @@ impl WindowCopies {
 /// Копия текста `text` файла `source`, которую оставил сбой.
 #[cfg(feature = "tests")]
 pub fn write_abandoned(directory: &Path, source: &Path, text: &str) -> io::Result<PathBuf> {
-    let copy = HeldCopy::create(directory, source, |writer| {
+    let copy = HeldCopy::create(directory, source, None, |writer| {
         writer.write_all(text.as_bytes())
     })?;
 
@@ -184,8 +189,9 @@ pub fn remove_copy(copy: &Path) {
     }
 }
 
-/// Переводит содержимое копии в текст; `None` - это не текст.
-pub type DecodeFn = fn(&[u8]) -> Option<String>;
+/// Переводит содержимое копии в текст; второй параметр - её кодировка, если она записана в копии.
+/// `None` - это не текст.
+pub type DecodeFn = fn(&[u8], Option<FileEncoding>) -> Option<String>;
 
 /// Копии каталога `directory`, оставшиеся после сбоя: запертые другим редактором пропускаются.
 pub fn read(directory: &Path, decode: DecodeFn) -> RescuedFiles {
@@ -213,7 +219,10 @@ fn read_where(
             continue;
         }
         let copy = entry.path();
-        if File::open(&copy).is_ok_and(|file| !is_wanted(&file)) {
+        let mut options = File::options();
+        // Открытие канала ждало бы писателя.
+        let opened = crate::platform::non_blocking(options.read(true)).open(&copy);
+        if opened.is_ok_and(|file| !is_wanted(&file)) {
             continue;
         }
         match read_copy(&copy, decode) {
@@ -244,11 +253,19 @@ fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
     let parse = || {
         let mut parts = content.splitn(3, |&byte| byte == b'\n');
         let (path, time, text) = (parts.next()?, parts.next()?, parts.next()?);
-        let time = std::str::from_utf8(time).ok()?.parse().ok()?;
+        let time = std::str::from_utf8(time).ok()?;
+        let (time, encoding) = match time.split_once(' ') {
+            Some((time, name)) => (time, Some(FileEncoding::named(name)?)),
+            None => (time, None),
+        };
         let path = swap_bytes(path, 0, b'\n');
         let path: &OsStr = crate::platform::os_str(&path);
 
-        Some((PathBuf::from(path), decode(text)?, time))
+        Some((
+            PathBuf::from(path),
+            decode(text, encoding)?,
+            time.parse().ok()?,
+        ))
     };
     let (path, text, time) = parse().ok_or(io::ErrorKind::InvalidData)?;
     let copy = copy.to_owned();
@@ -257,13 +274,13 @@ fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
 }
 
 /// Текст аварийной копии: она всегда в UTF-8.
-pub fn decode_utf8(bytes: &[u8]) -> Option<String> {
+pub fn decode_utf8(bytes: &[u8], _: Option<FileEncoding>) -> Option<String> {
     std::str::from_utf8(bytes).map(str::to_owned).ok()
 }
 
 /// Текст резервной копии: она в кодировке своего файла.
-pub fn decode_file(bytes: &[u8]) -> Option<String> {
-    pepe_core::decode(bytes, None).map(|(text, _)| text)
+pub fn decode_file(bytes: &[u8], encoding: Option<FileEncoding>) -> Option<String> {
+    pepe_core::decode(bytes, encoding).map(|(text, _)| text)
 }
 
 #[cfg(test)]
@@ -283,6 +300,31 @@ mod tests {
         Buffer::open(&path).unwrap().snapshot()
     }
 
+    /// По байтам короткого текста кодировку, выбранную вручную, не угадать.
+    #[test]
+    fn copy_is_read_in_the_encoding_of_its_file() {
+        let directory = TempDir::new("rescue-encoding");
+        let encoding = FileEncoding::named("IBM866").unwrap();
+        let mut bytes = Vec::new();
+        encoding.write(std::iter::once("Ёж"), &mut bytes).unwrap();
+        assert_ne!(decode_file(&bytes, None).as_deref(), Some("Ёж"));
+        let copy = HeldCopy::create(&directory, Path::new("/a.txt"), Some(encoding), |writer| {
+            writer.write_all(&bytes)
+        });
+        drop(copy.unwrap());
+        let rescued = read(&directory, decode_file);
+        assert_eq!((rescued.files.len(), rescued.unreadable.len()), (1, 0));
+        assert_eq!(rescued.files[0].text, "Ёж");
+    }
+
+    #[test]
+    fn pipe_among_the_copies_is_not_waited_for() {
+        let directory = TempDir::new("rescue-pipe");
+        let pipe = directory.join("канал");
+        crate::platform::fifo(&pipe).unwrap();
+        assert_eq!(read(&directory, decode_utf8).unreadable, [pipe]);
+    }
+
     /// Каталог копий удалил другой редактор, пока копия писалась: запись повторяется один раз, а
     /// прочие ошибки не повторяются.
     #[test]
@@ -293,7 +335,7 @@ mod tests {
         // Сколько первых записей застают каталог удалённым и чем кончается сама запись.
         let write_count = |removals: usize, result: fn() -> io::Result<()>| {
             let count = std::cell::Cell::new(0);
-            let copy = HeldCopy::create(&copies, source, |writer| {
+            let copy = HeldCopy::create(&copies, source, None, |writer| {
                 count.set(count.get() + 1);
                 if count.get() <= removals {
                     fs::remove_dir_all(&copies)?;
@@ -407,7 +449,7 @@ mod tests {
         fs::write(&copy, "/a\n1\n").unwrap();
         let file = File::options().append(true).open(&copy).unwrap();
         file.set_len(pepe_core::MAX_FILE_SIZE + 100).unwrap();
-        let rescued = read(&directory, |bytes| Some(bytes.len().to_string()));
+        let rescued = read(&directory, |bytes, _| Some(bytes.len().to_string()));
         let text_length = pepe_core::MAX_FILE_SIZE + 100 - "/a\n1\n".len() as u64;
         assert_eq!(rescued.files[0].text, text_length.to_string());
     }

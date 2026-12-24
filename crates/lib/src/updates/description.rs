@@ -106,6 +106,7 @@ fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, UpdateError> {
     // Срок программы чуть больше её собственного: о своём она скажет сама.
     let limit = Duration::from_secs(DESCRIPTION_TIMEOUT + 5);
     let output = process::run(curl, &arguments, None, None, limit)
+        .inspect_err(|error| log!("загрузка {url}: {error}"))
         .map_err(|_| UpdateError::NoConnection(host_of(url)))?;
     match output.success {
         true => Ok(output.output.into_bytes()),

@@ -237,7 +237,7 @@ impl<'a, C: Component> Cx<'a, C> {
         let msg = S::question_msg(question.into(), responder).into();
         self.effects.works.push(WorkOp::Ask {
             id,
-            question: open_question,
+            question: Box::new(open_question),
         });
         self.effects.steps.push(Step::Ask { id, msg });
     }

@@ -40,6 +40,7 @@ pub use pepe_lib::platform::{
     environment::Requirement,
     requirements::{InstallResult, Installable},
 };
+use pepe_lib::search::files::ProjectFiles;
 pub use pepe_lib::session::rescue_files::{RescuedFile, RescuedFiles};
 use pepe_lib::updates::{
     Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
@@ -229,10 +230,13 @@ pub trait System: Trash + Send + Sync {
     /// Просит прочитать буфер обмена. Просьба встаёт в очередь сразу, а ответа ждёт возвращённая
     /// функция - на потоке очереди работ.
     fn paste(&self) -> ClipboardReadFn;
-    /// Файлы проекта `root`, пути от него, и не оборван ли обход на пределе. `is_needed` говорит,
-    /// нужен ли ещё ответ.
-    fn list_project_files(&self, root: &Path, is_needed: &dyn Fn() -> bool)
-    -> (Vec<PathBuf>, bool);
+    /// Файлы проекта `root`, пути от него. `is_needed` говорит, нужен ли ещё ответ. Ошибка - git не
+    /// ответил.
+    fn list_project_files(
+        &self,
+        root: &Path,
+        is_needed: &dyn Fn() -> bool,
+    ) -> Result<ProjectFiles, String>;
     fn search_project(
         &self,
         query: &ProjectQuery,

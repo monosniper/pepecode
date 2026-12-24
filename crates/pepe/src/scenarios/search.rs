@@ -593,6 +593,28 @@ fn panicked_or_cut_walk_is_survived() {
     });
 }
 
+/// git не ответил: список остаётся прежним, а причина видна в строке статуса.
+#[test]
+fn unlisted_project_keeps_the_former_names() {
+    in_both_orders(NESTED_FILES, |h| {
+        h.key("Ctrl+Shift+N");
+        h.work();
+        let count = h.prompt().unwrap().rows.unwrap().count;
+        assert!(count > 0);
+        h.fail_scans(Some("нет ответа"));
+        std::fs::write(h.path("новый.txt"), "").unwrap();
+        h.watched(&["новый.txt"]);
+        h.work();
+        assert_eq!(h.notice().map(|it| it.0), Some("нет ответа"));
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, count);
+        h.fail_scans(None);
+        std::fs::remove_file(h.path("новый.txt")).unwrap();
+        h.watched(&["новый.txt"]);
+        h.work();
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, count);
+    });
+}
+
 #[test]
 fn list_of_files_is_pressed_and_rolled_over_the_whole_pane() {
     let names: Vec<String> = (0..40)
@@ -1132,6 +1154,23 @@ fn not_replaced_message(count: usize, files: usize, failed_files: &str) -> Strin
         failed: failed_files,
     }
     .to_string()
+}
+
+/// Без списка файлов замена не начинается: угаданный список задел бы файлы не из найденного.
+#[test]
+fn project_replace_without_the_list_of_files_changes_nothing() {
+    in_both_orders(REPLACE_FILES, |h| {
+        prepare_replace(h);
+        h.fail_scans(Some("нет ответа"));
+        replace_all(h);
+        h.settle();
+        assert_eq!(h.text("a-open.txt"), "id1 id2\n");
+        assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
+        assert_eq!(
+            h.notice().map(|it| it.0.to_owned()),
+            Some(not_replaced_message(0, 0, "нет ответа"))
+        );
+    });
 }
 
 #[test]

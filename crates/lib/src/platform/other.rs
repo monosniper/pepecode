@@ -100,6 +100,26 @@ pub fn free_space(_: &Path) -> io::Result<u64> {
     Err(unsupported())
 }
 
+/// Между проверкой места и переименованием его могут занять: системного запрета здесь нет.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match to.symlink_metadata() {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(_) => std::fs::rename(from, to),
+    }
+}
+
+pub fn is_same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    false
+}
+
+pub fn sync_volume(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+pub fn file_number(_: &std::fs::File) -> Option<(u64, u64)> {
+    None
+}
+
 pub fn is_executable(path: &Path) -> bool {
     path.is_file()
 }

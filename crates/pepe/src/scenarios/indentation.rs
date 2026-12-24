@@ -306,3 +306,22 @@ fn indentation_is_detected_again_after_a_reload() {
         assert_eq!(typed_indent(h, "tabs.rs"), "    ");
     });
 }
+
+/// Tab по выделению в несколько строк сдвигает их, а не заменяет отступом.
+#[test]
+fn tab_moves_the_selected_lines_and_undo_returns_them() {
+    in_both_orders(FILES, |h| {
+        h.open("four.rs", false);
+        h.key("Down");
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        h.key("Tab");
+        let moved = "fn a() {\n        b();\n        c();\n}\n";
+        assert_eq!(h.text("four.rs"), moved);
+        h.key("Shift+Tab");
+        assert_eq!(h.text("four.rs"), FOUR, "выделение осталось на строках");
+        h.key("Tab");
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("four.rs"), FOUR);
+    });
+}

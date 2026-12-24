@@ -102,7 +102,8 @@ pub(super) fn ranking() -> Vec<Measure> {
         .headless
         .system
         .list_project_files(&root, &|| true)
-        .0
+        .unwrap()
+        .paths
         .len();
     window.act(KeyAction::FindFile);
     window.run_until_idle();

@@ -194,7 +194,7 @@ fn inspect(
     (lines_only, generation): (bool, u64),
 ) -> CheckResults {
     let has_check = |path: &Path| checks.iter().any(|check| applies_to(check, path));
-    let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let mut copies = Copies::default();
     // Кодировка известна у открытых текстов, у прочитанных с диска она определяется по байтам.
     let mut texts: HashMap<PathBuf, (String, Option<FileEncoding>)> = HashMap::new();
     let mut files = Vec::new();
@@ -227,7 +227,7 @@ fn inspect(
                     not_copied.push((target.path, reason));
                     continue;
                 }
-                copies.insert(copy.clone(), target.path.clone());
+                copies.0.insert(copy.clone(), target.path.clone());
                 texts.insert(target.path.clone(), (text, Some(snapshot.encoding())));
                 copy
             }
@@ -274,7 +274,7 @@ fn inspect(
                 }
             };
             for (file, line, message) in remarks {
-                let file = copies.get(&file).cloned().unwrap_or(file);
+                let file = copies.0.get(&file).cloned().unwrap_or(file);
                 if !checked.contains(&file) {
                     continue;
                 }
@@ -314,16 +314,25 @@ fn inspect(
             runs.push(run);
         }
     }
-    for copy in copies.keys() {
-        let _ = fs::remove_file(copy);
-    }
-
     CheckResults {
         found: problems.into_iter().collect(),
         checked,
         runs,
         whole: false,
         generation,
+    }
+}
+
+/// Копии несохранённых текстов: копия и её файл. Лежат в каталоге проекта, поэтому удаляются, чем бы
+/// проверка ни кончилась.
+#[derive(Default)]
+struct Copies(HashMap<PathBuf, PathBuf>);
+
+impl Drop for Copies {
+    fn drop(&mut self) {
+        for copy in self.0.keys() {
+            let _ = fs::remove_file(copy);
+        }
     }
 }
 
@@ -530,6 +539,42 @@ mod tests {
             coalesce(std::iter::empty()).0.map(|job| job.generation),
             None
         );
+    }
+
+    #[test]
+    fn newer_text_of_a_repeated_path_is_checked() {
+        let (_old_root, old_target) = edited_file("merge-old", "старый");
+        let (_new_root, new_target) = edited_file("merge-new", "новый");
+        let job = |generation, text: &CheckTarget| CheckJob {
+            root: PathBuf::from("/p"),
+            checks: Vec::new(),
+            targets: vec![CheckTarget {
+                path: "/p/a.php".into(),
+                text: text.text.clone(),
+            }],
+            covers_all: false,
+            lines_only: false,
+            generation,
+        };
+        let jobs = [job(1, &old_target), job(2, &new_target)];
+        let targets = coalesce(jobs.into_iter()).1.unwrap().targets;
+        let texts: Vec<_> = (targets.iter())
+            .map(|target| target.text.as_ref().unwrap().text())
+            .collect();
+        assert_eq!(texts, ["новый"]);
+    }
+
+    #[test]
+    fn panic_of_a_check_leaves_no_copies() {
+        let root = crate::infra::util::TempDir::new("check-copies");
+        let copy = root.join("копия");
+        fs::write(&copy, "").unwrap();
+        let result = crate::infra::panics::catch(|| {
+            let _copies = Copies([(copy.clone(), root.join("a"))].into());
+            panic!("разбор упал");
+        });
+        assert_eq!(result, None::<()>);
+        assert!(!copy.exists());
     }
 
     #[test]

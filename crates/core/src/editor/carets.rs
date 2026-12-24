@@ -96,15 +96,21 @@ impl Editor {
         self.carets().any(|caret| caret.has_selection())
     }
 
-    /// Первая и последняя из строк, на которых стоят курсоры и края их выделений.
-    pub(super) fn caret_lines(&self) -> (usize, usize) {
-        let lines = self
-            .carets()
-            .flat_map(|caret| [caret.position.line, caret.anchor.line]);
+    /// Первая и последняя строка каждого курсора с его выделением, по порядку строк.
+    pub(super) fn caret_blocks(&self) -> Vec<(usize, usize)> {
+        let lines = |caret: CaretRange| (caret.position.line, caret.anchor.line);
+        let mut blocks: Vec<(usize, usize)> = (self.carets().map(lines))
+            .map(|(position, anchor)| (position.min(anchor), position.max(anchor)))
+            .collect();
+        blocks.sort_unstable();
 
-        lines.fold((usize::MAX, 0), |(first, last), line| {
-            (first.min(line), last.max(line))
-        })
+        blocks
+    }
+
+    /// Идёт ли хоть одно выделение через несколько строк.
+    pub(super) fn selects_several_lines(&self) -> bool {
+        self.carets()
+            .any(|caret| caret.position.line != caret.anchor.line)
     }
 
     pub(super) fn main_caret(&self) -> Caret {

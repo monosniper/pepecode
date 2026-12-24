@@ -98,6 +98,15 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
     }
 }
 
+/// Сочетание клавиш рядом с пунктом меню для `action`; `get` даёт сочетание действия или пустую
+/// строку. Один курсор оставляет и Esc: он подписан, пока у действия нет своего сочетания.
+pub fn shortcut_hint<'a>(action: KeyAction, get: impl Fn(KeyAction) -> &'a str) -> &'a str {
+    match (action, get(action)) {
+        (KeyAction::CaretSingle, "") => get(KeyAction::CommonCancel),
+        (_, shortcut) => shortcut,
+    }
+}
+
 /// Подпись пункта меню для `action` и действие, чьё сочетание клавиш показывается рядом с ней;
 /// `is_on` - переключатель включён.
 pub fn menu_label(action: KeyAction, is_on: bool) -> (&'static str, KeyAction) {
@@ -112,7 +121,7 @@ pub fn menu_label(action: KeyAction, is_on: bool) -> (&'static str, KeyAction) {
         KeyAction::DocsRendered => (t(UiText::DocsRendered), action),
         KeyAction::CaretSelectNext => (t(UiText::SelectNextOccurrence), action),
         KeyAction::CaretSelectEvery => (t(UiText::SelectEveryOccurrence), action),
-        KeyAction::CaretSingle => (t(UiText::SingleCaret), KeyAction::CommonCancel),
+        KeyAction::CaretSingle => (t(UiText::SingleCaret), action),
         KeyAction::ListOpenAside => (t(UiText::OpenInOtherPane), action),
         KeyAction::TreeNewFile => (t(UiText::NewFile), action),
         KeyAction::TreeNewFolder => (t(UiText::NewFolder), action),
@@ -168,6 +177,19 @@ mod tests {
             "Выйти без сохранения"
         );
         assert_eq!(save_label(false, &rows(&[false])), "Закрыть без сохранения");
+    }
+
+    #[test]
+    fn single_caret_shows_its_own_shortcut_before_escape() {
+        let hint = |own: &'static str| {
+            shortcut_hint(KeyAction::CaretSingle, |action| match action {
+                KeyAction::CommonCancel => "Esc",
+                _ => own,
+            })
+        };
+        assert_eq!(hint(""), "Esc");
+        assert_eq!(hint("Alt+1"), "Alt+1");
+        assert_eq!(shortcut_hint(KeyAction::EditCut, |_| ""), "");
     }
 
     #[test]

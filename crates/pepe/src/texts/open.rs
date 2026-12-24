@@ -132,7 +132,7 @@ impl OpenText {
 
     /// Размер файла в байтах.
     pub(super) fn bytes(&self) -> Option<u64> {
-        self.disk.map(|(_, bytes)| bytes)
+        self.disk.map(|stamp| stamp.len)
     }
 
     pub(super) fn editor(&self) -> &Editor {

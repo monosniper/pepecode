@@ -17,7 +17,7 @@ use pepe_core::{Command, Snapshot, TextPosition};
 use pepe_lib::{
     diag::marks::chars,
     infra::panics::internal_error,
-    lsp::rename::{RenameTarget, UnsupportedEdit},
+    lsp::rename::{FileEdits, RenameTarget, UnsupportedEdit},
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
@@ -291,8 +291,19 @@ impl SymbolRename {
                 new_name,
             },
         };
+        // Правки ответа - к этим текстам: пока сервер считает, любой из них могут изменить.
+        let revisions = cx.ids::<Text>().filter_map(|path| {
+            let text = cx.read::<Text>(path)?;
+
+            Some((path.clone(), text.revision()))
+        });
+        let revisions: HashMap<PathBuf, u64> = revisions.collect();
         cx.ask::<Servers>(question, EDITS, move |reply| {
-            SymbolRenameMsg::EditsReceived(serial, reply)
+            SymbolRenameMsg::EditsReceived {
+                serial,
+                revisions: revisions.clone(),
+                reply,
+            }
         });
     }
 
@@ -304,7 +315,14 @@ impl SymbolRename {
     }
 
     /// Раскладывает правки сервера по открытым текстам и файлам на диске.
-    fn edits_received(&mut self, serial: u64, reply: Reply<ServerResponse>, cx: &mut Cx<Self>) {
+    /// `revisions` - ревизии открытых текстов в момент вопроса.
+    fn edits_received(
+        &mut self,
+        serial: u64,
+        revisions: &HashMap<PathBuf, u64>,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
         if serial != self.serial || self.field.get(&()).is_none() {
             return;
         }
@@ -336,6 +354,17 @@ impl SymbolRename {
                 return self.show_error(t(UiText::RenamesOutsideFiles).into(), cx);
             }
         };
+        let is_outdated = |file: &FileEdits| {
+            cx.read::<Text>(&file.path)
+                .is_some_and(|text| match revisions.get(&file.path) {
+                    Some(&revision) => revision != text.revision(),
+                    // Открыт уже после вопроса: сервер знает его таким, как на диске.
+                    None => text.dirty,
+                })
+        };
+        if files.iter().any(is_outdated) {
+            return self.show_error(t(UiText::FilesChangedMeanwhile).into(), cx);
+        }
         let open_texts = files.iter().filter_map(|file| {
             let text = cx.read::<Text>(&file.path)?;
 
@@ -576,7 +605,11 @@ impl Component for SymbolRename {
             SymbolRenameMsg::TargetReceived(request, reply) => {
                 self.target_received(request, reply, cx)
             }
-            SymbolRenameMsg::EditsReceived(serial, reply) => self.edits_received(serial, reply, cx),
+            SymbolRenameMsg::EditsReceived {
+                serial,
+                revisions,
+                reply,
+            } => self.edits_received(serial, &revisions, reply, cx),
             SymbolRenameMsg::Planned(serial, answer) => self.planned(serial, answer, cx),
             SymbolRenameMsg::PlanAnswered(serial, reply) => self.plan_answered(serial, reply, cx),
             SymbolRenameMsg::FileWritten(path, reply) => self.file_written(&path, reply, cx),

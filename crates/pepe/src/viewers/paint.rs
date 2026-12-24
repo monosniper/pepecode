@@ -149,7 +149,7 @@ fn bytes(path: &Path, views: &ViewReader) -> Option<u64> {
     views
         .read::<Text>(&path.to_owned())?
         .disk
-        .map(|(_, bytes)| bytes)
+        .map(|stamp| stamp.len)
 }
 
 /// Сведения о картинке или кадре видео: размер, формат, число кадров, размер файла.

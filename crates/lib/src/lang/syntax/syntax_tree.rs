@@ -729,10 +729,8 @@ impl Grammar {
                 );
             }
         }
-        found.sort_unstable_by_key(|range| range.start);
-        found.dedup();
 
-        found
+        unique_ranges(found)
     }
 
     /// Красит участок `range`. Для одного узла берётся последний подходящий захват запроса,
@@ -744,6 +742,14 @@ impl Grammar {
             canvas.fill(capture.range(), Some(HighlightKind(capture.kind)));
         }
     }
+}
+
+/// Участки `ranges` по порядку мест, каждый один раз.
+fn unique_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    ranges.dedup();
+
+    ranges
 }
 
 #[cfg(test)]
@@ -1064,5 +1070,10 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
                 });
             }
         });
+    }
+
+    #[test]
+    fn repeated_ranges_with_one_start_are_kept_once() {
+        assert_eq!(unique_ranges(vec![0..5, 0..9, 0..5, 0..9]), [0..5, 0..9]);
     }
 }

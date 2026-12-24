@@ -297,6 +297,10 @@ fn unpack(archive: &Path, target: &Path) -> Result<(), UpdateError> {
             directories.push(path);
             continue;
         }
+        // Через ссылку следующая запись легла бы вне каталога версии.
+        if !entry.header().entry_type().is_file() {
+            return Err(UpdateError::BadArchive);
+        }
         entry.unpack(&path)?;
         File::open(&path)?.sync_all()?;
     }

@@ -27,6 +27,10 @@ const MAX_ABBREVIATION_LETTERS: usize = 6;
 /// Для чего найдены фразы: файл, ревизия текста, строка и набранное.
 pub(super) type PhraseKey = (PathBuf, u64, usize, String);
 
+/// Последние найденные фразы: для чего они найдены, ревизии текстов, из которых они собраны, и сами
+/// фразы.
+type FoundPhrases = (PhraseKey, Vec<u64>, Vec<Candidate>);
+
 /// Фразы строк текста: фраза, отступ строки и сколько раз она так встретилась.
 type Table = HashMap<String, HashMap<usize, usize>>;
 
@@ -39,8 +43,7 @@ type NearKey = (PathBuf, usize, usize);
 /// Кэш фраз и слов дополнения.
 #[derive(Default)]
 pub struct PhraseCache {
-    /// Последние найденные фразы и то, для чего они найдены.
-    pub last: Option<(PhraseKey, Vec<Candidate>)>,
+    last: Option<FoundPhrases>,
     /// Фразы текстов остальных областей по пути файла и ревизия текста, для которой они собраны.
     pub(super) tables: HashMap<PathBuf, (u64, Arc<Table>)>,
     /// Фразы строк вокруг курсора активной вкладки.
@@ -68,17 +71,18 @@ pub fn phrases(
     key: PhraseKey,
     line_before_caret: &str,
 ) -> Vec<Candidate> {
-    if let Some((cached_key, cached_phrases)) = &cache.last
-        && *cached_key == key
-    {
-        return cached_phrases.clone();
-    }
     let prefix = key.3.as_str();
     let indent = line_before_caret.len() - prefix.len();
     let is_line_start = line_before_caret[..indent].chars().all(char::is_whitespace);
     let is_lowercase = prefix.chars().all(|sign| sign.is_ascii_lowercase());
     if !is_line_start || !is_lowercase || !(2..=MAX_ABBREVIATION_LETTERS).contains(&prefix.len()) {
         return Vec::new();
+    }
+    let revisions: Vec<u64> = texts.iter().map(|text| text.revision()).collect();
+    if let Some((cached_key, cached_revisions, cached_phrases)) = &cache.last
+        && (cached_key, cached_revisions) == (&key, &revisions)
+    {
+        return cached_phrases.clone();
     }
     let phrase_tables = tables(texts, (active_path, line), cache);
     let mut counts: HashMap<&str, usize> = HashMap::new();
@@ -105,7 +109,7 @@ pub fn phrases(
     let candidates: Vec<Candidate> = (ranked_phrases.into_iter().take(5))
         .map(|(phrase, _)| local_candidate(phrase, true))
         .collect();
-    cache.last = Some((key.clone(), candidates.clone()));
+    cache.last = Some((key, revisions, candidates.clone()));
 
     candidates
 }
@@ -326,6 +330,17 @@ mod tests {
         assert!(Arc::ptr_eq(&other_table, &cache.tables[&second_path].1));
         assert!(Arc::ptr_eq(&near_table, &cache.near.as_ref().unwrap().1));
         assert!(!cache.tables.contains_key(&first_path));
+        // То же набранное дальше в строке - не начало строки, фраз там нет.
+        let key = (first_path.clone(), 2, 0, "pf".to_owned());
+        let inside = phrases((&texts, &first_path, 0), &mut cache, key, "x = pf");
+        assert_eq!(inside.len(), 0);
+        // Правка другого текста меняет фразы, хотя ключ набранного прежний.
+        std::fs::write(&second_path, "pure function\npure function\n").unwrap();
+        let second_text = open_snapshot(&second_path);
+        let key = (first_path.clone(), 2, 0, "pf".to_owned());
+        let texts = [texts[0], &second_text];
+        let fresh = phrases((&texts, &first_path, 0), &mut cache, key, "    pf");
+        assert!(fresh.iter().any(|item| item.label == "pure function"));
     }
 
     #[test]

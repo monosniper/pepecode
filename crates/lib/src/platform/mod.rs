@@ -60,10 +60,10 @@ pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use locale::ui_language;
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
-    ensure_private_dir, free_space, has_other_names, home, is_executable, is_process_alive,
-    is_read_only, kill_group, low_priority, non_blocking, open_in_place, os_str, os_string,
-    own_group, owner_only, replace_process, running_programs, sha256, state, symlink,
-    terminate_group, uuid,
+    ensure_private_dir, file_number, free_space, has_other_names, home, is_executable,
+    is_process_alive, is_read_only, is_same_file, kill_group, low_priority, non_blocking,
+    open_in_place, os_str, os_string, own_group, owner_only, rename_new, replace_process,
+    running_programs, sha256, state, symlink, sync_volume, terminate_group, uuid,
 };
 #[cfg(feature = "tests")]
 pub use system::{

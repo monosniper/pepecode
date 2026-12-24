@@ -118,7 +118,9 @@ pub enum Command {
     ReplaceElsewhere(Vec<(TextPosition, TextPosition, String)>),
     /// Вставляет вместо выделения перевод строки с отступом текущей строки.
     NewLine,
-    /// Вставляет вместо выделения шаг отступа файла.
+    /// Вставляет вместо выделения шаг отступа файла. Если хоть одно выделение идёт через несколько
+    /// строк, сдвигает непустые строки всех курсоров и выделений вправо на шаг отступа; курсоры и
+    /// выделения едут со своими строками.
     Indent,
     /// Сдвигает строки курсоров и выделений влево на шаг отступа файла; строка с меньшим отступом
     /// теряет его целиком. Курсоры и выделения едут со своими строками.
@@ -200,6 +202,14 @@ pub struct Fold {
     pub head: usize,
     pub last: usize,
     pub rows: usize,
+}
+
+impl Fold {
+    /// Сдвигает свёртку на `offset` строк: положительное - вниз.
+    fn shift(&mut self, offset: isize) {
+        self.head = self.head.saturating_add_signed(offset);
+        self.last = self.last.saturating_add_signed(offset);
+    }
 }
 
 impl PartialEq<(usize, usize)> for Fold {
@@ -420,7 +430,8 @@ impl Editor {
         // Перенос строк сам ведёт за ними свёртки.
         let shifts_folds = !matches!(command, Command::MoveLines { .. });
         let (old_line_count, old_state) = (self.buffer.line_count(), self.state());
-        let (old_caret_lines, old_caret_count) = (self.caret_lines(), self.other_carets.len());
+        let old_caret_count = self.other_carets.len();
+        let (old_revision, old_blocks) = (self.buffer.revision(), self.caret_blocks());
         let (undo_len_before, was_typing) = (self.undo.len(), self.is_typing);
         // Поставить курсор, выделить слово или весь текст и заменить можно только с одним курсором.
         if matches!(
@@ -538,6 +549,7 @@ impl Editor {
             Command::Replace(edits) => self.replace(edits),
             Command::ReplaceElsewhere(edits) => self.replace_elsewhere(edits),
             Command::NewLine => self.for_each_caret(|editor, _| editor.new_line()),
+            Command::Indent if self.selects_several_lines() => self.indent_lines(),
             Command::Indent => self.for_each_caret(|editor, _| {
                 editor.edit(editor.selected(), editor.indentation.unit(), false)
             }),
@@ -577,25 +589,11 @@ impl Editor {
         self.is_typing = is_typed_text && changed && !is_paired;
         self.trim_history();
         if self.state() != old_state && shifts_folds {
-            // Правка сдвигает свёртки ниже себя и разворачивает те, которые задела. Команды из
-            // `edits_anywhere` могли править где угодно, поэтому разворачивают всё.
-            let (first_edited, last_edited) = (
-                old_caret_lines.0.min(self.caret_lines().0),
-                old_caret_lines.1,
-            );
-            let line_offset = self.buffer.line_count() as isize - old_line_count as isize;
-            self.folds.retain_mut(|fold| {
-                match (fold.last < first_edited, fold.head > last_edited) {
-                    (true, _) => !edits_anywhere,
-                    (_, true) => {
-                        fold.head = fold.head.saturating_add_signed(line_offset);
-                        fold.last = fold.last.saturating_add_signed(line_offset);
-
-                        !edits_anywhere
-                    }
-                    _ => false,
-                }
-            });
+            // Команды из `edits_anywhere` могли править где угодно, поэтому разворачивают всё.
+            match edits_anywhere {
+                true => self.folds.clear(),
+                false => self.shift_folds(&old_blocks, old_revision, old_line_count),
+            }
         }
         // Курсор или край выделения не может остаться на скрытой строке: свёртка над ним
         // разворачивается.

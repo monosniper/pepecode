@@ -197,7 +197,7 @@ impl<R: BufRead> Read for GzMembers<R> {
 }
 
 /// Разжатый поток tar `path`. Сжатый xz, bzip2 или zstd разжимает системная программа: она
-/// возвращается вторым значением, и после чтения её завершает `stop_unpacker`.
+/// возвращается вторым значением, и после чтения её итог узнаёт `finish_unpacker`.
 fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Child>), String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     match format {
@@ -207,7 +207,7 @@ fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Chil
                 .arg("-dc")
                 .stdin(file)
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
+                .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|error| format!("{}: {error}", unpack_program(path)))?;
             match unpacker.stdout.take() {
@@ -229,6 +229,34 @@ fn stop_unpacker(unpacker: Option<Child>) {
     }
 }
 
+/// Дочитывает вывод `output` программы, разжимавшей `path`, и узнаёт её итог: у повреждённого
+/// архива tar бывает целым только до места обрыва. `Err` - программа сообщила об ошибке.
+fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Child) -> Result<(), String> {
+    /// Столько байт после конца tar дочитывается; архив с большим хвостом считается целым.
+    const MAX_TAIL: u64 = 64 << 20;
+    /// Код `xz`: были предупреждения, но не ошибки.
+    const XZ_WARNING: i32 = 2;
+    let mut unpacker = unpacker;
+    let read_tail = io::copy(&mut output.take(MAX_TAIL), &mut io::sink());
+    if read_tail.is_ok_and(|size| size == MAX_TAIL) {
+        stop_unpacker(Some(unpacker));
+        return Ok(());
+    }
+    let mut error_output = String::new();
+    if let Some(stderr) = unpacker.stderr.take() {
+        let _ = stderr
+            .take(MAX_HEADER_SIZE)
+            .read_to_string(&mut error_output);
+    }
+    let status = unpacker.wait().map_err(|error| error.to_string())?;
+    let program = unpack_program(path);
+    let is_warning = program == "xz" && status.code() == Some(XZ_WARNING);
+    match status.success() || is_warning {
+        true => Ok(()),
+        false => Err(first_error_line(&error_output, program).to_owned()),
+    }
+}
+
 /// Отдаёт каждую запись tar `path` в `handle_entry`, пока та не вернёт ошибку. При `is_raw`
 /// служебные записи не разбираются, и их размер виден до чтения в память.
 fn walk_tar(
@@ -239,57 +267,138 @@ fn walk_tar(
 ) -> Result<(), String> {
     let (reader, unpacker) = tar_stream(path, format)?;
     let mut tar = tar::Archive::new(reader);
+    // Отказ `handle_entry` и ошибка чтения различаются: в первой виноват не разжимавший.
+    let mut read_error = None;
     let result = tar
         .entries()
         .map_err(|error| error.to_string())
         .and_then(|entries| {
             for entry in entries.raw(is_raw) {
-                handle_entry(entry.map_err(|error| error.to_string())?)?;
+                match entry {
+                    Ok(entry) => handle_entry(entry)?,
+                    Err(error) => {
+                        read_error = Some(error.to_string());
+                        break;
+                    }
+                }
             }
             Ok(())
         });
-    drop(tar);
-    stop_unpacker(unpacker);
+    let output = tar.into_inner();
+    let Some(unpacker) = unpacker else {
+        return result.and(read_error.map_or(Ok(()), Err));
+    };
+    if result.is_err() {
+        drop(output);
+        stop_unpacker(Some(unpacker));
 
-    result
+        return result;
+    }
+
+    finish_unpacker(path, output, unpacker).and(read_error.map_or(Ok(()), Err))
 }
 
-/// Проверяет tar до чтения списка и распаковки: служебные записи должны быть не длиннее
-/// `MAX_HEADER_SIZE`, а файлы и байты - укладываться в пределы.
-fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
-    let (mut counts, mut header_count) = (ArchiveCounts::of(path)?, 0);
-    walk_tar(path, format, true, |entry| {
-        let header = entry.header();
+/// Сверяет записи tar с пределами: служебные должны быть не длиннее `MAX_HEADER_SIZE`, а файлы и
+/// байты - укладываться в `ArchiveCounts`.
+struct TarLimits {
+    counts: ArchiveCounts,
+    service_count: usize,
+}
+
+impl TarLimits {
+    fn of(path: &Path) -> Result<Self, String> {
+        Ok(Self {
+            counts: ArchiveCounts::of(path)?,
+            service_count: 0,
+        })
+    }
+
+    /// Учитывает запись с заголовком `header`. Возвращает, служебная ли она.
+    fn check(&mut self, header: &tar::Header) -> Result<bool, String> {
         let kind = header.entry_type();
         let is_service = kind.is_gnu_longname()
             || kind.is_gnu_longlink()
             || kind.is_pax_local_extensions()
             || kind.is_pax_global_extensions();
         if !is_service {
-            return counts.add(header.size().unwrap_or(0));
+            self.counts.add(header.size().unwrap_or(0))?;
+
+            return Ok(false);
         }
-        header_count += 1;
-        match (header.entry_size().unwrap_or(u64::MAX), header_count) {
+        self.service_count += 1;
+        match (header.entry_size().unwrap_or(u64::MAX), self.service_count) {
             (size, _) if size > MAX_HEADER_SIZE => Err(t(UiText::ArchiveHugeHeader).into()),
             (_, count) if count > MAX_ENTRIES => Err(Phrase::ArchiveFiles(MAX_ENTRIES).to_string()),
-            _ => Ok(()),
+            _ => Ok(true),
         }
+    }
+}
+
+/// Проверяет tar до распаковки, пока на диск ничего не записано.
+fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
+    let mut limits = TarLimits::of(path)?;
+    walk_tar(path, format, true, |entry| {
+        limits.check(entry.header()).map(drop)
     })
+}
+
+/// Файлы tar `path`: имя и размер. Архив разжимается один раз, поэтому пределы проверяются по
+/// ходу, а длинные имена из служебных записей собираются здесь же.
+fn list_tar(path: &Path, format: Format) -> Result<Vec<(String, u64)>, String> {
+    let mut limits = TarLimits::of(path)?;
+    let mut entries = Vec::new();
+    // Имена следующей записи из служебных записей GNU и pax.
+    let (mut gnu_name, mut pax_name) = (None::<Vec<u8>>, None::<Vec<u8>>);
+    walk_tar(path, format, true, |mut entry| {
+        let kind = entry.header().entry_type();
+        let is_service = limits.check(entry.header())?;
+        if kind.is_gnu_longname() || kind.is_pax_local_extensions() {
+            let mut content = Vec::new();
+            (entry.read_to_end(&mut content)).map_err(|error| error.to_string())?;
+            match kind.is_gnu_longname() {
+                true => {
+                    content.truncate(
+                        content
+                            .iter()
+                            .position(|&byte| byte == 0)
+                            .unwrap_or(content.len()),
+                    );
+                    gnu_name = Some(content);
+                }
+                false => pax_name = pax_path(&content),
+            }
+        }
+        if is_service && !kind.is_pax_global_extensions() {
+            return Ok(());
+        }
+        let header_name = entry.header().path_bytes().into_owned();
+        let name = (gnu_name.take().or(pax_name.take())).unwrap_or(header_name);
+        pax_name = None;
+        if !kind.is_dir() {
+            let size = entry.header().size().unwrap_or(0);
+            entries.push((String::from_utf8_lossy(&name).into_owned(), size));
+        }
+
+        Ok(())
+    })?;
+
+    Ok(entries)
+}
+
+/// Путь файла из записи pax `content`.
+fn pax_path(content: &[u8]) -> Option<Vec<u8>> {
+    let mut fields = tar::PaxExtensions::new(content).flatten();
+    let path = fields.find(|field| field.key_bytes() == b"path")?;
+
+    Some(path.value_bytes().to_owned())
 }
 
 /// Список содержимого архива. Вызывать не из UI-потока. `Err` - объяснение, почему списка нет.
 pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, String> {
-    let mut counts = ArchiveCounts::of(path)?;
     let mut entries = Vec::new();
-    let mut add_entry = |name: String, size: u64, is_directory: bool| {
-        counts.add(size)?;
-        if !is_directory {
-            entries.push((name, size));
-        }
-        Ok::<(), String>(())
-    };
     match format {
         Format::Zip => {
+            let mut counts = ArchiveCounts::of(path)?;
             let file = File::open(path).map_err(|error| error.to_string())?;
             let mut zip =
                 zip::ZipArchive::new(BufReader::new(file)).map_err(|error| error.to_string())?;
@@ -299,20 +408,14 @@ pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, String> {
                     .name()
                     .map_err(|error| error.to_string())?
                     .into_owned();
-                add_entry(name, entry.size(), entry.is_dir())?;
+                counts.add(entry.size())?;
+                if !entry.is_dir() {
+                    entries.push((name, entry.size()));
+                }
             }
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
-            check_tar_limits(path, format)?;
-            walk_tar(path, format, false, |entry| {
-                let name = entry.path().map_err(|error| error.to_string())?;
-                let is_directory = entry.header().entry_type().is_dir();
-                add_entry(
-                    name.to_string_lossy().into_owned(),
-                    entry.size(),
-                    is_directory,
-                )
-            })?;
+            entries = list_tar(path, format)?;
         }
         Format::Gz => return Err(t(UiText::GzNotArchive).into()),
         Format::SevenZ => return Err(t(UiText::SevenZOnlyUnpack).into()),
@@ -488,6 +591,8 @@ fn gunzip(path: &Path, target: &Path, counts: &mut ArchiveCounts) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     #[test]
@@ -719,16 +824,7 @@ mod tests {
             .unwrap();
         tar.into_inner().unwrap();
         let archive = directory.join("data.tar.xz");
-        let Ok(mut xz) = Command::new("xz")
-            .args(["-c"])
-            .stdin(Stdio::piped())
-            .stdout(File::create(&archive).unwrap())
-            .spawn()
-        else {
-            return eprintln!("нет системного xz: тест пропущен");
-        };
-        std::io::Write::write_all(&mut xz.stdin.take().unwrap(), &tar_bytes).unwrap();
-        assert!(xz.wait().unwrap().success());
+        fs::write(&archive, xz_of(&tar_bytes)).unwrap();
         let contents = list(&archive, Format::TarOther);
 
         assert_eq!(format(&archive), Some(Format::TarOther));
@@ -786,8 +882,67 @@ mod tests {
         assert_eq!(target, directory.join("data"));
         extract(&tar_archive, Format::TarGz, &target).unwrap();
         assert_eq!(fs::read_to_string(target.join("b.txt")).unwrap(), "abc");
-        assert_eq!(format(Path::new("a.rar")), Some(Format::Rar));
-        assert!(list(Path::new("a.rar"), Format::Rar).is_err());
+        let rar_archive = directory.join("a.rar");
+        fs::write(&rar_archive, "Rar!").unwrap();
+        assert_eq!(format(&rar_archive), Some(Format::Rar));
+        let error = list(&rar_archive, Format::Rar).unwrap_err();
+        assert_eq!(error, t(UiText::RarOnlyUnpack));
+    }
+
+    /// `bytes`, сжатые системным xz: он нужен тестам.
+    fn xz_of(bytes: &[u8]) -> Vec<u8> {
+        let mut xz = Command::new("xz")
+            .args(["-c", "--block-size=4096"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("тесту нужна программа xz");
+        let mut input = xz.stdin.take().unwrap();
+        thread::scope(|scope| {
+            scope.spawn(move || std::io::Write::write_all(&mut input, bytes).unwrap());
+            let mut packed = Vec::new();
+            (xz.stdout.take().unwrap().read_to_end(&mut packed)).unwrap();
+            assert!(xz.wait().unwrap().success());
+
+            packed
+        })
+    }
+
+    #[test]
+    fn damaged_tar_xz_is_an_error_and_not_a_shorter_list() {
+        let directory = crate::infra::util::TempDir::new("tarxz-damaged");
+        let archive = directory.join("a.tar.xz");
+        let one_file = tar_of(&[("a", tar::EntryType::Regular, 3, 3)]);
+        // Два нулевых блока кончают tar раньше, чем сжатый поток.
+        let packed = xz_of(&[one_file, vec![0; 64 << 10]].concat());
+        fs::write(&archive, &packed).unwrap();
+        assert_eq!(list(&archive, Format::TarOther).unwrap().count, 1);
+        fs::write(&archive, &packed[..packed.len() - 20]).unwrap();
+        let error = list(&archive, Format::TarOther).unwrap_err();
+        assert!(error.contains("xz"), "{error}");
+        let target = directory.join("a");
+        assert!(extract(&archive, Format::TarOther, &target).is_err());
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn long_names_of_both_kinds_are_listed_whole() {
+        let directory = crate::infra::util::TempDir::new("tar-names");
+        let archive = directory.join("a.tar");
+        let (gnu_name, pax_name) = ("g".repeat(150), format!("{}/x", "p".repeat(90)));
+        let mut tar = tar::Builder::new(File::create(&archive).unwrap());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, &gnu_name, &b"1"[..]).unwrap();
+        tar.append_pax_extensions([("path", pax_name.as_bytes())])
+            .unwrap();
+        tar.append_data(&mut header, "короткое", &b"2"[..]).unwrap();
+        tar.append_data(&mut header, "last", &b"3"[..]).unwrap();
+        tar.into_inner().unwrap();
+        let contents = list(&archive, Format::Tar).unwrap();
+        let names: Vec<_> = contents.entries.iter().map(|entry| &*entry.0).collect();
+        assert_eq!(names, [&*gnu_name, "last", &pax_name]);
     }
 
     #[test]

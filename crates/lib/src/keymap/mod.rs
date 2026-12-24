@@ -53,16 +53,33 @@ mod tests {
         );
         assert_eq!(parse("Ctrl+Comma, Alt+S").unwrap().len(), 2);
         assert_eq!(parse("None"), Ok(Vec::new()));
-        assert_eq!(parse("Ctrl+,"), Err("Ctrl+".into()));
+        assert_eq!(parse("Ctrl+"), Err("Ctrl+".into()));
         assert_eq!(parse("Ctrl+Д"), Err("Ctrl+Д".into()));
         assert_eq!(parse("Hyper+D"), Err("Hyper+D".into()));
-        assert_eq!(parse("Ctrl+D,"), Err(String::new()));
+        assert_eq!(parse(","), Err(",".into()));
         assert_eq!(Shortcut::new(Mods::CTRL, Comma).to_string(), "Ctrl+,");
         assert_eq!(
             Shortcut::new(Mods::ALT.with(Mods::SHIFT), Left).to_string(),
             "Alt+Shift+←"
         );
         assert_eq!(Shortcut::new(Mods::NONE, NumAdd).to_string(), "Num+");
+    }
+
+    #[test]
+    fn shortcut_is_read_as_the_interface_shows_it() {
+        for key in KeyName::all() {
+            let shortcuts = vec![
+                Shortcut::new(Mods::CTRL.with(Mods::SHIFT), key),
+                Shortcut::new(Mods::ALT, key),
+            ];
+            let shown = format!("{}, {}", shortcuts[0], shortcuts[1]);
+            assert_eq!(parse(&shown), Ok(shortcuts), "{shown}");
+        }
+        let comma = Shortcut::new(Mods::CTRL, Comma);
+        assert_eq!(parse("Ctrl+,,Ctrl+D"), Ok(vec![comma, ctrl(b'D')]));
+        assert_eq!(parse("Ctrl + , , Ctrl+D ,"), Ok(vec![comma, ctrl(b'D')]));
+        assert_eq!(parse("Ctrl+D,"), Ok(vec![ctrl(b'D')]));
+        assert_eq!(parse("Num+, Ctrl+D").unwrap().len(), 2);
     }
 
     #[test]

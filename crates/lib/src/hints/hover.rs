@@ -109,30 +109,48 @@ fn highlight_block(block: &[String], language: Option<Language>) -> Vec<InfoLine
         .iter()
         .filter(|text| !is_tag(text) && !is_wrapper(text))
         .count();
-
-    block
-        .iter()
-        .enumerate()
-        // Если в блоке только обёртка, он показывается с ней, но без тега.
+    // Если в блоке только обёртка, он показывается с ней, но без тега.
+    let shown_lines: Vec<(usize, &String)> = (block.iter().enumerate())
         .filter(|(_, text)| !is_tag(text) && (kept_count == 0 || !is_wrapper(text)))
+        .collect();
+    let common_indent = (shown_lines.iter())
+        .filter(|(_, text)| !text.trim().is_empty())
+        .map(|(_, text)| indent(text))
+        .reduce(common_prefix)
+        .unwrap_or_default();
+
+    (shown_lines.into_iter())
         .map(|(index, text)| {
-            let indent = text.len() - text.trim_start().len();
+            let indent = common_prefix(text, common_indent).len();
             let spans = (colors.as_ref()).and_then(|colors| colors.get(index));
             let spans = spans
                 .into_iter()
                 .flat_map(|spans| spans.iter())
-                .filter(|&&(start, ..)| start as usize >= indent);
+                .filter(|&&(_, end, _)| end as usize > indent);
             let shift = indent as u32;
 
             InfoLine {
-                text: text.trim_start().to_owned(),
+                text: text[indent..].to_owned(),
+                // Участок многострочного комментария или строки начинается раньше конца отступа.
                 colors: spans
-                    .map(|&(start, end, class)| (start - shift, end - shift, class))
+                    .map(|&(start, end, class)| (start.max(shift) - shift, end - shift, class))
                     .collect(),
                 code: true,
             }
         })
         .collect()
+}
+
+fn indent(line: &str) -> &str {
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// Общее начало строк `one` и `other`.
+fn common_prefix<'a>(one: &'a str, other: &str) -> &'a str {
+    let is_different = |((_, left), right): &((usize, char), char)| left != right;
+    let end = (one.char_indices().zip(other.chars())).find(is_different);
+
+    &one[..end.map_or(one.len().min(other.len()), |((byte, _), _)| byte)]
 }
 
 /// Дописывает в объявление константы PHP тип, выведенный из литерала, как это делает IDEA: `const A
@@ -251,6 +269,31 @@ mod tests {
         let lines = highlight_block(&block, None);
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["public const MAX = 10;"]);
+    }
+
+    #[test]
+    fn only_the_common_indent_of_a_block_is_removed() {
+        let shown = |block: &[&str], language| {
+            let block: Vec<String> = block.iter().map(|&line| line.into()).collect();
+
+            highlight_block(&block, language)
+        };
+        let lines = shown(&["    fn f()", "    where", "", "        T: X;"], None);
+        let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["fn f()", "where", "", "    T: X;"]);
+        // Отступы из разных знаков: общее - только их одинаковое начало.
+        let lines = shown(&["  \u{a0}a", "  \tb", " "], None);
+        let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["\u{a0}a", "\tb", ""]);
+        // Строка внутри комментария окрашена вся, хотя участок начался в отступе.
+        let lines = shown(
+            &["    /* раз", "    два */", "    int a;"],
+            Some(Language::C),
+        );
+        let ends: Vec<_> = (lines[1].colors.iter())
+            .map(|&(start, end, _)| (start, end))
+            .collect();
+        assert_eq!(ends, [(0, lines[1].text.len() as u32)]);
     }
 
     #[test]

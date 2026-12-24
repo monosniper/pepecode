@@ -10,7 +10,7 @@ use std::{
     time::SystemTime,
 };
 
-use pepe_core::Snapshot;
+use pepe_core::{FileEncoding, Snapshot};
 
 use crate::{
     config::settings,
@@ -18,14 +18,56 @@ use crate::{
     text::{Phrase, UiText, t},
 };
 
-/// Время правки и размер файла на диске. По ним видно, что файл изменила другая программа.
-pub type FileStamp = (Option<SystemTime>, u64);
+/// Отметка файла на диске. По ней видно, что файл изменила другая программа.
+#[derive(Clone, Copy, Debug)]
+pub struct FileStamp {
+    pub modified: Option<SystemTime>,
+    pub len: u64,
+    /// Диск и номер файла на нём, если файловая система хранит номера: файл, заменённый в пределах
+    /// точности её часов, виден по номеру.
+    number: Option<(u64, u64)>,
+}
 
-/// Отметка файла `path` на диске; `None` - файла нет или он не читается.
-pub fn stamp(path: &Path) -> Option<FileStamp> {
-    let metadata = fs::metadata(path).ok()?;
+impl FileStamp {
+    fn of(metadata: &fs::Metadata, number: Option<(u64, u64)>) -> Self {
+        Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            number,
+        }
+    }
+}
 
-    Some((metadata.modified().ok(), metadata.len()))
+impl PartialEq for FileStamp {
+    /// Номера сравниваются только на одном диске: на другой диск файл переезжает с прежними временем
+    /// и размером, но с новым номером.
+    fn eq(&self, other: &Self) -> bool {
+        let is_replaced = (self.number.zip(other.number))
+            .is_some_and(|(one, other)| one.0 == other.0 && one.1 != other.1);
+
+        (self.modified, self.len) == (other.modified, other.len) && !is_replaced
+    }
+}
+
+/// Отметка файла `path` на диске; `None` - файла нет. Ошибка - узнать о нём нельзя.
+pub fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
+    let metadata = match fs::metadata(path) {
+        Err(error) if is_not_found(&error) => return Ok(None),
+        result => result?,
+    };
+    // Файл, который нельзя открыть, отмечается без номера; канал открытие не остановит.
+    let number = (metadata.is_file())
+        .then(|| crate::platform::non_blocking(File::options().read(true)).open(path))
+        .and_then(|file| crate::platform::file_number(&file.ok()?));
+
+    Ok(Some(FileStamp::of(&metadata, number)))
+}
+
+/// Значит ли ошибка `error`, что файла нет.
+pub fn is_not_found(error: &io::Error) -> bool {
+    use io::ErrorKind::{NotADirectory, NotFound};
+
+    matches!(error.kind(), NotFound | NotADirectory)
 }
 
 /// Каталог `directory`, который заперт, пока открыт. Если его нет, он создаётся.
@@ -126,6 +168,7 @@ pub fn write(
         overwrite_read_only,
         is_public: true,
         backups,
+        encoding: Some(snapshot.encoding()),
     };
 
     replace_numbered(snapshot.path(), next_serial(), options, |writer| {
@@ -144,6 +187,7 @@ pub fn replace(
         overwrite_read_only: false,
         is_public: false,
         backups,
+        encoding: None,
     };
     replace_numbered(path, next_serial(), options, fill)?;
 
@@ -179,6 +223,8 @@ struct ReplaceOptions<'a> {
     is_public: bool,
     /// Куда класть прежнее содержимое файла, пока он переписывается на месте.
     backups: Option<&'a Path>,
+    /// Кодировка текста, если она известна: по байтам её угадывают не всегда.
+    encoding: Option<FileEncoding>,
 }
 
 /// У каждой записи своё имя временного файла, поэтому одновременные записи одного файла друг другу
@@ -328,18 +374,18 @@ fn replace_numbered(
         }
         file.sync_all()?;
         if let Some(target_file) = &target_file {
-            let result = rewrite(target_file, &target, &temporary, options.backups);
+            let result = rewrite(target_file, &target, &temporary, options);
             keeps_temporary = matches!(result, Err(RewriteError::Spoiled(_)));
             result?;
             let _ = fs::remove_file(&temporary);
-            let new_metadata = target_file.metadata()?;
+            let number = crate::platform::file_number(target_file);
 
-            return Ok((new_metadata.modified().ok(), new_metadata.len()));
+            return Ok(FileStamp::of(&target_file.metadata()?, number));
         }
-        let new_metadata = file.metadata()?;
+        let stamp = FileStamp::of(&file.metadata()?, crate::platform::file_number(&file));
         move_over(&temporary, &target)?;
 
-        Ok((new_metadata.modified().ok(), new_metadata.len()))
+        Ok(stamp)
     })();
     if result.is_err() && !keeps_temporary {
         let _ = fs::remove_file(&temporary);
@@ -390,18 +436,24 @@ impl OpenedFile for &File {
 }
 
 /// Переписывает файл `target`, открытый как `file`, содержимым файла `temporary`. Пока идёт запись,
-/// прежнее содержимое лежит в каталоге `backups`; при ошибке оно возвращается в файл.
+/// прежнее содержимое лежит в каталоге `options.backups`; при ошибке оно возвращается в файл.
 fn rewrite(
     mut file: impl OpenedFile,
     target: &Path,
     temporary: &Path,
-    backups: Option<&Path>,
+    options: ReplaceOptions,
 ) -> Result<(), RewriteError> {
     let mut prepare = || {
         let (old_content, new_content) = (file.content()?, fs::read(temporary)?);
-        let backups = backups.ok_or(io::Error::other(t(UiText::NoHome)))?;
-        let backup = HeldCopy::create(backups, target, |writer| writer.write_all(&old_content))
-            .map_err(|error| in_file(backups, &error))?;
+        let backups = (options.backups).ok_or(io::Error::other(t(UiText::NoHome)))?;
+        // Прежнее содержимое бывает и в другой кодировке, если её только что сменили: UTF-8 видно
+        // по самим байтам.
+        let is_utf8 = !old_content.contains(&0) && std::str::from_utf8(&old_content).is_ok();
+        let encoding = options.encoding.filter(|_| !is_utf8);
+        let backup = HeldCopy::create(backups, target, encoding, |writer| {
+            writer.write_all(&old_content)
+        })
+        .map_err(|error| in_file(backups, &error))?;
 
         Ok((old_content, new_content, backup))
     };
@@ -442,7 +494,15 @@ mod tests {
         overwrite_read_only: false,
         is_public: false,
         backups: None,
+        encoding: None,
     };
+
+    fn options(backups: &Path) -> ReplaceOptions<'_> {
+        ReplaceOptions {
+            backups: Some(backups),
+            ..OPTIONS
+        }
+    }
 
     /// Снимок файла `path` с добавленным в начало восклицательным знаком.
     fn edited(path: &Path) -> Snapshot {
@@ -460,6 +520,38 @@ mod tests {
         names.sort();
 
         names
+    }
+
+    #[test]
+    fn file_replaced_at_the_same_time_and_size_has_another_stamp() {
+        let dir = crate::infra::util::TempDir::new("stamp-replaced");
+        let (path, other) = (dir.join("a"), dir.join("b"));
+        for path in [&path, &other] {
+            fs::write(path, "раз").unwrap();
+        }
+        let old_stamp = stamp(&path).unwrap().unwrap();
+        let file = File::options().write(true).open(&other).unwrap();
+        file.set_modified(old_stamp.modified.unwrap()).unwrap();
+        fs::rename(&other, &path).unwrap();
+        let new_stamp = stamp(&path).unwrap().unwrap();
+        assert_eq!(new_stamp != old_stamp, old_stamp.number.is_some());
+        // Файл, переехавший на другой диск, остаётся собой.
+        let moved_stamp = FileStamp {
+            number: old_stamp
+                .number
+                .map(|(disk, number)| (disk + 1, number + 1)),
+            ..old_stamp
+        };
+        assert_eq!(moved_stamp, old_stamp);
+    }
+
+    #[test]
+    fn missing_file_is_told_from_an_unknown_one() {
+        let dir = crate::infra::util::TempDir::new("stamp-missing");
+        fs::write(dir.join("a"), "").unwrap();
+        assert_eq!(stamp(&dir.join("нет")).unwrap(), None);
+        assert_eq!(stamp(&dir.join("a/нет")).unwrap(), None);
+        assert!(stamp(&dir.join("x".repeat(300))).is_err());
     }
 
     #[test]
@@ -645,7 +737,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&twin).unwrap(), "длинный прежний текст");
         let new_stamp = write(&snapshot, true, Some(&backups)).unwrap();
         assert_eq!(fs::read_to_string(&twin).unwrap(), "!длинный прежний текст");
-        assert_eq!(stamp(&path), Some(new_stamp));
+        assert_eq!(stamp(&path).unwrap(), Some(new_stamp));
         assert_eq!(crate::platform::mode(&twin).unwrap() & 0o777, 0o400);
         crate::platform::set_mode(&path, 0o600).unwrap();
         replace(&path, Some(&backups), |writer| writer.write_all(b"new")).unwrap();
@@ -711,7 +803,7 @@ mod tests {
         let file = (File::options().read(true).write(true).open(&path)).unwrap();
         // Исполняемый файл теста больше предела.
         let new_text = std::env::current_exe().unwrap();
-        let result = rewrite(&file, &path, &new_text, Some(&backups));
+        let result = rewrite(&file, &path, &new_text, options(&backups));
         assert!(
             matches!(result, Err(RewriteError::Restored(_))),
             "{result:?}"
@@ -739,7 +831,7 @@ mod tests {
         let (path, backups) = (directory.join("файл.txt"), directory.join("копии"));
         let temporary = directory.join("новый");
         fs::write(&temporary, "новый").unwrap();
-        let result = rewrite(BrokenFile, &path, &temporary, Some(&backups));
+        let result = rewrite(BrokenFile, &path, &temporary, options(&backups));
         let Err(RewriteError::Spoiled(error)) = result else {
             panic!("{result:?}");
         };
@@ -780,7 +872,7 @@ mod tests {
 
         assert!(without_backups.is_err());
         assert_eq!(old_text, "длинный прежний текст");
-        assert_eq!(written.unwrap(), stamp(&path).unwrap());
+        assert_eq!(written.unwrap(), stamp(&path).unwrap().unwrap());
         assert_eq!(replaced, "!длинный прежний текст");
         assert_eq!(found, (vec!["файл.txt".to_owned()], Vec::new()));
         assert!(
