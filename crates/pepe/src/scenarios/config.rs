@@ -4,7 +4,10 @@
 use std::fs;
 
 use pepe_lib::config::settings;
-use pepe_ui::draw::{FONT_SIZE, parts::Tone};
+use pepe_ui::{
+    draw::{FONT_SIZE, parts::Tone},
+    text::{LanguageChoice, UiLanguage, UiText, text_in},
+};
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
@@ -149,19 +152,20 @@ fn stored_value_rereads_the_open_tab() {
     });
 }
 
-/// Если файла настроек нет, он создаётся по образцу и открывается во вкладке.
+/// Если файла настроек нет, он создаётся по образцу на языке интерфейса и открывается во вкладке.
 #[test]
 fn missing_settings_file_opens_from_the_template() {
-    in_both_orders(&[], |h| {
-        h.exec.send(crate::config::msg::ConfigMsg::OpenFile);
-        h.work();
-        let file = h.settings_file();
-        assert_eq!(settings_text(h), settings::template());
-        assert_eq!(
-            h.see::<Text>(&file).unwrap().snapshot.text(),
-            settings::template()
-        );
-    });
+    for language in [UiLanguage::Russian, UiLanguage::English] {
+        in_both_orders(&[], |h| {
+            h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(language));
+            h.exec.send(crate::config::msg::ConfigMsg::OpenFile);
+            h.work();
+            let file = h.settings_file();
+            let template = text_in(language, UiText::SettingsTemplate);
+            assert_eq!(settings_text(h), template);
+            assert_eq!(h.see::<Text>(&file).unwrap().snapshot.text(), template);
+        });
+    }
 }
 
 /// После сброса `Config` настройки остаются, а файл читается и применяется заново.

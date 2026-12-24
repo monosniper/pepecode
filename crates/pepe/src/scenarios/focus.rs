@@ -13,6 +13,7 @@ use crate::{
         input::{Button, DOUBLE_CLICK_TIME},
         view::{AreaId, EDITOR, Point},
     },
+    files,
     search::view::{INPUT_LINE, Prompt},
     texts::view::Caret,
 };
@@ -53,6 +54,26 @@ fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
             "Ctrl+F в поле закрывает строку"
         );
         assert_eq!(h.focus(), h.text_area("a.rs"));
+    });
+}
+
+/// Alt+1 из строки ввода выбирает дерево: оно получит клавиши, когда строка закроется. Прочие
+/// сочетания окна без Ctrl строка не пропускает.
+#[test]
+fn alt_1_in_an_input_line_selects_the_tree() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.open("b.rs", false);
+        for open_line in ["Ctrl+F", "Ctrl+Shift+F"] {
+            h.click(&h.text_area("b.rs"), 0, 0);
+            h.key(open_line);
+            assert_eq!(h.focus(), INPUT_LINE, "{open_line}");
+            h.key("Alt+Shift+Right");
+            assert_eq!(h.tabs(), "!a.rs *b.rs|", "{open_line}: вкладка на месте");
+            h.key("Alt+1");
+            h.key("Esc");
+            assert_eq!(h.focus(), files::view::TREE, "{open_line}");
+        }
     });
 }
 

@@ -843,7 +843,7 @@ impl System for FakeSystem {
     fn connections_report(&self, _: Option<&Path>, gitlab: &str) -> String {
         assert!(gitlab != "упадёт", "отчёт о подключениях упал");
 
-        format!("git: есть\nGitLab {gitlab}: нет ключа")
+        format!("git: есть\nGitLab {gitlab}: {}", t(UiText::NotResponding))
     }
 
     fn cancel_request(&self, _: SubscriptionId, request: RequestId) {

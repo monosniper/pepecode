@@ -539,10 +539,12 @@ mod tests {
     #[test]
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
-        let (settings, errors) = of("checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\n");
+        let (settings, errors) =
+            of("checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\nclaude = claude --x\n");
         assert!(errors.is_empty() && settings.unknown_keys.is_empty());
         assert!(settings.whole_project);
         assert_eq!(settings.gitlab, "git.x-y.z:80");
+        assert_eq!(settings.claude, "claude --x");
         assert!(!of("checks.scope = changed\n").0.whole_project);
         for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
             assert_eq!(of(bad).1.len(), 1, "{bad}");

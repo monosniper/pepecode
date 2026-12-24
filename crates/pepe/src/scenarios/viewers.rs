@@ -9,7 +9,7 @@ use pepe_ui::{
         buttons::ZoomButton,
         parts::{Tone, ViewerSpot, ZoomState},
     },
-    text::{UiText, t},
+    text::{LanguageChoice, UiLanguage, UiText, t, text_in},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -134,6 +134,36 @@ fn picture_is_read_on_open_and_a_broken_one_says_why() {
         assert!(message.starts_with(&h.path("bad.png").display().to_string()));
         assert_eq!(tone, Tone::Error);
         assert_eq!(viewer_content(h, "a.txt"), None, "у текста вида нет");
+    });
+}
+
+/// Причины, по которым файлы не читаются, говорят на языке интерфейса и после его смены, в том числе
+/// во вкладках, которых не видно.
+#[test]
+fn failures_follow_the_language() {
+    in_both_orders(FILES, |h| {
+        let names = ["bad.png", "broken.mp4", "a.7z"];
+        names.iter().for_each(|name| h.open(name, false));
+        let failure = |h: &Harness, name: &str| match viewer_content(h, name) {
+            Some(ViewerContentView::Note { detail, .. }) => detail,
+            Some(ViewerContentView::Archive {
+                count: Some(Err(error)),
+                ..
+            }) => error,
+            content => panic!("{name}: {content:?}"),
+        };
+        for language in [UiLanguage::Russian, UiLanguage::English] {
+            h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(language));
+            let reasons = [
+                UiText::NotPicture,
+                UiText::FfmpegNoFrame,
+                UiText::SevenZOnlyUnpack,
+            ];
+            assert_eq!(
+                names.map(|name| failure(h, name)),
+                reasons.map(|reason| text_in(language, reason))
+            );
+        }
     });
 }
 

@@ -3,10 +3,9 @@
 
 use std::{fs, sync::Arc};
 
-use pepe_lib::infra::panics::internal_error;
 use pepe_ui::{
     draw::{TextDecorations, parts::Tone},
-    text::{UiText, t},
+    text::{LanguageChoice, UiLanguage, UiText, t},
 };
 
 use super::{
@@ -70,6 +69,22 @@ fn text_center(h: &Harness, text: &str) -> Point {
     }
 }
 
+/// Сообщение на прежнем языке убирается, когда язык сменился. Другой выбор того же языка его не
+/// трогает.
+#[test]
+fn message_goes_away_with_its_language() {
+    in_both_orders(&[], |h| {
+        let choose = |h: &mut Harness, language| {
+            h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(language));
+        };
+        show_message(h, "сообщение");
+        choose(h, UiLanguage::Russian);
+        assert_eq!(h.notice(), Some(("сообщение", Tone::Plain)));
+        choose(h, UiLanguage::English);
+        assert_eq!(h.notice(), None);
+    });
+}
+
 #[test]
 fn sign_goes_out_at_every_end_of_the_work() {
     in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
@@ -93,7 +108,7 @@ fn sign_goes_out_at_every_end_of_the_work() {
         assert_eq!(work_indicators(h), [WorkIndicator::Saving]);
         h.settle();
         assert_eq!(work_indicators(h), [], "поток упал");
-        assert_eq!(h.notice(), Some((internal_error(), Tone::Error)));
+        assert_eq!(h.notice(), Some((t(UiText::InternalError), Tone::Error)));
         h.key("Ctrl+Z");
 
         h.ask_open("b.txt", false);
@@ -198,7 +213,7 @@ fn activity_of_a_panicked_owner_is_cleared() {
         h.panic_at(ComponentId::ObserverProbe, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_panicked();
-        assert_eq!(status_texts(h), [internal_error()]);
+        assert_eq!(status_texts(h), [t(UiText::InternalError)]);
     });
 }
 
@@ -525,7 +540,7 @@ fn failure_leads_to_the_journal() {
                 h.assert_panicked();
                 assert_eq!(
                     h.notice(),
-                    Some((internal_error(), Tone::Error)),
+                    Some((t(UiText::InternalError), Tone::Error)),
                     "{component:?}"
                 );
                 h.advance_and_wake(PANIC_WINDOW);
@@ -534,12 +549,12 @@ fn failure_leads_to_the_journal() {
             assert_eq!(h.notice(), None);
             h.exec.handle_internal_panic();
             h.exec.sleep_until();
-            assert_eq!(h.notice(), Some((internal_error(), Tone::Error)));
+            assert_eq!(h.notice(), Some((t(UiText::InternalError), Tone::Error)));
 
             let path_point = text_center(h, "a.txt");
             h.exec.move_pointer(path_point);
             assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
-            let message_point = text_center(h, internal_error());
+            let message_point = text_center(h, t(UiText::InternalError));
             h.exec.move_pointer(message_point);
             assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
             h.click_at(message_point, crate::exec::input::Button::Left);

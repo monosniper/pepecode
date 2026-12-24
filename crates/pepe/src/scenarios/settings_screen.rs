@@ -10,7 +10,7 @@ use pepe_ui::{
         Item, PixelRect,
         parts::{KeySpot, RowPart, SETTINGS_MIN_SIZE, SettingsPart, SettingsSpot, settings_area},
     },
-    keys::KeyAction,
+    keys::{KeyAction, KeyName, Mods, Shortcut},
     text::{self, LanguageChoice, UiLanguage, UiText, t, text_in},
 };
 
@@ -197,6 +197,43 @@ fn connections_report_lights_its_sign() {
             .flat_map(|it| it.texts())
             .any(|it| it.text == "git: есть");
         assert!(is_shown, "строк отчёта нет");
+    });
+}
+
+/// Отчёт о подключениях после смены языка собирается заново, если виден его раздел.
+#[test]
+fn connections_report_follows_the_language() {
+    in_both_orders(&[], |h| {
+        h.key("Ctrl+Shift+Comma");
+        h.work();
+        for language in [UiLanguage::Russian, UiLanguage::English] {
+            h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(language));
+            let answer = text_in(language, UiText::NotResponding);
+            let pieces = appearance::drawn(h, &SCREEN);
+            let mut texts = pieces.iter().filter_map(|piece| piece.text());
+            assert!(texts.any(|it| it.ends_with(answer)), "{answer}");
+        }
+    });
+}
+
+/// Поверх экрана действуют сочетания окна с Ctrl. Второе сочетание того же действия, без Ctrl, экран
+/// оставляет себе.
+#[test]
+fn only_ctrl_strokes_of_the_window_act_over_the_screen() {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
+        let shortcuts = [Mods::CTRL.with(Mods::ALT), Mods::ALT]
+            .map(|mods| Shortcut::new(mods, KeyName::Letter(b'K')));
+        h.configure(|settings| {
+            (settings.keymap)
+                .set(KeyAction::FindFile, shortcuts.to_vec())
+                .unwrap()
+        });
+        h.key("Ctrl+Comma");
+        h.key("Alt+K");
+        assert!(h.prompt().is_none());
+        assert_eq!(selected_row(h), Some((0, 1)));
+        h.key("Ctrl+Alt+K");
+        assert!(h.prompt().is_some());
     });
 }
 
@@ -755,6 +792,7 @@ fn language_is_switched_at_once() {
             UiText::SectionView,
             UiText::InterfaceLanguage,
             UiText::LanguageGroup,
+            UiText::SampleComment,
             UiText::PictureUnreadable,
         ];
         h.key("Ctrl+Comma");

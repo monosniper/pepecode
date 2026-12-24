@@ -642,9 +642,21 @@ fn the_review_window_lists_its_changed_files_in_the_panel() {
             area: AreaId::PanelList,
         };
         assert_eq!(words(h, &changes_list), ["M  b.txt"]);
-        assert!(words(h, &crate::files::view::PANEL).contains(&t(UiText::Changes).to_owned()));
+        // Показанный сегмент шапки ярче другого.
+        let is_segment_on = |h: &Harness, label| {
+            let theme = h.exec.views().style().theme;
+            let draw_list = h.exec.drawn(&PANEL).next().unwrap();
+            let texts = draw_list.texts();
+            let label = texts.iter().find(|it| it.text == t(label)).unwrap();
+            assert!([theme.text, theme.muted].contains(&label.color));
+
+            label.color == theme.text
+        };
+        let segments = [UiText::Files, UiText::Changes];
+        assert_eq!(segments.map(|label| is_segment_on(h, label)), [false, true]);
         h.key("Esc");
         assert!(words(h, &changes_list).is_empty(), "Esc убирает список");
+        assert_eq!(segments.map(|label| is_segment_on(h, label)), [true, false]);
         let active_file = |h: &Harness| {
             let shown_files = h.see::<crate::panes::view::ShownFiles>(&());
 

@@ -8,6 +8,7 @@ use pepe_ui::{
 };
 
 use super::{
+    appearance::{self, Mark},
     harness::{HEIGHT, Harness, WIDTH, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg},
 };
@@ -513,6 +514,21 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
                 ..menu_request(items.clone())
             }),
         );
+        // Значки кнопок нарисованы в шапке, выше всех прочих; у нажатой значок ярче.
+        let pressed_filters = |h: &Harness| {
+            let pieces = appearance::drawn(h, &MENU);
+            let icons = pieces
+                .iter()
+                .filter(|piece| matches!(piece.mark, Mark::Icon(_)));
+            let header_top = icons.clone().map(|icon| icon.top).reduce(f64::min);
+            let theme = h.exec.views().style().theme;
+
+            icons
+                .filter(|icon| Some(icon.top) == header_top)
+                .map(|icon| icon.color == theme.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pressed_filters(h), [false; 7]);
         let counter = |h: &Harness| open_menu(h).places.as_ref().unwrap().counter.clone();
         assert_eq!(counter(h), "3");
         h.key("Down");
@@ -526,6 +542,8 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         assert_ne!(counter(h), "2");
         h.key("6");
         assert_eq!(open_menu(h).texts().len(), 1);
+        let hidden_kinds = [true, false, false, false, false, true, false];
+        assert_eq!(pressed_filters(h), hidden_kinds);
         h.key("6");
         // После замены строк выбрано то же место файла.
         h.key("Down");

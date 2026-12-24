@@ -4,7 +4,7 @@
 use pepe_lib::viewers::preview::MAX_PREVIEW_SIZE;
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::ZoomState},
-    text::{Phrase, UiText, t},
+    text::{LanguageChoice, Phrase, UiLanguage, UiText, t},
 };
 
 use super::{
@@ -193,6 +193,31 @@ fn large_file_says_it_is_too_large() {
             !texts.is_empty() && texts.iter().all(|it| message.contains(it.trim())),
             "{texts:?}"
         );
+    });
+}
+
+/// Сообщение вместо предпросмотра переведено сразу после смены языка, а у текста, которого не видно, -
+/// когда его покажут.
+#[test]
+fn message_instead_of_the_preview_follows_the_language() {
+    let large_text = "строка\n".repeat(MAX_PREVIEW_SIZE / "строка\n".len() + 1);
+    in_both_orders(&[("a.md", &large_text), ("b.md", &large_text)], |h| {
+        h.open("a.md", false);
+        h.open("b.md", false);
+        let russian_texts = preview_texts(h, "b.md");
+        h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(UiLanguage::English));
+        let message = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
+        let assert_translated = |h: &Harness, name: &str| {
+            let texts = preview_texts(h, name);
+            assert_ne!(texts, russian_texts, "{name}");
+            assert!(
+                !texts.is_empty() && texts.iter().all(|it| message.contains(it.trim())),
+                "{name}: {texts:?}"
+            );
+        };
+        assert_translated(h, "b.md");
+        h.open("a.md", false);
+        assert_translated(h, "a.md");
     });
 }
 

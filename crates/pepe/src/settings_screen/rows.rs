@@ -500,6 +500,7 @@ pub(super) fn row_effect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pepe_ui::text::{self, UiLanguage};
 
     #[test]
     fn switches_flip_and_themes_step_round() {
@@ -518,6 +519,30 @@ mod tests {
             row_effect(RowAction::Nothing, 1, None, &settings),
             RowEffect::Nothing
         );
+    }
+
+    /// Языки названы на них самих при любом языке интерфейса, и отмечен тот, что в настройках.
+    #[test]
+    fn language_row_names_the_languages_and_marks_the_chosen_one() {
+        for ui_language in [UiLanguage::Russian, UiLanguage::English] {
+            text::set_language(ui_language);
+            for (index, choice) in LanguageChoice::ALL.into_iter().enumerate() {
+                let settings = Settings {
+                    ui_language: choice,
+                    ..Settings::default()
+                };
+                let rows = rows(VIEW, &settings, (None, &[]), &EMPTY_INPUTS);
+                let row = rows.iter().find(|row| row.action == RowAction::UiLanguage);
+                let Control::Segments(names, chosen) = &row.unwrap().control else {
+                    panic!("не переключатель");
+                };
+                assert_eq!(
+                    names[..],
+                    [t(UiText::LanguageOfSystem), "Русский", "English"]
+                );
+                assert_eq!(*chosen, index);
+            }
+        }
     }
 
     #[test]

@@ -220,6 +220,19 @@ mod tests {
     }
 
     #[test]
+    fn purpose_names_the_feature_or_the_languages() {
+        let requirements = listed(&[]);
+        let purpose = |name: &str| {
+            let requirement = requirements.iter().find(|it| it.name == name);
+
+            requirement.unwrap().purpose.to_string()
+        };
+        assert_eq!(purpose("git"), t(UiText::UseGit));
+        assert_eq!(purpose("PHPantom"), Phrase::ServerFor(&"PHP").to_string());
+        assert_eq!(purpose("php"), Phrase::HighlightFor(&"PHP").to_string());
+    }
+
+    #[test]
     fn survey_finds_what_is_there_and_tells_how_to_install_the_rest() {
         let requirements = listed(&["git"]);
         let requirement = |name: &str| {
