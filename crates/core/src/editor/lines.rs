@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::{Editor, carets::Caret};
-use crate::{buffer::TextPosition, cells};
+use crate::{IndentStyle, buffer::TextPosition, cells};
 
 /// Знаки, которыми язык отмечает комментарий в одной строке.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +150,47 @@ impl Editor {
 
                     column + open + usize::from(column > line.end) * close
                 }
+            };
+
+            TextPosition { column, ..position }
+        };
+        self.move_carets(&old_carets, new_position);
+        self.join_edits(undo_len_before, &old_carets);
+
+        true
+    }
+
+    /// См. `Command::Indent`: сдвиг строк выделений.
+    pub(super) fn indent_lines(&mut self) -> bool {
+        let unit = self.indentation.unit();
+        let unit_len = unit.chars().count();
+        let (old_carets, undo_len_before) = (self.all_carets(), self.undo.len());
+        // Сдвинутая строка и место вставки в ней, с конца текста к началу. Таб встаёт перед
+        // отступом, а пробелы за ним: до таба они не сдвинули бы текст.
+        let mut inserts: Vec<(usize, usize)> = Vec::new();
+        let lines = (self.line_blocks().into_iter()).flat_map(|(first, last)| first..=last);
+        for line in lines.rev().filter(|&line| self.len(line) > 0) {
+            let column = match self.indentation.style {
+                IndentStyle::Tabs => 0,
+                IndentStyle::Spaces => self.indent(line, usize::MAX).len(),
+            };
+            inserts.push((line, column));
+        }
+        for &(line, column) in &inserts {
+            let index = self.buffer.index(TextPosition { line, column });
+            self.edit(index..index, unit, false);
+        }
+        if inserts.is_empty() {
+            return false;
+        }
+        // Курсор в начале строки остаётся там: выделенная целиком строка остаётся выделенной.
+        let new_position = |position: TextPosition| {
+            let index = inserts.binary_search_by(|(line, _)| position.line.cmp(line));
+            let column = match index {
+                Ok(index) if position.column > 0 && position.column >= inserts[index].1 => {
+                    position.column + unit_len
+                }
+                _ => position.column,
             };
 
             TextPosition { column, ..position }
@@ -315,8 +356,7 @@ impl Editor {
                 head if (neighbour.0..=neighbour.1).contains(&head) => neighbour_offset,
                 _ => continue,
             };
-            fold.head = fold.head.saturating_add_signed(offset);
-            fold.last = fold.last.saturating_add_signed(offset);
+            fold.shift(offset);
         }
 
         block_offset
@@ -353,8 +393,8 @@ mod tests {
     use super::super::tests::{move_caret, place, text};
     use super::super::{CaretRange, Command, Motion};
     use super::*;
+    use crate::Indentation;
     use crate::buffer::tests::buffer;
-    use crate::{IndentStyle, Indentation};
 
     const SLASHES: CommentMarks = CommentMarks {
         open: "//",
@@ -558,6 +598,39 @@ mod tests {
         assert_eq!(unindented("\ta\n\t\tb", spaces, 2, 8), "      a\n\t      b");
         // Неразрывный пробел - не отступ.
         assert_eq!(unindented("\u{a0}a", spaces, 4, 4), "\u{a0}a");
+    }
+
+    #[test]
+    fn selected_lines_move_right_and_stay_selected() {
+        let mut editor = selected_with_indent("ab\n\n  cd\n\tef\ngh", IndentStyle::Spaces, 4, 4);
+        select(&mut editor, &[((0, 1), (4, 0))]);
+        assert!(editor.apply(Command::Indent));
+        assert_eq!(text(&editor), "    ab\n\n      cd\n\t    ef\ngh");
+        assert_eq!(carets(&editor), [((0, 5), (4, 0))]);
+        editor.apply(Command::Unindent);
+        assert_eq!(text(&editor), "ab\n\n  cd\n\tef\ngh");
+        editor.apply(Command::Undo);
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "ab\n\n  cd\n\tef\ngh", "один шаг отмены");
+        assert_eq!(carets(&editor), [((0, 1), (4, 0))]);
+        // Край в начале строки там и остаётся, курсор в отступе - перед новыми пробелами.
+        select(&mut editor, &[((0, 0), (2, 1))]);
+        editor.apply(Command::Indent);
+        assert_eq!(carets(&editor), [((0, 0), (2, 1))]);
+        // Строка с одним курсором сдвигается вместе с выделенными.
+        let mut editor = selected_with_indent("ab\ncd\nef", IndentStyle::Tabs, 4, 4);
+        select(&mut editor, &[((0, 0), (1, 1)), ((2, 1), (2, 1))]);
+        editor.apply(Command::Indent);
+        assert_eq!(text(&editor), "\tab\n\tcd\n\tef");
+        assert_eq!(carets(&editor), [((0, 0), (1, 2)), ((2, 2), (2, 2))]);
+        // Выделение внутри строки по-прежнему заменяется отступом.
+        select(&mut editor, &[((0, 1), (0, 3))]);
+        editor.apply(Command::Indent);
+        assert_eq!(text(&editor), "\t\t\n\tcd\n\tef");
+        // В пустых строках сдвигать нечего.
+        let mut editor = selected_with_indent("\n\n\n", IndentStyle::Tabs, 4, 4);
+        select(&mut editor, &[((0, 0), (2, 0))]);
+        assert!(!editor.apply(Command::Indent));
     }
 
     #[test]

@@ -63,8 +63,8 @@ pub enum ShortcutCheck {
     AlreadyAssigned,
     /// Назначить нельзя; внутри - причина.
     Forbidden(String),
-    /// Сочетание уже у другого действия в том же контексте.
-    Collision(KeyAction),
+    /// Сочетание уже у других действий в тех же контекстах.
+    Collision(Vec<KeyAction>),
     /// Сочетание есть у действия в объемлющем или вложенном контексте; внутри - пояснение, где что
     /// работает.
     Overlap(String),
@@ -120,6 +120,15 @@ impl SearchInput for input_field::Field {
     fn input(&self) -> pepe_ui::draw::InputView<'_> {
         input_field::Field::input(self)
     }
+}
+
+/// Названия действий `actions` через запятую; кавычки вокруг всего списка ставит фраза.
+pub(super) fn names(actions: &[KeyAction]) -> String {
+    let names: Vec<String> = (actions.iter())
+        .map(|action| action.name().to_string())
+        .collect();
+
+    names.join("\", \"")
 }
 
 /// Состояние вкладки "Клавиши"; `F` - поле поиска.
@@ -459,14 +468,16 @@ impl<F: SearchInput> KeysPage<F> {
                 self.record_input(RecordedInput::Nothing);
                 return None;
             }
-            ShortcutCheck::Collision(other) => {
-                let remaining: Vec<Shortcut> = (keymap.shortcuts(other).into_iter())
-                    .filter(|&kept| kept != shortcut)
-                    .collect();
-                values.push(value(other, &remaining));
+            ShortcutCheck::Collision(rivals) => {
+                for &rival in &rivals {
+                    let remaining: Vec<Shortcut> = (keymap.shortcuts(rival).into_iter())
+                        .filter(|&kept| kept != shortcut)
+                        .collect();
+                    values.push(value(rival, &remaining));
+                }
                 let notice_text = Phrase::TakenFrom {
                     shortcut: &shortcut,
-                    act: &other.name(),
+                    act: &names(&rivals),
                 };
                 notice = Some(notice_text.to_string());
             }
@@ -620,7 +631,7 @@ mod tests {
         );
         assert_eq!(
             verdict(KeyAction::CodeSignature, ctrl(b'B')),
-            ShortcutCheck::Collision(KeyAction::CodeDefinition)
+            ShortcutCheck::Collision(vec![KeyAction::CodeDefinition])
         );
         assert_eq!(
             verdict(KeyAction::EditDuplicate, ctrl(b'W')),
@@ -663,6 +674,47 @@ mod tests {
             verdict(KeyAction::ViewZoomIn, ESC),
             ShortcutCheck::Forbidden("Esc в просмотре неизменяемо".into())
         );
+    }
+
+    /// Действие работает в двух контекстах, и в каждом сочетание занято своим соперником.
+    #[test]
+    fn replaced_shortcut_is_taken_from_every_rival() {
+        let taken = Shortcut::new(Mods::CTRL.with(Mods::ALT), Letter(b'K'));
+        let rivals = [KeyAction::EditDuplicate, KeyAction::FindCase];
+        let line = |(key, text): (String, Option<String>)| format!("{key} = {}\n", text.unwrap());
+        let text: String = rivals.map(|rival| line(value(rival, &[taken]))).concat();
+        let (settings, problems) = parse(&text);
+        assert_eq!(problems, Vec::<String>::new());
+        let mut page: KeysPage = KeysPage::default();
+        page.open(KeyAction::FindNext, None, None);
+        page.record_at(9);
+        page.record_input(RecordedInput::Shortcut(taken));
+        assert_eq!(
+            page.verdict(&settings.keymap),
+            Some(ShortcutCheck::Collision(rivals.into()))
+        );
+        let (values, notice) = page.confirm(&settings.keymap).unwrap();
+        assert_eq!(
+            notice.unwrap(),
+            "Ctrl+Alt+K снято с \"Дублировать строку\", \"Учитывать регистр\""
+        );
+        let replaced = values
+            .into_iter()
+            .fold(text, |text, (key, value)| match value {
+                Some(value) => crate::config::settings::set(&text, &key, &value),
+                None => crate::config::settings::unset(&text, &key),
+            });
+        let (settings, problems) = parse(&replaced);
+        assert_eq!(problems, Vec::<String>::new());
+        assert!(
+            settings
+                .keymap
+                .shortcuts(KeyAction::FindNext)
+                .contains(&taken)
+        );
+        for rival in rivals {
+            assert!(!settings.keymap.shortcuts(rival).contains(&taken));
+        }
     }
 
     #[test]

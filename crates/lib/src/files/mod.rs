@@ -37,3 +37,21 @@ impl Trash for SystemTrash {
         crate::platform::restore(id)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Корзина тестов, в которых в неё ничего не должно попасть.
+    pub struct NoTrash;
+
+    impl Trash for NoTrash {
+        fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+            panic!("в корзину: {}", path.display())
+        }
+
+        fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
+            panic!("из корзины: {}", id.display())
+        }
+    }
+}

@@ -535,6 +535,8 @@ impl WildcardFinder {
             }
             Expr::Paren(it) => self.shape(&it.expr),
             Expr::Reference(it) => self.shape(&it.expr),
+            Expr::Unary(it) if matches!(it.op, syn::UnOp::Deref(_)) => self.shape(&it.expr),
+            Expr::MethodCall(it) if it.method == "clone" => self.shape(&it.receiver),
             _ => MessageShape::Other,
         }
     }
@@ -548,16 +550,95 @@ impl WildcardFinder {
                     self.bind(pattern, shape);
                 }
             }
-            _ => {}
+            (pattern, _) => self.shadow(pattern),
         }
+    }
+
+    /// Имена образца `pattern` названы заново: прежних сообщений за ними нет.
+    fn shadow(&mut self, pattern: &Pat) {
+        let mut pattern_names = PatternNames::default();
+        pattern_names.visit_pat(pattern);
+        let shadowed = pattern_names.0.into_iter();
+        self.names
+            .extend(shadowed.map(|name| (name, MessageShape::Other)));
+    }
+
+    /// Разбирает `visit` и забывает имена, которые в нём появились.
+    fn scoped(&mut self, visit: impl FnOnce(&mut Self)) {
+        let names = self.names.clone();
+        visit(self);
+        self.names = names;
+    }
+}
+
+/// Имена, которые вводит образец.
+#[derive(Default)]
+struct PatternNames(Vec<String>);
+
+impl<'ast> Visit<'ast> for PatternNames {
+    fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
+        self.0.push(pattern.ident.to_string());
+        visit::visit_pat_ident(self, pattern);
     }
 }
 
 impl<'ast> Visit<'ast> for WildcardFinder {
     fn visit_block(&mut self, block: &'ast syn::Block) {
-        let names = self.names.clone();
-        visit::visit_block(self, block);
-        self.names = names;
+        self.scoped(|finder| visit::visit_block(finder, block));
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.scoped(|finder| {
+            finder.shadow(&arm.pat);
+            visit::visit_arm(finder, arm);
+        });
+    }
+
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        self.scoped(|finder| {
+            closure.inputs.iter().for_each(|input| finder.shadow(input));
+            visit::visit_expr_closure(finder, closure);
+        });
+    }
+
+    fn visit_expr_for_loop(&mut self, expression: &'ast syn::ExprForLoop) {
+        self.visit_expr(&expression.expr);
+        self.scoped(|finder| {
+            finder.shadow(&expression.pat);
+            finder.visit_block(&expression.body);
+        });
+    }
+
+    fn visit_expr_if(&mut self, expression: &'ast syn::ExprIf) {
+        self.scoped(|finder| {
+            finder.visit_expr(&expression.cond);
+            finder.visit_block(&expression.then_branch);
+        });
+        if let Some((_, otherwise)) = &expression.else_branch {
+            self.visit_expr(otherwise);
+        }
+    }
+
+    fn visit_expr_while(&mut self, expression: &'ast syn::ExprWhile) {
+        self.scoped(|finder| visit::visit_expr_while(finder, expression));
+    }
+
+    /// `matches!(msg, ..)` - тот же `if let`: остальных вариантов он не называет.
+    fn visit_macro(&mut self, call: &'ast syn::Macro) {
+        if !call.path.is_ident("matches") {
+            return;
+        }
+        let first_argument = |input: syn::parse::ParseStream| {
+            let expression = input.parse::<Expr>()?;
+            input.parse::<TokenStream>()?;
+
+            Ok(expression)
+        };
+        if let Ok(expression) = call.parse_body_with(first_argument)
+            && self.shape(&expression).has_message()
+        {
+            self.lines.push(call.path.span().start().line);
+        }
     }
 
     fn visit_expr_match(&mut self, expression: &'ast syn::ExprMatch) {
@@ -576,6 +657,7 @@ impl<'ast> Visit<'ast> for WildcardFinder {
             self.lines.push(expression.span().start().line);
         }
         visit::visit_expr_let(self, expression);
+        self.shadow(&expression.pat);
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
@@ -619,25 +701,87 @@ impl HandledActions {
     }
 }
 
-/// Действия области перечислены массивом `actions`.
-impl<'ast> Visit<'ast> for HandledActions {
-    fn visit_expr_array(&mut self, array: &'ast syn::ExprArray) {
-        for element in &array.elems {
-            if let Expr::Path(path) = element {
-                self.add(&path.path);
+/// Поля, в которых область называет свои действия: `actions` - действия клавиш, `menu_action` - меню
+/// места.
+const ACTION_FIELDS: [&str; 2] = ["actions", "menu_action"];
+
+/// Действия, которые берут области одного файла. Массив бывает и постоянной, на которую ссылается
+/// поле.
+#[derive(Default)]
+struct AreaActions {
+    /// Действия и имена постоянных в полях областей.
+    used: Vec<syn::Path>,
+    constants: BTreeMap<String, Vec<syn::Path>>,
+}
+
+impl AreaActions {
+    fn add_to(mut self, handled: &mut HandledActions) {
+        while let Some(path) = self.used.pop() {
+            let constant = (path.get_ident()).and_then(|it| self.constants.remove(&it.to_string()));
+            match constant {
+                Some(paths) => self.used.extend(paths),
+                None => handled.add(&path),
             }
         }
-        visit::visit_expr_array(self, array);
     }
 }
 
-/// Действия, названные образцами `match` в таблице обработчиков по умолчанию.
+impl<'ast> Visit<'ast> for AreaActions {
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        let is_actions = matches!(&field.member, syn::Member::Named(name)
+            if ACTION_FIELDS.iter().any(|field| name == field));
+        if is_actions {
+            self.used.extend(paths(&field.expr));
+        }
+        visit::visit_field_value(self, field);
+    }
+
+    fn visit_item_const(&mut self, constant: &'ast syn::ItemConst) {
+        (self.constants).insert(constant.ident.to_string(), paths(&constant.expr));
+        visit::visit_item_const(self, constant);
+    }
+}
+
+/// Все пути выражения `expression`.
+fn paths(expression: &Expr) -> Vec<syn::Path> {
+    struct Paths(Vec<syn::Path>);
+
+    impl<'ast> Visit<'ast> for Paths {
+        fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+            self.0.push(path.path.clone());
+        }
+    }
+
+    let mut paths = Paths(Vec::new());
+    paths.visit_expr(expression);
+
+    paths.0
+}
+
+/// Действия, названные образцами `match` в таблице обработчиков по умолчанию. Ветка, которая даёт
+/// `None`, - отказ, а не обработчик.
 struct DefaultHandlers<'a>(&'a mut HandledActions);
 
 impl<'ast> Visit<'ast> for DefaultHandlers<'_> {
     fn visit_arm(&mut self, arm: &'ast syn::Arm) {
-        self.0.pattern(&arm.pat);
+        if !is_none(&arm.body) {
+            self.0.pattern(&arm.pat);
+        }
         visit::visit_arm(self, arm);
+    }
+}
+
+/// `None`, `return None` или блок из одного такого выражения.
+fn is_none(expression: &Expr) -> bool {
+    match expression {
+        Expr::Path(it) => it.path.is_ident("None"),
+        Expr::Paren(it) => is_none(&it.expr),
+        Expr::Return(it) => it.expr.as_ref().is_some_and(|value| is_none(value)),
+        Expr::Block(it) => match it.block.stmts.as_slice() {
+            [Stmt::Expr(value, _)] => is_none(value),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -646,7 +790,9 @@ fn check_action_owners(sources: &[Source], components: &Components, errors: &mut
     let mut handled = HandledActions::default();
     for source in sources {
         if components.contains_key(source.directory()) {
-            handled.visit_file(&source.syntax);
+            let mut area_actions = AreaActions::default();
+            area_actions.visit_file(&source.syntax);
+            area_actions.add_to(&mut handled);
         }
         for item in &source.syntax.items {
             if let Item::Fn(function) = item
@@ -657,24 +803,31 @@ fn check_action_owners(sources: &[Source], components: &Components, errors: &mut
             }
         }
     }
+    let mut is_found = false;
     for source in sources.iter().filter(|source| source.directory() == "exec") {
         for item in &source.syntax.items {
             let Item::Enum(actions) = item else {
                 continue;
             };
+            if actions.ident != "Action" {
+                continue;
+            }
+            is_found = true;
             let is_unhandled =
                 |variant: &&syn::Variant| !handled.0.contains(&variant.ident.to_string());
             for variant in actions.variants.iter().filter(is_unhandled) {
-                if actions.ident == "Action" {
-                    let line = variant.ident.span().start().line;
-                    let text = format!(
-                        "у Action::{} нет ни области, ни обработчика по умолчанию",
-                        variant.ident
-                    );
-                    errors.push(source.finding("Н6", line, text));
-                }
+                let line = variant.ident.span().start().line;
+                let text = format!(
+                    "у Action::{} нет ни области, ни обработчика по умолчанию",
+                    variant.ident
+                );
+                errors.push(source.finding("Н6", line, text));
             }
         }
+    }
+    if !is_found {
+        let text = "перечисление Action не найдено: владельцев действий не проверить";
+        errors.push(Finding::new("Н6", &format!("{SRC}/exec"), 0, text));
     }
 }
 

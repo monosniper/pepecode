@@ -420,10 +420,22 @@ impl Editor {
     /// Меняет то, от чего зависят разрывы, и считает их заново; верх области просмотра остаётся на
     /// том же месте текста.
     fn relayout(&mut self, change: impl FnOnce(&mut Self)) {
+        self.keep_top(|editor| {
+            change(editor);
+            editor.rewrap_all();
+        });
+    }
+
+    /// Меняет разрывы строк и ставит верх области просмотра на прежнее место текста.
+    fn keep_top(&mut self, change: impl FnOnce(&mut Self)) {
         let (top_position, row_part) = self.top_position();
+        // Ряды высокой строки с местами текста не связаны: в ней верх остаётся в том же ряду.
+        let tall_row = match self.is_tall(top_position.line) {
+            true => self.top.floor() as usize - self.row_of(top_position.line),
+            false => 0,
+        };
         change(self);
-        self.rewrap_all();
-        let top = self.row_at(top_position) as f64 + row_part;
+        let top = (self.row_at(top_position) + tall_row) as f64 + row_part;
         self.top = top.min((self.rows() - 1) as f64);
     }
 
@@ -505,11 +517,14 @@ impl Editor {
         self.wraps.recount();
     }
 
-    /// Пересчитывает разрывы строк `lines`.
+    /// Пересчитывает разрывы строк `lines`; верх области просмотра остаётся на том же месте текста.
     pub(super) fn rewrap_lines(&mut self, lines: &[usize]) {
-        if self.wraps.width == 0 || lines.is_empty() {
-            return;
+        if self.wraps.width > 0 && !lines.is_empty() {
+            self.keep_top(|editor| editor.replace_breaks(lines));
         }
+    }
+
+    fn replace_breaks(&mut self, lines: &[usize]) {
         let (mut starts, row_cells) = (Vec::new(), self.row_cells());
         for &line in lines
             .iter()
@@ -541,6 +556,8 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::super::{Command, Motion};
     use super::*;
     use crate::{TAB_WIDTH, buffer::tests::buffer};
@@ -628,15 +645,18 @@ mod tests {
     fn plain_lines_break_as_any_other() {
         let words = ["a", "bb", "ccc", "dddddddd", " ", "  "];
         let mut random = 7usize;
+        let mut next_random = || {
+            random = random
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+
+            random >> 33
+        };
+        let mut texts = HashSet::new();
         for _ in 0..2000 {
-            let mut text = String::new();
-            for _ in 0..random % 30 {
-                random = random
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                text.push_str(words[(random >> 33) % 6]);
-            }
-            let width = 3 + (random >> 40) % 12;
+            let word_count = next_random() % 30;
+            let text: String = (0..word_count).map(|_| words[next_random() % 6]).collect();
+            let width = 3 + next_random() % 12;
             let row_width = (width, continuation_indent(text.chars(), (width, TAB_WIDTH)));
             let (mut quick_breaks, mut full_breaks) = (Vec::new(), Vec::new());
             plain_breaks(
@@ -652,7 +672,9 @@ mod tests {
                 &mut full_breaks,
             );
             assert_eq!(quick_breaks, full_breaks, "{text:?} {width}");
+            texts.insert(text);
         }
+        assert!(texts.len() > 1500, "разных строк: {}", texts.len());
     }
 
     #[test]
@@ -774,6 +796,32 @@ mod tests {
         assert!(editor.apply(Command::AddCaretLine(1)));
         let carets: Vec<_> = editor.carets().map(|caret| caret.position.column).collect();
         assert_eq!(carets, [1, 12]);
+    }
+
+    #[test]
+    fn view_keeps_its_place_when_inlays_above_add_rows() {
+        let mut editor = wrapped(&"aaaa bbbb\n".repeat(20), 10);
+        editor.apply(Command::Scroll(7.5));
+        let inlay = |line| Inlay {
+            at: TextPosition { line, column: 5 },
+            label: "x".into(),
+        };
+        editor.apply(Command::Inlays(vec![inlay(1), inlay(3), inlay(9)]));
+        assert_eq!(editor.top(), 9.5, "две строки выше заняли ещё по ряду");
+        assert_eq!(
+            editor.top_position(),
+            (TextPosition { line: 7, column: 0 }, 0.5)
+        );
+        editor.apply(Command::Inlays(Vec::new()));
+        assert_eq!(editor.top(), 7.5);
+        // Верх внутри высокой строки остаётся в её ряду.
+        editor.apply(Command::FoldTall {
+            head: 5,
+            last: 6,
+            rows: 6,
+        });
+        editor.apply(Command::Inlays(vec![inlay(1)]));
+        assert_eq!(editor.top(), 8.5);
     }
 
     #[test]

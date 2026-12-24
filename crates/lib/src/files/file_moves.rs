@@ -147,14 +147,41 @@ fn free_copy(destination: &Path, is_dir: bool) -> PathBuf {
         .expect("имена копий не кончаются")
 }
 
+/// Занято ли место `to` чем-то, кроме самого `from`: там, где регистр имён не различается, файл
+/// находится и под именем `to`, которое отличается только регистром.
+pub(crate) fn is_taken(from: &Path, to: &Path) -> bool {
+    is_taken_among(from, to, |directory| {
+        let entries = fs::read_dir(directory).into_iter().flatten().flatten();
+
+        entries.map(|entry| entry.file_name()).collect()
+    })
+}
+
+/// `is_taken`, которому имена каталога перечисляет `names_in`.
+fn is_taken_among(from: &Path, to: &Path, names_in: impl Fn(&Path) -> Vec<OsString>) -> bool {
+    let Ok(to_metadata) = to.symlink_metadata() else {
+        return false;
+    };
+    let is_itself = from.parent() == to.parent()
+        && (from.symlink_metadata())
+            .is_ok_and(|metadata| crate::platform::is_same_file(&metadata, &to_metadata));
+    // У жёсткой ссылки то же содержимое, но имя в каталоге своё.
+    let is_listed = || {
+        let name = to.file_name().unwrap_or_default();
+
+        (to.parent()).is_some_and(|directory| names_in(directory).iter().any(|it| it == name))
+    };
+
+    !is_itself || from == to || is_listed()
+}
+
 /// Проверяет места назначения на диске: о занятом нужно будет спросить. Место занимает и более
 /// ранний путь из `jobs`.
 pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
     let mut destinations = HashSet::new();
     for job in &mut jobs {
         let is_repeated = !destinations.insert(job.to.clone());
-        if job.policy == CollisionPolicy::Free && (is_repeated || job.to.symlink_metadata().is_ok())
-        {
+        if job.policy == CollisionPolicy::Free && (is_repeated || is_taken(&job.from, &job.to)) {
             job.policy = CollisionPolicy::Taken;
         }
     }
@@ -265,8 +292,16 @@ impl MoveError {
 }
 
 /// Переносит `from` в `to` переименованием, а между файловыми системами - копированием и удалением.
+/// Место, которое заняли после проверки, не затирается: ошибка - `AlreadyExists`.
 pub(crate) fn move_one(from: &Path, to: &Path) -> Result<(), MoveError> {
-    match fs::rename(from, to) {
+    let result = match crate::platform::rename_new(from, to) {
+        // Имя меняет только регистр: место занимает сам переносимый файл.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && !is_taken(from, to) => {
+            fs::rename(from, to)
+        }
+        result => result,
+    };
+    match result {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
             copy_and_remove(from, to, |from| match from.symlink_metadata()?.is_dir() {
                 true => fs::remove_dir_all(from),
@@ -284,6 +319,16 @@ fn copy_and_remove(
     remove: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), MoveError> {
     copy_all(from, to, true).map_err(MoveError::NotMoved)?;
+    // Источник удаляется, только когда копия на диске: иначе при сбое питания не осталось бы ни
+    // того, ни другого.
+    if let Err(error) = crate::platform::sync_volume(to.parent().unwrap_or(to)) {
+        let _ = match to.is_dir() {
+            true => fs::remove_dir_all(to),
+            false => fs::remove_file(to),
+        };
+
+        return Err(MoveError::NotMoved(error));
+    }
 
     remove(from).map_err(MoveError::SourceRemains)
 }
@@ -346,7 +391,7 @@ fn transfer_with(
         CollisionPolicy::Free => job.to.clone(),
     };
     // Место могли занять уже после проверки: затирать его нельзя.
-    if destination.symlink_metadata().is_ok() {
+    if is_taken(&job.from, &destination) {
         return Err(Phrase::Exists(&crate::infra::util::name(&destination)).to_string());
     }
     let result = place(&job.from, &destination);
@@ -370,9 +415,13 @@ fn transfer_with(
         }),
     }
 
-    result
-        .map(|()| Some(destination))
-        .map_err(|error| error.message(&job.from))
+    match result {
+        Ok(()) => Ok(Some(destination)),
+        Err(MoveError::NotMoved(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(Phrase::Exists(&crate::infra::util::name(&destination)).to_string())
+        }
+        Err(error) => Err(error.message(&job.from)),
+    }
 }
 
 /// Папка, в которую попадёт перетаскиваемое: папка строки `row` (для файла - его папка), а над
@@ -404,7 +453,7 @@ pub fn can_drop(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        files::{RestoreError, SystemTrash},
+        files::{RestoreError, tests::NoTrash},
         infra::util::TempDir,
     };
 
@@ -449,7 +498,7 @@ mod tests {
         let source = dir.join(crate::platform::os_str(b"a\xff.rs"));
         fs::write(&source, "a").unwrap();
         let jobs = check(plan(&[source], &dir, true).unwrap());
-        let copy = transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash).unwrap();
+        let copy = transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash).unwrap();
         let name = [b"a\xff", " копия".as_bytes(), b".rs"].concat();
         assert_eq!(copy, Some(dir.join(crate::platform::os_str(&name))));
         assert_eq!(fs::read_dir(&*dir).unwrap().count(), 2);
@@ -665,13 +714,13 @@ mod tests {
         crate::platform::symlink(source.join("inner"), &link).unwrap();
         for copy in [true, false] {
             let jobs = check(plan(std::slice::from_ref(&source), &link, copy).unwrap());
-            let result = transfer_one(&jobs[0], copy, &mut Vec::new(), &SystemTrash);
+            let result = transfer_one(&jobs[0], copy, &mut Vec::new(), &NoTrash);
             assert_eq!(result, Err(into_itself(copy).to_owned()));
             assert_eq!(fs::read_dir(source.join("inner")).unwrap().count(), 0);
         }
         // Ссылку на папку можно положить в саму папку: копируется ссылка, а не содержимое.
         let jobs = check(plan(std::slice::from_ref(&link), &source, true).unwrap());
-        assert!(transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash).is_ok());
+        assert!(transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash).is_ok());
         // Файл, который занимает своё же место под другим именем, в корзину не уходит.
         crate::platform::symlink(&source, dir.join("alias")).unwrap();
         let itself = TransferItem {
@@ -679,7 +728,7 @@ mod tests {
             to: dir.join("alias/a.rs"),
             policy: CollisionPolicy::Replace,
         };
-        assert!(transfer_one(&itself, true, &mut Vec::new(), &SystemTrash).is_err());
+        assert!(transfer_one(&itself, true, &mut Vec::new(), &NoTrash).is_err());
         assert_eq!(fs::read_to_string(source.join("a.rs")).unwrap(), "a");
     }
 
@@ -695,7 +744,7 @@ mod tests {
         let jobs = check(plan(std::slice::from_ref(&source), &destination, true).unwrap());
         assert_eq!(jobs[0].policy, CollisionPolicy::Free);
         assert_eq!(
-            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash),
+            transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash),
             Ok(Some(destination.join("src")))
         );
         assert_eq!(
@@ -708,7 +757,7 @@ mod tests {
         assert_eq!(jobs[0].policy, CollisionPolicy::Taken);
         jobs[0].policy = CollisionPolicy::Copy;
         assert_eq!(
-            transfer_one(&jobs[0], false, &mut Vec::new(), &SystemTrash),
+            transfer_one(&jobs[0], false, &mut Vec::new(), &NoTrash),
             Ok(Some(destination.join("a копия.rs")))
         );
         assert!(!moved_file.exists());
@@ -716,7 +765,7 @@ mod tests {
         // Следующая копия в ту же папку получает следующее свободное имя.
         let jobs = check(plan(&[destination.join("a.rs")], &destination, true).unwrap());
         assert_eq!(
-            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash),
+            transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash),
             Ok(Some(destination.join("a копия 2.rs")))
         );
         // Пропущенный путь не трогается.
@@ -727,8 +776,51 @@ mod tests {
             ..jobs[0].clone()
         };
         assert_eq!(
-            transfer_one(&skipped, true, &mut Vec::new(), &SystemTrash),
+            transfer_one(&skipped, true, &mut Vec::new(), &NoTrash),
             Ok(None)
+        );
+    }
+
+    /// Место заняли после проверки: чужой файл остаётся.
+    #[test]
+    fn place_taken_after_the_check_is_not_overwritten() {
+        let dir = TempDir::new("moves-raced");
+        let (from, to) = (dir.join("a"), dir.join("b"));
+        fs::write(&from, "свой").unwrap();
+        let job = TransferItem {
+            from: from.clone(),
+            to: to.clone(),
+            policy: CollisionPolicy::Free,
+        };
+        let mut undo = Vec::new();
+        let result = transfer_with(&job, false, (&mut undo, &NoTrash), |from, to| {
+            fs::write(to, "чужой").unwrap();
+
+            move_one(from, to)
+        });
+        assert_eq!(result, Err(Phrase::Exists(&"b").to_string()));
+        assert_eq!(undo, []);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "чужой");
+        assert_eq!(fs::read_to_string(&from).unwrap(), "свой");
+    }
+
+    #[test]
+    fn name_that_differs_only_by_case_is_free_when_it_is_the_file_itself() {
+        let dir = TempDir::new("moves-case");
+        let (from, to) = (dir.join("a.rs"), dir.join("A.rs"));
+        fs::write(&from, "").unwrap();
+        // Жёсткая ссылка - тот же файл под двумя именами, как там, где регистр не различается; не
+        // хватает только второго имени в списке каталога.
+        fs::hard_link(&from, &to).unwrap();
+        assert!(!is_taken_among(&from, &to, |_| vec!["a.rs".into()]));
+        assert!(is_taken(&from, &to), "отдельная жёсткая ссылка");
+        assert!(is_taken(&from, &from));
+        assert!(!is_taken(&from, &dir.join("b.rs")));
+        fs::remove_file(&to).unwrap();
+        fs::write(&to, "").unwrap();
+        assert!(
+            is_taken_among(&from, &to, |_| vec!["a.rs".into()]),
+            "другой файл"
         );
     }
 }

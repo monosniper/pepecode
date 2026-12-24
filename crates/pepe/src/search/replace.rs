@@ -28,17 +28,20 @@ use crate::{
 const REPLACE_PROJECT: RequestSlot = RequestSlot::new("swap");
 
 /// Составляет план замены: правки открытых текстов `open_texts` и список файлов на диске, в которых
-/// есть что менять.
+/// есть что менять. Ошибка - файлы проекта не перечислены.
 fn plan(
     system: &dyn System,
     replacement: Arc<Replacement>,
     open_texts: &HashMap<PathBuf, Snapshot>,
     is_excluded: &dyn Fn(&PathBuf) -> bool,
     token: &CancelToken,
-) -> ReplacePlan {
+) -> Result<ReplacePlan, String> {
     let (mut changed_files, mut text_replacements) = (Vec::new(), Vec::new());
-    let (files, _) = system.list_project_files(&replacement.root, &|| token.is_needed());
-    let files = files.into_iter().map(|file| replacement.root.join(file));
+    let files = system.list_project_files(&replacement.root, &|| token.is_needed())?;
+    let files = files
+        .paths
+        .into_iter()
+        .map(|file| replacement.root.join(file));
     let (query, new_text) = replacement.query_and_replacement();
     for path in files.filter(|path| !is_excluded(path)) {
         if !token.is_needed() {
@@ -61,11 +64,11 @@ fn plan(
         }
     }
 
-    ReplacePlan {
+    Ok(ReplacePlan {
         files: changed_files,
         texts: text_replacements,
         swap: replacement,
-    }
+    })
 }
 
 impl Search {
@@ -117,16 +120,26 @@ impl Search {
 
     /// План готов. Тексты правятся, если не сменились с тех пор, файлы пишет `Disk`: он же сообщит
     /// общий итог.
-    pub(super) fn plan_received(&mut self, answer: Answer<ReplacePlan>, cx: &mut Cx<Self>) {
-        let (Answer::Fresh(plan) | Answer::Cached(plan)) = answer else {
-            let failures = vec![internal_error().into()];
-            let summary = ReplaceSummary {
-                failed: failures,
-                ..ReplaceSummary::default()
-            };
-            cx.send(summary.status_message());
+    pub(super) fn plan_received(
+        &mut self,
+        answer: Answer<Result<ReplacePlan, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let plan = match answer {
+            Answer::Fresh(plan) | Answer::Cached(plan) => plan,
+            Answer::Failed => Err(internal_error().into()),
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(error) => {
+                let summary = ReplaceSummary {
+                    failed: vec![error],
+                    ..ReplaceSummary::default()
+                };
+                cx.send(summary.status_message());
 
-            return self.replace_finished(cx);
+                return self.replace_finished(cx);
+            }
         };
         let ReplacePlan { files, texts, swap } = plan;
         let mut summary = ReplaceSummary::default();

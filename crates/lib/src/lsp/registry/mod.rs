@@ -258,7 +258,7 @@ impl Install {
     /// Программы, без которых установка не пройдёт.
     pub fn tools(&self) -> &'static [&'static str] {
         match self {
-            Self::Download { .. } => &["curl"],
+            Self::Download { .. } => &["curl", "tar"],
             Self::Npm(_) => &["node", "npm"],
             Self::Cargo(_) => &["cargo"],
             Self::Rustup(_) => &["rustup"],
@@ -268,20 +268,38 @@ impl Install {
 }
 
 impl ServerEntry {
-    /// Каталог сервера внутри каталога серверов `servers`. У каждой версии он свой.
+    /// Каталог сервера внутри каталога серверов `servers`. У каждой версии он свой, а у установки
+    /// из настроек - ещё и у каждого источника: версии разных пакетов совпадают.
     pub fn dir(&self, servers: &Path) -> PathBuf {
         let dir = servers.join(&self.name);
-
-        match &self.install {
-            Install::Download { version, .. } => dir.join(version),
+        let version = match &self.install {
+            Install::Download { version, .. } => version.clone(),
             Install::Npm(packages) => {
                 let versions: Vec<&str> = packages.iter().map(|it| it.version.as_str()).collect();
 
-                dir.join(versions.join("_"))
+                versions.join("_")
             }
-            Install::Cargo(package) => dir.join(&package.version),
-            Install::Nothing | Install::Rustup(_) | Install::Package(_) => dir,
+            Install::Cargo(package) => package.version.clone(),
+            Install::Nothing | Install::Rustup(_) | Install::Package(_) => return dir,
+        };
+        let is_builtin =
+            (builtin().iter()).any(|it| it.name == self.name && it.install == self.install);
+        if is_builtin {
+            return dir.join(version);
         }
+        let source = match &self.install {
+            Install::Download { builds, .. } => builds.iter().fold(String::new(), |text, build| {
+                format!("{text} {} {}", build.url, build.sha256)
+            }),
+            Install::Npm(packages) => (packages.iter()).fold("npm".to_owned(), |text, package| {
+                format!("{text} {package}")
+            }),
+            Install::Cargo(package) => format!("cargo {package}"),
+            Install::Nothing | Install::Rustup(_) | Install::Package(_) => String::new(),
+        };
+        let hash = crate::infra::dirs::stable_hash(source.as_bytes()) as u32;
+
+        dir.join(format!("{version}-{hash:08x}"))
     }
 
     /// Названия языков записи через запятую.
@@ -502,11 +520,20 @@ mod tests {
 
             entry.dir(Path::new("/s"))
         };
-        assert_eq!(folder("cargo a@1.0.0"), Path::new("/s/own/1.0.0"));
-        assert_eq!(
-            folder("npm a@1.0.0 b@2.0.0"),
-            Path::new("/s/own/1.0.0_2.0.0")
-        );
+        let start = |folder: PathBuf| {
+            folder
+                .to_str()
+                .unwrap()
+                .rsplit_once('-')
+                .unwrap()
+                .0
+                .to_owned()
+        };
+        assert_eq!(start(folder("cargo a@1.0.0")), "/s/own/1.0.0");
+        // Версии разных пакетов совпадают, а программы в них разные.
+        assert_ne!(folder("cargo a@1.0.0"), folder("cargo b@1.0.0"));
+        assert_ne!(folder("cargo a@1.0.0"), folder("npm a@1.0.0"));
+        assert_eq!(start(folder("npm a@1.0.0 b@2.0.0")), "/s/own/1.0.0_2.0.0");
         assert_ne!(folder("npm a@1.0.0 b@2.0.1"), folder("npm a@1.0.0 b@2.0.0"));
         assert_eq!(folder("rustup a"), Path::new("/s/own"));
     }

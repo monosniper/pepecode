@@ -1,7 +1,7 @@
 //! Поиск файла по имени: читает список файлов проекта, отбирает подходящие под набранное и
 //! показывает лучшие.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
 use pepe_lib::search::{
@@ -143,13 +143,10 @@ impl Search {
         };
         let project_root = root.clone();
         let query = Query::cancellable(WorkQueue::Search, move |system, token| {
-            let (files, is_truncated) = system.list_project_files(&root, &|| token.is_needed());
-            let files = files.into_iter();
+            let files = system.list_project_files(&root, &|| token.is_needed())?;
+            let names = files.paths.iter().map(|it| it.to_string_lossy());
 
-            (
-                files.map(|it| it.to_string_lossy().into_owned()).collect(),
-                is_truncated,
-            )
+            Ok((names.map(Cow::into_owned).collect(), files.is_truncated))
         });
         cx.query(
             query
@@ -173,14 +170,18 @@ impl Search {
     pub(super) fn scan_finished(
         &mut self,
         root: PathBuf,
-        answer: Answer<(Vec<String>, bool)>,
+        answer: Answer<Result<(Vec<String>, bool), String>>,
         cx: &mut Cx<Self>,
     ) {
         if cx.read::<Project>(&()) != Some(&root) {
             return;
         }
         let (names, is_truncated) = match answer {
-            Answer::Fresh(listed) | Answer::Cached(listed) => listed,
+            Answer::Fresh(Ok(listed)) | Answer::Cached(Ok(listed)) => listed,
+            // Прежний список полезнее пустого.
+            Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
             Answer::Failed => Default::default(),
         };
         if is_truncated {
@@ -215,7 +216,8 @@ impl Search {
                 true => by_path_suffix(&names, &typed),
                 false => Vec::new(),
             };
-            for file in fuzzy::rank(&names, &typed, true, MAX_RESULTS) {
+            let is_stale = || !token.is_needed();
+            for file in fuzzy::rank(&names, &typed, true, MAX_RESULTS, &is_stale) {
                 if matches.len() < MAX_RESULTS && !matches.contains(&file) {
                     matches.push(file);
                 }

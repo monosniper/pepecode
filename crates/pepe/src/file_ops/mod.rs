@@ -452,8 +452,11 @@ impl FileOps {
                     false => self.show_refusal(name, failed.join("; "), cx),
                 }
             }
-            FileOpResult::Trashed(path, undo) => {
+            FileOpResult::Trashed { path, undo, notice } => {
                 log!("убран в корзину {}", path.display());
+                if let Some(notice) = notice {
+                    cx.send(StatusMsg::Show(notice));
+                }
                 self.history.record(act(UiText::ActDeleting, &path), undo);
                 // Текст, в котором тем временем появились правки, не закрывается: больше их нигде
                 // нет.

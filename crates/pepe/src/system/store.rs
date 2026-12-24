@@ -18,22 +18,9 @@ use pepe_lib::{
 };
 use pepe_ui::text::{UiText, t};
 
+pub(crate) use pepe_lib::files::disk::save::stamp;
+
 use super::FileStamp;
-
-/// Значит ли ошибка, что файла нет: нет его самого или каталога на пути к нему.
-fn is_not_found(error: &io::Error) -> bool {
-    use io::ErrorKind::{NotADirectory, NotFound};
-
-    matches!(error.kind(), NotFound | NotADirectory)
-}
-
-pub(crate) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
-    match fs::metadata(path) {
-        Ok(file) => Ok(Some((file.modified().ok(), file.len()))),
-        Err(error) if is_not_found(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
 
 pub(crate) fn read(path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
     let stamp = stamp(path)?.ok_or(io::ErrorKind::NotFound)?;
@@ -180,7 +167,7 @@ mod tests {
         }
         let dir = TempDir::new("stamps");
         fs::write(dir.join("a"), "текст").unwrap();
-        assert_eq!(stamp(&dir.join("a")).unwrap().unwrap().1, 10);
+        assert_eq!(stamp(&dir.join("a")).unwrap().unwrap().len, 10);
         assert_eq!(stamp(&dir.join("b")).unwrap(), None);
         assert_eq!(stamp(&dir.join("a/b")).unwrap(), None, "на пути файл");
         let closed = dir.join("closed");

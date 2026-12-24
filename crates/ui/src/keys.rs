@@ -154,9 +154,11 @@ impl KeyName {
         }
     }
 
-    /// Клавиша по её имени в файле настроек; регистр не важен.
+    /// Клавиша по её имени в файле настроек или подписи в интерфейсе; регистр не важен.
     pub fn from_file_name(name: &str) -> Option<KeyName> {
-        KeyName::all().find(|key| key.file_name().eq_ignore_ascii_case(name))
+        let is_named = |text: String| text.eq_ignore_ascii_case(name);
+
+        KeyName::all().find(|key| is_named(key.file_name()) || is_named(key.to_string()))
     }
 
     /// Набирает ли клавиша текст, если не нажаты Ctrl, Alt и Super. Так делают буквы, цифры, прочие

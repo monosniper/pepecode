@@ -118,8 +118,12 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
     let mut is_message_open = false;
     for (line, is_truncated) in util::lines(BufReader::new(output), MAX_OUTPUT_LINE) {
         if is_truncated {
-            let notice = Phrase::LineSkipped(MAX_OUTPUT_LINE >> 20);
+            let notice = Phrase::LineSkipped(MAX_OUTPUT_LINE >> 20).to_string();
             send_update(ChatUpdate::Appended(format!("[pepe] {notice}\n")));
+            let (update, reply) = chat::skipped_event(&line, &notice);
+            update.into_iter().for_each(&mut send_update);
+            // Ошибка означает, что процесс завершился.
+            let _ = reply.map(|reply| pipes.replies.send(reply));
             continue;
         }
         let Ok(event) = serde_json::from_slice::<Value>(&line) else {
@@ -170,7 +174,11 @@ pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, Str
 pub(crate) fn saved_chats(home: &Path) -> Vec<(PathBuf, String)> {
     let files = fs::read_dir(home).into_iter().flatten().flatten();
     let mut chats: Vec<_> = files
-        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .filter_map(|file| {
+            let metadata = file.metadata().ok().filter(fs::Metadata::is_file)?;
+
+            Some((metadata.modified().ok()?, file.path()))
+        })
         .collect();
     chats.sort_by(|one, other| other.cmp(one));
 

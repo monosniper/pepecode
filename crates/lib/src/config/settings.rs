@@ -469,8 +469,9 @@ fn switch(subject: &str, value: &str) -> Result<bool, String> {
 }
 
 /// Возвращает текст файла настроек, в котором ключу `key` задано значение `value`. Меняется первая
-/// строка с этим ключом, а если её нет, строка дописывается в конец. Остальные строки, комментарии,
-/// BOM и переводы строк сохраняются.
+/// строка с этим ключом, а если её нет, строка дописывается в конец. Повторные строки ключа
+/// убираются: при чтении победила бы последняя. Остальные строки, комментарии, в том числе в самой
+/// строке ключа, BOM и переводы строк сохраняются.
 pub fn set(text: &str, key: &str, value: &str) -> String {
     let is_key_line = |line: &str| {
         line.split_once('=')
@@ -485,12 +486,15 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
     let mut is_replaced = false;
     for piece in body.split_inclusive('\n') {
         let content = piece.trim_end_matches(['\n', '\r']);
-        if !is_replaced && is_key_line(content) {
-            is_replaced = true;
-            out += &line;
-            out += &piece[content.len()..];
-        } else {
-            out += piece;
+        match (is_key_line(content), is_replaced) {
+            (true, false) => {
+                is_replaced = true;
+                out += &line;
+                out += comment_tail(content);
+                out += &piece[content.len()..];
+            }
+            (true, true) => {}
+            (false, _) => out += piece,
         }
     }
     if !is_replaced {
@@ -522,13 +526,44 @@ pub fn unset(text: &str, key: &str) -> String {
 }
 
 /// Отрезает от значения комментарий. Он начинается с решётки после пробела или таба, а решётка в
-/// начале значения - это запись цвета.
+/// начале значения - это запись цвета. В кавычках, которые закрыты, решётка - часть значения.
 fn strip_comment(value: &str) -> &str {
-    let comment = value
-        .match_indices('#')
-        .find(|&(index, _)| value[..index].ends_with([' ', '\t']));
+    let mut index = 0;
+    while let Some(offset) = value[index..].find(['#', '"', '\'']) {
+        index += offset;
+        match value.as_bytes()[index] {
+            b'#' if value[..index].ends_with([' ', '\t']) => return value[..index].trim_end(),
+            b'#' => {}
+            quote => index += quoted_len(&value[index + 1..], quote as char).unwrap_or(0),
+        }
+        index += 1;
+    }
 
-    comment.map_or(value, |(index, _)| value[..index].trim_end())
+    value
+}
+
+/// Длина текста в кавычках вместе с закрывающей; `text` начинается за открывающей. `None` - кавычка
+/// не закрыта. В двойных кавычках `\` убирает смысл следующего знака, как в оболочке.
+fn quoted_len(text: &str, quote: char) -> Option<usize> {
+    let mut is_escaped = false;
+    let end = text.char_indices().find(|&(_, char)| {
+        let is_end = char == quote && !is_escaped;
+        is_escaped = char == '\\' && quote == '"' && !is_escaped;
+
+        is_end
+    });
+
+    end.map(|(index, _)| index + 1)
+}
+
+/// Комментарий строки `line` вида `ключ = значение` вместе с пробелами перед ним.
+fn comment_tail(line: &str) -> &str {
+    let value = line
+        .split_once('=')
+        .map_or("", |(_, value)| value)
+        .trim_start();
+
+    &value[strip_comment(value).len()..]
 }
 
 #[cfg(test)]
@@ -567,6 +602,32 @@ mod tests {
         assert_eq!(strip_comment("grep -c '#x' # счёт"), "grep -c '#x'");
         assert_eq!(strip_comment("a#b"), "a#b");
         assert_eq!(strip_comment("value\t# заметка"), "value");
+    }
+
+    #[test]
+    fn hash_in_quotes_is_not_a_comment() {
+        let command = r#"claude --append-system-prompt "a #b" 'c # d'"#;
+        assert_eq!(strip_comment(&format!("{command} # \"e")), command);
+        assert_eq!(parse(&format!("claude = {command}\n")).0.claude, command);
+        assert_eq!(strip_comment(r#"echo "a\" # b" # c"#), r#"echo "a\" # b""#);
+        // Незакрытая кавычка комментарий не прячет.
+        assert_eq!(strip_comment("echo don't # c"), "echo don't");
+    }
+
+    #[test]
+    fn new_value_wins_over_repeated_lines_and_keeps_the_comment() {
+        let text = "theme = dark  # вечером\nblame = on\n theme=light\ntheme = x";
+        let changed = set(text, "theme", "forest");
+        assert_eq!(changed, "theme = forest  # вечером\nblame = on\n");
+        assert_eq!(parse(&changed).0.theme_name, "forest");
+        assert_eq!(
+            set(
+                "color.cursor = #ff0000 # красный\r\n",
+                "color.cursor",
+                "#00ff00"
+            ),
+            "color.cursor = #00ff00 # красный\r\n"
+        );
     }
 
     #[test]
@@ -708,7 +769,7 @@ mod tests {
 
         assert_eq!(
             set(text, "theme", "sand"),
-            "# тема\ntheme = sand\n# font_size = 9\n"
+            "# тема\ntheme = sand # так\n# font_size = 9\n"
         );
         assert_eq!(
             set(text, "font_size", "16"),
@@ -736,7 +797,7 @@ mod tests {
 
         let (settings, problems) = parse(
             "key.edit.duplicate = alt+d, Ctrl+Shift+D # своё\nkey.code.signature = none\n\
-             key.edit.nope = Ctrl+Q\nkey.find.file = Ctrl+Д\nkey.settings.open = Ctrl+,\n\
+             key.edit.nope = Ctrl+Q\nkey.find.file = Ctrl+Д\nkey.settings.open = Ctrl+\n\
              key.list.up = Alt+K\nkey.find.file = Q\nkey.view.wrap = Alt+D\n\
              key.tree.new_file = Left\n",
         );

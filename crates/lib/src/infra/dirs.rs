@@ -19,9 +19,10 @@ pub fn expand_home(word: &str, home: &Path) -> OsString {
 }
 
 /// Заменяет `~/` в начале слов команды оболочки `command` на домашний каталог `home`, взятый в
-/// кавычки, если они ему нужны.
+/// кавычки, если они ему нужны. Путь не в UTF-8 в текст команды не ложится: его подставляет сама
+/// оболочка.
 pub fn expand_home_in_shell(command: &str, home: &Path) -> String {
-    let home = crate::infra::process::quoted(&home.to_string_lossy());
+    let home = (home.to_str()).map_or("\"$HOME\"".into(), crate::infra::process::quoted);
     let mut expanded = String::with_capacity(command.len());
     let mut is_word_start = true;
     let mut rest = command;
@@ -50,6 +51,8 @@ pub fn shorten_home(path: &Path, home: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
     use super::*;
 
     #[test]
@@ -58,6 +61,10 @@ mod tests {
         assert_eq!(
             expand_home_in_shell(command, Path::new("/h")),
             "sh /h/a/x~/b.sh '~/c' /h/d"
+        );
+        assert_eq!(
+            expand_home_in_shell("~/a", Path::new(OsStr::from_bytes(b"/\xff"))),
+            "\"$HOME\"/a"
         );
         assert_eq!(
             expand_home_in_shell("~/a", Path::new("/дом с пробелом")),

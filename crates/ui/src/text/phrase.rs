@@ -349,7 +349,13 @@ pub enum Phrase<'a> {
         code: i64,
         said: &'a dyn Display,
     },
+    NoTrashUndo(&'a dyn Display),
+    InstallMayGoOn(&'a dyn Display),
     ChatPermission(&'a dyn Display),
+    HiddenLines {
+        text: &'a dyn Display,
+        lines: usize,
+    },
     ChatError(&'a dyn Display),
     ServerNotAsked(&'a dyn Display),
     NoServerFor(&'a dyn Display),

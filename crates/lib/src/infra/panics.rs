@@ -4,11 +4,9 @@
 use std::{
     backtrace::Backtrace,
     panic::{self, AssertUnwindSafe},
-    sync::OnceLock,
     thread::{self, JoinHandle},
 };
 
-use crate::infra::proxy::Proxy;
 use crate::text::{UiText, t};
 use crate::updates::app_version::AppVersion;
 
@@ -19,8 +17,6 @@ pub fn internal_error() -> &'static str {
 
 /// Имя потока журнала. При панике в нём самом нельзя ждать записи журнала.
 pub const LOG_THREAD: &str = "журнал";
-/// Куда фоновый поток отправляет своё имя, если запаниковал.
-static REPORT: OnceLock<Proxy<String>> = OnceLock::new();
 
 /// Ставит обработчик паники, который пишет в журнал сообщение, место, стек, версию и поток.
 pub fn install() {
@@ -51,8 +47,8 @@ pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Re
     catch(work).unwrap_or_else(|| Err(failure.to_owned()))
 }
 
-/// Запускает поток приложения `name`. О панике в нём узнают журнал и интерфейс, после чего поток
-/// завершается с ней же: `join` возвращает `Err`, как у обычного потока.
+/// Запускает поток приложения `name`. О панике в нём узнаёт журнал (`install`), а `join` возвращает
+/// `Err`. Поток, о панике которого должен узнать интерфейс, перехватывает её сам (`catch`).
 pub fn spawn<T: Send + 'static>(
     name: &str,
     work: impl FnOnce() -> T + Send + 'static,
@@ -64,16 +60,8 @@ pub fn spawn<T: Send + 'static>(
         let skipped = builder.spawn(|| panic::resume_unwind(Box::new(())));
         return skipped.expect("поток не запущен");
     }
-    let name = name.to_owned();
-    let thread = builder.spawn(move || match panic::catch_unwind(AssertUnwindSafe(work)) {
-        Ok(result) => result,
-        Err(panic) => {
-            report_thread_panic(&name);
-            panic::resume_unwind(panic)
-        }
-    });
 
-    thread.expect("поток не запущен")
+    builder.spawn(work).expect("поток не запущен")
 }
 
 /// Режим тестов без фоновой работы: потоки, запущенные из этого потока теста, ничего не делают, а
@@ -90,13 +78,6 @@ pub mod dry {
         NAMES
             .with_borrow_mut(|names| names.as_mut().map(|names| names.push(name.to_owned())))
             .is_some()
-    }
-}
-
-fn report_thread_panic(name: &str) {
-    if let Some(report) = REPORT.get() {
-        // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = report.send_event(name.to_owned());
     }
 }
 

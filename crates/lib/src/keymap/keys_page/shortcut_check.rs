@@ -49,18 +49,24 @@ pub fn verdict(
         Err(BindError::TypesText(..)) => {
             return ShortcutCheck::Forbidden(t(UiText::TypesText).into());
         }
-        Err(BindError::Collision { first, .. }) => return ShortcutCheck::Collision(first),
         Err(BindError::NotChangeable(action)) => {
             return ShortcutCheck::Forbidden(Phrase::FixedAct(&action.name()).to_string());
         }
-        Ok(()) => {}
+        // Соперников бывает несколько, по одному в каждом контексте действия: они собраны ниже.
+        Err(BindError::Collision { .. }) | Ok(()) => {}
     }
     let table = keymap.table();
     let others: Vec<_> = (table.iter())
         .filter(|binding| binding.shortcut == shortcut && binding.act != action)
         .collect();
-    if let Some(binding) = (others.iter()).find(|binding| row.contexts.contains(&binding.context)) {
-        return ShortcutCheck::Collision(binding.act);
+    let mut rivals: Vec<KeyAction> = Vec::new();
+    for binding in (others.iter()).filter(|binding| row.contexts.contains(&binding.context)) {
+        if !rivals.contains(&binding.act) {
+            rivals.push(binding.act);
+        }
+    }
+    if !rivals.is_empty() {
+        return ShortcutCheck::Collision(rivals);
     }
     for binding in &others {
         for &context in row.contexts {

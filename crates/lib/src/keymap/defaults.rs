@@ -582,34 +582,66 @@ pub fn write(shortcuts: &[Shortcut]) -> String {
     names.join(", ")
 }
 
-/// Разбирает значение `key.*`. Регистр и порядок модификаторов не важны. Ошибка - часть, которую не
-/// удалось понять.
+/// Разбирает значение `key.*`. Регистр и порядок модификаторов не важны, клавиша названа именем или
+/// подписью из интерфейса (`Comma` или `,`). Лишние запятые пропускаются. Ошибка - часть, которую
+/// не удалось понять.
 pub fn parse(value: &str) -> Result<Vec<Shortcut>, String> {
     if value.trim().eq_ignore_ascii_case(NONE) {
         return Ok(Vec::new());
     }
     let mut shortcuts = Vec::new();
-    for piece in value.split(',').map(str::trim) {
+    for piece in pieces(value) {
         let shortcut = parse_shortcut(piece).ok_or_else(|| piece.to_owned())?;
         if !shortcuts.contains(&shortcut) {
             shortcuts.push(shortcut);
         }
     }
+    if shortcuts.is_empty() {
+        return Err(value.trim().to_owned());
+    }
 
     Ok(shortcuts)
 }
 
-/// Одно сочетание вида `Ctrl+Shift+D`.
-fn parse_shortcut(piece: &str) -> Option<Shortcut> {
-    let mut parts: Vec<&str> = piece.split('+').map(str::trim).collect();
-    let key = KeyName::from_file_name(parts.pop()?)?;
-    let mut mods = Mods::NONE;
-    for part in parts {
-        let (modifier, _) = Mods::NAMES
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(part))?;
-        mods = mods.with(*modifier);
+/// Непустые части значения `key.*` между запятыми. Запятая сразу после модификаторов (`Ctrl+,`) -
+/// сама клавиша.
+fn pieces(value: &str) -> Vec<&str> {
+    let (mut pieces, mut start) = (Vec::new(), 0);
+    for (index, _) in value.match_indices(',') {
+        // Запятая внутри уже принятой части.
+        if index < start {
+            continue;
+        }
+        let head = value[start..index].trim();
+        let is_key = head.ends_with('+') && split_mods(head).1.is_empty();
+        let end = index + usize::from(is_key);
+        pieces.push(value[start..end].trim());
+        start = index + 1;
+    }
+    pieces.push(value[start..].trim());
+    pieces.retain(|piece| !piece.is_empty());
+
+    pieces
+}
+
+/// Модификаторы в начале сочетания `piece` и остаток за ними - имя клавиши.
+fn split_mods(piece: &str) -> (Mods, &str) {
+    let (mut mods, mut rest) = (Mods::NONE, piece.trim());
+    while let Some((name, tail)) = rest.split_once('+') {
+        let name = name.trim();
+        let modifier = (Mods::NAMES.iter()).find(|(_, known)| known.eq_ignore_ascii_case(name));
+        let Some((modifier, _)) = modifier else {
+            break;
+        };
+        (mods, rest) = (mods.with(*modifier), tail.trim_start());
     }
 
-    Some(Shortcut::new(mods, key))
+    (mods, rest)
+}
+
+/// Одно сочетание вида `Ctrl+Shift+D`.
+fn parse_shortcut(piece: &str) -> Option<Shortcut> {
+    let (mods, key) = split_mods(piece);
+
+    Some(Shortcut::new(mods, KeyName::from_file_name(key)?))
 }

@@ -1,5 +1,7 @@
 //! Варианты языкового сервера: разбор ответа, вставляемый текст и место курсора в шаблоне.
 
+use std::{iter::Peekable, str::Chars};
+
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, InsertTextFormat,
 };
@@ -81,49 +83,119 @@ fn item(item: CompletionItem) -> Candidate {
 }
 
 /// Текст шаблона вставки (`name($1)$0`, `${1:value}`) без меток и место курсора: первая
-/// метка по порядку в тексте, с текстом-заполнителем - выделенным.
+/// метка по порядку в тексте, с текстом-заполнителем - выделенным. Из выбора `${1|a,b|}` берётся
+/// первый вариант, а вместо переменной (`$TM_FILENAME`, `${VAR:текст}`) - её текст по умолчанию.
 pub(super) fn snippet(source: &str) -> (String, Option<(usize, usize)>) {
-    let mut text = String::new();
-    let mut caret = None;
-    let mut signs = source.chars().peekable();
-    let mut length = 0;
-    while let Some(sign) = signs.next() {
-        match sign {
-            '\\' => {
-                if let Some(escaped) = signs.next() {
-                    text.push(escaped);
-                    length += 1;
-                }
-            }
-            '$' if signs.peek().is_some_and(char::is_ascii_digit) => {
-                while signs.next_if(char::is_ascii_digit).is_some() {}
-                caret.get_or_insert((length, length));
-            }
-            '$' if signs.peek() == Some(&'{') => {
-                signs.next();
-                while signs.next_if(char::is_ascii_digit).is_some() {}
-                signs.next_if_eq(&':');
-                let placeholder_start = length;
-                // Заполнитель до закрывающей скобки; вложенные метки не разбираются.
-                for inner in signs.by_ref() {
-                    if inner == '}' {
-                        break;
-                    }
-                    text.push(inner);
-                    length += 1;
-                }
-                caret.get_or_insert((placeholder_start, length));
-            }
-            _ => {
-                text.push(sign);
-                length += 1;
-            }
-        }
-    }
+    let mut snippet = SnippetText {
+        signs: source.chars().peekable(),
+        text: String::new(),
+        length: 0,
+        caret: None,
+    };
+    snippet.read(false);
+    let SnippetText {
+        text,
+        length,
+        caret,
+        ..
+    } = snippet;
     // Курсор в самом конце вставки - там, где он и так встанет.
     let caret = caret.filter(|&(start, end)| start != length || end != length);
 
     (text, caret)
+}
+
+/// Разбор шаблона вставки: остаток шаблона и прочитанный текст с его длиной в символах.
+struct SnippetText<'a> {
+    signs: Peekable<Chars<'a>>,
+    text: String,
+    length: usize,
+    caret: Option<(usize, usize)>,
+}
+
+impl SnippetText<'_> {
+    fn push(&mut self, sign: char) {
+        self.text.push(sign);
+        self.length += 1;
+    }
+
+    /// Читает шаблон до конца, а внутри метки (`is_nested`) - до её закрывающей скобки.
+    fn read(&mut self, is_nested: bool) {
+        while let Some(sign) = self.signs.next() {
+            match (sign, self.signs.peek()) {
+                ('\\', Some(&escaped)) => {
+                    self.signs.next();
+                    self.push(escaped);
+                }
+                ('}', _) if is_nested => return,
+                ('$', Some('0'..='9')) => {
+                    self.skip_name();
+                    self.caret.get_or_insert((self.length, self.length));
+                }
+                // Имена переменных пишутся прописными: `$this` - обычный текст.
+                ('$', Some('A'..='Z' | '_')) => self.skip_name(),
+                ('$', Some('{')) => {
+                    self.signs.next();
+                    self.read_mark();
+                }
+                _ => self.push(sign),
+            }
+        }
+    }
+
+    fn skip_name(&mut self) {
+        let is_name = |sign: &char| sign.is_ascii_alphanumeric() || *sign == '_';
+        let is_number = self.signs.peek().is_some_and(char::is_ascii_digit);
+        while (self.signs)
+            .next_if(|sign| is_name(sign) && (!is_number || sign.is_ascii_digit()))
+            .is_some()
+        {}
+    }
+
+    /// Читает метку или переменную от `${` до её закрывающей скобки.
+    fn read_mark(&mut self) {
+        let is_number = self.signs.peek().is_some_and(char::is_ascii_digit);
+        self.skip_name();
+        let start = self.length;
+        // Место курсора внутри заполнителя не важнее его самого.
+        let outer_caret = self.caret;
+        match self.signs.next() {
+            Some(':') => self.read(true),
+            Some('|') => self.read_choice(),
+            // Преобразование текста (`${1/образец/замена/}`) в тексте не видно.
+            Some('/') => {
+                let (text_len, length) = (self.text.len(), self.length);
+                self.read(true);
+                self.text.truncate(text_len);
+                self.length = length;
+            }
+            _ => {}
+        }
+        self.caret = match is_number {
+            true => outer_caret.or(Some((start, self.length))),
+            false => outer_caret.or(self.caret),
+        };
+    }
+
+    /// Читает варианты `a,b|}` и оставляет первый.
+    fn read_choice(&mut self) {
+        let mut is_first = true;
+        while let Some(sign) = self.signs.next() {
+            let sign = match sign {
+                '\\' => self.signs.next().unwrap_or(sign),
+                '|' => break,
+                ',' => {
+                    is_first = false;
+                    continue;
+                }
+                sign => sign,
+            };
+            if is_first {
+                self.push(sign);
+            }
+        }
+        self.signs.next_if_eq(&'}');
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +214,26 @@ mod tests {
             ("push(value)".into(), Some((5, 10)))
         );
         assert_eq!(snippet("a\\$b"), ("a$b".into(), None));
+    }
+
+    #[test]
+    fn nested_marks_choices_and_variables_leave_no_signs() {
+        let text = |source| snippet(source).0;
+        assert_eq!(
+            snippet("f(${1:a${2:b}c})$0"),
+            ("f(abc)".into(), Some((2, 5)))
+        );
+        assert_eq!(snippet("${1|a\\,b,c|}.x"), ("a,b.x".into(), Some((0, 3))));
+        assert_eq!(text("x${2:\\}\\$1}y"), "x}$1y");
+        assert_eq!(
+            text("$TM_FILENAME${VAR}-${VAR:по ${1:умолчанию}}"),
+            "-по умолчанию"
+        );
+        assert_eq!(text("${1/(.*)/${1:/upcase}/g}z"), "z");
+        assert_eq!(text("$this->${1:a}"), "$this->a");
+        assert_eq!(text("a$ $"), "a$ $");
+        // Оборванный шаблон не теряет уже прочитанного.
+        assert_eq!(text("f(${1:a"), "f(a");
     }
 
     fn read(answer: serde_json::Value) -> Vec<Candidate> {

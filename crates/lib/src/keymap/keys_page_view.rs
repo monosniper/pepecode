@@ -171,9 +171,9 @@ impl<F: SearchInput> KeysPage<F> {
             Some(ShortcutCheck::Forbidden(reason)) => {
                 (CheckTone::Error, reason.clone(), String::new())
             }
-            Some(ShortcutCheck::Collision(other)) => (
+            Some(ShortcutCheck::Collision(rivals)) => (
                 CheckTone::Warn,
-                Phrase::ShortcutTakenBy(&other.name()).to_string(),
+                Phrase::ShortcutTakenBy(&super::keys_page::names(rivals)).to_string(),
                 String::new(),
             ),
             Some(ShortcutCheck::Overlap(reason)) => {

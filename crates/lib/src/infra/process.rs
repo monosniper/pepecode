@@ -73,25 +73,48 @@ pub fn run(
     })
 }
 
-/// Возвращает вывод программы байтами; срок `timeout` действует, как в `run`. `Err` - программа не
-/// запустилась, не уложилась в срок или завершилась с ошибкой.
+/// Почему нет вывода программы.
+pub enum OutputError {
+    /// Программа сама завершилась с ошибкой: внутри её сообщение.
+    Refused(String),
+    /// Программа не запустилась, не уложилась в срок, вывела слишком много или прервана сигналом.
+    Failed(String),
+}
+
+impl From<String> for OutputError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<OutputError> for String {
+    fn from(error: OutputError) -> Self {
+        match error {
+            OutputError::Refused(error) | OutputError::Failed(error) => error,
+        }
+    }
+}
+
+/// Возвращает вывод программы байтами; срок `timeout` действует, как в `run`.
 pub fn output(
     program: impl AsRef<OsStr>,
     arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
     timeout: Duration,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, OutputError> {
     let program = program.as_ref();
     let (status, output, error_output) =
         launch(program, arguments, directory, None, timeout, OUTPUT)?;
-    match status.success() {
-        true => Ok(output),
-        false => Err(format!(
-            "{}: {}",
-            program.display(),
-            String::from_utf8_lossy(&error_output).trim()
-        )),
+    if status.success() {
+        return Ok(output);
     }
+    let error_text = String::from_utf8_lossy(&error_output);
+    let error = format!("{}: {}", program.display(), error_text.trim());
+
+    Err(match status.code() {
+        Some(_) => OutputError::Refused(error),
+        None => OutputError::Failed(error),
+    })
 }
 
 /// Событие о завершении программы или конце одного из её каналов вывода.
@@ -206,8 +229,10 @@ fn launch(
     }
     // Программа не уложилась в срок, вывела слишком много или вышла, но канал вывода держит её
     // потомок.
-    if status.is_none() || open_pipes > 0 {
-        let _ = crate::platform::kill_group(group_id);
+    if (status.is_none() || open_pipes > 0)
+        && let Err(error) = crate::platform::kill_group(group_id)
+    {
+        log!("{} не остановлена: {error}", program.display());
     }
     let take_bytes = |buffer: Option<Arc<Mutex<Vec<u8>>>>| {
         buffer.map_or_else(Vec::new, |buffer| std::mem::take(&mut *lock(&buffer)))
@@ -296,7 +321,10 @@ pub fn quoted_path(path: &Path) -> OsString {
 /// версии. Редактор, запущенный из меню приложений, не получает каталоги nvm и cargo в PATH.
 pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
-    let dirs = env::split_paths(&path).chain([home.join(".cargo/bin")]);
+    // Пустой элемент PATH и `.` - текущий каталог, а он бывает и каталогом чужого проекта.
+    let dirs = env::split_paths(&path)
+        .chain([home.join(".cargo/bin")])
+        .filter(|directory| directory.is_absolute());
     let version = |bin_dir: &PathBuf| {
         let version_name = bin_dir
             .parent()?
@@ -379,6 +407,23 @@ mod tests {
         assert!(words("~/.cargo/bin/missing").is_err());
         crate::platform::set_mode(&server_path, 0o644).unwrap();
         assert!(words("~/.cargo/bin/own-server").is_err(), "не исполняемый");
+    }
+
+    #[test]
+    fn program_is_not_looked_for_in_the_current_folder() {
+        let name = "infra::process::tests::program_is_not_looked_for_in_the_current_folder";
+        if !crate::infra::util::is_rerun("PATH=:.:bin:", name) {
+            return;
+        }
+        let project = crate::infra::util::TempDir::new("path-relative");
+        fs::create_dir(project.join("bin")).unwrap();
+        for file in ["rust-analyzer", "bin/rust-analyzer"] {
+            fs::write(project.join(file), "#!/bin/sh\n").unwrap();
+            crate::platform::set_mode(&project.join(file), 0o755).unwrap();
+        }
+        env::set_current_dir(&*project).unwrap();
+        assert_eq!(tool("rust-analyzer", Path::new("")), None);
+        assert!(command("rust-analyzer", Path::new("/nonexistent")).is_err());
     }
 
     #[test]

@@ -272,26 +272,37 @@ fn match_in_order(
 
 /// Не больше `limit` имён из `names`, подходящих к набранному `typed`: лучшие первыми, при равных
 /// очках выше короткое и раннее по алфавиту. Если не подошло ни одно, а `allow_typos` включён,
-/// возвращает имена файлов, близкие к набранному: возможно, в нём опечатка.
+/// возвращает имена файлов, близкие к набранному: возможно, в нём опечатка. Как только `is_stale`
+/// скажет, что ответ не нужен, перебор прекращается, и список пуст.
 pub fn rank<'a>(
     names: &'a [String],
     typed: &str,
     allow_typos: bool,
     limit: usize,
+    is_stale: &dyn Fn() -> bool,
 ) -> Vec<&'a String> {
+    /// Через сколько имён проверяется, нужен ли ещё ответ.
+    const NAMES_PER_CHECK: usize = 1024;
     let query = FuzzyQuery::new(typed);
-    let scored = names
-        .iter()
-        .filter_map(|file| Some((query.path(file)?, file)));
+    let fresh_names = || {
+        let names = names.iter().enumerate();
+        names
+            .take_while(|(index, _)| index % NAMES_PER_CHECK != 0 || !is_stale())
+            .map(|(_, file)| file)
+    };
+    let scored = fresh_names().filter_map(|file| Some((query.path(file)?, file)));
     let mut scored: Vec<_> = scored.collect();
     if scored.is_empty() && typed.chars().count() >= 3 && allow_typos {
-        let similar_names = names.iter().filter_map(|file| {
+        let similar_names = fresh_names().filter_map(|file| {
             let name = file.rsplit('/').next().unwrap_or(file);
             let distance = typo_distance(typed, name)?;
 
             Some((-(distance as i32), file))
         });
         scored = similar_names.collect();
+    }
+    if is_stale() {
+        return Vec::new();
     }
     let by_score = |a: &(i32, &String), b: &(i32, &String)| {
         (b.0.cmp(&a.0))
@@ -313,6 +324,20 @@ mod tests {
 
     fn path(typed: &str, path: &str) -> Option<i32> {
         FuzzyQuery::new(typed).path(path)
+    }
+
+    #[test]
+    fn unneeded_ranking_stops_halfway() {
+        let names: Vec<String> = (0..10_000).map(|index| format!("a{index}")).collect();
+        let checks = std::cell::Cell::new(0);
+        let is_stale = || {
+            checks.set(checks.get() + 1);
+
+            checks.get() > 2
+        };
+        assert!(rank(&names, "нет такого", true, 5, &is_stale).is_empty());
+        assert!(checks.get() < 6, "проверок: {}", checks.get());
+        assert_eq!(rank(&names, "a77", true, 1, &|| false), ["a77"]);
     }
 
     #[test]

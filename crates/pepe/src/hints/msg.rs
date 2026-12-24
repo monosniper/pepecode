@@ -1,7 +1,7 @@
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
-use pepe_lib::{lang::syntax::Language, lsp::SignatureTrigger};
+use pepe_lib::{hints::hover::InfoLine, lang::syntax::Language, lsp::SignatureTrigger};
 
 use crate::{
     exec::{Reply, work::Answer},
@@ -31,6 +31,8 @@ pub struct SignaturePosition {
 #[derive(Debug)]
 pub enum HintsMsg {
     HoverAnswered(HoveredWord, Reply<ServerResponse>),
+    /// Готовы раскрашенные строки ответа о слове; строка - его разметка.
+    HoverLinesReady(HoveredWord, String, Answer<Arc<[InfoLine]>>),
     /// Спросить параметры вызова у курсора текста с фокусом.
     Signature(SignatureTrigger),
     SignatureAnswered(SignaturePosition, Reply<ServerResponse>),

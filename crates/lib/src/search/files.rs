@@ -4,6 +4,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use pepe_core::TextPosition;
@@ -17,16 +18,21 @@ const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
 pub const MAX_FILES: usize = 200_000;
 
 /// Собирает файлы каталога `directory` (путь от корня `root`) и его подкаталогов по порядку имён,
-/// но не больше `MAX_FILES`. Скрытые каталоги и каталоги из `IGNORED_DIRS` пропускаются. Обход
+/// но не больше `max_files`. Скрытые каталоги и каталоги из `IGNORED_DIRS` пропускаются. Обход
 /// прекращается, как только `is_stale` скажет, что он больше не нужен.
-pub fn walk(root: &Path, directory: &Path, files: &mut Vec<PathBuf>, is_stale: &dyn Fn() -> bool) {
+pub fn walk(
+    root: &Path,
+    directory: &Path,
+    (files, max_files): (&mut Vec<PathBuf>, usize),
+    is_stale: &dyn Fn() -> bool,
+) {
     let Ok(entries) = fs::read_dir(root.join(directory)) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
-        if files.len() >= MAX_FILES || is_stale() {
+        if files.len() >= max_files || is_stale() {
             return;
         }
         let name = entry.file_name();
@@ -35,7 +41,7 @@ pub fn walk(root: &Path, directory: &Path, files: &mut Vec<PathBuf>, is_stale: &
             .is_some_and(|name| !name.starts_with('.') && !IGNORED_DIRS.contains(&name));
         match entry.file_type() {
             Ok(kind) if kind.is_dir() && is_searched => {
-                walk(root, &directory.join(name), files, is_stale)
+                walk(root, &directory.join(name), (files, max_files), is_stale)
             }
             Ok(kind) if kind.is_file() => files.push(directory.join(name)),
             _ => {}
@@ -43,26 +49,57 @@ pub fn walk(root: &Path, directory: &Path, files: &mut Vec<PathBuf>, is_stale: &
     }
 }
 
-/// Файлы проекта `root` путями от корня и признак, что список обрезан. В репозитории git это
-/// отслеживаемые файлы и неотслеживаемые, которых нет в `.gitignore`; без git каталоги обходит
-/// `walk`.
-pub fn project_files(root: &Path, is_stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
-    let arguments = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
-    let Ok(output) = git::output(root, &arguments, LOCAL_TIMEOUT) else {
-        let mut files = Vec::new();
-        walk(root, Path::new(""), &mut files, is_stale);
-        let is_truncated = files.len() >= MAX_FILES;
+/// Файлы проекта путями от его корня.
+#[derive(Debug, Default, PartialEq)]
+pub struct ProjectFiles {
+    pub paths: Vec<PathBuf>,
+    /// Файлов больше, чем в `paths`.
+    pub is_truncated: bool,
+}
 
-        return (files, is_truncated);
+/// Файлы проекта `root`. В репозитории git это отслеживаемые файлы и неотслеживаемые, которых нет в
+/// `.gitignore`; без git каталоги обходит `walk`. Символьных ссылок в списке нет: их цель бывает и
+/// вне проекта. Ошибка - git не ответил: обход вместо него отдал бы и игнорируемые файлы.
+pub fn project_files(root: &Path, is_stale: &dyn Fn() -> bool) -> Result<ProjectFiles, String> {
+    files_within(root, is_stale, (MAX_FILES, LOCAL_TIMEOUT))
+}
+
+/// `project_files` с пределом числа файлов для обхода и сроком для git.
+fn files_within(
+    root: &Path,
+    is_stale: &dyn Fn() -> bool,
+    (max_files, timeout): (usize, Duration),
+) -> Result<ProjectFiles, String> {
+    let arguments = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
+    let Some(output) = git::output_in_repository(root, &arguments, timeout)? else {
+        let mut paths = Vec::new();
+        // Лишний файл отличает обрезанный список от полного.
+        walk(root, Path::new(""), (&mut paths, max_files + 1), is_stale);
+        let is_truncated = paths.len() > max_files;
+        paths.truncate(max_files);
+
+        return Ok(ProjectFiles {
+            paths,
+            is_truncated,
+        });
     };
-    let mut files: Vec<PathBuf> = (output.split(|&byte| byte == 0))
+    let mut paths: Vec<PathBuf> = (output.split(|&byte| byte == 0))
         .filter(|path| !path.is_empty())
         .map(|file| PathBuf::from(crate::platform::os_str(file)))
         .collect();
     // Файл с конфликтом слияния git перечисляет несколько раз - по разу на каждую сторону.
-    files.dedup();
+    paths.dedup();
+    let is_link = |path: &PathBuf| {
+        let metadata = fs::symlink_metadata(root.join(path));
 
-    (files, false)
+        metadata.is_ok_and(|metadata| metadata.is_symlink())
+    };
+    paths.retain(|path| is_stale() || !is_link(path));
+
+    Ok(ProjectFiles {
+        paths,
+        is_truncated: false,
+    })
 }
 
 /// Наибольшее число файлов в списке быстрого открытия.
@@ -143,7 +180,7 @@ pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::fuzzy::rank;
+    use crate::{infra::util::TempDir, search::fuzzy::rank};
 
     #[test]
     fn place_tail_is_split_off_the_typed_path() {
@@ -172,6 +209,47 @@ mod tests {
     }
 
     #[test]
+    fn full_list_of_the_limit_is_not_called_truncated() {
+        let root = TempDir::new("walk-limit");
+        for name in ["a", "b", "c"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let list = |max_files| files_within(&root, &|| false, (max_files, LOCAL_TIMEOUT)).unwrap();
+        let full_list = list(3);
+        assert_eq!((full_list.paths.len(), full_list.is_truncated), (3, false));
+        let cut_list = list(2);
+        assert_eq!((cut_list.paths.len(), cut_list.is_truncated), (2, true));
+    }
+
+    #[test]
+    fn links_are_left_out_with_git_and_without_it() {
+        let root = TempDir::new("links");
+        let outside = TempDir::new("links-outside");
+        fs::write(outside.join("чужой.txt"), "x").unwrap();
+        fs::write(root.join("свой.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.join("чужой.txt"), root.join("ссылка.txt")).unwrap();
+        let list = || project_files(&root, &|| false).unwrap().paths;
+        assert_eq!(list(), [PathBuf::from("свой.txt")], "без git");
+        for arguments in [&["init", "-q"][..], &["add", "."]] {
+            git::run_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
+        }
+        assert_eq!(list(), [PathBuf::from("свой.txt")], "с git");
+    }
+
+    /// Обход вместо не ответившего git отдал бы игнорируемые файлы.
+    #[test]
+    fn silent_git_is_an_error_and_not_a_walk() {
+        let root = TempDir::new("silent-git");
+        git::run_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        fs::write(root.join(".gitignore"), "dist.js\n").unwrap();
+        fs::write(root.join("dist.js"), "").unwrap();
+        let list = |timeout| files_within(&root, &|| false, (MAX_FILES, timeout));
+        assert!(list(Duration::ZERO).is_err());
+        let files = list(LOCAL_TIMEOUT).unwrap();
+        assert_eq!(files.paths, [PathBuf::from(".gitignore")]);
+    }
+
+    #[test]
     fn foreign_path_finds_project_files_by_the_longest_tail() {
         let names = [
             "app/libs/x.php",
@@ -196,12 +274,12 @@ mod tests {
     fn files_are_ranked_best_first_and_cut_to_the_limit() {
         let names = ["src/b.rs", "src/a.rs", "lib/deep/a.rs", "readme.md"].map(String::from);
         assert_eq!(
-            rank(&names, "a.rs", true, 10),
+            rank(&names, "a.rs", true, 10, &|| false),
             ["src/a.rs", "lib/deep/a.rs"]
         );
-        assert_eq!(rank(&names, "rs", true, 2).len(), 2);
+        assert_eq!(rank(&names, "rs", true, 2, &|| false).len(), 2);
         // Опечатка: близкое имя файла, но не у веток.
-        assert_eq!(rank(&names, "raedme", true, 10), ["readme.md"]);
-        assert!(rank(&names, "raedme", false, 10).is_empty());
+        assert_eq!(rank(&names, "raedme", true, 10, &|| false), ["readme.md"]);
+        assert!(rank(&names, "raedme", false, 10, &|| false).is_empty());
     }
 }

@@ -19,8 +19,9 @@ use std::{
 
 use rustix::{
     fs::{
-        Access, OFlags, XattrFlags, access, fgetxattr, fgetxattr_query, flistxattr,
-        flistxattr_query, fsetxattr, statvfs,
+        Access, CWD, OFlags, RenameFlags, XattrFlags, access, fgetxattr, fgetxattr_query,
+        flistxattr, flistxattr_query, fremovexattr, fsetxattr, fstatfs, renameat_with, statvfs,
+        syncfs,
     },
     io::Errno,
     process::{Pid, Signal, kill_process_group, test_kill_process},
@@ -36,8 +37,11 @@ pub const SYSTEM: Option<&str> = match cfg!(target_arch = "x86_64") {
     false => None,
 };
 
+/// Домашний каталог из `HOME`; пустой и относительный путь не годится: он вёл бы в текущий каталог.
 pub fn home() -> Option<PathBuf> {
-    env::var_os("HOME").map(PathBuf::from)
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
 }
 
 /// Каталог из переменной `variable`; если она не задана, пуста или путь в ней относительный -
@@ -96,11 +100,15 @@ pub fn replace_process(command: &mut Command) -> io::Error {
     command.exec()
 }
 
-/// Посылает KILL группе процессов `group`. Группа существует, пока в ней есть хоть один процесс.
+/// Посылает KILL группе процессов `group`; если её уже нет, делать нечего. Ошибка - процессы группы
+/// чужие и работают дальше.
 pub fn kill_group(group: u32) -> io::Result<()> {
     let group = process_id(group).ok_or(io::ErrorKind::InvalidInput)?;
 
-    Ok(kill_process_group(group, Signal::KILL)?)
+    match kill_process_group(group, Signal::KILL) {
+        Err(Errno::SRCH) => Ok(()),
+        result => Ok(result?),
+    }
 }
 
 fn process_id(id: u32) -> Option<Pid> {
@@ -144,12 +152,10 @@ pub fn uuid() -> Result<String, String> {
 /// SHA-256 файла `file` шестнадцатеричной строкой; `timeout` ограничивает работу `sha256sum`.
 pub fn sha256(file: &Path, timeout: Duration) -> Result<String, String> {
     let output = process::call("sha256sum", &[file], None, None, timeout)?;
+    let sum = output.split_whitespace().next().unwrap_or_default();
 
-    Ok(output
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_owned())
+    // С `\` начинается строка файла, в пути которого есть `\` или перевод строки.
+    Ok(sum.trim_start_matches('\\').to_owned())
 }
 
 #[cfg(feature = "tests")]
@@ -249,13 +255,51 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
+/// Переименовывает `from` в `to`, не затирая занятого места: тогда ошибка - `AlreadyExists`.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Файловая система этого не умеет: остаётся проверить место прямо перед переименованием.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) if to.symlink_metadata().is_err() => {
+            fs::rename(from, to)
+        }
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+            Err(io::ErrorKind::AlreadyExists.into())
+        }
+        result => Ok(result?),
+    }
+}
+
+/// Одна ли запись диска стоит за метаданными `one` и `other`.
+pub fn is_same_file(one: &fs::Metadata, other: &fs::Metadata) -> bool {
+    (one.dev(), one.ino()) == (other.dev(), other.ino())
+}
+
+/// Сбрасывает на диск всё записанное в файловую систему, где лежит `path`.
+pub fn sync_volume(path: &Path) -> io::Result<()> {
+    Ok(syncfs(File::open(path)?)?)
+}
+
+/// Номер файла `file` на его диске; `None` - файловая система номеров не хранит и может дать тому
+/// же файлу другой.
+pub fn file_number(file: &File) -> Option<(u64, u64)> {
+    /// `f_type` из `statfs(2)`: ext2-ext4, XFS, Btrfs, tmpfs, F2FS.
+    const STABLE: [u64; 5] = [0xef53, 0x5846_5342, 0x9123_683e, 0x0102_1994, 0xf2f5_2010];
+    let volume = fstatfs(file).ok()?.f_type as u64;
+    let metadata = file.metadata().ok()?;
+
+    STABLE
+        .contains(&(volume & 0xffff_ffff))
+        .then(|| (metadata.dev(), metadata.ino()))
+}
+
 /// Есть ли у файла другие имена, жёсткие ссылки: переименование поверх него отвязало бы это имя.
 pub fn has_other_names(metadata: &fs::Metadata) -> bool {
     metadata.nlink() > 1
 }
 
 /// Передаёт файлу `file` владельца, права и расширенные атрибуты (в том числе ACL) файла `path` с
-/// метаданными `metadata`. Ошибка - что-то передать нельзя.
+/// метаданными `metadata`. ACL, которого у `path` нет, файл теряет: он достался ему от каталога.
+/// Ошибка - что-то передать нельзя.
 pub fn copy_attributes(path: &Path, metadata: &fs::Metadata, file: &File) -> io::Result<()> {
     let own_metadata = file.metadata()?;
     let is_other = |own: u32, wanted: u32| (own != wanted).then_some(wanted);
@@ -264,17 +308,38 @@ pub fn copy_attributes(path: &Path, metadata: &fs::Metadata, file: &File) -> io:
     if owner.or(group).is_some() {
         std::os::unix::fs::fchown(file, owner, group)?;
     }
-    file.set_permissions(metadata.permissions())?;
     let source = File::open(path)?;
-    for name in attribute_names(&source)? {
-        let value = attribute(&source, &name)?;
-        if attribute(file, &name).ok().as_ref() != Some(&value) {
-            fsetxattr(file, &*name, &value, XattrFlags::empty())?;
-        }
+    let names = attribute_names(&source)?;
+    let mut open_for_writing = Ok(());
+    if !names.is_empty() && own_metadata.permissions().readonly() {
+        open_for_writing = file.set_permissions(fs::Permissions::from_mode(0o600));
     }
+    let set_attributes = || {
+        open_for_writing?;
+        for name in &names {
+            let value = attribute(&source, name)?;
+            if attribute(file, name).ok().as_ref() != Some(&value) {
+                fsetxattr(file, &**name, &value, XattrFlags::empty())?;
+            }
+        }
+        if !names.iter().any(|name| name.as_c_str() == ACCESS_ACL)
+            && attribute_names(file)?
+                .iter()
+                .any(|name| name.as_c_str() == ACCESS_ACL)
+        {
+            fremovexattr(file, ACCESS_ACL)?;
+        }
 
-    Ok(())
+        Ok(())
+    };
+    let result = set_attributes();
+
+    // Права ставятся последними: атрибуты файла, закрытого для записи, не меняются.
+    file.set_permissions(metadata.permissions()).and(result)
 }
+
+/// Атрибут, в котором лежит ACL файла.
+const ACCESS_ACL: &CStr = c"system.posix_acl_access";
 
 /// Имена расширенных атрибутов файла. Если файловая система их не хранит, список пуст.
 fn attribute_names(file: &File) -> io::Result<Vec<CString>> {
@@ -315,7 +380,9 @@ pub fn open_in_place(
     let mode = metadata.permissions().mode();
     fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o600))?;
     let file = open();
-    fs::set_permissions(path, metadata.permissions())?;
+    fs::set_permissions(path, metadata.permissions()).inspect_err(|error| {
+        log!("права {} остались изменёнными: {error}", path.display());
+    })?;
 
     file
 }
@@ -369,6 +436,79 @@ mod tests {
         assert_eq!(config(), Some("/home/u/.config/pepe".into()));
         assert_eq!(cache(), Some("/c/pepe".into()));
         assert_eq!(data(), Some("/home/u/.local/share/pepe".into()));
+    }
+
+    #[test]
+    fn home_that_is_not_a_full_path_is_no_home() {
+        let name = "platform::linux::tests::home_that_is_not_a_full_path_is_no_home";
+        if !is_rerun("HOME= XDG_STATE_HOME=", name) {
+            return;
+        }
+        assert_eq!((home(), state()), (None, None));
+    }
+
+    #[test]
+    fn sum_of_a_file_with_a_backslash_in_its_path_is_plain() {
+        let directory = TempDir::new("sha256");
+        let sum = |name: &str| {
+            let path = directory.join(name);
+            fs::write(&path, "x").unwrap();
+
+            sha256(&path, Duration::from_secs(10)).unwrap()
+        };
+        assert_eq!(sum("a\\b"), sum("ab"));
+        assert_eq!(sum("ab").len(), 64);
+    }
+
+    #[test]
+    fn attributes_reach_a_read_only_file() {
+        let directory = TempDir::new("attributes-read-only");
+        let (path, copy) = (directory.join("a"), directory.join("b"));
+        fs::write(&path, "x").unwrap();
+        if set_attribute(&path, "v").is_err() {
+            return;
+        }
+        set_mode(&path, 0o444).unwrap();
+        fs::write(&copy, "x").unwrap();
+        set_mode(&copy, 0o444).unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        copy_attributes(&path, &metadata, &File::open(&copy).unwrap()).unwrap();
+        assert_eq!(attribute_value(&copy).unwrap(), "v");
+        assert_eq!(mode(&copy).unwrap() & 0o777, 0o444);
+    }
+
+    /// ACL каталога достаётся каждому новому файлу в нём, в том числе временному файлу записи.
+    #[test]
+    fn saved_file_does_not_get_the_acl_of_its_directory() {
+        let directory = TempDir::new("acl");
+        let path = directory.join("a.txt");
+        fs::write(&path, "x").unwrap();
+        set_mode(&path, 0o600).unwrap();
+        // Версия 2, затем записи: вид, права, номер. Права на всё получает и пользователь 12345.
+        let any = u32::MAX;
+        let entries = [
+            (1, 7, any),
+            (2, 7, 12345),
+            (4, 7, any),
+            (16, 7, any),
+            (32, 0, any),
+        ];
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (kind, permissions, id) in entries {
+            acl.extend(u16::to_le_bytes(kind));
+            acl.extend(u16::to_le_bytes(permissions));
+            acl.extend(u32::to_le_bytes(id));
+        }
+        let name = c"system.posix_acl_default";
+        if rustix::fs::setxattr(&*directory, name, &acl, XattrFlags::empty()).is_err() {
+            // Файловая система каталога для временных файлов ACL не хранит.
+            return;
+        }
+        save::replace(&path, None, |writer| writer.write_all(b"y")).unwrap();
+        let file = File::open(&path).unwrap();
+        assert!(attribute(&file, ACCESS_ACL).is_err());
+        assert_eq!(mode(&path).unwrap() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "y");
     }
 
     /// Процесс теста заменяет себя сценарием оболочки: дальше этой строки он не идёт.

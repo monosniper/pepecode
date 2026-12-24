@@ -1,5 +1,6 @@
 use std::{path::Path, sync::Arc};
 
+use pepe_lib::popup::shortcut_hint;
 use pepe_ui::{
     draw::{
         self, PixelRect, UiStyle,
@@ -170,7 +171,9 @@ impl OpenMenuView {
                 PopupRow {
                     text: &item.text,
                     sub: &item.detail,
-                    key: item.key.map_or("", |action| style.keys.get(action)),
+                    key: item.key.map_or("", |action| {
+                        shortcut_hint(action, |action| style.keys.get(action))
+                    }),
                     marks: (&visible_item.marks.0, &visible_item.marks.1),
                     icon: row_icon(item),
                     code: item.code.as_ref().map(|code| (&code.spans[..], code.found)),

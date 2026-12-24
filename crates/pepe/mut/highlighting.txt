@@ -141,8 +141,8 @@
 
 # highlighting.5.30 кусок велик, а разбирается
 @ highlighting/mod.rs
--        if stamp?.1 > language.limit() as u64 {
-+        if stamp?.1 > u64::MAX - 1 {
+-        if stamp?.len > language.limit() as u64 {
++        if stamp?.len > u64::MAX - 1 {
 
 # highlighting.5.31 места свёртки не едут
 @ ../../lib/src/lang/syntax/edit_tracking.rs

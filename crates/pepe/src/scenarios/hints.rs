@@ -186,6 +186,12 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         h.type_in("1");
         h.settle();
         assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
+        // Выбранная перегрузка остаётся и в новом ответе.
+        h.key("Down");
+        h.type_in("2");
+        h.settle();
+        assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
+        assert_eq!(h.signature_hint(), "f($a, $b) 2 из 2");
         h.key("Esc");
         assert_eq!(h.signature_hint(), "");
         h.key("Up");

@@ -3,6 +3,7 @@
 //! редактора. Здесь же находится ревизия, от которой считать изменения.
 
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -149,11 +150,11 @@ pub fn prepare(
         git::run(
             &repository,
             &[
-                "worktree",
-                "add",
-                "--detach",
-                &worktree.to_string_lossy(),
-                &head_revision,
+                OsStr::new("worktree"),
+                OsStr::new("add"),
+                OsStr::new("--detach"),
+                worktree.as_os_str(),
+                OsStr::new(&head_revision),
             ],
             GIT_NETWORK_TIMEOUT,
         )?;
@@ -312,13 +313,9 @@ fn has_changed_since(path: &Path, time: SystemTime) -> bool {
 /// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
 /// коммиты, которых нет ни в одной ветке, и он остаётся.
 fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, String> {
-    let status_arguments = [
-        "status",
-        "--porcelain",
-        "-z",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-    ];
+    // Правок внутри подмодулей этот вызов не видит: он в них не заходит. Каталог, где подмодули
+    // извлечены, `git worktree remove` без `--force` не удаляет.
+    let status_arguments = ["status", "--porcelain", "-z", "--untracked-files=all"];
     let status = git::output(worktree, &status_arguments, LOCAL_TIMEOUT)?;
     let mut dependency_links = Vec::new();
     for entry in (status.split(|&byte| byte == 0)).filter(|entry| !entry.is_empty()) {
@@ -339,8 +336,12 @@ fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, Str
         fs::remove_file(link).map_err(|error| error.to_string())?;
     }
     // Без `--force` git сам откажет, если правки появились после проверки.
-    let path = worktree.to_string_lossy();
-    git::run(repository, &["worktree", "remove", &path], LOCAL_TIMEOUT)?;
+    let arguments = [
+        OsStr::new("worktree"),
+        OsStr::new("remove"),
+        worktree.as_os_str(),
+    ];
+    git::run(repository, &arguments, LOCAL_TIMEOUT)?;
 
     Ok(true)
 }
@@ -659,7 +660,9 @@ mod tests {
         let error = clone(&clone_directory, &[&hanging], limit).unwrap_err();
         assert!(error.contains("нет ответа за 2 с"), "{error}");
         assert!(!is_clone_finished(&clone_directory));
-        clone(&clone_directory, &[&hanging, &origin], limit).unwrap();
+        // По этому адресу отказывают сразу, поэтому срок здесь может быть большим.
+        drop(silent_server);
+        clone(&clone_directory, &[&hanging, &origin], LOCAL_TIMEOUT).unwrap();
         assert!(is_clone_finished(&clone_directory));
         let entries = fs::read_dir(root.join("repos")).unwrap().count();
         assert_eq!(entries, 1, "остатков нет");

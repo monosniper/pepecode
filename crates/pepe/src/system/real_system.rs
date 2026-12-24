@@ -18,7 +18,7 @@ use pepe_lib::{
     lang::grammars,
     lsp::registry::{self, ServerEntry},
     platform::{self, environment, requirements},
-    search::files::project_files,
+    search::files::{ProjectFiles, project_files},
     session::rescue_files::{WindowCopies, remove_copy},
     updates::{
         Description, Installation, SignedDescription, Source, UpdateError, Version,
@@ -257,7 +257,7 @@ impl System for RealSystem {
         &self,
         root: &Path,
         is_needed: &dyn Fn() -> bool,
-    ) -> (Vec<PathBuf>, bool) {
+    ) -> Result<ProjectFiles, String> {
         project_files(root, &|| !is_needed())
     }
 

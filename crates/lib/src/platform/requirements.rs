@@ -6,6 +6,7 @@ use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
 
 use super::environment::{self, Kind, Requirement};
 use crate::{
+    infra::process::ProcessOutput,
     lang::syntax::Language,
     lsp::registry::{self, Install, ServerOverride},
     text::{Phrase, UiText, t},
@@ -13,6 +14,9 @@ use crate::{
 
 /// Страница установки Claude Code.
 pub const CLAUDE_SETUP: &str = "https://docs.claude.com/en/docs/claude-code/setup";
+
+/// Страница установки cargo и rustup.
+pub const RUST_SETUP: &str = "https://rustup.rs";
 
 /// Действие, которому чего-то не хватает.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +54,19 @@ pub enum Installable {
     Grammar(&'static str),
     /// Claude Code: редактор только показывает ссылку на инструкцию.
     Claude,
+    /// `cargo` или `rustup`: тоже только ссылка.
+    Rust(&'static str),
+}
+
+impl Installable {
+    /// Страница с инструкцией, если редактор поставить это не может.
+    pub fn setup_page(self) -> Option<&'static str> {
+        match self {
+            Installable::Claude => Some(CLAUDE_SETUP),
+            Installable::Rust(_) => Some(RUST_SETUP),
+            Installable::Package { .. } | Installable::Server(_) | Installable::Grammar(_) => None,
+        }
+    }
 }
 
 /// Чего не хватает действию. По этому значению запоминается отказ пользователя от установки.
@@ -68,6 +85,7 @@ impl MissingRequirement {
             Installable::Server(name) => name.into(),
             Installable::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
             Installable::Claude => "Claude Code".into(),
+            Installable::Rust(program) => program.into(),
         };
 
         Phrase::NeedFor {
@@ -89,6 +107,7 @@ impl MissingRequirement {
                 t(UiText::PackageNote),
             ),
             (None, Installable::Claude) => (CLAUDE_SETUP.into(), t(UiText::ClaudeSetupNote)),
+            (None, Installable::Rust(_)) => (RUST_SETUP.into(), t(UiText::RustSetupNote)),
             (None, _) => (String::new(), t(UiText::OwnInstallNote)),
         }
     }
@@ -125,9 +144,10 @@ pub fn lacking(
             .then_some(MissingRequirement { missing, purpose });
     }
     programs.iter().find_map(|&program| {
-        let package = environment::package(program)?;
-        let program = environment::program(program).unwrap_or_default();
-        let missing = Installable::Package { program, package };
+        let missing = match environment::package(program) {
+            Some(package) => Installable::Package { program, package },
+            None => Installable::Rust(program),
+        };
 
         lacks(requirements, program).then_some(MissingRequirement { missing, purpose })
     })
@@ -190,7 +210,7 @@ pub fn mark_installed(requirements: &mut [Requirement], missing: Installable) {
             }
             Installable::Grammar(_) => requirement.kind == Kind::Grammar,
             Installable::Server(name) => requirement.name == name,
-            Installable::Claude => false,
+            Installable::Claude | Installable::Rust(_) => false,
         };
         if installed {
             requirement
@@ -232,21 +252,31 @@ pub fn install(missing: Installable) -> InstallResult {
                 .map(|(python, script)| vec![python.into(), script.into()]);
             (command, "tools/grammars.py".into())
         }
-        Installable::Server(_) | Installable::Claude => return InstallResult::Done,
+        Installable::Server(_) | Installable::Claude | Installable::Rust(_) => {
+            return InstallResult::Done;
+        }
     };
     let Some((program, arguments)) = command.as_deref().and_then(<[OsString]>::split_first) else {
         return InstallResult::Terminal(terminal);
     };
-    match crate::infra::process::run(program, arguments, None, None, PACKAGE_INSTALL_TIMEOUT) {
+    let outcome =
+        crate::infra::process::run(program, arguments, None, None, PACKAGE_INSTALL_TIMEOUT);
+
+    install_result(outcome, matches!(missing, Installable::Package { .. }))
+}
+
+/// Итог установки по тому, чем кончилась её программа. Пакет (`is_package`) ставит система от имени
+/// администратора: остановить её по сроку редактор не может.
+fn install_result(outcome: Result<ProcessOutput, String>, is_package: bool) -> InstallResult {
+    match outcome {
         Ok(result) if result.success => InstallResult::Done,
         Ok(result) => {
-            let message = result
-                .error_output
-                .trim()
-                .lines()
-                .last()
-                .unwrap_or_default();
-            InstallResult::Failed(message.to_owned())
+            let message = result.error_output.trim().lines().last();
+
+            InstallResult::Failed(message.unwrap_or_default().to_owned())
+        }
+        Err(error) if is_package => {
+            InstallResult::Failed(Phrase::InstallMayGoOn(&error).to_string())
         }
         Err(error) => InstallResult::Failed(error),
     }
@@ -259,4 +289,42 @@ fn grammars_script() -> Option<PathBuf> {
     let script = binary.ancestors().nth(3)?.join("tools/grammars.py");
 
     script.is_file().then_some(script)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unstopped_installation_of_a_package_is_not_called_over() {
+        let failed = |is_package| match install_result(Err("нет ответа".into()), is_package)
+        {
+            InstallResult::Failed(message) => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(failed(false), "нет ответа");
+        assert_eq!(
+            failed(true),
+            "нет ответа; установка могла продолжиться без редактора"
+        );
+    }
+
+    /// Программы Rust системным пакетом не ставятся, но без них сервер не поставить.
+    #[test]
+    fn missing_cargo_is_told_before_the_installation() {
+        let requirements = [Requirement {
+            name: "cargo".into(),
+            kind: Kind::Program,
+            purpose: environment::RequirementPurpose::Feature(UiText::UseRust),
+            modules: Vec::new(),
+            found: None,
+            install: RUST_SETUP.into(),
+        }];
+        let purpose = Purpose::Server("Rust");
+        let install = Install::parse("cargo own@1.0.0").unwrap();
+        let missing = lacking(&requirements, install.tools(), purpose, "").unwrap();
+        assert_eq!(missing.missing, Installable::Rust("cargo"));
+        assert_eq!(missing.missing.setup_page(), Some(RUST_SETUP));
+        assert_eq!(lacking(&[], install.tools(), purpose, ""), None);
+    }
 }

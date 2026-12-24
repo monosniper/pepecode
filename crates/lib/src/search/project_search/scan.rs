@@ -18,7 +18,7 @@ use std::{
 use pepe_core::{FileEncoding, Query};
 
 use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE};
-use crate::search::files::project_files;
+use crate::search::files::{ProjectFiles, project_files};
 use crate::vcs::git;
 
 /// Кодировки открытых файлов не в UTF-8: такой файл читается в кодировке своей вкладки.
@@ -30,7 +30,8 @@ pub struct FoundLines {
     pub lines: Vec<FoundLine>,
     /// Строк больше, чем в `lines`.
     pub is_truncated: bool,
-    /// Часть файлов не просмотрена: поток поиска запаниковал.
+    /// Часть файлов не просмотрена: поток поиска запаниковал, git не перечислил файлы или без него
+    /// их слишком много.
     pub is_incomplete: bool,
 }
 
@@ -42,17 +43,29 @@ pub fn search(
     encodings: &Encodings,
     is_stale: &(dyn Fn() -> bool + Sync),
 ) -> FoundLines {
-    let (files, _) = project_files(root, is_stale);
+    let files = project_files(root, is_stale).unwrap_or_else(|error| {
+        log!("файлы проекта: {error}");
+
+        ProjectFiles {
+            is_truncated: true,
+            ..ProjectFiles::default()
+        }
+    });
     let search = |file: &Path, encoding| search_file(root, file, query, encoding);
-    let (mut lines, is_incomplete) =
-        search_files(root, &files, encodings, (MAX_LINES + 1, is_stale), search);
+    let (mut lines, is_incomplete) = search_files(
+        root,
+        &files.paths,
+        encodings,
+        (MAX_LINES + 1, is_stale),
+        search,
+    );
     let is_truncated = lines.len() > MAX_LINES;
     lines.truncate(MAX_LINES);
 
     FoundLines {
         lines,
         is_truncated,
-        is_incomplete,
+        is_incomplete: is_incomplete || files.is_truncated,
     }
 }
 
@@ -440,7 +453,7 @@ mod tests {
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
         let mut files = Vec::new();
-        crate::search::files::walk(&root, Path::new(""), &mut files, &|| false);
+        crate::search::files::walk(&root, Path::new(""), (&mut files, 9), &|| false);
         files.sort();
         let query = literal_query("needle");
         let found_lines: Vec<_> = files
@@ -533,6 +546,9 @@ mod tests {
         let (lines, is_incomplete) =
             search_files(Path::new("/p"), &files, &encodings, (5, &|| false), search);
         assert!(is_incomplete);
-        assert!(lines.len() <= 1);
+        // Оба файла достаются одному потоку только на одном ядре: тогда потеряны обе строки.
+        let is_alone = thread::available_parallelism().map_or(1, |count| count.get()) == 1;
+        assert_eq!(lines.len(), usize::from(!is_alone));
+        assert!(lines.iter().all(|line| line.path == Path::new("a")));
     }
 }

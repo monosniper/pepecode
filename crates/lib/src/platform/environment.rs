@@ -71,6 +71,8 @@ const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
 /// node и npm ставятся одним системным пакетом.
 const NODE: [&str; 2] = ["node", "npm"];
 const NODE_PACKAGE: &str = "nodejs npm";
+/// Программы Rust: системного пакета, который подошёл бы, у них нет.
+const RUST: [&str; 2] = ["cargo", "rustup"];
 /// Системный пакет Ubuntu и Debian с программой `program`.
 pub fn package(program: &str) -> Option<&'static str> {
     let row = PROGRAMS.iter().find(|(name, ..)| *name == program);
@@ -79,13 +81,6 @@ pub fn package(program: &str) -> Option<&'static str> {
         Some(&(.., package)) => Some(package),
         None => NODE.contains(&program).then_some(NODE_PACKAGE),
     }
-}
-
-/// То же имя `name`, живущее всё время работы, если такая программа есть в проверке окружения.
-pub fn program(name: &str) -> Option<&'static str> {
-    let programs = PROGRAMS.iter().map(|(name, ..)| *name);
-
-    programs.chain(NODE).find(|candidate| *candidate == name)
 }
 
 pub fn apt(package: &str) -> String {
@@ -152,6 +147,25 @@ pub fn check_environment(
                 &apt(NODE_PACKAGE),
             )
         });
+    }
+    // Программы Rust нужны только серверам, которые ими ставятся.
+    for name in RUST {
+        let served = (servers.iter()).filter(|entry| entry.install.tools().contains(&name));
+        let modules: Vec<usize> = served
+            .flat_map(|entry| entry.modules.iter().copied())
+            .collect();
+        if !modules.is_empty() {
+            requirements.push(Requirement {
+                modules,
+                ..requirement(
+                    name,
+                    UiText::UseRust,
+                    &[],
+                    find_program(name),
+                    super::requirements::RUST_SETUP,
+                )
+            });
+        }
     }
     let home = crate::platform::home().unwrap_or_default();
     let servers_dir = data.join("servers");
@@ -285,6 +299,7 @@ mod tests {
             "claude",
             "node",
             "npm",
+            "rustup",
             "phpantom_lsp",
         ]);
         let phpantom = complete
@@ -296,6 +311,9 @@ mod tests {
             .iter()
             .filter(|requirement| requirement.kind == Kind::Program);
         assert!(programs.all(|requirement| requirement.found.is_some()));
+        // Встроенные серверы ставит rustup, но не cargo.
+        assert_eq!(requirement("rustup").found, None);
+        assert!(!requirements.iter().any(|it| it.name == "cargo"));
     }
 
     #[test]
@@ -303,8 +321,6 @@ mod tests {
         assert_eq!(package("ffprobe"), Some("ffmpeg"));
         assert_eq!(package("npm"), Some("nodejs npm"));
         assert_eq!(package("rust-analyzer"), None);
-        assert_eq!(program(&String::from("unrar")), Some("unrar"));
-        assert_eq!(program("nothing"), None);
         let requirements = listed(&[]);
         let ffprobe = requirements
             .iter()

@@ -39,23 +39,20 @@ pub(super) fn host_of(url: &str) -> String {
     address.split('/').next().unwrap_or_default().into()
 }
 
-/// Что значит отказ `curl` с кодом `code` и сообщением `message` при загрузке `url`.
+/// Что значит отказ `curl` с кодом `code` и сообщением `message` при загрузке `url`; без кода `curl`
+/// прервал сигнал.
 pub(super) fn refusal(code: Option<i32>, message: &str, url: &str) -> UpdateError {
+    let last_line = message.trim().lines().last();
     match code {
-        // Файл не записан: на диске нет места.
-        Some(23) => UpdateError::NoSpace,
         // Ответ больше заявленного.
         Some(63) => UpdateError::BadArchive,
-        // Узел ответил отказом: связь есть.
-        Some(22 | 37) => UpdateError::Other(
-            message
-                .trim()
-                .lines()
-                .last()
-                .unwrap_or(t(UiText::NoExplanation))
-                .into(),
-        ),
-        _ => UpdateError::NoConnection(host_of(url)),
+        // Связь есть: узел ответил отказом (22, 37), файл не записан (23), сертификат или шифр не
+        // подошли (35, 51, 58, 60, 77).
+        Some(22 | 23 | 35 | 37 | 51 | 58 | 60 | 77) => {
+            UpdateError::Other(last_line.unwrap_or(t(UiText::NoExplanation)).into())
+        }
+        Some(_) => UpdateError::NoConnection(host_of(url)),
+        None => UpdateError::Other(t(UiText::DownloadKilled).into()),
     }
 }
 

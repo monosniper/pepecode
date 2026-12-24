@@ -105,6 +105,57 @@ impl Editor {
         self.hide(head, last, rows)
     }
 
+    /// Ведёт свёртки за правками, сделанными с номера текста `old_revision`: те, что ниже правки,
+    /// сдвигаются, а задетые правкой или курсорами разворачиваются. `caret_blocks` - прежние строки
+    /// курсоров и выделений по порядку, `old_line_count` - прежнее число строк.
+    pub(super) fn shift_folds(
+        &mut self,
+        caret_blocks: &[(usize, usize)],
+        old_revision: u64,
+        old_line_count: usize,
+    ) {
+        let Some(changes) = self.buffer.changes_since(old_revision) else {
+            // Правок больше, чем помнит буфер: они считаются одной, от первого курсора до последнего.
+            let first = (caret_blocks.iter().chain(&self.caret_blocks()))
+                .map(|block| block.0)
+                .min();
+            let last = caret_blocks.iter().map(|block| block.1).max();
+            let (first, last) = (first.unwrap_or(0), last.unwrap_or(usize::MAX));
+            let offset = self.buffer.line_count() as isize - old_line_count as isize;
+            self.folds.retain_mut(|fold| {
+                let is_below = fold.head > last;
+                if is_below {
+                    fold.shift(offset);
+                }
+
+                is_below || fold.last < first
+            });
+            return;
+        };
+        let changes: Vec<_> = changes
+            .map(|change| (change.start, change.old_end, change.new_end.line))
+            .collect();
+        self.folds.retain_mut(|fold| {
+            let block = caret_blocks.partition_point(|block| block.1 < fold.head);
+            if (caret_blocks.get(block)).is_some_and(|block| block.0 <= fold.last) {
+                return false;
+            }
+
+            changes.iter().all(|&(start, old_end, new_end)| {
+                // Вставка в начале строки отодвигает её, а правка, которая кончается на первой
+                // строке свёртки, присоединяет её к строке выше.
+                let is_above = old_end.line < fold.head
+                    || (old_end.line == fold.head
+                        && (start.line < fold.head || old_end.chars == 0));
+                if is_above {
+                    fold.shift(new_end as isize - old_end.line as isize);
+                }
+
+                is_above || fold.last < start.line
+            })
+        });
+    }
+
     /// Прячет строки после `head` по `last`; строка `head` занимает `rows` рядов.
     fn hide(&mut self, head: usize, last: usize, rows: usize) -> bool {
         let last = last.min(self.buffer.line_count() - 1);
@@ -135,9 +186,8 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Command;
-    use super::super::Motion;
     use super::super::tests::{move_caret, place};
+    use super::super::{CaretRange, Command, Motion};
     use super::*;
     use crate::buffer::tests::buffer;
 
@@ -207,6 +257,61 @@ mod tests {
         editor.apply(tall_fold(3));
         place(&mut editor, 2, 0, false);
         assert!(editor.folds().is_empty());
+    }
+
+    #[test]
+    fn folds_between_edited_lines_stay_folded() {
+        let text: String = (0..40).map(|line| format!("{line}\n")).collect();
+        let folded = |name, lines: &[usize]| {
+            let mut editor = Editor::new(buffer(name, &text));
+            for (head, last) in [(5, 6), (20, 25), (33, 34)] {
+                editor.apply(Command::Fold(head, last));
+            }
+            let carets = lines.iter().map(|&line| {
+                let position = TextPosition { line, column: 0 };
+
+                CaretRange {
+                    anchor: position,
+                    position,
+                }
+            });
+            editor.apply(Command::SetCarets(carets.collect()));
+
+            editor
+        };
+        let mut editor = folded("fold-between", &[10, 30]);
+        editor.apply(Command::Type("x".into()));
+        assert_eq!(editor.folds(), [(5, 6), (20, 25), (33, 34)]);
+        // Каждую свёртку сдвигают только правки выше неё.
+        editor.apply(Command::NewLine);
+        assert_eq!(editor.folds(), [(5, 6), (21, 26), (35, 36)]);
+        editor.apply(Command::CutLine);
+        assert_eq!(editor.folds(), [(5, 6), (20, 25), (33, 34)]);
+        // Вырезанная строка прямо над свёрткой и вставка над ней свёртку не задевают.
+        let mut editor = folded("fold-above", &[4, 19]);
+        editor.apply(Command::CutLine);
+        assert_eq!(editor.folds(), [(4, 5), (18, 23), (31, 32)]);
+        // Курсор в строке свёртки разворачивает только её.
+        let mut editor = folded("fold-touched", &[10, 20]);
+        editor.apply(Command::Type("x".into()));
+        assert_eq!(editor.folds(), [(5, 6), (33, 34)]);
+        // Стёртый перевод строки присоединяет строку к последней скрытой.
+        let mut editor = folded("fold-joined", &[7, 30]);
+        editor.apply(Command::Delete(Motion::Left));
+        assert_eq!(editor.folds(), [(19, 24), (31, 32)]);
+    }
+
+    /// Правок бывает больше, чем помнит буфер.
+    #[test]
+    fn folds_outside_the_edited_lines_survive_any_number_of_edits() {
+        let mut editor = Editor::new(buffer("fold-many", &"x\n".repeat(6000)));
+        for (head, last) in [(2, 3), (1000, 1001), (5500, 5501)] {
+            editor.apply(Command::Fold(head, last));
+        }
+        place(&mut editor, 10, 0, false);
+        place(&mut editor, 5000, 1, true);
+        editor.apply(Command::Indent);
+        assert_eq!(editor.folds(), [(2, 3), (5500, 5501)]);
     }
 
     #[test]

@@ -114,7 +114,13 @@ impl Buffer {
         if bytes.len() as u64 > limit {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
-        let decoded = crate::encoding::decode(&bytes, wanted);
+
+        Ok(Self::decoded(path, &bytes, wanted))
+    }
+
+    /// Содержимое `bytes` файла `path`, прочитанное, как в `open_in`.
+    pub fn decoded(path: &Path, bytes: &[u8], wanted: Option<FileEncoding>) -> Self {
+        let decoded = crate::encoding::decode(bytes, wanted);
         let supported = decoded.is_some();
         let (content, encoding) = decoded.unwrap_or((String::new(), FileEncoding::UTF8));
         let text = Rope::from_str(&content);
@@ -131,7 +137,7 @@ impl Buffer {
             _ => "\n",
         };
 
-        Ok(Self {
+        Self {
             path: path.to_owned(),
             max_line_len: max_len(text.lines()),
             revision: next_revision(),
@@ -140,7 +146,7 @@ impl Buffer {
             supported,
             encoding,
             changes: VecDeque::new(),
-        })
+        }
     }
 
     /// Файл, текст которого не читается: его показывает не редактор (картинка, PDF, архив).
@@ -531,7 +537,7 @@ impl Snapshot {
         let (mut start, mut end) = (line_start(range.start), line_start(range.end));
         if end.saturating_sub(start) > max_len {
             match keeps_end {
-                true => start = line_start(rope.char_to_line(end - max_len) + 1).min(end),
+                true => start = line_start(rope.char_to_line(end - max_len - 1) + 1).min(end),
                 false => end = line_start(rope.char_to_line(start + max_len)).max(start),
             }
         }
@@ -792,5 +798,15 @@ pub(crate) mod tests {
         assert!(!buffer.is_supported());
         assert_eq!((buffer.line_count(), buffer.line_len(0)), (1, 0));
         assert!(self::buffer("text", "а").is_supported());
+    }
+
+    #[test]
+    fn lines_that_fit_exactly_are_read_whole() {
+        let snapshot = buffer("lines-fit", "ab\ncd\n").snapshot();
+        assert_eq!(snapshot.text_of_lines(0..2, 3, true), "cd\n");
+        assert_eq!(snapshot.text_of_lines(0..2, 3, false), "ab\n");
+        assert_eq!(snapshot.text_of_lines(0..2, 2, true), "");
+        assert_eq!(snapshot.text_of_lines(0..2, 5, true), "cd\n");
+        assert_eq!(snapshot.text_of_lines(0..2, 6, true), "ab\ncd\n");
     }
 }

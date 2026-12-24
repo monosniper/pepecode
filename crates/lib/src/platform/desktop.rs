@@ -61,7 +61,9 @@ fn trashed(path: &Path) -> Vec<OsString> {
     let real_path = (path.parent().and_then(|dir| fs::canonicalize(dir).ok()))
         .zip(path.file_name())
         .map(|(dir, name)| dir.join(name));
-    let items = trash::os_limited::list().unwrap_or_default();
+    let items = trash::os_limited::list()
+        .inspect_err(|error| log!("список корзины не прочитан, отмены удаления нет: {error}"))
+        .unwrap_or_default();
 
     (items.into_iter())
         .filter(|item| {

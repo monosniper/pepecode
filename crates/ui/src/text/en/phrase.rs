@@ -460,6 +460,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChatRefusal(said) => write!(f, "[denied] {said}"),
         Phrase::ChatHook { hook, code, said } => write!(f, "[hook {hook}, code {code}] {said}"),
         Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
+        Phrase::HiddenLines { text, lines } => write!(
+            f,
+            "{text}… ({lines} more {})",
+            plural(lines, "line", "lines")
+        ),
+        Phrase::InstallMayGoOn(error) => {
+            write!(f, "{error}; the installation may still be running")
+        }
+        Phrase::NoTrashUndo(name) => {
+            write!(f, "{name} is in the trash, but undo can't restore it")
+        }
         Phrase::ChatError(cause) => write!(f, "[error] {cause}"),
         Phrase::ServerNotAsked(why) => write!(f, "No language server for this file: {why}"),
         Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),

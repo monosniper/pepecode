@@ -40,16 +40,18 @@ pub fn parse(recent_list: &[u8]) -> Vec<PathBuf> {
 }
 
 /// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Имя файла не может быть длиннее 255
-/// байт, поэтому от длинного пути остаётся конец, к которому дописан хеш всего пути.
+/// байт, поэтому от длинного пути остаётся конец, к которому дописан хеш всего пути. Хеш есть и у
+/// пути, в котором свой `%`: без него `/a%b` и `/a/b` дали бы одно имя.
 pub fn session_name(root: &Path) -> OsString {
     let bytes: Vec<u8> = (crate::platform::bytes(root.as_os_str()).iter())
         .map(|&byte| if byte == b'/' { b'%' } else { byte })
         .collect();
-    if bytes.len() <= 200 {
+    let has_percent = crate::platform::bytes(root.as_os_str()).contains(&b'%');
+    if bytes.len() <= 200 && !has_percent {
         return crate::platform::os_string(bytes);
     }
     let hash = crate::infra::dirs::stable_hash(crate::platform::bytes(root.as_os_str()));
-    let mut name = bytes[bytes.len() - 180..].to_vec();
+    let mut name = bytes[bytes.len().saturating_sub(180)..].to_vec();
     name.extend(format!("-{hash:016x}").into_bytes());
 
     crate::platform::os_string(name)

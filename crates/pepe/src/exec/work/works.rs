@@ -169,7 +169,7 @@ impl Works {
             } => self.caches.invalidate(queue, invalidation),
             WorkOp::Ask { id, question } => {
                 self.cancel_slot(question.owner, &question.slot, |_| false, system, steps);
-                self.open_questions.insert(id, question);
+                self.open_questions.insert(id, *question);
             }
             WorkOp::AnswerWithQuery {
                 question: question_id,

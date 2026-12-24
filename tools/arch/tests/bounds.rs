@@ -36,7 +36,7 @@ fn default_handler(act: Action) -> Option<Msg> {
 mod open;
 pub mod view;
 pub struct Texts { open: TrackedMap<Open>, left: usize }
-const ACTS: &[Action] = &[Action::Save, Action::Undo];
+const ACTS: &[Action] = &[Action::Save, Action::Undo]; const AREA: AreaView = AreaView { actions: ACTS };
 impl Texts {
     pub fn new() -> Self { Texts::default() }
     fn go(&mut self, name: &'static str) {}
@@ -241,7 +241,65 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "if let UnsavedChangesMsg::Quit = msg {}",
         "Н5:5",
     ),
+    (
+        "src/texts/mod.rs",
+        "match msg {
+            TextsMsg::Open => {}
+            TextsMsg::Close =>",
+        "match *msg {
+            TextsMsg::Open => {}
+            _ =>",
+        "Н5:14",
+    ),
+    (
+        "src/texts/mod.rs",
+        "match msg {
+            TextsMsg::Open => {}
+            TextsMsg::Close =>",
+        "match msg.clone() {
+            TextsMsg::Open => {}
+            _ =>",
+        "Н5:14",
+    ),
+    (
+        "src/unsaved_changes/mod.rs",
+        "let UnsavedChangesMsg::Quit = msg;",
+        "if matches!(msg, UnsavedChangesMsg::Quit) {}",
+        "Н5:5",
+    ),
+    // Имя, названное заново, - уже не сообщение.
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { let (it, _) = pair(); match it { _ => {} } }",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { if let Some(it) = other() { match it { _ => {} } } }",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { if let Some(it) = other() {} match it { _ => {} } }",
+        "Н5:8",
+    ),
     // Правило 6: действие без владельца.
+    ("src/exec/input.rs", "enum Action", "enum Renamed", "Н6:0"),
+    (
+        "src/registry.rs",
+        "Action::Quit => UnsavedChangesMsg::Quit.into(),",
+        "Action::Quit => return None,",
+        "Н6:2",
+    ),
+    (
+        "src/texts/mod.rs",
+        "Action::Save, Action::Undo]",
+        "Action::Save]; const OTHER: &[Action] = &[Action::Undo]",
+        "Н6:2",
+    ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (
         "src/registry.rs",

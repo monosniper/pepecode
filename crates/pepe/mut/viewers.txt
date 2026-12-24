@@ -223,8 +223,8 @@
 
 # viewers.90.03 вместо ffmpeg ищется ffprobe
 @ ../../lib/src/viewers/video.rs
--    .map_err(|error| program_error(error, "ffmpeg", "ffmpeg"))?;
-+    .map_err(|error| program_error(error, "ffprobe", "ffmpeg"))?;
+-    .map_err(|error| program_error(error.into(), "ffmpeg", "ffmpeg"))?;
++    .map_err(|error| program_error(error.into(), "ffprobe", "ffmpeg"))?;
 
 # viewers.90.04 вместо ошибки распаковки пустая строка
 @ ../../lib/src/viewers/archive.rs

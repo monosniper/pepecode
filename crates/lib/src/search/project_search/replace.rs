@@ -41,7 +41,7 @@ pub fn replaced_text(
 /// Готовая замена в файле, ещё не записанная на диск.
 pub struct PreparedReplacement {
     path: PathBuf,
-    /// Отметка файла, снятая до чтения.
+    /// Отметка файла, снятая до чтения; `None` - файла не было.
     stamp: Option<FileStamp>,
     text: String,
     encoding: FileEncoding,
@@ -63,7 +63,7 @@ pub fn prepare_replacement(
     path: &Path,
     query_and_template: (&Query, &str),
 ) -> Result<Option<PreparedReplacement>, ReplaceError> {
-    let stamp = save::stamp(path);
+    let stamp = save::stamp(path).map_err(ReplaceError::Failed)?;
     let replacement = replaced_text(path, query_and_template)?;
 
     Ok(
@@ -81,7 +81,7 @@ impl PreparedReplacement {
     /// Пишет файл, если с чтения он на диске не изменился. Возвращает число замен. `backups` - каталог
     /// резервных копий, см. `save::write`.
     pub fn write(self, backups: Option<&Path>) -> Result<usize, ReplaceError> {
-        if save::stamp(&self.path) != self.stamp {
+        if save::stamp(&self.path).map_err(ReplaceError::Failed)? != self.stamp {
             return Err(ReplaceError::Changed);
         }
         let text = std::iter::once(&*self.text);

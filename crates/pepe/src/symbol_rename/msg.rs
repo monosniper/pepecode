@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 use pepe_core::TextPosition;
 
@@ -48,7 +48,12 @@ pub enum SymbolRenameMsg {
     /// Сервер ответил, что он переименует.
     TargetReceived(RenameRequest, Reply<ServerResponse>),
     /// Сервер прислал правки для просьбы с этим номером.
-    EditsReceived(u64, Reply<ServerResponse>),
+    EditsReceived {
+        serial: u64,
+        /// Ревизии открытых текстов в момент вопроса.
+        revisions: HashMap<PathBuf, u64>,
+        reply: Reply<ServerResponse>,
+    },
     /// Правки разложены по открытым текстам и файлам.
     Planned(u64, Answer<Result<RenamePlan, String>>),
     /// Ответ окошка со списком файлов.

@@ -182,7 +182,8 @@ fn main() {
         key(a).cmp(&key(b))
     });
     let out_directory = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    fs::write(out_directory.join("languages.rs"), generated(&folders)).expect("OUT_DIR");
+    fs::write(out_directory.join("languages.rs"), generated(&folders))
+        .expect("запись languages.rs");
     println!(
         "cargo:rustc-env=PEPE_GRAMMAR_VERSIONS={}",
         grammar_versions(&folders)

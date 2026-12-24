@@ -460,6 +460,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChatRefusal(said) => write!(f, "[отказ] {said}"),
         Phrase::ChatHook { hook, code, said } => write!(f, "[хук {hook}, код {code}] {said}"),
         Phrase::ChatPermission(about) => write!(f, "[нужно разрешение] {about}"),
+        Phrase::HiddenLines { text, lines } => write!(
+            f,
+            "{text}… (ещё {lines} {})",
+            plural(lines, ["строка", "строки", "строк"])
+        ),
+        Phrase::InstallMayGoOn(error) => {
+            write!(f, "{error}; установка могла продолжиться без редактора")
+        }
+        Phrase::NoTrashUndo(name) => {
+            write!(f, "{name} в корзине, но отмена вернуть его не сможет")
+        }
         Phrase::ChatError(cause) => write!(f, "[ошибка] {cause}"),
         Phrase::ServerNotAsked(why) => write!(f, "языковой сервер не спрошен: {why}"),
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),

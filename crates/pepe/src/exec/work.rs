@@ -497,7 +497,7 @@ pub(super) enum WorkOp {
     },
     Ask {
         id: QuestionId,
-        question: OpenQuestion,
+        question: Box<OpenQuestion>,
     },
     /// На вопрос службе отвечает запрос от имени спросившего.
     AnswerWithQuery {

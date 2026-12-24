@@ -4,15 +4,20 @@
 
 use std::{
     cell::RefCell,
-    fs,
+    fs, io,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
-use super::{Description, Installation, Source, UpdateError, Version, changelog::Release};
+use flate2::write::GzEncoder;
+
+use super::{
+    Description, Installation, Source, UpdateError, Version, changelog::Release, download::refusal,
+};
 use crate::{
     infra::{process, util::TempDir},
     platform,
@@ -376,7 +381,7 @@ fn interrupted_download_can_be_repeated() {
     for (code, error) in [
         (28, UpdateError::NoConnection(String::new())),
         (56, UpdateError::NoConnection(String::new())),
-        (23, UpdateError::NoSpace),
+        (23, UpdateError::Other("404".into())),
         (22, UpdateError::Other("404".into())),
     ] {
         write_program(&curl, &format!("echo 404 >&2; exit {code}"));
@@ -517,6 +522,80 @@ fn simultaneous_installations_go_one_by_one() {
     assert_eq!(home.names(), [OLD, NEW]);
 }
 
+/// Процесс версии: копия `sleep`. Завершается вместе с тестом, чем бы тот ни кончился.
+struct OpenWindow(Child);
+
+impl OpenWindow {
+    fn new(program: &Path) -> Self {
+        const ATTEMPTS: usize = 100;
+        for _ in 0..ATTEMPTS {
+            // Программа, одна на многие команды (busybox), узнаёт свою по нулевому аргументу.
+            let result = Command::new(program).arg0("sleep").arg("60").spawn();
+            match result {
+                Ok(process) => return Self(process),
+                // Скопированный файл ещё держит открытым чужой запуск.
+                Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => panic!("{}: {error}", program.display()),
+            }
+        }
+        panic!("{} занят", program.display());
+    }
+}
+
+impl Drop for OpenWindow {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn archive_with_a_link_is_refused() {
+    let home = Home::new("update-link");
+    let outside = home.dir.join("чужое");
+    fs::create_dir(&outside).unwrap();
+    let path = home.releases().join("link.tar.gz");
+    let encoder = GzEncoder::new(fs::File::create(&path).unwrap(), Default::default());
+    let mut archive = tar::Builder::new(encoder);
+    let mut link = tar::Header::new_gnu();
+    link.set_entry_type(tar::EntryType::Symlink);
+    link.set_size(0);
+    archive
+        .append_link(&mut link, "pepe/link", &outside)
+        .unwrap();
+    let mut file = tar::Header::new_gnu();
+    file.set_size(1);
+    file.set_mode(0o644);
+    archive
+        .append_data(&mut file, "pepe/link/a", &b"x"[..])
+        .unwrap();
+    archive.into_inner().unwrap().finish().unwrap();
+    let result = (home.installation).install(&version(NEW), &path);
+    assert_eq!(result, Err(UpdateError::BadArchive));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    home.assert_untouched();
+}
+
+#[test]
+fn refusal_of_curl_is_a_missing_connection_only_without_one() {
+    let refusal = |code| refusal(code, "шаг\ncurl: причина\n", "https://узел/a");
+    let reason = || UpdateError::Other("curl: причина".into());
+    for code in [22, 23, 35, 37, 51, 58, 60] {
+        assert_eq!(refusal(Some(code)), reason(), "{code}");
+    }
+    for code in [6, 7, 28, 56] {
+        assert_eq!(
+            refusal(Some(code)),
+            UpdateError::NoConnection("узел".into())
+        );
+    }
+    assert_eq!(refusal(Some(63)), UpdateError::BadArchive);
+    let killed = refusal(None).to_string();
+    assert!(killed.contains("прервана"), "{killed}");
+}
+
 #[test]
 fn versions_of_open_windows_are_kept() {
     let home = Home::new("update-old-window");
@@ -528,19 +607,12 @@ fn versions_of_open_windows_are_kept() {
     ] {
         fs::create_dir(directory).unwrap();
     }
-    let sleep = find_program("sleep").unwrap();
-    fs::copy(fs::canonicalize(sleep).unwrap(), old.join("pepe")).unwrap();
-    let mut window = None;
-    // Скопированный файл может ещё держать открытым чужой запуск.
-    while window.is_none() {
-        window = Command::new(old.join("pepe")).arg("60").spawn().ok();
-    }
+    fs::copy(find_program("sleep").unwrap(), old.join("pepe")).unwrap();
+    let window = OpenWindow::new(&old.join("pepe"));
     FakeRelease::new(NEW).publish(&home.releases());
     home.update().unwrap();
     assert_eq!(home.names(), ["0.9.0", OLD, NEW, "заметки"]);
-    let mut window = window.unwrap();
-    window.kill().unwrap();
-    window.wait().unwrap();
+    drop(window);
     FakeRelease::new("1.0.0").publish(&home.releases());
     home.update().unwrap();
     assert_eq!(

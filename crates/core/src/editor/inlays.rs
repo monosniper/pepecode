@@ -2,7 +2,7 @@
 //! копирование и поиск их не видят, но место в ряду они занимают и на перенос строк влияют.
 
 use super::Editor;
-use crate::buffer::TextPosition;
+use crate::{buffer::TextPosition, cells};
 
 /// Подсказка перед символом `at` с подписью `label`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,7 +20,8 @@ impl Inlay {
     /// Сколько ячеек ряда занимает подсказка: подпись мельче кода (`INLAY_SIZE`), к ней добавлены
     /// поля и зазоры.
     pub fn cells(&self) -> usize {
-        (self.label.chars().count() as f32 * INLAY_SIZE + INLAY_PADDING).ceil() as usize
+        (cells::advance(&self.label, 0, cells::TAB_WIDTH) as f32 * INLAY_SIZE + INLAY_PADDING)
+            .ceil() as usize
     }
 }
 
@@ -104,6 +105,12 @@ mod tests {
             (editor.breaks(0), editor.breaks(1)),
             (&[5, 10][..], &[6][..])
         );
+    }
+
+    #[test]
+    fn wide_signs_of_a_label_take_two_cells() {
+        assert_eq!(inlay(0, 0, "漢字").cells(), inlay(0, 0, "abcd").cells());
+        assert_eq!(inlay(0, 0, "e\u{301}:").cells(), inlay(0, 0, "e:").cells());
     }
 
     #[test]

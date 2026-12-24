@@ -139,7 +139,7 @@ fn file_colors(
         return previous;
     }
     let read = || {
-        if stamp?.1 > language.limit() as u64 {
+        if stamp?.len > language.limit() as u64 {
             return None;
         }
         let request = HighlightRequest {
