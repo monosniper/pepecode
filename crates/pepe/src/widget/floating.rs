@@ -33,8 +33,9 @@ pub struct FloatingWindowView {
 
 #[derive(Clone, Copy, Debug)]
 enum Pull {
-    /// Точка, в которой указатель держит шапку.
-    Move(Point),
+    /// Место нажатия и сдвиг окна в этот момент: сдвиг округляется до пикселя, и сложенный из мелких
+    /// шагов он отставал бы от указателя.
+    Move { start: Point, offset: (f32, f32) },
     /// Место нажатия и окно в этот момент.
     Resize {
         direction: ResizeDirection,
@@ -61,7 +62,10 @@ impl FloatingWindow {
             *self = Self::default();
             return None;
         }
-        self.pull = Some(Pull::Move(at));
+        self.pull = Some(Pull::Move {
+            start: at,
+            offset: self.view.offset,
+        });
 
         Some(PointerCapture::MoveDialog)
     }
@@ -86,11 +90,11 @@ impl FloatingWindow {
     pub fn drag(&mut self, at: Point, bounds: &Bounds) {
         match self.pull {
             None => {}
-            Some(Pull::Move(last)) => {
-                self.pull = Some(Pull::Move(at));
-                let offset = &mut self.view.offset;
-                offset.0 += (at.x - last.x) as f32;
-                offset.1 += (at.y - last.y) as f32;
+            Some(Pull::Move { start, offset }) => {
+                self.view.offset = (
+                    offset.0 + (at.x - start.x) as f32,
+                    offset.1 + (at.y - start.y) as f32,
+                );
                 self.view.offset = self.view.placed(bounds).1;
             }
             Some(Pull::Resize {
@@ -216,4 +220,37 @@ pub fn edge_at(
         (true, ..) => North,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Указатель с дробным масштабом сдвигается долями пикселя: окно всё равно идёт за ним.
+    #[test]
+    fn slow_drag_keeps_up_with_the_pointer() {
+        let bounds = Bounds {
+            window: PixelRect {
+                left: 0,
+                top: 0,
+                width: 1000,
+                height: 1000,
+            },
+            home: Rect {
+                left: 100.0,
+                top: 100,
+                width: 200.0,
+                height: 200,
+            },
+            min_size: (100.0, 100.0),
+            scale: 1.0,
+        };
+        let mut window = FloatingWindow::default();
+        let pointer = |y: f64| Point { x: 150.0, y };
+        window.press_header(pointer(110.0), 1);
+        for step in 1..=50 {
+            window.drag(pointer(110.0 + f64::from(step) * 0.4), &bounds);
+        }
+        assert_eq!(window.view().rect(&bounds).top, 120);
+    }
 }
