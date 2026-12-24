@@ -17,7 +17,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::msg::SettingsScreenMsg;
+use super::msg::{PasteField, SettingsScreenMsg};
 use super::{
     OpenScreen, ScreenInputs, SettingsScreen,
     rows::{KEYS, SECTIONS},
@@ -41,6 +41,22 @@ use crate::{
 const RESET: RequestSlot = RequestSlot::new("reset keys");
 /// Кнопка "Сбросить" окошка.
 const RESET_KEYS: usize = 0;
+
+/// Вопрос, сбросить ли все сочетания, из которых изменено `count`.
+pub(super) fn reset_question(count: usize) -> PopupQuestion {
+    PopupQuestion {
+        title: t(UiText::ResetAllQuestion).into(),
+        name: Phrase::ChangedCount(count).to_string(),
+        options: vec![
+            QuestionOption::danger(t(UiText::ResetShortcut)),
+            QuestionOption::new(t(UiText::Cancel)),
+        ],
+        primary: 1,
+        cancel: Some(1),
+        size: DialogWidth::Small,
+        ..PopupQuestion::default()
+    }
+}
 
 /// Действия поля поиска вкладки: правка текста, строки и страницы списка, Enter, Esc, Tab.
 pub(super) const ACTS: &[KeyAction] = &{
@@ -167,20 +183,8 @@ impl SettingsScreen {
                 }
             }
             KeysOutcome::AskResetAll(count) => {
-                let question = PopupQuestion {
-                    title: t(UiText::ResetAllQuestion).into(),
-                    name: Phrase::ChangedCount(count).to_string(),
-                    options: vec![
-                        QuestionOption::danger(t(UiText::ResetShortcut)),
-                        QuestionOption::new(t(UiText::Cancel)),
-                    ],
-                    primary: 1,
-                    cancel: Some(1),
-                    size: DialogWidth::Small,
-                    ..PopupQuestion::default()
-                };
                 cx.ask::<Popup>(
-                    PopupRequest::Question(question),
+                    PopupRequest::Question(reset_question(count)),
                     RESET,
                     SettingsScreenMsg::ResetAnswered,
                 );
@@ -231,7 +235,8 @@ impl SettingsScreen {
                 .get_mut(&(), cx)
                 .and_then(|screen| screen.gitlab.as_mut())
             {
-                field.act_with_clipboard(action, SettingsScreenMsg::Pasted, cx);
+                let on_paste = |pasted| SettingsScreenMsg::Pasted(PasteField::Gitlab, pasted);
+                field.act_with_clipboard(action, on_paste, cx);
             }
             return;
         }
@@ -300,7 +305,7 @@ impl SettingsScreen {
             action => {
                 match screen.keys.field_mut().act_with_clipboard(
                     action,
-                    SettingsScreenMsg::Pasted,
+                    |pasted| SettingsScreenMsg::Pasted(PasteField::KeySearch, pasted),
                     cx,
                 ) {
                     FieldOutcome::Edited => KeysOutcome::SearchChanged,
@@ -326,23 +331,31 @@ impl SettingsScreen {
         }
     }
 
-    /// Вставляет прочитанное из буфера обмена в поле узла GitLab или поиска.
-    pub(super) fn paste_clipboard(&mut self, pasted: ClipboardRead, cx: &mut Cx<Self>) {
+    /// Вставляет прочитанное из буфера обмена в поле `target`; если курсор уже не в нём, ничего не
+    /// делает.
+    pub(super) fn paste_clipboard(
+        &mut self,
+        target: PasteField,
+        pasted: ClipboardRead,
+        cx: &mut Cx<Self>,
+    ) {
         let text = match pasted {
             Ok(Some(content)) => content.text,
             Ok(None) => return,
-            Err(_) => return cx.send(StatusMsg::Show(t(UiText::ClipboardBusy).into())),
+            Err(error) => {
+                return cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string()));
+            }
         };
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        match screen.gitlab.as_mut() {
-            Some(field) => field.paste(&text),
-            None if screen.section == KEYS => {
+        match (target, screen.gitlab.as_mut()) {
+            (PasteField::Gitlab, Some(field)) => field.paste(&text),
+            (PasteField::KeySearch, None) if screen.section == KEYS => {
                 screen.keys.field_mut().paste(&text);
                 self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
             }
-            None => {}
+            _ => {}
         }
     }
 

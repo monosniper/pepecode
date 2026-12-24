@@ -91,7 +91,7 @@ pub(super) fn completion() -> Vec<Measure> {
 /// Поиск файла по имени в проекте `PEPE_RANK_PROJECT` или в текущем каталоге. Каждое слово
 /// набирается по 20 раз, время - от нажатия буквы до кадра со списком.
 pub(super) fn ranking() -> Vec<Measure> {
-    let root = std::env::var("PEPE_RANK_PROJECT").unwrap_or_else(|_| ".".into());
+    let root = std::env::var_os("PEPE_RANK_PROJECT").unwrap_or_else(|| ".".into());
     let root = std::path::Path::new(&root)
         .canonicalize()
         .expect("проект ранжирования");

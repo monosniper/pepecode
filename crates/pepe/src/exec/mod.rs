@@ -536,8 +536,12 @@ impl Exec {
         let layers = self
             .read::<view::Stack>(&())
             .map(|stack| area_stack::layers(&self.views(), stack, self.now));
-        let mut frame = Vec::new();
+        let (mut frame, mut reset_components) = (Vec::new(), Vec::new());
         for (area, rect) in layers.unwrap_or_default() {
+            // Сброшенный компонент рисует следующий кадр: в этом он запаниковал бы ещё раз.
+            if reset_components.contains(&area.component) {
+                continue;
+            }
             let mut list = DrawList::default();
             let paint = AssertUnwindSafe(|| {
                 panic_injection::call(area.component, ComponentCall::Paint, || {
@@ -550,6 +554,7 @@ impl Exec {
                 Err(_) => {
                     self.reset_panicked(area.component, InterruptedDelivery::default());
                     self.painted_version = None;
+                    reset_components.push(area.component);
                 }
             }
         }

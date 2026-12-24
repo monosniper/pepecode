@@ -103,6 +103,13 @@ pub fn kill_group(group: u32) -> io::Result<()> {
     Ok(kill_process_group(group, Signal::KILL)?)
 }
 
+/// Просит группу процессов `group` завершиться (сигнал TERM).
+pub fn terminate_group(group: u32) -> io::Result<()> {
+    let group = process_id(group).ok_or(io::ErrorKind::InvalidInput)?;
+
+    Ok(kill_process_group(group, Signal::TERM)?)
+}
+
 fn process_id(id: u32) -> Option<Pid> {
     Pid::from_raw(id.try_into().ok()?)
 }

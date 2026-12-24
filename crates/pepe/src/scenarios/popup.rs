@@ -539,7 +539,12 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
             (last_answer(h), open_menu(h).texts().len()),
             (filter_answer(0), 2)
         );
-        assert_ne!(counter(h), "2");
+        let filtered_counter = pepe_ui::text::Phrase::OfTotalHidden {
+            at: 2,
+            total: 3,
+            hidden: 1,
+        };
+        assert_eq!(counter(h), filtered_counter.to_string());
         h.key("6");
         assert_eq!(open_menu(h).texts().len(), 1);
         let hidden_kinds = [true, false, false, false, false, true, false];

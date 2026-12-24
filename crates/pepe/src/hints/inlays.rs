@@ -122,13 +122,15 @@ impl Hints {
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
-        let Reply::Answered(response) = reply else {
-            return;
-        };
         let Some(request) = self.inlay_requests.get_mut(&path) else {
             return;
         };
         request.is_pending = false;
+        let Reply::Answered(response) = reply else {
+            request.requested_lines = None;
+
+            return;
+        };
         let answer = match response {
             ServerResponse::Cached(answer) | ServerResponse::Fresh(answer) => answer,
             ServerResponse::Refused(NoAnswerReason::NoServer) => {
@@ -137,7 +139,10 @@ impl Hints {
                 return;
             }
             ServerResponse::Refused(
-                NoAnswerReason::NotReady | NoAnswerReason::Stale | NoAnswerReason::Died,
+                NoAnswerReason::NoProject
+                | NoAnswerReason::NotReady
+                | NoAnswerReason::Stale
+                | NoAnswerReason::Died,
             ) => {
                 request.requested_lines = None;
 

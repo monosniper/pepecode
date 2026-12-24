@@ -1,7 +1,7 @@
 //! Выбор строк дерева клавишами и указателем, раскрытие каталогов, открытие файлов.
 
 use super::drag::PressedRows;
-use super::tree::{TreeState, page};
+use super::tree::{TreeState, page, tree_edit};
 use super::view::TREE;
 use super::{Files, has_project};
 use crate::{
@@ -63,9 +63,9 @@ impl Files {
 
     /// Прокручивает дерево к выбранной строке и прерывает плавную прокрутку колесом.
     pub(super) fn scroll_to_selected(&mut self, page: f64, cx: &mut Cx<Self>) {
-        let now = cx.now;
+        let (now, name_field) = (cx.now, cx.read::<NameField>(&()));
         if let Some(tree_state) = self.tree.get_mut(&(), cx) {
-            let rows = tree_state.rows(page);
+            let rows = tree_state.rows(page, name_field);
             match tree_state.tree.selected() {
                 Some(row) => tree_state.scroll.show(row, rows, now),
                 None => tree_state.scroll.scroll_by(0.0, rows, now),
@@ -73,14 +73,29 @@ impl Files {
         }
     }
 
+    /// Прокручивает дерево к ошибке под полем имени: у последней строки она появляется за краем.
+    pub(super) fn show_name_error(&mut self, cx: &mut Cx<Self>) {
+        let name_field = cx.read::<NameField>(&());
+        if name_field.is_none_or(|it| it.error.is_none()) {
+            return;
+        }
+        let (page, now) = (self.page(&cx.views()), cx.now);
+        let row = (self.tree.get(&())).and_then(|it| Some(tree_edit(&it.tree, name_field)?.at));
+        if let Some((row, tree_state)) = row.zip(self.tree.get_mut(&(), cx)) {
+            let rows = tree_state.rows(page, name_field);
+            tree_state.scroll.show(row + 1, rows, now);
+        }
+    }
+
     /// Раскрывает и читает либо сворачивает каталог строки `row`.
     pub(super) fn toggle(&mut self, row: usize, cx: &mut Cx<Self>) {
         let (page, now) = (self.page(&cx.views()), cx.now);
+        let name_field = cx.read::<NameField>(&());
         let Some(tree_state) = self.tree.get_mut(&(), cx) else {
             return;
         };
         let dir = tree_state.tree.toggle(row).map(Path::to_owned);
-        let rows = tree_state.rows(page);
+        let rows = tree_state.rows(page, name_field);
         tree_state.scroll.scroll_by(0.0, rows, now);
         if let Some(dir) = dir {
             self.read_dir(dir, true, cx);
@@ -112,7 +127,10 @@ impl Files {
         let Some(tree_state) = self.tree.get(&()) else {
             return;
         };
-        let (row, rows) = (tree_state.tree.selected(), tree_state.rows(page.max(1.0)));
+        let (row, rows) = (
+            tree_state.tree.selected(),
+            tree_state.node_rows(page.max(1.0)),
+        );
         // Без выбранной строки любая клавиша списка выбирает первую.
         let target = step(action, row.unwrap_or(0), rows, true, |_| false);
         let target = target.map(|target| if row.is_some() { target } else { 0 });
@@ -182,8 +200,9 @@ impl Files {
 
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         let (page, line_height, now) = (self.page(&cx.views()), cx.style().line() as f64, cx.now);
+        let name_field = cx.read::<NameField>(&());
         if let Some(tree_state) = self.tree.get_mut(&(), cx) {
-            let rows = tree_state.rows(page);
+            let rows = tree_state.rows(page, name_field);
             tree_state.scroll.wheel(wheel, line_height, rows, now);
         }
     }

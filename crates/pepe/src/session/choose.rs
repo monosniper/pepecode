@@ -180,10 +180,9 @@ impl Session {
         }
         let root = root.to_owned();
         let job = move |system: &dyn crate::system::System| {
-            let recent_list = system
-                .read_state(Path::new(RECENT_FILE))
-                .unwrap_or_default();
-            system.write_state(&[(PathBuf::from(RECENT_FILE), without(&root, &recent_list))]);
+            system.update_state(Path::new(RECENT_FILE), &|recent_list| {
+                without(&root, recent_list)
+            });
         };
         cx.query(
             Query::new(WorkQueue::Writes, job).in_slot(SAVE_RECENT),
@@ -292,6 +291,7 @@ impl Session {
 pub(super) fn recent(system: &dyn crate::system::System) -> Vec<(PathBuf, String)> {
     let recent_list = system
         .read_state(Path::new(RECENT_FILE))
+        .unwrap_or_default()
         .unwrap_or_default();
     let home = system.home().unwrap_or_default();
     let existing = parse(&recent_list)

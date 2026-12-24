@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -573,9 +573,13 @@ fn shut_down(project: LoopFixture) -> LoopFixture {
         let _ = sender.send(project);
     });
 
-    receiver
-        .recv_timeout(MAX_WAIT_TIME)
-        .expect("цикл не кончился: ждёт работ, о конце которых исполнителю не сказано")
+    match receiver.recv_timeout(MAX_WAIT_TIME) {
+        Ok(project) => project,
+        Err(RecvTimeoutError::Timeout) => {
+            panic!("цикл не кончился: ждёт работ, о конце которых исполнителю не сказано")
+        }
+        Err(RecvTimeoutError::Disconnected) => panic!("завершение цикла упало"),
+    }
 }
 
 fn rescued_texts(project: &LoopFixture) -> Vec<String> {

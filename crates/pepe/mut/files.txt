@@ -81,7 +81,7 @@
 
 # files.8.17 запись отмены запаниковавшей работы потеряна
 @ file_ops/mod.rs
--        self.undo_in_progress = Some(record.clone());
+-        self.undo_in_progress = Some(started_record);
 
 # files.8.18 отмена не ждёт прежней
 @ file_ops/mod.rs
@@ -200,8 +200,8 @@
 
 # files.8.42 переписанный файл перечитывает каталог
 @ disk/check.rs
--            let existence_changed = foreign.iter().filter(|it| it.existence_changed);
-+            let existence_changed = foreign.iter();
+-    let existence_changed = foreign.iter().filter(|it| it.existence_changed);
++    let existence_changed = foreign.iter();
 
 # files.8.43 фокус окна дерево не сверяет
 @ files/mod.rs

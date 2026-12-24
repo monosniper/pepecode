@@ -5,11 +5,12 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, BufReader, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    time::Duration,
 };
 
 use pepe_lib::{
-    chat::{self, Chat, ChatThreadInput, ChatUpdate, MAX_OUTPUT_LINE, prepare, read, read_stderr},
+    chat::{self, Chat, ChatThreadInput, ChatUpdate, MAX_OUTPUT_LINE, prepare, read},
     infra::{panics, process, util},
     platform::ensure_private_dir,
 };
@@ -18,6 +19,9 @@ use serde_json::Value;
 
 use super::{ChatEvent, ChatStart, WakeFn};
 use crate::exec::work::{SubscriptionId, SubscriptionSender};
+
+/// Сколько после конца чата ждать конца его ошибок: канал может держать фоновый потомок claude.
+const STDERR_LIMIT: Duration = Duration::from_secs(1);
 
 pub(super) struct ChatProcesses {
     chats: Mutex<BTreeMap<SubscriptionId, Chat>>,
@@ -88,6 +92,9 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
         session,
         transcript,
     } = start;
+    // Стенограмма на диске нужна следующим запускам: вкладка получает текст и без неё. Файл
+    // открывается сразу: потом его могут переименовать.
+    let mut transcript = Transcript::open(transcript);
     let launch = prepare(command, root, session);
     let spawned = (launch.as_ref())
         .map_err(Clone::clone)
@@ -105,13 +112,17 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
     }
     send_event(ChatEvent::Launched(Ok(())));
     chat::write(input, pipes.lines);
-    let stderr_reader = panics::spawn("ошибки чата", move || read_stderr(stderr));
-    // Стенограмма на диске нужна следующим запускам: вкладка получает текст и без неё. Файл
-    // открывается при первой удачной попытке и остаётся открытым до конца потока.
-    let mut file: Option<fs::File> = None;
+    let stderr_start = Arc::new(Mutex::new(Vec::new()));
+    let (stderr_end, stderr_ended) = mpsc::channel();
+    let thread_start = Arc::clone(&stderr_start);
+    panics::spawn("ошибки чата", move || {
+        process::read_start(stderr, &thread_start);
+        // Ошибка значит, что конца уже не ждут.
+        let _ = stderr_end.send(());
+    });
     let mut send_update = |update: ChatUpdate| {
         if let ChatUpdate::Appended(text) = &update {
-            append(&mut file, transcript, text);
+            transcript.append(text);
         }
         send_event(ChatEvent::Update(update));
     };
@@ -132,7 +143,10 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
         update.into_iter().for_each(&mut send_update);
     }
     // Здесь claude объясняет, почему не запустился: без этого чат закончился бы молча.
-    let stderr_text = stderr_reader.join().unwrap_or_default();
+    let _ = stderr_ended.recv_timeout(STDERR_LIMIT);
+    let stderr_bytes =
+        std::mem::take(&mut *stderr_start.lock().unwrap_or_else(PoisonError::into_inner));
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes);
     if !stderr_text.trim().is_empty() {
         send_update(ChatUpdate::Appended(format!(
             "[claude] {}\n",
@@ -141,12 +155,34 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
     }
 }
 
-fn append(file: &mut Option<fs::File>, transcript: &Path, text: &str) {
-    if file.is_none() {
-        *file = OpenOptions::new().append(true).open(transcript).ok();
+/// Стенограмма чата, в которую дописывают; `None` - файл не открылся или не пишется, о чём сказано
+/// в журнале.
+struct Transcript<'a> {
+    path: &'a Path,
+    file: Option<fs::File>,
+}
+
+impl<'a> Transcript<'a> {
+    fn open(path: &'a Path) -> Self {
+        let file = OpenOptions::new().append(true).open(path);
+
+        Transcript {
+            path,
+            file: file.map_err(|error| Self::log_failure(path, &error)).ok(),
+        }
     }
-    if let Some(file) = file {
-        let _ = file.write_all(text.as_bytes());
+
+    fn append(&mut self, text: &str) {
+        if let Some(file) = &mut self.file
+            && let Err(error) = file.write_all(text.as_bytes())
+        {
+            Self::log_failure(self.path, &error);
+            self.file = None;
+        }
+    }
+
+    fn log_failure(path: &Path, error: &io::Error) {
+        log!("стенограмма {} не пишется: {error}", path.display());
     }
 }
 
@@ -198,5 +234,68 @@ mod tests {
         assert_eq!(mode(&home).unwrap() & 0o777, 0o700);
         assert_eq!(mode(&transcript).unwrap() & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&transcript).unwrap(), "привет");
+    }
+
+    /// Чат с программой `script` вместо claude и что от него пришло.
+    fn run_script(state: &Path, script: &str) -> (ChatStart, Vec<ChatUpdate>) {
+        let program = state.join("claude");
+        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        set_mode(&program, 0o755).unwrap();
+        let start = ChatStart {
+            command: program.display().to_string(),
+            root: state.to_owned(),
+            session: "00000000-0000-0000-0000-000000000000".into(),
+            transcript: create_transcript(&state.join("chats"), "привет\n").unwrap(),
+        };
+        let updates = Mutex::new(Vec::new());
+        let (_chat, pipes) = Chat::new();
+        run(&start, pipes, &|event| {
+            if let ChatEvent::Update(update) = event {
+                updates.lock().unwrap().push(update);
+            }
+        });
+
+        (start, updates.into_inner().unwrap())
+    }
+
+    /// Стенограмму переименовали до первого слова claude: оно дописано в тот же файл.
+    #[test]
+    fn transcript_moved_before_the_first_word_gets_it() {
+        let state = TempDir::new("chat-moved");
+        let script = format!(
+            "for file in '{0}'/chats/*.md; do mv \"$file\" '{0}/moved.md'; done; echo причина >&2",
+            state.display()
+        );
+        let (start, updates) = run_script(&state, &script);
+        assert_eq!(updates.len(), 1, "{updates:?}");
+        assert!(!start.transcript.exists());
+        let moved = fs::read_to_string(state.join("moved.md")).unwrap();
+        assert!(
+            moved.starts_with("привет\n") && moved.contains("причина"),
+            "{moved}"
+        );
+    }
+
+    /// Канал ошибок держит фоновый потомок claude: чат кончается, не дожидаясь его.
+    #[test]
+    fn chat_ends_without_the_children_that_hold_its_errors() {
+        let state = TempDir::new("chat-child");
+        let started = std::time::Instant::now();
+        let (_, updates) = run_script(&state, "echo причина >&2; sleep 20 >/dev/null &");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(
+            matches!(&updates[..], [ChatUpdate::Appended(text)] if text.contains("причина")),
+            "{updates:?}"
+        );
+    }
+
+    /// Диск полон: дальше в файл не пишется, а чат идёт.
+    #[test]
+    fn full_disk_stops_only_the_transcript() {
+        let mut transcript = Transcript::open(Path::new("/dev/full"));
+        assert!(transcript.file.is_some());
+        transcript.append("раз");
+        assert!(transcript.file.is_none());
+        transcript.append("два");
     }
 }

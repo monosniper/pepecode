@@ -25,7 +25,7 @@ use pepe_ui::draw::{FONT_SIZE, FontDatabase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
-    harness::{Harness, RecordedMachine, mods},
+    harness::{Harness, MAX_WORK_ROUNDS, RecordedMachine, mods},
     probes::ObserverProbeMsg,
     updates::description,
     windows,
@@ -137,6 +137,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
             "view" => "просмотр ветки",
             other => panic!("работы git `{other}` нет"),
         }),
+        // Свою ли запись заметила слежка: для итогов это не работа.
+        (WorkQueue::Reads, Some("recent write")) => None,
         (WorkQueue::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let entry = JOBS.iter().find(|(slot, _)| *slot == name);
@@ -337,7 +339,7 @@ impl Player {
                     harness.updates(|updates| updates.setup.is_configured = true);
                 }
             }
-            harness.exec.send(UpdatesMsg::Start { keeps_tabs: true });
+            harness.exec.send(UpdatesMsg::Start { is_review: false });
         }
         // Значок редактора рисуют стартовый экран и раздел "О программе".
         if recording.release.is_some() {
@@ -531,11 +533,11 @@ impl Player {
             }),
             Step::Type(text) => {
                 for letter in text.chars() {
-                    match letter {
-                        '\n' => self.key(press::pressed("Enter")),
-                        '\t' => self.key(press::pressed("Tab")),
-                        letter => self.harness.exec.key(&press::text(&letter.to_string())),
-                    }
+                    self.key(match letter {
+                        '\n' => press::pressed("Enter"),
+                        '\t' => press::pressed("Tab"),
+                        letter => press::text(&letter.to_string()),
+                    });
                     // Каждый символ начинает свою работу, и в списке она отдельная.
                     self.take_works();
                 }
@@ -685,7 +687,7 @@ impl Player {
 
     /// Исполняет по порядку работы, названные в итогах `name`, пока они не кончатся; прочие ждут.
     fn work_named(&mut self, name: &str) {
-        loop {
+        for _ in 0..MAX_WORK_ROUNDS {
             let (named, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.taken_works)
                 .into_iter()
                 .partition(|work| work_label(work) == Some(name));
@@ -701,12 +703,15 @@ impl Player {
                 return;
             }
         }
+        panic!("работа `{name}` не стихает за {MAX_WORK_ROUNDS} кругов");
     }
 
     /// Исполняет по порядку все работы, пока они не кончатся.
     fn work(&mut self) {
-        loop {
+        let mut last_works = Vec::new();
+        for _ in 0..MAX_WORK_ROUNDS {
             let works = std::mem::take(&mut self.taken_works);
+            let work_names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
             let is_idle = works.is_empty();
             for work in works {
                 let finished = work.run(&*self.harness.system);
@@ -717,7 +722,9 @@ impl Player {
             if is_idle && !has_message && self.taken_works.is_empty() {
                 return;
             }
+            last_works = work_names;
         }
+        panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов, последние: {last_works:?}");
     }
 
     pub(super) fn has_file(&self, path: &str) -> bool {

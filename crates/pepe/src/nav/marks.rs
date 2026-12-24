@@ -137,6 +137,8 @@ impl Nav {
         let edits = outline_revision.and_then(|&outline_revision| {
             cx.read::<Journal>(path)?.changes_since(outline_revision)
         });
+        // Если журнал не помнит правок после структуры, строк методов не узнать до свежей.
+        let is_lost = outline_revision.is_some() && edits.is_none();
         if let Some(edits) = edits {
             shift(&mut marks, &mut method_icons, &edits);
         }
@@ -144,7 +146,7 @@ impl Nav {
         let is_unchanged = current.is_some_and(|current| {
             current.marks == marks && current.decorations.method_icons == method_icons
         });
-        if !is_unchanged {
+        if !is_unchanged && !is_lost {
             match self.method_icons.get_mut(path, cx) {
                 Some(current) => {
                     (current.marks, current.revision) = (marks, Some(revision));

@@ -71,6 +71,25 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Найдены несохранённые правки после сбоя: {count} {}",
             plural(count, forms(CountNoun::Files))
         ),
+        Phrase::LinkRefused(link) => {
+            write!(
+                f,
+                "{link}: открываются только ссылки на сайты, почту и файлы рядом"
+            )
+        }
+        Phrase::ChangedLinesUnknown(path) => {
+            write!(f, "{path}: изменённые строки не получены, git не ответил")
+        }
+        Phrase::ReplaceTruncated(done) => {
+            write!(
+                f,
+                "{done}; файлов в проекте слишком много, просмотрены только первые"
+            )
+        }
+        Phrase::RescueNotText(path) => write!(
+            f,
+            "{path}: файл больше не текстовый, несохранённые правки остались в аварийной копии"
+        ),
         Phrase::RescueUnreadable(paths) => {
             write!(f, "несохранённые правки после сбоя не прочитались: {paths}")
         }

@@ -1,14 +1,14 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа.
 
-use pepe_ui::{
-    draw::{
-        DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
-        code::{FILL_ACTIVE, FILL_HOVER},
-        title::{Heading, TitleBarLayout, TitleButton},
-    },
-    picture::{Picture, shrink},
+use std::sync::Arc;
+
+use pepe_ui::draw::{
+    DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
+    code::{FILL_ACTIVE, FILL_HOVER},
+    title::{Heading, TitleBarLayout, TitleButton},
 };
 
+use super::view::TitleIconView;
 use crate::exec::input::HitSpot;
 
 pub(super) struct TitleBar<'a> {
@@ -63,7 +63,7 @@ impl TitleBar<'_> {
     /// Рисует заголовок; `hovered` - что в нём под указателем.
     pub(super) fn paint(
         &self,
-        favicon: Option<&Picture>,
+        icon: Option<&TitleIconView>,
         hovered: Option<HitSpot>,
         out: &mut DrawList,
     ) {
@@ -82,7 +82,7 @@ impl TitleBar<'_> {
                         self.style.on_chrome(FILL_HOVER),
                     );
                 }
-                self.project(project.0, favicon, out);
+                self.project(project.0, icon, out);
             }
             if branch.1 > branch.0 {
                 if hovered == Some(HitSpot::Branch) {
@@ -102,16 +102,15 @@ impl TitleBar<'_> {
     }
 
     /// Кнопка проекта: значок приложения, имя, стрелка.
-    fn project(&self, left: f32, favicon: Option<&Picture>, out: &mut DrawList) {
+    fn project(&self, left: f32, icon: Option<&TitleIconView>, out: &mut DrawList) {
         let (style, height) = (self.style, self.area.height);
         let (scale, ui) = (style.scale, style.scale.ui);
         let icon_left = left + TitleBarLayout::PAD * ui;
-        let icon_size = (TitleBarLayout::ICON * ui).round() as usize;
-        if let Some(picture) = favicon {
+        if let Some(TitleIconView { size, pixels }) = icon {
             out.push(Item::Picture {
-                pixels: shrink(picture, (icon_size, icon_size)).into(),
-                width: icon_size,
-                at: (icon_left as usize, height.saturating_sub(icon_size) / 2),
+                pixels: Arc::clone(pixels),
+                width: *size,
+                at: (icon_left as usize, height.saturating_sub(*size) / 2),
             });
         }
         let name = self.fonts.lay(Face::Strong, self.heading.project, scale);

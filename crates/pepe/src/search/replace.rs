@@ -37,7 +37,7 @@ fn plan(
     token: &CancelToken,
 ) -> ReplacePlan {
     let (mut changed_files, mut text_replacements) = (Vec::new(), Vec::new());
-    let (files, _) = system.list_project_files(&replacement.root, &|| token.is_needed());
+    let (files, is_truncated) = system.list_project_files(&replacement.root, &|| token.is_needed());
     let files = files.into_iter().map(|file| replacement.root.join(file));
     let (query, new_text) = replacement.query_and_replacement();
     for path in files.filter(|path| !is_excluded(path)) {
@@ -65,6 +65,7 @@ fn plan(
         files: changed_files,
         texts: text_replacements,
         swap: replacement,
+        is_truncated,
     }
 }
 
@@ -128,8 +129,16 @@ impl Search {
 
             return self.replace_finished(cx);
         };
-        let ReplacePlan { files, texts, swap } = plan;
-        let mut summary = ReplaceSummary::default();
+        let ReplacePlan {
+            files,
+            texts,
+            swap,
+            is_truncated,
+        } = plan;
+        let mut summary = ReplaceSummary {
+            is_truncated,
+            ..ReplaceSummary::default()
+        };
         for TextReplacements {
             path,
             revision,

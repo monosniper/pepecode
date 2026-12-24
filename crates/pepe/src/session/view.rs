@@ -11,6 +11,8 @@ use crate::exec::{
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 /// Сколько после последней правки ждёт запись аварийной копии.
 pub(crate) const COPY_DELAY: Duration = Duration::from_millis(1500);
+/// Через сколько пишется снова аварийная копия, которая не записалась.
+pub(crate) const COPY_RETRY_DELAY: Duration = Duration::from_secs(30);
 /// Для скольких закрытых файлов проекта хранится место.
 pub(crate) const MAX_REMEMBERED_FILES: usize = 500;
 

@@ -76,6 +76,10 @@ pub fn own_group(command: &mut Command) -> &mut Command {
     command
 }
 
+pub fn terminate_group(_: u32) -> io::Result<()> {
+    Err(unsupported())
+}
+
 pub fn kill_group(_: u32) -> io::Result<()> {
     Err(unsupported())
 }

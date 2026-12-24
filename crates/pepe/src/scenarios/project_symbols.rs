@@ -533,3 +533,36 @@ fn project_menu_opens_the_search() {
         assert!(!actions.any(|action| action == KeyAction::FindSymbol));
     });
 }
+
+/// Прежний список ещё плавно едет, а вопрос о набранном уходит серверу в свой срок.
+#[test]
+fn question_goes_in_time_while_the_list_still_moves() {
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(Some(capabilities(true)));
+        let uri = format!("file://{}", h.path("src/run.rs").display());
+        let found: Vec<Value> = (0..60)
+            .map(|line| {
+                let range = range((line, 0), (line, 3));
+
+                json!({"name": format!("run{line}"), "kind": 12,
+                    "location": {"uri": uri, "range": range}})
+            })
+            .collect();
+        h.answers(METHOD, Ok(json!(found)));
+        h.open("a.rs", false);
+        h.key("Ctrl+T");
+        type_and_pause(h, "ru");
+        h.settle();
+        assert_eq!(rows(h).count, 60);
+        assert_eq!(queries(h), ["ru"]);
+        let row = h.label(&INPUT_LINE, "run1");
+        h.key("n");
+        h.advance_and_wake(TYPING_DELAY - std::time::Duration::from_millis(1));
+        h.wheel(row, 3.0);
+        assert!(h.exec.is_animating(), "список едет");
+        h.wait(1);
+        assert!(h.exec.is_animating(), "и ещё не доехал");
+        h.work();
+        assert_eq!(queries(h), ["run"]);
+    });
+}

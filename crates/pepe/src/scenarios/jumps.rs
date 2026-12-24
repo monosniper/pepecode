@@ -147,7 +147,7 @@ fn drawn_top(h: &Harness, name: &str) -> f64 {
     let rows = h.rows(&h.text_area(name));
     let (rect, number) = rows.first().expect("область не нарисована");
 
-    number.parse::<f64>().expect("номер ряда") + (h.top(name) - rect.y) / ROW_HEIGHT
+    number.parse::<f64>().expect("номер ряда") + (h.area_y(name) - rect.y) / ROW_HEIGHT
 }
 
 /// Колесо крутят над панелью без фокуса и сразу же над панелью с фокусом: первая останавливается,

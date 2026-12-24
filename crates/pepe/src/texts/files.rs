@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Command, IndentationLayer};
+use pepe_core::{Buffer, Command, IndentationLayer};
 use pepe_lib::{infra::util::path_after_move, session::file_view_states::FileViewState};
 use pepe_ui::text::Phrase;
 
@@ -17,7 +17,10 @@ use super::{
     places::OpeningLayer,
 };
 use crate::{
-    disk::{msg::Overwrite, view::PendingWrite},
+    disk::{
+        msg::{DiskMsg, Overwrite},
+        view::PendingWrite,
+    },
     exec::{
         Cx,
         view::{EDITOR, Place, PlaceId, WorkIndicator},
@@ -33,6 +36,18 @@ use crate::{
 };
 
 const EDITORCONFIG: RequestSlot = RequestSlot::new("editorconfig");
+
+/// Сообщает, встал ли на место спасённый текст файла `path`: копия, которая не пригодилась, остаётся.
+fn report_rescued(path: &Path, is_replaced: bool, cx: &mut Cx<Texts>) {
+    match is_replaced {
+        true => cx.emit(TextsEvent::Rescued {
+            path: path.to_owned(),
+        }),
+        false => cx.send(StatusMsg::Fail(
+            Phrase::RescueNotText(&path.display()).to_string(),
+        )),
+    }
+}
 
 impl Texts {
     /// Ставит слой открытия, пока хоть один файл читается, и убирает его потом.
@@ -146,11 +161,9 @@ impl Texts {
             },
         );
         self.update_opening_layer(cx);
-        let (file_path, encoding, template) = (
-            path.clone(),
-            self.encodings.get(&path).copied(),
-            params.template,
-        );
+        // Кодировка прошлого сеанса годится один раз: потом её могли сменить.
+        let (file_path, encoding, template) =
+            (path.clone(), self.encodings.remove(&path), params.template);
         let query = Query::new(WorkQueue::Reads, move |system| {
             let creation = template.map_or(Ok(()), |template| system.create(&file_path, template));
             let loaded = creation.and_then(|()| {
@@ -162,7 +175,7 @@ impl Texts {
 
                 Ok(LoadedFile {
                     buffer,
-                    stamp,
+                    stamp: Some(stamp),
                     indentation,
                 })
             });
@@ -180,25 +193,40 @@ impl Texts {
     }
 
     /// Заводит текст из прочитанного файла. Если файла больше не ждут, прочитанное отбрасывается.
+    /// Спасённый после сбоя текст открывается, даже когда сам файл не прочитан.
     pub(super) fn loaded(&mut self, path: PathBuf, answer: Answer<Loaded>, cx: &mut Cx<Self>) {
         let Some(opening) = self.opening.remove(&path) else {
             return;
         };
         self.update_opening_layer(cx);
-        let file = match answer {
-            Answer::Fresh(Ok(loaded)) => loaded,
-            Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
+        let read_result = match answer {
+            Answer::Fresh(loaded) => loaded,
             Answer::Cached(_) | Answer::Failed => {
-                let message = Phrase::ReadFailed(&path.display()).to_string();
+                Err(Phrase::ReadFailed(&path.display()).to_string())
+            }
+        };
+        let file = match read_result {
+            Ok(file) => file,
+            Err(error) => {
+                cx.send(StatusMsg::Fail(error));
+                if opening.rescued_text.is_none() {
+                    return;
+                }
+                // Файл может быть на месте и не читаться: о нём спросит `Disk`.
+                cx.send(DiskMsg::Recheck(path.clone()));
 
-                return cx.send(StatusMsg::Fail(message));
+                LoadedFile {
+                    buffer: Buffer::empty(&path),
+                    stamp: None,
+                    indentation: FileIndentation::default(),
+                }
             }
         };
         let mut open_text = OpenText::new(file, opening.params.for_preview);
         open_text.update_indentation(&path, &cx.views(), cx.now);
         open_text.wraps = self.wraps.remove(&path);
         if let Some(text) = &opening.rescued_text {
-            open_text.replace(text);
+            report_rescued(&path, open_text.replace(text), cx);
         }
         // Сначала восстанавливается место, где файл закрыли; если просили другое, `show` перейдёт к
         // нему.
@@ -293,7 +321,7 @@ impl Texts {
     pub(super) fn rescued(&mut self, path: PathBuf, text: String, cx: &mut Cx<Self>) {
         if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
             open_text.stop_animations(cx.now);
-            open_text.replace(&text);
+            report_rescued(&path, open_text.replace(&text), cx);
             return self.update_layout(&path, false, cx);
         }
         let params = OpenParams {

@@ -21,7 +21,7 @@ use pepe_ui::{
 use serde_json::{Value, json};
 
 use super::{
-    harness::{self, Harness, default_capabilities, in_both_orders},
+    harness::{self, Harness, MAX_WORK_ROUNDS, default_capabilities, in_both_orders},
     vcs::{both_repo, git, words},
 };
 use crate::{
@@ -1211,7 +1211,7 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
 /// Выполняет все работы, кроме разборов, и возвращает разборы невыполненными.
 fn take_parse_works(h: &mut Harness) -> Vec<crate::exec::work::RunnableWork> {
     let mut parse_works = Vec::new();
-    loop {
+    for _ in 0..MAX_WORK_ROUNDS {
         let works = h.exec.take_works().into_iter();
         let (parses, other_works): (Vec<_>, Vec<_>) =
             works.partition(|it| it.queue() == WorkQueue::Highlight);
@@ -1225,6 +1225,7 @@ fn take_parse_works(h: &mut Harness) -> Vec<crate::exec::work::RunnableWork> {
             .collect();
         h.finish(finished);
     }
+    panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
 }
 
 // Подписи языков в настройках.

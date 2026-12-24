@@ -44,6 +44,7 @@ const LONG: &str =
     "beta();\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";
 
 const DEFINITION: &str = "textDocument/definition";
+const OUTLINE: &str = "textDocument/documentSymbol";
 const IMPLEMENTATION: &str = "textDocument/implementation";
 const REFERENCES: &str = "textDocument/references";
 
@@ -577,6 +578,7 @@ fn places_of_a_text_no_longer_shown_are_dropped() {
         h.answers(DEFINITION, Ok(json!([protocol_location(h, "b.rs", 2, 3)])));
         h.key("Ctrl+B");
         h.work();
+        assert_eq!(h.take_requests(DEFINITION).len(), 1);
         h.open("vendor/c.rs", false);
         h.settle();
         assert_eq!(current_location(h).0, "c.rs");
@@ -646,9 +648,14 @@ fn outline_of_a_former_text_raises_no_signs() {
         h.ask_open("h/a.rs", false);
         h.work();
         place_caret_at_start(h, "h/a.rs");
+        assert_eq!(h.take_requests(OUTLINE).len(), 1, "структуру спросили");
         h.key("Enter");
         h.work_on_replies();
         assert_eq!(method_icons(h, "h/a.rs"), []);
+        h.wait(1000);
+        h.settle();
+        let icons = [(2, true)];
+        assert_eq!(method_icons(h, "h/a.rs"), icons, "ответ о нынешнем тексте");
     });
 }
 
@@ -656,4 +663,25 @@ fn outline_of_a_former_text_raises_no_signs() {
 fn place_caret_at_start(h: &mut Harness, name: &str) {
     let area = h.text_area(name);
     h.click(&area, 0, 0);
+}
+
+/// Из ответа об имени после `new` нужен один класс, только когда спрашивают определение:
+/// использования и реализации показаны все.
+#[test]
+fn usages_and_implementations_after_new_are_all_listed() {
+    for (method, key) in [(REFERENCES, "Alt+F7"), (IMPLEMENTATION, "Ctrl+Alt+B")] {
+        in_both_orders(FILES, |h| {
+            place_caret(h, "n.rs", 1, 9);
+            let places = json!([
+                protocol_location(h, "b.rs", 2, 3),
+                protocol_location(h, "b.rs", 3, 13)
+            ]);
+            h.answers(method, Ok(places));
+            h.key(key);
+            h.settle();
+            assert_eq!(h.take_requests(method).len(), 1, "{method}");
+            let menu = open_menu(h).expect("список мест");
+            assert_eq!(menu_rows(&menu).len(), 2, "{method}");
+        });
+    }
 }

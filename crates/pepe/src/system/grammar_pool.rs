@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pepe_lib::lang::syntax::{Grammars, parse_snapshot};
 
-use super::{HighlightRequest, ParseResult};
+use super::{HighlightRequest, Language, ParseResult};
 
 #[derive(Default)]
 pub struct GrammarPool(Mutex<PoolState>);
@@ -15,9 +15,35 @@ struct PoolState {
     /// Номер установки грамматик, после которой готовились наборы.
     install_number: u64,
     free: Vec<Grammars>,
+    /// Ошибки грамматик, которые достались разборам в фоне: о них ещё не сказано.
+    unreported_failures: Vec<(Language, String)>,
     /// Сколько наборов приготовлено с нуля.
     #[cfg(test)]
     created_count: usize,
+}
+
+impl PoolState {
+    /// Запоминает ошибку, доставшуюся разбору в фоне, и отдаёт её первому обычному разбору `parsed`
+    /// языка.
+    fn pass_failure<T>(
+        &mut self,
+        language: Language,
+        parsed: Result<T, String>,
+        is_background: bool,
+    ) -> Result<T, String> {
+        let failures = &mut self.unreported_failures;
+        let known = failures.iter().position(|(failed, _)| *failed == language);
+        match (&parsed, known) {
+            (Err(error), None) if is_background => {
+                log!("{}: {error}", language.id());
+                failures.push((language, error.clone()));
+            }
+            (_, Some(index)) if !is_background => return Err(failures.remove(index).1),
+            _ => {}
+        }
+
+        parsed
+    }
 }
 
 impl GrammarPool {
@@ -25,11 +51,14 @@ impl GrammarPool {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Разбирает текст, правленый - по изменённому. Наборы, подготовленные до установки `install_number`, выбрасывает.
+    /// Разбирает текст, правленый - по изменённому. Наборы, подготовленные до установки
+    /// `install_number`, выбрасывает. Набор сообщает об ошибке грамматики один раз; если она
+    /// досталась разбору `is_background`, её вернёт и следующий обычный разбор языка.
     pub fn parse(
         &self,
         request: &HighlightRequest,
         install_number: u64,
+        is_background: bool,
     ) -> Result<ParseResult, String> {
         let (mut grammars, install_number) = {
             let mut state = self.lock_state();
@@ -49,11 +78,12 @@ impl GrammarPool {
         let previous = request.previous.as_ref();
         let parsed = parse_snapshot(&mut grammars, request.language, &request.text, previous);
         let mut state = self.lock_state();
-        if state.install_number == install_number {
-            state.free.push(grammars);
+        if state.install_number != install_number {
+            return parsed;
         }
+        state.free.push(grammars);
 
-        parsed
+        state.pass_failure(request.language, parsed, is_background)
     }
 
     /// Сколько наборов приготовлено с нуля с последней установки.
@@ -72,6 +102,23 @@ mod tests {
     use super::*;
     use crate::system::Language;
 
+    /// Ошибка грамматики досталась разбору в фоне: первый обычный разбор языка сообщает о ней, а
+    /// следующие молчат.
+    #[test]
+    fn failure_of_a_background_parse_is_reported_by_the_next_one() {
+        let mut state = PoolState::default();
+        let failed = Err::<(), _>("нет".to_owned());
+        let mut pass =
+            |language, parsed, is_background| state.pass_failure(language, parsed, is_background);
+        assert_eq!(pass(Language::Rust, failed.clone(), true), failed);
+        assert_eq!(pass(Language::Rust, Ok(()), true), Ok(()));
+        assert_eq!(pass(Language::Python, Ok(()), false), Ok(()));
+        assert_eq!(pass(Language::Rust, Ok(()), false), failed);
+        assert_eq!(pass(Language::Rust, Ok(()), false), Ok(()));
+        assert_eq!(pass(Language::Python, failed.clone(), false), failed);
+        assert_eq!(pass(Language::Python, Ok(()), false), Ok(()));
+    }
+
     #[test]
     fn missing_grammar_is_tried_again_after_an_installation() {
         let grammar_pool = GrammarPool::default();
@@ -84,7 +131,7 @@ mod tests {
             previous: None,
         };
         for (install_number, is_ready) in [(0, false), (1, true), (0, true)] {
-            grammar_pool.parse(&request, install_number).unwrap();
+            grammar_pool.parse(&request, install_number, false).unwrap();
             let state = grammar_pool.lock_state();
             let [grammars] = &state.free[..] else {
                 panic!("наборов {}", state.free.len());

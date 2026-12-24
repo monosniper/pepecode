@@ -2,8 +2,8 @@
 
 # navigation.17.01 цвета мест не приходят после показа
 @ nav/locations.rs
-                 code.spans = spans.into();
-             }
+         if !is_changed {
+             return;
          }
          let items = menu.items.clone();
 -        cx.send(PopupMsg::ReplaceItems {

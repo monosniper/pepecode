@@ -225,10 +225,10 @@ fn question_about_the_deleted_file_without_edits_has_one_choice() {
     });
 }
 
-/// Во время записи с ответом "Записать мой" снова нажат Ctrl+S: вторая запись тоже идёт поверх
-/// того, что появилось на диске после первой.
+/// Во время записи с ответом "Записать мой" снова нажат Ctrl+S, а после неё файл сменился ещё раз:
+/// об этой перемене пользователь не знал, и вторая запись о ней спрашивает.
 #[test]
-fn save_asked_again_remembers_over() {
+fn save_asked_again_does_not_overwrite_an_unseen_change() {
     in_both_orders(FILES, |h| {
         open_edited(h);
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
@@ -245,14 +245,22 @@ fn save_asked_again_remembers_over() {
         h.rewrite("a.rs", "чужое после первой\n");
         h.finish(first_writes);
         h.settle();
+        assert_eq!(
+            (h.on_disk("a.rs").as_str(), h.questions()),
+            ("чужое после первой\n", 1)
+        );
+        h.key("Left");
+        h.key("Enter");
+        h.settle();
         assert_saved(h, "xyalpha\n");
     });
 }
 
 /// Пользователь ответил "Записать мой", а итог проверки файлов, начатой до ответа, пришёл посреди
-/// записи.
+/// записи: вопроса он не открывает. Второе чужое изменение, о котором в вопросе речи не было,
+/// запись не затирает, а спрашивает снова.
 #[test]
-fn check_overtaken_by_the_answer_does_not_ask_again() {
+fn change_after_the_question_is_asked_about_by_the_write() {
     in_both_orders(FILES, |h| {
         open_edited(h);
         h.change_on_disk("a.rs", "чужое\n");
@@ -264,6 +272,13 @@ fn check_overtaken_by_the_answer_does_not_ask_again() {
         h.key("Enter");
         h.finish(finished_checks);
         assert_eq!(h.questions(), 0);
+        h.settle();
+        assert_eq!(
+            (h.on_disk("a.rs").as_str(), h.questions()),
+            ("чужое другое\n", 1)
+        );
+        h.key("Left");
+        h.key("Enter");
         h.settle();
         assert_saved(h, "xalpha\n");
     });
@@ -542,6 +557,10 @@ fn own_write_of_the_former_opening_is_foreign_to_the_new_one() {
 #[test]
 fn unreadable_mark_is_forgotten_with_the_text() {
     use std::os::unix::fs::PermissionsExt;
+    // Пользователь root читает и закрытый файл: отметке неоткуда взяться.
+    if !pepe_lib::platform::permissions_are_enforced() {
+        return;
+    }
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.rewrite("a.rs", "закрыт от чтения\n");

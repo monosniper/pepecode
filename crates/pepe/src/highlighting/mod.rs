@@ -148,7 +148,9 @@ fn file_colors(
             previous: None,
         };
 
-        system.highlight(&request, grammar_generation).ok()
+        let is_background = true;
+
+        (system.highlight(&request, grammar_generation, is_background)).ok()
     };
     let colors = read().map(|parsed| Arc::new(parsed.colors));
 
@@ -216,7 +218,7 @@ impl Highlighting {
             previous: self.previous_parse(path, cx),
         };
         let query = Query::new(WorkQueue::Highlight, move |system| {
-            system.highlight(&request, grammar_generation)
+            system.highlight(&request, grammar_generation, false)
         });
         let requested_path = path.clone();
         cx.query(query.in_slot(request_slot(path)), move |answer| {

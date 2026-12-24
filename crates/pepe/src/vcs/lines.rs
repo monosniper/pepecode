@@ -7,10 +7,10 @@ use pepe_core::TextPosition;
 use pepe_lib::vcs::{branch_review::GIT_NETWORK_TIMEOUT, git};
 use pepe_ui::{
     draw::TextDecorations,
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 
-use super::{BLAME, DIFF, LineInfo, Review, Vcs, git_output, msg::VcsMsg, output_or_empty};
+use super::{BLAME, DIFF, LineInfo, Review, Vcs, git_output, msg::VcsMsg, output_or_none};
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader,
@@ -79,7 +79,7 @@ impl Vcs {
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
-        if !self.local_branches.has_repo || !text.supported || text.dirty {
+        if !self.local_branches.has_repo() || !text.supported || text.dirty {
             return;
         }
         let revision = text.revision();
@@ -129,7 +129,7 @@ impl Vcs {
             // Пока git отвечал, текст перечитали с диска.
             return self.ask_blame(&path, cx);
         };
-        let blames = git::blame(&output_or_empty(answer));
+        let blames = git::blame(&output_or_none(answer).unwrap_or_default());
         // Без записанных строк (файл вне репозитория) авторов нет.
         let blames = match blames.iter().any(Option::is_some) {
             true => blames,
@@ -184,6 +184,8 @@ impl Vcs {
             // Журнал правок не доходит до той ревизии: авторы придут со свежим ответом.
             None => lines.blame = None,
         }
+        // Прошлый вопрос об изменённых строках мог остаться без ответа.
+        self.ask_diff(path, cx);
     }
 
     /// Спрашивает, какие строки текста `path` изменены от ревизии просмотра: один раз на открытие.
@@ -194,6 +196,10 @@ impl Vcs {
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
+        // О файле вне рабочего каталога просмотра git ничего не знает.
+        if !path.starts_with(&self.root) {
+            return;
+        }
         if !self.diff_requested.insert(path.clone()) {
             return;
         }
@@ -204,13 +210,10 @@ impl Vcs {
             };
             let name = name.to_string_lossy();
             // Рабочий каталог просмотра - частичный клон: содержимое git дочитывает с сервера.
-            let arguments = ["diff", "-U0", &base, "HEAD", "--", &name];
+            // Сравнивается сам файл, а не HEAD: в нём могут быть записанные правки без коммита.
+            let arguments = ["diff", "-U0", &base, "--", &name];
 
-            GitOutput(Some(
-                system
-                    .git(dir, &arguments, GIT_NETWORK_TIMEOUT)
-                    .unwrap_or_default(),
-            ))
+            GitOutput(system.git(dir, &arguments, GIT_NETWORK_TIMEOUT).ok())
         });
         let cache_key = format!("diff {}", self.review.as_ref().map_or("", |it| &it.base));
         let query = query.cached_for(DependsOn::File(path.clone()), cache_key);
@@ -245,9 +248,16 @@ impl Vcs {
             self.diff_requested.remove(&path);
             return self.ask_diff(&path, cx);
         };
+        let Some(output) = output_or_none(answer) else {
+            // Вопрос повторится, когда текст сменится или откроется снова.
+            self.diff_requested.remove(&path);
+            let message = Phrase::ChangedLinesUnknown(&path.display()).to_string();
+
+            return cx.send(StatusMsg::Fail(message));
+        };
         let (current_revision, loaded_revision, line_count) =
             (text.revision(), text.loaded, text.snapshot.line_count());
-        let mut changes = Arc::new(git::changed(&output_or_empty(answer)));
+        let mut changes = Arc::new(git::changed(&output));
         git::shift(&mut changes, &mut None, &edits, line_count);
         let start = TextPosition { line: 0, column: 0 };
         let is_caret_at_start = Self::shown_path(cx).as_ref() == Some(&path)

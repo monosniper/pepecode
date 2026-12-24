@@ -52,7 +52,7 @@ use super::{
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
-    project,
+    is_web_address, project,
     server_processes::ServerProcesses,
     store,
 };
@@ -145,6 +145,10 @@ impl Trash for RealSystem {
     }
 }
 
+/// Срок переключения ветки: большой проект и файлы LFS пишутся на диск долго, а прерванный переход
+/// оставил бы часть файлов от одной ветки, часть от другой.
+const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(3600);
+
 impl System for RealSystem {
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>> {
         file_ops::read(dir)
@@ -217,12 +221,16 @@ impl System for RealSystem {
         copies.iter().for_each(|copy| remove_copy(copy));
     }
 
-    fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
+    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String> {
         store::read_state(self.state.as_deref(), name)
     }
 
     fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
         store::write_state(self.state.as_deref(), files);
+    }
+
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
+        store::update_state(self.state.as_deref(), name, change);
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -241,8 +249,9 @@ impl System for RealSystem {
         &self,
         request: &HighlightRequest,
         install_number: u64,
+        is_background: bool,
     ) -> Result<ParseResult, String> {
-        GRAMMAR_POOL.parse(request, install_number)
+        GRAMMAR_POOL.parse(request, install_number, is_background)
     }
 
     fn copy(&self, text: ClipboardText) {
@@ -350,6 +359,10 @@ impl System for RealSystem {
     }
 
     fn open_url(&self, address: &str) -> Result<(), String> {
+        if !is_web_address(address) {
+            return Err(Phrase::LinkRefused(&address).to_string());
+        }
+
         platform::open(OsStr::new(address))
     }
 
@@ -382,16 +395,22 @@ impl System for RealSystem {
     }
 
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
-        let run = |arguments: &[&str]| git::run_for_user(root, arguments, GIT_NETWORK_TIMEOUT);
+        let run = |arguments: &[&str], limit| git::run_for_user(root, arguments, limit);
         let remote_branch = format!("origin/{name}");
         let result = match remote {
             true => {
                 let reference = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
 
-                run(&["fetch", "--no-tags", "origin", &reference])
-                    .and_then(|_| run(&["checkout", "-b", name, "--track", &remote_branch]))
+                let switch = ["checkout", "-b", name, "--track", &remote_branch];
+
+                run(
+                    &["fetch", "--no-tags", "origin", &reference],
+                    GIT_NETWORK_TIMEOUT,
+                )
+                .and_then(|_| run(&switch, CHECKOUT_TIMEOUT))
             }
-            false => run(&["checkout", name]),
+            // Без `--` имя удалённой ветки, которое совпало с файлом, вернуло бы файл из индекса.
+            false => run(&["checkout", name, "--"], CHECKOUT_TIMEOUT),
         };
 
         result.map(drop)
@@ -518,7 +537,7 @@ mod tests {
     use std::{fs, os::unix::process::CommandExt, path::Path, sync::Arc};
 
     use pepe_core::Buffer;
-    use pepe_lib::infra::util::TempDir;
+    use pepe_lib::infra::{process::quoted, util::TempDir};
 
     use super::*;
     use crate::system::Language;
@@ -535,7 +554,7 @@ mod tests {
         let wake: WakeFn = Arc::new(|| {});
         for _ in 0..2 {
             RealSystem::new(None, wake.clone())
-                .highlight(&request, 0)
+                .highlight(&request, 0, false)
                 .unwrap();
         }
         assert_eq!(GRAMMAR_POOL.created_count(), 1);
@@ -585,6 +604,46 @@ mod tests {
         assert_eq!(git(&project, &head), "main");
     }
 
+    /// Ветки из устаревшего списка уже нет, а файл с её именем есть: переход отказывает, а не
+    /// возвращает файл из индекса.
+    #[test]
+    fn checkout_of_a_missing_branch_spares_the_file_of_its_name() {
+        let project = TempDir::new("checkout-file");
+        let run = |arguments: &[&str]| {
+            git::run_for_user(&project, arguments, GIT_NETWORK_TIMEOUT).unwrap()
+        };
+        run(&["init", "-q", "-b", "main"]);
+        fs::write(project.join("docs"), "записано\n").unwrap();
+        run(&["add", "-A"]);
+        let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        run(&[&author[..], &["commit", "-q", "-m", "начало"]].concat());
+        fs::write(project.join("docs"), "правка\n").unwrap();
+        let system = RealSystem::new(None, Arc::new(|| {}));
+        assert!(system.checkout(&project, "docs", false).is_err());
+        assert_eq!(
+            fs::read_to_string(project.join("docs")).unwrap(),
+            "правка\n"
+        );
+    }
+
+    #[test]
+    fn only_sites_and_mail_are_opened_by_the_system() {
+        for address in ["https://a.b", "HTTP://a.b/c", "mailto:a@b.c"] {
+            assert!(is_web_address(address), "{address}");
+        }
+        let system = RealSystem::new(None, Arc::new(|| {}));
+        for address in [
+            "file:///tmp/x.desktop",
+            "/tmp/x",
+            "x.md",
+            "javascript:1",
+            "",
+        ] {
+            let error = system.open_url(address).unwrap_err();
+            assert!(error.contains(address), "{error}");
+        }
+    }
+
     /// Новое окно открывает та же команда, которой запущено это: тест запускает себя ещё раз под
     /// именем сценария оболочки, а тот записывает, с чем его позвали.
     #[test]
@@ -605,7 +664,8 @@ mod tests {
         let directory = Path::new(&directory);
         let (command, called) = (directory.join("pepe"), directory.join("called"));
         let write_command = |code: usize| {
-            let called = called.display();
+            // В пути временного каталога бывают пробелы.
+            let called = quoted(called.to_str().unwrap());
             let script = format!("#!/bin/sh\nprintf '%s|' \"$@\" > {called}\nexit {code}\n");
             fs::write(&command, script).unwrap();
             platform::set_mode(&command, 0o755).unwrap();

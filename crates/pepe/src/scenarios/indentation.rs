@@ -292,3 +292,17 @@ fn tabs_of_a_shifted_line_stand_where_they_do_from_its_start() {
         },
     );
 }
+
+/// Файл переформатировали снаружи: отступ угадан по новому тексту.
+#[test]
+fn indentation_is_detected_again_after_a_reload() {
+    in_both_orders(FILES, |h| {
+        h.open("tabs.rs", false);
+        assert_eq!(indentation(h, "tabs.rs").0, IndentStyle::Tabs);
+        h.change_on_disk("tabs.rs", TWO);
+        assert_eq!(h.text("tabs.rs"), TWO);
+        let (style, size, _) = indentation(h, "tabs.rs");
+        assert_eq!((style, size), (IndentStyle::Spaces, 2));
+        assert_eq!(typed_indent(h, "tabs.rs"), "    ");
+    });
+}

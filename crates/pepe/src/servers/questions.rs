@@ -73,7 +73,7 @@ impl Servers {
                 cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
             }
 
-            return refuse(responder, NoAnswerReason::NoServer, cx);
+            return refuse(responder, NoAnswerReason::NoProject, cx);
         }
         let module = language.module();
         // Подсказки в коде ждут, пока сервер узнает текст, а иерархии типов текст не нужен.

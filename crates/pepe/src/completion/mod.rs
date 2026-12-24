@@ -305,7 +305,9 @@ impl Completion {
 
                 server::items(completions)
             }
-            ServerResponse::Refused(NoAnswerReason::NoServer | NoAnswerReason::NotReady) => {
+            ServerResponse::Refused(
+                NoAnswerReason::NoServer | NoAnswerReason::NoProject | NoAnswerReason::NotReady,
+            ) => {
                 let (_, _, prefix) = typing(&text.snapshot, caret.position);
 
                 words::words(

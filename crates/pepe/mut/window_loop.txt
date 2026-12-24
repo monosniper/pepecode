@@ -37,8 +37,8 @@
 
 # window_loop.3c.09 прежняя подписка на унесённый каталог остаётся
 @ system/folder_watcher.rs
--            if rewatch_all || !watched_dirs.contains(dir) {
-+            if !watched_dirs.contains(dir) {
+-            if !rewatch_all && watched_dirs.contains(dir) {
++            if watched_dirs.contains(dir) {
 
 # window_loop.3c.14 потерянные события молчат
 @ system/folder_watcher.rs

@@ -919,6 +919,7 @@ fn pages_scrolled_out_of_sight_are_not_drawn() {
             "{rendered_pages:?}"
         );
         let (pages, thumbs) = drawn_pages(h, "a.pdf");
+        assert!(!pages.is_empty() && !thumbs.is_empty(), "страницы видны");
         assert!(pages.iter().all(|(page, _)| *page < 10), "{pages:?}");
         assert!(thumbs.iter().all(|page| *page < 20), "{thumbs:?}");
     });
@@ -1094,9 +1095,11 @@ fn pages_of_the_previous_document_are_dropped() {
         h.watched(&["a.pdf"]);
         h.settle();
         assert_eq!(pdf_position(h, "a.pdf").and_then(|it| it.0), Some(3));
+        assert!(!finished_pages.is_empty(), "страницы прежнего нарисованы");
         h.finish(finished_pages);
         h.settle();
         let (drawn, thumbs) = drawn_pages(h, "a.pdf");
+        assert!(!drawn.is_empty() && !thumbs.is_empty());
         assert!(drawn.iter().all(|(page, _)| *page < 3), "{drawn:?}");
         assert!(thumbs.iter().all(|page| *page < 3), "{thumbs:?}");
     });

@@ -313,11 +313,8 @@ impl FileOps {
         if let Some(path) = unsaved_path {
             return refuse_unsaved(path, cx);
         }
-        let Some(record) = stack.pop() else {
-            return;
-        };
-        self.undo_in_progress = Some(record.clone());
-        self.history.busy = true;
+        let record = record.clone();
+        let started_record = record.clone();
         let job = disk_job("undo", move |system| {
             FileOpResult::Undone(run(record, is_undo, system))
         });
@@ -325,6 +322,10 @@ impl FileOps {
             redo: !is_undo,
             answer,
         });
+        // Паника раньше этого места отбросила бы работу, и запись остаётся в истории.
+        stack.pop();
+        self.undo_in_progress = Some(started_record);
+        self.history.busy = true;
     }
 
     /// Отмена или повтор кончились. Дерево и тексты узнают о каждом сделанном шаге; обратные шаги
@@ -564,14 +565,39 @@ impl Component for FileOps {
     }
 
     /// Буфер файлов и история остаются; поле имени закрывается, вопросы отменяются. Начатая работа
-    /// с диском идёт до конца, и её итог придёт.
+    /// с диском идёт до конца, и её итог придёт: до него другая отмена не начинается.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = FileOps {
             clipboard: std::mem::take(&mut self.clipboard),
             history: std::mem::take(&mut self.history),
+            undo_in_progress: self.undo_in_progress.take(),
             last_number: self.last_number,
             ..FileOps::default()
         };
-        self.history.busy = false;
+    }
+}
+
+/// Вопросы окошек для сценариев: их вид сверяется с настоящими.
+#[cfg(test)]
+pub(crate) mod questions {
+    use super::*;
+    use pepe_lib::files::file_moves::TransferItem;
+
+    pub(crate) fn trash(path: &Path, is_dir: bool) -> PopupQuestion {
+        trash_question(path, is_dir)
+    }
+
+    /// Перенос (`copy` - копия), у которого заняты места `taken`.
+    pub(crate) fn collision(taken: &[PathBuf], copy: bool) -> PopupQuestion {
+        let job = |to: &PathBuf| TransferItem {
+            from: to.clone(),
+            to: to.clone(),
+            policy: CollisionPolicy::Taken,
+        };
+
+        collision_question(&Transfer {
+            copy,
+            jobs: taken.iter().map(job).collect(),
+        })
     }
 }

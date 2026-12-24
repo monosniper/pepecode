@@ -97,6 +97,18 @@ pub struct UnpackedArchive {
 /// Подготовленный просмотр; иначе - текст отказа.
 pub type PreparedReview = Result<Review, String>;
 
+/// Можно ли отдать адрес программе по умолчанию: сайт или почта. Адреса приходят из чужих текстов, а
+/// файл или другая схема запустили бы программу, о которой пользователь не просил.
+pub fn is_web_address(address: &str) -> bool {
+    let scheme = address.split_once(':').map(|(scheme, _)| scheme);
+
+    scheme.is_some_and(|scheme| {
+        ["http", "https", "mailto"]
+            .iter()
+            .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    })
+}
+
 /// Будит цикл окна. Вызывать можно на любом потоке, когда циклу уже есть что забрать.
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
@@ -189,21 +201,28 @@ pub trait System: Trash + Send + Sync {
     fn rescued(&self, root: &Path) -> RescuedFiles;
     /// Удаляет копии `copies`, найденные `rescued`.
     fn forget_rescued(&self, copies: &[PathBuf]);
-    /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла.
-    fn read_state(&self, name: &Path) -> Option<Vec<u8>>;
+    /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла,
+    /// ошибка - файл есть, но не прочитан: с ней возвращается текст отказа.
+    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String>;
     /// Заменяет файлы каталога состояния, пути даны от него; об ошибке сообщает только журналу.
     fn write_state(&self, files: &[(PathBuf, Vec<u8>)]);
+    /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого; если
+    /// файла нет, оно пустое. Другое окно в это время файл не меняет. Файл, который не прочитан,
+    /// остаётся прежним; об ошибке сообщает только журналу.
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>);
     fn is_dir(&self, path: &Path) -> bool;
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
     fn choose_folder(&self) -> Option<PathBuf>;
     /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
     /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
-    /// ошибку, а следующие - текст без цветов.
+    /// ошибку, а следующие - текст без цветов. Ошибка разбора `is_background`, о котором
+    /// пользователю не говорят, достанется ещё и первому обычному.
     fn highlight(
         &self,
         request: &HighlightRequest,
         install_number: u64,
+        is_background: bool,
     ) -> Result<ParseResult, String>;
     /// Кладёт текст в буфер обмена и не ждёт конца. Просьбы к буферу исполняются по порядку.
     fn copy(&self, text: ClipboardText);
@@ -262,6 +281,8 @@ pub trait System: Trash + Send + Sync {
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, missing: Installable) -> InstallResult;
+    /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
+    /// (`is_web_address`).
     fn open_url(&self, address: &str) -> Result<(), String>;
     /// Запускает для файлов задания команды проверки кода из настроек.
     fn run_checks(&self, job: CheckJob) -> CheckResults;

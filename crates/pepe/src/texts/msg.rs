@@ -18,7 +18,8 @@ pub type Loaded = Result<LoadedFile, String>;
 #[derive(Debug)]
 pub struct LoadedFile {
     pub buffer: Buffer,
-    pub stamp: FileStamp,
+    /// `None` - файла нет или он не прочитан.
+    pub stamp: Option<FileStamp>,
     pub indentation: FileIndentation,
 }
 
@@ -109,6 +110,8 @@ pub enum TextsMsg {
         path: PathBuf,
         revision: u64,
         buffer: Buffer,
+        /// Отступ, угаданный по прочитанному.
+        detected: IndentationLayer,
         stamp: Option<FileStamp>,
     },
     /// Записать тексты на диск.
@@ -260,4 +263,6 @@ pub enum TextsEvent {
         view_state: Option<FileViewState>,
         root: PathBuf,
     },
+    /// Спасённый после сбоя текст стоит во вкладке `path`.
+    Rescued { path: PathBuf },
 }

@@ -3,11 +3,15 @@
 use std::{fs, path::PathBuf};
 
 use pepe_lib::session::{projects::session_name, rescue_files};
+use pepe_ui::text::{UiText, t};
 
 use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders, window};
 use crate::{
     exec::{AfterExit, view::Project, work::WorkQueue},
-    session::{msg::SessionMsg, view::COPY_DELAY},
+    session::{
+        msg::SessionMsg,
+        view::{COPY_DELAY, COPY_RETRY_DELAY},
+    },
     texts::msg::TextsMsg,
 };
 
@@ -297,4 +301,96 @@ fn backup_left_by_a_broken_write_is_offered() {
         assert_eq!(h.on_disk("a.rs"), "alpha\n");
         assert!(!directory.exists());
     }
+}
+
+/// Окно проекта с копией правки `a.rs`, оставшейся после сбоя, до открытия.
+fn window_after_a_crash(reversed: bool) -> Harness {
+    let h = Harness::not_started(FILES, reversed);
+    let root = h.see::<Project>(&()).unwrap().clone();
+    let directory = h.state_file("recovery").join(session_name(&root));
+    rescue_files::write_abandoned(&directory, &h.path("a.rs"), "правка\n").unwrap();
+
+    h
+}
+
+/// Файл после сбоя удалили: правки открываются без него, и запись создаёт файл заново.
+#[test]
+fn rescued_text_of_a_deleted_file_is_opened() {
+    for reversed in [false, true] {
+        let mut h = window_after_a_crash(reversed);
+        fs::remove_file(h.path("a.rs")).unwrap();
+        h.begin();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "правка\n");
+        assert!(h.dirty("a.rs"));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "правка\n");
+        assert_eq!(h.rescue_copy_count(), 0);
+        h.check();
+    }
+}
+
+/// Файл после сбоя на месте, но не читается: правки открыты, а писать ли поверх, решает
+/// пользователь.
+#[test]
+fn rescued_text_of_an_unreadable_file_is_opened_with_a_question() {
+    for reversed in [false, true] {
+        let mut h = window_after_a_crash(reversed);
+        h.begin();
+        h.no_reads(true);
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "правка\n");
+        assert_eq!(h.questions(), 1);
+        assert_eq!(h.on_disk("a.rs"), "alpha\n");
+    }
+}
+
+/// Файл после сбоя стал двоичным: правок в нём не показать, и копия остаётся до следующего запуска
+/// даже после закрытия вкладки и выхода.
+#[test]
+fn copy_of_a_text_that_became_binary_is_kept() {
+    for reversed in [false, true] {
+        let mut h = window_after_a_crash(reversed);
+        fs::write(h.path("a.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
+        h.begin();
+        h.key("Enter");
+        h.settle();
+        let (notice, _) = h.notice().expect("сообщение о копии");
+        assert!(notice.contains("a.rs"), "{notice}");
+        h.close("a.rs");
+        h.settle();
+        h.exec.send(SessionMsg::Exit(AfterExit::Quit));
+        h.settle();
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Копия не записалась: об этом сказано один раз, а запись повторяется после паузы, пока не
+/// удастся.
+#[test]
+fn copy_that_was_not_written_is_tried_again() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.no_rescue(true);
+        h.key("x");
+        pass_copy_delay(h);
+        assert_eq!(h.rescued("a.rs"), None);
+        let message = t(UiText::CopyNotWritten);
+        assert_eq!(h.notice().map(|it| it.0), Some(message));
+        h.key("Right");
+        assert_eq!(h.notice(), None);
+        h.advance_and_wake(COPY_RETRY_DELAY);
+        h.settle();
+        assert_eq!((h.copied_files().len(), h.notice()), (2, None));
+        h.no_rescue(false);
+        h.advance_and_wake(COPY_RETRY_DELAY);
+        h.settle();
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        h.advance_and_wake(COPY_RETRY_DELAY);
+        h.settle();
+        assert_eq!(h.copied_files().len(), 1, "записанная не пишется снова");
+    });
 }

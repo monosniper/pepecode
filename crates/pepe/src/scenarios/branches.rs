@@ -18,13 +18,16 @@ use super::{
 use crate::{
     exec::{
         ComponentId,
-        input::Button,
-        view::{AreaId, AreaKey},
+        input::{Action, Button, HitSpot, KeyAction},
+        view::{AreaId, AreaKey, OpenCause},
     },
     layout::view::WINDOW_BACKGROUND,
     status::view::{STATUS_AREA, StatusInput},
     texts::view::Decorations,
-    vcs::view::{ReviewStep, SPINNER_INTERVAL},
+    vcs::{
+        msg::VcsMsg,
+        view::{ReviewStep, SPINNER_INTERVAL},
+    },
 };
 
 const INPUT_AREA: AreaKey = AreaKey {
@@ -419,4 +422,71 @@ fn text_pasted_into_the_branches_is_shown_at_once() {
             assert_eq!(words(h, &INPUT_AREA)[0], text);
         }
     });
+}
+
+/// Недавняя ветка стоит в списке дважды, а в счёте один раз.
+#[test]
+fn recent_branches_are_counted_once() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        h.key("Ctrl+Shift+G");
+        h.work();
+        let shown = words(h, &INPUT_AREA);
+        assert!(
+            shown.contains(&Phrase::Branches(2).to_string()),
+            "{shown:?}"
+        );
+    });
+}
+
+/// Проект сменили, пока ветки прежнего читались с сервера: в окошке ветки нового.
+#[test]
+fn branches_of_the_former_project_are_not_shown() {
+    both_repo(FILES, |h| {
+        let remote = |name: &str| format!("refs/remotes/origin/{name}");
+        git(h, &["update-ref", &remote("прежняя"), "HEAD"]);
+        let other_root = h.path("другой");
+        std::fs::create_dir_all(&other_root).unwrap();
+        for arguments in [
+            &["init", "-q", "-b", "trunk"][..],
+            &["commit", "-q", "--allow-empty", "-m", "начало"],
+            &["update-ref", &remote("новая"), "HEAD"],
+        ] {
+            git(h, &[&["-C", "другой"], arguments].concat());
+        }
+        h.key("Ctrl+Shift+G");
+        let former = h.run_works();
+        h.key("Esc");
+        h.exec.set_project(other_root);
+        h.finish(former);
+        h.settle();
+        h.key("Ctrl+Shift+G");
+        h.work();
+        let shown = words(h, &INPUT_AREA);
+        assert!(shown.contains(&"новая".into()), "{shown:?}");
+        assert!(!shown.contains(&"прежняя".into()), "{shown:?}");
+    });
+}
+
+/// Подвал окошка говорит, что сделает Enter: в просмотре веток перехода нет.
+#[test]
+fn footer_names_what_enter_does() {
+    for (checkout, expected, other) in [
+        (true, UiText::SwitchTo, UiText::ShowReview),
+        (false, UiText::ShowReview, UiText::SwitchTo),
+    ] {
+        both_repo(FILES, |h| {
+            h.exec.send(VcsMsg::OpenBranches {
+                origin: OpenCause {
+                    action: Action::Key(KeyAction::GitBranches),
+                    spot: HitSpot::Keyboard,
+                },
+                checkout,
+            });
+            h.work();
+            let shown = words(h, &INPUT_AREA);
+            assert!(shown.iter().any(|it| it == t(expected)), "{shown:?}");
+            assert!(!shown.iter().any(|it| it == t(other)), "{shown:?}");
+        });
+    }
 }

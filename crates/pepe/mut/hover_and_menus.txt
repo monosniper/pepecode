@@ -73,21 +73,21 @@
 @ files/view.rs
 -    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
 -        || is_open(&branches)
--        || is_open(&name_field)
-+    is_open(&branches) || is_open(&name_field)
+-        || is_open(&crate::file_ops::view::NAME)
++    is_open(&branches) || is_open(&crate::file_ops::view::NAME)
 
 # hover_and_menus.5.03 окошко веток список чатов не держит
 @ files/view.rs
 -    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
 -        || is_open(&branches)
--        || is_open(&name_field)
-+    (is_file_search && is_open(&crate::search::view::INPUT_LINE)) || is_open(&name_field)
+-        || is_open(&crate::file_ops::view::NAME)
++    (is_file_search && is_open(&crate::search::view::INPUT_LINE)) || is_open(&crate::file_ops::view::NAME)
 
 # hover_and_menus.5.04 поле имени в дереве список чатов не держит
 @ files/view.rs
 -    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
 -        || is_open(&branches)
--        || is_open(&name_field)
+-        || is_open(&crate::file_ops::view::NAME)
 +    (is_file_search && is_open(&crate::search::view::INPUT_LINE)) || is_open(&branches)
 
 # hover_and_menus.5.05 любая строка поиска держит список чатов

@@ -248,20 +248,20 @@ impl Hints {
         else {
             return;
         };
-        let ServerAnswer::Hover(Some(hover)) = &*answer.found else {
+        let ServerAnswer::Hover(hover) = &*answer.found else {
             return;
         };
         if self.word.as_ref() != Some(&word) || answer.revision != word.revision {
             return;
         }
-        let markup = markdown(hover.contents.clone());
-        if markup.trim().is_empty() {
-            return;
-        }
+        let markup = (hover.as_ref()).map_or_else(String::new, |it| markdown(it.contents.clone()));
         let language = cx.read::<Text>(&word.path).and_then(|text| text.language);
         let lines: Arc<[InfoLine]> = lines(&markup, language).into();
-        if lines.is_empty() {
-            return;
+        if markup.trim().is_empty() || lines.is_empty() {
+            // Сохранённый ответ мог уже показать подсказку, которой больше нет.
+            self.hover.remove(&(), cx);
+
+            return self.update_card(cx);
         }
         let view = HoverView {
             path: word.path,
@@ -386,8 +386,11 @@ impl Component for Hints {
                     },
                 ..
             })
-            | ViewId::Style(())
-            | ViewId::Project(()) => self.layout_docs(cx),
+            | ViewId::Style(()) => self.layout_docs(cx),
+            ViewId::Project(()) => {
+                self.layout_docs(cx);
+                self.ask_inlays(cx);
+            }
             ViewId::InlaySetting(()) => {
                 let setting = cx.read::<InlaySetting>(&()).copied();
                 if std::mem::replace(&mut self.inlay_setting, setting) != setting {

@@ -118,7 +118,7 @@ impl OpenText {
             pending_scroll: None,
             last_layout: None,
             wraps: None,
-            disk: Some(stamp),
+            disk: stamp,
             indentation,
             journal: EditJournal::new(opened),
             opened,
@@ -317,6 +317,10 @@ impl OpenText {
         self.loaded = self.editor.buffer().revision();
     }
 
+    pub(super) fn set_detected_indentation(&mut self, layer: IndentationLayer) {
+        self.indentation.detected = layer;
+    }
+
     pub(super) fn set_editorconfig(&mut self, layer: IndentationLayer) {
         self.indentation.editorconfig = layer;
     }
@@ -354,10 +358,11 @@ impl OpenText {
     }
 
     /// Заменяет весь текст и ставит курсор в начало. Файл, который открыт не как текст, не
-    /// меняется.
-    pub(super) fn replace(&mut self, text: &str) {
+    /// меняется; тогда возвращает `false`.
+    #[must_use]
+    pub(super) fn replace(&mut self, text: &str) -> bool {
         if !self.editor.buffer().is_supported() {
-            return;
+            return false;
         }
         self.apply(Command::SelectAll);
         self.apply(Command::Insert(text.into()));
@@ -367,6 +372,8 @@ impl OpenText {
             caret_position,
             select,
         });
+
+        true
     }
 
     /// Выполняет команду и записывает правки в журнал.

@@ -96,6 +96,11 @@ impl Harness {
         self.system.state().write_failure = failure;
     }
 
+    /// Каталоги, за которыми сейчас следят.
+    pub fn watched_dirs(&self) -> Vec<PathBuf> {
+        self.watchers().into_iter().map(|(dir, _)| dir).collect()
+    }
+
     /// За сколькими каталогами сейчас следят.
     pub fn watched_dir_count(&self) -> usize {
         self.system.state().watches.len()
@@ -143,6 +148,11 @@ impl Harness {
 
     pub fn rescue_copy_count(&self) -> usize {
         self.rescue_copies().len()
+    }
+
+    /// Аварийные копии не пишутся (`is_refused`) или снова пишутся.
+    pub fn no_rescue(&self, is_refused: bool) {
+        self.system.state().rescue_fails = is_refused;
     }
 
     /// Последняя аварийная копия файла `name`.

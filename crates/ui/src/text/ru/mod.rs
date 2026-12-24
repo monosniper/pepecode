@@ -103,6 +103,12 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Replace => "Заменить",
         UiText::Skip => "Пропустить",
         UiText::KeepBoth => "Оставить оба",
+        UiText::NameNotUtf8 => "вместо знаков не в UTF-8 нужны другие",
+        UiText::ChangedFilesUnknown => "список изменённых файлов не получен: git не ответил",
+        UiText::ShowReview => "показать изменения",
+        UiText::CopyNotWritten => {
+            "аварийная копия правок не записана: до сохранения файла правки есть только в окне"
+        }
         UiText::RestoreHint => "восстановить - открыть вкладками с несохранёнными правками",
         UiText::Discard => "Отбросить",
         UiText::Restore => "Восстановить",

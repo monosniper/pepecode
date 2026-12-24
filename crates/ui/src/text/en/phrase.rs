@@ -73,6 +73,25 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Unsaved changes found after a crash: {count} {}",
             files_word(count)
         ),
+        Phrase::LinkRefused(link) => {
+            write!(
+                f,
+                "{link}: only links to websites, email and nearby files can be opened"
+            )
+        }
+        Phrase::ChangedLinesUnknown(path) => {
+            write!(f, "{path}: couldn't get changed lines, git didn't respond")
+        }
+        Phrase::ReplaceTruncated(done) => {
+            write!(
+                f,
+                "{done}; the project has too many files, only the first ones were checked"
+            )
+        }
+        Phrase::RescueNotText(path) => write!(
+            f,
+            "{path} is no longer a text file; its unsaved changes stay in the recovery copy"
+        ),
         Phrase::RescueUnreadable(paths) => {
             write!(f, "Couldn't read unsaved changes after a crash: {paths}")
         }

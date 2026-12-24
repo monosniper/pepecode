@@ -25,6 +25,7 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     files::view::{FileDecorations, FileDecorationsView, TREE},
+    status::view::STATUS_AREA,
     system::ServerEvent,
     texts::{
         msg::TextsMsg,
@@ -493,7 +494,7 @@ fn fix_of_the_former_text_is_dropped() {
 }
 
 #[test]
-fn selected_fix_of_the_former_text_is_not_applied() {
+fn selected_fix_refused_by_the_server_is_not_applied() {
     in_both_orders(FILES, |h| {
         place_caret_at_fixable_problem(h);
         h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
@@ -503,6 +504,26 @@ fn selected_fix_of_the_former_text_is_not_applied() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "fn a() {\n    b();\n}\n");
+    });
+}
+
+/// Пока сервер готовил выбранное исправление, текст изменили: оно не для этого текста.
+#[test]
+fn selected_fix_of_the_former_text_is_not_applied() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
+        let resolved_action =
+            json!({"title": "Объявить b", "edit": fix_json(h, "", "fn b() {}\n", true)["edit"]});
+        h.answers("codeAction/resolve", Ok(resolved_action));
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        h.work();
+        assert_eq!(h.take_requests("codeAction/resolve").len(), 1);
+        h.type_in("y");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn a() {\n    yb();\n}\n");
     });
 }
 
@@ -653,7 +674,13 @@ fn fixes_are_asked_with_the_problems_under_the_cursor_in_the_units_of_the_server
         h.key("Alt+Enter");
         h.settle();
         let requests = h.take_requests(ACTION);
-        assert_eq!(requests[0]["context"]["diagnostics"][0]["message"], "нет b");
+        let problem = &requests[0]["context"]["diagnostics"][0];
+        assert_eq!(problem["message"], "нет b");
+        let place = |character: usize| json!({"line": 0, "character": character});
+        assert_eq!(
+            problem["range"],
+            json!({"start": place(3), "end": place(4)})
+        );
     });
 }
 
@@ -828,5 +855,23 @@ fn unknown_scope_keeps_the_problems_of_closed_files() {
         h.watched(&["x.rs"]);
         h.settle();
         assert!(flagged_files(h).is_empty(), "git нет, и область пуста");
+    });
+}
+
+/// Замечание на три строки - одно замечание и в строке статуса.
+#[test]
+fn problem_of_several_lines_is_counted_once() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        let long_problem = Problem {
+            end: position(2, 1),
+            ..problem(0, (0, 1), "на весь текст")
+        };
+        send_problems(h, "a.rs", &[long_problem]);
+        assert_eq!(underlined_ranges(h, "a.rs").len(), 3);
+        assert_eq!(decorations(h, "a.rs").problem_counts, (1, 0));
+        let texts: Vec<_> = h.rows(&STATUS_AREA).into_iter().map(|it| it.1).collect();
+        assert!(texts.contains(&"1".to_owned()), "{texts:?}");
+        assert!(!texts.contains(&"3".to_owned()), "{texts:?}");
     });
 }

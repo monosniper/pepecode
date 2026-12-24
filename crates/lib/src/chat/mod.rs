@@ -221,18 +221,6 @@ pub fn write(mut input: ChildStdin, lines: Receiver<String>) {
     });
 }
 
-/// Возвращает первые 64 КБ вывода ошибок процесса. Остальное читается до конца и отбрасывается:
-/// если закрыть канал раньше, claude упадёт на записи.
-pub fn read_stderr(mut error_output: ChildStderr) -> String {
-    let mut first_bytes = Vec::new();
-    let _ = (&mut error_output)
-        .take(64 << 10)
-        .read_to_end(&mut first_bytes);
-    let _ = std::io::copy(&mut error_output, &mut std::io::sink());
-
-    String::from_utf8_lossy(&first_bytes).into_owned()
-}
-
 /// Файл, в который Claude Code записывает сессию `session`, начатую в каталоге `root`:
 /// `projects/<каталог, где всё, кроме латинских букв и цифр, заменено на ->` в каталоге Claude Code:
 /// `$CLAUDE_CONFIG_DIR` или `~/.claude`.

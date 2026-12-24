@@ -165,8 +165,8 @@
 
 # exec_and_disk.1.30 действие меню идёт от фокуса
 @ exec/input/keys.rs
--            if let Some(area) = area_stack::ancestors(&views, &area)
-+            if let Some(area) = area_stack::ancestors(&views, &self.focused_area())
+-            && let Some(area) = action_owner(&views, key_action, &area)
++            && let Some(area) = action_owner(&views, key_action, &self.focused_area())
 
 # exec_and_disk.1.31 читаемый файл читается снова
 @ texts/files.rs
@@ -287,7 +287,7 @@
 
 # exec_and_disk.1.58 след просьбы переживает сброс Texts
 @ texts/mod.rs
-             encodings: std::mem::take(&mut self.encodings),
+             raw_docblocks: std::mem::take(&mut self.raw_docblocks),
 -            ..Texts::default()
 +opening: std::mem::take(&mut self.opening),..Texts::default()
 
@@ -508,10 +508,8 @@
 
 # exec_and_disk.3.03 запись не узнаёт своей прежней
 @ disk/mod.rs
--                Some((known_stamp, Ok(Some(current_stamp))))
--                    if current_stamp != known_stamp && !is_own_content() =>
--                {
-+                Some((known_stamp, Ok(Some(current_stamp)))) if current_stamp != known_stamp && (!is_own_content() || true) => {
+-                Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
++                Some(Ok(Some(stamp))) if !is_known(stamp) && (!is_own_content() || true) => {
 
 # exec_and_disk.3.04 просьба записать ещё раз забыта
 @ texts/files.rs
@@ -1094,13 +1092,10 @@
 
 # exec_and_disk.6.01 удалённый снаружи файл не пишется
 @ disk/mod.rs
--                Some((known_stamp, Ok(Some(current_stamp))))
--                    if current_stamp != known_stamp && !is_own_content() =>
--                {
-+                Some((known_stamp, Ok(current_stamp))) if current_stamp != Some(known_stamp) && !is_own_content() => {
+-                Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
++                Some(Ok(stamp)) if stamp.is_none_or(|stamp| !is_known(stamp)) && !is_own_content() => {
                      return WriteResult::Refused;
                  }
-+                Some((_, Ok(None))) => return WriteResult::Refused,
 
 # exec_and_disk.6.02 не узнать, есть ли файл, - он удалён
 @ disk/check.rs

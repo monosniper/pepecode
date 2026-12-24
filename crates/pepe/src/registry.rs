@@ -130,6 +130,7 @@ macro_rules! view_types {
             FilesPanelWidth: files_panel_width = crate::layout::view::FilesPanelWidth;
             WindowLayout: window_layout = crate::layout::view::WindowLayout;
             Favicon: favicon = crate::layout::view::Favicon;
+            TitleIcon: title_icon = crate::layout::view::TitleIcon;
             ToolCommands: tool_commands = crate::config::view::ToolCommands;
             CheckSettings: check_settings = crate::config::view::CheckSettings;
             Languages: languages = crate::config::view::Languages;

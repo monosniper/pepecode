@@ -16,8 +16,12 @@ const DESCRIPTION_FILE: &str = "updates/latest.json";
 const SIGNATURE_FILE: &str = "updates/latest.json.minisig";
 const POSTPONED_FILE: &str = "updates/postponed";
 
+fn read_file(system: &dyn System, name: &str) -> Option<Vec<u8>> {
+    system.read_state(Path::new(name)).ok().flatten()
+}
+
 fn read_text(system: &dyn System, name: &str) -> Option<String> {
-    String::from_utf8(system.read_state(Path::new(name))?).ok()
+    String::from_utf8(read_file(system, name)?).ok()
 }
 
 /// Описание, полученное не раньше `MIN_CHECK_INTERVAL` назад, и когда. Время из будущего значит,
@@ -29,8 +33,8 @@ fn recent(system: &dyn System, now: LocalTime) -> Option<(SignedDescription, Loc
         return None;
     }
     let signed = SignedDescription {
-        json: system.read_state(Path::new(DESCRIPTION_FILE))?,
-        signature: system.read_state(Path::new(SIGNATURE_FILE))?,
+        json: read_file(system, DESCRIPTION_FILE)?,
+        signature: read_file(system, SIGNATURE_FILE)?,
     };
 
     Some((signed, time))

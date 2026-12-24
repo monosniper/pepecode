@@ -521,12 +521,20 @@ fn shown_script_follows_its_end() {
         let top = |h: &Harness| {
             let viewport = h.see::<crate::texts::view::Viewport>(&transcript);
 
-            viewport.map_or(0.0, |it| it.top)
+            viewport.expect("вкладка открыта").top
+        };
+        // Виден ли последний ряд текста.
+        let shows_end = |h: &Harness| {
+            let text = h.see::<crate::texts::view::Text>(&transcript).unwrap();
+            let viewport = h.see::<crate::texts::view::Viewport>(&transcript).unwrap();
+            let last_line = text.snapshot.line_count() - 1;
+
+            viewport.rows.iter().any(|row| row.line == last_line)
         };
         let lines: String = (0..60).map(|line| format!("строка {line}\n")).collect();
         h.claude(&transcript, appended(&lines));
         let top_at_end = top(h);
-        assert!(top_at_end > 0.0, "конец виден");
+        assert!(top_at_end > 0.0 && shows_end(h), "конец виден");
         h.key("Ctrl+Home");
         h.settle();
         assert_eq!(top(h), 0.0);

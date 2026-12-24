@@ -129,15 +129,13 @@ impl TextSummary {
             .read::<Project>(&())
             .map_or(&**file, |root| relative(file, root));
         let path_parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
-        let problems = decorations(file, views).problems;
-        let errors = problems.iter().filter(|problem| problem.3).count();
         let summary = TextSummary {
             // Где лежит страница, пользователю неважно: её пишет сам редактор.
             path: match is_markdown_page(file) {
                 true => String::new(),
                 false => path_parts.join(" / "),
             },
-            problems: (errors, problems.len() - errors),
+            problems: decorations(file, views).problem_counts,
             ..TextSummary::default()
         };
 

@@ -1,6 +1,7 @@
 //! Меню и кнопки окна: копирование путей из меню вкладки и строки дерева, цвет строк в списке мест,
 //! кнопка настроек, раздел "Окружение" и повтор действия после установки программы.
 
+use pepe_lib::infra::util::TempDir;
 use pepe_ui::{
     draw::parts::{Control, Tone},
     syntax::SCOPES,
@@ -54,8 +55,8 @@ fn copy_by_menu(h: &mut Harness, target: Point, text: &str) -> Option<String> {
 /// проекта путь от корня - тоже полный, а при нескольких выделенных строках копируются пути всех.
 #[test]
 fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
-    let outside_dir = Harness::folder(&[("c.rs", "")]);
-    let outside_dir = &outside_dir;
+    let outside_dir = TempDir::new("outside");
+    std::fs::write(outside_dir.join("c.rs"), "").unwrap();
     in_both_orders(&[("src/a.rs", ""), ("b.rs", "")], |h| {
         h.open("src/a.rs", false);
         let path = outside_dir.join("c.rs");
@@ -126,7 +127,6 @@ fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
         let message = Phrase::CopiedText(&"src, b.rs").to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*message));
     });
-    let _ = std::fs::remove_dir_all(outside_dir);
 }
 
 const DEFINITION: &str = "textDocument/definition";

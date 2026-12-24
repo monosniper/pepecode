@@ -447,6 +447,31 @@ pub fn has_handler(views: &mut TrackingReader, action: KeyAction, area: &AreaKey
     default_handler(Action::Key(action), HitSpot::Keyboard, area.clone()).is_some()
 }
 
+/// Область `area` или её ближайший предок, у которого есть действие `action`.
+fn action_owner(views: &ViewReader, action: KeyAction, area: &AreaKey) -> Option<AreaKey> {
+    let has_action = |area: &AreaKey| {
+        let view = views.read::<Area>(area);
+
+        view.is_some_and(|view| view.actions.contains(&action))
+    };
+
+    area_stack::ancestors(views, area)
+        .into_iter()
+        .find(has_action)
+}
+
+/// Не повторяет ли действие `action` при удержании клавиши та область, которой его отдаст `step`.
+fn is_once(views: &ViewReader, action: KeyAction, step: &Step) -> bool {
+    let owner = match step {
+        Step::Input(area, _) => Some(area.clone()),
+        Step::Action(_, _, area) => action_owner(views, action, area),
+        _ => None,
+    };
+    let view = owner.and_then(|owner| views.read::<Area>(&owner));
+
+    view.is_some_and(|view| view.no_repeat.contains(&action))
+}
+
 impl Exec {
     /// Нажата клавиша, в том числе один модификатор.
     pub fn key(&mut self, press: &KeyPress) {
@@ -490,7 +515,6 @@ impl Exec {
         }
         let (spot, focused_area) = (HitSpot::Keyboard, self.focused_area());
         let (mut handled, mut observers, mut is_stopped) = (None, Vec::new(), false);
-        let mut no_repeat = NO_REPEAT;
         for (area, view) in handlers {
             let Some(key_handling) = view.key_handling else {
                 continue;
@@ -506,9 +530,6 @@ impl Exec {
                 (KeyMeaning::ContextAction(action) | KeyMeaning::GlobalAction(action), _)
                     if view.actions.contains(action) =>
                 {
-                    if view.no_repeat.contains(action) {
-                        no_repeat = view.no_repeat;
-                    }
                     Some((Some(*action), to_area(Input::Action(*action, spot))))
                 }
                 (KeyMeaning::GlobalAction(action), _) => Some((
@@ -563,12 +584,12 @@ impl Exec {
                 Step::Action(Action::Key(action), spot, focused_area.clone()),
             ))
         };
-        let is_ignored = |action| {
-            press.repeat && no_repeat.contains(&action)
+        let is_ignored = |action, step: &Step| {
+            press.repeat && (NO_REPEAT.contains(&action) || is_once(&views, action, step))
                 || key_lookup.has_extra_modifier(action, press.mods)
         };
-        let outcome =
-            (handled.or_else(editor_step)).filter(|(action, _)| !action.is_some_and(is_ignored));
+        let outcome = (handled.or_else(editor_step))
+            .filter(|(action, step)| !action.is_some_and(|action| is_ignored(action, step)));
         let action = outcome.as_ref().and_then(|(action, _)| *action);
         if let Some((_, step)) = outcome {
             self.push(step);
@@ -616,18 +637,10 @@ impl Exec {
     /// получают.
     pub(in crate::exec) fn route(&mut self, action: Action, spot: HitSpot, area: AreaKey) {
         let views = self.views();
-        if let Action::Key(key_action) = action {
-            let has_action = |area: &AreaKey| {
-                let view = views.read::<Area>(area);
-
-                view.is_some_and(|view| view.actions.contains(&key_action))
-            };
-            if let Some(area) = area_stack::ancestors(&views, &area)
-                .into_iter()
-                .find(has_action)
-            {
-                return self.push(Step::Input(area, Input::Action(key_action, spot)));
-            }
+        if let Action::Key(key_action) = action
+            && let Some(area) = action_owner(&views, key_action, &area)
+        {
+            return self.push(Step::Input(area, Input::Action(key_action, spot)));
         }
         self.send_to_default_handler(action, spot, area);
     }

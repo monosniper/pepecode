@@ -4,14 +4,14 @@
 
 use std::{fs, time::Duration};
 
-use pepe_lib::config::settings;
+use pepe_lib::{config::settings, infra::panics::internal_error};
 use pepe_ui::{
     draw::{
         Item, PixelRect,
         parts::{KeySpot, RowPart, SETTINGS_MIN_SIZE, SettingsPart, SettingsSpot, settings_area},
     },
     keys::{KeyAction, KeyName, Mods, Shortcut},
-    text::{self, LanguageChoice, UiLanguage, UiText, t, text_in},
+    text::{self, LanguageChoice, Phrase, UiLanguage, UiText, t, text_in},
 };
 
 use super::{
@@ -25,7 +25,11 @@ use crate::{
         input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot, ResizeDirection},
         view::{Point, PointerTarget},
     },
-    settings_screen::view::{SCREEN, SettingsState},
+    settings_screen::{
+        msg::{PasteField, SettingsScreenMsg},
+        view::{SCREEN, SettingsState},
+    },
+    system::ClipboardText,
 };
 
 fn selected_row(h: &Harness) -> Option<(usize, usize)> {
@@ -538,7 +542,7 @@ fn head_drag_draws_the_screen_under_the_pointer_at_once() {
     });
 }
 
-/// Главное окно сценариев о размере экрана и место экрана в нём по умолчанию.
+/// Размер главного окна в сценариях о размере экрана.
 const WINDOW: (usize, usize) = (1400, 900);
 
 /// Открывает настройки в окне `WINDOW`; возвращает место экрана.
@@ -769,6 +773,7 @@ fn ctrl_tab_closes_the_screen_even_with_one_tab() {
     in_both_orders(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
+        assert!(selected_row(h).is_some(), "экран открыт");
         h.key("Ctrl+Tab");
         assert_eq!(selected_row(h), None);
     });
@@ -823,4 +828,75 @@ fn language_is_switched_at_once() {
 
 fn language_id(language: UiLanguage) -> &'static str {
     LanguageChoice::Fixed(language).id()
+}
+
+/// Буфер обмена прочитался, когда курсор уже в другом поле: вставленное туда не попадает.
+#[test]
+fn late_paste_does_not_get_into_another_field() {
+    in_both_orders(&[], |h| {
+        h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
+        h.work();
+        let pasted = |field, text: &str| {
+            let text = ClipboardText {
+                text: text.into(),
+                whole_lines: false,
+            };
+
+            SettingsScreenMsg::Pasted(field, Ok(Some(text)))
+        };
+        h.exec.send(pasted(PasteField::KeySearch, "лишнее"));
+        h.exec.send(pasted(PasteField::Gitlab, "лишнее"));
+        for key in ["Tab", "Shift+Tab", "Enter"] {
+            h.key(key);
+        }
+        h.settle();
+        assert!(!settings_text(h).contains("лишнее"));
+        let shown = h.rows(&SCREEN);
+        assert!(
+            !shown.iter().any(|(_, text)| text.contains("лишнее")),
+            "{shown:?}"
+        );
+    });
+}
+
+/// Буфер обмена не прочитался: сказана настоящая причина.
+#[test]
+fn refusal_of_the_clipboard_is_named() {
+    in_both_orders(&[], |h| {
+        h.key("Ctrl+Comma");
+        h.click_label(&SCREEN, t(UiText::SectionKeys));
+        h.break_clipboard("сломан");
+        h.key("Ctrl+V");
+        h.settle();
+        let notice = h.notice().map(|it| it.0.to_owned());
+        assert_eq!(notice, Some(Phrase::Clipboard(&"сломан").to_string()));
+    });
+}
+
+/// Отчёт о подключениях не получился: вместо пустого места сказано об ошибке.
+#[test]
+fn failed_connections_report_is_told_about() {
+    in_both_orders(&[], |h| {
+        h.configure(|settings| settings.gitlab = "упадёт".into());
+        h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
+        h.work();
+        let shown = h.rows(&SCREEN);
+        let shows_error = |(_, text): &(_, String)| internal_error().starts_with(text.as_str());
+        assert!(shown.iter().any(shows_error), "{shown:?}");
+    });
+}
+
+/// Под экраном закрыли последнюю вкладку, а потом открыли другой файл: экран закрывается, как и при
+/// любом показе вкладки.
+#[test]
+fn file_opened_after_the_last_tab_was_closed_closes_the_screen() {
+    in_both_orders(&[("a.txt", "a"), ("b.txt", "b")], |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+Comma");
+        h.close("a.txt");
+        h.settle();
+        assert!(selected_row(h).is_some());
+        h.open("b.txt", false);
+        assert_eq!(selected_row(h), None);
+    });
 }

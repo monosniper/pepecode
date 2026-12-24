@@ -6,12 +6,15 @@ use std::fs;
 use pepe_lib::config::settings;
 use pepe_ui::{
     draw::{FONT_SIZE, parts::Tone},
-    text::{LanguageChoice, UiLanguage, UiText, text_in},
+    text::{LanguageChoice, UiLanguage, UiText, t, text_in},
 };
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
-    config::view::{CurrentSettings, WrapSetting},
+    config::{
+        msg::ConfigMsg,
+        view::{CurrentSettings, WrapSetting},
+    },
     exec::{ComponentCall, ComponentId},
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -190,5 +193,57 @@ fn opened_settings_tab_is_not_applied() {
         write_settings_file(h, "theme = forest\n");
         open_settings_tab(h);
         assert_eq!(theme_name(h), settings::Settings::default().theme_name);
+    });
+}
+
+/// Второе Ctrl+= нажато, пока первое ещё пишется: ответ на первое размер не откатывает.
+#[test]
+fn answer_to_the_first_write_does_not_undo_the_second() {
+    in_both_orders(&[], |h| {
+        write_settings_file(h, "code_size = 13\n");
+        h.configure(|settings| settings.code_size = Some(13.0));
+        h.key("Ctrl+Equal");
+        h.key("Ctrl+Equal");
+        let code_size = |h: &Harness| h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
+        let chosen = code_size(h);
+        for _ in 0..2 {
+            let finished = h.run_works();
+            h.finish(finished);
+            assert_eq!(code_size(h), chosen);
+        }
+        h.settle();
+        assert_eq!(code_size(h), chosen);
+        let written = settings::parse(&settings_text(h)).0.code_size;
+        assert_eq!(written, Some(chosen));
+    });
+}
+
+/// После сброса файл настроек не прочитался: об этом сказано.
+#[test]
+fn unreadable_file_after_the_reset_is_told_about() {
+    in_both_orders(&[], |h| {
+        write_settings_file(h, "theme = forest\n");
+        h.no_reads(true);
+        h.exec.panic_component(ComponentId::Config);
+        h.key("F9");
+        h.settle();
+        let (notice, tone) = h.notice().expect("отказ чтения");
+        assert!(notice.contains("settings.conf"), "{notice}");
+        assert_eq!(tone, Tone::Error);
+    });
+}
+
+/// Без каталога настроек проверку не добавить, и кнопка говорит почему.
+#[test]
+fn check_without_a_settings_folder_is_refused_with_a_reason() {
+    in_both_orders(&[], |h| {
+        h.exec.send(ConfigMsg::SettingsPath {
+            shown: String::new(),
+            file: None,
+            home: None,
+        });
+        h.exec.send(ConfigMsg::AddCheck);
+        h.settle();
+        assert_eq!(h.notice(), Some((t(UiText::NoSettingsDir), Tone::Error)));
     });
 }

@@ -4,13 +4,14 @@
 use std::{path::Path, sync::Arc};
 
 use pepe_core::FileEncoding;
+use pepe_lib::platform::requirements::{Installable, MissingRequirement, Purpose};
 use pepe_ui::{
     draw::parts::{
         ButtonKind,
         ButtonKind::{Danger, Primary, Secondary},
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::UiText,
 };
 
 use super::{
@@ -18,14 +19,17 @@ use super::{
     probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
+    disk,
     exec::view::{AreaId, Point},
+    file_ops,
     popup::{
         msg::{
-            Anchor, CodeSnippet, DialogWidth, Item, ItemIcon, LocationsHeader, MenuRequest,
-            PopupQuestion, PopupRequest, QuestionOption,
+            Anchor, CodeSnippet, Item, ItemIcon, LocationsHeader, MenuRequest, PopupQuestion,
+            PopupRequest,
         },
         view::Dialog,
     },
+    requirements, session, settings_screen, unsaved_changes,
 };
 
 /// Имя окошка, его ширина, виды кнопок и есть ли предупреждение.
@@ -52,167 +56,50 @@ const DIALOG_LOOKS: &[(&str, f32, &[ButtonKind], bool)] = &[
 
 /// Вопрос окошка `name`; файлы в нём принадлежат проекту `root`.
 pub fn window(name: &str, root: &Path) -> PopupQuestion {
-    let path = |name: &str| root.join(name).to_string_lossy().into_owned();
-    let choice = |text| QuestionOption::new(t(text));
-    let danger = |text| QuestionOption::danger(t(text));
-    let encoding_name = FileEncoding::named("windows-1251")
-        .expect("кодировка")
-        .name();
-    let unsaved_question = |is_exit, title, files: &[&str]| PopupQuestion {
-        title: t(title).into(),
-        text: t(UiText::UnsavedWillBeLost).into(),
-        checks: files.iter().map(|name| (path(name), true)).collect(),
-        paths: true,
-        options: vec![
-            danger(UiText::DontSave),
-            choice(UiText::Cancel),
-            QuestionOption::new(""),
-        ],
-        primary: 2,
-        cancel: Some(1),
-        save: Some((2, is_exit)),
-        ..PopupQuestion::default()
+    let encoding = FileEncoding::named("windows-1251").expect("кодировка");
+    let paths = |names: &[&str]| names.iter().map(|name| root.join(name)).collect::<Vec<_>>();
+    let text_path = root.join("a.txt");
+    let dialog = |request| match request {
+        PopupRequest::Question(question) => question,
+        request => panic!("не окошко: {request:?}"),
     };
-    let two_button_question = |title: String, name: &str, text, confirm_label| PopupQuestion {
-        title,
-        name: name.into(),
-        text: t(text).into(),
-        options: vec![choice(UiText::Cancel), choice(confirm_label)],
-        primary: 1,
-        cancel: Some(0),
-        ..PopupQuestion::default()
-    };
-    let trash_question = |name, text| {
-        two_button_question(t(UiText::TrashQuestion).into(), name, text, UiText::ToTrash)
-    };
-    let name_taken_question = |text, checks| PopupQuestion {
-        title: t(UiText::NameTaken).into(),
-        name: "a.txt".into(),
-        text: t(text).into(),
-        checks,
-        options: vec![
-            danger(UiText::Replace),
-            choice(UiText::Skip),
-            choice(UiText::KeepBoth),
-        ],
-        primary: 2,
-        cancel: Some(3),
-        warning: true,
-        size: DialogWidth::Wide,
-        ..PopupQuestion::default()
-    };
-    let requirement_question = |purpose: String, program: &str, name: &str, text, confirm_label| {
-        let title = Phrase::NeedFor {
-            purpose: &purpose,
-            what: &program,
-        };
-
-        two_button_question(title.to_string(), name, text, confirm_label)
-    };
-    let archive_purpose = || Phrase::ForArchives(&"7z").to_string();
-    let with_warning = |question| PopupQuestion {
-        warning: true,
-        ..question
+    let archive_program = || MissingRequirement {
+        missing: Installable::Package {
+            program: "7z",
+            package: "p7zip-full",
+        },
+        purpose: Purpose::Archive("7z"),
     };
     match name {
         "закрыть-файлы" => {
-            unsaved_question(false, UiText::SaveBeforeClose, &["a.txt", "папка/b.php"])
+            unsaved_changes::question_about(false, paths(&["a.txt", "папка/b.php"]))
         }
-        "закрыть-окно" => unsaved_question(true, UiText::SaveBeforeQuit, &["a.txt"]),
-        "файл-в-корзину" => trash_question("a.txt", UiText::TrashGoes),
-        "папку-в-корзину" => trash_question("папка", UiText::TrashGoesWithContents),
+        "закрыть-окно" => unsaved_changes::question_about(true, paths(&["a.txt"])),
+        "файл-в-корзину" => file_ops::questions::trash(&text_path, false),
+        "папку-в-корзину" => file_ops::questions::trash(&root.join("папка"), true),
         "место-занято" => {
-            let for_all_label = Phrase::ForAllTaken(2).to_string();
-
-            name_taken_question(UiText::TakenWhereCopied, vec![(for_all_label, false)])
+            file_ops::questions::collision(&paths(&["a.txt", "b.txt"]), true)
         }
         "одно-место-занято" => {
-            name_taken_question(UiText::TakenWhereMoved, Vec::new())
+            file_ops::questions::collision(&paths(&["a.txt"]), false)
         }
-        "перечитать" => {
-            let title = Phrase::RereadIn(&encoding_name).to_string();
-
-            with_warning(two_button_question(
-                title,
-                "a.txt",
-                UiText::RereadLosesEdits,
-                UiText::Reread,
-            ))
-        }
-        "знака-нет" => {
-            let title = Phrase::NotInEncoding {
-                sign: 'й',
-                encoding: &encoding_name,
-            };
-            let question = two_button_question(
-                title.to_string(),
-                "a.txt",
-                UiText::UnencodableHint,
-                UiText::SaveInUtf8,
-            );
-
-            with_warning(PopupQuestion {
-                size: DialogWidth::Wide,
-                ..question
-            })
-        }
-        "после-сбоя" => PopupQuestion {
-            title: Phrase::RescueFound(2).to_string(),
-            name: "a.txt, b.php".into(),
-            text: t(UiText::RestoreHint).into(),
-            options: vec![danger(UiText::Discard), choice(UiText::Restore)],
-            primary: 1,
-            warning: true,
-            size: DialogWidth::Wide,
-            ..PopupQuestion::default()
-        },
-        "сброс-сочетаний" => PopupQuestion {
-            title: t(UiText::ResetAllQuestion).into(),
-            name: Phrase::ChangedCount(3).to_string(),
-            options: vec![danger(UiText::ResetShortcut), choice(UiText::Cancel)],
-            primary: 1,
-            cancel: Some(1),
-            size: DialogWidth::Small,
-            ..PopupQuestion::default()
-        },
-        "пакет" => {
-            let package_label = Phrase::AptPackage(&"p7zip-full").to_string();
-
-            requirement_question(
-                archive_purpose(),
-                "7z",
-                &package_label,
-                UiText::PackageNote,
-                UiText::Install,
-            )
-        }
+        "перечитать" => dialog(disk::questions::reread(&text_path, encoding)),
+        "знака-нет" => dialog(disk::questions::unencodable(&text_path, 'й', encoding)),
+        "после-сбоя" => session::rescue_question(&["a.txt", "b.php"].map(str::to_owned)),
+        "сброс-сочетаний" => settings_screen::reset_question(3),
+        "пакет" => requirements::question_about(archive_program(), None),
         "ссылка" => {
-            let link = "https://docs.claude.com/en/docs/claude-code/setup";
-            let purpose = t(UiText::ForChat).into();
+            let claude = MissingRequirement {
+                missing: Installable::Claude,
+                purpose: Purpose::Chat,
+            };
 
-            requirement_question(
-                purpose,
-                "Claude Code",
-                link,
-                UiText::ClaudeSetupNote,
-                UiText::OpenLink,
-            )
+            requirements::question_about(claude, None)
         }
         "терминал" => {
             let command = "sudo apt install p7zip-full";
-            let question = requirement_question(
-                archive_purpose(),
-                "7z",
-                command,
-                UiText::RunInTerminal,
-                UiText::Install,
-            );
 
-            PopupQuestion {
-                options: vec![choice(UiText::Understood)],
-                primary: 0,
-                ..question
-            }
+            requirements::question_about(archive_program(), Some(command))
         }
         _ => panic!("окошка `{name}` нет"),
     }

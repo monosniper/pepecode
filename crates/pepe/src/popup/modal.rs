@@ -189,9 +189,13 @@ pub(super) fn question_view(
     };
     let mut buttons = buttons(question, ButtonKind::Secondary);
     if let Some((option, exit)) = question.save
-        && let Some((label, _)) = buttons.get_mut(option)
+        && let Some((label, kind)) = buttons.get_mut(option)
     {
         *label = save_label(exit, &question.checks);
+        // Без отмеченных файлов кнопка ничего не сохраняет, и основной её не показывают.
+        if question.checks.iter().all(|(_, is_checked)| !is_checked) {
+            *kind = ButtonKind::Secondary;
+        }
     }
     let focus = state.focus(question.primary);
     let note = match focus {

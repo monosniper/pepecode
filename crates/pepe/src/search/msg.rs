@@ -97,6 +97,8 @@ pub struct ReplacePlan {
     pub files: Vec<PathBuf>,
     pub texts: Vec<TextReplacements>,
     pub swap: Arc<Replacement>,
+    /// Файлов в проекте больше предела обхода: в остальные план не заглядывал.
+    pub is_truncated: bool,
 }
 
 /// Правки текста `revision` файла `path`.

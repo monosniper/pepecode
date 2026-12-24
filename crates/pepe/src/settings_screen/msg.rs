@@ -14,7 +14,15 @@ pub enum SettingsScreenMsg {
     /// Строки отчёта о подключениях.
     Reported(Answer<Vec<String>>),
     /// Содержимое буфера обмена для вставки в поле.
-    Pasted(ClipboardRead),
+    Pasted(PasteField, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
     ResetAnswered(Reply<PopupAnswer>),
+}
+
+/// Поле экрана настроек, в которое вставляют из буфера обмена.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PasteField {
+    /// Адрес узла GitLab.
+    Gitlab,
+    KeySearch,
 }

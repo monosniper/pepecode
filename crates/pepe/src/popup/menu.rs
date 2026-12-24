@@ -139,9 +139,9 @@ impl Menu {
         menu
     }
 
-    /// Листает ли меню колесо: строк больше, чем помещается.
+    /// Листает ли меню колесо: видимых строк больше, чем помещается.
     pub(super) fn is_scrollable(&self) -> bool {
-        self.items.len() > POPUP_ROWS
+        self.visible_items.len() > POPUP_ROWS
     }
 
     /// Выбирает строку нынешнего значения, если такая есть.

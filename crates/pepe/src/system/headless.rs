@@ -63,3 +63,10 @@ impl HeadlessWindow {
         self.pending
     }
 }
+
+impl Drop for HeadlessWindow {
+    /// Останавливает серверы языка и чаты, как закрытое окно.
+    fn drop(&mut self) {
+        self.system.close();
+    }
+}

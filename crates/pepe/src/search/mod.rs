@@ -315,7 +315,7 @@ impl Search {
             Some(SearchMode::Grep(_)) => self.schedule_project_search(cx),
             Some(SearchMode::File(_)) => self.rank_files(cx),
             Some(SearchMode::Symbol(_)) => self.schedule_symbol_search(cx),
-            Some(SearchMode::FileSymbol(_)) => self.list_file_symbols(cx),
+            Some(SearchMode::FileSymbol(_)) => self.list_file_symbols(false, cx),
             None => {}
         }
     }
@@ -581,11 +581,13 @@ impl Component for Search {
             name: SCROLL_DEADLINE,
         });
 
-        scroll.or(search_deadline.map(|at| Deadline {
+        let search = search_deadline.map(|at| Deadline {
             at,
             redraw: RedrawNeed::Nothing,
             name: TYPING_DEADLINE,
-        }))
+        });
+
+        Deadline::nearest([scroll, search])
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {

@@ -510,5 +510,6 @@ fn right_press_in_the_text_closes_the_list() {
         let at = h.at(&h.text_area("a.rs"), 8, 3);
         h.click_at(at, Button::Right);
         assert!(!h.visible(&LIST), "список закрыт");
+        assert!(h.popup(AreaId::Menu), "меню открыто");
     });
 }

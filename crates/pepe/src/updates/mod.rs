@@ -23,7 +23,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 use view::{
     CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UPDATE_CARD,
@@ -37,8 +37,8 @@ use crate::{
         TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input},
         view::{
-            Activity, Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Rect,
-            RunningVersion, Window,
+            Activity, Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Project,
+            Rect, RunningVersion, Window,
         },
         views_from_state,
         work::{
@@ -95,7 +95,8 @@ enum LastCheck {
 struct UpdateState {
     /// Откуда запущен редактор; `None` - ещё не известно.
     setup: Option<UpdateSetup>,
-    keeps_tabs: bool,
+    /// Окно просмотра ветки.
+    is_review: bool,
     /// Описание последнего выпуска, если он новее запущенной версии.
     latest: Option<Description>,
     stage: Stage,
@@ -108,7 +109,7 @@ struct UpdateState {
 pub struct Updates {
     state: TrackedMap<UpdateState>,
     /// С чем пришло `UpdatesMsg::Start`; `None` - ещё не приходило.
-    keeps_tabs: Option<bool>,
+    is_review: Option<bool>,
     versions_watch: Option<Subscription>,
     /// Версия, которую просили больше не показывать.
     postponed: Option<Version>,
@@ -118,6 +119,7 @@ pub struct Updates {
     check_at: Option<Instant>,
     /// Когда "сегодня" у времени проверки станет неправдой.
     midnight: Option<Instant>,
+    is_focused: bool,
 }
 
 views_from_state! { Updates {
@@ -146,7 +148,13 @@ impl UpdateState {
                 return UpdateStatusView::FromSources;
             }
             Some(setup) if setup.is_configured => {}
-            _ => return UpdateStatusView::NotConfigured,
+            Some(_) => return UpdateStatusView::NotConfigured,
+            None => {
+                return match &self.last_check {
+                    LastCheck::Failed(error) => UpdateStatusView::CheckFailed(error.to_string()),
+                    _ => UpdateStatusView::NotConfigured,
+                };
+            }
         }
         let number = |description: &Description| description.version.to_string();
         match (&self.stage, &self.last_check) {
@@ -186,7 +194,10 @@ impl UpdateState {
             }
             (Stage::Ready(version), _) => {
                 let chat = views.read::<Activity>(&ComponentId::ClaudeChats);
-                let warning = match (chat, self.keeps_tabs) {
+                // Вкладки помнит сеанс проекта, а у просмотра ветки и у окна без проекта его нет.
+                views.read::<Project>(&());
+                let keeps_tabs = !self.is_review && views.views().project().is_some();
+                let warning = match (chat, keeps_tabs) {
                     (Some(Some(_)), _) => RestartWarning::Chat,
                     (_, false) => RestartWarning::Tabs,
                     (_, true) => RestartWarning::Nothing,
@@ -272,12 +283,13 @@ impl Default for Updates {
     fn default() -> Self {
         Updates {
             state: TrackedMap::with_initial([((), UpdateState::default())]),
-            keeps_tabs: None,
+            is_review: None,
             versions_watch: None,
             postponed: None,
             is_checking: false,
             check_at: None,
             midnight: None,
+            is_focused: false,
         }
     }
 }
@@ -325,11 +337,11 @@ impl Updates {
     }
 
     fn prepared(&mut self, setup: UpdateSetup, postponed: Option<Version>, cx: &mut Cx<Self>) {
-        let keeps_tabs = self.keeps_tabs.unwrap_or(true);
+        let is_review = self.is_review.unwrap_or(false);
         let versions = setup.versions.clone();
         self.postponed = postponed;
         if let Some(state) = self.state.get_mut(&(), cx) {
-            (state.setup, state.keeps_tabs) = (Some(setup), keeps_tabs);
+            (state.setup, state.is_review) = (Some(setup), is_review);
         }
         if !self.can_update() {
             return;
@@ -541,14 +553,14 @@ impl Updates {
 
 impl Component for Updates {
     const ID: ComponentId = ComponentId::Updates;
-    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::CurrentSettings];
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::CurrentSettings, ViewTypeId::Window];
     type Msg = UpdatesMsg;
     type Event = crate::exec::Never;
 
     fn handle(&mut self, msg: UpdatesMsg, cx: &mut Cx<Self>) {
         match msg {
-            UpdatesMsg::Start { keeps_tabs } => {
-                self.keeps_tabs = Some(keeps_tabs);
+            UpdatesMsg::Start { is_review } => {
+                self.is_review = Some(is_review);
                 self.prepare(cx);
             }
             UpdatesMsg::Prepared(
@@ -556,7 +568,11 @@ impl Component for Updates {
             ) => {
                 self.prepared(setup, postponed, cx);
             }
-            UpdatesMsg::Prepared(Answer::Failed) => {}
+            UpdatesMsg::Prepared(Answer::Failed) => {
+                log!("обновления: не узнать, откуда запущен редактор");
+                let error = UpdateError::Other(internal_error().into());
+                self.set_last_check(LastCheck::Failed(error), cx);
+            }
             UpdatesMsg::Check => self.check(true, cx),
             UpdatesMsg::Checked(Answer::Fresh(result) | Answer::Cached(result)) => {
                 self.checked(result, cx);
@@ -620,7 +636,7 @@ impl Component for Updates {
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
                     cx.send(StatusMsg::Fail(error));
                 }
-                Answer::Failed => {}
+                Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
             },
             UpdatesMsg::Postpone => self.postpone(cx),
             UpdatesMsg::ToggleCard => {
@@ -628,7 +644,13 @@ impl Component for Updates {
                     state.is_card_open = !state.is_card_open;
                 }
             }
-            UpdatesMsg::VersionsChanged(_) => self.read_linked(cx),
+            // Без слежки поставленную другим окном версию найдёт возврат в окно.
+            UpdatesMsg::VersionsChanged(WatchEvent::Refused(error)) => {
+                cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
+            }
+            UpdatesMsg::VersionsChanged(WatchEvent::Paths(_) | WatchEvent::EventsLost) => {
+                self.read_linked(cx)
+            }
             UpdatesMsg::Linked(Answer::Fresh(linked) | Answer::Cached(linked)) => {
                 self.linked(linked, cx);
             }
@@ -636,8 +658,17 @@ impl Component for Updates {
         }
     }
 
-    /// Выключатель своих проверок: включённый назначает проверку, выключенный снимает.
-    fn changed(&mut self, _: &ViewId, cx: &mut Cx<Self>) {
+    /// Выключатель своих проверок: включённый назначает проверку, выключенный снимает. Когда окно
+    /// получает фокус, заново узнаёт, на какую версию ведёт команда `pepe`: слежки может не быть.
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        if let ViewId::Window(()) = view_id {
+            let is_focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
+            let was_focused = std::mem::replace(&mut self.is_focused, is_focused);
+            if is_focused && !was_focused && self.can_update() {
+                self.read_linked(cx);
+            }
+            return;
+        }
         if !checks_by_itself(cx) {
             self.check_at = None;
         } else if self.can_update() && self.check_at.is_none() && !self.is_checking {
@@ -712,10 +743,11 @@ impl Component for Updates {
     /// дойдёт до конца: её итог придёт сообщением.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Updates {
-            keeps_tabs: self.keeps_tabs,
+            is_review: self.is_review,
+            is_focused: self.is_focused,
             ..Updates::default()
         };
-        if self.keeps_tabs.is_some() {
+        if self.is_review.is_some() {
             self.prepare(cx);
         }
     }

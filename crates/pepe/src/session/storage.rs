@@ -131,6 +131,11 @@ impl Session {
     /// открытых.
     fn session_text(&self, views: &ViewReader) -> Vec<u8> {
         let mut text = layout_lines(views);
+        let pane_count = views.read::<Tabs>(&()).map_or(0, |tabs| tabs.panes.len());
+        for (index, path) in &self.unavailable_tabs {
+            let index = if *index < pane_count { *index } else { 0 };
+            text.extend(entry(&pane_kind(index), path));
+        }
         let is_open = |path: &PathBuf| views.read::<Text>(path).is_some();
         let mut closed: Vec<_> = self
             .file_states
@@ -191,6 +196,8 @@ impl Session {
         self.root = Some(root.clone());
         (self.is_read, self.is_restoring, self.pending_rescued) = (false, false, Vec::new());
         self.restored_copies.clear();
+        self.restoring_copies.clear();
+        self.unavailable_tabs.clear();
         self.forget_file_states(cx);
         cx.cancel(RESCUE);
         cx.cancel(RESCUE_QUESTION);
@@ -212,13 +219,9 @@ impl Session {
         }
         let promoted_root = root.clone();
         let job = move |system: &dyn crate::system::System| {
-            let recent_list = system
-                .read_state(Path::new(RECENT_FILE))
-                .unwrap_or_default();
-            system.write_state(&[(
-                PathBuf::from(RECENT_FILE),
-                promote(&promoted_root, &recent_list),
-            )]);
+            system.update_state(Path::new(RECENT_FILE), &|recent_list| {
+                promote(&promoted_root, recent_list)
+            });
         };
         cx.query(
             Query::new(WorkQueue::Writes, job).in_slot(SAVE_RECENT),
@@ -234,9 +237,9 @@ impl Session {
         }
         let session = (session_file(&root), root.clone());
         let query = Query::new(WorkQueue::Programs, move |system| {
-            let text = system.read_state(&session.0).unwrap_or_default();
+            let text = system.read_state(&session.0)?.unwrap_or_default();
 
-            Box::new(parse_session(&text, system))
+            Ok(Box::new(parse_session(&text, system)))
         })
         .in_slot(READ_SESSION);
         cx.query(query, move |answer| SessionMsg::Read {
@@ -248,29 +251,35 @@ impl Session {
     /// Прочитан сеанс проекта `root`; если открыт уже другой проект, он отбрасывается. Места
     /// достаются `Session`, каталоги - `Files`, свёрнутая панель - `Layout`, вкладки - `Texts`.
     /// Сеанс считается прочитанным после `SessionMsg::Restored`: оно придёт, только если дошло и
-    /// всё остальное.
+    /// всё остальное. Сеанс, чей файл есть, но не прочитан, прочитанным не считается и не
+    /// перезаписывается.
     pub(super) fn restore_session(
         &mut self,
         root: PathBuf,
-        answer: Answer<Box<SavedSession>>,
+        answer: Answer<Result<Box<SavedSession>, String>>,
         cx: &mut Cx<Self>,
     ) {
         if self.project() != Some(&root) || self.is_read || self.is_restoring {
             return;
         }
-        self.is_restoring = true;
         let session = match answer {
-            Answer::Fresh(session) | Answer::Cached(session) => *session,
+            Answer::Fresh(Ok(session)) | Answer::Cached(Ok(session)) => *session,
+            Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
             Answer::Failed => SavedSession::default(),
         };
+        self.is_restoring = true;
         let SavedSession {
             dirs,
             tabs,
+            unavailable_tabs,
             panel_collapsed,
             encodings,
             wraps,
             file_view_states,
         } = session;
+        self.unavailable_tabs = unavailable_tabs;
         self.add_saved_file_states(file_view_states, cx);
         if !dirs.is_empty() {
             cx.send(FilesMsg::RestoreExpanded(dirs));
@@ -301,9 +310,9 @@ impl Session {
         let new_states: Vec<_> = (saved_states.into_iter())
             .filter(|(path, _)| self.file_states.get(path).is_none())
             .collect();
-        let count = new_states.len() as u64;
+        let count = new_states.len() as i64;
         for (index, (path, view_state)) in new_states.into_iter().enumerate() {
-            let age = (next_age + index as u64).saturating_sub(count);
+            let age = next_age + index as i64 - count;
             self.file_states
                 .insert(path, RememberedFileState { view_state, age }, cx);
         }
@@ -334,7 +343,7 @@ impl Session {
             .iter()
             .count()
             .saturating_sub(MAX_REMEMBERED_FILES);
-        let mut ages: Vec<(u64, PathBuf)> = (self.file_states.iter())
+        let mut ages: Vec<(i64, PathBuf)> = (self.file_states.iter())
             .map(|(path, state)| (state.age, path.clone()))
             .collect();
         ages.sort();
@@ -383,19 +392,7 @@ impl Session {
         paths.dedup();
         let names: Vec<String> =
             (paths.iter().map(|path| pepe_lib::infra::util::name(path))).collect();
-        let question = PopupQuestion {
-            title: Phrase::RescueFound(names.len()).to_string(),
-            name: names.join(", "),
-            text: t(UiText::RestoreHint).into(),
-            options: vec![
-                QuestionOption::danger(t(UiText::Discard)),
-                QuestionOption::new(t(UiText::Restore)),
-            ],
-            primary: RESTORE,
-            warning: true,
-            size: DialogWidth::Wide,
-            ..PopupQuestion::default()
-        };
+        let question = rescue_question(&names);
         self.pending_rescued = files;
         cx.ask::<Popup>(
             PopupRequest::Question(question),
@@ -419,7 +416,7 @@ impl Session {
                     newest.insert(path, (text, copy));
                 }
                 for (path, (text, copy)) in newest {
-                    self.restored_copies.insert(path.clone(), copy);
+                    self.restoring_copies.insert(path.clone(), copy);
                     cx.send(TextsMsg::Rescued { path, text });
                 }
             }
@@ -487,13 +484,45 @@ impl Session {
             let (root, snapshot) = (root.clone(), text.snapshot.clone());
             let restored_copy = self.restored_copies.get(path).cloned();
             let job = move |system: &dyn crate::system::System| {
-                if system.rescue(&root, &snapshot) {
+                let is_written = system.rescue(&root, &snapshot);
+                if is_written {
                     system.forget_rescued(restored_copy.as_slice());
                 }
+
+                is_written
             };
             let query =
                 Query::new(WorkQueue::Rescue, job).in_slot(RequestSlot::for_file(COPY_TEXT, path));
-            cx.query(query, |_| SessionMsg::StateWritten);
+            let (path, revision) = (path.clone(), edited_text.revision);
+            cx.query(query, move |answer| SessionMsg::CopyWritten {
+                path: path.clone(),
+                revision,
+                answer,
+            });
+        }
+    }
+
+    /// Запись аварийной копии кончилась. Если она не удалась, а текст с тех пор прежний, копия
+    /// пишется снова после паузы, и пользователь узнаёт, что правки не защищены.
+    pub(super) fn copy_written(
+        &mut self,
+        path: &Path,
+        revision: u64,
+        answer: Answer<bool>,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Answer::Fresh(true) = answer {
+            self.is_copy_failure_reported = false;
+            return;
+        }
+        let edited_text = self.edited_texts.get_mut(path);
+        let Some(edited_text) = edited_text.filter(|it| it.revision == revision) else {
+            return;
+        };
+        edited_text.is_copied = false;
+        self.copy_at.get_or_insert(cx.now + COPY_RETRY_DELAY);
+        if !std::mem::replace(&mut self.is_copy_failure_reported, true) {
+            cx.send(StatusMsg::Fail(t(UiText::CopyNotWritten).into()));
         }
     }
 
@@ -526,7 +555,25 @@ impl Session {
     }
 }
 
-/// Разбирает содержимое файла сеанса. Вкладки файлов, которых больше нет, пропускаются.
+/// Вопрос, вернуть ли правки файлов с именами `names`, оставшиеся после сбоя.
+pub(super) fn rescue_question(names: &[String]) -> PopupQuestion {
+    PopupQuestion {
+        title: Phrase::RescueFound(names.len()).to_string(),
+        name: names.join(", "),
+        text: t(UiText::RestoreHint).into(),
+        options: vec![
+            QuestionOption::danger(t(UiText::Discard)),
+            QuestionOption::new(t(UiText::Restore)),
+        ],
+        primary: RESTORE,
+        warning: true,
+        size: DialogWidth::Wide,
+        ..PopupQuestion::default()
+    }
+}
+
+/// Разбирает содержимое файла сеанса. Вкладки файлов, которых больше нет, пропускаются. Если дерево
+/// разрезов не разобралось, вкладки всех панелей остаются в первой.
 fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSession {
     let lines = || text.split(|&byte| byte == b'\n');
     let paths_of = |kind: &str| {
@@ -537,10 +584,21 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
             .map(|path| PathBuf::from(os_str(path)))
             .collect::<Vec<_>>()
     };
-    let is_file =
-        |path: &PathBuf| matches!(system.stamp(path), Ok(Some(_))) && !system.is_dir(path);
-    let existing_files =
-        |kind: &str| -> Vec<PathBuf> { paths_of(kind).into_iter().filter(is_file).collect() };
+    let mut unavailable_tabs = Vec::new();
+    let mut existing_files = |index: usize, kind: &str| -> Vec<PathBuf> {
+        let mut paths = paths_of(kind);
+        paths.retain(|path| match system.stamp(path) {
+            Ok(None) => false,
+            Ok(Some(_)) => !system.is_dir(path),
+            Err(_) => {
+                unavailable_tabs.push((index, path.clone()));
+
+                true
+            }
+        });
+
+        paths
+    };
     let value_of = |kind: &str| {
         let value = lines().find_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
 
@@ -551,7 +609,7 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     let (splits, tab_lists) = match splits {
         Some(splits) => {
             let panes = 0..splits.panes().len();
-            let tab_lists = panes.map(|index| existing_files(&pane_kind(index)));
+            let tab_lists = panes.map(|index| existing_files(index, &pane_kind(index)));
 
             (splits, tab_lists.collect())
         }
@@ -565,7 +623,22 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
             splits.insert(PaneId(1), PaneId(0), Side::Right);
             splits.set_share(PaneId(1), share);
 
-            (splits, vec![existing_files("tab"), existing_files("side")])
+            let pane_numbers: BTreeSet<usize> = lines()
+                .filter_map(|line| {
+                    let number = line.strip_prefix(b"pane ")?.split(|&byte| byte == b' ');
+
+                    std::str::from_utf8(number.take(1).next()?)
+                        .ok()?
+                        .parse()
+                        .ok()
+                })
+                .collect();
+            let mut first_pane = existing_files(0, &pane_kind(0));
+            for number in pane_numbers {
+                first_pane.extend(existing_files(0, &pane_kind(number)));
+            }
+
+            (splits, vec![first_pane, existing_files(1, "side")])
         }
     };
     let shown_in_panes: Vec<PathBuf> = [paths_of("shown"), paths_of("other")].concat();
@@ -586,6 +659,7 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     SavedSession {
         dirs: paths_of("dir"),
         tabs,
+        unavailable_tabs,
         panel_collapsed: lines().any(|line| line == b"hidden"),
         encodings: encodings(text),
         wraps: wraps(text),

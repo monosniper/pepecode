@@ -3,7 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Buffer, FileEncoding, Snapshot};
+use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::infra::panics::internal_error;
 use pepe_ui::text::{Phrase, UiText, t};
 
@@ -11,13 +11,16 @@ use crate::{
     exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
     popup::msg::PopupAnswer,
     status::msg::StatusMsg,
-    system::{FileStamp, Replacement, WatchEvent},
+    system::{FileChange, FileStamp, Replacement, WatchEvent},
 };
 
 #[derive(Debug)]
 pub enum DiskMsg {
     /// Слежка сообщила об изменениях в каталоге.
     WatchEvent(WatchEvent),
+    /// Изменение файла, который недавно писал сам редактор, и нынешняя отметка этого файла (`None` -
+    /// файла нет); вместо них `None` - отметка не прочитана.
+    RecentWriteChecked(Answer<Option<(FileChange, Option<FileStamp>)>>),
     /// Могло измениться что угодно (сменили ветку, установили git): сообщить об этом и сверить все
     /// открытые файлы.
     CheckEverything,
@@ -75,7 +78,7 @@ pub enum DiskMsg {
     Reread {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<(Buffer, FileStamp), String>>,
+        answer: Answer<Result<RereadFile, String>>,
     },
     /// Сверить открытый файл с диском: его записали не через текст (чат, настройки).
     Recheck(PathBuf),
@@ -152,7 +155,12 @@ pub enum DiskState {
         stamp: FileStamp,
     },
     /// Файл изменён снаружи.
-    ForeignContent { buffer: Buffer, stamp: FileStamp },
+    ForeignContent {
+        buffer: Buffer,
+        /// Отступ, угаданный по прочитанному.
+        detected: IndentationLayer,
+        stamp: FileStamp,
+    },
     /// Файл не читается; `error` - причина, если о ней ещё не сообщали.
     Unreadable {
         stamp: FileStamp,
@@ -160,20 +168,34 @@ pub enum DiskState {
     },
 }
 
+/// Файл, перечитанный в выбранной кодировке.
+#[derive(Debug)]
+pub struct RereadFile {
+    pub buffer: Buffer,
+    /// Отступ, угаданный по прочитанному.
+    pub detected: IndentationLayer,
+    pub stamp: FileStamp,
+}
+
+/// Файл, каким он был, когда о нём спросили; `None` - его не было.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AskedFile(pub Option<FileStamp>);
+
 /// На что пользователь согласился при записи.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Overwrite {
-    /// Записать поверх изменений, сделанных снаружи.
-    pub foreign_change: bool,
+    /// Записать поверх этого файла, хотя он изменён снаружи.
+    pub foreign_change: Option<AskedFile>,
     /// Записать поверх файла только для чтения.
     pub read_only: bool,
 }
 
 impl Overwrite {
-    /// Объединяет два согласия: действует каждое, данное хотя бы в одном.
+    /// Объединяет два согласия: действует каждое, данное хотя бы в одном, а из двух о чужом
+    /// изменении - позднее, `other`.
     pub fn or(self, other: Self) -> Self {
         Overwrite {
-            foreign_change: self.foreign_change || other.foreign_change,
+            foreign_change: other.foreign_change.or(self.foreign_change),
             read_only: self.read_only || other.read_only,
         }
     }
@@ -203,15 +225,23 @@ pub struct ReplaceSummary {
     pub files: usize,
     /// Файлы, в которых заменить не удалось, с причиной.
     pub failed: Vec<String>,
+    /// Файлов в проекте больше предела обхода: до остальных замена не дошла.
+    pub is_truncated: bool,
 }
 
 impl ReplaceSummary {
     /// Сообщение об итоге для строки статуса.
     pub fn status_message(&self) -> StatusMsg {
         let ReplaceSummary { count, files, .. } = *self;
-        let message = Phrase::Replaced { count, files }.to_string();
+        let mut message = Phrase::Replaced { count, files }.to_string();
+        if self.is_truncated {
+            message = Phrase::ReplaceTruncated(&message).to_string();
+        }
         if self.failed.is_empty() {
-            return StatusMsg::Done(message);
+            return match self.is_truncated {
+                true => StatusMsg::Show(message),
+                false => StatusMsg::Done(message),
+            };
         }
         let (message, failures) = (&message, &self.failed.join(", "));
 

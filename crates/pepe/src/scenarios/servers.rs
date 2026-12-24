@@ -777,16 +777,15 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
 
 #[test]
 fn other_project_puts_the_servers_out_and_starts_them_there() {
-    for reversed in [false, true] {
-        let mut h = Harness::new(FILES, reversed);
-        open_rust_file(&mut h);
+    in_both_orders(FILES, |h| {
+        open_rust_file(h);
         let root = h.path("другой");
         std::fs::create_dir_all(&root).unwrap();
         h.exec.set_project(root.clone());
         h.settle();
         assert_eq!((h.server_start_count(), h.servers().len()), (2, 1));
         assert_eq!(h.starts().last().unwrap().root, root);
-    }
+    });
 }
 
 /// Сервер ответил на `initialize` отказом или не запустился: причина показана, сам он снова не

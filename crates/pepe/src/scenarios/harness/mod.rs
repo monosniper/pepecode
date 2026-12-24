@@ -45,7 +45,7 @@ use crate::{
 };
 
 /// Если работа не кончилась за столько кругов, она порождает сама себя.
-const MAX_WORK_ROUNDS: usize = 5000;
+pub const MAX_WORK_ROUNDS: usize = 5000;
 
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;

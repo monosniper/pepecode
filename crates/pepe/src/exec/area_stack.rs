@@ -59,7 +59,7 @@ pub(super) fn layers(views: &ViewReader, stack: &StackView, now: Instant) -> Vec
         }
     };
     let mut areas: Vec<_> = stack.order.iter().rev().collect();
-    areas.sort_by_key(paint_level);
+    areas.sort_by_cached_key(paint_level);
     for area in areas {
         let Some((_, place)) = views.place(area) else {
             continue;

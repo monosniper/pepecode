@@ -36,6 +36,18 @@ impl FileOps {
                 });
             }
             None => {
+                // Знаки, которых нет в UTF-8, поле показывает заменами: записанные в имя, они
+                // испортили бы его.
+                let old_name = name_field.target.file_name().unwrap_or_default();
+                if old_name.to_str().is_none() && text.contains(char::REPLACEMENT_CHARACTER) {
+                    if old_name.to_string_lossy() == text {
+                        self.name_field.remove(&(), cx);
+                        return;
+                    }
+                    let error = t(UiText::NameNotUtf8).to_owned();
+
+                    return self.show_refusal(number, error, cx);
+                }
                 let (old, new) = (
                     name_field.target.clone(),
                     name_field.target.with_file_name(file_name),

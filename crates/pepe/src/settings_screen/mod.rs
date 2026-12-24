@@ -13,7 +13,8 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use msg::SettingsScreenMsg;
 use pepe_lib::{
-    config::settings::Settings, editor::list::nearest_selectable, keymap::keys_page::KeysPage,
+    config::settings::Settings, editor::list::nearest_selectable, infra::panics::internal_error,
+    keymap::keys_page::KeysPage,
 };
 use pepe_ui::{
     draw::{
@@ -423,10 +424,16 @@ impl SettingsScreen {
         self.is_connecting = false;
         let report = match answer {
             Answer::Cached(report) | Answer::Fresh(report) => report,
-            Answer::Failed => Vec::new(),
+            Answer::Failed => vec![internal_error().into()],
         };
         self.report = report;
     }
+}
+
+/// Вопрос о сбросе сочетаний для сценариев: вид окошка сверяется с настоящим.
+#[cfg(test)]
+pub(crate) fn reset_question(count: usize) -> crate::popup::msg::PopupQuestion {
+    keys::reset_question(count)
 }
 
 impl Component for SettingsScreen {
@@ -449,7 +456,7 @@ impl Component for SettingsScreen {
                 }
             }
             SettingsScreenMsg::Reported(answer) => self.report_received(answer),
-            SettingsScreenMsg::Pasted(pasted) => self.paste_clipboard(pasted, cx),
+            SettingsScreenMsg::Pasted(field, pasted) => self.paste_clipboard(field, pasted, cx),
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
         }
         self.sync_field(cx);
@@ -498,6 +505,11 @@ impl Component for SettingsScreen {
                         (tabs.panes.iter()).any(|pane| pane.tabs.contains(path))
                     })
                 };
+                if shown_text.is_none()
+                    && let Some(screen) = self.screen.get_mut(&(), cx)
+                {
+                    screen.text_below = None;
+                }
                 if let (Some(shown_text), Some(text_below)) = (shown_text, text_below)
                     && Some(&shown_text) != text_below.as_ref()
                 {

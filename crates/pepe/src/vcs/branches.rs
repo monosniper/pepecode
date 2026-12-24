@@ -4,7 +4,7 @@
 mod rows;
 mod views;
 
-use std::time::Instant;
+use std::{collections::BTreeSet, time::Instant};
 
 use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::branch_review::GIT_NETWORK_TIMEOUT};
 use pepe_ui::{
@@ -15,10 +15,10 @@ use pepe_ui::{
     keys::Mods,
     text::{Phrase, UiText, t},
 };
-use rows::{branches_anchor, output_or_none, rows};
+use rows::{branches_anchor, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Vcs, msg::VcsMsg, view::BranchLabel};
+use super::{Vcs, msg::VcsMsg, output_or_none, view::BranchLabel};
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
@@ -47,8 +47,8 @@ pub(super) const BRANCHES_AREA: AreaKey = AreaKey {
     area: AreaId::InputLine,
 };
 
-const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
-const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
+pub(super) const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
+pub(super) const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
 const SWITCH: RequestSlot = RequestSlot::new("switch");
 const VIEW: RequestSlot = RequestSlot::new("view");
 const LAUNCH: RequestSlot = RequestSlot::new("launch");
@@ -566,11 +566,14 @@ impl Vcs {
                 } => BranchLine::Branch(name, is_current(name, *remote), matched_letters),
             })
             .collect();
-        let count = lines
-            .iter()
-            .filter(|line| matches!(line, BranchLine::Branch(..)))
-            .count();
-        let counter = Phrase::Branches(count).to_string();
+        // Недавняя ветка стоит и среди всех локальных.
+        let names: BTreeSet<&str> = (popup.rows.iter())
+            .filter_map(|row| match row {
+                Row::Branch { name, .. } => Some(name.as_str()),
+                Row::Title(_) => None,
+            })
+            .collect();
+        let counter = Phrase::Branches(names.len()).to_string();
         let view = BranchesView {
             left: anchor.left,
             input: popup.field.input(),
@@ -578,6 +581,10 @@ impl Vcs {
             top: popup.list.drawn_top(now),
             selected: popup.list.selected(),
             counter: &counter,
+            accept: t(match popup.checkout {
+                true => UiText::SwitchTo,
+                false => UiText::ShowReview,
+            }),
         };
         let hovered = match views.hovered_spot(&BRANCHES_AREA) {
             Some(HitSpot::Row(row)) => Some(row),

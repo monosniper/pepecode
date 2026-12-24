@@ -9,6 +9,7 @@ use crate::{
         view::WorkIndicator,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    file_ops::view::NameField,
     status::msg::StatusMsg,
 };
 use pepe_core::DiskEntry;
@@ -100,7 +101,7 @@ impl Files {
             Err(error) if report_errors => return cx.send(StatusMsg::Fail(error)),
             Err(_) => Vec::new(),
         };
-        let page = self.page(&cx.views());
+        let (page, name_field) = (self.page(&cx.views()), cx.read::<NameField>(&()));
         let Some(tree_state) = self.tree.get_mut(&(), cx) else {
             return;
         };
@@ -108,7 +109,7 @@ impl Files {
         let Some(unread_dirs) = tree_state.tree.list(&dir, entries) else {
             return;
         };
-        let rows = tree_state.rows(page);
+        let rows = tree_state.rows(page, name_field);
         tree_state.scroll.scroll_by(0.0, rows, cx.now);
         for dir in unread_dirs {
             self.read_dir(dir, false, cx);
@@ -149,7 +150,7 @@ impl Files {
                 tree_state.tree.choose_all(paths);
             }
         }
-        let page = self.page(&cx.views());
+        let (page, name_field) = (self.page(&cx.views()), cx.read::<NameField>(&()));
         let is_target_selected = |tree_state: &TreeState| {
             tree_state.selected_node().map(|node| &node.path) == self.scroll_target.as_ref()
         };
@@ -159,7 +160,7 @@ impl Files {
             && let Some(row) = tree_state.tree.selected()
         {
             self.scroll_target = None;
-            let rows = tree_state.rows(page);
+            let rows = tree_state.rows(page, name_field);
             tree_state
                 .scroll
                 .show_below(row, SPACE_ABOVE_SHARE, rows, cx.now);

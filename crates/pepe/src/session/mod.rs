@@ -9,7 +9,7 @@ mod storage;
 pub mod view;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -37,8 +37,8 @@ use pepe_ui::{
 };
 use storage::AfterSave;
 use view::{
-    COPY_DELAY, ClosedFileState, MAX_REMEMBERED_FILES, RecentProjects, RecentProjectsView,
-    SAVE_INTERVAL, WELCOME,
+    COPY_DELAY, COPY_RETRY_DELAY, ClosedFileState, MAX_REMEMBERED_FILES, RecentProjects,
+    RecentProjectsView, SAVE_INTERVAL, WELCOME,
 };
 
 use crate::{
@@ -136,16 +136,25 @@ pub struct Session {
     menu_projects: Option<Vec<PathBuf>>,
     /// Места закрытых файлов проекта.
     file_states: TrackedMap<RememberedFileState>,
-    /// Счётчик возраста мест: чем меньше число, тем раньше место запомнили.
-    age_counter: u64,
+    /// Счётчик возраста мест: чем меньше число, тем раньше место запомнили. У мест прошлого сеанса
+    /// числа бывают отрицательными.
+    age_counter: i64,
     /// Файлы аварийной копии, о которых сейчас спрашивает окошко.
     pending_rescued: Vec<RescuedFile>,
     /// Копии, восстановленные в этом окне, по исходным файлам: они удаляются, когда файл записан
     /// или закрыт или у окна появилась своя копия его текста.
     restored_copies: BTreeMap<PathBuf, PathBuf>,
+    /// Копии, чей текст отправлен во вкладку, но ещё не стоит в ней. Если он туда не попадёт, копия
+    /// останется до следующего запуска.
+    restoring_copies: BTreeMap<PathBuf, PathBuf>,
+    /// Вкладки прошлого сеанса, чьи файлы были недоступны, с номерами панелей: они остаются в сеансе,
+    /// пока файл не откроют.
+    unavailable_tabs: Vec<(usize, PathBuf)>,
     edited_texts: BTreeMap<PathBuf, EditedText>,
     /// Когда писать аварийные копии: правки к этому времени затихли.
     copy_at: Option<Instant>,
+    /// О том, что копии не пишутся, уже сказано; после удачной записи скажут снова.
+    is_copy_failure_reported: bool,
     /// Окно просмотра ветки: сеанс проекта в нём не читается и не пишется.
     is_review: bool,
 }
@@ -170,7 +179,7 @@ struct Welcome;
 /// Место закрытого файла; чем меньше `age`, тем раньше его запомнили.
 struct RememberedFileState {
     view_state: FileViewState,
-    age: u64,
+    age: i64,
 }
 
 impl Default for Session {
@@ -191,8 +200,11 @@ impl Default for Session {
             age_counter: 0,
             pending_rescued: Vec::new(),
             restored_copies: BTreeMap::new(),
+            restoring_copies: BTreeMap::new(),
+            unavailable_tabs: Vec::new(),
             edited_texts: BTreeMap::new(),
             copy_at: None,
+            is_copy_failure_reported: false,
             is_review: false,
         }
     }
@@ -257,6 +269,12 @@ impl ComputeView<ClosedFileState> for RememberedFileState {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> FileViewState {
         self.view_state.clone()
     }
+}
+
+/// Вопрос об аварийных копиях для сценариев: вид окошка сверяется с настоящим.
+#[cfg(test)]
+pub(crate) fn rescue_question(names: &[String]) -> PopupQuestion {
+    storage::rescue_question(names)
 }
 
 impl Component for Session {
@@ -324,6 +342,11 @@ impl Component for Session {
             SessionMsg::Rescued { root, answer } => self.rescued_files_found(root, answer, cx),
             SessionMsg::RescueAnswered(reply) => self.rescue_answered(reply, cx),
             SessionMsg::StateWritten => {}
+            SessionMsg::CopyWritten {
+                path,
+                revision,
+                answer,
+            } => self.copy_written(&path, revision, answer, cx),
             SessionMsg::SaveQueued => self.is_saving = false,
             SessionMsg::Review => {
                 self.is_review = true;
@@ -347,6 +370,11 @@ impl Component for Session {
                 self.forget_restored(path, cx);
                 if self.root.as_ref() == Some(root) {
                     self.remember_file_state(path, view_state.clone(), cx);
+                }
+            }
+            Event::Texts(TextsEvent::Rescued { path }) => {
+                if let Some(copy) = self.restoring_copies.remove(path) {
+                    self.restored_copies.insert(path.clone(), copy);
                 }
             }
             Event::Disk(DiskEvent::Written {
@@ -378,6 +406,9 @@ impl Component for Session {
                 self.update_welcome(cx);
             }
             ViewId::Text(path) => {
+                if cx.read::<Text>(path).is_some() {
+                    self.unavailable_tabs.retain(|(_, tab)| tab != path);
+                }
                 self.track_edits(path, cx);
                 self.update_welcome(cx);
             }
@@ -529,6 +560,9 @@ impl Component for Session {
             file_states: std::mem::take(&mut self.file_states),
             age_counter: self.age_counter,
             restored_copies: std::mem::take(&mut self.restored_copies),
+            restoring_copies: std::mem::take(&mut self.restoring_copies),
+            unavailable_tabs: std::mem::take(&mut self.unavailable_tabs),
+            is_copy_failure_reported: self.is_copy_failure_reported,
             copy_at: (!self.edited_texts.is_empty()).then_some(cx.now),
             edited_texts: std::mem::take(&mut self.edited_texts),
             is_review: self.is_review,

@@ -267,8 +267,8 @@ impl Harness {
         self.exec.modifiers(mods(names));
     }
 
-    /// Верх области текста `name`.
-    pub fn top(&self, name: &str) -> f64 {
+    /// Верх области текста `name` в окне.
+    pub fn area_y(&self, name: &str) -> f64 {
         crate::exec::place_of(&self.exec, &self.text_area(name)).map_or(0.0, |place| place.y)
     }
 

@@ -20,7 +20,7 @@ use lsp_types::{
     request::{Initialize, Request},
 };
 use pepe_lib::{
-    infra::{panics, process},
+    infra::{panics, panics::internal_error, process},
     lsp::{self, initialize},
     platform,
 };
@@ -135,7 +135,9 @@ impl ServerProcesses {
             let run = || run_server(&start, (&connections, queued_messages), (&sender, &wake));
             sender.send(match panics::catch(run) {
                 Some(Err(error)) => ServerEvent::NotStarted(error),
-                Some(Ok(())) | None => ServerEvent::Exited,
+                Some(Ok(())) => ServerEvent::Exited,
+                // Сам сервер мог и работать: упал поток, который его читал.
+                None => ServerEvent::NotStarted(internal_error().into()),
             });
             wake();
         });
@@ -243,11 +245,26 @@ fn run_server(
         .current_dir(&start.root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut process = process
         .spawn()
         .map_err(|error| not_started(start, &error))?;
     let pipes = process.stdin.take().zip(process.stdout.take());
+    if let Some(stderr) = process.stderr.take() {
+        let command = lsp::shown(&start.command);
+        // Здесь сервер объясняет, почему остановился.
+        panics::spawn("ошибки сервера", move || {
+            let first_bytes = Mutex::default();
+            process::read_start(stderr, &first_bytes);
+            let first_bytes = first_bytes
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner);
+            let text = String::from_utf8_lossy(&first_bytes);
+            if !text.trim().is_empty() {
+                log!("ошибки сервера {command}: {}", text.trim());
+            }
+        });
+    }
     let mut unclaimed_process = Some(process);
     if let Some(connection) = lock(connections).get_mut(&sender.id()) {
         connection.process = unclaimed_process.take();

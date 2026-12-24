@@ -1,7 +1,8 @@
 //! Файлы: отметка, чтение и запись, аварийные копии и каталог состояния.
 
 use std::{
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -16,7 +17,7 @@ use pepe_lib::{
     },
     viewers::{kind::ContentKind, markdown_page::PAGES_DIR},
 };
-use pepe_ui::text::{UiText, t};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::FileStamp;
 
@@ -100,8 +101,53 @@ pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> RescuedFiles {
     found
 }
 
-pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
-    read_regular(&state?.join(name), MAX_STATE_FILE_SIZE).ok()
+/// Файл каталога состояния; `None` - нет каталога или файла. Об ошибке чтения сообщает и журналу.
+pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec<u8>>, String> {
+    let Some(state) = state else {
+        return Ok(None);
+    };
+    let file = state.join(name);
+    match read_regular(&file, MAX_STATE_FILE_SIZE) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if is_not_found(&error) => Ok(None),
+        Err(error) => {
+            let (path, error) = (&file.display(), &error);
+            log!("не прочитан {path}: {error}");
+
+            Err(Phrase::NotRead { path, error }.to_string())
+        }
+    }
+}
+
+/// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого. Прочесть и
+/// записать его другому окну мешает замок на соседнем файле. Файл, который не прочитан, остаётся
+/// прежним.
+pub(crate) fn update_state(state: Option<&Path>, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
+    let Some(directory) = state else {
+        return;
+    };
+    let lock_path = directory.join(name).with_extension("lock");
+    let lock_file = fs::create_dir_all(directory).and_then(|()| {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)?;
+        file.lock()?;
+
+        Ok(file)
+    });
+    if let Err(error) = &lock_file {
+        log!("не заперт {}: {error}", lock_path.display());
+    }
+    if let Ok(content) = read_state(state, name) {
+        let new_content = change(&content.unwrap_or_default());
+        write_state(state, &[(name.to_owned(), new_content)]);
+    }
+    if let Ok(file) = lock_file {
+        // Замок снимается сразу: файл мог унаследовать запускаемый процесс.
+        let _ = file.unlock();
+    }
 }
 
 /// Заменяет файлы каталога состояния и создаёт каталоги на пути к ним; об ошибке сообщает журналу.
@@ -133,7 +179,7 @@ pub(crate) enum SavedWindow {
 }
 
 pub(crate) fn saved_window(state: Option<&Path>) -> Option<SavedWindow> {
-    let saved = read_state(state, Path::new(WINDOW))?;
+    let saved = read_state(state, Path::new(WINDOW)).ok()??;
     let saved = String::from_utf8_lossy(&saved);
     if saved.trim() == "maximized" {
         return Some(SavedWindow::Maximized);
@@ -213,5 +259,43 @@ mod tests {
         editor.apply(Command::Type("!".into()));
         let written = save::write(&editor.take_snapshot(), false, None).unwrap();
         assert_eq!(stamp(&path).unwrap(), Some(written));
+    }
+
+    /// Два окна сразу дописывают список: ни одна правка не теряется.
+    #[test]
+    fn simultaneous_updates_of_a_state_file_are_all_kept() {
+        let state = TempDir::new("state-lock");
+        let name = Path::new("recent");
+        std::thread::scope(|scope| {
+            for window in 0..4 {
+                let state = &state;
+                scope.spawn(move || {
+                    for number in 0..10 {
+                        update_state(Some(state), name, &|content| {
+                            [content, format!("{window}-{number}\n").as_bytes()].concat()
+                        });
+                    }
+                });
+            }
+        });
+        let content = read_state(Some(&state), name).unwrap().unwrap();
+        let mut lines: Vec<_> = content.split(|&byte| byte == b'\n').collect();
+        lines.sort();
+        lines.dedup();
+        assert_eq!(lines.len(), 4 * 10 + 1);
+    }
+
+    /// Нет файла - пустое содержимое, а нечитаемый файл - ошибка, и правка его не трогает.
+    #[test]
+    fn unreadable_state_file_is_an_error_and_stays() {
+        let state = TempDir::new("state-broken");
+        assert_eq!(read_state(Some(&state), Path::new("нет")), Ok(None));
+        assert_eq!(read_state(None, Path::new("нет")), Ok(None));
+        let directory = state.join("recent");
+        fs::create_dir(&directory).unwrap();
+        let error = read_state(Some(&state), Path::new("recent")).unwrap_err();
+        assert!(error.contains("recent"), "{error}");
+        update_state(Some(&state), Path::new("recent"), &|_| b"/p\n".to_vec());
+        assert!(directory.is_dir());
     }
 }

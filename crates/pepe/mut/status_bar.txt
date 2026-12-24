@@ -141,14 +141,15 @@
 
 # status_bar.7.27 файл не открылся молча
 @ texts/files.rs
--            Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
-+            Answer::Fresh(Err(_)) => return,
+             Err(error) => {
+-                cx.send(StatusMsg::Fail(error));
++                let _ = error;
+                 if opening.rescued_text.is_none() {
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                return cx.send(StatusMsg::Fail(message));
-+                let _ = message;
-+                return;
+-                Err(Phrase::ReadFailed(&path.display()).to_string())
++                return
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
 @ disk/check.rs
@@ -186,9 +187,9 @@
 
 # status_bar.7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs
--        (*watched_dirs, rewatch_all) = (needed_dirs, false);
-+        *watched_dirs = needed_dirs;
-+        return;
+         *watched_dirs = needed_dirs.difference(&refused_dirs).cloned().collect();
+-        rewatch_all = false;
++        return result;
 
 # status_bar.7.40 путь - от корня диска
 @ status/bar.rs

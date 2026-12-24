@@ -206,5 +206,5 @@
 @ disk/mod.rs
                              read_only: true,
 -                            ..overwrite
-+                            foreign_change: false,
++                            foreign_change: None,
                          },

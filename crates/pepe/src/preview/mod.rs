@@ -9,7 +9,10 @@ mod pointer;
 pub mod view;
 mod wide;
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{self, Path, PathBuf},
+    time::Instant,
+};
 
 use msg::PreviewMsg;
 use pepe_lib::{
@@ -49,7 +52,10 @@ use crate::{
     search::view::{Prompt, SearchKind},
     status::msg::StatusMsg,
     system::ClipboardText,
-    texts::{msg::TextsMsg, view::Text},
+    texts::{
+        msg::{OpenParams, TextsMsg},
+        view::Text,
+    },
 };
 
 const SCROLL_DEADLINE: &str = "движение широкого блока";
@@ -369,7 +375,8 @@ impl Preview {
         }
     }
 
-    /// Кнопку мыши отпустили: если нажали на ссылке и не выделяли, она открывается в браузере.
+    /// Кнопку мыши отпустили: если нажали на ссылке и не выделяли, она открывается - файл в
+    /// редакторе, остальное в браузере.
     fn release(&mut self, cx: &mut Cx<Self>) {
         let state = &self.state;
         if !state.selection.as_ref().is_some_and(|it| it.is_dragging) {
@@ -378,9 +385,19 @@ impl Preview {
         let state = self.state.get_mut(cx);
         let selection = state.selection.as_mut().expect("выделение есть");
         selection.is_dragging = false;
+        let path = selection.path.clone();
         let Some(url) = selection.link.take() else {
             return;
         };
+        if let Some(path) = linked_file(&path, &url) {
+            let params = OpenParams {
+                show: true,
+                ..OpenParams::default()
+            };
+            let at = None;
+
+            return cx.send(TextsMsg::Open { path, at, params });
+        }
         let address = url.clone();
         let query = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
         cx.query(query, move |answer| PreviewMsg::Browsed {
@@ -422,6 +439,46 @@ impl Preview {
             self.state.get_mut(cx).selection = None;
         }
     }
+}
+
+/// Файл, на который ссылается `link` из документа `document`: относительный путь считается от его
+/// каталога. `None` - ссылка не на файл: у неё есть схема, или она ведёт внутрь документа.
+fn linked_file(document: &Path, link: &str) -> Option<PathBuf> {
+    let has_scheme = link.split_once(':').is_some_and(|(scheme, _)| {
+        let is_scheme_char = |it: char| it.is_ascii_alphanumeric() || "+-.".contains(it);
+
+        scheme.starts_with(|it: char| it.is_ascii_alphabetic())
+            && scheme.chars().all(is_scheme_char)
+    });
+    let relative = link.split(['#', '?']).next().unwrap_or_default();
+    if has_scheme || relative.is_empty() {
+        return None;
+    }
+    let mut target = document.parent()?.to_owned();
+    for part in Path::new(&decode_percents(relative)).components() {
+        match part {
+            path::Component::ParentDir => _ = target.pop(),
+            path::Component::CurDir => {}
+            part => target.push(part),
+        }
+    }
+
+    Some(target)
+}
+
+/// Заменяет в адресе `%XX` байтами, которые они значат.
+fn decode_percents(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let code = (*first == b'%').then(|| tail.get(..2)).flatten();
+        let code = code.and_then(|digits| std::str::from_utf8(digits).ok());
+        let byte = code.and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        bytes.push(byte.unwrap_or(*first));
+        rest = if byte.is_some() { &tail[2..] } else { tail };
+    }
+
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 type WheelEvent = (winit::event::MouseScrollDelta, winit::event::TouchPhase);

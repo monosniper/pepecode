@@ -32,6 +32,24 @@ pub struct Deadline {
     pub name: &'static str,
 }
 
+impl Deadline {
+    /// Ближайший из сроков. Если до какого-нибудь из них идёт анимация, кадры нужны и до ближайшего.
+    pub fn nearest(deadlines: impl IntoIterator<Item = Option<Deadline>>) -> Option<Deadline> {
+        let deadlines: Vec<Deadline> = deadlines.into_iter().flatten().collect();
+        let is_animating =
+            (deadlines.iter()).any(|deadline| deadline.redraw == RedrawNeed::UntilDeadline);
+        let nearest = deadlines.into_iter().min_by_key(|deadline| deadline.at)?;
+
+        Some(match is_animating {
+            true => Deadline {
+                redraw: RedrawNeed::UntilDeadline,
+                ..nearest
+            },
+            false => nearest,
+        })
+    }
+}
+
 /// Какие кадры нужны компоненту до срока.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RedrawNeed {
@@ -85,8 +103,7 @@ pub trait Component: ViewSource + Sized + 'static {
     ) {
     }
 
-    /// Ближайший срок. Если до одного из сроков нужна анимация, возвращается он, даже когда другой
-    /// ближе.
+    /// Ближайший срок; из нескольких его выбирает `Deadline::nearest`.
     fn next_deadline(&self, _now: Instant, _views: &ViewReader) -> Option<Deadline> {
         None
     }
@@ -389,3 +406,35 @@ macro_rules! declare_services {
 }
 
 crate::registry::services!(declare_services);
+
+#[cfg(test)]
+#[expect(clippy::disallowed_methods, reason = "часы тестов")]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Анимация не задерживает более раннего срока, а кадры до него идут.
+    #[test]
+    fn animation_does_not_delay_an_earlier_deadline() {
+        let work = Deadline {
+            at: Instant::now(),
+            redraw: RedrawNeed::Nothing,
+            name: "работа",
+        };
+        let scroll = Deadline {
+            at: work.at + Duration::from_secs(1),
+            redraw: RedrawNeed::UntilDeadline,
+            name: "прокрутка",
+        };
+        for pair in [[work, scroll], [scroll, work]] {
+            let expected = Deadline {
+                redraw: RedrawNeed::UntilDeadline,
+                ..work
+            };
+            assert_eq!(Deadline::nearest(pair.map(Some)), Some(expected));
+        }
+        assert_eq!(Deadline::nearest([None, Some(work)]), Some(work));
+        assert_eq!(Deadline::nearest([None, None]), None);
+    }
+}

@@ -661,11 +661,18 @@ fn folding_does_not_scroll_to_the_caret() {
         let top = |h: &Harness| h.see::<Viewport>(&path).unwrap().top;
         let top_before = top(h);
         assert!(top_before > 5.0);
+        let shows_line = |h: &Harness, line: usize| {
+            let rows = &h.see::<Viewport>(&path).unwrap().rows;
+
+            rows.iter().any(|row| row.line == line)
+        };
+        assert!(shows_line(h, 19));
         h.exec.send(TextsMsg::Fold {
             path: path.clone(),
             head: 18,
             last: 19,
         });
+        assert!(!shows_line(h, 19), "строка свёрнута");
         assert_eq!(top(h), top_before);
     });
 }

@@ -166,6 +166,15 @@ fn dialog(
     }
 }
 
+/// Окошко о недостающей программе для сценариев: его вид сверяется с настоящим.
+#[cfg(test)]
+pub(crate) fn question_about(
+    missing: MissingRequirement,
+    terminal_command: Option<&str>,
+) -> PopupQuestion {
+    dialog(missing, terminal_command)
+}
+
 impl Requirements {
     fn requirements(&self) -> Option<&Arc<[Requirement]>> {
         self.report.get(&())?.0.as_ref()

@@ -3,7 +3,11 @@
 
 use pepe_lib::viewers::preview::MAX_PREVIEW_SIZE;
 use pepe_ui::{
-    draw::{DEFAULT_STYLE, Item, parts::ZoomState},
+    draw::{
+        DEFAULT_STYLE, Item,
+        buttons::ZoomButton,
+        parts::{PreviewSpot, Tone, ZoomState},
+    },
     text::{LanguageChoice, Phrase, UiLanguage, UiText, t},
 };
 
@@ -14,7 +18,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, DOUBLE_CLICK_TIME},
+        input::{Button, DOUBLE_CLICK_TIME, HitSpot},
         view::{AreaKey, EDITOR, Place, PlaceId, Point, Rect},
     },
     preview::view::{
@@ -512,7 +516,7 @@ fn table_is_an_island_with_its_cells() {
 
 /// SVG показан картинкой, масштаб которой меняет колесо. Вместо SVG с ошибкой показано сообщение.
 #[test]
-fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
+fn svg_is_zoomed_by_the_wheel() {
     in_both_orders(FILES, |h| {
         h.open("a.svg", false);
         let zoom = |h: &Harness| {
@@ -602,6 +606,12 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
                 "{divider_point:?}"
             );
             h.exec.press(divider_point, Button::Left);
+            h.exec.move_pointer(Point {
+                x: divider_point.x + 60.0,
+                ..divider_point
+            });
+            h.settle();
+            assert!(share(h) < MAX_SHARE, "{divider_point:?}");
             h.exec.move_pointer(window_edge);
             h.exec.release(window_edge, Button::Left);
             h.settle();
@@ -694,5 +704,75 @@ fn narrow_pane_shows_the_text_without_the_preview() {
         );
         h.resize(800.0, 400.0);
         assert!(h.visible(&area(h, "a.md")));
+    });
+}
+
+/// Ссылка на соседний файл открывает его в редакторе, а адрес с чужой схемой не открывается ничем:
+/// документ бывает и чужим.
+#[test]
+fn link_of_a_document_opens_a_neighbour_and_no_foreign_scheme() {
+    let text = "[рядом](../src/%D0%B0%20b.rs#L1) [файл](file:///tmp/x.desktop) [глава](#глава)\n";
+    let files = [("docs/a.md", text), ("src/а b.rs", "fn b() {}\n")];
+    in_both_orders(&files, |h| {
+        let press = |h: &mut Harness, label: &str| {
+            h.open("docs/a.md", false);
+            let point = label_point(h, "docs/a.md", label, 0.5);
+            h.click_at(point, Button::Left);
+            h.settle();
+        };
+        press(h, "рядом");
+        assert_eq!(h.tabs(), "!a.md *а b.rs|");
+        press(h, "файл");
+        let (notice, tone) = h.notice().expect("отказ");
+        assert!(notice.contains("file:///tmp/x.desktop"), "{notice}");
+        assert_eq!(tone, Tone::Error);
+        press(h, "глава");
+        assert_eq!(h.browsed(), [] as [String; 0]);
+        assert_eq!(h.tabs(), "!*a.md а b.rs|");
+    });
+}
+
+/// Кнопки масштаба увеличивают SVG и возвращают его прежним.
+#[test]
+fn svg_is_zoomed_by_its_buttons() {
+    in_both_orders(FILES, |h| {
+        h.open("a.svg", false);
+        let zoom = |h: &Harness| {
+            let items = preview_items(h, "a.svg").into_iter();
+            let mut zooms = items.filter_map(|item| match item {
+                Item::ZoomedPicture { zoom, .. } => Some(zoom.scale),
+                _ => None,
+            });
+
+            zooms.next().expect("картинка")
+        };
+        let initial_zoom = zoom(h);
+        let place = area_place(h, &area(h, "a.svg"));
+        let mut buttons = Vec::new();
+        for x in (place.x as usize..(place.x + place.width) as usize).step_by(4) {
+            for y in (place.y as usize..(place.y + place.height) as usize).step_by(4) {
+                let point = Point {
+                    x: x as f64,
+                    y: y as f64,
+                };
+                h.exec.move_pointer(point);
+                if let Some(HitSpot::Preview(PreviewSpot::Zoom(button))) =
+                    h.exec.views().hovered_spot(&area(h, "a.svg"))
+                    && !buttons.iter().any(|(known, _)| *known == button)
+                {
+                    buttons.push((button, point));
+                }
+            }
+        }
+        let press = |h: &mut Harness, wanted: ZoomButton| {
+            let (_, point) = *(buttons.iter().find(|(button, _)| *button == wanted)).unwrap();
+            h.click_at(point, Button::Left);
+            h.wait(1000);
+        };
+        press(h, ZoomButton::In);
+        let larger = zoom(h);
+        assert!(larger > initial_zoom, "{larger} {initial_zoom}");
+        press(h, ZoomButton::Out);
+        assert!(zoom(h) < larger);
     });
 }

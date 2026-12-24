@@ -45,14 +45,10 @@ pub fn is_covered_by_list(views: &ViewReader) -> bool {
         component: ComponentId::Vcs,
         area: AreaId::InputLine,
     };
-    let name_field = AreaKey {
-        component: ComponentId::FileOps,
-        area: AreaId::NameField,
-    };
 
     (is_file_search && is_open(&crate::search::view::INPUT_LINE))
         || is_open(&branches)
-        || is_open(&name_field)
+        || is_open(&crate::file_ops::view::NAME)
 }
 
 /// Список компонента `ComponentId` на месте дерева. Опубликованный список занимает место дерева и

@@ -107,7 +107,7 @@ fn fail(reason: &str, cx: &mut Cx<SymbolRename>) {
 /// Почему сервер не ответил, словами; `None` - об этом уже сказано.
 fn refusal_text(reason: NoAnswerReason) -> Option<String> {
     let text = match reason {
-        NoAnswerReason::NoServer => return None,
+        NoAnswerReason::NoServer | NoAnswerReason::NoProject => return None,
         NoAnswerReason::Failed(error) => return Some(error),
         NoAnswerReason::NotReady => UiText::ServerNotReady,
         NoAnswerReason::Unable | NoAnswerReason::NotTrigger => UiText::ServerCannotRename,

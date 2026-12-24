@@ -13,7 +13,10 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, view::Project},
     panes::{msg::TabOrder, view::PaneTabs},
-    session::{msg::SessionMsg, view::SAVE_INTERVAL},
+    session::{
+        msg::SessionMsg,
+        view::{ClosedFileState, MAX_REMEMBERED_FILES, SAVE_INTERVAL},
+    },
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -309,10 +312,10 @@ fn session_of_the_previous_root_read_late_is_dropped() {
         let other_root = create_other_project(h);
         let file_view_states = file_view_states(&fs::read(&session_file).unwrap());
         let answer =
-            crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
+            crate::exec::work::Answer::Fresh(Ok(Box::new(crate::session::msg::SavedSession {
                 file_view_states,
                 ..Default::default()
-            }));
+            })));
         // Сеанс нового проекта ещё не прочитан, а чтение прежнего уже закончено.
         h.exec.send(SessionMsg::Open(other_root));
         h.exec.send(SessionMsg::Read { root, answer });
@@ -571,14 +574,13 @@ fn tiny_panes_of_the_session_grow_to_the_limit() {
     }
 }
 
-/// Испорченное дерево разрезов не мешает открыть вкладки первой панели.
+/// Испорченное дерево разрезов не мешает открыть вкладки: все они собираются в первой панели.
 #[test]
 fn broken_splits_of_the_session_leave_one_pane() {
-    let session_text =
-        "tab <проект>/a.rs\ntab <проект>/c.rs\nshown <проект>/c.rs\nsplits (right 0.2 *\n";
+    let session_text = "tab <проект>/a.rs\npane 1 <проект>/c.rs\npane 2 <проект>/b.rs\nshown <проект>/c.rs\nsplits (right 0.2 *\n";
     let mut h = window_with_session(PROJECT_FILES, session_text, false);
     h.settle();
-    assert_eq!(h.tabs(), "!a.rs *c.rs|");
+    assert_eq!(h.tabs(), "!a.rs *c.rs b.rs|");
 }
 
 #[test]
@@ -1162,9 +1164,11 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
         panic_injection::{self, InjectedPanic},
     };
     let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    const CALLS: usize = 6;
+    const STEPS: usize = 12;
     for reversed in [false, true] {
-        for call in 0..6 {
-            for step in 0..12 {
+        for call in 0..CALLS {
+            for step in 0..STEPS {
                 let mut h = Harness::not_started(PROJECT_FILES, reversed);
                 let root = h.see::<Project>(&()).unwrap().clone();
                 let session_file = h.state_file("sessions").join(session_name(&root));
@@ -1184,6 +1188,10 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
                 h.begin();
                 let has_panicked = panic_injection::pending().is_none();
                 panic_injection::inject(None);
+                assert!(
+                    !has_panicked || (call < CALLS - 1 && step < STEPS - 1),
+                    "вызовов и шагов больше, чем перебирается: {call}, {step}"
+                );
                 h.key("F9");
                 pass_save_deadline(&mut h);
                 let is_open = h.tabs().contains("a.rs");
@@ -1464,7 +1472,7 @@ fn second_answer_of_the_session_read_is_dropped() {
     in_both_orders(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         let answer =
-            crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
+            crate::exec::work::Answer::Fresh(Ok(Box::new(crate::session::msg::SavedSession {
                 tabs: TabOrder {
                     panes: vec![PaneTabs {
                         tabs: vec![h.path("b.rs")],
@@ -1473,7 +1481,7 @@ fn second_answer_of_the_session_read_is_dropped() {
                     ..TabOrder::default()
                 },
                 ..Default::default()
-            }));
+            })));
         h.exec.send(SessionMsg::Read { root, answer });
         h.settle();
         assert_eq!(h.tabs(), "!|");
@@ -1508,4 +1516,104 @@ fn hidden_panel_share_and_encoding_are_written() {
             "{saved_session}"
         );
     }
+}
+
+/// Закрытых файлов больше предела: из прошлого сеанса забываются самые давние, а не первые по
+/// алфавиту.
+#[test]
+fn oldest_places_of_a_long_session_are_forgotten() {
+    for reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        // Имена идут против алфавита: самый давний файл - последний по нему.
+        let count = MAX_REMEMBERED_FILES + 2;
+        let names = (0..count).map(|number| format!("{:04}.rs", count - number));
+        let paths: Vec<_> = names.map(|name| h.path(&name)).collect();
+        let view_state =
+            |path: &std::path::PathBuf| format!("place 0.1-0.1;0.0;0;0; {}\n", path.display());
+        fs::write(
+            &session_file,
+            paths.iter().map(view_state).collect::<String>(),
+        )
+        .unwrap();
+        assert_eq!(
+            file_view_states(&fs::read(&session_file).unwrap()).len(),
+            count
+        );
+        h.begin();
+        let is_remembered = |path| h.see::<ClosedFileState>(path).is_some();
+        let forgotten: Vec<_> = (paths.iter().filter(|path| !is_remembered(path))).collect();
+        assert_eq!(forgotten, [&paths[0], &paths[1]]);
+    }
+}
+
+/// Файл сеанса есть, но не читается: об этом сказано, и пустой сеанс его не затирает.
+#[test]
+fn unreadable_session_is_not_written_over() {
+    for reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(&session_file).unwrap();
+        h.begin();
+        let (notice, _) = h.notice().expect("сообщение о сеансе");
+        assert!(notice.contains("sessions"), "{notice}");
+        h.open("a.rs", false);
+        h.key("Right");
+        pass_save_deadline(&mut h);
+        assert!(session_file.is_dir(), "сеанс не тронут");
+    }
+}
+
+/// О файле вкладки не узнать, есть ли он: вкладка не пропадает из сеанса, а удалённый файл из него
+/// выпадает.
+#[test]
+fn tab_of_an_unavailable_file_stays_in_the_session() {
+    for reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        // Ссылка на саму себя: отметка файла не читается.
+        std::os::unix::fs::symlink(h.path("петля.rs"), h.path("петля.rs")).unwrap();
+        let tab = |h: &Harness, name: &str| format!("tab {}\n", h.path(name).display());
+        let (unavailable, deleted) = (tab(&h, "петля.rs"), tab(&h, "удалён.rs"));
+        fs::write(
+            &session_file,
+            [&*tab(&h, "a.rs"), &unavailable, &deleted].concat(),
+        )
+        .unwrap();
+        h.begin();
+        assert_eq!(h.tabs(), "!*a.rs|");
+        h.key("Right");
+        pass_save_deadline(&mut h);
+        let written = read_session(&h).unwrap();
+        assert!(written.contains(&unavailable), "{written}");
+        assert!(!written.contains(&deleted), "{written}");
+        // Файл снова на месте: он открылся, и закрытая вкладка в сеанс не возвращается.
+        fs::remove_file(h.path("петля.rs")).unwrap();
+        h.rewrite("петля.rs", "снова здесь\n");
+        h.open("петля.rs", false);
+        h.close("петля.rs");
+        h.key("Right");
+        pass_save_deadline(&mut h);
+        assert!(!read_session(&h).unwrap().contains(&unavailable));
+    }
+}
+
+/// Список недавних проектов не читается: он остаётся прежним, а не заменяется списком из одного
+/// проекта.
+#[test]
+fn unreadable_recent_projects_are_not_written_over() {
+    in_both_orders(FILES, |h| {
+        let recent = h.state_file("recent");
+        fs::remove_file(&recent).unwrap();
+        fs::create_dir(&recent).unwrap();
+        let other_root = create_other_project(h);
+        h.exec.send(SessionMsg::Open(other_root));
+        h.settle();
+        assert!(recent.is_dir());
+    });
 }

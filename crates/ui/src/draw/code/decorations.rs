@@ -26,6 +26,8 @@ pub struct TextDecorations {
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
     pub problems: Arc<Vec<(usize, usize, usize, bool)>>,
+    /// Сколько замечаний-ошибок и сколько прочих: замечание на несколько строк считается один раз.
+    pub problem_counts: (usize, usize),
     /// Строки начал замечаний: отметки у полосы прокрутки с подсказкой.
     pub problem_lines: Arc<Vec<ProblemLine>>,
     /// Подпись после конца строки с этим номером.
@@ -56,6 +58,10 @@ impl TextDecorations {
             method_icons: non_empty(self.method_icons, &other.method_icons),
             link: self.link.or(other.link),
             problems: non_empty(self.problems, &other.problems),
+            problem_counts: match self.problem_counts {
+                (0, 0) => other.problem_counts,
+                counts => counts,
+            },
             problem_lines: non_empty(self.problem_lines, &other.problem_lines),
             line_end_note: self.line_end_note.or_else(|| other.line_end_note.clone()),
             changed_lines: non_empty(self.changed_lines, &other.changed_lines),
@@ -85,6 +91,7 @@ impl PartialEq for TextDecorations {
             && Arc::ptr_eq(&self.changed_lines, &other.changed_lines)
             && Arc::ptr_eq(&self.docs, &other.docs)
             && (self.link, &self.line_end_note) == (other.link, &other.line_end_note)
+            && self.problem_counts == other.problem_counts
     }
 }
 

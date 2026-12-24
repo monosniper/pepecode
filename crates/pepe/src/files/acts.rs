@@ -16,7 +16,10 @@ use crate::{
         input::{Action, HitSpot, KeyAction},
         view::{EDITOR, OpenCause, Point, Rect},
     },
-    file_ops::{msg::FileOpsMsg, view::FileClipboard},
+    file_ops::{
+        msg::FileOpsMsg,
+        view::{FileClipboard, NameField},
+    },
     layout::msg::LayoutMsg,
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
@@ -154,8 +157,10 @@ impl Files {
                 self.scroll_to_selected(page - 2.0, cx);
             }
             None => {
+                let name_field = cx.read::<NameField>(&());
                 if let Some(tree_state) = self.tree.get_mut(&(), cx) {
-                    let (top, rows) = (tree_state.scroll.top(), tree_state.rows(page));
+                    let rows = tree_state.rows(page, name_field);
+                    let top = tree_state.scroll.top();
                     tree_state.scroll.scroll_by(-top, rows, now);
                 }
             }

@@ -127,11 +127,17 @@ pub fn wheel_by_axis(
         MouseScrollDelta::LineDelta(horizontal, _) => {
             Some(WheelInput::Notch(-f64::from(horizontal) * WHEEL_LINES))
         }
-        MouseScrollDelta::PixelDelta(pixels) => (phase != TouchPhase::Ended
-            && pixels.x.abs() > pixels.y.abs())
-        .then(|| WheelInput::Fingers(-pixels.x * TOUCHPAD_SPEED / cell)),
+        // Отпущенные пальцы продолжают движение по обеим осям, поэтому о них узнают обе.
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
+            Some(WheelInput::FingersLifted)
+        }
+        MouseScrollDelta::PixelDelta(pixels) => (pixels.x.abs() > pixels.y.abs())
+            .then(|| WheelInput::Fingers(-pixels.x * TOUCHPAD_SPEED / cell)),
     };
     let vertical_input = match delta {
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
+            Some(WheelInput::FingersLifted)
+        }
         MouseScrollDelta::LineDelta(_, 0.0) => None,
         MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
         _ => Some(wheel_of(delta, phase, line)),

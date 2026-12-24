@@ -345,8 +345,8 @@
 
 # panes_and_history.13.14 сеанс прежнего вида теряет правую панель
 @ session/storage.rs
--            (splits, vec![existing_files("tab"), existing_files("side")])
-+            (splits, vec![existing_files("tab"), Vec::new()])
+-            (splits, vec![first_pane, existing_files(1, "side")])
++            (splits, vec![first_pane, Vec::new()])
 
 # panes_and_history.13.15 сеанс прежнего вида теряет долю
 @ session/storage.rs

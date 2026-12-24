@@ -35,8 +35,8 @@
 
 # vcs.18.07 каталог .git не слушается
 @ vcs/project.rs
--                cx.subscribe(GitWatch(git_dir), VcsMsg::GitDirChanged)
-+                cx.subscribe(GitWatch(git_dir.join("нет")), VcsMsg::GitDirChanged)
+-                let subscription = cx.subscribe(GitWatch(dir.clone()), VcsMsg::GitDirChanged);
++                let subscription = cx.subscribe(GitWatch(dir.join("нет")), VcsMsg::GitDirChanged);
 
 # vcs.18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs

@@ -9,9 +9,10 @@ use crate::{
 
 #[derive(Debug)]
 pub enum UpdatesMsg {
-    /// Окно открыто, настройки прочитаны. `keeps_tabs` - вернутся ли его вкладки после перезапуска.
+    /// Окно открыто, настройки прочитаны. `is_review` - это окно просмотра ветки: его вкладки сеанс
+    /// не помнит.
     Start {
-        keeps_tabs: bool,
+        is_review: bool,
     },
     /// Известно, откуда запущен редактор, и какую версию просили больше не показывать.
     Prepared(Answer<(UpdateSetup, Option<Version>)>),

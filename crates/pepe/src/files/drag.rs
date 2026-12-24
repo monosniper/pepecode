@@ -27,7 +27,7 @@ use crate::{
         ComputeView, Cx, TrackingReader, ViewReader,
         view::{Area, AreaKind, AreaView, HeldModifiers, Place, PlaceView, Point, Rect},
     },
-    file_ops::msg::FileOpsMsg,
+    file_ops::{msg::FileOpsMsg, view::NameField},
 };
 
 /// Сдвиг подписи от указателя при масштабе 1.
@@ -158,7 +158,7 @@ impl Files {
                 .views()
                 .place(&TREE)
                 .map_or(0.0, |(_, place)| page(place.rect.height, cx.style()));
-            let rows = tree_state.rows(page);
+            let rows = tree_state.rows(page, cx.read::<NameField>(&()));
             tree_state
                 .scroll
                 .scroll_by(autoscroll_speed(at, &cx.views()) * seconds, rows, cx.now);

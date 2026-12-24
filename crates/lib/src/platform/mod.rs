@@ -12,7 +12,8 @@
 //! - шрифты системы находит `fontdb` в каталогах шрифтов каждой ОС (`system_fonts`);
 //! - за каталогами следит inotify (`Watcher`, `FileChange`);
 //! - приоритет процесса понижает `nice` (`low_priority`);
-//! - группу процессов создаёт `process_group` и убивает сигнал KILL (`own_group`, `kill_group`);
+//! - группу процессов создаёт `process_group`, просит завершиться сигнал TERM и убивает KILL
+//!   (`own_group`, `terminate_group`, `kill_group`);
 //!   жив ли процесс, отвечает сигнал 0 (`is_process_alive`);
 //! - процесс заменяет себя другой программой через `exec` (`replace_process`);
 //! - программы процессов читаются из `/proc/*/exe` (`running_programs`), свободное место на диске -
@@ -61,7 +62,8 @@ pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
     ensure_private_dir, free_space, has_other_names, home, is_executable, is_process_alive,
     is_read_only, kill_group, low_priority, non_blocking, open_in_place, os_str, os_string,
-    own_group, owner_only, replace_process, running_programs, sha256, state, symlink, uuid,
+    own_group, owner_only, replace_process, running_programs, sha256, state, symlink,
+    terminate_group, uuid,
 };
 #[cfg(feature = "tests")]
 pub use system::{

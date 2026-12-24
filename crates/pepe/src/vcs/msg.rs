@@ -71,11 +71,17 @@ pub enum VcsMsg {
     Wheel((MouseScrollDelta, TouchPhase)),
 }
 
-/// Текущая ветка проекта (пустая строка - её нет), локальные ветки от свежих к старым и есть ли
-/// `.git`.
+/// Текущая ветка проекта (пустая строка - её нет), локальные ветки от свежих к старым и каталоги, в
+/// которых git хранит их.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalBranches {
     pub current_branch: String,
     pub locals: Vec<String>,
-    pub has_repo: bool,
+    pub git_dirs: Vec<PathBuf>,
+}
+
+impl LocalBranches {
+    pub fn has_repo(&self) -> bool {
+        !self.git_dirs.is_empty()
+    }
 }

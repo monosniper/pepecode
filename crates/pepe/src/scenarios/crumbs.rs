@@ -180,3 +180,19 @@ fn strip_runs_under_the_authors_column() {
         assert_eq!(column.y + column.height, strip.y, "колонка над полосой");
     });
 }
+
+/// Структура отстала от текста: нажатая часть ведёт туда, где её начало сейчас.
+#[test]
+fn press_before_the_fresh_outline_leads_to_the_moved_start() {
+    in_both_orders(FILES, |h| {
+        answer_outline(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.click(&h.text_area("a.rs"), 0, 0);
+        h.key("Enter");
+        h.click(&h.text_area("a.rs"), 4, 9);
+        let outer = h.label(&breadcrumbs_area(h, "a.rs"), "A");
+        h.click_at(outer, Button::Left);
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 2, column: 0 });
+    });
+}

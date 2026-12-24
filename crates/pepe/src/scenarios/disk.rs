@@ -552,9 +552,10 @@ fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) 
 }
 
 /// Проверяет, что набранное переживает панику `component` в каждой точке каждого вызова на каждом
-/// из `WAYS`.
+/// из `TYPING_PATHS`.
 fn check_typing_survives_panic(component: crate::exec::ComponentId) {
     use crate::exec::ComponentCall;
+    let mut total_count = 0;
     for (path_name, panic_case, discards_typing) in TYPING_PATHS {
         for call in [
             ComponentCall::Handle,
@@ -568,8 +569,10 @@ fn check_typing_survives_panic(component: crate::exec::ComponentId) {
             let panic_count =
                 super::panics::panic_at_every_point(component, call, *panic_case, check);
             println!("{path_name} {component:?}.{call:?}: {panic_count}");
+            total_count += panic_count;
         }
     }
+    assert!(total_count > 0, "ни одной паники {component:?}");
 }
 
 #[test]
@@ -640,5 +643,42 @@ fn transcript_stays_live_after_the_reset_of_the_disk() {
         h.wait(1000);
         h.change_on_disk("chat.md", "два\n");
         assert_eq!(h.text("chat.md"), "раз\n");
+    });
+}
+
+/// Форматтер меняет файл сразу после записи: остальные узнают об этом, хотя запись была только что.
+/// Своя запись чужой не считается.
+#[test]
+fn foreign_change_right_after_our_write_is_told_to_the_rest() {
+    in_both_orders(&[("a.rs", "alpha\n")], |h| {
+        h.open("a.rs", false);
+        let changes = |h: &Harness| h.see::<ObserverLog>(&()).map_or(0, |log| log.changes);
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        h.watched(&["a.rs"]);
+        h.settle();
+        let after_own_write = changes(h);
+        h.change_on_disk("a.rs", "отформатировано\n");
+        assert_eq!(h.text("a.rs"), "отформатировано\n");
+        assert_eq!((after_own_write, changes(h)), (0, 1));
+    });
+}
+
+/// Стенограмму изменили, пока чат шёл: когда он кончился, вкладка сверяется с диском.
+#[test]
+fn transcript_is_checked_when_the_chat_ends() {
+    in_both_orders(&[("chat.md", "раз\n")], |h| {
+        h.open("chat.md", false);
+        let transcript = |h: &Harness, live| DiskMsg::ChatTranscript {
+            path: h.path("chat.md"),
+            live,
+        };
+        h.exec.send(transcript(h, true));
+        h.change_on_disk("chat.md", "раз\nдва\n");
+        assert_eq!(h.text("chat.md"), "раз\n");
+        h.exec.send(transcript(h, false));
+        h.settle();
+        assert_eq!(h.text("chat.md"), "раз\nдва\n");
     });
 }

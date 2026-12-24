@@ -510,9 +510,14 @@ fn active_tab_of_a_narrow_strip_stays_visible() {
         }
         // Дальше показана вкладка в середине: её ряд меняют и ширина панели, и закрытие соседних.
         let middle_tab = h.path(NAMES[8]);
-        while h.see::<Tabs>(&()).unwrap().panes[0].shown.as_ref() != Some(&middle_tab) {
-            h.key("Ctrl+Tab");
+        let shows_middle =
+            |h: &Harness| h.see::<Tabs>(&()).unwrap().panes[0].shown.as_ref() == Some(&middle_tab);
+        for _ in 0..NAMES.len() {
+            if !shows_middle(h) {
+                h.key("Ctrl+Tab");
+            }
         }
+        assert!(shows_middle(h), "Ctrl+Tab обходит все вкладки");
         let far = Point { x: 0.0, y: 200.0 };
         drag_divider(h, 0, far);
         assert_shown(h, "граница влево");

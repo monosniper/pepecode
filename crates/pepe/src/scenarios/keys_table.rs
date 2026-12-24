@@ -20,13 +20,15 @@ use crate::{
     exec::{
         Reply,
         input::{Action, Button, HitSpot},
-        view::{Area, EDITOR},
+        view::{Area, EDITOR, Stack},
         work::{Answer, WorkQueue},
     },
-    files::view::TREE,
     hints::view::SignatureHint,
     panes::view::ShownFiles,
-    popup::{msg::PopupAnswer, view::OpenMenu},
+    popup::{
+        msg::{PopupAnswer, PopupRequest},
+        view::OpenMenu,
+    },
     registry::default_handler,
     session::msg::SessionMsg,
     settings_screen::view::SettingsState,
@@ -392,8 +394,8 @@ fn table_line(fields: &Fields) -> String {
     fields.collect::<Vec<_>>().join("; ")
 }
 
-/// Что изменило сочетание, нажатое в состоянии `name` нового окна.
-fn press_in_state(name: &str, shortcut: Shortcut) -> Fields {
+/// Новое окно в состоянии `name`.
+fn window_in_state(name: &str) -> Harness {
     let is_php = PHP_STATES.contains(&name);
     let files: &[(&str, &str)] = match is_php {
         true => &[("a.php", TEXT)],
@@ -405,7 +407,12 @@ fn press_in_state(name: &str, shortcut: Shortcut) -> Fields {
     let mut h = Harness::with_dirs(files, dirs, false);
     build(&mut h);
 
-    outcome(&mut h, shortcut, name != "дополнение")
+    h
+}
+
+/// Что изменило сочетание, нажатое в состоянии `name` нового окна.
+fn press_in_state(name: &str, shortcut: Shortcut) -> Fields {
+    outcome(&mut window_in_state(name), shortcut, name != "дополнение")
 }
 
 /// Проверяет сочетания в состоянии `name`.
@@ -538,49 +545,39 @@ fn super_only_stops_the_typing() {
     }
 }
 
-/// У каждого действия раскладки есть исполнитель: обработчик по умолчанию или область с фокусом.
+/// У каждого действия раскладки есть исполнитель: обработчик по умолчанию или область, которая видна
+/// хоть в одном состоянии окна.
 #[test]
 fn every_action_has_an_owner() {
-    /// Действия, которые исполняют окошки, меню, список дополнения и подсказка параметров.
-    const POPUP: &[KeyAction] = &[
-        KeyAction::CompletionInsert,
-        KeyAction::SignaturePrev,
-        KeyAction::SignatureNext,
-        KeyAction::ChoicePrev,
-        KeyAction::ChoiceNext,
-        KeyAction::FocusNext,
-        KeyAction::FocusPrev,
-        KeyAction::ListUp,
-        KeyAction::ListDown,
-        KeyAction::ListPageUp,
-        KeyAction::ListPageDown,
-        KeyAction::ListFirst,
-        KeyAction::ListLast,
-        KeyAction::ListAccept,
-        KeyAction::ListOpenAside,
-        KeyAction::RecentForget,
-        KeyAction::UsagesFilter,
-        KeyAction::ButtonPress,
-    ];
-    let mut h = Harness::new(&[("a.txt", "a")], false);
-    h.open("a.txt", false);
-    let text_actions = h
-        .see::<Area>(&h.text_area("a.txt"))
-        .expect("область")
-        .actions;
-    let tree_actions = h.see::<Area>(&TREE).expect("дерево").actions;
+    let mut owned_actions: Vec<KeyAction> =
+        (crate::search::ACTS.iter().copied().flatten().copied()).collect();
+    owned_actions.extend(crate::viewers::view::ACTS);
+    for (state, _) in STATES {
+        let mut h = window_in_state(state);
+        h.settle();
+        let views = h.exec.views();
+        let areas = &h.see::<Stack>(&()).expect("области").order;
+        let shown_views = areas.iter().filter_map(|area| views.read::<Area>(area));
+        owned_actions.extend(shown_views.flat_map(|view| view.actions));
+    }
+    // Отбор видов использований есть только у меню с ними.
+    let mut h = window_in_state("редактор");
+    let usages = super::windows::listing("использования", &h.path(""));
+    let request = Box::new(PopupRequest::Menu(usages));
+    h.exec.send(ObserverProbeMsg::AskPopup(request));
+    h.key("1");
+    let answers = &h.see::<ObserverLog>(&()).expect("ответы").chosen;
+    assert!(
+        matches!(answers[..], [Reply::Answered(PopupAnswer::Filter(_))]),
+        "{answers:?}"
+    );
+    owned_actions.push(KeyAction::UsagesFilter);
     for &action in KeyAction::ALL {
         let has_default_handler =
             default_handler(Action::Key(action), HitSpot::Keyboard, EDITOR).is_some();
-        let is_search_or_viewer_action = crate::search::ACTS
-            .iter()
-            .any(|actions| actions.contains(&action))
-            || crate::viewers::view::ACTS.contains(&action);
-        let has_owner = [text_actions, tree_actions, POPUP]
-            .iter()
-            .any(|actions| actions.contains(&action))
-            || has_default_handler
-            || is_search_or_viewer_action;
-        assert!(has_owner, "{action:?}");
+        assert!(
+            has_default_handler || owned_actions.contains(&action),
+            "{action:?}"
+        );
     }
 }

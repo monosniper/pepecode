@@ -65,6 +65,14 @@ pub enum Phrase<'a> {
     RescueFound(usize),
     /// Копии несохранённых правок, которые не прочитались: их пути.
     RescueUnreadable(&'a dyn Display),
+    /// Файл больше не текст, и его несохранённые правки не вернуть: копия осталась.
+    /// Ссылка не на сайт и не на почту.
+    LinkRefused(&'a dyn Display),
+    /// Git не сказал, какие строки файла изменены.
+    ChangedLinesUnknown(&'a dyn Display),
+    /// Итог замены по проекту, в котором файлов больше предела обхода.
+    ReplaceTruncated(&'a dyn Display),
+    RescueNotText(&'a dyn Display),
     /// Файл записан не до конца, и прежний текст в него не вернулся. `old_text` и `new_text` - файлы
     /// с прежним и новым текстом.
     FileSpoiled {

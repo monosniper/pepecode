@@ -544,7 +544,8 @@ impl Component for Popup {
                 let mut spots = row_spots
                     .chain(remove_spots)
                     .chain((0..USAGE_KINDS.len()).map(PopupSpot::Filter));
-                let popup_spot = spots.find(|&spot| Some(menu_hit_spot(spot)) == hovered_spot);
+                let popup_spot = (hovered_spot.as_ref())
+                    .and_then(|hovered| spots.find(|&spot| menu_hit_spot(spot) == *hovered));
                 painter.part(available, |painter| layout.paint(painter, list, popup_spot));
             });
             return;
@@ -557,7 +558,8 @@ impl Component for Popup {
             let buttons = (0..dialog.buttons.len()).map(ModalSpot::Button);
             let checks = (0..dialog.checks.len()).map(ModalSpot::Check);
             let mut spots = buttons.chain(checks).chain([ModalSpot::Close]);
-            let dialog_spot = spots.find(|&spot| Some(dialog_hit_spot(spot)) == hovered_spot);
+            let dialog_spot = (hovered_spot.as_ref())
+                .and_then(|hovered| spots.find(|&spot| dialog_hit_spot(spot) == *hovered));
             layout.paint(&mut painter, dialog, dialog_spot);
         });
     }

@@ -3,6 +3,8 @@
 
 use std::{fs, path::Path};
 
+use pepe_lib::infra::util::TempDir;
+
 use super::harness::{Harness, window};
 
 const SIZE: (usize, usize) = (1600, 1000);
@@ -54,8 +56,8 @@ fn screenshot() {
         .map(|name| (name, fs::read_to_string(root.join(name)).unwrap()))
         .collect();
     // Каталог проекта назван как репозиторий, потому что его имя видно в заголовке.
-    let dir = std::env::temp_dir().join("pepe-screenshot/pepecode");
-    let _ = fs::remove_dir_all(&dir);
+    let parent = TempDir::new("screenshot");
+    let dir = parent.join("pepecode");
     for (name, text) in &texts {
         let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

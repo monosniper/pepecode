@@ -96,6 +96,17 @@ fn unsaved_request(is_exit: bool, files: &FileRevisions) -> PopupRequest {
     })
 }
 
+/// Вопрос о файлах `paths` для сценариев: вид окошка сверяется с настоящим.
+#[cfg(test)]
+pub(crate) fn question_about(is_exit: bool, paths: Vec<PathBuf>) -> PopupQuestion {
+    let files = paths.into_iter().zip(0..).collect();
+    let PopupRequest::Question(question) = unsaved_request(is_exit, &files) else {
+        unreachable!("о правках спрашивает окошко");
+    };
+
+    question
+}
+
 /// Заданный вопрос о несохранённых файлах.
 struct UnsavedQuestion {
     files: FileRevisions,

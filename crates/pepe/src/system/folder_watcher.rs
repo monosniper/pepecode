@@ -74,7 +74,8 @@ fn dirs_to_watch(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet
 /// Приводит список каталогов, которые слушает ядро, к нужному для `roots`. С `rewatch_all`
 /// подписывается заново и на те, что уже слушает: по их путям могли появиться другие каталоги.
 /// Каталог может появиться, пока идёт подписка на его предка, и событий о нём не будет. Поэтому
-/// проверка повторяется, пока список не сойдётся. Возвращает первый отказ ядра.
+/// проверка повторяется, пока список не сойдётся. Каталоги, на которые ядро не подписало, в список
+/// не входят: следующий вызов попробует снова. Возвращает первый отказ ядра.
 fn update_watched_dirs(
     (watcher, watched_dirs): (&mut Watcher, &mut BTreeSet<PathBuf>),
     roots: &[PathBuf],
@@ -82,8 +83,12 @@ fn update_watched_dirs(
     is_dir: impl Fn(&Path) -> bool,
 ) -> io::Result<()> {
     let mut result = Ok(());
+    let mut refused_dirs = BTreeSet::new();
     loop {
-        let needed_dirs = dirs_to_watch(roots, &is_dir);
+        let needed_dirs: BTreeSet<PathBuf> = (dirs_to_watch(roots, &is_dir)
+            .difference(&refused_dirs)
+            .cloned())
+        .collect();
         if !rewatch_all && needed_dirs == *watched_dirs {
             return result;
         }
@@ -93,11 +98,16 @@ fn update_watched_dirs(
             }
         }
         for dir in &needed_dirs {
-            if rewatch_all || !watched_dirs.contains(dir) {
-                result = result.and(watcher.watch(dir));
+            if !rewatch_all && watched_dirs.contains(dir) {
+                continue;
+            }
+            if let Err(error) = watcher.watch(dir) {
+                result = result.and(Err(error));
+                refused_dirs.insert(dir.clone());
             }
         }
-        (*watched_dirs, rewatch_all) = (needed_dirs, false);
+        *watched_dirs = needed_dirs.difference(&refused_dirs).cloned().collect();
+        rewatch_all = false;
     }
 }
 
@@ -117,9 +127,16 @@ impl WatcherState {
         let Err(error) = update_watched_dirs(watched, &roots, rewatch_all, is_dir) else {
             return DispatchOutcome::NothingSent;
         };
+        let error = error.to_string();
+
+        self.report_refusal(error)
+    }
+
+    /// Сообщает одной из подписок, что изменения больше не видны, если об этом ещё не сказано.
+    fn report_refusal(&mut self, error: String) -> DispatchOutcome {
         match self.watches.values().next() {
             Some(watch) if !std::mem::replace(&mut self.is_refusal_reported, true) => {
-                watch.sender.send(WatchEvent::Refused(error.to_string()));
+                watch.sender.send(WatchEvent::Refused(error));
 
                 DispatchOutcome::Sent
             }
@@ -132,11 +149,12 @@ impl WatcherState {
     fn dispatch(&mut self, batch: Batch) -> DispatchOutcome {
         let (changes, has_lost_events) = match batch {
             Ok(events) => events,
-            Err(_) => {
+            Err(error) => {
                 *self = WatcherState {
                     watches: std::mem::take(&mut self.watches),
                     ..WatcherState::default()
                 };
+                self.report_refusal(error);
                 (Vec::new(), true)
             }
         };
@@ -202,16 +220,23 @@ impl FolderWatcher {
 
     pub(super) fn watch(&self, root: PathBuf, sender: SubscriptionSender<WatchEvent>) {
         let mut state = lock(&self.state);
+        let mut refusal = None;
         if state.watcher.is_none() {
             let (weak_state, wake) = (Arc::downgrade(&self.state), self.wake.clone());
             let proxy = Proxy::new(move |batch| receive(&weak_state, &wake, batch));
             match Watcher::start(proxy) {
                 Ok(watcher) => state.watcher = Some(watcher),
-                Err(error) => log!("слежка за диском не запущена: {error}"),
+                Err(error) => {
+                    log!("слежка за диском не запущена: {error}");
+                    refusal = Some(error.to_string());
+                }
             }
         }
         state.watches.insert(sender.id(), Watch { root, sender });
-        let outcome = state.update_watched_dirs(false, Path::is_dir);
+        let outcome = match refusal {
+            Some(error) => state.report_refusal(error),
+            None => state.update_watched_dirs(false, Path::is_dir),
+        };
         drop(state);
         if outcome == DispatchOutcome::Sent {
             (self.wake)();
@@ -293,5 +318,47 @@ mod tests {
             matches!(&received[..], [WatchEvent::Refused(_)]),
             "{received:?}"
         );
+    }
+
+    /// Подписка на каталог `root`, которая складывает события в `received`.
+    fn add_watch(state: &mut WatcherState, root: PathBuf, received: &Arc<Mutex<Vec<WatchEvent>>>) {
+        let received = Arc::clone(received);
+        let sender = SubscriptionSender::new(1, move |event| received.lock().unwrap().push(event));
+        state.watches.insert(sender.id(), Watch { root, sender });
+    }
+
+    /// Поток ядра остановился: об этом сказано, и всё сверяется с диском.
+    #[test]
+    fn stopped_watcher_is_told_about() {
+        let home = TempDir::new("watch-stopped");
+        let received = Arc::default();
+        let mut state = WatcherState {
+            watcher: Some(Watcher::start(Proxy::new(|_| Ok(()))).unwrap()),
+            is_refusal_reported: true,
+            ..WatcherState::default()
+        };
+        add_watch(&mut state, home.to_path_buf(), &received);
+        assert!(state.dispatch(Err("поток упал".into())) == DispatchOutcome::Sent);
+        assert!(state.watcher.is_none());
+        let received = received.lock().unwrap();
+        let [WatchEvent::Refused(error), WatchEvent::EventsLost] = &received[..] else {
+            panic!("{received:?}");
+        };
+        assert_eq!(error, "поток упал");
+    }
+
+    /// Каталог, за которым ядро следить отказалось, не считается слушаемым, и следующая перемена
+    /// подписок просит о нём снова. Отказ вызывает имя длиннее предела файловой системы.
+    #[test]
+    fn refused_directory_is_tried_again() {
+        let home = TempDir::new("watch-retry");
+        let roots = [home.join("n".repeat(300))];
+        let mut watcher = Watcher::start(Proxy::new(|_| Ok(()))).unwrap();
+        let mut watched_dirs = BTreeSet::new();
+        for _ in 0..2 {
+            let watched = (&mut watcher, &mut watched_dirs);
+            assert!(update_watched_dirs(watched, &roots, false, |_| true).is_err());
+            assert_eq!(watched_dirs, BTreeSet::from([home.to_path_buf()]));
+        }
     }
 }

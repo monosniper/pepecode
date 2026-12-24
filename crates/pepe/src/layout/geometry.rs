@@ -32,12 +32,6 @@ pub(super) fn resize_direction_at(at: Point, views: &ViewReader) -> Option<Resiz
     edge_at(at, (0.0, 0.0, window.width, window.height), border_width)
 }
 
-pub(super) fn project_name(views: &ViewReader) -> String {
-    let name = views.read::<Project>(&()).and_then(|root| root.file_name());
-
-    name.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-}
-
 /// Точка окна под кнопкой проекта в заголовке: там открывается меню проекта.
 pub(super) fn project_menu_point(views: &ViewReader) -> Option<Point> {
     let name = project_name(views);

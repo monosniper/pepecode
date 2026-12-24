@@ -25,7 +25,7 @@ pub enum SessionMsg {
     /// Прочитан сеанс проекта `root`.
     Read {
         root: PathBuf,
-        answer: Answer<Box<SavedSession>>,
+        answer: Answer<Result<Box<SavedSession>, String>>,
     },
     /// Прочитанный сеанс проекта `root` восстановлен: паника не отбросила отправленное компонентам.
     Restored(PathBuf),
@@ -40,6 +40,12 @@ pub enum SessionMsg {
     RescueAnswered(Reply<PopupAnswer>),
     /// Запись в каталог состояния кончилась.
     StateWritten,
+    /// Кончилась запись аварийной копии текста `path` ревизии `revision`; `false` - не удалась.
+    CopyWritten {
+        path: PathBuf,
+        revision: u64,
+        answer: Answer<bool>,
+    },
     /// Запись окна и сеанса поставлена в очередь или не понадобилась: паника её не отбросила.
     SaveQueued,
     /// Выбрать папку в окошке системы.
@@ -69,8 +75,10 @@ pub enum SessionMsg {
 pub struct SavedSession {
     /// Каталоги, раскрытые в дереве.
     pub dirs: Vec<PathBuf>,
-    /// Вкладки панелей; только файлы, которые есть на диске.
+    /// Вкладки панелей без файлов, которых на диске больше нет.
     pub tabs: TabOrder,
+    /// Те из вкладок, о чьих файлах не удалось узнать, есть ли они, с номерами панелей.
+    pub unavailable_tabs: Vec<(usize, PathBuf)>,
     /// Панель файлов свёрнута.
     pub panel_collapsed: bool,
     pub encodings: HashMap<PathBuf, FileEncoding>,

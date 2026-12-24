@@ -3,8 +3,8 @@ use std::sync::Arc;
 use pepe_ui::{draw::PixelRect, picture::Picture};
 
 use crate::exec::{
-    ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaKey},
+    ComponentId, SinglePublisher, ViewReader, ViewType,
+    view::{AreaId, AreaKey, Project},
 };
 
 /// Ширина панели файлов до масштабирования: начальная (она же после двойного щелчка по границе) и
@@ -16,9 +16,36 @@ pub const WINDOW_BACKGROUND: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::WindowBackground,
 };
+
+/// Имя проекта в заголовке: имя его каталога, а у корня диска - сам путь.
+pub fn project_name(views: &ViewReader) -> String {
+    let Some(root) = views.read::<Project>(&()) else {
+        return String::new();
+    };
+    let name = root.file_name().unwrap_or(root.as_os_str());
+
+    name.to_string_lossy().into_owned()
+}
+
 /// Значок приложения. Сравнивается по адресу, а не по точкам.
 #[derive(Clone, Debug)]
 pub struct FaviconView(pub Arc<Picture>);
+
+/// Значок приложения, уменьшенный для заголовка: сторона в пикселях и точки. Считается один раз на
+/// масштаб, а не в каждом кадре.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitleIconView {
+    pub size: usize,
+    pub pixels: Arc<[u32]>,
+}
+
+pub struct TitleIcon;
+
+impl ViewType for TitleIcon {
+    type Publisher = SinglePublisher<super::Layout>;
+    type Id = ();
+    type Value = TitleIconView;
+}
 
 impl PartialEq for FaviconView {
     fn eq(&self, other: &Self) -> bool {

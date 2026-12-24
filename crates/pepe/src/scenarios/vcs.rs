@@ -9,12 +9,12 @@ use std::{
 
 use pepe_lib::chat;
 use pepe_ui::{
-    draw::{DEFAULT_STYLE, Item},
+    draw::{DEFAULT_STYLE, Item, parts::Tone},
     text::{UiText, t},
 };
 
 use super::{
-    harness::{Harness, in_both_orders},
+    harness::{HEIGHT, Harness, WIDTH, in_both_orders},
     resets::open_and_hold,
 };
 use crate::{
@@ -29,7 +29,10 @@ use crate::{
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
     system::{PreparedReview, ReviewTarget},
-    texts::view::{Caret, Decorations},
+    texts::{
+        msg::{OpenParams, TextsMsg},
+        view::{Caret, Decorations},
+    },
     vcs::{
         msg::VcsMsg,
         view::{AUTHORS_MIN, AUTHORS_WIDTH, DIVIDER_GRAB_WIDTH, STATUS_DELAY},
@@ -42,6 +45,8 @@ use crate::{
 pub struct Git {
     /// Исполненные команды по порядку.
     pub calls: Vec<String>,
+    /// Команда git, которая отказывает, как при вышедшем сроке; пусто - не отказывает ни одна.
+    pub failing: &'static str,
     pub prepared: Option<PreparedReview>,
     /// Запущенные окна: проект, ревизия, от которой смотрят изменения, и подпись.
     pub launches: Vec<(PathBuf, Option<String>, Option<String>)>,
@@ -59,13 +64,17 @@ impl Git {
         if is_missing {
             return Err("git: нет такой программы".into());
         }
+        if arguments.first() == Some(&self.failing) {
+            return Err("нет ответа".into());
+        }
 
         pepe_lib::vcs::git::run(dir, arguments, limit)
     }
 
     pub fn checkout(&mut self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
         self.calls.push(format!("checkout {name} {is_remote}"));
-        let result = pepe_lib::vcs::git::run(root, &["checkout", name], Duration::from_secs(20));
+        let arguments = ["checkout", name, "--"];
+        let result = pepe_lib::vcs::git::run_for_user(root, &arguments, Duration::from_secs(20));
 
         result.map(drop)
     }
@@ -94,6 +103,9 @@ pub fn git(h: &Harness, arguments: &[&str]) {
     let output = Command::new("git")
         .args(arguments)
         .current_dir(h.path(""))
+        // Настройки машины (подпись коммитов, свои хуки) сценарию мешают.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Мария Котова")
         .env("GIT_AUTHOR_EMAIL", "m@k")
         .env("GIT_COMMITTER_NAME", "Мария Котова")
@@ -426,7 +438,8 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
     });
 }
 
-/// Файл перечитали с диска, пока git отвечал об изменённых строках: их спрашивают заново.
+/// Файл перечитали с диска, пока git отвечал об изменённых строках: их спрашивают заново. Строка без
+/// коммита тоже изменённая.
 #[test]
 fn changes_are_asked_again_when_the_file_was_reread_meanwhile() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
@@ -437,7 +450,7 @@ fn changes_are_asked_again_when_the_file_was_reread_meanwhile() {
         h.settle();
         assert_eq!(h.text("a.txt"), "1\n2\nтри\n4\n5\n6\n7\n");
         let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [2]);
+        assert_eq!(decorations.unwrap().changed_lines[..], [2, 6]);
     });
 }
 
@@ -808,5 +821,125 @@ fn a_found_repository_paints_states_at_once() {
             Some(DEFAULT_STYLE.theme.modified)
         );
         h.check();
+    }
+}
+
+/// Изменённые строки не получены от сервера: об этом сказано, а следующая правка спрашивает снова.
+#[test]
+fn changes_not_received_are_told_about_and_asked_again() {
+    both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
+        h.git(|git| git.failing = "diff");
+        h.open("a.txt", false);
+        let (notice, tone) = h.notice().expect("отказ git");
+        assert!(notice.contains("a.txt"), "{notice}");
+        assert_eq!(tone, Tone::Error);
+        h.git(|git| git.failing = "");
+        h.key("Ctrl+End");
+        h.key("x");
+        h.settle();
+        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
+        assert_eq!(decorations.unwrap().changed_lines[..], [2]);
+    });
+}
+
+/// Список изменённых файлов не получен: вместо пустого списка сказано о причине.
+#[test]
+fn list_of_changes_not_received_is_told_about() {
+    both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
+        h.git(|git| git.failing = "diff");
+        h.exec.send(VcsMsg::OpenReview);
+        h.settle();
+        assert_eq!(h.notice().unwrap().0, t(UiText::ChangedFilesUnknown));
+        assert!(!h.visible(&panel_list_area(ComponentId::Vcs)));
+    });
+}
+
+/// О файле вне рабочего каталога просмотра git не спрашивают: отказ ничего не значил бы.
+#[test]
+fn file_outside_the_review_is_not_asked_about() {
+    both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
+        let outside = h.state_file("чужой.txt");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, "чужой\n").unwrap();
+        h.exec.send(TextsMsg::Open {
+            path: outside,
+            at: None,
+            params: OpenParams {
+                show: true,
+                ..OpenParams::default()
+            },
+        });
+        h.settle();
+        assert_eq!(h.notice(), None);
+    });
+}
+
+/// Правка записана, но без коммита: отметки стоят у строк самого файла, а не последнего коммита.
+#[test]
+fn changes_of_a_review_follow_the_saved_file() {
+    both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
+        std::fs::write(h.path("a.txt"), "ноль\n1\n2\nтри\n4\n5\n6\n").unwrap();
+        h.open("a.txt", false);
+        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
+        assert_eq!(decorations.unwrap().changed_lines[..], [0, 3]);
+    });
+}
+
+/// Git не ответил о состояниях файлов: имена остаются раскрашенными.
+#[test]
+fn colours_stay_when_git_does_not_answer() {
+    both_repo(FILES, |h| {
+        std::fs::write(h.path("b.txt"), "правлен\n").unwrap();
+        h.return_to_window();
+        h.advance_and_wake(STATUS_DELAY);
+        h.settle();
+        let modified = Some(DEFAULT_STYLE.theme.modified);
+        assert_eq!(text_color(h, &TREE, "b.txt"), modified);
+        h.git(|git| git.failing = "status");
+        h.watched(&[".git/index"]);
+        h.settle();
+        h.advance_and_wake(STATUS_DELAY);
+        h.settle();
+        assert_eq!(text_color(h, &TREE, "b.txt"), modified);
+    });
+}
+
+/// У проекта из подкаталога и у рабочей копии `git worktree` слежка идёт за каталогом, где git
+/// хранит их HEAD и индекс.
+#[test]
+fn real_git_directories_are_watched() {
+    for (project, watched) in [
+        ("src", &[".git"][..]),
+        ("копия", &[".git/worktrees/копия", ".git"]),
+    ] {
+        for reversed in [false, true] {
+            let dir = Harness::folder(&[("src/x.txt", "x\n"), (".gitignore", "копия\n")]);
+            let window = super::harness::window(WIDTH, HEIGHT);
+            let mut h = Harness::with_root(dir.clone(), dir.join(project), window, reversed);
+            git(&h, &["init", "-q", "-b", "trunk"]);
+            git(&h, &["add", "-A"]);
+            git(&h, &["commit", "-q", "-m", "начало"]);
+            if project == "копия" {
+                git(&h, &["worktree", "add", "-q", "-b", "side", "копия"]);
+            }
+            h.begin();
+            let dirs: Vec<PathBuf> = h.watched_dirs();
+            for name in watched {
+                assert!(dirs.contains(&dir.join(name)), "{name}: {dirs:?}");
+            }
+            let changed = dir.join(project).join(if project == "src" {
+                "x.txt"
+            } else {
+                "src/x.txt"
+            });
+            std::fs::write(changed, "y\n").unwrap();
+            h.watched(&[&format!("{}/index", watched[0])]);
+            h.settle();
+            h.advance_and_wake(STATUS_DELAY);
+            h.settle();
+            let name = if project == "src" { "x.txt" } else { "src" };
+            let modified = Some(DEFAULT_STYLE.theme.modified);
+            assert_eq!(text_color(&h, &TREE, name), modified, "{project}");
+        }
     }
 }

@@ -12,7 +12,7 @@ mod steps;
 pub mod view;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -95,7 +95,8 @@ pub struct Vcs {
     /// Вопрос, установлена ли программа git, в этом проекте уже задан.
     git_requirement_asked: bool,
     focused: bool,
-    git_watch: Option<Subscription>,
+    /// Слежка за каталогами git проекта.
+    git_watches: BTreeMap<PathBuf, Subscription>,
     /// Тексты, об изменённых строках которых git уже спрошен.
     diff_requested: BTreeSet<PathBuf>,
     blame_columns: TrackedMap<BlameColumnState>,
@@ -225,22 +226,17 @@ impl ComputeView<Place> for BlameColumnState {
     }
 }
 
-/// Вывод команды git. Если команда не удалась (каталог вне репозитория, программы нет), он пустой.
+/// Вывод команды git; `None`, если она не удалась (каталог вне репозитория, программы нет, вышел
+/// срок).
 fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
-    GitOutput(Some(
-        system
-            .git(dir, arguments, LOCAL_TIMEOUT)
-            .unwrap_or_default(),
-    ))
+    GitOutput(system.git(dir, arguments, LOCAL_TIMEOUT).ok())
 }
 
-/// Вывод git; пустой, если работа не исполнена.
-fn output_or_empty(answer: Answer<GitOutput>) -> String {
+/// Вывод git; `None`, если команда не удалась или работа не исполнена.
+fn output_or_none(answer: Answer<GitOutput>) -> Option<String> {
     match answer {
-        Answer::Cached(GitOutput(output)) | Answer::Fresh(GitOutput(output)) => {
-            output.unwrap_or_default()
-        }
-        Answer::Failed => String::new(),
+        Answer::Cached(GitOutput(output)) | Answer::Fresh(GitOutput(output)) => output,
+        Answer::Failed => None,
     }
 }
 
@@ -511,12 +507,7 @@ impl Component for Vcs {
             name: STEPS_DEADLINE,
         });
 
-        scroll.or_else(|| {
-            [status, steps]
-                .into_iter()
-                .flatten()
-                .min_by_key(|deadline| deadline.at)
-        })
+        Deadline::nearest([scroll, status, steps])
     }
 
     /// Сбрасывает отложенный вопрос и окошко веток. Ветки, корень, сведения о строках, состояния
@@ -535,7 +526,7 @@ impl Component for Vcs {
             status_request: self.status_request,
             git_requirement_asked: self.git_requirement_asked,
             focused: self.focused,
-            git_watch: self.git_watch.take(),
+            git_watches: std::mem::take(&mut self.git_watches),
             remote_branches: std::mem::take(&mut self.remote_branches),
             opened_count: self.opened_count,
             authors_width: self.authors_width,

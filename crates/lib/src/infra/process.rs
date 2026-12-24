@@ -17,6 +17,9 @@ use std::{
 /// Срок для git и других локальных программ.
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Сколько программа, не уложившаяся в срок, завершается сама, прежде чем её убивают.
+const TERMINATION_GRACE: Duration = Duration::from_secs(5);
+
 /// Предел каждого канала вывода программы в байтах. Программа, которая вывела больше, убивается, а
 /// вызов возвращает ошибку.
 const OUTPUT: usize = 256 << 20;
@@ -32,6 +35,25 @@ pub fn end(mut process: Child) {
     });
 }
 
+/// Складывает в `start` первые 64 КБ вывода программы. Остальное читается до конца и отбрасывается:
+/// если закрыть канал раньше, программа упадёт на записи.
+pub fn read_start(mut output: impl Read, start: &Mutex<Vec<u8>>) {
+    const LIMIT: usize = 64 << 10;
+    let mut chunk = [0; 8192];
+    loop {
+        match output.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(size) => {
+                let mut bytes = lock(start);
+                let free = LIMIT.saturating_sub(bytes.len());
+                bytes.extend_from_slice(&chunk[..size.min(free)]);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
 /// Итог завершившейся программы: успешно ли она вышла, её stdout и stderr.
 pub struct ProcessOutput {
     pub success: bool,
@@ -42,7 +64,7 @@ pub struct ProcessOutput {
 }
 
 /// Запускает программу в своей группе процессов и ждёт её завершения и вывода не дольше `timeout`.
-/// По истечении срока группа убивается целиком, вместе с потомками, которые держат каналы вывода
+/// По истечении срока группу просят завершиться, а через `TERMINATION_GRACE` убивают целиком, вместе с потомками, которые держат каналы вывода
 /// (`ssh`, `git-remote-https`, фоновый процесс). Если сама программа вышла в срок, итог определяет
 /// её код выхода, а вывод - то, что успели прочитать. Пароль программа спросить не может ни в
 /// терминале, ни окном. `input` передаётся ей в stdin. `Err` - программа не запустилась или не
@@ -206,6 +228,17 @@ fn launch(
     }
     // Программа не уложилась в срок, вывела слишком много или вышла, но канал вывода держит её
     // потомок.
+    if status.is_none() && !is_overflow && crate::platform::terminate_group(group_id).is_ok() {
+        // Программа успевает убрать за собой: git, например, снимает замок индекса.
+        let asked = Instant::now();
+        while let Ok(end) =
+            end_receiver.recv_timeout(TERMINATION_GRACE.saturating_sub(asked.elapsed()))
+        {
+            if matches!(end, ProcessEnd::Exited(_)) {
+                break;
+            }
+        }
+    }
     if status.is_none() || open_pipes > 0 {
         let _ = crate::platform::kill_group(group_id);
     }
@@ -379,6 +412,31 @@ mod tests {
         assert!(words("~/.cargo/bin/missing").is_err());
         crate::platform::set_mode(&server_path, 0o644).unwrap();
         assert!(words("~/.cargo/bin/own-server").is_err(), "не исполняемый");
+    }
+
+    /// Программу, не уложившуюся в срок, сначала просят завершиться: она успевает убрать за собой.
+    #[test]
+    fn late_program_is_asked_to_end_before_it_is_killed() {
+        let directory = crate::infra::util::TempDir::new("process-term");
+        let run_script = |script: &str| {
+            let arguments = ["-c", script];
+
+            run(
+                "sh",
+                &arguments,
+                Some(&directory),
+                None,
+                Duration::from_millis(300),
+            )
+            .map(|_| ())
+        };
+        let waiting = "while :; do sleep 0.05; done";
+        assert!(run_script(&format!("trap 'touch убрано; exit' TERM; {waiting}")).is_err());
+        assert!(directory.join("убрано").exists());
+        // Кто просьбы не слышит, того убивают.
+        let started = Instant::now();
+        assert!(run_script(&format!("trap '' TERM; {waiting}")).is_err());
+        assert!(started.elapsed() < TERMINATION_GRACE + PROBE);
     }
 
     #[test]

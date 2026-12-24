@@ -38,7 +38,7 @@ use crate::{
 };
 use check::compare;
 use msg::{
-    ClosedFileWrite, DiskEvent, DiskMsg, DiskReply, DiskRequest, DiskState, Overwrite,
+    AskedFile, ClosedFileWrite, DiskEvent, DiskMsg, DiskReply, DiskRequest, DiskState, Overwrite,
     ReplaceSummary, SaveFailure, SettingsWrite, WriteResult,
 };
 use view::{OWN_CHANGE_PERIOD, PendingWrite};
@@ -80,6 +80,8 @@ struct LastWrite {
     at: Instant,
     /// Что записано; забывается, когда текст закрывают.
     content: Option<SavedContent>,
+    /// Отметка файла после последней удачной записи.
+    stamp: Option<FileStamp>,
 }
 
 #[derive(Default)]
@@ -231,10 +233,11 @@ fn write_closed(system: &dyn System, write: &ClosedFileWrite) -> WriteResult {
 
 const CHECK: &str = "check";
 const RELOAD: &str = "take";
+const RECENT_WRITE: &str = "recent write";
 
 impl Disk {
-    /// Записывает снимок; если файла нет, создаёт его. Если отметка файла не та, что знает текст,
-    /// файл изменён снаружи, и запись отказывает - кроме случая, когда в нём лежит то, что мы
+    /// Записывает снимок; если файла нет, создаёт его. Если отметка файла не та, что знает текст или
+    /// видел пользователь, соглашаясь писать поверх, файл изменён снаружи, и запись отказывает - кроме случая, когда в нём лежит то, что мы
     /// записали сами.
     fn write(&mut self, snapshot: Snapshot, state: u64, overwrite: Overwrite, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
@@ -242,21 +245,21 @@ impl Disk {
             snapshot: snapshot.clone(),
             state,
         });
+        let previous_write = self.last_writes.remove(&path);
         let last_write = LastWrite {
             at: cx.now,
             content,
+            stamp: previous_write.as_ref().and_then(|it| it.stamp),
         };
-        let previous_content = self
-            .last_writes
-            .insert(path.clone(), last_write)
-            .and_then(|it| it.content);
+        self.last_writes.insert(path.clone(), last_write);
+        let previous_content = previous_write.and_then(|it| it.content);
         self.pending_writes
             .insert(path.clone(), PendingWriteState { revision }, cx);
         let text = cx.read::<Text>(&path);
         let previous_content =
             previous_content.filter(|it| text.is_some_and(|text| same_history(text)(it)));
         let known_stamp = text.and_then(|text| text.disk);
-        let known_stamp = known_stamp.filter(|_| !overwrite.foreign_change);
+        let asked_file = overwrite.foreign_change;
         let file = path.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
             let is_own_content = || {
@@ -264,11 +267,13 @@ impl Disk {
 
                 matches!(disk_state, DiskState::OurContent { .. } | DiskState::Gone)
             };
-            match known_stamp.map(|known_stamp| (known_stamp, system.stamp(&file))) {
-                Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
-                Some((known_stamp, Ok(Some(current_stamp))))
-                    if current_stamp != known_stamp && !is_own_content() =>
-                {
+            let is_known = |stamp: FileStamp| {
+                known_stamp == Some(stamp) || asked_file == Some(AskedFile(Some(stamp)))
+            };
+            let is_checked = known_stamp.is_some() || asked_file.is_some();
+            match is_checked.then(|| system.stamp(&file)) {
+                Some(Err(error)) => return WriteResult::Failed(error.to_string()),
+                Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
                     return WriteResult::Refused;
                 }
                 _ => {}
@@ -297,6 +302,9 @@ impl Disk {
     ) {
         if let Some(last_write) = self.last_writes.get_mut(&path) {
             last_write.at = cx.now;
+            if let Answer::Fresh(WriteResult::Done(stamp)) = &answer {
+                last_write.stamp = Some(*stamp);
+            }
         }
         let failure = match answer {
             Answer::Fresh(WriteResult::Done(stamp)) => {
@@ -368,6 +376,7 @@ impl Disk {
         summary.count += text_summary.count;
         summary.files += text_summary.files;
         summary.failed.extend(text_summary.failed);
+        summary.is_truncated |= text_summary.is_truncated;
         for path in files {
             if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
                 let reason = t(UiText::ChangedMeanwhile);
@@ -461,6 +470,7 @@ impl Component for Disk {
             DiskMsg::WatchEvent(WatchEvent::Refused(error)) => {
                 cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
             }
+            DiskMsg::RecentWriteChecked(answer) => self.recent_write_checked(answer, cx),
             DiskMsg::Checked {
                 path,
                 revision,
@@ -509,7 +519,8 @@ impl Component for Disk {
                 _ = self.active_transcripts.insert(path)
             }
             DiskMsg::ChatTranscript { path, live: false } => {
-                _ = self.active_transcripts.remove(&path)
+                self.active_transcripts.remove(&path);
+                self.check(&path, cx);
             }
             DiskMsg::Ask(DiskRequest::Settings(SettingsWrite { file, values }), responder) => {
                 let write = move |system: &dyn System| system.write_settings(&file, &values);
@@ -526,7 +537,7 @@ impl Component for Disk {
                 let query = Query::new(WorkQueue::Writes, move |system| {
                     write_closed(system, &write)
                 });
-                let query = query.indicator(WorkIndicator::Replacing).must_finish();
+                let query = query.indicator(WorkIndicator::Replacing);
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::ClosedFile(match answer {
                         Answer::Fresh(result) => result,
@@ -611,8 +622,8 @@ impl Component for Disk {
         else {
             return;
         };
-        let cause = conflict.cause;
-        let choices = choices(cause, conflict.disk_stamp.is_none(), text.dirty);
+        let (cause, disk_stamp) = (conflict.cause, conflict.disk_stamp);
+        let choices = choices(cause, disk_stamp.is_none(), text.dirty);
         match choices.get(choice) {
             Some((ConflictChoice::KeepMine, _)) => {
                 cx.cancel(RequestSlot::for_file(RELOAD, &path));
@@ -620,7 +631,7 @@ impl Component for Disk {
                 cx.send(TextsMsg::Save {
                     paths: vec![path],
                     overwrite: Overwrite {
-                        foreign_change: true,
+                        foreign_change: Some(AskedFile(disk_stamp)),
                         read_only: false,
                     },
                 });
@@ -660,8 +671,9 @@ impl Component for Disk {
         }
     }
 
-    /// Слежка, вопросы о файлах, последние записи и счёт идущей замены остаются. Изменения, которые
-    /// разбирались во время паники, потеряны, поэтому сверяется всё.
+    /// Слежка, вопросы о файлах, последние записи, счёт идущей замены, фокус окна и стенограммы идущих
+    /// чатов остаются. Итоги идущих записей не придут, и пишущимся не считается ни один файл.
+    /// Изменения, которые разбирались во время паники, потеряны, поэтому сверяется всё.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
             folder_watches: std::mem::take(&mut self.folder_watches),
@@ -689,5 +701,24 @@ impl Service for Disk {
 
     fn withdrawn_msg(id: QuestionId) -> DiskMsg {
         DiskMsg::Withdrawn(id)
+    }
+}
+
+/// Вопросы о кодировке для сценариев: вид окошек сверяется с настоящими.
+#[cfg(test)]
+pub(crate) mod questions {
+    use std::path::Path;
+
+    use pepe_core::FileEncoding;
+
+    use super::encoding;
+    use crate::popup::msg::PopupRequest;
+
+    pub(crate) fn reread(path: &Path, encoding: FileEncoding) -> PopupRequest {
+        encoding::reread_request(path, encoding)
+    }
+
+    pub(crate) fn unencodable(path: &Path, sign: char, encoding: FileEncoding) -> PopupRequest {
+        encoding::unencodable_request(path, sign, encoding)
     }
 }

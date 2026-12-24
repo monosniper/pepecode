@@ -175,8 +175,8 @@
 
 # search.14.32 удержание Enter открывает найденное
 @ exec/input/keys.rs
--                        no_repeat = view.no_repeat;
-+                        no_repeat = NO_REPEAT;
+-            press.repeat && (NO_REPEAT.contains(&action) || is_once(&views, action, step))
++            press.repeat && NO_REPEAT.contains(&action)
 
 # search.14.33 снятый флажок не снимает файл с замены
 @ search/replace.rs

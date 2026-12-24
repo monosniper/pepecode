@@ -511,12 +511,9 @@ impl TextPainter<'_> {
         let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
         let left = icons_left - NUMBER_PAD * ui - number.width();
         out.text(&number, (left, row.top), color);
-        let is_hovered = [HitSpot::Fold(line), HitSpot::ImplementationIcon(line)]
-            .map(Some)
-            .contains(&self.hovered);
         // Под значком, на который наведён указатель, рисуется подложка, а сам он - цвета текста.
-        let mut paint_icon = |icon, size: Size, left: f32, column_width: f32, mut color| {
-            if is_hovered {
+        let mut paint_icon = |(icon, spot), size: Size, left: f32, column_width: f32, mut color| {
+            if self.hovered == Some(spot) {
                 let edges = (left, left + column_width * ui);
                 out.round(edges, (row.top, grid.line), 4.0 * ui, theme.active);
                 color = theme.text;
@@ -529,6 +526,7 @@ impl TextPainter<'_> {
                 color,
             );
         };
+        let implementations = HitSpot::ImplementationIcon(line);
         let interfaces = &self.decorations.interface_names;
         let interface_mark = interfaces.binary_search_by_key(&line, |mark| mark.line);
         match (self.decorations.method_icon(line), interface_mark) {
@@ -542,9 +540,12 @@ impl TextPainter<'_> {
                     true => theme.info,
                     false => theme.success,
                 };
-                paint_icon(icon, Size::S16, icons_left, MARK, color);
+                paint_icon((icon, implementations), Size::S16, icons_left, MARK, color);
             }
-            (None, Ok(_)) => paint_icon(Icon::ImplDown, Size::S16, icons_left, MARK, theme.success),
+            (None, Ok(_)) => {
+                let icon = (Icon::ImplDown, implementations);
+                paint_icon(icon, Size::S16, icons_left, MARK, theme.success)
+            }
             (None, Err(_)) => {}
         }
         let foldable = &self.decorations.foldable;
@@ -556,7 +557,13 @@ impl TextPainter<'_> {
             None => return,
         };
         let left = icons_left + (MARK + GIT) * ui;
-        paint_icon(icon, Size::S12, left, FOLD, theme.dim);
+        paint_icon(
+            (icon, HitSpot::Fold(line)),
+            Size::S12,
+            left,
+            FOLD,
+            theme.dim,
+        );
     }
 
     /// Левый край колонок значков.

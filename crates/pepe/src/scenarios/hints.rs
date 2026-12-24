@@ -708,3 +708,72 @@ fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
         assert!(card_lines(h).is_empty());
     });
 }
+
+/// Файл открыли в окне без проекта, а потом открыли папку: подсказки в коде спрошены у её сервера.
+#[test]
+fn inlays_come_when_a_project_is_opened_after_the_file() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = harness::window(harness::WIDTH, harness::HEIGHT);
+        let no_project = std::path::PathBuf::new();
+        let mut h = Harness::with_root(dir.clone(), no_project, window, reversed);
+        h.begin();
+        enable_inlays(&mut h);
+        h.open("a.rs", false);
+        assert_eq!(inlay_labels(&h, "a.rs"), []);
+        h.exec.set_project(dir);
+        h.settle();
+        h.open("a.rs", false);
+        assert_eq!(inlay_labels(&h, "a.rs").len(), 1);
+        h.check();
+    }
+}
+
+/// `Servers` запаниковал с вопросом о подсказках в коде: после сброса они спрошены снова.
+#[test]
+fn inlays_are_asked_again_after_a_reset_of_the_servers() {
+    in_both_orders(FILES, |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.set_reply_mark("!");
+        h.key("z");
+        h.wait(1000);
+        h.work();
+        h.exec.panic_component(ComponentId::Servers);
+        h.settle();
+        h.wait(1000);
+        h.settle();
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "18 байт!".into())]);
+    });
+}
+
+/// Свежий ответ о слове пуст: подсказка из сохранённого ответа уходит.
+#[test]
+fn hint_goes_when_the_fresh_answer_is_empty() {
+    in_both_orders(FILES, |h| {
+        show_hint(h);
+        h.point("a.rs", 5, 0);
+        h.settle();
+        assert_eq!(h.hint(), None);
+        h.answers("textDocument/hover", Ok(json!(null)));
+        h.point("a.rs", 0, 0);
+        h.settle();
+        assert_eq!(h.hint(), None);
+        assert_eq!(card_rect(h), None);
+    });
+}
+
+/// После сброса `Texts` пункты меню о виде докблоков остаются.
+#[test]
+fn docblock_items_survive_a_reset_of_the_texts() {
+    in_both_orders(&[("vendor/lib.php", DOCBLOCK)], |h| {
+        enable_php(h);
+        h.open("vendor/lib.php", false);
+        h.settle();
+        h.exec.panic_component(ComponentId::Texts);
+        let point = h.at(&h.text_area("vendor/lib.php"), 0, 1);
+        h.click_at(point, Button::Right);
+        assert!(menu_label(h, KeyAction::DocsRaw).is_some());
+    });
+}

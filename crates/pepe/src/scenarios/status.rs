@@ -655,6 +655,7 @@ fn line_tells_about_the_shown_text() {
 
         let decorations = TextDecorations {
             problems: Arc::new(vec![(0, 0, 1, true), (1, 0, 1, false), (2, 0, 1, false)]),
+            problem_counts: (1, 2),
             ..TextDecorations::default()
         };
         let path = h.path(file_name);
@@ -693,40 +694,65 @@ fn line_of_a_file_without_text_is_its_path() {
     });
 }
 
+/// Показывает ли значок хоть кто-нибудь. Новый значок не соберётся, пока его сюда не впишут.
+fn is_used(indicator: WorkIndicator) -> bool {
+    match indicator {
+        WorkIndicator::Opening
+        | WorkIndicator::Listing
+        | WorkIndicator::Moving
+        | WorkIndicator::Copying
+        | WorkIndicator::Saving
+        | WorkIndicator::SavingSettings
+        | WorkIndicator::Searching
+        | WorkIndicator::ReadingChats
+        | WorkIndicator::Replacing
+        | WorkIndicator::QueryingServer
+        | WorkIndicator::InstallingServer
+        | WorkIndicator::ScanningProject
+        | WorkIndicator::IndexingUsages
+        | WorkIndicator::CheckingEnvironment
+        | WorkIndicator::Installing
+        | WorkIndicator::ReadingVideoFrame
+        | WorkIndicator::LoadingBranches
+        | WorkIndicator::PreparingReview
+        | WorkIndicator::SwitchingBranch
+        | WorkIndicator::ChoosingFolder
+        | WorkIndicator::Connecting
+        | WorkIndicator::Chatting => true,
+    }
+}
+
+/// Значок, который показывают, не числится среди тех, что ещё никто не показывает.
 #[test]
-fn every_sign_is_shown_or_awaited() {
-    let used_indicators = [
-        WorkIndicator::Opening,
-        WorkIndicator::Listing,
-        WorkIndicator::Moving,
-        WorkIndicator::Copying,
-        WorkIndicator::Saving,
-        WorkIndicator::SavingSettings,
-        WorkIndicator::Searching,
-        WorkIndicator::Replacing,
-        WorkIndicator::QueryingServer,
-        WorkIndicator::InstallingServer,
-        WorkIndicator::ScanningProject,
-        WorkIndicator::IndexingUsages,
-        WorkIndicator::CheckingEnvironment,
-        WorkIndicator::Installing,
-        WorkIndicator::ReadingVideoFrame,
-        WorkIndicator::LoadingBranches,
-        WorkIndicator::PreparingReview,
-        WorkIndicator::SwitchingBranch,
-        WorkIndicator::ChoosingFolder,
-        WorkIndicator::Connecting,
-        WorkIndicator::Chatting,
-    ];
+fn awaited_signs_are_not_shown() {
     let unused_indicators = UNUSED_INDICATORS
         .iter()
         .flat_map(|(_, indicators)| indicators.iter().copied());
-    let mut indicator_names: Vec<String> = used_indicators
-        .into_iter()
-        .chain(unused_indicators)
-        .map(|indicator| format!("{indicator:?}"))
-        .collect();
-    indicator_names.sort();
-    indicator_names.dedup();
-    assert_eq!(indicator_names.len(), 21);
+    for indicator in unused_indicators {
+        assert!(!is_used(indicator), "{indicator:?}");
+    }
+}
+
+/// Первая запись файла не удалась, а вторая прошла, пока пишется другой: старой ошибки в строке
+/// нет.
+#[test]
+fn error_of_a_write_goes_with_the_next_write_of_the_file() {
+    in_both_orders(&[("a.txt", "a\n"), ("b.txt", "b\n")], |h| {
+        let save = |h: &mut Harness, name: &str| {
+            h.open(name, false);
+            h.key("x");
+            h.key("Ctrl+S");
+        };
+        save(h, "b.txt");
+        let slow_write = h.run_works();
+        h.no_writes(true);
+        save(h, "a.txt");
+        h.no_writes(false);
+        h.key("Ctrl+S");
+        h.settle();
+        h.finish(slow_write);
+        h.settle();
+        assert_eq!((h.dirty("a.txt"), h.dirty("b.txt")), (false, false));
+        assert_eq!(h.notice(), None);
+    });
 }

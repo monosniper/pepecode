@@ -13,7 +13,7 @@ use pepe_ui::{
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, HitInfo, HitSpot, KeyAction},
+        input::{Context, CursorIcon, HitInfo, HitSpot, KeyAction},
         view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
     files::view::{PanelList, PanelListView, panel_list_area},
@@ -100,6 +100,7 @@ impl SavedChats {
         match self.row(point, now, views) {
             Some(row) => HitInfo {
                 spot: HitSpot::Row(row),
+                cursor_icon: CursorIcon::Pointer,
                 click_group: (0, row),
                 ..HitInfo::default()
             },

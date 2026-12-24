@@ -3,13 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Buffer, FileEncoding};
+use pepe_core::{FileEncoding, IndentationLayer};
 use pepe_lib::infra::{panics::internal_error, util::name};
 use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     Disk,
-    msg::{DiskMsg, EncodingQuestion, Overwrite},
+    msg::{DiskMsg, EncodingQuestion, Overwrite, RereadFile},
 };
 use crate::{
     exec::{
@@ -27,7 +27,7 @@ use crate::{
         },
     },
     status::msg::StatusMsg,
-    system::{FileStamp, System},
+    system::System,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -43,7 +43,7 @@ fn read_in_encoding(
     system: &dyn System,
     path: &Path,
     encoding: FileEncoding,
-) -> Result<(Buffer, FileStamp), String> {
+) -> Result<RereadFile, String> {
     let (buffer, stamp) = system
         .read(path, Some(encoding))
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -53,7 +53,11 @@ fn read_in_encoding(
         return Err(Phrase::NotReadIn { path, encoding }.to_string());
     }
 
-    Ok((buffer, stamp))
+    Ok(RereadFile {
+        detected: IndentationLayer::detect(&buffer.snapshot()),
+        buffer,
+        stamp,
+    })
 }
 
 /// Окошко с вопросом о файле `path`: отмена и согласие с надписью `confirm`.
@@ -78,6 +82,28 @@ fn encoding_dialog(
         size,
         ..PopupQuestion::default()
     })
+}
+
+/// Вопрос, перечитать ли правленый текст `path` в кодировке `encoding`.
+pub(super) fn reread_request(path: &Path, encoding: FileEncoding) -> PopupRequest {
+    encoding_dialog(
+        Phrase::RereadIn(&encoding.name()).to_string(),
+        path,
+        UiText::RereadLosesEdits,
+        UiText::Reread,
+        DialogWidth::Medium,
+    )
+}
+
+/// Вопрос, сохранить ли в UTF-8 текст `path`: символа `sign` нет в его кодировке `encoding`.
+pub(super) fn unencodable_request(path: &Path, sign: char, encoding: FileEncoding) -> PopupRequest {
+    let title = Phrase::NotInEncoding {
+        sign,
+        encoding: &encoding.name(),
+    };
+    let (hint, confirm) = (UiText::UnencodableHint, UiText::SaveInUtf8);
+
+    encoding_dialog(title.to_string(), path, hint, confirm, DialogWidth::Wide)
 }
 
 impl Disk {
@@ -229,14 +255,7 @@ impl Disk {
         if !text.dirty {
             return self.reread(path, encoding, cx);
         }
-        let title = Phrase::RereadIn(&encoding.name()).to_string();
-        let request = encoding_dialog(
-            title,
-            &path,
-            UiText::RereadLosesEdits,
-            UiText::Reread,
-            DialogWidth::Medium,
-        );
+        let request = reread_request(&path, encoding);
         self.ask_about_encoding(
             path,
             request,
@@ -269,10 +288,14 @@ impl Disk {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<(Buffer, FileStamp), String>>,
+        answer: Answer<Result<RereadFile, String>>,
         cx: &mut Cx<Self>,
     ) {
-        let (buffer, stamp) = match answer {
+        let RereadFile {
+            buffer,
+            detected,
+            stamp,
+        } = match answer {
             Answer::Fresh(Ok(content)) => content,
             Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
             Answer::Cached(_) | Answer::Failed => {
@@ -304,6 +327,7 @@ impl Disk {
             path,
             revision,
             buffer,
+            detected,
             stamp,
         });
     }
@@ -314,13 +338,7 @@ impl Disk {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        let encoding = text.snapshot.encoding().name();
-        let title = Phrase::NotInEncoding {
-            sign: character,
-            encoding: &encoding,
-        };
-        let (hint, confirm) = (UiText::UnencodableHint, UiText::SaveInUtf8);
-        let request = encoding_dialog(title.to_string(), &path, hint, confirm, DialogWidth::Wide);
+        let request = unencodable_request(&path, character, text.snapshot.encoding());
         self.ask_about_encoding(path, request, DIALOG, EncodingQuestion::Unencodable, cx);
     }
 }

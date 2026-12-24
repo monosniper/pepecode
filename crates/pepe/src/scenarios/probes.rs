@@ -651,7 +651,7 @@ impl Component for ObserverProbe {
                     return;
                 };
                 let query = Query::new(WorkQueue::Writes, move |_| {
-                    std::fs::write(path, "след").is_ok()
+                    std::fs::write(path, "след").expect("файл записан")
                 });
                 cx.query(query, |_| ObserverProbeMsg::FileWritten);
             }

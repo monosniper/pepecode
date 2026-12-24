@@ -182,14 +182,19 @@ impl Component for Texts {
                 path,
                 revision,
                 buffer,
+                detected,
                 stamp,
             } => {
+                let views = cx.views();
+                let now = cx.now;
                 let is_same_revision =
                     |open_text: &OpenText| open_text.editor().buffer().revision() == revision;
                 if self.open_texts.get(&path).is_some_and(is_same_revision)
                     && let Some(open_text) = self.open_texts.get_mut(&path, cx)
                 {
-                    open_text.reload(buffer, stamp, cx.now);
+                    open_text.reload(buffer, stamp, now);
+                    open_text.set_detected_indentation(detected);
+                    open_text.update_indentation(&path, &views, now);
                     // После перечитывания мигание начинается заново.
                     self.blink_start = Some(cx.now);
                 }
@@ -597,6 +602,7 @@ impl Component for Texts {
             wraps: std::mem::take(&mut self.wraps),
             root: self.root.take(),
             encodings: std::mem::take(&mut self.encodings),
+            raw_docblocks: std::mem::take(&mut self.raw_docblocks),
             ..Texts::default()
         };
         self.stop_animations(None, cx);

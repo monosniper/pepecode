@@ -1,23 +1,28 @@
 //! Вопросы git о проекте: ветки, состояния файлов, изменённые файлы просмотра; слежка за `.git`.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
+        branch_review::GIT_NETWORK_TIMEOUT,
         git,
         status::{STATUS_COMMAND, of_letter, parse},
     },
 };
 use pepe_ui::{
     git_status::GitStatuses,
-    text::{Phrase, UiText},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
     LOCAL_BRANCHES, REQUIREMENT_REQUEST, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
+    branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
-    output_or_empty,
+    output_or_none,
     view::BranchLabelView,
 };
 use crate::{
@@ -39,6 +44,29 @@ use crate::{
     status::msg::StatusMsg,
     system::{GitOutput, System, WatchEvent},
 };
+
+/// Каталоги, в которых git хранит HEAD, индекс и ветки проекта `root`: у рабочей копии `git
+/// worktree` свой каталог и общий, у проекта из подкаталога репозитория - каталог предка. Пусто -
+/// репозитория нет.
+fn git_dirs(system: &dyn System, root: &Path) -> Vec<PathBuf> {
+    let arguments = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ];
+    if let Ok(output) = system.git(root, &arguments, LOCAL_TIMEOUT) {
+        let mut dirs: Vec<PathBuf> = output.lines().map(PathBuf::from).collect();
+        dirs.dedup();
+
+        return dirs;
+    }
+    // Программы git может не быть, а о ней спрашивают, только если репозиторий есть.
+    let git_dir = root.join(".git");
+    let exists = system.stamp(&git_dir).is_ok_and(|it| it.is_some());
+
+    exists.then_some(git_dir).into_iter().collect()
+}
 
 struct GitWatch(PathBuf);
 
@@ -67,8 +95,12 @@ impl Vcs {
         self.branches.remove(&(), cx);
         self.changes.remove(&(), cx);
         self.remote_branches.clear();
-        self.set_repo(false, cx);
-        self.git_watch = None;
+        self.forget_repo(cx);
+        self.git_watches.clear();
+        // Ветки origin прежнего проекта больше не нужны, а чтение у нового начинается сразу.
+        cx.cancel(KNOWN_BRANCHES);
+        cx.cancel(REMOTE_BRANCHES);
+        (self.is_fetching_branches, self.has_remote_branches) = (false, false);
         self.ask_local_branches(cx);
         self.review_files(cx);
     }
@@ -83,6 +115,7 @@ impl Vcs {
         }
         let (root, base) = (self.root.clone(), base.clone());
         let query = Query::new(WorkQueue::Git, move |system| {
+            // Рабочий каталог просмотра - частичный клон: недостающее git дочитывает с сервера.
             let arguments = [
                 "diff",
                 "--relative",
@@ -93,17 +126,17 @@ impl Vcs {
                 "HEAD",
             ];
 
-            GitOutput(Some(
-                system
-                    .git(&root, &arguments, LOCAL_TIMEOUT)
-                    .unwrap_or_default(),
-            ))
+            GitOutput(system.git(&root, &arguments, GIT_NETWORK_TIMEOUT).ok())
         });
         cx.query(query.in_slot(REVIEWED), VcsMsg::ChangedFilesListed);
     }
 
     pub(super) fn changed_files_received(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
-        let output = output_or_empty(answer);
+        let Some(output) = output_or_none(answer) else {
+            self.show_list_pending = false;
+
+            return cx.send(StatusMsg::Fail(t(UiText::ChangedFilesUnknown).into()));
+        };
         let files = git::statuses(&output);
         if let Some(Review { label: Some(_), .. }) = &self.review {
             let tab = PanelTabView {
@@ -133,9 +166,9 @@ impl Vcs {
         }
     }
 
-    /// Запоминает, есть ли у проекта каталог `.git`: без него не бывает ни состояний, ни авторов.
-    fn set_repo(&mut self, has_repo: bool, cx: &mut Cx<Self>) {
-        self.local_branches.has_repo = has_repo;
+    /// Забывает репозиторий прежнего проекта: без него не бывает ни состояний, ни авторов.
+    fn forget_repo(&mut self, cx: &mut Cx<Self>) {
+        self.local_branches.git_dirs.clear();
         if !self.has_project() {
             self.local_branches = LocalBranches::default();
             self.file_decorations.remove(&ComponentId::Vcs, cx);
@@ -186,14 +219,11 @@ impl Vcs {
             let branches = system
                 .git(&root, &arguments, LOCAL_TIMEOUT)
                 .unwrap_or_default();
-            let has_repo = system
-                .stamp(&root.join(".git"))
-                .is_ok_and(|it| it.is_some());
 
             LocalBranches {
                 current_branch: current_branch.unwrap_or_default().trim().to_owned(),
                 locals: branches.lines().map(str::to_owned).collect(),
-                has_repo,
+                git_dirs: git_dirs(system, &root),
             }
         });
         cx.query(query.in_slot(LOCAL_BRANCHES), VcsMsg::LocalBranches);
@@ -204,18 +234,19 @@ impl Vcs {
         if self.review.is_some() {
             return;
         }
-        let repo_appeared = branches.has_repo && !self.local_branches.has_repo;
+        let repo_appeared = branches.has_repo() && !self.local_branches.has_repo();
         self.local_branches = branches;
-        if self.git_watch.is_some() != self.local_branches.has_repo {
-            self.git_watch = self.local_branches.has_repo.then(|| {
-                let git_dir = self.root.join(".git");
-
-                cx.subscribe(GitWatch(git_dir), VcsMsg::GitDirChanged)
-            });
+        let git_dirs = &self.local_branches.git_dirs;
+        self.git_watches.retain(|dir, _| git_dirs.contains(dir));
+        for dir in git_dirs {
+            if !self.git_watches.contains_key(dir) {
+                let subscription = cx.subscribe(GitWatch(dir.clone()), VcsMsg::GitDirChanged);
+                self.git_watches.insert(dir.clone(), subscription);
+            }
         }
         self.publish_heading(cx);
         self.update_rows(true, cx);
-        if self.local_branches.has_repo {
+        if self.local_branches.has_repo() {
             self.require_git(cx);
         }
         if repo_appeared {
@@ -227,7 +258,7 @@ impl Vcs {
     /// Состояния файлов могли смениться: спросить о них через `STATUS_DELAY`, если срок ещё не
     /// назначен.
     pub(super) fn schedule_statuses(&mut self, cx: &Cx<Self>) {
-        if self.local_branches.has_repo && self.review.is_none() {
+        if self.local_branches.has_repo() && self.review.is_none() {
             self.status_deadline.get_or_insert(cx.now + STATUS_DELAY);
         }
     }
@@ -249,7 +280,7 @@ impl Vcs {
             let output =
                 outputs.map(|(toplevel, statuses)| format!("{}\0{statuses}", toplevel.trim_end()));
 
-            GitOutput(Some(output.unwrap_or_default()))
+            GitOutput(output.ok())
         });
         let query = query
             .cached_for(DependsOn::Project, cache_key)
@@ -266,9 +297,17 @@ impl Vcs {
         if request != self.status_request || !self.has_project() {
             return;
         }
+        let output = output_or_none(answer);
+        // Git не ответил: известные состояния вернее пустых.
+        if output.is_none()
+            && self.local_branches.has_repo()
+            && self.file_decorations.get(&ComponentId::Vcs).is_some()
+        {
+            return;
+        }
         let statuses = Arc::new(GitStatuses::new(
             &self.root,
-            parse(&output_or_empty(answer)),
+            parse(&output.unwrap_or_default()),
         ));
         let decorations = FileDecorationsView::Git {
             root: self.root.clone(),

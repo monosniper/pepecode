@@ -100,6 +100,7 @@ fn text_from_disk_for_a_former_revision_is_dropped() {
             path,
             revision,
             buffer,
+            detected: pepe_core::IndentationLayer::default(),
             stamp,
         });
         assert_eq!(h.text("a.rs"), "xalpha\n");

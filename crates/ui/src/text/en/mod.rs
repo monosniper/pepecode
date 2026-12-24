@@ -103,6 +103,12 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Replace => "Replace",
         UiText::Skip => "Skip",
         UiText::KeepBoth => "Keep Both",
+        UiText::NameNotUtf8 => "Replace the characters that aren't valid UTF-8",
+        UiText::ChangedFilesUnknown => "Couldn't get the list of changed files: git didn't respond",
+        UiText::ShowReview => "show changes",
+        UiText::CopyNotWritten => {
+            "Couldn't write the recovery copy: until the file is saved, the changes exist only in this window"
+        }
         UiText::RestoreHint => "restoring opens them in tabs with unsaved changes",
         UiText::Discard => "Discard",
         UiText::Restore => "Restore",

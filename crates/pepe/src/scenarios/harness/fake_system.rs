@@ -195,6 +195,8 @@ pub(super) struct FakeState {
     pub(super) read_files: Vec<PathBuf>,
     /// Файлы, аварийная копия которых записана, по порядку записи.
     pub(super) copied_files: Vec<PathBuf>,
+    /// Аварийные копии не пишутся.
+    pub(super) rescue_fails: bool,
     /// Поиск по проекту просматривает не все файлы.
     pub(super) search_is_incomplete: bool,
     /// Сколько разборов начато от прежнего дерева.
@@ -289,7 +291,10 @@ impl Trash for FakeSystem {
         let entry_dir = self.trash_dir().join(id);
         let failed = |error: io::Error| RestoreError::Failed(error.to_string());
         let original_path =
-            fs::read_to_string(entry_dir.join("откуда")).map_err(|_| RestoreError::Missing)?;
+            fs::read_to_string(entry_dir.join("откуда")).map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => RestoreError::Missing,
+                _ => failed(error),
+            })?;
         fs::rename(entry_dir.join("что"), original_path).map_err(failed)?;
 
         fs::remove_dir_all(entry_dir).map_err(failed)
@@ -355,7 +360,12 @@ impl System for FakeSystem {
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) -> bool {
-        self.state().copied_files.push(text.path().to_owned());
+        let mut state = self.state();
+        state.copied_files.push(text.path().to_owned());
+        if state.rescue_fails {
+            return false;
+        }
+        drop(state);
 
         store::rescue(Some(&self.state_dir), &self.copies, root, text)
     }
@@ -372,7 +382,7 @@ impl System for FakeSystem {
         copies.iter().for_each(|copy| remove_copy(copy));
     }
 
-    fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
+    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String> {
         assert!(!self.state().read_state_panics, "чтение состояния упало");
         store::read_state(Some(&self.state_dir), name)
     }
@@ -380,6 +390,11 @@ impl System for FakeSystem {
     fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
         assert!(!self.state().write_state_panics, "запись состояния упала");
         store::write_state(Some(&self.state_dir), files);
+    }
+
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
+        assert!(!self.state().write_state_panics, "запись состояния упала");
+        store::update_state(Some(&self.state_dir), name, change);
     }
 
     /// Принятые итоги сценариев сняты на русском.
@@ -427,6 +442,7 @@ impl System for FakeSystem {
         &self,
         request: &HighlightRequest,
         installation: u64,
+        is_background: bool,
     ) -> Result<ParseResult, String> {
         static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
         let file_name = request.text.path().file_name().unwrap().to_string_lossy();
@@ -450,7 +466,7 @@ impl System for FakeSystem {
             "наборов грамматик приготовлено {pool_count}: разобравший свой не вернул"
         );
 
-        HIGHLIGHTING.parse(request, 0)
+        HIGHLIGHTING.parse(request, 0, is_background)
     }
 
     fn copy(&self, text: ClipboardText) {
@@ -562,6 +578,9 @@ impl System for FakeSystem {
             DocumentNotice::Close(_) => "close",
         };
         let path = notice.path().to_owned();
+        if !state.servers.contains_key(&server_id) {
+            return;
+        }
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         state.notices.push(format!("{notice_kind} {file_name}"));
         if let DocumentNotice::Change { part, .. } = &notice {
@@ -605,6 +624,10 @@ impl System for FakeSystem {
     ) {
         let visible_bytes = self.visible_bytes(server_id);
         let mut state = self.state();
+        // Остановленному серверу вопрос не дойдёт, и ответа не будет.
+        if !state.servers.contains_key(&server_id) {
+            return;
+        }
         state.hover_requests += usize::from(method == HoverRequest::METHOD);
         state.server_requests.push((method.into(), params.clone()));
         let computed_reply = state
@@ -707,6 +730,9 @@ impl System for FakeSystem {
     }
 
     fn open_url(&self, address: &str) -> Result<(), String> {
+        if !system::is_web_address(address) {
+            return Err(Phrase::LinkRefused(&address).to_string());
+        }
         self.state().opened_urls.push(address.to_owned());
 
         Ok(())
@@ -733,7 +759,7 @@ impl System for FakeSystem {
             }
             .to_string());
         }
-        if fs::read_to_string(path).map_err(|error| error.to_string())? == "битое" {
+        if fs::read(path).map_err(|error| error.to_string())? == "битое".as_bytes() {
             return Err(t(UiText::FfmpegNoFrame).into());
         }
         let frame = Picture {

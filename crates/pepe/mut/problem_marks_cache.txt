@@ -17,8 +17,8 @@
 
 # problem_marks_cache.06 грамматики готовятся заново на каждый разбор
 @ system/real_system.rs
--        GRAMMAR_POOL.parse(request, install_number)
-+        GrammarPool::default().parse(request, install_number)
+-        GRAMMAR_POOL.parse(request, install_number, is_background)
++        GrammarPool::default().parse(request, install_number, is_background)
 
 # problem_marks_cache.07 сдвинутые места не знают своего текста
 @ servers/text_info.rs

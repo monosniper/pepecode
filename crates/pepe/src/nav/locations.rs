@@ -198,7 +198,7 @@ impl Nav {
         // первый.
         let line = text.snapshot.line(request.position.line);
         let text_before: String = line.chars().take(request.position.column).collect();
-        if is_after_new(&text_before) {
+        if request.kind == LocationKind::Definition && is_after_new(&text_before) {
             locations.truncate(1);
         }
         let root = project_root(cx);
@@ -489,6 +489,7 @@ impl Nav {
         else {
             return;
         };
+        let mut is_changed = false;
         let rows = (menu.items.iter_mut())
             .zip(&menu.locations)
             .zip(&menu.snippet_ranges);
@@ -500,8 +501,14 @@ impl Nav {
                 let spans = colors
                     .get(*line)
                     .map_or_else(Vec::new, |line_colors| range.cut(line_colors));
-                code.spans = spans.into();
+                if *code.spans != *spans {
+                    code.spans = spans.into();
+                    is_changed = true;
+                }
             }
+        }
+        if !is_changed {
+            return;
         }
         let items = menu.items.clone();
         cx.send(PopupMsg::ReplaceItems {

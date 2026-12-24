@@ -4,6 +4,7 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use pepe_lib::editor::blink::BLINK_INTERVAL;
+use pepe_ui::text::{UiText, t};
 
 use super::{
     harness::{Harness, in_both_orders, mods},
@@ -13,7 +14,7 @@ use crate::{
     disk::view::PendingWrite,
     exec::{
         ComponentCall, ComponentId, PANIC_WINDOW,
-        input::{Button, CursorIcon, KeyAction, TooltipText},
+        input::{Button, CursorIcon, DOUBLE_CLICK_TIME, KeyAction, TooltipText},
         place_of,
         view::{EDITOR, Point, Project, Tooltip},
     },
@@ -636,19 +637,27 @@ fn name_field_is_pointed_and_closed_by_a_press_past_it() {
         assert_eq!((name_field.caret, name_field.selection), (Some(0), None));
         h.click_times(field_start, Button::Left, 3);
         assert_eq!(h.see::<NameField>(&()).unwrap().selection, Some((0, 5)));
-        h.exec.press(field_start, Button::Left);
-        h.exec.move_pointer(Point {
-            x: 700.0,
-            ..field_start
-        });
-        h.exec.release(
+        // Отдельное нажатие в конце имени: выделяет уже протяжка.
+        h.advance_and_wake(DOUBLE_CLICK_TIME);
+        let (past_end, middle) = (
             Point {
-                x: 700.0,
+                x: field.x + field.width - 2.0,
                 ..field_start
             },
-            Button::Left,
+            Point {
+                x: field_start.x + 18.0,
+                ..field_start
+            },
         );
-        assert_eq!(h.see::<NameField>(&()).unwrap().selection, Some((0, 5)));
+        h.exec.press(past_end, Button::Left);
+        assert_eq!(h.see::<NameField>(&()).unwrap().selection, None);
+        h.exec.move_pointer(middle);
+        h.exec.release(middle, Button::Left);
+        let selection = h.see::<NameField>(&()).unwrap().selection;
+        assert!(
+            selection.is_some_and(|(start, end)| 0 < start && start < 5 && end == 5),
+            "{selection:?}"
+        );
         h.click_at(h.row("b.txt"), Button::Left);
         h.settle();
         assert!(h.see::<NameField>(&()).is_none());
@@ -1622,5 +1631,113 @@ fn ctrl_marks_and_a_second_ctrl_takes_the_mark_off() {
         assert_eq!(h.tree(), ["src>", "a.txt", "b.txt*"]);
         assert_eq!(shown_file_name(h), None, "отметка файла не открывает");
         assert!(h.visible(&EDITOR));
+    });
+}
+
+/// Поле имени нового файла в пустой папке внизу длинного дерева видно и после чтения папки, а
+/// ошибка переименования последней строки - сразу под полем.
+#[test]
+fn name_field_and_its_error_at_the_bottom_are_in_sight() {
+    let names: Vec<String> = (10..60).map(|it| format!("f{it}")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|it| (it.as_str(), "")).collect();
+    let is_in_sight = |h: &Harness, bottom: f64| {
+        let tree = place_of(&h.exec, &TREE).unwrap();
+
+        bottom <= tree.y + tree.height + 0.5
+    };
+    in_both_orders(&files, |h| {
+        press_key(h, "Alt+1");
+        press_key(h, "End");
+        press_key(h, "Shift+F6");
+        enter_name(h, "..");
+        assert!(name_error(h).is_some());
+        let field = place_of(&h.exec, &NAME).unwrap();
+        assert!(is_in_sight(h, field.y + field.height + 24.0), "{field:?}");
+    });
+    // Папка стоит в дереве последней, когда она в нём одна.
+    in_both_orders(&[], |h| {
+        let deep = (0..40).fold(h.path(""), |dir, _| dir.join("п"));
+        fs::create_dir_all(&deep).unwrap();
+        h.watched(&["п"]);
+        h.settle();
+        press_key(h, "Alt+1");
+        press_key(h, "Home");
+        while h.see::<FileTree>(&()).unwrap().count < 40 {
+            press_key(h, "Right");
+            press_key(h, "Down");
+        }
+        press_key(h, "Insert");
+        let field = place_of(&h.exec, &NAME).unwrap();
+        assert!(is_in_sight(h, field.y + field.height), "{field:?}");
+    });
+}
+
+/// Имя файла не в UTF-8: Enter без правки оставляет его прежним, знаки-замены в новое имя не
+/// попадают, а целиком набранное имя принимается.
+#[test]
+fn name_not_in_utf8_is_not_spoiled_by_a_rename() {
+    use std::os::unix::ffi::OsStrExt;
+    let old_name = std::ffi::OsStr::from_bytes(b"\xff.txt");
+    in_both_orders(&[], |h| {
+        fs::write(h.path("").join(old_name), "текст").unwrap();
+        h.watched(&["\u{fffd}.txt"]);
+        h.return_to_window();
+        h.settle();
+        let is_there = |h: &Harness| h.path("").join(old_name).exists();
+        press_key(h, "Alt+1");
+        press_key(h, "Home");
+        press_key(h, "Shift+F6");
+        press_key(h, "Enter");
+        assert!(is_there(h) && h.see::<NameField>(&()).is_none());
+        press_key(h, "Shift+F6");
+        h.key("End");
+        enter_name(h, "2");
+        assert_eq!(name_error(h), Some(t(UiText::NameNotUtf8)));
+        assert!(is_there(h));
+        h.key("Ctrl+A");
+        enter_name(h, "новое.txt");
+        assert!(exists(h, "новое.txt") && !is_there(h));
+    });
+}
+
+/// `FileOps` запаниковал, пока отмена идёт на диске: вторая рядом с ней не начинается, а итог первой
+/// попадает в историю.
+#[test]
+fn undo_stays_the_only_one_after_a_panic() {
+    in_both_orders(FILES, |h| {
+        for name in ["a.txt", "b.txt"] {
+            select_row(h, name);
+            h.key("Delete");
+            press_key(h, "Enter");
+        }
+        h.key("Ctrl+Z");
+        h.exec.panic_component(ComponentId::FileOps);
+        h.key("Ctrl+Z");
+        assert_eq!(notice_text(h), Some("прошлая отмена ещё идёт"));
+        h.settle();
+        assert_eq!((exists(h, "a.txt"), exists(h, "b.txt")), (false, true));
+        press_key(h, "Alt+1");
+        press_key(h, "Ctrl+Z");
+        assert!(exists(h, "a.txt"));
+        press_key(h, "Alt+1");
+        press_key(h, "Ctrl+Shift+Z");
+        press_key(h, "Ctrl+Shift+Z");
+        assert_eq!((exists(h, "a.txt"), exists(h, "b.txt")), (false, false));
+    });
+}
+
+/// `Files` запаниковал, пока читал раскрытую папку: она прочитана снова, а не осталась пустой.
+#[test]
+fn folder_read_during_a_panic_is_read_again() {
+    in_both_orders(FILES, |h| {
+        let at = h.row("src");
+        h.click_at(at, Button::Left);
+        h.exec.panic_component(ComponentId::Files);
+        h.settle();
+        assert!(
+            h.tree().iter().any(|row| row.contains("c.txt")),
+            "{:?}",
+            h.tree()
+        );
     });
 }

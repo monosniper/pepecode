@@ -157,6 +157,14 @@ impl Buffer {
         }
     }
 
+    /// Пустой текст файла `path`, который не прочитан: его можно править и записать.
+    pub fn empty(path: &Path) -> Self {
+        Self {
+            supported: true,
+            ..Self::without_text(path)
+        }
+    }
+
     pub fn same_as(&self, snapshot: &Snapshot) -> bool {
         self.encoding == snapshot.encoding && self.text == snapshot.text
     }

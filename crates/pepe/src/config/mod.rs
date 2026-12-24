@@ -13,7 +13,10 @@ use std::{
 use msg::ConfigMsg;
 use pepe_lib::{
     config::settings::{self, Settings, code_size},
-    infra::dirs::{expand_home, shorten_home},
+    infra::{
+        dirs::{expand_home, shorten_home},
+        panics::internal_error,
+    },
     keymap::Bindings,
 };
 use pepe_ui::{
@@ -128,6 +131,10 @@ pub struct Config {
     applied_text: String,
     /// Сколько раз настройки сменились. По нему видно, что чтение после сброса устарело, пока шло.
     apply_count: u64,
+    /// Сколько записей файла ещё идёт и его текст после последней удачной: он применяется, когда
+    /// кончатся все.
+    pending_saves: usize,
+    saved_text: Option<String>,
     tab: Option<SettingsFileTab>,
 }
 
@@ -256,6 +263,8 @@ impl Default for Config {
             home: None,
             applied_text: String::new(),
             apply_count: 0,
+            pending_saves: 0,
+            saved_text: None,
             tab: None,
         }
     }
@@ -322,20 +331,27 @@ impl Config {
         // более ранних.
         let request = DiskRequest::Settings(SettingsWrite { file, values });
         cx.ask::<Disk>(request, STORE, ConfigMsg::Stored);
+        self.pending_saves += 1;
     }
 
-    /// Запись кончилась: применяет новый текст файла и, если файл открыт во вкладке, просит `Disk`
-    /// проверить его. Отказ показывает в строке статуса.
+    /// Запись кончилась. Отказ показывает в строке статуса, а новый текст файла применяет, когда
+    /// кончились все записи: в промежуточном нет значений следующих. Если файл открыт во вкладке,
+    /// просит `Disk` проверить его.
     fn finish_save(&mut self, reply: Reply<DiskReply>, cx: &mut Cx<Self>) {
+        self.pending_saves = self.pending_saves.saturating_sub(1);
         match reply {
-            Reply::Answered(DiskReply::Settings(Ok(text))) => {
-                self.apply(text, cx);
-                if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
-                    cx.send(DiskMsg::Recheck(file));
-                }
-            }
+            Reply::Answered(DiskReply::Settings(Ok(text))) => self.saved_text = Some(text),
             Reply::Answered(DiskReply::Settings(Err(error))) => cx.send(StatusMsg::Fail(error)),
             Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
+        }
+        if self.pending_saves > 0 {
+            return;
+        }
+        if let Some(text) = self.saved_text.take() {
+            self.apply(text, cx);
+            if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
+                cx.send(DiskMsg::Recheck(file));
+            }
         }
     }
 
@@ -408,7 +424,7 @@ impl Config {
         let Some(folder) =
             (self.file.as_deref()).and_then(|file| Some(file.parent()?.join("checks")))
         else {
-            return;
+            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
         let script = folder.join(format!("{name}.sh"));
         let home = self.home.clone().unwrap_or_default();
@@ -463,8 +479,13 @@ impl Config {
         let apply_count = self.apply_count;
         let query = Query::new(WorkQueue::Reads, move |system| {
             match system.read(&file, None) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
-                result => result.ok().map(|(buffer, _)| buffer.snapshot().text()),
+                Ok((buffer, _)) => Ok(buffer.snapshot().text()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+                Err(error) => {
+                    let (path, error) = (&file.display(), &error);
+
+                    Err(Phrase::NotRead { path, error }.to_string())
+                }
             }
         });
         cx.query(query.in_slot(REREAD), move |answer| {
@@ -500,12 +521,17 @@ impl Component for Config {
             ConfigMsg::OpenFile => self.open_file(cx),
             ConfigMsg::OpenCheck(path) => self.open_check(&path, cx),
             ConfigMsg::AddCheck => self.add_check(cx),
-            ConfigMsg::Reread(apply_count, Answer::Fresh(Some(text)))
-                if apply_count == self.apply_count =>
-            {
+            // Настройки с тех пор применили: прочитанное устарело.
+            ConfigMsg::Reread(apply_count, _) if apply_count != self.apply_count => {}
+            ConfigMsg::Reread(_, Answer::Fresh(Ok(text)) | Answer::Cached(Ok(text))) => {
                 self.apply_if_changed(text, cx);
             }
-            ConfigMsg::Reread(..) => {}
+            ConfigMsg::Reread(_, Answer::Fresh(Err(error)) | Answer::Cached(Err(error))) => {
+                cx.send(StatusMsg::Fail(error));
+            }
+            ConfigMsg::Reread(_, Answer::Failed) => {
+                cx.send(StatusMsg::Fail(internal_error().into()));
+            }
             ConfigMsg::LanguageChanged => {
                 let text = std::mem::take(&mut self.applied_text);
                 self.apply(text, cx);

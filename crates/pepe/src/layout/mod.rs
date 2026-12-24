@@ -15,14 +15,15 @@ use pepe_ui::{
     draw::{
         self, DrawList, Item, UiStyle,
         code::FILL_SELECTED,
-        title::{Heading, TitleButton},
+        title::{Heading, TitleBarLayout, TitleButton},
     },
-    picture::Picture,
+    picture::{Picture, shrink},
 };
 use title::TitleBar;
 use view::{
     DEFAULT_PANEL_WIDTH, Favicon, FaviconView, FilesPanelWidth, MIN_PANEL_WIDTH, PANE_CORNERS,
-    RESIZE_BORDER, TOOLTIP, WINDOW_BACKGROUND, WindowLayout, WindowLayoutView,
+    RESIZE_BORDER, TOOLTIP, TitleIcon, TitleIconView, WINDOW_BACKGROUND, WindowLayout,
+    WindowLayoutView, project_name,
 };
 
 use crate::exec::{
@@ -39,6 +40,7 @@ use crate::exec::{
     views_from_state,
 };
 use crate::{
+    config::view::Style,
     files::view::{COLLAPSED_PANEL, PANEL},
     panes::{
         msg::PanesMsg,
@@ -48,8 +50,7 @@ use crate::{
     vcs::view::BranchLabel,
 };
 use geometry::{
-    areas_around_panes, dividers, pages, project_menu_point, project_name, resize_direction_at,
-    title_bar,
+    areas_around_panes, dividers, pages, project_menu_point, resize_direction_at, title_bar,
 };
 
 struct Icon(Arc<Picture>);
@@ -84,10 +85,22 @@ pub struct Layout {
 
 views_from_state! { Layout {
     sizes: Sizes[id: ()] => { FilesPanelWidth(id), WindowLayout(id) }
-    favicon: Icon[id: ()] => { Favicon(id) }
+    favicon: Icon[id: ()] => { Favicon(id), TitleIcon(id) }
     areas: AreaState[id: AreaId] => { Area(AreaKey { component: ComponentId::Layout, area: id }) }
     places: AreaPlace[id: AreaKey] => { Place(PlaceId { area: id, parent: ROOT }) }
 } }
+
+impl ComputeView<TitleIcon> for Icon {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> TitleIconView {
+        views.read::<Style>(&());
+        let size = (TitleBarLayout::ICON * views.style().scale.ui).round() as usize;
+
+        TitleIconView {
+            size,
+            pixels: shrink(&self.0, (size, size)).into(),
+        }
+    }
+}
 
 impl ComputeView<Favicon> for Icon {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> FaviconView {
@@ -305,9 +318,9 @@ impl Component for Layout {
             AreaId::WindowBackground => {
                 let name = project_name(views);
                 if let Some(title) = title_bar(&name, views) {
-                    let icon = self.favicon.get(&());
+                    let icon = views.read::<TitleIcon>(&());
                     let hovered = views.hovered_spot(&WINDOW_BACKGROUND);
-                    title.paint(icon.map(|icon| &*icon.0), hovered, out);
+                    title.paint(icon, hovered, out);
                 }
             }
             AreaId::Tooltip => paint_tooltip(style, views, out),

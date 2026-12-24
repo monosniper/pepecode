@@ -105,9 +105,11 @@ impl ComputeView<Decorations> for ProblemDecorations {
         );
         let last_line = snapshot.line_count().saturating_sub(1);
         let (problems, problem_lines) = problems::marks(&merged_problems, last_line);
+        let error_count = merged_problems.iter().filter(|it| it.is_error).count();
 
         TextDecorations {
             problems,
+            problem_counts: (error_count, merged_problems.len() - error_count),
             problem_lines,
             ..TextDecorations::default()
         }

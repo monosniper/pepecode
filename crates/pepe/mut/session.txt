@@ -8,7 +8,7 @@
 
 # session.23.03 аварийная копия забыта до записи файла
 @ session/storage.rs
--                    self.restored_copies.insert(path.clone(), copy);
+-                    self.restoring_copies.insert(path.clone(), copy);
 +                    self.forget_rescued(vec![copy], cx);
 
 # session.23.04 аварийная копия забыта и при отказе записи
@@ -87,10 +87,9 @@
 
 # session.23.17 кодировка из сеанса не читается
 @ texts/files.rs
-         let (file_path, encoding, template) = (
-             path.clone(),
--            self.encodings.get(&path).copied(),
-+            None,
+         let (file_path, encoding, template) =
+-            (path.clone(), self.encodings.remove(&path), params.template);
++            (path.clone(), None, params.template);
 
 # session.23.18 место закрытого файла не встаёт
 @ texts/files.rs
@@ -295,8 +294,8 @@
 
 # session.24.11 восстановленная копия остаётся рядом с новой
 @ session/storage.rs
--                if system.rescue(&root, &snapshot) {
-+                if system.rescue(&root, &snapshot) && false {
+-                if is_written {
++                if is_written && false {
 
 # session.24.12 восстанавливается старейшая копия
 @ session/storage.rs

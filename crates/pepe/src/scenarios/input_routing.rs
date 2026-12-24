@@ -16,7 +16,10 @@ use crate::{
     },
     highlighting::msg::FileColorsRequest,
     status::msg::StatusMsg,
-    texts::msg::{CommandKind, TextsMsg},
+    texts::{
+        msg::{CommandKind, TextsMsg},
+        view::Viewport,
+    },
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -516,11 +519,12 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
         h.exec.release(thumb_point(105.0), Button::Left);
         h.key("Ctrl+Tab");
         h.settle();
-        let top = h.top("a.txt");
-        assert!(top > 0.0);
+        let top = |h: &Harness| h.see::<Viewport>(&h.path("a.txt")).unwrap().top;
+        let top_before = top(h);
+        assert!(top_before > 0.0, "текст прокручен");
         h.exec.move_pointer(thumb_point(112.0));
         h.exec.press(thumb_point(112.0), Button::Left);
-        assert_eq!(h.top("a.txt"), top);
+        assert_eq!(top(h), top_before);
     });
 }
 

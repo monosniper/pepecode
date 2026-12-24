@@ -287,6 +287,7 @@ impl Component for Files {
         ViewTypeId::Project,
         ViewTypeId::Stack,
         ViewTypeId::PanelList,
+        ViewTypeId::NameField,
     ];
     type Msg = FilesMsg;
     type Event = crate::exec::Never;
@@ -334,6 +335,7 @@ impl Component for Files {
                 self.close_covered_lists(cx);
             }
             ViewId::PanelList(component) => self.panel_list_changed(*component, cx),
+            ViewId::NameField(()) => self.show_name_error(cx),
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
@@ -483,31 +485,30 @@ impl Component for Files {
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        if let Some(at) = self
-            .tree
-            .get(&())
-            .and_then(|it| it.scroll.animation_end(now))
-        {
-            let (redraw, name) = (RedrawNeed::UntilDeadline, SCROLL_DEADLINE);
+        let tree_state = self.tree.get(&());
+        let scroll_end = tree_state.and_then(|it| it.scroll.animation_end(now));
+        let expands_at = (self.pressed_rows.as_ref()).and_then(PressedRows::expands_at);
 
-            return Some(Deadline { at, redraw, name });
-        }
-        let at = self
-            .pressed_rows
-            .as_ref()
-            .and_then(PressedRows::expands_at)?;
-        let (redraw, name) = (RedrawNeed::Nothing, EXPAND_DEADLINE);
-
-        Some(Deadline { at, redraw, name })
+        Deadline::nearest([
+            scroll_end.map(|at| Deadline {
+                at,
+                redraw: RedrawNeed::UntilDeadline,
+                name: SCROLL_DEADLINE,
+            }),
+            expands_at.map(|at| Deadline {
+                at,
+                redraw: RedrawNeed::Nothing,
+                name: EXPAND_DEADLINE,
+            }),
+        ])
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         self.expand_hovered(cx);
     }
 
-    /// Дерево, списки и ждущие раскрытия каталоги остаются. Перетаскивание, чтения и показ пути
-    /// отменяются: каталог, чтение которого прервано, стоит раскрытым и пустым, пока в нём
-    /// что-нибудь не сменится.
+    /// Дерево, списки и ждущие раскрытия каталоги остаются. Перетаскивание и показ пути отменяются.
+    /// Раскрытые каталоги читаются заново: чтение, которое шло, прервано.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Files {
             tree: std::mem::take(&mut self.tree),
@@ -518,5 +519,6 @@ impl Component for Files {
             ..Files::default()
         };
         self.end_drag(cx);
+        self.reread_all(cx);
     }
 }

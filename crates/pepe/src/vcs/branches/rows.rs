@@ -15,10 +15,8 @@ use crate::{
     exec::{
         ViewReader,
         view::{Project, Window},
-        work::Answer,
     },
-    layout::view::WINDOW_BACKGROUND,
-    system::GitOutput,
+    layout::view::{WINDOW_BACKGROUND, project_name},
     vcs::{
         Vcs,
         view::{BranchLabel, BranchLabelView},
@@ -42,7 +40,8 @@ pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
     let window = views.read::<Window>(&())?;
     let (_, background) = views.place(&WINDOW_BACKGROUND)?;
     let top = background.rect.height as usize;
-    let project = views.read::<Project>(&())?.file_name()?.to_string_lossy();
+    views.read::<Project>(&())?;
+    let project = project_name(views);
     let branch = views
         .read::<BranchLabel>(&())
         .map_or("", |it: &BranchLabelView| it.branch.as_str());
@@ -136,12 +135,4 @@ fn groups(locals: &[String], remotes: &[String], typed: &str) -> Vec<(String, Op
     }
 
     rows
-}
-
-/// Вывод git; `None`, если команда не удалась или работа не исполнена.
-pub(super) fn output_or_none(answer: Answer<GitOutput>) -> Option<String> {
-    match answer {
-        Answer::Cached(GitOutput(output)) | Answer::Fresh(GitOutput(output)) => output,
-        Answer::Failed => None,
-    }
 }

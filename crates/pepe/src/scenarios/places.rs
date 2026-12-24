@@ -55,7 +55,7 @@ fn assert_drawn_at_top(h: &Harness) {
     let (rect, text) = first_row(h);
     assert_eq!(
         (rect.y, text),
-        (h.top("a.rs"), (text_top(h) as usize).to_string())
+        (h.area_y("a.rs"), (text_top(h) as usize).to_string())
     );
 }
 
@@ -68,7 +68,7 @@ fn file_shortened_after_the_animation_is_drawn_from_its_top() {
         assert_drawn_at_top(h);
         h.change_on_disk("a.rs", "0\n1\n2\n");
         assert!(text_top(h) < 4.0);
-        assert_eq!(first_row(h).0.y, h.top("a.rs"));
+        assert_eq!(first_row(h).0.y, h.area_y("a.rs"));
     });
 }
 
@@ -85,7 +85,7 @@ fn file_shortened_in_the_middle_of_the_animation_is_never_an_empty_screen() {
             first_row(h);
             h.wait(20);
         }
-        assert_eq!(first_row(h).0.y, h.top("a.rs"));
+        assert_eq!(first_row(h).0.y, h.area_y("a.rs"));
     });
 }
 

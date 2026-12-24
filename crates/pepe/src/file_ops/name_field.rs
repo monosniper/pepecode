@@ -55,7 +55,8 @@ impl NameFieldState {
 
     /// Поле с прежним именем, в котором выделено всё, кроме расширения.
     pub(super) fn rename(number: u64, path: PathBuf, is_dir: bool) -> Self {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let file_name = path.file_name().unwrap_or_default();
+        let name = file_name.to_string_lossy();
         let mut field = Field::new(name.clone());
         field.select(0, stem(&name, is_dir));
 

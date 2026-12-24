@@ -139,8 +139,8 @@
 
 # input.4.26 удержание повторяет любое действие
 @ exec/input/keys.rs
--            press.repeat && no_repeat.contains(&action)
-+            no_repeat.is_empty()
+-            press.repeat && (NO_REPEAT.contains(&action) || is_once(&views, action, step))
++            false
 
 # input.4.27 лишний модификатор действию не мешает
 @ exec/input/keys.rs

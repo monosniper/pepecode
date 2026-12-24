@@ -74,7 +74,7 @@ impl Harness {
     }
 
     pub(super) fn start_updates(&mut self) {
-        self.exec.send(UpdatesMsg::Start { keeps_tabs: true });
+        self.exec.send(UpdatesMsg::Start { is_review: false });
         self.settle();
     }
 
@@ -631,22 +631,25 @@ fn about_section_scrolls_to_the_chosen_row() {
 /// Перезапуск закрывает окно и просит запустить редактор снова; обычное закрытие - нет.
 #[test]
 fn restart_closes_the_window_and_asks_for_a_new_one() {
-    for restarts in [true, false] {
-        local_revisions(1);
-        let mut h = ready_harness(&[("a.txt", "x\n")]);
-        match restarts {
-            true => h.press_card("Перезапустить"),
-            false => h.quit(),
+    for reversed in [false, true] {
+        for restarts in [true, false] {
+            let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+            match restarts {
+                true => h.press_card("Перезапустить"),
+                false => h.quit(),
+            }
+            h.settle();
+            assert!(h.exec.should_close());
+            assert_eq!(h.exec.should_restart(), restarts);
+            h.check();
         }
-        h.settle();
-        assert!(h.exec.should_close());
-        assert_eq!(h.exec.should_restart(), restarts);
     }
 }
 
 /// Окно, где поставлена и ждёт перезапуска новая версия.
-fn ready_harness(files: &[(&str, &str)]) -> Harness {
-    let mut h = Harness::new(files, false);
+fn ready_harness(files: &[(&str, &str)], reversed: bool) -> Harness {
+    local_revisions(1);
+    let mut h = Harness::new(files, reversed);
     h.install_running(&description(NEW, &["Одно"]));
     h.start_updates();
     h.press_update();
@@ -659,30 +662,32 @@ fn ready_harness(files: &[(&str, &str)]) -> Harness {
 /// снова. Ответ "Не сохранять" и запись перезапускают.
 #[test]
 fn cancelled_question_forgets_the_restart() {
-    for (answer, restarts) in [("Esc", false), ("Left", true), ("Enter", true)] {
-        local_revisions(1);
-        let mut h = ready_harness(&[("a.txt", "x\n")]);
-        h.open("a.txt", false);
-        h.key("z");
-        h.press_card("Перезапустить");
-        assert!(h.popup(AreaId::Modal), "вопрос о правках");
-        if answer == "Left" {
-            // "Не сохранять" стоит через кнопку от "Сохранить".
-            h.key("Left");
-            h.key("Left");
-            h.key("Enter");
-        } else {
-            h.key(answer);
-        }
-        h.settle();
-        assert_eq!(h.exec.should_close(), restarts, "{answer}");
-        assert_eq!(h.exec.should_restart(), restarts, "{answer}");
-        if !restarts {
-            h.key("Ctrl+S");
+    for reversed in [false, true] {
+        for (answer, restarts) in [("Esc", false), ("Left", true), ("Enter", true)] {
+            let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+            h.open("a.txt", false);
+            h.key("z");
+            h.press_card("Перезапустить");
+            assert!(h.popup(AreaId::Modal), "вопрос о правках");
+            if answer == "Left" {
+                // "Не сохранять" стоит через кнопку от "Сохранить".
+                h.key("Left");
+                h.key("Left");
+                h.key("Enter");
+            } else {
+                h.key(answer);
+            }
             h.settle();
-            h.quit();
-            h.settle();
-            assert!(h.exec.should_close() && !h.exec.should_restart());
+            assert_eq!(h.exec.should_close(), restarts, "{answer}");
+            assert_eq!(h.exec.should_restart(), restarts, "{answer}");
+            if !restarts {
+                h.key("Ctrl+S");
+                h.settle();
+                h.quit();
+                h.settle();
+                assert!(h.exec.should_close() && !h.exec.should_restart());
+            }
+            h.check();
         }
     }
 }
@@ -690,19 +695,21 @@ fn cancelled_question_forgets_the_restart() {
 /// Перезапуск во время записи ждёт её конца; действие пользователя его отменяет.
 #[test]
 fn restart_waits_for_the_write() {
-    for is_interrupted in [false, true] {
-        local_revisions(1);
-        let mut h = ready_harness(&[("a.txt", "x\n")]);
-        h.open("a.txt", false);
-        h.key("z");
-        h.key("Ctrl+S");
-        h.click_label(&UPDATE_CARD, "Перезапустить");
-        assert!(!h.exec.should_close());
-        if is_interrupted {
-            h.key("Down");
+    for reversed in [false, true] {
+        for is_interrupted in [false, true] {
+            let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+            h.open("a.txt", false);
+            h.key("z");
+            h.key("Ctrl+S");
+            h.click_label(&UPDATE_CARD, "Перезапустить");
+            assert!(!h.exec.should_close());
+            if is_interrupted {
+                h.key("Down");
+            }
+            h.settle();
+            assert_eq!(h.exec.should_restart(), !is_interrupted);
+            h.check();
         }
-        h.settle();
-        assert_eq!(h.exec.should_restart(), !is_interrupted);
     }
 }
 
@@ -744,13 +751,16 @@ fn restart_opens_the_same_window() {
 /// После нескольких паник подряд редактор закрывается насовсем.
 #[test]
 fn crashed_editor_is_not_restarted() {
-    let mut h = ready_harness(&[]);
-    h.click_label(&UPDATE_CARD, "Перезапустить");
-    for _ in 0..3 {
-        h.exec.handle_internal_panic();
+    for reversed in [false, true] {
+        let mut h = ready_harness(&[], reversed);
+        h.click_label(&UPDATE_CARD, "Перезапустить");
+        for _ in 0..3 {
+            h.exec.handle_internal_panic();
+        }
+        h.settle();
+        assert!(h.exec.should_close() && !h.exec.should_restart());
+        h.check();
     }
-    h.settle();
-    assert!(h.exec.should_close() && !h.exec.should_restart());
 }
 
 /// Плашка не отнимает клавиш у текста, а меню, окошки и настройки ложатся поверх неё.
@@ -988,7 +998,7 @@ fn about_section_updates_like_the_card() {
 /// Ответ Claude при перезапуске оборвётся: плашка об этом предупреждает.
 #[test]
 fn restart_during_an_answer_of_claude_is_warned_about() {
-    let mut h = ready_harness(&[]);
+    let mut h = ready_harness(&[], false);
     claude_chats::start_chat(&mut h);
     assert_eq!(h.update_status(), ready(NEW, RestartWarning::Chat));
 }
@@ -999,7 +1009,7 @@ fn window_of_a_review_warns_about_its_tabs() {
     let mut h = Harness::new(&[], false);
     h.install_running(&description(NEW, &["Одно"]));
     h.updates(|updates| updates.linked = Version::parse(NEW).ok());
-    h.exec.send(UpdatesMsg::Start { keeps_tabs: false });
+    h.exec.send(UpdatesMsg::Start { is_review: true });
     h.settle();
     assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
 }
@@ -1043,7 +1053,8 @@ fn panicked_work_is_a_refusal() {
         h.install_running(&description(NEW, &["Одно"]));
         h.make_state_panic(true, false);
         h.start_updates();
-        assert_eq!(h.update_status(), UpdateStatusView::NotConfigured);
+        let not_prepared = UpdateStatusView::CheckFailed(internal_error().into());
+        assert_eq!(h.update_status(), not_prepared);
         h.make_state_panic(false, false);
         h.start_updates();
         assert!(h.is_card_open());
@@ -1105,4 +1116,49 @@ pub(super) fn postpone_and_show(h: &mut Harness) {
 pub(super) fn switch_own_checks_twice(h: &mut Harness) {
     h.switch_own_checks(false);
     h.switch_own_checks(true);
+}
+
+/// Программа запущена без проекта, а проект открыт позже: вкладки вернёт его сеанс. Без проекта
+/// возвращать их некому.
+#[test]
+fn warning_about_tabs_follows_the_open_project() {
+    for reversed in [false, true] {
+        let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+        let root = h.path("");
+        h.exec.set_project(PathBuf::new());
+        h.settle();
+        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
+        h.exec.set_project(root);
+        h.settle();
+        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
+        h.check();
+    }
+}
+
+/// За каталогом версий следить не удалось: об этом сказано, а поставленную другим окном версию
+/// находит возврат в окно.
+#[test]
+fn installed_version_is_noticed_on_return_without_a_watch() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(RUNNING, &[]));
+        h.start_updates();
+        let refusal = crate::system::WatchEvent::Refused("предел".into());
+        h.send(UpdatesMsg::VersionsChanged(refusal));
+        assert!(h.notice().is_some_and(|(text, _)| text.contains("предел")));
+        h.updates(|updates| updates.linked = Version::parse(NEW).ok());
+        h.return_to_window();
+        h.settle();
+        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
+    });
+}
+
+/// Страница изменений не записалась: нажатие без ответа не остаётся.
+#[test]
+fn panicked_write_of_the_page_is_told_about() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.exec.send(UpdatesMsg::PageWritten(Answer::Failed));
+        assert_eq!(h.notice().map(|it| it.0), Some(internal_error()));
+    });
 }

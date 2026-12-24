@@ -127,8 +127,7 @@ fn main() -> ExitCode {
         launch.base.clone(),
         launch.label.clone(),
     );
-    // Вкладки помнит сеанс проекта, а у просмотра ветки и у окна без проекта его нет.
-    let keeps_tabs = launch.base.is_none() && !launch.root.as_os_str().is_empty();
+    let is_review = launch.base.is_some();
     let arguments = Box::new(move |exec: &Exec| restart_arguments(&exec.views(), &review));
     let result = system::run(
         launch.root,
@@ -150,7 +149,7 @@ fn main() -> ExitCode {
                 let label = launch.label;
                 exec.send(VcsMsg::ReviewWindow { base, label });
             }
-            exec.send(UpdatesMsg::Start { keeps_tabs });
+            exec.send(UpdatesMsg::Start { is_review });
             if let Some(path) = log_path {
                 exec.send(StatusMsg::Journal(path));
             }

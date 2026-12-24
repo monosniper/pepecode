@@ -28,7 +28,7 @@ use pepe_ui::{
 };
 use serde_json::Value;
 
-use super::harness::{self, Harness, in_both_orders};
+use super::harness::{self, Harness, MAX_WORK_ROUNDS, in_both_orders};
 use crate::{
     exec::{
         input::Button,
@@ -260,10 +260,13 @@ impl System for PanickingSystem {
     fn forget_rescued(&self, _: &[PathBuf]) {
         panic_always()
     }
-    fn read_state(&self, _: &Path) -> Option<Vec<u8>> {
+    fn read_state(&self, _: &Path) -> Result<Option<Vec<u8>>, String> {
         panic_always()
     }
     fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) {
+        panic_always()
+    }
+    fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) {
         panic_always()
     }
     fn is_dir(&self, _: &Path) -> bool {
@@ -275,7 +278,7 @@ impl System for PanickingSystem {
     fn choose_folder(&self) -> Option<PathBuf> {
         panic_always()
     }
-    fn highlight(&self, _: &HighlightRequest, _: u64) -> Result<ParseResult, String> {
+    fn highlight(&self, _: &HighlightRequest, _: u64, _: bool) -> Result<ParseResult, String> {
         panic_always()
     }
     fn copy(&self, _: ClipboardText) {
@@ -475,7 +478,7 @@ fn binary_file_without_its_own_view_tells_its_format_and_size() {
 /// Исполняет работы до конца и возвращает, сколько из них разбирали предпросмотр.
 fn count_preview_works(h: &mut Harness) -> usize {
     let mut count = 0;
-    loop {
+    for _ in 0..MAX_WORK_ROUNDS {
         let works = h.exec.take_works();
         let is_idle = works.is_empty();
         count += works
@@ -488,6 +491,7 @@ fn count_preview_works(h: &mut Harness) -> usize {
             return count;
         }
     }
+    panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
 }
 
 /// Скрытый предпросмотр не разбирает набранное. Когда его показывают снова, он один раз разбирает

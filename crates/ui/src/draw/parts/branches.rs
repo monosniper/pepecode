@@ -179,7 +179,7 @@ impl BranchesLayout {
             ..rect
         };
         let keys = [
-            (KeyAction::ListAccept, t(UiText::SwitchTo)),
+            (KeyAction::ListAccept, view.accept),
             (KeyAction::CommonCancel, t(UiText::Close)),
         ];
         painter.list_foot(footer, &keys, view.counter);
@@ -236,4 +236,6 @@ pub struct BranchesView<'a> {
     pub selected: usize,
     /// Подпись подвала справа: сколько показано.
     pub counter: &'a str,
+    /// Что делает Enter с выбранной веткой.
+    pub accept: &'a str,
 }

@@ -5,6 +5,7 @@ use std::{
     fs::{self, File, TryLockError},
     io,
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -107,10 +108,13 @@ impl Installation {
         result.map(|()| archive)
     }
 
-    /// Создаёт пустой каталог, в который качается версия `version`.
+    /// Создаёт пустой каталог, в который качается версия `version`. У каждой попытки он свой:
+    /// отменённая удаляет за собой, когда новая уже идёт.
     fn new_download_directory(&self, version: &Version) -> Result<PathBuf, UpdateError> {
         self.remove_abandoned();
-        let name = format!(".{version}.{}{UNFINISHED}", std::process::id());
+        static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+        let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".{version}.{attempt}.{}{UNFINISHED}", std::process::id());
         let directory = self.versions.join(name);
         remove_directory(&directory)?;
         fs::create_dir(&directory)?;
@@ -301,4 +305,26 @@ fn unpack(archive: &Path, target: &Path) -> Result<(), UpdateError> {
         .iter()
         .try_for_each(|directory| sync_directory(directory))
         .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::util::TempDir;
+
+    /// Отменённая загрузка убирает за собой, когда новая той же версии уже идёт: у новой свой
+    /// каталог.
+    #[test]
+    fn cancelled_attempt_does_not_touch_the_next_one() {
+        let versions = TempDir::new("update-attempts");
+        let installation = Installation {
+            versions: versions.to_path_buf(),
+            link: versions.join("pepe"),
+        };
+        let version = Version::new(1, 2, 3);
+        let [cancelled, next] =
+            [(), ()].map(|()| installation.new_download_directory(&version).unwrap());
+        fs::remove_dir_all(&cancelled).unwrap();
+        assert!(next.is_dir());
+    }
 }

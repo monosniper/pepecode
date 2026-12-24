@@ -1,6 +1,7 @@
 //! Структура файла: окошко символов файла, откуда берутся символы, переходы.
 
 use lsp_types::request::{DocumentSymbolRequest, Request as _};
+use pepe_core::{Command, TextPosition};
 use pepe_ui::{
     draw::parts::FinderSpot,
     keys::KeyAction,
@@ -20,7 +21,10 @@ use crate::{
     highlighting::view::ParsedTree,
     popup::view::OpenMenu,
     search::view::{INPUT_LINE, ResultsView, SearchKind},
-    texts::view::Caret,
+    texts::{
+        msg::TextsMsg,
+        view::{Caret, Text},
+    },
 };
 
 /// Объявления видны и без сервера: в `a.rs` их отдаёт сервер, в `b.php` - только дерево разбора.
@@ -343,5 +347,57 @@ fn project_menu_offers_the_window() {
         h.settle();
         assert!(is_window_open(h));
         assert_eq!(h.focus(), INPUT_LINE);
+    });
+}
+
+/// Структура от сервера пришла вместо собранной из дерева, пока пользователь выбирал: выбран тот
+/// же символ, хотя строк стало больше.
+#[test]
+fn chosen_symbol_stays_chosen_when_the_symbols_change() {
+    in_both_orders(FILES, |h| {
+        open_php(h);
+        h.key("Ctrl+Shift+O");
+        h.settle();
+        h.key("Down");
+        h.key("Down");
+        assert_eq!((rows(h).count, rows(h).selected), (3, 2), "two");
+        let path = h.path("b.php");
+        let revision = h.see::<Text>(&path).unwrap().revision();
+        h.exec.send(TextsMsg::Edit {
+            path,
+            revision,
+            command: Command::Append("function last() {}\n".into()),
+            reveal: false,
+        });
+        let path = h.path("b.php");
+        let revision = h.see::<Text>(&path).unwrap().revision();
+        let start = TextPosition { line: 1, column: 0 };
+        h.exec.send(TextsMsg::Edit {
+            path,
+            revision,
+            command: Command::Replace(vec![(start, start, "function first() {}\n".into())]),
+            reveal: false,
+        });
+        h.settle();
+        assert_eq!((rows(h).count, rows(h).selected), (5, 3), "two");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(caret(h, "b.php"), (6, 13));
+    });
+}
+
+/// Текст правлен, а структура ещё прежняя: выбран символ, в котором курсор стоит сейчас.
+#[test]
+fn symbol_under_the_caret_is_found_in_a_stale_outline() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("a.rs", false);
+        h.settle();
+        h.click(&h.text_area("a.rs"), 0, 0);
+        (0..3).for_each(|_| h.key("Enter"));
+        // Строка `go();` метода `run`, а в прежней структуре на её месте `stop`.
+        h.click(&h.text_area("a.rs"), 6, 8);
+        h.key("Ctrl+Shift+O");
+        assert_eq!((rows(h).count, rows(h).selected), (5, 2), "run");
     });
 }

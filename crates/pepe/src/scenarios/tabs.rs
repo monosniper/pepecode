@@ -837,11 +837,14 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
         for name in &names {
             h.open(name, false);
         }
+        let bar_height = |h: &Harness| h.see::<PaneRects>(&()).unwrap().panes[0].1.tabs.height;
+        let old_height = bar_height(h);
         let mut fonts = FontDatabase::new();
         for path in pepe_replay::FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
         h.exec.system_fonts(&fonts);
+        assert_ne!(bar_height(h), old_height, "вкладки разложены заново");
         let views = h.exec.views();
         let pane = h.see::<PaneRects>(&()).unwrap().panes[0].1;
         let tab_width_of = |name: &String| {
@@ -890,6 +893,11 @@ fn dragged_tab_outlives_another_closed() {
         });
         h.settle();
         assert!(h.visible(&DRAG_PREVIEW), "несомая - в руке");
+        assert_eq!(h.tabs(), "!a.txt *b.txt|");
+        h.exec.release(first_tab, Button::Left);
+        h.wait(1000);
+        assert!(!h.visible(&DRAG_PREVIEW), "вкладку отпустили");
+        assert_eq!(h.tabs(), "!*b.txt a.txt|");
     });
 }
 

@@ -41,11 +41,19 @@ impl TreeState {
         }
     }
 
-    pub(super) fn rows(&self, page: f64) -> Rows<'static> {
+    /// Всё, что показано в дереве: строки файлов, поле имени и его ошибка.
+    pub(super) fn rows(&self, page: f64, name_field: Option<&NameFieldView>) -> Rows<'static> {
+        let name_edit = tree_edit(&self.tree, name_field);
+
         Rows::PartialLast {
-            count: self.tree.nodes().len(),
+            count: tree_rows(self.tree.nodes().len(), name_edit),
             page,
         }
+    }
+
+    /// Только строки файлов: по ним ходит выбор.
+    pub(super) fn node_rows(&self, page: f64) -> Rows<'static> {
+        self.rows(page, None)
     }
 
     pub(super) fn selected_node(&self) -> Option<&pepe_core::Node> {

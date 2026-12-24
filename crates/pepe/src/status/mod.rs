@@ -208,6 +208,10 @@ impl Component for Status {
             ViewId::PendingWrite(_) if cx.ids::<PendingWrite>().next().is_none() => {
                 self.writes_finished(cx)
             }
+            // Файл пишется снова: чем кончится эта запись, важнее прежней ошибки.
+            ViewId::PendingWrite(path) if cx.read::<PendingWrite>(path).is_some() => {
+                self.write_failures.retain(|(failed, _)| failed != path);
+            }
             ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
                 let shown_at = current_indicator(&cx.views()).map(|_| cx.now);
                 self.indicator_since =

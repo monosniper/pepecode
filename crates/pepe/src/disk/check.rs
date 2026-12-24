@@ -2,8 +2,8 @@
 
 use super::msg::{DiskEvent, DiskMsg, DiskState};
 use super::{
-    CHECK, ConflictCause, Disk, DiskConflict, FolderWatch, LastWrite, OWN_CHANGE_PERIOD, RELOAD,
-    SavedContent, same_history,
+    CHECK, ConflictCause, Disk, DiskConflict, FolderWatch, LastWrite, OWN_CHANGE_PERIOD,
+    RECENT_WRITE, RELOAD, SavedContent, same_history,
 };
 use crate::{
     exec::{
@@ -19,6 +19,7 @@ use crate::{
         view::{Text, TextView},
     },
 };
+use pepe_core::IndentationLayer;
 use pepe_lib::{diag::COPY_PREFIX, files::disk::save::is_temporary, infra::panics::internal_error};
 use pepe_ui::text::Phrase;
 use std::{
@@ -51,8 +52,25 @@ pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent
             state: *state,
             stamp,
         },
-        None => DiskState::ForeignContent { buffer, stamp },
+        None => DiskState::ForeignContent {
+            detected: IndentationLayer::detect(&buffer.snapshot()),
+            buffer,
+            stamp,
+        },
     }
+}
+
+/// Сообщает об изменениях, сделанных снаружи.
+fn emit_changed(foreign: &[&FileChange], cx: &mut Cx<Disk>) {
+    if foreign.is_empty() {
+        return;
+    }
+    let existence_changed = foreign.iter().filter(|it| it.existence_changed);
+    cx.emit(DiskEvent::Changed {
+        paths: foreign.iter().map(|it| it.path.clone()).collect(),
+        moved: existence_changed.map(|it| it.path.clone()).collect(),
+        all: false,
+    });
 }
 
 impl Disk {
@@ -101,7 +119,8 @@ impl Disk {
     }
 
     /// Слежка сообщила об изменениях: событие получают только те, что сделаны не нами, а сверяются
-    /// все открытые файлы из списка.
+    /// все открытые файлы из списка. Чьё изменение у файла, который редактор только что писал,
+    /// говорит отметка файла.
     pub(super) fn handle_changes(&mut self, mut changes: Vec<FileChange>, cx: &mut Cx<Self>) {
         let is_transient = |name: &std::ffi::OsStr| {
             is_temporary(name) || name.as_encoded_bytes().starts_with(COPY_PREFIX.as_bytes())
@@ -112,17 +131,38 @@ impl Disk {
         self.last_writes
             .retain(|_, last_write| is_recent(last_write) || last_write.content.is_some());
         let is_foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(is_recent);
-        let foreign: Vec<&FileChange> = changes.iter().filter(is_foreign).collect();
-        if !foreign.is_empty() {
-            let existence_changed = foreign.iter().filter(|it| it.existence_changed);
-            cx.emit(DiskEvent::Changed {
-                paths: foreign.iter().map(|it| it.path.clone()).collect(),
-                moved: existence_changed.map(|it| it.path.clone()).collect(),
-                all: false,
+        let (foreign, recent): (Vec<&FileChange>, Vec<_>) = changes.iter().partition(is_foreign);
+        emit_changed(&foreign, cx);
+        for change in recent {
+            let change = change.clone();
+            let slot = RequestSlot::for_file(RECENT_WRITE, &change.path);
+            let query = Query::new(WorkQueue::Reads, move |system| {
+                let stamp = system.stamp(&change.path);
+
+                stamp.ok().map(|stamp| (change, stamp))
             });
+            cx.query(query.in_slot(slot), DiskMsg::RecentWriteChecked);
         }
         for change in &changes {
             self.check(&change.path, cx);
+        }
+    }
+
+    /// Прочитана отметка файла, который редактор недавно писал: если его изменили снаружи, она не
+    /// та, что после записи. О файле, который пишется и сейчас, слежка сообщит ещё раз.
+    pub(super) fn recent_write_checked(
+        &mut self,
+        answer: Answer<Option<(FileChange, Option<FileStamp>)>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Answer::Fresh(Some((change, stamp))) | Answer::Cached(Some((change, stamp)))) = answer
+        else {
+            return;
+        };
+        let last_write = self.last_writes.get(&change.path);
+        let is_foreign = last_write.is_none_or(|last_write| last_write.stamp != stamp);
+        if is_foreign && self.pending_writes.get(&change.path).is_none() {
+            emit_changed(&[&change], cx);
         }
     }
 
@@ -252,18 +292,23 @@ impl Disk {
                 stamp: Some(stamp),
             }),
             // Файл перестал быть текстовым: вкладка остаётся с прежним текстом.
-            DiskState::ForeignContent { buffer, stamp }
+            DiskState::ForeignContent { buffer, stamp, .. }
                 if text.supported && !buffer.is_supported() =>
             {
                 let message = Phrase::NoLongerText(&path.display()).to_string();
                 self.unreadable.insert(path, stamp);
                 cx.send(StatusMsg::Show(message));
             }
-            DiskState::ForeignContent { buffer, stamp } if text.revision() == checked_revision => {
+            DiskState::ForeignContent {
+                buffer,
+                detected,
+                stamp,
+            } if text.revision() == checked_revision => {
                 cx.send(TextsMsg::Reload {
                     path,
                     revision: checked_revision,
                     buffer,
+                    detected,
                     stamp: Some(stamp),
                 });
             }

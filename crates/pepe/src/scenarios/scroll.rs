@@ -23,7 +23,7 @@ fn drawn_top(h: &Harness, name: &str) -> f64 {
     let rows = h.rows(&h.text_area(name));
     let (rect, text) = rows.first().expect("область не нарисована");
 
-    text.parse::<f64>().expect("номер ряда") + (h.top(name) - rect.y) / ROW_HEIGHT
+    text.parse::<f64>().expect("номер ряда") + (h.area_y(name) - rect.y) / ROW_HEIGHT
 }
 
 /// Проверяет, что значения в рядах различаются меньше чем на точку экрана.
@@ -192,7 +192,10 @@ fn typing_stops_the_animation_and_shows_the_caret_at_once() {
         h.wait(16);
         h.key("x");
         let first_row = h.rows(&h.text_area("a.rs"))[0].clone();
-        assert_eq!((first_row.0.y, first_row.1.as_str()), (h.top("a.rs"), "x0"));
+        assert_eq!(
+            (first_row.0.y, first_row.1.as_str()),
+            (h.area_y("a.rs"), "x0")
+        );
         h.wait(1000);
         assert_near(scroll_position(h, "a.rs").0, 0.0);
     });
