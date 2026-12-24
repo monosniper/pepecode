@@ -11,7 +11,10 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::{Vcs, msg::VcsMsg, output::OutputState};
+use super::{
+    Vcs,
+    msg::{OutputState, VcsMsg},
+};
 use crate::{
     config::view::Style,
     exec::{

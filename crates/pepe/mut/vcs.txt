@@ -40,8 +40,10 @@
 
 # vcs.18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs
--            WatchEvent::Paths(_) => self.outdate(&[], true, cx),
-+            WatchEvent::Paths(_) => {}
+             WatchEvent::Paths(_) => {
+-                self.outdate(&[], true, cx);
+                 self.has_git_dir_changed = true;
+             }
              WatchEvent::EventsLost => {
 -                self.outdate(&[], true, cx);
 
@@ -116,7 +118,7 @@
 -        self.changes.remove(&(), cx);
 
 # vcs.18.22 переход на ветку с правками в открытых текстах
-@ vcs/branches.rs
+@ vcs/remote.rs
 -        if crate::registry::edited(&cx.views()).next().is_some() {
 +        if crate::registry::edited(&cx.views()).next().is_some() && false {
 
@@ -259,3 +261,29 @@
 @ ../../lib/src/vcs/branch_review.rs
 -            &["check-ignore", "-q", "--", &relative],
 +            &["check-ignore", "-q", &relative],
+
+# vcs.21.01 замена на сервере не сверяет, что там лежит
+@ vcs/remote.rs
+-            .map(|(_, hash)| format!("--force-with-lease=refs/heads/{}:{hash}", plan.branch));
++            .map(|_| "--force".to_owned());
+
+# vcs.21.02 защищённую ветку предлагают заменить на сервере
+@ vcs/remote.rs
+-            match is_protected(&plan.branch) {
++            match false {
+
+# vcs.21.03 ветка уходит в ту, за которой следит
+@ vcs/remote.rs
+-    let reference = format!("refs/remotes/origin/{branch}");
++    let reference = format!("{branch}@{{upstream}}");
+
+# vcs.21.04 разошедшаяся ветка сливается без вопроса
+@ vcs/remote.rs
+-            if ahead == 0 && behind > 0 {
+-                let merge = ["merge", "--ff-only", "-q", &pair];
++            if behind > 0 {
++                let merge = ["merge", "--no-edit", "-q", &pair];
+
+# vcs.21.05 сбой компонента обрывает идущую запись
+@ vcs/mod.rs
+-            running_write: std::mem::take(&mut self.running_write),

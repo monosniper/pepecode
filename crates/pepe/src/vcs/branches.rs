@@ -20,10 +20,10 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Vcs,
-    msg::VcsMsg,
+    msg::{GitWrite, VcsMsg, WriteResult},
     output_or_none,
     view::BranchLabel,
-    writes::{GitWrite, Purpose, WriteResult},
+    writes::Purpose,
 };
 use crate::{
     exec::{

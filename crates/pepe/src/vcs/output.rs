@@ -7,15 +7,15 @@ use pepe_ui::{
         DrawList, UiStyle,
         parts::{OutputLayout, OutputSpot, OutputWindow, Painter},
     },
-    text::{UiText, t},
+    text::t,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::Vcs;
+use super::{Vcs, msg::OutputState};
 use crate::{
     config::view::Style,
     exec::{
-        ComponentId, ComputeView, Cx, Msg, TrackingReader, ViewReader,
+        ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction},
         view::{
             Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceView, Point, Rect,
@@ -46,35 +46,6 @@ const ACTIONS: &[KeyAction] = &[
     KeyAction::FocusPrev,
     KeyAction::ListAccept,
 ];
-
-/// Действие окошка: надпись и сообщение, которое оно шлёт.
-#[derive(Debug)]
-pub struct OutputAction {
-    pub label: UiText,
-    pub make_msg: fn() -> Msg,
-}
-
-/// Что показать в окошке вывода.
-#[derive(Debug)]
-pub struct OutputState {
-    pub title: String,
-    pub detail: String,
-    pub lines: Vec<String>,
-    pub note: Option<UiText>,
-    pub actions: Vec<OutputAction>,
-}
-
-impl OutputState {
-    pub fn of_git(title: UiText, log: &str) -> Self {
-        OutputState {
-            title: t(title).into(),
-            detail: String::new(),
-            lines: log.lines().map(str::to_owned).collect(),
-            note: None,
-            actions: Vec::new(),
-        }
-    }
-}
 
 /// Открытое окошко.
 pub(super) struct Output {

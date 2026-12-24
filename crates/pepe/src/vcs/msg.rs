@@ -1,18 +1,22 @@
-use std::path::PathBuf;
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use pepe_lib::vcs::repository::{Commit, LocalBranch, Operation};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
+use pepe_ui::text::{UiText, t};
+
 use crate::{
-    exec::{QuestionId, Reply, Responder, view::OpenCause, work::Answer},
+    exec::{
+        Msg, QuestionId, Reply, Responder,
+        view::{OpenCause, WorkIndicator},
+        work::Answer,
+    },
     popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
-    system::{ClipboardRead, GitOutput, PreparedReview, WatchEvent},
-};
-
-pub use super::{
-    remote::{PushPlan, RemoteQuestion},
-    writes::{GitWrite, WriteResult},
+    system::{ClipboardRead, GitOutput, Observer, PreparedReview, System, UserResult, WatchEvent},
 };
 
 #[derive(Debug)]
@@ -110,5 +114,129 @@ impl LocalBranches {
 
     pub fn current(&self) -> Option<&LocalBranch> {
         (self.locals.iter()).find(|branch| branch.name == self.current_branch)
+    }
+}
+
+/// Чем кончилась запись; `Err` - git не запустился.
+pub type WriteResult = Result<UserResult, String>;
+
+type WriteFn = Box<dyn FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send>;
+
+/// Работа с репозиторием, которая идёт в очереди записи.
+pub struct GitWrite {
+    /// Подпись в строке статуса; `None` - работа короткая, и её не показывают.
+    pub indicator: Option<WorkIndicator>,
+    /// Можно ли остановить её посередине: незаконченная она ничего не портит.
+    pub can_stop: bool,
+    /// Меняет ли она файлы рабочей копии.
+    pub changes_files: bool,
+    run: WriteFn,
+}
+
+impl GitWrite {
+    /// Работа `run`; второй аргумент - корень проекта.
+    pub fn new(
+        run: impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static,
+    ) -> Self {
+        GitWrite {
+            indicator: None,
+            can_stop: false,
+            changes_files: false,
+            run: Box::new(run),
+        }
+    }
+
+    /// Одна команда git.
+    pub fn command<const N: usize>(arguments: [&str; N]) -> Self {
+        let arguments = arguments.map(str::to_owned);
+
+        Self::new(move |system, root, observer| {
+            system.git_for_user(root, &arguments.each_ref().map(|it| &**it), None, observer)
+        })
+    }
+
+    /// Выполняет работу в проекте `root`.
+    pub(super) fn run(self, system: &dyn System, root: &Path, observer: &Observer) -> WriteResult {
+        (self.run)(system, root, observer)
+    }
+
+    pub fn shown_as(self, indicator: WorkIndicator) -> Self {
+        GitWrite {
+            indicator: Some(indicator),
+            ..self
+        }
+    }
+
+    pub fn stoppable(self) -> Self {
+        GitWrite {
+            can_stop: true,
+            ..self
+        }
+    }
+
+    pub fn changing_files(self) -> Self {
+        GitWrite {
+            changes_files: true,
+            ..self
+        }
+    }
+}
+
+impl fmt::Debug for GitWrite {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "GitWrite({:?})", self.indicator)
+    }
+}
+
+/// Что уйдёт на сервер.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PushPlan {
+    pub branch: String,
+    /// Пара ветки на сервере: её имя вместе с `origin/` и хеш; `None` - на сервере ветки нет.
+    pub pair: Option<(String, String)>,
+    /// Последние неотправленные коммиты, новые сверху.
+    pub commits: Vec<Commit>,
+    pub ahead: usize,
+    /// Сколько коммитов сервера ещё не забрано.
+    pub behind: usize,
+}
+
+/// О чём спрашивает окошко.
+#[derive(Clone, Debug)]
+pub enum RemoteQuestion {
+    Push(PushPlan),
+    /// Ветка разошлась с сервером: слить ли.
+    Merge,
+    Abort,
+    /// Коммиты сервера только показаны.
+    ServerCommits,
+}
+
+/// Действие окошка: надпись и сообщение, которое оно шлёт.
+#[derive(Debug)]
+pub struct OutputAction {
+    pub label: UiText,
+    pub make_msg: fn() -> Msg,
+}
+
+/// Что показать в окошке вывода.
+#[derive(Debug)]
+pub struct OutputState {
+    pub title: String,
+    pub detail: String,
+    pub lines: Vec<String>,
+    pub note: Option<UiText>,
+    pub actions: Vec<OutputAction>,
+}
+
+impl OutputState {
+    pub fn of_git(title: UiText, log: &str) -> Self {
+        OutputState {
+            title: t(title).into(),
+            detail: String::new(),
+            lines: log.lines().map(str::to_owned).collect(),
+            note: None,
+            actions: Vec::new(),
+        }
     }
 }

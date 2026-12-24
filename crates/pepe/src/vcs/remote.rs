@@ -18,9 +18,9 @@ use pepe_ui::{
 
 use super::{
     Vcs,
-    msg::VcsMsg,
+    msg::{GitWrite, PushPlan, RemoteQuestion, VcsMsg, WriteResult},
     toasts::{ToastAction, ToastNote, ToastState, ToastTitle, ToastTopic},
-    writes::{GitWrite, Purpose, WriteResult},
+    writes::Purpose,
 };
 use crate::{
     exec::{
@@ -45,30 +45,6 @@ const DIALOG: RequestSlot = RequestSlot::new("remote-dialog");
 
 /// Сколько коммитов перечисляет окошко; об остальных говорит последняя строка.
 const MAX_SHOWN_COMMITS: usize = 100;
-
-/// Что уйдёт на сервер.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PushPlan {
-    pub branch: String,
-    /// Пара ветки на сервере: её имя вместе с `origin/` и хеш; `None` - на сервере ветки нет.
-    pub pair: Option<(String, String)>,
-    /// Последние неотправленные коммиты, новые сверху.
-    pub commits: Vec<Commit>,
-    pub ahead: usize,
-    /// Сколько коммитов сервера ещё не забрано.
-    pub behind: usize,
-}
-
-/// О чём спрашивает окошко.
-#[derive(Clone, Debug)]
-pub enum RemoteQuestion {
-    Push(PushPlan),
-    /// Ветка разошлась с сервером: слить ли.
-    Merge,
-    Abort,
-    /// Коммиты сервера только показаны.
-    ServerCommits,
-}
 
 /// Варианты окошка отправки и слияния.
 const CANCEL: usize = 0;

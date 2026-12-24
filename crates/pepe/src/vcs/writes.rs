@@ -1,89 +1,20 @@
 //! Очередь команд git, которые меняют репозиторий. Идёт одна команда, остальные ждут; ход идущей
 //! виден в строке статуса, и нажатие на него её останавливает.
 
-use std::{
-    collections::VecDeque,
-    fmt,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
 
-use super::{Vcs, msg::VcsMsg, remote::PushPlan};
+use super::{
+    Vcs,
+    msg::{GitWrite, PushPlan, VcsMsg, WriteResult},
+};
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackingReader,
         view::{Activity, ActivityView, WorkIndicator},
         work::{Answer, Query, WorkQueue},
     },
-    system::{Observer, System, UserResult},
+    system::Observer,
 };
-
-/// Чем кончилась запись; `Err` - git не запустился.
-pub type WriteResult = Result<UserResult, String>;
-
-type WriteFn = Box<dyn FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send>;
-
-/// Работа с репозиторием, которая идёт в очереди записи.
-pub struct GitWrite {
-    /// Подпись в строке статуса; `None` - работа короткая, и её не показывают.
-    pub indicator: Option<WorkIndicator>,
-    /// Можно ли остановить её посередине: незаконченная она ничего не портит.
-    pub can_stop: bool,
-    /// Меняет ли она файлы рабочей копии.
-    pub changes_files: bool,
-    run: WriteFn,
-}
-
-impl GitWrite {
-    /// Работа `run`; второй аргумент - корень проекта.
-    pub fn new(
-        run: impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static,
-    ) -> Self {
-        GitWrite {
-            indicator: None,
-            can_stop: false,
-            changes_files: false,
-            run: Box::new(run),
-        }
-    }
-
-    /// Одна команда git.
-    pub fn command<const N: usize>(arguments: [&str; N]) -> Self {
-        let arguments = arguments.map(str::to_owned);
-
-        Self::new(move |system, root, observer| {
-            system.git_for_user(root, &arguments.each_ref().map(|it| &**it), None, observer)
-        })
-    }
-
-    pub fn shown_as(self, indicator: WorkIndicator) -> Self {
-        GitWrite {
-            indicator: Some(indicator),
-            ..self
-        }
-    }
-
-    pub fn stoppable(self) -> Self {
-        GitWrite {
-            can_stop: true,
-            ..self
-        }
-    }
-
-    pub fn changing_files(self) -> Self {
-        GitWrite {
-            changes_files: true,
-            ..self
-        }
-    }
-}
-
-impl fmt::Debug for GitWrite {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "GitWrite({:?})", self.indicator)
-    }
-}
 
 /// Зачем нужна запись: кому и что сказать, когда она кончится.
 pub(super) enum Purpose {
@@ -192,7 +123,7 @@ impl Vcs {
                 is_needed: &|| is_needed.strong_count() > 0,
             };
 
-            (write.run)(system, &root, &observer)
+            write.run(system, &root, &observer)
         });
         cx.query_with_progress(
             query.must_finish(),
