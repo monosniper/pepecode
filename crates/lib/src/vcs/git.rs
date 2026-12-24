@@ -275,6 +275,8 @@ pub fn is_branch(name: &str) -> bool {
         && !name.ends_with(['/', '.'])
         && !name.contains("..")
         && !name.contains("//")
+        && !name.contains("@{")
+        && !(name.split('/')).any(|part| part.starts_with('.') || part.ends_with(".lock"))
         && !name.contains(is_banned)
 }
 
@@ -815,6 +817,9 @@ mod tests {
             "a//b",
             "a^",
             "a~1",
+            "a/.b",
+            "a.lock/b",
+            "a@{1}",
         ] {
             assert!(!is_branch(name), "{name}");
         }

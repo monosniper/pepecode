@@ -2,7 +2,6 @@
 
 use pepe_ui::{
     draw::parts::Focus,
-    keys::KeyAction,
     text::{UiText, t},
 };
 
@@ -11,7 +10,6 @@ use crate::{
     completion::view::CompletionList,
     exec::{
         ComponentId,
-        input::Action,
         view::{Area, AreaId, AreaKey, FileQuestion, Stack},
     },
     file_ops::view::NameField,
@@ -94,11 +92,7 @@ impl Harness {
             component: ComponentId::Vcs,
             area: AreaId::InputLine,
         };
-        let cause = self.see::<Area>(&popup_area)?.cause.as_ref()?;
-        let label = match cause.action {
-            Action::Key(KeyAction::GitBranches) => UiText::AskBranch,
-            _ => UiText::AskCheckout,
-        };
+        self.see::<Area>(&popup_area)?;
         // Поле ввода - первая надпись окошка; пустое показывает подсказку вместо текста.
         let typed = self
             .rows(&popup_area)
@@ -106,12 +100,12 @@ impl Harness {
             .next()
             .map(|(_, text)| text);
         let typed = typed
-            .filter(|it| it != t(UiText::Branch))
+            .filter(|it| it != t(UiText::BranchOrAction))
             .unwrap_or_default();
 
         Some(format!(
             "{} {typed:?} [false, false, false] замена в фокусе false",
-            t(label)
+            t(UiText::AskCheckout)
         ))
     }
 

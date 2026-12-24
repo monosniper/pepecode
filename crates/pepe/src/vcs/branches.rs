@@ -1,36 +1,33 @@
-//! Окошко под кнопкой ветки. В нём выбирают ветку, чтобы открыть её просмотр в новом окне
-//! (`Branch`) или перейти на неё (`Checkout`); ветки origin читаются с сервера.
+//! Окошко под кнопкой ветки: действия с ветками и сами ветки, локальные и с сервера. Enter
+//! переключает на выбранную, стрелка вправо открывает её меню.
 
 mod rows;
 mod views;
 
-use std::{collections::BTreeSet, time::Instant};
+use std::time::Instant;
 
 use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::branch_review::GIT_NETWORK_TIMEOUT};
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, PixelRect, UiStyle,
-        parts::{BranchLine, BranchesSpot, BranchesView, FindSpot, FinderSpot, Painter},
+        parts::{BranchesSpot, BranchesView, FindSpot, FinderSpot, Painter},
     },
     keys::Mods,
     text::{Phrase, UiText, t},
 };
-use rows::{branches_anchor, rows};
+use rows::{BranchAction, branches_anchor, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Vcs,
-    msg::{GitWrite, VcsMsg, WriteResult},
+    msg::{BranchBase, ListedBranch, VcsMsg},
     output_or_none,
     view::BranchLabel,
-    writes::Purpose,
 };
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
-        input::{
-            Action, Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture,
-        },
+        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, OpenCause,
             Place, PlaceView, Point, Project, Rect, Window, WorkIndicator,
@@ -39,7 +36,7 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     status::msg::StatusMsg,
-    system::{ClipboardRead, GitOutput, Review, ReviewTarget, UserResult},
+    system::{ClipboardRead, GitOutput, Review, ReviewTarget},
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -61,103 +58,98 @@ const LAUNCH: RequestSlot = RequestSlot::new("launch");
 const OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::GitBranches,
-    KeyAction::GitCheckout,
     KeyAction::ListUp,
     KeyAction::ListDown,
     KeyAction::ListPageUp,
     KeyAction::ListPageDown,
     KeyAction::ListAccept,
-    KeyAction::ListOpenAside,
-    KeyAction::FindSelectFound,
 ];
 const ACTIONS: &[KeyAction] =
     &concat_actions::<{ OWN_ACTIONS.len() + field::ACTS.len() }>(&[OWN_ACTIONS, field::ACTS]);
 
 /// Строка окошка.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Row {
+enum Row {
+    Action(BranchAction),
+    /// Черта между действиями и ветками.
+    Separator,
     Title(String),
-    /// Ветка: `remote` - её нет локально; `matched_letters` - номера символов имени, совпавших с
-    /// набранным.
-    Branch {
-        name: String,
-        remote: bool,
-        matched_letters: Vec<usize>,
-    },
+    Branch(ListedBranch),
+    /// Сколько веток сервера не показано.
+    More(String),
+}
+
+/// Зачем выбирают ветку.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    Switch,
+    /// Слить её в текущую.
+    Merge,
 }
 
 /// Открытое окошко веток.
 pub(super) struct Branches {
-    /// Переход на ветку, а не просмотр.
-    checkout: bool,
+    purpose: Purpose,
     cause: OpenCause,
     /// Номер окошка: по нему прочитанное из буфера обмена попадает в то окошко, что его просило.
     number: u64,
     field: Field,
     list: List,
     rows: Vec<Row>,
+    /// Сколько веток подходит под набранное и сколько всего.
+    counts: (usize, usize),
 }
 
 impl Vcs {
-    /// Открывает окошко выбора ветки (`checkout` - для перехода) по действию `cause`. Открытое
-    /// окошко того же вида закрывается, другого - заменяется. В окне просмотра его открывают только
-    /// клавишами: кнопка ветки там не нажимается.
-    pub(super) fn toggle_branches(&mut self, cause: OpenCause, checkout: bool, cx: &mut Cx<Self>) {
-        if let Some(popup) = self.branches.get(&())
-            && popup.checkout == checkout
-        {
-            self.branches.remove(&(), cx);
-            return;
-        }
-        if !self.has_project() {
+    /// Открывает окошко по действию `cause`, а открытое закрывает. В окне просмотра его нет: ветку
+    /// там не сменить.
+    pub(super) fn toggle_branches(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
+        if self.branches.remove(&(), cx).is_some() || !self.has_project() {
             return;
         }
         self.opened_count += 1;
         let popup = Branches {
-            checkout,
+            purpose: Purpose::Switch,
             cause,
             number: self.opened_count,
             field: Field::new(""),
             list: List::new(0),
             rows: Vec::new(),
+            counts: (0, 0),
         };
         self.branches.insert((), popup, cx);
         cx.focus(BRANCHES_AREA);
         self.update_rows(false, cx);
         self.read_remote_branches(cx);
-        if checkout {
-            self.ask_local_branches(cx);
-        }
+        self.ask_local_branches(cx);
     }
 
     /// Составляет список окошка заново. `keeps_selection` - набранное не менялось, и выбранной
-    /// остаётся та же ветка.
+    /// остаётся та же строка.
     pub(super) fn update_rows(&mut self, keeps_selection: bool, cx: &mut Cx<Self>) {
         let Some(popup) = self.branches.get(&()) else {
             return;
         };
-        let rows = rows(self, popup.checkout, popup.field.text());
-        let label = |row: &Row| match row {
-            Row::Branch { name, .. } => Some(name.clone()),
-            Row::Title(_) => None,
+        let (rows, shown, total) = rows(self, popup.purpose, popup.field.text());
+        let is_same = |row: &Row, other: &Row| match (row, other) {
+            (Row::Branch(branch), Row::Branch(other)) => branch.name == other.name,
+            _ => row == other,
         };
-        let selected_name = (popup.rows.get(popup.list.selected())).and_then(label);
-        let kept_name = selected_name.filter(|_| keeps_selection);
-        let kept_row = (kept_name.as_ref()).and_then(|selected_name| {
-            rows.iter()
-                .position(|row| label(row).as_ref() == Some(selected_name))
-        });
-        let first_branch = rows
-            .iter()
-            .position(|row| matches!(row, Row::Branch { .. }));
-        let selected = kept_row.or(first_branch).unwrap_or(0);
-        if let Some(popup) = self.branches.get_mut(&(), cx) {
-            popup.rows = rows;
-            match kept_name.is_some() {
-                // Список с сервера пришёл позже: прокрутка остаётся на месте.
-                true => popup.list.select_without_scroll(selected),
-                false => popup.list = List::new(selected),
-            }
+        let old_row = (popup.rows.get(popup.list.selected())).filter(|_| keeps_selection);
+        let kept_row = old_row.and_then(|old| rows.iter().position(|row| is_same(row, old)));
+        // Сначала выбрана ветка, на которую можно перейти, а без веток - действие.
+        let other_branch = |row: &Row| matches!(row, Row::Branch(branch) if !branch.is_current);
+        let first_choice = (rows.iter().position(other_branch))
+            .or_else(|| rows.iter().position(|row| matches!(row, Row::Branch(_))));
+        let selected = kept_row.or(first_choice).unwrap_or(0);
+        let Some(popup) = self.branches.get_mut(&(), cx) else {
+            return;
+        };
+        (popup.rows, popup.counts) = (rows, (shown, total));
+        match kept_row.is_some() {
+            // Список с сервера пришёл позже: прокрутка остаётся на месте.
+            true => popup.list.select_without_scroll(selected),
+            false => popup.list = List::new(selected),
         }
     }
 
@@ -227,54 +219,58 @@ impl Vcs {
         self.update_rows(true, cx);
     }
 
-    /// Сколько в окошке строк и сколько видно сразу.
-    fn list_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
-        let count = self.branches.get(&()).map_or(0, |popup| popup.rows.len());
+    /// Меняет список, зная высоту его места.
+    fn edit_branch_list(&mut self, cx: &mut Cx<Self>, edit: impl FnOnce(&mut List, Rows, Instant)) {
         let views = cx.views();
-        let visible_rows =
-            branches_anchor(&views)
-                .zip(self.branches.get(&()))
-                .map_or(1, |(anchor, popup)| {
-                    with_measuring_pen(cx.style(), cx.fonts(), |painter| {
-                        popup.layout(painter, anchor).rows()
-                    })
-                });
-
-        Rows::Even {
-            count,
-            page: visible_rows,
+        let (style, now) = (cx.style(), cx.now);
+        let Some((anchor, popup)) = branches_anchor(&views).zip(self.branches.get(&())) else {
+            return;
+        };
+        let height = with_measuring_pen(style, cx.fonts(), |painter| {
+            popup.layout(painter, anchor).list_height
+        });
+        let edges = popup.edges(style);
+        let (view, bottom) = (height as f64, edges.last().map_or(0.0, |edges| edges.1));
+        let row_height = edges.last().map_or(1.0, |(top, bottom)| bottom - top);
+        let rows = Rows::Uneven {
+            edges: &edges,
+            page: (view / row_height.max(1.0)).floor().max(1.0) as usize,
+            view,
+            max_top: (bottom - view).max(0.0),
+        };
+        if let Some(popup) = self.branches.get_mut(&(), cx) {
+            edit(&mut popup.list, rows, now);
         }
     }
 
-    /// Исполняет действие, вызванное из места `spot`.
-    fn branch_action(&mut self, action: KeyAction, spot: HitSpot, cx: &mut Cx<Self>) {
+    fn branch_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let Some(popup) = self.branches.get(&()) else {
             return;
         };
-        let (rows, now, number) = (self.list_rows(cx), cx.now, popup.number);
+        let number = popup.number;
         match action {
-            KeyAction::CommonCancel => _ = self.branches.remove(&(), cx),
-            // Окошко другого вида считается открытым этим действием, а не прежним.
-            KeyAction::GitBranches | KeyAction::GitCheckout => {
-                let cause = OpenCause {
-                    action: Action::Key(action),
-                    spot,
-                };
-                self.toggle_branches(cause, action == KeyAction::GitCheckout, cx);
+            // Выбор ветки для слияния отменяется первым.
+            KeyAction::CommonCancel if popup.purpose == Purpose::Merge => {
+                self.set_purpose(Purpose::Switch, cx);
             }
-            KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound => {
-                self.submit(cx)
+            KeyAction::CommonCancel | KeyAction::GitBranches => {
+                _ = self.branches.remove(&(), cx);
             }
+            KeyAction::ListAccept => self.submit(cx),
+            KeyAction::CaretRight if self.can_open_menu() => self.open_branch_menu(cx),
             _ => {
-                if let Some(row) = popup
-                    .list
-                    .step(action, rows, false, |row| popup.is_title(row))
-                {
-                    if let Some(popup) = self.branches.get_mut(&(), cx)
-                        && row != popup.list.selected()
-                    {
-                        popup.list.select(row, rows, now);
+                let is_choice: Vec<bool> = (0..popup.rows.len())
+                    .map(|row| popup.is_choice(row))
+                    .collect();
+                let mut is_taken = false;
+                self.edit_branch_list(cx, |list, rows, now| {
+                    let row = list.step(action, rows, false, |row| !is_choice[row]);
+                    is_taken = row.is_some();
+                    if let Some(row) = row.filter(|row| *row != list.selected()) {
+                        list.select(row, rows, now);
                     }
+                });
+                if is_taken {
                     return;
                 }
                 self.edit_field(cx, |field, cx| {
@@ -288,6 +284,24 @@ impl Vcs {
         }
     }
 
+    /// Стрелка вправо открывает меню, когда курсору в поле идти дальше некуда.
+    fn can_open_menu(&self) -> bool {
+        self.branches.get(&()).is_some_and(|popup| {
+            let input = popup.field.input();
+            let is_at_end = input.caret == Some(input.text.chars().count());
+
+            is_at_end && input.selection.is_none() && popup.selected_branch().is_some()
+        })
+    }
+
+    fn set_purpose(&mut self, purpose: Purpose, cx: &mut Cx<Self>) {
+        if let Some(popup) = self.branches.get_mut(&(), cx) {
+            popup.purpose = purpose;
+            popup.field = Field::new("");
+        }
+        self.update_rows(false, cx);
+    }
+
     /// Правит поле; если набранное изменилось, список составляется заново.
     fn edit_field(
         &mut self,
@@ -299,11 +313,7 @@ impl Vcs {
         };
         let old_text = popup.field.text().to_owned();
         edit(&mut popup.field, cx);
-        if self
-            .branches
-            .get(&())
-            .is_some_and(|popup| popup.field.text() != old_text)
-        {
+        if (self.branches.get(&())).is_some_and(|popup| popup.field.text() != old_text) {
             self.update_rows(false, cx);
         }
     }
@@ -317,60 +327,64 @@ impl Vcs {
                     FieldOutcome::Edited
                 });
             }
-            Ok(_) => {}
+            Ok(Some(clip)) => self.form_pasted(number, &clip.text, cx),
+            Ok(None) => {}
             Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 
-    /// Enter закрывает окошко и открывает просмотр выбранной (если её нет - набранной) ветки либо
-    /// переходит на выбранную.
+    /// Enter и щелчок: исполняют выбранную строку.
     fn submit(&mut self, cx: &mut Cx<Self>) {
-        let Some(popup) = self.branches.remove(&(), cx) else {
+        let Some(popup) = self.branches.get(&()) else {
             return;
         };
-        let selected = popup
-            .selected_branch()
-            .map(|(name, remote)| (name.to_owned(), remote));
-        match (popup.checkout, selected) {
-            (true, Some((name, remote))) => self.checkout(name, remote, cx),
-            (true, None) => {}
-            (false, selected) => {
-                let name = selected.map_or_else(|| popup.field.text().to_owned(), |it| it.0);
-                self.start_review(ReviewTarget::Branch(name), cx);
+        let purpose = popup.purpose;
+        match popup.rows.get(popup.list.selected()).cloned() {
+            Some(Row::Action(BranchAction::Merge)) => {
+                cx.send(StatusMsg::Show(t(UiText::MergeChoose).into()));
+                self.set_purpose(Purpose::Merge, cx);
             }
+            Some(Row::Action(action)) => {
+                self.branches.remove(&(), cx);
+                match action {
+                    BranchAction::New => self.open_new_branch(BranchBase::Current, cx),
+                    BranchAction::Fetch => self.fetch(cx),
+                    BranchAction::Update => self.update_branch(cx),
+                    BranchAction::Push => self.plan_push(cx),
+                    BranchAction::Merge => {}
+                }
+            }
+            Some(Row::Branch(branch)) => {
+                self.branches.remove(&(), cx);
+                match purpose {
+                    Purpose::Switch => self.request_switch(branch.name, branch.is_remote, cx),
+                    Purpose::Merge => self.merge_branch(&branch, cx),
+                }
+            }
+            Some(Row::Separator | Row::Title(_) | Row::More(_)) | None => {}
         }
     }
 
-    /// Переключает проект на ветку `name`; ветку origin (`remote`) перед этим заводит локально.
-    /// Если в открытых текстах есть правки - отказывает.
-    fn checkout(&mut self, name: String, remote: bool, cx: &mut Cx<Self>) {
-        if !pepe_lib::vcs::git::is_branch(&name) {
-            return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
-        }
-        if !self.is_ready_for_files_change(cx) {
+    /// Открывает меню выбранной ветки справа от окошка.
+    fn open_branch_menu(&mut self, cx: &mut Cx<Self>) {
+        let views = cx.views();
+        let Some((anchor, popup)) = branches_anchor(&views).zip(self.branches.get(&())) else {
             return;
-        }
-        let branch = name.clone();
-        let write = GitWrite::new(move |system, root, _| {
-            system.checkout(root, &branch, remote)?;
+        };
+        let Some(branch) = popup.selected_branch().cloned() else {
+            return;
+        };
+        let row = popup.list.selected();
+        let point = with_measuring_pen(cx.style(), cx.fonts(), |painter| {
+            let layout = popup.layout(painter, anchor);
+            let row_top = popup.edges(painter.style)[row].0 - popup.list.top();
 
-            Ok(UserResult::Done {
-                output: String::new(),
-                log: String::new(),
-            })
+            Point {
+                x: f64::from(layout.rect.right()) + 4.0,
+                y: anchor.top as f64 + layout.window_y(row_top),
+            }
         });
-        let write = write
-            .shown_as(WorkIndicator::SwitchingBranch)
-            .changing_files();
-        self.enqueue(write, Purpose::Switch(name), cx);
-    }
-
-    /// Переход на ветку кончился, успешно или нет: файлы проекта могли смениться вместе с ней.
-    pub(super) fn switched(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
-        match result {
-            Ok(_) => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::NotSwitched(&error).to_string())),
-        }
+        self.ask_branch_menu(branch, point, cx);
     }
 
     /// Готовит отдельный от проекта рабочий каталог с веткой или запросом на слияние; затем
@@ -433,11 +447,17 @@ impl Vcs {
 
     fn branch_press(&mut self, at: Point, (spot, clicks): (HitSpot, usize), cx: &mut Cx<Self>) {
         match spot {
-            HitSpot::Row(row) => {
+            HitSpot::Branches(BranchesSpot::Line(row)) => {
                 if let Some(popup) = self.branches.get_mut(&(), cx) {
                     popup.list.select_without_scroll(row);
                 }
                 self.submit(cx);
+            }
+            HitSpot::Branches(BranchesSpot::Menu(row)) => {
+                if let Some(popup) = self.branches.get_mut(&(), cx) {
+                    popup.list.select_without_scroll(row);
+                }
+                self.open_branch_menu(cx);
             }
             HitSpot::Finder(FinderSpot::Find(FindSpot::Field(_))) => {
                 let is_shift_held = cx
@@ -477,16 +497,13 @@ impl Vcs {
     }
 
     fn branch_wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let (rows, now) = (self.list_rows(cx), cx.now);
         let line = cx.style().scale.size(24.0) as f64;
-        if let Some(popup) = self.branches.get_mut(&(), cx) {
-            popup.list.wheel(wheel, line, rows, now);
-        }
+        self.edit_branch_list(cx, |list, rows, now| list.wheel(wheel, line, rows, now));
     }
 
     pub(super) fn branch_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Action(action, spot) => self.branch_action(action, spot, cx),
+            Input::Action(action, _) => self.branch_action(action, cx),
             Input::Text(text) => self.edit_field(cx, |field, _| field.insert_typed(&text)),
             Input::Close => _ = self.branches.remove(&(), cx),
             Input::Pointer {
@@ -495,6 +512,20 @@ impl Vcs {
                 spot,
                 clicks,
             } => self.branch_press(at, (spot, clicks), cx),
+            Input::Pointer {
+                at,
+                button: Button::Right,
+                spot: HitSpot::Branches(BranchesSpot::Line(row) | BranchesSpot::Menu(row)),
+                ..
+            } => {
+                if let Some(popup) = self.branches.get_mut(&(), cx) {
+                    popup.list.select_without_scroll(row);
+                }
+                let branch = self.branches.get(&()).and_then(Branches::selected_branch);
+                if let Some(branch) = branch.cloned() {
+                    self.ask_branch_menu(branch, at, cx);
+                }
+            }
             Input::Drag {
                 at,
                 spot: HitSpot::Finder(FinderSpot::Find(FindSpot::Field(_))),
@@ -514,16 +545,27 @@ impl Vcs {
         let popup = self.branches.get(&())?;
         let anchor = branches_anchor(views)?;
         let point = (at.x, at.y - anchor.top as f64);
-        let list_state = (popup.list.drawn_top(now), popup.rows.len());
         let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
-            popup
-                .layout(painter, anchor)
-                .under(painter, point, list_state, |row| popup.is_title(row))
+            let layout = popup.layout(painter, anchor);
+            let y = layout
+                .list_y(point.1)
+                .map(|y| y + popup.list.drawn_top(now));
+            let edges = popup.edges(painter.style);
+            let row = y.and_then(|y| {
+                (edges.iter()).position(|(top, bottom)| (*top..*bottom).contains(&y))
+            });
+            let line = row.map(|row| (row, popup.rows[row].view()));
+
+            layout.under(
+                painter,
+                point,
+                line.as_ref().map(|(row, line)| (*row, line)),
+            )
         });
 
         Some(match spot {
-            BranchesSpot::Line(row) => HitInfo {
-                spot: HitSpot::Row(row),
+            BranchesSpot::Line(row) | BranchesSpot::Menu(row) => HitInfo {
+                spot: HitSpot::Branches(spot),
                 cursor_icon: CursorIcon::Pointer,
                 click_group: (1, row),
                 ..HitInfo::default()
@@ -547,41 +589,26 @@ impl Vcs {
         let (Some(popup), Some(anchor)) = (self.branches.get(&()), branches_anchor(views)) else {
             return;
         };
-        let is_current = |name: &str, remote: bool| {
-            popup.checkout && !remote && name == self.local_branches.current_branch
-        };
-        let lines: Vec<BranchLine> = (popup.rows.iter())
-            .map(|row| match row {
-                Row::Title(title) => BranchLine::Group(title),
-                Row::Branch {
-                    name,
-                    remote,
-                    matched_letters,
-                } => BranchLine::Branch(name, is_current(name, *remote), matched_letters),
-            })
-            .collect();
-        // Недавняя ветка стоит и среди всех локальных.
-        let names: BTreeSet<&str> = (popup.rows.iter())
-            .filter_map(|row| match row {
-                Row::Branch { name, .. } => Some(name.as_str()),
-                Row::Title(_) => None,
-            })
-            .collect();
-        let counter = Phrase::Branches(names.len()).to_string();
+        let (shown, total) = popup.counts;
+        let counter = Phrase::ShownBranches { shown, total }.to_string();
+        let is_branch = popup.selected_branch().is_some();
         let view = BranchesView {
-            left: anchor.left,
             input: popup.field.input(),
-            lines: &lines,
-            top: popup.list.drawn_top(now),
             selected: popup.list.selected(),
             counter: &counter,
-            accept: t(match popup.checkout {
-                true => UiText::SwitchTo,
-                false => UiText::ShowReview,
+            accept: t(match (popup.purpose, is_branch) {
+                (Purpose::Merge, _) => UiText::MergeAccept,
+                (Purpose::Switch, true) => UiText::SwitchTo,
+                (Purpose::Switch, false) => UiText::RunAction,
             }),
+            menu: if is_branch {
+                t(UiText::BranchActions)
+            } else {
+                ""
+            },
         };
         let hovered = match views.hovered_spot(&BRANCHES_AREA) {
-            Some(HitSpot::Row(row)) => Some(row),
+            Some(HitSpot::Branches(spot)) => Some(spot),
             _ => None,
         };
         let mut painter = Painter {
@@ -594,7 +621,14 @@ impl Vcs {
             ..anchor.area
         };
         painter.part(popup_area, |painter| {
-            popup.layout(painter, anchor).paint(painter, &view, hovered)
+            let layout = popup.layout(painter, anchor);
+            let top = popup.list.drawn_top(now);
+            let bottom = top + layout.list_height as f64;
+            let lines: Vec<_> = popup.rows.iter().map(Row::view).collect();
+            let visible = (lines.iter().zip(popup.edges(style)).enumerate())
+                .filter(|(_, (_, (row_top, row_bottom)))| *row_bottom > top && *row_top < bottom)
+                .map(|(index, (line, (row_top, _)))| (index, line, (row_top - top).round() as i32));
+            layout.paint(painter, &view, visible, hovered);
         });
     }
 

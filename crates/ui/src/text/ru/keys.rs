@@ -39,7 +39,6 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::PathCopyFromRoot => "Копировать относительный путь",
         KeyAction::PathCopyName => "Копировать имя файла",
         KeyAction::GitBranches => "Ветки",
-        KeyAction::GitCheckout => "Переключить ветку",
         KeyAction::GitReview => "Просмотр ветки",
         KeyAction::GitBlame => "Авторы строк",
         KeyAction::GitPush => "Отправить ветку",

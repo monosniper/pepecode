@@ -1,5 +1,5 @@
-Ctrl+Shift+B | ветки:; дерево: клавиши false, строк 4, выбрана None, отмечено 0; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; дерево: клавиши false, строк 4, выбрана None, отмечено 0; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; дерево: клавиши false, строк 4, выбрана None, отмечено 0; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; дерево: клавиши false, строк 4, выбрана None, отмечено 0; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+F | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | дерево: клавиши false, строк 4, выбрана None, отмечено 0; строка: Найти в проекте "" [false, false, false] замена в фокусе false

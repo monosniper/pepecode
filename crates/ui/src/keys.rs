@@ -363,7 +363,6 @@ define_actions!(
     PathCopyFromRoot "path.copy_from_root" General,
     PathCopyName "path.copy_name" General,
     GitBranches "git.branches" Git,
-    GitCheckout "git.checkout" Git,
     GitReview "git.review" Git,
     GitBlame "git.blame" Git,
     GitPush "git.push" Git,

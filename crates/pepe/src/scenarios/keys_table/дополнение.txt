@@ -7,8 +7,8 @@ Ctrl+Alt+Shift+A | меню:
 Super+A | меню:
 Ctrl+B | меню:; работа: Defining
 Ctrl+Alt+B | меню:; работа: Defining
-Ctrl+Shift+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+C | курсоры: 1:11-1:0; меню:
 Alt+C | меню:
 Ctrl+Alt+C | курсоры: 1:11-1:0; меню:

@@ -1,7 +1,7 @@
 A | строка: Найти в проекте "fooa" [false, false, false] замена в фокусе false
 Shift+A | строка: Найти в проекте "fooA" [false, false, false] замена в фокусе false
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Alt+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
 Alt+Shift+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false

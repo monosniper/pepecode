@@ -1,0 +1,435 @@
+//! Сценарии действий с ветками: новая ветка, переключение с правками, переименование, удаление,
+//! слияние, меню ветки и метки на кнопке.
+
+use std::process::Command;
+
+use pepe_ui::{
+    draw::parts::{BranchFormSpot, Tone},
+    text::{Phrase, UiText, t},
+};
+
+use super::{
+    harness::Harness,
+    vcs::{both_repo, git, words},
+};
+use crate::{
+    exec::{
+        ComponentId,
+        input::{Button, HitSpot},
+        view::{AreaId, AreaKey, Point, PointerTarget},
+    },
+    layout::view::WINDOW_BACKGROUND,
+    popup::view::{Dialog, OpenMenu},
+    vcs::view::STATUS_DELAY,
+};
+
+const BRANCHES: AreaKey = AreaKey {
+    component: ComponentId::Vcs,
+    area: AreaId::InputLine,
+};
+const FORM: AreaKey = AreaKey {
+    component: ComponentId::Vcs,
+    area: AreaId::Modal,
+};
+const TOASTS: AreaKey = AreaKey {
+    component: ComponentId::Vcs,
+    area: AreaId::Toasts,
+};
+const MODAL: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
+};
+const MENU: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Menu,
+};
+
+const FILES: &[(&str, &str)] = &[("a.txt", "один\nдва\nтри\n"), ("b.txt", "б\n")];
+
+fn output(h: &Harness, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(h.path(""))
+        .output()
+        .unwrap();
+
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn branch(h: &Harness) -> String {
+    output(h, &["branch", "--show-current"])
+}
+
+fn press(h: &mut Harness, name: &str) {
+    h.key(name);
+    h.settle();
+}
+
+fn refresh(h: &mut Harness) {
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+}
+
+fn click(h: &mut Harness, area: &AreaKey, label: &str) {
+    h.click_label(area, label);
+    h.settle();
+}
+
+/// Набирает в окошке веток `text` и нажимает Enter.
+fn choose(h: &mut Harness, text: &str) {
+    press(h, "Ctrl+Shift+B");
+    h.type_in(text);
+    press(h, "Enter");
+}
+
+/// Открывает меню ветки `name` стрелкой вправо и выбирает в нём `item`.
+fn choose_in_menu(h: &mut Harness, name: &str, item: &str) {
+    press(h, "Ctrl+Shift+B");
+    h.type_in(name);
+    press(h, "Right");
+    click(h, &MENU, item);
+}
+
+fn commit(h: &Harness, name: &str, text: &str, message: &str) {
+    std::fs::write(h.path(name), text).unwrap();
+    git(h, &["commit", "-q", "-am", message]);
+}
+
+#[test]
+fn new_branch_starts_from_the_current_one_and_keeps_the_edits() {
+    both_repo(FILES, |h| {
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, t(UiText::NewBranchItem));
+        let texts = words(h, &FORM);
+        assert!(texts.contains(&"trunk".into()), "{texts:?}");
+        assert!(
+            texts.contains(&Phrase::EditsStay(1).to_string()),
+            "{texts:?}"
+        );
+        press(h, "Enter");
+        assert!(h.visible(&FORM), "без имени ветку не создать");
+        h.type_in("feature/x");
+        press(h, "Enter");
+        assert_eq!(branch(h), "feature/x");
+        assert_eq!(h.on_disk("a.txt"), "правка\n");
+        let done = Phrase::BranchIs(&"feature/x").to_string();
+        assert_eq!(h.notice(), Some((&*done, Tone::Done)));
+        assert!(words(h, &WINDOW_BACKGROUND).contains(&"feature/x".into()));
+    });
+}
+
+#[test]
+fn bad_name_is_told_and_spaces_are_replaced() {
+    both_repo(FILES, |h| {
+        choose(h, t(UiText::NewBranchItem));
+        h.type_in("новая ветка");
+        assert!(words(h, &FORM).join(" ").contains("Пробел"));
+        press(h, "Enter");
+        assert_eq!(branch(h), "trunk");
+        click(h, &FORM, t(UiText::ReplaceSpaces));
+        assert!(words(h, &FORM).contains(&"новая-ветка".into()));
+        press(h, "Ctrl+A");
+        h.type_in("trunk");
+        assert!(words(h, &FORM).join(" ").contains(t(UiText::BranchTaken)));
+        press(h, "Esc");
+        assert!(!h.visible(&FORM));
+        assert_eq!(output(h, &["branch", "--format=%(refname:short)"]), "trunk");
+    });
+}
+
+/// Флажок снят: ветка заведена, а открыта прежняя.
+#[test]
+fn branch_can_be_created_without_switching() {
+    both_repo(FILES, |h| {
+        choose(h, t(UiText::NewBranchItem));
+        h.type_in("later");
+        press(h, "Tab");
+        press(h, "Space");
+        press(h, "Enter");
+        assert_eq!(branch(h), "trunk");
+        assert!(output(h, &["branch"]).contains("later"));
+    });
+}
+
+/// Копия репозитория на "сервере", где основная ветка ушла вперёд.
+fn add_server(h: &Harness) {
+    let server = h.path(".git/server").display().to_string();
+    git(h, &["branch", "main"]);
+    git(h, &["init", "-q", "--bare", "-b", "main", ".git/server"]);
+    git(h, &["remote", "add", "origin", &server]);
+    git(h, &["push", "-q", "origin", "main", "trunk"]);
+    git(h, &["fetch", "-q", "origin"]);
+    git(h, &["checkout", "-q", "main"]);
+    commit(h, "b.txt", "свежее\n", "свежий коммит");
+    git(h, &["push", "-q", "origin", "main"]);
+    git(h, &["checkout", "-q", "trunk"]);
+    git(h, &["branch", "-q", "-D", "main"]);
+    // О новом коммите локально ещё не знают.
+    git(h, &["update-ref", "refs/remotes/origin/main", "trunk"]);
+}
+
+#[test]
+fn new_branch_from_main_takes_it_fresh_from_the_server() {
+    both_repo(FILES, |h| {
+        add_server(h);
+        refresh(h);
+        choose(h, t(UiText::NewBranchItem));
+        click(h, &FORM, "trunk");
+        assert!(h.see::<OpenMenu>(&()).is_some());
+        click(h, &MENU, "origin/main");
+        h.type_in("fresh");
+        press(h, "Enter");
+        assert_eq!(branch(h), "fresh");
+        assert_eq!(h.on_disk("b.txt"), "свежее\n");
+        let upstream = output(h, &["config", "--get", "branch.fresh.merge"]);
+        assert_eq!(upstream, "", "за основной веткой новая не следит");
+    });
+}
+
+#[test]
+fn edits_are_carried_to_another_branch() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
+        assert_eq!(dialog.title, Phrase::SwitchTitle(&"dev").to_string());
+        assert_eq!((&*dialog.name, &*dialog.files[0].name), ("trunk", "a.txt"));
+        press(h, "Esc");
+        assert_eq!(branch(h), "trunk");
+        choose(h, "dev");
+        press(h, "Enter");
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("dev", "правка\n"));
+    });
+}
+
+/// Оставленные на ветке правки возвращаются вместе с ней: и в индекс, и новые файлы.
+#[test]
+fn edits_left_on_a_branch_come_back_with_it() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        git(h, &["add", "a.txt"]);
+        std::fs::write(h.path("b.txt"), "ещё правка\n").unwrap();
+        std::fs::write(h.path("новый.txt"), "н\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        click(h, &MODAL, t(UiText::LeaveOnBranch));
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("dev", FILES[0].1));
+        assert!(!h.path("новый.txt").exists());
+        assert!(output(h, &["stash", "list"]).contains("pepe: trunk"));
+        // Чужая запись stash с похожей подписью не мешает.
+        std::fs::write(h.path("a.txt"), "чужое\n").unwrap();
+        git(h, &["stash", "push", "-q", "-m", "pepe: trunk"]);
+        refresh(h);
+        choose(h, "trunk");
+        assert_eq!(h.on_disk("a.txt"), "правка\n");
+        assert_eq!(h.on_disk("b.txt"), "ещё правка\n");
+        assert_eq!(h.on_disk("новый.txt"), "н\n");
+        let status = output(h, &["status", "--short", "a.txt", "b.txt"]);
+        assert_eq!(status, "M  a.txt\n M b.txt");
+        let done = Phrase::BranchWithEdits(&"trunk").to_string();
+        assert_eq!(h.notice(), Some((&*done, Tone::Done)));
+        assert_eq!(output(h, &["stash", "list"]).lines().count(), 1);
+    });
+}
+
+/// Правки мешают переключению: git отказывает, правки и ветка на месте.
+#[test]
+fn refused_switch_keeps_everything() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "dev"]);
+        commit(h, "a.txt", "на dev\n", "dev");
+        git(h, &["checkout", "-q", "trunk"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        press(h, "Enter");
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("trunk", "правка\n"));
+        let texts = words(h, &TOASTS);
+        assert!(texts.contains(&t(UiText::SwitchFailed).into()), "{texts:?}");
+        // Оставить на ветке можно: правки уходят с дороги и возвращаются.
+        choose(h, "dev");
+        click(h, &MODAL, t(UiText::LeaveOnBranch));
+        assert_eq!(h.on_disk("a.txt"), "на dev\n");
+        assert!(!h.visible(&TOASTS), "прошлый отказ больше не нужен");
+        choose(h, "trunk");
+        assert_eq!(h.on_disk("a.txt"), "правка\n");
+    });
+}
+
+#[test]
+fn branch_is_renamed_from_its_menu() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "old"]);
+        refresh(h);
+        choose_in_menu(h, "old", t(UiText::RenameItem));
+        h.type_in("new");
+        press(h, "Enter");
+        let branches = output(h, &["branch", "--format=%(refname:short)"]);
+        assert_eq!(branches, "new\ntrunk");
+    });
+}
+
+#[test]
+fn unmerged_branch_is_deleted_only_after_consent() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "merged"]);
+        git(h, &["checkout", "-q", "-b", "alone"]);
+        commit(h, "a.txt", "1\n", "один");
+        commit(h, "a.txt", "2\n", "два");
+        let hash = output(h, &["rev-parse", "--short", "HEAD"]);
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        choose_in_menu(h, "merged", t(UiText::Delete));
+        assert_eq!(h.title(), None, "терять нечего: спрашивать не о чем");
+        assert!(!output(h, &["branch"]).contains("merged"));
+        choose_in_menu(h, "alone", t(UiText::Delete));
+        let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
+        let name = &"alone";
+        assert_eq!(dialog.text, Phrase::OnlyHere { name, count: 2 }.to_string());
+        press(h, "Enter");
+        assert!(
+            output(h, &["branch"]).contains("alone"),
+            "сначала выбрана отмена"
+        );
+        choose_in_menu(h, "alone", t(UiText::Delete));
+        click(h, &MODAL, t(UiText::Delete));
+        assert!(!output(h, &["branch"]).contains("alone"));
+        assert!(h.notice().is_some_and(|(text, _)| text.contains(&hash)));
+    });
+}
+
+/// Защищённую ветку не переименовать и не удалить, а открытую - не удалить.
+#[test]
+fn menu_offers_only_what_is_allowed() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "main"]);
+        refresh(h);
+        let items = |h: &mut Harness, name: &str| {
+            press(h, "Ctrl+Shift+B");
+            h.type_in(name);
+            press(h, "Right");
+            let menu = h.see::<OpenMenu>(&()).unwrap();
+            let texts: Vec<String> = menu.texts().iter().map(|it| (*it).to_owned()).collect();
+            press(h, "Esc");
+            press(h, "Esc");
+
+            texts
+        };
+        let main = items(h, "main");
+        assert!(!main.contains(&t(UiText::Delete).into()), "{main:?}");
+        assert!(!main.contains(&t(UiText::RenameItem).into()), "{main:?}");
+        assert!(main.contains(&t(UiText::SwitchItem).into()), "{main:?}");
+        let current = items(h, "trunk");
+        assert!(!current.contains(&t(UiText::Delete).into()), "{current:?}");
+        assert!(
+            current.contains(&t(UiText::RenameItem).into()),
+            "{current:?}"
+        );
+    });
+}
+
+#[test]
+fn branch_is_merged_into_the_current_one() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "dev"]);
+        commit(h, "a.txt", "с dev\n", "dev");
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        // Через действие: сначала выбирают "Слить", потом ветку; текущей в списке нет.
+        choose(h, t(UiText::MergeItem));
+        let texts = words(h, &BRANCHES);
+        assert!(!texts.contains(&"trunk".into()), "{texts:?}");
+        h.type_in("dev");
+        press(h, "Enter");
+        assert_eq!(h.on_disk("a.txt"), "с dev\n");
+        assert_eq!(h.notice(), Some((t(UiText::MergeDone), Tone::Done)));
+    });
+}
+
+#[test]
+fn button_shows_the_distance_and_the_merge() {
+    both_repo(FILES, |h| {
+        add_server(h);
+        git(h, &["branch", "-q", "--set-upstream-to=origin/trunk"]);
+        commit(h, "a.txt", "1\n", "правка");
+        refresh(h);
+        let title = words(h, &WINDOW_BACKGROUND);
+        assert!(title.contains(&"↑1".into()), "{title:?}");
+        git(h, &["checkout", "-q", "-b", "dev", "HEAD~1"]);
+        commit(h, "a.txt", "2\n", "другая");
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        choose_in_menu(h, "dev", &Phrase::MergeInto(&"dev").to_string());
+        let title = words(h, &WINDOW_BACKGROUND);
+        assert!(title.contains(&t(UiText::MergingMark).into()), "{title:?}");
+        assert!(h.visible(&TOASTS), "конфликт назван");
+    });
+}
+
+#[test]
+fn fetch_brings_new_branches_of_the_server() {
+    both_repo(FILES, |h| {
+        add_server(h);
+        refresh(h);
+        choose(h, t(UiText::FetchItem));
+        assert_eq!(h.notice(), Some((t(UiText::Fetched), Tone::Done)));
+        assert_eq!(
+            output(h, &["log", "-1", "--format=%s", "origin/main"]),
+            "свежий коммит"
+        );
+    });
+}
+
+/// Все части окошка новой ветки нажимаются там, где нарисованы.
+#[test]
+fn parts_of_the_form_are_pressed_by_the_pointer() {
+    both_repo(FILES, |h| {
+        choose(h, t(UiText::NewBranchItem));
+        for (label, expected) in [
+            (t(UiText::SwitchToNew), BranchFormSpot::Check),
+            (t(UiText::CreateButton), BranchFormSpot::Accept),
+            ("trunk", BranchFormSpot::Base),
+            (t(UiText::Cancel), BranchFormSpot::Cancel),
+        ] {
+            let at = h.label(&FORM, label);
+            h.exec.move_pointer(at);
+            let target = h.see::<PointerTarget>(&()).unwrap();
+            let spot = target.hovered.as_ref().map(|(_, spot)| spot.clone());
+            assert_eq!(spot, Some(HitSpot::BranchForm(expected)), "{label}");
+        }
+        click(h, &FORM, t(UiText::Cancel));
+        assert!(!h.visible(&FORM));
+    });
+}
+
+/// Стрелка у строки и правая кнопка открывают то же меню, что клавиша.
+#[test]
+fn menu_opens_from_the_row() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        refresh(h);
+        press(h, "Ctrl+Shift+B");
+        let row = h.label(&BRANCHES, "dev");
+        h.click_at(row, Button::Right);
+        h.settle();
+        assert!(h.see::<OpenMenu>(&()).is_some());
+        press(h, "Esc");
+        assert!(h.visible(&BRANCHES), "окошко веток осталось");
+        let place = crate::exec::place_of(&h.exec, &BRANCHES).unwrap();
+        let arrow = Point {
+            x: place.x + place.width - 14.0,
+            y: row.y,
+        };
+        h.click_at(arrow, Button::Left);
+        h.settle();
+        assert!(h.see::<OpenMenu>(&()).is_some());
+    });
+}

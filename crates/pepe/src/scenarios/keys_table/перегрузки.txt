@@ -4,8 +4,8 @@ Shift+A | вкладки: a.php*+; курсоры: 1:5; подсветка:; т�
 Ctrl+Shift+A | курсоры: 3:0-0:0; подсказка:
 Ctrl+B | работа: Defining
 Ctrl+Alt+B | работа: Defining
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+C | курсоры: 1:11-1:0; подсказка:
 Ctrl+Alt+C | курсоры: 1:11-1:0; подсказка:
 Ctrl+Shift+C | курсоры: 1:11-1:0; подсказка:

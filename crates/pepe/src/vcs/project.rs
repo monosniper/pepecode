@@ -15,6 +15,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::title::{HeadingMark, MarkKind},
     git_status::GitStatuses,
     text::{Phrase, UiText, t},
 };
@@ -69,6 +70,24 @@ fn git_dirs(system: &dyn System, root: &Path) -> Vec<PathBuf> {
     exists.then_some(git_dir).into_iter().collect()
 }
 
+/// Основная ветка сервера: `origin/main` или та, на которую он указывает сам.
+fn main_branch(system: &dyn System, root: &Path) -> Option<String> {
+    let head = ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"];
+    if let Ok(name) = system.git(root, &head, LOCAL_TIMEOUT) {
+        return Some(name.trim().to_owned());
+    }
+    let known = [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname:short)",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",
+    ];
+    let name = system.git(root, &known, LOCAL_TIMEOUT).ok()?;
+
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+}
+
 struct GitWatch(PathBuf);
 
 impl SubscriptionSource for GitWatch {
@@ -94,6 +113,7 @@ impl Vcs {
         self.root = root;
         self.git_requirement_asked = false;
         self.branches.remove(&(), cx);
+        self.branch_form.remove(&(), cx);
         self.changes.remove(&(), cx);
         self.remote_branches.clear();
         self.forget_waiting_writes(cx);
@@ -181,6 +201,29 @@ impl Vcs {
         self.publish_heading(cx);
     }
 
+    /// Метки ветки: сколько коммитов не отправлено и не забрано, начато ли слияние.
+    fn marks(&self) -> Vec<HeadingMark> {
+        let (ahead, behind) =
+            (self.local_branches.current()).map_or((0, 0), |branch| (branch.ahead, branch.behind));
+        let counts = [
+            (ahead, '↑', MarkKind::Ahead),
+            (behind, '↓', MarkKind::Behind),
+        ];
+        let counts = counts.into_iter().filter(|(count, ..)| *count > 0);
+        let merging = self.local_branches.operation.map(|_| HeadingMark {
+            text: t(UiText::MergingMark).into(),
+            kind: MarkKind::Merging,
+        });
+
+        counts
+            .map(|(count, arrow, kind)| HeadingMark {
+                text: format!("{arrow}{count}"),
+                kind,
+            })
+            .chain(merging)
+            .collect()
+    }
+
     pub(super) fn publish_heading(&mut self, cx: &mut Cx<Self>) {
         if !self.has_project() {
             self.heading.remove(&(), cx);
@@ -192,10 +235,12 @@ impl Vcs {
             }) => BranchLabelView {
                 branch: label.clone(),
                 review: true,
+                marks: Vec::new(),
             },
             review => BranchLabelView {
                 branch: self.local_branches.current_branch.clone(),
                 review: review.is_some(),
+                marks: self.marks(),
             },
         };
         if self.heading.get(&()) != Some(&heading) {
@@ -228,6 +273,7 @@ impl Vcs {
                 locals: local_branches(&branches.unwrap_or_default()),
                 operation: (git_dirs.first()).and_then(|git_dir| operation(git_dir, exists)),
                 toplevel: toplevel.map_or_else(|_| root.clone(), |it| it.trim_end().into()),
+                main_branch: main_branch(system, &root),
                 git_dirs,
             }
         });

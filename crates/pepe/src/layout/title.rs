@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pepe_ui::draw::{
     DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
     code::{FILL_ACTIVE, FILL_HOVER},
-    title::{Heading, TitleBarLayout, TitleButton},
+    title::{Heading, HeadingMark, MarkKind, TitleBarLayout, TitleButton},
 };
 
 use super::view::TitleIconView;
@@ -146,7 +146,11 @@ impl TitleBar<'_> {
         let icon_top = scale.icon_top(Size::S16, 0, height);
         let icon_left = left + TitleBarLayout::PAD * scale.ui;
         out.icon(Icon::Branch, Size::S16, (icon_left, icon_top), muted);
-        let name_width = right - left - TitleBarLayout::icons_widths(scale.ui)[1] + ROUNDING;
+        let mark_width =
+            |mark: &HeadingMark| self.fonts.width(Face::Caption, &mark.text, scale) + gap;
+        let marks_width: f32 = self.heading.marks.iter().map(mark_width).sum();
+        let icons_width = TitleBarLayout::icons_widths(scale.ui)[1];
+        let name_width = right - left - icons_width - marks_width + ROUNDING;
         let branch = self.heading.branch;
         let name = self.fonts.fit(Face::Body, branch, name_width, scale);
         let name_left = icon_left + scale.icon(Size::S16) + gap;
@@ -155,7 +159,19 @@ impl TitleBar<'_> {
             (name_left, scale.centered(Face::Body, 0, height)),
             muted,
         );
-        let arrow_position = (name_left + name.width() + gap, icon_top);
+        let mut mark_left = name_left + name.width() + gap;
+        for mark in self.heading.marks {
+            let color = match mark.kind {
+                MarkKind::Ahead => style.theme.added,
+                MarkKind::Behind => style.theme.info,
+                MarkKind::Merging => style.theme.conflict,
+            };
+            let text = self.fonts.lay(Face::Caption, &mark.text, scale);
+            let top = scale.centered(Face::Caption, 0, height);
+            out.text(&text, (mark_left, top), color);
+            mark_left += text.width() + gap;
+        }
+        let arrow_position = (mark_left, icon_top);
         out.icon(Icon::ChevronDown, Size::S16, arrow_position, muted);
     }
 

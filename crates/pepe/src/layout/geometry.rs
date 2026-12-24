@@ -56,6 +56,7 @@ pub(super) fn title_bar<'a>(project: &'a str, views: &ViewReader<'a>) -> Option<
         heading: Heading {
             project,
             branch: branch.map_or("", |label| label.branch.as_str()),
+            marks: branch.map_or(&[], |label| &label.marks),
             checkout: branch.is_none_or(|label| !label.review),
         },
         maximized: views.read::<Window>(&())?.maximized,

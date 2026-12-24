@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pepe_lib::vcs::{repository::Operation, status::StatusEntry};
-use pepe_ui::draw::NameColors;
+use pepe_ui::draw::{NameColors, title::HeadingMark};
 
 use crate::{
     config::view::ChangedFoldersSetting,
@@ -29,6 +29,13 @@ pub struct BranchLabelView {
     pub branch: String,
     /// Это окно просмотра: ветку в нём не сменить.
     pub review: bool,
+    /// Метки после имени.
+    pub marks: Vec<HeadingMark>,
+}
+
+/// Метки кнопки ветки.
+pub fn heading_marks(label: Option<&BranchLabelView>) -> Vec<HeadingMark> {
+    label.map_or(Vec::new(), |label| label.marks.clone())
 }
 
 pub struct BranchLabel;

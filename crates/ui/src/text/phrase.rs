@@ -352,7 +352,6 @@ pub enum Phrase<'a> {
     BranchIs(&'a dyn Display),
     Locals(usize),
     BadBranchName(&'a dyn Display),
-    NotSwitched(&'a dyn Display),
     ChatRefusal(&'a dyn Display),
     ChatHook {
         hook: &'a dyn Display,
@@ -421,7 +420,6 @@ pub enum Phrase<'a> {
     PreviewTooBig(usize),
     SplitTo(f32),
     ShownFirst(usize),
-    Branches(usize),
     Clipboard(&'a dyn Display),
     ReadFailed(&'a dyn Display),
     SecondWindowFailed(&'a dyn Display),
@@ -503,6 +501,26 @@ pub enum Phrase<'a> {
     Lasted(f64),
     IndexRefused(&'a dyn Display),
     NotReverted(&'a dyn Display),
+    MergeInto(&'a dyn Display),
+    NewBranchFrom(&'a dyn Display),
+    SwitchTitle(&'a dyn Display),
+    UncommittedFiles(usize),
+    EditsStay(usize),
+    ShownBranches {
+        shown: usize,
+        total: usize,
+    },
+    MoreBranches(usize),
+    BranchWithEdits(&'a dyn Display),
+    BranchDeleted {
+        name: &'a dyn Display,
+        hash: &'a dyn Display,
+    },
+    OnlyHere {
+        name: &'a dyn Display,
+        count: usize,
+    },
+    FetchedAgo(&'a dyn Display),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

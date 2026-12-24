@@ -54,11 +54,15 @@ pub enum VcsMsg {
     GitDirChanged(WatchEvent),
     /// `Requirements` ответил, установлена ли программа git.
     RequirementAnswered(Reply<RequirementAnswer>),
-    /// Открыть окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
-    OpenBranches {
-        origin: OpenCause,
-        checkout: bool,
-    },
+    /// Открыть окошко веток или закрыть открытое.
+    OpenBranches(OpenCause),
+    /// Выбран пункт меню ветки; `None` - меню закрыли.
+    BranchMenuChosen(ListedBranch, Option<BranchMenuItem>),
+    /// Выбрано, от чего отвести новую ветку.
+    BaseChosen(Vec<BranchBase>, Reply<PopupAnswer>),
+    BranchAnswered(BranchQuestion, Reply<PopupAnswer>),
+    /// Пришло, сколько коммитов есть только на этой ветке, и её последний.
+    DeletionChecked(String, Answer<Result<(usize, String), String>>),
     /// Пришли ветки origin, известные локально.
     KnownRemoteBranches(Answer<GitOutput>),
     /// Пришли ветки origin с сервера.
@@ -106,6 +110,8 @@ pub struct LocalBranches {
     pub locals: Vec<LocalBranch>,
     pub operation: Option<Operation>,
     pub toplevel: PathBuf,
+    /// Основная ветка сервера вместе с его именем: `origin/main`.
+    pub main_branch: Option<String>,
     pub git_dirs: Vec<PathBuf>,
 }
 
@@ -241,4 +247,52 @@ impl OutputState {
             actions: Vec::new(),
         }
     }
+}
+
+/// О чём спрашивает окошко про ветку.
+#[derive(Clone, Debug)]
+pub enum BranchQuestion {
+    /// Что делать с правками при переходе; `has_leave` - можно ли оставить их на прежней ветке.
+    Switch {
+        name: String,
+        is_remote: bool,
+        has_leave: bool,
+    },
+    /// Удалить ли ветку, чьих коммитов больше нигде нет.
+    Delete { name: String, hash: String },
+}
+
+/// Ветка в списке окошка.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListedBranch {
+    pub name: String,
+    /// Локально её нет, она только на сервере.
+    pub is_remote: bool,
+    pub is_current: bool,
+    /// Открыта в другой рабочей копии.
+    pub is_in_worktree: bool,
+    pub ahead: usize,
+    pub behind: usize,
+    /// Номера символов имени, совпавших с набранным.
+    pub matched_letters: Vec<usize>,
+}
+
+/// Пункт меню ветки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BranchMenuItem {
+    Switch,
+    NewFrom,
+    Merge,
+    Rename,
+    Delete,
+}
+
+/// От чего отводят новую ветку.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BranchBase {
+    Current,
+    /// Основная ветка сервера с этим именем: перед этим её забирают.
+    Main(String),
+    /// Другая ветка; `true` - она только на сервере.
+    Other(String, bool),
 }

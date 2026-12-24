@@ -3,6 +3,7 @@
 //! владелец области.
 
 pub(crate) mod blame;
+pub(crate) mod branch_form;
 pub(crate) mod branches;
 pub(crate) mod breadcrumbs;
 pub(crate) mod button;
@@ -30,7 +31,10 @@ pub(crate) mod viewer;
 pub(crate) mod welcome;
 
 pub use crate::draw::overlays::anchor_by;
-pub use branches::{BranchLine, BranchesLayout, BranchesSpot, BranchesView};
+pub use branch_form::{BranchForm, BranchFormFocus, BranchFormLayout, BranchFormSpot};
+pub use branches::{
+    BranchLine, BranchRow, BranchesLayout, BranchesSpot, BranchesView, branch_row_edges,
+};
 pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
 pub use changes::{

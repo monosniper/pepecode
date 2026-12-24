@@ -55,7 +55,8 @@ ENGLISH_FIRST_PERSON = re.compile(
 LATIN_NAMES = set("""ABI Claude Code GIF Git GitHub GitLab HEAD HOME JPEG JavaScript Linux MR OLED PDF PNG
 PepeCode RAR SSH SVG SesLoTe TTL TypeScript Wayland Alt Ctrl Delete Enter Esc Super bzip claude curl
 ffmpeg git npm cargo rustup package download component pdf pepe rar sh sha so tar xz zstd use origin
-merge pull request branch width height viewBox auto tab changed project check on off system ru en""".split())
+merge pull request branch width height viewBox auto tab changed project check on off system ru en
+stash pop""".split())
 # Куски литерала, которые не слова: подстановки, экранирование, пути, ключи программ, код.
 CODE_PIECE = re.compile(r'\{[^}]*\}|\\.|\S*\w[._/@$:=-]+[A-Za-z0-9*]\S*|\S*[$#]\S*|\w+::|--?\w+')
 SHELL_COMMAND = re.compile(r'(?:sudo|mkdir|npm install|cargo install|rustup) ')

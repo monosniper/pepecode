@@ -33,6 +33,16 @@ pub(super) enum Purpose {
     Push(PushPlan),
     /// Прерывает начатое слияние.
     Abort,
+    /// Загрузка веток с сервера.
+    Fetch,
+    /// Новая ветка с этим именем.
+    Create(String),
+    /// Новое имя ветки.
+    Rename(String),
+    Delete {
+        name: String,
+        hash: String,
+    },
 }
 
 pub(super) struct QueuedWrite {
@@ -185,6 +195,10 @@ impl Vcs {
             Purpose::MergeServer { then_push } => self.server_merged(then_push, result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
+            Purpose::Fetch => self.fetched(result, cx),
+            Purpose::Create(name) => self.created(&name, result, cx),
+            Purpose::Rename(name) => self.renamed(&name, result, cx),
+            Purpose::Delete { name, hash } => self.deleted(&name, &hash, result, cx),
         }
         self.start_next_write(cx);
     }

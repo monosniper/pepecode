@@ -481,7 +481,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" не годится как имя ветки"),
-        Phrase::NotSwitched(error) => write!(f, "ветка не переключена: {error}"),
         Phrase::ChatRefusal(said) => write!(f, "[отказ] {said}"),
         Phrase::ChatHook { hook, code, said } => write!(f, "[хук {hook}, код {code}] {said}"),
         Phrase::ChatPermission(about) => write!(f, "[нужно разрешение] {about}"),
@@ -577,7 +576,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::SplitTo(width) => write!(f, "· двойной щелчок - {width}"),
         Phrase::ShownFirst(count) => write!(f, "показаны первые {count}"),
-        Phrase::Branches(count) => write!(f, "веток: {count}"),
         Phrase::Clipboard(error) => write!(f, "буфер обмена: {error}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: файл не прочитан, чтение остановилось с ошибкой")
@@ -638,6 +636,45 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::Lasted(value) => write!(f, "{value:.1} с"),
         Phrase::IndexRefused(value) => write!(f, "индекс не изменён: {value}"),
         Phrase::NotReverted(value) => write!(f, "файл не откачен: {value}"),
+        Phrase::MergeInto(value) => write!(f, "Слить {value} в текущую"),
+        Phrase::NewBranchFrom(value) => write!(f, "Новая ветка от {value}…"),
+        Phrase::SwitchTitle(value) => write!(f, "Переключиться на {value}?"),
+        Phrase::UncommittedFiles(value) => write!(
+            f,
+            "{value} {}",
+            plural(
+                value,
+                [
+                    "незакоммиченный файл",
+                    "незакоммиченных файла",
+                    "незакоммиченных файлов"
+                ]
+            )
+        ),
+        Phrase::EditsStay(value) => write!(
+            f,
+            "{value} {} в рабочей копии",
+            plural(
+                value,
+                [
+                    "незакоммиченный файл останется",
+                    "незакоммиченных файла останутся",
+                    "незакоммиченных файлов останутся"
+                ]
+            )
+        ),
+        Phrase::ShownBranches { shown, total } => write!(f, "{shown} из {total}"),
+        Phrase::MoreBranches(value) => write!(f, "ещё {value} - фильтр по имени"),
+        Phrase::BranchWithEdits(value) => write!(f, "ветка: {value}, её правки вернулись"),
+        Phrase::BranchDeleted { name, hash } => {
+            write!(f, "ветка {name} удалена, её последний коммит - {hash}")
+        }
+        Phrase::OnlyHere { name, count } => write!(
+            f,
+            "{count} {} только на ней и пропадут: {name}",
+            plural(count, ["коммит есть", "коммита есть", "коммитов есть"])
+        ),
+        Phrase::FetchedAgo(value) => write!(f, "обновлено {value} назад"),
     }
 }
 

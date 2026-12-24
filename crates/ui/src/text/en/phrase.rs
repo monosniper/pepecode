@@ -481,7 +481,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
-        Phrase::NotSwitched(error) => write!(f, "Branch not switched: {error}"),
         Phrase::ChatRefusal(said) => write!(f, "[denied] {said}"),
         Phrase::ChatHook { hook, code, said } => write!(f, "[hook {hook}, code {code}] {said}"),
         Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
@@ -577,9 +576,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::SplitTo(width) => write!(f, "· double-click for {width}"),
         Phrase::ShownFirst(count) => write!(f, "showing the first {count}"),
-        Phrase::Branches(count) => {
-            write!(f, "{count} {}", plural(count, "branch", "branches"))
-        }
         Phrase::Clipboard(error) => write!(f, "Clipboard: {error}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: can't be read, reading stopped with an error")
@@ -632,6 +628,27 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::Lasted(value) => write!(f, "{value:.1} s"),
         Phrase::IndexRefused(value) => write!(f, "the index was not changed: {value}"),
         Phrase::NotReverted(value) => write!(f, "the file was not reverted: {value}"),
+        Phrase::MergeInto(value) => write!(f, "Merge {value} into Current"),
+        Phrase::NewBranchFrom(value) => write!(f, "New Branch from {value}…"),
+        Phrase::SwitchTitle(value) => write!(f, "Switch to {value}?"),
+        Phrase::UncommittedFiles(value) => write!(f, "{value} uncommitted {}", files_word(value)),
+        Phrase::EditsStay(value) => write!(
+            f,
+            "{value} uncommitted {} will stay in the working copy",
+            files_word(value)
+        ),
+        Phrase::ShownBranches { shown, total } => write!(f, "{shown} of {total}"),
+        Phrase::MoreBranches(value) => write!(f, "{value} more - filter by name"),
+        Phrase::BranchWithEdits(value) => write!(f, "branch: {value}, its edits are back"),
+        Phrase::BranchDeleted { name, hash } => {
+            write!(f, "branch {name} deleted, its last commit is {hash}")
+        }
+        Phrase::OnlyHere { name, count } => write!(
+            f,
+            "{count} {} only on it and will be lost: {name}",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::FetchedAgo(value) => write!(f, "updated {value} ago"),
     }
 }
 

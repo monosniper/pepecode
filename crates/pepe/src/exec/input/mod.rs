@@ -12,8 +12,8 @@ pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{
-    ChangesSpot, FinderSpot, OutputSpot, PreviewSpot, SettingsSpot, ToastSpot, UpdateCardSpot,
-    ViewerSpot,
+    BranchFormSpot, BranchesSpot, ChangesSpot, FinderSpot, OutputSpot, PreviewSpot, SettingsSpot,
+    ToastSpot, UpdateCardSpot, ViewerSpot,
 };
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -112,6 +112,10 @@ pub enum HitSpot {
     UpdateMark,
     /// Уведомление git по его номеру в стопке и место в нём.
     Toast(usize, ToastSpot),
+    /// Строка окошка веток или стрелка в ней.
+    Branches(BranchesSpot),
+    /// Место окошка с именем ветки.
+    BranchForm(BranchFormSpot),
     /// Место вкладки "Изменения".
     Changes(ChangesSpot),
     /// Место окошка с выводом git.

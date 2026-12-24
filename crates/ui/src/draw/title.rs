@@ -39,11 +39,27 @@ pub fn title_height(scale: f32) -> usize {
     crate::draw::geom::scaled(HEIGHT, scale)
 }
 
+/// Метка на кнопке ветки: текст и чем он окрашен.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeadingMark {
+    pub text: String,
+    pub kind: MarkKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    Ahead,
+    Behind,
+    Merging,
+}
+
 /// Что написано на кнопках проекта и ветки. Если имя пустое, кнопки нет.
 #[derive(Clone, Copy)]
 pub struct Heading<'a> {
     pub project: &'a str,
     pub branch: &'a str,
+    /// Метки после имени ветки: сколько не отправлено, сколько не забрано, идёт ли слияние.
+    pub marks: &'a [HeadingMark],
     /// Ветку можно переключить: тогда кнопка ветки нажимается.
     pub checkout: bool,
 }
@@ -106,6 +122,11 @@ impl TitleBarLayout {
             full_width(Face::Strong, heading.project, icons_widths[0]),
             full_width(Face::Body, heading.branch, icons_widths[1]),
         ];
+        let marks = heading.marks.iter().filter(|_| !heading.branch.is_empty());
+        let marks_width: f32 = marks
+            .map(|mark| measure(Face::Caption, &mark.text) + GAP * scale)
+            .sum();
+        let full_widths = [full_widths[0], full_widths[1] + marks_width];
         // Кнопка, в которой не осталось места имени, не показывается.
         let fitted = |index: usize, max_width: f32| match full_widths[index].min(max_width) {
             width if width > icons_widths[index] => width,
@@ -137,6 +158,7 @@ mod tests {
             let heading = Heading {
                 project,
                 branch,
+                marks: &[],
                 checkout: true,
             };
             let measure = &mut |_, text: &str| 10.0 * text.chars().count() as f32;

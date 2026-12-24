@@ -43,6 +43,7 @@ pub(super) enum ToastTopic {
     Push,
     Update,
     Merge,
+    Branch,
 }
 
 /// Заголовок. Хранится не текстом, чтобы сменить язык вместе с интерфейсом.

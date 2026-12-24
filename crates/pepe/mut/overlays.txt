@@ -28,11 +28,6 @@
 -        {
 +        if let Some(area) = (self.focus_target(&area)).filter(|_| !hit.keeps_focus) {
 
-# overlays.09 окошко другого вида веток - с прежним местом открытия
-@ vcs/branches.rs
--                    action: Action::Key(action),
-+                    action: popup.cause.action,
-
 # overlays.10 список файлов заново при любой перемене на диске
 @ search/mod.rs
 -                if !moved.is_empty() {

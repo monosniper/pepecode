@@ -22,16 +22,13 @@ use crate::{
     config::msg::ConfigMsg,
     exec::{
         ComponentId,
-        input::{Action, Button, HitSpot, KeyAction},
-        view::{AreaId, AreaKey, OpenCause},
+        input::Button,
+        view::{AreaId, AreaKey},
     },
     layout::view::WINDOW_BACKGROUND,
     status::view::{STATUS_AREA, StatusInput},
     texts::view::Decorations,
-    vcs::{
-        msg::VcsMsg,
-        view::{ReviewStep, SPINNER_INTERVAL},
-    },
+    vcs::view::{ReviewStep, SPINNER_INTERVAL},
 };
 
 const INPUT_AREA: AreaKey = AreaKey {
@@ -72,13 +69,15 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.type_in("нет-такой");
         h.key("Enter");
         h.work();
-        assert!(!is_popup_open(h), "Enter закрывает окошко");
+        assert!(
+            is_popup_open(h),
+            "выбирать нечего: окошко ждёт другого имени"
+        );
+        h.key("Ctrl+A");
         assert!(
             !git_calls(h).iter().any(|it| it.starts_with("checkout")),
             "ветки нет"
         );
-        h.key("Ctrl+Shift+G");
-        h.work();
         h.type_in("dev");
         h.key("Enter");
         h.work();
@@ -168,31 +167,6 @@ fn the_branch_button_opens_and_closes_the_branches() {
     });
 }
 
-#[test]
-fn a_branch_is_viewed_in_a_new_window() {
-    both_repo(FILES, |h| {
-        h.key("Ctrl+Shift+B");
-        h.work();
-        h.type_in("feature/x");
-        h.key("Enter");
-        h.work();
-        assert!(git_calls(h).contains(&r#"prepare Branch("feature/x")"#.into()));
-        assert_eq!(
-            h.notice().map(|it| it.1),
-            Some(Tone::Error),
-            "просмотра нет"
-        );
-        let dir = PathBuf::from("/просмотр");
-        h.git(|git| git.prepared = Some(Ok(review(&dir, &[]))));
-        h.key("Ctrl+Shift+B");
-        h.type_in("feature/x");
-        h.key("Enter");
-        h.work();
-        let expected_launch = (dir, Some("abc".into()), Some("x".into()));
-        assert_eq!(h.git(|git| git.launches.clone()), [expected_launch]);
-    });
-}
-
 /// Готовый просмотр в каталоге `worktree`; каталоги `kept` остались с правками.
 fn review(worktree: &Path, kept: &[&str]) -> Review {
     Review {
@@ -208,8 +182,8 @@ fn old_reviews_with_edits_are_named_in_the_status() {
     both_repo(FILES, |h| {
         let prepared = review(Path::new("/просмотр"), &["/кэш/а", "/кэш/б"]);
         h.git(|git| git.prepared = Some(Ok(prepared.clone())));
-        h.key("Ctrl+Shift+B");
-        h.type_in("feature/x");
+        h.key("Ctrl+Shift+M");
+        h.type_in("https://github.com/a/b/pull/1");
         h.key("Enter");
         h.work();
         let message = Phrase::ReviewsKept(&"/кэш/а, /кэш/б").to_string();
@@ -357,9 +331,9 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
     both_repo(FILES, |h| {
         let dir = PathBuf::from("/просмотр");
         h.git(|git| git.prepared = Some(Ok(review(&dir, &[]))));
-        h.key("Ctrl+Shift+B");
+        h.key("Ctrl+Shift+M");
         h.work();
-        h.type_in("feature/x");
+        h.type_in("https://github.com/a/b/pull/1");
         h.key("Enter");
         let steps = |h: &Harness| words(h, &STEPS_AREA);
         let initial = steps(h);
@@ -409,13 +383,13 @@ fn steps_of_a_replaced_review_do_not_come() {
         // Работы намеренно не доведены до конца: шаг первого просмотра ещё не пришёл, когда начали
         // второй.
         let start_review = |h: &mut Harness, name: &str| {
-            h.key("Ctrl+Shift+B");
+            h.key("Ctrl+Shift+M");
             h.type_in(name);
             h.key("Enter");
         };
-        start_review(h, "x");
+        start_review(h, "https://github.com/a/b/pull/1");
         let finished = h.run_works();
-        start_review(h, "y");
+        start_review(h, "https://github.com/a/b/pull/2");
         while h.exec.receive_background() {}
         let shown = words(h, &STEPS_AREA);
         assert_eq!(
@@ -453,7 +427,7 @@ fn recent_branches_are_counted_once() {
         h.work();
         let shown = words(h, &INPUT_AREA);
         assert!(
-            shown.contains(&Phrase::Branches(2).to_string()),
+            shown.contains(&Phrase::ShownBranches { shown: 2, total: 2 }.to_string()),
             "{shown:?}"
         );
     });
@@ -489,29 +463,6 @@ fn branches_of_the_former_project_are_not_shown() {
         let shown = words(h, &INPUT_AREA);
         assert!(!shown.contains(&"прежняя".into()), "{shown:?}");
     });
-}
-
-/// Подвал окошка говорит, что сделает Enter: в просмотре веток перехода нет.
-#[test]
-fn footer_names_what_enter_does() {
-    for (checkout, expected, other) in [
-        (true, UiText::SwitchTo, UiText::ShowReview),
-        (false, UiText::ShowReview, UiText::SwitchTo),
-    ] {
-        both_repo(FILES, |h| {
-            h.exec.send(VcsMsg::OpenBranches {
-                origin: OpenCause {
-                    action: Action::Key(KeyAction::GitBranches),
-                    spot: HitSpot::Keyboard,
-                },
-                checkout,
-            });
-            h.work();
-            let shown = words(h, &INPUT_AREA);
-            assert!(shown.iter().any(|it| it == t(expected)), "{shown:?}");
-            assert!(!shown.iter().any(|it| it == t(other)), "{shown:?}");
-        });
-    }
 }
 
 /// У корня диска нет имени, но окошко веток под заголовком открывается и в таком проекте.

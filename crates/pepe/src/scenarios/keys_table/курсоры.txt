@@ -4,8 +4,8 @@ Shift+A | вкладки: a.txt*+; курсоры: 1:5 2:5; текст: "alpha b
 Ctrl+Shift+A | курсоры: 3:0-0:0
 Ctrl+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
 Ctrl+Alt+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+D | вкладки: a.txt*+; курсоры: 2:4 4:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n    baz(foo, 2);\n"
 Ctrl+Alt+D | вкладки: a.txt*+; курсоры: 2:4 4:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n    baz(foo, 2);\n"
 Ctrl+Shift+D | вкладки: a.txt*+; курсоры: 2:4 4:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n    baz(foo, 2);\n"

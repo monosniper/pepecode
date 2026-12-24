@@ -430,15 +430,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::GitAmend => ChangesMsg::AskLastCommit(LastCommitPurpose::Amend).into(),
         KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
         KeyAction::GitReview => VcsMsg::OpenReview.into(),
-        KeyAction::GitBranches | KeyAction::GitCheckout => {
-            let checkout = key_action == KeyAction::GitCheckout;
-
-            VcsMsg::OpenBranches {
-                origin: cause,
-                checkout,
-            }
-            .into()
-        }
+        KeyAction::GitBranches => VcsMsg::OpenBranches(cause).into(),
         KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
         KeyAction::CodePrevChange => VcsMsg::Jump(-1).into(),
         KeyAction::ViewPreview => PreviewMsg::Toggle.into(),

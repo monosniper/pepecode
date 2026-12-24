@@ -416,7 +416,7 @@ impl Layout {
                         button_hit(Some(Action::MainMenu), HitSpot::MenuButton)
                     }
                     Some(TitleButton::Branch) if title.heading.checkout => {
-                        button_hit(Some(Action::Key(KeyAction::GitCheckout)), HitSpot::Branch)
+                        button_hit(Some(Action::Key(KeyAction::GitBranches)), HitSpot::Branch)
                     }
                     Some(TitleButton::Close) => {
                         button_hit(Some(Action::Quit), HitSpot::CloseButton)

@@ -1,7 +1,7 @@
 A | поиск в файле:; работа: Searching; строка: Найти "fooa" [false, false, false] замена в фокусе false
 Shift+A | поиск в файле:; работа: Searching; строка: Найти "fooA" [false, false, false] замена в фокусе false
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Alt+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
 Alt+Shift+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
 Ctrl+F | строка:

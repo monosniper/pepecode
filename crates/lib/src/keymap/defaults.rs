@@ -129,8 +129,11 @@ pub const DEFAULTS: &[Binding] = &[
     binding(PathCopy, GLOBAL, &[]),
     binding(PathCopyFromRoot, GLOBAL, &[]),
     binding(PathCopyName, GLOBAL, &[]),
-    binding(GitBranches, GLOBAL, &[ctrl_shift(letter(b'B'))]),
-    binding(GitCheckout, GLOBAL, &[ctrl_shift(letter(b'G'))]),
+    binding(
+        GitBranches,
+        GLOBAL,
+        &[ctrl_shift(letter(b'B')), ctrl_shift(letter(b'G'))],
+    ),
     binding(GitReview, GLOBAL, &[ctrl_shift(letter(b'M'))]),
     binding(GitBlame, GLOBAL, &[ctrl_alt(letter(b'A'))]),
     binding(GitPush, GLOBAL, &[ctrl_shift(letter(b'K'))]),

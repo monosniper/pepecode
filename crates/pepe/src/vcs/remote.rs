@@ -302,7 +302,7 @@ impl Vcs {
     }
 
     /// Отказ сервера или git: короткое сообщение и ссылка на вывод целиком.
-    fn show_refusal(
+    pub(super) fn show_refusal(
         &mut self,
         topic: ToastTopic,
         (title, refusal): (UiText, RemoteRefusal),

@@ -132,15 +132,10 @@
 -        let Some(output) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
 +        let Some(output) = output_or_none(answer) else {
 
-# vcs.18.25 Enter в окошке перехода без выбранной ветки переходит на набранное
-@ vcs/branches.rs
--            (true, None) => {}
-+            (true, None) => self.checkout(popup.field.text().to_owned(), false, cx),
-
 # vcs.18.26 текущая ветка не отмечена в окошке перехода
-@ vcs/branches.rs
--            popup.checkout && !remote && name == self.local_branches.current_branch
-+            popup.checkout && !remote && name == "нет"
+@ vcs/branches/rows.rs
+-            is_current: branch.name == *current,
++            is_current: branch.name == "нет",
 
 # vcs.18.28 колонку авторов тянут без пределов
 @ vcs/mod.rs
@@ -162,7 +157,7 @@
 
 # vcs.18.31 выбор стоит не на ветке, а на шапке группы
 @ vcs/branches.rs
--        let selected = kept_row.or(first_branch).unwrap_or(0);
+-        let selected = kept_row.or(first_choice).unwrap_or(0);
 +        let selected = kept_row.unwrap_or(0);
 
 # vcs.18.32 шаг отменённой работы с ходом доходит до владельца
@@ -287,3 +282,42 @@
 # vcs.21.05 сбой компонента обрывает идущую запись
 @ vcs/mod.rs
 -            running_write: std::mem::take(&mut self.running_write),
+
+# vcs.22.01 после отказа переключить правки остаются в stash
+@ vcs/branch_actions.rs
+-            run(&["stash", "pop", "-q", "--index"])?;
+
+# vcs.22.02 чужая запись stash с похожей подписью принимается за свою
+@ vcs/branch_actions.rs
+-        .find(|(_, message)| *message == expected)
++        .find(|(_, message)| message.contains(&*stash_message(branch)))
+
+# vcs.22.03 новые файлы не уходят вместе с правками
+@ vcs/branch_actions.rs
+-    let stash = ["stash", "push", "-q", "--include-untracked", "-m", &message];
++    let stash = ["stash", "push", "-q", "-m", &message];
+
+# vcs.22.04 несмерженная ветка удаляется без вопроса
+@ vcs/branch_actions.rs
+-            return self.delete_branch(name, hash, cx);
+-        }
++            return self.delete_branch(name, hash, cx);
++        }
++        if count > 0 {
++            return self.delete_branch(name, hash, cx);
++        }
+
+# vcs.22.05 удаляется ветка, на которой появились новые коммиты
+@ vcs/branch_actions.rs
+-            if now.trim() != expected {
++            if now.trim() != expected && false {
+
+# vcs.22.06 новая ветка следит за основной
+@ vcs/branch_actions.rs
+-                true => &["checkout", "-q", "--no-track", "-b", &new_name, &start],
++                true => &["checkout", "-q", "-b", &new_name, &start],
+
+# vcs.22.07 защищённую ветку предлагают удалить
+@ vcs/branch_actions.rs
+-                is_own && is_free && !is_protected,
++                is_own && is_free,

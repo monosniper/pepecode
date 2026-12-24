@@ -2,6 +2,8 @@
 //! рисует авторов строк и подпись строки курсора. Команды git идут в очередь работ
 //! `WorkQueue::Git`; её сохранённые ответы объявляет устаревшими только `Vcs`.
 
+mod branch_actions;
+mod branch_form;
 mod branches;
 mod changes;
 mod lines;
@@ -44,6 +46,7 @@ use crate::{
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
+use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
 use changes::Changes;
 use link::{REVIEW_LINK_AREA, ReviewLinkLine};
@@ -134,6 +137,8 @@ pub struct Vcs {
     /// Сколько записей началось: по этому числу они получают номера.
     write_count: u64,
     toasts: TrackedMap<Toasts>,
+    /// Окошко с именем новой или прежней ветки.
+    branch_form: TrackedMap<BranchFormState>,
     /// Окошко с выводом git.
     output: TrackedMap<Output>,
     /// Последний ответ git о состояниях файлов вместе с веткой и начатым действием.
@@ -171,6 +176,10 @@ views_from_state! { Vcs {
     toasts: Toasts[id: ()] => {
         Area(TOASTS_AREA),
         Place(PlaceId { area: TOASTS_AREA, parent: TOASTS_AREA }),
+    }
+    branch_form: BranchFormState[id: ()] => {
+        Area(FORM_AREA),
+        Place(PlaceId { area: FORM_AREA, parent: FORM_AREA }),
     }
     output: Output[id: ()] => {
         Area(OUTPUT_AREA),
@@ -382,10 +391,13 @@ impl Component for Vcs {
                 self.review_files(cx);
             }
             VcsMsg::LinkPasted(number, pasted) => self.link_pasted(number, pasted, cx),
-            VcsMsg::OpenBranches {
-                origin: cause,
-                checkout,
-            } => self.toggle_branches(cause, checkout, cx),
+            VcsMsg::OpenBranches(cause) => self.toggle_branches(cause, cx),
+            VcsMsg::BranchMenuChosen(branch, chosen) => {
+                self.branch_menu_chosen(branch, chosen, cx);
+            }
+            VcsMsg::BaseChosen(bases, reply) => self.base_chosen(&bases, reply, cx),
+            VcsMsg::BranchAnswered(subject, reply) => self.branch_answered(subject, reply, cx),
+            VcsMsg::DeletionChecked(name, answer) => self.deletion_checked(name, answer, cx),
             VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
             VcsMsg::RemoteBranches(answer) => self.remote_branches_received(answer, cx),
             VcsMsg::Write(write, responder) => {
@@ -442,6 +454,7 @@ impl Component for Vcs {
             (AreaId::Status, input) => self.link_input(input, cx),
             (AreaId::Toasts, input) => self.toast_input(input, cx),
             (AreaId::GitOutput, input) => self.output_input(input, cx),
+            (AreaId::Modal, input) => self.form_input(input, cx),
             (
                 AreaId::Blame(_),
                 Input::Pointer {
@@ -475,6 +488,7 @@ impl Component for Vcs {
             AreaId::Status => self.link_hit_test(at, views),
             AreaId::Toasts => self.toast_hit_test(at, views),
             AreaId::GitOutput => self.output_hit_test(at, views),
+            AreaId::Modal => self.form_hit_test(at, views),
             AreaId::Blame(path) => Some(Self::column_hit_test(path, at, views)),
             _ => None,
         }
@@ -496,6 +510,7 @@ impl Component for Vcs {
                 AreaId::InfoPopup => self.steps_paint(rect, now, (style, views), out),
                 AreaId::Toasts => self.toast_paint(rect, now, (style, views), out),
                 AreaId::GitOutput => self.output_paint(rect, now, (style, views), out),
+                AreaId::Modal => self.form_paint(rect, now, (style, views), out),
                 _ => {}
             }
             return;
