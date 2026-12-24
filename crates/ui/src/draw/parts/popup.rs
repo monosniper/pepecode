@@ -44,16 +44,41 @@ pub struct PopupLayout {
     filters: Vec<Rect>,
 }
 
+/// Высота строки списка вида `kind` и места над строками и под ними.
+fn popup_heights(style: &UiStyle, kind: PopupKind) -> (usize, f32, f32) {
+    let (scale, ui) = (style.scale, style.scale.ui);
+    let inset = INSET * ui;
+    let (row_height, height_above, height_below) = match kind {
+        PopupKind::Menu { tall } => (if tall { TALL } else { ROW }, inset, inset),
+        PopupKind::Locations { .. } => (ROW, HEADER_HEIGHT * ui, HEADER_HEIGHT * ui + inset),
+        PopupKind::Completion { .. } => (ROW, inset, inset + LIST_FOOTER_HEIGHT * ui),
+    };
+
+    (scale.size(row_height), height_above, height_below)
+}
+
+/// Сколько строк списка вида `kind` видно сразу в области высотой `area_height`.
+pub fn popup_page(style: &UiStyle, kind: PopupKind, area_height: usize) -> usize {
+    let (row_height, height_above, height_below) = popup_heights(style, kind);
+    let rows_height = area_height.saturating_sub((height_above + height_below) as usize);
+
+    (rows_height / row_height).clamp(1, POPUP_ROWS)
+}
+
 impl PopupLayout {
     /// Раскладывает список `view` в области `area`; `view.at` отсчитывается от её угла.
     pub fn new((style, fonts): (&UiStyle, &Fonts), view: &PopupView, area: PixelRect) -> Self {
         let scale = style.scale;
         let ui = scale.ui;
         let text_width = |face, text: &str| fonts.width(face, text, scale);
-        let visible_count = view.rows.len().clamp(1, POPUP_ROWS);
+        let visible_count = view
+            .rows
+            .len()
+            .clamp(1, popup_page(style, view.kind, area.height));
         let inset = INSET * ui;
-        let (row_height, list_width, height_above, height_below) = match view.kind {
-            PopupKind::Menu { tall } => {
+        let (row_height, height_above, height_below) = popup_heights(style, view.kind);
+        let list_width = match view.kind {
+            PopupKind::Menu { .. } => {
                 let row_width = |row: &PopupRow| {
                     let key_width = match row.key {
                         "" => 0.0,
@@ -75,9 +100,8 @@ impl PopupLayout {
                     icon_width + label_width + key_width + forget_width
                 };
                 let max_row_width = view.rows.iter().map(row_width).fold(0.0, f32::max);
-                let list_width = (max_row_width + 2.0 * (PAD * ui + inset)).max(MENU_MIN * ui);
 
-                (if tall { TALL } else { ROW }, list_width, inset, inset)
+                (max_row_width + 2.0 * (PAD * ui + inset)).max(MENU_MIN * ui)
             }
             PopupKind::Locations {
                 wide: is_wide,
@@ -89,21 +113,11 @@ impl PopupLayout {
                     false => LOCATIONS_WIDTH,
                 };
 
-                (
-                    ROW,
-                    width * ui,
-                    HEADER_HEIGHT * ui,
-                    HEADER_HEIGHT * ui + inset,
-                )
+                width * ui
             }
-            PopupKind::Completion { .. } => (
-                ROW,
-                COMPLETION_WIDTH * ui,
-                inset,
-                inset + LIST_FOOTER_HEIGHT * ui,
-            ),
+            PopupKind::Completion { .. } => COMPLETION_WIDTH * ui,
         };
-        let (row_height, list_width) = (scale.size(row_height), list_width.min(area.width as f32));
+        let list_width = list_width.min(area.width as f32);
         let height = (height_above + height_below) as usize + visible_count * row_height;
         let rect = anchor_by(style.line(), view.at, (list_width, height), area, (0, 0.0));
         let count = match view.kind {
@@ -484,7 +498,11 @@ fn paint_menu_text(
     };
     let text = painter.fonts.fit(Face::Body, row.text, max_width, scale);
     painter.out.text(&text, (left, text_top), color);
-    painter.underline(Face::Body, (text.text(), row.marks.0), (left, text_top));
+    painter.underline(
+        Face::Body,
+        (text.text(), row.text, row.marks.0),
+        (left, text_top),
+    );
     if let Some(text_top) = second_line {
         let second_line = painter
             .fonts
@@ -493,8 +511,8 @@ fn paint_menu_text(
     }
 }
 
-/// Рисует место в файле: слева текст или строка кода, справа путь. Путь уступает место тексту, но
-/// занимает не меньше двух пятых строки, если ему столько нужно.
+/// Рисует место в файле: слева текст или строка кода, справа путь. Путь уступает место тексту
+/// (`aside_width`).
 fn paint_location_text(
     painter: &mut Painter,
     row: &PopupRow,
@@ -508,7 +526,7 @@ fn paint_location_text(
         Face::Body
     };
     let max_width = right - left - painter.scaled(GAP);
-    let path_max_width = (max_width - painter.width(face, row.text)).max(max_width * 0.4);
+    let path_max_width = aside_width(max_width, painter.width(face, row.text));
     let path = painter
         .fonts
         .fit_start(Face::Small, row.sub, path_max_width, scale);
@@ -525,9 +543,13 @@ fn paint_location_text(
         scale.centered(Face::Small, row_top, height),
     );
     painter.out.text(&path, at, faint);
-    if path.text() == row.sub {
-        painter.underline(Face::Small, (row.sub, row.marks.1), at);
-    }
+    painter.underline(Face::Small, (path.text(), row.sub, row.marks.1), at);
+}
+
+/// Место второй подписи справа в строке шириной `max_width`, где слева текст шириной `text_width`:
+/// она уступает место тексту, но занимает не меньше двух пятых строки, если ей столько нужно.
+fn aside_width(max_width: f32, text_width: f32) -> f32 {
+    (max_width - text_width).max(max_width * 0.4)
 }
 
 /// Рисует вариант дополнения, а справа - его пояснение.
@@ -537,8 +559,12 @@ fn paint_completion_text(
     (left, right, row_top, height): (f32, f32, i32, usize),
 ) {
     let scale = painter.style.scale;
-    let detail_width = painter.width(Face::Small, row.sub);
-    let max_width = (right - left - painter.scaled(GAP) - detail_width).max(0.0);
+    let max_width = (right - left - painter.scaled(GAP)).max(0.0);
+    let detail_max_width = aside_width(max_width, painter.width(Face::Mono, row.text));
+    let detail = painter
+        .fonts
+        .fit(Face::Small, row.sub, detail_max_width, scale);
+    let max_width = max_width - detail.width();
     paint_label(
         painter,
         Face::Mono,
@@ -550,10 +576,10 @@ fn paint_completion_text(
     );
     let color = painter.style.theme.syntax[HighlightKind::Type.index()];
     let at = (
-        right - detail_width,
+        right - detail.width(),
         scale.centered(Face::Small, row_top, height),
     );
-    painter.write(Face::Small, row.sub, at, color);
+    painter.out.text(&detail, at, color);
 }
 
 /// Рисует подпись строки не шире `max_width`, подчёркивая набранные символы.
@@ -567,7 +593,7 @@ fn paint_label(
         .fonts
         .fit(face, row.text, max_width, painter.style.scale);
     painter.out.text(&text, at, painter.style.theme.text);
-    painter.underline(face, (text.text(), row.marks.0), at);
+    painter.underline(face, (text.text(), row.text, row.marks.0), at);
 }
 
 #[cfg(test)]
@@ -603,6 +629,65 @@ mod tests {
             top: 0,
             width: SIZE.0,
             height: SIZE.1,
+        }
+    }
+
+    /// Тексты строк списка дополнения: левый и правый край каждого.
+    fn completion_texts(row: PopupRow) -> Vec<(String, f32, f32)> {
+        let (fonts, mut out) = (Fonts::new(), DrawList::default());
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        paint_completion_text(&mut painter, &row, (30.0, 340.0, 0, 24));
+        let texts = out.texts().into_iter();
+
+        texts
+            .map(|it| (it.text.to_owned(), it.left, it.left + it.width))
+            .collect()
+    }
+
+    #[test]
+    fn long_detail_leaves_room_for_the_name() {
+        let row = |text, sub| PopupRow { text, sub, ..PLAIN };
+        let wide = "漢".repeat(40);
+        let long = "abcdefghij".repeat(4);
+        for detail in [&long, &wide] {
+            let name = "find_or_create_by";
+            let texts = completion_texts(row(name, detail));
+            assert_eq!(texts[0].0, name, "имя видно целиком");
+            assert!(texts[1].0.ends_with('…'));
+            assert!(texts[0].2 < texts[1].1, "{texts:?}");
+            let texts = completion_texts(row(detail, detail));
+            assert!(texts[0].2 < texts[1].1, "{texts:?}");
+        }
+        let texts = completion_texts(row("name", "string"));
+        assert_eq!((&*texts[0].0, &*texts[1].0), ("name", "string"));
+    }
+
+    #[test]
+    fn list_is_not_taller_than_its_area() {
+        let fonts = Fonts::new();
+        let rows = [PLAIN; 40];
+        let kinds = [
+            PopupKind::Menu { tall: false },
+            PopupKind::Menu { tall: true },
+            PopupKind::Completion { summary: "" },
+        ];
+        for kind in kinds {
+            for height in [100, 200, 300, 900] {
+                let area = PixelRect {
+                    height,
+                    ..window_area()
+                };
+                let view = view(&rows, kind);
+                let layout = PopupLayout::new((&DEFAULT_STYLE, &fonts), &view, area);
+                let bottom = layout.rect.top + layout.rect.height as i32;
+                assert!(layout.rect.top >= 0 && bottom <= height as i32);
+                let page = popup_page(&DEFAULT_STYLE, kind, height);
+                assert_eq!(layout.rows().1, page * layout.rows().0);
+            }
         }
     }
 

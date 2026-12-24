@@ -51,8 +51,9 @@ pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
         branch,
         checkout: true,
     };
+    let title_size = (background.rect.width as usize, style.scale.ui);
     let measure = &mut |face, text: &str| fonts.width(face, text, style.scale);
-    let left = TitleBarLayout::button_edges(measure, style.scale.ui, heading)[1].0;
+    let left = TitleBarLayout::button_edges(measure, title_size, heading)[1].0;
     let area = PixelRect {
         left: 0,
         top: 0,

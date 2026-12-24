@@ -39,8 +39,8 @@ pub use files::tree::{
     row_height, worst_problem_under,
 };
 pub use files::{
-    FilesHeaderLayout, TreeSpot, collapsed_panel_buttons, settings_button_rect, tree_field_layout,
-    tree_node, tree_row_field_layout, tree_rows,
+    FilesHeaderLayout, TreeSpot, collapsed_panel_buttons, is_error_row, settings_button_rect,
+    tree_field_layout, tree_node, tree_row_field_layout, tree_rows,
 };
 pub use find::{FindLayout, FindSpot, FindView};
 pub use finder::grep::{GrepRow, GrepView, grep_rows};
@@ -56,10 +56,11 @@ pub use list::{
 pub use markdown::select::MarkdownPosition;
 pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
 pub use modal::{
-    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_FILES,
+    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_ROWS,
     clamp_shifted,
 };
 pub use popup::PopupLayout;
+pub use popup::popup_page;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,

@@ -2,7 +2,7 @@
 
 use super::Painter;
 use crate::{
-    blame::{Blames, date},
+    blame::Blames,
     draw::{Face, PixelRect, canvas::blend},
 };
 
@@ -32,7 +32,7 @@ impl Painter<'_> {
             let background = blend(theme.blame_old, theme.blame_new, (freshness * 255.0) as u32);
             self.out
                 .fill((0.0, width as f32), row_top, row_height, background);
-            let day = date(blame.time);
+            let day = blame.date();
             let day_left = width as f32 - padding - self.fonts.width(Face::Small, &day, scale);
             self.write(
                 Face::Small,

@@ -155,21 +155,34 @@ impl TooltipLabel<'_> {
             style.scale.size(TOOLTIP_HEIGHT),
         );
         let at = (target.left as f64, (target.top + target.height) as f64);
-        let offset_and_margin = (TOOLTIP_GAP as i32, TOOLTIP_PAD * style.scale.ui);
+        let offset_and_margin = (
+            (TOOLTIP_GAP * style.scale.ui) as i32,
+            TOOLTIP_PAD * style.scale.ui,
+        );
         let rect = anchor_by(style.line(), at, size, window, offset_and_margin);
         self.paint(out, style, fonts, (rect.left, rect.top));
     }
 
-    /// Рисует подсказку справа от места `target`, посередине его высоты.
+    /// Рисует подсказку справа от места `target` окна `window`, посередине его высоты. Если справа
+    /// не помещается, она встаёт слева.
     pub fn draw_beside(
         &self,
         out: &mut DrawList,
         style: &UiStyle,
         fonts: &Fonts,
         target: PixelRect,
+        window: PixelRect,
     ) {
         let height = style.scale.size(TOOLTIP_HEIGHT) as i32;
-        let left = (target.left + target.width) as f32 + TOOLTIP_GAP * style.scale.ui;
+        let (width, gap) = (
+            self.width(style, fonts).round(),
+            TOOLTIP_GAP * style.scale.ui,
+        );
+        let right_side = target.right() as f32 + gap;
+        let left = match right_side + width <= window.right() as f32 {
+            true => right_side,
+            false => (target.left as f32 - gap - width).max(0.0),
+        };
         let top = target.top as i32 + (target.height as i32 - height) / 2;
         self.paint(out, style, fonts, (left, top));
     }
@@ -407,7 +420,77 @@ pub(crate) fn scrim(background: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::PixelRect;
+    use crate::draw::{DEFAULT_STYLE, Item, PixelRect};
+
+    /// Левый и правый край и верх подсказки, нарисованной `draw` при масштабе `scale`.
+    fn tooltip_place(
+        scale: f32,
+        draw: impl FnOnce(&TooltipLabel, &mut DrawList, &UiStyle, &Fonts),
+    ) -> (f32, f32, i32) {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let mut style = DEFAULT_STYLE.clone();
+        style.scale.ui = scale;
+        let label = TooltipLabel {
+            face: Face::Caption,
+            text: "Закрыть поиск",
+            hint: "",
+        };
+        draw(&label, &mut out, &style, &fonts);
+        let mut places = out.items().iter().filter_map(|item| match item {
+            Item::Shadow { edges, top, .. } => Some((edges.0, edges.1, *top)),
+            _ => None,
+        });
+
+        places.next().unwrap()
+    }
+
+    #[test]
+    fn tooltip_beside_a_button_at_the_window_edge_goes_to_its_left() {
+        let window = PixelRect {
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 400,
+        };
+        let beside = |left| {
+            let target = PixelRect {
+                left,
+                top: 100,
+                width: 24,
+                height: 24,
+            };
+
+            tooltip_place(1.0, |label, out, style, fonts| {
+                label.draw_beside(out, style, fonts, target, window)
+            })
+        };
+        assert_eq!(beside(100).0, 124.0 + TOOLTIP_GAP);
+        let (left, right, _) = beside(760);
+        assert!(left > 0.0);
+        assert_eq!(right, 760.0 - TOOLTIP_GAP);
+    }
+
+    #[test]
+    fn gap_below_the_target_grows_with_the_scale() {
+        let target = PixelRect {
+            left: 10,
+            top: 10,
+            width: 40,
+            height: 20,
+        };
+        let window = PixelRect {
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 400,
+        };
+        for scale in [1.0, 2.0] {
+            let (_, _, top) = tooltip_place(scale, |label, out, style, fonts| {
+                label.draw_below(out, style, fonts, target, window)
+            });
+            assert_eq!(top, 30 + (TOOLTIP_GAP * scale) as i32);
+        }
+    }
 
     #[test]
     fn shadow_darkens_around_the_shape_and_scrim_spares_the_hole() {

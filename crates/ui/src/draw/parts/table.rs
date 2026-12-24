@@ -1,11 +1,15 @@
 //! Предпросмотр CSV справа от текста: таблица с колонкой номеров, волосяной сеткой и закреплённой
 //! шапкой из первой строки. Прокручивается вместе с текстом.
 
+use std::borrow::Cow;
+
+use pepe_core::{TAB_WIDTH, cells};
+
 use super::Painter;
 use crate::{
     draw::{Face, PixelRect, geom::scaled},
     syntax::HighlightKind,
-    table::{NARROW, TableColumns, cells},
+    table::{self, CellReader, Sign, TableColumns},
 };
 
 /// Текст, который показан таблицей: его строки, ряды экрана, курсор и прокрутка.
@@ -68,26 +72,30 @@ impl Painter<'_> {
         let (cell, row_height) = (self.width(Face::Mono, "0"), scaled(ROW, scale));
         let digits = text.lines.max(1).ilog10() as usize + 1;
         let numbers_width = digits as f32 * cell + 2.0 * CELL_PAD * scale;
-        let TableColumns { separator, widths } = text.shape;
-        let separator = *separator;
         // Таблица начинается с первой колонки, при которой колонка курсора ещё помещается целиком.
         let (caret_line, column) = text.position;
         let caret_column = match caret_line < text.lines {
-            true => column_of(&(text.line)(caret_line), separator, column),
+            true => {
+                let continued = text.shape.continued_column(caret_line);
+
+                column_of(
+                    &(text.line)(caret_line),
+                    (text.shape.separator, continued),
+                    column,
+                )
+            }
             false => 0,
         };
         let cell_padding = 2.0 * CELL_PAD * scale / cell;
         let visible_cells = ((width as f32 - numbers_width) / cell) as usize;
         let mut first_column = 0;
-        let columns_width = |from: usize, to: usize, widths: &[usize]| {
-            widths[from..=to.min(widths.len().saturating_sub(1))]
-                .iter()
-                .map(|width| *width as f32 + cell_padding)
+        let columns_width = |from: usize, to: usize| {
+            (from..=to)
+                .map(|column| text.shape.width(column) as f32 + cell_padding)
                 .sum::<f32>() as usize
         };
         while first_column < caret_column
-            && !widths.is_empty()
-            && columns_width(first_column, caret_column, widths) > visible_cells
+            && columns_width(first_column, caret_column) > visible_cells
         {
             first_column += 1;
         }
@@ -181,7 +189,8 @@ impl Painter<'_> {
         let face = if is_header { Face::Label } else { Face::Mono };
         let text_top = scale.centered(face, row_top, row_height);
         let mut cell_left = numbers_width + padding;
-        for (column, value) in cells(text, table_columns.separator)
+        let continued = table_columns.continued_column(index);
+        for (column, value) in table::cells(text, table_columns.separator, continued)
             .iter()
             .enumerate()
             .skip(first_column)
@@ -189,14 +198,11 @@ impl Painter<'_> {
             if cell_left >= width {
                 break;
             }
-            let max_chars = table_columns.widths.get(column).copied().unwrap_or(NARROW);
-            let shown_text: String = match value.chars().count() > max_chars {
-                true => value.chars().take(max_chars - 1).chain(['…']).collect(),
-                false => value.clone(),
-            };
+            let max_cells = table_columns.width(column);
+            let shown_text = cut(value, max_cells);
             let is_number = !is_header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
             let text_left = match is_number {
-                true => cell_left + max_chars as f32 * cell - self.width(face, &shown_text),
+                true => cell_left + max_cells as f32 * cell - self.width(face, &shown_text),
                 false => cell_left,
             };
             let color = match (is_header, is_number) {
@@ -205,7 +211,7 @@ impl Painter<'_> {
                 _ => theme.text,
             };
             self.write(face, &shown_text, (text_left, text_top), color);
-            cell_left += max_chars as f32 * cell + 2.0 * padding;
+            cell_left += max_cells as f32 * cell + 2.0 * padding;
             let border_left = cell_left - padding;
             self.out.fill(
                 (border_left, border_left + border as f32),
@@ -217,15 +223,31 @@ impl Painter<'_> {
     }
 }
 
-/// Номер колонки, к которой относится символ `column` строки.
-pub(crate) fn column_of(line: &str, separator: char, column: usize) -> usize {
-    let mut is_quoted = false;
-    (line.chars().take(column))
-        .filter(|&ch| {
-            is_quoted ^= ch == '"';
-            !is_quoted && ch == separator
-        })
-        .count()
+/// Текст ячейки не шире `max_cells` клеток: длинный кончается многоточием.
+fn cut(text: &str, max_cells: usize) -> Cow<'_, str> {
+    if table::width(text) <= max_cells {
+        return text.into();
+    }
+    let last_shown = (cells::graphemes(text, 0, TAB_WIDTH))
+        .take_while(|grapheme| grapheme.end < max_cells)
+        .last();
+    let shown_len = last_shown.map_or(0, |grapheme| grapheme.byte + grapheme.text.len());
+
+    format!("{}…", &text[..shown_len]).into()
+}
+
+/// Номер колонки, к которой относится символ `column` строки. `continued` - колонка ячейки, внутри
+/// которой строка начинается.
+pub(crate) fn column_of(
+    line: &str,
+    (separator, continued): (char, Option<usize>),
+    column: usize,
+) -> usize {
+    let separators = [separator];
+    let mut reader = CellReader::new(&separators, continued.is_some());
+    let signs = reader.signs(line).take(column);
+
+    continued.unwrap_or(0) + signs.filter(|(_, sign)| *sign == Sign::Separator).count()
 }
 
 /// Поля ячейки и колонки номеров по бокам, при масштабе 1.
@@ -243,6 +265,57 @@ mod tests {
 
     #[test]
     fn column_counts_separators_outside_quotes() {
-        assert_eq!(column_of("a,\"b,c\",d", ',', 8), 2);
+        let column = |line, continued, column| column_of(line, (',', continued), column);
+        assert_eq!(column("a,\"b,c\",d", None, 8), 2);
+        assert_eq!(column("5\" труба,10", None, 10), 1);
+        // Строка начинается внутри ячейки второй колонки.
+        assert_eq!(column("b, c\",d", Some(1), 3), 1);
+        assert_eq!(column("b, c\",d", Some(1), 7), 2);
+    }
+
+    #[test]
+    fn long_cell_is_cut_by_grid_cells() {
+        assert_eq!(cut("abc", 3), "abc");
+        assert_eq!(cut("abcd", 3), "ab…");
+        assert_eq!(cut("漢字", 4), "漢字");
+        assert_eq!(cut("漢字漢", 5), "漢字…");
+        assert_eq!(cut("漢字漢", 4), "漢…");
+    }
+
+    /// Левый край и текст ячеек таблицы, у которой измерены первые колонки.
+    fn drawn(lines: &[&str], shape: &TableColumns, position: (usize, usize)) -> Vec<(f32, String)> {
+        let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
+        let mut painter = Painter {
+            out: &mut out,
+            style: &crate::draw::DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let text = TableText {
+            shape,
+            lines: lines.len(),
+            line: &|index| lines[index].to_owned(),
+            rows: lines.len(),
+            first: &Some,
+            position,
+            top: 0.0,
+        };
+        painter.table((900, 300), &text);
+        let texts = out.texts().into_iter();
+
+        texts.map(|it| (it.left, it.text.to_owned())).collect()
+    }
+
+    #[test]
+    fn unmeasured_column_and_continued_cell_are_readable() {
+        let shape = TableColumns {
+            separator: ',',
+            widths: vec![4, 5],
+            continued: vec![(2, 1)],
+        };
+        let lines = ["id,text", "1,\"один", "два\",поздняя колонка"];
+        let texts = drawn(&lines, &shape, (0, 0));
+        let left = |text: &str| texts.iter().find(|it| it.1 == text).unwrap().0;
+        assert_eq!(left("один"), left("два"), "{texts:?}");
+        assert!(left("поздняя колонка") > left("два"));
     }
 }

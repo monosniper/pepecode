@@ -5,7 +5,10 @@ use std::{
     process::Command,
 };
 
-use pepe_lib::vcs::branch_review::{Review, STEPS};
+use pepe_lib::{
+    config::settings::parse,
+    vcs::branch_review::{Review, STEPS},
+};
 use pepe_ui::{
     draw::parts::Tone,
     text::{Phrase, UiText, t},
@@ -16,6 +19,7 @@ use super::{
     vcs::{both_repo, git, words},
 };
 use crate::{
+    config::msg::ConfigMsg,
     exec::{
         ComponentId,
         input::{Action, Button, HitSpot, KeyAction},
@@ -97,7 +101,23 @@ fn checkout_with_edits_is_refused() {
         h.key("Enter");
         h.work();
         assert!(!git_calls(h).iter().any(|it| it.starts_with("checkout")));
-        assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::SaveBeforeBranch)));
+        let refusal = |keys: &str| Phrase::SaveBeforeBranch(&keys).to_string();
+        assert_eq!(
+            h.notice().map(|it| it.0.to_owned()),
+            Some(refusal("Ctrl+S"))
+        );
+        // Подсказка называет нынешнее сочетание, а без него не называет никакого.
+        for (value, shown) in [("Alt+S", "Alt+S"), ("none", "")] {
+            let (settings, _) = parse(&format!("key.file.save = {value}\n"));
+            h.exec.send(ConfigMsg::Settings(Box::new(settings)));
+            h.settle();
+            h.key("Ctrl+Shift+G");
+            h.work();
+            h.type_in("dev");
+            h.key("Enter");
+            h.work();
+            assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(refusal(shown)));
+        }
     });
 }
 

@@ -187,10 +187,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Old review kept because it has uncommitted changes: {paths}"
         ),
         Phrase::Seconds(spent) => write!(f, "{spent}s"),
-        Phrase::ClaudeAsks(about) => write!(
-            f,
-            "Ctrl+Enter to allow, Ctrl+Delete to deny: Claude asks for permission: {about}"
-        ),
+        Phrase::ClaudeAsks(about) => write!(f, "Claude asks for permission: {about}"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "{chars} selected"),
@@ -419,6 +416,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 "Nothing to paste: press {copy} or {cut} in the tree first"
             ),
         },
+        Phrase::SaveBeforeBranch(save) => {
+            write!(f, "There are unsaved files: save them")?;
+            match save.to_string() {
+                save if save.is_empty() => {}
+                save => write!(f, " ({save})")?,
+            }
+
+            write!(f, " before switching branches")
+        }
         Phrase::SaveBeforeProject(key) => {
             write!(f, "There are unsaved files: save them")?;
             match key.to_string().as_str() {
@@ -563,13 +569,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::LineSkipped(megabytes) => {
             write!(f, "an output line over {megabytes} MB was skipped")
         }
-        Phrase::PdfNotParsedBecause(error) => {
-            write!(f, "{}: {error:?}", text(UiText::PdfNotParsed))
-        }
         Phrase::PictureTooBig { width, height } => {
             write!(f, "a {width}x{height} image is too large")
         }
-        Phrase::UnexpectedColor(kind) => write!(f, "unexpected color type {kind:?}"),
         Phrase::PreviewTooBig(kilobytes) => {
             write!(f, "The file is over {kilobytes} KB: no preview available.")
         }

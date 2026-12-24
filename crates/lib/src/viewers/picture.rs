@@ -172,7 +172,11 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
                 .map(|&[gray, alpha]| packed_pixel([gray, gray, gray, alpha]))
                 .collect()
         }
-        kind => return Err(Phrase::UnexpectedColor(&kind).to_string()),
+        kind => {
+            log!("PNG: вид цвета {kind:?}");
+
+            return Err(t(UiText::UnexpectedColor).into());
+        }
     };
 
     Ok(Picture {

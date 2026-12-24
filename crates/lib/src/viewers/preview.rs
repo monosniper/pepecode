@@ -4,6 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
+use pepe_ui::table::{CellReader, SEPARATORS, Sign, width};
 pub use pepe_ui::table::{NARROW, TableColumns, cells};
 
 use crate::text::Phrase;
@@ -91,20 +92,25 @@ pub fn keep_last(previous: Option<&PreviewContent>, content: PreviewContent) -> 
 
 /// По скольким первым строкам считаются ширины колонок.
 const SAMPLED_LINES: usize = 2000;
-/// Наибольшая ширина колонки в символах.
+/// Наибольшая ширина колонки в клетках.
 const MAX_COLUMN_WIDTH: usize = 40;
 
 /// Разметка таблицы из текста `text`: разделитель определяется по первой строке, ширины колонок -
-/// по первым `SAMPLED_LINES` строкам. Вызывать не из UI-потока.
+/// по первым `SAMPLED_LINES` строкам, а ячейки из нескольких строк ищутся во всех. Вызывать не из
+/// UI-потока.
 pub fn measure(text: &str) -> TableColumns {
-    let mut lines = (crate::lang::syntax::lines(text.as_bytes()))
+    let lines: Vec<&str> = (crate::lang::syntax::lines(text.as_bytes()))
         .map(|range| &text[range])
-        .peekable();
-    let separator = separator(lines.peek().copied().unwrap_or_default());
+        .collect();
+    let separator = separator(lines.first().copied().unwrap_or_default());
+    let continued = continued_cells(&lines, separator);
     let mut widths: Vec<usize> = Vec::new();
-    for line in lines.by_ref().take(SAMPLED_LINES) {
-        for (column, cell) in cells(line, separator).iter().enumerate() {
-            let cell_width = cell.chars().count().clamp(NARROW, MAX_COLUMN_WIDTH);
+    let mut continuations = continued.iter().peekable();
+    for (index, line) in lines.iter().take(SAMPLED_LINES).enumerate() {
+        let continued_column = continuations.next_if(|(line, _)| *line == index);
+        let line_cells = cells(line, separator, continued_column.map(|(_, column)| *column));
+        for (column, cell) in line_cells.iter().enumerate() {
+            let cell_width = width(cell).clamp(NARROW, MAX_COLUMN_WIDTH);
             match widths.get_mut(column) {
                 Some(width) => *width = (*width).max(cell_width),
                 None => widths.push(cell_width),
@@ -112,7 +118,56 @@ pub fn measure(text: &str) -> TableColumns {
         }
     }
 
-    TableColumns { separator, widths }
+    TableColumns {
+        separator,
+        widths,
+        continued,
+    }
+}
+
+/// Строки, которые начинаются внутри ячейки в кавычках, и колонка этой ячейки. Кавычка, которую
+/// дальше ничто не закрывает, действует только до конца своей строки.
+fn continued_cells(lines: &[&str], separator: char) -> Vec<(usize, usize)> {
+    let separators = [separator];
+    let mut continued = Vec::new();
+    let mut open_column: Option<usize> = None;
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(column) = open_column {
+            continued.push((index, column));
+        } else if !line.contains('"') {
+            continue;
+        }
+        let is_continued = open_column.is_some();
+        let mut reader = CellReader::new(&separators, is_continued);
+        let separator_count = (reader.signs(line))
+            .filter(|(_, sign)| *sign == Sign::Separator)
+            .count();
+        let last_column = open_column.unwrap_or(0) + separator_count;
+        // Внутри найденной ячейки её конец уже известен.
+        let is_inside = is_continued && separator_count == 0;
+        let goes_on = reader.is_quoted && (is_inside || is_closed(&lines[index + 1..], separator));
+        open_column = goes_on.then_some(last_column);
+    }
+
+    continued
+}
+
+/// Закрывается ли в строках `lines` кавычка, открытая перед ними: за закрывающей стоит разделитель
+/// или конец строки.
+fn is_closed(lines: &[&str], separator: char) -> bool {
+    for line in lines.iter().filter(|line| line.contains('"')) {
+        let separators = [separator];
+        let mut reader = CellReader::new(&separators, true);
+        let mut signs = line.chars().peekable();
+        while let Some(sign) = signs.next() {
+            reader.next(sign, signs.peek().copied());
+            if !reader.is_quoted {
+                return signs.peek().is_none_or(|next| *next == separator);
+            }
+        }
+    }
+
+    false
 }
 
 /// Таблица ли файл, то есть CSV или TSV; судит по расширению.
@@ -124,18 +179,13 @@ pub fn is_table(path: &Path) -> bool {
 /// Разделитель колонок: тот из символов `,`, `;`, `|` и табуляции, который чаще встречается в
 /// строке вне кавычек.
 fn separator(line: &str) -> char {
-    let count_unquoted = |sign: char| {
-        let mut is_quoted = false;
-        line.chars()
-            .filter(|&line_sign| {
-                is_quoted ^= line_sign == '"';
-                !is_quoted && line_sign == sign
-            })
-            .count()
-    };
+    let found: Vec<char> = (CellReader::new(&SEPARATORS, false).signs(line))
+        .filter(|(_, kind)| *kind == Sign::Separator)
+        .map(|(sign, _)| sign)
+        .collect();
+    let count_unquoted = |sign: char| found.iter().filter(|found| **found == sign).count();
 
-    [',', ';', '\t', '|']
-        .into_iter()
+    (SEPARATORS.into_iter())
         .max_by_key(|&sign| count_unquoted(sign))
         .filter(|&sign| count_unquoted(sign) > 0)
         .unwrap_or(',')
@@ -149,10 +199,14 @@ mod tests {
     #[test]
     fn cells_respect_quotes_and_separator_is_guessed() {
         assert_eq!(
-            cells("a,\"b,c\",\"d \"\"e\"\"\"", ','),
+            cells("a,\"b,c\",\"d \"\"e\"\"\"", ',', None),
             ["a", "b,c", "d \"e\""]
         );
         assert_eq!(separator("id;name;\"x,y\""), ';');
+        assert_eq!(cells("5\" труба,10", ',', None), ["5\" труба", "10"]);
+        assert_eq!(cells("a, \"b,c\"", ',', None), ["a", " b,c"]);
+        assert_eq!(cells("b\",c", ',', Some(1)), ["", "b", "c"]);
+        assert_eq!(separator("a;\"x,y,z\""), ';');
         assert_eq!(separator("a\tb\tc"), '\t');
         assert_eq!(separator("одно"), ',');
     }
@@ -162,6 +216,21 @@ mod tests {
         let columns = measure("id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n");
         assert_eq!(columns.separator, ';');
         assert_eq!(columns.widths, [3, 10, 5]);
+    }
+
+    #[test]
+    fn wide_letters_take_two_cells() {
+        assert_eq!(measure("漢字漢字,a\n").widths, [8, NARROW]);
+    }
+
+    #[test]
+    fn quoted_cell_goes_on_to_the_next_lines() {
+        let columns = measure("a,b,c\n1,\"x,\ny \"\"z\"\"\n\nw\",\"2\n3\"\n4,5,6\n");
+        assert_eq!(columns.continued, [(2, 1), (3, 1), (4, 1), (5, 2)]);
+        // Незакрытая кавычка не склеивает остаток файла.
+        assert_eq!(measure("a,b\n\"x,1\n2,3\n").continued, []);
+        assert_eq!(measure("a,b\n\"x,1\n\"y\",3\n").continued, []);
+        assert_eq!(measure("a,b\n5\" x,1\n6\" y,2\n").continued, []);
     }
 
     #[test]

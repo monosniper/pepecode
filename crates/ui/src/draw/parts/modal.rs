@@ -1,6 +1,8 @@
 //! Окошко посреди окна: шапка, пояснение с переносом, строки с флажками или файлы и ряд кнопок. То, что под
 //! указателем, определяется по той же раскладке, по которой окошко нарисовано.
 
+use std::ops::Range;
+
 use super::{
     CHECK, FilledButton, FilledButtonKind, GhostButton, Painter, RowBackground, RowState, Surface,
 };
@@ -26,6 +28,8 @@ const ROW_OUTSET: f32 = 8.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModalLayout {
     pub rect: Rect,
+    /// Сколько строк списка видно сразу: в низком окне меньше `VISIBLE_ROWS`.
+    pub page: usize,
     /// Строки пояснения; первая стоит после подписи имени.
     lines: Vec<String>,
     /// Ширина подписи имени; ноль, если её нет.
@@ -65,7 +69,15 @@ impl ModalLayout {
         let mut height =
             (PAD_TOP + HEADER_HEIGHT + HEAD_GAP) * ui + lines.len() as f32 * BODY_LINE * ui;
         let list_offset = height;
-        let row_count = dialog.checks.len() + dialog.visible_files().len();
+        // Место подписи под строками с флажками оставлено всегда: она появляется вместе с выбранной
+        // строкой.
+        let has_note = !dialog.note.is_empty() || !dialog.checks.is_empty();
+        let note_height = if has_note { NOTE_GAP + NOTE } else { 0.0 };
+        let fixed_height = height
+            + (LIST_GAP + 2.0 * LIST_PAD + note_height + FOOT_GAP + BUTTON + PAD_BOTTOM) * ui;
+        let rows_height = (area.height as f32 - fixed_height).max(0.0);
+        let page = ((rows_height / (ROW * ui)) as usize).clamp(1, VISIBLE_ROWS);
+        let row_count = dialog.visible_rows(page).len();
         if row_count > 0 {
             height += (LIST_GAP + 2.0 * LIST_PAD) * ui + row_count as f32 * ROW * ui;
         }
@@ -85,6 +97,7 @@ impl ModalLayout {
 
         ModalLayout {
             rect,
+            page,
             lines,
             name_width,
             list_top: rect.top + (list_offset + LIST_GAP * ui) as i32,
@@ -111,9 +124,9 @@ impl ModalLayout {
         }
     }
 
-    /// Подложка списка файлов: над ней колесо листает его.
-    pub fn files_rect(&self, painter: &Painter, dialog: &ModalDialog) -> Option<Rect> {
-        let row_count = dialog.visible_files().len();
+    /// Подложка списка файлов или строк с флажками: над ней колесо листает его.
+    pub fn list_rect(&self, painter: &Painter, dialog: &ModalDialog) -> Option<Rect> {
+        let row_count = dialog.visible_rows(self.page).len();
         let scale = painter.style.scale;
 
         (row_count > 0).then(|| Rect {
@@ -124,7 +137,7 @@ impl ModalLayout {
         })
     }
 
-    /// Подложка строки `row` с флажком.
+    /// Подложка строки с флажком, `row`-й среди видимых.
     fn check_row(&self, painter: &Painter, row: usize) -> Rect {
         let (padding, height) = (painter.scaled(LIST_PAD), painter.style.scale.size(ROW));
         let width = self.rect.width - painter.scaled(2.0 * PAD_SIDE);
@@ -148,9 +161,10 @@ impl ModalLayout {
         if let Some(button) = self.buttons.iter().position(|rect| rect.contains(at)) {
             return Some(ModalSpot::Button(button));
         }
-        let mut rows = 0..dialog.checks.len();
-        if let Some(row) = rows.find(|&row| self.check_row(painter, row).contains(at)) {
-            return Some(ModalSpot::Check(row));
+        let mut checks = dialog.visible_checks(self.page).enumerate();
+        let check = checks.find(|&(row, _)| self.check_row(painter, row).contains(at));
+        if let Some((_, (index, _))) = check {
+            return Some(ModalSpot::Check(index));
         }
         if dialog.close && self.close_button(painter).contains(at) {
             return Some(ModalSpot::Close);
@@ -170,10 +184,9 @@ impl ModalLayout {
         painter.float(self.rect, FloatingShape::Dialog);
         self.paint_head(painter, dialog, hovered == Some(ModalSpot::Close));
         self.paint_text(painter, dialog);
-        if !dialog.checks.is_empty() {
-            self.paint_checks(painter, dialog, hovered);
-        }
-        if let Some(rect) = self.files_rect(painter, dialog) {
+        if let Some(rect) = self.list_rect(painter, dialog) {
+            self.paint_list(painter, dialog, rect);
+            self.paint_checks(painter, dialog, rect, hovered);
             self.paint_files(painter, dialog, rect);
         }
         if !dialog.note.is_empty() {
@@ -260,29 +273,44 @@ impl ModalLayout {
         }
     }
 
+    /// Рисует подложку списка, а если видны не все строки - и ползунок справа.
+    fn paint_list(&self, painter: &mut Painter, dialog: &ModalDialog, rect: Rect) {
+        let (theme, scale) = (&painter.style.theme, painter.style.scale);
+        let padding = painter.scaled(LIST_PAD);
+        painter.bordered_rect(
+            (rect.left, rect.right()),
+            (rect.top, rect.height),
+            (painter.scaled(10.0), 1.0),
+            (theme.hair, theme.inset),
+        );
+        let (rows, row_count) = (dialog.visible_rows(self.page), dialog.row_count());
+        if rows.len() < row_count {
+            let track_height = (rows.len() * scale.size(ROW)) as f32;
+            let share = |count: usize| count as f32 / row_count as f32 * track_height;
+            let width = painter.scaled(4.0);
+            let thumb_left = rect.right() - padding / 2.0 - width / 2.0;
+            let thumb_top = rect.top as f32 + padding + share(rows.start);
+            painter.out.round(
+                (thumb_left, thumb_left + width),
+                (thumb_top as i32, share(rows.len()) as usize),
+                width / 2.0,
+                theme.strong,
+            );
+        }
+    }
+
+    /// Рисует видимые строки с флажками.
     fn paint_checks(
         &self,
         painter: &mut Painter,
         dialog: &ModalDialog,
+        list_rect: Rect,
         hovered_spot: Option<ModalSpot>,
     ) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let (left, padding) = (
-            self.rect.left + painter.scaled(PAD_SIDE),
-            painter.scaled(LIST_PAD),
-        );
-        let width = self.rect.width - painter.scaled(2.0 * PAD_SIDE);
-        let height = dialog.checks.len() * scale.size(ROW) + 2 * padding as usize;
-        let radius_and_border = (painter.scaled(10.0), 1.0);
-        let rows = (self.list_top, height);
-        painter.bordered_rect(
-            (left, left + width),
-            rows,
-            radius_and_border,
-            (theme.hair, theme.inset),
-        );
-        for (index, check) in dialog.checks.iter().enumerate() {
-            let rect = self.check_row(painter, index);
+        let padding = painter.scaled(LIST_PAD);
+        for (row, (index, check)) in dialog.visible_checks(self.page).enumerate() {
+            let rect = self.check_row(painter, row);
             let is_selected = dialog.focus == Focus::Row(index);
             let is_hovered = hovered_spot == Some(ModalSpot::Check(index));
             let row_colors = painter.row(RowBackground {
@@ -297,7 +325,7 @@ impl ModalLayout {
             });
             let check_side = scale.size(CHECK);
             let check_place = (
-                left + padding,
+                list_rect.left + padding,
                 rect.top + (rect.height as i32 - check_side as i32) / 2,
             );
             painter.check_box(check_place, (check.on, is_hovered), row_colors.fill);
@@ -307,7 +335,7 @@ impl ModalLayout {
                 + painter.write(Face::Body, check.name, at, theme.text)
                 + painter.scaled(DIR_GAP);
             let has_dir_room =
-                text_left + painter.width(Face::Caption, check.dir) <= left + width - padding;
+                text_left + painter.width(Face::Caption, check.dir) <= list_rect.right() - padding;
             if !check.dir.is_empty() && has_dir_room {
                 let at = (
                     text_left,
@@ -318,20 +346,12 @@ impl ModalLayout {
         }
     }
 
-    /// Рисует видимые файлы: значок, имя, папка и число правок. Справа - ползунок, если видны не
-    /// все.
+    /// Рисует видимые файлы: значок, имя, папка и число правок.
     fn paint_files(&self, painter: &mut Painter, dialog: &ModalDialog, rect: Rect) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let (padding, row_height) = (painter.scaled(LIST_PAD), scale.size(ROW));
-        painter.bordered_rect(
-            (rect.left, rect.right()),
-            (rect.top, rect.height),
-            (painter.scaled(10.0), 1.0),
-            (theme.hair, theme.inset),
-        );
         let (left, right) = (rect.left + padding, rect.right() - padding);
-        let rows = dialog.visible_files();
-        for (index, file) in rows.iter().enumerate() {
+        for (index, file) in dialog.visible_files(self.page).iter().enumerate() {
             let top = rect.top + padding as i32 + (index * row_height) as i32;
             let (icon, color) = painter.file_icon(file.name, theme.dim);
             let text_left = painter.row_icon(icon, (left, top, row_height), color);
@@ -350,19 +370,6 @@ impl ModalLayout {
                 .fit_start(Face::Caption, file.dir, max_width, scale);
             let dir_top = scale.centered(Face::Caption, top, row_height);
             painter.out.text(&dir, (dir_left, dir_top), theme.dim);
-        }
-        if rows.len() < dialog.files.len() {
-            let track_height = (rows.len() * row_height) as f32;
-            let share = |count: usize| count as f32 / dialog.files.len() as f32 * track_height;
-            let width = painter.scaled(4.0);
-            let thumb_left = rect.right() - padding / 2.0 - width / 2.0;
-            let thumb_top = rect.top as f32 + padding + share(dialog.first_file);
-            painter.out.round(
-                (thumb_left, thumb_left + width),
-                (thumb_top as i32, share(rows.len()) as usize),
-                width / 2.0,
-                theme.strong,
-            );
         }
     }
 
@@ -563,8 +570,8 @@ pub struct Check<'a> {
     pub on: bool,
 }
 
-/// Сколько файлов списка видно сразу.
-pub const VISIBLE_FILES: usize = 12;
+/// Сколько строк списка видно сразу самое большее.
+pub const VISIBLE_ROWS: usize = 12;
 
 /// Файл в списке окошка: имя, папка от корня проекта и число правок в нём.
 #[derive(Clone, Copy, Debug)]
@@ -586,10 +593,11 @@ pub struct ModalDialog<'a> {
     /// Имя файла в начале пояснения, подписью на фоне кода. Если пустое, подписи нет.
     pub name: &'a str,
     pub text: &'a str,
+    /// Список: строки с флажками или файлы, но не те и другие вместе.
     pub checks: &'a [Check<'a>],
     pub files: &'a [ModalFile<'a>],
-    /// Верхний видимый файл.
-    pub first_file: usize,
+    /// Верхняя видимая строка списка.
+    pub first_row: usize,
     /// Приглушённая подпись под списком. Если пустая, её нет.
     pub note: &'a str,
     pub buttons: &'a [(&'a str, ButtonKind)],
@@ -599,16 +607,34 @@ pub struct ModalDialog<'a> {
 }
 
 impl ModalDialog<'_> {
-    fn visible_files(&self) -> &[ModalFile<'_>] {
-        let start = self.first_file.min(self.files.len());
-        let end = (start + VISIBLE_FILES).min(self.files.len());
+    fn row_count(&self) -> usize {
+        self.checks.len().max(self.files.len())
+    }
 
-        &self.files[start..end]
+    /// Номера видимых строк списка, когда их видно `page`.
+    fn visible_rows(&self, page: usize) -> Range<usize> {
+        let start = self.first_row.min(self.row_count().saturating_sub(page));
+
+        start..(start + page).min(self.row_count())
+    }
+
+    /// Видимые строки с флажками и их номера.
+    fn visible_checks(&self, page: usize) -> impl Iterator<Item = (usize, &Check<'_>)> {
+        let rows = self.visible_rows(page);
+
+        (self.checks.iter().enumerate())
+            .skip(rows.start)
+            .take(rows.len())
+    }
+
+    fn visible_files(&self, page: usize) -> &[ModalFile<'_>] {
+        self.files.get(self.visible_rows(page)).unwrap_or_default()
     }
 }
 
 /// Сдвигает окошко `rect` на `shift`, не давая ему выйти за область `width` на `height`. Возвращает
-/// место и то, на сколько окошко сдвинулось на деле.
+/// место и оставшийся сдвиг: доли пикселя в нём сохраняются, иначе медленное перетаскивание,
+/// сложенное из мелких шагов, отставало бы от указателя.
 pub fn clamp_shifted(
     rect: Rect,
     shift: (f32, f32),
@@ -616,8 +642,9 @@ pub fn clamp_shifted(
 ) -> (Rect, (f32, f32)) {
     let left = (rect.left + shift.0).clamp(0.0, (width as f32 - rect.width).max(0.0));
     let max_top = (height as i32 - rect.height as i32).max(0);
-    let top = (rect.top + shift.1.round() as i32).clamp(0, max_top);
-    let shift = (left - rect.left, (top - rect.top) as f32);
+    let top_shift = shift.1.clamp(-rect.top as f32, (max_top - rect.top) as f32);
+    let top = rect.top + top_shift.round() as i32;
+    let shift = (left - rect.left, top_shift);
 
     (Rect { left, top, ..rect }, shift)
 }
@@ -650,7 +677,7 @@ mod tests {
             text: TEXT,
             checks: &[],
             files: &[],
-            first_file: 0,
+            first_row: 0,
             note: "",
             buttons,
             focus: Focus::Button(1),
@@ -675,7 +702,7 @@ mod tests {
         let dialog = ModalDialog {
             checks: &checks,
             files: &[],
-            first_file: 0,
+            first_row: 0,
             ..warning_dialog(&buttons)
         };
         let rect = PixelRect {

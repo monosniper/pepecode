@@ -30,6 +30,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Без возможности `tests` у pepe-lib: настоящий буфер обмена и загрузка грамматик.
       - run: cargo clippy --workspace -- -D warnings
+      # Без возможностей, которые включают соседние крейты: то, что собирается в редактор.
+      - run: cargo clippy -p pepe -- -D warnings
       # Границы компонентов crates/pepe (tools/arch) и строки интерфейса.
       - run: cargo run -p pepe-arch
       - run: python3 tools/texts.py .

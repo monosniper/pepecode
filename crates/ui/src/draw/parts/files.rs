@@ -184,6 +184,11 @@ pub fn tree_node(edit: Option<TreeEdit>, line: usize) -> Option<usize> {
     }
 }
 
+/// Показана ли в строке `line` ошибка под полем имени.
+pub fn is_error_row(edit: Option<TreeEdit>, line: usize) -> bool {
+    edit.is_some_and(|edit| edit.row_content(line) == RowContent::Error)
+}
+
 /// Место поля имени с рамкой `rect`.
 pub fn tree_field_layout(scale: Scale, rect: Rect) -> FieldLayout {
     let padding = FIELD_PAD * scale.ui;
@@ -596,6 +601,8 @@ mod tests {
         let (chosen, other) = (FilesHeaderSpot::Segment(0), FilesHeaderSpot::Segment(1));
         assert_eq!(marks(None), [left(chosen)]);
         assert_eq!(marks(Some(other)), [left(chosen), left(other)]);
-        assert_eq!(marks(Some(FilesHeaderSpot::Hide)).len(), 2);
+        for spot in [FilesHeaderSpot::Hide, FilesHeaderSpot::Add] {
+            assert_eq!(marks(Some(spot)), [left(chosen), left(spot)]);
+        }
     }
 }

@@ -639,6 +639,30 @@ mod tests {
         assert_eq!(parse(""), (Settings::default(), Vec::new()));
     }
 
+    /// Образец называет каждую настройку, а его примеры разбираются без замечаний.
+    #[test]
+    fn template_names_every_setting() {
+        for language in [UiLanguage::Russian, UiLanguage::English] {
+            let template = text::text_in(language, UiText::SettingsTemplate);
+            for key in [
+                "\ninlay_hints = on\n",
+                "\n# check.my-rule.files =",
+                "\n# check.my-rule.enabled = off\n",
+            ] {
+                assert!(template.contains(key), "{language:?}: {key}");
+            }
+            let colors = (template.split("#rrggbb:\n").nth(1).unwrap().lines())
+                .take_while(|line| line.ends_with(','))
+                .flat_map(|line| line.trim_start_matches('#').split(','))
+                .map(|name| name.rsplit(' ').next().unwrap())
+                .filter(|name| !name.is_empty());
+            let mut theme = Theme::DARK;
+            for name in colors {
+                assert!(theme.color(name).is_some(), "{language:?}: {name}");
+            }
+        }
+    }
+
     #[test]
     fn theme_font_size_and_single_colors_are_read() {
         let (settings, problems) =

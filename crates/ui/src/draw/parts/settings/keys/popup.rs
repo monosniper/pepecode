@@ -4,7 +4,6 @@ use super::key_row_layout;
 use crate::{
     draw::{
         ChipState, Face, FloatingShape, Icon, PixelRect, Rect, Size,
-        fonts::face::line_height,
         parts::{
             FilledButton, FilledButtonKind, GhostButton, KEY_CHIP_HEIGHT, KeyChip, Painter,
             anchor_by,
@@ -115,7 +114,7 @@ fn popup_rect(
         height,
     };
     let rect = anchor_by(
-        line_height(ui),
+        painter.style.line(),
         at,
         (WIDTH * ui, popup_height),
         screen,

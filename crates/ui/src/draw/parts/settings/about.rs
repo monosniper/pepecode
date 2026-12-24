@@ -74,6 +74,7 @@ struct AboutLayout {
     left: f32,
     right: f32,
     status: Rect,
+    /// Есть, если помещается до кнопки.
     link: Option<Rect>,
     button: Option<Rect>,
     /// Верх первой строки после строки обновления и высота каждой.
@@ -110,6 +111,8 @@ impl AboutLayout {
             width: painter.link_width(Face::Body, label),
             ..status
         });
+        let link_right = button.map_or(status.right(), |button| button.left);
+        let link = link.filter(|link| link.right() <= link_right);
 
         AboutLayout {
             left,
@@ -176,9 +179,6 @@ pub(super) fn under(
         at.1 - f64::from(frame.body.trunc()) + f64::from(scroll),
     );
     let row_spot = |index, part| Some(SettingsSpot::Spot(SettingsPart::Row(index, part)));
-    if layout.link.is_some_and(|link| link.contains(at)) {
-        return row_spot(0, Some(RowPart::Link));
-    }
     if let Some(button) = view.status.button
         && layout.button.is_some_and(|rect| rect.contains(at))
     {
@@ -186,6 +186,9 @@ pub(super) fn under(
             true => None,
             false => row_spot(0, None),
         };
+    }
+    if layout.link.is_some_and(|link| link.contains(at)) {
+        return row_spot(0, Some(RowPart::Link));
     }
 
     (0..view.rows.len())
@@ -291,9 +294,7 @@ fn paint_status(
     let text = (painter.fonts).fit(Face::Body, &status.text, max_width, scale);
     let at = (text_left, scale.centered(Face::Body, rect.top, rect.height));
     painter.out.text(&text, at, theme.text);
-    if let Some((label, link)) = status.link.zip(layout.link)
-        && link.right() <= right
-    {
+    if let Some((label, link)) = status.link.zip(layout.link) {
         let is_hovered = hovered == Some((0, Some(RowPart::Link)));
         painter.link(Face::Body, label, shifted(link, shift), is_hovered);
     }
@@ -484,6 +485,36 @@ mod tests {
         });
         let at = (f64::from(button.left + 5.0), f64::from(frame.body + 136.0));
         assert_eq!(under(&painter, frame, (&busy, 0.0, SIZE.width), at), None);
+    }
+
+    /// Ссылка, которой не хватило места, не нажимается: кнопка на её месте остаётся кнопкой.
+    #[test]
+    fn link_without_room_does_not_take_the_button() {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let view = view();
+        let width = (300..SIZE.width)
+            .rev()
+            .find(|&width| {
+                let frame = settings_columns(width, 1.0);
+
+                AboutLayout::new(&painter, frame, width, &view)
+                    .link
+                    .is_none()
+            })
+            .unwrap();
+        let frame = settings_columns(width, 1.0);
+        let layout = AboutLayout::new(&painter, frame, width, &view);
+        let button = layout.button.unwrap();
+        for x in [button.left + 1.0, button.right() - 1.0] {
+            let at = (f64::from(x), f64::from(frame.body + 136.0));
+            let spot = under(&painter, frame, (&view, 0.0, width), at);
+            assert_eq!(spot, Some(SettingsSpot::Spot(SettingsPart::Row(0, None))));
+        }
     }
 
     #[test]

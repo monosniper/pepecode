@@ -1,5 +1,6 @@
 //! Язык интерфейса: какой действует и какой выбран в настройках. Действующий один на процесс, потому
-//! что тексты нужны и фоновым потокам. В тестах он свой у каждого потока и сначала русский.
+//! что тексты нужны и фоновым потокам. В тестах (возможность `local-language`) он свой у каждого потока и
+//! сначала русский.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,9 +13,9 @@ pub enum UiLanguage {
 impl UiLanguage {
     /// Язык локали `locale`, например `ru_RU.UTF-8`.
     pub fn of_locale(locale: &str) -> Self {
-        match locale.starts_with("ru") {
-            true => UiLanguage::Russian,
-            false => UiLanguage::English,
+        match locale.split(['_', '.', '@']).next() {
+            Some("ru") => UiLanguage::Russian,
+            _ => UiLanguage::English,
         }
     }
 
@@ -65,14 +66,14 @@ impl LanguageChoice {
     }
 }
 
-#[cfg(not(any(test, feature = "drawn")))]
+#[cfg(not(any(test, feature = "local-language")))]
 fn with<R>(work: impl FnOnce(&AtomicBool) -> R) -> R {
     static IS_ENGLISH: AtomicBool = AtomicBool::new(false);
 
     work(&IS_ENGLISH)
 }
 
-#[cfg(any(test, feature = "drawn"))]
+#[cfg(any(test, feature = "local-language"))]
 fn with<R>(work: impl FnOnce(&AtomicBool) -> R) -> R {
     thread_local! {
         static IS_ENGLISH: AtomicBool = const { AtomicBool::new(false) };

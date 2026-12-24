@@ -14,5 +14,7 @@ zeno = { version = "0.3", default-features = false, features = ["eval", "std"] }
 # Список нарисованного за кадр для проверок вида в тестах (`draw::drawn`).
 [features]
 drawn = []
+# Язык интерфейса свой у каждого потока (`text::language`): только для зависимостей тестов.
+local-language = []
 # Замеры времени для инструмента замеров (`pepe --measure`).
 measure = []

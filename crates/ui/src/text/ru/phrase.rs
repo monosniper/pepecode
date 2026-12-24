@@ -181,10 +181,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "старый просмотр не удалён, в нём есть незакоммиченные правки: {paths}"
         ),
         Phrase::Seconds(spent) => write!(f, "{spent} с"),
-        Phrase::ClaudeAsks(about) => write!(
-            f,
-            "Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}"
-        ),
+        Phrase::ClaudeAsks(about) => write!(f, "Claude просит разрешения на {about}"),
         Phrase::PageOf { page, pages } => write!(f, "стр. {page} из {pages}"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "выделено: {chars}"),
@@ -413,6 +410,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             }
             (copy, cut) => write!(f, "вставлять нечего: сначала {copy} или {cut} в дереве"),
         },
+        Phrase::SaveBeforeBranch(save) => {
+            write!(f, "есть несохранённые файлы: сохраните их")?;
+            match save.to_string() {
+                save if save.is_empty() => {}
+                save => write!(f, " ({save})")?,
+            }
+
+            write!(f, " перед сменой ветки")
+        }
         Phrase::SaveBeforeProject(key) => {
             write!(f, "есть несохранённые файлы: сохраните их")?;
             match key.to_string().as_str() {
@@ -563,13 +569,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::LineSkipped(megabytes) => {
             write!(f, "строка вывода больше {megabytes} МБ пропущена")
         }
-        Phrase::PdfNotParsedBecause(error) => {
-            write!(f, "{}: {error:?}", text(UiText::PdfNotParsed))
-        }
         Phrase::PictureTooBig { width, height } => {
             write!(f, "картинка {width}x{height} слишком большая")
         }
-        Phrase::UnexpectedColor(kind) => write!(f, "неожиданный вид цвета {kind:?}"),
         Phrase::PreviewTooBig(kilobytes) => {
             write!(f, "Файл больше {kilobytes} КБ: предпросмотр не строится.")
         }

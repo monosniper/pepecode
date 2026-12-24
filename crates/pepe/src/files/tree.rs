@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 use pepe_core::Tree;
 use pepe_ui::draw::{
     InputView, PixelRect, UiStyle,
-    parts::{TreeEdit, row_height, tree_node, tree_row_field_layout, tree_rows},
+    parts::{TreeEdit, is_error_row, row_height, tree_node, tree_row_field_layout, tree_rows},
 };
 
 use super::{
@@ -62,6 +62,27 @@ impl TreeState {
 
     pub(super) fn row_of(&self, path: &std::path::Path) -> Option<usize> {
         self.tree.nodes().iter().position(|node| node.path == path)
+    }
+
+    /// Ошибка имени под точкой `at` области дерева: её полный текст и строка, в которой она
+    /// нарисована в `now`.
+    pub(super) fn error_at(
+        &self,
+        at: Point,
+        area: PixelRect,
+        name_field: Option<&NameFieldView>,
+        (style, now): (&UiStyle, Instant),
+    ) -> Option<(String, Rect)> {
+        let name_edit = tree_edit(&self.tree, name_field);
+        let row_height = row_height(style.scale.ui);
+        let count = tree_rows(self.tree.nodes().len(), name_edit);
+        let mut rows = self.scroll.visible((row_height, area.height), count, now);
+        let (_, top) = rows.find(|&(line, _)| is_error_row(name_edit, line))?;
+        let rect = Rect::new(0.0, top.into(), area.width as f64, row_height as f64);
+
+        let error = name_edit?.error?;
+
+        rect.contains(at).then(|| (error.to_owned(), rect))
     }
 
     /// Номер строки дерева, нарисованной в `now` под точкой `at` его области.

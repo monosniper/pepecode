@@ -33,6 +33,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --locked -- -D warnings
+      - run: cargo clippy -p pepe --locked -- -D warnings
       - run: cargo run --locked -p pepe-arch
       - run: python3 tools/texts.py .
       - run: python3 tools/release_test.py

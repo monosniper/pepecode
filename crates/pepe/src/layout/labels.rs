@@ -81,7 +81,7 @@ pub(super) fn paint_tooltip(style: &UiStyle, views: &ViewReader, out: &mut DrawL
                 text: name,
                 hint: &hint,
             };
-            label.draw_beside(out, style, fonts, anchor);
+            label.draw_beside(out, style, fonts, anchor, window.unwrap_or(anchor));
         }
         TooltipText::Text(text) => {
             let label = TooltipLabel {

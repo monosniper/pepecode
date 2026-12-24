@@ -67,16 +67,12 @@ pub(super) struct PdfTab {
     updated_at: Option<Instant>,
 }
 
-/// Раскладка PDF в месте `rect`. Высота строки берётся из нынешнего стиля.
+/// Раскладка PDF в месте `rect`.
 pub(super) fn frame_in(rect: Rect, views: &ViewReader) -> PdfLayout {
     let style = views.style();
     let cell = views.fonts().cell(style.scale);
-    let frame = pdf_frame(rect.area(), style.scale.ui, cell);
 
-    PdfLayout {
-        line: style.line().max(1),
-        ..frame
-    }
+    pdf_frame(rect.area(), style, cell)
 }
 
 /// Сколько строк во всех страницах `spans` и сколько помещается на экране.

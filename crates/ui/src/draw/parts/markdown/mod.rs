@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::Painter;
 use crate::{
     draw::{Face, Icon, Item, PixelRect, Rect, Size, parts::markdown::select::MarkdownPosition},
-    markdown::{Block, BlockKind, Image, Style},
+    markdown::{Block, BlockKind, Image, Style, image_name},
     theme::{BOLD, ITALIC, ROMAN},
 };
 
@@ -331,9 +331,7 @@ impl Painter<'_> {
 fn caption(block: &Block, image: &Image) -> String {
     let alt: String = block.runs.iter().map(|run| run.text.as_str()).collect();
     match alt.trim() {
-        "" => (image.src.rsplit('/').next())
-            .unwrap_or_default()
-            .to_owned(),
+        "" => image_name(&image.src).to_owned(),
         alt => alt.to_owned(),
     }
 }
@@ -403,5 +401,32 @@ mod tests {
             document.text(whole.0, whole.1),
             "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт"
         );
+    }
+
+    /// Две таблицы через пустую строку - два широких блока, а в скопированном тексте между ними
+    /// пустая строка.
+    #[test]
+    fn neighbour_tables_are_laid_out_apart() {
+        let wide_cell = "слово ".repeat(60);
+        let text = format!(
+            "| {wide_cell} | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |\n"
+        );
+        let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
+        let painter = Painter {
+            out: &mut out,
+            style: &crate::draw::DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let document = painter.markdown_layout(&Arc::new(blocks(&text)), 600);
+        assert_eq!(document.wide_blocks().len(), 1);
+        assert!(document.wide_block_of(1).is_some() && document.wide_block_of(2).is_none());
+        let second_column = |line: usize| document.lines[line].runs[1].x;
+        assert!(second_column(2) < second_column(0));
+        let end = MarkdownPosition {
+            block: usize::MAX,
+            offset: 0,
+        };
+        let copied = document.text(MarkdownPosition::default(), end);
+        assert!(copied.contains("1\t2\n\nc\td"), "{copied:?}");
     }
 }

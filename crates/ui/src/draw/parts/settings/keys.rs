@@ -550,7 +550,11 @@ fn paint_row(
     let surface = fill.unwrap_or(theme.background);
     let name_left = left + ROW_PAD * ui;
     let mut chip_left = layout.chips_left;
-    let max_width = (chip_left - name_left - 8.0 * ui).max(0.0);
+    let problem_width = match row.problem {
+        Some(_) => 6.0 * ui + scale.icon(Size::S16),
+        None => 0.0,
+    };
+    let max_width = (chip_left - name_left - problem_width - 8.0 * ui).max(0.0);
     let name = painter.fonts.fit(Face::Body, &row.name, max_width, scale);
     let color = if row.changed {
         theme.accent
@@ -560,10 +564,9 @@ fn paint_row(
     let text_top = scale.centered(Face::Body, top, height);
     painter.out.text(&name, (name_left, text_top), color);
     let name_width = name.width();
-    let shown_name = name.text().to_owned();
     painter.underline(
         Face::Body,
-        (&shown_name, &row.letters),
+        (name.text(), &row.name, &row.letters),
         (name_left, text_top),
     );
     if row.problem.is_some() {
@@ -615,5 +618,51 @@ fn paint_row(
             let reset = (Icon::RotateCcw, KeySpot::Reset(index));
             button(painter, layout.buttons_left + (BUTTON + 4.0) * ui, reset);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{
+        DEFAULT_STYLE, DrawList, Fonts, Item, parts::settings::keys::view::KeyChipView,
+    };
+
+    #[test]
+    fn warning_of_a_long_name_is_not_under_the_chips() {
+        let row = KeyRow {
+            name: "очень длинное имя действия ".repeat(5),
+            letters: Vec::new(),
+            changed: false,
+            problem: Some("занято".into()),
+            chips: vec![KeyChipView {
+                label: "Ctrl+Alt+K".into(),
+                state: ChipState::Normal,
+                tooltip: None,
+            }],
+        };
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let columns = (20.0, 500.0);
+        let chips_left = key_row_layout(&painter, &row, columns, 0.0).chips_left;
+        paint_row(
+            &mut painter,
+            (0, columns, 0.0),
+            (&row, (false, false)),
+            None,
+        );
+        let mut icons = out.items().iter().filter_map(|item| match item {
+            Item::Icon {
+                icon: Icon::Warning,
+                at,
+                ..
+            } => Some(at.0),
+            _ => None,
+        });
+        assert!(icons.next().unwrap() + Size::S16.width(1.0) <= chips_left);
     }
 }

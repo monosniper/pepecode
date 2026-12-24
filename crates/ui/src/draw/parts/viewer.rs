@@ -5,7 +5,7 @@ pub(crate) mod image;
 
 use std::sync::Arc;
 
-use super::{GhostButton, Painter};
+use super::{GhostButton, Painter, modal::wrap};
 use crate::{
     draw::{
         Face, FloatingShape, Icon, Item, PixelRect, Rect, Size, TooltipLabel,
@@ -110,7 +110,9 @@ impl Painter<'_> {
         let text_right = button_rects.first().map_or(width as f32, |rect| rect.left) - gap;
         let mut left = self.scaled(BAR_LEFT);
         let text_top = |face: Face| scale.centered(face, 0, height);
-        left += self.write(Face::Strong, bar.name, (left, text_top(Face::Strong)), text);
+        let name = (self.fonts).fit(Face::Strong, bar.name, text_right - left, scale);
+        self.out.text(&name, (left, text_top(Face::Strong)), text);
+        left += name.width();
         for detail in bar.details.iter().filter(|detail| !detail.is_empty()) {
             let dot_width = self.width(Face::Caption, "·");
             let detail_width = self.width(Face::Small, detail);
@@ -173,31 +175,42 @@ impl Painter<'_> {
     }
 
     /// Рисует надпись `notice` посередине места `(width, height)`: значок на фоне, заголовок и
-    /// пояснение.
+    /// пояснение, перенесённое по ширине места.
     pub fn notice(&mut self, (width, height): (usize, usize), notice: &Notice) {
         let (scale, theme) = (self.style.scale, &self.style.theme);
         let (error_color, dim, text, muted) = (theme.error, theme.dim, theme.text, theme.muted);
         let width = width as f32;
         let badge_side = scale.size(BADGE);
         let title_height = scale.line(Face::Title);
+        let detail_height = scale.line(Face::Caption);
+        let max_width = (width - 2.0 * self.scaled(NOTICE_PAD)).max(0.0);
+        let look = (self.style, self.fonts, Face::Caption);
+        let detail_lines = match &notice.detail[..] {
+            "" => Vec::new(),
+            detail => wrap(look, detail, max_width, 0.0),
+        };
         let total_height = badge_side
             + scale.size(BADGE_GAP)
             + title_height
             + match notice.detail.is_empty() {
                 true => 0,
-                false => scale.size(DETAIL_GAP) + scale.line(Face::Caption),
+                false => scale.size(DETAIL_GAP) + detail_lines.len() * detail_height,
             };
         let mut next_top = (height as i32 - total_height as i32) / 2;
         let left = (width - badge_side as f32) / 2.0;
         let icon_color = if notice.is_error { error_color } else { dim };
         self.icon_badge((left, next_top), (notice.icon, icon_color));
         next_top += (badge_side + scale.size(BADGE_GAP)) as i32;
-        let text_left = ((width - self.width(Face::Title, &notice.title)) / 2.0).max(0.0);
-        self.write(Face::Title, &notice.title, (text_left, next_top), text);
-        if !notice.detail.is_empty() {
-            next_top += (title_height + scale.size(DETAIL_GAP)) as i32;
-            let text_left = ((width - self.width(Face::Caption, &notice.detail)) / 2.0).max(0.0);
-            self.write(Face::Caption, &notice.detail, (text_left, next_top), muted);
+        let mut write_line = |face, line: &str, top, color| {
+            let line = self.fonts.fit(face, line, max_width, scale);
+            let left = ((width - line.width()) / 2.0).max(0.0);
+            self.out.text(&line, (left, top), color);
+        };
+        write_line(Face::Title, &notice.title, next_top, text);
+        next_top += (title_height + scale.size(DETAIL_GAP)) as i32;
+        for line in &detail_lines {
+            write_line(Face::Caption, line.trim_end(), next_top, muted);
+            next_top += detail_height as i32;
         }
     }
 }
@@ -464,6 +477,8 @@ pub(crate) const PILL_MARGIN: f32 = 12.0;
 /// Промежутки надписи посередине просмотра: до заголовка и до пояснения.
 pub(crate) const BADGE_GAP: f32 = 12.0;
 pub(crate) const DETAIL_GAP: f32 = 4.0;
+/// Наименьшее поле по бокам надписи.
+pub(crate) const NOTICE_PAD: f32 = 12.0;
 
 /// Полоса над просмотром: имя файла, сведения через точку, подпись справа и кнопки со значком и
 /// подписью.
@@ -481,4 +496,67 @@ pub struct Notice {
     pub is_error: bool,
     pub title: String,
     pub detail: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, DrawnText, Fonts};
+
+    /// Рисует `draw` и передаёт надписи в `check`.
+    fn with_texts(draw: impl FnOnce(&mut Painter), check: impl FnOnce(Vec<DrawnText>)) {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        draw(&mut Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        });
+        check(out.texts());
+    }
+
+    #[test]
+    fn long_name_stops_before_the_buttons() {
+        let bar = ViewerBar {
+            name: &"имя".repeat(40),
+            details: &["10 КБ"],
+            aside: "подпись",
+            actions: &[(BarButton::Player, Icon::Play, "Открыть")],
+        };
+        with_texts(
+            |painter| painter.view_bar((300, 36), &bar, None),
+            |texts| {
+                let button = texts.iter().find(|it| it.text == "Открыть").unwrap();
+                assert!(texts[0].text.ends_with('…'));
+                assert!(texts[0].left + texts[0].width < button.left);
+            },
+        );
+    }
+
+    #[test]
+    fn long_explanation_of_a_notice_is_wrapped() {
+        let detail = "очень длинная ошибка разбора ".repeat(10);
+        let notice = |detail: &str| Notice {
+            icon: Icon::Image,
+            is_error: true,
+            title: "SVG не разобран".into(),
+            detail: detail.into(),
+        };
+        with_texts(
+            |painter| painter.notice((300, 400), &notice(&detail)),
+            |texts| {
+                let lines: Vec<&str> = texts[1..].iter().map(|it| it.text).collect();
+                assert!(lines.len() > 1);
+                assert_eq!(lines.join(" "), detail.trim_end());
+                assert!(
+                    texts
+                        .iter()
+                        .all(|it| it.left >= 0.0 && it.left + it.width <= 300.0)
+                );
+            },
+        );
+        with_texts(
+            |painter| painter.notice((300, 400), &notice(&"x".repeat(200))),
+            |texts| assert!(texts[1].text.ends_with('…')),
+        );
+    }
 }

@@ -31,7 +31,7 @@ pub use code::decorations::{ProblemLine, TextDecorations};
 pub use code::gutter::MethodIcon;
 pub use display::{DrawList, DrawnText, Item, LineColors};
 pub use docblock::DocBlock;
-pub use fonts::face::{FONT_SIZE, Face, line_height};
+pub use fonts::face::{FONT_SIZE, Face};
 pub use fonts::{Fonts, Line};
 pub use geom::{PixelRect, Rect, scaled};
 pub use icons::{Icon, Size, file_icon};

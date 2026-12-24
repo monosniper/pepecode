@@ -573,6 +573,29 @@ fn plus_button_makes_a_file_in_the_root() {
 
 /// Новый файл создаётся в выбранном каталоге вместе с недостающими каталогами. Отказ виден под
 /// полем, и правка имени его убирает.
+/// Длинная ошибка имени в узкой панели обрезана, а целиком её показывает подсказка.
+#[test]
+fn name_error_is_read_in_full_in_a_tooltip() {
+    in_both_orders(FILES, |h| {
+        select_row(h, "src");
+        press_key(h, "Insert");
+        enter_name(h, &format!("../{}", "x".repeat(80)));
+        let error = name_error(h).unwrap().to_owned();
+        let shown = h
+            .rows(&TREE)
+            .into_iter()
+            .find(|(_, text)| text.ends_with('…'));
+        let (_, shown) = shown.expect("ошибка обрезана");
+        h.exec.move_pointer(h.label(&TREE, &shown));
+        h.advance_and_wake(crate::exec::input::TOOLTIP_DELAY);
+        let tooltip = h.see::<crate::exec::view::Tooltip>(&()).unwrap();
+        let text = tooltip.as_ref().map(|tooltip| tooltip.text.clone());
+        let expected = crate::exec::input::TooltipText::Text(error.into());
+        assert_eq!(text, Some(expected));
+        assert_eq!(h.focus(), NAME);
+    });
+}
+
 #[test]
 fn name_field_makes_files_and_folders_and_shows_refusals() {
     in_both_orders(FILES, |h| {

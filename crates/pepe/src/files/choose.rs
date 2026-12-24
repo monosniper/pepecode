@@ -8,8 +8,8 @@ use crate::{
     claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId, Cx, ViewReader,
-        input::{KeyAction, PointerCapture},
-        view::{HeldModifiers, Point},
+        input::{KeyAction, PointerCapture, TooltipContent, TooltipText},
+        view::{HeldModifiers, Point, Rect},
     },
     file_ops::view::NameField,
     layout::msg::LayoutMsg,
@@ -46,6 +46,34 @@ impl Files {
         let tree_state = self.tree.get(&())?;
 
         tree_state.row_at(point, tree_rect.area(), name_field, (views.style(), now))
+    }
+
+    /// Подсказка с полным текстом ошибки имени, если она под точкой `at`: в строке дерева длинная
+    /// ошибка обрезана.
+    pub(super) fn name_error_tooltip(
+        &self,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<TooltipContent> {
+        let tree_rect = views.place(&TREE)?.1.rect;
+        let point = Point {
+            x: at.x - tree_rect.x,
+            y: at.y - tree_rect.y,
+        };
+        let name_field = views.read::<NameField>(&());
+        let look = (views.style(), now);
+        let (error, rect) =
+            (self.tree.get(&())?).error_at(point, tree_rect.area(), name_field, look)?;
+
+        Some(TooltipContent {
+            text: TooltipText::Text(error.into()),
+            anchor: Rect {
+                x: tree_rect.x + rect.x,
+                y: tree_rect.y + rect.y,
+                ..rect
+            },
+        })
     }
 
     /// Дерево для смены выбора пользователем: пути, ждавшие своих строк, больше не выберутся.

@@ -207,7 +207,14 @@ impl<'a> RowLayout<'a> {
         };
         let text = buffer.line(line, from..to);
         let tab_width = editor.indentation().tab_width;
-        let laid = (self.fonts).lay_code(&text, (tab_width, direction), self.style.scale);
+        // Подсказки раздвигают готовую строку, и на места табов не влияют.
+        let inlay_cells = |inlays: &[Inlay]| inlays.iter().map(Inlay::cells).sum::<usize>();
+        let start_cell = match from_cell {
+            0 => 0,
+            _ => from_cell - inlay_cells(inlays_between(editor, line, 0, from)),
+        };
+        let layout = (tab_width, start_cell, direction);
+        let laid = (self.fonts).lay_code(&text, layout, self.style.scale);
         let mut gaps: Vec<(usize, f32)> = (inlays_between(editor, line, from, to).iter())
             .map(|inlay| (inlay.at.column - from, inlay.cells() as f32 * grid.cell))
             .collect();

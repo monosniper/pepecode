@@ -38,7 +38,7 @@ impl ComputeView<Decorations> for LineInfo {
         let line_blames = self.blame.as_ref().zip(caret_line);
         let note = line_blames.and_then(|(blames, line)| {
             let blame = blames.get(line)?.as_ref()?;
-            let date = git::date(blame.time);
+            let date = blame.date();
 
             Some((
                 line,

@@ -38,6 +38,11 @@ impl Rows<'_> {
         }
     }
 
+    /// Помещаются ли не все строки.
+    pub fn is_scrollable(&self) -> bool {
+        self.max_top() > 0.0
+    }
+
     fn max_top(&self) -> f64 {
         match *self {
             Rows::Even { count, page } => count.saturating_sub(page) as f64,

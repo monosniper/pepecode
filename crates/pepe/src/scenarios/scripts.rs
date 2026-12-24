@@ -720,3 +720,33 @@ fn composed_text_stands_at_the_caret_of_a_long_line() {
         }
     });
 }
+
+/// В длинной строке, прокрученной вбок, табы стоят на своих местах и после широкого знака.
+#[test]
+fn tabs_keep_their_places_when_the_line_is_scrolled_sideways() {
+    let line = format!("漢b漢{}", "ab\tc".repeat(300));
+    let files: &[(&str, &str)] = &[("a.txt", &format!("{line}\n"))];
+    in_both_orders(files, |h| {
+        h.open("a.txt", false);
+        let whole_line = caret_cells_of_line(&line);
+        h.key("End");
+        h.settle();
+        let row = row(h, "a.txt", 0);
+        assert!(row.from > 0, "разложена часть строки");
+        let shown = caret_cells(h, "a.txt", 0);
+        assert_eq!(shown[..], whole_line[row.from..row.from + shown.len()]);
+    });
+}
+
+/// Ячейка перед каждым символом строки `line` и за последним, если показать её целиком.
+fn caret_cells_of_line(line: &str) -> Vec<usize> {
+    let mut end = 0;
+    let mut cells = Vec::new();
+    for grapheme in pepe_core::cells::graphemes(line, 0, pepe_core::TAB_WIDTH) {
+        cells.push(grapheme.cell);
+        end = grapheme.end;
+    }
+    cells.push(end);
+
+    cells
+}

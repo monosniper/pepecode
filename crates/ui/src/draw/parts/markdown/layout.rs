@@ -147,7 +147,9 @@ impl Painter<'_> {
                         self.wrap(block, max_width).into_iter().enumerate()
                     {
                         // Маркер пункта ставится перед первой строкой, в отступе пункта.
-                        if let (0, Some(marker)) = (line_number, marker) {
+                        if let (0, Some(marker)) = (line_number, marker)
+                            && !marker.is_empty()
+                        {
                             let marker_width = self.text_width(Face::Prose, marker);
                             runs.insert(
                                 0,
@@ -410,8 +412,8 @@ impl Painter<'_> {
 }
 
 /// Записывает у каждой строки, с какого символа блока она начинается, а у первой строки блока - ещё
-/// и то, что ставится перед ней при копировании. Следующий пункт списка и строка таблицы начинаются
-/// с новой строки, остальные блоки отделяются пустой.
+/// и то, что ставится перед ней при копировании. Следующий пункт списка и строка той же таблицы
+/// начинаются с новой строки, остальные блоки отделяются пустой.
 fn set_separators(lines: &mut [Line], blocks: &[Block]) {
     let mut char_count = 0;
     for index in 0..lines.len() {
@@ -426,7 +428,7 @@ fn set_separators(lines: &mut [Line], blocks: &[Block]) {
                 matches!(
                     (&previous.kind, &current.kind),
                     (BlockKind::Item(..), BlockKind::Item(..))
-                        | (BlockKind::Row(_), BlockKind::Row(_))
+                        | (BlockKind::Row(_), BlockKind::Row(false))
                 )
             });
             lines[index].separator = if is_tight { "\n" } else { "\n\n" };

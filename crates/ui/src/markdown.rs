@@ -70,7 +70,8 @@ pub(crate) enum BlockKind {
     Paragraph,
     /// Блок кода: его строки остаются как есть и не склеиваются.
     Code,
-    /// Пункт списка: глубина вложенности и маркер (`•`, `3.`, `☐`, `☑`).
+    /// Пункт списка: глубина вложенности и маркер (`•`, `3.`, `☐`, `☑`). У продолжения пункта
+    /// после картинки маркер пуст.
     Item(usize, String),
     Rule,
     /// Строка таблицы, ячейки разделены `CELL`; `true` - строка заголовка.
@@ -91,9 +92,11 @@ impl Image {
     /// Лежит ли картинка в сети. Такие картинки не загружаются: щелчок по заглушке открывает адрес
     /// в браузере.
     pub(crate) fn is_remote(&self) -> bool {
-        ["http://", "https://"]
-            .iter()
-            .any(|scheme| self.src.starts_with(scheme))
+        let has_scheme = |scheme: &str| {
+            (self.src.get(..scheme.len())).is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+        };
+
+        has_scheme("http://") || has_scheme("https://")
     }
 }
 
@@ -123,9 +126,12 @@ pub struct Block {
 
 /// Сколько первых блоков из `blocks` - строки одной таблицы.
 pub(crate) fn table_len(blocks: &[Block]) -> usize {
-    (blocks.iter())
-        .take_while(|block| matches!(block.kind, BlockKind::Row(_)))
-        .count()
+    let is_row = |(index, block): &(usize, &Block)| match block.kind {
+        BlockKind::Row(is_header) => !is_header || *index == 0,
+        _ => false,
+    };
+
+    blocks.iter().enumerate().take_while(is_row).count()
 }
 
 /// Блоки текста `source` без растров картинок: так показываются описания в подсказках.
@@ -133,8 +139,23 @@ pub fn blocks(source: &str) -> Vec<Block> {
     blocks_with(source, &mut |_| None)
 }
 
+/// Чем продолжается блок вида `kind` после картинки внутри него.
+fn kind_after_image(kind: Option<&BlockKind>) -> BlockKind {
+    match kind {
+        Some(BlockKind::Heading(level)) => BlockKind::Heading(*level),
+        Some(BlockKind::Item(depth, _)) => BlockKind::Item(*depth, String::new()),
+        _ => BlockKind::Paragraph,
+    }
+}
+
+/// Имя файла в адресе картинки `src`: им подписана картинка без `alt`.
+pub(crate) fn image_name(src: &str) -> &str {
+    src.rsplit('/').next().unwrap_or_default()
+}
+
 /// Блоки предпросмотра текста `source` по порядку. Растр картинки по её адресу даёт `load`.
-/// Картинка становится отдельным блоком, а текст абзаца после неё - новым абзацем.
+/// Картинка становится отдельным блоком, а текст после неё - новым блоком того же вида. В ячейке
+/// таблицы вместо картинки стоит её подпись.
 pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaster>) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut style = Style::default();
@@ -173,6 +194,17 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                       (src, link): (String, &Option<String>),
                       quote_depth,
                       load: &mut dyn FnMut(&str) -> Option<ImageRaster>| {
+        // Маркер пункта, начатого картинкой, стоит перед ней.
+        if let Some(Block {
+            kind: BlockKind::Item(_, marker),
+            runs,
+            ..
+        }) = current
+            && !marker.is_empty()
+            && runs.is_empty()
+        {
+            push_text(current, "", Style::default(), &None);
+        }
         let raster = load(&src);
         let link = link.clone();
         start_block(
@@ -183,10 +215,31 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
         );
         push_text(current, "", Style::default(), &None);
     };
+    let is_row = |current: &Option<Block>| {
+        matches!(
+            current,
+            Some(Block {
+                kind: BlockKind::Row(_),
+                ..
+            })
+        )
+    };
+    let mut after_image = BlockKind::Paragraph;
+    // Имя картинки в ячейке, пока подписи у неё не нашлось.
+    let mut cell_image: Option<String> = None;
     for event in Parser::new_ext(source, options()) {
         match event {
+            Event::Start(Tag::Image { dest_url, .. }) if is_row(&current) => {
+                cell_image = Some(image_name(&dest_url).to_owned());
+            }
+            Event::End(TagEnd::Image) if is_row(&current) => {
+                if let Some(name) = cell_image.take() {
+                    push_text(&mut current, &name, style, &link_url);
+                }
+            }
             Event::Start(Tag::Image { dest_url, .. }) => {
                 let src = dest_url.into_string();
+                after_image = kind_after_image(current.as_ref().map(|block| &block.kind));
                 push_image(
                     &mut current,
                     &mut blocks,
@@ -196,6 +249,12 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 );
             }
             Event::End(TagEnd::Image) => {
+                start_block(&mut current, &mut blocks, after_image.clone(), quote_depth);
+            }
+            // Продолжение, которому нечего показать, не достаётся следующему блоку.
+            Event::End(TagEnd::Heading(_) | TagEnd::Item)
+                if current.as_ref().is_some_and(|block| block.runs.is_empty()) =>
+            {
                 start_block(&mut current, &mut blocks, BlockKind::Paragraph, quote_depth);
             }
             Event::Start(Tag::Heading { level, .. }) => {
@@ -292,8 +351,12 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 start_block(&mut current, &mut blocks, BlockKind::Rule, quote_depth);
                 push_text(&mut current, "", Style::default(), &None);
             }
-            Event::Text(text) => push_text(&mut current, &text, style, &link_url),
+            Event::Text(text) => {
+                cell_image = None;
+                push_text(&mut current, &text, style, &link_url);
+            }
             Event::Code(text) => {
+                cell_image = None;
                 let code_style = Style {
                     code: true,
                     ..style
@@ -308,6 +371,16 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                     push_text(&mut current, &text, style, &link_url);
                 }
                 for (src, alt) in images {
+                    if is_row(&current) {
+                        let label = if alt.is_empty() {
+                            image_name(&src)
+                        } else {
+                            &alt
+                        };
+                        push_text(&mut current, label, style, &link_url);
+                        continue;
+                    }
+                    let after_image = kind_after_image(current.as_ref().map(|block| &block.kind));
                     push_image(
                         &mut current,
                         &mut blocks,
@@ -316,7 +389,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                         load,
                     );
                     push_text(&mut current, &alt, Style::default(), &None);
-                    start_block(&mut current, &mut blocks, BlockKind::Paragraph, quote_depth);
+                    start_block(&mut current, &mut blocks, after_image, quote_depth);
                 }
             }
             _ => {}
@@ -459,5 +532,73 @@ mod tests {
             Some("a.png")
         );
         assert_eq!(attribute(" data-src=\"b\"", "src"), None);
+    }
+
+    /// Виды и тексты блоков.
+    fn kinds_and_texts(source: &str) -> Vec<(BlockKind, String)> {
+        let text = |block: &Block| block.runs.iter().map(|run| run.text.as_str()).collect();
+
+        (blocks(source).iter())
+            .map(|block| (block.kind.clone(), text(block)))
+            .collect()
+    }
+
+    #[test]
+    fn picture_in_a_table_cell_is_its_label() {
+        let table = "| a | b | c |\n|---|---|---|\n\
+                     | [![сборка](b.svg)](https://x.org) | ![](img/c.png) | <img src=\"d.png\"> |\n";
+        let expected = [
+            (BlockKind::Row(true), format!("a{CELL}b{CELL}c")),
+            (
+                BlockKind::Row(false),
+                format!("сборка{CELL}c.png{CELL}d.png"),
+            ),
+        ];
+        assert_eq!(kinds_and_texts(table), expected);
+        let badge = &blocks(table)[1].runs[0];
+        assert_eq!(badge.url.as_deref(), Some("https://x.org"));
+    }
+
+    #[test]
+    fn block_goes_on_after_a_picture_in_it() {
+        let is_image = |kind: &BlockKind| matches!(kind, BlockKind::Image(_));
+        let item = |marker: &str| BlockKind::Item(0, marker.into());
+        let list = kinds_and_texts("3. ![x](a.png) текст\n4. далее\n\nабзац\n");
+        assert_eq!(list[0], (item("3."), String::new()));
+        assert!(is_image(&list[1].0));
+        assert_eq!(list[2], (item(""), " текст".into()));
+        assert_eq!(list[3], (item("4."), "далее".into()));
+        assert_eq!(list[4], (BlockKind::Paragraph, "абзац".into()));
+        let list = kinds_and_texts("- ![x](a.png)\n\nабзац\n");
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[2], (BlockKind::Paragraph, "абзац".into()));
+        let heading = kinds_and_texts("## ![x](a.png) имя\n\n# <img src=\"b.png\">\n\n<b>\n");
+        assert!(is_image(&heading[0].0));
+        assert_eq!(heading[1], (BlockKind::Heading(2), " имя".into()));
+        assert!(is_image(&heading[2].0));
+        assert_eq!(heading[3].0, BlockKind::Paragraph);
+    }
+
+    #[test]
+    fn neighbour_tables_are_counted_apart() {
+        let table = "| a |\n|---|\n| 1 |\n";
+        let blocks = blocks(&format!("{table}\n{table}"));
+        assert_eq!((blocks.len(), table_len(&blocks)), (4, 2));
+        assert_eq!(table_len(&blocks[2..]), 2);
+    }
+
+    #[test]
+    fn scheme_of_a_remote_picture_ignores_case() {
+        let is_remote = |src: &str| {
+            let image = Image {
+                src: src.into(),
+                link: None,
+                raster: None,
+            };
+
+            image.is_remote()
+        };
+        assert!(is_remote("HTTPS://x.org/a.png") && is_remote("http://x.org/a.png"));
+        assert!(!is_remote("img/http://a.png") && !is_remote("ht"));
     }
 }

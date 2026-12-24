@@ -1,6 +1,6 @@
 //! Ключи фраз интерфейса с подстановками и числом. Сами фразы лежат в файле языка.
 
-use std::fmt::{self, Debug, Display};
+use std::fmt::{self, Display};
 
 use super::{UiLanguage, UiText, en, language, ru};
 
@@ -315,6 +315,8 @@ pub enum Phrase<'a> {
         cut: &'a dyn Display,
     },
     SaveBeforeProject(&'a dyn Display),
+    /// Отказ сменить ветку: сочетание сохранения; пустое, если его нет.
+    SaveBeforeBranch(&'a dyn Display),
     ServerNotInstalled {
         name: &'a dyn Display,
         why: &'a dyn Display,
@@ -412,12 +414,10 @@ pub enum Phrase<'a> {
         megabytes: usize,
     },
     LineSkipped(u64),
-    PdfNotParsedBecause(&'a dyn Debug),
     PictureTooBig {
         width: usize,
         height: usize,
     },
-    UnexpectedColor(&'a dyn Debug),
     PreviewTooBig(usize),
     SplitTo(f32),
     ShownFirst(usize),

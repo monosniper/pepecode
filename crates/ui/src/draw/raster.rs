@@ -5,8 +5,6 @@ mod zoomed_image;
 
 use std::sync::Mutex;
 
-use cosmic_text::SwashCache;
-
 use super::{
     DrawList, Fonts, UiStyle,
     display::{Item, LineColors},
@@ -15,7 +13,7 @@ use super::{
 use crate::draw::{
     Rect,
     canvas::{Canvas, squiggle},
-    fonts::glyphs::{SharedFonts, draw_glyphs},
+    fonts::glyphs::{GlyphCache, SharedFonts, draw_glyphs},
     icons::IconCache,
     overlays::{Shadows, is_dark, scrim},
     parts::viewer::image::ImageView,
@@ -24,29 +22,16 @@ use crate::draw::{
 
 /// Кэши рисования: растры глифов и значков, маски теней, картинки. Всё остальное каждый раз
 /// рисуется заново.
+#[derive(Default)]
 pub struct Raster {
-    glyphs: SwashCache,
+    glyphs: GlyphCache,
     icons: IconCache,
     shadows: Shadows,
     /// Последняя картинка, нарисованная в масштабе: следующий кадр анимации рисуется в тот же
     /// буфер.
     zoomed_image: ZoomedImage,
     /// Уменьшенные картинки предпросмотра: они хранятся между кадрами.
-    // Для каждой картинки хранится один размер, и старые не вытесняются. Если памяти станет мало,
-    // их можно забывать по кадрам.
     scaled_images: ScaledImages,
-}
-
-impl Default for Raster {
-    fn default() -> Self {
-        Raster {
-            glyphs: SwashCache::new(),
-            icons: IconCache::default(),
-            shadows: Shadows::default(),
-            zoomed_image: ZoomedImage::default(),
-            scaled_images: ScaledImages::default(),
-        }
-    }
 }
 
 impl Raster {
@@ -270,6 +255,33 @@ mod tests {
             "вниз - гуще"
         );
         assert_eq!(pixels[0], light);
+    }
+
+    /// Цвет подсветки берётся из участка, а вне участков у текста остаётся своё начертание.
+    #[test]
+    fn text_outside_highlighted_spans_keeps_its_font_style() {
+        let fonts = Fonts::new();
+        let text = |font_style, tint| {
+            let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
+            drawn(0, |out| {
+                out.push(Item::Text {
+                    line,
+                    at: (5.0, 5),
+                    color: 0xff_ffff,
+                    font_style,
+                    tint,
+                });
+            })
+        };
+        let no_spans = || {
+            Some(LineColors {
+                spans: [].into(),
+                base: 0,
+            })
+        };
+        let italic = text(crate::theme::ITALIC, None);
+        assert_ne!(italic, text(crate::theme::ROMAN, None));
+        assert!(italic == text(crate::theme::ITALIC, no_spans()));
     }
 
     #[test]

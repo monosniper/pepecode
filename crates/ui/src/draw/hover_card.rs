@@ -51,7 +51,7 @@ impl HoverCard {
         for row in rows {
             let row_width = match row.code {
                 true => text_width(Face::Mono, row.text),
-                false => text_width(Face::Body, row.text).min(MAX_DOC_WIDTH * ui),
+                false => setter.doc_width(row.text, MAX_DOC_WIDTH * ui, ui),
             };
             content_width = content_width.max(row_width);
         }
@@ -66,7 +66,11 @@ impl HoverCard {
         let mut doc = String::new();
         let flush_doc = |setter: &mut TextSetter, doc: &mut String, parts: &mut Vec<CardPart>| {
             if !doc.trim().is_empty() {
-                parts.push(CardPart::Doc(setter.lay_doc(doc, inner_width, ui)));
+                parts.push(CardPart::Doc(setter.lay_doc(
+                    doc,
+                    inner_width + ROUNDING,
+                    ui,
+                )));
             }
             doc.clear();
         };
@@ -312,6 +316,8 @@ pub(crate) const PADDING: (f32, f32) = (8.0, 12.0);
 pub(crate) const DIAG_LINE_HEIGHT: f32 = 20.0;
 pub(crate) const GAP_TO_WORD: f32 = 4.0;
 pub(crate) const MARGIN: f32 = 8.0;
+/// Запас на округление ширины описания, по которому посчитана ширина карточки.
+const ROUNDING: f32 = 0.1;
 /// Отступ продолжения перенесённой строки кода, в пробелах.
 const CONTINUATION_INDENT: usize = 4;
 /// Отступ пункта списка на уровень вложенности.
@@ -373,3 +379,57 @@ pub(crate) const CARD: InfoStyle = InfoStyle {
 
 /// Поля подложки кода внутри строки описания, слева и справа.
 const CODE_PAD: f32 = 3.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(row: InfoRow, area_width: usize) -> HoverCard {
+        HoverCard::lay(&[row], None, area_width, (Scale::DEFAULT, &Fonts::new())).unwrap()
+    }
+
+    #[test]
+    fn address_of_a_link_does_not_widen_the_card() {
+        let doc = |text| InfoRow {
+            text,
+            colors: &[],
+            code: false,
+        };
+        let long_link = format!("[имя](https://example.org/{})", "a".repeat(200));
+        assert_eq!(card(doc(&long_link), 900).width, MIN_WIDTH);
+        let words = "слово ".repeat(12);
+        let width = card(doc(&words), 900).width;
+        let text_width = Fonts::new().width(Face::Body, words.trim_end(), Scale::DEFAULT);
+        assert!(
+            (width - text_width - 2.0 * PADDING.1).abs() < 1.0,
+            "{width}"
+        );
+    }
+
+    /// Строки, которые помещаются в карточку по ширине, показаны целиком и в очень узкой панели.
+    #[test]
+    fn code_fits_the_narrowest_card() {
+        let text = "    fn name(argument: Type) -> Result<(), Error>";
+        for area_width in [60, 90, 120, 200, 600] {
+            let row = InfoRow {
+                text,
+                colors: &[],
+                code: true,
+            };
+            let card = card(row, area_width);
+            let CardPart::Code(lines) = &card.parts[0] else {
+                panic!("код");
+            };
+            let fonts = Fonts::new();
+            for line in lines {
+                let width = fonts.width(Face::Mono, &line.text, Scale::DEFAULT);
+                let inner_width = card.width - 2.0 * PADDING.1;
+                assert!(width <= inner_width + 0.1, "{area_width}: {:?}", line.text);
+            }
+            let letters = |text: &str| text.replace(' ', "");
+            let shown: String = lines.iter().map(|line| letters(&line.text)).collect();
+            assert!(letters(text).starts_with(&shown));
+            assert!(shown == letters(text) || lines.len() == MAX_LINES);
+        }
+    }
+}
