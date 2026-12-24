@@ -402,7 +402,7 @@ fn parts_of_the_form_are_pressed_by_the_pointer() {
             let at = h.label(&FORM, label);
             h.exec.move_pointer(at);
             let target = h.see::<PointerTarget>(&()).unwrap();
-            let spot = target.hovered.as_ref().map(|(_, spot)| spot.clone());
+            let spot = target.hovered.as_ref().map(|(_, spot)| *spot);
             assert_eq!(spot, Some(HitSpot::BranchForm(expected)), "{label}");
         }
         click(h, &FORM, t(UiText::Cancel));
