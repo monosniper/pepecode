@@ -1,5 +1,6 @@
 //! Проверяет каталог грамматик: каждая грамматика редактора загружается из него так же, как в
-//! редакторе. Запуск: check_grammars <каталог>. Код выхода 1 - какая-то не загрузилась.
+//! редакторе, и правила подсветки есть у каждого языка. Запуск: check_grammars <каталог>. Код
+//! выхода 1 - какая-то не загрузилась.
 
 use std::{path::Path, process::ExitCode};
 
@@ -10,10 +11,17 @@ fn main() -> ExitCode {
         eprintln!("запуск: check_grammars <каталог>");
         return ExitCode::from(2);
     };
-    let names = Language::grammars().into_iter().map(|(name, _)| name);
     let (mut loaded_count, mut failed_count) = (0, 0);
-    for name in names {
+    for (name, languages) in Language::grammars() {
+        // Языку без своих правил подсветки остаются правила рядом с грамматикой.
+        let needs_rules = languages
+            .iter()
+            .any(|language| !language.has_own_highlights());
         match grammars::installed(Path::new(&directory), name) {
+            Ok((_, rules)) if rules.trim().is_empty() && needs_rules => {
+                eprintln!("{name}: нет правил подсветки {name}.scm");
+                failed_count += 1;
+            }
             Ok(_) => loaded_count += 1,
             Err(error) => {
                 eprintln!("{name}: {error}");

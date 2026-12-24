@@ -69,7 +69,6 @@
 //!                              нужны два шага
 //! работа                       вся фоновая работа по порядку, пока не кончится
 //! работа "чтение файла"        первая такая
-//! упала работа "чтение файла"
 //! скачано 6                    загрузка обновления сообщила, сколько мегабайт готово
 //! обрыв                        следующая загрузка обновления кончится без связи
 //! сервер                       ответы серверов языков доставлены
@@ -238,8 +237,6 @@ pub enum Step {
     Time(u64),
     /// Вся работа или первая с этим именем.
     Work(Option<String>),
-    /// Работа запаниковала.
-    WorkPanics(String),
     /// Сколько мегабайт обновления скачано.
     Downloaded(usize),
     /// Следующая загрузка обновления оборвётся.
@@ -436,10 +433,6 @@ fn parse_step(line: &Line) -> Result<Step, String> {
         "время" => Step::Time(parse_number(rest)?),
         "работа" if rest.is_empty() => Step::Work(None),
         "работа" => Step::Work(Some(parse_quoted(rest)?)),
-        "упала" => Step::WorkPanics(parse_quoted(
-            rest.strip_prefix("работа ")
-                .ok_or("надо: упала работа \"..\"")?,
-        )?),
         "скачано" => Step::Downloaded(parse_number(rest)?),
         "обрыв" if rest.is_empty() => Step::ConnectionBreaks,
         "сервер" if rest.is_empty() => Step::DeliverReplies,
@@ -572,21 +565,10 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
         ("колесо" | "тачпад", _) => return Err(format!("{command}: на сколько")),
         (_, words) => (None, words),
     };
-    let (mut button, mut modifiers, mut click_count) = (RecordedButton::Left, String::new(), 1);
-    for option in rest {
-        match *option {
-            "лево" => button = RecordedButton::Left,
-            "право" => button = RecordedButton::Right,
-            "середина" => button = RecordedButton::Middle,
-            "назад" => button = RecordedButton::Back,
-            "вперёд" => button = RecordedButton::Forward,
-            "дважды" => click_count = 2,
-            "трижды" => click_count = 3,
-            option => {
-                modifiers = parse_modifiers(option).ok_or_else(|| format!("лишнее: {option}"))?
-            }
-        }
-    }
+    let options = PointerOptions::parse(command, rest)?;
+    let button = options.button.unwrap_or(RecordedButton::Left);
+    let modifiers = options.modifiers.unwrap_or_default();
+    let click_count = options.click_count.unwrap_or(1);
 
     Ok(match command {
         "указатель" if rest.is_empty() => Step::Move(place),
@@ -620,6 +602,64 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
     })
 }
 
+/// Что стоит в шаге мыши за местом и сдвигом: каждое не больше одного раза.
+#[derive(Default)]
+struct PointerOptions {
+    button: Option<RecordedButton>,
+    click_count: Option<u32>,
+    modifiers: Option<String>,
+}
+
+impl PointerOptions {
+    /// Разбирает слова `words` шага `command`. Ошибка - слово, которое этот шаг не берёт: молча
+    /// пропущенное закрепило бы в итоге не тот сценарий.
+    fn parse(command: &str, words: &[&str]) -> Result<Self, String> {
+        let (takes_button, takes_count, takes_modifiers) = match command {
+            "щелчок" => (true, true, true),
+            "нажать" => (true, false, true),
+            "отпустить" => (true, false, false),
+            "колесо" | "тачпад" => (false, false, true),
+            _ => (false, false, false),
+        };
+        let mut options = Self::default();
+        for &word in words {
+            let button = match word {
+                "лево" => Some(RecordedButton::Left),
+                "право" => Some(RecordedButton::Right),
+                "середина" => Some(RecordedButton::Middle),
+                "назад" => Some(RecordedButton::Back),
+                "вперёд" => Some(RecordedButton::Forward),
+                _ => None,
+            };
+            let click_count = match word {
+                "дважды" => Some(2),
+                "трижды" => Some(3),
+                _ => None,
+            };
+            let modifiers = parse_modifiers(word);
+            let is_taken = match () {
+                _ if button.is_some() => {
+                    takes_button && std::mem::replace(&mut options.button, button).is_none()
+                }
+                _ if click_count.is_some() => {
+                    takes_count
+                        && std::mem::replace(&mut options.click_count, click_count).is_none()
+                }
+                _ if modifiers.is_some() => {
+                    takes_modifiers
+                        && std::mem::replace(&mut options.modifiers, modifiers).is_none()
+                }
+                _ => false,
+            };
+            if !is_taken {
+                return Err(format!("лишнее: {word}"));
+            }
+        }
+
+        Ok(options)
+    }
+}
+
 /// Путь и текст файла из команды с хвостом `путь [повтор N] [без-перевода]`.
 fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
     let mut words = rest.split_whitespace();
@@ -638,6 +678,12 @@ fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
         }
     }
     if let Some(text) = data {
+        if repeat_count.is_some() || ending.is_empty() || !line.body.is_empty() {
+            return Err(
+                "данные - уже весь текст файла: повтор, без-перевода и строки лишние".into(),
+            );
+        }
+
         return Ok((path.to_owned(), text));
     }
     let text = match repeat_count {
@@ -879,5 +925,55 @@ mod tests {
         assert_eq!(steps, expected);
         assert!(parse("---\nime \"ni\"\n").is_err(), "нет места курсора");
         assert!(parse("файл a.txt данные нет-такого.txt\n---\n").is_err());
+    }
+
+    /// Слово, которого шаг не берёт, не пропадает молча.
+    #[test]
+    fn extra_words_of_a_step_are_refused() {
+        let is_read = |step: &str| {
+            let record = format!("окно 900x500 масштаб 1\n---\n{step}\n");
+
+            parse(&record).is_ok()
+        };
+        for step in [
+            "нажать 10 20 право Ctrl",
+            "отпустить 10 20 право",
+            "щелчок 10 20 Ctrl+Shift трижды",
+            "колесо 10 20 вниз 1 Shift",
+            "тачпад 10 20 1 2 Ctrl",
+        ] {
+            assert!(is_read(step), "{step}");
+        }
+        for step in [
+            "нажать 10 20 дважды",
+            "отпустить 10 20 Ctrl",
+            "колесо 10 20 вниз 1 право",
+            "тачпад 10 20 конец дважды",
+            "указатель 10 20 Ctrl",
+            "щелчок 10 20 Ctrl Shift",
+            "щелчок 10 20 право лево",
+            "упала работа \"чтение файла\"",
+        ] {
+            assert!(!is_read(step), "{step}");
+        }
+    }
+
+    #[test]
+    fn data_of_a_file_is_not_mixed_with_other_text() {
+        let read = |file: &str| parse(&format!("окно 900x500 масштаб 1\n{file}\n---\n"));
+        let data = std::fs::read_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/pepe/tests/data"
+        ));
+        let is_text = |path: &std::path::PathBuf| std::fs::read_to_string(path).is_ok();
+        let path = (data.unwrap().flatten().map(|entry| entry.path()))
+            .find(is_text)
+            .unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(read(&format!("файл a данные {name}")).is_ok());
+        for tail in [" повтор 2", " без-перевода", "\n    строка"] {
+            let result = read(&format!("файл a данные {name}{tail}"));
+            assert!(result.unwrap_err().contains("данные"), "{tail}");
+        }
     }
 }

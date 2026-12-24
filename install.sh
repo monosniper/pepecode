@@ -18,6 +18,8 @@ fail() {
 bin=$HOME/.local/bin
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 latest=${PEPE_UPDATE_URL:-https://github.com/monosniper/pepecode/releases/latest/download/latest.json}
+# Открытый ключ выпусков, тот же, что в crates/lib/src/updates/public_key.rs.
+release_key=RWSTNTCA9IUJVaDM2O1MLEdhLmHfgsJSVhlRlnk/RHlf1C0Rde5dFQj/
 
 # Ставит ярлык $1 команды $2 со значком $2 из каталога $3 и значки этого каталога.
 desktop() {
@@ -66,6 +68,18 @@ from_source() {
     report "Собрана и установлена команда pepe-dev"
 }
 
+# Проверяет подпись описания $1. Сумма архива берётся из него же, поэтому подмену архива вместе с
+# описанием видно только по подписи.
+check_signature() {
+    if ! command -v minisign > /dev/null; then
+        echo "Подпись выпуска не проверена: нет программы minisign" >&2
+        return
+    fi
+    curl -fsSL -o "$1.minisig" "$latest.minisig" || fail "подпись описания не скачана"
+    minisign -Vqm "$1" -x "$1.minisig" -P "$release_key" > /dev/null ||
+        fail "подпись описания не сошлась"
+}
+
 from_archive() {
     archive=$1
     for program in tar gzip; do
@@ -81,8 +95,12 @@ from_archive() {
         done
         curl -fsSL -o "$work/latest.json" "$latest" ||
             fail "описание последнего выпуска не скачано: нет связи или выпусков ещё нет"
+        check_signature "$work/latest.json"
         # Каждое поле описания - на своей строке.
-        field() { sed -n "s/^ \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\$/\1/p" "$work/latest.json" | head -n 1; }
+        field() {
+            sed -n "s/^[[:space:]]*\"$1\": *\"\{0,1\}\([^\",]*\)\"\{0,1\},\$/\1/p" "$work/latest.json" |
+                head -n 1
+        }
         address=$(field url)
         [ "$address" ] || fail "описание последнего выпуска не разобрано"
         archive=$work/pepe.tar.gz

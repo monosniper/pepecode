@@ -37,8 +37,8 @@ jobs:
         with:
           tool: cargo-nextest,cargo-mutants
       - name: Пропущенные мутанты
-        continue-on-error: true
-        run: tools/mutants.sh --in-place --shard "${{ matrix.shard }}/$SHARDS"
+        # Код 1 - есть пропущенные; прочие - сбой самого прогона, и по нему часть краснеет.
+        run: tools/mutants.sh --in-place --shard "${{ matrix.shard }}/$SHARDS" || [ $? -eq 1 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
