@@ -63,8 +63,8 @@ impl FilesHeaderLayout {
         FilesHeaderLayout {
             segments: if has_switch { segments } else { Vec::new() },
             // В узкой панели кнопка уступает место переключателю.
-            add: Some(button(add_left, button_side as f32))
-                .filter(|_| header.add && (!has_switch || left <= add_left)),
+            add: (header.add && (!has_switch || left <= add_left))
+                .then(|| button(add_left, button_side as f32)),
             hide: button(right - (SPACE + BUTTON) * ui, button_side as f32),
         }
     }
