@@ -757,8 +757,9 @@ fn inlays_are_asked_again_after_a_reset_of_the_servers() {
 /// Свежий ответ о слове пуст: подсказка из сохранённого ответа уходит.
 #[test]
 fn hint_goes_when_the_fresh_answer_is_empty() {
-    // Код в подсказке красится в фоне: раскраска сохранённого ответа не возвращает её.
-    for contents in ["текст", "```rust\nfn a()\n```"] {
+    // Код в подсказке красится в фоне: раскраска сохранённого ответа, готовая после свежего ответа,
+    // не возвращает её.
+    for (contents, has_code) in [("текст", false), ("```rust\nfn a()\n```", true)] {
         in_both_orders(FILES, |h| {
             h.answers("textDocument/hover", Ok(json!({ "contents": contents })));
             show_hint(h);
@@ -767,6 +768,10 @@ fn hint_goes_when_the_fresh_answer_is_empty() {
             assert_eq!(h.hint(), None);
             h.answers("textDocument/hover", Ok(json!(null)));
             h.point("a.rs", 0, 0);
+            assert_eq!(h.hint().is_some(), !has_code, "код ещё красится");
+            let finished = h.run_works();
+            assert_eq!(h.deliver_replies(), 1);
+            h.finish(finished);
             h.settle();
             assert_eq!(h.hint(), None);
             assert_eq!(card_rect(h), None);
