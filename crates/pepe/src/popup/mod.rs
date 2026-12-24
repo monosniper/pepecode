@@ -342,9 +342,15 @@ impl Popup {
         if *area != AreaId::Menu {
             let view = views.read::<Dialog>(area)?;
             let layout = view.layout((style, fonts), window(views));
-            let dialog_spot = view.with(|dialog| {
-                with_measuring_pen(style, fonts, |painter| layout.under(painter, dialog, point))
+            let (dialog_spot, list_rect) = view.with(|dialog| {
+                with_measuring_pen(style, fonts, |painter| {
+                    let list_rect = layout.list_rect(painter, dialog);
+
+                    (layout.under(painter, dialog, point), list_rect)
+                })
             });
+            let is_over_list = view.is_scrollable(layout.page)
+                && list_rect.is_some_and(|rect| rect.contains(point));
 
             let cursor_icon = match dialog_spot {
                 None => CursorIcon::Default,
@@ -352,12 +358,17 @@ impl Popup {
                 Some(_) => CursorIcon::Pointer,
             };
 
-            return Some(HitInfo {
+            let hit = HitInfo {
                 spot: dialog_spot.map_or(HitSpot::Unnamed, dialog_hit_spot),
                 cursor_icon,
                 // Двойное нажатие по шапке не складывается из нажатий по ней и по кнопкам.
                 click_group: (usize::from(dialog_spot == Some(ModalSpot::Head)), 0),
                 ..HitInfo::default()
+            };
+
+            return Some(match is_over_list {
+                true => hit,
+                false => hit.with_wheel_to_text(),
             });
         }
         let rect = views.place(&popup_area(AreaId::Menu))?.1.at(now);
@@ -404,26 +415,6 @@ impl Popup {
             }),
             ..HitInfo::default()
         })
-    }
-}
-
-impl Popup {
-    /// Лежит ли точка над списком окошка, который листается.
-    fn is_over_list(area: &AreaId, at: Point, views: &ViewReader) -> bool {
-        let (style, fonts) = (views.style(), views.fonts());
-        let dialog = views.read::<Dialog>(area);
-        let list_rect = dialog.and_then(|view| {
-            let layout = view.layout((style, fonts), window(views));
-            if !view.is_scrollable(layout.page) {
-                return None;
-            }
-
-            view.with(|dialog| {
-                with_measuring_pen(style, fonts, |painter| layout.list_rect(painter, dialog))
-            })
-        });
-
-        list_rect.is_some_and(|rect| rect.contains((at.x, at.y)))
     }
 }
 
@@ -526,13 +517,13 @@ impl Component for Popup {
         views: &ViewReader,
     ) -> Option<HitInfo> {
         let hit = self.hit_info(area, at, now, views)?;
-        let menu = (*area == AreaId::Menu)
-            .then(|| self.menu.get(&()))
-            .flatten();
+        if *area != AreaId::Menu {
+            return Some(hit);
+        }
+        let menu = self.menu.get(&());
 
         Some(match menu {
             Some(menu) if menu.is_scrollable(menu.page(views)) => hit,
-            None if Self::is_over_list(area, at, views) => hit,
             _ => hit.with_wheel_to_text(),
         })
     }
