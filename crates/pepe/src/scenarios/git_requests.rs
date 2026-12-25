@@ -181,6 +181,24 @@ fn recent_requests_are_found_by_number() {
     });
 }
 
+/// Открытый запрос открывают снова из недавних: пока git перечитывает его, в панели прежние файлы.
+#[test]
+fn reopened_request_keeps_its_files_until_it_is_read() {
+    both_requests(|h| {
+        let files = words(h, &LIST);
+        assert!(files.contains(&"новый.txt".into()), "{files:?}");
+        press(h, "Ctrl+Shift+M");
+        h.type_in("48");
+        h.settle();
+        h.key("Enter");
+        work_once(h);
+        assert!(!h.visible(&POPUP));
+        assert_eq!(words(h, &LIST), files);
+        h.settle();
+        assert_eq!(words(h, &LIST), files);
+    });
+}
+
 /// Отказ сервера виден в самом окошке, набранное остаётся.
 #[test]
 fn refused_download_is_explained() {
