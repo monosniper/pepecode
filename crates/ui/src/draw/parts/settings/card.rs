@@ -1,6 +1,7 @@
 //! Карточка на экране настроек: тема с уменьшенным окном редактора или стиль подсветки с образцом
 //! кода.
 
+use super::BORDER_ALPHA;
 use crate::{
     draw::{
         Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size,
@@ -28,7 +29,10 @@ pub(super) fn paint_card(
     let (border_color, border) = match (is_chosen, is_hovered) {
         (true, _) => (theme.accent, 2.0 * line_width),
         (false, true) => (theme.dim, line_width),
-        (false, false) => (blend(theme.background, theme.text, 0x26), line_width),
+        (false, false) => (
+            blend(theme.background, theme.text, BORDER_ALPHA),
+            line_width,
+        ),
     };
     if is_focused {
         let focus_height = if card.code { height } else { 96.0 * ui };
@@ -176,7 +180,7 @@ pub(super) fn paint_card(
 }
 
 /// Подписи тем на карточках - имя и пояснение - в порядке `theme::NAMES`.
-const THEMES: [(UiText, UiText); 5] = [
+const THEMES: [(UiText, UiText); theme::NAMES.len()] = [
     (UiText::ThemeGraphite, UiText::ThemeDark),
     (UiText::ThemePaper, UiText::ThemeLight),
     (UiText::ThemeMidnight, UiText::ThemeForOled),

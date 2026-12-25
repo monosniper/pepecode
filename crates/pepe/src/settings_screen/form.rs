@@ -120,7 +120,7 @@ impl SettingsScreen {
             Body::Keys(view) => keys_extent(ui, view, rect),
             Body::About(view) => about_extent(ui, view.rows.len(), rect),
             Body::Connections(view) => connections_extent(ui, view, rect),
-            Body::Rows(rows) => form_extent(ui, (rows, 0), rect),
+            Body::Rows(rows) => form_extent(ui, rows, rect),
         };
         let max_scroll = (total_height - visible_height).max(0.0);
 
@@ -128,7 +128,6 @@ impl SettingsScreen {
             sections: &SECTIONS,
             section: screen.section,
             body,
-            pinned_rows: 0,
             selected: screen.row,
             focus_visible: screen.focus_visible,
             scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll),
@@ -275,11 +274,9 @@ impl SettingsScreen {
                 row_edges,
             );
         }
-        let (total_height, visible_height) = form_extent(ui, (&rows, 0), area);
+        let (total_height, visible_height) = form_extent(ui, &rows, area);
         let row_edges = (0..rows.len())
-            .map(|row| {
-                pepe_ui::draw::parts::form_span(ui, (&rows, 0, row), area).unwrap_or_default()
-            })
+            .map(|row| pepe_ui::draw::parts::form_span(ui, (&rows, row), area).unwrap_or_default())
             .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
             .collect();
 
@@ -343,7 +340,7 @@ impl SettingsScreen {
     /// На сколько строк PgUp и PgDn сдвигают выбор в разделе.
     pub(super) fn page_rows(&self, inputs: &ScreenInputs) -> usize {
         let (area, ui) = (self.screen_rect(&inputs.views), inputs.style.scale.ui);
-        let (_, visible_height) = form_extent::<()>(ui, (&[], 0), area);
+        let (_, visible_height) = form_extent::<()>(ui, &[], area);
 
         (visible_height / (pepe_ui::draw::parts::SETTING_ROW_HEIGHT * ui)).max(1.0) as usize
     }

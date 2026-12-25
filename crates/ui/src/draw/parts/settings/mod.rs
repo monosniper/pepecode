@@ -19,7 +19,7 @@ use crate::{
             layout::{SettingRowLayout, SettingsColumns, settings_columns},
             view::{
                 Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, RowPart, SettingRow, SettingsPart,
-                SettingsView, pinned_height,
+                SettingsView,
             },
         },
         work_counts::{CountedLayout, count_layout},
@@ -27,7 +27,7 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Что под указателем на экране настроек: часть экрана или поле значения строки с этим номером.
+/// Что под указателем на экране настроек: часть экрана или поле ввода строки с этим номером.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSpot {
     Spot(SettingsPart),
@@ -106,19 +106,11 @@ impl SettingsLayout {
         }
         match form.body {
             Body::Rows(rows) => {
-                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned_rows.min(rows.len()));
-                let pinned_height = pinned_height(pinned_rows, frame.column, ui) as usize;
                 let y = at.1 - body as f64;
-                if y < pinned_height as f64 {
-                    return row::row_spot_at(painter, frame, (pinned_rows, 0, 0.0), (at.0, y));
-                }
-                let scrolled_height = height.saturating_sub(body + pinned_height);
-                let y_in_scrolled = at.1 - (body + pinned_height) as f64;
-                if y_in_scrolled >= scrolled_height as f64 {
+                if y >= height.saturating_sub(body) as f64 {
                     return None;
                 }
-                let rows = (scrolled_rows, pinned_rows.len(), form.scroll);
-                row::row_spot_at(painter, frame, rows, (at.0, y_in_scrolled))
+                row::row_spot_at(painter, frame, (rows, form.scroll), (at.0, y))
             }
             Body::About(view) => {
                 about::under(painter, frame, (view, form.scroll, width as usize), at)
@@ -130,35 +122,21 @@ impl SettingsLayout {
         }
     }
 
-    /// Место поля значения строки `index` или поля поиска вкладки "Клавиши", в точках окна.
+    /// Место поля строки `index` раздела "Подключения" или поля поиска вкладки "Клавиши", в точках
+    /// окна.
     pub fn field<A>(
         &self,
         painter: &Painter,
         form: &SettingsView<A>,
         index: usize,
     ) -> Option<FieldLayout> {
-        let ui = painter.style.scale.ui;
         let frame = self.columns(painter);
-        let body = frame.body as usize;
         let layout = match form.body {
-            Body::About(_) => return None,
+            Body::Rows(_) | Body::About(_) => return None,
             Body::Connections(view) => {
                 connections::field(painter, frame, (view, form.scroll), index)?
             }
             Body::Keys(view) => keys::search_field(painter, frame, view),
-            Body::Rows(rows) => {
-                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned_rows.min(rows.len()));
-                let pinned_height = pinned_height(pinned_rows, frame.column, ui) as usize;
-                match index.checked_sub(pinned_rows.len()) {
-                    None => row::value_field(painter, frame, (pinned_rows, 0, 0.0), index)?
-                        .translated(0.0, body as i32),
-                    Some(_) => {
-                        let rows = (scrolled_rows, pinned_rows.len(), form.scroll);
-                        row::value_field(painter, frame, rows, index)?
-                            .translated(0.0, (body + pinned_height) as i32)
-                    }
-                }
-            }
         };
 
         Some(layout.translated(self.rect.left as f32, self.rect.top as i32))
@@ -315,46 +293,16 @@ impl SettingsLayout {
         let body = frame.body as usize;
         match form.body {
             Body::Rows(rows) => {
-                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned_rows.min(rows.len()));
-                let pinned_height = pinned_height(pinned_rows, frame.column, ui) as usize;
-                let scrolled_area = PixelRect {
-                    left: 0,
-                    top: body + pinned_height,
-                    width,
-                    height: height.saturating_sub(body + pinned_height),
-                };
-                painter.part(scrolled_area, |painter| {
-                    let rows = (scrolled_rows, pinned_rows.len(), form.scroll);
-                    row::rows(
-                        painter,
-                        (frame, scrolled_area.height),
-                        (form, rows),
-                        hovered,
-                    );
-                });
-                let pinned_area = PixelRect {
+                let area = PixelRect {
                     left: 0,
                     top: body,
                     width,
-                    height: pinned_height,
+                    height: height.saturating_sub(body),
                 };
-                painter.part(pinned_area, |painter| {
-                    row::rows(
-                        painter,
-                        (frame, pinned_height),
-                        (form, (pinned_rows, 0, 0.0)),
-                        hovered,
-                    );
+                painter.part(area, |painter| {
+                    let rows = (rows, form.scroll);
+                    row::rows(painter, (frame, area.height), (form, rows), hovered);
                 });
-                if pinned_height > 0 {
-                    let border_top = (body + pinned_height) as i32 - scale.size(1.0) as i32;
-                    painter.out.fill(
-                        (frame.nav, width as f32),
-                        border_top,
-                        scale.size(1.0),
-                        theme.hair,
-                    );
-                }
             }
             Body::Connections(view) => connections::paint(
                 painter,
@@ -409,8 +357,11 @@ impl SettingsLayout {
     }
 }
 
-/// Строки раздела, номер первой из них и на сколько они прокручены.
-type Rows<'a, A> = (&'a [SettingRow<A>], usize, f32);
+/// Непрозрачность рамки поверх фона: у группы строк, карточки и выбранного сегмента.
+const BORDER_ALPHA: u32 = 0x26;
+
+/// Строки раздела и на сколько они прокручены.
+type Rows<'a, A> = (&'a [SettingRow<A>], f32);
 
 /// Видна ли строка `layout`, если колонка высотой `height` прокручена на `scroll_top`.
 fn is_visible(layout: &SettingRowLayout, scroll_top: f32, height: usize) -> bool {

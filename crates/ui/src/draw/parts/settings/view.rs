@@ -23,8 +23,6 @@ pub enum Control {
     Toggle(bool),
     /// Переключатель в коротком пункте: такие строки, идущие подряд, встают сеткой.
     Tile(bool),
-    /// Поле со значением: щелчок или Enter начинает его менять.
-    Value(String),
     Button(String),
     /// Значение с кнопками "−" и "+" и отключены ли они: кнопка отключена, когда значение на
     /// пределе.
@@ -109,8 +107,6 @@ pub struct SettingsView<'a, A> {
     pub sections: &'a [UiText],
     pub section: usize,
     pub body: Body<'a, A>,
-    /// Сколько первых строк закреплено над прокручиваемой колонкой.
-    pub pinned_rows: usize,
     pub selected: usize,
     /// Видно ли кольцо фокуса выбранной строки: выбор двигали клавишами (как `:focus-visible`).
     pub focus_visible: bool,
@@ -146,7 +142,7 @@ pub(crate) const FOOTER_HEIGHT: f32 = 68.0;
 pub(crate) const HEADER_HEIGHT: f32 = 36.0;
 pub(crate) const BODY_TOP: f32 = 24.0;
 pub(crate) const BODY_SIDE: f32 = 32.0;
-/// Поле между закреплёнными строками раздела и чертой под ними.
+/// Поле между закреплённым верхом вкладки "Клавиши" и чертой под ним.
 pub(crate) const PINNED_GAP: f32 = 12.0;
 pub(crate) const COLUMN: f32 = 760.0;
 pub const SETTING_ROW_HEIGHT: f32 = 32.0;
@@ -161,53 +157,37 @@ pub(crate) const NOTE: f32 = 20.0;
 pub(crate) const THEME_CARD: (f32, f32) = (134.0, 158.0);
 pub(crate) const STYLE_CARD: (f32, f32) = (181.0, 148.0);
 pub(crate) const CARD_GAP: f32 = 12.0;
-/// Размеры управления в строке: высота (`control-sm`), переключатель, наименьшая ширина поля,
-/// ширина значения с кнопками, поля.
+/// Размеры управления в строке: высота (`control-sm`), переключатель, ширина значения с кнопками,
+/// поля.
 pub(crate) const CONTROL: f32 = 24.0;
 pub(crate) const SWITCH: (f32, f32) = (28.0, 16.0);
-pub(crate) const VALUE_MIN: f32 = 120.0;
 pub(crate) const STEPPER: f32 = 100.0;
 pub(crate) const CONTROL_PAD: f32 = 12.0;
 
-/// Высота прокручиваемой колонки раздела (строки после `pinned_rows` закреплённых) и видимой её
-/// части. Ими ограничена прокрутка.
-pub fn form_extent<A>(
-    scale: f32,
-    (rows, pinned_count): (&[SettingRow<A>], usize),
-    rect: PixelRect,
-) -> (f32, f32) {
+/// Высота колонки строк раздела и видимой её части. Ими ограничена прокрутка.
+pub fn form_extent<A>(scale: f32, rows: &[SettingRow<A>], rect: PixelRect) -> (f32, f32) {
     let frame = settings_columns(rect.width, scale);
-    let (pinned_rows, scrolled_rows) = rows.split_at(pinned_count.min(rows.len()));
 
     (
-        setting_row_layouts(scrolled_rows, frame.column, scale).1,
-        rect.height as f32 - frame.body - pinned_height(pinned_rows, frame.column, scale),
+        setting_row_layouts(rows, frame.column, scale).1,
+        rect.height as f32 - frame.body,
     )
 }
 
-/// Какой отрезок прокручиваемой колонки должен быть виден, чтобы строка `selected` была видна
-/// целиком, с полями 8. У закреплённой строки - `None`.
+/// Какой отрезок колонки должен быть виден, чтобы строка `selected` была видна целиком, с полями 8.
 pub fn form_span<A>(
     scale: f32,
-    (rows, pinned_count, selected): (&[SettingRow<A>], usize, usize),
+    (rows, selected): (&[SettingRow<A>], usize),
     rect: PixelRect,
 ) -> Option<(f32, f32)> {
     let frame = settings_columns(rect.width, scale);
-    let (layouts, _) = setting_row_layouts(rows.get(pinned_count..)?, frame.column, scale);
-    let layout = layouts.get(selected.checked_sub(pinned_count)?)?;
+    let (layouts, _) = setting_row_layouts(rows, frame.column, scale);
+    let layout = layouts.get(selected)?;
 
     Some((
         layout.top - 8.0 * scale,
         layout.top + layout.height + 8.0 * scale,
     ))
-}
-
-/// Высота закреплённых строк `rows` вместе с полем сверху и `PINNED_GAP` снизу; если их нет - ноль.
-pub(crate) fn pinned_height<A>(rows: &[SettingRow<A>], column: f32, scale: f32) -> f32 {
-    match rows.is_empty() {
-        true => 0.0,
-        false => setting_row_layouts(rows, column, scale).1 - (BODY_TOP - PINNED_GAP) * scale,
-    }
 }
 
 #[cfg(test)]
@@ -251,9 +231,9 @@ pub(super) mod tests {
             width: 1150,
             height: 400,
         };
-        let (_, visible_height) = form_extent(1.0, (&rows, 0), rect);
+        let (_, visible_height) = form_extent(1.0, &rows, rect);
         assert_eq!(visible_height, 400.0 - HEADER_HEIGHT);
-        let row_span = |selected| form_span(1.0, (&rows, 0, selected), rect).unwrap();
+        let row_span = |selected| form_span(1.0, (&rows, selected), rect).unwrap();
         assert_eq!(row_span(0).0, BODY_TOP - 8.0);
         assert_eq!(
             row_span(10),

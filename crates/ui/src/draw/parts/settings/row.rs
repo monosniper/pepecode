@@ -1,18 +1,17 @@
 //! Строки раздела экрана настроек: группы, пояснения, карточки и строки с управлением в рамке.
 //! Находит, что в них под указателем, и рисует их.
 
-use super::{Rows, SettingsSpot, is_visible};
+use super::{BORDER_ALPHA, Rows, SettingsSpot, is_visible};
 use crate::draw::{
-    FILL_HOVER, Face, FieldLayout, HAIRLINE_ALPHA, Icon, InputView, Rect, Size,
+    FILL_HOVER, Face, HAIRLINE_ALPHA, Icon, Rect, Size,
     canvas::blend,
     parts::{
-        FieldState, Painter,
-        field::FieldBorder,
+        Painter,
         settings::{
             layout::{SettingRowLayout, SettingsColumns, card_grid, setting_row_layouts},
             view::{
                 CARD_GAP, CONTROL, CONTROL_PAD, Control, ROW_PAD, RowPart, STEPPER, SWITCH,
-                SettingRow, SettingsPart, SettingsView, VALUE_MIN,
+                SettingRow, SettingsPart, SettingsView,
             },
         },
     },
@@ -23,9 +22,6 @@ pub(super) fn control_edges(painter: &Painter, control: &Control, right: f32) ->
     let padding = painter.scaled(CONTROL_PAD);
     let width = match control {
         Control::Toggle(_) | Control::Tile(_) => painter.scaled(SWITCH.0),
-        Control::Value(value) => {
-            (painter.width(Face::Body, value) + 2.0 * padding).max(painter.scaled(VALUE_MIN))
-        }
         Control::Button(label) => painter.width(Face::Strong, label) + 2.0 * padding,
         Control::Stepper(..) => painter.scaled(STEPPER),
         Control::StatusIcon(_) => painter.style.scale.icon(Size::S16),
@@ -52,30 +48,6 @@ pub(super) fn segment_edges(painter: &Painter, items: &[String], left: f32) -> V
             (next_left - width, next_left)
         })
         .collect()
-}
-
-/// Место поля значения между `left` и `right` с верхом `top`; `surface` - цвет поверхности под ним.
-fn value_field_layout(
-    painter: &Painter,
-    (left, right, top): (f32, f32, i32),
-    surface: u32,
-) -> FieldLayout {
-    let padding = painter.scaled(CONTROL_PAD);
-
-    FieldLayout {
-        rect: Rect {
-            left,
-            top,
-            width: right - left,
-            height: painter.style.scale.size(CONTROL),
-        },
-        text: (left + padding, (right - left - 2.0 * padding).max(0.0)),
-        face: Face::Body,
-        frame: Some(FieldBorder {
-            radius: 6.0,
-            surface_color: surface,
-        }),
-    }
 }
 
 /// Места частей строки: её края, верх и высота, левый край подписи, края управления и его верх.
@@ -116,47 +88,18 @@ fn row_parts(
     }
 }
 
-/// Место поля значения строки `index`, считая от угла колонки строк `rows`.
-pub(super) fn value_field<A>(
-    painter: &Painter,
-    frame: SettingsColumns,
-    (rows, first_index, scroll_top): Rows<A>,
-    index: usize,
-) -> Option<FieldLayout> {
-    let (layouts, _) = setting_row_layouts(rows, frame.column, painter.style.scale.ui);
-    let position = index.checked_sub(first_index)?;
-    let (row, layout) = rows.get(position).zip(layouts.get(position))?;
-    let Control::Value(_) = row.control else {
-        return None;
-    };
-    let parts = row_parts(
-        painter,
-        frame,
-        &row.control,
-        (layout.top - scroll_top, layout),
-    );
-    let surface = painter.style.theme.background;
-
-    Some(value_field_layout(
-        painter,
-        (parts.control_left, parts.control_right, parts.control_top),
-        surface,
-    ))
-}
-
 /// Что под точкой `at` колонки строк `rows`.
 pub(super) fn row_spot_at<A>(
     painter: &Painter,
     frame: SettingsColumns,
-    (rows, first_index, scroll_top): Rows<A>,
+    (rows, scroll_top): Rows<A>,
     at: (f64, f64),
 ) -> Option<SettingsSpot> {
     let ui = painter.style.scale.ui;
     let (layouts, _) = setting_row_layouts(rows, frame.column, ui);
     let row_spot =
         |index, segment_index| Some(SettingsSpot::Spot(SettingsPart::Row(index, segment_index)));
-    for (position, (row, layout)) in rows.iter().zip(&layouts).enumerate().rev() {
-        let index = first_index + position;
+    for (index, (row, layout)) in rows.iter().zip(&layouts).enumerate().rev() {
         let top = layout.top - scroll_top;
         match &row.control {
             Control::Group | Control::Note => {}
@@ -180,16 +123,6 @@ pub(super) fn row_spot_at<A>(
             control => {
                 let parts = row_parts(painter, frame, control, (top, layout));
                 let control_height = painter.style.scale.size(CONTROL);
-                if let Control::Value(_) = control {
-                    let field = value_field_layout(
-                        painter,
-                        (parts.control_left, parts.control_right, parts.control_top),
-                        0,
-                    );
-                    if field.rect.contains(at) {
-                        return Some(SettingsSpot::Field(index));
-                    }
-                }
                 match control {
                     Control::Stepper(_, disabled) => {
                         let button_width = (parts.control_right - parts.control_left) / 2.0;
@@ -244,12 +177,12 @@ pub(super) fn row_spot_at<A>(
     None
 }
 
-/// Рисует строки `rows` с номерами от `first_index`, прокрученные на `scroll_top`, в колонке
+/// Рисует строки `rows`, прокрученные на `scroll_top`, в колонке
 /// высотой `height`.
 pub(super) fn rows<A>(
     painter: &mut Painter,
     (frame, height): (SettingsColumns, usize),
-    (form, (rows, first_index, scroll_top)): (&SettingsView<A>, Rows<A>),
+    (form, (rows, scroll_top)): (&SettingsView<A>, Rows<A>),
     hovered: Option<SettingsSpot>,
 ) {
     let theme = painter.style.theme;
@@ -265,7 +198,7 @@ pub(super) fn rows<A>(
             if is_last && let Some(frame_top) = frame_start.take() {
                 let edges = (frame.left, frame.left + layout.width);
                 let frame_height = (top + layout.height - frame_top).round() as usize;
-                let border_color = blend(theme.background, theme.text, 0x26);
+                let border_color = blend(theme.background, theme.text, BORDER_ALPHA);
                 painter.bordered_rect(
                     edges,
                     (frame_top.round() as i32, frame_height),
@@ -275,8 +208,7 @@ pub(super) fn rows<A>(
             }
         }
     }
-    for (position, (row, layout)) in rows.iter().zip(&layouts).enumerate() {
-        let index = first_index + position;
+    for (index, (row, layout)) in rows.iter().zip(&layouts).enumerate() {
         if !is_visible(layout, scroll_top, height) {
             continue;
         }
@@ -288,16 +220,13 @@ pub(super) fn rows<A>(
             {
                 Some(hovered_part)
             }
-            Some(SettingsSpot::Field(hovered_index)) if hovered_index == index => Some(None),
             _ => None,
         };
-        let is_field_hovered = hovered == Some(SettingsSpot::Field(index));
-        let editing = form.editing.filter(|_| is_focused);
         paint_row(
             painter,
             frame,
-            (index, row, top, layout),
-            (is_focused, hovered_part, editing, is_field_hovered),
+            (row, top, layout),
+            (is_focused, hovered_part),
         );
     }
 }
@@ -305,13 +234,8 @@ pub(super) fn rows<A>(
 fn paint_row<A>(
     painter: &mut Painter,
     frame: SettingsColumns,
-    (_, row, top, layout): (usize, &SettingRow<A>, f32, &SettingRowLayout),
-    (is_selected, hovered_part, edited_input, is_field_hovered): (
-        bool,
-        Option<Option<RowPart>>,
-        Option<InputView>,
-        bool,
-    ),
+    (row, top, layout): (&SettingRow<A>, f32, &SettingRowLayout),
+    (is_selected, hovered_part): (bool, Option<Option<RowPart>>),
 ) {
     let theme = painter.style.theme;
     let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
@@ -400,25 +324,6 @@ fn paint_row<A>(
                     scale.centered(Face::Caption, row_top, row_height),
                 );
                 painter.out.text(&caption, at, theme.dim);
-            }
-            if let Control::Value(value) = control {
-                let layout = value_field_layout(
-                    painter,
-                    (control_left, control_right, control_top),
-                    theme.background,
-                );
-                let input = edited_input.unwrap_or(InputView {
-                    text: value,
-                    caret: None,
-                    selection: None,
-                    preedit: None,
-                });
-                let state = FieldState {
-                    focus: is_selected,
-                    hovered: is_field_hovered,
-                    is_error: false,
-                };
-                return painter.field(layout, input, state);
             }
             paint_control(
                 painter,
@@ -585,7 +490,7 @@ pub(super) fn paint_control(
                 let is_segment_hovered = is_hovered && hovered_part == Some(RowPart::Pick(index));
                 let color = match () {
                     _ if index == *chosen_index => {
-                        let chosen_border_color = blend(theme.raised, theme.text, 0x26);
+                        let chosen_border_color = blend(theme.raised, theme.text, BORDER_ALPHA);
                         painter.bordered_rect(
                             (segment_left, segment_right),
                             (segment_top, segment_height),
