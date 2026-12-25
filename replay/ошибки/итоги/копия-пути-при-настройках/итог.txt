@@ -27,7 +27,8 @@
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
 == клавиша Ctrl+Alt+Shift+Comma
   настройки: Some((3, 1))
+  работа: Connecting
   окно: 
-  работы: подключения
+  работы: подключения, подключения
 == клавиша Ctrl+Shift+C
   буфер: "const word = \"abc\";\n"

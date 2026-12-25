@@ -1,6 +1,7 @@
-//! Раздел "Подключения" экрана настроек: пояснение о токенах и карточка сервера GitLab - шапка с
-//! состоянием, проверка ключа SSH, поля адреса и токена, кнопка "Отключить". Размеры - по доскам
-//! "Настройки: подключения".
+//! Раздел "Подключения" экрана настроек: пояснение о токенах, карточка сервера GitLab - шапка с
+//! состоянием, проверка ключа SSH, поля адреса и токена, кнопка "Отключить" - и под ней карточка
+//! GitHub: шапка, проверка ключа SSH и строка о входе в `gh`. Размеры - по доскам "Настройки:
+//! подключения".
 
 use super::{
     SettingsPart, SettingsSpot,
@@ -45,6 +46,8 @@ const TOKEN_RESULT_GAP: f32 = 8.0;
 const SMALL_BUTTON: f32 = 24.0;
 const BUTTON: f32 = 28.0;
 const BUTTON_PAD: f32 = 12.0;
+/// Промежуток между карточками и над строкой о `gh`.
+const CARD_GAP: f32 = 12.0;
 
 /// Нажимаемые части раздела по порядку; номер части - номер строки раздела.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,15 +57,17 @@ pub enum ConnectionPart {
     Token,
     CreateToken,
     Disconnect,
+    CheckGithubAgain,
 }
 
 impl ConnectionPart {
-    pub const ALL: [ConnectionPart; 5] = [
+    pub const ALL: [ConnectionPart; 6] = [
         ConnectionPart::CheckAgain,
         ConnectionPart::Address,
         ConnectionPart::Token,
         ConnectionPart::CreateToken,
         ConnectionPart::Disconnect,
+        ConnectionPart::CheckGithubAgain,
     ];
 
     fn at(index: usize) -> Option<Self> {
@@ -103,7 +108,17 @@ pub struct TokenView {
     pub result: ConnectionResult,
 }
 
-/// Что показывает раздел. Без узла GitLab в карточке только поле адреса.
+/// Карточка GitHub: проверка ключа SSH с надписью кнопки повторной проверки и вход в `gh`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GithubView {
+    pub title: String,
+    pub caption: String,
+    pub badge: (ConnectionTone, String),
+    pub ssh: (ConnectionResult, String),
+    pub gh: ConnectionResult,
+}
+
+/// Что показывает раздел. Без узла GitLab в его карточке только поле адреса.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionsView {
     pub lead: String,
@@ -117,6 +132,7 @@ pub struct ConnectionsView {
     pub token_label: String,
     pub token: Option<TokenView>,
     pub disconnect: Option<String>,
+    pub github: GithubView,
 }
 
 /// Места частей раздела от верха содержимого, без прокрутки.
@@ -135,6 +151,9 @@ struct ConnectionsLayout {
     link_top: i32,
     token_result: Option<Rect>,
     disconnect_top: Option<i32>,
+    github_card: Rect,
+    github_ssh: Rect,
+    gh_top: i32,
     bottom: f32,
 }
 
@@ -190,6 +209,13 @@ impl ConnectionsLayout {
         });
         y += size(BOX_PAD);
         let card = rect(card_top, y - card_top, (left, right));
+        let github_top = y + size(CARD_GAP);
+        y = github_top + size(HEAD + RESULT_GAP);
+        let github_ssh = rect(y, size(result_height(true)), inner);
+        y += size(result_height(true) + CARD_GAP);
+        let gh_top = y as i32;
+        y += size(TITLE_LINE + BOX_PAD);
+        let github_card = rect(github_top, y - github_top, (left, right));
 
         ConnectionsLayout {
             lead_top,
@@ -205,23 +231,25 @@ impl ConnectionsLayout {
             link_top,
             token_result,
             disconnect_top,
+            github_card,
+            github_ssh,
+            gh_top,
             bottom: y + size(BODY_TOP),
         }
     }
 
-    /// Место кнопки повторной проверки в плашке ключа SSH.
-    fn check_button(&self, painter: &Painter, label: &str) -> Option<Rect> {
-        let ssh = self.ssh?;
+    /// Место кнопки повторной проверки в плашке ключа SSH `ssh`.
+    fn check_button(painter: &Painter, ssh: Rect, label: &str) -> Rect {
         let scale = painter.style.scale;
         let width = painter.solid_width(SMALL_BUTTON, (Some(Icon::RotateCcw), label, None));
         let height = scale.size(SMALL_BUTTON);
 
-        Some(Rect {
+        Rect {
             left: ssh.right() - painter.scaled(RESULT_PAD) - width,
             top: ssh.top + (ssh.height as i32 - height as i32) / 2,
             width,
             height,
-        })
+        }
     }
 
     fn link(&self, painter: &Painter, label: &str) -> Rect {
@@ -252,11 +280,20 @@ impl ConnectionsLayout {
         part: ConnectionPart,
     ) -> Option<Rect> {
         match part {
-            ConnectionPart::CheckAgain => self.check_button(painter, &view.ssh.as_ref()?.1),
+            ConnectionPart::CheckAgain => Some(Self::check_button(
+                painter,
+                self.ssh?,
+                &view.ssh.as_ref()?.1,
+            )),
             ConnectionPart::Address => Some(self.address),
             ConnectionPart::Token => self.token,
             ConnectionPart::CreateToken => Some(self.link(painter, &view.token.as_ref()?.link)),
             ConnectionPart::Disconnect => self.disconnect(painter, view.disconnect.as_ref()?),
+            ConnectionPart::CheckGithubAgain => Some(Self::check_button(
+                painter,
+                self.github_ssh,
+                &view.github.ssh.1,
+            )),
         }
     }
 }
@@ -302,6 +339,7 @@ pub fn connections_span(ui: f32, view: &ConnectionsView, index: usize) -> (f32, 
         })
     };
     let margin = 8.0 * ui;
+    let bottom_of = |rect: Rect| (rect.top + rect.height as i32) as f32;
     let (top, bottom) = match ConnectionPart::at(index) {
         Some(ConnectionPart::CheckAgain) => (0.0, edges(layout.ssh).1),
         Some(ConnectionPart::Address) => edges(Some(layout.address)),
@@ -310,11 +348,12 @@ pub fn connections_span(ui: f32, view: &ConnectionsView, index: usize) -> (f32, 
             layout.link_top as f32,
             layout.link_top as f32 + HINT_LINE * ui,
         ),
-        Some(ConnectionPart::Disconnect) | None => {
-            return (
-                (layout.card.top + layout.card.height as i32) as f32 - BUTTON * ui - margin,
-                layout.bottom,
-            );
+        Some(ConnectionPart::Disconnect) => (
+            bottom_of(layout.card) - (BUTTON + BOX_PAD) * ui,
+            bottom_of(layout.card),
+        ),
+        Some(ConnectionPart::CheckGithubAgain) | None => {
+            return (layout.github_card.top as f32 - margin, layout.bottom);
         }
     };
 
@@ -406,24 +445,9 @@ pub(super) fn paint(
             (selected == index, is_hovered)
         };
         paint_card(painter, view, &layout, shift);
-        if let Some(((result, label), rect)) = view.ssh.as_ref().zip(layout.ssh) {
-            let button = layout.check_button(painter, label);
-            let text_right = button.map(|button| button.left - painter.scaled(RESULT_ICON_GAP));
-            paint_result(painter, result, (shifted(rect, shift), text_right));
-            if let Some(button) = button {
-                let (focus, hovered) = state(ConnectionPart::CheckAgain as usize);
-                painter.solid(FilledButton {
-                    rect: shifted(button, shift),
-                    kind: FilledButtonKind::Secondary,
-                    surface: painter.style.theme.background,
-                    hovered,
-                    disabled: false,
-                    focus,
-                    icon: Some(Icon::RotateCcw),
-                    label,
-                    key: None,
-                });
-            }
+        if let Some((ssh, rect)) = view.ssh.as_ref().zip(layout.ssh) {
+            let check = state(ConnectionPart::CheckAgain as usize);
+            paint_ssh(painter, ssh, shifted(rect, shift), check);
         }
         let field_input = |part: ConnectionPart| editing.filter(|_| selected == part as usize);
         let address = (
@@ -455,7 +479,84 @@ pub(super) fn paint(
             let (focus, hovered) = state(ConnectionPart::Disconnect as usize);
             paint_quiet_danger(painter, label, shifted(rect, shift), (focus, hovered));
         }
+        paint_github(painter, &view.github, &layout, shift, &state);
     });
+}
+
+/// Рисует плашку проверки ключа SSH в месте `rect` с кнопкой повторной проверки: выбрана ли она и
+/// под указателем ли.
+fn paint_ssh(
+    painter: &mut Painter,
+    (result, label): &(ConnectionResult, String),
+    rect: Rect,
+    (focus, hovered): (bool, bool),
+) {
+    let button = ConnectionsLayout::check_button(painter, rect, label);
+    let text_right = button.left - painter.scaled(RESULT_ICON_GAP);
+    paint_result(painter, result, (rect, Some(text_right)));
+    painter.solid(FilledButton {
+        rect: button,
+        kind: FilledButtonKind::Secondary,
+        surface: painter.style.theme.background,
+        hovered,
+        disabled: false,
+        focus,
+        icon: Some(Icon::RotateCcw),
+        label,
+        key: None,
+    });
+}
+
+/// Рисует карточку GitHub: рамку, шапку, проверку ключа SSH и строку о входе в `gh`.
+fn paint_github(
+    painter: &mut Painter,
+    github: &GithubView,
+    layout: &ConnectionsLayout,
+    shift: i32,
+    state: PartState,
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let card = shifted(layout.github_card, shift);
+    painter.bordered_rect(
+        (card.left, card.right()),
+        (card.top, card.height),
+        (painter.scaled(BOX_RADIUS), scale.size(1.0) as f32),
+        (theme.strong, theme.background),
+    );
+    let head = Head {
+        icon: Icon::Globe,
+        title: &github.title,
+        caption: &github.caption,
+        badge: Some(&github.badge),
+    };
+    paint_head(painter, head, layout.inner, card.top);
+    let check = ConnectionPart::CheckGithubAgain;
+    let rect = shifted(layout.github_ssh, shift);
+    paint_ssh(painter, &github.ssh, rect, state(check as usize));
+    let line = Rect {
+        top: layout.gh_top + shift,
+        height: scale.size(TITLE_LINE),
+        ..rect
+    };
+    let mut text_left = line.left;
+    if let Some((icon, color)) = tone_icon(painter, github.gh.tone, false) {
+        painter.icon(icon, Size::S16, (text_left, line.top, line.height), color);
+        text_left += scale.icon(Size::S16) + painter.scaled(RESULT_ICON_GAP);
+    }
+    let max_width = (line.right() - text_left).max(0.0);
+    let text = painter
+        .fonts
+        .fit(Face::Body, &github.gh.text, max_width, scale);
+    let at = (text_left, scale.centered(Face::Body, line.top, line.height));
+    painter.out.text(&text, at, theme.muted);
+}
+
+/// Шапка карточки: значок, название с подписью и значок состояния справа.
+struct Head<'a> {
+    icon: Icon,
+    title: &'a str,
+    caption: &'a str,
+    badge: Option<&'a (ConnectionTone, String)>,
 }
 
 /// Рисует пояснение над карточкой, рамку карточки и её шапку.
@@ -480,8 +581,18 @@ fn paint_card(
         (painter.scaled(BOX_RADIUS), scale.size(1.0) as f32),
         (theme.strong, theme.background),
     );
-    let (left, right) = layout.inner;
-    let head_top = layout.head_top + shift;
+    let head = Head {
+        icon: Icon::Merge,
+        title: &view.title,
+        caption: &view.caption,
+        badge: view.badge.as_ref(),
+    };
+    paint_head(painter, head, layout.inner, layout.head_top + shift);
+}
+
+/// Рисует шапку `head` карточки между краями `(left, right)` от высоты `head_top`.
+fn paint_head(painter: &mut Painter, head: Head, (left, right): (f32, f32), head_top: i32) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
     let head_height = scale.size(HEAD);
     painter.out.fill(
         (left, right),
@@ -499,12 +610,12 @@ fn paint_card(
     );
     let icon_left = left + (tile as f32 - scale.icon(Size::S16)) / 2.0;
     painter.icon(
-        Icon::Merge,
+        head.icon,
         Size::S16,
         (icon_left, tile_top, tile),
         theme.muted,
     );
-    let badge_width = view.badge.as_ref().map_or(0.0, |(_, text)| {
+    let badge_width = head.badge.map_or(0.0, |(_, text)| {
         scale.icon(Size::S12) + painter.scaled(6.0) + painter.width(Face::Caption, text)
     });
     let text_left = left + tile as f32 + painter.scaled(ITEM_GAP);
@@ -512,20 +623,20 @@ fn paint_card(
     let (title_height, caption_height) = (scale.size(TITLE_LINE), scale.size(CAPTION_LINE));
     let text_height = title_height + scale.size(CAPTION_GAP) + caption_height;
     let title_top = head_top + (head_height as i32 - text_height as i32) / 2;
-    let title = painter.fonts.fit(Face::Body, &view.title, max_width, scale);
+    let title = painter.fonts.fit(Face::Body, head.title, max_width, scale);
     let at = (
         text_left,
         scale.centered(Face::Body, title_top, title_height),
     );
     painter.out.text(&title, at, theme.text);
     let caption_top = title_top + (title_height + scale.size(CAPTION_GAP)) as i32;
-    let caption = (painter.fonts).fit(Face::Caption, &view.caption, max_width, scale);
+    let caption = (painter.fonts).fit(Face::Caption, head.caption, max_width, scale);
     let at = (
         text_left,
         scale.centered(Face::Caption, caption_top, caption_height),
     );
     painter.out.text(&caption, at, theme.dim);
-    if let Some((tone, text)) = &view.badge {
+    if let Some((tone, text)) = head.badge {
         let badge_left = right - badge_width;
         let mut text_left = badge_left;
         if let Some((icon, color)) = tone_icon(painter, *tone, true) {
@@ -765,6 +876,16 @@ mod tests {
                 },
             }),
             disconnect: Some("Отключить".into()),
+            github: GithubView {
+                title: "GitHub".into(),
+                caption: "git по SSH".into(),
+                badge: (ConnectionTone::Works, "подключён".into()),
+                ssh: (result(ConnectionTone::Works), "Проверить снова".into()),
+                gh: ConnectionResult {
+                    detail: None,
+                    ..result(ConnectionTone::Works)
+                },
+            },
         }
     }
 
@@ -789,6 +910,10 @@ mod tests {
         assert_eq!(layout.disconnect_top, Some(354 + 12 + 12));
         assert_eq!(layout.card.height, 378 + 28 + 16 - 58);
         assert_eq!(layout.field_left - layout.label_left, 180.0 + 16.0);
+        assert_eq!(layout.github_card.top, 422 + 12);
+        assert_eq!(layout.github_ssh.top, 434 + 52 + 16);
+        assert_eq!(layout.gh_top, 502 + 60 + 12);
+        assert_eq!(layout.github_card.height, 574 + 18 + 16 - 434);
     }
 
     /// Поля отвечают полем, кнопки и ссылка - своей частью; без токена его частей нет.
@@ -824,6 +949,10 @@ mod tests {
         );
         assert_eq!(spot_at(&view, part(ConnectionPart::CreateToken)), row(3));
         assert_eq!(spot_at(&view, part(ConnectionPart::Disconnect)), row(4));
+        assert_eq!(
+            spot_at(&view, part(ConnectionPart::CheckGithubAgain)),
+            row(5)
+        );
         assert_eq!(spot_at(&view, layout.ssh.unwrap()), None);
         let bare = ConnectionsView {
             ssh: None,

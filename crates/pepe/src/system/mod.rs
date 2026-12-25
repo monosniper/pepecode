@@ -47,7 +47,7 @@ use pepe_lib::updates::{
     local_time::LocalTime,
 };
 pub use pepe_lib::vcs::{
-    connections::{GitlabStatus, TokenStatus},
+    connections::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     git::MergeRequest,
     merge_requests::{PreparedRequest, RequestInfo},
     objects::Object,
@@ -358,8 +358,8 @@ pub trait System: Trash + Send + Sync {
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
     /// Рисует страницу `page` шириной `width` пикселей; `None` - не удалось.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
-    /// Проверяет подключения проекта `root`: git, GitHub, GitLab на узле `gitlab`, ключи SSH.
-    fn connections_report(&self, root: Option<&Path>) -> String;
+    /// Проверяет ключ SSH на GitHub и вход в `gh`.
+    fn github_status(&self) -> GithubStatus;
     /// Проверяет ключ SSH и токен узла GitLab.
     fn gitlab_status(&self, host: &str) -> GitlabStatus;
     /// Запоминает токен узла в связке ключей системы, а пустой - забывает.

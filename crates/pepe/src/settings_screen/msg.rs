@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::PopupAnswer,
-    system::{ClipboardRead, GitlabStatus},
+    system::{ClipboardRead, GithubStatus, GitlabStatus},
 };
 
 #[derive(Debug)]
@@ -17,6 +17,8 @@ pub enum SettingsScreenMsg {
     OriginRead(Option<PathBuf>, Answer<Option<String>>),
     /// Подключение к этому узлу GitLab проверено.
     GitlabChecked(String, Answer<GitlabCheck>),
+    /// Подключение к GitHub проверено.
+    GithubChecked(Answer<GithubCheck>),
     /// Токен записан в связку ключей или не записался.
     TokenSaved(Answer<Result<(), String>>),
     /// Содержимое буфера обмена для вставки в поле.
@@ -29,6 +31,13 @@ pub enum SettingsScreenMsg {
 #[derive(Clone, Debug)]
 pub struct GitlabCheck {
     pub status: GitlabStatus,
+    pub time: Option<(u8, u8)>,
+}
+
+/// Проверка GitHub и час с минутой, когда она закончилась.
+#[derive(Clone, Debug)]
+pub struct GithubCheck {
+    pub status: GithubStatus,
     pub time: Option<(u8, u8)>,
 }
 

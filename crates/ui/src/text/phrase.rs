@@ -561,6 +561,7 @@ pub enum Phrase<'a> {
     RequestInStatus(u64),
     UntouchedInRequest(u64),
     SshWorks(&'a dyn Display),
+    GhSignedIn(&'a dyn Display),
     /// Последний день токена: год, месяц, день.
     TokenUntil((u16, u8, u8)),
     CheckedAt(u8, u8),

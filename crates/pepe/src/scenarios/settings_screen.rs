@@ -1,5 +1,5 @@
 //! Сценарии экрана настроек, работающие через ввод: открытие и закрытие, выбор раздела и строки,
-//! запись значений, карточка GitLab раздела "Подключения", "Окружение", вкладка "Клавиши", паника
+//! запись значений, карточки GitLab и GitHub раздела "Подключения", "Окружение", вкладка "Клавиши", паника
 //! `SettingsScreen`.
 
 use std::{fs, time::Duration};
@@ -30,6 +30,7 @@ use crate::{
         view::{SCREEN, SettingsState},
     },
     system::ClipboardText,
+    system::{GhLogin, GithubStatus},
 };
 
 fn selected_row(h: &Harness) -> Option<(usize, usize)> {
@@ -883,7 +884,7 @@ fn gitlab_host_comes_from_the_origin() {
         );
         assert!(texts.contains(&"git.amocrm.ru".into()), "{texts:?}");
         assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
-        assert!(texts.contains(&t(UiText::GitlabConnected).into()));
+        assert!(texts.contains(&t(UiText::Connected).into()));
         assert!(!texts.contains(&t(UiText::NotSet).into()));
         assert!(
             !texts.contains(&t(UiText::Disconnect).into()),
@@ -906,7 +907,8 @@ fn without_a_host_only_the_address_is_asked() {
         assert!(texts.contains(&t(UiText::GitlabGroup).into()), "{texts:?}");
         assert!(texts.contains(&t(UiText::NotSet).into()));
         assert!(!texts.contains(&t(UiText::AccessToken).into()));
-        assert!(!texts.contains(&t(UiText::CheckAgain).into()));
+        let check_again = texts.iter().filter(|it| *it == t(UiText::CheckAgain));
+        assert_eq!(check_again.count(), 1, "только у GitHub: {texts:?}");
     });
 }
 
@@ -958,7 +960,7 @@ fn key_is_checked_again_on_request() {
         h.click_label(&SCREEN, t(UiText::CheckAgain));
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::CheckingSsh).into()), "{texts:?}");
-        assert!(texts.contains(&t(UiText::GitlabChecking).into()));
+        assert!(texts.contains(&t(UiText::ConnectionChecking).into()));
         h.settle();
         assert!(connection_texts(h).contains(&refused));
     });
@@ -1016,5 +1018,103 @@ fn disconnect_forgets_the_token_and_the_stored_host() {
             texts.contains(&t(UiText::WithoutToken).into()),
             "токен забыт: {texts:?}"
         );
+    });
+}
+
+fn github(ssh: Result<&str, &str>, gh: GhLogin) -> GithubStatus {
+    GithubStatus {
+        ssh: ssh.map(Into::into).map_err(Into::into),
+        gh,
+    }
+}
+
+/// Карточка GitHub есть и без origin: ключ работает под логином из ответа ssh, вход в `gh` виден, а
+/// кнопка повторной проверки нажимается.
+#[test]
+fn github_key_works_under_the_login_from_ssh() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.answer_github(github(
+            Ok("monosniper"),
+            GhLogin::SignedIn("monosniper".into()),
+        ));
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::GithubGroup).into()), "{texts:?}");
+        assert!(texts.contains(&Phrase::SshWorks(&"monosniper").to_string()));
+        assert!(texts.contains(&t(UiText::Connected).into()));
+        assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
+        let checked = texts
+            .iter()
+            .any(|it| it.starts_with("ssh -T git@github.com · "));
+        assert!(checked, "{texts:?}");
+        h.exec.move_pointer(h.label(&SCREEN, t(UiText::CheckAgain)));
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+    });
+}
+
+/// Без связи с GitHub виден ответ ssh и значок "не подключён".
+#[test]
+fn github_without_a_connection_is_not_connected() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        let refused = "ssh: Could not resolve hostname github.com";
+        h.answer_github(github(Err(refused), GhLogin::SignedOut));
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        let refused = format!("{}: {refused}", t(UiText::SshRefused));
+        assert!(texts.contains(&refused), "{texts:?}");
+        assert!(texts.contains(&t(UiText::NotConnected).into()));
+        assert!(texts.contains(&t(UiText::GhSignedOut).into()));
+    });
+}
+
+/// Без `gh` так и сказано, а кнопок установки нет.
+#[test]
+fn github_without_gh_says_it_is_not_installed() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.answer_github(github(Ok("monosniper"), GhLogin::NotInstalled));
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&t(UiText::GhNotInstalled).into()),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&Phrase::SshWorks(&"monosniper").to_string()));
+    });
+}
+
+/// "Проверить снова" спрашивает GitHub заново: пока идёт проверка, так и сказано, а потом виден
+/// новый ответ.
+#[test]
+fn github_is_checked_again_on_request() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.answer_github(github(
+            Err("Permission denied (publickey)."),
+            GhLogin::SignedOut,
+        ));
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        assert!(connection_texts(h).contains(&t(UiText::NotConnected).into()));
+        h.answer_github(github(
+            Ok("monosniper"),
+            GhLogin::SignedIn("monosniper".into()),
+        ));
+        h.click_label(&SCREEN, t(UiText::CheckAgain));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::CheckingSsh).into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::ConnectionChecking).into()));
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&Phrase::SshWorks(&"monosniper").to_string()),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
     });
 }

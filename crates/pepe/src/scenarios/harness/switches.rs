@@ -188,6 +188,11 @@ impl Harness {
         self.system.state().chosen_folder = chosen;
     }
 
+    /// Что ответит проверка GitHub.
+    pub fn answer_github(&self, status: crate::system::GithubStatus) {
+        self.system.state().github = Some(status);
+    }
+
     /// Проекты, открытые в новых окнах с прошлого вызова.
     pub fn launched(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.system.state().git.launches)

@@ -92,6 +92,7 @@ impl SettingsScreen {
             }
             RowEffect::Disconnect => self.disconnect(cx),
             RowEffect::CheckGitlab => self.check_gitlab(cx),
+            RowEffect::CheckGithub => self.check_github(cx),
             RowEffect::CreateToken => {
                 let address = format!(
                     "https://{}/-/user_settings/personal_access_tokens?name=PepeCode&scopes=read_api",

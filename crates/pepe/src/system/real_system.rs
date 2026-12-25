@@ -51,10 +51,10 @@ use serde_json::Value;
 
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, GitlabStatus, GrammarPool, HighlightRequest, InstallResult, Installable,
-    MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
-    Replacement, RequestInfo, Requirement, RescuedFiles, SavedPoint, ServerEvent, ServerStart,
-    System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    FileStamp, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InstallResult,
+    Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches,
+    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, SavedPoint, ServerEvent,
+    ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -513,8 +513,8 @@ impl System for RealSystem {
         document.page(page, width)
     }
 
-    fn connections_report(&self, root: Option<&Path>) -> String {
-        connections::connectors(root)
+    fn github_status(&self) -> GithubStatus {
+        connections::github_status()
     }
 
     fn gitlab_status(&self, host: &str) -> GitlabStatus {

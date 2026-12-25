@@ -94,8 +94,8 @@ pub use settings::about::{
 };
 pub use settings::card::{style_cards, theme_cards};
 pub use settings::connections::{
-    ConnectionPart, ConnectionResult, ConnectionTone, ConnectionValue, ConnectionsView, TokenView,
-    connections_extent, connections_span,
+    ConnectionPart, ConnectionResult, ConnectionTone, ConnectionValue, ConnectionsView, GithubView,
+    TokenView, connections_extent, connections_span,
 };
 pub use settings::keys::popup::{CheckTone, RecordPopup, ShortcutCheckView};
 pub use settings::keys::view::{

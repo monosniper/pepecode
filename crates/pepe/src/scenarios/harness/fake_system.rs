@@ -105,9 +105,9 @@ pub struct FakeUpdates {
 
 #[derive(Default)]
 pub(super) struct FakeState {
-    /// Токены GitLab по узлам и упадёт ли отчёт о подключениях.
+    /// Токены GitLab по узлам и ответ проверки GitHub.
     pub tokens: std::collections::BTreeMap<String, String>,
-    pub breaks_report: bool,
+    pub github: Option<crate::system::GithubStatus>,
     pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
     pub(super) chats: BTreeMap<SubscriptionId, Chat>,
@@ -922,10 +922,12 @@ impl System for FakeSystem {
         })
     }
 
-    fn connections_report(&self, _: Option<&Path>) -> String {
-        assert!(!self.state().breaks_report, "отчёт о подключениях упал");
-
-        format!("git: есть\nGitHub: {}", t(UiText::NotResponding))
+    /// Без заданного ответа ключ и `gh` работают под octocat.
+    fn github_status(&self) -> crate::system::GithubStatus {
+        (self.state().github.clone()).unwrap_or(crate::system::GithubStatus {
+            ssh: Ok("octocat".into()),
+            gh: crate::system::GhLogin::SignedIn("octocat".into()),
+        })
     }
 
     fn gitlab_status(&self, host: &str) -> crate::system::GitlabStatus {

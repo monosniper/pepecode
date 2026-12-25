@@ -131,8 +131,8 @@ Shift+Space | вкладки:; вопрос:; курсоры:; текст:
 Alt+Shift+Space | вкладки:; вопрос:; курсоры:; текст:
 Ctrl+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Comma | настройки: Some((0, 1))
-Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:
-Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка

@@ -419,7 +419,7 @@ impl System for PanickingSystem {
     fn page(&self, _: &Document, _: usize, _: usize) -> Option<Picture> {
         panic_always()
     }
-    fn connections_report(&self, _: Option<&Path>) -> String {
+    fn github_status(&self) -> crate::system::GithubStatus {
         panic_always()
     }
     fn gitlab_status(&self, _: &str) -> crate::system::GitlabStatus {

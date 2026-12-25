@@ -1,20 +1,20 @@
-//! Раздел "Подключения": карточка сервера GitLab. Узел берётся из настроек, а без него - из origin
-//! проекта.
+//! Раздел "Подключения": карточки сервера GitLab и GitHub. Узел GitLab берётся из настроек, а без
+//! него - из origin проекта.
 
 use pepe_lib::vcs::git;
 use pepe_ui::{
     draw::parts::{
         ConnectionPart, ConnectionResult, ConnectionTone, ConnectionValue, ConnectionsView,
-        Control, SettingRow, TokenView,
+        Control, GithubView, SettingRow, TokenView,
     },
     text::{Phrase, UiText, t},
 };
 
 use super::{
-    msg::GitlabCheck,
+    msg::{GithubCheck, GitlabCheck},
     rows::{RowAction, row},
 };
-use crate::system::TokenStatus;
+use crate::system::{GhLogin, TokenStatus};
 
 /// Что известно о подключении к GitLab.
 pub(super) struct GitlabState<'a> {
@@ -51,6 +51,7 @@ pub(super) fn gitlab_of_origin(address: &str) -> Option<String> {
 /// Строки раздела по номерам `ConnectionPart`: по ним ходит выбор и находится действие.
 pub(super) fn rows(state: &GitlabState) -> Vec<SettingRow<RowAction>> {
     let action = |part| match part {
+        ConnectionPart::CheckGithubAgain => RowAction::CheckGithub,
         ConnectionPart::Address => RowAction::Gitlab,
         _ if state.host.is_none() => RowAction::Nothing,
         ConnectionPart::CheckAgain => RowAction::CheckGitlab,
@@ -101,8 +102,77 @@ fn token_result(token: Option<&TokenStatus>) -> ConnectionResult {
     }
 }
 
+/// Плашка проверки ключа SSH на узле `name` и значок состояния карточки; `ssh` - ответ узла,
+/// `None` - проверка идёт, `time` - когда она кончилась. При отказе значок - `refused`.
+fn ssh_check(
+    name: &str,
+    ssh: Option<&Result<String, String>>,
+    time: Option<(u8, u8)>,
+    refused: UiText,
+) -> (ConnectionResult, (ConnectionTone, String)) {
+    let command = format!("ssh -T git@{name}");
+    let detail = match time {
+        Some((hour, minute)) => format!("{command} · {}", Phrase::CheckedAt(hour, minute)),
+        None => command,
+    };
+    let (tone, text, badge) = match ssh {
+        None => (
+            ConnectionTone::Checking,
+            t(UiText::CheckingSsh).to_owned(),
+            UiText::ConnectionChecking,
+        ),
+        Some(Ok(user)) => (
+            ConnectionTone::Works,
+            Phrase::SshWorks(user).to_string(),
+            UiText::Connected,
+        ),
+        Some(Err(error)) => (
+            ConnectionTone::Fails,
+            format!("{}: {error}", t(UiText::SshRefused)),
+            refused,
+        ),
+    };
+    let result = ConnectionResult {
+        tone,
+        text,
+        detail: Some(detail),
+    };
+
+    (result, (tone, t(badge).to_owned()))
+}
+
+fn github_view(check: Option<&GithubCheck>) -> GithubView {
+    let (ssh, time) = (check.map(|it| &it.status.ssh), check.and_then(|it| it.time));
+    let (ssh, badge) = ssh_check("github.com", ssh, time, UiText::NotConnected);
+    let (tone, text) = match check.map(|check| &check.status.gh) {
+        None => (
+            ConnectionTone::Checking,
+            t(UiText::ConnectionChecking).to_owned(),
+        ),
+        Some(GhLogin::SignedIn(login)) => {
+            (ConnectionTone::Works, Phrase::GhSignedIn(login).to_string())
+        }
+        Some(GhLogin::SignedOut) => (ConnectionTone::Quiet, t(UiText::GhSignedOut).to_owned()),
+        Some(GhLogin::NotInstalled) => {
+            (ConnectionTone::Quiet, t(UiText::GhNotInstalled).to_owned())
+        }
+    };
+
+    GithubView {
+        title: t(UiText::GithubGroup).to_owned(),
+        caption: t(UiText::GithubNote).to_owned(),
+        badge,
+        ssh: (ssh, t(UiText::CheckAgain).to_owned()),
+        gh: ConnectionResult {
+            tone,
+            text,
+            detail: None,
+        },
+    }
+}
+
 /// Раздел для показа. Его части - те же `rows`.
-pub(super) fn view(state: &GitlabState) -> ConnectionsView {
+pub(super) fn view(state: &GitlabState, github: Option<&GithubCheck>) -> ConnectionsView {
     let value = |text: &str, is_placeholder| ConnectionValue {
         text: text.to_owned(),
         is_placeholder,
@@ -118,6 +188,7 @@ pub(super) fn view(state: &GitlabState) -> ConnectionsView {
         token_label: t(UiText::AccessToken).to_owned(),
         token: None,
         disconnect: None,
+        github: github_view(github),
     };
     let Some(host) = state.host else {
         return view;
@@ -125,35 +196,10 @@ pub(super) fn view(state: &GitlabState) -> ConnectionsView {
     view.title = format!("{} · {host}", t(UiText::GitlabGroup));
     view.address = value(host, false);
     let name = host.split(':').next().unwrap_or(host);
-    let command = format!("ssh -T git@{name}");
     let check = state.check;
-    let detail = match check.and_then(|check| check.time) {
-        Some((hour, minute)) => format!("{command} · {}", Phrase::CheckedAt(hour, minute)),
-        None => command,
-    };
-    let (tone, text, badge) = match check.map(|check| &check.status.ssh) {
-        None => (
-            ConnectionTone::Checking,
-            t(UiText::CheckingSsh).to_owned(),
-            UiText::GitlabChecking,
-        ),
-        Some(Ok(user)) => (
-            ConnectionTone::Works,
-            Phrase::SshWorks(user).to_string(),
-            UiText::GitlabConnected,
-        ),
-        Some(Err(error)) => (
-            ConnectionTone::Fails,
-            format!("{}: {error}", t(UiText::SshRefused)),
-            UiText::GitlabUnreachable,
-        ),
-    };
-    view.badge = Some((tone, t(badge).to_owned()));
-    let ssh = ConnectionResult {
-        tone,
-        text,
-        detail: Some(detail),
-    };
+    let (ssh, time) = (check.map(|it| &it.status.ssh), check.and_then(|it| it.time));
+    let (ssh, badge) = ssh_check(name, ssh, time, UiText::GitlabUnreachable);
+    view.badge = Some(badge);
     view.ssh = Some((ssh, t(UiText::CheckAgain).to_owned()));
     let token = check.map(|check| &check.status.token);
     let token_value = match token {

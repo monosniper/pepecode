@@ -721,6 +721,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),
         Phrase::SshWorks(value) => write!(f, "Ключ SSH работает · вход как {value}"),
+        Phrase::GhSignedIn(value) => write!(f, "gh: вход как {value}"),
         Phrase::TokenUntil((year, month, day)) => {
             write!(f, "Токен действует до {day} {} {year}", month_name(month))
         }

@@ -14,7 +14,7 @@ pub mod view;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use connections::GitlabState;
-use msg::{GitlabCheck, SettingsScreenMsg};
+use msg::{GithubCheck, GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
     config::settings::Settings, editor::list::nearest_selectable, infra::process::LOCAL_TIMEOUT,
     keymap::keys_page::KeysPage,
@@ -69,6 +69,7 @@ const SCROLL_DEADLINE: &str = "движение колонки настроек"
 
 const ORIGIN: RequestSlot = RequestSlot::new("gitlab origin");
 const GITLAB: RequestSlot = RequestSlot::new("gitlab status");
+const GITHUB: RequestSlot = RequestSlot::new("github status");
 
 const FIELD_AREA: AreaKey = AreaKey {
     component: ComponentId::SettingsScreen,
@@ -258,6 +259,9 @@ pub struct SettingsScreen {
     /// Узел GitLab, который проверяли последним, и проверка, пришедшая последней, с её узлом.
     asked_gitlab: Option<String>,
     gitlab_status: Option<(String, GitlabCheck)>,
+    /// GitHub проверяли; проверка, пришедшая последней, а пока идёт новая - `None`.
+    asked_github: bool,
+    github_status: Option<GithubCheck>,
     /// Проект, origin которого прочитан или читается, и узел GitLab в нём.
     origin: Option<(Option<PathBuf>, Option<String>)>,
     is_window_focused: bool,
@@ -358,6 +362,9 @@ impl SettingsScreen {
         }
         if section == CONNECTIONS {
             self.read_origin(cx);
+            if !self.asked_github {
+                self.check_github(cx);
+            }
         }
         self.sync_gitlab(cx);
         if section == ENVIRONMENT {
@@ -519,6 +526,18 @@ impl SettingsScreen {
         });
     }
 
+    /// Проверяет ключ SSH на GitHub и вход в `gh`.
+    fn check_github(&mut self, cx: &mut Cx<Self>) {
+        self.asked_github = true;
+        self.github_status = None;
+        let query = Query::new(WorkQueue::Programs, |system| GithubCheck {
+            status: system.github_status(),
+            time: system.local_time().map(|time| (time.hour, time.minute)),
+        });
+        let query = query.in_slot(GITHUB).indicator(WorkIndicator::Connecting);
+        cx.query(query, SettingsScreenMsg::GithubChecked);
+    }
+
     fn gitlab_checked(&mut self, host: String, answer: Answer<GitlabCheck>, cx: &Cx<Self>) {
         if let Answer::Fresh(check) | Answer::Cached(check) = answer
             && self.gitlab_host(cx).as_ref() == Some(&host)
@@ -567,6 +586,11 @@ impl Component for SettingsScreen {
                 self.origin_read((project, answer), cx);
             }
             SettingsScreenMsg::GitlabChecked(host, answer) => self.gitlab_checked(host, answer, cx),
+            SettingsScreenMsg::GithubChecked(answer) => {
+                if let Answer::Fresh(check) | Answer::Cached(check) = answer {
+                    self.github_status = Some(check);
+                }
+            }
             SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
             SettingsScreenMsg::Pasted(field, pasted) => self.paste_clipboard(field, pasted, cx),
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),

@@ -61,7 +61,7 @@ impl SettingsScreen {
     }
 
     pub(super) fn connections_view(&self, inputs: &ScreenInputs) -> ConnectionsView {
-        connections::view(&self.gitlab_state(inputs))
+        connections::view(&self.gitlab_state(inputs), self.github_status.as_ref())
     }
 
     /// Строки открытого раздела с подписями клавиш, состоянием серверов и набранным текстом.

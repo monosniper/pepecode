@@ -59,6 +59,8 @@ pub(super) enum RowAction {
     Disconnect,
     /// Проверить подключение к GitLab.
     CheckGitlab,
+    /// Проверить подключение к GitHub.
+    CheckGithub,
     /// Открыть страницу GitLab, где создают токен.
     CreateToken,
     Scope,
@@ -368,6 +370,7 @@ pub(super) enum RowEffect {
     EditToken,
     Disconnect,
     CheckGitlab,
+    CheckGithub,
     CreateToken,
     /// Открыть скрипт проверки по этому пути; `None` - в команде нет скрипта.
     CheckCode(Option<String>),
@@ -460,6 +463,7 @@ pub(super) fn row_effect(
         RowAction::GitlabToken => return RowEffect::EditToken,
         RowAction::Disconnect => return RowEffect::Disconnect,
         RowAction::CheckGitlab => return RowEffect::CheckGitlab,
+        RowAction::CheckGithub => return RowEffect::CheckGithub,
         RowAction::CreateToken => return RowEffect::CreateToken,
         RowAction::CheckCode(number) => {
             return RowEffect::CheckCode(script(&settings.checks[number].command));

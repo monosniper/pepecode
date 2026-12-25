@@ -30,6 +30,6 @@ Ctrl+Alt+Shift+Enter | работа: Choosing; фоновая работа:
 Super+Enter | работа: Choosing; фоновая работа:
 Ctrl+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Comma | настройки: Some((0, 1))
-Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:
-Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
 Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
