@@ -314,8 +314,14 @@ fn file_shown_meanwhile_does_not_cancel_the_solved_one() {
 /// Назад к файлу, который ещё не читали: показан его последний конфликт.
 #[test]
 fn step_back_shows_the_last_conflict_of_an_unread_file() {
-    both_merging(|h| {
-        click(h, MergeSpot::Close);
+    both_repo(&[("a.txt", BASE), ("b.txt", "б\n")], |h| {
+        begin_merge(
+            h,
+            &[
+                ("a.txt", Some(OURS), Some(THEIRS)),
+                ("b.txt", Some("б свой\n"), Some("б их\n")),
+            ],
+        );
         h.exec.send(DiffsMsg::Merge(Some("b.txt".into())));
         h.settle();
         press(h, "Shift+F7");

@@ -381,7 +381,9 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         h.open("b.rs", false);
         h.key("x");
         h.settle();
-        assert!(decorations(h, "a.rs").is_none() && decorations(h, "b.rs").is_none());
+        for name in ["a.rs", "b.rs"] {
+            assert!(decorations(h, name).is_none() || spans(h, name, 1).is_empty());
+        }
         let failures = || h.see::<ObserverLog>(&()).unwrap().failures.clone();
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
         h.exec.send(HighlightingMsg::Restart);

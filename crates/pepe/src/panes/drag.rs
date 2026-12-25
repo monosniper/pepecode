@@ -88,8 +88,6 @@ pub(super) struct PressedTab {
     pub(super) path: PathBuf,
     /// Точка нажатия.
     pub(super) pressed_at: Point,
-    /// Указатель с тех пор сдвигали: вкладку тянут, даже если вернули в ту же точку.
-    pub(super) is_moved: bool,
     /// Левый верхний угол вкладки относительно указателя.
     grab_offset: TabCorner,
 }
@@ -264,7 +262,6 @@ impl Panes {
             path,
             pressed_at: at,
             grab_offset: (left - at.x as f32, top - at.y as f32),
-            is_moved: false,
         });
     }
 
@@ -306,15 +303,11 @@ impl Panes {
     /// Нажатую вкладку перетащили в точку `at`.
     pub(super) fn drag_to(&mut self, at: Point, cx: &mut Cx<Self>) {
         let Some(PressedTab {
-            path,
-            grab_offset,
-            is_moved,
-            ..
-        }) = &mut self.pressed_tab
+            path, grab_offset, ..
+        }) = &self.pressed_tab
         else {
             return;
         };
-        *is_moved = true;
         let (path, corner) = (
             path.clone(),
             (at.x as f32 + grab_offset.0, at.y as f32 + grab_offset.1),

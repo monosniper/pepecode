@@ -382,6 +382,15 @@ mod tests {
     #[test]
     fn note_of_the_foot_does_not_cover_the_keys() {
         with_painter(|painter| {
+            let mut style = DEFAULT_STYLE.clone();
+            let enter =
+                crate::keys::Shortcut::new(crate::keys::Mods::NONE, crate::keys::KeyName::Enter);
+            style.keys = crate::keys::ShortcutLabels::new([(KeyAction::ListAccept, enter)]);
+            let painter = &mut Painter {
+                out: &mut *painter.out,
+                style: &style,
+                fonts: painter.fonts,
+            };
             let rect = Rect {
                 left: 0.0,
                 top: 0,
@@ -396,6 +405,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
+            assert_eq!(texts.len(), 3);
             for pair in texts.windows(2) {
                 assert!(pair[0].0 + pair[0].1 <= pair[1].0 + 0.5, "{texts:?}");
             }

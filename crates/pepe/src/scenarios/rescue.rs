@@ -220,14 +220,18 @@ fn copy_survives_a_panic_of_the_session() {
     });
 }
 
-/// Паника `Session` отменила уже начатую запись копии: копия пишется снова без новых правок.
+/// Паника `Session` отменила уже начатую запись копии, а сразу копия не записалась: она пишется
+/// снова без новых правок.
 #[test]
 fn copy_cancelled_by_a_panic_is_written_again() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.advance_and_wake(COPY_DELAY);
+        h.no_rescue(true);
         h.exec.panic_component(crate::exec::ComponentId::Session);
+        assert_eq!(h.rescued("a.rs"), None);
+        h.no_rescue(false);
         h.advance_and_wake(COPY_DELAY);
         h.settle();
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));

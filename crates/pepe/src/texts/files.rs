@@ -411,9 +411,8 @@ impl Texts {
         for (from, to) in moves.collect::<Vec<_>>() {
             self.remove_places(&from, cx);
             self.add_places(&to, cx);
-            if let Some(is_raw) = self.raw_docblocks.remove(&from) {
-                self.raw_docblocks.insert(to.clone(), is_raw);
-            }
+            // Под новым путём вид докблоков выбирается заново.
+            self.raw_docblocks.remove(&from);
             if let Some(open_text) = self.open_texts.rename(&from, to.clone(), cx) {
                 open_text.apply(Command::SetPath(to));
                 has_moved = true;

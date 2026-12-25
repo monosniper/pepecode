@@ -793,16 +793,28 @@ fn docblock_items_survive_a_reset_of_the_texts() {
     });
 }
 
-/// У переименованного файла пункты меню о виде докблоков остаются.
+/// Вид докблоков, выбранный под прежним именем, к файлу, который снова так назвали, не относится:
+/// пункт меню говорит о том, что показано.
 #[test]
 fn docblock_items_follow_the_renamed_file() {
     in_both_orders(&[("vendor/lib.php", DOCBLOCK)], |h| {
         enable_php(h);
         h.open("vendor/lib.php", false);
         h.settle();
-        h.rename("vendor/lib.php", "vendor/new.php");
-        let point = h.at(&h.text_area("vendor/new.php"), 0, 1);
+        let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
+        let point = h.at(&h.text_area("vendor/lib.php"), 0, 1);
         h.click_at(point, Button::Right);
-        assert!(menu_label(h, KeyAction::DocsRaw).is_some());
+        let raw_label = menu_label(h, KeyAction::DocsRaw).unwrap();
+        h.click_label(&menu, &raw_label);
+        for (from, to) in [("lib", "new"), ("new", "lib")] {
+            let (from, to) = (format!("vendor/{from}.php"), format!("vendor/{to}.php"));
+            h.rename(&from, &to);
+            h.settle();
+            let point = h.at(&h.text_area(&to), 0, 1);
+            h.click_at(point, Button::Right);
+            let says_rendered = menu_label(h, KeyAction::DocsRaw).is_some();
+            h.key("Esc");
+            assert_eq!(says_rendered, is_docblock_rendered(h, &to), "{to}");
+        }
     });
 }

@@ -252,7 +252,7 @@ impl Harness {
 
     /// Грамматики языка нет, пока её не установят.
     pub fn no_grammar(&self, language: Language) {
-        self.system.state().missing_grammar = Some((language, None));
+        self.system.state().missing_grammar = Some((language, None, false));
     }
 
     /// Имена файлов, разобранных с прошлого вызова, по порядку.

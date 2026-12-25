@@ -144,8 +144,9 @@ pub(super) struct FakeState {
     pub(super) reads_fail: bool,
     /// Файл исчезнет перед следующим чтением.
     pub(super) delete_before_read: bool,
-    /// Язык, чьей грамматики нет, и номер установки, при которой её не нашли.
-    pub(super) missing_grammar: Option<(Language, Option<u64>)>,
+    /// Язык, чьей грамматики нет, номер установки, при которой её не нашли, и сказано ли об этом
+    /// обычному разбору: дальше текст без цветов.
+    pub(super) missing_grammar: Option<(Language, Option<u64>, bool)>,
     /// Имена разобранных файлов по порядку.
     pub(super) parsed_files: Vec<String>,
     /// Имена программ, которых на машине нет.
@@ -471,11 +472,21 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.parsed_files.push(file_name.into_owned());
         state.partial_parse_count += usize::from(request.previous.is_some());
-        if let Some((language, missing_since)) = &mut state.missing_grammar
+        if let Some((language, missing_since, is_told)) = &mut state.missing_grammar
             && *language == request.language
             && *missing_since.get_or_insert(installation) == installation
         {
-            return Err("грамматики нет".into());
+            if is_background || !std::mem::replace(is_told, true) {
+                return Err("грамматики нет".into());
+            }
+            let line_count = request.text.line_count();
+
+            return Ok(ParseResult {
+                colors: (0..line_count).map(|_| Vec::new().into()).collect(),
+                folds: Vec::new(),
+                interface_names: Vec::new(),
+                syntax_tree: None,
+            });
         }
         drop(state);
 

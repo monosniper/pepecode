@@ -59,10 +59,9 @@ fn session_that_failed_to_write_is_written_again() {
         h.open("a.rs", false);
         pass_save_deadline(h);
         fs::remove_file(&directory).unwrap();
-        h.exec.send(crate::session::msg::SessionMsg::Exit(
-            crate::exec::AfterExit::Quit,
-        ));
-        h.settle();
+        h.key("Right");
+        h.key("Left");
+        pass_save_deadline(h);
         assert!(read_session(h).is_some_and(|text| text.contains("a.rs")));
     });
 }

@@ -1198,17 +1198,3 @@ fn only_the_active_pane_has_the_accent_line() {
         );
     });
 }
-
-/// Вкладку вернули туда, где взяли, но не отпустили: её ещё тянут, и подсказки нет.
-#[test]
-fn tab_returned_while_dragged_has_no_tooltip() {
-    in_both_orders(FILES, |h| {
-        open_files(h, &["a.txt", "b.txt"]);
-        let (start, other) = (h.tab("b.txt"), h.tab("a.txt"));
-        drag_tab(h, "b.txt", other);
-        h.exec.move_pointer(start);
-        h.advance_and_wake(TOOLTIP_DELAY);
-        assert!(matches!(h.see::<Tooltip>(&()), None | Some(None)));
-        h.exec.release(start, Button::Left);
-    });
-}
