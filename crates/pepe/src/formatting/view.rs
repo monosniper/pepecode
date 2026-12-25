@@ -1,6 +1,6 @@
 //! Чем форматируется текст: подпись пункта меню.
 
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, time::Duration};
 
 use pepe_core::TextPosition;
 use pepe_lib::{format::FormatSource, lsp::registry};
@@ -16,6 +16,9 @@ use crate::{
     servers::view::LanguageServer,
     texts::view::{Caret, Text},
 };
+
+/// Сколько видно уведомление, что форматировать нечем.
+pub const TOAST_TIME: Duration = Duration::from_secs(8);
 
 /// Строки выделения от `start` до `end`: последняя без выделенных символов не считается.
 pub(super) fn selected_lines((start, end): (TextPosition, TextPosition)) -> Range<usize> {

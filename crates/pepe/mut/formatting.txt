@@ -18,7 +18,8 @@
 
 # formatting.04 после паники ждавшие файлы не записаны
 @ formatting/mod.rs
-     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+             ..Formatting::default()
+         };
 -        self.save_waiting(cx);
 
 # formatting.05 выделение отдают тому, кто форматирует только целиком

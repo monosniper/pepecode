@@ -25,8 +25,6 @@ use pepe_ui::{
     draw::{DrawList, UiStyle},
     text::{Phrase, UiText, t},
 };
-#[cfg(test)]
-pub(crate) use toast::TOAST_TIME;
 use toast::{FORMAT_TOAST, FormatToast, ToastAction, nothing_formats};
 use view::{formats_ranges, selected_lines, server_name, source_name};
 
@@ -545,10 +543,11 @@ impl Component for Formatting {
 
     /// Ждавшие форматирования файлы записываются как есть.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
-        self.save_waiting(cx);
         *self = Formatting {
+            runs: std::mem::take(&mut self.runs),
             serial: self.serial,
             ..Formatting::default()
         };
+        self.save_waiting(cx);
     }
 }

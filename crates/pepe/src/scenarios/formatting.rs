@@ -20,7 +20,7 @@ use crate::{
         input::{Button, CursorIcon},
         view::{AreaId, AreaKey},
     },
-    formatting::TOAST_TIME,
+    formatting::view::TOAST_TIME,
     popup::view::OpenMenu,
     settings_screen::view::SettingsState,
     texts::{

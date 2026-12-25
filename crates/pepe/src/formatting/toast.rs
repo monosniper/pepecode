@@ -1,6 +1,6 @@
 //! Уведомление о том, что текст не отформатирован: нечем или программа вернула ошибку.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use pepe_ui::{
     draw::{
@@ -10,7 +10,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::Formatting;
+use super::{Formatting, view::TOAST_TIME};
 use crate::{
     config::view::Style,
     exec::{
@@ -33,9 +33,6 @@ pub(super) const FORMAT_TOAST: AreaKey = AreaKey {
     component: ComponentId::Formatting,
     area: AreaId::Toasts,
 };
-
-/// Сколько видно уведомление, что форматировать нечем.
-pub(crate) const TOAST_TIME: Duration = Duration::from_secs(8);
 
 /// Что делает кнопка уведомления.
 #[derive(Clone, Debug, PartialEq)]
