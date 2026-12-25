@@ -22,6 +22,7 @@ use crate::{
         view::WorkIndicator,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    status::msg::StatusMsg,
     system::System,
     texts::{msg::TextsMsg, view::Text},
 };
@@ -237,10 +238,12 @@ impl SymbolRename {
         };
         let (edits, missed) = file.reversed(&text.snapshot, request.is_redo);
         let revision = text.revision();
-        if missed > 0
-            && let Some(writes) = &mut self.writes
-        {
-            writes.failed.push(names_edited(&request.path, missed));
+        if missed > 0 {
+            let error = names_edited(&request.path, missed);
+            match &mut self.writes {
+                Some(writes) => writes.failed.push(error),
+                None => cx.send(StatusMsg::Fail(error)),
+            }
         }
         if !edits.is_empty() {
             cx.send(TextsMsg::Edit {

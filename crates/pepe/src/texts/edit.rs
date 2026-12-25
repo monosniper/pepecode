@@ -186,7 +186,8 @@ impl Texts {
         let Some(open_text) = self.open_texts.get(&request.path) else {
             return;
         };
-        if open_text.shared_edit(request.is_redo) != Some(request.group) {
+        let is_next = open_text.shared_edit(request.is_redo) == Some(request.group);
+        if !is_next || Self::is_read_only(&request.path, cx) {
             return cx.send(SymbolRenameMsg::RestoreEdited(request));
         }
         let command = match request.is_redo {

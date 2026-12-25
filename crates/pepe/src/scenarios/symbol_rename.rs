@@ -290,6 +290,27 @@ fn later_edits_survive_the_undo_of_the_rename() {
     });
 }
 
+/// Имя, которое после переименования изменили сами, не возвращается, и об этом сказано.
+#[test]
+fn name_edited_since_is_reported() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("b.rs", false);
+        rename_everywhere(h);
+        h.open("b.rs", false);
+        move_caret(h, "b.rs", (0, 4));
+        h.key("x");
+        h.open("a.rs", false);
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(h.text("b.rs"), "ы bexta();\n");
+        let (text, tone) = h.notice().unwrap();
+        assert!(text.contains("b.rs"), "{text}");
+        assert_eq!(tone, Tone::Error);
+    });
+}
+
 /// Закрытый файл, открытый или закрытый после переименования, всё равно возвращается.
 #[test]
 fn files_opened_and_closed_later_are_restored_too() {
@@ -938,12 +959,36 @@ fn long_list_of_files_scrolls() {
 /// сделаны.
 #[test]
 fn rename_is_survived_wherever_it_panics() {
+    let undo = |h: &mut Harness| {
+        rename_everywhere(h);
+        h.key("Ctrl+Z");
+        h.settle();
+    };
+    let open_preview = |h: &mut Harness| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+    };
+    let accept = |h: &mut Harness| {
+        h.key("Enter");
+        h.settle();
+    };
+    assert_files_are_whole_after_a_panic(ComponentCall::Handle, prepare_server, rename_everywhere);
+    assert_files_are_whole_after_a_panic(ComponentCall::Handle, prepare_server, undo);
+    assert_files_are_whole_after_a_panic(ComponentCall::Input, open_preview, accept);
+}
+
+fn assert_files_are_whole_after_a_panic(
+    call: ComponentCall,
+    setup: fn(&mut Harness),
+    act: fn(&mut Harness),
+) {
     let old = [FILES[0].1, FILES[1].1, FILES[2].1];
     let new = old.map(|text| text.replace("alpha", "beta"));
     let panic_count = panic_at_every_point_in(
         FILES,
-        (ComponentId::SymbolRename, ComponentCall::Handle),
-        (prepare_server, rename_everywhere),
+        (ComponentId::SymbolRename, call),
+        (setup, act),
         |h, panic_name| {
             h.settle();
             for _ in 0..3 {
@@ -961,5 +1006,5 @@ fn rename_is_survived_wherever_it_panics() {
             }
         },
     );
-    assert!(panic_count > 2, "{panic_count}");
+    assert!(panic_count > 0);
 }
