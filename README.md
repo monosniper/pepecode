@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/monosniper/pepecode/main/install.sh
 ln -sfn ~/.local/share/pepe/versions/<номер>/pepe ~/.local/bin/pepe
 ```
 
-Первая установка держится на HTTPS и контрольной сумме.
+Подпись выпуска `install.sh` сверяет программой `minisign` или `openssl` не старше 3.0, а сам скрипт приходит по HTTPS.
 
 О новой версии редактор говорит сам: проверяет её при запуске и раз в день, а ставит только по кнопке. Для проверки он запрашивает один файл с GitHub: тот видит адрес IP и версию `curl`, больше ничего. Проверку выключает раздел настроек "О программе" или ключ `check_updates = off`.
 

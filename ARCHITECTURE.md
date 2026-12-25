@@ -232,6 +232,7 @@ cargo clippy -p pepe -- -D warnings
 cargo test --workspace
 cargo run -p pepe-arch
 python3 tools/texts.py .
+python3 tools/texts_test.py
 ```
 
 ### Тесты

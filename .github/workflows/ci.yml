@@ -35,6 +35,7 @@ jobs:
       # Границы компонентов crates/pepe (tools/arch) и строки интерфейса.
       - run: cargo run -p pepe-arch
       - run: python3 tools/texts.py .
+      - run: python3 tools/texts_test.py
       # Сценарии выпуска и установки: в сеть ничего не уходит.
       - run: python3 tools/release_test.py
       - run: cargo test --workspace
