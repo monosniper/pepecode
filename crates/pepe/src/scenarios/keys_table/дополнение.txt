@@ -302,8 +302,8 @@ Ctrl+Alt+Shift+Space | меню:
 Ctrl+Comma | меню:; настройки: Some((0, 1))
 Ctrl+Alt+Comma | меню:; настройки: Some((0, 1))
 Shift+Comma | вкладки: a.php*+; курсоры: 1:3; меню:; текст: "alpha beta\nfo<o bar foo\n    baz(foo, 2);\n"
-Ctrl+Shift+Comma | меню:; настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Alt+Shift+Comma | меню:; настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Shift+Comma | меню:; настройки: Some((3, 1)); подключения:
+Ctrl+Alt+Shift+Comma | меню:; настройки: Some((3, 1)); подключения:
 Ctrl+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
 Ctrl+Alt+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+Slash | вкладки: a.php*+; курсоры: 1:5; меню:; текст: "alpha beta\n// foo bar foo\n    baz(foo, 2);\n"

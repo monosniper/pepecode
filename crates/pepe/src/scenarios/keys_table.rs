@@ -410,7 +410,7 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)
             }
-            (WorkQueue::Programs, Some("connections" | "gitlab status")) => Some("подключения"),
+            (WorkQueue::Programs, Some("gitlab origin" | "gitlab status")) => Some("подключения"),
             (WorkQueue::Programs, Some("survey")) => Some("проверка окружения"),
             (WorkQueue::Clipboard, _) => Some("чтение буфера"),
             (WorkQueue::FileOps, Some("unpack")) => Some("распаковка"),

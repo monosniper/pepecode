@@ -203,10 +203,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::HighlightOnly => "Highlighting only",
         UiText::ServerInstalled => "Missing servers are installed automatically.",
         UiText::NotSet => "not set",
-        UiText::GitlabHost => "GitLab host",
-        UiText::ConnectionsNote => "git, GitHub, and SSH keys",
-        UiText::Check => "Check",
-        UiText::Report => "Report",
+        UiText::GitlabAddress => "Address",
         UiText::ChangedLines => "Changed Lines",
         UiText::WholeProject => "Whole Project",
         UiText::WhenAndWhat => "When and what",
@@ -356,8 +353,8 @@ language.sql = on
 # Server name in the install dialog and in the environment check:
 # server.php.name = name
 
-# GitLab host for the connection report. The token from the GITLAB_TOKEN environment variable
-# is sent only to this host.
+# GitLab host of the Connections section; without it the host of the project origin is used.
+# The token from the GITLAB_TOKEN environment variable is sent only to this host.
 # gitlab = git.example.com
 
 # Your own code checks (Checks section in settings): the command takes file paths and prints
@@ -772,16 +769,18 @@ done
         UiText::SshRefused => "The server refused the SSH key",
         UiText::CheckAgain => "Check Again",
         UiText::AccessToken => "Access token",
-        UiText::TokenOptional => "optional",
-        UiText::StoredToken => "Token in the keyring",
-        UiText::ForgetToken => "Forget Token",
-        UiText::NewToken => "New token",
-        UiText::TokenRights => "read_api scope",
+        UiText::TokenHint => {
+            "Optional: needed for MR titles and the branch an MR targets. Scope read_api."
+        }
+        UiText::Disconnect => "Disconnect",
+        UiText::GitlabConnected => "connected",
+        UiText::GitlabUnreachable => "unreachable",
+        UiText::GitlabChecking => "checking…",
+        UiText::CheckingToken => "Checking the token…",
         UiText::CreateToken => "Create Token in GitLab",
         UiText::WithoutToken => "Without a token MRs open by number and link, without titles",
         UiText::TokenWorks => "The token works",
         UiText::TokenRefused => "GitLab refused the token: it has expired or been revoked",
         UiText::TokensNote => "Tokens are kept in the system keyring and never written to the settings file",
-        UiText::OtherConnections => "Everything Else",
     }
 }

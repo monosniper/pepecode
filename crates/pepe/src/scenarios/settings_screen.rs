@@ -1,10 +1,10 @@
 //! Сценарии экрана настроек, работающие через ввод: открытие и закрытие, выбор раздела и строки,
-//! запись значений, адрес GitLab, отчёт о подключениях, "Окружение", вкладка "Клавиши", паника
+//! запись значений, карточка GitLab раздела "Подключения", "Окружение", вкладка "Клавиши", паника
 //! `SettingsScreen`.
 
 use std::{fs, time::Duration};
 
-use pepe_lib::{config::settings, infra::panics::internal_error};
+use pepe_lib::config::settings;
 use pepe_ui::{
     draw::{
         Item, PixelRect,
@@ -168,6 +168,13 @@ fn typed_gitlab_is_stored_on_esc_close_and_project_change() {
         assert_eq!(selected_row(h), None);
         assert_eq!(saved_gitlab(h), "git.two");
         h.key("Ctrl+Shift+Comma");
+        h.settle();
+        assert_eq!(
+            selected_row(h),
+            Some((3, 0)),
+            "с узлом первая - кнопка проверки"
+        );
+        h.key("Down");
         h.key("Right");
         h.key("Ctrl+A");
         h.type_in("git.three");
@@ -182,42 +189,6 @@ fn typed_gitlab_is_stored_on_esc_close_and_project_change() {
 
 fn saved_gitlab(h: &Harness) -> String {
     settings::parse(&settings_text(h)).0.gitlab
-}
-
-/// Пока отчёт о подключениях готовится, показан его значок работы, а готовые строки видны в
-/// разделе.
-#[test]
-fn connections_report_lights_its_sign() {
-    in_both_orders(&[], |h| {
-        h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
-        let indicators = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
-        let indicators: Vec<_> = indicators.iter().map(|(indicator, _)| *indicator).collect();
-        assert_eq!(indicators, [crate::exec::view::WorkIndicator::Connecting]);
-        h.work();
-        assert_eq!(h.indicator(), "");
-        let is_shown = h
-            .exec
-            .drawn(&SCREEN)
-            .flat_map(|it| it.texts())
-            .any(|it| it.text == "git: есть");
-        assert!(is_shown, "строк отчёта нет");
-    });
-}
-
-/// Отчёт о подключениях после смены языка собирается заново, если виден его раздел.
-#[test]
-fn connections_report_follows_the_language() {
-    in_both_orders(&[], |h| {
-        h.key("Ctrl+Shift+Comma");
-        h.work();
-        for language in [UiLanguage::Russian, UiLanguage::English] {
-            h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(language));
-            let answer = text_in(language, UiText::NotResponding);
-            let pieces = appearance::drawn(h, &SCREEN);
-            let mut texts = pieces.iter().filter_map(|piece| piece.text());
-            assert!(texts.any(|it| it.ends_with(answer)), "{answer}");
-        }
-    });
 }
 
 /// Поверх экрана действуют сочетания окна с Ctrl. Второе сочетание того же действия, без Ctrl, экран
@@ -873,19 +844,6 @@ fn refusal_of_the_clipboard_is_named() {
     });
 }
 
-/// Отчёт о подключениях не получился: вместо пустого места сказано об ошибке.
-#[test]
-fn failed_connections_report_is_told_about() {
-    in_both_orders(&[], |h| {
-        h.break_connections_report();
-        h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
-        h.work();
-        let shown = h.rows(&SCREEN);
-        let shows_error = |(_, text): &(_, String)| internal_error().starts_with(text.as_str());
-        assert!(shown.iter().any(shows_error), "{shown:?}");
-    });
-}
-
 /// Под экраном закрыли последнюю вкладку, а потом открыли другой файл: экран закрывается, как и при
 /// любом показе вкладки.
 #[test]
@@ -901,50 +859,162 @@ fn file_opened_after_the_last_tab_was_closed_closes_the_screen() {
     });
 }
 
-/// Карточка GitLab: без токена об этом сказано спокойно, а набранный токен уходит в связку ключей, а
-/// не в настройки.
+fn connection_texts(h: &Harness) -> Vec<String> {
+    super::vcs::words(h, &SCREEN)
+}
+
+/// Окно размера доски: тексты карточки помещаются целиком.
+const BOARD: (f64, f64) = (1440.0, 900.0);
+
+/// Без узла в настройках карточка берёт узел из origin проекта и сразу проверяет ключ SSH; в
+/// настройки узел при этом не пишется.
 #[test]
-fn gitlab_card_checks_the_key_and_keeps_the_token() {
+fn gitlab_host_comes_from_the_origin() {
+    super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&"GitLab · git.amocrm.ru".into()),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"git.amocrm.ru".into()), "{texts:?}");
+        assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
+        assert!(texts.contains(&t(UiText::GitlabConnected).into()));
+        assert!(!texts.contains(&t(UiText::NotSet).into()));
+        assert!(
+            !texts.contains(&t(UiText::Disconnect).into()),
+            "отключать нечего"
+        );
+        h.key("Esc");
+        h.settle();
+        assert_eq!(saved_gitlab(h), "");
+    });
+}
+
+/// Без узла и без origin в карточке только поле адреса.
+#[test]
+fn without_a_host_only_the_address_is_asked() {
     in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::GitlabGroup).into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::NotSet).into()));
+        assert!(!texts.contains(&t(UiText::AccessToken).into()));
+        assert!(!texts.contains(&t(UiText::CheckAgain).into()));
+    });
+}
+
+/// Без токена об этом сказано спокойно, а набранный токен уходит в связку ключей, а не в настройки,
+/// и показан точками с последними знаками и сроком.
+#[test]
+fn typed_token_is_kept_in_the_keyring() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
         h.configure(|settings| settings.gitlab = "git.example.ru".into());
         h.key("Ctrl+Shift+Comma");
         h.settle();
-        let texts = |h: &Harness| super::vcs::words(h, &SCREEN);
-        let works = Phrase::SshWorks(&"d.belov").to_string();
-        assert!(texts(h).contains(&works), "{:?}", texts(h));
-        assert!(texts(h).contains(&t(UiText::WithoutToken).into()));
-        h.click_label(&SCREEN, t(UiText::NotSet));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::WithoutToken).into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::TokenHint).into()));
+        assert!(texts.contains(&t(UiText::CreateToken).into()));
+        assert!(texts.contains(&t(UiText::Disconnect).into()));
+        h.click_label(&SCREEN, "glpat-…");
         h.settle();
         h.type_in("glpat-секрет-3f9a");
         h.key("Enter");
         h.settle();
-        assert!(
-            texts(h).contains(&"glpat-••••••••3f9a".into()),
-            "{:?}",
-            texts(h)
-        );
-        let until = Phrase::TokenUntil(&"2027-03-14").to_string();
-        assert!(texts(h).contains(&until));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+        let until = Phrase::TokenUntil((2027, 3, 14)).to_string();
+        assert!(texts.contains(&until), "{texts:?}");
+        assert!(!texts.contains(&t(UiText::WithoutToken).into()));
         assert!(!settings_text(h).contains("секрет"));
-        h.click_label(&SCREEN, t(UiText::ForgetToken));
-        h.settle();
-        assert!(texts(h).contains(&t(UiText::WithoutToken).into()));
     });
 }
 
-/// Другой узел проверяется сразу, а отказ по ключу виден вместе с ответом сервера.
+/// Отказ по ключу виден вместе с ответом сервера, "Проверить снова" проверяет заново, а пока идёт
+/// проверка, так и сказано.
+#[test]
+fn key_is_checked_again_on_request() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.configure(|settings| settings.gitlab = "git.нет".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let refused = format!("{}: Permission denied (publickey).", t(UiText::SshRefused));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&refused), "{texts:?}");
+        assert!(texts.contains(&t(UiText::GitlabUnreachable).into()));
+        let checked = texts
+            .iter()
+            .any(|it| it.starts_with("ssh -T git@git.нет · "));
+        assert!(checked, "{texts:?}");
+        h.click_label(&SCREEN, t(UiText::CheckAgain));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::CheckingSsh).into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::GitlabChecking).into()));
+        h.settle();
+        assert!(connection_texts(h).contains(&refused));
+    });
+}
+
+/// Другой узел в настройках проверяется сразу.
 #[test]
 fn another_gitlab_host_is_checked_at_once() {
     in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
         h.key("Ctrl+Shift+Comma");
         h.settle();
-        h.configure(|settings| settings.gitlab = "git.нет".into());
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
         h.settle();
-        let texts = super::vcs::words(h, &SCREEN);
-        assert!(texts.contains(&t(UiText::SshRefused).into()), "{texts:?}");
+        let texts = connection_texts(h);
         assert!(
-            texts.iter().any(|it| it.contains("Permission denied")),
+            texts.contains(&"GitLab · git.example.ru".into()),
             "{texts:?}"
+        );
+        assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
+    });
+}
+
+/// "Отключить" забывает токен и узел из настроек: карточка возвращается к узлу из origin.
+#[test]
+fn disconnect_forgets_the_token_and_the_stored_host() {
+    super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.click_label(&SCREEN, "glpat-…");
+        h.type_in("glpat-секрет-3f9a");
+        h.key("Enter");
+        h.settle();
+        assert!(connection_texts(h).contains(&"glpat-••••••••3f9a".into()));
+        h.click_label(&SCREEN, t(UiText::Disconnect));
+        h.settle();
+        assert_eq!(saved_gitlab(h), "");
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&"GitLab · git.amocrm.ru".into()),
+            "{texts:?}"
+        );
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&"GitLab · git.example.ru".into()),
+            "{texts:?}"
+        );
+        assert!(
+            texts.contains(&t(UiText::WithoutToken).into()),
+            "токен забыт: {texts:?}"
         );
     });
 }

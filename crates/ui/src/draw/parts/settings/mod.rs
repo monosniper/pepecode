@@ -4,6 +4,7 @@
 
 pub(crate) mod about;
 pub(crate) mod card;
+pub(crate) mod connections;
 pub(crate) mod keys;
 pub(crate) mod layout;
 pub(crate) mod row;
@@ -122,6 +123,7 @@ impl SettingsLayout {
             Body::About(view) => {
                 about::under(painter, frame, (view, form.scroll, width as usize), at)
             }
+            Body::Connections(view) => connections::under(painter, frame, (view, form.scroll), at),
             Body::Keys(view) => {
                 keys::under(painter, frame, (view, form.scroll), (width, height), at)
             }
@@ -140,6 +142,9 @@ impl SettingsLayout {
         let body = frame.body as usize;
         let layout = match form.body {
             Body::About(_) => return None,
+            Body::Connections(view) => {
+                connections::field(painter, frame, (view, form.scroll), index)?
+            }
             Body::Keys(view) => keys::search_field(painter, frame, view),
             Body::Rows(rows) => {
                 let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned.min(rows.len()));
@@ -351,6 +356,13 @@ impl SettingsLayout {
                     );
                 }
             }
+            Body::Connections(view) => connections::paint(
+                painter,
+                frame,
+                (view, form.scroll, form.selected, form.editing),
+                (width, height),
+                hovered,
+            ),
             Body::About(view) => about::paint(
                 painter,
                 frame,

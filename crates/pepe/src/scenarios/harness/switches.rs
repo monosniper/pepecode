@@ -188,11 +188,6 @@ impl Harness {
         self.system.state().chosen_folder = chosen;
     }
 
-    /// Отчёт о подключениях падает.
-    pub fn break_connections_report(&self) {
-        self.system.state().breaks_report = true;
-    }
-
     /// Проекты, открытые в новых окнах с прошлого вызова.
     pub fn launched(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.system.state().git.launches)

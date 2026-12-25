@@ -266,9 +266,12 @@ impl Theme {
 
     /// Подкраска сведений и предупреждения на фоне текста.
     pub fn tints(&self) -> (u32, u32) {
-        let over = |color| mix(self.background, color, 0x21);
+        (self.tint(self.info), self.tint(self.warning))
+    }
 
-        (over(self.info), over(self.warning))
+    /// Подкраска цветом состояния `color` на фоне текста (`success-tint`, `error-tint`).
+    pub fn tint(&self, color: u32) -> u32 {
+        mix(self.background, color, 0x21)
     }
 
     /// Встроенная тема по имени из `NAMES`.

@@ -695,7 +695,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · file not changed in the MR"),
         Phrase::SshWorks(value) => write!(f, "SSH key works · signed in as {value}"),
-        Phrase::TokenUntil(value) => write!(f, "The token works until {value}"),
+        Phrase::TokenUntil((year, month, day)) => {
+            write!(
+                f,
+                "The token works until {} {day}, {year}",
+                month_name(month)
+            )
+        }
+        Phrase::CheckedAt(hour, minute) => write!(f, "checked at {hour}:{minute:02}"),
         Phrase::TokenNotSaved(value) => write!(f, "the token was not saved: {value}"),
     }
 }

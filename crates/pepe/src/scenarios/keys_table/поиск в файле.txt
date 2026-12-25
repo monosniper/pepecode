@@ -120,8 +120,8 @@ Shift+Space | поиск в файле:; работа: Searching; строка: 
 Ctrl+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Comma | настройки: Some((0, 1))
 Shift+Comma | поиск в файле:; работа: Searching; строка: Найти "foo<" [false, false, false] замена в фокусе false
-Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка

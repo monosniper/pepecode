@@ -1,7 +1,9 @@
-//! Экран настроек: разделы со строками, вкладка "Клавиши", отчёт о подключениях, раздел "О программе".
+//! Экран настроек: разделы со строками, вкладка "Клавиши", раздел "Подключения" с карточкой GitLab,
+//! раздел "О программе".
 //! Изменения отправляются в `Config`, который пишет их в файл настроек и сразу применяет.
 
 mod about;
+mod connections;
 mod form;
 mod input;
 mod keys;
@@ -11,9 +13,10 @@ pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use msg::SettingsScreenMsg;
+use connections::GitlabState;
+use msg::{GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
-    config::settings::Settings, editor::list::nearest_selectable, infra::panics::internal_error,
+    config::settings::Settings, editor::list::nearest_selectable, infra::process::LOCAL_TIMEOUT,
     keymap::keys_page::KeysPage,
 };
 use pepe_ui::{
@@ -64,7 +67,7 @@ use crate::{
 
 const SCROLL_DEADLINE: &str = "движение колонки настроек";
 
-const CONNECT: RequestSlot = RequestSlot::new("connections");
+const ORIGIN: RequestSlot = RequestSlot::new("gitlab origin");
 const GITLAB: RequestSlot = RequestSlot::new("gitlab status");
 
 const FIELD_AREA: AreaKey = AreaKey {
@@ -252,13 +255,11 @@ pub struct SettingsScreen {
     window: TrackedMap<FloatingWindow>,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     cards: Option<(String, Vec<Card>)>,
-    /// Узел GitLab, который проверяли, и что о нём известно.
+    /// Узел GitLab, который проверяли последним, и проверка, пришедшая последней, с её узлом.
     asked_gitlab: Option<String>,
-    gitlab_status: Option<crate::system::GitlabStatus>,
-    /// Строки последнего отчёта о подключениях.
-    report: Vec<String>,
-    /// Отчёт о подключениях собирается.
-    is_connecting: bool,
+    gitlab_status: Option<(String, GitlabCheck)>,
+    /// Проект, origin которого прочитан или читается, и узел GitLab в нём.
+    origin: Option<(Option<PathBuf>, Option<String>)>,
     is_window_focused: bool,
 }
 
@@ -315,7 +316,7 @@ impl SettingsScreen {
     }
 
     /// Показывает раздел `section` с начала и выбирает его первую доступную строку. Для
-    /// "Подключений" без отчёта запускает отчёт, для "Окружения" просит проверку требований.
+    /// "Подключений" читает origin проекта, для "Окружения" просит проверку требований.
     fn show(&mut self, section: usize, cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
@@ -355,10 +356,10 @@ impl SettingsScreen {
                 cx.focus(crate::exec::view::EDITOR);
             }
         }
-        self.sync_gitlab(cx);
-        if section == CONNECTIONS && self.report.is_empty() {
-            self.check_connections(cx);
+        if section == CONNECTIONS {
+            self.read_origin(cx);
         }
+        self.sync_gitlab(cx);
         if section == ENVIRONMENT {
             cx.send(RequirementsMsg::ShowReport);
         }
@@ -387,8 +388,8 @@ impl SettingsScreen {
         }
     }
 
-    /// Закрывает поле GitLab: набранный узел записывает в настройки, а токен - в связку ключей.
-    /// Пустое поле токена его не меняет.
+    /// Закрывает поле GitLab: другой набранный узел записывает в настройки, а токен - в связку
+    /// ключей. Пустое поле токена его не меняет.
     fn submit_gitlab(&mut self, cx: &mut Cx<Self>) {
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
@@ -397,20 +398,19 @@ impl SettingsScreen {
             return;
         };
         let typed = field.text().trim().to_owned();
-        match std::mem::take(&mut screen.edits_token) {
+        let edits_token = std::mem::take(&mut screen.edits_token);
+        match edits_token {
             true if typed.is_empty() => {}
             true => self.save_token(typed, cx),
-            false => {
-                cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(typed))]));
-                self.report.clear();
-            }
+            false if self.gitlab_host(cx).unwrap_or_default() == typed => {}
+            false => cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(typed))])),
         }
         self.sync_field(cx);
     }
 
     /// Запоминает токен узла, а пустой - забывает.
     fn save_token(&self, token: String, cx: &mut Cx<Self>) {
-        let Some(host) = Self::gitlab_host(cx) else {
+        let Some(host) = self.gitlab_host(cx) else {
             return;
         };
         let query = Query::new(WorkQueue::Programs, move |system| {
@@ -428,20 +428,69 @@ impl SettingsScreen {
         self.check_gitlab(cx);
     }
 
-    fn gitlab_host(cx: &Cx<Self>) -> Option<String> {
-        let settings = cx.read::<CurrentSettings>(&())?;
+    /// Узел GitLab из origin проекта `project`, если он уже прочитан.
+    fn origin_host(&self, project: Option<&PathBuf>) -> Option<&str> {
+        let (read_for, host) = self.origin.as_ref()?;
 
-        Some(settings.settings.gitlab.clone()).filter(|host| !host.is_empty())
+        (read_for.as_ref() == project).then_some(host.as_deref())?
     }
 
-    /// Узел GitLab в настройках другой: прежнее о нём забывается, а в открытом разделе он
-    /// проверяется сразу.
+    /// Узел GitLab из настроек, а без него - из origin проекта.
+    fn gitlab_host(&self, cx: &Cx<Self>) -> Option<String> {
+        let settings = cx.read::<CurrentSettings>(&())?;
+        let stored = Some(settings.settings.gitlab.as_str()).filter(|host| !host.is_empty());
+        let host = stored.or_else(|| self.origin_host(cx.read::<Project>(&())));
+
+        host.map(str::to_owned)
+    }
+
+    /// Читает origin проекта, если он ещё не прочитан.
+    fn read_origin(&mut self, cx: &mut Cx<Self>) {
+        let project = cx.read::<Project>(&()).cloned();
+        if self
+            .origin
+            .as_ref()
+            .is_some_and(|(read_for, _)| *read_for == project)
+        {
+            return;
+        }
+        self.origin = Some((project.clone(), None));
+        let Some(root) = project.clone() else {
+            return;
+        };
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            let address = system.git(&root, &["remote", "get-url", "origin"], LOCAL_TIMEOUT);
+
+            address
+                .ok()
+                .as_deref()
+                .and_then(connections::gitlab_of_origin)
+        });
+        cx.query(query.in_slot(ORIGIN), move |answer| {
+            SettingsScreenMsg::OriginRead(project.clone(), answer)
+        });
+    }
+
+    fn origin_read(
+        &mut self,
+        (project, answer): (Option<PathBuf>, Answer<Option<String>>),
+        cx: &mut Cx<Self>,
+    ) {
+        if let Answer::Fresh(host) | Answer::Cached(host) = answer
+            && let Some((read_for, origin_host)) = self.origin.as_mut()
+            && *read_for == project
+        {
+            *origin_host = host;
+        }
+        self.sync_gitlab(cx);
+    }
+
+    /// Узел GitLab другой: в открытом разделе он проверяется сразу.
     fn sync_gitlab(&mut self, cx: &mut Cx<Self>) {
-        let host = Self::gitlab_host(cx);
+        let host = self.gitlab_host(cx);
         if self.asked_gitlab == host {
             return;
         }
-        self.gitlab_status = None;
         if self
             .screen
             .get(&())
@@ -452,15 +501,17 @@ impl SettingsScreen {
         }
     }
 
-    /// Проверяет ключ SSH и токен узла GitLab из настроек.
+    /// Проверяет ключ SSH и токен узла GitLab.
     fn check_gitlab(&mut self, cx: &mut Cx<Self>) {
-        let Some(host) = Self::gitlab_host(cx) else {
+        let Some(host) = self.gitlab_host(cx) else {
             return;
         };
         let asked = host.clone();
         self.asked_gitlab = Some(host.clone());
-        let query = Query::new(WorkQueue::Programs, move |system| {
-            system.gitlab_status(&host)
+        self.gitlab_status = None;
+        let query = Query::new(WorkQueue::Programs, move |system| GitlabCheck {
+            status: system.gitlab_status(&host),
+            time: system.local_time().map(|time| (time.hour, time.minute)),
         });
         let query = query.in_slot(GITLAB).indicator(WorkIndicator::Connecting);
         cx.query(query, move |answer| {
@@ -468,44 +519,22 @@ impl SettingsScreen {
         });
     }
 
-    fn gitlab_checked(
-        &mut self,
-        host: String,
-        answer: Answer<crate::system::GitlabStatus>,
-        cx: &Cx<Self>,
-    ) {
-        if let Answer::Fresh(status) | Answer::Cached(status) = answer
-            && Self::gitlab_host(cx) == Some(host)
+    fn gitlab_checked(&mut self, host: String, answer: Answer<GitlabCheck>, cx: &Cx<Self>) {
+        if let Answer::Fresh(check) | Answer::Cached(check) = answer
+            && self.gitlab_host(cx).as_ref() == Some(&host)
         {
-            self.gitlab_status = Some(status);
+            self.gitlab_status = Some((host, check));
         }
     }
 
-    /// Запрашивает отчёт о подключениях, если он ещё не собирается.
-    fn check_connections(&mut self, cx: &mut Cx<Self>) {
-        if self.is_connecting {
-            return;
+    /// Забывает токен узла, а узел, записанный в настройках, убирает из них.
+    fn disconnect(&mut self, cx: &mut Cx<Self>) {
+        self.save_token(String::new(), cx);
+        let is_stored = (cx.read::<CurrentSettings>(&()))
+            .is_some_and(|settings| !settings.settings.gitlab.is_empty());
+        if is_stored {
+            cx.send(ConfigMsg::Store(vec![("gitlab".into(), None)]));
         }
-        self.is_connecting = true;
-        let root = cx.read::<Project>(&()).cloned();
-        let query = Query::new(WorkQueue::Programs, move |system| {
-            let report = system.connections_report(root.as_deref());
-
-            report.lines().map(str::to_owned).collect::<Vec<_>>()
-        });
-        cx.query(
-            query.in_slot(CONNECT).indicator(WorkIndicator::Connecting),
-            SettingsScreenMsg::Reported,
-        );
-    }
-
-    fn report_received(&mut self, answer: Answer<Vec<String>>) {
-        self.is_connecting = false;
-        let report = match answer {
-            Answer::Cached(report) | Answer::Fresh(report) => report,
-            Answer::Failed => vec![internal_error().into()],
-        };
-        self.report = report;
     }
 }
 
@@ -534,7 +563,9 @@ impl Component for SettingsScreen {
                     cx.send(StatusMsg::Fail(error));
                 }
             }
-            SettingsScreenMsg::Reported(answer) => self.report_received(answer),
+            SettingsScreenMsg::OriginRead(project, answer) => {
+                self.origin_read((project, answer), cx);
+            }
             SettingsScreenMsg::GitlabChecked(host, answer) => self.gitlab_checked(host, answer, cx),
             SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
             SettingsScreenMsg::Pasted(field, pasted) => self.paste_clipboard(field, pasted, cx),
@@ -543,23 +574,17 @@ impl Component for SettingsScreen {
         self.sync_field(cx);
     }
 
-    /// Карточки стилей и отчёт о подключениях составлены на прежнем языке, поэтому забываются.
+    /// Карточки стилей составлены на прежнем языке, поэтому собираются заново.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         if !matches!(event, Event::Exec(ExecEvent::LanguageChanged)) {
             return;
         }
         self.cards = None;
-        cx.cancel(CONNECT);
-        self.is_connecting = false;
-        self.report.clear();
-        let (Some(screen), Some(inputs)) = (self.screen.get(&()), self.screen_inputs(&cx.views()))
-        else {
-            return;
-        };
-        if screen.section == CONNECTIONS {
-            self.check_connections(cx);
+        if self.screen.get(&()).is_some()
+            && let Some(inputs) = self.screen_inputs(&cx.views())
+        {
+            self.update_cards(&inputs.settings);
         }
-        self.update_cards(&inputs.settings);
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
@@ -770,6 +795,13 @@ impl Component for SettingsScreen {
                 let settings_view = self.settings_view(screen, (&inputs, now), body, None);
                 layout.paint(&mut painter, &settings_view, hovered_spot);
             }
+            CONNECTIONS => {
+                let view = self.connections_view(&inputs);
+                let edited_input = screen.gitlab.as_ref().map(Field::input);
+                let body = Body::<()>::Connections(&view);
+                let settings_view = self.settings_view(screen, (&inputs, now), body, edited_input);
+                layout.paint(&mut painter, &settings_view, hovered_spot);
+            }
             _ => {
                 let rows = self.shown_rows(screen, &inputs);
                 let edited_input = screen.gitlab.as_ref().map(Field::input);
@@ -790,12 +822,11 @@ impl Component for SettingsScreen {
         })
     }
 
-    /// Закрывает экран; его место и размер, карточки и последний отчёт остаются.
+    /// Закрывает экран; его место и размер и карточки остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = SettingsScreen {
             window: std::mem::take(&mut self.window),
             cards: self.cards.take(),
-            report: std::mem::take(&mut self.report),
             is_window_focused: self.is_window_focused,
             ..SettingsScreen::default()
         };

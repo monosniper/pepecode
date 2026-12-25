@@ -1,0 +1,840 @@
+//! Раздел "Подключения" экрана настроек: пояснение о токенах и карточка сервера GitLab - шапка с
+//! состоянием, проверка ключа SSH, поля адреса и токена, кнопка "Отключить". Размеры - по доскам
+//! "Настройки: подключения".
+
+use super::{
+    SettingsPart, SettingsSpot,
+    layout::{SettingsColumns, settings_columns},
+    view::{BODY_TOP, COLUMN},
+};
+use crate::draw::{
+    FILL_HOVER, Face, FieldLayout, Icon, InputView, PixelRect, Rect, Size,
+    canvas::blend,
+    parts::{FieldBorder, FieldState, FilledButton, FilledButtonKind, Painter},
+};
+
+/// Размеры при масштабе 1: пояснение и промежуток под ним, поля и скругление карточки, шапка и
+/// значок в ней, строки названия и подписи.
+const LEAD: f32 = 18.0;
+const LEAD_GAP: f32 = 16.0;
+const BOX_PAD: f32 = 16.0;
+const BOX_RADIUS: f32 = 10.0;
+const HEAD: f32 = 52.0;
+const TILE: f32 = 32.0;
+const TILE_RADIUS: f32 = 6.0;
+const ITEM_GAP: f32 = 16.0;
+const TITLE_LINE: f32 = 18.0;
+const CAPTION_LINE: f32 = 16.0;
+const CAPTION_GAP: f32 = 2.0;
+/// Плашка результата проверки (`conn-res`): промежуток над ней, поля, скругление, промежуток после
+/// значка.
+const RESULT_GAP: f32 = 16.0;
+const RESULT_PAD: f32 = 12.0;
+const RESULT_RADIUS: f32 = 6.0;
+const RESULT_ICON_GAP: f32 = 8.0;
+/// Сетка полей (`form-grid`): поля сверху и снизу, колонка подписей, промежутки, высота поля.
+const FORM_PAD: f32 = 12.0;
+const LABEL_COLUMN: f32 = 180.0;
+const ROW_GAP: f32 = 12.0;
+const FIELD: f32 = 28.0;
+const FIELD_PAD: f32 = 12.0;
+const HINT_GAP: f32 = 4.0;
+const HINT_LINE: f32 = 16.0;
+const TOKEN_RESULT_GAP: f32 = 8.0;
+/// Кнопки: "Проверить снова" (`pc-btn-sm`) и "Отключить" (`pc-btn`) с полями.
+const SMALL_BUTTON: f32 = 24.0;
+const BUTTON: f32 = 28.0;
+const BUTTON_PAD: f32 = 12.0;
+
+/// Нажимаемые части раздела по порядку; номер части - номер строки раздела.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionPart {
+    CheckAgain,
+    Address,
+    Token,
+    CreateToken,
+    Disconnect,
+}
+
+impl ConnectionPart {
+    pub const ALL: [ConnectionPart; 5] = [
+        ConnectionPart::CheckAgain,
+        ConnectionPart::Address,
+        ConnectionPart::Token,
+        ConnectionPart::CreateToken,
+        ConnectionPart::Disconnect,
+    ];
+
+    fn at(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+}
+
+/// Чем кончилась проверка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionTone {
+    Checking,
+    Works,
+    Fails,
+    /// Сказать нечего плохого: например, токена нет, и это можно.
+    Quiet,
+}
+
+/// Строка результата проверки и вторая строка под ней.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionResult {
+    pub tone: ConnectionTone,
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+/// Значение поля; `is_placeholder` - это подсказка в пустом поле.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionValue {
+    pub text: String,
+    pub is_placeholder: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TokenView {
+    pub value: ConnectionValue,
+    pub hint: String,
+    pub link: String,
+    pub result: ConnectionResult,
+}
+
+/// Что показывает раздел. Без узла GitLab в карточке только поле адреса.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionsView {
+    pub lead: String,
+    pub title: String,
+    pub caption: String,
+    pub badge: Option<(ConnectionTone, String)>,
+    /// Проверка ключа SSH и надпись кнопки повторной проверки.
+    pub ssh: Option<(ConnectionResult, String)>,
+    pub address_label: String,
+    pub address: ConnectionValue,
+    pub token_label: String,
+    pub token: Option<TokenView>,
+    pub disconnect: Option<String>,
+}
+
+/// Места частей раздела от верха содержимого, без прокрутки.
+struct ConnectionsLayout {
+    lead_top: f32,
+    card: Rect,
+    /// Края содержимого карточки.
+    inner: (f32, f32),
+    head_top: i32,
+    ssh: Option<Rect>,
+    label_left: f32,
+    field_left: f32,
+    address: Rect,
+    token: Option<Rect>,
+    hint_top: i32,
+    link_top: i32,
+    token_result: Option<Rect>,
+    disconnect_top: Option<i32>,
+    bottom: f32,
+}
+
+impl ConnectionsLayout {
+    fn new(frame: SettingsColumns, view: &ConnectionsView, ui: f32) -> Self {
+        let size = |pixels: f32| pixels * ui;
+        let left = frame.left;
+        let right = left + frame.column.min(size(COLUMN));
+        let inner = (left + size(BOX_PAD), right - size(BOX_PAD));
+        let lead_top = size(BODY_TOP);
+        let card_top = lead_top + size(LEAD + LEAD_GAP);
+        let mut y = card_top + size(HEAD);
+        let rect = |top: f32, height: f32, (left, right): (f32, f32)| Rect {
+            left,
+            top: top as i32,
+            width: (right - left).max(0.0),
+            height: height as usize,
+        };
+        let ssh = view.ssh.as_ref().map(|_| {
+            y += size(RESULT_GAP);
+            let ssh = rect(y, size(result_height(true)), inner);
+            y += size(result_height(true));
+
+            ssh
+        });
+        y += size(FORM_PAD);
+        let label_width = size(LABEL_COLUMN).min((inner.1 - inner.0) * 0.3);
+        let field_left = inner.0 + label_width + size(ITEM_GAP);
+        let address = rect(y, size(FIELD), (field_left, inner.1));
+        y += size(FIELD);
+        let (mut hint_top, mut link_top, mut token_result) = (0, 0, None);
+        let token = view.token.as_ref().map(|token| {
+            y += size(ROW_GAP);
+            let field = rect(y, size(FIELD), (field_left, inner.1));
+            y += size(FIELD + HINT_GAP);
+            hint_top = y as i32;
+            y += size(HINT_LINE + CAPTION_GAP);
+            link_top = y as i32;
+            y += size(HINT_LINE + TOKEN_RESULT_GAP);
+            let height = size(result_height(token.result.detail.is_some()));
+            token_result = Some(rect(y, height, (field_left, inner.1)));
+            y += height;
+
+            field
+        });
+        y += size(FORM_PAD);
+        let disconnect_top = view.disconnect.as_ref().map(|_| {
+            y += size(ROW_GAP);
+            let top = y as i32;
+            y += size(BUTTON);
+
+            top
+        });
+        y += size(BOX_PAD);
+        let card = rect(card_top, y - card_top, (left, right));
+
+        ConnectionsLayout {
+            lead_top,
+            card,
+            inner,
+            head_top: card_top as i32,
+            ssh,
+            label_left: inner.0,
+            field_left,
+            address,
+            token,
+            hint_top,
+            link_top,
+            token_result,
+            disconnect_top,
+            bottom: y + size(BODY_TOP),
+        }
+    }
+
+    /// Место кнопки повторной проверки в плашке ключа SSH.
+    fn check_button(&self, painter: &Painter, label: &str) -> Option<Rect> {
+        let ssh = self.ssh?;
+        let scale = painter.style.scale;
+        let width = painter.solid_width(SMALL_BUTTON, (Some(Icon::RotateCcw), label, None));
+        let height = scale.size(SMALL_BUTTON);
+
+        Some(Rect {
+            left: ssh.right() - painter.scaled(RESULT_PAD) - width,
+            top: ssh.top + (ssh.height as i32 - height as i32) / 2,
+            width,
+            height,
+        })
+    }
+
+    fn link(&self, painter: &Painter, label: &str) -> Rect {
+        Rect {
+            left: self.field_left,
+            top: self.link_top,
+            width: painter.link_width(Face::Caption, label),
+            height: painter.style.scale.size(HINT_LINE),
+        }
+    }
+
+    fn disconnect(&self, painter: &Painter, label: &str) -> Option<Rect> {
+        let width = painter.width(Face::Strong, label) + painter.scaled(2.0 * BUTTON_PAD);
+
+        Some(Rect {
+            left: self.inner.1 - width,
+            top: self.disconnect_top?,
+            width,
+            height: painter.style.scale.size(BUTTON),
+        })
+    }
+
+    /// Место нажимаемой части `part`; `None` - её нет.
+    fn part(
+        &self,
+        painter: &Painter,
+        view: &ConnectionsView,
+        part: ConnectionPart,
+    ) -> Option<Rect> {
+        match part {
+            ConnectionPart::CheckAgain => self.check_button(painter, &view.ssh.as_ref()?.1),
+            ConnectionPart::Address => Some(self.address),
+            ConnectionPart::Token => self.token,
+            ConnectionPart::CreateToken => Some(self.link(painter, &view.token.as_ref()?.link)),
+            ConnectionPart::Disconnect => self.disconnect(painter, view.disconnect.as_ref()?),
+        }
+    }
+}
+
+/// Высота плашки результата с одной строкой или с двумя.
+fn result_height(has_detail: bool) -> f32 {
+    let lines = match has_detail {
+        true => TITLE_LINE + CAPTION_GAP + CAPTION_LINE,
+        false => TITLE_LINE,
+    };
+
+    2.0 * RESULT_PAD + lines
+}
+
+fn shifted(rect: Rect, shift: i32) -> Rect {
+    Rect {
+        top: rect.top + shift,
+        ..rect
+    }
+}
+
+/// Высота содержимого раздела в экране `rect` и видимой его части.
+pub fn connections_extent(ui: f32, view: &ConnectionsView, rect: PixelRect) -> (f32, f32) {
+    let frame = settings_columns(rect.width, ui);
+    let layout = ConnectionsLayout::new(frame, view, ui);
+
+    (layout.bottom, rect.height as f32 - frame.body)
+}
+
+/// Какой отрезок раздела виден, когда выбрана часть `index`. Первую часть показывает вместе с
+/// пояснением сверху, последнюю - с низом карточки.
+pub fn connections_span(ui: f32, view: &ConnectionsView, index: usize) -> (f32, f32) {
+    let frame = SettingsColumns {
+        nav: 0.0,
+        left: 0.0,
+        column: COLUMN * ui,
+        body: 0.0,
+    };
+    let layout = ConnectionsLayout::new(frame, view, ui);
+    let edges = |rect: Option<Rect>| {
+        rect.map_or((0.0, 0.0), |rect| {
+            (rect.top as f32, (rect.top + rect.height as i32) as f32)
+        })
+    };
+    let margin = 8.0 * ui;
+    let (top, bottom) = match ConnectionPart::at(index) {
+        Some(ConnectionPart::CheckAgain) => (0.0, edges(layout.ssh).1),
+        Some(ConnectionPart::Address) => edges(Some(layout.address)),
+        Some(ConnectionPart::Token) => edges(layout.token),
+        Some(ConnectionPart::CreateToken) => (
+            layout.link_top as f32,
+            layout.link_top as f32 + HINT_LINE * ui,
+        ),
+        Some(ConnectionPart::Disconnect) | None => {
+            return (
+                (layout.card.top + layout.card.height as i32) as f32 - BUTTON * ui - margin,
+                layout.bottom,
+            );
+        }
+    };
+
+    (top - margin, bottom + margin)
+}
+
+/// Что под точкой `at` от угла экрана настроек.
+pub(super) fn under(
+    painter: &Painter,
+    frame: SettingsColumns,
+    (view, scroll): (&ConnectionsView, f32),
+    at: (f64, f64),
+) -> Option<SettingsSpot> {
+    let layout = ConnectionsLayout::new(frame, view, painter.style.scale.ui);
+    let at = (
+        at.0,
+        at.1 - f64::from(frame.body.trunc()) + f64::from(scroll),
+    );
+    let (index, part) = (ConnectionPart::ALL.into_iter().enumerate()).find(|&(_, part)| {
+        layout
+            .part(painter, view, part)
+            .is_some_and(|it| it.contains(at))
+    })?;
+
+    Some(match part {
+        ConnectionPart::Address | ConnectionPart::Token => SettingsSpot::Field(index),
+        _ => SettingsSpot::Spot(SettingsPart::Row(index, None)),
+    })
+}
+
+/// Поле части `index` от угла экрана настроек; у части без поля - `None`.
+pub(super) fn field(
+    painter: &Painter,
+    frame: SettingsColumns,
+    (view, scroll): (&ConnectionsView, f32),
+    index: usize,
+) -> Option<FieldLayout> {
+    let layout = ConnectionsLayout::new(frame, view, painter.style.scale.ui);
+    let rect = match ConnectionPart::at(index)? {
+        ConnectionPart::Address => layout.address,
+        ConnectionPart::Token => layout.token?,
+        _ => return None,
+    };
+    let shift = frame.body as i32 - scroll as i32;
+
+    Some(field_layout(painter, shifted(rect, shift)))
+}
+
+fn field_layout(painter: &Painter, rect: Rect) -> FieldLayout {
+    let padding = painter.scaled(FIELD_PAD);
+
+    FieldLayout {
+        rect,
+        text: (rect.left + padding, (rect.width - 2.0 * padding).max(0.0)),
+        face: Face::Mono,
+        frame: Some(FieldBorder {
+            radius: 6.0,
+            surface_color: painter.style.theme.background,
+        }),
+    }
+}
+
+/// Рисует раздел в месте размером `size`, прокрученный на `scroll`: `selected` - выбранная часть,
+/// `editing` - набираемое в ней поле.
+pub(super) fn paint(
+    painter: &mut Painter,
+    frame: SettingsColumns,
+    (view, scroll, selected, editing): (&ConnectionsView, f32, usize, Option<InputView>),
+    (width, height): (usize, usize),
+    hovered: Option<SettingsSpot>,
+) {
+    let body = frame.body as usize;
+    let area = PixelRect {
+        left: 0,
+        top: body,
+        width,
+        height: height.saturating_sub(body),
+    };
+    painter.part(area, |painter| {
+        let layout = ConnectionsLayout::new(frame, view, painter.style.scale.ui);
+        let shift = -(scroll as i32);
+        let state = |index: usize| {
+            let is_hovered = matches!(
+                hovered,
+                Some(SettingsSpot::Field(it) | SettingsSpot::Spot(SettingsPart::Row(it, None)))
+                    if it == index
+            );
+
+            (selected == index, is_hovered)
+        };
+        paint_card(painter, view, &layout, shift);
+        if let Some(((result, label), rect)) = view.ssh.as_ref().zip(layout.ssh) {
+            let button = layout.check_button(painter, label);
+            let text_right = button.map(|button| button.left - painter.scaled(RESULT_ICON_GAP));
+            paint_result(painter, result, (shifted(rect, shift), text_right));
+            if let Some(button) = button {
+                let (focus, hovered) = state(ConnectionPart::CheckAgain as usize);
+                painter.solid(FilledButton {
+                    rect: shifted(button, shift),
+                    kind: FilledButtonKind::Secondary,
+                    surface: painter.style.theme.background,
+                    hovered,
+                    disabled: false,
+                    focus,
+                    icon: Some(Icon::RotateCcw),
+                    label,
+                    key: None,
+                });
+            }
+        }
+        let field_input = |part: ConnectionPart| editing.filter(|_| selected == part as usize);
+        let address = (
+            ConnectionPart::Address,
+            view.address_label.as_str(),
+            &view.address,
+        );
+        paint_field(
+            painter,
+            &layout,
+            (address, layout.address, shift),
+            field_input,
+            &state,
+        );
+        if let Some((token, rect)) = view.token.as_ref().zip(layout.token) {
+            let field = (
+                ConnectionPart::Token,
+                view.token_label.as_str(),
+                &token.value,
+            );
+            paint_field(painter, &layout, (field, rect, shift), field_input, &state);
+            paint_token_notes(painter, token, &layout, shift, &state);
+        }
+        if let Some((label, rect)) = view
+            .disconnect
+            .as_ref()
+            .and_then(|label| Some((label, layout.disconnect(painter, label)?)))
+        {
+            let (focus, hovered) = state(ConnectionPart::Disconnect as usize);
+            paint_quiet_danger(painter, label, shifted(rect, shift), (focus, hovered));
+        }
+    });
+}
+
+/// Рисует пояснение над карточкой, рамку карточки и её шапку.
+fn paint_card(
+    painter: &mut Painter,
+    view: &ConnectionsView,
+    layout: &ConnectionsLayout,
+    shift: i32,
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let lead_top = layout.lead_top as i32 + shift;
+    let at = (
+        layout.card.left,
+        scale.centered(Face::Body, lead_top, scale.size(LEAD)),
+    );
+    let lead = (painter.fonts).fit(Face::Body, &view.lead, layout.card.width, scale);
+    painter.out.text(&lead, at, theme.muted);
+    let card = shifted(layout.card, shift);
+    painter.bordered_rect(
+        (card.left, card.right()),
+        (card.top, card.height),
+        (painter.scaled(BOX_RADIUS), scale.size(1.0) as f32),
+        (theme.strong, theme.background),
+    );
+    let (left, right) = layout.inner;
+    let head_top = layout.head_top + shift;
+    let head_height = scale.size(HEAD);
+    painter.out.fill(
+        (left, right),
+        head_top + head_height as i32 - scale.size(1.0) as i32,
+        scale.size(1.0),
+        theme.hair,
+    );
+    let tile = scale.size(TILE);
+    let tile_top = head_top + (head_height as i32 - tile as i32) / 2;
+    painter.out.round(
+        (left, left + tile as f32),
+        (tile_top, tile),
+        painter.scaled(TILE_RADIUS),
+        blend(theme.background, theme.text, FILL_HOVER),
+    );
+    let icon_left = left + (tile as f32 - scale.icon(Size::S16)) / 2.0;
+    painter.icon(
+        Icon::Merge,
+        Size::S16,
+        (icon_left, tile_top, tile),
+        theme.muted,
+    );
+    let badge_width = view.badge.as_ref().map_or(0.0, |(_, text)| {
+        scale.icon(Size::S12) + painter.scaled(6.0) + painter.width(Face::Caption, text)
+    });
+    let text_left = left + tile as f32 + painter.scaled(ITEM_GAP);
+    let max_width = (right - badge_width - painter.scaled(ITEM_GAP) - text_left).max(0.0);
+    let (title_height, caption_height) = (scale.size(TITLE_LINE), scale.size(CAPTION_LINE));
+    let text_height = title_height + scale.size(CAPTION_GAP) + caption_height;
+    let title_top = head_top + (head_height as i32 - text_height as i32) / 2;
+    let title = painter.fonts.fit(Face::Body, &view.title, max_width, scale);
+    let at = (
+        text_left,
+        scale.centered(Face::Body, title_top, title_height),
+    );
+    painter.out.text(&title, at, theme.text);
+    let caption_top = title_top + (title_height + scale.size(CAPTION_GAP)) as i32;
+    let caption = (painter.fonts).fit(Face::Caption, &view.caption, max_width, scale);
+    let at = (
+        text_left,
+        scale.centered(Face::Caption, caption_top, caption_height),
+    );
+    painter.out.text(&caption, at, theme.dim);
+    if let Some((tone, text)) = &view.badge {
+        let badge_left = right - badge_width;
+        let mut text_left = badge_left;
+        if let Some((icon, color)) = tone_icon(painter, *tone, true) {
+            painter.icon(icon, Size::S12, (badge_left, head_top, head_height), color);
+            text_left += scale.icon(Size::S12) + painter.scaled(6.0);
+        }
+        let at = (
+            text_left,
+            scale.centered(Face::Caption, head_top, head_height),
+        );
+        painter.write(Face::Caption, text, at, theme.muted);
+    }
+}
+
+/// Значок и его цвет для результата `tone`; у значка в шапке (`small`) проверка идёт без значка.
+fn tone_icon(painter: &Painter, tone: ConnectionTone, small: bool) -> Option<(Icon, u32)> {
+    let theme = &painter.style.theme;
+
+    Some(match tone {
+        ConnectionTone::Works if small => (Icon::Check, theme.success),
+        ConnectionTone::Works => (Icon::CheckCircle, theme.success),
+        ConnectionTone::Fails => (Icon::Error, theme.error),
+        ConnectionTone::Checking if small => return None,
+        ConnectionTone::Checking => (Icon::RotateCcw, theme.dim),
+        ConnectionTone::Quiet => (Icon::Info, theme.dim),
+    })
+}
+
+/// Рисует плашку результата проверки в месте `rect`; текст её не правее `text_right`, если он
+/// задан.
+fn paint_result(
+    painter: &mut Painter,
+    result: &ConnectionResult,
+    (rect, text_right): (Rect, Option<f32>),
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let fill = match result.tone {
+        ConnectionTone::Works => theme.tint(theme.success),
+        ConnectionTone::Fails => theme.tint(theme.error),
+        ConnectionTone::Checking | ConnectionTone::Quiet => {
+            blend(theme.background, theme.text, FILL_HOVER)
+        }
+    };
+    painter.out.round(
+        (rect.left, rect.right()),
+        (rect.top, rect.height),
+        painter.scaled(RESULT_RADIUS),
+        fill,
+    );
+    let icon_left = rect.left + painter.scaled(RESULT_PAD);
+    if let Some((icon, color)) = tone_icon(painter, result.tone, false) {
+        painter.icon(icon, Size::S16, (icon_left, rect.top, rect.height), color);
+    }
+    let text_left = icon_left + scale.icon(Size::S16) + painter.scaled(RESULT_ICON_GAP);
+    let right = text_right.unwrap_or(rect.right() - painter.scaled(RESULT_PAD));
+    let max_width = (right - text_left).max(0.0);
+    let title_height = scale.size(TITLE_LINE);
+    let title_top = rect.top + scale.size(RESULT_PAD) as i32;
+    let text = painter
+        .fonts
+        .fit(Face::Body, &result.text, max_width, scale);
+    let at = (
+        text_left,
+        scale.centered(Face::Body, title_top, title_height),
+    );
+    painter.out.text(&text, at, theme.text);
+    if let Some(detail) = &result.detail {
+        let detail_top = title_top + (title_height + scale.size(CAPTION_GAP)) as i32;
+        let detail = painter.fonts.fit(Face::Mono, detail, max_width, scale);
+        let at = (
+            text_left,
+            scale.centered(Face::Mono, detail_top, scale.size(CAPTION_LINE)),
+        );
+        painter.out.text(&detail, at, theme.dim);
+    }
+}
+
+type PartState<'a> = &'a dyn Fn(usize) -> (bool, bool);
+
+/// Рисует подпись и поле части `part`; набираемое в нём даёт `input`.
+fn paint_field<'a>(
+    painter: &mut Painter,
+    layout: &ConnectionsLayout,
+    ((part, label, value), rect, shift): ((ConnectionPart, &str, &ConnectionValue), Rect, i32),
+    input: impl Fn(ConnectionPart) -> Option<InputView<'a>>,
+    state: PartState,
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let rect = shifted(rect, shift);
+    let label_width = (layout.field_left - painter.scaled(ITEM_GAP) - layout.label_left).max(0.0);
+    let label = painter.fonts.fit(Face::Body, label, label_width, scale);
+    let at = (
+        layout.label_left,
+        scale.centered(Face::Body, rect.top, rect.height),
+    );
+    painter.out.text(&label, at, theme.muted);
+    let (focus, hovered) = state(part as usize);
+    let field = field_layout(painter, rect);
+    let field_state = FieldState {
+        focus,
+        hovered,
+        is_error: false,
+    };
+    match input(part) {
+        Some(input) => painter.field(field, input, field_state),
+        None => {
+            let shown = match value.is_placeholder {
+                true => "",
+                false => &value.text,
+            };
+            let input = InputView {
+                text: shown,
+                caret: None,
+                selection: None,
+                preedit: None,
+            };
+            painter.field(field, input, field_state);
+            if value.is_placeholder {
+                let text = (painter.fonts).fit(Face::Mono, &value.text, field.text.1, scale);
+                let at = (
+                    field.text.0,
+                    scale.centered(Face::Mono, rect.top, rect.height),
+                );
+                painter.out.text(&text, at, theme.dim);
+            }
+        }
+    }
+}
+
+/// Рисует под полем токена пояснение, ссылку на создание токена и что известно о токене.
+fn paint_token_notes(
+    painter: &mut Painter,
+    token: &TokenView,
+    layout: &ConnectionsLayout,
+    shift: i32,
+    state: PartState,
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let hint_width = (layout.inner.1 - layout.field_left).max(0.0);
+    let hint = painter
+        .fonts
+        .fit(Face::Caption, &token.hint, hint_width, scale);
+    let hint_top = layout.hint_top + shift;
+    let at = (
+        layout.field_left,
+        scale.centered(Face::Caption, hint_top, scale.size(HINT_LINE)),
+    );
+    painter.out.text(&hint, at, theme.dim);
+    let link = shifted(layout.link(painter, &token.link), shift);
+    let (focus, hovered) = state(ConnectionPart::CreateToken as usize);
+    if focus {
+        painter.focus_ring(link, painter.scaled(4.0), theme.background);
+        painter.out.fill(
+            (link.left, link.right()),
+            link.top,
+            link.height,
+            theme.background,
+        );
+    }
+    painter.link(Face::Caption, &token.link, link, hovered);
+    if let Some(rect) = layout.token_result {
+        paint_result(painter, &token.result, (shifted(rect, shift), None));
+    }
+}
+
+/// Кнопка опасного действия без рамки (`pc-btn-danger-quiet`): надпись цвета ошибки, под
+/// указателем - подкраска ошибки.
+fn paint_quiet_danger(
+    painter: &mut Painter,
+    label: &str,
+    rect: Rect,
+    (focus, hovered): (bool, bool),
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let radius = painter.scaled(6.0);
+    if focus {
+        painter.focus_ring(rect, radius, theme.background);
+    }
+    if hovered {
+        let fill = theme.tint(theme.error);
+        painter.out.round(
+            (rect.left, rect.right()),
+            (rect.top, rect.height),
+            radius,
+            fill,
+        );
+    }
+    let at = (
+        rect.left + painter.scaled(BUTTON_PAD),
+        scale.centered(Face::Strong, rect.top, rect.height),
+    );
+    painter.write(Face::Strong, label, at, theme.error);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+
+    const SIZE: PixelRect = PixelRect {
+        left: 0,
+        top: 0,
+        width: 1100,
+        height: 760,
+    };
+
+    fn result(tone: ConnectionTone) -> ConnectionResult {
+        ConnectionResult {
+            tone,
+            text: "Ключ SSH работает".into(),
+            detail: Some("ssh -T git@git.example.ru".into()),
+        }
+    }
+
+    fn view() -> ConnectionsView {
+        let value = |text: &str| ConnectionValue {
+            text: text.into(),
+            is_placeholder: false,
+        };
+
+        ConnectionsView {
+            lead: "Токены хранятся в связке ключей".into(),
+            title: "GitLab · git.example.ru".into(),
+            caption: "git по SSH".into(),
+            badge: Some((ConnectionTone::Works, "подключён".into())),
+            ssh: Some((result(ConnectionTone::Works), "Проверить снова".into())),
+            address_label: "Адрес".into(),
+            address: value("git.example.ru"),
+            token_label: "Токен доступа".into(),
+            token: Some(TokenView {
+                value: value("glpat-••••3f9a"),
+                hint: "Необязательно".into(),
+                link: "Создать токен в GitLab".into(),
+                result: ConnectionResult {
+                    detail: None,
+                    ..result(ConnectionTone::Works)
+                },
+            }),
+            disconnect: Some("Отключить".into()),
+        }
+    }
+
+    /// Места - из макета: пояснение 18 через 16, шапка 52, плашка ключа 60 через 16, поля 28 через
+    /// 12 в сетке с полями 12, кнопка "Отключить" 28 через 12, поля карточки 16.
+    #[test]
+    fn parts_stand_where_the_board_puts_them() {
+        let frame = settings_columns(SIZE.width, 1.0);
+        let layout = ConnectionsLayout::new(frame, &view(), 1.0);
+        assert_eq!(layout.card.top, 24 + 18 + 16);
+        assert_eq!(
+            layout.ssh.map(|it| (it.top, it.height)),
+            Some((58 + 52 + 16, 60))
+        );
+        assert_eq!(layout.address.top, 186 + 12);
+        assert_eq!(layout.token.map(|it| it.top), Some(198 + 28 + 12));
+        assert_eq!(layout.hint_top, 238 + 28 + 4);
+        assert_eq!(
+            layout.token_result.map(|it| (it.top, it.height)),
+            Some((270 + 18 + 24, 42))
+        );
+        assert_eq!(layout.disconnect_top, Some(354 + 12 + 12));
+        assert_eq!(layout.card.height, 378 + 28 + 16 - 58);
+        assert_eq!(layout.field_left - layout.label_left, 180.0 + 16.0);
+    }
+
+    /// Поля отвечают полем, кнопки и ссылка - своей частью; без токена его частей нет.
+    #[test]
+    fn parts_are_found_by_a_point() {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let frame = settings_columns(SIZE.width, 1.0);
+        let view = view();
+        let layout = ConnectionsLayout::new(frame, &view, 1.0);
+        let spot_at = |view: &ConnectionsView, rect: Rect| {
+            let at = (
+                f64::from(rect.left + 2.0),
+                f64::from(frame.body) + f64::from(rect.top + 2),
+            );
+
+            under(&painter, frame, (view, 0.0), at)
+        };
+        let part = |part: ConnectionPart| layout.part(&painter, &view, part).unwrap();
+        let row = |index| Some(SettingsSpot::Spot(SettingsPart::Row(index, None)));
+        assert_eq!(spot_at(&view, part(ConnectionPart::CheckAgain)), row(0));
+        assert_eq!(
+            spot_at(&view, part(ConnectionPart::Address)),
+            Some(SettingsSpot::Field(1))
+        );
+        assert_eq!(
+            spot_at(&view, part(ConnectionPart::Token)),
+            Some(SettingsSpot::Field(2))
+        );
+        assert_eq!(spot_at(&view, part(ConnectionPart::CreateToken)), row(3));
+        assert_eq!(spot_at(&view, part(ConnectionPart::Disconnect)), row(4));
+        assert_eq!(spot_at(&view, layout.ssh.unwrap()), None);
+        let bare = ConnectionsView {
+            ssh: None,
+            token: None,
+            disconnect: None,
+            ..view.clone()
+        };
+        let bare_layout = ConnectionsLayout::new(frame, &bare, 1.0);
+        assert_eq!(bare_layout.address.top, 58 + 52 + 12);
+        let field = field(&painter, frame, (&bare, 0.0), 1).unwrap();
+        assert_eq!(field.rect.top, bare_layout.address.top + frame.body as i32);
+        assert!(super::field(&painter, frame, (&bare, 0.0), 2).is_none());
+    }
+}

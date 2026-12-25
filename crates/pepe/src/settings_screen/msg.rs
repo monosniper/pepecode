@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::PopupAnswer,
@@ -11,16 +13,23 @@ pub enum SettingsScreenMsg {
     Toggle { connections: bool },
     /// Браузер открыл ссылку или не смог.
     LinkOpened(Answer<Result<(), String>>),
-    /// Строки отчёта о подключениях.
-    Reported(Answer<Vec<String>>),
+    /// Узел GitLab из origin этого проекта.
+    OriginRead(Option<PathBuf>, Answer<Option<String>>),
     /// Подключение к этому узлу GitLab проверено.
-    GitlabChecked(String, Answer<GitlabStatus>),
+    GitlabChecked(String, Answer<GitlabCheck>),
     /// Токен записан в связку ключей или не записался.
     TokenSaved(Answer<Result<(), String>>),
     /// Содержимое буфера обмена для вставки в поле.
     Pasted(PasteField, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
     ResetAnswered(Reply<PopupAnswer>),
+}
+
+/// Проверка узла GitLab и час с минутой, когда она закончилась.
+#[derive(Clone, Debug)]
+pub struct GitlabCheck {
+    pub status: GitlabStatus,
+    pub time: Option<(u8, u8)>,
 }
 
 /// Поле экрана настроек, в которое вставляют из буфера обмена.

@@ -1,7 +1,10 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
-use pepe_ui::draw::parts::{about_extent, about_span, form_extent, keys_extent};
+use pepe_ui::draw::parts::{
+    ConnectionsView, about_extent, about_span, connections_extent, connections_span, form_extent,
+    keys_extent,
+};
 
 use super::*;
 
@@ -36,20 +39,29 @@ impl SettingsScreen {
         if section == ABOUT {
             return about::rows(inputs);
         }
-        let cards = self.cards.as_ref();
+        if section == CONNECTIONS {
+            return connections::rows(&self.gitlab_state(inputs));
+        }
 
-        // Число строк карточки GitLab зависит от того, что известно о подключении.
-        let row_inputs = RowInputs {
-            gitlab: self.gitlab_status.as_ref(),
-            ..*row_inputs
-        };
+        rows::rows(section, &inputs.settings, self.cards.as_ref(), row_inputs)
+    }
 
-        rows::rows(
-            section,
-            &inputs.settings,
-            (cards, &self.report),
-            &row_inputs,
-        )
+    /// Что известно о подключении к GitLab узла из настроек или из origin проекта.
+    pub(super) fn gitlab_state<'a>(&'a self, inputs: &'a ScreenInputs) -> GitlabState<'a> {
+        let stored = Some(inputs.settings.gitlab.as_str()).filter(|host| !host.is_empty());
+        let host = stored.or_else(|| self.origin_host(inputs.views.read::<Project>(&())));
+
+        GitlabState {
+            host,
+            is_stored: stored.is_some(),
+            check: (self.gitlab_status.as_ref())
+                .filter(|(checked, _)| Some(checked.as_str()) == host)
+                .map(|(_, check)| check),
+        }
+    }
+
+    pub(super) fn connections_view(&self, inputs: &ScreenInputs) -> ConnectionsView {
+        connections::view(&self.gitlab_state(inputs))
     }
 
     /// Строки открытого раздела с подписями клавиш, состоянием серверов и набранным текстом.
@@ -60,16 +72,9 @@ impl SettingsScreen {
     ) -> Vec<SettingRow<RowAction>> {
         let key_label = |action: KeyAction| inputs.style.keys.get(action).to_owned();
         let language_server = |module: usize| inputs.views.read::<LanguageServer>(&module).cloned();
-        let typed_gitlab = screen
-            .gitlab
-            .as_ref()
-            .filter(|_| !screen.edits_token)
-            .map(Field::text);
         let row_inputs = RowInputs {
             key_label: &key_label,
             language_server: &language_server,
-            typed_gitlab,
-            gitlab: self.gitlab_status.as_ref(),
         };
 
         self.rows(screen.section, inputs, &row_inputs)
@@ -96,6 +101,7 @@ impl SettingsScreen {
         let (total_height, visible_height) = match &body {
             Body::Keys(view) => keys_extent(ui, view, rect),
             Body::About(view) => about_extent(ui, view.rows.len(), rect),
+            Body::Connections(view) => connections_extent(ui, view, rect),
             Body::Rows(rows) => form_extent(ui, (rows, 0), rect),
         };
         let max_scroll = (total_height - visible_height).max(0.0);
@@ -142,6 +148,13 @@ impl SettingsScreen {
 
                 layout.under(&painter, &settings_view, point)
             }
+            CONNECTIONS => {
+                let view = self.connections_view(inputs);
+                let body = Body::<()>::Connections(&view);
+                let settings_view = self.settings_view(screen, (inputs, now), body, None);
+
+                layout.under(&painter, &settings_view, point)
+            }
             _ => {
                 let rows = self.shown_rows(screen, inputs);
                 let settings_view =
@@ -176,6 +189,13 @@ impl SettingsScreen {
 
                 layout.field(&painter, &settings_view, index)
             }
+            CONNECTIONS => {
+                let view = self.connections_view(inputs);
+                let body = Body::<()>::Connections(&view);
+                let settings_view = self.settings_view(screen, (inputs, now), body, None);
+
+                layout.field(&painter, &settings_view, index)
+            }
             _ => {
                 let rows = self.shown_rows(screen, inputs);
                 let settings_view =
@@ -198,6 +218,20 @@ impl SettingsScreen {
             let (total_height, visible_height) = keys_extent(ui, &view, area);
             let row_edges = (0..view.lines.len())
                 .map(|line| pepe_ui::draw::parts::keys_span(ui, &view, line).unwrap_or_default())
+                .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
+                .collect();
+
+            return (
+                f64::from(total_height),
+                f64::from(visible_height),
+                row_edges,
+            );
+        }
+        if screen.section == CONNECTIONS {
+            let view = self.connections_view(inputs);
+            let (total_height, visible_height) = connections_extent(ui, &view, area);
+            let row_edges = (0..pepe_ui::draw::parts::ConnectionPart::ALL.len())
+                .map(|part| connections_span(ui, &view, part))
                 .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
                 .collect();
 

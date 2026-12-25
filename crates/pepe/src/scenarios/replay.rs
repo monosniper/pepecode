@@ -98,7 +98,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Programs, Some("launch")) => None,
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
-        (WorkQueue::Programs, Some("connections" | "gitlab status")) => Some("подключения"),
+        (WorkQueue::Programs, Some("gitlab origin" | "gitlab status")) => Some("подключения"),
         (WorkQueue::Programs, Some(name)) if name.contains("update") => Some("обновление"),
         (WorkQueue::Programs, Some("linked version")) => Some("обновление"),
         (WorkQueue::Programs, Some("prepared request")) => Some("загрузка запроса"),

@@ -203,10 +203,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::HighlightOnly => "Только подсветка",
         UiText::ServerInstalled => "Сервера нет - редактор ставит его сам.",
         UiText::NotSet => "не задан",
-        UiText::GitlabHost => "Узел GitLab",
-        UiText::ConnectionsNote => "git, GitHub и ключи SSH",
-        UiText::Check => "Проверить",
-        UiText::Report => "Отчёт",
+        UiText::GitlabAddress => "Адрес",
         UiText::ChangedLines => "Изменённые строки",
         UiText::WholeProject => "Весь проект",
         UiText::WhenAndWhat => "Когда и что",
@@ -362,8 +359,8 @@ language.sql = on
 # Имя сервера в окошке установки и проверке окружения:
 # server.php.name = имя
 
-# Узел GitLab для отчёта о подключениях. Токен из переменной
-# окружения GITLAB_TOKEN отправляется только на этот узел.
+# Узел GitLab раздела Подключения; без него берётся узел origin проекта. Токен из
+# переменной окружения GITLAB_TOKEN отправляется только на этот узел.
 # gitlab = git.example.ru
 
 # Свои проверки кода (раздел Проверки на экране настроек): команда получает пути файлов
@@ -780,16 +777,18 @@ done
         UiText::SshRefused => "Сервер не пустил по ключу SSH",
         UiText::CheckAgain => "Проверить снова",
         UiText::AccessToken => "Токен доступа",
-        UiText::TokenOptional => "необязательно",
-        UiText::StoredToken => "Токен в связке ключей",
-        UiText::ForgetToken => "Забыть токен",
-        UiText::NewToken => "Новый токен",
-        UiText::TokenRights => "права read_api",
+        UiText::TokenHint => {
+            "Необязательно: нужен для названий MR и ветки, в которую MR идёт. Права read_api."
+        }
+        UiText::Disconnect => "Отключить",
+        UiText::GitlabConnected => "подключён",
+        UiText::GitlabUnreachable => "нет связи",
+        UiText::GitlabChecking => "проверка…",
+        UiText::CheckingToken => "Токен проверяется…",
         UiText::CreateToken => "Создать токен в GitLab",
         UiText::WithoutToken => "Без токена MR открываются по номеру и ссылке, без названий",
         UiText::TokenWorks => "Токен действует",
         UiText::TokenRefused => "GitLab не принял токен: он истёк или отозван",
         UiText::TokensNote => "Токены хранятся в связке ключей системы, в файл настроек не попадают",
-        UiText::OtherConnections => "Остальное",
     }
 }

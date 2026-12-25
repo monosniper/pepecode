@@ -77,7 +77,8 @@ impl SettingsScreen {
         match row_effect(action, step, card, &inputs.settings) {
             RowEffect::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
             RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
-            RowEffect::EditGitlab(text) => {
+            RowEffect::EditGitlab => {
+                let text = self.gitlab_host(cx).unwrap_or_default();
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
                     (screen.gitlab, screen.edits_token) = (Some(Field::new(text)), false);
                 }
@@ -89,18 +90,17 @@ impl SettingsScreen {
                 }
                 self.sync_field(cx);
             }
-            RowEffect::ForgetToken => self.save_token(String::new(), cx),
+            RowEffect::Disconnect => self.disconnect(cx),
             RowEffect::CheckGitlab => self.check_gitlab(cx),
             RowEffect::CreateToken => {
                 let address = format!(
                     "https://{}/-/user_settings/personal_access_tokens?name=PepeCode&scopes=read_api",
-                    inputs.settings.gitlab
+                    self.gitlab_host(cx).unwrap_or_default()
                 );
                 let query =
                     Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
                 cx.query(query, SettingsScreenMsg::LinkOpened);
             }
-            RowEffect::Connectors => self.check_connections(cx),
             RowEffect::CheckCode(Some(path)) => {
                 self.close(cx);
                 cx.send(ConfigMsg::OpenCheck(path));
@@ -143,8 +143,8 @@ impl SettingsScreen {
             return;
         };
         let section = screen.section;
-        let is_edited_field =
-            matches!(spot, Some(SettingsSpot::Field(_))) && screen.gitlab.is_some();
+        let is_edited_field = screen.gitlab.is_some()
+            && matches!(spot, Some(SettingsSpot::Field(index)) if index == screen.row);
         if !is_edited_field {
             self.submit_gitlab(cx);
         }
