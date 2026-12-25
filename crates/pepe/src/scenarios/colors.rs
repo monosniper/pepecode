@@ -391,6 +391,28 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
     });
 }
 
+/// Первым разобран текст для сравнения: о сбое грамматики скажет вкладка, а не он.
+#[test]
+fn missing_grammar_is_reported_after_a_foreign_text_too() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        h.no_grammar(Language::Rust);
+        let path = h.path("a.rs");
+        let old_text = pepe_core::Buffer::decoded(&path, CODE.as_bytes(), None).snapshot();
+        h.exec
+            .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
+                path,
+                from_tabs: false,
+                text: Some(old_text),
+            }));
+        h.settle();
+        let failures = |h: &Harness| h.see::<ObserverLog>(&()).unwrap().failures.clone();
+        assert!(failures(h).is_empty());
+        h.open("a.rs", false);
+        h.settle();
+        assert_eq!(failures(h), ["грамматики нет"]);
+    });
+}
+
 #[test]
 fn installation_during_a_parse_does_not_trust_its_answer() {
     in_both_orders(&[("a.rs", CODE)], |h| {
