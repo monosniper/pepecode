@@ -1,7 +1,12 @@
 //! Состояние редактора - курсоры, выделение, область просмотра, свёрнутые и перенесённые строки - и
 //! команды, которые его меняют.
 
-use std::{cell::Cell, ops::Range, path::PathBuf, sync::atomic::AtomicU64};
+use std::{
+    cell::Cell,
+    ops::Range,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicU64},
+};
 
 use ropey::Rope;
 
@@ -25,6 +30,7 @@ use carets::Caret;
 pub use carets::CaretRange;
 pub use gaps::Gap;
 use history::Edit;
+pub use history::EditHistory;
 pub use inlays::{INLAY_SIZE, Inlay};
 pub use lines::CommentMarks;
 
@@ -53,6 +59,12 @@ pub enum Command {
     /// Файл изменился вне редактора: текст заменяется заново прочитанным с диска. История правок
     /// сбрасывается, а курсор и область просмотра остаются на местах, если новый текст не короче.
     Reload(Buffer),
+    /// Заменяет весь текст спасённым вместе с его историей правок и ставит курсор в начало.
+    /// Записанным считается то же, что до команды.
+    Restore {
+        text: String,
+        history: EditHistory,
+    },
     /// Дописывает текст в конец файла, как прочитанный с диска. История правок, признак
     /// несохранённых правок, курсор, выделение и область просмотра остаются.
     Append(String),
@@ -236,8 +248,8 @@ pub struct Editor {
     goal_column: usize,
     /// Остальные курсоры в порядке добавления; не пересекаются ни друг с другом, ни с главным.
     other_carets: Vec<Caret>,
-    undo: Vec<Edit>,
-    redo: Vec<Edit>,
+    undo: Vec<Arc<Edit>>,
+    redo: Vec<Arc<Edit>>,
     /// Объём текста в правках `undo` и `redo`, байт.
     history_size: usize,
     /// Состояние под самой старой правкой `undo`: исходное или то, что было после последней
@@ -474,6 +486,15 @@ impl Editor {
             }
             Command::Reload(buffer) => {
                 self.reload(buffer);
+                self.shift_gaps(old_revision);
+                self.rewrap();
+                self.refresh_goal_columns();
+
+                return true;
+            }
+            Command::Restore { text, history } => {
+                self.restore(&text, history);
+                self.folds.clear();
                 self.shift_gaps(old_revision);
                 self.rewrap();
                 self.refresh_goal_columns();

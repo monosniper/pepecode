@@ -1,7 +1,7 @@
 //! Несколько курсоров: их добавление и слияние пересекающихся, применение команды к каждому курсору
 //! одним шагом отмены, курсоры на соседних строках и на вхождениях выделенного.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use super::{Editor, Motion};
 use crate::{buffer::TextPosition, word::is_word};
@@ -257,11 +257,12 @@ impl Editor {
             self.undo[first..].split_first_mut(),
             old_carets.split_last(),
         ) {
+            let first_edit = Arc::make_mut(first_edit);
             (first_edit.position, first_edit.anchor) = (main_caret.position, main_caret.anchor);
             first_edit.other_carets = other_carets.to_vec();
             other_edits
                 .iter_mut()
-                .for_each(|edit| edit.undone_with_previous = true);
+                .for_each(|edit| Arc::make_mut(edit).undone_with_previous = true);
         }
     }
 
@@ -291,6 +292,7 @@ impl Editor {
             return;
         }
         for (previous, edit) in previous_edits.iter_mut().zip(new_edits.iter()) {
+            let previous = Arc::make_mut(previous);
             previous.inserted.push_str(&edit.inserted);
             previous.id = edit.id;
         }

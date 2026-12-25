@@ -1,6 +1,10 @@
 //! Отмена и возврат правок, номер состояния текста и признак несохранённых правок.
 
-use super::{Editor, carets::Caret};
+use std::sync::{Arc, atomic::Ordering};
+
+use ropey::Rope;
+
+use super::{EDITS, Editor, carets::Caret};
 use crate::buffer::TextPosition;
 
 /// Наибольший объём текста в истории правок одного файла, байт. За день руками набираются сотни
@@ -8,6 +12,7 @@ use crate::buffer::TextPosition;
 const MAX_HISTORY_SIZE: usize = 64 << 20;
 
 /// Правка текста и то, что нужно для её отмены.
+#[derive(Clone, Debug)]
 pub(super) struct Edit {
     pub(super) id: u64,
     /// Номер первого затронутого символа.
@@ -27,6 +32,168 @@ pub(super) struct Edit {
 impl Edit {
     fn size(&self) -> usize {
         self.removed.len() + self.inserted.len()
+    }
+}
+
+/// Правки текста, которые можно отменить и вернуть: копия безымянного текста хранит их вместе с
+/// ним.
+#[derive(Clone, Debug, Default)]
+pub struct EditHistory {
+    undo: Vec<Arc<Edit>>,
+    redo: Vec<Arc<Edit>>,
+}
+
+/// Номер правки свой у каждой, и правка с ним не меняется.
+impl PartialEq for EditHistory {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |edits: &[Arc<Edit>]| (edits.len(), edits.last().map(|edit| edit.id));
+
+        (key(&self.undo), key(&self.redo)) == (key(&other.undo), key(&other.redo))
+    }
+}
+
+/// Места курсора и якоря: `строка.колонка-строка.колонка`.
+fn format_caret(position: TextPosition, anchor: TextPosition) -> String {
+    format!(
+        "{}.{}-{}.{}",
+        position.line, position.column, anchor.line, anchor.column
+    )
+}
+
+fn parse_caret(text: &str) -> Option<(TextPosition, TextPosition)> {
+    let parse_position = |text: &str| {
+        let (line, column) = text.split_once('.')?;
+
+        Some(TextPosition {
+            line: line.parse().ok()?,
+            column: column.parse().ok()?,
+        })
+    };
+    let (position, anchor) = text.split_once('-')?;
+
+    Some((parse_position(position)?, parse_position(anchor)?))
+}
+
+impl Edit {
+    /// Строка `<стопка> <начало> <с прошлой ли> <удалено байт> <вставлено байт> <курсоры>`, а за ней
+    /// удалённый и вставленный текст.
+    fn write_to(&self, stack: char, out: &mut String) {
+        let joined = u8::from(self.undone_with_previous);
+        let (removed, inserted) = (self.removed.len(), self.inserted.len());
+        let others = self.other_carets.iter().map(|it| (it.position, it.anchor));
+        let carets: Vec<String> = [(self.position, self.anchor)]
+            .into_iter()
+            .chain(others)
+            .map(|(position, anchor)| format_caret(position, anchor))
+            .collect();
+        let carets = carets.join(",");
+        out.push_str(&format!(
+            "{stack} {} {joined} {removed} {inserted} {carets}\n",
+            self.start
+        ));
+        out.push_str(&self.removed);
+        out.push_str(&self.inserted);
+        out.push('\n');
+    }
+
+    /// Читает правку из начала `text`; возвращает её стопку, её саму и остаток.
+    fn read_from(text: &str) -> Option<(&str, Edit, &str)> {
+        let (header, rest) = text.split_once('\n')?;
+        let fields: Vec<&str> = header.split(' ').collect();
+        let [stack, start, joined, removed, inserted, carets] = fields[..] else {
+            return None;
+        };
+        let (removed, rest) = rest.split_at_checked(removed.parse().ok()?)?;
+        let (inserted, rest) = rest.split_at_checked(inserted.parse().ok()?)?;
+        let mut carets = carets.split(',').map(parse_caret);
+        let (position, anchor) = carets.next()??;
+        let other_carets = carets.map(|caret| {
+            let (position, anchor) = caret?;
+
+            Some(Caret {
+                position,
+                anchor,
+                goal_column: position.column,
+            })
+        });
+        let edit = Edit {
+            id: EDITS.fetch_add(1, Ordering::Relaxed) + 1,
+            start: start.parse().ok()?,
+            removed: removed.to_owned(),
+            inserted: inserted.to_owned(),
+            position,
+            anchor,
+            other_carets: other_carets.collect::<Option<_>>()?,
+            undone_with_previous: joined == "1",
+        };
+
+        Some((stack, edit, rest.strip_prefix('\n')?))
+    }
+}
+
+/// Заменяет в `text` текст `old` с символа `start` на `new`; `None` - там лежит не он.
+fn swap(text: &mut Rope, start: usize, old: &str, new: &str) -> Option<()> {
+    let end = start.checked_add(old.chars().count())?;
+    if text.get_slice(start..end)? != old {
+        return None;
+    }
+    text.remove(start..end);
+    text.insert(start, new);
+
+    Some(())
+}
+
+impl EditHistory {
+    /// Запись истории для файла копии; читает её `parse`.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for (stack, edits) in [('u', &self.undo), ('r', &self.redo)] {
+            for edit in edits {
+                edit.write_to(stack, &mut out);
+            }
+        }
+
+        out
+    }
+
+    /// Читает запись `record`. `None` - она испорчена или относится не к тексту `text`: такую
+    /// историю отменять нельзя.
+    pub fn parse(record: &str, text: &str) -> Option<EditHistory> {
+        let (mut history, mut rest) = (EditHistory::default(), record);
+        while !rest.is_empty() {
+            let (stack, edit, next) = Edit::read_from(rest)?;
+            match stack {
+                "u" => history.undo.push(Arc::new(edit)),
+                "r" => history.redo.push(Arc::new(edit)),
+                _ => return None,
+            }
+            rest = next;
+        }
+        let is_inside = |text: &Rope, edit: &Edit| {
+            let others = edit.other_carets.iter().map(|it| (it.position, it.anchor));
+            let mut positions = [(edit.position, edit.anchor)]
+                .into_iter()
+                .chain(others)
+                .flat_map(|(position, anchor)| [position, anchor]);
+
+            positions.all(|position| {
+                (text.get_line(position.line))
+                    .is_some_and(|line| position.column <= line.len_chars())
+            })
+        };
+        let current = Rope::from_str(text);
+        let mut undone = current.clone();
+        for edit in history.undo.iter().rev() {
+            swap(&mut undone, edit.start, &edit.inserted, &edit.removed)?;
+            is_inside(&undone, edit).then_some(())?;
+        }
+        let mut redone = current;
+        for edit in history.redo.iter().rev() {
+            is_inside(&redone, edit).then_some(())?;
+            swap(&mut redone, edit.start, &edit.removed, &edit.inserted)?;
+        }
+
+        Some(history)
     }
 }
 
@@ -59,6 +226,53 @@ impl Editor {
         self.undo.last().map_or(self.oldest_state, |edit| edit.id)
     }
 
+    pub fn history(&self) -> EditHistory {
+        EditHistory {
+            undo: self.undo.clone(),
+            redo: self.redo.clone(),
+        }
+    }
+
+    /// Сколько шагов отмены или возврата отделяют текст от записанного на диск. `None` - записанного
+    /// состояния в истории нет.
+    pub fn unsaved_step_count(&self) -> Option<usize> {
+        let count_steps =
+            |edits: &[Arc<Edit>]| edits.iter().filter(|it| !it.undone_with_previous).count();
+        if self.saved_state == self.oldest_state {
+            return Some(count_steps(&self.undo));
+        }
+        let place = |edits: &[Arc<Edit>]| edits.iter().rposition(|it| it.id == self.saved_state);
+        if let Some(saved) = place(&self.undo) {
+            return Some(count_steps(&self.undo[saved + 1..]));
+        }
+
+        place(&self.redo).map(|saved| count_steps(&self.redo[saved..]))
+    }
+
+    /// См. `Command::Restore`.
+    pub(super) fn restore(&mut self, text: &str, history: EditHistory) {
+        self.buffer.replace(0..self.buffer.len_chars(), text);
+        (self.undo, self.redo) = (history.undo, history.redo);
+        self.history_size = (self.undo.iter().chain(&self.redo))
+            .map(|edit| edit.size())
+            .sum();
+        // Из-под самой старой правки может выглядывать не пустой текст: начало истории выброшено.
+        let char_count = |of: fn(&Edit) -> &String| -> usize {
+            let counts = self.undo.iter().map(|edit| of(edit).chars().count());
+
+            counts.sum()
+        };
+        let (added, removed) = (char_count(|it| &it.inserted), char_count(|it| &it.removed));
+        let starts_empty = self.buffer.len_chars() + removed == added;
+        self.oldest_state = match starts_empty {
+            true => 0,
+            false => EDITS.fetch_add(1, Ordering::Relaxed) + 1,
+        };
+        self.is_typing = false;
+        self.other_carets.clear();
+        self.collapse_to(0);
+    }
+
     /// Выбрасывает самые старые шаги отмены, пока текста в истории больше предела. Последний шаг
     /// остаётся при любом размере. Повтору свой предел не нужен: его правки пришли из отмены, а
     /// новая правка его очищает.
@@ -72,7 +286,10 @@ impl Editor {
                 .iter()
                 .take_while(|edit| edit.undone_with_previous);
             let end = dropped_count + 1 + step_tail.count();
-            let size: usize = self.undo[dropped_count..end].iter().map(Edit::size).sum();
+            let size: usize = self.undo[dropped_count..end]
+                .iter()
+                .map(|edit| edit.size())
+                .sum();
             self.history_size -= size;
             dropped_count = end;
         }
@@ -155,6 +372,90 @@ mod tests {
     use super::super::tests::{place, text};
     use super::*;
     use crate::buffer::tests::buffer;
+
+    /// Текст и его история: прочитанная запись даёт те же отмены и возвраты.
+    #[test]
+    fn written_history_undoes_and_redoes_the_same_text() {
+        let mut editor = Editor::new(buffer("history-text", ""));
+        editor.apply(Command::Type("раз\nдва".into()));
+        editor.apply(Command::SetCarets(
+            [(0, 0), (1, 0)]
+                .map(|(line, column)| {
+                    let position = TextPosition { line, column };
+
+                    super::super::CaretRange {
+                        anchor: position,
+                        position,
+                    }
+                })
+                .into(),
+        ));
+        editor.apply(Command::Type("- ".into()));
+        editor.apply(Command::Insert("третий".into()));
+        editor.apply(Command::Undo);
+        let current = text(&editor);
+        let history = EditHistory::parse(&editor.history().to_text(), &current).unwrap();
+        let mut restored = Editor::new(buffer("history-restored", ""));
+        let command = Command::Restore {
+            text: current.clone(),
+            history,
+        };
+        assert!(restored.apply(command));
+        assert!(restored.is_dirty());
+        assert_eq!(text(&restored), current);
+        assert!(restored.apply(Command::Redo));
+        assert_eq!(text(&restored), {
+            editor.apply(Command::Redo);
+            text(&editor)
+        });
+        assert_eq!(undo_all(&mut restored), undo_all(&mut editor));
+        assert_eq!(text(&restored), "");
+        assert!(!restored.is_dirty());
+    }
+
+    #[test]
+    fn history_of_another_text_is_refused() {
+        let mut editor = Editor::new(buffer("history-foreign", ""));
+        editor.apply(Command::Type("раз".into()));
+        let record = editor.history().to_text();
+        assert!(EditHistory::parse(&record, "раз").is_some());
+        assert!(EditHistory::parse("", "что угодно").is_some());
+        for broken_text in ["два", "ра", ""] {
+            assert!(EditHistory::parse(&record, broken_text).is_none());
+        }
+        for broken_record in [
+            &record[..record.len() - 1],
+            "u 0 0 0 6",
+            "u 0 0 0 6 0.0-9.9\nраз\n",
+            "x 0 0 0 6 0.0-0.0\nраз\n",
+            "u 0 0 0 5 0.0-0.0\nраз\n",
+        ] {
+            assert!(EditHistory::parse(broken_record, "раз").is_none());
+        }
+    }
+
+    #[test]
+    fn unsaved_steps_are_counted_from_the_written_state() {
+        let mut editor = Editor::new(buffer("history-steps", ""));
+        let insert = |editor: &mut Editor| _ = editor.apply(Command::Insert("а".into()));
+        assert_eq!(editor.unsaved_step_count(), Some(0));
+        insert(&mut editor);
+        insert(&mut editor);
+        assert_eq!(editor.unsaved_step_count(), Some(2));
+        editor.apply(Command::Saved(editor.state()));
+        assert_eq!(editor.unsaved_step_count(), Some(0));
+        insert(&mut editor);
+        assert_eq!(editor.unsaved_step_count(), Some(1));
+        editor.apply(Command::Undo);
+        editor.apply(Command::Undo);
+        assert_eq!(
+            editor.unsaved_step_count(),
+            Some(1),
+            "записанное - в возврате"
+        );
+        insert(&mut editor);
+        assert_eq!(editor.unsaved_step_count(), None);
+    }
 
     /// Заменяет весь текст буквой `letter`, повторённой столько раз, чтобы заполнить четверть
     /// предела истории: в предел входят два таких шага.

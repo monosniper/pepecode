@@ -1,7 +1,10 @@
 //! Правка текста: набор и парные символы, отступ и новая строка, копия и вырезание строк, удаление,
 //! замена.
 
-use std::{ops::Range, sync::atomic::Ordering};
+use std::{
+    ops::Range,
+    sync::{Arc, atomic::Ordering},
+};
 
 use super::history::Edit;
 use super::{EDITS, Editor, Motion};
@@ -178,7 +181,7 @@ impl Editor {
                 false,
             ) {
                 if let Some(edit) = self.undo.last_mut() {
-                    edit.undone_with_previous = changed;
+                    Arc::make_mut(edit).undone_with_previous = changed;
                 }
                 changed = true;
             }
@@ -278,10 +281,11 @@ impl Editor {
             // новый текст продолжает её.
             Some(last) if is_typed && self.is_typing => {
                 debug_assert!(removed.is_empty());
+                let last = Arc::make_mut(last);
                 last.inserted.push_str(text);
                 last.id = id;
             }
-            _ => self.undo.push(Edit {
+            _ => self.undo.push(Arc::new(Edit {
                 id,
                 start: range.start,
                 removed,
@@ -290,7 +294,7 @@ impl Editor {
                 anchor: self.anchor,
                 other_carets: Vec::new(),
                 undone_with_previous: false,
-            }),
+            })),
         }
         self.forget_redo();
         self.collapse_to(range.start + text.chars().count());

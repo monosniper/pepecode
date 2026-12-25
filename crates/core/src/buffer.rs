@@ -475,6 +475,14 @@ impl Snapshot {
         &self.path
     }
 
+    /// Тот же текст под другим путём: так он пишется в новый файл.
+    pub fn with_path(&self, path: PathBuf) -> Snapshot {
+        Snapshot {
+            path,
+            ..self.clone()
+        }
+    }
+
     /// Пишет текст в кодировке файла. Если в ней нет какого-то символа, возвращает ошибку, см.
     /// `unencodable`.
     pub fn write_to(&self, mut writer: impl io::Write) -> io::Result<()> {
