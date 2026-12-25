@@ -14,7 +14,7 @@ use std::{
 use cosmic_text::FontSystem;
 use pepe_core::{
     TAB_WIDTH,
-    bidi::{Direction, direction, has_right_to_left},
+    bidi::{Direction, line_direction},
     cells,
 };
 
@@ -365,7 +365,7 @@ impl Fonts {
 
     /// Строка `text`, разложенная начертанием `face`.
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
-        let direction = has_right_to_left(text).then(|| direction(text.chars()));
+        let direction = line_direction(text);
 
         let tabs = Tabs {
             width: TAB_WIDTH,

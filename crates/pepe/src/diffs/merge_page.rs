@@ -34,9 +34,9 @@ use crate::{
     panes::view::text_area,
     texts::{
         msg::TextsMsg,
-        view::{Decorations, LineGaps, LineGapsView, Viewport},
+        view::{Decorations, LineGaps, LineGapsView, Text, Viewport},
     },
-    vcs::msg::VcsMsg,
+    vcs::{msg::VcsMsg, view::abort_label},
     widget::with_measuring_pen,
 };
 
@@ -209,11 +209,12 @@ impl MergeWindow {
         let total: usize = self.files.iter().map(left).sum();
         let file_count = self.files.iter().filter(|file| left(file) > 0).count();
         let conflict_count = file.merge.as_ref().map_or(0, |it| it.conflicts().len());
-        let (title, abort) = match self.operation {
-            Operation::Merge | Operation::Rebase => (UiText::MergeTitle, UiText::AbortMerge),
-            Operation::CherryPick => (UiText::PickTitle, UiText::AbortPick),
-            Operation::Revert => (UiText::RevertTitle, UiText::AbortRevert),
+        let title = match self.operation {
+            Operation::Merge | Operation::Rebase | Operation::Am => UiText::MergeTitle,
+            Operation::CherryPick => UiText::PickTitle,
+            Operation::Revert => UiText::RevertTitle,
         };
+        let abort = abort_label(self.operation);
         let title = format!("{}: {}", t(title), name(&file.path));
         let note = match total {
             0 => String::new(),
@@ -325,6 +326,7 @@ impl FileMerge {
         &self,
         side: MergeSide,
         (tops, line_height, height): (&[f64], usize, usize),
+        tab_width: usize,
     ) -> Vec<MergeLine> {
         let Some(placed) = &self.placed else {
             return Vec::new();
@@ -365,6 +367,7 @@ impl FileMerge {
                     top: line_top,
                     number: line.map(|line| line + 1),
                     text: line.map_or(String::new(), |line| Lines::get(version, line).into()),
+                    tab_width,
                     colors: spans.map(|spans| LineColors {
                         spans: Arc::clone(spans),
                         base: 0,
@@ -398,7 +401,10 @@ impl Diffs {
             let tops = block_tops(merge, viewport, now);
             let size = (&*tops, viewport.grid.line, layout.result.height);
 
-            [MergeSide::Ours, MergeSide::Theirs].map(|side| merge.side_lines(side, size))
+            let text = views.read::<Text>(&file.path);
+            let tab_width = text.map_or(pepe_core::TAB_WIDTH, |text| text.indentation.tab_width);
+
+            [MergeSide::Ours, MergeSide::Theirs].map(|side| merge.side_lines(side, size, tab_width))
         });
 
         Some((layout, sides.unwrap_or_default()))

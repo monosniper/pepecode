@@ -158,11 +158,6 @@ pub fn diff_row_edges(style: &UiStyle, rows: &[DiffRow]) -> Vec<(f64, f64)> {
     edges.collect()
 }
 
-/// Направление строки, в которой есть письмо справа налево.
-fn direction(text: &str) -> Option<bidi::Direction> {
-    bidi::has_right_to_left(text).then(|| bidi::direction(text.chars()))
-}
-
 /// Одна из версий файла.
 #[derive(Clone, Copy)]
 pub struct DiffSide<'a> {
@@ -451,7 +446,7 @@ impl DiffView<'_> {
             height: (line_height as i32 + top.min(0)).max(0) as usize,
         };
         let shift = self.left as f32;
-        let layout = (self.tab_width, 0, direction(&text));
+        let layout = (self.tab_width, 0, bidi::line_direction(&text));
         let laid = (painter.fonts).lay_code(&text, layout, scale);
         let colors = (side.colors.and_then(|colors| colors.get(line))).map(|spans| LineColors {
             spans: Arc::clone(spans),

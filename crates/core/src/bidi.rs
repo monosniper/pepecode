@@ -48,6 +48,15 @@ pub fn direction(text: impl Iterator<Item = char>) -> Direction {
     Direction::LeftToRight
 }
 
+/// Направление строки с текстом `text`, если её порядок показа отличается от порядка символов.
+pub fn line_direction(text: &str) -> Option<Direction> {
+    if !has_right_to_left(text) || text.chars().nth(MAX_LEN).is_some() {
+        return None;
+    }
+
+    Some(direction(text.chars()))
+}
+
 /// Место графемы на экране.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedGrapheme {
@@ -158,6 +167,16 @@ pub fn end_cell(placed: &[PlacedGrapheme], direction: Direction) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_line_is_shown_in_the_order_of_its_letters() {
+        assert_eq!(line_direction("שלום"), Some(Direction::RightToLeft));
+        assert_eq!(line_direction("a שלום"), Some(Direction::LeftToRight));
+        assert_eq!(line_direction("abc"), None);
+        let text = "ש".repeat(MAX_LEN);
+        assert_eq!(line_direction(&text), Some(Direction::RightToLeft));
+        assert_eq!(line_direction(&(text + "ש")), None);
+    }
     use crate::TAB_WIDTH;
 
     /// Текст в том порядке, в каком он виден слева направо.
