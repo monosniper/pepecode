@@ -267,7 +267,37 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "if matches!(msg, UnsavedChangesMsg::Quit) {}",
         "Н5:5",
     ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: Box<TextsMsg>) { match *it { _ => {} } }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "name: u8) { let take = |it: TextsMsg| match it { _ => {} }; }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { assert!(match it { _ => true }); }",
+        "Н5:8",
+    ),
     // Имя, названное заново, - уже не сообщение.
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { let it; it = 0; match it { _ => {} } }",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { fn other(it: u8) { match it { _ => {} } } }",
+        "",
+    ),
     (
         "src/texts/mod.rs",
         "name: &'static str) {}",
@@ -292,6 +322,12 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "src/registry.rs",
         "Action::Quit => UnsavedChangesMsg::Quit.into(),",
         "Action::Quit => return None,",
+        "Н6:2",
+    ),
+    (
+        "src/registry.rs",
+        "Action::Quit =>",
+        "Action::Quit if is_ready() =>",
         "Н6:2",
     ),
     (

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::ToTokens;
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, Fields, ImplItem, Item, Pat, Stmt, Visibility};
@@ -510,16 +511,29 @@ struct WildcardFinder {
 impl WildcardFinder {
     fn find_lines(signature: &syn::Signature, block: &syn::Block) -> Vec<usize> {
         let mut finder = WildcardFinder::default();
-        for input in &signature.inputs {
-            if let syn::FnArg::Typed(argument) = input
-                && argument.ty.to_token_stream().to_string().ends_with("Msg")
-            {
-                finder.bind(&argument.pat, MessageShape::Msg);
-            }
-        }
-        finder.visit_block(block);
+        finder.visit_function(signature, block);
 
         finder.lines
+    }
+
+    /// Разбирает функцию: имена вокруг неё в ней не видны, а её аргументы не видны снаружи.
+    fn visit_function(&mut self, signature: &syn::Signature, block: &syn::Block) {
+        let outer_names = std::mem::take(&mut self.names);
+        for input in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = input {
+                self.bind_argument(argument);
+            }
+        }
+        self.visit_block(block);
+        self.names = outer_names;
+    }
+
+    fn bind_argument(&mut self, argument: &syn::PatType) {
+        let shape = match is_message_type(&argument.ty) {
+            true => MessageShape::Msg,
+            false => MessageShape::Other,
+        };
+        self.bind(&argument.pat, shape);
     }
 
     fn shape(&self, expression: &Expr) -> MessageShape {
@@ -571,6 +585,21 @@ impl WildcardFinder {
     }
 }
 
+/// `..Msg`, ссылка на него или `Box` с ним.
+fn is_message_type(argument_type: &syn::Type) -> bool {
+    match argument_type {
+        syn::Type::Reference(it) => is_message_type(&it.elem),
+        syn::Type::Path(it) => it.path.segments.last().is_some_and(|segment| {
+            let is_boxed_message = segment.ident == "Box"
+                && matches!(&segment.arguments, syn::PathArguments::AngleBracketed(it)
+                    if matches!(it.args.first(), Some(syn::GenericArgument::Type(it)) if is_message_type(it)));
+
+            is_boxed_message || segment.ident.to_string().ends_with("Msg")
+        }),
+        _ => false,
+    }
+}
+
 /// Имена, которые вводит образец.
 #[derive(Default)]
 struct PatternNames(Vec<String>);
@@ -596,9 +625,18 @@ impl<'ast> Visit<'ast> for WildcardFinder {
 
     fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
         self.scoped(|finder| {
-            closure.inputs.iter().for_each(|input| finder.shadow(input));
+            for input in &closure.inputs {
+                match input {
+                    Pat::Type(argument) => finder.bind_argument(argument),
+                    input => finder.shadow(input),
+                }
+            }
             visit::visit_expr_closure(finder, closure);
         });
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        self.visit_function(&function.sig, &function.block);
     }
 
     fn visit_expr_for_loop(&mut self, expression: &'ast syn::ExprForLoop) {
@@ -623,9 +661,20 @@ impl<'ast> Visit<'ast> for WildcardFinder {
         self.scoped(|finder| visit::visit_expr_while(finder, expression));
     }
 
-    /// `matches!(msg, ..)` - тот же `if let`: остальных вариантов он не называет.
+    /// `matches!(msg, ..)` - тот же `if let`: остальных вариантов он не называет. У прочих макросов
+    /// разбираются аргументы, если это выражения через запятую.
     fn visit_macro(&mut self, call: &'ast syn::Macro) {
         if !call.path.is_ident("matches") {
+            let arguments = Punctuated::<Expr, syn::Token![,]>::parse_terminated;
+            if let Ok(arguments) = call.parse_body_with(arguments) {
+                // Разобранное живёт только здесь, а обход хранит лишь имена и строки.
+                let mut finder = WildcardFinder {
+                    names: self.names.clone(),
+                    lines: Vec::new(),
+                };
+                arguments.iter().for_each(|it| finder.visit_expr(it));
+                self.lines.append(&mut finder.lines);
+            }
             return;
         }
         let first_argument = |input: syn::parse::ParseStream| {
@@ -663,7 +712,7 @@ impl<'ast> Visit<'ast> for WildcardFinder {
     fn visit_local(&mut self, local: &'ast syn::Local) {
         visit::visit_local(self, local);
         let Some(initializer) = &local.init else {
-            return;
+            return self.shadow(&local.pat);
         };
         let shape = self.shape(&initializer.expr);
         if initializer.diverge.is_some() && shape.has_message() {
