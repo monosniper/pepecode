@@ -21,6 +21,8 @@ pub enum SettingsScreenMsg {
     GithubChecked(Answer<GithubCheck>),
     /// Токен записан в связку ключей или не записался.
     TokenSaved(Answer<Result<(), String>>),
+    /// Токен этого узла убран из связки ключей или остался в ней.
+    TokenForgotten(String, Answer<Result<(), String>>),
     /// Установка программы связки ключей закончилась.
     KeyringInstalled(Answer<InstallResult>),
     /// Содержимое буфера обмена для вставки в поле.

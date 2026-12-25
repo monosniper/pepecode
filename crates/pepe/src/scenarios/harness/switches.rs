@@ -270,6 +270,11 @@ impl Harness {
         self.system.state().keyring_error = error.map(str::to_owned);
     }
 
+    /// Токен в переменной окружения `GITLAB_TOKEN`.
+    pub fn set_environment_token(&self, token: &str) {
+        self.system.state().environment_token = Some(token.to_owned());
+    }
+
     /// Чем кончится следующая установка.
     pub fn install_ends(&self, result: InstallResult) {
         self.system.state().install_result = Some(result);

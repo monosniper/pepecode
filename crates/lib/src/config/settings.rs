@@ -54,7 +54,7 @@ pub struct Settings {
     pub languages: [bool; Language::MODULES.len()],
     /// Записи языковых серверов из настроек по тем же номерам; вместо пустой действует встроенная.
     pub servers: [ServerOverride; Language::MODULES.len()],
-    /// Узел GitLab. Токен `GITLAB_TOKEN` отчёт о подключениях отправляет только ему. Пустая
+    /// Узел GitLab. Токен из `GITLAB_TOKEN` отправляется только ему. Пустая
     /// строка - узел не задан.
     pub gitlab: String,
     /// Команда запуска Claude Code для чатов.

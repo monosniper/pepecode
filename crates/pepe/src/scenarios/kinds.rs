@@ -422,7 +422,7 @@ impl System for PanickingSystem {
     fn github_status(&self) -> crate::system::GithubStatus {
         panic_always()
     }
-    fn gitlab_status(&self, _: &str) -> crate::system::GitlabStatus {
+    fn gitlab_status(&self, _: &str, _: bool) -> crate::system::GitlabStatus {
         panic_always()
     }
     fn save_token(&self, _: &str, _: &str) -> Result<(), String> {

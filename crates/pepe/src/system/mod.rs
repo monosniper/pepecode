@@ -334,7 +334,7 @@ pub trait System: Trash + Send + Sync {
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и
     /// заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
-    /// Название и ветки запроса от GitLab, если узел запроса - `gitlab` и его токен известен.
+    /// Название и ветки запроса от GitLab, если известен токен его узла; `gitlab` - узел из настроек.
     fn request_info(
         &self,
         request: &MergeRequest,
@@ -360,8 +360,8 @@ pub trait System: Trash + Send + Sync {
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
     /// Проверяет ключ SSH на GitHub и вход в `gh`.
     fn github_status(&self) -> GithubStatus;
-    /// Проверяет ключ SSH и токен узла GitLab.
-    fn gitlab_status(&self, host: &str) -> GitlabStatus;
+    /// Проверяет ключ SSH и токен узла GitLab; `is_configured` - узел назван в настройках.
+    fn gitlab_status(&self, host: &str, is_configured: bool) -> GitlabStatus;
     /// Запоминает токен узла в связке ключей системы, а пустой - забывает.
     fn save_token(&self, host: &str, token: &str) -> Result<(), String>;
 

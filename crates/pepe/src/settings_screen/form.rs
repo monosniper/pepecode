@@ -55,7 +55,7 @@ impl SettingsScreen {
         let requirements = inputs.views.read::<Environment>(&());
         let lacks_keyring = (requirements.and_then(Option::as_deref))
             .is_some_and(|requirements| requirements::lacks(requirements, tokens::PROGRAM));
-        let error = self.token_error.as_deref();
+        let error = self.token_error.as_ref();
 
         GitlabState {
             host,

@@ -137,7 +137,7 @@ impl Vcs {
     }
 
     /// Скачивает запрос: сначала название и ветки от GitLab, потом сам запрос. Токен отправляется
-    /// только узлу из настроек.
+    /// только узлу, для которого записан.
     pub(super) fn download_request(&self, request: MergeRequest, cx: &mut Cx<Self>) {
         let link = plain_link(&request);
         let (_, gitlab) = self.request_place(cx);

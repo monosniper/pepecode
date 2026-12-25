@@ -107,6 +107,8 @@ pub struct FakeUpdates {
 pub(super) struct FakeState {
     /// Токены GitLab по узлам и ответ проверки GitHub.
     pub tokens: std::collections::BTreeMap<String, String>,
+    /// `GITLAB_TOKEN` из окружения.
+    pub environment_token: Option<String>,
     /// Отказ связки ключей при записи токена.
     pub keyring_error: Option<String>,
     pub github: Option<crate::system::GithubStatus>,
@@ -932,15 +934,16 @@ impl System for FakeSystem {
         })
     }
 
-    fn gitlab_status(&self, host: &str) -> crate::system::GitlabStatus {
-        let tokens = &self.state().tokens;
+    fn gitlab_status(&self, host: &str, is_configured: bool) -> crate::system::GitlabStatus {
+        let state = self.state();
+        let from_environment = (state.environment_token.as_ref()).filter(|_| is_configured);
 
         crate::system::GitlabStatus {
             ssh: match host {
                 "git.нет" => Err("Permission denied (publickey).".into()),
                 _ => Ok("d.belov".into()),
             },
-            token: match tokens.get(host) {
+            token: match state.tokens.get(host).or(from_environment) {
                 Some(token) => crate::system::TokenStatus::Valid {
                     mask: format!("glpat-••••••••{}", &token[token.len() - 4..]),
                     until: Some("2027-03-14".into()),

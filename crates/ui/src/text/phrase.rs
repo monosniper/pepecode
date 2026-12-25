@@ -576,6 +576,7 @@ pub enum Phrase<'a> {
     TokenUntil((u16, u8, u8)),
     CheckedAt(u8, u8),
     TokenNotSaved(&'a dyn Display),
+    TokenNotForgotten(&'a dyn Display),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.
