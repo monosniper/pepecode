@@ -176,7 +176,11 @@ pub fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::FileEncoding> {
         .filter_map(|line| {
             let line = line.strip_prefix(b"encoding ")?;
             let space = line.iter().position(|&byte| byte == b' ')?;
-            let name = std::str::from_utf8(&line[..space]).ok()?.replace('_', " ");
+            let name = std::str::from_utf8(&line[..space]).ok()?;
+            // Подчёркивание бывает и в самом имени: `Shift_JIS`.
+            let name = name
+                .strip_suffix("_BOM")
+                .map_or_else(|| name.to_owned(), |charset| format!("{charset} BOM"));
             let path = PathBuf::from(crate::platform::os_str(&line[space + 1..]));
 
             Some((path, pepe_core::FileEncoding::named(&name)?))
@@ -197,4 +201,18 @@ pub fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
             Some((PathBuf::from(crate::platform::os_str(path)), is_wrapped))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoding_of_a_tab_is_read_back_by_any_name() {
+        for encoding in pepe_core::FileEncoding::writable() {
+            let line = format!("encoding {} /p/a б\n", encoding.name().replace(' ', "_"));
+            let read = encodings(line.as_bytes());
+            assert_eq!(read.get(Path::new("/p/a б")), Some(&encoding), "{line}");
+        }
+    }
 }
