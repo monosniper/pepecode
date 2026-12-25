@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use lsp_types::Diagnostic;
 use pepe_core::TextPosition;
 use pepe_lib::{
     config::settings::{Check, Settings},
@@ -191,7 +192,7 @@ fn each_edited_file_is_checked_after_its_own_pause() {
 const ACTION: &str = "textDocument/codeAction";
 
 /// С вопросом об исправлениях отправляются только замечания, внутри которых или в конце которых
-/// стоит курсор, в том числе замечания без кода.
+/// стоит курсор.
 #[test]
 fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
     let line = format!("{}\n", "x".repeat(100));
@@ -200,23 +201,19 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
         initialize_result["result"]["capabilities"]["codeActionProvider"] = json!(true);
         h.set_initialize_result(Some(initialize_result));
         h.open("a.rs", false);
-        let warning = Problem {
-            start: position(0, 62),
-            end: position(0, 87),
-            is_error: false,
-            message: "m".into(),
-            code: Some(Code::Text("c".into())),
-        };
-        let error = Problem {
-            start: position(0, 30),
-            end: position(0, 50),
+        let problem = |(start, end), message: &str| Problem {
+            start: position(0, start),
+            end: position(0, end),
             is_error: true,
-            message: "x".into(),
-            code: None,
+            message: message.into(),
+            diagnostic: Some(Arc::new(Diagnostic {
+                message: message.into(),
+                ..Default::default()
+            })),
         };
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).map(|text| text.revision());
-        let problems = vec![warning, error];
+        let problems = vec![problem((62, 87), "m"), problem((30, 50), "x")];
         h.signal(|| ServerEvent::Problems {
             path: path.clone(),
             revision,
@@ -245,7 +242,7 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
         assert_eq!(sent_problems(h, 67), ["m"]);
         assert_eq!(sent_problems(h, 87), ["m"], "курсор в конце места");
         assert!(sent_problems(h, 61).is_empty());
-        assert_eq!(sent_problems(h, 40), ["x"], "замечание без кода");
+        assert_eq!(sent_problems(h, 40), ["x"]);
     });
 }
 

@@ -217,7 +217,7 @@ impl Harness {
                 end: start,
                 is_error: true,
                 message: format!("замечание {line}"),
-                code: None,
+                diagnostic: None,
             }
         });
         let problems = problems.collect();

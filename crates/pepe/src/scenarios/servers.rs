@@ -342,7 +342,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
             end: text_position(0, 5),
             is_error: true,
             message: "нет".into(),
-            code: None,
+            diagnostic: None,
         };
         let action = json!({"title": "исправить", "data": 1});
         h.answers("textDocument/codeAction", Ok(json!([action])));
@@ -995,7 +995,7 @@ fn problems_of_a_closed_file_are_retained_until_the_server_takes_them_back() {
             end: text_position(line, 2),
             is_error: false,
             message: "лишнее".into(),
-            code: None,
+            diagnostic: None,
         };
         let send_problems = |h: &mut Harness, problems: Vec<Problem>| {
             h.signal(|| ServerEvent::Problems {

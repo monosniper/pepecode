@@ -107,7 +107,7 @@ mod tests {
             end: TextPosition { line, column: 1 },
             is_error: true,
             message: String::new(),
-            code: None,
+            diagnostic: None,
         }
     }
 
