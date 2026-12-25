@@ -81,6 +81,7 @@ fn begin_merge(h: &mut Harness, files: &[(&str, Option<&str>, Option<&str>)]) {
     git(h, &["commit", "-q", "-am", "свои правки"]);
     // Слияние с конфликтом кончается отказом.
     let merge = Command::new("git")
+        .args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"])
         .args(["merge", "-q", "их"])
         .current_dir(h.path(""))
         .output();
@@ -320,6 +321,7 @@ fn conflict_of_a_cherry_pick_goes_the_same_way() {
         std::fs::write(h.path("a.txt"), "свои\n").unwrap();
         git(h, &["commit", "-q", "-am", "свои правки"]);
         let pick = Command::new("git")
+            .args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"])
             .args(["cherry-pick", "их"])
             .current_dir(h.path(""))
             .output();

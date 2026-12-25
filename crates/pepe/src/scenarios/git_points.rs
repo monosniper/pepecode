@@ -232,6 +232,7 @@ fn aborted_merge_stays_in_a_point() {
         write(h, "a.txt", "свои\n");
         git(h, &["commit", "-q", "-am", "свои"]);
         let merge = Command::new("git")
+            .args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"])
             .args(["merge", "-q", "их"])
             .current_dir(h.path(""))
             .output();
