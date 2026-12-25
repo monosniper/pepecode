@@ -1291,6 +1291,7 @@ fn language_formatting_is_set_up_on_the_screen() {
         h.settle();
     };
     in_both_orders(&[("a.rs", "fn a(){}\n")], |h| {
+        h.resize(1000.0, 800.0);
         formatting::show_toast(h);
         formatting::set_up_from_the_toast(h, "Rust");
         let row = selected_row(h).unwrap().1;
@@ -1314,13 +1315,19 @@ fn language_formatting_is_set_up_on_the_screen() {
         assert!(settings_text(h).contains("format.rust = server\n"));
 
         // Кнопка строки языка сворачивает его и раскрывает снова.
+        let is_open = |h: &Harness| {
+            let label = t(UiText::FormatSourceLabel);
+
+            h.rows(&SCREEN).iter().any(|(_, text)| text == label)
+        };
         h.key("Up");
         assert_eq!(selected_row(h), Some((2, row)));
+        assert!(is_open(h));
         h.key("Enter");
-        h.key("Down");
-        h.key("Up");
+        assert!(!is_open(h));
+        h.key("Enter");
+        assert!(is_open(h));
         assert_eq!(selected_row(h), Some((2, row)));
-        h.key("Enter");
         press(h, t(UiText::FormatByProgram));
         press(h, t(UiText::OwnCommand));
         assert_eq!(selected_row(h), None, "открыт файл настроек");

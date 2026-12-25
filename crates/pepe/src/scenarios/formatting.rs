@@ -430,7 +430,8 @@ fn closing_with_a_save_waits_for_the_formatting() {
     }
 }
 
-/// Причина прошлой неудачи не достаётся следующей записи.
+/// Запись остановила перемена на диске, а поверх неё файл записан уже отформатированным: причина
+/// прошлой неудачи к этой записи не относится.
 #[test]
 fn old_failure_is_not_repeated_after_a_good_save() {
     in_both_orders(FILES, |h| {
@@ -438,12 +439,13 @@ fn old_failure_is_not_repeated_after_a_good_save() {
         h.formatter_replies(FormatterReply::Fails(syntax_error()));
         h.open("a.rs", false);
         h.key("x");
-        h.no_writes(true);
+        h.rewrite("a.rs", "чужое\n");
         h.key("Ctrl+S");
         h.settle();
-        h.no_writes(false);
+        assert_eq!(h.questions(), 1, "вопрос о перемене");
         h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
-        h.key("Ctrl+S");
+        h.key("Left");
+        h.key("Enter");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), FORMATTED);
         assert_ne!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
