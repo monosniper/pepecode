@@ -248,6 +248,10 @@ fn open_php(h: &mut Harness, column: usize) {
     h.set_initialize_result(Some(serde_json::json!({"result": {"capabilities": {
         "signatureHelpProvider": {"triggerCharacters": ["("]},
         "completionProvider": {},
+        "definitionProvider": true,
+        "referencesProvider": true,
+        "implementationProvider": true,
+        "hoverProvider": true,
     }}})));
     h.open("a.php", false);
     let (path, at) = (h.path("a.php"), (1, column).into());

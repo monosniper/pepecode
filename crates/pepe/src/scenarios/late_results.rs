@@ -90,8 +90,8 @@ fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
     });
 }
 
-/// Пока файл читался, `Texts` запаниковал на открытии другого: прочитанное отбрасывается, значок
-/// работы исчезает, и файл открывается заново как обычно.
+/// Пока файл читался, `Texts` запаниковал на открытии другого: прочитанное отбрасывается, файл
+/// читается снова и открывается, а значок работы исчезает. Другой файл не открыт.
 #[test]
 fn reading_finished_after_texts_panicked_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -105,13 +105,11 @@ fn reading_finished_after_texts_panicked_is_dropped() {
         h.settle();
         assert_eq!(
             (h.text("a.txt"), h.text("b.txt")),
-            ("<закрыт>".into(), "<закрыт>".into())
+            ("<закрыт>".into(), "б\nв\n".into())
         );
-        assert_eq!(h.tabs(), "!|");
+        assert_eq!(h.tabs(), "!*b.txt|");
         assert_eq!(h.indicator(), "");
         h.check();
-        h.open("b.txt", false);
-        assert_eq!(h.text("b.txt"), "б\nв\n");
     });
 }
 
