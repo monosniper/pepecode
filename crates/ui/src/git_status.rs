@@ -1,5 +1,5 @@
-//! Состояния файлов в git, по которым окрашиваются имена. Состояние пути - своё или папки, которую
-//! git назвал целиком. Для папки известно и то, есть ли изменения внутри.
+//! Состояния файлов в git, по которым окрашиваются имена. Состояние пути - своё или директории, которую
+//! git назвал целиком. Для директории известно и то, есть ли изменения внутри.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,7 +19,7 @@ pub enum GitStatus {
     Ignored,
 }
 
-/// Состояния путей проекта и папки, внутри которых есть изменения.
+/// Состояния путей проекта и директории, внутри которых есть изменения.
 #[derive(Debug, Default, PartialEq)]
 pub struct GitStatuses {
     paths: HashMap<PathBuf, GitStatus>,
@@ -27,7 +27,7 @@ pub struct GitStatuses {
 }
 
 impl GitStatuses {
-    /// Собирает состояния `entries`. Папки, внутри которых есть изменения, помечаются вплоть до
+    /// Собирает состояния `entries`. Директории, внутри которых есть изменения, помечаются вплоть до
     /// корня проекта `root`, но не он сам.
     pub fn new(root: &Path, entries: impl IntoIterator<Item = (PathBuf, GitStatus)>) -> Self {
         let paths: HashMap<PathBuf, GitStatus> = entries.into_iter().collect();
@@ -50,7 +50,7 @@ impl GitStatuses {
     }
 
     /// Состояние пути `path`: своё, а если его нет, но путь лежит в неотслеживаемой или
-    /// игнорируемой папке, - её состояние.
+    /// игнорируемой директории, - её состояние.
     pub fn of(&self, path: &Path) -> Option<GitStatus> {
         if let Some(status) = self.paths.get(path) {
             return Some(*status);
@@ -64,7 +64,7 @@ impl GitStatuses {
         path.ancestors().skip(1).find_map(dir_status)
     }
 
-    /// Есть ли внутри папки `dir` изменённые, добавленные или неотслеживаемые файлы.
+    /// Есть ли внутри директории `dir` изменённые, добавленные или неотслеживаемые файлы.
     pub fn changed_inside(&self, dir: &Path) -> bool {
         self.changed_dirs.contains(dir)
     }

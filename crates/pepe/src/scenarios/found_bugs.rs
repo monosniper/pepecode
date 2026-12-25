@@ -42,7 +42,7 @@ fn minimize_over_the_settings_closes_them() {
 fn right_press_past_a_menu_keeps_it() {
     let state = accepted_state("правая-кнопка-мимо-меню");
     let menu = &state["меню"];
-    assert!(menu.starts_with("\"Открыть папку…\" из "), "{menu}");
+    assert!(menu.starts_with("\"Открыть директорию…\" из "), "{menu}");
 }
 
 #[test]

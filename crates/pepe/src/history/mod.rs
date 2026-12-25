@@ -84,7 +84,7 @@ impl History {
         Some(location)
     }
 
-    /// Файл или папка `old` переехали в `new`: места в них получают новый путь.
+    /// Файл или директория `old` переехали в `new`: места в них получают новый путь.
     fn move_locations(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
             if let Some(to) = path_after_move(path, old, new) {

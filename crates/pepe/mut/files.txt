@@ -134,7 +134,7 @@
 -                closes_on_outside_click: true,
 +                closes_on_outside_click: false,
 
-# files.8.30 папка раскрывается сразу
+# files.8.30 директория раскрывается сразу
 @ files/drag.rs
 -const EXPAND_DELAY: Duration = Duration::from_millis(600);
 +const EXPAND_DELAY: Duration = Duration::from_millis(100);
@@ -160,7 +160,7 @@
 -            tree_state.tree.is_marked(row) && tree_state.tree.marked_nodes().len() > 1;
 +        let keeps_marks = false;
 
-# files.8.35 раскрытые каталоги не едут за переименованной папкой
+# files.8.35 раскрытые каталоги не едут за переименованной директорией
 @ files/mod.rs
 -            .chain(open_folders)
              .collect();
@@ -231,7 +231,7 @@
 +        let is_text_edit =
 +            false && matches!(meaning, KeyMeaning::ContextAction(action) if is_edit(action));
 
-# files.8.48 дерево новой папки начинается со старой прокрутки и выбора
+# files.8.48 дерево новой директории начинается со старой прокрутки и выбора
 @ files/mod.rs
 -        (self.scroll_target, self.folders_to_expand) = (None, HashSet::new());
 
@@ -254,7 +254,7 @@
 -                }
 +                self.is_focus_elsewhere = is_elsewhere;
 
-# files.8.53 занявшая место папка уносит в корзину переносимое: правка в pepe-lib, здесь - выбор "заменить"
+# files.8.53 занявшая место директория уносит в корзину переносимое: правка в pepe-lib, здесь - выбор "заменить"
 @ file_ops/mod.rs
 +    CollisionPolicy::Skip,
      CollisionPolicy::Replace,

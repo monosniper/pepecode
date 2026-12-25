@@ -122,7 +122,7 @@ impl Row {
 }
 
 /// Файлы всех групп по порядку. Пока новые файлы не перечислены, их место занимают названные
-/// целиком папки.
+/// целиком директории.
 pub(super) fn files(entries: &[StatusEntry], totals: &ChangeTotals) -> Vec<ChangedFile> {
     let mut files = Vec::new();
     for entry in entries {

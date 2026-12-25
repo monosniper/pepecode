@@ -1,5 +1,5 @@
 //! Сценарии окна с одним файлом без проекта: нет ни дерева файлов, ни поиска по проекту, ни
-//! сервера языка, а папка открывается в том же окне.
+//! сервера языка, а директория открывается в том же окне.
 
 use std::path::PathBuf;
 
@@ -80,7 +80,7 @@ fn folder_opened_from_a_single_file_becomes_the_project_of_the_window() {
         h.key("Ctrl+O");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
-        assert!(h.launched().is_empty(), "папка открыта в том же окне");
+        assert!(h.launched().is_empty(), "директория открыта в том же окне");
         assert!(panel_width(h) > 0.0);
         h.exec.send(TextsMsg::Open {
             path: h.path("p1/b.rs"),

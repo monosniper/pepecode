@@ -31,7 +31,7 @@ pub struct DialogView {
     pub title: String,
     pub name: String,
     pub text: String,
-    /// Строки с флажками: имя, папка, стоит ли флажок.
+    /// Строки с флажками: имя, директория, стоит ли флажок.
     pub checks: Vec<(String, String, bool)>,
     /// Файлы и прочие строки, которые только показывают.
     pub files: Vec<QuestionRow>,

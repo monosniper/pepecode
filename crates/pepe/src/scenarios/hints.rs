@@ -715,7 +715,7 @@ fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
     });
 }
 
-/// Файл открыли в окне без проекта, а потом открыли папку: подсказки в коде спрошены у её сервера.
+/// Файл открыли в окне без проекта, а потом открыли директорию: подсказки в коде спрошены у её сервера.
 #[test]
 fn inlays_come_when_a_project_is_opened_after_the_file() {
     for reversed in [false, true] {

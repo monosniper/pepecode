@@ -202,7 +202,7 @@ pub enum ObserverProbeMsg {
     AskOtherQuestion,
     /// Отменить вопрос первого окошка.
     CancelQuestion,
-    /// Сообщить, что файл или папка переехали.
+    /// Сообщить, что файл или директория переехали.
     Moved {
         old: PathBuf,
         new: PathBuf,

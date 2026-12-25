@@ -190,7 +190,7 @@ fn f7_walks_the_changes_and_then_the_files() {
         click(h, header(DiffHeaderSpot::Next));
         assert!(has(h, "2 / 2"));
         press(h, "F7");
-        assert!(has(h, "src/"), "папка в шапке");
+        assert!(has(h, "src/"), "директория в шапке");
     });
 }
 

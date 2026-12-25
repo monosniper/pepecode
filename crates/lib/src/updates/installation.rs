@@ -269,7 +269,7 @@ fn try_program(directory: &Path, version: &Version) -> Result<(), UpdateError> {
     }
 }
 
-/// Распаковывает архив версии в новый каталог `target` без общей папки архива и сбрасывает на диск
+/// Распаковывает архив версии в новый каталог `target` без общей директории архива и сбрасывает на диск
 /// каждый файл и каталог: иначе после пропажи питания ссылка вела бы на пустой файл.
 fn unpack(archive: &Path, target: &Path) -> Result<(), UpdateError> {
     remove_directory(target)?;

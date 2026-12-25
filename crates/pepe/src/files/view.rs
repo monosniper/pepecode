@@ -137,7 +137,7 @@ pub struct FileTreeView {
     pub has_focus: bool,
     /// Путь, который просили показать: его строка видна выбранной и без фокуса в панели.
     pub revealed_path: Option<PathBuf>,
-    /// Папка, в которую ляжет перетаскиваемое.
+    /// Директория, в которую ляжет перетаскиваемое.
     pub drop_target: Option<PathBuf>,
 }
 

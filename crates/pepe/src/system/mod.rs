@@ -95,7 +95,7 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitOutput(pub Option<String>);
 
-/// Распакованный архив: папка и сколько записей пропущено, потому что их пути выходят за неё.
+/// Распакованный архив: директория и сколько записей пропущено, потому что их пути выходят за неё.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnpackedArchive {
     pub target: PathBuf,

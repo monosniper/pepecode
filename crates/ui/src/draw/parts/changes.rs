@@ -49,7 +49,7 @@ pub enum ChangeRow<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangedFileRow<'a> {
     pub name: &'a str,
-    /// Папка от корня репозитория.
+    /// Директория от корня репозитория.
     pub dir: &'a str,
     pub status: GitStatus,
     /// Сколько строк добавлено и удалено.
@@ -719,7 +719,7 @@ mod tests {
         assert_eq!(spot, Some(ChangesSpot::RowButton(0)));
     }
 
-    /// Имя, папка и сведения справа не налезают друг на друга даже в узкой панели.
+    /// Имя, директория и сведения справа не налезают друг на друга даже в узкой панели.
     #[test]
     fn long_names_leave_room_for_the_totals() {
         let fonts = Fonts::new();

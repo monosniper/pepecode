@@ -39,7 +39,7 @@ impl ViewType for BranchLabel {
     type Value = BranchLabelView;
 }
 
-/// Корень проекта, состояния его файлов и красить ли папки; `None`, если состояний нет.
+/// Корень проекта, состояния его файлов и красить ли директории; `None`, если состояний нет.
 pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
     let decorations = views
         .ids::<FileDecorations>()

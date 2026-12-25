@@ -148,7 +148,7 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
     );
 }
 
-/// Папку нельзя бросить ни в неё саму, ни в её вложенную папку: отпущенная там, она остаётся на
+/// Директорию нельзя бросить ни в неё саму, ни в её вложенную директорию: отпущенная там, она остаётся на
 /// месте.
 #[test]
 fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
@@ -171,7 +171,7 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
         assert!(exists(h, "src/in/d.txt") && exists(h, "src/c.txt"));
         assert!(!exists(h, "src/in/src"));
         assert_eq!(h.tree()[0], "src<*");
-        // Esc отменяет перетаскивание, и папка, отпущенная над чужой строкой, не переносится.
+        // Esc отменяет перетаскивание, и директория, отпущенная над чужой строкой, не переносится.
         h.exec.press(h.row("src/in"), Button::Left);
         h.exec.move_pointer(h.row("b.txt"));
         h.key("Esc");
@@ -181,7 +181,7 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
     });
 }
 
-/// Находит строку по всему проекту и файл по имени, затем переименовывает папку `src` в `lib`.
+/// Находит строку по всему проекту и файл по имени, затем переименовывает директорию `src` в `lib`.
 fn find_and_rename(h: &mut Harness) {
     h.grep("foo");
     h.work();
@@ -197,7 +197,7 @@ fn find_and_rename(h: &mut Harness) {
     assert!(exists(h, "lib/c.txt"));
 }
 
-/// После переименования папки найденное открывается по новому пути - и в поиске по проекту, и в
+/// После переименования директории найденное открывается по новому пути - и в поиске по проекту, и в
 /// поиске файла.
 #[test]
 fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
@@ -278,7 +278,7 @@ fn redo_brings_the_undone_copy_back() {
     });
 }
 
-/// Отмена создания файла убирает и созданные для него папки, а повтор создаёт их снова.
+/// Отмена создания файла убирает и созданные для него директории, а повтор создаёт их снова.
 #[test]
 fn undone_creation_removes_the_new_folders_too() {
     in_both_orders(FILES, |h| {

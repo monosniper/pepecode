@@ -40,7 +40,7 @@ const GRAMMAR_KEYS: &[&str] = &["name", "crate", "version", "source", "highlight
 const SERVER_KEYS: &[&str] = &["name", "command", "install", "version", "builds", "review"];
 const BUILD_KEYS: &[&str] = &["system", "url", "sha256"];
 
-/// Язык: имя его папки и описание.
+/// Язык: имя его директории и описание.
 struct Folder {
     name: String,
     directory: PathBuf,
@@ -50,12 +50,12 @@ struct Folder {
 impl Folder {
     fn read(directory: PathBuf) -> Self {
         let name = (directory.file_name()).and_then(|name| name.to_str());
-        let name = name.expect("имя папки языка - не UTF-8").to_owned();
+        let name = name.expect("имя директории языка - не UTF-8").to_owned();
         let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
         assert!(
             name.starts_with(|first: char| first.is_ascii_lowercase())
                 && name.bytes().all(is_plain),
-            "{name}: имя папки языка - строчные латинские буквы и цифры"
+            "{name}: имя директории языка - строчные латинские буквы и цифры"
         );
         let path = directory.join("language.toml");
         let text = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -112,12 +112,12 @@ impl Folder {
         })
     }
 
-    /// Грамматика, описанная в этой папке.
+    /// Грамматика, описанная в этой директории.
     fn grammar(&self) -> Option<&Table> {
         self.table.get("grammar").and_then(Value::as_table)
     }
 
-    /// Сервер, описанный в этой папке.
+    /// Сервер, описанный в этой директории.
     fn server(&self) -> Option<&Table> {
         self.table.get("server").and_then(Value::as_table)
     }
@@ -153,7 +153,7 @@ fn required<'a>(folder: &str, table: &'a Table, key: &str) -> &'a str {
     text(folder, table, key).unwrap_or_else(|| panic!("{folder}: нет поля {key}"))
 }
 
-/// Имя языка в перечислении: имя папки с большой буквы.
+/// Имя языка в перечислении: имя директории с большой буквы.
 fn variant(folder: &str) -> String {
     let (first, rest) = folder.split_at(1);
 
@@ -165,8 +165,8 @@ fn main() {
     let root = root.canonicalize().expect("корень репозитория");
     let languages = root.join("languages");
     println!("cargo:rerun-if-changed={}", languages.display());
-    let mut folders: Vec<Folder> = (fs::read_dir(&languages).expect("папка languages"))
-        .map(|entry| entry.expect("папка languages").path())
+    let mut folders: Vec<Folder> = (fs::read_dir(&languages).expect("директория languages"))
+        .map(|entry| entry.expect("директория languages").path())
         .filter(|path| path.is_dir())
         .map(Folder::read)
         .collect();

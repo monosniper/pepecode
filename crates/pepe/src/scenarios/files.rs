@@ -516,7 +516,7 @@ fn row_menu_keeps_the_marked_and_offers_paste_after_a_copy() {
         assert_eq!(h.see::<FileClipboard>(&()).unwrap().paths.len(), 2);
         h.click_at(h.row("src"), Button::Right);
         assert_eq!(h.tree(), ["src>*", "a.txt", "b.txt"]);
-        // Папку нельзя открыть в соседней панели, зато в неё есть что вставить.
+        // Директорию нельзя открыть в соседней панели, зато в неё есть что вставить.
         let folder_menu = menu_texts(h);
         assert_eq!(folder_menu.len(), 10);
         assert_ne!(file_menu, folder_menu);
@@ -616,7 +616,7 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         h.type_in("c.txt");
         assert_eq!(name_error(h), None);
         press_key(h, "Enter");
-        assert_eq!(name_error(h), Some("c.txt уже есть в этой папке"));
+        assert_eq!(name_error(h), Some("c.txt уже есть в этой директории"));
         press_key(h, "Left");
         assert!(name_error(h).is_some(), "курсор отказа не снимает");
         press_key(h, "Ctrl+A");
@@ -625,10 +625,14 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         assert_eq!(h.text("src/x/y.txt"), "");
         select_row(h, "a.txt");
         press_key(h, "Insert");
-        enter_name(h, "папка/");
-        assert!(h.path("папка").is_dir());
-        assert_eq!(h.focus(), TREE, "папка клавиш не уводит");
-        assert!(h.tree().contains(&"папка>*".to_owned()), "{:?}", h.tree());
+        enter_name(h, "директория/");
+        assert!(h.path("директория").is_dir());
+        assert_eq!(h.focus(), TREE, "директория клавиш не уводит");
+        assert!(
+            h.tree().contains(&"директория>*".to_owned()),
+            "{:?}",
+            h.tree()
+        );
         press_key(h, "Insert");
         press_key(h, "Esc");
         assert!(h.see::<NameField>(&()).is_none());
@@ -835,7 +839,7 @@ fn renamed_open_file_keeps_its_tab_and_edits() {
         assert!(h.see::<NameField>(&()).is_none());
         h.key("Shift+F6");
         enter_name(h, "b");
-        assert_eq!(name_error(h), Some("b.txt уже есть в этой папке"));
+        assert_eq!(name_error(h), Some("b.txt уже есть в этой директории"));
         assert_eq!(h.on_disk("b.txt"), "б");
     });
 }
@@ -962,7 +966,7 @@ fn trash_asks_and_takes_the_clean_tabs_away() {
     });
 }
 
-/// В удаляемой папке есть несохранённые правки: вопрос об удалении не задаётся, файл остаётся.
+/// В удаляемой директории есть несохранённые правки: вопрос об удалении не задаётся, файл остаётся.
 #[test]
 fn unsaved_edits_are_never_thrown_away() {
     in_both_orders(FILES, |h| {
@@ -1050,11 +1054,14 @@ fn cut_and_copied_are_pasted_into_the_selected_folder() {
         assert!(h.see::<FileClipboard>(&()).is_none());
         assert_eq!(h.text("src/a.txt"), "а", "вкладка едет за файлом");
         assert!(!exists(h, "a.txt"));
-        // Папку нельзя вставить в неё саму.
+        // Директорию нельзя вставить в неё саму.
         select_row(h, "src");
         press_key(h, "Ctrl+C");
         press_key(h, "Ctrl+V");
-        assert_eq!(notice_text(h), Some("папку нельзя скопировать в неё саму"));
+        assert_eq!(
+            notice_text(h),
+            Some("директорию нельзя скопировать в неё саму")
+        );
         select_row(h, "b.txt");
         press_key(h, "Ctrl+V");
         assert_eq!(h.on_disk("src копия/in/d.txt"), "г");
@@ -1248,7 +1255,7 @@ fn refusal_in_the_middle_keeps_what_is_done_and_what_is_not() {
         // Имя второго файла заняли уже после проверки.
         fs::write(h.path("src/b.txt"), "чужой").unwrap();
         h.settle();
-        assert_eq!(notice_text(h), Some("b.txt уже есть в этой папке"));
+        assert_eq!(notice_text(h), Some("b.txt уже есть в этой директории"));
         assert_eq!(h.on_disk("src/a.txt"), "а");
         assert_eq!(
             (h.on_disk("b.txt"), h.on_disk("src/b.txt")),
@@ -1262,7 +1269,7 @@ fn refusal_in_the_middle_keeps_what_is_done_and_what_is_not() {
     });
 }
 
-/// Имя занято папкой, в которой лежит сама переносимая: замена унесла бы в корзину и её.
+/// Имя занято директорией, в которой лежит сама переносимая: замена унесла бы в корзину и её.
 #[test]
 fn folder_with_the_moved_inside_is_not_replaced() {
     in_both_orders(&[("in/in/x.txt", "х")], |h| {
@@ -1375,7 +1382,7 @@ fn dragged_rows_land_in_the_folder_under_the_pointer() {
         let folder_point = h.row("src");
         h.exec.move_pointer(folder_point);
         assert_eq!(drop_target(h), Some(h.path("src")));
-        // Папка под указателем раскрывается через паузу.
+        // Директория под указателем раскрывается через паузу.
         h.wait(500);
         assert_eq!(h.tree()[0], "src>");
         h.wait(200);
@@ -1673,7 +1680,7 @@ fn ctrl_marks_and_a_second_ctrl_takes_the_mark_off() {
     });
 }
 
-/// Поле имени нового файла в пустой папке внизу длинного дерева видно и после чтения папки, а
+/// Поле имени нового файла в пустой директории внизу длинного дерева видно и после чтения директории, а
 /// ошибка переименования последней строки - сразу под полем.
 #[test]
 fn name_field_and_its_error_at_the_bottom_are_in_sight() {
@@ -1693,7 +1700,7 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
         let field = place_of(&h.exec, &NAME).unwrap();
         assert!(is_in_sight(h, field.y + field.height + 24.0), "{field:?}");
     });
-    // Папка стоит в дереве последней, когда она в нём одна.
+    // Директория стоит в дереве последней, когда она в нём одна.
     in_both_orders(&[], |h| {
         let deep = (0..40).fold(h.path(""), |dir, _| dir.join("п"));
         fs::create_dir_all(&deep).unwrap();
@@ -1765,7 +1772,7 @@ fn undo_stays_the_only_one_after_a_panic() {
     });
 }
 
-/// `Files` запаниковал, пока читал раскрытую папку: она прочитана снова, а не осталась пустой.
+/// `Files` запаниковал, пока читал раскрытую директорию: она прочитана снова, а не осталась пустой.
 #[test]
 fn folder_read_during_a_panic_is_read_again() {
     in_both_orders(FILES, |h| {

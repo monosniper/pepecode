@@ -39,7 +39,7 @@
 +                (views.read::<PanelList>(component)).is_none_or(|list| !list.is_tab)
 +            .filter(|_| true)
 
-# mixed_bugs.08 найденное по проекту не переезжает с папкой
+# mixed_bugs.08 найденное по проекту не переезжает с директорией
 @ search/grep.rs
 -                if let Some(path) = path_after_move(&line.path, old, new) {
 +                if let Some(path) = path_after_move(&line.path, old, new).filter(|_| false) {

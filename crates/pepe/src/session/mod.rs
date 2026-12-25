@@ -313,7 +313,7 @@ impl Component for Session {
                     return;
                 };
                 match self.project() {
-                    // В открытом проекте папка открывается в новом окне.
+                    // В открытом проекте директория открывается в новом окне.
                     Some(_) => {
                         let query = Query::new(WorkQueue::Programs, move |system| {
                             system.open_window(&root)

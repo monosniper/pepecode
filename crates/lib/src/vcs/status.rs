@@ -46,7 +46,7 @@ impl StatusEntry {
 }
 
 /// Разбирает вывод `git status --porcelain=v2 -z`. Записи разделены нулевым байтом; за записью
-/// о переименовании следует прежний путь, а путь к папке целиком git кончает на `/`.
+/// о переименовании следует прежний путь, а путь к директории целиком git кончает на `/`.
 pub fn entries(output: &str) -> Vec<StatusEntry> {
     let mut records = output.split('\0');
     let mut entries = Vec::new();

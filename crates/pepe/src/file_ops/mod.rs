@@ -215,7 +215,7 @@ impl FileOps {
             .insert((), FileClipboardState(FileClipboardView { paths, cut }), cx);
     }
 
-    /// Кладёт в папку `dir` копию скопированного; вырезанное переносит и забывает.
+    /// Кладёт в директорию `dir` копию скопированного; вырезанное переносит и забывает.
     fn paste(&mut self, dir: &Path, cx: &mut Cx<Self>) {
         let Some(FileClipboardState(FileClipboardView { paths, cut })) = self.clipboard.get(&())
         else {

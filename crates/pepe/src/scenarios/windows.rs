@@ -37,7 +37,7 @@ const DIALOG_LOOKS: &[(&str, f32, &[ButtonKind], bool)] = &[
     ("закрыть-файлы", 560.0, &[Danger, Secondary, Primary], false),
     ("закрыть-окно", 560.0, &[Danger, Secondary, Primary], false),
     ("файл-в-корзину", 480.0, &[Secondary, Primary], false),
-    ("папку-в-корзину", 480.0, &[Secondary, Primary], false),
+    ("директорию-в-корзину", 480.0, &[Secondary, Primary], false),
     ("место-занято", 520.0, &[Danger, Secondary, Primary], true),
     (
         "одно-место-занято",
@@ -72,11 +72,13 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
     };
     match name {
         "закрыть-файлы" => {
-            unsaved_changes::question_about(false, paths(&["a.txt", "папка/b.php"]))
+            unsaved_changes::question_about(false, paths(&["a.txt", "директория/b.php"]))
         }
         "закрыть-окно" => unsaved_changes::question_about(true, paths(&["a.txt"])),
         "файл-в-корзину" => file_ops::questions::trash(&text_path, false),
-        "папку-в-корзину" => file_ops::questions::trash(&root.join("папка"), true),
+        "директорию-в-корзину" => {
+            file_ops::questions::trash(&root.join("директория"), true)
+        }
         "место-занято" => {
             file_ops::questions::collision(&paths(&["a.txt", "b.txt"]), true)
         }
@@ -149,7 +151,7 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
                 removable: true,
                 ..with_icon(ItemIcon::Folder, text_item(name, None))
             };
-            let open_item = text_item("Открыть папку", Some(KeyAction::ProjectOpen));
+            let open_item = text_item("Открыть директорию", Some(KeyAction::ProjectOpen));
             let open_item = with_icon(ItemIcon::FolderOpen, open_item);
 
             MenuRequest {

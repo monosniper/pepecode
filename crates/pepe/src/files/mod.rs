@@ -79,7 +79,7 @@ const TREE_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-const EXPAND_DEADLINE: &str = "раскрытие папки при перетаскивании";
+const EXPAND_DEADLINE: &str = "раскрытие директории при перетаскивании";
 const SCROLL_DEADLINE: &str = "движение дерева";
 
 /// Подпись под указателем при перетаскивании строк.

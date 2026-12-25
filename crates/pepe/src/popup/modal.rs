@@ -179,7 +179,7 @@ fn buttons(question: &PopupQuestion, other_kind: ButtonKind) -> Vec<(String, But
         .collect()
 }
 
-/// Вид окошка вопроса. Папки в строках-путях показаны от корня проекта `root`.
+/// Вид окошка вопроса. Директории в строках-путях показаны от корня проекта `root`.
 pub(super) fn question_view(
     question: &PopupQuestion,
     state: &DialogState,

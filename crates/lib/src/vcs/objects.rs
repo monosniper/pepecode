@@ -166,8 +166,8 @@ mod tests {
         let root = TempDir::new(name);
         let run = |arguments: &[&str]| call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
         run(&["init", "-q"]);
-        fs::create_dir(root.join("папка")).unwrap();
-        fs::write(root.join("папка/с пробелом"), "раз\nдва").unwrap();
+        fs::create_dir(root.join("директория")).unwrap();
+        fs::write(root.join("директория/с пробелом"), "раз\nдва").unwrap();
         fs::write(root.join("пусто"), "").unwrap();
         fs::write(root.join("две\nстроки"), "x").unwrap();
         run(&["add", "-A"]);
@@ -186,11 +186,11 @@ mod tests {
         let root = repository("objects");
         let objects = Objects::default();
         let read = |name| objects.read(&root, name, LOCAL_TIMEOUT);
-        assert_eq!(read("HEAD:папка/с пробелом"), text("раз\nдва"));
+        assert_eq!(read("HEAD:директория/с пробелом"), text("раз\nдва"));
         let first_id = objects.0.lock().unwrap()[0].1.child.as_ref().unwrap().id();
         assert_eq!(read("HEAD:пусто"), text(""));
         assert_eq!(read("HEAD:нет такого"), Ok(Object::Missing));
-        assert_eq!(read("HEAD:папка"), Ok(Object::Missing), "каталог");
+        assert_eq!(read("HEAD:директория"), Ok(Object::Missing), "каталог");
         assert_eq!(read("HEAD:две\nстроки"), text("x"));
         fs::write(root.join("пусто"), "полно").unwrap();
         call_for_user(&root, &["add", "-A"], LOCAL_TIMEOUT).unwrap();

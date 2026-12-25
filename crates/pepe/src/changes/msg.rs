@@ -94,7 +94,7 @@ pub enum OldText {
 pub struct ChangeTotals {
     pub staged: BTreeMap<String, (usize, usize)>,
     pub unstaged: BTreeMap<String, (usize, usize)>,
-    /// Все новые файлы: `git status` называет новую папку целиком.
+    /// Все новые файлы: `git status` называет новую директорию целиком.
     pub untracked: BTreeMap<String, usize>,
 }
 

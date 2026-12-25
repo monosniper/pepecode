@@ -635,8 +635,8 @@ mod tests {
         let directory = crate::infra::util::TempDir::new("save-chain");
         let link = |name: &str| directory.join(name);
         crate::platform::symlink("б", link("а")).unwrap();
-        crate::platform::symlink("папка/../в", link("б")).unwrap();
-        fs::create_dir(link("папка")).unwrap();
+        crate::platform::symlink("директория/../в", link("б")).unwrap();
+        fs::create_dir(link("директория")).unwrap();
         replace(&link("а"), None, |output| {
             output.write_all("текст".as_bytes())
         })

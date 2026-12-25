@@ -129,7 +129,7 @@
 -        let width = dragged_width.clamp(AUTHORS_MIN, AUTHORS_MAX);
 +        let width = dragged_width.max(1.0);
 
-# vcs.18.29 подсветка папок не слушает настройку
+# vcs.18.29 подсветка директорий не слушает настройку
 @ vcs/view.rs
 -    let colors_folders = views
 -        .read::<ChangedFoldersSetting>(&())

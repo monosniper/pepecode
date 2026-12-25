@@ -114,7 +114,7 @@ fn menu_request(items: Vec<Item>) -> MenuRequest {
     }
 }
 
-/// Два недавних проекта и выбор папки.
+/// Два недавних проекта и выбор директории.
 fn project_items() -> Vec<Item> {
     let project = |name: &str| Item {
         detail: "~/code".into(),
@@ -126,7 +126,7 @@ fn project_items() -> Vec<Item> {
     vec![
         project("alpha"),
         project("beta"),
-        menu_item("Открыть папку"),
+        menu_item("Открыть директорию"),
     ]
 }
 
@@ -530,7 +530,7 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         remaining_items.remove(1);
         h.exec
             .send(ObserverProbeMsg::ReplaceMenuItems(remaining_items));
-        assert_eq!(open_menu(h).texts(), ["alpha", "Открыть папку"]);
+        assert_eq!(open_menu(h).texts(), ["alpha", "Открыть директорию"]);
         assert_eq!(open_menu(h).selected, 1);
         // Строку без крестика убрать нельзя, и меню остаётся открытым.
         h.key("Delete");

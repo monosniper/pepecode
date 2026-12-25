@@ -1,4 +1,4 @@
-//! Вкладки панели в режиме MR: "Изменения MR" - дерево изменённых файлов, папки сжаты в путь, и
+//! Вкладки панели в режиме MR: "Изменения MR" - дерево изменённых файлов, директории сжаты в путь, и
 //! "Коммиты". Дерево всего проекта остаётся во вкладке "Файлы".
 
 use std::{
@@ -45,7 +45,7 @@ use crate::{
 
 pub(super) const PANEL: AreaKey = panel_list_area(ComponentId::Vcs);
 
-/// Если файлов больше, папки сначала свёрнуты, а над ними стоит фильтр по пути.
+/// Если файлов больше, директории сначала свёрнуты, а над ними стоит фильтр по пути.
 const MANY_FILES: usize = 50;
 
 const LIST_ACTIONS: &[KeyAction] = &[
@@ -60,7 +60,7 @@ const LIST_ACTIONS: &[KeyAction] = &[
 const ACTIONS: &[KeyAction] =
     &concat_actions::<{ LIST_ACTIONS.len() + field::ACTS.len() }>(&[LIST_ACTIONS, field::ACTS]);
 
-/// Строка дерева: папка или файл с этим номером.
+/// Строка дерева: директория или файл с этим номером.
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
     Folder(String, usize),
@@ -71,7 +71,7 @@ pub(super) struct RequestPanel {
     view: PanelView,
     rows: Vec<Row>,
     list: List,
-    /// Свёрнутые папки.
+    /// Свёрнутые директории.
     collapsed: BTreeSet<String>,
     filter: Field,
     has_filter: bool,
@@ -85,7 +85,7 @@ fn folder_and_name(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
-/// Номера файлов по папкам: в этом порядке их показывает дерево и обходит F7.
+/// Номера файлов по директориям: в этом порядке их показывает дерево и обходит F7.
 pub(super) fn ordered(files: &[ReviewedFile]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&index| folder_and_name(&files[index].file.path));
@@ -102,7 +102,7 @@ fn rows(files: &[ReviewedFile], collapsed: &BTreeSet<String>, wanted: &str) -> V
         folders.entry(folder).or_default().push(index);
     }
     let rows = folders.into_iter().flat_map(|(folder, files)| {
-        // Файлы корня стоят без папки, а найденное видно и в свёрнутой.
+        // Файлы корня стоят без директории, а найденное видно и в свёрнутой.
         let is_root = folder.is_empty();
         let is_open = is_root || !wanted.is_empty() || !collapsed.contains(folder);
         let header = (!is_root).then(|| Row::Folder(folder.to_owned(), files.len()));
@@ -380,7 +380,7 @@ impl Vcs {
         }));
     }
 
-    /// Enter и щелчок: сворачивает папку, открывает файл или изменения коммита.
+    /// Enter и щелчок: сворачивает директорию, открывает файл или изменения коммита.
     fn open_panel_row(&mut self, aside: bool, cx: &mut Cx<Self>) {
         let (Some(panel), Some(review)) = (self.request_panel.get(&()), self.review()) else {
             return;
