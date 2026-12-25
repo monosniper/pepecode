@@ -202,6 +202,21 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.works.push(WorkOp::Cancel { owner, slot });
     }
 
+    /// Показывает значок `indicator` у идущего запроса с местом `slot`, пока он не кончен.
+    pub fn show_indicator(
+        &mut self,
+        slot: RequestSlot,
+        indicator: crate::exec::view::WorkIndicator,
+    ) {
+        panic_injection::checkpoint();
+        let owner = C::ID;
+        self.effects.works.push(WorkOp::ShowIndicator {
+            owner,
+            slot,
+            indicator,
+        });
+    }
+
     pub fn subscribe<S: SubscriptionSource>(
         &mut self,
         source: S,

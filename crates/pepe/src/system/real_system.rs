@@ -53,8 +53,8 @@ use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, GitlabStatus, GrammarPool, HighlightRequest, InstallResult, Installable,
     MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
-    Replacement, Requirement, RescuedFiles, SavedPoint, ServerEvent, ServerStart, System,
-    UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    Replacement, RequestInfo, Requirement, RescuedFiles, SavedPoint, ServerEvent, ServerStart,
+    System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -456,18 +456,26 @@ impl System for RealSystem {
         result.map(drop)
     }
 
-    fn prepare_request(
+    fn request_info(
         &self,
-        root: Option<&Path>,
         request: &MergeRequest,
         gitlab: &str,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<Option<RequestInfo>, String> {
         // Чужому узлу токен не отправляется.
         let token = (request.host == gitlab)
             .then(|| tokens::token(gitlab))
             .flatten();
 
-        merge_requests::prepare(root, request, token.as_deref())
+        merge_requests::ask_info(request, token.as_deref())
+    }
+
+    fn prepare_request(
+        &self,
+        root: Option<&Path>,
+        request: &MergeRequest,
+        info: Option<RequestInfo>,
+    ) -> Result<PreparedRequest, String> {
+        merge_requests::prepare(root, request, info)
     }
 
     fn open_window(&self, root: &Path) -> Result<(), String> {

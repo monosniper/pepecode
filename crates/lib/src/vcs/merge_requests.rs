@@ -129,23 +129,31 @@ fn info(answer: &str) -> Option<RequestInfo> {
     })
 }
 
-/// Спрашивает GitLab о запросе. Без токена и у чужого узла ответа нет.
-fn ask_info(request: &MergeRequest, token: Option<&str>) -> Option<RequestInfo> {
+/// Спрашивает GitLab о запросе. Без токена ответа нет; отказ сети или сервера - ошибка.
+pub fn ask_info(
+    request: &MergeRequest,
+    token: Option<&str>,
+) -> Result<Option<RequestInfo>, String> {
+    let Some(token) = token else {
+        return Ok(None);
+    };
     let project = request.repository.replace('/', "%2F");
     let address = format!(
         "https://{}/api/v4/projects/{project}/merge_requests/{}",
         request.host, request.number
     );
     // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
-    let header = format!("PRIVATE-TOKEN: {}", token?);
+    let header = format!("PRIVATE-TOKEN: {token}");
     let arguments = ["-s", "--max-time", "6", "--header", "@-", &address];
-    let answer = crate::infra::process::call("curl", &arguments, None, Some(&header), INFO_TIMEOUT);
+    let answer =
+        crate::infra::process::call("curl", &arguments, None, Some(&header), INFO_TIMEOUT)?;
 
-    info(&answer.ok()?)
+    info(&answer).map(Some).ok_or(answer)
 }
 
-/// Скачивает запрос и раскладывает его в каталог кэша. Токен GitLab необязателен: с ним известны
-/// название и ветка, в которую запрос идёт, а без него изменения считаются от основной ветки.
+/// Скачивает запрос и раскладывает его в каталог кэша. Сведения GitLab `info` необязательны: с
+/// ними известны название и ветка, в которую запрос идёт, а без них изменения считаются от
+/// основной ветки.
 ///
 /// В репозиторий добавляются только служебные записи: ссылки `refs/pepe/*` на показанные запросы,
 /// ссылки `refs/pepe-base/*` на ветку, в которую они идут, и запись о рабочем каталоге. Ветки,
@@ -153,13 +161,13 @@ fn ask_info(request: &MergeRequest, token: Option<&str>) -> Option<RequestInfo> 
 pub fn prepare(
     root: Option<&Path>,
     request: &MergeRequest,
-    token: Option<&str>,
+    info: Option<RequestInfo>,
 ) -> Result<PreparedRequest, String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
 
     let repository = repository(root, request, &cache)?;
 
-    lay_out(&cache, &repository, request, ask_info(request, token))
+    lay_out(&cache, &repository, request, info)
 }
 
 /// Скачивает запрос в `repository` и раскладывает его в каталоге кэша `cache`.

@@ -1,5 +1,6 @@
 //! Сценарии режима MR: окошко "Открыть MR", вкладки панели, возврат в проект.
 
+use pepe_lib::vcs::merge_requests::{PreparedRequest, RequestInfo};
 use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
@@ -9,7 +10,7 @@ use super::{
 use crate::{
     exec::{
         ComponentId,
-        view::{AreaId, AreaKey},
+        view::{AreaId, AreaKey, WorkIndicator, WorkIndicators},
     },
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
@@ -214,7 +215,10 @@ fn refused_download_is_explained() {
         assert!(!texts.contains(&"Отзыв токенов".into()), "{texts:?}");
         h.git(|git| git.calls.clear());
         press(h, "Enter");
-        assert_eq!(h.git(|git| git.calls.clone()), ["prepare 9999"]);
+        assert_eq!(
+            h.git(|git| git.calls.clone()),
+            ["info 9999", "prepare 9999"]
+        );
         assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_none());
     });
 }
@@ -375,5 +379,120 @@ fn enter_with_all_modifiers_opens_the_request() {
         press(h, "Ctrl+Alt+Shift+Super+Enter");
         assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_some());
         assert!(!h.visible(&POPUP));
+    });
+}
+
+const NEW_LINK: &str = "https://git.example.ru/core/app/-/merge_requests/9999";
+
+/// Закрывает открытый запрос и вставляет ссылку на новый; GitLab отвечает о нём `info`.
+fn paste_new_link(h: &mut Harness, info: Result<Option<RequestInfo>, String>) {
+    h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
+    h.settle();
+    h.git(|git| {
+        let prepared = git.prepared.clone().unwrap().map(|it| PreparedRequest {
+            link: NEW_LINK.into(),
+            number: 9999,
+            ..it
+        });
+        (git.prepared, git.info) = (Some(prepared), info);
+        git.calls.clear();
+    });
+    press(h, "Ctrl+Shift+M");
+    h.type_in(NEW_LINK);
+}
+
+/// Один круг работ: начатое ими ждёт следующего.
+fn work_once(h: &mut Harness) {
+    let finished = h.run_works();
+    h.finish(finished);
+    while h.exec.receive_background() {}
+}
+
+fn is_downloaded(h: &Harness) -> bool {
+    h.git(|git| git.calls.contains(&"prepare 9999".to_owned()))
+}
+
+/// Сколько раз окошко показывает номер нового запроса; "Загрузка…" в нём нет.
+fn numbers_in_popup(h: &Harness) -> usize {
+    let texts = words(h, &POPUP);
+    assert!(
+        !texts.contains(&t(UiText::LoadingShort).into()),
+        "{texts:?}"
+    );
+
+    texts.iter().filter(|it| *it == "!9999").count()
+}
+
+fn is_download_shown(h: &Harness) -> bool {
+    let indicators = h.see::<WorkIndicators>(&()).unwrap();
+
+    indicators
+        .iter()
+        .any(|(it, _)| *it == WorkIndicator::PreparingReview)
+}
+
+/// Без токена строка сразу называет запрос номером, и конец скачивания его не меняет.
+#[test]
+fn request_without_token_is_named_by_number() {
+    both_requests(|h| {
+        paste_new_link(h, Ok(None));
+        assert_eq!(numbers_in_popup(h), 2, "номер и название");
+        h.settle();
+        assert!(is_downloaded(h));
+        assert_eq!(numbers_in_popup(h), 2);
+    });
+}
+
+/// С токеном название от GitLab видно раньше, чем запрос скачан, а ход скачивания не виден.
+#[test]
+fn title_comes_before_the_download() {
+    both_requests(|h| {
+        let info = RequestInfo {
+            title: "Кэш сессий".into(),
+            ..RequestInfo::default()
+        };
+        paste_new_link(h, Ok(Some(info)));
+        work_once(h);
+        assert!(!is_downloaded(h));
+        let texts = words(h, &POPUP);
+        assert!(texts.contains(&"Кэш сессий".into()), "{texts:?}");
+        assert!(!is_download_shown(h));
+        h.settle();
+        assert!(is_downloaded(h));
+        assert!(words(h, &POPUP).contains(&"Кэш сессий".into()));
+    });
+}
+
+/// Enter до конца скачивания показывает его ход, а скачанный запрос открывается сам.
+#[test]
+fn request_opens_when_it_is_downloaded() {
+    both_requests(|h| {
+        paste_new_link(h, Ok(None));
+        assert!(!is_download_shown(h));
+        h.key("Enter");
+        assert!(is_download_shown(h));
+        work_once(h);
+        assert!(!is_downloaded(h));
+        assert!(is_download_shown(h), "скачивание после сведений GitLab");
+        assert!(h.visible(&POPUP));
+        h.settle();
+        assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_some());
+        assert!(!h.visible(&POPUP));
+        assert!(!is_download_shown(h));
+    });
+}
+
+/// Отказ GitLab не мешает скачиванию: строка остаётся с номером.
+#[test]
+fn refused_info_leaves_the_number() {
+    both_requests(|h| {
+        paste_new_link(h, Err("curl: (6) Could not resolve host".into()));
+        work_once(h);
+        assert_eq!(numbers_in_popup(h), 2);
+        h.settle();
+        assert!(is_downloaded(h));
+        assert_eq!(numbers_in_popup(h), 2);
+        let texts = words(h, &POPUP);
+        assert!(!texts.iter().any(|it| it.contains("curl")), "{texts:?}");
     });
 }

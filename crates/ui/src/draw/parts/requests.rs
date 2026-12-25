@@ -47,7 +47,7 @@ pub struct RequestRow<'a> {
     pub matched: usize,
     pub title: &'a str,
     pub link: &'a str,
-    /// Запрос ещё скачивается.
+    /// Запрос ждут открыть, а он ещё скачивается.
     pub is_loading: bool,
     /// Уже скачан: на это указывает метка.
     pub is_cached: bool,

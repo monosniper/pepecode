@@ -511,5 +511,10 @@ pub(super) enum WorkOp {
         owner: ComponentId,
         slot: RequestSlot,
     },
+    ShowIndicator {
+        owner: ComponentId,
+        slot: RequestSlot,
+        indicator: WorkIndicator,
+    },
     Subscribe(NewSubscription),
 }

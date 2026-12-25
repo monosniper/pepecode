@@ -429,6 +429,9 @@ impl Component for Vcs {
             VcsMsg::NeighbourFile(path, step) => self.open_neighbour_file(Some(&path), step, cx),
             VcsMsg::RecentRequests(answer) => self.recent_requests_received(answer, cx),
             VcsMsg::RequestsKept => {}
+            VcsMsg::RequestInfoReceived(link, answer) => {
+                self.request_info_received(link, answer, cx)
+            }
             VcsMsg::RequestPrepared(answer) => self.request_prepared(answer, cx),
             VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
             VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),

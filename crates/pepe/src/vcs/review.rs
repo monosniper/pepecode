@@ -12,7 +12,8 @@ use pepe_lib::{
         git::{MergeRequest, statuses},
         history::{commits_after_command, commits_with_totals},
         merge_requests::{
-            GIT_NETWORK_TIMEOUT, PreparedRequest, RECENT_FILE, recent, recent_text, with_recent,
+            GIT_NETWORK_TIMEOUT, PreparedRequest, RECENT_FILE, RequestInfo, plain_link, recent,
+            recent_text, with_recent,
         },
         status::{line_totals, of_letter},
     },
@@ -42,7 +43,7 @@ use crate::{
     texts::msg::{JumpCause, OpenParams, TextsMsg},
 };
 
-const PREPARED: RequestSlot = RequestSlot::new("prepared request");
+pub(super) const PREPARED: RequestSlot = RequestSlot::new("prepared request");
 const REFRESHED: RequestSlot = RequestSlot::new("refreshed request");
 const RECENT: RequestSlot = RequestSlot::new("recent requests");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("requests-kept");
@@ -135,18 +136,61 @@ impl Vcs {
         cx.query(query.in_slot(SAVE_RECENT), |_| VcsMsg::RequestsKept);
     }
 
-    /// Скачивает запрос. Токен отправляется только узлу из настроек.
+    /// Скачивает запрос: сначала название и ветки от GitLab, потом сам запрос. Токен отправляется
+    /// только узлу из настроек.
     pub(super) fn download_request(&self, request: MergeRequest, cx: &mut Cx<Self>) {
-        let query = self.preparation(request, cx);
-        let query = query.indicator(WorkIndicator::PreparingReview);
+        let link = plain_link(&request);
+        let (_, gitlab) = self.request_place(cx);
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.request_info(&request, &gitlab)
+        });
+        let query = self.with_wanted_indicator(&link, query);
+        cx.query(query.in_slot(PREPARED), move |answer| {
+            VcsMsg::RequestInfoReceived(link.clone(), answer)
+        });
+    }
+
+    /// Пришли сведения GitLab: окошко показывает название, а запрос скачивается с ними. Без
+    /// сведений он скачивается всё равно.
+    pub(super) fn request_info_received(
+        &mut self,
+        link: String,
+        answer: Answer<Result<Option<RequestInfo>, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let info = match answer {
+            Answer::Cached(result) | Answer::Fresh(result) => result,
+            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+        };
+        let info = info.unwrap_or_else(|error| {
+            pepe_lib::log!("GitLab не ответил о запросе {link}: {error}");
+
+            None
+        });
+        if let Some(info) = &info {
+            self.show_request_title(&link, &info.title, cx);
+        }
+        let Some(request) = pepe_lib::vcs::git::parse_merge_request(&link) else {
+            return;
+        };
+        let (root, _) = self.request_place(cx);
+        let query = Query::new(WorkQueue::Git, move |system| {
+            system.prepare_request(Some(&root), &request, info)
+        });
+        let query = self.with_wanted_indicator(&link, query);
         cx.query(query.in_slot(PREPARED), VcsMsg::RequestPrepared);
     }
 
-    fn preparation(
-        &self,
-        request: MergeRequest,
-        cx: &Cx<Self>,
-    ) -> Query<Result<PreparedRequest, String>> {
+    /// Ход скачивания виден, только когда запрос ждут открыть.
+    fn with_wanted_indicator<V>(&self, link: &str, query: Query<V>) -> Query<V> {
+        match self.is_request_wanted(link) {
+            true => query.indicator(WorkIndicator::PreparingReview),
+            false => query,
+        }
+    }
+
+    /// Проект, для которого скачивается запрос, и узел GitLab из настроек.
+    fn request_place(&self, cx: &Cx<Self>) -> (PathBuf, String) {
         // Из открытого запроса другой берётся для того же проекта.
         let root = self
             .review()
@@ -155,9 +199,7 @@ impl Vcs {
         let gitlab = (cx.read::<CurrentSettings>(&()))
             .map_or_else(String::new, |it| it.settings.gitlab.clone());
 
-        Query::new(WorkQueue::Git, move |system| {
-            system.prepare_request(Some(&root), &request, &gitlab)
-        })
+        (root, gitlab)
     }
 
     /// Открывает скачанный запрос; о несохранённых правках проекта спросят.
@@ -181,7 +223,12 @@ impl Vcs {
         let link = self.review().map(|review| review.request.link.clone());
         let request = link.and_then(|link| pepe_lib::vcs::git::parse_merge_request(&link));
         if let Some(request) = request {
-            let query = self.preparation(request, cx);
+            let (root, gitlab) = self.request_place(cx);
+            let query = Query::new(WorkQueue::Git, move |system| {
+                let info = system.request_info(&request, &gitlab).ok().flatten();
+
+                system.prepare_request(Some(&root), &request, info)
+            });
             cx.query(query.in_slot(REFRESHED), VcsMsg::RequestRefreshed);
         }
     }

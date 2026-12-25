@@ -23,7 +23,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::{
     Vcs,
     msg::VcsMsg,
-    review::is_cached,
+    review::{PREPARED, is_cached},
     title_anchor::{TitleAnchor, title_anchor},
 };
 use crate::{
@@ -32,7 +32,7 @@ use crate::{
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place,
-            PlaceView, Point, Rect,
+            PlaceView, Point, Rect, WorkIndicator,
         },
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -108,6 +108,8 @@ impl Refusal {
 struct Download {
     link: String,
     number: u64,
+    /// Название от GitLab; пустое - его ещё нет или не будет.
+    title: String,
     /// Уже скачан.
     request: Option<PreparedRequest>,
     /// Нажали Enter: откроется, как только скачается.
@@ -151,14 +153,18 @@ impl Requests {
             "" => format!("!{}", request.number),
             title => title.to_owned(),
         };
-        let titles: Vec<String> = (self.download.iter())
-            .map(|it| (it.request.as_ref()).map_or(t(UiText::LoadingShort).into(), title))
+        let download_title = |it: &Download| match (&it.request, &*it.title) {
+            (Some(request), _) => title(request),
+            (None, "") => format!("!{}", it.number),
+            (None, title) => title.to_owned(),
+        };
+        let titles: Vec<String> = (self.download.iter().map(download_title))
             .chain(self.recent.iter().map(title))
             .collect();
         let downloads = self
             .download
             .iter()
-            .map(|it| (&it.link, it.request.is_none(), false));
+            .map(|it| (&it.link, it.is_wanted, false));
         // Вставлена ссылка на скачанный раньше: он открывается из кэша.
         let is_cached = self.download.is_none() && parse_merge_request(typed).is_some();
         let links = downloads.chain(self.recent.iter().map(|it| (&it.link, false, is_cached)));
@@ -321,6 +327,7 @@ impl Vcs {
                 popup.download = Some(Download {
                     link,
                     number: request.number,
+                    title: String::new(),
                     request: None,
                     is_wanted: false,
                 });
@@ -331,6 +338,23 @@ impl Vcs {
                 Some(number) => Refusal::UnknownNumber(number.to_owned()),
                 None => Refusal::NotALink,
             });
+        }
+    }
+
+    /// Ждут ли открыть запрос по ссылке `link`.
+    pub(super) fn is_request_wanted(&self, link: &str) -> bool {
+        let download = self.requests.get(&()).and_then(|it| it.download.as_ref());
+
+        download.is_some_and(|it| it.link == link && it.is_wanted)
+    }
+
+    /// Строка скачиваемого запроса по ссылке `link` показывает его название.
+    pub(super) fn show_request_title(&mut self, link: &str, title: &str, cx: &mut Cx<Self>) {
+        let popup = self.requests.get_mut(&(), cx);
+        if let Some(download) = popup.and_then(|it| it.download.as_mut())
+            && download.link == link
+        {
+            download.title = title.to_owned();
         }
     }
 
@@ -381,7 +405,10 @@ impl Vcs {
                         self.requests.remove(&(), cx);
                         self.open_request(request, cx);
                     }
-                    None => download.is_wanted = true,
+                    None => {
+                        download.is_wanted = true;
+                        cx.show_indicator(PREPARED, WorkIndicator::PreparingReview);
+                    }
                 }
                 return;
             }
@@ -416,6 +443,7 @@ impl Vcs {
             popup.download = Some(Download {
                 link: request.link.clone(),
                 number: request.number,
+                title: String::new(),
                 request: None,
                 is_wanted: true,
             });

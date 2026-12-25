@@ -189,6 +189,18 @@ impl Works {
             WorkOp::Cancel { owner, slot } => {
                 self.cancel_slot(owner, &slot, |_| false, system, steps);
             }
+            WorkOp::ShowIndicator {
+                owner,
+                slot,
+                indicator,
+            } => {
+                let requests = self.requests.values_mut();
+                let shown =
+                    requests.filter(|it| it.owner == owner && it.slot.as_ref() == Some(&slot));
+                for request in shown.filter(|it| it.indicator.is_none()) {
+                    request.indicator = Some((indicator, system.now()));
+                }
+            }
             WorkOp::Subscribe(new_subscription) => {
                 if new_subscription.alive.strong_count() > 0 {
                     self.subscriptions

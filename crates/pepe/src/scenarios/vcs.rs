@@ -45,13 +45,14 @@ const GIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// Git поддельной системы. Команды исполняет настоящая программа в каталоге сценария, а просмотр
 /// веток и запуск окон только записываются.
-#[derive(Default)]
 pub struct Git {
     /// Исполненные команды по порядку.
     pub calls: Vec<String>,
     /// Команда git, которая отказывает, как при вышедшем сроке; пусто - не отказывает ни одна.
     pub failing: &'static str,
     pub prepared: Option<Result<PreparedRequest, String>>,
+    /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
+    pub info: Result<Option<RequestInfo>, String>,
     /// Проекты запущенных окон.
     pub launches: Vec<PathBuf>,
     objects: Objects,
@@ -110,10 +111,42 @@ impl Git {
         result.map(drop)
     }
 
-    pub fn prepare(&mut self, request: &MergeRequest) -> Result<PreparedRequest, String> {
-        self.calls.push(format!("prepare {}", request.number));
+    pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, String> {
+        self.calls.push(format!("info {}", request.number));
 
-        self.prepared.clone().unwrap_or(Err("просмотра нет".into()))
+        self.info.clone()
+    }
+
+    /// Готовый запрос `prepared` со сведениями `info`, как их положил бы `lay_out`.
+    pub fn prepare(
+        &mut self,
+        request: &MergeRequest,
+        info: Option<RequestInfo>,
+    ) -> Result<PreparedRequest, String> {
+        self.calls.push(format!("prepare {}", request.number));
+        let mut prepared = self
+            .prepared
+            .clone()
+            .unwrap_or(Err("просмотра нет".into()))?;
+        prepared.info = info.unwrap_or(RequestInfo {
+            target: prepared.info.target,
+            ..RequestInfo::default()
+        });
+
+        Ok(prepared)
+    }
+}
+
+impl Default for Git {
+    fn default() -> Self {
+        Git {
+            calls: Vec::new(),
+            failing: "",
+            prepared: None,
+            info: Ok(None),
+            launches: Vec::new(),
+            objects: Objects::default(),
+        }
     }
 }
 
@@ -407,18 +440,19 @@ pub fn open_review(h: &mut Harness, base: &str) {
             .output();
         assert!(output.unwrap().status.success());
     }
+    let info = RequestInfo {
+        title: "Отзыв токенов".into(),
+        source: "ветка".into(),
+        target: "trunk".into(),
+    };
     let prepared = PreparedRequest {
         link: REQUEST_LINK.into(),
         number: 4812,
-        info: RequestInfo {
-            title: "Отзыв токенов".into(),
-            source: "ветка".into(),
-            target: "trunk".into(),
-        },
+        info: info.clone(),
         worktree: h.path(""),
         base: base.to_owned(),
     };
-    h.git(|git| git.prepared = Some(Ok(prepared)));
+    h.git(|git| (git.prepared, git.info) = (Some(Ok(prepared)), Ok(Some(info))));
     h.exec.set_project(home);
     h.settle();
     h.key("Ctrl+Shift+M");

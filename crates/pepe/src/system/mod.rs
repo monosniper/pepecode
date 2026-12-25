@@ -49,7 +49,7 @@ use pepe_lib::updates::{
 pub use pepe_lib::vcs::{
     connections::{GitlabStatus, TokenStatus},
     git::MergeRequest,
-    merge_requests::PreparedRequest,
+    merge_requests::{PreparedRequest, RequestInfo},
     objects::Object,
     points::SavedPoint,
     user_command::{Observer, UserResult},
@@ -334,13 +334,18 @@ pub trait System: Trash + Send + Sync {
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и
     /// заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
-    /// Скачивает запрос на слияние и раскладывает его в каталоге кэша. Название и ветки спрашивает у
-    /// GitLab, если узел запроса - `gitlab` и его токен известен.
+    /// Название и ветки запроса от GitLab, если узел запроса - `gitlab` и его токен известен.
+    fn request_info(
+        &self,
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<Option<RequestInfo>, String>;
+    /// Скачивает запрос на слияние и раскладывает его в каталоге кэша; `info` - сведения GitLab.
     fn prepare_request(
         &self,
         root: Option<&Path>,
         request: &MergeRequest,
-        gitlab: &str,
+        info: Option<RequestInfo>,
     ) -> Result<PreparedRequest, String>;
     /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют.
     fn open_window(&self, root: &Path) -> Result<(), String>;

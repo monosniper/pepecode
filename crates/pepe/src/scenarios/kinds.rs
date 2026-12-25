@@ -40,9 +40,9 @@ use crate::{
     system::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, MergeRequest,
-        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, Requirement,
-        RescuedFiles, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
-        WriteError,
+        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
+        Requirement, RescuedFiles, ServerEvent, ServerStart, System, Trash, UnpackedArchive,
+        WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -393,11 +393,14 @@ impl System for PanickingSystem {
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
         panic_always()
     }
+    fn request_info(&self, _: &MergeRequest, _: &str) -> Result<Option<RequestInfo>, String> {
+        panic_always()
+    }
     fn prepare_request(
         &self,
         _: Option<&Path>,
         _: &MergeRequest,
-        _: &str,
+        _: Option<RequestInfo>,
     ) -> Result<PreparedRequest, String> {
         panic_always()
     }

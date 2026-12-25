@@ -4,7 +4,7 @@ use std::{
 };
 
 use pepe_lib::vcs::{
-    merge_requests::PreparedRequest,
+    merge_requests::{PreparedRequest, RequestInfo},
     repository::{Commit, LocalBranch, Operation},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -43,6 +43,8 @@ pub enum VcsMsg {
     RecentRequests(Answer<Vec<PreparedRequest>>),
     /// Список недавних записан.
     RequestsKept,
+    /// Пришли название и ветки запроса по ссылке от GitLab; `None` - токена нет.
+    RequestInfoReceived(String, Answer<Result<Option<RequestInfo>, String>>),
     /// Запрос скачан или не скачался.
     RequestPrepared(Answer<Result<PreparedRequest, String>>),
     /// Пришло свежее состояние запроса, открытого из кэша.

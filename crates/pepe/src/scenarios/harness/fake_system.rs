@@ -855,13 +855,21 @@ impl System for FakeSystem {
         self.state().git.checkout(root, name, is_remote)
     }
 
+    fn request_info(
+        &self,
+        request: &crate::system::MergeRequest,
+        _: &str,
+    ) -> Result<Option<crate::system::RequestInfo>, String> {
+        self.state().git.info(request)
+    }
+
     fn prepare_request(
         &self,
         _: Option<&Path>,
         request: &crate::system::MergeRequest,
-        _: &str,
+        info: Option<crate::system::RequestInfo>,
     ) -> Result<crate::system::PreparedRequest, String> {
-        self.state().git.prepare(request)
+        self.state().git.prepare(request, info)
     }
 
     fn open_window(&self, root: &Path) -> Result<(), String> {
