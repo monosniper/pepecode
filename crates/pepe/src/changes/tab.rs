@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use pepe_lib::editor::scroll::wheel_of;
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
@@ -38,6 +39,7 @@ use crate::{
     widget::{
         concat_actions,
         list::{List, Rows},
+        scroll::RowScroll,
         text_box::{self, TextBox},
         with_measuring_pen,
     },
@@ -97,6 +99,7 @@ pub(super) struct Tab {
     pub(super) list: List,
     pub(super) part: Part,
     pub(super) message: TextBox,
+    pub(super) message_scroll: RowScroll,
 }
 
 impl ComputeView<PanelList> for Tab {
@@ -481,16 +484,14 @@ impl Changes {
             is_inside.unwrap_or(false)
         });
         if over_message {
-            let rows = match wheel.0 {
-                MouseScrollDelta::LineDelta(_, lines) => -lines.round() as isize,
-                MouseScrollDelta::PixelDelta(delta) => (-delta.y / 20.0).round() as isize,
-            };
+            let wheel = wheel_of(wheel.0, wheel.1, cx.style().line() as f64);
             let Some(area) = cx.views().place(&TAB).map(|(_, place)| place.rect.area()) else {
                 return;
             };
             let (style, fonts) = (cx.style(), cx.fonts());
             let shape = self.footer_shape();
             if let Some(tab) = self.tab.get_mut(&(), cx) {
+                let rows = tab.message_scroll.wheel(wheel);
                 with_measuring_pen(style, fonts, |painter| {
                     let layout = shape.layout(painter, area, tab.message.text());
                     tab.message.scroll(rows, &layout.message);

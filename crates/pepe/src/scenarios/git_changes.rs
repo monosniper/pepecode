@@ -561,6 +561,26 @@ fn message_field_edits_many_rows() {
     });
 }
 
+/// Тачпад шлёт движение долями ряда: они накапливаются, и сообщение прокручивается.
+#[test]
+fn message_field_is_scrolled_by_the_touchpad() {
+    both_repo(FILES, |h| {
+        press(h, "Ctrl+K");
+        for line in ["первая", "вторая", "третья", "четвёртая", "пятая"]
+        {
+            h.type_in(line);
+            h.key("Enter");
+        }
+        assert!(!message(h).contains("первая"), "{}", message(h));
+        let at = h.label(&TAB, "пятая");
+        for _ in 0..100 {
+            h.touch(at, Some((0.0, 2.0)));
+        }
+        h.touch(at, None);
+        assert!(message(h).contains("первая"), "{}", message(h));
+    });
+}
+
 #[test]
 fn folder_without_a_repository_has_no_tab() {
     super::harness::in_both_orders(FILES, |h| {
