@@ -10,12 +10,12 @@ use std::{
 use lsp_types::{
     CodeAction, CodeActionOrCommand, CompletionResponse, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentSymbolResponse, FileChangeType, FileEvent, Hover, InlayHint, PublishDiagnosticsParams,
-    SignatureHelp, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    TypeHierarchyItem, VersionedTextDocumentIdentifier,
+    DidSaveTextDocumentParams, DocumentSymbolResponse, FileChangeType, FileEvent, Hover, InlayHint,
+    PublishDiagnosticsParams, SignatureHelp, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentItem, TypeHierarchyItem, VersionedTextDocumentIdentifier,
     notification::{
         DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-        Notification, PublishDiagnostics,
+        DidSaveTextDocument, Notification, PublishDiagnostics,
     },
 };
 use pepe_core::Snapshot;
@@ -56,6 +56,11 @@ pub enum DocumentNotice {
         part: Option<TextDocumentContentChangeEvent>,
     },
     Close(PathBuf),
+    /// Текст записан на диск; содержимое прикладывается, если сервер его просил.
+    Save {
+        path: PathBuf,
+        text: Option<Snapshot>,
+    },
     /// Файлы, которые сервер не держит открытыми, изменились на диске.
     WatchedFiles(Vec<(PathBuf, FileChangeType)>),
 }
@@ -67,7 +72,7 @@ impl DocumentNotice {
             DocumentNotice::Open { text, .. } | DocumentNotice::Change { text, .. } => {
                 Some(text.path())
             }
-            DocumentNotice::Close(path) => Some(path),
+            DocumentNotice::Close(path) | DocumentNotice::Save { path, .. } => Some(path),
             DocumentNotice::WatchedFiles(_) => None,
         }
     }
@@ -99,6 +104,12 @@ impl DocumentNotice {
                 let text_document = TextDocumentIdentifier::new(lsp::uri(&path));
 
                 notification::<DidCloseTextDocument>(&DidCloseTextDocumentParams { text_document })
+            }
+            DocumentNotice::Save { path, text } => {
+                notification::<DidSaveTextDocument>(&DidSaveTextDocumentParams {
+                    text_document: TextDocumentIdentifier::new(lsp::uri(&path)),
+                    text: text.map(|text| text.text()),
+                })
             }
             DocumentNotice::WatchedFiles(files) => {
                 let changes = files.iter();

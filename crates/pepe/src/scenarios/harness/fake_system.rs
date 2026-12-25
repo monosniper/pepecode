@@ -596,6 +596,8 @@ impl System for FakeSystem {
             DocumentNotice::Open { .. } => "open",
             DocumentNotice::Change { .. } => "change",
             DocumentNotice::Close(_) => "close",
+            DocumentNotice::Save { text: None, .. } => "save",
+            DocumentNotice::Save { text: Some(_), .. } => "save+text",
             DocumentNotice::WatchedFiles(files) => {
                 for (path, kind) in files {
                     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -635,6 +637,9 @@ impl System for FakeSystem {
                     server.documents.remove(&path).is_some(),
                     "didClose закрытого"
                 );
+            }
+            DocumentNotice::Save { .. } => {
+                assert!(server.documents.contains_key(&path), "didSave закрытого");
             }
             DocumentNotice::WatchedFiles(_) => {}
         }

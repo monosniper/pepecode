@@ -1,7 +1,10 @@
 //! Возможности, которые сервер объявил в ответе на `initialize`, и классы цвета его семантических
 //! токенов.
 
-use lsp_types::{OneOf, SemanticTokensFullOptions, SemanticTokensServerCapabilities};
+use lsp_types::{
+    OneOf, SemanticTokensFullOptions, SemanticTokensServerCapabilities, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncSaveOptions,
+};
 use serde_json::Value;
 
 use super::sync;
@@ -11,6 +14,8 @@ use super::sync;
 pub struct ServerFeatures {
     /// Принимает правки диапазонами; иначе - только весь текст.
     pub accepts_ranges: bool,
+    /// Ждёт сообщения о записи файла (`didSave`), и нужен ли в нём текст.
+    pub save: Option<SaveNotice>,
     /// Символы, после набора которых нужно спросить о параметрах вызова; `None` - сервер их не
     /// подсказывает.
     pub signature: Option<Vec<char>>,
@@ -30,6 +35,29 @@ pub struct ServerFeatures {
     pub hierarchy: bool,
 }
 
+/// Что сервер хочет знать о записанном файле.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaveNotice {
+    pub includes_text: bool,
+}
+
+/// Одним номером (`TextDocumentSyncKind`) сервер соглашается на все уведомления о тексте.
+fn save_notice(sync: Option<&TextDocumentSyncCapability>) -> Option<SaveNotice> {
+    let includes_text = match sync? {
+        TextDocumentSyncCapability::Kind(kind) => {
+            (*kind != TextDocumentSyncKind::NONE).then_some(false)
+        }
+        TextDocumentSyncCapability::Options(options) => match options.save.as_ref()? {
+            TextDocumentSyncSaveOptions::Supported(is_wanted) => is_wanted.then_some(false),
+            TextDocumentSyncSaveOptions::SaveOptions(options) => {
+                Some(options.include_text == Some(true))
+            }
+        },
+    };
+
+    includes_text.map(|includes_text| SaveNotice { includes_text })
+}
+
 impl ServerFeatures {
     pub fn of(capabilities: &lsp_types::ServerCapabilities) -> Self {
         let signature = (capabilities.signature_help_provider.as_ref()).map(|provider| {
@@ -45,6 +73,7 @@ impl ServerFeatures {
 
         Self {
             accepts_ranges: sync::accepts_ranges(capabilities),
+            save: save_notice(capabilities.text_document_sync.as_ref()),
             signature,
             symbols: matches!(
                 capabilities.document_symbol_provider,
@@ -177,6 +206,16 @@ mod tests {
         assert!(bare.inlays, "параметры регистрации - тоже согласие");
         let simple = features_of(json!({"codeActionProvider": true, "inlayHintProvider": true}));
         assert!(simple.actions && simple.inlays);
+        let save = |sync: Value| {
+            let notice = features_of(json!({"textDocumentSync": sync})).save;
+
+            notice.map(|notice| notice.includes_text)
+        };
+        assert_eq!(save(json!(2)), Some(false));
+        assert_eq!([save(json!(0)), save(json!({"change": 2}))], [None, None]);
+        assert_eq!(save(json!({"save": false})), None);
+        assert_eq!(save(json!({"save": {}})), Some(false));
+        assert_eq!(save(json!({"save": {"includeText": true}})), Some(true));
         let rename = |provider: Value| {
             let features = features_of(json!({"renameProvider": provider}));
 

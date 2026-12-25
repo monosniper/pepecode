@@ -56,7 +56,10 @@ use crate::{
         DocumentNotice, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply, ServerStart,
         System,
     },
-    texts::view::{Decorations, Journal, Text, TextView},
+    texts::{
+        msg::TextsEvent,
+        view::{Decorations, Journal, Text, TextView},
+    },
 };
 use msg::{
     NoAnswerReason, ProjectSymbolsQuestion, Question, QuestionKind, ServerQuestion, ServerResponse,
@@ -468,8 +471,11 @@ impl Component for Servers {
     }
 
     /// Файлы изменены на диске снаружи: сохранённые ответы серверов о них устарели, а готовый
-    /// сервер узнаёт о тех, что не держит открытыми.
+    /// сервер узнаёт о тех, что не держит открытыми. О записи открытого текста он узнаёт отдельно.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if let Event::Texts(TextsEvent::Saved { path }) = event {
+            return self.text_saved(path, cx);
+        }
         let Event::Disk(DiskEvent::Changed { paths, moved, all }) = event else {
             return;
         };

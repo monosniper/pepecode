@@ -63,6 +63,30 @@ impl Servers {
         }
     }
 
+    /// Текст записан: серверы, которые этого ждут, узнают о записи после последней правки.
+    pub(super) fn text_saved(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        if self.typing_deadlines.contains_key(path) {
+            self.sync_text(path, cx);
+        }
+        let Some(snapshot) = cx.read::<Text>(path).map(|text| text.snapshot.clone()) else {
+            return;
+        };
+        for command in self.processes.ids() {
+            let Some(process) = self.processes.get(&command) else {
+                continue;
+            };
+            let known_features =
+                (process.known_features.as_ref()).filter(|_| process.sent_texts.contains_key(path));
+            if let Some(save) = known_features.and_then(|known| known.features.save) {
+                let notice = DocumentNotice::Save {
+                    path: path.clone(),
+                    text: save.includes_text.then(|| snapshot.clone()),
+                };
+                process.notify(Invalidation::Nothing, notice, cx);
+            }
+        }
+    }
+
     /// Закрывает текст у всех процессов, кроме `kept_server`.
     fn close(&mut self, path: &PathBuf, kept_server: Option<&Program>, cx: &mut Cx<Self>) {
         let has_pending_edit = self.typing_deadlines.contains_key(path);
