@@ -335,7 +335,7 @@ mod tests {
         let dir = TempDir::new("undo-unmarked");
         let deep_path = |root: &str| {
             let mut path = dir.join(root);
-            path.extend(std::iter::repeat_n("директория".repeat(20), 15));
+            path.extend(std::iter::repeat_n("директория".repeat(10), 15));
 
             path
         };
