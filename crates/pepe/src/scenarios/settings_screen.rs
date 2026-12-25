@@ -875,16 +875,16 @@ const BOARD: (f64, f64) = (1440.0, 900.0);
 fn gitlab_host_comes_from_the_origin() {
     super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
         h.resize(BOARD.0, BOARD.1);
-        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        let origin = "git@git.example.org:team/app.git";
         super::vcs::git(h, &["remote", "add", "origin", origin]);
         h.key("Ctrl+Shift+Comma");
         h.settle();
         let texts = connection_texts(h);
         assert!(
-            texts.contains(&"GitLab · git.amocrm.ru".into()),
+            texts.contains(&"GitLab · git.example.org".into()),
             "{texts:?}"
         );
-        assert!(texts.contains(&"git.amocrm.ru".into()), "{texts:?}");
+        assert!(texts.contains(&"git.example.org".into()), "{texts:?}");
         assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
         assert!(texts.contains(&t(UiText::Connected).into()));
         assert!(!texts.contains(&t(UiText::NotSet).into()));
@@ -905,7 +905,7 @@ fn token_from_the_environment_goes_only_to_the_configured_host() {
     super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
         h.resize(BOARD.0, BOARD.1);
         h.set_environment_token("glpat-секрет-3f9a");
-        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        let origin = "git@git.example.org:team/app.git";
         super::vcs::git(h, &["remote", "add", "origin", origin]);
         h.key("Ctrl+Shift+Comma");
         h.settle();
@@ -1174,7 +1174,7 @@ fn another_gitlab_host_is_checked_at_once() {
 fn disconnect_forgets_the_token_and_the_stored_host() {
     super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
         h.resize(BOARD.0, BOARD.1);
-        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        let origin = "git@git.example.org:team/app.git";
         super::vcs::git(h, &["remote", "add", "origin", origin]);
         h.configure(|settings| settings.gitlab = "git.example.ru".into());
         h.key("Ctrl+Shift+Comma");
@@ -1189,7 +1189,7 @@ fn disconnect_forgets_the_token_and_the_stored_host() {
         assert_eq!(saved_gitlab(h), "");
         let texts = connection_texts(h);
         assert!(
-            texts.contains(&"GitLab · git.amocrm.ru".into()),
+            texts.contains(&"GitLab · git.example.org".into()),
             "{texts:?}"
         );
         h.configure(|settings| settings.gitlab = "git.example.ru".into());
@@ -1385,15 +1385,15 @@ fn origin_is_read_again_when_the_section_opens() {
         h.resize(BOARD.0, BOARD.1);
         h.key("Ctrl+Shift+Comma");
         h.settle();
-        assert!(!connection_texts(h).contains(&"git.amocrm.ru".into()));
+        assert!(!connection_texts(h).contains(&"git.example.org".into()));
         h.key("Esc");
         h.settle();
-        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        let origin = "git@git.example.org:team/app.git";
         super::vcs::git(h, &["remote", "add", "origin", origin]);
         h.key("Ctrl+Shift+Comma");
         h.settle();
         let texts = connection_texts(h);
-        assert!(texts.contains(&"git.amocrm.ru".into()), "{texts:?}");
+        assert!(texts.contains(&"git.example.org".into()), "{texts:?}");
     });
 }
 

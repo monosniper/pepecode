@@ -1,8 +1,6 @@
 //! Сценарии действий с ветками: новая ветка, переключение с правками, переименование, удаление,
 //! слияние, меню ветки и метки на кнопке.
 
-use std::process::Command;
-
 use pepe_ui::{
     draw::parts::{BranchFormSpot, Tone},
     text::{Phrase, UiText, t},
@@ -10,7 +8,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, words},
+    vcs::{both_repo, git, git_output, press, refresh, words},
 };
 use crate::{
     exec::{
@@ -20,7 +18,6 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     popup::view::{Dialog, OpenMenu},
-    vcs::view::STATUS_DELAY,
 };
 
 const BRANCHES: AreaKey = AreaKey {
@@ -46,32 +43,8 @@ const MENU: AreaKey = AreaKey {
 
 const FILES: &[(&str, &str)] = &[("a.txt", "один\nдва\nтри\n"), ("b.txt", "б\n")];
 
-fn output(h: &Harness, arguments: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(h.path(""))
-        .output()
-        .unwrap();
-
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
-}
-
 fn branch(h: &Harness) -> String {
-    output(h, &["branch", "--show-current"])
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
-}
-
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
+    git_output(h, &["branch", "--show-current"])
 }
 
 fn click(h: &mut Harness, area: &AreaKey, label: &str) {
@@ -138,7 +111,10 @@ fn bad_name_is_told_and_spaces_are_replaced() {
         assert!(words(h, &FORM).join(" ").contains(t(UiText::BranchTaken)));
         press(h, "Esc");
         assert!(!h.is_visible(&FORM));
-        assert_eq!(output(h, &["branch", "--format=%(refname:short)"]), "trunk");
+        assert_eq!(
+            git_output(h, &["branch", "--format=%(refname:short)"]),
+            "trunk"
+        );
     });
 }
 
@@ -152,7 +128,7 @@ fn branch_can_be_created_without_switching() {
         press(h, "Space");
         press(h, "Enter");
         assert_eq!(branch(h), "trunk");
-        assert!(output(h, &["branch"]).contains("later"));
+        assert!(git_output(h, &["branch"]).contains("later"));
     });
 }
 
@@ -186,7 +162,7 @@ fn new_branch_from_main_takes_it_fresh_from_the_server() {
         press(h, "Enter");
         assert_eq!(branch(h), "fresh");
         assert_eq!(h.on_disk("b.txt"), "свежее\n");
-        let upstream = output(h, &["config", "--get", "branch.fresh.merge"]);
+        let upstream = git_output(h, &["config", "--get", "branch.fresh.merge"]);
         assert_eq!(upstream, "", "за основной веткой новая не следит");
     });
 }
@@ -223,7 +199,7 @@ fn edits_left_on_a_branch_come_back_with_it() {
         click(h, &MODAL, t(UiText::LeaveOnBranch));
         assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("dev", FILES[0].1));
         assert!(!h.path("новый.txt").exists());
-        assert!(output(h, &["stash", "list"]).contains("pepe: trunk"));
+        assert!(git_output(h, &["stash", "list"]).contains("pepe: trunk"));
         // Чужая запись stash с похожей подписью не мешает.
         std::fs::write(h.path("a.txt"), "чужое\n").unwrap();
         git(h, &["stash", "push", "-q", "-m", "pepe: trunk"]);
@@ -232,11 +208,11 @@ fn edits_left_on_a_branch_come_back_with_it() {
         assert_eq!(h.on_disk("a.txt"), "правка\n");
         assert_eq!(h.on_disk("b.txt"), "ещё правка\n");
         assert_eq!(h.on_disk("новый.txt"), "н\n");
-        let status = output(h, &["status", "--short", "a.txt", "b.txt"]);
+        let status = git_output(h, &["status", "--short", "a.txt", "b.txt"]);
         assert_eq!(status, "M  a.txt\n M b.txt");
         let done = Phrase::BranchWithEdits(&"trunk").to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
-        assert_eq!(output(h, &["stash", "list"]).lines().count(), 1);
+        assert_eq!(git_output(h, &["stash", "list"]).lines().count(), 1);
     });
 }
 
@@ -292,7 +268,7 @@ fn branch_is_renamed_from_its_menu() {
         choose_in_menu(h, "old", t(UiText::RenameItem));
         h.type_in("new");
         press(h, "Enter");
-        let branches = output(h, &["branch", "--format=%(refname:short)"]);
+        let branches = git_output(h, &["branch", "--format=%(refname:short)"]);
         assert_eq!(branches, "new\ntrunk");
     });
 }
@@ -304,24 +280,24 @@ fn unmerged_branch_is_deleted_only_after_consent() {
         git(h, &["checkout", "-q", "-b", "alone"]);
         commit(h, "a.txt", "1\n", "один");
         commit(h, "a.txt", "2\n", "два");
-        let hash = output(h, &["rev-parse", "--short", "HEAD"]);
+        let hash = git_output(h, &["rev-parse", "--short", "HEAD"]);
         git(h, &["checkout", "-q", "trunk"]);
         refresh(h);
         choose_in_menu(h, "merged", t(UiText::Delete));
         assert_eq!(h.title(), None, "терять нечего: спрашивать не о чем");
-        assert!(!output(h, &["branch"]).contains("merged"));
+        assert!(!git_output(h, &["branch"]).contains("merged"));
         choose_in_menu(h, "alone", t(UiText::Delete));
         let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
         let name = &"alone";
         assert_eq!(dialog.text, Phrase::OnlyHere { name, count: 2 }.to_string());
         press(h, "Enter");
         assert!(
-            output(h, &["branch"]).contains("alone"),
+            git_output(h, &["branch"]).contains("alone"),
             "сначала выбрана отмена"
         );
         choose_in_menu(h, "alone", t(UiText::Delete));
         click(h, &MODAL, t(UiText::Delete));
-        assert!(!output(h, &["branch"]).contains("alone"));
+        assert!(!git_output(h, &["branch"]).contains("alone"));
         assert!(h.notice().is_some_and(|(text, _)| text.contains(&hash)));
     });
 }
@@ -448,7 +424,7 @@ fn fetch_brings_new_branches_of_the_server() {
         choose(h, t(UiText::FetchItem));
         assert_eq!(h.notice(), Some((t(UiText::Fetched), Tone::Done)));
         assert_eq!(
-            output(h, &["log", "-1", "--format=%s", "origin/main"]),
+            git_output(h, &["log", "-1", "--format=%s", "origin/main"]),
             "свежий коммит"
         );
     });

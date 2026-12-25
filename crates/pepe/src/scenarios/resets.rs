@@ -132,7 +132,7 @@ fn panic_on_the_authors_asks_them_again() {
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         let finished_blame = blame_work.run(&*h.system);
         h.exec.work_finished(finished_blame);
-        while h.exec.receive_background() {}
+        h.receive_all();
         h.assert_panicked();
         h.settle();
         assert!(
@@ -154,7 +154,7 @@ fn listing_of_the_former_project_is_dropped() {
         fs::write(h.path("src/e.txt"), "д").unwrap();
         fs::write(h.path("f.txt"), "е").unwrap();
         h.watched(&["src/e.txt", "f.txt"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         let finished_reads = h.run_works();
         assert!(!finished_reads.is_empty(), "чтений нет");
         h.exec.set_project(h.path("src/in"));
@@ -178,7 +178,7 @@ fn listing_of_the_former_inner_root_is_dropped() {
         assert_eq!(h.tree(), ["c.txt"]);
         fs::write(h.path("src/e.txt"), "д").unwrap();
         h.watched(&["src/e.txt"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         let finished_reads = h.run_works();
         assert!(!finished_reads.is_empty(), "чтений нет");
         h.exec.set_project(dir.clone());

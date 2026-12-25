@@ -547,16 +547,16 @@ impl System for FakeSystem {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
         let mut state = self.state();
         state.project_scan_count += 1;
-        let is_truncated = state.scan_is_truncated;
+        let scan_is_truncated = state.scan_is_truncated;
         if let Some(error) = state.scan_error.clone() {
             return Err(error);
         }
         drop(state);
 
-        Ok(ProjectFiles {
-            is_truncated,
-            ..project_files(root, &|| !is_needed())?
-        })
+        let mut files = project_files(root, &|| !is_needed())?;
+        files.is_truncated |= scan_is_truncated;
+
+        Ok(files)
     }
 
     fn search_project(
@@ -568,13 +568,12 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.project_search_count += 1;
         state.stale_search_count += usize::from(!is_needed());
-        let is_incomplete = state.search_is_incomplete;
+        let search_is_incomplete = state.search_is_incomplete;
         drop(state);
+        let mut matches = system::search_project(query, is_needed);
+        matches.is_incomplete |= search_is_incomplete;
 
-        ProjectMatches {
-            is_incomplete,
-            ..system::search_project(query, is_needed)
-        }
+        matches
     }
 
     fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool {
@@ -611,6 +610,7 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.started_server_count += 1;
         state.server_starts.push(start.clone());
+        state.failed_servers.remove(&first_language(&start));
         let capabilities = match &state.recording {
             Some(recording) => {
                 let module = first_language(&start).module();
@@ -619,8 +619,8 @@ impl System for FakeSystem {
             }
             None => state.capabilities.clone(),
         };
-        if let Some(capabilities) = capabilities {
-            feed.send(ServerEvent::from_initialize(&mut capabilities.clone()));
+        if let Some(mut capabilities) = capabilities {
+            feed.send(ServerEvent::from_initialize(&mut capabilities));
         }
         let server = Server {
             start,
@@ -713,17 +713,15 @@ impl System for FakeSystem {
             .scripted_replies
             .iter()
             .find(|(reply_method, _)| reply_method == method);
-        let reply = match scripted_reply {
-            _ if computed_reply.is_some() => {
-                Ok(computed_reply.map(|(_, compute)| compute(&params)).unwrap())
-            }
-            Some((_, reply)) => reply.clone(),
-            None if state.recording.is_some() => match state.recorded_reply(server_id, method) {
+        let reply = match (computed_reply, scripted_reply) {
+            (Some((_, compute)), _) => Ok(compute(&params)),
+            (None, Some((_, reply))) => reply.clone(),
+            _ if state.recording.is_some() => match state.recorded_reply(server_id, method) {
                 Some(reply) => Ok(reply),
                 // Ответа в записи нет: сервер молчит.
                 None => return,
             },
-            None => Ok(state.default_reply(server_id, (method, &params), visible_bytes)),
+            _ => Ok(state.default_reply(server_id, (method, &params), visible_bytes)),
         };
         state.delayed_replies.push(DelayedReply {
             id: answer.id(),
@@ -1015,7 +1013,7 @@ impl System for FakeSystem {
             },
             token: match state.tokens.get(host).or(from_environment) {
                 Some(token) => crate::system::TokenStatus::Valid {
-                    mask: format!("glpat-••••••••{}", &token[token.len() - 4..]),
+                    mask: pepe_lib::vcs::connections::masked(token),
                     expiry_date: Some("2027-03-14".into()),
                 },
                 None => crate::system::TokenStatus::Missing,

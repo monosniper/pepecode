@@ -1,11 +1,7 @@
 //! Сценарии о том, что хранит сеанс: места в открытых и закрытых файлах, перенос строк, недавние
 //! проекты, ширину панели файлов.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fs, path::PathBuf, time::Duration};
 
 use pepe_core::CaretRange;
 use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
@@ -15,7 +11,10 @@ use pepe_lib::session::{
 };
 use pepe_ui::text::{UiText, t};
 
-use super::harness::{self, Harness, in_both_orders};
+use super::{
+    harness::{self, Harness, in_both_orders},
+    session::{pass_save_deadline, read_session},
+};
 use crate::{
     exec::{
         ComponentId,
@@ -25,7 +24,7 @@ use crate::{
     },
     layout::view::FilesPanelWidth,
     popup::view::OpenMenu,
-    session::view::{MAX_REMEMBERED_FILES, RecentProjects, SAVE_INTERVAL, WELCOME},
+    session::view::{MAX_REMEMBERED_FILES, RecentProjects, WELCOME},
     texts::view::{Caret, Text, Viewport},
 };
 
@@ -33,20 +32,6 @@ const MENU: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Menu,
 };
-
-/// Текст файла сеанса открытого проекта.
-fn read_session(h: &Harness) -> Option<String> {
-    let root = h.see::<Project>(&()).unwrap().clone();
-    let name = Path::new("sessions").join(session_name(&root));
-
-    fs::read_to_string(h.state_file(name.to_str().unwrap())).ok()
-}
-
-/// Ждёт, пока после действия пройдёт срок записи сеанса, и доводит запись до конца.
-fn pass_save_deadline(h: &mut Harness) {
-    h.advance_and_wake(SAVE_INTERVAL);
-    h.settle();
-}
 
 /// Записывает сеанс `text` для проекта ещё не открытого окна. На месте `<проект>` в тексте -
 /// корень.
@@ -56,12 +41,6 @@ fn write_session(h: &Harness, text: &str) {
     let session_file = h.state_file("sessions").join(session_name(&root));
     fs::create_dir_all(session_file.parent().unwrap()).unwrap();
     fs::write(session_file, text).unwrap();
-}
-
-fn caret_position(h: &Harness, name: &str) -> (usize, usize) {
-    let position = h.see::<Caret>(&h.path(name)).unwrap().position;
-
-    (position.line, position.column)
 }
 
 /// `count` строк, каждую из которых по её номеру даёт `line`.
@@ -118,16 +97,16 @@ fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
         for _ in 0..4 {
             h.key("Right");
         }
-        assert_eq!(caret_position(h, "a.txt"), (30, 4));
+        assert_eq!(h.caret_line_column("a.txt"), (30, 4));
         h.close("a.txt");
         h.settle();
         h.open("a.txt", false);
-        assert_eq!(caret_position(h, "a.txt"), (30, 4));
+        assert_eq!(h.caret_line_column("a.txt"), (30, 4));
         h.close("a.txt");
         h.settle();
         h.rewrite("a.txt", "один\nдва");
         h.open("a.txt", false);
-        assert_eq!(caret_position(h, "a.txt"), (1, 3));
+        assert_eq!(h.caret_line_column("a.txt"), (1, 3));
         h.key("Ctrl+Home");
         h.settle();
         h.close("a.txt");

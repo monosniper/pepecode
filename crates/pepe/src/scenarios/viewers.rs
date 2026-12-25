@@ -863,7 +863,8 @@ fn pdf_opens_and_draws_only_what_is_seen() {
             status_rows.iter().any(|(_, text)| *text == current_label),
             "{status_rows:?}"
         );
-        assert!(page_widths(h, "a.pdf").len() == drawn_page_list.len() + thumbs.len());
+        let width_count = page_widths(h, "a.pdf").len();
+        assert_eq!(width_count, drawn_page_list.len() + thumbs.len());
     });
 }
 

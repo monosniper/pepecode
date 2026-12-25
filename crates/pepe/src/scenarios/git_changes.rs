@@ -1,8 +1,6 @@
 //! Сценарии вкладки "Изменения": группы, индекс, сообщение и коммит, отказ хука, дополнение и
 //! отмена коммита, откат файла.
 
-use std::process::Command;
-
 use pepe_ui::{
     draw::parts::{ChangesSpot, Tone},
     text::{Phrase, UiText, t},
@@ -10,7 +8,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, words},
+    vcs::{both_repo, git, git_output, press, refresh, words},
 };
 use crate::{
     exec::{
@@ -44,37 +42,11 @@ const FILES: &[(&str, &str)] = &[
     ("src/c.txt", "в\n"),
 ];
 
-/// Вывод git в каталоге проекта.
-fn output(h: &Harness, arguments: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(h.path(""))
-        .output()
-        .unwrap();
-
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
-}
-
 /// Короткий `git status`: что в индексе и что в рабочей копии.
 fn status(h: &Harness) -> Vec<String> {
-    let output = output(h, &["status", "--short", "-uall"]);
+    let output = git_output(h, &["status", "--short", "-uall"]);
 
     output.lines().map(str::to_owned).collect()
-}
-
-/// Состояние на диске сменилось: редактор узнаёт об этом, когда окно получает фокус.
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
 }
 
 /// Открывает вкладку с клавишами у списка.
@@ -113,7 +85,7 @@ fn message(h: &Harness) -> String {
 }
 
 fn last_subject(h: &Harness) -> String {
-    output(h, &["log", "-1", "--format=%s"])
+    git_output(h, &["log", "-1", "--format=%s"])
 }
 
 fn set_hook(h: &Harness, name: &str, script: &str) {
@@ -266,7 +238,7 @@ fn commit_takes_only_the_index_and_clears_the_message() {
         h.type_in("подробности");
         press(h, "Ctrl+Enter");
         assert_eq!(
-            output(h, &["log", "-1", "--format=%B"]),
+            git_output(h, &["log", "-1", "--format=%B"]),
             "Тема\n\nподробности"
         );
         assert_eq!(status(h), [" M b.txt"]);
@@ -376,7 +348,7 @@ fn choose_in_commit_menu(h: &mut Harness, label: &str) {
 }
 
 fn staged(h: &Harness) -> usize {
-    let output = output(h, &["diff", "--cached", "--name-only"]);
+    let output = git_output(h, &["diff", "--cached", "--name-only"]);
 
     output.lines().count()
 }
@@ -395,7 +367,7 @@ fn last_commit_is_amended_and_undone_from_the_menu() {
         choose_in_commit_menu(h, KeyAction::GitAmend.name());
         assert_eq!(last_subject(h), "вторая", "без набранного остаётся прежнее");
         assert_eq!(
-            output(h, &["show", "--format=", "--name-only"]),
+            git_output(h, &["show", "--format=", "--name-only"]),
             "a.txt\nb.txt"
         );
         choose_in_commit_menu(h, KeyAction::GitUndoCommit.name());
@@ -520,11 +492,15 @@ fn message_survives_closing_the_tab() {
 fn tab_stays_under_other_windows() {
     both_repo(FILES, |h| {
         press(h, "Ctrl+K");
-        press(h, "Ctrl+Shift+G");
-        press(h, "Esc");
-        press(h, "Ctrl+Shift+N");
-        press(h, "Esc");
-        assert!(h.is_visible(&TAB));
+        for (component, keys) in [
+            (ComponentId::Vcs, "Ctrl+Shift+G"),
+            (ComponentId::Search, "Ctrl+Shift+N"),
+        ] {
+            press(h, keys);
+            assert_eq!(h.focus().component, component, "{keys}");
+            press(h, "Esc");
+            assert!(h.is_visible(&TAB), "{keys}");
+        }
     });
 }
 

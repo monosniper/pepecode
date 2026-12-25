@@ -1,7 +1,5 @@
 //! Окошко веток: переход на ветку, просмотр ветки в новом окне, ветки с сервера.
 
-use std::process::Command;
-
 use pepe_lib::config::settings::parse;
 use pepe_ui::{
     draw::parts::Tone,
@@ -156,13 +154,8 @@ fn the_branch_button_opens_and_closes_the_branches() {
 #[test]
 fn branches_of_origin_come_from_the_server() {
     both_repo(FILES, |h| {
-        let remote = format!("{}-origin.git", h.path("").display());
-        let output = Command::new("git")
-            .args(["clone", "-q", "--bare", ".", &remote])
-            .current_dir(h.path(""))
-            .output()
-            .expect("git");
-        assert!(output.status.success());
+        let remote = h.state_file("origin.git").display().to_string();
+        git(h, &["clone", "-q", "--bare", ".", &remote]);
         git(h, &["remote", "add", "origin", &remote]);
         git(h, &["push", "-q", "origin", "trunk:far"]);
         // Локальный git о ветке `far` не знает: она есть только на сервере.
@@ -189,7 +182,6 @@ fn branches_of_origin_come_from_the_server() {
         h.key("Enter");
         h.work();
         assert!(git_calls(h).contains(&"checkout far true".into()));
-        std::fs::remove_dir_all(&remote).unwrap();
     });
 }
 

@@ -408,7 +408,7 @@ impl Player {
                 let finished_work = work.run(&*self.harness.system);
                 self.harness.exec.work_finished(finished_work);
             }
-            while self.harness.exec.receive_background() {}
+            self.harness.receive_all();
         }
     }
 
@@ -637,9 +637,16 @@ impl Player {
             Step::Write { path, text } => {
                 let file = h.path(path);
                 let appeared = !file.exists();
+                let missing_directories = (Path::new(path).ancestors().skip(1))
+                    .take_while(|directory| !h.path(directory.to_str().unwrap()).exists());
+                let mut changed: Vec<(&str, bool)> = missing_directories
+                    .map(|directory| (directory.to_str().unwrap(), true))
+                    .collect();
+                changed.reverse();
+                changed.push((path, appeared));
                 fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
                 fs::write(file, text).expect("файл записан");
-                self.changed(&[(path, appeared)]);
+                self.changed(&changed);
             }
             Step::Remove(path) => {
                 let file = h.path(path);
@@ -685,7 +692,7 @@ impl Player {
                 let text = text.replace("<проект>", &self.json_root);
                 let notification: serde_json::Value = serde_json::from_str(&text).expect("JSON");
                 h.send_server_notification(&notification);
-                while h.exec.receive_background() {}
+                h.receive_all();
             }
             Step::Work(Some(name)) => self.work_named(name),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
@@ -699,7 +706,7 @@ impl Player {
     /// файл.
     fn changed(&mut self, names: &[(&str, bool)]) {
         self.harness.watched_as(names);
-        while self.harness.exec.receive_background() {}
+        self.harness.receive_all();
     }
 
     /// Исполняет по порядку работы, названные в итогах `name`, пока они не кончатся; прочие ждут.
@@ -999,7 +1006,7 @@ fn check_against_accepted(run_dir_name: &str, dir: &Path) {
     let new_outcomes = TempDir::new("replay-out");
     let mut names = play_all(run_dir_name, dir, None, &new_outcomes);
     let accepted_outcomes = dir.join("итоги");
-    if std::env::var_os("PEPE_ACCEPT").is_some() {
+    if super::harness::accepts_outcomes() {
         // Другие тесты читают принятое: они ждут, пока каталог заменят.
         let _guard = store::lock(&ACCEPTED_OUTCOMES);
         let _ = fs::remove_dir_all(&accepted_outcomes);
@@ -1025,7 +1032,7 @@ fn found_bugs_stay_fixed() {
 /// Итоги не зависят от каталога прогона: в другом каталоге байты те же.
 #[test]
 fn replay_elsewhere() {
-    if std::env::var_os("PEPE_ACCEPT").is_some() {
+    if super::harness::accepts_outcomes() {
         return;
     }
     let (outcomes_dir, dir) = (TempDir::new("replay-far"), pepe_replay::recordings_dir());

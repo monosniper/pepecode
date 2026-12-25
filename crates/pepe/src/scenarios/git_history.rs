@@ -12,7 +12,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, words},
+    vcs::{both_repo, git, git_output, press, refresh, words, write},
 };
 use crate::{
     diffs::{
@@ -26,7 +26,7 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget},
     },
     panes::view::{ShownFiles, text_area},
-    vcs::{msg::VcsMsg, view::STATUS_DELAY},
+    vcs::msg::VcsMsg,
 };
 
 const MENU: AreaKey = AreaKey {
@@ -38,21 +38,6 @@ const MODAL: AreaKey = AreaKey {
     area: AreaId::Modal,
 };
 
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
-}
-
-fn write(h: &Harness, name: &str, text: &str) {
-    std::fs::write(h.path(name), text).unwrap();
-}
-
 fn read(h: &Harness, name: &str) -> String {
     std::fs::read_to_string(h.path(name)).unwrap()
 }
@@ -63,14 +48,10 @@ fn commit(h: &Harness, subject: &str) {
 }
 
 fn log(h: &Harness) -> Vec<String> {
-    let output = std::process::Command::new("git")
-        .args(["log", "--format=%s"])
-        .current_dir(h.path(""))
-        .output()
-        .unwrap();
-    let output = String::from_utf8(output.stdout).unwrap();
-
-    output.lines().map(str::to_owned).collect()
+    git_output(h, &["log", "--format=%s"])
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 fn page(h: &Harness) -> AreaKey {
@@ -293,12 +274,8 @@ fn picked_commit_with_a_conflict_is_aborted() {
         write(h, "a.txt", "а\nБ\nв\nг\nсвоя\n");
         commit(h, "своя пятая");
         refresh(h);
-        let output = std::process::Command::new("git")
-            .args(["rev-parse", "trunk"])
-            .current_dir(h.path(""))
-            .output();
-        let hash = String::from_utf8(output.unwrap().stdout).unwrap();
-        h.exec.send(VcsMsg::PickCommit(hash.trim().to_owned()));
+        let hash = git_output(h, &["rev-parse", "trunk"]);
+        h.exec.send(VcsMsg::PickCommit(hash));
         h.settle();
         assert!(h.path(".git/CHERRY_PICK_HEAD").exists());
         let toasts = AreaKey {

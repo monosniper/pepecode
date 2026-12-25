@@ -267,7 +267,7 @@ fn foreign_change_while_writing_is_not_lost() {
         let finished_writes = h.run_works();
         h.rewrite("a.rs", "чужое поверх\n");
         h.watched(&["a.rs"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         h.finish(finished_writes);
         h.settle();
         assert_eq!(

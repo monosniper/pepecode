@@ -285,10 +285,7 @@ fn open_merge(h: &mut Harness) {
     commit(h, "// их\n");
     super::vcs::git(h, &["checkout", "-q", "trunk"]);
     commit(h, "// своё\n");
-    let mut merge = std::process::Command::new("git");
-    merge.args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"]);
-    merge.args(["merge", "-q", "их"]).current_dir(h.path(""));
-    assert!(!merge.output().unwrap().status.success());
+    super::vcs::git_refused(h, &["merge", "-q", "их"]);
     h.return_to_window();
     h.advance_and_wake(STATUS_DELAY);
     h.settle();

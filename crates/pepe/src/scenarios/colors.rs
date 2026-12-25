@@ -480,7 +480,7 @@ fn text_from_the_disk_keeps_the_colours_until_its_own() {
         h.open("a.rs", false);
         h.rewrite("a.rs", "// один\nfn e() {\n    f();\n}\n");
         h.watched(&["a.rs"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         let parses = work_without_parses(h);
         assert_eq!(h.text("a.rs").lines().count(), 4);
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);

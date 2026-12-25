@@ -58,7 +58,7 @@ const NAV_HINT: AreaKey = AreaKey {
 };
 
 /// Место в файле `name`, каким его присылает сервер.
-fn protocol_location(h: &Harness, name: &str, line: usize, character: usize) -> Value {
+pub(super) fn protocol_location(h: &Harness, name: &str, line: usize, character: usize) -> Value {
     let position = json!({"line": line, "character": character});
 
     json!({"uri": lsp::uri(&h.path(name)), "range": {"start": position, "end": position}})
@@ -72,7 +72,7 @@ fn place_caret(h: &mut Harness, name: &str, row: usize, cell: usize) {
 }
 
 /// Имя показанного файла и место курсора в нём.
-fn current_location(h: &Harness) -> (String, TextPosition) {
+pub(super) fn current_location(h: &Harness) -> (String, TextPosition) {
     let path = h.see::<ShownFiles>(&()).and_then(|it| it.active()).unwrap();
     let position = h.see::<Caret>(path).unwrap().position;
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -441,20 +441,7 @@ fn start_hierarchy_server(h: &mut Harness) {
         };
         json!({"name": name, "kind": 5, "uri": uri, "range": name_range, "selectionRange": name_range})
     };
-    let symbols = move |uri: &Value| {
-        let (name, method) = match uri.as_str().unwrap().ends_with("a.rs") {
-            true => ("A", 2),
-            false => ("B", 1),
-        };
-        let method_symbol = json!({"name": "run", "kind": 6, "range": range(method, 7), "selectionRange": range(method, 7)});
-        let file_range =
-            json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
-
-        json!([{"name": name, "kind": 5, "range": file_range, "selectionRange": range(0, 7), "children": [method_symbol]}])
-    };
-    h.answers_with("textDocument/documentSymbol", move |params| {
-        symbols(&params["textDocument"]["uri"])
-    });
+    answer_outlines(h, 0);
     let hierarchy_item = item.clone();
     h.answers_with("textDocument/prepareTypeHierarchy", move |params| {
         let uri = params["textDocument"]["uri"].as_str().unwrap();
@@ -479,6 +466,23 @@ fn start_hierarchy_server(h: &mut Harness) {
             _ => json!([]),
         },
     );
+}
+
+/// Сервер отвечает структурой файлов `TYPES`; в `h/a.rs` она ниже на `shift` строк.
+fn answer_outlines(h: &Harness, shift: u32) {
+    h.answers_with(OUTLINE, move |params| {
+        let uri = params["textDocument"]["uri"].as_str().unwrap();
+        let (name, type_line, method_line) = match uri.ends_with("a.rs") {
+            true => ("A", shift, shift + 2),
+            false => ("B", 0, 1),
+        };
+        let range = |line: u32| json!({"start": {"line": line, "character": 7}, "end": {"line": line, "character": 8}});
+        let file_range =
+            json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
+        let method = json!({"name": "run", "kind": 6, "range": range(method_line), "selectionRange": range(method_line)});
+
+        json!([{"name": name, "kind": 5, "range": file_range, "selectionRange": range(type_line), "children": [method]}])
+    });
 }
 
 const TYPES: &[(&str, &str)] = &[
@@ -612,6 +616,7 @@ fn places_of_a_text_no_longer_shown_are_dropped() {
         h.open("vendor/c.rs", false);
         h.settle();
         assert_eq!(current_location(h).0, "c.rs");
+        assert!(!h.tabs().contains("b.rs"), "{}", h.tabs());
     });
 }
 
@@ -726,6 +731,7 @@ fn signs_wait_for_a_fresh_outline_when_the_edits_are_unknown() {
         h.settle();
         assert_eq!(method_icons(h, "h/a.rs"), [(2, true)]);
         let text = format!("\n\n\n{}", h.text("h/a.rs"));
+        answer_outlines(h, 3);
         h.rewrite("h/a.rs", &text);
         h.watched(&["h/a.rs"]);
         h.work();
@@ -734,6 +740,9 @@ fn signs_wait_for_a_fresh_outline_when_the_edits_are_unknown() {
         h.exec.panic_component(ComponentId::Nav);
         h.work();
         assert_eq!(method_icons(h, "h/a.rs"), []);
+        h.advance_and_wake(crate::servers::view::TYPING_DELAY);
+        h.settle();
+        assert_eq!(method_icons(h, "h/a.rs"), [(5, true)], "структура пришла");
     });
 }
 

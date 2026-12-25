@@ -46,10 +46,6 @@ fn selection(h: &Harness, name: &str) -> Option<(TextPosition, TextPosition)> {
     h.see::<Caret>(&h.path(name)).unwrap().selection
 }
 
-fn caret_position(h: &Harness, name: &str) -> TextPosition {
-    h.see::<Caret>(&h.path(name)).unwrap().position
-}
-
 fn text_top(h: &Harness, name: &str) -> f64 {
     h.see::<Viewport>(&h.path(name)).unwrap().top
 }
@@ -262,7 +258,7 @@ fn text_rolls_sideways_to_the_end_of_the_longest_line() {
         let last_left = left(h);
         h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert!(last_left > first_left && left(h) == last_left);
-        assert_eq!(caret_position(h, "a.txt").column, 300);
+        assert_eq!(h.caret_position("a.txt").column, 300);
         // Указатель левее первого столбца прокручивает текст назад.
         h.exec.move_pointer(Point {
             x: place.x + 1.0,
@@ -583,7 +579,7 @@ fn modifiers_change_what_a_press_in_the_text_does() {
         h.exec.press(cell_point(h, "a.txt", 2, 1), Button::Left);
         h.exec.move_pointer(cell_point(h, "a.txt", 2, 4));
         assert_eq!(
-            (caret_position(h, "a.txt"), selection(h, "a.txt")),
+            (h.caret_position("a.txt"), selection(h, "a.txt")),
             (position(2, 1), None)
         );
         h.exec.release(cell_point(h, "a.txt", 2, 4), Button::Left);
@@ -615,7 +611,7 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
             (visible_count, None),
             "и стоит"
         );
-        let initial_caret = caret_position(h, "a.txt");
+        let initial_caret = h.caret_position("a.txt");
         h.exec.press(bar_point(5.0), Button::Left);
         assert_eq!(text_top(h, "a.txt"), 0.0, "взят - стоит");
         h.exec.move_pointer(bar_point(105.0));
@@ -630,7 +626,7 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
         h.exec.release(bar_point(1e4), Button::Left);
         h.exec.move_pointer(bar_point(5.0));
         assert_eq!(
-            (text_top(h, "a.txt"), caret_position(h, "a.txt")),
+            (text_top(h, "a.txt"), h.caret_position("a.txt")),
             (200.0, initial_caret)
         );
         // Когда указатель ушёл, полоса исчезает, как после прокрутки.
@@ -700,7 +696,7 @@ fn fold_sign_is_hovered_and_folds_by_a_press() {
         let initial_count = row_count(h);
         h.click_times(icon_point(h, 0.0), Button::Left, 1);
         assert_eq!(row_count(h), initial_count - 1);
-        assert_eq!(caret_position(h, "a.txt"), position(2, 1));
+        assert_eq!(h.caret_position("a.txt"), position(2, 1));
         // Нажатие на подпись свёрнутых строк раскрывает их.
         let folded_label = cell_point(h, "a.txt", 0, 4);
         h.exec.move_pointer(folded_label);
@@ -1065,7 +1061,7 @@ fn other_buttons_leave_the_text_alone() {
         }
         assert!(h.popup(AreaId::Menu));
         assert_eq!(
-            (caret_position(h, "a.txt"), selection(h, "a.txt")),
+            (h.caret_position("a.txt"), selection(h, "a.txt")),
             (position(0, 0), None)
         );
     });
@@ -1132,7 +1128,7 @@ fn held_key_repeats_only_what_may_be_repeated() {
         h.open("a.txt", false);
         h.key("Right");
         h.repeat("Right");
-        assert_eq!(caret_position(h, "a.txt"), position(0, 2));
+        assert_eq!(h.caret_position("a.txt"), position(0, 2));
         h.key("Ctrl+W");
         h.repeat("Ctrl+W");
         assert!(h.see::<Text>(&h.path("b.txt")).is_some());

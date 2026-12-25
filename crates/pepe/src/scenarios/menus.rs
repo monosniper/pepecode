@@ -7,9 +7,12 @@ use pepe_ui::{
     syntax::SCOPES,
     text::{Phrase, UiText, t},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::harness::{Harness, in_both_orders};
+use super::{
+    harness::{Harness, in_both_orders},
+    nav::protocol_location,
+};
 use crate::{
     exec::{
         input::{Button, HitSpot},
@@ -130,13 +133,6 @@ fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
 }
 
 const DEFINITION: &str = "textDocument/definition";
-
-/// Место в файле `name`, каким его присылает сервер.
-fn protocol_location(h: &Harness, name: &str, line: usize, character: usize) -> Value {
-    let position = json!({"line": line, "character": character});
-
-    json!({"uri": pepe_lib::lsp::uri(&h.path(name)), "range": {"start": position, "end": position}})
-}
 
 /// Строка из середины блочного комментария раскрашена как комментарий, потому что файл разбирается
 /// целиком.
@@ -321,7 +317,7 @@ fn unpacking_repeats_by_itself_after_install() {
         h.key("Enter");
         let finished_works = h.run_works();
         h.finish(finished_works);
-        while h.exec.receive_background() {}
+        h.receive_all();
         assert_eq!(h.title(), None);
         let is_unpacking = match h.see::<ViewerContent>(&h.path("a.7z")) {
             Some(ViewerContentView::Archive {

@@ -11,7 +11,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, words},
+    vcs::{both_repo, git, press, refresh, words},
 };
 use crate::{
     exec::{
@@ -21,7 +21,6 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget, Tooltip},
     },
     texts::view::{Caret, Decorations, Viewport},
-    vcs::view::STATUS_DELAY,
 };
 
 const CARD: AreaKey = AreaKey {
@@ -35,17 +34,6 @@ const FILES: &[(&str, &str)] = &[
 ];
 /// Изменена вторая строка, удалена четвёртая, добавлена последняя.
 const EDITED: &str = "один\nдва слова\nтри\nпять\nшесть\nсемь\nвосемь\n";
-
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
-}
 
 fn open_edited(h: &mut Harness) {
     std::fs::write(h.path("a.txt"), EDITED).unwrap();

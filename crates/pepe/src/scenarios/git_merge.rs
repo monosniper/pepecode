@@ -1,8 +1,6 @@
 //! Сценарии окна "Слияние": три колонки, решение конфликтов, живой результат, запись решённого и
 //! отмена.
 
-use std::process::Command;
-
 use pepe_core::merge_result::MergeSide;
 use pepe_ui::{
     draw::{LineFill, parts::MergeSpot},
@@ -11,7 +9,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, words},
+    vcs::{both_repo, git, git_output, git_refused, press, refresh, words},
 };
 use crate::{
     diffs::msg::DiffsMsg,
@@ -23,7 +21,6 @@ use crate::{
     },
     files::view::panel_list_area,
     texts::view::{Caret, Decorations},
-    vcs::view::STATUS_DELAY,
 };
 
 const MERGE: AreaKey = AreaKey {
@@ -42,27 +39,6 @@ const OURS: &str = "один\nдва свои\nтри\nчетыре\nпять\n�
 const THEIRS: &str = "один\nдва их\nтри\nчетыре\nпять\nшесть их\nещё их\nсемь\nвосемь\nдевять их\n";
 const MERGED: &str = "один\nдва\nтри\nчетыре\nпять\nшесть\nсемь\nвосемь\nдевять их\n";
 
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
-}
-
-fn output(h: &Harness, arguments: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(h.path(""))
-        .output()
-        .unwrap();
-
-    String::from_utf8(output.stdout).unwrap()
-}
-
 /// Начинает слияние ветки "их", где в файлах `files` (имя, своё, их) есть конфликты.
 fn begin_merge(h: &mut Harness, files: &[(&str, Option<&str>, Option<&str>)]) {
     let write = |h: &Harness, name: &str, text: Option<&str>| match text {
@@ -80,12 +56,7 @@ fn begin_merge(h: &mut Harness, files: &[(&str, Option<&str>, Option<&str>)]) {
     }
     git(h, &["commit", "-q", "-am", "свои правки"]);
     // Слияние с конфликтом кончается отказом.
-    let merge = Command::new("git")
-        .args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"])
-        .args(["merge", "-q", "их"])
-        .current_dir(h.path(""))
-        .output();
-    assert!(!merge.unwrap().status.success());
+    git_refused(h, &["merge", "-q", "их"]);
     h.resize(1300.0, 800.0);
     refresh(h);
 }
@@ -273,13 +244,13 @@ fn solved_files_go_to_the_index_and_then_comes_the_message() {
     both_merging(|h| {
         click(h, MergeSpot::Done);
         assert!(
-            output(h, &["ls-files", "-u"]).contains("a.txt"),
+            git_output(h, &["ls-files", "-u"]).contains("a.txt"),
             "ещё не решён"
         );
         click(h, MergeSpot::TakeAll(MergeSide::Theirs));
         click(h, MergeSpot::Done);
         assert_eq!(std::fs::read_to_string(h.path("a.txt")).unwrap(), THEIRS);
-        assert!(!output(h, &["ls-files", "-u"]).contains("a.txt"));
+        assert!(!git_output(h, &["ls-files", "-u"]).contains("a.txt"));
         assert!(has(h, "б их"), "показан следующий файл");
         click(h, MergeSpot::File(0));
         assert!(has(h, "a.txt"));
@@ -288,12 +259,12 @@ fn solved_files_go_to_the_index_and_then_comes_the_message() {
         click(h, MergeSpot::Done);
         refresh(h);
         assert!(!h.is_visible(&MERGE));
-        assert!(output(h, &["ls-files", "-u"]).is_empty());
+        assert!(git_output(h, &["ls-files", "-u"]).is_empty());
         assert!(h.is_visible(&CHANGES));
         let message = words(h, &CHANGES).join(" ");
         assert!(message.contains("Merge branch"), "{message}");
         press(h, "Ctrl+Enter");
-        let parents = output(h, &["log", "-1", "--format=%p"]);
+        let parents = git_output(h, &["log", "-1", "--format=%p"]);
         assert_eq!(parents.split_whitespace().count(), 2, "коммит слияния");
     });
 }
@@ -306,7 +277,7 @@ fn file_shown_meanwhile_does_not_cancel_the_solved_one() {
         press_spot(h, MergeSpot::Done);
         press_spot(h, MergeSpot::File(1));
         h.settle();
-        assert!(!output(h, &["ls-files", "-u"]).contains("a.txt"));
+        assert!(!git_output(h, &["ls-files", "-u"]).contains("a.txt"));
         assert!(has(h, "б их"), "показан выбранный файл");
     });
 }
@@ -378,7 +349,7 @@ fn deletion_against_an_edit_is_solved_too() {
             assert!(!h.is_visible(&MERGE), "{side:?}");
             let text = std::fs::read_to_string(h.path("a.txt")).ok();
             assert_eq!(text.as_deref(), expected);
-            assert!(output(h, &["ls-files", "-u"]).is_empty());
+            assert!(git_output(h, &["ls-files", "-u"]).is_empty());
         });
     }
 }
@@ -393,12 +364,7 @@ fn conflict_of_a_cherry_pick_goes_the_same_way() {
         git(h, &["checkout", "-q", "trunk"]);
         std::fs::write(h.path("a.txt"), "свои\n").unwrap();
         git(h, &["commit", "-q", "-am", "свои правки"]);
-        let pick = Command::new("git")
-            .args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"])
-            .args(["cherry-pick", "их"])
-            .current_dir(h.path(""))
-            .output();
-        assert!(!pick.unwrap().status.success());
+        git_refused(h, &["cherry-pick", "их"]);
         h.resize(1300.0, 800.0);
         refresh(h);
         h.exec.send(DiffsMsg::Merge(None));
@@ -410,7 +376,7 @@ fn conflict_of_a_cherry_pick_goes_the_same_way() {
         refresh(h);
         assert!(words(h, &CHANGES).join(" ").contains("перенести"));
         click_commit(h);
-        assert_eq!(output(h, &["show", "HEAD:a.txt"]), "их\n");
+        assert_eq!(git_output(h, &["show", "HEAD:a.txt"]), "их");
     });
 }
 

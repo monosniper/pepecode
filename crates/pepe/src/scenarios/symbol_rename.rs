@@ -1039,7 +1039,14 @@ fn long_question_about_changed_files_scrolls() {
             area: AreaId::Modal,
         };
         let place = place_of(&h.exec, &modal).unwrap();
-        assert!(place.y + place.height < 700.0, "{place:?}");
+        assert!(
+            place.x >= 0.0 && place.x + place.width <= 900.0,
+            "{place:?}"
+        );
+        assert!(
+            place.y >= 0.0 && place.y + place.height < 700.0,
+            "{place:?}"
+        );
         let on_list = h.label(&modal, "f05.rs");
         h.wheel(on_list, 1.0);
         assert_eq!(first_row(h), 1);

@@ -12,39 +12,14 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::harness::{Harness, in_both_orders};
-use crate::{
-    exec::{ComponentId, input::Button, view::Project},
-    search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
-    texts::view::{Caret, Decorations},
+use super::{
+    harness::{Harness, in_both_orders},
+    search::{highlighted_matches, panel_texts, shows_text},
 };
-
-fn caret_position(h: &Harness, name: &str) -> (usize, usize) {
-    let position = h.see::<Caret>(&h.path(name)).unwrap().position;
-
-    (position.line, position.column)
-}
-
-/// Подсвеченные вхождения: строка, начало и конец.
-fn highlighted_matches(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
-    let decorations = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
-
-    decorations.map_or(Vec::new(), |decorations| {
-        decorations.search_matches.to_vec()
-    })
-}
-
-/// Тексты, нарисованные в строке или окошке поиска.
-fn panel_texts(h: &Harness) -> Vec<String> {
-    let draw_list = h.exec.drawn(&INPUT_LINE).next();
-    let texts = draw_list.map(|list| list.texts().into_iter().map(|it| it.text.to_owned()));
-
-    texts.map_or(Vec::new(), Iterator::collect)
-}
-
-fn shows_text(h: &Harness, text: &str) -> bool {
-    panel_texts(h).iter().any(|it| it == text)
-}
+use crate::{
+    exec::{input::Button, view::Project},
+    search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
+};
 
 /// Набирает `typed_text` в поиске файла и открывает найденный по Enter.
 fn open_found(h: &mut Harness, typed_text: &str) {
@@ -68,14 +43,14 @@ fn place_in_the_open_file_is_in_the_history_and_stops_at_the_edge() {
         h.key("Enter");
         h.work();
         assert!(h.prompt().is_none());
-        assert_eq!(caret_position(h, "a.txt"), (1, 2));
+        assert_eq!(h.caret_line_column("a.txt"), (1, 2));
         h.key("Alt+Left");
         h.settle();
-        assert_eq!(caret_position(h, "a.txt"), (0, 0));
+        assert_eq!(h.caret_line_column("a.txt"), (0, 0));
         open_found(h, "a.txt:1:99");
-        assert_eq!(caret_position(h, "a.txt"), (0, 3));
+        assert_eq!(h.caret_line_column("a.txt"), (0, 3));
         open_found(h, "a.txt:99");
-        assert_eq!(caret_position(h, "a.txt").0, 3);
+        assert_eq!(h.caret_line_column("a.txt").0, 3);
     });
 }
 

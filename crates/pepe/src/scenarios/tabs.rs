@@ -3,7 +3,7 @@
 
 use pepe_lib::editor::{
     split_tree::{PaneDivider, SplitTree},
-    tabs::tab_row,
+    tabs::tab_row_count,
 };
 use pepe_ui::{
     draw::{
@@ -853,14 +853,13 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
             tab_width(name_width, 1.0)
         };
         let widths: Vec<f32> = names.iter().map(tab_width_of).collect();
-        let (rows, _) = tab_row(
+        let rows = tab_row_count(
             TabStrip {
                 scale: 1.0,
                 width: pane.tabs.width,
                 has_arrows: false,
             },
             &widths,
-            0,
         );
         assert_eq!(pane.tabs.height, tab_row_top(rows.min(3), 1.0));
     });
@@ -1083,12 +1082,18 @@ fn margin_press_goes_to_the_nearest_pane() {
         }
         let tab_point = h.tab("a.txt");
         h.click_at(tab_point, Button::Right);
+        const PANE_ACTIONS: [KeyAction; 7] = [
+            KeyAction::PaneMerge,
+            KeyAction::TabsClosePane,
+            KeyAction::TabsCloseAllPanes,
+            KeyAction::TabsToLeftPane,
+            KeyAction::TabsToRightPane,
+            KeyAction::TabsToUpperPane,
+            KeyAction::TabsToLowerPane,
+        ];
         let items = &open_menu(h).unwrap().items;
         let moves: Vec<&str> = (items.iter())
-            .filter(|item| {
-                item.key
-                    .is_some_and(|key| format!("{key:?}").contains("Pane"))
-            })
+            .filter(|item| item.key.is_some_and(|key| PANE_ACTIONS.contains(&key)))
             .map(|item| &*item.text)
             .collect();
         let to_lower_pane = KeyAction::TabsToLowerPane.name();
@@ -1120,6 +1125,8 @@ fn many_splits_keep_the_window_whole() {
         let panes = h.see::<Tabs>(&()).unwrap().panes.len();
         assert!(panes > 6, "{}", h.tabs());
         h.resize(500.0, 200.0);
+        assert_eq!(h.see::<Tabs>(&()).unwrap().panes.len(), panes);
+        assert!(h.is_visible(&h.focus()), "активная панель видна");
         h.resize(1400.0, 800.0);
         for _ in 0..MANY_NAMES.len() {
             h.key("Ctrl+W");

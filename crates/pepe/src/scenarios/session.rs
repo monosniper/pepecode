@@ -37,14 +37,14 @@ fn read_session_of(h: &Harness, root: &Path) -> Option<String> {
 }
 
 /// Текст файла сеанса открытого проекта.
-fn read_session(h: &Harness) -> Option<String> {
+pub(super) fn read_session(h: &Harness) -> Option<String> {
     let root = h.see::<Project>(&()).unwrap().clone();
 
     read_session_of(h, &root)
 }
 
 /// Ждёт, пока после действия пройдёт срок записи сеанса, и доводит запись до конца.
-fn pass_save_deadline(h: &mut Harness) {
+pub(super) fn pass_save_deadline(h: &mut Harness) {
     h.advance_and_wake(SAVE_INTERVAL);
     h.settle();
 }
@@ -1254,9 +1254,11 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
         panic_injection::{self, InjectedPanic},
     };
     let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    const CALLS: usize = 6;
+    const STEPS: usize = 12;
     for is_order_reversed in [false, true] {
-        for call in 0..6 {
-            for step in 0..12 {
+        for call in 0..CALLS {
+            for step in 0..STEPS {
                 let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
                 let root = h.see::<Project>(&()).unwrap().clone();
                 let session_file = h.state_file("sessions").join(session_name(&root));
@@ -1274,7 +1276,12 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
                     times: 1,
                 }));
                 h.begin();
+                let has_panicked = panic_injection::pending().is_none();
                 panic_injection::inject(None);
+                assert!(
+                    !has_panicked || (call < CALLS - 1 && step < STEPS - 1),
+                    "вызовов и шагов больше, чем перебирается: {call}, {step}"
+                );
                 h.settle();
                 assert!(
                     h.tabs().contains("a.rs"),
@@ -1318,17 +1325,16 @@ fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
 /// Из проекта ушли и сразу вернулись: его сеанс читается после того, как записан при уходе.
 #[test]
 fn project_left_and_reopened_at_once_reads_its_saved_session() {
-    for is_order_reversed in [false, true] {
-        let mut h = Harness::new(FILES, is_order_reversed);
+    in_both_orders(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.settle();
-        h.exec.send(SessionMsg::Open(create_other_project(&h)));
+        h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.exec.send(SessionMsg::Open(root.clone()));
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert!(h.tabs().contains("a.rs"), "{}", h.tabs());
-    }
+    });
 }
 
 /// `Session` запаниковал в любом месте записи по сроку: сеанс, который не попал в очередь работ, не
@@ -1339,8 +1345,9 @@ fn panic_while_the_session_is_saved_does_not_count_it_written() {
         ComponentCall,
         panic_injection::{self, InjectedPanic},
     };
+    const STEPS: usize = 20;
     for is_order_reversed in [false, true] {
-        for step in 0..12 {
+        for step in 0..STEPS {
             let mut h = Harness::new(FILES, is_order_reversed);
             let root = h.see::<Project>(&()).unwrap().clone();
             h.open("a.rs", false);
@@ -1356,6 +1363,10 @@ fn panic_while_the_session_is_saved_does_not_count_it_written() {
             pass_save_deadline(&mut h);
             let has_panicked = panic_injection::pending().is_none();
             panic_injection::inject(None);
+            assert!(
+                !has_panicked || step < STEPS - 1,
+                "шагов больше, чем перебирается"
+            );
             h.close_button();
             h.settle();
             assert!(h.exec.should_close());
@@ -1377,8 +1388,9 @@ fn panic_while_the_session_is_saved_writes_it_on_the_next_deadline() {
         ComponentCall,
         panic_injection::{self, InjectedPanic},
     };
+    const STEPS: usize = 20;
     for is_order_reversed in [false, true] {
-        for step in 0..12 {
+        for step in 0..STEPS {
             let mut h = Harness::new(FILES, is_order_reversed);
             h.open("a.rs", false);
             h.settle();
@@ -1391,7 +1403,12 @@ fn panic_while_the_session_is_saved_writes_it_on_the_next_deadline() {
                 times: 1,
             }));
             pass_save_deadline(&mut h);
+            let has_panicked = panic_injection::pending().is_none();
             panic_injection::inject(None);
+            assert!(
+                !has_panicked || step < STEPS - 1,
+                "шагов больше, чем перебирается"
+            );
             pass_save_deadline(&mut h);
             let file_path = h.path("a.rs").display().to_string();
             let saved_session = read_session(&h).unwrap_or_default();

@@ -591,7 +591,7 @@ fn window_closes_after_the_started_write() {
 /// которые никто не кончит.
 fn shut_down(project: LoopFixture) -> LoopFixture {
     let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let mut project = project;
         project.window_loop.shut_down();
         let _ = sender.send(project);
@@ -602,7 +602,10 @@ fn shut_down(project: LoopFixture) -> LoopFixture {
         Err(RecvTimeoutError::Timeout) => {
             panic!("цикл не кончился: ждёт работ, о конце которых исполнителю не сказано")
         }
-        Err(RecvTimeoutError::Disconnected) => panic!("завершение цикла упало"),
+        Err(RecvTimeoutError::Disconnected) => match thread.join() {
+            Err(panic) => std::panic::resume_unwind(panic),
+            Ok(()) => unreachable!("поток кончился, не отдав проект"),
+        },
     }
 }
 

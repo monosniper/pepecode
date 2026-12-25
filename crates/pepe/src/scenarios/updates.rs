@@ -418,7 +418,7 @@ fn update_goes_through_every_step() {
         let finished_works = h.run_works();
         assert!(h.exec.receive_background());
         assert_eq!(h.update_status(), downloading(1 << 20));
-        while h.exec.receive_background() {}
+        h.receive_all();
         assert_eq!(h.update_status(), downloading(6 << 20));
         h.finish(finished_works);
         assert_eq!(h.update_status(), UpdateStatusView::Installing(NEW.into()));
@@ -708,6 +708,7 @@ fn restart_waits_for_the_write() {
             }
             h.settle();
             assert_eq!(h.exec.should_restart(), !is_interrupted);
+            assert_eq!(h.exec.should_close(), !is_interrupted);
             h.check();
         }
     }
@@ -726,18 +727,22 @@ fn restart_opens_the_same_window() {
             .collect()
     };
     let path_text = |path: PathBuf| path.display().to_string();
-    let mut h = Harness::new(&[("a.txt", "x\n")], false);
-    let root = h.exec.views().project().unwrap().clone();
-    assert_eq!(words(&h), [path_text(root)]);
-    h.open("a.txt", false);
-    h.exec.set_project(PathBuf::new());
-    h.settle();
-    assert_eq!(words(&h), Vec::<String>::new());
-    h.open("a.txt", false);
-    assert_eq!(words(&h), [path_text(h.path("a.txt"))]);
     let files = &[("a.txt", "x\n")];
-    let h = super::vcs::review_window(files, &[("a.txt", "y\n")], false);
-    assert_eq!(words(&h), [path_text(h.state_file("дом"))]);
+    in_both_orders(files, |h| {
+        let root = h.exec.views().project().unwrap().clone();
+        assert_eq!(words(h), [path_text(root)]);
+        h.open("a.txt", false);
+        h.exec.set_project(PathBuf::new());
+        h.settle();
+        assert_eq!(words(h), Vec::<String>::new());
+        h.open("a.txt", false);
+        assert_eq!(words(h), [path_text(h.path("a.txt"))]);
+    });
+    for is_order_reversed in [false, true] {
+        let mut h = super::vcs::review_window(files, &[("a.txt", "y\n")], is_order_reversed);
+        assert_eq!(words(&h), [path_text(h.state_file("дом"))]);
+        h.check();
+    }
 }
 
 /// После нескольких паник подряд редактор закрывается насовсем.

@@ -180,7 +180,7 @@ fn same_settings_text_is_applied_once() {
             }
             let finished_works = h.run_works();
             h.finish(finished_works);
-            while h.exec.receive_background() {}
+            h.receive_all();
         }
         let new_message = h
             .notice()

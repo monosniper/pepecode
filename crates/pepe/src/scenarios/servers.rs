@@ -98,7 +98,7 @@ fn is_querying(h: &Harness) -> bool {
 
 fn send_progress(h: &mut Harness, kind: Progress, token: &str, percent: Option<u64>) {
     h.signal(|| ServerEvent::Progress(kind, token.into(), percent));
-    while h.exec.receive_background() {}
+    h.receive_all();
 }
 
 /// Ответ поддельного сервера на `initialize`, где к обычным возможностям добавлены `extra`.
@@ -490,7 +490,7 @@ fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
         assert_eq!(server_view(h, Language::Rust).unwrap().name, None);
         assert!(is_querying(h));
         h.servers_ready();
-        while h.exec.receive_background() {}
+        h.receive_all();
         h.work();
         assert_eq!(h.take_requests(DEFINITION).len(), 1);
         assert!(is_querying(h), "вопрос у сервера");
@@ -758,15 +758,13 @@ fn other_command_replaces_the_server_and_raises_the_panicked() {
 /// Сервер, упавший вскоре после запуска, запускают снова вопрос о местах и смена проекта.
 #[test]
 fn panicked_server_is_raised_by_the_request_and_by_another_project() {
-    let restart_actions: [fn(&mut Harness); 2] = [
-        |h| ask_server(h, "a.rs", DEFINITION_QUESTION()),
-        |h| {
-            let root = h.path("другой");
-            std::fs::create_dir_all(&root).unwrap();
-            h.exec.set_project(root);
-        },
-    ];
-    for (case, restart) in restart_actions.into_iter().enumerate() {
+    let ask: fn(&mut Harness) = |h| ask_server(h, "a.rs", DEFINITION_QUESTION());
+    let change_project: fn(&mut Harness) = |h| {
+        let root = h.path("другой");
+        std::fs::create_dir_all(&root).unwrap();
+        h.exec.set_project(root);
+    };
+    for (restart, is_answered) in [(ask, true), (change_project, false)] {
         for is_order_reversed in [false, true] {
             let mut h = Harness::new(FILES, is_order_reversed);
             open_rust_file(&mut h);
@@ -788,15 +786,16 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
             assert_eq!(
                 (h.server_start_count(), h.servers().len()),
                 (2, 1),
-                "{case}"
+                "{is_answered}"
             );
-            if case == 0 {
+            if is_answered {
                 let last = received_replies(&h).last().cloned();
                 assert!(matches!(
                     last,
                     Some(Reply::Answered(ServerResponse::Fresh(_)))
                 ));
             }
+            h.check();
         }
     }
 }
@@ -836,7 +835,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
                 }
                 None => h.signal(|| ServerEvent::NotStarted("не удалось запустить".into())),
             }
-            while h.exec.receive_background() {}
+            h.receive_all();
             h.fail_server_start(Language::Rust);
             assert_eq!(h.notice().unwrap().0, expected_message);
             assert_eq!(refusal_reason(h), Some(NoAnswerReason::Died));
@@ -1029,7 +1028,7 @@ fn problems_of_a_closed_file_are_retained_until_the_server_takes_them_back() {
                 revision: None,
                 problems: problems.clone(),
             });
-            while h.exec.receive_background() {}
+            h.receive_all();
         };
         send_problems(h, vec![problem(0)]);
         assert_eq!(h.problem_messages("b.rs"), [(0, "лишнее".into())]);

@@ -613,6 +613,7 @@ fn right_press_in_the_other_pane_brings_the_keys_and_the_menu_there() {
         let point = h.at(&h.text_area("a.txt"), 0, 2);
         h.click_at(point, Button::Right);
         assert_eq!(carets_text(h, "a.txt"), "0:2");
+        assert!(h.popup(AreaId::Menu));
         h.key("Esc");
         assert_eq!(h.focus(), h.text_area("a.txt"));
     });
@@ -703,7 +704,6 @@ fn encoding_change_is_not_an_edit() {
         let path = h.path("a.rs");
         let initial_text = h.see::<Text>(&path).unwrap().clone();
         let encoding = FileEncoding::named("windows-1251").unwrap();
-        let path = path.clone();
         h.exec.send(TextsMsg::SetEncoding { path, encoding });
         h.settle();
         assert_eq!(

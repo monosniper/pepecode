@@ -5,7 +5,7 @@ use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     harness::Harness,
-    vcs::{REQUEST_LINK, review_window, words},
+    vcs::{REQUEST_LINK, press, review_window, words},
 };
 use crate::{
     exec::{
@@ -39,11 +39,6 @@ const CHANGED: &[(&str, &str)] = &[
     ("app/новый.txt", "н\n"),
     ("z.txt", "зет\n"),
 ];
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
-}
 
 fn both_requests(scenario: impl Fn(&mut Harness)) {
     for is_order_reversed in [false, true] {
@@ -343,7 +338,7 @@ fn diff_is_shown_right_in_the_text() {
             assert!(texts.contains(&text.into()), "{text}: {texts:?}");
         }
         assert!(!texts.contains(&"строка 10".into()));
-        let folded = Phrase::UnchangedLines { value: 16 }.to_string();
+        let folded = Phrase::UnchangedLines(16).to_string();
         assert!(texts.contains(&folded), "{texts:?}");
         assert_eq!(caret_line(h, "a.txt"), 20, "первое изменение");
         let area = h.text_area("a.txt");
@@ -405,7 +400,7 @@ fn hidden_line_unfolds_when_it_is_visited() {
         assert_eq!(caret_line(h, "a.txt"), 10);
         let texts = code(h);
         assert!(texts.contains(&"строка 10".into()), "{texts:?}");
-        let folded = Phrase::UnchangedLines { value: 16 }.to_string();
+        let folded = Phrase::UnchangedLines(16).to_string();
         assert!(!texts.contains(&folded), "{texts:?}");
     });
 }
@@ -485,7 +480,7 @@ fn paste_new_link(h: &mut Harness, info: Result<Option<RequestInfo>, String>) {
 fn work_once(h: &mut Harness) {
     let finished_works = h.run_works();
     h.finish(finished_works);
-    while h.exec.receive_background() {}
+    h.receive_all();
 }
 
 fn is_downloaded(h: &Harness) -> bool {

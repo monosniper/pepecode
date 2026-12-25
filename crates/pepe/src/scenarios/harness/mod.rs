@@ -106,6 +106,11 @@ pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     }
 }
 
+/// Принимает ли прогон нынешние итоги: `PEPE_ACCEPT=1`.
+pub fn accepts_outcomes() -> bool {
+    std::env::var_os("PEPE_ACCEPT").is_some_and(|value| value == "1")
+}
+
 impl Harness {
     pub fn new(files: &[(&str, &str)], is_order_reversed: bool) -> Self {
         Harness::with_dirs(files, &[], is_order_reversed)
@@ -377,9 +382,19 @@ impl Harness {
         }
         let count = replies.len();
         replies.into_iter().for_each(|reply| (reply.send)());
-        while self.exec.receive_background() {}
+        self.receive_all();
 
         count
+    }
+
+    /// Принимает фоновые сообщения, пока они не кончатся.
+    pub fn receive_all(&mut self) {
+        for _ in 0..MAX_WORK_ROUNDS {
+            if !self.exec.receive_background() {
+                return;
+            }
+        }
+        panic!("сообщения не стихают за {MAX_WORK_ROUNDS} кругов");
     }
 
     /// Доводит до конца всё начатое.

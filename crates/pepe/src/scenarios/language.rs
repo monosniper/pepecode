@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::{
     harness::{self, Harness, MAX_WORK_ROUNDS, default_capabilities, in_both_orders},
+    nav::current_location,
     vcs::{both_repo, git, words},
 };
 use crate::{
@@ -34,22 +35,17 @@ use crate::{
         work::WorkQueue,
     },
     hints::view::InlayHints,
-    panes::view::ShownFiles,
     popup::view::{OpenMenu, OpenMenuView},
     settings_screen::view::SCREEN,
     system::ServerEvent,
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::{Caret, Decorations, Text, Viewport},
+        view::{Decorations, Text, Viewport},
     },
 };
 
 fn position(line: usize, column: usize) -> TextPosition {
     TextPosition { line, column }
-}
-
-fn caret_position(h: &Harness, name: &str) -> TextPosition {
-    h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
 /// Ставит курсор в тексте `name` переходом к месту `target`.
@@ -60,15 +56,6 @@ fn jump_to(h: &mut Harness, name: &str, target: (usize, usize)) {
         at: target.into(),
         cause: JumpCause::Jump,
     });
-}
-
-/// Имя показанного файла и место курсора в нём.
-fn current_location(h: &Harness) -> (String, TextPosition) {
-    let path = h.see::<ShownFiles>(&()).and_then(|it| it.active()).unwrap();
-    let position = h.see::<Caret>(path).unwrap().position;
-    let name = path.file_name().unwrap().to_string_lossy().into_owned();
-
-    (name, position)
 }
 
 fn open_menu(h: &Harness) -> Option<OpenMenuView> {
@@ -222,7 +209,7 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
             for _ in 0..column {
                 h.key("Right");
             }
-            assert_eq!(caret_position(h, "a.rs"), position(0, column));
+            assert_eq!(h.caret_position("a.rs"), position(0, column));
             h.key("Alt+Enter");
             h.settle();
             h.key("Esc");
@@ -267,7 +254,7 @@ fn caret_stands_after_the_inserted_lines() {
         open_completion(h, json!({"label": "alpha", "insertText": "alpha(\n    1)"}));
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpha(\n    1)\n");
-        assert_eq!(caret_position(h, "a.rs"), position(2, 6));
+        assert_eq!(h.caret_position("a.rs"), position(2, 6));
     });
     in_both_orders(COMPLETION_FILES, |h| {
         let snippet = "alpha(\n  $1\n)";
@@ -277,7 +264,7 @@ fn caret_stands_after_the_inserted_lines() {
         );
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpha(\n  \n)\n");
-        assert_eq!(caret_position(h, "a.rs"), position(2, 2));
+        assert_eq!(h.caret_position("a.rs"), position(2, 2));
     });
 }
 
@@ -402,7 +389,7 @@ fn jump_or_edit_inside_a_docblock_opens_it_and_it_stays_open() {
         h.key("Down");
         h.key("Down");
         h.settle();
-        assert_eq!(caret_position(h, name).line, 8, "блок - одним шагом");
+        assert_eq!(h.caret_position(name).line, 8, "блок - одним шагом");
         assert!(is_block_rendered(h, name, (3, 7)));
     });
 }
@@ -462,7 +449,7 @@ fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
             h.take_requests("textDocument/definition").is_empty(),
             "сервер не готов"
         );
-        assert_eq!(caret_position(h, name), position(0, 0));
+        assert_eq!(h.caret_position(name), position(0, 0));
         assert!(is_block_rendered(h, name, (3, 7)), "блок оформлен");
         h.servers_ready();
         h.settle();
@@ -538,7 +525,7 @@ fn inlays_take_characters_and_label_parts_and_go_with_their_sign() {
         for _ in 0..6 {
             h.key("Right");
         }
-        assert_eq!(caret_position(h, "a.rs"), position(1, 8));
+        assert_eq!(h.caret_position("a.rs"), position(1, 8));
         h.key("Delete");
         assert_eq!(columns(h), [4, 12]);
     });
@@ -697,10 +684,11 @@ const TYPES: &[Type] = &[
 /// Текст файла `file`, в котором типы и методы объявлены на своих строках.
 fn type_source(types: &[Type], file: &str) -> String {
     let file_types: Vec<&Type> = types.iter().filter(|it| it.file == file).collect();
-    let method_lines = file_types
+    let last_line = file_types
         .iter()
-        .flat_map(|it| it.methods.iter().map(|(_, line)| *line));
-    let mut lines = vec![String::new(); method_lines.max().unwrap_or(1) + 2];
+        .flat_map(|it| it.methods.iter().map(|(_, line)| *line).chain([it.line]))
+        .max();
+    let mut lines = vec![String::new(); last_line.unwrap_or(1) + 2];
     lines[0] = "<?php".into();
     for file_type in file_types {
         let keyword = if file_type.is_interface {
@@ -1198,7 +1186,7 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
             .map(|work| work.run(&*h.system))
             .collect();
         h.finish(finished_works);
-        while h.exec.receive_background() {}
+        h.receive_all();
         assert_eq!(marks(h), shifted_marks(1), "ответ о прежнем тексте");
         h.settle();
         assert_eq!(marks(h), shifted_marks(1));

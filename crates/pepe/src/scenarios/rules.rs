@@ -3,6 +3,7 @@
 
 use std::{fs, os::unix::fs::PermissionsExt};
 
+use pepe_lib::platform;
 use pepe_ui::text::{UiText, t};
 
 use super::{
@@ -32,7 +33,7 @@ use crate::{
     servers::{msg::QuestionKind, view::Problems},
     texts::{
         msg::{OpenParams, TextsMsg},
-        view::{Caret, Text, Viewport},
+        view::{Text, Viewport},
     },
 };
 
@@ -57,12 +58,6 @@ fn close_discarding(h: &mut Harness, name: &str) {
 
 fn observer_log(h: &Harness) -> super::probes::ObserverLogView {
     h.see::<ObserverLog>(&()).cloned().unwrap_or_default()
-}
-
-fn caret_position(h: &Harness, name: &str) -> (usize, usize) {
-    let position = h.see::<Caret>(&h.path(name)).unwrap().position;
-
-    (position.line, position.column)
 }
 
 /// Проверяет, что на диске записан текст `text`, правок нет и спрашивать не о чем.
@@ -266,7 +261,7 @@ fn change_after_the_question_is_asked_about_by_the_write() {
         h.change_on_disk("a.rs", "чужое\n");
         h.rewrite("a.rs", "чужое другое\n");
         h.watched(&["a.rs"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         let finished_checks = h.run_works();
         h.key("Left");
         h.key("Enter");
@@ -521,6 +516,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "a");
         h.advance_and_wake(OWN_CHANGE_PERIOD);
+        // Чтобы у файла с тем же текстом стало другим время правки.
         std::thread::sleep(std::time::Duration::from_millis(20));
         h.change_on_disk("a.rs", "a");
         h.key("Ctrl+Z");
@@ -565,7 +561,6 @@ fn own_write_of_the_former_opening_is_foreign_to_the_new_one() {
 /// Отметка "не прочесть" относится к открытому тексту и забывается, когда его закрывают.
 #[test]
 fn unreadable_mark_is_forgotten_with_the_text() {
-    use std::os::unix::fs::PermissionsExt;
     // Пользователь root читает и закрытый файл: отметке неоткуда взяться.
     if !pepe_lib::platform::permissions_are_enforced() {
         return;
@@ -573,15 +568,11 @@ fn unreadable_mark_is_forgotten_with_the_text() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.rewrite("a.rs", "закрыт от чтения\n");
-        let set_mode = |h: &Harness, mode| {
-            let mode = fs::Permissions::from_mode(mode);
-            fs::set_permissions(h.path("a.rs"), mode).unwrap();
-        };
-        set_mode(h, 0o000);
+        platform::set_mode(&h.path("a.rs"), 0o000).unwrap();
         h.watched(&["a.rs"]);
         h.settle();
         h.close("a.rs");
-        set_mode(h, 0o600);
+        platform::set_mode(&h.path("a.rs"), 0o600).unwrap();
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.rewrite("a.rs", "другой\n");
         h.open("a.rs", false);
@@ -624,7 +615,7 @@ fn taken_after_the_question_is_closed_is_dropped() {
         let finished_reads = h.run_works();
         fs::rename(h.path("away"), h.path("a.rs")).unwrap();
         h.watched(&["a.rs"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         let finished_checks = h.run_works();
         h.finish(finished_checks);
         assert_eq!(h.questions(), 0);
@@ -660,7 +651,7 @@ fn check_of_the_former_text_is_repeated() {
         h.open("a.rs", false);
         h.rewrite("a.rs", "с диска\n");
         h.watched(&["a.rs"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         let finished_checks = h.run_works();
         h.key("x");
         h.key("Ctrl+Z");
@@ -721,7 +712,7 @@ fn file_changed_again_while_taken_is_read_again() {
             let finished_reads = h.run_works();
             h.rewrite("a.rs", "два два\n");
             h.watched(&["a.rs"]);
-            while h.exec.receive_background() {}
+            h.receive_all();
             let finished_checks = h.run_works();
             let (first_works, second_works) = match is_check_first {
                 true => (finished_checks, finished_reads),
@@ -753,7 +744,7 @@ fn own_write_returned_while_the_foreign_is_taken_is_read() {
             let finished_reads = h.run_works();
             h.rewrite("a.rs", "xalpha\n");
             h.watched(&["a.rs"]);
-            while h.exec.receive_background() {}
+            h.receive_all();
             let finished_checks = h.run_works();
             let (first_works, second_works) = match is_check_first {
                 true => (finished_checks, finished_reads),
@@ -1040,7 +1031,7 @@ fn press_past_the_menu_goes_to_what_is_there_after_it() {
         assert!(h.popup(AreaId::Menu));
         h.click_at(Point { x: 550.0, y: 110.0 }, Button::Left);
         assert!(!h.popup(AreaId::Menu));
-        assert_eq!(caret_position(h, "a.rs"), (1, 0));
+        assert_eq!(h.caret_line_column("a.rs"), (1, 0));
     });
 }
 
@@ -1598,7 +1589,7 @@ fn selected_file_opens_with_the_caret_at_its_place() {
             });
             h.settle();
             assert_eq!(
-                (caret_position(h, name), h.focus()),
+                (h.caret_line_column(name), h.focus()),
                 ((0, 2), h.text_area(name))
             );
             h.key("Left");

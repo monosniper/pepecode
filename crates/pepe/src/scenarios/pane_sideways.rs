@@ -510,7 +510,8 @@ fn preview_block_moves_sideways_in_every_pane() {
             h.wheel_sideways(at, 1000.0);
             h.wait(5000);
             let end = row_place(h).x + row.width;
-            assert!(end < place.x + place.width, "{name}: конец строки виден");
+            let visible = place.x..place.x + place.width;
+            assert!(visible.contains(&end), "{name}: конец строки виден");
         },
     );
 }

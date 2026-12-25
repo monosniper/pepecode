@@ -41,7 +41,7 @@ fn check_of_a_closed_text_is_dropped() {
             }
             h.rewrite("a.txt", "чужое");
             h.watched(&["a.txt"]);
-            while h.exec.receive_background() {}
+            h.receive_all();
             let check_results = h.run_works();
             assert!(!check_results.is_empty(), "сверка идёт");
             if has_edits {

@@ -155,7 +155,7 @@ fn colours_hover_and_checks_light_nothing() {
         h.work();
         assert_eq!(work_indicators(h), [], "ответ сервера держится");
         h.watched(&["a.rs"]);
-        while h.exec.receive_background() {}
+        h.receive_all();
         assert_eq!(work_indicators(h), [], "сверка с диском");
     });
 }
@@ -647,7 +647,7 @@ fn line_tells_about_the_shown_text() {
 
         let finish_server_start = |h: &mut Harness| {
             h.servers_ready();
-            while h.exec.receive_background() {}
+            h.receive_all();
             assert_eq!(status_texts(h)[1], "Rust · rust");
         };
         finish_server_start(h);
@@ -753,33 +753,33 @@ fn awaited_signs_are_not_shown() {
 /// нет.
 #[test]
 fn error_of_a_write_goes_with_the_next_write_of_the_file() {
-    in_both_orders(&[("a.txt", "a\n"), ("b.txt", "b\n")], |h| {
-        for name in ["a.txt", "b.txt"] {
-            h.open(name, false);
-            h.key("x");
-        }
-        h.exec.send(TextsMsg::Save {
-            paths: vec![h.path("a.txt"), h.path("b.txt")],
-            overwrite: Default::default(),
+    for is_saved_again in [false, true] {
+        in_both_orders(&[("a.txt", "a\n"), ("b.txt", "b\n")], |h| {
+            for name in ["a.txt", "b.txt"] {
+                h.open(name, false);
+                h.key("x");
+            }
+            let save = |h: &mut Harness, names: &[&str]| {
+                h.exec.send(TextsMsg::Save {
+                    paths: names.iter().map(|name| h.path(name)).collect(),
+                    overwrite: Default::default(),
+                });
+            };
+            save(h, &["a.txt", "b.txt"]);
+            // Записи идут по одной: первая отказала, пока вторая ждёт.
+            h.no_writes(true);
+            let first_write = h.run_works();
+            h.finish(first_write);
+            h.no_writes(false);
+            if is_saved_again {
+                save(h, &["a.txt"]);
+            }
+            h.settle();
+            let dirty = (h.is_dirty("a.txt"), h.is_dirty("b.txt"));
+            assert_eq!(dirty, (!is_saved_again, false));
+            assert_eq!(h.notice().is_some(), !is_saved_again, "{:?}", h.notice());
         });
-        // Записи идут по одной: первая отказала, пока вторая ждёт.
-        h.no_writes(true);
-        let first_write = h.run_works();
-        h.finish(first_write);
-        h.no_writes(false);
-        let failed = if h.is_dirty("a.txt") {
-            "a.txt"
-        } else {
-            "b.txt"
-        };
-        h.exec.send(TextsMsg::Save {
-            paths: vec![h.path(failed)],
-            overwrite: Default::default(),
-        });
-        h.settle();
-        assert_eq!((h.is_dirty("a.txt"), h.is_dirty("b.txt")), (false, false));
-        assert_eq!(h.notice(), None);
-    });
+    }
 }
 
 /// Длинное сообщение укорачивается многоточием и не заходит на сведения о тексте справа.
@@ -796,9 +796,10 @@ fn long_message_gives_way_to_the_text_summary() {
             .find(|it| it.text.starts_with("ветка не переключена"))
             .unwrap();
         assert!(message_text.text.ends_with('…'), "{}", message_text.text);
-        let right_texts = texts
-            .iter()
-            .filter(|it| it.left > message_text.left && it.text != message_text.text);
+        let right_texts: Vec<_> = (texts.iter())
+            .filter(|it| it.left > message_text.left && it.text != message_text.text)
+            .collect();
+        assert!(!right_texts.is_empty(), "сведения справа на месте");
         for right_text in right_texts {
             assert!(
                 message_text.left + message_text.width <= right_text.left,

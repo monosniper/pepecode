@@ -74,6 +74,10 @@ fn save_on_quit_writes_the_deleted_file() {
 /// Каталог на время закрыт. Файл есть, но отметку не прочесть: он считается неизменённым.
 #[test]
 fn unreachable_file_is_not_deleted() {
+    // Пользователь root читает и закрытый каталог.
+    if !pepe_lib::platform::permissions_are_enforced() {
+        return;
+    }
     in_both_orders(FILES, |h| {
         let dir = h.path("d");
         fs::create_dir(&dir).unwrap();

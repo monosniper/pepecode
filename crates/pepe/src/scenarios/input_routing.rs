@@ -487,13 +487,17 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
 #[test]
 fn title_does_not_answer_the_pointer_under_a_window() {
     in_both_orders(FILES, |h| {
+        let (x, y) = (WIDTH - 88.0, TITLE_BUTTON_Y);
+        let hovered = |h: &mut Harness| {
+            h.exec.move_pointer(Point { x, y });
+
+            h.see::<PointerTarget>(&()).unwrap().hovered.clone()
+        };
         h.open("a.txt", false);
+        assert!(hovered(h).is_some(), "без окошка здесь кнопка");
         h.key("x");
         h.key("Ctrl+W");
-        let (x, y) = (WIDTH - 88.0, TITLE_BUTTON_Y);
-        h.exec.move_pointer(Point { x, y });
-        let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
-        assert_eq!(hovered, None);
+        assert_eq!(hovered(h), None);
         h.click_at(Point { x, y }, Button::Left);
         assert!(h.title().is_some(), "окошко на месте");
     });
@@ -517,6 +521,8 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
         h.key("Ctrl+Tab");
         h.settle();
         assert!(!h.is_visible(&h.text_area("a.txt")));
+        let captured = &h.see::<PointerTarget>(&()).unwrap().captured;
+        assert_eq!(*captured, None, "ползунок отпущен вместе с текстом");
         h.exec.release(thumb_point(105.0), Button::Left);
         h.key("Ctrl+Tab");
         h.settle();

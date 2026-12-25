@@ -544,7 +544,7 @@ fn svg_is_zoomed_by_the_wheel() {
         };
         h.wheel(wheel_point, 1.0);
         let changed_zoom = zoom(h).unwrap();
-        assert_ne!(changed_zoom.scale, initial_zoom.scale);
+        assert!(changed_zoom.scale < initial_zoom.scale);
         h.open("bad.svg", false);
         assert!(preview_texts(h, "bad.svg").contains(&t(UiText::SvgNotParsed).to_owned()));
     });
@@ -627,6 +627,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             assert_eq!(share(h), MAX_SHARE, "{divider_point:?}");
             h.advance_and_wake(DOUBLE_CLICK_TIME);
             h.click_times(moved_divider, Button::Left, 2);
+            assert_eq!(share(h), MAX_SHARE, "{divider_point:?}");
         }
         // Точка над предпросмотром в стороне от границы ему не принадлежит: указатель и нажатие
         // достаются области под ним.
@@ -782,6 +783,6 @@ fn svg_is_zoomed_by_its_buttons() {
         let larger = zoom(h);
         assert!(larger > initial_zoom, "{larger} {initial_zoom}");
         press(h, ZoomButton::Out);
-        assert!(zoom(h) < larger);
+        assert_eq!(zoom(h), initial_zoom);
     });
 }

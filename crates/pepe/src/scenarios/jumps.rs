@@ -16,10 +16,6 @@ fn position(line: usize, column: usize) -> TextPosition {
     TextPosition { line, column }
 }
 
-fn caret_position(h: &Harness, name: &str) -> TextPosition {
-    h.see::<Caret>(&h.path(name)).unwrap().position
-}
-
 fn selection(h: &Harness, name: &str) -> Option<(TextPosition, TextPosition)> {
     h.see::<Caret>(&h.path(name)).unwrap().selection
 }
@@ -59,7 +55,7 @@ fn any_opening_forgets_the_unfinished_jump() {
         h.finish(finished_works);
         h.settle();
         assert_eq!(h.tabs(), "!here.txt *far.txt|");
-        assert_eq!(caret_position(h, "far.txt").line, 0);
+        assert_eq!(h.caret_position("far.txt").line, 0);
         assert_eq!(h.focus(), h.text_area("far.txt"));
     });
 }
@@ -81,16 +77,16 @@ fn changed_line_hop_is_a_jump_back_and_forth() {
         h.open("hop.txt", false);
         h.work();
         assert_eq!(
-            caret_position(&h, "hop.txt").line,
+            h.caret_position("hop.txt").line,
             1,
             "первое изменённое место"
         );
         h.key("F7");
-        assert_eq!(caret_position(&h, "hop.txt").line, 3);
+        assert_eq!(h.caret_position("hop.txt").line, 3);
         h.key("Alt+Left");
-        assert_eq!(caret_position(&h, "hop.txt").line, 1);
+        assert_eq!(h.caret_position("hop.txt").line, 1);
         h.key("Alt+Right");
-        assert_eq!(caret_position(&h, "hop.txt").line, 3);
+        assert_eq!(h.caret_position("hop.txt").line, 3);
         h.check();
     }
 }
@@ -109,14 +105,14 @@ fn press_in_the_text_of_the_other_pane_places_the_caret_at_once() {
         h.exec.move_pointer(from);
         h.exec.press(from, Button::Left);
         assert_eq!(h.focus(), h.text_area("b.txt"));
-        assert_eq!(caret_position(h, "b.txt"), position(2, 3));
+        assert_eq!(h.caret_position("b.txt"), position(2, 3));
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         assert_eq!(
             selection(h, "b.txt"),
             Some((position(2, 3), position(4, 3)))
         );
-        assert_eq!(caret_position(h, "b.txt"), position(4, 3));
+        assert_eq!(h.caret_position("b.txt"), position(4, 3));
         assert_eq!(selection(h, "a.txt"), None);
     });
 }

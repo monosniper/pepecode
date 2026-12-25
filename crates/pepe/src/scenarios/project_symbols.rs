@@ -520,6 +520,7 @@ fn question_goes_in_time_while_the_list_still_moves() {
         let row = h.label(&INPUT_LINE, "run1");
         h.key("n");
         h.advance_and_wake(TYPING_DELAY - std::time::Duration::from_millis(1));
+        assert!(queries(h).is_empty(), "пауза набора не прошла");
         h.wheel(row, 3.0);
         assert!(h.exec.is_animating(), "список едет");
         h.wait(1);

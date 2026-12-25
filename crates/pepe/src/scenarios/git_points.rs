@@ -1,16 +1,15 @@
 //! Сценарии точек: поставить, смотреть изменения с неё, принять, откатить; точка перед
 //! разрушительным действием.
 
-use std::process::Command;
-
+use pepe_lib::vcs::points::POINT_LIFETIME_DAYS;
 use pepe_ui::{
     draw::parts::ChangesSpot,
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, words},
+    vcs::{both_repo, git, git_output, git_refused, press, refresh, words, write},
 };
 use crate::{
     exec::{
@@ -20,7 +19,7 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget},
     },
     files::view::panel_list_area,
-    vcs::{msg::VcsMsg, view::STATUS_DELAY},
+    vcs::msg::VcsMsg,
 };
 
 const TAB: AreaKey = panel_list_area(ComponentId::Changes);
@@ -35,40 +34,12 @@ const MENU: AreaKey = AreaKey {
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n"), ("c.txt", "в\n")];
 
-fn output(h: &Harness, arguments: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(h.path(""))
-        .output()
-        .unwrap();
-
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
-}
-
 /// Чем подписаны точки, новые первыми.
 fn reasons(h: &Harness) -> Vec<String> {
     let format = "--format=%(contents:subject)";
-    let output = output(h, &["for-each-ref", "--sort=-refname", format, "refs/pepe"]);
+    let output = git_output(h, &["for-each-ref", "--sort=-refname", format, "refs/pepe"]);
 
     output.lines().map(str::to_owned).collect()
-}
-
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
-}
-
-fn write(h: &Harness, name: &str, text: &str) {
-    std::fs::write(h.path(name), text).unwrap();
 }
 
 fn read(h: &Harness, name: &str) -> Option<String> {
@@ -105,7 +76,11 @@ fn both_after_a_point(scenario: impl Fn(&mut Harness)) {
         refresh(h);
         press(h, "Ctrl+K");
         click(h, ChangesSpot::MakePoint);
-        assert_eq!(h.notice().unwrap().0, t(UiText::PointMade));
+        let days = POINT_LIFETIME_DAYS;
+        assert_eq!(
+            h.notice().unwrap().0,
+            Phrase::PointMade { days }.to_string()
+        );
         write(h, "a.txt", "после\n");
         write(h, "поздний.txt", "п\n");
         std::fs::remove_file(h.path("c.txt")).unwrap();
@@ -128,9 +103,12 @@ fn changes_are_shown_since_the_point() {
         assert!(texts.iter().any(|it| it.starts_with("С точки ")));
         assert!(!texts.contains(&t(UiText::CommitMessage).into()));
         // Индекс, ветки и stash точка не трогает.
-        assert_eq!(output(h, &["diff", "--cached", "--name-only"]), "");
-        assert_eq!(output(h, &["stash", "list"]), "");
-        assert_eq!(output(h, &["branch", "--format=%(refname:short)"]), "trunk");
+        assert_eq!(git_output(h, &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(git_output(h, &["stash", "list"]), "");
+        assert_eq!(
+            git_output(h, &["branch", "--format=%(refname:short)"]),
+            "trunk"
+        );
         h.click_label(&TAB, "a.txt");
         h.settle();
         let page = crate::diffs::view::diff_area(
@@ -156,7 +134,7 @@ fn changes_are_shown_since_the_point() {
 fn everything_since_the_point_is_reverted() {
     both_after_a_point(|h| {
         git(h, &["add", "a.txt"]);
-        let index = output(h, &["ls-files", "-s"]);
+        let index = git_output(h, &["ls-files", "-s"]);
         click(h, ChangesSpot::RevertAll);
         assert!(h.is_visible(&MODAL));
         press(h, "Enter");
@@ -168,7 +146,7 @@ fn everything_since_the_point_is_reverted() {
         assert_eq!(read(h, "c.txt").unwrap(), "в\n");
         assert_eq!(read(h, "поздний.txt"), None);
         assert_eq!(read(h, "ранний.txt").unwrap(), "р\n");
-        assert_eq!(output(h, &["ls-files", "-s"]), index, "индекс прежний");
+        assert_eq!(git_output(h, &["ls-files", "-s"]), index, "индекс прежний");
         assert_eq!(reasons(h).len(), 2);
         assert_eq!(reasons(h)[0], t(UiText::BeforeRevertAll));
         // Откаченное не пропало: оно в новой точке.
@@ -179,8 +157,8 @@ fn everything_since_the_point_is_reverted() {
             "--format=%(objectname)",
             "refs/pepe",
         ];
-        let last = output(h, &last);
-        assert_eq!(output(h, &["show", &format!("{last}:a.txt")]), "после");
+        let last = git_output(h, &last);
+        assert_eq!(git_output(h, &["show", &format!("{last}:a.txt")]), "после");
     });
 }
 
@@ -231,12 +209,7 @@ fn aborted_merge_stays_in_a_point() {
         git(h, &["checkout", "-q", "trunk"]);
         write(h, "a.txt", "свои\n");
         git(h, &["commit", "-q", "-am", "свои"]);
-        let merge = Command::new("git")
-            .args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"])
-            .args(["merge", "-q", "их"])
-            .current_dir(h.path(""))
-            .output();
-        assert!(!merge.unwrap().status.success());
+        git_refused(h, &["merge", "-q", "их"]);
         write(h, "a.txt", "решено\n");
         refresh(h);
         h.exec.send(VcsMsg::AskAbort);

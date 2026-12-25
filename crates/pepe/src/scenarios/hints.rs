@@ -5,7 +5,10 @@ use pepe_lib::hints::hover::HOVER_DELAY;
 use serde_json::json;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::{self, Harness, in_both_orders};
+use super::{
+    diag,
+    harness::{self, Harness, in_both_orders},
+};
 use crate::{
     config::view::Language,
     exec::{
@@ -16,10 +19,9 @@ use crate::{
     hints::view::{InlayHints, SignatureHint},
     popup::view::OpenMenu,
     servers::view::TYPING_DELAY,
-    system::ServerEvent,
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::{Caret, Row, Text, Viewport},
+        view::{Caret, Row, Viewport},
     },
 };
 
@@ -630,7 +632,8 @@ fn docblock_height_follows_the_width_and_the_code_size() {
         h.wheel(point, 3.0);
         h.exec.modifiers(Mods::default());
         h.settle();
-        assert_ne!(block_rows(h, "vendor/lib.php"), narrow_rows, "кегль другой");
+        let small_rows = block_rows(h, "vendor/lib.php");
+        assert!(small_rows < narrow_rows, "{small_rows} < {narrow_rows}");
     });
 }
 
@@ -641,12 +644,7 @@ fn link_of_the_card_opens_the_page() {
             json!({"contents": {"kind": "markdown", "value": "[сайт](https://x.y) и текст"}});
         h.answers("textDocument/hover", Ok(hover));
         show_hint(h);
-        let rect = card_rect(h).expect("карточка");
-        let link = Point {
-            x: rect.x + 14.0,
-            y: rect.y + 14.0,
-        };
-        h.click_at(link, Button::Left);
+        h.click_label(&HINT_POPUP, "сайт");
         h.settle();
         assert_eq!(h.browsed_links(), ["https://x.y"]);
         assert!(h.hint().is_some(), "карточка на месте");
@@ -662,25 +660,11 @@ fn card_lines(h: &Harness) -> Vec<String> {
 
 /// Сервер присылает замечания о нынешнем тексте `a.rs`: по ошибке на первом слове строк 0 и 1.
 fn send_problems(h: &mut Harness) {
-    let path = h.path("a.rs");
-    let revision = h.see::<Text>(&path).map(|text| text.revision());
-    let problem = |line: usize, end_column: usize, message: &str| pepe_lib::diag::Problem {
-        start: pepe_core::TextPosition { line, column: 0 },
-        end: pepe_core::TextPosition {
-            line,
-            column: end_column,
-        },
-        is_error: true,
-        message: message.into(),
-        diagnostic: super::harness::sent_diagnostic(message),
-    };
-    let problems = vec![problem(0, 5, "нет alpha"), problem(1, 5, "нет gamma")];
-    h.signal(|| ServerEvent::Problems {
-        path: path.clone(),
-        revision,
-        problems: problems.clone(),
-    });
-    while h.exec.receive_background() {}
+    let problems = [
+        diag::problem(0, (0, 5), "нет alpha"),
+        diag::problem(1, (0, 5), "нет gamma"),
+    ];
+    diag::send_problems(h, "a.rs", &problems);
 }
 
 /// Замечание под указателем показывается в том же окошке, что и подсказка о слове: без подсказки -
@@ -722,6 +706,7 @@ fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
 #[test]
 fn inlays_come_when_a_project_is_opened_after_the_file() {
     for is_order_reversed in [false, true] {
+        pepe_core::local_revisions(1);
         let dir = Harness::folder(FILES);
         let window = harness::window(harness::WIDTH, harness::HEIGHT);
         let no_project = std::path::PathBuf::new();

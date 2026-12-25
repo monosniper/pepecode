@@ -493,17 +493,20 @@ fn check(name: &str) {
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
     let path = path.join(format!("{name}.txt"));
-    if std::env::var_os("PEPE_ACCEPT").is_some() {
+    if super::harness::accepts_outcomes() {
         fs::create_dir_all(path.parent().expect("каталог таблиц")).expect("каталог таблиц");
         fs::write(&path, &table).expect("таблица принята");
         return;
     }
     let accepted_text = fs::read_to_string(&path).unwrap_or_default();
     let parse_rows = |text: &str| -> BTreeMap<String, String> {
-        let lines = text.lines().filter_map(|line| line.split_once(" | "));
+        let rows = text.lines().map(|line| {
+            let row = line.split_once(" | ");
 
-        lines
-            .map(|(shortcut, outcome)| (shortcut.to_owned(), outcome.to_owned()))
+            row.unwrap_or_else(|| panic!("{name}: в строке {line:?} нет \" | \""))
+        });
+
+        rows.map(|(shortcut, outcome)| (shortcut.to_owned(), outcome.to_owned()))
             .collect()
     };
     let (new_rows, accepted_rows) = (parse_rows(&table), parse_rows(&accepted_text));

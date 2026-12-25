@@ -555,8 +555,8 @@ fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) 
 /// из `TYPING_PATHS`.
 fn check_typing_survives_panic(component: crate::exec::ComponentId) {
     use crate::exec::ComponentCall;
-    let mut total_count = 0;
     for (path_name, panic_case, discards_typing) in TYPING_PATHS {
+        let mut path_count = 0;
         for call in [
             ComponentCall::Handle,
             ComponentCall::OnEvent,
@@ -569,10 +569,10 @@ fn check_typing_survives_panic(component: crate::exec::ComponentId) {
             let panic_count =
                 super::panics::panic_at_every_point(component, call, *panic_case, check);
             println!("{path_name} {component:?}.{call:?}: {panic_count}");
-            total_count += panic_count;
+            path_count += panic_count;
         }
+        assert!(path_count > 0, "{path_name}: ни одной паники {component:?}");
     }
-    assert!(total_count > 0, "ни одной паники {component:?}");
 }
 
 #[test]

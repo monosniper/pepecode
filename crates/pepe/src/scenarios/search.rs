@@ -44,7 +44,7 @@ fn selection_range(h: &Harness, name: &str) -> ((usize, usize), (usize, usize)) 
 }
 
 /// Подсвеченные вхождения: строка, начало и конец.
-fn highlighted_matches(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
+pub(super) fn highlighted_matches(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
     let decorations = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
 
     decorations.map_or(Vec::new(), |decorations| {
@@ -53,14 +53,14 @@ fn highlighted_matches(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
 }
 
 /// Тексты, нарисованные в строке или окошке поиска.
-fn panel_texts(h: &Harness) -> Vec<String> {
+pub(super) fn panel_texts(h: &Harness) -> Vec<String> {
     let draw_list = h.exec.drawn(&INPUT_LINE).next();
     let texts = draw_list.map(|list| list.texts().into_iter().map(|it| it.text.to_owned()));
 
     texts.map_or(Vec::new(), Iterator::collect)
 }
 
-fn shows_text(h: &Harness, text: &str) -> bool {
+pub(super) fn shows_text(h: &Harness, text: &str) -> bool {
     panel_texts(h).iter().any(|it| it == text)
 }
 
@@ -262,7 +262,7 @@ fn switches_are_one_for_all_searches_and_a_bad_pattern_is_reported() {
         h.key("Esc");
         h.key("Ctrl+F");
         assert_eq!(h.prompt().unwrap().switches, [true, false, true]);
-        let switch_point = button_point(h, t(UiText::RegexSwitch));
+        let switch_point = button_point(h, KeyAction::FindRegex.name());
         h.click_at(switch_point, Button::Left);
         assert_eq!(h.prompt().unwrap().switches, [true, false, false]);
     });

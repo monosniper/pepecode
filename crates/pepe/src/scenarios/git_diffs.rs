@@ -11,7 +11,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, text_color, words},
+    vcs::{both_repo, git, press, refresh, text_color, words},
 };
 use crate::{
     diffs::{
@@ -27,7 +27,6 @@ use crate::{
     files::view::panel_list_area,
     panes::view::ShownFiles,
     texts::view::Caret,
-    vcs::view::STATUS_DELAY,
 };
 
 const CHANGES: AreaKey = panel_list_area(ComponentId::Changes);
@@ -50,17 +49,6 @@ fn edited_text() -> String {
     let text = long_text().replace("строка 5\n", "строка пять\n");
 
     text.replace("строка 30\n", "строка 30\nновая\n")
-}
-
-fn refresh(h: &mut Harness) {
-    h.return_to_window();
-    h.advance_and_wake(STATUS_DELAY);
-    h.settle();
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
 }
 
 /// Репозиторий с правленым a.txt и новым b.txt, открыто сравнение первого из них.

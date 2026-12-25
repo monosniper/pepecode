@@ -1,7 +1,7 @@
 //! Сценарии обмена с сервером: отправка ветки, обновление, слияние с парой на сервере, отказы и
 //! уведомления о них. Сервер - голый репозиторий в каталоге `.git` проекта.
 
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 use pepe_ui::{
     draw::parts::Tone,
@@ -10,7 +10,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{git, words},
+    vcs::{git, git_command, git_output, press, words},
 };
 use crate::{
     exec::{
@@ -50,10 +50,9 @@ impl Colleague {
     }
 
     fn git(&self, arguments: &[&str]) {
-        let output = Command::new("git")
-            .args(["-c", "user.name=Коллега", "-c", "user.email=k@k"])
-            .args(arguments)
-            .current_dir(&self.0)
+        let output = git_command(&self.0, arguments)
+            .env("GIT_AUTHOR_NAME", "Коллега")
+            .env("GIT_AUTHOR_EMAIL", "k@k")
             .output()
             .unwrap();
         assert!(output.status.success(), "{arguments:?}: {output:?}");
@@ -91,31 +90,15 @@ fn commit(h: &Harness, name: &str, text: &str, message: &str) {
     git(h, &["commit", "-q", "-am", message]);
 }
 
-/// Вывод git в каталоге проекта.
-fn output(h: &Harness, arguments: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(h.path(""))
-        .output()
-        .unwrap();
-
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
 /// Тема последнего коммита ветки `trunk` на сервере.
 fn server_subject(h: &Harness) -> String {
     let server = h.path(".git/server").display().to_string();
 
-    output(h, &["-C", &server, "log", "-1", "--format=%s", "trunk"])
+    git_output(h, &["-C", &server, "log", "-1", "--format=%s", "trunk"])
 }
 
 fn dialog(h: &Harness) -> Option<&DialogView> {
     h.see::<Dialog>(&AreaId::Modal)
-}
-
-fn press(h: &mut Harness, name: &str) {
-    h.key(name);
-    h.settle();
 }
 
 fn click(h: &mut Harness, area: &AreaKey, label: UiText) {
@@ -173,7 +156,7 @@ fn new_branch_goes_to_the_server_under_its_own_name() {
         press(h, "Enter");
         assert_eq!(server_subject(h), "начало", "чужая ветка цела");
         let upstream = ["rev-parse", "--abbrev-ref", "feature@{upstream}"];
-        assert_eq!(output(h, &upstream), "origin/feature");
+        assert_eq!(git_output(h, &upstream), "origin/feature");
     });
 }
 

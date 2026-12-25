@@ -504,14 +504,14 @@ fn answer_hierarchy(h: &mut Harness) {
 fn method_icon(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
     let (top, height) = row(h, name, line);
     let pieces = drawn_pieces(h, &h.text_area(name));
-    let known_icons = [Icon::ImplUp, Icon::ImplDown].map(Mark::Icon);
-    let piece = pieces
-        .iter()
-        .find(|it| known_icons.contains(&it.mark) && it.top >= top && it.top < top + height);
 
-    piece.map(|it| match it.mark {
-        Mark::Icon(icon) => (icon, it.color),
-        _ => unreachable!(),
+    pieces.iter().find_map(|it| match it.mark {
+        Mark::Icon(icon @ (Icon::ImplUp | Icon::ImplDown))
+            if it.top >= top && it.top < top + height =>
+        {
+            Some((icon, it.color))
+        }
+        _ => None,
     })
 }
 

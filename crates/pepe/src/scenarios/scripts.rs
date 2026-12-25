@@ -712,16 +712,9 @@ fn found_words_are_marked_in_wrapped_and_shifted_lines() {
             assert_eq!(viewport.left > 0.0, !is_wrapped);
             let start = viewport.find((0, 241)).unwrap();
             let match_color = h.see::<Style>(&()).unwrap().theme.found;
-            let area = h.text_area("a.txt");
-            let items = h.exec.drawn(&area).flat_map(DrawList::items);
-            let marks: Vec<(f32, f32, i32)> = (items.filter_map(|item| match item {
-                Item::Fill {
-                    edges, top, color, ..
-                } if *color == match_color && edges.0 < edges.1 => Some((edges.0, edges.1, *top)),
-                _ => None,
-            }))
-            .collect();
-            let [(left, right, top)] = marks[..] else {
+            let mut marks = exact_fills(h, "a.txt", match_color);
+            marks.retain(|(edges, ..)| edges.0 < edges.1);
+            let [((left, right), top, _)] = marks[..] else {
                 panic!("{marks:?}");
             };
             assert!((f64::from(left) - start.x).abs() < 0.01, "{left} {start:?}");
@@ -822,7 +815,7 @@ fn composed_text_stands_at_the_caret_of_a_long_line() {
     in_both_orders(&[("a.txt", &"z".repeat(180))], |h| {
         h.open("a.txt", false);
         h.key("End");
-        for _ in ["без переноса", "с переносом"] {
+        for mode in ["без переноса", "с переносом"] {
             let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
             let cell = f64::from(viewport.grid.cell);
             assert!(viewport.rows.last().unwrap().from > 0);
@@ -834,13 +827,13 @@ fn composed_text_stands_at_the_caret_of_a_long_line() {
                 let (preedit, _) = rows.iter().find(|(_, text)| text == "ni").unwrap();
                 assert!(
                     (preedit.x - caret.x).abs() < 1.0,
-                    "{column}: {preedit:?} {caret:?}"
+                    "{mode}, {column}: {preedit:?} {caret:?}"
                 );
                 let composing = h.exec.text_caret().unwrap();
                 assert_eq!((composing.y, preedit.y), (caret.y, caret.y));
-                assert!((composing.x - caret.x - cell).abs() < 1.0);
+                assert!((composing.x - caret.x - cell).abs() < 1.0, "{mode}");
                 h.compose("", 0);
-                assert_eq!(h.exec.text_caret().unwrap(), caret);
+                assert_eq!(h.exec.text_caret().unwrap(), caret, "{mode}");
                 (0..10).for_each(|_| h.key("Left"));
             }
             h.key("End");

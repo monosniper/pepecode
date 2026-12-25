@@ -150,11 +150,12 @@ impl Default for Git {
     }
 }
 
-/// Исполняет команду git в каталоге проекта с одними и теми же автором и временем.
-pub fn git(h: &Harness, arguments: &[&str]) {
-    let output = Command::new("git")
+/// Команда git в каталоге `directory` с одними и теми же автором и временем.
+pub fn git_command(directory: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
         .args(arguments)
-        .current_dir(h.path(""))
+        .current_dir(directory)
         // Настройки машины (подпись коммитов, свои хуки) сценарию мешают.
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -163,10 +164,45 @@ pub fn git(h: &Harness, arguments: &[&str]) {
         .env("GIT_COMMITTER_NAME", "Мария Котова")
         .env("GIT_COMMITTER_EMAIL", "m@k")
         .env("GIT_AUTHOR_DATE", "1700000000 +0000")
-        .env("GIT_COMMITTER_DATE", "1700000000 +0000")
-        .output()
-        .expect("git");
+        .env("GIT_COMMITTER_DATE", "1700000000 +0000");
+
+    command
+}
+
+/// Исполняет команду git, которая обязана удаться.
+pub fn git(h: &Harness, arguments: &[&str]) {
+    let output = git_command(&h.path(""), arguments).output().expect("git");
     assert!(output.status.success(), "{arguments:?}: {output:?}");
+}
+
+/// Исполняет команду git, которая обязана отказать: например, слияние с конфликтом.
+pub fn git_refused(h: &Harness, arguments: &[&str]) {
+    let output = git_command(&h.path(""), arguments).output().expect("git");
+    assert!(!output.status.success(), "{arguments:?}: {output:?}");
+}
+
+/// Вывод команды git без перевода строки в конце.
+pub fn git_output(h: &Harness, arguments: &[&str]) -> String {
+    let output = git_command(&h.path(""), arguments).output().expect("git");
+    let output = String::from_utf8(output.stdout).unwrap();
+
+    output.trim_end().to_owned()
+}
+
+/// Состояние на диске сменилось: редактор узнаёт об этом, когда окно получает фокус.
+pub fn refresh(h: &mut Harness) {
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+}
+
+pub fn press(h: &mut Harness, name: &str) {
+    h.key(name);
+    h.settle();
+}
+
+pub fn write(h: &Harness, name: &str, text: &str) {
+    std::fs::write(h.path(name), text).unwrap();
 }
 
 /// Открывает окно проекта `files`, который лежит в репозитории на ветке `trunk` с одним коммитом.
@@ -434,10 +470,7 @@ pub fn open_review(h: &mut Harness, base: &str) {
             "дом",
         ],
     ] {
-        let output = Command::new("git")
-            .args(arguments)
-            .current_dir(&home)
-            .output();
+        let output = git_command(&home, arguments).output();
         assert!(output.unwrap().status.success());
     }
     let info = RequestInfo {
@@ -465,13 +498,7 @@ pub fn open_review(h: &mut Harness, base: &str) {
 
 /// Последний коммит проекта.
 pub fn head(h: &Harness) -> String {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(h.path(""))
-        .output()
-        .expect("git");
-
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    git_output(h, &["rev-parse", "HEAD"])
 }
 
 /// Проект `files`, открытый как запрос на слияние: его изменения - файлы `changed` из второго
@@ -710,6 +737,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         assert!(words(h, &authors_column).is_empty());
     });
 }
+
 /// Колесо над шапкой и подвалом панели прокручивает показанный в ней список.
 #[test]
 fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {

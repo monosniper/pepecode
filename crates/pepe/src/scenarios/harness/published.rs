@@ -1,5 +1,6 @@
 //! Чтение опубликованного и нарисованного.
 
+use pepe_core::TextPosition;
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::{DrawList, Raster, parts::Tone};
 
@@ -17,7 +18,7 @@ use crate::{
     search::view::{Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
-    texts::view::{Decorations, Text},
+    texts::view::{Caret, Decorations, Text},
 };
 
 /// Надписи списка рисования без номеров строк: прямоугольник и текст.
@@ -42,6 +43,18 @@ pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
 }
 
 impl Harness {
+    /// Место главного курсора в тексте `name`.
+    pub fn caret_position(&self, name: &str) -> TextPosition {
+        self.see::<Caret>(&self.path(name)).unwrap().position
+    }
+
+    /// `caret_position` парой: строка и столбец.
+    pub fn caret_line_column(&self, name: &str) -> (usize, usize) {
+        let position = self.caret_position(name);
+
+        (position.line, position.column)
+    }
+
     /// Полоса вкладок панели с номером `index`, считая слева направо и сверху вниз.
     pub fn tab_bar(&self, index: usize) -> AreaKey {
         let panes = &self.see::<Tabs>(&()).unwrap().panes;

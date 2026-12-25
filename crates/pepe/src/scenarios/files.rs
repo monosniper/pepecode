@@ -1536,7 +1536,9 @@ fn folders_are_read_again_only_when_their_names_could_change() {
         h.settle();
         h.wait(1);
         h.settle();
-        assert_eq!(h.listed().len(), 2);
+        let mut listed = h.listed();
+        listed.sort();
+        assert_eq!(listed, [h.path(""), h.path("src")]);
         fs::write(h.path("new"), "").unwrap();
         h.return_to_window();
         h.settle();
@@ -1689,7 +1691,7 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
     let is_in_sight = |h: &Harness, bottom: f64| {
         let tree = place_of(&h.exec, &TREE).unwrap();
 
-        bottom <= tree.y + tree.height + 0.5
+        bottom > tree.y && bottom <= tree.y + tree.height + 0.5
     };
     in_both_orders(&files, |h| {
         press_key(h, "Alt+1");
@@ -1708,10 +1710,11 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
         h.settle();
         press_key(h, "Alt+1");
         press_key(h, "Home");
-        while h.see::<FileTree>(&()).unwrap().count < 40 {
+        for _ in 0..40 {
             press_key(h, "Right");
             press_key(h, "Down");
         }
+        assert!(h.see::<FileTree>(&()).unwrap().count >= 40);
         start_new_folder(h);
         let field = place_of(&h.exec, &NAME).unwrap();
         assert!(is_in_sight(h, field.y + field.height), "{field:?}");
