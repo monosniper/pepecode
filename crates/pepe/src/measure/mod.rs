@@ -11,6 +11,7 @@ mod highlighting;
 mod live;
 mod redraw;
 mod request;
+mod right_to_left;
 mod typing;
 mod work;
 
@@ -61,6 +62,7 @@ pub fn run() -> ExitCode {
         ("live", live::rows),
         ("highlighting", highlighting::rows),
         ("typing", typing::rows),
+        ("right_to_left", right_to_left::rows),
     ])
 }
 

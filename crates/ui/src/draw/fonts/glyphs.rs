@@ -3,6 +3,7 @@
 
 use std::{
     borrow::Cow,
+    ops::Range,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -12,7 +13,7 @@ use cosmic_text::{
 };
 use pepe_core::{
     TAB_WIDTH,
-    bidi::{Direction, mirrored, place},
+    bidi::{Direction, PlacedGrapheme, mirrored, place, without_paragraph_breaks},
     cells,
 };
 
@@ -20,7 +21,9 @@ use crate::{
     draw::{
         Face, FontDatabase,
         canvas::{Canvas, blend},
-        fonts::visual_order::{VisualOrder, order_of_glyphs, reorder_grid},
+        fonts::visual_order::{
+            OrderedPlaces, VisualOrder, move_glyphs, order_of_glyphs, reorder_grid,
+        },
     },
     syntax::Span,
     theme::{BOLD, ITALIC, Theme},
@@ -28,8 +31,6 @@ use crate::{
 
 const CODE_FONT: &[u8] = include_bytes!("../../../assets/JetBrainsMono.ttf");
 const UI_FONT: &[u8] = include_bytes!("../../../assets/Onest.ttf");
-
-const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
 #[derive(Clone)]
 pub(crate) struct LaidOutLine {
@@ -39,7 +40,7 @@ pub(crate) struct LaidOutLine {
     pub width: f32,
     /// Место курсора перед каждым символом и после последнего, в порядке символов строки. Слева
     /// направо это левые края символов и правый край последнего.
-    pub(crate) char_edges: Vec<f32>,
+    pub(crate) char_edges: Arc<Vec<f32>>,
     /// `None` - символы стоят слева направо в своём порядке.
     pub(crate) visual_order: Option<VisualOrder>,
     pub(in crate::draw) ink: InkExtent,
@@ -126,25 +127,6 @@ pub(crate) fn own_fonts() -> FontSystem {
     db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
 
     FontSystem::new_with_locale_and_db("en-US".into(), db)
-}
-
-/// Строка без разделителей абзацев: `ShapeLine` паникует на строке из нескольких абзацев разного
-/// направления. Разделитель заменяется пробелом той же длины в байтах, чтобы байты глифов
-/// оставались байтами исходной строки: по ним ищутся участки цвета.
-fn without_paragraph_breaks(text: &str) -> Cow<'_, str> {
-    if !text.contains(PARAGRAPH_BREAKS) {
-        return text.into();
-    }
-
-    (text.chars())
-        .map(|ch| match ch {
-            '\u{85}' => '\u{a0}',
-            '\u{2029}' => '\u{2007}',
-            ch if PARAGRAPH_BREAKS.contains(&ch) => ' ',
-            ch => ch,
-        })
-        .collect::<String>()
-        .into()
 }
 
 /// Ширина таба в ячейках и сколько ячеек от края таба до начала текста: в строке, разложенной не с
@@ -234,7 +216,7 @@ fn shape_font(
         }
     };
     let mut visual_order = None;
-    let mut char_edges = char_edges;
+    let mut char_edges = Arc::new(char_edges);
     if let Some(direction) = direction {
         let (order, caret_edges) = match is_monospace {
             true => {
@@ -261,12 +243,94 @@ fn shape_font(
     }
 }
 
+/// Раскладывает видимую в ячейках `cells` часть строки кода, места символов которой - `places`.
+/// Глифы стоят на тех же местах, что и в разложенной целиком.
+pub(crate) fn shape_visible(
+    fonts: &mut FontSystem,
+    places: &OrderedPlaces,
+    cells: &Range<usize>,
+    (scale, code): (f32, f32),
+) -> LaidOutLine {
+    let (family, size, _, weight) = Face::Code.spec();
+    let size = size * scale * Face::Code.zoom(code);
+    let line_height = Face::Code.line_at(scale, code) as f32;
+    let attrs = Attrs::new()
+        .family(Family::Name(family))
+        .weight(cosmic_text::Weight(weight));
+    let attrs = AttrsList::new(&attrs);
+    let (order, cell) = (&places.order, places.cell);
+    let (placed_graphemes, tab_width) = (&order.placed_graphemes, order.tab_width);
+    let zero_line = shape_line(fonts, "0", &attrs, Shaping::Basic, (size, tab_width));
+    let mut glyphs = Vec::new();
+    #[cfg(any(test, feature = "drawn"))]
+    let mut drawn_text = String::new();
+    for part in order.visible_parts(cells) {
+        let end = placed_graphemes
+            .get(part.end)
+            .map(|next| next.byte as usize);
+        let part = &placed_graphemes[part];
+        let start = part[0].byte as usize;
+        let text = without_paragraph_breaks(&order.text[start..end.unwrap_or(order.text.len())]);
+        let shown_text = mirror_signs(&text, part);
+        let simple = shape_line(
+            fonts,
+            &shown_text,
+            &attrs,
+            Shaping::Basic,
+            (size, tab_width),
+        );
+        let start_cell = part[0].cell as usize;
+        let tabs = Tabs {
+            width: tab_width,
+            start_cell,
+        };
+        let (part_glyphs, ..) = lay_on_grid(fonts, &text, &attrs, (size, tabs), simple.glyphs);
+        // У таба нет глифа в шрифте, и вместо него нарисовалась бы заглушка.
+        let visible_glyphs = (part_glyphs.into_iter())
+            .filter(|glyph| text.as_bytes()[glyph.start] != b'\t')
+            .map(|glyph| LayoutGlyph {
+                start: glyph.start + start,
+                end: glyph.end + start,
+                x: glyph.x + start_cell as f32 * cell,
+                ..glyph
+            });
+        let first = glyphs.len();
+        glyphs.extend(visible_glyphs);
+        move_glyphs(&mut glyphs[first..], placed_graphemes, cell);
+        #[cfg(any(test, feature = "drawn"))]
+        drawn_text.push_str(&text);
+    }
+    let width = placed_graphemes
+        .last()
+        .map_or(0, |last| last.cell + last.width) as f32
+        * cell;
+
+    LaidOutLine {
+        ink: InkExtent::of(fonts, &glyphs, width),
+        glyphs,
+        baseline: (line_height + zero_line.max_ascent - zero_line.max_descent) / 2.0,
+        width,
+        char_edges: Arc::clone(&places.caret_edges),
+        visual_order: Some(places.visual_order.clone()),
+        #[cfg(any(test, feature = "drawn"))]
+        drawn: (drawn_text, family, weight, line_height),
+    }
+}
+
 /// Строка, в которой парные знаки внутри письма справа налево заменены отражёнными.
 fn with_mirrored_signs(text: &str, direction: Direction) -> Cow<'_, str> {
     if !text.chars().any(|ch| mirrored(ch) != ch) {
         return text.into();
     }
-    let placed_graphemes = place(text, TAB_WIDTH, direction);
+
+    mirror_signs(text, &place(text, TAB_WIDTH, direction))
+}
+
+/// Текст графем `placed_graphemes`, в котором парные знаки внутри письма справа налево заменены отражёнными.
+fn mirror_signs<'a>(text: &'a str, placed_graphemes: &[PlacedGrapheme]) -> Cow<'a, str> {
+    if !text.chars().any(|ch| mirrored(ch) != ch) {
+        return text.into();
+    }
     let is_right_to_left = placed_graphemes
         .iter()
         .flat_map(|grapheme| (grapheme.column..grapheme.next).map(|_| grapheme.is_right_to_left));
@@ -660,8 +724,6 @@ pub(crate) fn draw_glyphs(
 
 #[cfg(test)]
 mod tests {
-    use std::borrow::Cow;
-
     use super::*;
 
     #[test]
@@ -719,15 +781,5 @@ mod tests {
             assert!(bytes <= MAX_GLYPH_BYTES);
             assert!(cache.image(&shared, key).is_some(), "новый глиф на месте");
         }
-    }
-
-    #[test]
-    fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
-        let text = "a\u{85}b\u{2029}c\rd";
-        let cleaned_text = without_paragraph_breaks(text);
-        assert_eq!(cleaned_text.len(), text.len());
-        assert!(!cleaned_text.contains(PARAGRAPH_BREAKS));
-        assert_eq!(cleaned_text.find('c'), text.find('c'));
-        assert!(matches!(without_paragraph_breaks("abc"), Cow::Borrowed(_)));
     }
 }
