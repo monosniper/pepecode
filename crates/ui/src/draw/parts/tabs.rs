@@ -5,8 +5,11 @@ use std::path::Path;
 
 use super::Painter;
 use crate::draw::{
-    FILL_HOVER, Face, FloatingShape, Icon, Item, NameColors, PixelRect, Rect, Size, canvas::blend,
-    geom::scaled, layout::SPACE, name_color, parts::files::tree::GAP,
+    FILL_HOVER, Face, FloatingShape, Icon, Item, NameColors, PixelRect, Rect, Size,
+    geom::scaled,
+    layout::SPACE,
+    name_color,
+    parts::files::tree::{GAP, foreign_color},
 };
 
 /// Вкладка на своём месте в рядах.
@@ -245,7 +248,7 @@ impl Painter<'_> {
         let color = match tab.tint {
             Some((path, names)) => name_color(theme, names, (path, false), color),
             None if tab.is_untitled => theme.muted,
-            None if tab.is_outside_project => blend(color, theme.foreign, 170),
+            None if tab.is_outside_project => foreign_color(theme, color),
             None => color,
         };
         let at = (left, scale.centered(Face::Body, top, height));

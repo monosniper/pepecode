@@ -762,9 +762,8 @@ mod tests {
 
     #[test]
     fn glyph_images_do_not_grow_without_bound() {
-        let mut fonts = own_fonts();
+        let fonts = own_fonts();
         let font_id = fonts.db().faces().next().unwrap().id;
-        let shared = Mutex::new(&mut fonts);
         let mut cache = GlyphCache::default();
         let image = SwashImage {
             data: vec![0; MAX_GLYPH_BYTES / 4],
@@ -779,7 +778,10 @@ mod tests {
             let cached_glyphs = cache.swash.image_cache.values().flatten();
             let bytes: usize = cached_glyphs.map(|image| image.data.len()).sum();
             assert!(bytes <= MAX_GLYPH_BYTES);
-            assert!(cache.image(&shared, key).is_some(), "новый глиф на месте");
+            assert!(
+                cache.swash.image_cache.contains_key(&key),
+                "новый глиф на месте"
+            );
         }
     }
 }

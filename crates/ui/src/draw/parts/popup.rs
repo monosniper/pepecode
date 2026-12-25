@@ -646,7 +646,7 @@ fn paint_label(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::SIZE;
+    use super::super::tests::window_area;
     use super::*;
     use crate::draw::{DEFAULT_STYLE, DrawList};
 
@@ -669,15 +669,6 @@ mod tests {
             rows,
             selected: 1,
             kind,
-        }
-    }
-
-    fn window_area() -> PixelRect {
-        PixelRect {
-            left: 0,
-            top: 0,
-            width: SIZE.0,
-            height: SIZE.1,
         }
     }
 

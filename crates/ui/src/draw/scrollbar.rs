@@ -49,10 +49,9 @@ pub fn mark_at((row, rows): (usize, usize), (height, line): (usize, usize), scal
 /// Верх и длина ползунка, если в тексте `rows` рядов высотой `line`, а прокручен он до ряда `top`.
 /// `None` - прокручивать нечего.
 pub fn thumb_at(
-    height: usize,
-    scale: f32,
-    line: usize,
     (top, rows): (f64, usize),
+    (height, line): (usize, usize),
+    scale: f32,
 ) -> Option<(f64, f64)> {
     let height = height as f64;
     let visible_rows = height / line as f64;

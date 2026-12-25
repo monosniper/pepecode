@@ -101,7 +101,7 @@ impl Painter<'_> {
         let border = scale.size(1.0);
         self.out.fill(
             (0.0, width as f32),
-            (height - border) as i32,
+            height.saturating_sub(border) as i32,
             border,
             border_color,
         );

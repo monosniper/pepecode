@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn long_names_leave_room_for_the_totals() {
         let fonts = Fonts::new();
-        for width in [90, 120, 200, 340] {
+        for width in [90, 120, 200, 340, 600] {
             let mut out = DrawList::default();
             let painter = &mut Painter {
                 out: &mut out,
@@ -752,6 +752,12 @@ mod tests {
             let totals = texts.iter().find(|it| it.text == "+14").unwrap();
             let name = texts.iter().find(|it| it.text.starts_with('О'));
             assert!(name.is_none_or(|name| name.left + name.width <= totals.left));
+            let directory = texts.iter().find(|it| it.text.starts_with("app"));
+            if let (Some(name), Some(directory)) = (name, directory) {
+                assert!(name.left + name.width <= directory.left, "{width}");
+                assert!(directory.left + directory.width <= totals.left, "{width}");
+            }
+            assert_eq!(directory.is_some(), width > 340, "{width}");
             let badge = texts.iter().find(|it| it.text == "частично");
             assert!(
                 badge.is_none_or(|badge| badge.left >= SPACE + NAME_LEFT),

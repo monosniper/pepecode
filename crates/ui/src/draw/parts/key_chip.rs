@@ -28,8 +28,12 @@ impl KeyChip<'_> {
         }
     }
 
+    fn has_remove_button(&self) -> bool {
+        self.removable && self.state != ChipState::Fixed
+    }
+
     pub fn width(&self, painter: &Painter) -> f32 {
-        let right_padding = match self.removable && self.state != ChipState::Fixed {
+        let right_padding = match self.has_remove_button() {
             true => CROSS_GAP + CROSS + CROSS_PAD,
             false => PAD,
         };
@@ -42,9 +46,7 @@ impl KeyChip<'_> {
 
     /// Место крестика; `None`, если плашку удалить нельзя.
     pub fn remove_button(&self, painter: &Painter) -> Option<Rect> {
-        let has_button = self.removable && self.state != ChipState::Fixed;
-
-        has_button.then(|| Rect {
+        self.has_remove_button().then(|| Rect {
             left: self.at.0
                 + painter.scaled(PAD)
                 + self.warning_width(painter)

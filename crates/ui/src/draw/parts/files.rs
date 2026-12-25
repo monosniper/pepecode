@@ -10,14 +10,14 @@ use super::{FieldState, GhostButton, Painter, RowBackground, RowState, Surface, 
 use crate::draw::{
     DrawList, Face, FieldLayout, Fonts, HAIRLINE_ALPHA, Icon, NameColors, PixelRect, Rect, Scale,
     Size, UiStyle,
-    canvas::blend,
     layout::SPACE,
     name_color,
     parts::{
         field::{FIELD_PAD, FieldBorder, INLINE_FIELD_HEIGHT},
         files::tree::{
             BUTTON, FilesHeader, FilesHeaderSpot, GAP, HEADER_HEIGHT, ICON, NAME_RIGHT, RowContent,
-            SEGMENT_PAD, SETTINGS, TreeEdit, TreeMarks, row_height, worst_problem_under,
+            SEGMENT_PAD, SETTINGS, TreeEdit, TreeMarks, foreign_color, row_height,
+            worst_problem_under,
         },
     },
 };
@@ -475,7 +475,7 @@ impl Painter<'_> {
                 }
                 Some(names) => name_color(theme, names, (&node.path, node.dir), theme.text),
                 None if is_outside_project(&node.path, tree.root()) => {
-                    blend(theme.text, theme.foreign, 170)
+                    foreign_color(theme, theme.text)
                 }
                 None => theme.text,
             };

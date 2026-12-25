@@ -1,8 +1,6 @@
 //! Окно "Слияние": свой текст, результат и их текст рядом. Результат рисует сам редактор, здесь -
 //! всё вокруг него и две крайние колонки.
 
-use std::sync::Arc;
-
 use pepe_core::merge_result::MergeSide;
 
 use super::{FilledButton, FilledButtonKind, GhostButton, Painter, RowState};
@@ -557,7 +555,7 @@ impl MergeView<'_> {
                         true => (theme.dim, None),
                         false => (theme.text, line.colors.clone()),
                     };
-                    (painter.out).code(&Arc::clone(&laid_line), (-shift, top), color, colors);
+                    (painter.out).code(&laid_line, (-shift, top), color, colors);
                     if line.is_refused && laid_line.width() > 0.0 {
                         let middle = top + line_height as i32 / 2;
                         let thickness = scale.size(1.0);

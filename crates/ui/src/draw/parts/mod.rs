@@ -210,6 +210,17 @@ impl Painter<'_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use crate::draw::PixelRect;
 
     pub(in crate::draw) const SIZE: (usize, usize) = (420, 200);
+
+    /// Окно размером `SIZE`.
+    pub(super) fn window_area() -> PixelRect {
+        PixelRect {
+            left: 0,
+            top: 0,
+            width: SIZE.0,
+            height: SIZE.1,
+        }
+    }
 }

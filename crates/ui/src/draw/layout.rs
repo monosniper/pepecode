@@ -121,7 +121,7 @@ pub fn with_preview(
 /// Место под редактор в окне шириной `width`, если ширина панели файлов при масштабе 1 - `panel`.
 /// Возвращает ширину панели в пикселях, левый край и ширину места. Между ними и у краёв виден фон
 /// окна.
-pub fn editor_area(width: usize, scale: f32, panel_width: f32) -> (usize, (usize, usize)) {
+fn editor_area(width: usize, scale: f32, panel_width: f32) -> (usize, (usize, usize)) {
     let gap = crate::draw::geom::scaled(SPACE, scale);
     let panel_width = ((panel_width * scale) as usize).min(width / 2);
     let left = if panel_width == 0 {
@@ -157,7 +157,7 @@ pub fn layout(
             .min(height - title_height);
     let middle_height = height - title_height - status_height;
     let gap = crate::draw::geom::scaled(SPACE, scale);
-    let (panel_width, _) = self::editor_area(width, scale, panel);
+    let (panel_width, _) = editor_area(width, scale, panel);
     let collapsed_width = match panel_width == 0 && collapsed {
         true => crate::draw::geom::scaled(COLLAPSED_PANEL_WIDTH, scale).min(width / 2),
         false => 0,

@@ -644,7 +644,7 @@ pub struct ModalDialog<'a> {
     /// Значок предупреждения перед заголовком.
     pub warning: bool,
     pub title: &'a str,
-    /// Есть кнопка закрытия: тогда окошко закрывается и по Esc.
+    /// Есть кнопка закрытия.
     pub close: bool,
     /// Имя файла в начале пояснения, подписью на фоне кода. Если пустое, подписи нет.
     pub name: &'a str,
@@ -707,18 +707,9 @@ pub fn clamp_shifted(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::SIZE;
+    use super::super::tests::window_area;
     use super::*;
     use crate::draw::{DEFAULT_STYLE, DrawList};
-
-    fn window_area() -> PixelRect {
-        PixelRect {
-            left: 0,
-            top: 0,
-            width: SIZE.0,
-            height: SIZE.1,
-        }
-    }
 
     const TEXT: &str = "изменён на диске; во вкладке несохранённые правки, и их можно записать \
         поверх или взять текст с диска вместо них.";

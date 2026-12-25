@@ -486,7 +486,7 @@ impl ShadowMask {
 impl Canvas<'_> {
     /// Рисует дугу кольца с центром в (`x`, `y`): `radius` - до середины черты, `thickness` - её
     /// толщина. Дуга начинается от доли оборота `from` (ноль - верх, по часовой стрелке) и занимает
-    /// долю `sweep`. Край сглажен.
+    /// долю `sweep`. Края вдоль черты сглажены, торцы - нет.
     pub(crate) fn ring(
         &mut self,
         (x, y): (f32, f32),
@@ -509,8 +509,8 @@ impl Canvas<'_> {
                 let coverage = (thickness / 2.0 - ((dx * dx + dy * dy).sqrt() - radius).abs()
                     + 0.5)
                     .clamp(0.0, 1.0);
-                let turn = dx.atan2(-dy) / std::f32::consts::TAU;
-                if coverage > 0.0 && (turn - from).rem_euclid(1.0) <= sweep {
+                let turn = || dx.atan2(-dy) / std::f32::consts::TAU;
+                if coverage > 0.0 && (turn() - from).rem_euclid(1.0) <= sweep {
                     *pixel = blend(*pixel, color, (coverage * 255.0) as u32);
                 }
             }

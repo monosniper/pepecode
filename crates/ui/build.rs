@@ -80,10 +80,12 @@ fn parts(svg: &str) -> Result<Vec<(bool, String)>, String> {
             "svg" | "/svg" => {}
             "path" | "path/" => {
                 let path_data = attribute(element, "d").ok_or("путь без d")?;
-                parts.push((
-                    attribute(element, "fill") == Some("currentColor"),
-                    path_data.to_owned(),
-                ));
+                let is_filled = match attribute(element, "fill") {
+                    Some("currentColor") => true,
+                    Some("none") | None => false,
+                    Some(fill) => return Err(format!("неизвестная заливка {fill}")),
+                };
+                parts.push((is_filled, path_data.to_owned()));
             }
             _ => return Err(format!("неизвестный элемент <{tag}>")),
         }

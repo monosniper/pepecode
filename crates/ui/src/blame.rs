@@ -47,16 +47,19 @@ mod tests {
 
     #[test]
     fn date_is_the_one_the_author_saw() {
-        let blame = |utc_offset| Blame {
+        // 23:40 29 февраля по UTC.
+        const LATE_EVENING: u64 = 1_709_250_000;
+        let blame = |time, utc_offset| Blame {
             author: String::new(),
-            time: 1_709_250_000,
+            time,
             utc_offset,
             summary: String::new(),
             label: String::new(),
         };
-        // 23:40 29 февраля по UTC.
-        assert_eq!(blame(0).date(), "29.02.2024");
-        assert_eq!(blame(3 * 3600).date(), "01.03.2024");
-        assert_eq!(blame(-8 * 3600).date(), "29.02.2024");
+        assert_eq!(blame(LATE_EVENING, 0).date(), "29.02.2024");
+        assert_eq!(blame(LATE_EVENING, 3 * 3600).date(), "01.03.2024");
+        assert_eq!(blame(LATE_EVENING, -8 * 3600).date(), "29.02.2024");
+        let after_midnight = LATE_EVENING - 23 * 3600;
+        assert_eq!(blame(after_midnight, -8 * 3600).date(), "28.02.2024");
     }
 }

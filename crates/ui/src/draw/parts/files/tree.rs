@@ -141,6 +141,11 @@ pub enum FilesHeaderSpot {
 /// Корень проекта, состояния его файлов и красить ли директории, внутри которых есть изменения.
 pub type NameColors<'a> = (&'a Path, &'a GitStatuses, bool);
 
+/// Цвет имени чужого проекту файла вместо обычного цвета `base_color`.
+pub(crate) fn foreign_color(theme: &Theme, base_color: u32) -> u32 {
+    blend(base_color, theme.foreign, 170)
+}
+
 /// Цвет имени `path` (директории, если `is_dir`) вместо обычного цвета `base_color`. `root` -
 /// корень проекта, `colors_folders` - красить ли директории, внутри которых есть изменения. Файл с
 /// состоянием git, кроме игнорируемого, получает цвет этого состояния. Цвет чужого проекту файла
@@ -157,7 +162,7 @@ pub fn name_color(
         Some(GitStatus::Untracked) => theme.untracked,
         Some(GitStatus::Deleted) => theme.deleted,
         Some(GitStatus::Conflict) => theme.conflict,
-        _ if pepe_core::is_outside_project(path, root) => blend(base_color, theme.foreign, 170),
+        _ if pepe_core::is_outside_project(path, root) => foreign_color(theme, base_color),
         Some(GitStatus::Ignored) => theme.dim,
         None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
         None => base_color,
