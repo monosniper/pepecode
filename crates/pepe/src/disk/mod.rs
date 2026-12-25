@@ -463,7 +463,9 @@ impl Component for Disk {
 
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
-            DiskMsg::WatchEvent(WatchEvent::Paths(paths)) => self.handle_changes(paths, cx),
+            DiskMsg::WatchEvent(WatchEvent::Paths(paths)) | DiskMsg::HeadMoved(paths) => {
+                self.handle_changes(paths, cx)
+            }
             DiskMsg::WatchEvent(WatchEvent::EventsLost) | DiskMsg::CheckEverything => {
                 self.check_everything(cx)
             }

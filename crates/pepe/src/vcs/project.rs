@@ -8,6 +8,7 @@ use std::{
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
+        git::statuses,
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
         status::{STATUS_COMMAND, StatusEntry, entries, name_statuses},
     },
@@ -41,7 +42,7 @@ use crate::{
         msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
     status::msg::StatusMsg,
-    system::{GitOutput, System, WatchEvent},
+    system::{FileChange, GitOutput, System, WatchEvent},
 };
 
 /// Каталоги, в которых git хранит HEAD, индекс и ветки проекта `root`: у рабочей копии `git
@@ -131,6 +132,7 @@ impl Vcs {
     /// Забывает репозиторий прежнего проекта: без него не бывает ни состояний, ни авторов.
     fn forget_repo(&mut self, cx: &mut Cx<Self>) {
         self.local_branches.git_dirs.clear();
+        self.local_branches.head = None;
         if !self.has_project() {
             self.local_branches = LocalBranches::default();
             self.file_decorations.remove(&ComponentId::Vcs, cx);
@@ -245,6 +247,8 @@ impl Vcs {
             return;
         }
         let repo_appeared = branches.has_repo() && !self.local_branches.has_repo();
+        let old_head = self.local_branches.head.take();
+        let moved_head = old_head.zip(branches.head.clone());
         self.local_branches = branches;
         let git_dirs = &self.local_branches.git_dirs;
         self.git_watches.retain(|dir, _| git_dirs.contains(dir));
@@ -264,6 +268,48 @@ impl Vcs {
         if repo_appeared {
             self.ask_statuses(cx);
             self.ask_shown_blame(cx);
+        }
+        if let Some((old, new)) = moved_head.filter(|(old, new)| old != new) {
+            self.ask_head_changes(old, new, cx);
+        }
+    }
+
+    /// Спрашивает, какие файлы различаются в коммитах `old` и `new`: HEAD сдвинулся, и на диске
+    /// они сменились, даже если за их каталогами никто не следит.
+    fn ask_head_changes(&self, old: String, new: String, cx: &mut Cx<Self>) {
+        let (root, toplevel) = (self.root.clone(), self.local_branches.toplevel.clone());
+        let project = root.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let arguments = ["diff", "--no-renames", "--name-status", "-z", &old, &new];
+            let output = system.git(&root, &arguments, LOCAL_TIMEOUT);
+            let output = output.unwrap_or_default();
+            let changes = statuses(&output)
+                .into_iter()
+                .map(|(letter, path)| FileChange {
+                    path: toplevel.join(path),
+                    existence_changed: matches!(letter, "A" | "D"),
+                });
+
+            changes.collect::<Vec<_>>()
+        });
+        cx.query(query, move |answer| VcsMsg::HeadMoved {
+            root: project.clone(),
+            answer,
+        });
+    }
+
+    /// Файлы, изменённые сдвигом HEAD, сменились на диске; ответ о прежнем проекте не нужен.
+    pub(super) fn head_moved(
+        &mut self,
+        root: &Path,
+        answer: Answer<Vec<FileChange>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Answer::Cached(changes) | Answer::Fresh(changes)) = answer else {
+            return;
+        };
+        if root == self.root && !changes.is_empty() {
+            cx.send(DiskMsg::HeadMoved(changes));
         }
     }
 

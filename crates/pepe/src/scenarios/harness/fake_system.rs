@@ -585,15 +585,22 @@ impl System for FakeSystem {
     /// Текст после правки диапазоном обязан совпасть с целым текстом, присланным вместе с ней.
     fn notify_server(&self, server_id: SubscriptionId, notice: DocumentNotice) {
         let mut state = self.state();
+        if !state.servers.contains_key(&server_id) {
+            return;
+        }
         let notice_kind = match &notice {
             DocumentNotice::Open { .. } => "open",
             DocumentNotice::Change { .. } => "change",
             DocumentNotice::Close(_) => "close",
+            DocumentNotice::WatchedFiles(files) => {
+                for (path, kind) in files {
+                    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+                    state.notices.push(format!("{kind:?} {file_name}"));
+                }
+                return;
+            }
         };
-        let path = notice.path().to_owned();
-        if !state.servers.contains_key(&server_id) {
-            return;
-        }
+        let path = notice.path().unwrap_or_else(|| Path::new("")).to_owned();
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         state.notices.push(format!("{notice_kind} {file_name}"));
         if let DocumentNotice::Change { part, .. } = &notice {
@@ -625,6 +632,7 @@ impl System for FakeSystem {
                     "didClose закрытого"
                 );
             }
+            DocumentNotice::WatchedFiles(_) => {}
         }
     }
 

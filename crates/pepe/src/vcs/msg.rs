@@ -20,7 +20,7 @@ use crate::{
     },
     popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
-    system::{ClipboardRead, GitOutput, Observer, System, UserResult, WatchEvent},
+    system::{ClipboardRead, FileChange, GitOutput, Observer, System, UserResult, WatchEvent},
 };
 
 #[derive(Debug)]
@@ -62,6 +62,11 @@ pub enum VcsMsg {
         path: PathBuf,
         revision: u64,
         answer: Answer<GitOutput>,
+    },
+    /// Пришли файлы, которые различаются в прежнем и новом HEAD проекта `root`.
+    HeadMoved {
+        root: PathBuf,
+        answer: Answer<Vec<FileChange>>,
     },
     /// Что-то сменилось в каталоге `.git`.
     GitDirChanged(WatchEvent),

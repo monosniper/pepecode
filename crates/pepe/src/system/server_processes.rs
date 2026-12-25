@@ -72,9 +72,11 @@ impl ServerConnection {
     }
 
     /// Учитывает уведомление о тексте и возвращает номер версии, с которым его отправить; `None` -
-    /// этот файл у сервера не открыт.
+    /// этот файл у сервера не открыт. Уведомление не о тексте отправляется всегда.
     fn record_document(&mut self, notice: &DocumentNotice) -> Option<i32> {
-        let path = notice.path();
+        let Some(path) = notice.path() else {
+            return Some(0);
+        };
         match notice {
             DocumentNotice::Open { text, .. } => {
                 let document = ServerDocument {
@@ -95,6 +97,7 @@ impl ServerConnection {
             DocumentNotice::Close(_) => {
                 self.documents.remove(path).map(|document| document.version)
             }
+            DocumentNotice::WatchedFiles(_) => Some(0),
         }
     }
 

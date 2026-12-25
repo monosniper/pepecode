@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lsp_types::FileChangeType;
 use pepe_core::merge_changes;
 use pepe_lib::{
     hints::breadcrumbs,
@@ -286,6 +287,31 @@ impl RunningServer {
         });
     }
 
+    /// Сообщает готовому серверу об изменённых на диске файлах `paths`, которые у него не открыты.
+    /// Файл, которого нет, удалён, а есть - создан, если он среди `moved`, иначе изменён.
+    fn notify_watched_files(&self, paths: &[PathBuf], moved: &[PathBuf], cx: &mut Cx<Servers>) {
+        let is_closed = |path: &&PathBuf| !self.sent_texts.contains_key(*path);
+        let closed: Vec<PathBuf> = paths.iter().filter(is_closed).cloned().collect();
+        if self.known_features.is_none() || closed.is_empty() {
+            return;
+        }
+        let (server, moved) = (self.subscription.id(), moved.to_vec());
+        cx.notify(&self.subscription, Invalidation::Nothing, move |system| {
+            let kind = |path: &PathBuf| match system.stamp(path) {
+                Ok(None) => FileChangeType::DELETED,
+                Ok(Some(_)) if moved.contains(path) => FileChangeType::CREATED,
+                Ok(Some(_)) | Err(_) => FileChangeType::CHANGED,
+            };
+            let files = closed.into_iter().map(|path| {
+                let kind = kind(&path);
+
+                (path, kind)
+            });
+            let files = files.collect();
+            system.notify_server(server, DocumentNotice::WatchedFiles(files));
+        });
+    }
+
     /// Отправляет серверу нынешний текст, если он его ещё не знает.
     fn send(
         &mut self,
@@ -441,9 +467,10 @@ impl Component for Servers {
         }
     }
 
-    /// Файлы изменены на диске снаружи: сохранённые ответы серверов о них устарели.
+    /// Файлы изменены на диске снаружи: сохранённые ответы серверов о них устарели, а готовый
+    /// сервер узнаёт о тех, что не держит открытыми.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        let Event::Disk(DiskEvent::Changed { paths, all, .. }) = event else {
+        let Event::Disk(DiskEvent::Changed { paths, moved, all }) = event else {
             return;
         };
         for command in self.processes.ids() {
@@ -462,6 +489,7 @@ impl Component for Servers {
                     Invalidation::File(path.clone()),
                 );
             }
+            process.notify_watched_files(paths, moved, cx);
         }
     }
 

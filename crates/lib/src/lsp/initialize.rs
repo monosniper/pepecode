@@ -5,12 +5,13 @@ use std::path::Path;
 use lsp_types::{
     ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
     CodeActionKind, CodeActionKindLiteralSupport, CodeActionLiteralSupport,
-    CompletionClientCapabilities, CompletionItemCapability, DocumentSymbolClientCapabilities,
-    GotoCapability, InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
+    CompletionClientCapabilities, CompletionItemCapability,
+    DidChangeWatchedFilesClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
+    InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
     RenameClientCapabilities, SemanticTokenType, SemanticTokensClientCapabilities,
     SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
     TextDocumentClientCapabilities, TokenFormat, TypeHierarchyClientCapabilities,
-    WindowClientCapabilities, WorkspaceFolder,
+    WindowClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -111,6 +112,13 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
                 ..Default::default()
             }),
             text_document: Some(text_document),
+            workspace: Some(WorkspaceClientCapabilities {
+                did_change_watched_files: Some(DidChangeWatchedFilesClientCapabilities {
+                    dynamic_registration: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         ..Default::default()
@@ -144,5 +152,14 @@ mod tests {
             serde_json::json!(["edit"])
         );
         assert_eq!(actions["dataSupport"], true);
+    }
+
+    /// Без этой возможности серверы не регистрируют слежку и не узнают об изменениях закрытых
+    /// файлов на диске.
+    #[test]
+    fn watched_files_are_registered_by_server() {
+        let params = serde_json::to_value(params(Path::new("/p"), None)).unwrap();
+        let field = "/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration";
+        assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
     }
 }

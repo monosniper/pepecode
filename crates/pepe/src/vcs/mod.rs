@@ -414,6 +414,7 @@ impl Component for Vcs {
                 self.local_branches_received(branches, cx)
             }
             VcsMsg::LocalBranches(Answer::Failed) => {}
+            VcsMsg::HeadMoved { root, answer } => self.head_moved(&root, answer, cx),
             VcsMsg::Statuses(request, answer) => self.statuses_received(request, answer, cx),
             VcsMsg::Blamed {
                 path,

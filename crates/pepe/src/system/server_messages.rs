@@ -9,12 +9,13 @@ use std::{
 
 use lsp_types::{
     CodeAction, CodeActionOrCommand, CompletionResponse, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentSymbolResponse, Hover,
-    InlayHint, PublishDiagnosticsParams, SignatureHelp, TextDocumentContentChangeEvent,
-    TextDocumentIdentifier, TextDocumentItem, TypeHierarchyItem, VersionedTextDocumentIdentifier,
+    DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentSymbolResponse, FileChangeType, FileEvent, Hover, InlayHint, PublishDiagnosticsParams,
+    SignatureHelp, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    TypeHierarchyItem, VersionedTextDocumentIdentifier,
     notification::{
-        DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Notification,
-        PublishDiagnostics,
+        DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
+        Notification, PublishDiagnostics,
     },
 };
 use pepe_core::Snapshot;
@@ -55,28 +56,34 @@ pub enum DocumentNotice {
         part: Option<TextDocumentContentChangeEvent>,
     },
     Close(PathBuf),
+    /// Файлы, которые сервер не держит открытыми, изменились на диске.
+    WatchedFiles(Vec<(PathBuf, FileChangeType)>),
 }
 
 impl DocumentNotice {
-    pub fn path(&self) -> &Path {
+    /// Путь открытого у сервера текста; `None` - уведомление не о нём.
+    pub fn path(&self) -> Option<&Path> {
         match self {
-            DocumentNotice::Open { text, .. } | DocumentNotice::Change { text, .. } => text.path(),
-            DocumentNotice::Close(path) => path,
+            DocumentNotice::Open { text, .. } | DocumentNotice::Change { text, .. } => {
+                Some(text.path())
+            }
+            DocumentNotice::Close(path) => Some(path),
+            DocumentNotice::WatchedFiles(_) => None,
         }
     }
 
     /// Сообщение серверу; `version` - номер версии текста у него. Большой текст собирается здесь, а
     /// не при создании уведомления.
     pub fn into_message(self, version: i32) -> Value {
-        let uri = lsp::uri(self.path());
         match self {
             DocumentNotice::Open { text, language } => {
-                let language = language.to_owned();
+                let (uri, language) = (lsp::uri(text.path()), language.to_owned());
                 let text_document = TextDocumentItem::new(uri, language, version, text.text());
 
                 notification::<DidOpenTextDocument>(&DidOpenTextDocumentParams { text_document })
             }
             DocumentNotice::Change { text, part } => {
+                let uri = lsp::uri(text.path());
                 let full_text = || TextDocumentContentChangeEvent {
                     range: None,
                     range_length: None,
@@ -88,10 +95,17 @@ impl DocumentNotice {
                     content_changes: vec![part.unwrap_or_else(full_text)],
                 })
             }
-            DocumentNotice::Close(_) => {
-                let text_document = TextDocumentIdentifier::new(uri);
+            DocumentNotice::Close(path) => {
+                let text_document = TextDocumentIdentifier::new(lsp::uri(&path));
 
                 notification::<DidCloseTextDocument>(&DidCloseTextDocumentParams { text_document })
+            }
+            DocumentNotice::WatchedFiles(files) => {
+                let changes = files.iter();
+                let changes = changes.map(|(path, typ)| FileEvent::new(lsp::uri(path), *typ));
+                let changes = changes.collect();
+
+                notification::<DidChangeWatchedFiles>(&DidChangeWatchedFilesParams { changes })
             }
         }
     }
