@@ -241,16 +241,20 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     if let Some((_, style)) = style {
         settings.theme = settings.theme.styled(style);
     }
+    // Свой цвет вида подсветки важнее цвета вида, в который он вложен, где бы ни стояла строка.
+    colors.sort_by_key(|(_, name, _)| name.len());
     for (number, name, value) in colors {
         let hex = value.strip_prefix('#');
         // `from_str_radix` принял бы и число со знаком, поэтому проверяются все символы.
         let hex =
             hex.filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let color = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
-        match (settings.theme.color(name), color) {
-            (Some(target), Some(color)) => *target = color,
-            (None, _) => unknown_keys.push((number, Phrase::NoColor(&name).to_string())),
-            (_, None) => problems.push((number, Phrase::BadColor(&value).to_string())),
+        match color {
+            _ if settings.theme.color(name).is_none() => {
+                unknown_keys.push((number, Phrase::NoColor(&name).to_string()));
+            }
+            Some(color) => _ = settings.theme.set_color(name, color),
+            None => problems.push((number, Phrase::BadColor(&value).to_string())),
         }
     }
     // Проверку без команды запустить нельзя.
@@ -679,6 +683,25 @@ mod tests {
             settings.theme.background,
             Theme::named("light").unwrap().background
         );
+    }
+
+    #[test]
+    fn color_of_a_scope_is_for_the_scopes_inside_it() {
+        let scope_color = |text: &str, scope| {
+            let mut theme = parse(text).0.theme;
+
+            *theme.color(scope).unwrap()
+        };
+        let keyword = "color.keyword = #ff0000\n";
+        for scope in ["keyword", "keyword.control", "keyword.control.return"] {
+            assert_eq!(scope_color(keyword, scope), 0xff0000, "{scope}");
+        }
+        assert_eq!(scope_color(keyword, "string"), scope_color("", "string"));
+        // Свой цвет важнее общего, хотя записан раньше.
+        let text = format!("color.keyword.control = #00ff00\n{keyword}");
+        assert_eq!(scope_color(&text, "keyword.control"), 0x00ff00);
+        assert_eq!(scope_color(&text, "keyword.control.return"), 0x00ff00);
+        assert_eq!(scope_color(&text, "keyword.function"), 0xff0000);
     }
 
     #[test]
