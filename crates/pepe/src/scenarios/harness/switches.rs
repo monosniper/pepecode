@@ -265,6 +265,11 @@ impl Harness {
         self.system.state().missing_programs = names.iter().map(|&name| name.into()).collect();
     }
 
+    /// Связка ключей отказывает в записи токена с этой причиной; `None` - пишет.
+    pub fn refuse_keyring(&self, error: Option<&str>) {
+        self.system.state().keyring_error = error.map(str::to_owned);
+    }
+
     /// Чем кончится следующая установка.
     pub fn install_ends(&self, result: InstallResult) {
         self.system.state().install_result = Some(result);

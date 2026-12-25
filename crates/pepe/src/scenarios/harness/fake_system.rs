@@ -107,6 +107,8 @@ pub struct FakeUpdates {
 pub(super) struct FakeState {
     /// Токены GitLab по узлам и ответ проверки GitHub.
     pub tokens: std::collections::BTreeMap<String, String>,
+    /// Отказ связки ключей при записи токена.
+    pub keyring_error: Option<String>,
     pub github: Option<crate::system::GithubStatus>,
     pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
@@ -950,6 +952,18 @@ impl System for FakeSystem {
 
     fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
         let mut state = self.state();
+        let program = pepe_lib::vcs::tokens::PROGRAM;
+        if state.missing_programs.iter().any(|name| name == program) {
+            let error = "No such file or directory";
+            return Err(Phrase::NotStarted {
+                program: &program,
+                error: &error,
+            }
+            .to_string());
+        }
+        if let Some(error) = state.keyring_error.clone() {
+            return Err(error);
+        }
         match token {
             "" => state.tokens.remove(host),
             token => state.tokens.insert(host.to_owned(), token.to_owned()),

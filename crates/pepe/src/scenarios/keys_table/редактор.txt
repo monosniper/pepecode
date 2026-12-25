@@ -172,8 +172,8 @@ Shift+Space | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha b
 Ctrl+Comma | настройки: Some((0, 1))
 Ctrl+Alt+Comma | настройки: Some((0, 1))
 Shift+Comma | вкладки: a.txt*+; курсоры: 1:5; текст: "alpha beta\nfoo <bar foo\n    baz(foo, 2);\n"
-Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
-Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; проверка окружения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; проверка окружения:; работа: Connecting
 Ctrl+Backslash | статус: разрезать нечего: в панели одна вкладка
 Ctrl+Alt+Backslash | статус: объединять нечего: панель одна
 Ctrl+Shift+Backslash | статус: разрезать нечего: в панели одна вкладка

@@ -1,11 +1,14 @@
 //! Раздел "Подключения": карточки сервера GitLab и GitHub. Узел GitLab берётся из настроек, а без
 //! него - из origin проекта.
 
-use pepe_lib::vcs::git;
+use pepe_lib::{
+    platform::environment,
+    vcs::{git, tokens},
+};
 use pepe_ui::{
     draw::parts::{
         ConnectionPart, ConnectionResult, ConnectionTone, ConnectionValue, ConnectionsView,
-        Control, GithubView, SettingRow, TokenView,
+        Control, GithubView, SettingRow, TokenNotice, TokenView,
     },
     text::{Phrase, UiText, t},
 };
@@ -23,6 +26,67 @@ pub(super) struct GitlabState<'a> {
     pub(super) is_stored: bool,
     /// Последняя проверка узла `host`; `None` - она ещё идёт.
     pub(super) check: Option<&'a GitlabCheck>,
+    /// Набранный токен, который ещё не записан.
+    pub(super) unsaved_token: Option<&'a str>,
+    pub(super) notice: Option<TokenNotice>,
+}
+
+/// Установка программы связки ключей из карточки.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum KeyringInstall {
+    Running,
+    /// Не удалась по этой причине; бывает пустой.
+    Failed(String),
+    /// Поставить можно только из терминала: команда скопирована.
+    InTerminal,
+}
+
+/// Строка под полем токена: идущая установка, её отказ или нехватка программы связки ключей
+/// (`lacks_keyring`) с кнопкой, а без них - почему токен не записан (`error`).
+pub(super) fn token_notice(
+    install: Option<&KeyringInstall>,
+    lacks_keyring: bool,
+    error: Option<&str>,
+) -> Option<TokenNotice> {
+    let package = environment::package(tokens::PROGRAM).unwrap_or_default();
+    let notice = |tone, text: String, button: Option<UiText>| TokenNotice {
+        tone,
+        text,
+        button: button.map(|label| t(label).to_owned()),
+    };
+    let fails = |text, button| notice(ConnectionTone::Fails, text, Some(button));
+
+    Some(match (install, lacks_keyring) {
+        (Some(KeyringInstall::Running), _) => notice(
+            ConnectionTone::Checking,
+            t(UiText::InstallRunning).to_owned(),
+            None,
+        ),
+        (Some(KeyringInstall::Failed(error)), true) => fails(
+            Phrase::PackageNotInstalled {
+                package: &package,
+                error,
+            }
+            .to_string(),
+            UiText::Repeat,
+        ),
+        (Some(KeyringInstall::InTerminal), true) => {
+            fails(t(UiText::RunInTerminal).to_owned(), UiText::Repeat)
+        }
+        (_, true) => fails(
+            Phrase::NeedProgram {
+                program: &tokens::PROGRAM,
+                package: &package,
+            }
+            .to_string(),
+            UiText::Install,
+        ),
+        (_, false) => notice(
+            ConnectionTone::Fails,
+            Phrase::TokenNotSaved(&error?).to_string(),
+            None,
+        ),
+    })
 }
 
 impl GitlabState<'_> {
@@ -56,6 +120,12 @@ pub(super) fn rows(state: &GitlabState) -> Vec<SettingRow<RowAction>> {
         _ if state.host.is_none() => RowAction::Nothing,
         ConnectionPart::CheckAgain => RowAction::CheckGitlab,
         ConnectionPart::Token => RowAction::GitlabToken,
+        ConnectionPart::InstallKeyring
+            if (state.notice.as_ref()).is_some_and(|notice| notice.button.is_some()) =>
+        {
+            RowAction::InstallKeyring
+        }
+        ConnectionPart::InstallKeyring => RowAction::Nothing,
         ConnectionPart::CreateToken => RowAction::CreateToken,
         ConnectionPart::Disconnect if state.can_disconnect() => RowAction::Disconnect,
         ConnectionPart::Disconnect => RowAction::Nothing,
@@ -202,12 +272,16 @@ pub(super) fn view(state: &GitlabState, github: Option<&GithubCheck>) -> Connect
     view.badge = Some(badge);
     view.ssh = Some((ssh, t(UiText::CheckAgain).to_owned()));
     let token = check.map(|check| &check.status.token);
-    let token_value = match token {
-        Some(TokenStatus::Valid { mask, .. } | TokenStatus::Refused { mask }) => value(mask, false),
-        Some(TokenStatus::Missing) | None => value("glpat-…", true),
+    let token_value = match (state.unsaved_token, token) {
+        (Some(typed), _) => value(typed, false),
+        (None, Some(TokenStatus::Valid { mask, .. } | TokenStatus::Refused { mask })) => {
+            value(mask, false)
+        }
+        (None, Some(TokenStatus::Missing) | None) => value("glpat-…", true),
     };
     view.token = Some(TokenView {
         value: token_value,
+        notice: state.notice.clone(),
         hint: t(UiText::TokenHint).to_owned(),
         link: t(UiText::CreateToken).to_owned(),
         result: token_result(token),

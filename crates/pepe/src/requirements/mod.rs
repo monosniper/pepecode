@@ -292,12 +292,7 @@ impl Requirements {
         };
         match result {
             InstallResult::Done => {
-                if let Some(EnvironmentReport(Some(requirements))) = self.report.get_mut(&(), cx) {
-                    let mut updated = requirements.to_vec();
-                    requirements::mark_installed(&mut updated, missing_requirement.missing);
-                    *requirements = updated.into();
-                }
-                self.check(cx);
+                self.mark_installed(missing_requirement.missing, cx);
                 if let Installable::Grammar(_) = missing_requirement.missing {
                     cx.send(HighlightingMsg::Restart);
                 }
@@ -317,6 +312,16 @@ impl Requirements {
             }
         }
         self.ask_next(cx);
+    }
+
+    /// Отмечает `missing` найденным сразу и проверяет окружение снова.
+    fn mark_installed(&mut self, missing: Installable, cx: &mut Cx<Self>) {
+        if let Some(EnvironmentReport(Some(requirements))) = self.report.get_mut(&(), cx) {
+            let mut updated = requirements.to_vec();
+            requirements::mark_installed(&mut updated, missing);
+            *requirements = updated.into();
+        }
+        self.check(cx);
     }
 
     /// Запускает проверку окружения, если она ещё не идёт.
@@ -424,6 +429,10 @@ impl Component for Requirements {
             RequirementsMsg::Withdrawn(id) => self.question_withdrawn(id, cx),
             RequirementsMsg::ShowReport if self.requirements().is_some() => {}
             RequirementsMsg::ShowReport | RequirementsMsg::Recheck => self.check(cx),
+            RequirementsMsg::MarkInstalled(missing) => {
+                self.mark_installed(missing, cx);
+                self.ask_next(cx);
+            }
             RequirementsMsg::Row(row) => {
                 let rows = view::requirement_rows(
                     self.requirements().map(|requirements| &requirements[..]),

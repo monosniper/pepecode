@@ -132,6 +132,16 @@ pub enum Phrase<'a> {
     ForServer(&'a dyn Display),
     ForHighlight(&'a dyn Display),
     NotInstalledBecause(&'a dyn Display),
+    /// Программы нет: её имя и системный пакет с ней.
+    NeedProgram {
+        program: &'a dyn Display,
+        package: &'a dyn Display,
+    },
+    /// Пакет не установился; `error` бывает пустым.
+    PackageNotInstalled {
+        package: &'a dyn Display,
+        error: &'a dyn Display,
+    },
     ServerFor(&'a dyn Display),
     HighlightFor(&'a dyn Display),
     CopiedText(&'a dyn Display),

@@ -63,6 +63,8 @@ pub(super) enum RowAction {
     CheckGithub,
     /// Открыть страницу GitLab, где создают токен.
     CreateToken,
+    /// Поставить программу связки ключей.
+    InstallKeyring,
     Scope,
     /// Включить или выключить проверку с этим номером.
     CheckSwitch(usize),
@@ -364,6 +366,7 @@ pub(super) enum RowEffect {
     CheckGitlab,
     CheckGithub,
     CreateToken,
+    InstallKeyring,
     /// Открыть скрипт проверки по этому пути; `None` - в команде нет скрипта.
     CheckCode(Option<String>),
     AddCheck,
@@ -457,6 +460,7 @@ pub(super) fn row_effect(
         RowAction::CheckGitlab => return RowEffect::CheckGitlab,
         RowAction::CheckGithub => return RowEffect::CheckGithub,
         RowAction::CreateToken => return RowEffect::CreateToken,
+        RowAction::InstallKeyring => return RowEffect::InstallKeyring,
         RowAction::CheckCode(number) => {
             return RowEffect::CheckCode(script(&settings.checks[number].command));
         }

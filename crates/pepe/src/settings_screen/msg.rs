@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::PopupAnswer,
-    system::{ClipboardRead, GithubStatus, GitlabStatus},
+    system::{ClipboardRead, GithubStatus, GitlabStatus, InstallResult},
 };
 
 #[derive(Debug)]
@@ -21,6 +21,8 @@ pub enum SettingsScreenMsg {
     GithubChecked(Answer<GithubCheck>),
     /// Токен записан в связку ключей или не записался.
     TokenSaved(Answer<Result<(), String>>),
+    /// Установка программы связки ключей закончилась.
+    KeyringInstalled(Answer<InstallResult>),
     /// Содержимое буфера обмена для вставки в поле.
     Pasted(PasteField, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".

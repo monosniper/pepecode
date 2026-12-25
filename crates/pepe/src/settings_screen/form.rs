@@ -1,6 +1,7 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
+use pepe_lib::{platform::requirements, vcs::tokens};
 use pepe_ui::draw::parts::{
     ConnectionsView, about_extent, about_span, connections_extent, connections_span, form_extent,
     keys_extent,
@@ -51,12 +52,19 @@ impl SettingsScreen {
         let stored = Some(inputs.settings.gitlab.as_str()).filter(|host| !host.is_empty());
         let host = stored.or_else(|| self.origin_host(inputs.views.read::<Project>(&())));
 
+        let requirements = inputs.views.read::<Environment>(&());
+        let lacks_keyring = (requirements.and_then(Option::as_deref))
+            .is_some_and(|requirements| requirements::lacks(requirements, tokens::PROGRAM));
+        let error = self.token_error.as_deref();
+
         GitlabState {
             host,
             is_stored: stored.is_some(),
             check: (self.gitlab_status.as_ref())
                 .filter(|(checked, _)| Some(checked.as_str()) == host)
                 .map(|(_, check)| check),
+            unsaved_token: self.unsaved_token.as_deref(),
+            notice: connections::token_notice(self.keyring_install.as_ref(), lacks_keyring, error),
         }
     }
 

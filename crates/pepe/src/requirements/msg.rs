@@ -4,7 +4,7 @@ use crate::{
     config::view::Language,
     exec::{QuestionId, Reply, Responder, work},
     popup::msg::PopupAnswer,
-    system::{InstallResult, Requirement},
+    system::{InstallResult, Installable, Requirement},
 };
 
 /// О чём спрашивают.
@@ -39,6 +39,8 @@ pub enum RequirementsMsg {
     ShowReport,
     /// Проверить снова.
     Recheck,
+    /// Это поставлено мимо окошка: отметить найденным и проверить снова.
+    MarkInstalled(Installable),
     /// Скопировать найденный путь или команду установки программы с этим номером.
     Copy(usize),
     /// Нажата строка раздела "Окружение" с этим номером в `view::requirement_rows`.

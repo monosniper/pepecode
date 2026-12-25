@@ -1,5 +1,6 @@
 //! Раздел "Подключения" экрана настроек: пояснение о токенах, карточка сервера GitLab - шапка с
-//! состоянием, проверка ключа SSH, поля адреса и токена, кнопка "Отключить" - и под ней карточка
+//! состоянием, проверка ключа SSH, поля адреса и токена со строкой о том, что мешает его записать,
+//! кнопка "Отключить" - и под ней карточка
 //! GitHub: шапка, проверка ключа SSH и строка о входе в `gh`. Размеры - по доскам "Настройки:
 //! подключения".
 
@@ -55,16 +56,19 @@ pub enum ConnectionPart {
     CheckAgain,
     Address,
     Token,
+    /// Кнопка в строке под полем токена: поставить программу связки ключей.
+    InstallKeyring,
     CreateToken,
     Disconnect,
     CheckGithubAgain,
 }
 
 impl ConnectionPart {
-    pub const ALL: [ConnectionPart; 6] = [
+    pub const ALL: [ConnectionPart; 7] = [
         ConnectionPart::CheckAgain,
         ConnectionPart::Address,
         ConnectionPart::Token,
+        ConnectionPart::InstallKeyring,
         ConnectionPart::CreateToken,
         ConnectionPart::Disconnect,
         ConnectionPart::CheckGithubAgain,
@@ -103,9 +107,20 @@ pub struct ConnectionValue {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TokenView {
     pub value: ConnectionValue,
+    /// Строка под полем: почему токен не записан или идёт установка.
+    pub notice: Option<TokenNotice>,
     pub hint: String,
     pub link: String,
     pub result: ConnectionResult,
+}
+
+/// Строка под полем токена: `Fails` - цветом ошибки, `Checking` - работа идёт; `button` - надпись
+/// кнопки справа.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TokenNotice {
+    pub tone: ConnectionTone,
+    pub text: String,
+    pub button: Option<String>,
 }
 
 /// Карточка GitHub: проверка ключа SSH с надписью кнопки повторной проверки и вход в `gh`.
@@ -147,6 +162,7 @@ struct ConnectionsLayout {
     field_left: f32,
     address: Rect,
     token: Option<Rect>,
+    notice: Option<Rect>,
     hint_top: i32,
     link_top: i32,
     token_result: Option<Rect>,
@@ -184,11 +200,22 @@ impl ConnectionsLayout {
         let field_left = inner.0 + label_width + size(ITEM_GAP);
         let address = rect(y, size(FIELD), (field_left, inner.1));
         y += size(FIELD);
-        let (mut hint_top, mut link_top, mut token_result) = (0, 0, None);
+        let (mut hint_top, mut link_top, mut token_result, mut notice) = (0, 0, None, None);
         let token = view.token.as_ref().map(|token| {
             y += size(ROW_GAP);
             let field = rect(y, size(FIELD), (field_left, inner.1));
             y += size(FIELD + HINT_GAP);
+            notice = token.notice.as_ref().map(|it| {
+                let height = size(if it.button.is_some() {
+                    SMALL_BUTTON
+                } else {
+                    HINT_LINE
+                });
+                let notice = rect(y, height, (field_left, inner.1));
+                y += height + size(HINT_GAP);
+
+                notice
+            });
             hint_top = y as i32;
             y += size(HINT_LINE + CAPTION_GAP);
             link_top = y as i32;
@@ -227,6 +254,7 @@ impl ConnectionsLayout {
             field_left,
             address,
             token,
+            notice,
             hint_top,
             link_top,
             token_result,
@@ -249,6 +277,17 @@ impl ConnectionsLayout {
             top: ssh.top + (ssh.height as i32 - height as i32) / 2,
             width,
             height,
+        }
+    }
+
+    /// Кнопка справа в строке под полем токена.
+    fn notice_button(painter: &Painter, notice: Rect, label: &str) -> Rect {
+        let width = painter.solid_width(SMALL_BUTTON, (None, label, None));
+
+        Rect {
+            left: notice.right() - width,
+            width,
+            ..notice
         }
     }
 
@@ -287,6 +326,11 @@ impl ConnectionsLayout {
             )),
             ConnectionPart::Address => Some(self.address),
             ConnectionPart::Token => self.token,
+            ConnectionPart::InstallKeyring => {
+                let label = view.token.as_ref()?.notice.as_ref()?.button.as_ref()?;
+
+                Some(Self::notice_button(painter, self.notice?, label))
+            }
             ConnectionPart::CreateToken => Some(self.link(painter, &view.token.as_ref()?.link)),
             ConnectionPart::Disconnect => self.disconnect(painter, view.disconnect.as_ref()?),
             ConnectionPart::CheckGithubAgain => Some(Self::check_button(
@@ -344,6 +388,7 @@ pub fn connections_span(ui: f32, view: &ConnectionsView, index: usize) -> (f32, 
         Some(ConnectionPart::CheckAgain) => (0.0, edges(layout.ssh).1),
         Some(ConnectionPart::Address) => edges(Some(layout.address)),
         Some(ConnectionPart::Token) => edges(layout.token),
+        Some(ConnectionPart::InstallKeyring) => edges(layout.notice),
         Some(ConnectionPart::CreateToken) => (
             layout.link_top as f32,
             layout.link_top as f32 + HINT_LINE * ui,
@@ -785,6 +830,10 @@ fn paint_token_notes(
         scale.centered(Face::Caption, hint_top, scale.size(HINT_LINE)),
     );
     painter.out.text(&hint, at, theme.dim);
+    if let Some((notice, rect)) = token.notice.as_ref().zip(layout.notice) {
+        let state = state(ConnectionPart::InstallKeyring as usize);
+        paint_notice(painter, notice, shifted(rect, shift), state);
+    }
     let link = shifted(layout.link(painter, &token.link), shift);
     let (focus, hovered) = state(ConnectionPart::CreateToken as usize);
     if focus {
@@ -800,6 +849,44 @@ fn paint_token_notes(
     if let Some(rect) = layout.token_result {
         paint_result(painter, &token.result, (shifted(rect, shift), None));
     }
+}
+
+/// Рисует строку под полем токена в месте `rect` и кнопку в ней: выбрана ли она и под указателем
+/// ли.
+fn paint_notice(
+    painter: &mut Painter,
+    notice: &TokenNotice,
+    rect: Rect,
+    (focus, hovered): (bool, bool),
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let mut text_right = rect.right();
+    if let Some(label) = &notice.button {
+        let button = ConnectionsLayout::notice_button(painter, rect, label);
+        text_right = button.left - painter.scaled(RESULT_ICON_GAP);
+        painter.solid(FilledButton {
+            rect: button,
+            kind: FilledButtonKind::Secondary,
+            surface: painter.style.theme.background,
+            hovered,
+            disabled: false,
+            focus,
+            icon: None,
+            label,
+            key: None,
+        });
+    }
+    let color = match notice.tone {
+        ConnectionTone::Fails => theme.error,
+        _ => theme.dim,
+    };
+    let max_width = (text_right - rect.left).max(0.0);
+    let text = (painter.fonts).fit(Face::Caption, &notice.text, max_width, scale);
+    let at = (
+        rect.left,
+        scale.centered(Face::Caption, rect.top, rect.height),
+    );
+    painter.out.text(&text, at, color);
 }
 
 /// Кнопка опасного действия без рамки (`pc-btn-danger-quiet`): надпись цвета ошибки, под
@@ -868,6 +955,7 @@ mod tests {
             token_label: "Токен доступа".into(),
             token: Some(TokenView {
                 value: value("glpat-••••3f9a"),
+                notice: None,
                 hint: "Необязательно".into(),
                 link: "Создать токен в GitLab".into(),
                 result: ConnectionResult {
@@ -947,12 +1035,32 @@ mod tests {
             spot_at(&view, part(ConnectionPart::Token)),
             Some(SettingsSpot::Field(2))
         );
-        assert_eq!(spot_at(&view, part(ConnectionPart::CreateToken)), row(3));
-        assert_eq!(spot_at(&view, part(ConnectionPart::Disconnect)), row(4));
+        assert_eq!(spot_at(&view, part(ConnectionPart::CreateToken)), row(4));
+        assert_eq!(spot_at(&view, part(ConnectionPart::Disconnect)), row(5));
         assert_eq!(
             spot_at(&view, part(ConnectionPart::CheckGithubAgain)),
-            row(5)
+            row(6)
         );
+        assert!(
+            layout
+                .part(&painter, &view, ConnectionPart::InstallKeyring)
+                .is_none()
+        );
+        let mut with_notice = view.clone();
+        let token = with_notice.token.as_mut().unwrap();
+        token.notice = Some(TokenNotice {
+            tone: ConnectionTone::Fails,
+            text: "Нужна программа secret-tool".into(),
+            button: Some("Установить".into()),
+        });
+        let notice_layout = ConnectionsLayout::new(frame, &with_notice, 1.0);
+        assert_eq!(
+            notice_layout.notice.map(|it| (it.top, it.height)),
+            Some((238 + 28 + 4, 24))
+        );
+        assert_eq!(notice_layout.hint_top, 270 + 24 + 4);
+        let button = notice_layout.part(&painter, &with_notice, ConnectionPart::InstallKeyring);
+        assert_eq!(spot_at(&with_notice, button.unwrap()), row(3));
         assert_eq!(spot_at(&view, layout.ssh.unwrap()), None);
         let bare = ConnectionsView {
             ssh: None,

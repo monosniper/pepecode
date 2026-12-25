@@ -30,7 +30,7 @@ use crate::{
         view::{SCREEN, SettingsState},
     },
     system::ClipboardText,
-    system::{GhLogin, GithubStatus},
+    system::{GhLogin, GithubStatus, InstallResult, Installable},
 };
 
 fn selected_row(h: &Harness) -> Option<(usize, usize)> {
@@ -937,6 +937,108 @@ fn typed_token_is_kept_in_the_keyring() {
         assert!(texts.contains(&until), "{texts:?}");
         assert!(!texts.contains(&t(UiText::WithoutToken).into()));
         assert!(!settings_text(h).contains("секрет"));
+    });
+}
+
+/// Открывает "Подключения" узла git.example.ru и набирает токен, а щелчок мимо поля его записывает.
+fn type_token(h: &mut Harness) {
+    h.resize(BOARD.0, BOARD.1);
+    h.configure(|settings| settings.gitlab = "git.example.ru".into());
+    h.key("Ctrl+Shift+Comma");
+    h.settle();
+    h.click_label(&SCREEN, "glpat-…");
+    h.type_in("glpat-секрет-3f9a");
+    h.click_label(&SCREEN, t(UiText::TokenHint));
+    h.settle();
+}
+
+fn keyring_missing() -> String {
+    let (program, package) = ("secret-tool", "libsecret-tools");
+
+    Phrase::NeedProgram {
+        program: &program,
+        package: &package,
+    }
+    .to_string()
+}
+
+/// Незаписанный токен остаётся в поле, а под полем сказано почему.
+#[test]
+fn refused_token_stays_in_the_field_with_the_reason() {
+    in_both_orders(&[], |h| {
+        h.refuse_keyring(Some("связка ключей заперта"));
+        type_token(h);
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
+        let reason = Phrase::TokenNotSaved(&"связка ключей заперта").to_string();
+        assert!(texts.contains(&reason), "{texts:?}");
+        assert!(!texts.contains(&t(UiText::Install).into()));
+        h.refuse_keyring(None);
+    });
+}
+
+/// Без secret-tool под полем токена сразу кнопка установки; после установки набранный токен
+/// записывается сам.
+#[test]
+fn without_secret_tool_the_installation_saves_the_typed_token() {
+    in_both_orders(&[], |h| {
+        h.set_missing_programs(&["secret-tool"]);
+        h.resize(BOARD.0, BOARD.1);
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&keyring_missing()), "до набора: {texts:?}");
+        h.click_label(&SCREEN, "glpat-…");
+        h.type_in("glpat-секрет-3f9a");
+        h.click_label(&SCREEN, t(UiText::TokenHint));
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
+        assert!(texts.contains(&keyring_missing()), "{texts:?}");
+        h.exec.move_pointer(h.label(&SCREEN, t(UiText::Install)));
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.set_missing_programs(&[]);
+        h.click_label(&SCREEN, t(UiText::Install));
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&t(UiText::InstallRunning).into()),
+            "{texts:?}"
+        );
+        h.settle();
+        let keyring = Installable::Package {
+            program: "secret-tool",
+            package: "libsecret-tools",
+        };
+        assert_eq!(h.installs(), [keyring]);
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+        assert!(!texts.contains(&keyring_missing()), "{texts:?}");
+    });
+}
+
+/// Отказ установки виден под полем с кнопкой "Повторить", а токен ждёт в поле.
+#[test]
+fn refused_installation_of_secret_tool_can_be_repeated() {
+    in_both_orders(&[], |h| {
+        h.set_missing_programs(&["secret-tool"]);
+        type_token(h);
+        h.install_ends(InstallResult::Failed("Request dismissed".into()));
+        h.click_label(&SCREEN, t(UiText::Install));
+        h.settle();
+        let texts = connection_texts(h);
+        let refused = Phrase::PackageNotInstalled {
+            package: &"libsecret-tools",
+            error: &"Request dismissed",
+        };
+        assert!(texts.contains(&refused.to_string()), "{texts:?}");
+        assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
+        h.set_missing_programs(&[]);
+        h.click_label(&SCREEN, t(UiText::Repeat));
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+        assert!(!texts.contains(&t(UiText::Repeat).into()), "{texts:?}");
     });
 }
 

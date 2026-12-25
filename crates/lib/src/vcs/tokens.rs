@@ -7,7 +7,8 @@ use crate::infra::process::{self, call};
 
 /// Связка может быть заперта: тогда программа ждёт пароль в своём окошке.
 const TIMEOUT: Duration = Duration::from_secs(60);
-const PROGRAM: &str = "secret-tool";
+/// Программа связки ключей; её пакет - в таблице проверки окружения.
+pub const PROGRAM: &str = "secret-tool";
 
 fn attributes(host: &str) -> [&str; 4] {
     ["service", "pepecode", "host", host]

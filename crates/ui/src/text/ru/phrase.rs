@@ -162,6 +162,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ForServer(title) => write!(f, "подсказок {title}"),
         Phrase::ForHighlight(title) => write!(f, "подсветки {title}"),
         Phrase::NotInstalledBecause(error) => write!(f, "не установлено: {error}"),
+        Phrase::NeedProgram { program, package } => {
+            write!(f, "Нужна программа {program} (пакет {package})")
+        }
+        Phrase::PackageNotInstalled { package, error } => match error.to_string().is_empty() {
+            true => write!(f, "Не удалось установить {package}"),
+            false => write!(f, "Не удалось установить {package}: {error}"),
+        },
         Phrase::ServerFor(language) => write!(f, "языковой сервер {language}"),
         Phrase::HighlightFor(language) => write!(f, "подсветка {language}"),
         Phrase::CopiedText(text) => write!(f, "скопировано: {text}"),
@@ -726,7 +733,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "Токен действует до {day} {} {year}", month_name(month))
         }
         Phrase::CheckedAt(hour, minute) => write!(f, "проверено в {hour}:{minute:02}"),
-        Phrase::TokenNotSaved(value) => write!(f, "токен не записан: {value}"),
+        Phrase::TokenNotSaved(value) => write!(f, "Токен не записан: {value}"),
     }
 }
 
