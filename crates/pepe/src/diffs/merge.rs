@@ -237,11 +237,23 @@ impl FileMerge {
     }
 }
 
-/// Текст с отметками, которые git оставил на месте конфликтов.
-fn has_conflict_marks(text: &Snapshot) -> bool {
-    let has = |mark: &str| (0..text.line_count()).any(|line| text.line(line).starts_with(mark));
+/// Сколько в тексте строк с отметками, которые git ставит на месте конфликтов: начал и концов.
+fn conflict_marks(text: &Snapshot) -> [usize; 2] {
+    ["<<<<<<< ", ">>>>>>> "].map(|mark| {
+        let lines = 0..text.line_count();
 
-    has("<<<<<<< ") && has(">>>>>>> ")
+        lines
+            .filter(|line| text.line(*line).starts_with(mark))
+            .count()
+    })
+}
+
+/// Вывод ли git с неразобранными конфликтами `text`: отметок в нём больше, чем в результате слияния
+/// `merged`. В самом результате они бывают содержимым файла.
+fn is_git_output(text: &Snapshot, merged: &Snapshot) -> bool {
+    let (marks, own_marks) = (conflict_marks(text), conflict_marks(merged));
+
+    marks[0] > own_marks[0] && marks[1] > own_marks[1]
 }
 
 /// Правка, которая заменяет весь текст на `new`.
@@ -525,7 +537,8 @@ impl Diffs {
     }
 
     /// Текст результата сменился или прочитан: куски едут за правками, и по содержимому видно, что
-    /// стало с каждым конфликтом. Вывод git с отметками заменяется результатом слияния.
+    /// стало с каждым конфликтом. Вывод git с отметками заменяется результатом слияния, но только
+    /// при открытии файла: дальше отметки мог вставить сам пользователь.
     pub(super) fn sync_merge(&mut self, cx: &mut Cx<Self>) {
         let Some((_, file)) = self.shown_merge() else {
             return;
@@ -540,7 +553,7 @@ impl Diffs {
         if file.is_solved || merge.is_synced(&current) {
             return;
         }
-        if has_conflict_marks(&current) {
+        if merge.placed.is_none() && is_git_output(&current, &merge.merged) {
             cx.send(TextsMsg::Edit {
                 path,
                 revision: text.revision(),

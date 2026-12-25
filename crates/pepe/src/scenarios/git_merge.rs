@@ -207,6 +207,39 @@ fn each_conflict_is_solved_by_its_own_buttons() {
     });
 }
 
+/// Отметки git, вставленные в результат руками, остаются правкой: решённое не пропадает.
+#[test]
+fn pasted_marks_do_not_reset_the_result() {
+    both_merging(|h| {
+        press(h, "End");
+        h.copy_from_outside(" руками\n<<<<<<< a\n=======\n>>>>>>> b");
+        press(h, "Ctrl+V");
+        let text = h.text("a.txt");
+        assert!(
+            text.contains("два руками\n<<<<<<< a\n=======\n>>>>>>> b\n"),
+            "{text}"
+        );
+    });
+}
+
+/// Строки, похожие на отметки, бывают и содержимым файла: конфликт в нём решается как обычно.
+#[test]
+fn file_with_its_own_marks_is_merged() {
+    const MARKS: &str = "<<<<<<< пример\n>>>>>>> пример\n";
+    both_repo(&[("a.txt", &format!("{MARKS}раз\n"))], |h| {
+        let (ours, theirs) = (format!("{MARKS}свой\n"), format!("{MARKS}их\n"));
+        begin_merge(h, &[("a.txt", Some(&ours), Some(&theirs))]);
+        h.exec.send(DiffsMsg::Merge(None));
+        h.settle();
+        assert_eq!(h.text("a.txt"), format!("{MARKS}раз\n"));
+        assert!(has(h, "Конфликт 1 / 1"), "{:?}", words(h, &MERGE));
+        click(h, MergeSpot::TakeAll(MergeSide::Ours));
+        h.settle();
+        assert_eq!(h.text("a.txt"), ours);
+        assert!(has(h, "1 из 1 решено"));
+    });
+}
+
 /// Результат - обычный редактор: набранное на месте конфликта решает его.
 #[test]
 fn result_is_edited_by_hand() {
