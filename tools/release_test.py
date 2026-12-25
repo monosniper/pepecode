@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Проверяет сценарии выпуска и установки: tools/release.py, tools/release.sh, install.sh. Вместо
 gh, minisign и curl у release.sh - подставные программы: в сеть ничего не уходит."""
+import base64
 import hashlib
 import json
 import os
@@ -367,11 +368,38 @@ class Install(Directory):
         self.assertFalse(self.command.exists())
 
     @unittest.skipIf(shutil.which("minisign"), "minisign стоит в системе")
-    def test_without_minisign_the_signature_is_said_to_be_unchecked(self):
+    def test_without_minisign_the_signature_is_checked_by_openssl(self):
         _, latest = self.publish()
-        result = self.install(PEPE_UPDATE_URL=latest.as_uri())
+        key, message, signature = self.dir / "key.pem", self.dir / "digest", self.dir / "signature"
+        run("openssl", "genpkey", "-algorithm", "ed25519", "-out", key, check=True)
+        public = subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"],
+                                capture_output=True, check=True).stdout[-32:]
+        message.write_bytes(hashlib.blake2b(latest.read_bytes()).digest())
+        run("openssl", "pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", message, "-out", signature, check=True)
+
+        def encoded(kind, data):
+            return base64.b64encode(kind + b"12345678" + data).decode()
+
+        (self.dir / "latest.json.minisig").write_text(
+            f"untrusted comment: x\n{encoded(b'ED', signature.read_bytes())}\ntrusted comment: x\nx\n")
+        installer = self.dir / "install.sh"
+        text = (ROOT / "install.sh").read_text()
+        installer.write_text(text.replace(RELEASE_KEY, encoded(b"Ed", public)))
+        environment = {"PATH": os.environ["PATH"], "HOME": str(self.home), "PEPE_UPDATE_URL": latest.as_uri()}
+        result = run("sh", installer, env=environment)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Подпись выпуска не проверена", result.stderr)
+        self.assertEqual(self.version(), f"pepe {NUMBER} (0123abc)")
+        self.assert_refused(self.install(PEPE_UPDATE_URL=latest.as_uri()), "подпись описания не сошлась")
+        latest.write_text(latest.read_text() + "\n")
+        self.assert_refused(run("sh", installer, env=environment), "подпись описания не сошлась")
+
+    @unittest.skipIf(shutil.which("minisign"), "minisign стоит в системе")
+    def test_unchecked_signature_stops_the_installation(self):
+        _, latest = self.publish()
+        script(self.dir / "bin/openssl", "exit 1")
+        path = f"{self.dir}/bin:{os.environ['PATH']}"
+        self.assert_refused(self.install(PEPE_UPDATE_URL=latest.as_uri(), PATH=path), "нужна программа minisign")
+        self.assertFalse(self.command.exists())
 
     def test_description_is_read_with_any_indent(self):
         _, latest = self.publish()

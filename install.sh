@@ -68,16 +68,39 @@ from_source() {
     report "Собрана и установлена команда pepe-dev"
 }
 
+# Умеет ли openssl проверять подписи ed25519: старые версии не умеют.
+has_openssl() {
+    openssl pkeyutl -help 2>&1 | grep -q -e -rawin
+}
+
+# Проверяет подпись minisign $2 файла $1 программой openssl.
+verify_with_openssl() {
+    # Во второй строке подписи и в ключе - base64 от двух байт вида подписи, восьми байт номера
+    # ключа и самих данных: 64 и 32 байта. Подписана сумма BLAKE2b файла.
+    sed -n 2p "$2" | base64 -d > "$work/packet" 2> /dev/null &&
+        [ "$(wc -c < "$work/packet")" -eq 74 ] &&
+        [ "$(head -c 2 "$work/packet")" = ED ] &&
+        tail -c 64 "$work/packet" > "$work/signature" &&
+        # Перед ключом - заголовок DER открытого ключа ed25519.
+        printf '\060\052\060\005\006\003\053\145\160\003\041\000' > "$work/key" &&
+        printf '%s' "$release_key" | base64 -d | tail -c 32 >> "$work/key" &&
+        openssl dgst -blake2b512 -binary -out "$work/digest" "$1" &&
+        openssl pkeyutl -verify -pubin -keyform DER -inkey "$work/key" -rawin \
+            -in "$work/digest" -sigfile "$work/signature" > /dev/null 2>&1
+}
+
 # Проверяет подпись описания $1. Сумма архива берётся из него же, поэтому подмену архива вместе с
-# описанием видно только по подписи.
+# описанием видно только по подписи: без проверки выпуск не ставится.
 check_signature() {
-    if ! command -v minisign > /dev/null; then
-        echo "Подпись выпуска не проверена: нет программы minisign" >&2
-        return
+    if ! command -v minisign > /dev/null && ! has_openssl; then
+        fail "подпись выпуска не проверить: нужна программа minisign или openssl не старше 3.0"
     fi
     curl -fsSL -o "$1.minisig" "$latest.minisig" || fail "подпись описания не скачана"
-    minisign -Vqm "$1" -x "$1.minisig" -P "$release_key" > /dev/null ||
-        fail "подпись описания не сошлась"
+    if command -v minisign > /dev/null; then
+        minisign -Vqm "$1" -x "$1.minisig" -P "$release_key" > /dev/null
+    else
+        verify_with_openssl "$1" "$1.minisig"
+    fi || fail "подпись описания не сошлась"
 }
 
 from_archive() {
