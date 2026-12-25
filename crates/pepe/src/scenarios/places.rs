@@ -246,7 +246,7 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
         });
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
         h.quit();
-        let cancel_button = h.label(&MODAL, t(UiText::Cancel));
+        let cancel_button = h.label(&MODAL, t(UiText::Dismiss));
         h.key("Esc");
         h.exec.move_pointer(cancel_button);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
