@@ -93,13 +93,12 @@ impl Texts {
         }
     }
 
-    /// Прерывает плавную прокрутку всех текстов, кроме `excluded`.
-    pub(super) fn stop_animations(&mut self, excluded: Option<&PathBuf>, cx: &mut Cx<Self>) {
+    /// Прерывает плавную прокрутку всех текстов, кроме `excluded_path`.
+    pub(super) fn stop_animations(&mut self, excluded_path: Option<&PathBuf>, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let scrolling_texts = self
-            .open_texts
-            .iter()
-            .filter(|(path, open_text)| Some(*path) != excluded && open_text.is_scrolling(now));
+        let scrolling_texts = self.open_texts.iter().filter(|(path, open_text)| {
+            Some(*path) != excluded_path && open_text.is_scrolling(now)
+        });
         for path in scrolling_texts
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>()

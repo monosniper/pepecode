@@ -89,7 +89,7 @@ pub struct Texts {
     /// Тексты с предпросмотром справа: здесь публикуется место предпросмотра.
     preview_places: TrackedMap<PreviewPlace>,
     /// Файлы, которые сейчас читаются.
-    opening: HashMap<PathBuf, Opening>,
+    pending_openings: HashMap<PathBuf, Opening>,
     /// Слой клавиш, который стоит, пока читается хотя бы один файл.
     opening_layer: TrackedMap<OpeningLayer>,
     zoom: Zoom,
@@ -181,7 +181,7 @@ impl Component for Texts {
                 at: target,
                 params,
             } => self.read(path, target, params, cx),
-            TextsMsg::Loaded { path, answer } => self.loaded(path, answer, cx),
+            TextsMsg::Loaded { path, answer } => self.handle_load(path, answer, cx),
             TextsMsg::EditorconfigRead(answer) => self.editorconfig_read(answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),
             TextsMsg::CloseDiscarding { paths } => self.close_discarding(&paths, cx),
@@ -189,7 +189,7 @@ impl Component for Texts {
                 path,
                 revision,
                 buffer,
-                detected,
+                detected_indentation,
                 stamp,
             } => {
                 let views = cx.views();
@@ -200,7 +200,7 @@ impl Component for Texts {
                     && let Some(open_text) = self.open_texts.get_mut(&path, cx)
                 {
                     open_text.reload(buffer, stamp, now);
-                    open_text.set_detected_indentation(detected);
+                    open_text.set_detected_indentation(detected_indentation);
                     open_text.update_indentation(&path, &views, now);
                     // После перечитывания мигание начинается заново.
                     self.blink_start = Some(cx.now);
@@ -264,14 +264,14 @@ impl Component for Texts {
                 );
             }
             TextsMsg::Wrap => self.toggle_wrap(cx),
-            TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
+            TextsMsg::Pasted(clipboard) => self.paste_clipboard(clipboard, cx),
             TextsMsg::Blocks {
                 path,
                 revision,
                 blocks,
                 change,
             } => self.update_docblocks((path, revision), blocks, change, cx),
-            TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
+            TextsMsg::Rescued { path, text } => self.restore_rescued(path, text, cx),
             TextsMsg::RestoreTabs(saved_tabs) => self.restore_tabs(saved_tabs, cx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx),
             TextsMsg::Menu { path, at } => self.menu(&path, at, HitSpot::EditorMargin, cx),
@@ -301,7 +301,7 @@ impl Component for Texts {
             {
                 self.read_editorconfig(cx);
             }
-            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new, cx),
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.rename_texts(old, new, cx),
             _ => {}
         }
     }
@@ -378,7 +378,7 @@ impl Component for Texts {
                 let root = cx.read::<Project>(&());
                 let is_foreign =
                     |path: &PathBuf, _: &mut _| root.is_none_or(|root| !path.starts_with(root));
-                for (path, _) in self.opening.extract_if(is_foreign) {
+                for (path, _) in self.pending_openings.extract_if(is_foreign) {
                     cx.cancel(opening_slot(&path));
                 }
                 self.update_opening_layer(cx);

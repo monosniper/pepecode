@@ -309,7 +309,7 @@ pub fn has_other_names(metadata: &fs::Metadata) -> bool {
 /// Ошибка - что-то передать нельзя.
 pub fn copy_attributes(path: &Path, metadata: &fs::Metadata, file: &File) -> io::Result<()> {
     let own_metadata = file.metadata()?;
-    let is_other = |own: u32, wanted: u32| (own != wanted).then_some(wanted);
+    let is_other = |own_id: u32, wanted_id: u32| (own_id != wanted_id).then_some(wanted_id);
     let owner = is_other(own_metadata.uid(), metadata.uid());
     let group = is_other(own_metadata.gid(), metadata.gid());
     if owner.or(group).is_some() {
@@ -537,9 +537,9 @@ mod tests {
             return;
         };
         let file = Path::new(&directory).join("id");
-        let mut missing = Command::new("/nonexistent/pepe");
+        let mut missing_program = Command::new("/nonexistent/pepe");
         assert_eq!(
-            replace_process(&mut missing).kind(),
+            replace_process(&mut missing_program).kind(),
             io::ErrorKind::NotFound
         );
         let script = format!("echo $$ > '{}'", file.display());

@@ -79,7 +79,7 @@ pub(super) fn markdown_layout(
     text_preview: &TextPreview,
     (views, now): (&ViewReader, Instant),
 ) -> Option<MarkdownLayout> {
-    let Some(PreviewContent::Markdown(blocks)) = &text_preview.parsed else {
+    let Some(PreviewContent::Markdown(blocks)) = &text_preview.parsed_content else {
         return None;
     };
     let (rect, _) = preview_rect(path, views)?;
@@ -87,7 +87,8 @@ pub(super) fn markdown_layout(
     let mut document = with_measuring_pen(views.style(), views.fonts(), |painter| {
         painter.markdown_layout(blocks, area.width)
     });
-    document.shift_wide_blocks(|block| text_preview.wide_scrolls.drawn(block, now).round() as f32);
+    document
+        .shift_wide_blocks(|block| text_preview.wide_scrolls.drawn_left(block, now).round() as f32);
     let shift = document.shift(area.height, scroll_fraction(path, views, now));
 
     Some(MarkdownLayout {
@@ -202,7 +203,7 @@ pub(super) fn hit_info(
             ..HitInfo::default()
         };
     }
-    match &text_preview.parsed {
+    match &text_preview.parsed_content {
         Some(PreviewContent::Markdown(_)) => {
             let Some(layout) = markdown_layout(path, text_preview, (views, now)) else {
                 return HitInfo::default();
@@ -276,7 +277,7 @@ pub(super) fn paint(
         style,
         fonts: views.fonts(),
     };
-    match &text_preview.parsed {
+    match &text_preview.parsed_content {
         Some(PreviewContent::Table(shape)) => {
             let (Some(text), Some(viewport), Some(caret)) = (
                 views.read::<Text>(path),

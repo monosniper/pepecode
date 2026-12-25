@@ -49,19 +49,19 @@ impl SettingsScreen {
 
     /// Что известно о подключении к GitLab узла из настроек или из origin проекта.
     pub(super) fn gitlab_state<'a>(&'a self, inputs: &'a ScreenInputs) -> GitlabState<'a> {
-        let stored = Some(inputs.settings.gitlab.as_str()).filter(|host| !host.is_empty());
-        let host = stored.or_else(|| self.origin_host(inputs.views.read::<Project>(&())));
+        let stored_host = Some(inputs.settings.gitlab.as_str()).filter(|host| !host.is_empty());
+        let host = stored_host.or_else(|| self.origin_host(inputs.views.read::<Project>(&())));
 
         let requirements = inputs.views.read::<Environment>(&());
         let lacks_keyring = (requirements.and_then(Option::as_deref))
-            .is_some_and(|requirements| requirements::lacks(requirements, tokens::PROGRAM));
+            .is_some_and(|requirements| requirements::is_missing(requirements, tokens::PROGRAM));
         let error = self.token_error.as_deref();
 
         GitlabState {
             host,
-            is_stored: stored.is_some(),
+            is_stored: stored_host.is_some(),
             check: (self.gitlab_status.as_ref())
-                .filter(|(checked, _)| Some(checked.as_str()) == host)
+                .filter(|(checked_host, _)| Some(checked_host.as_str()) == host)
                 .map(|(_, check)| check),
             unsaved_token: self.unsaved_token.as_deref(),
             notice: connections::token_notice(self.keyring_install.as_ref(), lacks_keyring, error),
@@ -118,7 +118,7 @@ impl SettingsScreen {
             sections: &SECTIONS,
             section: screen.section,
             body,
-            pinned: 0,
+            pinned_rows: 0,
             selected: screen.row,
             focus_visible: screen.focus_visible,
             scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll),

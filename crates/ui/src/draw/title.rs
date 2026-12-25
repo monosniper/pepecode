@@ -164,10 +164,10 @@ impl TitleBarLayout {
         let project_full = full_width(Face::Strong, heading.project, icons_widths[0]);
         let (branch_full, branch_least) = match heading.request {
             Some(request) => {
-                let least = Self::request_width(measure, scale, request);
+                let min_width = Self::request_width(measure, scale, request);
                 let title = measure(Face::Body, request.title) + GAP * scale;
 
-                (least + title, least)
+                (min_width + title, min_width)
             }
             None => {
                 let marks = heading.marks.iter().filter(|_| !heading.branch.is_empty());
@@ -183,14 +183,14 @@ impl TitleBarLayout {
             }
         };
         // Кнопка, в которой не осталось места имени, не показывается.
-        let fitted = |full: f32, least: f32, max_width: f32| match full.min(max_width) {
-            width if width > least => width,
+        let fitted_width = |full: f32, min_width: f32, max_width: f32| match full.min(max_width) {
+            width if width > min_width => width,
             _ => 0.0,
         };
         let names_room = room - request_button;
         let project_room = (names_room - branch_full).max(names_room / 2.0);
-        let project_width = fitted(project_full, icons_widths[0], project_room);
-        let branch_width = fitted(branch_full, branch_least, names_room - project_width);
+        let project_width = fitted_width(project_full, icons_widths[0], project_room);
+        let branch_width = fitted_width(branch_full, branch_least, names_room - project_width);
         let branch_left = left + project_width + GAP * scale;
         let request_left = branch_left + branch_width;
         // Без имени ветки или запроса его кнопка непонятна.
@@ -232,7 +232,7 @@ mod tests {
         };
         let (short, long) = ("имя", "x".repeat(100));
         for (project, branch) in [(short, &*long), (&*long, short), (&long, &long)] {
-            let wide = edges(4000, project, branch);
+            let wide_edges = edges(4000, project, branch);
             for width in 100..1000 {
                 let [project_edges, branch_edges, request_edges] = edges(width, project, branch);
                 let window_left = window_center(0, width, 1.0) - WINDOW_BUTTON_SIZE / 2.0;
@@ -241,7 +241,7 @@ mod tests {
                 assert!(project_edges.1 < branch_edges.0);
                 assert!(request_edges.1 < window_left || request_edges.0 == request_edges.1);
                 if width > 500 && project == short {
-                    assert_eq!(project_edges, wide[0], "короткое имя видно целиком");
+                    assert_eq!(project_edges, wide_edges[0], "короткое имя видно целиком");
                 }
             }
         }

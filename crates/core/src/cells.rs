@@ -366,21 +366,26 @@ mod tests {
     fn graphemes_are_not_split_between_chunks() {
         let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
         let text = format!("ab\tё漢{family}🇺🇿🇷🇺e\u{301}xनमस्ते👍\u{1f3fd}!");
-        let whole: Vec<Grapheme> = graphemes(&text, 0, TAB_WIDTH).collect();
-        let cuts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
-        for &first in &cuts {
-            for &second in cuts.iter().filter(|&&second| second >= first) {
+        let all_graphemes: Vec<Grapheme> = graphemes(&text, 0, TAB_WIDTH).collect();
+        let char_starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        for &first in &char_starts {
+            for &second in char_starts.iter().filter(|&&second| second >= first) {
                 let chunks = [&text[..first], &text[first..second], &text[second..]];
                 let pieces: Vec<Cow<str>> = whole_graphemes(chunks.into_iter()).collect();
                 assert_eq!(pieces.concat(), text);
                 let texts = pieces.iter().flat_map(|piece| piece.graphemes(true));
                 assert!(
-                    texts.eq(whole.iter().map(|grapheme| grapheme.text)),
+                    texts.eq(all_graphemes.iter().map(|grapheme| grapheme.text)),
                     "{pieces:?}"
                 );
-                for grapheme in &whole {
-                    let found = column_at_cell(chunks.into_iter(), grapheme.cell, TAB_WIDTH);
-                    assert_eq!(found, (grapheme.column, grapheme.cell), "{chunks:?}");
+                for grapheme in &all_graphemes {
+                    let column_and_cell =
+                        column_at_cell(chunks.into_iter(), grapheme.cell, TAB_WIDTH);
+                    assert_eq!(
+                        column_and_cell,
+                        (grapheme.column, grapheme.cell),
+                        "{chunks:?}"
+                    );
                 }
             }
         }
@@ -390,7 +395,7 @@ mod tests {
             .map(|(byte, ch)| &text[byte..byte + ch.len_utf8()]);
         let pieces: Vec<Cow<str>> = whole_graphemes(chars).collect();
         let texts = pieces.iter().flat_map(|piece| piece.graphemes(true));
-        assert!(texts.eq(whole.iter().map(|grapheme| grapheme.text)));
+        assert!(texts.eq(all_graphemes.iter().map(|grapheme| grapheme.text)));
     }
 
     /// На стыке простых букв куски остаются как были, без копий.
@@ -461,8 +466,8 @@ mod tests {
         ] {
             let last = graphemes(text, 0, TAB_WIDTH).last().unwrap();
             assert_eq!(advance(text, 0, TAB_WIDTH), last.end, "{text:?}");
-            let found = column_at_cell([text].into_iter(), usize::MAX, TAB_WIDTH);
-            assert_eq!(found, (last.next(), last.end), "{text:?}");
+            let column_and_cell = column_at_cell([text].into_iter(), usize::MAX, TAB_WIDTH);
+            assert_eq!(column_and_cell, (last.next(), last.end), "{text:?}");
         }
     }
 

@@ -758,13 +758,17 @@ fn error_of_a_write_goes_with_the_next_write_of_the_file() {
         let first_write = h.run_works();
         h.finish(first_write);
         h.no_writes(false);
-        let failed = if h.dirty("a.txt") { "a.txt" } else { "b.txt" };
+        let failed = if h.is_dirty("a.txt") {
+            "a.txt"
+        } else {
+            "b.txt"
+        };
         h.exec.send(TextsMsg::Save {
             paths: vec![h.path(failed)],
             overwrite: Default::default(),
         });
         h.settle();
-        assert_eq!((h.dirty("a.txt"), h.dirty("b.txt")), (false, false));
+        assert_eq!((h.is_dirty("a.txt"), h.is_dirty("b.txt")), (false, false));
         assert_eq!(h.notice(), None);
     });
 }
@@ -778,19 +782,19 @@ fn long_message_gives_way_to_the_text_summary() {
         show_message(h, &message);
         let draw_list = h.exec.drawn(&STATUS_AREA).next().unwrap();
         let texts = draw_list.texts();
-        let shown = texts
+        let message_text = texts
             .iter()
             .find(|it| it.text.starts_with("ветка не переключена"))
             .unwrap();
-        assert!(shown.text.ends_with('…'), "{}", shown.text);
+        assert!(message_text.text.ends_with('…'), "{}", message_text.text);
         let right_texts = texts
             .iter()
-            .filter(|it| it.left > shown.left && it.text != shown.text);
+            .filter(|it| it.left > message_text.left && it.text != message_text.text);
         for right_text in right_texts {
             assert!(
-                shown.left + shown.width <= right_text.left,
+                message_text.left + message_text.width <= right_text.left,
                 "{} над {}",
-                shown.text,
+                message_text.text,
                 right_text.text
             );
         }

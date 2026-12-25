@@ -91,17 +91,17 @@ impl Harness {
         };
         self.see::<Area>(&popup_area)?;
         // Поле ввода - первая надпись окошка; пустое показывает подсказку вместо текста.
-        let typed = self
+        let typed_text = self
             .rows(&popup_area)
             .into_iter()
             .next()
             .map(|(_, text)| text);
-        let typed = typed
+        let typed_text = typed_text
             .filter(|it| it != t(UiText::BranchOrAction))
             .unwrap_or_default();
 
         Some(format!(
-            "{} {typed:?} [false, false, false] замена в фокусе false",
+            "{} {typed_text:?} [false, false, false] замена в фокусе false",
             t(UiText::AskCheckout)
         ))
     }
@@ -113,14 +113,14 @@ impl Harness {
             area: AreaId::Requests,
         };
         self.see::<Area>(&popup_area)?;
-        let typed = self.rows(&popup_area).into_iter().next();
-        let typed = typed.map(|(_, text)| text);
-        let typed = typed.filter(|it| it != t(UiText::AskRequest));
+        let typed_text = self.rows(&popup_area).into_iter().next();
+        let typed_text = typed_text.map(|(_, text)| text);
+        let typed_text = typed_text.filter(|it| it != t(UiText::AskRequest));
 
         Some(format!(
             "{} {:?}",
             t(UiText::OpenRequest),
-            typed.unwrap_or_default()
+            typed_text.unwrap_or_default()
         ))
     }
 
@@ -130,7 +130,7 @@ impl Harness {
 
         format!(
             "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
-            tree.has_focus, tree.count, tree.selected, tree.marked
+            tree.has_focus, tree.count, tree.selected, tree.marked_count
         )
     }
 
@@ -179,9 +179,10 @@ impl Harness {
     pub fn popups(&self) -> [(&'static str, String); 3] {
         let menu = self.see::<OpenMenu>(&()).map(|menu| {
             let first = menu.items.first().map_or("", |item| &item.text);
-            let (count, selected, typed) = (menu.visible_items.len(), menu.selected, &menu.typed);
+            let (count, selected, typed_text) =
+                (menu.visible_items.len(), menu.selected, &menu.typed_text);
 
-            format!("{first:?} из {count} строк, выбрана {selected}, фильтр {typed:?}")
+            format!("{first:?} из {count} строк, выбрана {selected}, фильтр {typed_text:?}")
         });
         // Список дополнения для итогов - тоже меню, но набранное идёт в текст, а не в фильтр.
         let completion = self.see::<CompletionList>(&()).map(|list| {

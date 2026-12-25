@@ -141,9 +141,9 @@ mod tests {
             Ok(file)
         );
         assert_eq!(parse(&[]).unwrap().root, PathBuf::from("/last"));
-        let missing = parse(&[&format!("{dir_path}/b")]).unwrap_err();
-        assert_eq!(missing.1, 1);
-        assert!(missing.0.contains("/b: "), "{}", missing.0);
+        let missing_error = parse(&[&format!("{dir_path}/b")]).unwrap_err();
+        assert_eq!(missing_error.1, 1);
+        assert!(missing_error.0.contains("/b: "), "{}", missing_error.0);
     }
 
     #[test]

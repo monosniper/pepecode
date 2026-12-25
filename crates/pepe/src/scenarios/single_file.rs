@@ -22,9 +22,14 @@ const FILES: &[(&str, &str)] = &[("a.rs", "alpha\nbeta\n"), ("p1/b.rs", "beta\n"
 
 /// Окно, запущенное с файлом `a.rs` вне репозитория.
 fn in_single_file_window(scenario: impl Fn(&mut Harness)) {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(FILES);
-        let mut h = Harness::with_root(dir, PathBuf::new(), window(WIDTH, HEIGHT), reversed);
+        let mut h = Harness::with_root(
+            dir,
+            PathBuf::new(),
+            window(WIDTH, HEIGHT),
+            is_order_reversed,
+        );
         h.begin();
         h.exec.send(TextsMsg::Open {
             path: h.path("a.rs"),

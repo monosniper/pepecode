@@ -54,10 +54,13 @@ fn edits_of(root: &str, texts: &[(&str, &str)], params: &Value) -> Value {
     for (name, text) in texts.iter().filter(|(name, _)| name.ends_with(".rs")) {
         let mut edits = Vec::new();
         for (line, text) in text.lines().enumerate() {
-            edits.extend(text.match_indices("alpha").map(|(byte, found)| {
+            edits.extend(text.match_indices("alpha").map(|(byte, matched_text)| {
                 let start = text[..byte].encode_utf16().count();
 
-                json!({"range": range(line, start, start + found.len()), "newText": new_name})
+                json!({
+                    "range": range(line, start, start + matched_text.len()),
+                    "newText": new_name,
+                })
             }));
         }
         if !edits.is_empty() {
@@ -211,13 +214,13 @@ fn open_texts_are_edited_and_closed_files_are_written() {
         assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
         assert_eq!(h.text("src/c.rs"), "<закрыт>");
         assert_eq!(disk_text(h, "a.rs"), FILES[0].1, "открытые не сохраняются");
-        assert!(h.dirty("a.rs") && h.dirty("b.rs"));
+        assert!(h.is_dirty("a.rs") && h.is_dirty("b.rs"));
         assert_eq!(h.notice(), Some((&*renamed_message(6, 3), Tone::Done)));
         assert_eq!(h.focus(), h.text_area("a.rs"));
         // Одна отмена возвращает все правки текста.
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.rs"), FILES[0].1);
-        assert!(!h.dirty("a.rs"));
+        assert!(!h.is_dirty("a.rs"));
         assert_eq!(h.text("b.rs"), "ы beta();\n");
         h.key("Ctrl+Shift+Z");
         h.check();
@@ -373,9 +376,9 @@ fn refusals_are_told() {
         submit(h, "gamma");
         assert_eq!(field_error(h).as_deref(), Some(t(UiText::NothingToRename)));
         // Файл из правок не прочитать.
-        let missing = json!({"changes": {"file:///no/x.rs":
+        let missing_file_edits = json!({"changes": {"file:///no/x.rs":
             [{"range": range(0, 0, 1), "newText": "b"}]}});
-        h.answers("textDocument/rename", Ok(missing));
+        h.answers("textDocument/rename", Ok(missing_file_edits));
         submit(h, "delta");
         assert!(field_error(h).unwrap().contains("x.rs"));
         assert!(dialog(h).is_none());

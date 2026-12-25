@@ -82,7 +82,7 @@ mod tests {
     use crate::markdown::blocks;
 
     /// Номер, под которым блок `index` документа `old` стоит в `new`.
-    fn moved(old: &str, new: &str, index: usize) -> Option<usize> {
+    fn new_index_of(old: &str, new: &str, index: usize) -> Option<usize> {
         let moved_blocks = moved_blocks(&blocks(old), &blocks(new));
 
         (moved_blocks.iter())
@@ -96,22 +96,29 @@ mod tests {
         let other = "```\nsomething else\n```\n";
         let table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
         let old = format!("до\n\n{code}\n{table}\nпосле\n");
-        let above = format!("новый\n\nдо\n\n{code}\n{table}\nпосле\n");
+        let text_with_prefix = format!("новый\n\nдо\n\n{code}\n{table}\nпосле\n");
         assert_eq!(
-            (moved(&old, &above, 1), moved(&old, &above, 2)),
+            (
+                new_index_of(&old, &text_with_prefix, 1),
+                new_index_of(&old, &text_with_prefix, 2)
+            ),
             (Some(2), Some(3))
         );
         // Удалённый блок не становится соседним.
         let without_code = format!("до\n\n{table}\nпосле\n");
-        assert_eq!(moved(&old, &without_code, 1), None);
-        assert_eq!(moved(&old, &without_code, 2), Some(1));
+        assert_eq!(new_index_of(&old, &without_code, 1), None);
+        assert_eq!(new_index_of(&old, &without_code, 2), Some(1));
         // Правка самого блока его сохраняет, замена другим - нет.
-        assert_eq!(moved(&old, &old.replace("first", "fi rst"), 1), Some(1));
-        assert_eq!(moved(&old, &old.replace(code, other), 1), None);
+        assert_eq!(
+            new_index_of(&old, &old.replace("first", "fi rst"), 1),
+            Some(1)
+        );
+        assert_eq!(new_index_of(&old, &old.replace(code, other), 1), None);
         let taller = old.replace("| 1 | 2 |\n", "| 1 | 2 |\n| 3 | 4 |\n");
-        assert_eq!(moved(&old, &taller, 2), Some(2));
+        assert_eq!(new_index_of(&old, &taller, 2), Some(2));
         // Новый блок перед правленым не занимает его место.
-        let both = old.replace(code, &format!("{other}\n{}", code.replace("line", "row")));
-        assert_eq!(moved(&old, &both, 1), Some(2));
+        let text_with_both =
+            old.replace(code, &format!("{other}\n{}", code.replace("line", "row")));
+        assert_eq!(new_index_of(&old, &text_with_both, 1), Some(2));
     }
 }

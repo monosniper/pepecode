@@ -102,7 +102,7 @@ pub struct Changes {
     /// Точки, новые первыми.
     points: Vec<SavedPoint>,
     /// Точка, изменения с которой показаны; без неё показаны изменения с последнего коммита.
-    since: Option<SincePoint>,
+    since_point: Option<SincePoint>,
     /// Коммит точки, которую надо выбрать, когда придёт их список.
     awaited_point: Option<String>,
 }
@@ -163,12 +163,12 @@ impl ComputeView<FilesSincePoint> for FilesSince {
 }
 
 fn compared_files(rows: &[Row]) -> Vec<ComparedFile> {
-    let mut seen = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
     let files = rows.iter().filter_map(Row::file);
 
     files
-        .filter(|file| seen.insert(&file.path))
-        .map(rows::ChangedFile::compared)
+        .filter(|file| seen_paths.insert(&file.path))
+        .map(rows::ChangedFile::compared_file)
         .collect()
 }
 
@@ -250,11 +250,15 @@ impl Changes {
             self.segment.insert((), segment, cx);
         }
         let files = compared_files(&commit_rows);
-        if self.files.get(&()).is_none_or(|known| *known.0 != files) {
+        if self
+            .files
+            .get(&())
+            .is_none_or(|known_files| *known_files.0 != files)
+        {
             self.files.insert((), ComparedFiles(Arc::new(files)), cx);
         }
-        let rows = match &self.since {
-            Some(since) => rows(since.files.clone()),
+        let rows = match &self.since_point {
+            Some(since_point) => rows(since_point.files.clone()),
             None => commit_rows,
         };
         self.publish_since_files(&rows, cx);
@@ -269,15 +273,16 @@ impl Changes {
     }
 
     fn publish_since_files(&mut self, rows: &[Row], cx: &mut Cx<Self>) {
-        let commit = (self.since.as_ref()).map(|since| since.point.commit.clone());
-        for known in self.since_files.ids() {
-            if Some(&known) != commit.as_ref() {
-                self.since_files.remove(&known, cx);
+        let commit =
+            (self.since_point.as_ref()).map(|since_point| since_point.point.commit.clone());
+        for known_commit in self.since_files.ids() {
+            if Some(&known_commit) != commit.as_ref() {
+                self.since_files.remove(&known_commit, cx);
             }
         }
         if let Some(commit) = commit {
             let files = compared_files(rows);
-            if (self.since_files.get(&commit)).is_none_or(|known| *known.0 != files) {
+            if (self.since_files.get(&commit)).is_none_or(|known_files| *known_files.0 != files) {
                 self.since_files
                     .insert(commit, FilesSince(Arc::new(files)), cx);
             }
@@ -304,8 +309,8 @@ impl Changes {
 
             return cx.focus(tab::TAB);
         }
-        let rows = match &self.since {
-            Some(since) => rows(since.files.clone()),
+        let rows = match &self.since_point {
+            Some(since_point) => rows(since_point.files.clone()),
             None => rows(files(&repository.entries, &self.totals)),
         };
         let first_file = rows.iter().position(|row| row.file().is_some());
@@ -313,7 +318,7 @@ impl Changes {
         let tab = Tab {
             rows,
             list: List::new(first_file.unwrap_or(0)),
-            part: match self.since {
+            part: match self.since_point {
                 Some(_) => Part::List,
                 None => Part::Message,
             },
@@ -355,20 +360,20 @@ impl Component for Changes {
             ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, cx),
             ChangesMsg::Totals(serial, answer) => self.totals_received(serial, answer, cx),
             ChangesMsg::IndexChanged(reply) => self.index_changed(reply, cx),
-            ChangesMsg::Committed(request, reply) => self.committed(request, reply, cx),
+            ChangesMsg::Committed(request, reply) => self.handle_commit_result(request, reply, cx),
             ChangesMsg::RepeatCommit { without_hooks } => self.repeat_commit(without_hooks, cx),
             ChangesMsg::LastCommit(purpose, answer) => {
                 self.last_commit_received(purpose, answer, cx);
             }
             ChangesMsg::AmendAnswered(commit, reply) => self.amend_answered(commit, reply, cx),
-            ChangesMsg::Undone(message, reply) => self.undone(message, reply, cx),
+            ChangesMsg::Undone(message, reply) => self.handle_undo_result(message, reply, cx),
             ChangesMsg::PastMessages(Answer::Cached(messages) | Answer::Fresh(messages)) => {
                 self.past_messages_received(messages, cx);
             }
             ChangesMsg::PastMessages(Answer::Failed) => self.is_past_awaited = false,
             ChangesMsg::MergeMessage(answer) => self.merge_message_received(answer, cx),
             ChangesMsg::RevertAnswered(path, reply) => self.revert_answered(path, reply, cx),
-            ChangesMsg::Reverted(reply) => self.reverted(reply, cx),
+            ChangesMsg::Reverted(reply) => self.handle_revert_result(reply, cx),
             ChangesMsg::Jump(step) => self.jump(step, cx),
             ChangesMsg::ShowChange(path, change) => self.show_card(path, change, cx),
             ChangesMsg::OldText {
@@ -380,9 +385,9 @@ impl Component for Changes {
                 path,
                 revision,
                 answer,
-            } => self.compared(path, revision, answer, cx),
+            } => self.store_changes(path, revision, answer, cx),
             ChangesMsg::OldColors(reply) => self.old_colors_received(reply, cx),
-            ChangesMsg::Unfolded(path, head) => self.unfolded(&path, head, cx),
+            ChangesMsg::Unfolded(path, head) => self.handle_unfold(&path, head, cx),
             ChangesMsg::RequestColors(path, reply) => {
                 self.request_colors_received(&path, reply, cx);
             }
@@ -396,7 +401,7 @@ impl Component for Changes {
                 self.revert_all_answered(commit, reply, cx);
             }
             ChangesMsg::RevertedAll(reply) => self.reverted_all(reply, cx),
-            ChangesMsg::Pasted(pasted) => self.pasted(pasted, cx),
+            ChangesMsg::Pasted(clipboard) => self.paste_clipboard(clipboard, cx),
         }
     }
 
@@ -489,7 +494,7 @@ impl Component for Changes {
             files: std::mem::take(&mut self.files),
             since_files: std::mem::take(&mut self.since_files),
             points: std::mem::take(&mut self.points),
-            since: self.since.take(),
+            since_point: self.since_point.take(),
             ..Changes::default()
         };
         self.repository_changed(cx);

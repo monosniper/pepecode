@@ -120,13 +120,13 @@ mod tests {
             {"range": range(52), "severity": 3, "message": "Sniff", "code": 7},
             {"range": range(53), "message": "No severity", "code": 7},
         ]});
-        let found = problems(diagnostics(params));
-        assert_eq!(found.len(), 3);
-        assert!(found[0].is_error && found[2].is_error);
-        assert_eq!(found[2].code, Some(Code::Number(7)));
-        assert_eq!(found[1].message, "Method nope() not found");
+        let file_problems = problems(diagnostics(params));
+        assert_eq!(file_problems.len(), 3);
+        assert!(file_problems[0].is_error && file_problems[2].is_error);
+        assert_eq!(file_problems[2].code, Some(Code::Number(7)));
+        assert_eq!(file_problems[1].message, "Method nope() not found");
         assert_eq!(
-            found[1].start,
+            file_problems[1].start,
             TextPosition {
                 line: 51,
                 column: 8
@@ -137,9 +137,9 @@ mod tests {
         let endless = json!({"uri": "file:///a.php", "diagnostics": [{"severity": 1,
             "message": "x", "range": {"start": {"line": 0, "character": u32::MAX},
             "end": {"line": u32::MAX, "character": 0}}}]});
-        let found = problems(diagnostics(endless));
+        let file_problems = problems(diagnostics(endless));
         assert_eq!(
-            (found[0].start.column, found[0].end.line),
+            (file_problems[0].start.column, file_problems[0].end.line),
             (MAX_POSITION, MAX_POSITION)
         );
     }
@@ -148,12 +148,12 @@ mod tests {
     fn flood_of_problems_is_cut() {
         let diagnostic = json!({"severity": 1, "message": "я".repeat(MESSAGE + 5), "range": {
             "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}});
-        let found = problems(diagnostics(json!({"uri": "file:///a.php",
+        let file_problems = problems(diagnostics(json!({"uri": "file:///a.php",
             "diagnostics": vec![diagnostic; PROBLEMS + 1]})));
 
-        assert_eq!(found.len(), PROBLEMS);
-        assert_eq!(found[0].message.chars().count(), MESSAGE + 1);
-        assert!(found[0].message.ends_with('…'));
+        assert_eq!(file_problems.len(), PROBLEMS);
+        assert_eq!(file_problems[0].message.chars().count(), MESSAGE + 1);
+        assert!(file_problems[0].message.ends_with('…'));
     }
 
     /// Вопрос об исправлениях содержит замечания вместе с их кодом и просит только `quickfix`.

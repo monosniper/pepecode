@@ -145,7 +145,7 @@ impl SymbolRename {
             Input::Action(action, _) => {
                 let serial = self.serial;
                 self.edit(cx, |field, cx| {
-                    let on_paste = move |pasted| SymbolRenameMsg::Pasted(serial, pasted);
+                    let on_paste = move |clipboard| SymbolRenameMsg::Pasted(serial, clipboard);
 
                     field.act_with_clipboard(action, on_paste, cx)
                 });

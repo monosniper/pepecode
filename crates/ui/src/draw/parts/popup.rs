@@ -49,7 +49,7 @@ fn popup_heights(style: &UiStyle, kind: PopupKind) -> (usize, f32, f32) {
     let (scale, ui) = (style.scale, style.scale.ui);
     let inset = INSET * ui;
     let (row_height, height_above, height_below) = match kind {
-        PopupKind::Menu { tall } => (if tall { TALL } else { ROW }, inset, inset),
+        PopupKind::Menu { is_tall } => (if is_tall { TALL } else { ROW }, inset, inset),
         PopupKind::Locations { .. } => (ROW, HEADER_HEIGHT * ui, HEADER_HEIGHT * ui + inset),
         PopupKind::Completion { .. } => (ROW, inset, inset + LIST_FOOTER_HEIGHT * ui),
     };
@@ -104,9 +104,7 @@ impl PopupLayout {
                 (max_row_width + 2.0 * (PAD * ui + inset)).max(MENU_MIN * ui)
             }
             PopupKind::Locations {
-                wide: is_wide,
-                filters,
-                ..
+                is_wide, filters, ..
             } => {
                 let width = match is_wide || !filters.is_empty() {
                     true => USAGES_WIDTH,
@@ -224,7 +222,7 @@ impl PopupLayout {
             height,
             ..self.rect
         };
-        let mut rows = visible_rows(view.scrolled, row_height, height, view.rows.len());
+        let mut rows = visible_rows(view.scroll_offset, row_height, height, view.rows.len());
         let line_rect = |row_top: i32| Rect {
             top: list_rect.top + row_top,
             height: row_height,
@@ -271,7 +269,8 @@ impl PopupLayout {
                 let row_edges = (rect.left + self.inset, rect.right() - self.inset);
                 painter.list_empty((row_edges, 0, row_height), t(EMPTY_LIST_TEXT));
             }
-            for (index, row_top) in visible_rows(view.scrolled, row_height, height, view.rows.len())
+            for (index, row_top) in
+                visible_rows(view.scroll_offset, row_height, height, view.rows.len())
             {
                 let row_rect = Rect {
                     top: row_top,
@@ -292,7 +291,7 @@ impl PopupLayout {
         let PopupKind::Locations {
             title,
             name,
-            typed,
+            typed_text,
             counter,
             filters,
             ..
@@ -338,7 +337,7 @@ impl PopupLayout {
             .out
             .fill(edges, bottom, scale.size(1.0), border_color);
         let at = (left, scale.centered(Face::Mono, bottom, header_height));
-        painter.write(Face::Mono, typed, at, theme.text);
+        painter.write(Face::Mono, typed_text, at, theme.text);
         let counter_left =
             rect.right() - painter.scaled(HEADER_PAD) - painter.width(Face::Caption, counter);
         let at = (
@@ -392,7 +391,7 @@ impl PopupLayout {
         );
         let right = right - painter.scaled(PAD);
         match view.kind {
-            PopupKind::Menu { tall: is_tall } => {
+            PopupKind::Menu { is_tall } => {
                 let (color, faint) = match row.disabled {
                     true => (theme.disabled, theme.disabled),
                     false => (theme.text, row_colors.faint),
@@ -533,8 +532,8 @@ fn paint_location_text(
     let text_max_width = (max_width - path.width()).max(0.0);
     let at = (left, scale.centered(face, row_top, height));
     match row.code {
-        Some((spans, found)) => {
-            _ = painter.code_in_row((row.text, spans, found), at, text_max_width)
+        Some((spans, match_range)) => {
+            _ = painter.code_in_row((row.text, spans, match_range), at, text_max_width)
         }
         None => paint_label(painter, face, row, (at, text_max_width)),
     }
@@ -616,7 +615,7 @@ mod tests {
     fn view<'a>(rows: &'a [PopupRow<'a>], kind: PopupKind<'a>) -> PopupView<'a> {
         PopupView {
             at: (40.25, 24.0),
-            scrolled: 0.0,
+            scroll_offset: 0.0,
             rows,
             selected: 1,
             kind,
@@ -651,9 +650,9 @@ mod tests {
     #[test]
     fn long_detail_leaves_room_for_the_name() {
         let row = |text, sub| PopupRow { text, sub, ..PLAIN };
-        let wide = "漢".repeat(40);
+        let wide_text = "漢".repeat(40);
         let long = "abcdefghij".repeat(4);
-        for detail in [&long, &wide] {
+        for detail in [&long, &wide_text] {
             let name = "find_or_create_by";
             let texts = completion_texts(row(name, detail));
             assert_eq!(texts[0].0, name, "имя видно целиком");
@@ -671,8 +670,8 @@ mod tests {
         let fonts = Fonts::new();
         let rows = [PLAIN; 40];
         let kinds = [
-            PopupKind::Menu { tall: false },
-            PopupKind::Menu { tall: true },
+            PopupKind::Menu { is_tall: false },
+            PopupKind::Menu { is_tall: true },
             PopupKind::Completion { summary: "" },
         ];
         for kind in kinds {
@@ -707,13 +706,13 @@ mod tests {
         let kind = PopupKind::Locations {
             title: "Использования",
             name: &"имя".repeat(40),
-            typed: "",
+            typed_text: "",
             counter: "",
             filters: &filters,
-            wide: false,
+            is_wide: false,
         };
         let view = PopupView {
-            scrolled: 2.5,
+            scroll_offset: 2.5,
             at: (0.0, 0.0),
             ..view(&rows, kind)
         };

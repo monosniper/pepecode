@@ -112,7 +112,7 @@ fn new_branch_starts_from_the_current_one_and_keeps_the_edits() {
             "{texts:?}"
         );
         press(h, "Enter");
-        assert!(h.visible(&FORM), "без имени ветку не создать");
+        assert!(h.is_visible(&FORM), "без имени ветку не создать");
         h.type_in("feature/x");
         press(h, "Enter");
         assert_eq!(branch(h), "feature/x");
@@ -137,7 +137,7 @@ fn bad_name_is_told_and_spaces_are_replaced() {
         h.type_in("trunk");
         assert!(words(h, &FORM).join(" ").contains(t(UiText::BranchTaken)));
         press(h, "Esc");
-        assert!(!h.visible(&FORM));
+        assert!(!h.is_visible(&FORM));
         assert_eq!(output(h, &["branch", "--format=%(refname:short)"]), "trunk");
     });
 }
@@ -258,7 +258,7 @@ fn refused_switch_keeps_everything() {
         choose(h, "dev");
         click(h, &MODAL, t(UiText::LeaveOnBranch));
         assert_eq!(h.on_disk("a.txt"), "на dev\n");
-        assert!(!h.visible(&TOASTS), "прошлый отказ больше не нужен");
+        assert!(!h.is_visible(&TOASTS), "прошлый отказ больше не нужен");
         choose(h, "trunk");
         assert_eq!(h.on_disk("a.txt"), "правка\n");
     });
@@ -370,7 +370,7 @@ fn button_shows_the_distance_and_the_merge() {
         choose_in_menu(h, "dev", &Phrase::MergeInto(&"dev").to_string());
         let title = words(h, &WINDOW_BACKGROUND);
         assert!(title.contains(&t(UiText::MergingMark).into()), "{title:?}");
-        assert!(h.visible(&TOASTS), "конфликт назван");
+        assert!(h.is_visible(&TOASTS), "конфликт назван");
     });
 }
 
@@ -406,7 +406,7 @@ fn parts_of_the_form_are_pressed_by_the_pointer() {
             assert_eq!(spot, Some(HitSpot::BranchForm(expected)), "{label}");
         }
         click(h, &FORM, t(UiText::Cancel));
-        assert!(!h.visible(&FORM));
+        assert!(!h.is_visible(&FORM));
     });
 }
 
@@ -422,7 +422,7 @@ fn menu_opens_from_the_row() {
         h.settle();
         assert!(h.see::<OpenMenu>(&()).is_some());
         press(h, "Esc");
-        assert!(h.visible(&BRANCHES), "окошко веток осталось");
+        assert!(h.is_visible(&BRANCHES), "окошко веток осталось");
         let place = crate::exec::place_of(&h.exec, &BRANCHES).unwrap();
         let arrow = Point {
             x: place.x + place.width - 14.0,
@@ -449,7 +449,7 @@ fn branch_is_clicked_under_the_disk_question() {
         assert_eq!(h.questions(), 1);
         press(h, "Ctrl+Shift+B");
         click(h, &BRANCHES, "другая");
-        assert!(!h.visible(&BRANCHES));
+        assert!(!h.is_visible(&BRANCHES));
         assert_eq!(branch(h), "trunk");
         let save = Phrase::SaveBeforeBranch(&"Ctrl+S").to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*save));

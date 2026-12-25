@@ -187,7 +187,7 @@ fn hunk_range(text: &str) -> Option<Range<usize>> {
 /// Какие строки прежнего текста стоят на месте строк `lines` нового; `None` - все они новые.
 pub fn old_lines(changes: &[LineChange], lines: &Range<usize>) -> Option<Range<usize>> {
     let old_line = |line: usize| {
-        let mut shifted = line as isize;
+        let mut shifted_line = line as isize;
         for change in changes {
             if line < change.new.start {
                 break;
@@ -197,10 +197,10 @@ pub fn old_lines(changes: &[LineChange], lines: &Range<usize>) -> Option<Range<u
 
                 return Some(change.old.start + (line - change.new.start).min(last));
             }
-            shifted = line as isize + change.old.end as isize - change.new.end as isize;
+            shifted_line = line as isize + change.old.end as isize - change.new.end as isize;
         }
 
-        usize::try_from(shifted).ok()
+        usize::try_from(shifted_line).ok()
     };
     let first = lines.clone().find_map(old_line)?;
     let last = lines.clone().rev().find_map(old_line)?;
@@ -244,11 +244,11 @@ mod tests {
         let call =
             |arguments: Vec<String>| run(&arguments.iter().map(String::as_str).collect::<Vec<_>>());
         let commits = file_commits(&call(file_command("новый")), "новый");
-        let shown: Vec<_> = (commits.iter())
+        let commit_fields: Vec<_> = (commits.iter())
             .map(|it| (&*it.commit.subject, &*it.path, it.old_path.as_deref()))
             .collect();
         assert_eq!(
-            shown,
+            commit_fields,
             [
                 ("четвёртая", "новый", Some("новый")),
                 ("имя", "новый", Some("мой файл")),
@@ -264,11 +264,11 @@ mod tests {
         assert_eq!(commits[0].date.len(), "24.12.2026".len());
 
         let lines = line_commits(&call(lines_command("новый", &(1..2))));
-        let shown: Vec<_> = (lines.iter())
+        let commit_fields: Vec<_> = (lines.iter())
             .map(|it| (&*it.commit.subject, &*it.path, it.lines.clone().unwrap()))
             .collect();
         assert_eq!(
-            shown,
+            commit_fields,
             [
                 ("вторая строка", "мой файл", (1..2, 1..2)),
                 ("начало", "мой файл", (0..0, 1..2)),
@@ -277,12 +277,12 @@ mod tests {
         assert_eq!(lines[1].old_path, None);
 
         let base = &commits[3].commit.hash;
-        let after = commits_with_totals(&call(commits_after_command(base)));
-        let shown: Vec<_> = (after.iter())
+        let later_commits = commits_with_totals(&call(commits_after_command(base)));
+        let commit_fields: Vec<_> = (later_commits.iter())
             .map(|(it, totals)| (&*it.commit.subject, *totals))
             .collect();
         assert_eq!(
-            shown,
+            commit_fields,
             [
                 ("вторая строка", (1, 1)),
                 ("имя", (0, 0)),

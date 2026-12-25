@@ -84,13 +84,13 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
                 .iter()
                 .find(|(_, is_checked)| !is_checked)
                 .map(|(path, _)| path);
-            let skipped = skipped_path
+            let skipped_note = skipped_path
                 .map(|path| crate::infra::util::name(Path::new(path)))
                 .unwrap_or_default();
 
             Phrase::SaveWithout {
                 count,
-                skipped: &skipped,
+                skipped_note: &skipped_note,
             }
             .to_string()
         }
@@ -183,10 +183,10 @@ mod tests {
 
     #[test]
     fn single_caret_shows_its_own_shortcut_before_escape() {
-        let hint = |own: &'static str| {
+        let hint = |own_shortcut: &'static str| {
             shortcut_hint(KeyAction::CaretSingle, |action| match action {
                 KeyAction::CommonCancel => "Esc",
-                _ => own,
+                _ => own_shortcut,
             })
         };
         assert_eq!(hint(""), "Esc");

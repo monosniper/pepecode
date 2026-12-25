@@ -317,10 +317,10 @@ impl Component for Files {
                 self.expand_pending(cx);
             }
             FilesMsg::Done {
-                changed,
+                changed_paths,
                 paths_to_select,
             } => {
-                self.reread(&changed, false, cx);
+                self.reread(&changed_paths, false, cx);
                 if !paths_to_select.is_empty() {
                     self.pending_selection = paths_to_select;
                 }
@@ -333,7 +333,9 @@ impl Component for Files {
         match event {
             Event::FileOps(FileOpsEvent::Moved { old, new }) => self.apply_move(old, new, cx),
             Event::Disk(DiskEvent::Changed { all: true, .. }) => self.reread_all(cx),
-            Event::Disk(DiskEvent::Changed { moved, .. }) => self.reread(moved, true, cx),
+            Event::Disk(DiskEvent::Changed {
+                created_or_deleted, ..
+            }) => self.reread(created_or_deleted, true, cx),
             _ => {}
         }
     }
@@ -382,7 +384,7 @@ impl Component for Files {
                 autoscroll_seconds: seconds,
                 ..
             } => self.drag_to(at, seconds, cx),
-            Input::Release { at, moved, .. } => self.finish_drag(at, moved, cx),
+            Input::Release { at, is_dragged, .. } => self.finish_drag(at, is_dragged, cx),
             Input::Cancel(_) => _ = self.end_drag(cx),
             Input::Wheel { delta, phase, .. } if *area != AreaId::CollapsedPanel && !has_list => {
                 self.wheel((delta, phase), cx);
@@ -461,15 +463,15 @@ impl Component for Files {
                 let name_edit = tree_edit(&tree_state.tree, views.read::<NameField>(&()));
                 let cut_files = views
                     .read::<FileClipboard>(&())
-                    .filter(|clipboard| clipboard.cut);
+                    .filter(|clipboard| clipboard.is_cut);
                 let marks = TreeMarks {
-                    shown: (views.read::<ShownFiles>(&()))
+                    shown_path: (views.read::<ShownFiles>(&()))
                         .and_then(|panes| panes.active())
                         .map(PathBuf::as_path),
-                    found: tree_state.revealed_path.as_deref(),
+                    revealed_path: tree_state.revealed_path.as_deref(),
                     focused: tree_state.has_focus,
                     drop: (tree_state.drop_target.as_ref()).and_then(|dir| tree_state.row_of(dir)),
-                    cut: cut_files.map_or(&[], |clipboard| &clipboard.paths),
+                    cut_paths: cut_files.map_or(&[], |clipboard| &clipboard.paths),
                 };
                 let hovered = match (views.hovered_spot(&TREE), views.hovered_spot(&NAME)) {
                     (Some(HitSpot::Row(row)), _) => Some(TreeSpot::Row(row)),

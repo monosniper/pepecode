@@ -47,8 +47,8 @@ pub struct Hierarchy {
     /// Элементы иерархии, которые прислал сервер: о классах вкладок спрашивают по месту имени из
     /// структуры, родители и наследники приходят в ответах о них.
     pub items: BTreeMap<TypeKey, Option<TypeHierarchyItem>>,
-    pub supers: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
-    pub subs: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
+    pub supertypes: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
+    pub subtypes: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
 }
 
 /// Тип файла из структуры от сервера. `class` - это класс, иначе интерфейс; `range` - весь тип
@@ -148,18 +148,18 @@ impl Hierarchy {
                     }
                     // Сервер не видит здесь типа: ни родителей, ни наследников у него нет.
                     None => {
-                        self.supers.insert(key.clone(), Some(Vec::new()));
-                        self.subs.insert(key, Some(Vec::new()));
+                        self.supertypes.insert(key.clone(), Some(Vec::new()));
+                        self.subtypes.insert(key, Some(Vec::new()));
                     }
                 }
             }
             (HierarchyStep::Supers(key), HierarchyAnswer::Items(items)) => {
                 let type_keys = self.store_items(items);
-                self.supers.insert(key, Some(type_keys));
+                self.supertypes.insert(key, Some(type_keys));
             }
             (HierarchyStep::Subs(key), HierarchyAnswer::Items(items)) => {
                 let type_keys = self.store_items(items);
-                self.subs.insert(key, Some(type_keys));
+                self.subtypes.insert(key, Some(type_keys));
             }
             _ => {}
         }
@@ -174,8 +174,8 @@ impl Hierarchy {
         steps: &mut Vec<HierarchyStep>,
     ) -> &[TypeKey] {
         let links = match to_subtypes {
-            true => &self.subs,
-            false => &self.supers,
+            true => &self.subtypes,
+            false => &self.supertypes,
         };
         if let Some(type_keys) = links.get(key) {
             return type_keys.as_deref().unwrap_or_default();
@@ -243,8 +243,8 @@ impl Hierarchy {
                         continue;
                     };
                     match step {
-                        HierarchyStep::Supers(_) => self.supers.insert(key.clone(), None),
-                        _ => self.subs.insert(key.clone(), None),
+                        HierarchyStep::Supers(_) => self.supertypes.insert(key.clone(), None),
+                        _ => self.subtypes.insert(key.clone(), None),
                     };
                     Some(item)
                 }
@@ -270,13 +270,13 @@ impl Hierarchy {
                 }
             }
             HierarchyStep::Supers(key) => {
-                if matches!(self.supers.get(key), Some(None)) {
-                    self.supers.remove(key);
+                if matches!(self.supertypes.get(key), Some(None)) {
+                    self.supertypes.remove(key);
                 }
             }
             HierarchyStep::Subs(key) => {
-                if matches!(self.subs.get(key), Some(None)) {
-                    self.subs.remove(key);
+                if matches!(self.subtypes.get(key), Some(None)) {
+                    self.subtypes.remove(key);
                 }
             }
         }
@@ -286,16 +286,17 @@ impl Hierarchy {
     pub fn forget_unanswered(&mut self) {
         self.files.retain(|_, answer| answer.is_some());
         self.items.retain(|_, answer| answer.is_some());
-        self.supers.retain(|_, answer| answer.is_some());
-        self.subs.retain(|_, answer| answer.is_some());
+        self.supertypes.retain(|_, answer| answer.is_some());
+        self.subtypes.retain(|_, answer| answer.is_some());
     }
 
     /// Забывает всё, что известно о типах файла `file`.
     pub fn forget_file(&mut self, file: &Path) {
         self.files.remove(file);
         self.items.retain(|(type_file, _), _| type_file != file);
-        self.supers.retain(|(type_file, _), _| type_file != file);
-        self.subs.retain(|(type_file, _), _| type_file != file);
+        self.supertypes
+            .retain(|(type_file, _), _| type_file != file);
+        self.subtypes.retain(|(type_file, _), _| type_file != file);
     }
 
     /// Файлы `paths` изменились на диске; при `are_events_lost` события потеряны, и измениться
@@ -320,8 +321,8 @@ impl Hierarchy {
             return false;
         }
         hierarchy.items.clear();
-        hierarchy.supers.clear();
-        hierarchy.subs.clear();
+        hierarchy.supertypes.clear();
+        hierarchy.subtypes.clear();
 
         true
     }

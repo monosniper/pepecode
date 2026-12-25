@@ -260,18 +260,21 @@ impl<'a> Canvas<'a> {
     }
 
     /// Закрашивает цветом `color` часть квадрата вне круга. Квадрат стоит на точке `center`, его
-    /// сторона `radius` направлена в сторону `toward` (знаки по осям), а круг радиуса `radius`
-    /// проведён вокруг той же точки. Так рисуются скруглённый угол снаружи и вогнутый угол изнутри;
-    /// край сглажен на ширину пикселя.
+    /// сторона `radius` направлена в сторону `corner_direction` (знаки по осям), а круг радиуса
+    /// `radius` проведён вокруг той же точки. Так рисуются скруглённый угол снаружи и вогнутый угол
+    /// изнутри; край сглажен на ширину пикселя.
     pub(crate) fn fillet(
         &mut self,
         center: (f32, f32),
         radius: f32,
-        toward: (f32, f32),
+        corner_direction: (f32, f32),
         color: u32,
     ) {
         let (x, y) = center;
-        let (corner_x, corner_y) = (x + toward.0 * radius, y + toward.1 * radius);
+        let (corner_x, corner_y) = (
+            x + corner_direction.0 * radius,
+            y + corner_direction.1 * radius,
+        );
         let first = x.min(corner_x).floor().max(0.0) as usize;
         let last = (x.max(corner_x).ceil().max(0.0) as usize).min(self.rect.width);
         let columns = self.columns(first..last);

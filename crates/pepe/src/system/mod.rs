@@ -99,7 +99,7 @@ pub struct GitOutput(pub Option<String>);
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnpackedArchive {
     pub target: PathBuf,
-    pub skipped: usize,
+    pub skipped_count: usize,
 }
 
 /// Можно ли отдать адрес программе по умолчанию: сайт или почта. Адреса приходят из чужих текстов, а
@@ -203,8 +203,8 @@ pub trait System: Trash + Send + Sync {
     fn forget_own_rescued(&self, path: &Path, revision: u64);
     /// Копии, оставшиеся после сбоя: аварийные - проекта `root`, резервные - все. Копий открытых
     /// окон среди них нет.
-    fn rescued(&self, root: &Path) -> RescuedFiles;
-    /// Удаляет копии `copies`, найденные `rescued`.
+    fn rescued_files(&self, root: &Path) -> RescuedFiles;
+    /// Удаляет копии `copies`, найденные `rescued_files`.
     fn forget_rescued(&self, copies: &[PathBuf]);
     /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла,
     /// ошибка - файл есть, но не прочитан: с ней возвращается текст отказа.
@@ -288,7 +288,7 @@ pub trait System: Trash + Send + Sync {
     /// Проверяет, что из нужного редактору есть на машине; `claude` - команда чата.
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
-    fn install(&self, missing: Installable) -> InstallResult;
+    fn install(&self, installable: Installable) -> InstallResult;
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
     /// (`is_web_address`).
     fn open_url(&self, address: &str) -> Result<(), String>;

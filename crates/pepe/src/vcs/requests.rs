@@ -143,8 +143,8 @@ impl Requests {
 
     /// Вызывает `callback` с тем, что показывает окошко.
     fn with_view<R>(&self, callback: impl FnOnce(&RequestsView) -> R) -> R {
-        let typed = self.field.text().trim();
-        let matched = typed_number(typed).map_or(0, str::len);
+        let typed_text = self.field.text().trim();
+        let matched_length = typed_number(typed_text).map_or(0, str::len);
         let number = |number: u64| number.to_string();
         let numbers: Vec<String> = (self.download.iter().map(|it| number(it.number)))
             .chain(self.recent.iter().map(|it| number(it.number)))
@@ -166,14 +166,14 @@ impl Requests {
             .iter()
             .map(|it| (&it.link, it.is_wanted, false));
         // Вставлена ссылка на скачанный раньше: он открывается из кэша.
-        let is_cached = self.download.is_none() && parse_merge_request(typed).is_some();
+        let is_cached = self.download.is_none() && parse_merge_request(typed_text).is_some();
         let links = downloads.chain(self.recent.iter().map(|it| (&it.link, false, is_cached)));
         let rows = numbers.iter().zip(&titles).zip(links);
         let rows: Vec<RequestRow> = rows
             .map(
                 |((number, title), (link, is_loading, is_cached))| RequestRow {
                     number,
-                    matched,
+                    matched_length,
                     title,
                     link,
                     is_loading,
@@ -184,7 +184,7 @@ impl Requests {
         let count = match self.recent.len() == self.recent_count {
             true => self.recent_count.to_string(),
             false => Phrase::ShownBranches {
-                shown: self.recent.len(),
+                shown_count: self.recent.len(),
                 total: self.recent_count,
             }
             .to_string(),
@@ -302,25 +302,31 @@ impl Vcs {
 
     /// Составляет окошко по набранному: номер отбирает недавние, новая ссылка скачивается.
     fn update_requests(&mut self, cx: &mut Cx<Self>) {
-        let known = self.recent_requests.clone();
+        let known_requests = self.recent_requests.clone();
         let Some(popup) = self.requests.get_mut(&(), cx) else {
             return;
         };
-        let typed = popup.field.text().trim().to_owned();
-        let request = parse_merge_request(&typed);
+        let typed_text = popup.field.text().trim().to_owned();
+        let request = parse_merge_request(&typed_text);
         let link = request.as_ref().map(plain_link);
-        popup.recent_count = known.len();
+        popup.recent_count = known_requests.len();
         popup.refusal = None;
         popup.list = List::new(0);
         popup.download.take_if(|it| Some(&it.link) != link.as_ref());
-        let is_known = known.iter().any(|it| Some(&it.link) == link.as_ref());
-        let is_shown = |it: &PreparedRequest| match (&link, typed_number(&typed)) {
+        let is_known = known_requests
+            .iter()
+            .any(|it| Some(&it.link) == link.as_ref());
+        let is_shown = |it: &PreparedRequest| match (&link, typed_number(&typed_text)) {
             (Some(link), _) if is_known => it.link == *link,
             (Some(_), _) => true,
             (None, Some(number)) => it.number.to_string().starts_with(number),
-            (None, None) => it.info.title.to_lowercase().contains(&typed.to_lowercase()),
+            (None, None) => it
+                .info
+                .title
+                .to_lowercase()
+                .contains(&typed_text.to_lowercase()),
         };
-        popup.recent = known.into_iter().filter(is_shown).collect();
+        popup.recent = known_requests.into_iter().filter(is_shown).collect();
         if let Some(request) = request {
             let is_new = !is_known && popup.download.is_none();
             if let Some(link) = link.filter(|_| is_new) {
@@ -333,8 +339,8 @@ impl Vcs {
                 });
                 self.download_request(request, cx);
             }
-        } else if popup.recent.is_empty() && !typed.is_empty() {
-            popup.refusal = Some(match typed_number(&typed) {
+        } else if popup.recent.is_empty() && !typed_text.is_empty() {
+            popup.refusal = Some(match typed_number(&typed_text) {
                 Some(number) => Refusal::UnknownNumber(number.to_owned()),
                 None => Refusal::NotALink,
             });
@@ -418,8 +424,10 @@ impl Vcs {
             // После отказа Enter спрашивает сервер снова.
             return self.update_requests(cx);
         };
-        let checked = request.clone();
-        let query = Query::new(WorkQueue::Git, move |system| is_cached(system, &checked));
+        let checked_request = request.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            is_cached(system, &checked_request)
+        });
         cx.query(query.in_slot(CACHED), move |answer| {
             VcsMsg::RequestChecked(request.clone(), answer)
         });
@@ -526,7 +534,7 @@ impl Vcs {
                 });
                 if !is_taken {
                     self.edit_request_field(cx, |field, cx| {
-                        let paste = move |pasted| VcsMsg::RequestPasted(number, pasted);
+                        let paste = move |clipboard| VcsMsg::RequestPasted(number, clipboard);
 
                         field.act_with_clipboard(action, paste, cx)
                     });

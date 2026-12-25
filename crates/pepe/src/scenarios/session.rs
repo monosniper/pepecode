@@ -198,8 +198,8 @@ fn write_rescue(h: &Harness, name: &str, text: &str) {
 }
 
 /// Окно проекта, у которого для `a.rs` есть аварийная копия с текстом `правка`.
-fn window_with_rescue(reversed: bool) -> Harness {
-    let mut h = Harness::not_started(FILES, reversed);
+fn window_with_rescue(is_order_reversed: bool) -> Harness {
+    let mut h = Harness::not_started(FILES, is_order_reversed);
     let root = h.see::<Project>(&()).unwrap().clone();
     let dir = h.state_file("recovery").join(session_name(&root));
     rescue_files::write_abandoned(&dir, &h.path("a.rs"), "правка\n").unwrap();
@@ -210,18 +210,22 @@ fn window_with_rescue(reversed: bool) -> Harness {
 
 #[test]
 fn rescued_text_is_asked_about_and_restored() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         assert!(h.title().is_some(), "вопрос о спасённом");
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "правка\n");
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         assert_eq!(h.on_disk("a.rs"), "alpha\n");
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"), "до записи");
+        assert_eq!(
+            h.rescued_text("a.rs").as_deref(),
+            Some("правка\n"),
+            "до записи"
+        );
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.rescued("a.rs"), None, "записан - забыт");
+        assert_eq!(h.rescued_text("a.rs"), None, "записан - забыт");
         h.check();
     }
 }
@@ -241,29 +245,29 @@ fn rescued_text_restored_into_an_open_text_replaces_it() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "правка\n");
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
     });
 }
 
 #[test]
 fn discarded_rescue_is_forgotten() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.key("Left");
         h.key("Enter");
         h.settle();
-        assert_eq!(h.rescued("a.rs"), None);
+        assert_eq!(h.rescued_text("a.rs"), None);
         assert_eq!(h.text("a.rs"), "<закрыт>");
     }
 }
 
 #[test]
 fn rescued_is_retained_while_the_question_is_not_answered() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.exec.panic_component(ComponentId::Popup);
         h.settle();
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
     }
 }
 
@@ -362,8 +366,8 @@ fn panicked_write_of_the_state_leaves_the_editor_whole() {
 
 #[test]
 fn panicked_read_of_the_session_reads_an_empty_one() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         h.make_state_panic(true, false);
         h.begin();
         h.make_state_panic(false, false);
@@ -382,8 +386,8 @@ fn panicked_read_of_the_session_reads_an_empty_one() {
 }
 
 /// Окно проекта `files`, для которого записан сеанс `text`. На месте `<проект>` в тексте - корень.
-fn window_with_session(files: &[(&str, &str)], text: &str, reversed: bool) -> Harness {
-    let mut h = Harness::not_started(files, reversed);
+fn window_with_session(files: &[(&str, &str)], text: &str, is_order_reversed: bool) -> Harness {
+    let mut h = Harness::not_started(files, is_order_reversed);
     let root = h.see::<Project>(&()).unwrap().clone();
     let text = text.replace("<проект>", root.to_str().unwrap());
     let session_file = h.state_file("sessions").join(session_name(&root));
@@ -422,8 +426,8 @@ wrap on <проект>/c.rs
 /// из которого запрос открыли, возвращается со своими вкладками.
 #[test]
 fn opened_request_has_no_session() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(PROJECT_FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         h.begin();
         h.settle();
@@ -488,8 +492,8 @@ fn project_menu_without_a_point_stands_at_the_left_edge() {
 
 #[test]
 fn session_written_by_main_is_read() {
-    for reversed in [false, true] {
-        let mut h = window_with_session(PROJECT_FILES, SAVED_SESSION, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_session(PROJECT_FILES, SAVED_SESSION, is_order_reversed);
         h.settle();
         assert_eq!(h.tabs(), "!a.rs *c.rs|*b.rs");
         assert_eq!(h.splits(), "(right 0.3 * 0.7 *)");
@@ -518,12 +522,12 @@ fn session_written_by_main_is_read() {
 /// Панели в три разреза: файла второй уже нет, поэтому её место занимает первая.
 #[test]
 fn nested_splits_come_back_with_the_session() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let session_text = "tab <проект>/a.rs\npane 1 <проект>/нет.rs\npane 2 <проект>/b.rs\n\
                     pane 2 <проект>/w.txt\npane 3 <проект>/c.rs\nshown <проект>/c.rs\n\
                     other <проект>/a.rs\nother <проект>/b.rs\n\
                     splits (right 0.2 * 0.2 * 0.6 (down 0.3 * 0.7 *))\n";
-        let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
+        let mut h = window_with_session(PROJECT_FILES, session_text, is_order_reversed);
         h.settle();
         assert_eq!(h.tabs(), "*a.rs|*b.rs w.txt|!*c.rs");
         assert_eq!(h.splits(), "(right 0.4 * 0.6 (down 0.3 * 0.7 *))");
@@ -555,8 +559,8 @@ fn tiny_panes_of_the_session_grow_to_the_limit() {
         "tab <проект>/a.rs\nside <проект>/c.rs\nshown <проект>/c.rs\nshare 0\n",
     ];
     for text in sessions {
-        for reversed in [false, true] {
-            let mut h = window_with_session(PROJECT_FILES, text, reversed);
+        for is_order_reversed in [false, true] {
+            let mut h = window_with_session(PROJECT_FILES, text, is_order_reversed);
             h.settle();
             let places = h.see::<crate::panes::view::SplitLayout>(&()).unwrap();
             assert_eq!(places.panes[0].1.width, min_width);
@@ -581,10 +585,10 @@ fn broken_splits_of_the_session_leave_one_pane() {
 
 #[test]
 fn shown_file_of_the_session_is_read_first() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let session_text =
             "tab <проект>/a.rs\ntab <проект>/b.rs\ntab <проект>/c.rs\nshown <проект>/c.rs\n";
-        let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
+        let mut h = window_with_session(PROJECT_FILES, session_text, is_order_reversed);
         h.settle();
         let read_files = h.read_files();
         assert_eq!(read_files.first(), Some(&h.path("c.rs")), "{read_files:?}");
@@ -594,8 +598,8 @@ fn shown_file_of_the_session_is_read_first() {
 
 #[test]
 fn session_read_into_an_open_window_keeps_its_layout() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(PROJECT_FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let session_file = h.state_file("sessions").join(session_name(&root));
         fs::create_dir_all(session_file.parent().unwrap()).unwrap();
@@ -616,8 +620,8 @@ fn session_read_into_an_open_window_keeps_its_layout() {
 
 #[test]
 fn written_session_is_read_back_the_same() {
-    for reversed in [false, true] {
-        let mut h = Harness::new(PROJECT_FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::new(PROJECT_FILES, is_order_reversed);
         h.open("a.rs", false);
         h.open("c.rs", false);
         h.open("b.rs", true);
@@ -631,7 +635,7 @@ fn written_session_is_read_back_the_same() {
         let mut reopened = Harness::with_project(
             dir.components().collect(),
             super::harness::window(super::harness::WIDTH, super::harness::HEIGHT),
-            reversed,
+            is_order_reversed,
         );
         reopened.begin();
         assert_eq!(reopened.tabs(), h.tabs(), "{session_text}");
@@ -698,7 +702,7 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
 }
 
 /// Окно без проекта. В списке недавних `p2`, исчезнувший каталог и `p1`.
-fn window_without_project(reversed: bool) -> Harness {
+fn window_without_project(is_order_reversed: bool) -> Harness {
     let files = [("p1/a.rs", "alpha\n"), ("p2/b.rs", "beta\n")];
     let dir = Harness::folder(&files);
     let recent_lines = ["p2", "нет", "p1"].map(|name| format!("{}\n", dir.join(name).display()));
@@ -706,7 +710,7 @@ fn window_without_project(reversed: bool) -> Harness {
     fs::create_dir_all(&state_dir).unwrap();
     fs::write(state_dir.join("recent"), recent_lines.concat()).unwrap();
     let window = super::harness::window(super::harness::WIDTH, 700.0);
-    let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
+    let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, is_order_reversed);
     h.begin();
 
     h
@@ -726,9 +730,9 @@ const WELCOME: crate::exec::view::AreaKey = crate::session::view::WELCOME;
 
 #[test]
 fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
-    for reversed in [false, true] {
-        let h = window_without_project(reversed);
-        assert!(h.visible(&WELCOME));
+    for is_order_reversed in [false, true] {
+        let h = window_without_project(is_order_reversed);
+        assert!(h.is_visible(&WELCOME));
         assert_eq!(h.focus(), WELCOME);
         assert_eq!(recent_projects(&h), (vec!["p2".into(), "p1".into()], 0));
         assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == "p2"));
@@ -739,8 +743,8 @@ fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
 
 #[test]
 fn welcome_keys_pick_open_and_forget() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
         for key in ["Down", "Down", "Down"] {
             h.key(key);
         }
@@ -754,7 +758,7 @@ fn welcome_keys_pick_open_and_forget() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
-        assert!(!h.visible(&WELCOME));
+        assert!(!h.is_visible(&WELCOME));
         let saved_projects = parse(read_state(&h, "recent").unwrap().as_bytes());
         assert_eq!(saved_projects[0], h.path("p1"));
     }
@@ -762,8 +766,8 @@ fn welcome_keys_pick_open_and_forget() {
 
 #[test]
 fn held_delete_forgets_one_project() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
         h.key("Down");
         h.key("Delete");
         h.repeat("Delete");
@@ -774,8 +778,8 @@ fn held_delete_forgets_one_project() {
 
 #[test]
 fn welcome_rows_are_pressed_and_forgotten_by_the_pointer() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
         let row_point = h.label(&WELCOME, "p1");
         h.click_at(row_point, crate::exec::input::Button::Right);
         h.settle();
@@ -792,8 +796,8 @@ fn welcome_rows_are_pressed_and_forgotten_by_the_pointer() {
 
 #[test]
 fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
         h.choose_folder(Some(h.path("p2")));
         h.key("Enter");
         h.settle();
@@ -813,8 +817,8 @@ fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
 
 #[test]
 fn second_folder_choice_waits_for_the_first() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
         h.key("Ctrl+O");
         let choosing_count = |h: &Harness| {
             let indicators = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
@@ -840,8 +844,8 @@ fn second_folder_choice_waits_for_the_first() {
 
 #[test]
 fn project_menu_opens_a_recent_project_and_forgets_one() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
         h.choose_folder(Some(h.path("p1")));
         h.key("Enter");
         h.settle();
@@ -886,8 +890,8 @@ fn welcome_survives_its_panics() {
         ComponentCall::Paint,
         ComponentCall::ComputeView,
     ] {
-        for reversed in [false, true] {
-            let mut h = window_without_project(reversed);
+        for is_order_reversed in [false, true] {
+            let mut h = window_without_project(is_order_reversed);
             h.key("Down");
             h.panic_at(ComponentId::Session, call, 0);
             let row_point = h.label(&WELCOME, "p1");
@@ -896,7 +900,7 @@ fn welcome_survives_its_panics() {
             h.settle();
             h.assert_panicked();
             h.check();
-            assert!(h.visible(&WELCOME), "{call:?}");
+            assert!(h.is_visible(&WELCOME), "{call:?}");
             assert_eq!(recent_projects(&h).0, ["p2", "p1"], "{call:?}");
             h.key("Down");
             h.key("Enter");
@@ -911,26 +915,26 @@ fn welcome_survives_its_panics() {
 
 #[test]
 fn rescued_stays_when_the_write_fails() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.key("Enter");
         h.settle();
         h.no_writes(true);
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
         h.no_writes(false);
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.rescued("a.rs"), None);
+        assert_eq!(h.rescued_text("a.rs"), None);
     }
 }
 
 #[test]
 fn session_is_not_written_over_before_it_is_read() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
-        let mut h = Harness::not_started(PROJECT_FILES, reversed);
+        let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let session_file = h.state_file("sessions").join(session_name(&root));
         fs::create_dir_all(session_file.parent().unwrap()).unwrap();
@@ -971,16 +975,16 @@ fn places_survive_a_panic_of_the_session() {
 /// Копия, сделанная тем временем, при этом не стирается.
 #[test]
 fn rescue_after_a_save_outlives_the_forget_of_that_save() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
         // Файл записан, а работа, которая забудет аварийную копию, ещё в очереди.
         let finished_works = h.run_works();
         h.finish(finished_works);
-        assert!(!h.dirty("a.rs"));
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        assert!(!h.is_dirty("a.rs"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
         h.key("x");
         let edited_text = h.text("a.rs");
         for _ in 0..3 {
@@ -988,14 +992,14 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
         }
         assert!(h.exec.has_crashed());
         assert_eq!(
-            h.rescued("a.rs").as_deref(),
+            h.rescued_text("a.rs").as_deref(),
             Some(edited_text.as_str()),
             "спасено"
         );
         h.settle();
         assert!(h.exec.should_close());
         assert_eq!(
-            h.rescued("a.rs").as_deref(),
+            h.rescued_text("a.rs").as_deref(),
             Some(edited_text.as_str()),
             "и не забыто"
         );
@@ -1023,14 +1027,18 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
         for _ in 0..3 {
             h.exec.handle_internal_panic();
         }
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        assert_eq!(
+            h.rescued_text("a.rs").as_deref(),
+            Some("xalpha\n"),
+            "спасено"
+        );
         h.settle();
         assert_eq!(
-            h.rescued("a.rs").as_deref(),
+            h.rescued_text("a.rs").as_deref(),
             Some("xalpha\n"),
             "и не забыто"
         );
-        assert_eq!(h.rescued("b.rs"), None, "отброшенное забыто");
+        assert_eq!(h.rescued_text("b.rs"), None, "отброшенное забыто");
     });
 }
 
@@ -1038,8 +1046,8 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
 /// такого текста копию не забывает: в нём нет её правок.
 #[test]
 fn rescue_not_restored_outlives_a_write_of_the_file() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!(h.title(), None);
@@ -1049,7 +1057,7 @@ fn rescue_not_restored_outlives_a_write_of_the_file() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
     }
 }
 
@@ -1065,7 +1073,7 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
         h.key("y");
         h.key("Ctrl+Z");
         h.settle();
-        assert!(!h.dirty("b.rs"));
+        assert!(!h.is_dirty("b.rs"));
         h.copy_from_outside("вставка ");
         h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
@@ -1093,7 +1101,7 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
 /// проекта.
 #[test]
 fn rescue_without_a_project_is_asked_about_again() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(FILES);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
         let open_file = |h: &mut Harness| {
@@ -1107,7 +1115,12 @@ fn rescue_without_a_project_is_asked_about_again() {
             });
             h.settle();
         };
-        let mut h = Harness::with_root(dir.clone(), std::path::PathBuf::new(), window, reversed);
+        let mut h = Harness::with_root(
+            dir.clone(),
+            std::path::PathBuf::new(),
+            window,
+            is_order_reversed,
+        );
         h.begin();
         open_file(&mut h);
         h.key("x");
@@ -1116,9 +1129,14 @@ fn rescue_without_a_project_is_asked_about_again() {
         }
         h.settle();
         assert!(h.exec.should_close());
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        assert_eq!(
+            h.rescued_text("a.rs").as_deref(),
+            Some("xalpha\n"),
+            "спасено"
+        );
         h.end_suddenly();
-        let mut reopened = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
+        let mut reopened =
+            Harness::with_root(dir, std::path::PathBuf::new(), window, is_order_reversed);
         reopened.begin();
         assert!(reopened.title().is_some(), "вопрос о спасённом");
     }
@@ -1128,26 +1146,26 @@ fn rescue_without_a_project_is_asked_about_again() {
 /// в окне проекта о ней не спрашивают.
 #[test]
 fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(FILES);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let mut project_window = Harness::with_project(dir.clone(), window, reversed);
+        let mut project_window = Harness::with_project(dir.clone(), window, is_order_reversed);
         let file_path = project_window.path("a.rs");
         let rescue_dir = project_window.state_file("recovery").join("no-project");
         rescue_files::write_abandoned(&rescue_dir, &file_path, "правка\n").unwrap();
         project_window.begin();
         assert_eq!(project_window.title(), None, "у проекта - не его спасённое");
-        let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, reversed);
+        let mut h = Harness::with_root(dir, std::path::PathBuf::new(), window, is_order_reversed);
         h.begin();
         assert!(h.title().is_some(), "вопрос о спасённом");
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "правка\n");
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "правка\n");
-        assert_eq!(h.rescued("a.rs"), None, "записан - забыт");
+        assert_eq!(h.rescued_text("a.rs"), None, "записан - забыт");
     }
 }
 
@@ -1162,10 +1180,10 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
     let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
     const CALLS: usize = 6;
     const STEPS: usize = 12;
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for call in 0..CALLS {
             for step in 0..STEPS {
-                let mut h = Harness::not_started(PROJECT_FILES, reversed);
+                let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
                 let root = h.see::<Project>(&()).unwrap().clone();
                 let session_file = h.state_file("sessions").join(session_name(&root));
                 fs::create_dir_all(session_file.parent().unwrap()).unwrap();
@@ -1212,10 +1230,10 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
         panic_injection::{self, InjectedPanic},
     };
     let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for call in 0..6 {
             for step in 0..12 {
-                let mut h = Harness::not_started(PROJECT_FILES, reversed);
+                let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
                 let root = h.see::<Project>(&()).unwrap().clone();
                 let session_file = h.state_file("sessions").join(session_name(&root));
                 fs::create_dir_all(session_file.parent().unwrap()).unwrap();
@@ -1248,14 +1266,14 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
 /// остаётся, пока о ней не спросили.
 #[test]
 fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(FILES);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let mut second = Harness::with_project(dir.clone(), window, reversed);
+        let mut second = Harness::with_project(dir.clone(), window, is_order_reversed);
         second.begin();
         second.open("a.rs", false);
         second.settle();
-        let mut first = Harness::with_project(dir.clone(), window, reversed);
+        let mut first = Harness::with_project(dir.clone(), window, is_order_reversed);
         first.begin();
         first.open("a.rs", false);
         first.key("x");
@@ -1264,20 +1282,20 @@ fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
         }
         first.settle();
         assert!(first.exec.should_close());
-        assert_eq!(first.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        assert_eq!(first.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
         second.key("y");
         second.key("Ctrl+S");
         second.settle();
         assert_eq!(second.on_disk("a.rs"), "yalpha\n");
-        assert_eq!(second.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        assert_eq!(second.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
     }
 }
 
 /// Из проекта ушли и сразу вернулись: его сеанс читается после того, как записан при уходе.
 #[test]
 fn project_left_and_reopened_at_once_reads_its_saved_session() {
-    for reversed in [false, true] {
-        let mut h = Harness::new(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::new(FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.settle();
@@ -1297,9 +1315,9 @@ fn panic_while_the_session_is_saved_does_not_count_it_written() {
         ComponentCall,
         panic_injection::{self, InjectedPanic},
     };
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for step in 0..12 {
-            let mut h = Harness::new(FILES, reversed);
+            let mut h = Harness::new(FILES, is_order_reversed);
             let root = h.see::<Project>(&()).unwrap().clone();
             h.open("a.rs", false);
             h.settle();
@@ -1335,9 +1353,9 @@ fn panic_while_the_session_is_saved_writes_it_on_the_next_deadline() {
         ComponentCall,
         panic_injection::{self, InjectedPanic},
     };
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for step in 0..12 {
-            let mut h = Harness::new(FILES, reversed);
+            let mut h = Harness::new(FILES, is_order_reversed);
             h.open("a.rs", false);
             h.settle();
             h.key("F9");
@@ -1383,8 +1401,8 @@ fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
 /// Записан один из двух восстановленных файлов: забыта только его аварийная копия.
 #[test]
 fn write_of_one_restored_file_keeps_the_rescue_of_another() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let dir = h.state_file("recovery").join(session_name(&root));
         rescue_files::write_abandoned(&dir, &h.path("a.rs"), "правка а\n").unwrap();
@@ -1396,16 +1414,16 @@ fn write_of_one_restored_file_keeps_the_rescue_of_another() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "правка а\n");
-        assert_eq!(h.rescued("a.rs"), None);
-        assert_eq!(h.rescued("b.rs").as_deref(), Some("правка б\n"));
+        assert_eq!(h.rescued_text("a.rs"), None);
+        assert_eq!(h.rescued_text("b.rs").as_deref(), Some("правка б\n"));
     }
 }
 
 /// Текст правили во время записи: в записанном этих правок нет, поэтому аварийная копия остаётся.
 #[test]
 fn rescue_stays_when_the_text_is_edited_during_its_write() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
@@ -1413,8 +1431,8 @@ fn rescue_stays_when_the_text_is_edited_during_its_write() {
         h.key("x");
         h.finish(finished_works);
         h.settle();
-        assert!(h.dirty("a.rs"));
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        assert!(h.is_dirty("a.rs"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
     }
 }
 
@@ -1422,9 +1440,9 @@ fn rescue_stays_when_the_text_is_edited_during_its_write() {
 /// отличается, даже если перед этим паниковал `Session`.
 #[test]
 fn restored_rescue_edited_before_its_write_is_forgotten() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for has_panic in [false, true] {
-            let mut h = window_with_rescue(reversed);
+            let mut h = window_with_rescue(is_order_reversed);
             h.key("Enter");
             h.settle();
             // При панике пишется ещё одна копия - с нынешним текстом, поэтому правка сделана после
@@ -1437,7 +1455,7 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             h.key("Ctrl+S");
             h.settle();
             assert_eq!(h.on_disk("a.rs"), "xправка\n");
-            assert_eq!(h.rescued("a.rs"), None, "паника {has_panic}");
+            assert_eq!(h.rescued_text("a.rs"), None, "паника {has_panic}");
         }
     }
 }
@@ -1446,8 +1464,8 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
 /// копия остаётся.
 #[test]
 fn rescue_of_the_edit_made_during_the_write_stays() {
-    for reversed in [false, true] {
-        let mut h = window_with_rescue(reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_rescue(is_order_reversed);
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
@@ -1457,8 +1475,11 @@ fn rescue_of_the_edit_made_during_the_write_stays() {
         h.exec.handle_internal_panic();
         h.finish(finished_works);
         h.settle();
-        assert!(h.dirty("a.rs"));
-        assert_eq!(h.rescued("a.rs").as_deref(), Some(edited_text.as_str()));
+        assert!(h.is_dirty("a.rs"));
+        assert_eq!(
+            h.rescued_text("a.rs").as_deref(),
+            Some(edited_text.as_str())
+        );
     }
 }
 
@@ -1487,10 +1508,10 @@ fn second_answer_of_the_session_read_is_dropped() {
 /// В сеанс записаны спрятанная панель файлов, доля двух панелей и кодировка текста.
 #[test]
 fn hidden_panel_share_and_encoding_are_written() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let session_text = "tab <проект>/a.rs\nside <проект>/b.rs\nshown <проект>/a.rs\n\
                     other <проект>/b.rs\nshare 0.3\nencoding windows-1251 <проект>/a.rs\n";
-        let mut h = window_with_session(PROJECT_FILES, session_text, reversed);
+        let mut h = window_with_session(PROJECT_FILES, session_text, is_order_reversed);
         h.settle();
         h.key("Alt+1");
         h.key("Alt+1");
@@ -1518,8 +1539,8 @@ fn hidden_panel_share_and_encoding_are_written() {
 /// алфавиту.
 #[test]
 fn oldest_places_of_a_long_session_are_forgotten() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let session_file = h.state_file("sessions").join(session_name(&root));
         fs::create_dir_all(session_file.parent().unwrap()).unwrap();
@@ -1540,16 +1561,16 @@ fn oldest_places_of_a_long_session_are_forgotten() {
         );
         h.begin();
         let is_remembered = |path| h.see::<ClosedFileState>(path).is_some();
-        let forgotten: Vec<_> = (paths.iter().filter(|path| !is_remembered(path))).collect();
-        assert_eq!(forgotten, [&paths[0], &paths[1]]);
+        let forgotten_paths: Vec<_> = (paths.iter().filter(|path| !is_remembered(path))).collect();
+        assert_eq!(forgotten_paths, [&paths[0], &paths[1]]);
     }
 }
 
 /// Файл сеанса есть, но не читается: об этом сказано, и пустой сеанс его не затирает.
 #[test]
 fn unreadable_session_is_not_written_over() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let session_file = h.state_file("sessions").join(session_name(&root));
         fs::create_dir_all(&session_file).unwrap();
@@ -1567,8 +1588,8 @@ fn unreadable_session_is_not_written_over() {
 /// выпадает.
 #[test]
 fn tab_of_an_unavailable_file_stays_in_the_session() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
         let session_file = h.state_file("sessions").join(session_name(&root));
         fs::create_dir_all(session_file.parent().unwrap()).unwrap();
@@ -1585,9 +1606,9 @@ fn tab_of_an_unavailable_file_stays_in_the_session() {
         assert_eq!(h.tabs(), "!*a.rs|");
         h.key("Right");
         pass_save_deadline(&mut h);
-        let written = read_session(&h).unwrap();
-        assert!(written.contains(&unavailable), "{written}");
-        assert!(!written.contains(&deleted), "{written}");
+        let session_text = read_session(&h).unwrap();
+        assert!(session_text.contains(&unavailable), "{session_text}");
+        assert!(!session_text.contains(&deleted), "{session_text}");
         // Файл снова на месте: он открылся, и закрытая вкладка в сеанс не возвращается.
         fs::remove_file(h.path("петля.rs")).unwrap();
         h.rewrite("петля.rs", "снова здесь\n");

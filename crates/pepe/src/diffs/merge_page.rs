@@ -86,7 +86,7 @@ impl ComputeView<Area> for MergeWindow {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            focused_child: Some(text_area(self.files[self.shown].path.clone())),
+            focused_child: Some(text_area(self.files[self.shown_index].path.clone())),
             actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
@@ -180,7 +180,11 @@ fn file_note(file: &MergeFile) -> String {
 
     match total - open {
         0 => total.to_string(),
-        solved => Phrase::SolvedOf { solved, total }.to_string(),
+        solved_count => Phrase::SolvedOf {
+            solved_count,
+            total,
+        }
+        .to_string(),
     }
 }
 
@@ -191,7 +195,7 @@ impl MergeWindow {
         state: Option<(Option<MergeSpot>, bool, bool)>,
         run: impl FnOnce(&MergeView) -> R,
     ) -> R {
-        let file = &self.files[self.shown];
+        let file = &self.files[self.shown_index];
         let notes: Vec<(String, String)> = (self.files.iter())
             .map(|file| (name(&file.path), file_note(file)))
             .collect();
@@ -251,7 +255,7 @@ impl MergeWindow {
             title: &title,
             note: &note,
             files: &tabs,
-            shown_file: self.shown,
+            shown_file: self.shown_index,
             direction: &direction,
             position: &position,
             take_all: [t(UiText::TakeAllOurs), t(UiText::TakeAllTheirs)],
@@ -278,7 +282,7 @@ fn block_tops(
     viewport: &crate::texts::view::ViewportView,
     now: Instant,
 ) -> Vec<f64> {
-    let Some(placed) = &merge.placed else {
+    let Some(placed_blocks) = &merge.placed_blocks else {
         return Vec::new();
     };
     let line_height = viewport.grid.line as f64;
@@ -286,7 +290,7 @@ fn block_tops(
         .map_or(0.0, |it| it.reversed_in_units(line_height).offset(now));
     // Ряд каждого куска, если бы строки не переносились и не сворачивались.
     let mut row = 0;
-    let rows: Vec<usize> = (placed.blocks.iter())
+    let rows: Vec<usize> = (placed_blocks.blocks.iter())
         .map(|block| {
             let first = row;
             row += merge.rows(block);
@@ -295,16 +299,16 @@ fn block_tops(
         })
         .collect();
     let row_of = |line: usize| {
-        let index = (placed.blocks).partition_point(|block| block.lines.end <= line);
-        let index = index.min(placed.blocks.len().saturating_sub(1));
+        let index = (placed_blocks.blocks).partition_point(|block| block.lines.end <= line);
+        let index = index.min(placed_blocks.blocks.len().saturating_sub(1));
 
-        rows[index] + line.saturating_sub(placed.blocks[index].lines.start)
+        rows[index] + line.saturating_sub(placed_blocks.blocks[index].lines.start)
     };
     let first_rows: Vec<_> = (viewport.rows.iter())
         .filter(|row| row.row_in_line == 0)
         .collect();
 
-    (placed.blocks.iter().zip(&rows))
+    (placed_blocks.blocks.iter().zip(&rows))
         .map(|(block, &row)| {
             // Места считаются от ближайшей видимой строки над куском: перенос строк их не сбивает.
             let index = first_rows.partition_point(|it| it.line <= block.lines.start);
@@ -326,13 +330,13 @@ impl FileMerge {
         side: MergeSide,
         (tops, line_height, height): (&[f64], usize, usize),
     ) -> Vec<MergeLine> {
-        let Some(placed) = &self.placed else {
+        let Some(placed_blocks) = &self.placed_blocks else {
             return Vec::new();
         };
         let version = self.version(side);
         let colors = self.colors[usize::from(side == MergeSide::Theirs)].as_ref();
         let mut lines = Vec::new();
-        for (index, (block, &top)) in placed.blocks.iter().zip(tops).enumerate() {
+        for (index, (block, &top)) in placed_blocks.blocks.iter().zip(tops).enumerate() {
             let range = block.side(side);
             let state = self.state(index);
             let is_changed = match side {
@@ -344,10 +348,12 @@ impl FileMerge {
                 MergeSide::Theirs => LineFill::Added,
             });
             let is_other_taken =
-                matches!(state, Some(ConflictState::Taken(taken)) if taken != side);
+                matches!(state, Some(ConflictState::Taken(taken_side)) if taken_side != side);
             let is_refused = is_other_taken || self.is_refused(index, side);
             let mark = match state {
-                Some(ConflictState::Taken(taken)) if taken == side => Some(MergeMark::Taken),
+                Some(ConflictState::Taken(taken_side)) if taken_side == side => {
+                    Some(MergeMark::Taken)
+                }
                 Some(_) if !is_refused => Some(MergeMark::Buttons(index)),
                 _ => None,
             };

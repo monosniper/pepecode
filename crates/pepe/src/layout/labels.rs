@@ -31,10 +31,10 @@ pub(super) fn paint_dividers(style: &UiStyle, views: &ViewReader, out: &mut Draw
             continue;
         }
         let (size, hint) = match spot {
-            HitSpot::PaneDivider(after) => {
+            HitSpot::PaneDivider(pane_after) => {
                 let places = views.read::<SplitLayout>(&()).into_iter();
                 let mut pane_dividers = places.flat_map(|places| &places.dividers);
-                let divider = pane_dividers.find(|divider| divider.after == after);
+                let divider = pane_dividers.find(|divider| divider.pane_after == pane_after);
                 let size = divider.map_or(0, |divider| divider.sizes.0);
 
                 (

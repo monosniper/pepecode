@@ -156,10 +156,10 @@ impl FileEncoding {
         while let Some(mut chunk) = chunks.next() {
             let is_last = chunks.peek().is_none();
             loop {
-                let (result, read, written) =
+                let (result, read_length, written_length) =
                     encoder.encode_from_utf8_without_replacement(chunk, &mut buffer, is_last);
-                output.write_all(&buffer[..written])?;
-                chunk = &chunk[read..];
+                output.write_all(&buffer[..written_length])?;
+                chunk = &chunk[read_length..];
                 match result {
                     encoding_rs::EncoderResult::InputEmpty => break,
                     encoding_rs::EncoderResult::OutputFull => {}
@@ -192,21 +192,26 @@ fn has_bom(charset: &'static encoding_rs::Encoding) -> bool {
 }
 
 /// Текст байтов `bytes` и их кодировка. Если в начале стоит метка порядка байтов, кодировка
-/// известна по ней. Иначе пробуются `wanted` (кроме случая, когда байты - UTF-8 с символами не из
-/// ASCII), UTF-8 и догадка по байтам. `None` - это не текст: в кодировке нет таких байтов, в
-/// однобайтной встретились управляющие символы или текст записывается обратно другими байтами.
-pub fn decode(bytes: &[u8], wanted: Option<FileEncoding>) -> Option<(String, FileEncoding)> {
+/// известна по ней. Иначе пробуются `requested_encoding` (кроме случая, когда байты - UTF-8 с
+/// символами не из ASCII), UTF-8 и догадка по байтам. `None` - это не текст: в кодировке нет таких
+/// байтов, в однобайтной встретились управляющие символы или текст записывается обратно другими
+/// байтами.
+pub fn decode(
+    bytes: &[u8],
+    requested_encoding: Option<FileEncoding>,
+) -> Option<(String, FileEncoding)> {
     if let Some((charset, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
         let encoding = FileEncoding { charset, bom: true };
 
         return read(&bytes[bom_len..], encoding).map(|text| (text, encoding));
     }
     let utf8_text = std::str::from_utf8(bytes).ok();
-    let wanted = wanted
+    let requested_encoding = requested_encoding
         .map(FileEncoding::without_bom)
         .filter(|_| utf8_text.is_none() || bytes.is_ascii());
-    if let Some(decoded) = wanted.and_then(|wanted| read(bytes, wanted).map(|text| (text, wanted)))
-    {
+    if let Some(decoded) = requested_encoding.and_then(|requested_encoding| {
+        read(bytes, requested_encoding).map(|text| (text, requested_encoding))
+    }) {
         return Some(decoded);
     }
     if let Some(text) = utf8_text {
@@ -259,7 +264,7 @@ mod tests {
         FileEncoding::named(name).unwrap()
     }
 
-    fn written(text: &str, encoding: FileEncoding) -> Vec<u8> {
+    fn encoded_bytes(text: &str, encoding: FileEncoding) -> Vec<u8> {
         let mut bytes = Vec::new();
         encoding
             .write(text.split_inclusive('\n'), &mut bytes)
@@ -283,8 +288,11 @@ mod tests {
             decode(&utf16, None),
             Some(("aп".into(), named("UTF-16LE BOM")))
         );
-        assert_eq!(written("aп", named("UTF-16LE BOM")), utf16);
-        assert_eq!(written("a", named("UTF-16BE BOM")), [0xfe, 0xff, 0, b'a']);
+        assert_eq!(encoded_bytes("aп", named("UTF-16LE BOM")), utf16);
+        assert_eq!(
+            encoded_bytes("a", named("UTF-16BE BOM")),
+            [0xfe, 0xff, 0, b'a']
+        );
     }
 
     #[test]
@@ -292,18 +300,18 @@ mod tests {
         let text = "Съешь же ещё этих мягких французских булок, да выпей чаю.\n";
         for name in ["windows-1251", "KOI8-R", "IBM866"] {
             let encoding = named(name);
-            let bytes = written(text, encoding);
-            let (decoded, found) = decode(&bytes, Some(encoding)).unwrap();
-            assert_eq!((decoded.as_str(), found), (text, encoding));
-            assert_eq!(written(&decoded, found), bytes);
+            let bytes = encoded_bytes(text, encoding);
+            let (decoded, found_encoding) = decode(&bytes, Some(encoding)).unwrap();
+            assert_eq!((decoded.as_str(), found_encoding), (text, encoding));
+            assert_eq!(encoded_bytes(&decoded, found_encoding), bytes);
         }
-        let bytes = written(text, named("windows-1251"));
+        let bytes = encoded_bytes(text, named("windows-1251"));
         assert_eq!(decode(&bytes, None).unwrap().1, named("windows-1251"));
     }
 
     #[test]
     fn wanted_encoding_gives_way_to_bytes_it_does_not_read() {
-        let bytes = written("ok", named("UTF-16LE"));
+        let bytes = encoded_bytes("ok", named("UTF-16LE"));
         assert_eq!(bytes, b"o\0k\0");
         assert_eq!(
             decode(b"abc", Some(named("KOI8-R"))).unwrap().1,

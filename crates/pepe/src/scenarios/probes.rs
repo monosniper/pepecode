@@ -123,7 +123,7 @@ pub struct ObserverLogView {
     /// Сколько ответов пришло на вопрос, который можно взять из кэша.
     pub cached_answers: usize,
     /// Ответы на вопросы и меню по порядку.
-    pub chosen: Vec<Reply<PopupAnswer>>,
+    pub popup_answers: Vec<Reply<PopupAnswer>>,
     /// Сколько раз `Disk` сообщил об изменении снаружи.
     pub changes: usize,
     /// Причины отказов по порядку.
@@ -135,7 +135,7 @@ pub struct ObserverLogView {
     /// Команды, которые выполнили тексты, по порядку.
     pub commands: Vec<CommandKind>,
     /// Ответы о записи настроек по порядку.
-    pub stored: Vec<Reply<DiskReply>>,
+    pub write_answers: Vec<Reply<DiskReply>>,
     /// Ответы о смене проекта по порядку.
     pub project_switch_answers: Vec<Reply<bool>>,
 }
@@ -616,7 +616,7 @@ impl Component for ObserverProbe {
             }
             ObserverProbeMsg::Stored(reply) => {
                 if let Some(log) = self.log_mut(cx) {
-                    log.stored.push(reply);
+                    log.write_answers.push(reply);
                 }
             }
             ObserverProbeMsg::AskCanSwitchProject => cx.ask::<UnsavedChanges>(
@@ -637,7 +637,7 @@ impl Component for ObserverProbe {
             ObserverProbeMsg::Answered(reply) => {
                 let text = match &reply {
                     Reply::Answered(ServerResponse::Cached(it) | ServerResponse::Fresh(it)) => {
-                        Some(answer_text(&it.found))
+                        Some(answer_text(&it.answer))
                     }
                     _ => None,
                 };
@@ -696,7 +696,7 @@ impl Component for ObserverProbe {
             }
             ObserverProbeMsg::Chosen(reply) => {
                 if let Some(log) = self.log_mut(cx) {
-                    log.chosen.push(reply);
+                    log.popup_answers.push(reply);
                 }
             }
             ObserverProbeMsg::AskPopup(request) => {

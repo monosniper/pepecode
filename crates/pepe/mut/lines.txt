@@ -51,8 +51,10 @@
 
 # lines.10 выделение не сдвигается вместе с текстом
 @ ../../core/src/editor/lines.rs
--        let moved = carets.iter().map(|caret| caret.moved(&new_position));
-+        let moved = carets.iter().map(|caret| caret.moved(|position| Some(new_position(position)).filter(|_| false).unwrap_or(position)));
+-        let moved_carets = carets
+-            .iter()
+-            .map(|caret| caret.with_positions(&new_position));
++        let moved_carets = carets.iter().map(|caret| caret.with_positions(|position| Some(new_position(position)).filter(|_| false).unwrap_or(position)));
 
 # lines.11 закомментированные строки не отличаются от чистых
 @ ../../core/src/editor/lines.rs

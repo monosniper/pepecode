@@ -106,7 +106,7 @@ impl SettingsLayout {
         }
         match form.body {
             Body::Rows(rows) => {
-                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned.min(rows.len()));
+                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned_rows.min(rows.len()));
                 let pinned_height = pinned_height(pinned_rows, frame.column, ui) as usize;
                 let y = at.1 - body as f64;
                 if y < pinned_height as f64 {
@@ -147,7 +147,7 @@ impl SettingsLayout {
             }
             Body::Keys(view) => keys::search_field(painter, frame, view),
             Body::Rows(rows) => {
-                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned.min(rows.len()));
+                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned_rows.min(rows.len()));
                 let pinned_height = pinned_height(pinned_rows, frame.column, ui) as usize;
                 match index.checked_sub(pinned_rows.len()) {
                     None => row::value_field(painter, frame, (pinned_rows, 0, 0.0), index)?
@@ -315,7 +315,7 @@ impl SettingsLayout {
         let body = frame.body as usize;
         match form.body {
             Body::Rows(rows) => {
-                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned.min(rows.len()));
+                let (pinned_rows, scrolled_rows) = rows.split_at(form.pinned_rows.min(rows.len()));
                 let pinned_height = pinned_height(pinned_rows, frame.column, ui) as usize;
                 let scrolled_area = PixelRect {
                     left: 0,

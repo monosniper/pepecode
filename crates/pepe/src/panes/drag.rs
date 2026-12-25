@@ -221,7 +221,10 @@ impl ComputeView<DropPreview> for DraggedTab {
         let (pane, side) = match self.drop_target? {
             DropTarget::Row { .. } | DropTarget::NoRoom => return None,
             DropTarget::Pane(pane) => (pane, None),
-            DropTarget::NewPane { beside, side } => (beside, Some(side)),
+            DropTarget::NewPane {
+                neighbour_pane,
+                side,
+            } => (neighbour_pane, Some(side)),
         };
         let places = views.read::<SplitLayout>(&())?;
         let page = page_with_preview(pane, places, views.read::<PaneRects>(&())?)?;
@@ -292,7 +295,10 @@ impl Panes {
                 }
 
                 Some(match has_room(state, &next_state, views) {
-                    true => DropTarget::NewPane { beside: pane, side },
+                    true => DropTarget::NewPane {
+                        neighbour_pane: pane,
+                        side,
+                    },
                     false => DropTarget::NoRoom,
                 })
             }

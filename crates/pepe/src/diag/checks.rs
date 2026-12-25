@@ -103,7 +103,7 @@ impl Diag {
             .filter_map(|path| {
                 self.queue.check_deadlines.remove(&path);
                 let text = cx.read::<Text>(&path)?;
-                let text = text.dirty.then(|| text.snapshot.clone());
+                let text = text.is_dirty.then(|| text.snapshot.clone());
 
                 Some(CheckTarget { path, text })
             })
@@ -172,7 +172,7 @@ impl Diag {
             return;
         }
         let dirty_targets = (cx.ids::<Text>())
-            .filter_map(|path| cx.read::<Text>(path).filter(|text| text.dirty))
+            .filter_map(|path| cx.read::<Text>(path).filter(|text| text.is_dirty))
             .map(|text| CheckTarget {
                 path: text.snapshot.path().to_owned(),
                 text: Some(text.snapshot.clone()),
@@ -255,10 +255,10 @@ impl Diag {
     /// области убирает замечания с файлов, которые в неё больше не входят, кроме открытых.
     fn apply_results(&mut self, results: CheckResults, cx: &mut Cx<Self>) {
         let CheckResults {
-            found: problems_by_file,
-            checked: checked_files,
+            problems_by_file,
+            checked_files,
             runs,
-            whole: covers_scope,
+            is_full_scope: covers_scope,
             generation,
         } = results;
         let mut problems_by_file: HashMap<PathBuf, Vec<CheckProblem>> =

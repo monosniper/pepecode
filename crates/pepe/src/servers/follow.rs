@@ -96,7 +96,7 @@ impl Servers {
         let Some((text, language)) = text.zip(language) else {
             return self.forget(path, text.is_some(), cx);
         };
-        if self.prepared_for.insert(path.clone(), text.opened) != Some(text.opened) {
+        if self.prepared_for.insert(path.clone(), text.opening_id) != Some(text.opening_id) {
             self.prepare(language, cx);
         }
         self.follow(path, cx);
@@ -187,7 +187,7 @@ impl Servers {
                 let outline = OutlineState(OutlineView {
                     revision,
                     symbols,
-                    found: flat_symbols,
+                    flat_symbols,
                 });
                 self.outlines.insert(path, outline, cx);
             }

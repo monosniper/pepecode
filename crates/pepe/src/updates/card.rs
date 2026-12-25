@@ -42,7 +42,7 @@ fn restart_note(warning: RestartWarning) -> &'static str {
     })
 }
 
-fn texts(status: &UpdateStatusView, running: &str) -> CardTexts {
+fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
     match status {
         UpdateStatusView::Available {
             number,
@@ -53,7 +53,7 @@ fn texts(status: &UpdateStatusView, running: &str) -> CardTexts {
 
             CardTexts {
                 title: Phrase::VersionIsOut(number).to_string(),
-                note: Phrase::YouHaveVersion(&running).to_string(),
+                note: Phrase::YouHaveVersion(&running_version).to_string(),
                 link: match hidden_count {
                     0 => t(UiText::WhatsNew).into(),
                     _ => Phrase::More(hidden_count).to_string(),
@@ -62,12 +62,12 @@ fn texts(status: &UpdateStatusView, running: &str) -> CardTexts {
         }
         UpdateStatusView::Downloading {
             number,
-            downloaded,
+            downloaded_size,
             size,
         } => CardTexts {
             title: Phrase::DownloadOf(number).to_string(),
             note: Phrase::MegabytesOf {
-                done: megabytes(*downloaded),
+                done: megabytes(*downloaded_size),
                 total: megabytes(*size),
             }
             .to_string(),
@@ -87,7 +87,7 @@ fn texts(status: &UpdateStatusView, running: &str) -> CardTexts {
             title: t(UiText::UpdateFailed).into(),
             note: Phrase::OldVersionWorks {
                 reason: &Phrase::Capitalized(reason),
-                version: &running,
+                version: &running_version,
             }
             .to_string(),
             ..CardTexts::default()
@@ -107,8 +107,8 @@ fn with_card<R>(
     views: &ViewReader,
     use_card: impl FnOnce(&UpdateCard) -> R,
 ) -> R {
-    let running = views.read::<RunningVersion>(&());
-    let running = running.map_or("", |running| running.number.as_str());
+    let running_version = views.read::<RunningVersion>(&());
+    let running = running_version.map_or("", |running_version| running_version.number.as_str());
     let texts = texts(status, running);
     let mut card = UpdateCard {
         tone: UpdateTone::News,
@@ -120,19 +120,21 @@ fn with_card<R>(
         has_close: true,
         buttons: Vec::new(),
     };
-    let later = UpdateButton::secondary(t(UiText::Later));
+    let later_button = UpdateButton::secondary(t(UiText::Later));
     let cancel = UpdateButton::secondary(t(UiText::CancelDownload));
     match status {
         UpdateStatusView::Available { changes, .. } => {
             card.changes = changes;
             card.link = Some(&texts.link);
-            card.buttons = vec![later, UpdateButton::primary(t(UiText::Update))];
+            card.buttons = vec![later_button, UpdateButton::primary(t(UiText::Update))];
         }
         UpdateStatusView::Downloading {
-            downloaded, size, ..
+            downloaded_size,
+            size,
+            ..
         } => {
             card.has_close = false;
-            card.progress = Some(*downloaded as f32 / (*size).max(1) as f32);
+            card.progress = Some(*downloaded_size as f32 / (*size).max(1) as f32);
             card.buttons = vec![cancel];
         }
         UpdateStatusView::Installing(_) => {
@@ -145,7 +147,7 @@ fn with_card<R>(
         }
         UpdateStatusView::Ready { .. } => {
             card.tone = UpdateTone::Done;
-            card.buttons = vec![later, UpdateButton::primary(t(UiText::Restart))];
+            card.buttons = vec![later_button, UpdateButton::primary(t(UiText::Restart))];
         }
         UpdateStatusView::UpdateFailed(_) => {
             card.tone = UpdateTone::Failure;
@@ -266,7 +268,7 @@ mod tests {
         );
         let downloading = UpdateStatusView::Downloading {
             number: number(),
-            downloaded: 3 << 20,
+            downloaded_size: 3 << 20,
             size: (15 << 20) + 1,
         };
         assert_eq!(of(downloading), ["Загрузка 1.0.1", "3 из 16 МБ", ""]);

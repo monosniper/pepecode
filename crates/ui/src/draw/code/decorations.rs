@@ -158,12 +158,15 @@ mod tests {
             link: Some((9, 9, 9)),
             ..Default::default()
         };
-        let merged = search.clone().merged_with(&changes);
+        let merged_decorations = search.clone().merged_with(&changes);
         assert_eq!(
-            (merged.search_matches.len(), merged.line_changes.len()),
+            (
+                merged_decorations.search_matches.len(),
+                merged_decorations.line_changes.len()
+            ),
             (1, 1)
         );
-        assert_eq!(merged.link, search.link);
-        assert!(merged != search && merged == merged.clone());
+        assert_eq!(merged_decorations.link, search.link);
+        assert!(merged_decorations != search && merged_decorations == merged_decorations.clone());
     }
 }

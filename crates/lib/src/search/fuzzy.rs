@@ -24,17 +24,17 @@ impl Match {
 /// Набранное, подготовленное один раз на весь запрос; `upper` - в нём есть заглавные.
 #[derive(Debug)]
 pub struct FuzzyQuery<'a> {
-    typed: &'a str,
+    typed_text: &'a str,
     typed_letters: Vec<char>,
     upper: bool,
 }
 
 impl<'a> FuzzyQuery<'a> {
-    pub fn new(typed: &'a str) -> Self {
+    pub fn new(typed_text: &'a str) -> Self {
         Self {
-            typed,
-            typed_letters: lower(typed),
-            upper: typed.chars().any(char::is_uppercase),
+            typed_text,
+            typed_letters: lower(typed_text),
+            upper: typed_text.chars().any(char::is_uppercase),
         }
     }
 
@@ -55,12 +55,12 @@ impl<'a> FuzzyQuery<'a> {
     }
 }
 
-/// Находит `typed` в `text`. Выше всего ценится совпадение с начала строки, затем подстрока, затем
-/// куски с начал слов (`TOTPServ` - `TOTPSomethingService`; чем меньше кусков, тем выше), ниже
-/// всего - буквы, идущие по порядку. При совпадении одного вида выше короткая строка. Пустое
+/// Находит `typed_text` в `text`. Выше всего ценится совпадение с начала строки, затем подстрока,
+/// затем куски с начал слов (`TOTPServ` - `TOTPSomethingService`; чем меньше кусков, тем выше),
+/// ниже всего - буквы, идущие по порядку. При совпадении одного вида выше короткая строка. Пустое
 /// набранное подходит ко всему.
-pub fn find(typed: &str, text: &str) -> Option<Match> {
-    FuzzyQuery::new(typed).find(text)
+pub fn find(typed_text: &str, text: &str) -> Option<Match> {
+    FuzzyQuery::new(typed_text).find(text)
 }
 
 fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
@@ -72,7 +72,7 @@ fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
     }
     let text_letters = lower(text);
     let length_penalty = -(text_letters.len() as i32);
-    let case_bonus = match query.upper && text.contains(query.typed) {
+    let case_bonus = match query.upper && text.contains(query.typed_text) {
         true => 500,
         false => 0,
     };
@@ -115,17 +115,18 @@ fn lowercase(sign: char) -> char {
     sign.to_lowercase().next().unwrap_or(sign)
 }
 
-/// Сколько правок (вставка, удаление, замена, перестановка соседних символов) отделяет `typed`
+/// Сколько правок (вставка, удаление, замена, перестановка соседних символов) отделяет `typed_text`
 /// от начала `name`. `None` - правок больше, чем допустимо: по одной на каждые четыре символа, но
 /// не меньше одной.
-pub fn typo_distance(typed: &str, name: &str) -> Option<usize> {
-    let (typed, name) = (lower(typed), lower(name));
-    let limit = (typed.len() / 4).max(1);
+pub fn typo_distance(typed_text: &str, name: &str) -> Option<usize> {
+    let (typed_text, name) = (lower(typed_text), lower(name));
+    let limit = (typed_text.len() / 4).max(1);
     // Набранное сравнивается с началом имени, длина которого отличается не больше чем на допуск.
-    let lengths = typed.len().saturating_sub(limit)..=(typed.len() + limit).min(name.len());
+    let lengths =
+        typed_text.len().saturating_sub(limit)..=(typed_text.len() + limit).min(name.len());
 
     lengths
-        .map(|length| distance(&typed, &name[..length]))
+        .map(|length| distance(&typed_text, &name[..length]))
         .min()
         .filter(|&distance| distance <= limit)
 }
@@ -270,36 +271,36 @@ fn match_in_order(
     remaining_letters.peek().is_none().then_some((score, marks))
 }
 
-/// Не больше `limit` имён из `names`, подходящих к набранному `typed`: лучшие первыми, при равных
-/// очках выше короткое и раннее по алфавиту. Если не подошло ни одно, а `allow_typos` включён,
-/// возвращает имена файлов, близкие к набранному: возможно, в нём опечатка. Как только `is_stale`
-/// скажет, что ответ не нужен, перебор прекращается, и список пуст.
+/// Не больше `limit` имён из `names`, подходящих к набранному `typed_text`: лучшие первыми, при
+/// равных очках выше короткое и раннее по алфавиту. Если не подошло ни одно, а `allow_typos`
+/// включён, возвращает имена файлов, близкие к набранному: возможно, в нём опечатка. Как только
+/// `is_stale` скажет, что ответ не нужен, перебор прекращается, и список пуст.
 pub fn rank<'a>(
     names: &'a [String],
-    typed: &str,
+    typed_text: &str,
     allow_typos: bool,
     limit: usize,
     is_stale: &dyn Fn() -> bool,
 ) -> Vec<&'a String> {
     /// Через сколько имён проверяется, нужен ли ещё ответ.
     const NAMES_PER_CHECK: usize = 1024;
-    let query = FuzzyQuery::new(typed);
+    let query = FuzzyQuery::new(typed_text);
     let fresh_names = || {
         let names = names.iter().enumerate();
         names
             .take_while(|(index, _)| index % NAMES_PER_CHECK != 0 || !is_stale())
             .map(|(_, file)| file)
     };
-    let scored = fresh_names().filter_map(|file| Some((query.path(file)?, file)));
-    let mut scored: Vec<_> = scored.collect();
-    if scored.is_empty() && typed.chars().count() >= 3 && allow_typos {
+    let scored_names = fresh_names().filter_map(|file| Some((query.path(file)?, file)));
+    let mut scored_names: Vec<_> = scored_names.collect();
+    if scored_names.is_empty() && typed_text.chars().count() >= 3 && allow_typos {
         let similar_names = fresh_names().filter_map(|file| {
             let name = file.rsplit('/').next().unwrap_or(file);
-            let distance = typo_distance(typed, name)?;
+            let distance = typo_distance(typed_text, name)?;
 
             Some((-(distance as i32), file))
         });
-        scored = similar_names.collect();
+        scored_names = similar_names.collect();
     }
     if is_stale() {
         return Vec::new();
@@ -309,21 +310,21 @@ pub fn rank<'a>(
             .then_with(|| a.1.len().cmp(&b.1.len()))
             .then_with(|| a.1.cmp(b.1))
     };
-    if scored.len() > limit {
-        scored.select_nth_unstable_by(limit, by_score);
-        scored.truncate(limit);
+    if scored_names.len() > limit {
+        scored_names.select_nth_unstable_by(limit, by_score);
+        scored_names.truncate(limit);
     }
-    scored.sort_by(by_score);
+    scored_names.sort_by(by_score);
 
-    scored.into_iter().map(|(_, file)| file).collect()
+    scored_names.into_iter().map(|(_, file)| file).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn path(typed: &str, path: &str) -> Option<i32> {
-        FuzzyQuery::new(typed).path(path)
+    fn path(typed_text: &str, path: &str) -> Option<i32> {
+        FuzzyQuery::new(typed_text).path(path)
     }
 
     #[test]
@@ -342,7 +343,7 @@ mod tests {
 
     #[test]
     fn steps_go_from_prefix_to_scattered_letters() {
-        let score = |typed, text| find(typed, text).map(|fuzzy_match| fuzzy_match.score);
+        let score = |typed_text, text| find(typed_text, text).map(|fuzzy_match| fuzzy_match.score);
         assert!(score("Serv", "ServiceA") > score("Serv", "UserService"));
         assert!(score("serv", "xServiceA") > score("serv", "SomethingEvaluator"));
         // Куски с начал слов: TOTPServ - TOTP и Serv, без Something.

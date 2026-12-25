@@ -91,7 +91,7 @@ impl FloatingWindow {
                 let offset = &mut self.view.offset;
                 offset.0 += (at.x - last.x) as f32;
                 offset.1 += (at.y - last.y) as f32;
-                self.view.offset = self.view.placed(bounds).1;
+                self.view.offset = self.view.place_window(bounds).1;
             }
             Some(Pull::Resize {
                 direction,
@@ -166,11 +166,11 @@ fn resized(
 impl FloatingWindowView {
     /// Место окна в главном.
     pub fn rect(&self, bounds: &Bounds) -> Rect {
-        self.placed(bounds).0
+        self.place_window(bounds).0
     }
 
     /// Место окна и его сдвиг с учётом того, что за главное окно оно не выходит.
-    fn placed(&self, bounds: &Bounds) -> (Rect, (f32, f32)) {
+    fn place_window(&self, bounds: &Bounds) -> (Rect, (f32, f32)) {
         let Bounds { window, home, .. } = *bounds;
         let length = |size: Option<f32>, min_size: f32, max_length: usize| {
             let size = size?.max(min_size);

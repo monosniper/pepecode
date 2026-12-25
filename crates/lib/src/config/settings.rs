@@ -461,7 +461,7 @@ fn switch(subject: &str, value: &str) -> Result<bool, String> {
         "on" => Ok(true),
         "off" => Ok(false),
         other => Err(Phrase::OnOff {
-            what: &subject,
+            subject: &subject,
             value: &other,
         }
         .to_string()),

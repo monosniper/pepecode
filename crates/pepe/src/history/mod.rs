@@ -43,7 +43,7 @@ impl History {
     fn record_leave(&mut self, from: &Location, cause: JumpCause, views: &ViewReader) {
         let is_recorded = match cause {
             JumpCause::Jump => !is_searching(views),
-            JumpCause::SearchStep { first } => first,
+            JumpCause::SearchStep { is_first } => is_first,
             JumpCause::SearchResult => true,
             JumpCause::NoHistory => false,
         };
@@ -124,8 +124,8 @@ impl Component for History {
                 cause,
                 ..
             }) => self.record_leave(from, *cause, &cx.views()),
-            Event::Panes(PanesEvent::LocationLeft { from, searching }) => {
-                let cause = match searching {
+            Event::Panes(PanesEvent::LocationLeft { from, is_searching }) => {
+                let cause = match is_searching {
                     true => JumpCause::NoHistory,
                     false => JumpCause::Jump,
                 };

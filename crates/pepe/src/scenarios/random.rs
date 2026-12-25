@@ -46,17 +46,17 @@ impl Rng {
     }
 
     /// Число от нуля до `limit`, без него.
-    fn below(&mut self, limit: usize) -> usize {
+    fn number_below(&mut self, limit: usize) -> usize {
         (self.number() % limit.max(1) as u64) as usize
     }
 
     fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[self.below(from.len())]
+        &from[self.number_below(from.len())]
     }
 
     /// Правда с вероятностью `percent` из ста.
     fn chance(&mut self, percent: usize) -> bool {
-        self.below(100) < percent
+        self.number_below(100) < percent
     }
 }
 
@@ -192,20 +192,20 @@ struct Generator<'a> {
     shortcuts: &'a [String],
     seed: u64,
     /// Каких файлов сейчас нет на диске.
-    missing: Vec<bool>,
+    missing_files: Vec<bool>,
 }
 
 impl<'a> Generator<'a> {
     fn new(seed: u64, stage: &'a Stage, shortcuts: &'a [String]) -> Self {
-        let mut missing = vec![false; stage.files.len()];
-        missing[stage.files.len() - 1] = true;
+        let mut missing_files = vec![false; stage.files.len()];
+        missing_files[stage.files.len() - 1] = true;
 
         Generator {
             rng: Rng(seed ^ 0x005e_ed0f_5eed),
             stage,
             shortcuts,
             seed,
-            missing,
+            missing_files,
         }
     }
 
@@ -226,7 +226,7 @@ impl<'a> Generator<'a> {
                     ((top + bottom) / 2.0) as usize,
                 )
             }
-            false => (self.rng.below(width), self.rng.below(height)),
+            false => (self.rng.number_below(width), self.rng.number_below(height)),
         };
 
         format!("{} {}", x.min(width - 1), y.min(height - 1))
@@ -234,7 +234,7 @@ impl<'a> Generator<'a> {
 
     /// Строки шага с номером `number`.
     fn step(&mut self, number: usize, player: &mut Player) -> String {
-        match self.rng.below(100) {
+        match self.rng.number_below(100) {
             0..30 => format!("клавиша {}", self.rng.pick(self.shortcuts)),
             30..35 => (*self.rng.pick(&COMPOSED)).into(),
             35..42 => format!("набрать \"{}\"", self.rng.pick(&TYPED)),
@@ -260,7 +260,7 @@ impl<'a> Generator<'a> {
 
                 format!(
                     "колесо {point} {direction} {}{modifiers}",
-                    1 + self.rng.below(3)
+                    1 + self.rng.number_below(3)
                 )
             }
             68..73 => format!("указатель {}", self.point(player)),
@@ -275,10 +275,10 @@ impl<'a> Generator<'a> {
     }
 
     fn disk_change(&mut self, number: usize) -> String {
-        let index = self.rng.below(self.stage.files.len());
+        let index = self.rng.number_below(self.stage.files.len());
         let file = self.stage.files[index];
-        let is_removal = !self.missing[index] && self.rng.chance(33);
-        self.missing[index] = is_removal;
+        let is_removal = !self.missing_files[index] && self.rng.chance(33);
+        self.missing_files[index] = is_removal;
         match is_removal {
             true => format!("диск удалить {file}"),
             false => format!("диск записать {file}\n    снаружи {} {number}", self.seed),
@@ -386,7 +386,7 @@ fn random_input() {
     std::panic::set_hook(Box::new(|info| {
         LAST_PANIC.set(info.to_string());
     }));
-    let (next_seed, found) = (AtomicU64::new(first_seed), Mutex::new(Vec::new()));
+    let (next_seed, failures) = (AtomicU64::new(first_seed), Mutex::new(Vec::new()));
     let play_seeds = |thread: usize| {
         let run_dir = RunDir::lock(&format!("pepe-random-{thread}"));
         loop {
@@ -396,7 +396,7 @@ fn random_input() {
             }
             let stage = &STAGES[seed as usize % STAGES.len()];
             let mut generator = Generator::new(seed, stage, &shortcuts);
-            let length = 30 + generator.rng.below(171);
+            let length = 30 + generator.rng.number_below(171);
             let (steps, error) = run(stage.setup, &run_dir.dir, |number, player| {
                 (number < length).then(|| generator.step(number, player))
             });
@@ -414,7 +414,7 @@ fn random_input() {
                 steps.join("\n")
             );
             fs::write(&file, text).expect("запись ошибки");
-            found.lock().expect("ошибки").push((kind(&error), seed));
+            failures.lock().expect("ошибки").push((kind(&error), seed));
         }
     };
     std::thread::scope(|scope| {
@@ -423,13 +423,13 @@ fn random_input() {
         }
     });
     std::panic::set_hook(default_hook);
-    let mut found = found.into_inner().expect("ошибки");
-    found.sort();
-    let seeds: Vec<u64> = found.iter().map(|(_, seed)| *seed).collect();
-    found.dedup_by(|later, earlier| later.0 == earlier.0);
+    let mut failures = failures.into_inner().expect("ошибки");
+    failures.sort();
+    let seeds: Vec<u64> = failures.iter().map(|(_, seed)| *seed).collect();
+    failures.dedup_by(|next, previous| next.0 == previous.0);
     assert!(
-        found.is_empty(),
-        "записи - в target/random, зёрна {seeds:?}, видов ошибок {}: {found:#?}",
-        found.len()
+        failures.is_empty(),
+        "записи - в target/random, зёрна {seeds:?}, видов ошибок {}: {failures:#?}",
+        failures.len()
     );
 }

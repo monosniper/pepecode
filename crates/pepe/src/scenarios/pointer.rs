@@ -162,7 +162,7 @@ fn press_after_a_lost_release_starts_anew() {
         let release = Input::Release {
             at: text_point,
             spot: HitSpot::Scrollbar,
-            moved: false,
+            is_dragged: false,
         };
         let inputs = &h.exec.counts.inputs;
         assert!(inputs.contains(&(h.text_area("a.txt"), release)));
@@ -404,7 +404,7 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
         h.open("a.txt", false);
         h.exec.send(ObserverProbeMsg::Tree);
         let start = Point { x: 720.0, y: 350.0 };
-        let shifted = |x| Point {
+        let shifted_point = |x| Point {
             x: 720.0 + x,
             ..start
         };
@@ -416,23 +416,23 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
         };
         h.exec.move_pointer(start);
         h.exec.press(start, Button::Left);
-        h.exec.move_pointer(shifted(DRAG_THRESHOLD));
+        h.exec.move_pointer(shifted_point(DRAG_THRESHOLD));
         assert_eq!(take_drag_inputs(h), []);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
-        h.exec.move_pointer(shifted(DRAG_THRESHOLD + 1.0));
-        h.exec.move_pointer(shifted(1.0));
+        h.exec.move_pointer(shifted_point(DRAG_THRESHOLD + 1.0));
+        h.exec.move_pointer(shifted_point(1.0));
         assert_eq!(
             take_drag_inputs(h),
             [
-                drag_input(shifted(DRAG_THRESHOLD + 1.0)),
-                drag_input(shifted(1.0))
+                drag_input(shifted_point(DRAG_THRESHOLD + 1.0)),
+                drag_input(shifted_point(1.0))
             ],
             "начавшись, идёт и назад"
         );
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         h.key("Esc");
-        h.exec.move_pointer(shifted(20.0));
-        h.exec.release(shifted(20.0), Button::Left);
+        h.exec.move_pointer(shifted_point(20.0));
+        h.exec.release(shifted_point(20.0), Button::Left);
         assert_eq!(take_drag_inputs(h), [Input::Cancel(spot)]);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
 
@@ -441,13 +441,13 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
         assert_eq!(take_drag_inputs(h), [Input::Cancel(spot)]);
         h.exec.press(start, Button::Left);
         h.exec.release(start, Button::Left);
-        let moved = false;
+        let is_dragged = false;
         assert_eq!(
             take_drag_inputs(h),
             [Input::Release {
                 at: start,
                 spot,
-                moved
+                is_dragged
             }],
             "щелчок"
         );
@@ -720,7 +720,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
         let method_icon = |line| MethodIcon {
             line,
             to_parent: false,
-            inherited: false,
+            is_inherited: false,
             tooltip: format!("к методу {line}").into(),
         };
         let decorations = TextDecorations {
@@ -750,7 +750,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
         let deadline = h.exec.sleep_until().expect("подсказка назначена");
         assert_eq!(deadline - h.exec.now(), TOOLTIP_DELAY);
         h.advance_and_wake(TOOLTIP_DELAY - Duration::from_millis(1));
-        assert!(!h.visible(&tooltip_area));
+        assert!(!h.is_visible(&tooltip_area));
         h.wait(1);
         assert_eq!(tooltip_text(h), Some("к методу 0".into()));
         let texts: Vec<String> = h

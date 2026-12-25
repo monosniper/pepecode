@@ -12,7 +12,9 @@ use std::{
 
 use pepe_lib::{
     lsp::registry,
-    platform::requirements::{self, MissingRequirement, lacking, lacking_grammar, lacking_server},
+    platform::requirements::{
+        self, MissingRequirement, first_missing, lacking_grammar, lacking_server,
+    },
 };
 use pepe_ui::text::{Phrase, UiText, t};
 
@@ -71,7 +73,7 @@ struct EnvironmentReport(Option<Arc<[Requirement]>>);
 
 pub struct Requirements {
     /// От чего пользователь отказался: до перезапуска об этом не спрашивают.
-    declined: HashSet<MissingRequirement>,
+    declined_requirements: HashSet<MissingRequirement>,
     /// Серверы языков, которые пользователь разрешил установить.
     allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
@@ -99,7 +101,7 @@ impl ComputeView<Environment> for EnvironmentReport {
 impl Default for Requirements {
     fn default() -> Self {
         Requirements {
-            declined: HashSet::new(),
+            declined_requirements: HashSet::new(),
             allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
             is_check_running: false,
@@ -145,9 +147,11 @@ fn dialog(
     terminal_command: Option<&str>,
 ) -> PopupQuestion {
     let (name, text) = missing_requirement.dialog_text(terminal_command);
-    let options: &[UiText] = match (terminal_command, missing_requirement.missing) {
+    let options: &[UiText] = match (terminal_command, missing_requirement.installable) {
         (Some(_), _) => &[UiText::Understood],
-        (None, missing) if missing.setup_page().is_some() => &[UiText::Cancel, UiText::OpenLink],
+        (None, installable) if installable.setup_page().is_some() => {
+            &[UiText::Cancel, UiText::OpenLink]
+        }
         (None, _) => &[UiText::Cancel, UiText::Install],
     };
     PopupQuestion {
@@ -167,10 +171,10 @@ fn dialog(
 /// Окошко о недостающей программе для сценариев: его вид сверяется с настоящим.
 #[cfg(test)]
 pub(crate) fn question_about(
-    missing: MissingRequirement,
+    missing_requirement: MissingRequirement,
     terminal_command: Option<&str>,
 ) -> PopupQuestion {
-    dialog(missing, terminal_command)
+    dialog(missing_requirement, terminal_command)
 }
 
 impl Requirements {
@@ -190,7 +194,7 @@ impl Requirements {
             QuestionSubject::ComponentQuestion(RequirementQuestion::Programs {
                 programs,
                 purpose,
-            }) => lacking(requirements, programs, *purpose, &tools.claude),
+            }) => first_missing(requirements, programs, *purpose, &tools.claude),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
                 lacking_server(
                     requirements,
@@ -201,7 +205,7 @@ impl Requirements {
             }
             QuestionSubject::Grammar(language) => {
                 lacking_grammar(requirements, *language).map(|name| MissingRequirement {
-                    missing: Installable::Grammar(name),
+                    installable: Installable::Grammar(name),
                     purpose: Purpose::Highlight(language.title()),
                 })
             }
@@ -218,7 +222,7 @@ impl Requirements {
             match self.check_availability(&question.subject, cx) {
                 Availability::Present => answer_question(question, RequirementAnswer::Present, cx),
                 Availability::Missing(missing_requirement)
-                    if self.declined.contains(&missing_requirement) =>
+                    if self.declined_requirements.contains(&missing_requirement) =>
                 {
                     answer_question(question, RequirementAnswer::Declined, cx);
                 }
@@ -249,8 +253,8 @@ impl Requirements {
             return self.pending_questions.push_front(question);
         };
         let is_terminal = matches!(question.subject, QuestionSubject::Terminal(..));
-        match (option, is_terminal, missing_requirement.missing) {
-            (CONFIRM_BUTTON, false, missing) if let Some(page) = missing.setup_page() => {
+        match (option, is_terminal, missing_requirement.installable) {
+            (CONFIRM_BUTTON, false, installable) if let Some(page) = installable.setup_page() => {
                 let query = Query::new(WorkQueue::Programs, move |system| system.open_url(page));
                 cx.query(query, RequirementsMsg::Browsed);
                 answer_question(question, RequirementAnswer::Declined, cx);
@@ -259,10 +263,12 @@ impl Requirements {
                 self.allowed_servers.insert(name);
                 self.pending_questions.push_front(question);
             }
-            (CONFIRM_BUTTON, false, missing) => {
+            (CONFIRM_BUTTON, false, installable) => {
                 self.install_number += 1;
                 let number = self.install_number;
-                let query = Query::new(WorkQueue::Programs, move |system| system.install(missing));
+                let query = Query::new(WorkQueue::Programs, move |system| {
+                    system.install(installable)
+                });
                 cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
                     RequirementsMsg::Installed(number, answer)
                 });
@@ -270,7 +276,7 @@ impl Requirements {
                     .insert(number, (missing_requirement, question));
             }
             _ => {
-                self.declined.insert(missing_requirement);
+                self.declined_requirements.insert(missing_requirement);
                 answer_question(question, RequirementAnswer::Declined, cx);
             }
         }
@@ -292,8 +298,8 @@ impl Requirements {
         };
         match result {
             InstallResult::Done => {
-                self.mark_installed(missing_requirement.missing, cx);
-                if let Installable::Grammar(_) = missing_requirement.missing {
+                self.mark_installed(missing_requirement.installable, cx);
+                if let Installable::Grammar(_) = missing_requirement.installable {
                     cx.send(HighlightingMsg::Restart);
                 }
                 answer_question(question, RequirementAnswer::Installed, cx);
@@ -314,12 +320,12 @@ impl Requirements {
         self.ask_next(cx);
     }
 
-    /// Отмечает `missing` найденным сразу и проверяет окружение снова.
-    fn mark_installed(&mut self, missing: Installable, cx: &mut Cx<Self>) {
+    /// Отмечает `installable` найденным сразу и проверяет окружение снова.
+    fn mark_installed(&mut self, installable: Installable, cx: &mut Cx<Self>) {
         if let Some(EnvironmentReport(Some(requirements))) = self.report.get_mut(&(), cx) {
-            let mut updated = requirements.to_vec();
-            requirements::mark_installed(&mut updated, missing);
-            *requirements = updated.into();
+            let mut updated_requirements = requirements.to_vec();
+            requirements::mark_installed(&mut updated_requirements, installable);
+            *requirements = updated_requirements.into();
         }
         self.check(cx);
     }
@@ -429,8 +435,8 @@ impl Component for Requirements {
             RequirementsMsg::Withdrawn(id) => self.question_withdrawn(id, cx),
             RequirementsMsg::ShowReport if self.requirements().is_some() => {}
             RequirementsMsg::ShowReport | RequirementsMsg::Recheck => self.check(cx),
-            RequirementsMsg::MarkInstalled(missing) => {
-                self.mark_installed(missing, cx);
+            RequirementsMsg::MarkInstalled(installable) => {
+                self.mark_installed(installable, cx);
                 self.ask_next(cx);
             }
             RequirementsMsg::Row(row) => {
@@ -452,7 +458,7 @@ impl Component for Requirements {
                 else {
                     return;
                 };
-                let text = match &requirement.found {
+                let text = match &requirement.path {
                     Some(path) => path.display().to_string(),
                     None => requirement.install.clone(),
                 };
@@ -472,12 +478,12 @@ impl Component for Requirements {
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
             ViewId::Text(path) => {
-                let opened = cx.read::<Text>(path).map(|text| text.opened);
-                let Some(opened) = opened else {
+                let opening_id = cx.read::<Text>(path).map(|text| text.opening_id);
+                let Some(opening_id) = opening_id else {
                     self.checked_texts.remove(path);
                     return;
                 };
-                if self.checked_texts.insert(path.clone(), opened) != Some(opened)
+                if self.checked_texts.insert(path.clone(), opening_id) != Some(opening_id)
                     && self.requirements().is_some()
                 {
                     self.queue_grammar(path, cx);
@@ -497,7 +503,7 @@ impl Component for Requirements {
     /// Итог проверки, отказы и разрешения сохраняются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Requirements {
-            declined: std::mem::take(&mut self.declined),
+            declined_requirements: std::mem::take(&mut self.declined_requirements),
             allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
             ..Requirements::default()

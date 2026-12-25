@@ -335,14 +335,19 @@ mod tests {
         let mut ended = std::process::Command::new("true").spawn().unwrap();
         ended.wait().unwrap();
         let folder = |process: u32| directory.join(format!(".1.0.{process}.pepe-install"));
-        let (dead, other) = (folder(ended.id()), directory.join(".1.0.x.pepe-install"));
+        let (ended_dir, other_dir) = (folder(ended.id()), directory.join(".1.0.x.pepe-install"));
         // Процесс 1 жив всегда, хотя послать ему сигнал нельзя.
-        for path in [&dead, &folder(1), &folder(std::process::id()), &other] {
+        for path in [
+            &ended_dir,
+            &folder(1),
+            &folder(std::process::id()),
+            &other_dir,
+        ] {
             fs::create_dir_all(path.join("файлы")).unwrap();
         }
-        let own = unfinished_dir(&directory.join("1.0"), ".pepe-install").unwrap();
-        assert_eq!(own, folder(std::process::id()));
-        assert!(!dead.exists());
-        assert!(own.exists() && folder(1).exists() && other.exists());
+        let own_dir = unfinished_dir(&directory.join("1.0"), ".pepe-install").unwrap();
+        assert_eq!(own_dir, folder(std::process::id()));
+        assert!(!ended_dir.exists());
+        assert!(own_dir.exists() && folder(1).exists() && other_dir.exists());
     }
 }

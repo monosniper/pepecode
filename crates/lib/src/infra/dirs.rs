@@ -23,22 +23,22 @@ pub fn expand_home(word: &str, home: &Path) -> OsString {
 /// оболочка.
 pub fn expand_home_in_shell(command: &str, home: &Path) -> String {
     let home = (home.to_str()).map_or("\"$HOME\"".into(), crate::infra::process::quoted);
-    let mut expanded = String::with_capacity(command.len());
+    let mut expanded_command = String::with_capacity(command.len());
     let mut is_word_start = true;
     let mut rest = command;
     while let Some(char) = rest.chars().next() {
         if is_word_start && rest.starts_with("~/") {
-            expanded.push_str(&home);
+            expanded_command.push_str(&home);
             rest = &rest[1..];
             is_word_start = false;
             continue;
         }
-        expanded.push(char);
+        expanded_command.push(char);
         is_word_start = char.is_whitespace();
         rest = &rest[char.len_utf8()..];
     }
 
-    expanded
+    expanded_command
 }
 
 /// Записывает домашний каталог `home` в начале пути `path` как `~`.

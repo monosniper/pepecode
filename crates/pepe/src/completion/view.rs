@@ -33,14 +33,14 @@ pub struct CompletionListView {
     pub rows: Arc<[Row]>,
     pub selected: usize,
     pub top: f64,
-    pub typed: String,
+    pub typed_text: String,
     pub summary: String,
 }
 
 impl PopupContent for CompletionListView {
     fn with<R>(
         &self,
-        (at, scrolled): ((f64, f64), f64),
+        (at, scroll_offset): ((f64, f64), f64),
         style: &UiStyle,
         callback: impl FnOnce(&PopupView) -> R,
     ) -> R {
@@ -66,7 +66,7 @@ impl PopupContent for CompletionListView {
 
         callback(&PopupView {
             at,
-            scrolled,
+            scroll_offset,
             rows: &rows,
             selected: self.selected,
             kind: PopupKind::Completion {

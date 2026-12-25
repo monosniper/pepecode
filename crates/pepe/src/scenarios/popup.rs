@@ -60,11 +60,12 @@ fn dialog(h: &Harness) -> &DialogView {
 fn last_answer(h: &Harness) -> Option<Reply<PopupAnswer>> {
     let log = h.see::<ObserverLog>(&())?;
 
-    log.chosen.last().cloned()
+    log.popup_answers.last().cloned()
 }
 
 fn answer_count(h: &Harness) -> usize {
-    h.see::<ObserverLog>(&()).map_or(0, |log| log.chosen.len())
+    h.see::<ObserverLog>(&())
+        .map_or(0, |log| log.popup_answers.len())
 }
 
 fn option_answer(option: usize, checks: &[bool]) -> Option<Reply<PopupAnswer>> {
@@ -144,7 +145,7 @@ fn open_action_menu(h: &mut Harness, actions: &[KeyAction], spot: HitSpot) {
         },
         area,
         anchor: Anchor::Point(point(100.0, 60.0)),
-        acts: actions.to_vec(),
+        actions: actions.to_vec(),
         enabled: Vec::new(),
     });
 }
@@ -249,28 +250,28 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         ask(h, PopupRequest::Question(sample_question()));
         let centered_place = place(h);
         let head_point = point(centered_place.x + 150.0, centered_place.y + 8.0);
-        let shifted = |distance: f64| point(head_point.x + distance, head_point.y + distance);
+        let shifted_point = |distance: f64| point(head_point.x + distance, head_point.y + distance);
         // Щелчок по строке и нажатие на шапку не складываются в двойной щелчок.
         h.click_label(&MODAL, "вторая");
         h.exec.press(head_point, Button::Left);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
-        h.exec.move_pointer(shifted(20.0));
+        h.exec.move_pointer(shifted_point(20.0));
         assert_eq!(place(h).x, centered_place.x + 20.0);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
-        h.exec.move_pointer(shifted(30.0));
+        h.exec.move_pointer(shifted_point(30.0));
         assert_eq!(
             (place(h).x, place(h).y),
             (centered_place.x + 30.0, centered_place.y + 30.0)
         );
         // У края окна окошко останавливается и начинает возвращаться сразу, как только указатель
         // пошёл назад.
-        h.exec.move_pointer(shifted(5000.0));
+        h.exec.move_pointer(shifted_point(5000.0));
         assert_eq!(place(h).x, WIDTH - centered_place.width);
-        h.exec.move_pointer(shifted(4990.0));
+        h.exec.move_pointer(shifted_point(4990.0));
         assert_eq!(place(h).x, WIDTH - centered_place.width - 10.0);
-        h.exec.release(shifted(4990.0), Button::Left);
+        h.exec.release(shifted_point(4990.0), Button::Left);
         let released_place = place(h);
-        h.exec.move_pointer(shifted(0.0));
+        h.exec.move_pointer(shifted_point(0.0));
         assert_eq!(place(h), released_place, "отпущено");
         h.exec
             .move_pointer(point(released_place.x + 100.0, released_place.y + 20.0));
@@ -339,11 +340,11 @@ fn page_of_a_menu_is_what_fits_the_window() {
         for key in ["PageDown", "PageDown", "PageUp", "End", "Home"] {
             h.key(key);
             h.settle();
-            let selected = format!("пункт {:02}", open_menu(h).selected);
+            let selected_item = format!("пункт {:02}", open_menu(h).selected);
             let rows = h.rows(&MENU);
             assert!(
-                rows.iter().any(|(_, text)| *text == selected),
-                "{key}: {selected}"
+                rows.iter().any(|(_, text)| *text == selected_item),
+                "{key}: {selected_item}"
             );
         }
     });
@@ -365,13 +366,13 @@ fn long_list_of_checks_scrolls_and_keeps_the_buttons_in_sight() {
         );
         let place = crate::exec::place_of(&h.exec, &MODAL).unwrap();
         assert!(place.y + place.height <= HEIGHT, "{place:?}");
-        let shown = |h: &Harness| {
+        let shown_rows = |h: &Harness| {
             let rows = h.rows(&MODAL).into_iter().map(|(_, text)| text);
 
             rows.filter(|text| text.starts_with("строка"))
                 .collect::<Vec<String>>()
         };
-        let page = shown(h).len();
+        let page = shown_rows(h).len();
         assert!(
             (3..VISIBLE_ROWS).contains(&page),
             "в низком окне меньше: {page}"
@@ -578,7 +579,7 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         let header = LocationsHeader {
             title: UiText::Usages,
             name: "имя".into(),
-            hidden: Some(0),
+            hidden_kinds: Some(0),
         };
         let items = vec![
             location_item(1, first_kind | sixth_kind),
@@ -594,7 +595,7 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         );
         // Значки кнопок нарисованы в шапке, выше всех прочих; у нажатой значок ярче.
         let pressed_filters = |h: &Harness| {
-            let pieces = appearance::drawn(h, &MENU);
+            let pieces = appearance::drawn_pieces(h, &MENU);
             let icons = pieces
                 .iter()
                 .filter(|piece| matches!(piece.mark, Mark::Icon(_)));
@@ -620,7 +621,7 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         let filtered_counter = pepe_ui::text::Phrase::OfTotalHidden {
             at: 2,
             total: 3,
-            hidden: 1,
+            hidden_count: 1,
         };
         assert_eq!(counter(h), filtered_counter.to_string());
         h.key("6");
@@ -644,7 +645,7 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         );
         // Восьмого вида мест нет, поэтому цифра идёт в набранное.
         h.key("8");
-        assert_eq!(open_menu(h).typed, "8");
+        assert_eq!(open_menu(h).typed_text, "8");
     });
 }
 
@@ -766,7 +767,7 @@ fn question_about_a_file_stands_aside_from_the_queue() {
         );
         assert!(!dialog.text.is_empty());
         h.key("Esc");
-        assert!(h.visible(&area));
+        assert!(h.is_visible(&area));
         ask(h, PopupRequest::Question(sample_question()));
         assert!(h.popup(AreaId::Modal), "не ждёт ответа о файле");
         h.key("Esc");
@@ -774,7 +775,7 @@ fn question_about_a_file_stands_aside_from_the_queue() {
         h.key("Enter");
         h.work();
         assert_eq!(h.on_disk("a.rs"), "xодин\nдва\nтри\n");
-        assert!(!h.visible(&area));
+        assert!(!h.is_visible(&area));
     });
 }
 
@@ -803,7 +804,7 @@ fn press_in_a_question_about_a_file_returns_the_choice() {
         h.key("Right");
         assert_eq!(focus(h), Focus::Button(0));
         h.click_label(&area, t(UiText::TakeFromDisk));
-        assert!(h.visible(&area), "файл ещё читается");
+        assert!(h.is_visible(&area), "файл ещё читается");
         assert_eq!(focus(h), Focus::Button(1));
         h.key("Enter");
         h.settle();
@@ -843,7 +844,7 @@ fn press_past_a_question_does_not_reach_the_text() {
         h.key("x");
         h.change_on_disk("a.rs", "чужое\n");
         let area = h.question("a.rs");
-        assert!(h.visible(&area));
+        assert!(h.is_visible(&area));
         let caret_position = |h: &Harness| {
             h.see::<crate::texts::view::Caret>(&h.path("a.rs"))
                 .unwrap()
@@ -853,11 +854,11 @@ fn press_past_a_question_does_not_reach_the_text() {
         let text_point = h.at(&h.text_area("a.rs"), 2, 2);
         h.click_at(text_point, Button::Left);
         assert_eq!(caret_position(h), initial_position);
-        assert!(h.visible(&area));
+        assert!(h.is_visible(&area));
         let tab = h.tab("b.rs");
         h.click_at(tab, Button::Left);
         assert!(
-            h.visible(&area),
+            h.is_visible(&area),
             "вкладка под вопросом не нажимается: {}",
             h.tabs()
         );

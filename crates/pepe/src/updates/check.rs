@@ -47,7 +47,7 @@ pub(super) fn check(system: &dyn System, is_requested: bool) -> CheckResult {
     let result = |description, at| {
         Ok(Box::new(CheckedUpdate {
             description,
-            linked: system.linked_version(),
+            linked_version: system.linked_version(),
             at,
             now,
         }))

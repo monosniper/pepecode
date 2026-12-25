@@ -33,7 +33,7 @@ fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");
         assert_eq!(h.on_disk("нельзя.rs"), "beta\n");
         assert_eq!(
-            (h.text("нельзя.rs"), h.dirty("нельзя.rs")),
+            (h.text("нельзя.rs"), h.is_dirty("нельзя.rs")),
             ("ybeta\n".into(), true)
         );
     });
@@ -58,7 +58,7 @@ fn write_refused_by_the_disk_keeps_the_edits_and_tells_why() {
             );
             assert_eq!(h.on_disk("a.rs"), "alpha\n", "{failure:?}");
             assert_eq!(
-                (h.text("a.rs"), h.dirty("a.rs")),
+                (h.text("a.rs"), h.is_dirty("a.rs")),
                 ("xalpha\n".into(), true),
                 "{failure:?}"
             );
@@ -70,7 +70,7 @@ fn write_refused_by_the_disk_keeps_the_edits_and_tells_why() {
             h.key("Ctrl+S");
             h.settle();
             assert_eq!(h.on_disk("a.rs"), "xalpha\n", "{failure:?}");
-            assert!(!h.dirty("a.rs"), "{failure:?}");
+            assert!(!h.is_dirty("a.rs"), "{failure:?}");
         });
     }
 }
@@ -113,7 +113,7 @@ fn quit_with_one_unwritable_file_keeps_the_window_and_the_edits() {
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");
         assert_eq!(h.on_disk("ro/b.rs"), "beta\n");
         assert_eq!(
-            (h.text("ro/b.rs"), h.dirty("ro/b.rs")),
+            (h.text("ro/b.rs"), h.is_dirty("ro/b.rs")),
             ("ybeta\n".into(), true)
         );
         assert_eq!(read_only_question(h, "ro/b.rs"), Some(true));
@@ -151,7 +151,7 @@ fn read_only_file_is_left_alone_by_enter_and_escape() {
             h.settle();
             assert_eq!((h.questions(), h.on_disk("ro/b.rs")), (0, "beta\n".into()));
             assert_eq!(
-                (h.text("ro/b.rs"), h.dirty("ro/b.rs")),
+                (h.text("ro/b.rs"), h.is_dirty("ro/b.rs")),
                 ("ybeta\n".into(), true)
             );
             h.key("Ctrl+S");
@@ -168,7 +168,7 @@ fn agreed_write_replaces_the_read_only_file_and_keeps_its_mode() {
         h.key("Left");
         h.key("Enter");
         h.settle();
-        assert_eq!((h.questions(), h.dirty("ro/b.rs")), (0, false));
+        assert_eq!((h.questions(), h.is_dirty("ro/b.rs")), (0, false));
         assert_eq!(h.on_disk("ro/b.rs"), "ybeta\n");
         assert_eq!(mode(&h.path("ro/b.rs")).unwrap() & 0o777, 0o400);
         // Согласие действует только на одну запись.
@@ -188,7 +188,7 @@ fn later_write_that_succeeded_takes_the_read_only_question_off() {
         set_mode(&h.path("ro/b.rs"), 0o600).unwrap();
         h.exec.send(TextsMsg::SaveAnswered(vec![h.path("ro/b.rs")]));
         h.settle();
-        assert_eq!((h.questions(), h.dirty("ro/b.rs")), (0, false));
+        assert_eq!((h.questions(), h.is_dirty("ro/b.rs")), (0, false));
         assert_eq!(h.on_disk("ro/b.rs"), "ybeta\n");
     });
 }
@@ -220,7 +220,7 @@ fn foreign_change_and_read_only_are_asked_one_after_another() {
             h.key("Left");
             h.key("Enter");
             h.settle();
-            assert_eq!((h.questions(), h.dirty("ro/b.rs")), (0, false));
+            assert_eq!((h.questions(), h.is_dirty("ro/b.rs")), (0, false));
             assert_eq!(h.on_disk("ro/b.rs"), "ybeta\n");
         });
     }
@@ -244,13 +244,16 @@ fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
             h.settle();
             assert!(!h.exec.should_close());
             assert_eq!(h.on_disk("a.rs"), "чужое, длиннее\n");
-            assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("xalpha\n".into(), true));
+            assert_eq!(
+                (h.text("a.rs"), h.is_dirty("a.rs")),
+                ("xalpha\n".into(), true)
+            );
             assert_eq!(h.questions(), 1, "вопрос о перемене");
             h.key("Left");
             h.key("Enter");
             h.settle();
             assert_eq!(h.on_disk("a.rs"), "xalpha\n");
-            assert!(!h.dirty("a.rs"));
+            assert!(!h.is_dirty("a.rs"));
         });
     }
 }
@@ -275,7 +278,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
         h.wait(3000);
         assert_eq!(h.questions(), 0);
         assert_eq!(h.on_disk("a.rs"), "xyalpha\n");
-        assert!(!h.dirty("a.rs"));
+        assert!(!h.is_dirty("a.rs"));
     });
 }
 
@@ -301,7 +304,7 @@ fn panic_of_the_disk_during_the_write_then_close() {
             h.finish(first_write);
             h.settle();
             h.wait(3000);
-            let is_in_text = h.text("a.rs") == "xyalpha\n" && h.dirty("a.rs");
+            let is_in_text = h.text("a.rs") == "xyalpha\n" && h.is_dirty("a.rs");
             let is_written = h.path("a.rs").exists() && h.on_disk("a.rs") == "xyalpha\n";
             assert!(
                 is_in_text || is_written,
@@ -333,7 +336,7 @@ fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
             assert!(!h.exec.should_close());
             assert_eq!(h.on_disk("a.rs"), "xalpha\n");
             assert_eq!(
-                (h.text("a.rs"), h.dirty("a.rs")),
+                (h.text("a.rs"), h.is_dirty("a.rs")),
                 ("xyalpha\n".into(), true)
             );
         });
@@ -353,7 +356,7 @@ fn undone_during_the_write_is_asked_about_on_close() {
             let first_write = h.run_works();
             h.key("Ctrl+Z");
             assert_eq!(h.text("a.rs"), "alpha\n");
-            assert!(h.dirty("a.rs"), "на диск идёт другое");
+            assert!(h.is_dirty("a.rs"), "на диск идёт другое");
             match is_quit {
                 true => h.quit(),
                 false => h.key("Ctrl+W"),
@@ -385,8 +388,11 @@ fn file_that_is_no_longer_text_keeps_the_text() {
         h.watched(&["a.rs"]);
         h.settle();
         let text = h.see::<Text>(&h.path("a.rs")).unwrap();
-        assert!(text.supported, "текст заменён не текстом");
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
+        assert!(text.is_supported, "текст заменён не текстом");
+        assert_eq!(
+            (h.text("a.rs"), h.is_dirty("a.rs")),
+            ("alpha\n".into(), false)
+        );
         let notice_text = h
             .notice()
             .map(|(text, _)| text.to_owned())
@@ -400,8 +406,8 @@ fn file_that_is_no_longer_text_keeps_the_text() {
 fn started_works(h: &mut Harness) -> Vec<&'static str> {
     let works = h.exec.take_works();
     let names = works.iter().filter_map(|work| work.name()).collect();
-    let finished = works.into_iter().map(|work| work.run(&*h.system)).collect();
-    h.finish(finished);
+    let finished_works = works.into_iter().map(|work| work.run(&*h.system)).collect();
+    h.finish(finished_works);
     h.settle();
 
     names
@@ -420,7 +426,7 @@ fn question_about_a_former_content_goes_when_a_newer_one_is_taken() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "третье, длиннее\n");
-        assert_eq!((h.questions(), h.dirty("a.rs")), (0, false));
+        assert_eq!((h.questions(), h.is_dirty("a.rs")), (0, false));
     });
 }
 
@@ -433,9 +439,9 @@ fn wrap_switched_under_a_question_checks_nothing() {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "снаружи\n");
-        let initial_wrap = h.wrapped();
+        let initial_wrap = h.is_wrapped();
         h.key("Ctrl+Alt+K");
-        assert_eq!((h.wrapped(), h.questions()), (!initial_wrap, 1));
+        assert_eq!((h.is_wrapped(), h.questions()), (!initial_wrap, 1));
         assert!(!started_works(h).contains(&"check"));
     });
 }

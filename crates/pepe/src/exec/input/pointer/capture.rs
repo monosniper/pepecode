@@ -27,7 +27,7 @@ impl Exec {
                 spot,
                 capture,
                 press_point,
-                moved: false,
+                is_dragged: false,
                 last_autoscroll: None,
             });
         }
@@ -43,8 +43,8 @@ impl Exec {
             return;
         };
         let distance = (at.x - captured.press_point.x).hypot(at.y - captured.press_point.y);
-        captured.moved |= captured.capture != PointerCapture::DragItem || distance > threshold;
-        if captured.moved {
+        captured.is_dragged |= captured.capture != PointerCapture::DragItem || distance > threshold;
+        if captured.is_dragged {
             self.drag_step(at, None);
         }
     }
@@ -105,13 +105,17 @@ impl Exec {
         let CapturedPointer {
             area,
             spot,
-            moved,
+            is_dragged,
             last_autoscroll,
             ..
         } = captured;
         self.push(Step::Input(
             area.clone(),
-            Input::Release { at, spot, moved },
+            Input::Release {
+                at,
+                spot,
+                is_dragged,
+            },
         ));
         if last_autoscroll.is_some() && self.is_on_screen(&area) {
             let autoscroll_seconds = None;

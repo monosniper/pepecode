@@ -54,16 +54,16 @@ pub fn row_height(scale: f32) -> usize {
 #[derive(Clone, Copy)]
 pub struct TreeMarks<'a> {
     /// Файл показанной вкладки: его строка - на подложке `shown`, когда фокус не у дерева.
-    pub shown: Option<&'a Path>,
+    pub shown_path: Option<&'a Path>,
     /// Файл, который показали в дереве по команде: пока он выделен, его строка - на подложке
     /// выбранной, даже без фокуса.
-    pub found: Option<&'a Path>,
+    pub revealed_path: Option<&'a Path>,
     /// У панели фокус: выделенные строки - на подложке выбранной.
     pub focused: bool,
     /// Строка папки, в которую попадёт перетаскиваемое.
     pub drop: Option<usize>,
     /// Вырезанные файлы и папки: до вставки приглушены вместе со всем содержимым.
-    pub cut: &'a [PathBuf],
+    pub cut_paths: &'a [PathBuf],
 }
 
 /// Поле имени в строке дерева: имя нового файла или папки либо новое имя существующего.
@@ -120,12 +120,12 @@ pub fn footer_height(scale: f32) -> usize {
     crate::draw::geom::scaled(HEADER_HEIGHT, scale)
 }
 
-/// Шапка панели файлов: переключатель содержимого панели (надписи и счётчики, включён `on`) и, при
-/// `add`, кнопка нового файла справа.
+/// Шапка панели файлов: переключатель содержимого панели (надписи и счётчики, включён
+/// `active_segment`) и, при `add`, кнопка нового файла справа.
 #[derive(Clone, Copy)]
 pub struct FilesHeader<'a> {
     pub segments: &'a [(String, Option<usize>)],
-    pub on: usize,
+    pub active_segment: usize,
     pub add: bool,
 }
 

@@ -136,14 +136,14 @@ fn several_places_are_listed_with_lines_of_a_closed_file() {
         let menu = open_menu(h).expect("список мест");
         let header = menu.places.clone().unwrap();
         assert!(header.title.starts_with("Определения"), "{}", header.title);
-        assert_eq!((header.name.as_str(), header.hidden), ("beta", None));
+        assert_eq!((header.name.as_str(), header.hidden_kinds), ("beta", None));
         let lines = [
             ("fn beta() {}".to_owned(), "b.rs:3".to_owned()),
             ("fn gamma() { beta(); }".into(), "b.rs:4".into()),
         ];
         assert_eq!(menu_rows(&menu), lines);
         let matches: Vec<_> = (menu.items.iter())
-            .map(|it| it.code.as_ref().unwrap().found)
+            .map(|it| it.code.as_ref().unwrap().match_range)
             .collect();
         assert_eq!(matches, [(3, 7), (13, 17)]);
         h.key("Down");
@@ -231,14 +231,20 @@ fn own_definition_asks_for_usages_and_hidden_kinds_are_remembered() {
             "{}",
             header.title
         );
-        assert_eq!(header.hidden, Some(0));
+        assert_eq!(header.hidden_kinds, Some(0));
         h.key("6");
-        assert_eq!(open_menu(h).unwrap().places.unwrap().hidden, Some(1 << 5));
+        assert_eq!(
+            open_menu(h).unwrap().places.unwrap().hidden_kinds,
+            Some(1 << 5)
+        );
         h.key("Esc");
         assert!(open_menu(h).is_none());
         h.key("Alt+F7");
         h.settle();
-        assert_eq!(open_menu(h).unwrap().places.unwrap().hidden, Some(1 << 5));
+        assert_eq!(
+            open_menu(h).unwrap().places.unwrap().hidden_kinds,
+            Some(1 << 5)
+        );
     });
 }
 
@@ -394,7 +400,7 @@ fn address_in_the_text_is_a_link_at_once_and_ctrl_b_opens_it() {
         place_caret(h, "a.md", 0, 8);
         h.key("Ctrl+B");
         h.settle();
-        assert_eq!(h.browsed(), ["https://example.com/x"]);
+        assert_eq!(h.browsed_links(), ["https://example.com/x"]);
         assert!(h.take_requests(DEFINITION).is_empty());
     });
 }

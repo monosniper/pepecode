@@ -95,7 +95,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
         .last()
         .unwrap_or(&path)
         .to_owned();
-    let created = match is_dir {
+    let creation_result = match is_dir {
         // Существующая папка тоже занимает место.
         true if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
         true => fs::create_dir_all(&path),
@@ -103,7 +103,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
             .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
             .map(|_| ()),
     };
-    let created = created.map(|()| {
+    let creation_result = creation_result.map(|()| {
         let mark = fingerprint(&top_created);
         FileOpResult::Created(
             path.clone(),
@@ -115,7 +115,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
         )
     });
 
-    created.map_err(|error| {
+    creation_result.map_err(|error| {
         // Каталоги, созданные ради несостоявшегося файла, не остаются.
         let _ = (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(&top_created))
@@ -175,7 +175,7 @@ pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
     FileOpResult::Transferred {
         copy,
         pairs,
-        failed: errors,
+        errors,
         undo,
     }
 }

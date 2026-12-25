@@ -224,7 +224,7 @@ fn change_under_the_pointer_is_reverted() {
         assert!(!has(h, t(UiText::RevertChange)), "только под указателем");
         click(h, DiffTabSpot::Body(DiffSpot::Revert(0)));
         assert!(h.text("a.txt").contains("строка 5\n"));
-        assert!(h.dirty("a.txt"));
+        assert!(h.is_dirty("a.txt"));
         assert!(has(h, "1 / 1") && !has(h, "строка пять"));
         assert!(has(h, "новая"), "вкладка осталась на месте");
         press(h, "Ctrl+Z");
@@ -331,7 +331,7 @@ fn another_branch_is_compared_with_the_current_one() {
         press(h, "Right");
         h.click_label(&MENU, t(UiText::CompareItem));
         h.settle();
-        assert!(!h.visible(&BRANCHES));
+        assert!(!h.is_visible(&BRANCHES));
         assert!(
             has(h, "из другой") && has(h, "1 / 1"),
             "{:?}",

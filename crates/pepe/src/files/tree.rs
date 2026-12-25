@@ -156,7 +156,7 @@ impl ComputeView<FileTree> for TreeState {
         FileTreeView {
             count: self.tree.nodes().len(),
             selected: self.tree.selected(),
-            marked: self.tree.marked_nodes().len(),
+            marked_count: self.tree.marked_nodes().len(),
             top: self.scroll.top(),
             lines: visible_nodes
                 .map(|(row, node)| TreeRowView::new(node, self.tree.is_marked(row)))

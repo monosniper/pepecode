@@ -72,15 +72,18 @@ impl Installable {
 /// Чего не хватает действию. По этому значению запоминается отказ пользователя от установки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MissingRequirement {
-    pub missing: Installable,
+    pub installable: Installable,
     pub purpose: Purpose,
 }
 
 impl MissingRequirement {
     /// Заголовок окошка: "Для <действия> нужен <что>".
     pub fn title(self) -> String {
-        let MissingRequirement { missing, purpose } = self;
-        let name_text = match missing {
+        let MissingRequirement {
+            installable,
+            purpose,
+        } = self;
+        let name_text = match installable {
             Installable::Package { program, .. } => program.to_owned(),
             Installable::Server(name) => name.into(),
             Installable::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
@@ -90,7 +93,7 @@ impl MissingRequirement {
 
         Phrase::NeedFor {
             purpose: &purpose_text(purpose),
-            what: &name_text,
+            subject: &name_text,
         }
         .to_string()
     }
@@ -98,9 +101,9 @@ impl MissingRequirement {
     /// Команда или адрес и пояснение в окошке. `terminal` - команда, скопированная для запуска в
     /// терминале.
     pub fn dialog_text(self, terminal: Option<&str>) -> (String, &'static str) {
-        let missing = self.missing;
+        let installable = self.installable;
 
-        match (terminal, missing) {
+        match (terminal, installable) {
             (Some(command), _) => (command.to_owned(), t(UiText::RunInTerminal)),
             (None, Installable::Package { package, .. }) => (
                 Phrase::AptPackage(&package).to_string(),
@@ -121,24 +124,26 @@ pub fn package_of(program: &'static str) -> Option<Installable> {
 }
 
 /// Не найдена ли программа `name` при проверке `requirements`.
-pub fn lacks(requirements: &[Requirement], name: &str) -> bool {
-    (requirements.iter()).any(|requirement| requirement.name == name && requirement.found.is_none())
+pub fn is_missing(requirements: &[Requirement], name: &str) -> bool {
+    (requirements.iter()).any(|requirement| requirement.name == name && requirement.path.is_none())
 }
 
 /// Имя грамматики языка `language`, если при проверке `requirements` её не нашли.
 pub fn lacking_grammar(requirements: &[Requirement], language: Language) -> Option<&'static str> {
     let module = language.module();
-    let missing = (requirements.iter())
-        .filter(|requirement| requirement.kind == Kind::Grammar && requirement.found.is_none())
+    let missing_requirement = (requirements.iter())
+        .filter(|requirement| requirement.kind == Kind::Grammar && requirement.path.is_none())
         .find(|requirement| requirement.modules.contains(&module))?;
     let names = Language::grammars().into_iter().map(|(name, _)| name);
 
-    names.into_iter().find(|name| *name == missing.name)
+    names
+        .into_iter()
+        .find(|name| *name == missing_requirement.name)
 }
 
 /// Первая программа из `programs`, которой не хватает для `purpose`; для чата проверяется команда
 /// Claude из настроек.
-pub fn lacking(
+pub fn first_missing(
     requirements: &[Requirement],
     programs: &[&'static str],
     purpose: Purpose,
@@ -146,14 +151,21 @@ pub fn lacking(
 ) -> Option<MissingRequirement> {
     if matches!(purpose, Purpose::Chat) {
         let command = claude.split_whitespace().next();
-        let missing = Installable::Claude;
-        return lacks(requirements, command.unwrap_or("claude"))
-            .then_some(MissingRequirement { missing, purpose });
+        let installable = Installable::Claude;
+        return is_missing(requirements, command.unwrap_or("claude")).then_some(
+            MissingRequirement {
+                installable,
+                purpose,
+            },
+        );
     }
     programs.iter().find_map(|&program| {
-        let missing = package_of(program).unwrap_or(Installable::Rust(program));
+        let installable = package_of(program).unwrap_or(Installable::Rust(program));
 
-        lacks(requirements, program).then_some(MissingRequirement { missing, purpose })
+        is_missing(requirements, program).then_some(MissingRequirement {
+            installable,
+            purpose,
+        })
     })
 }
 
@@ -173,7 +185,7 @@ pub fn lacking_server(
         registry::entry(module, overrides).filter(|entry| entry.install != Install::Nothing)?;
     let is_missing = (requirements.iter()).any(|requirement| {
         requirement.kind == Kind::Server
-            && requirement.found.is_none()
+            && requirement.path.is_none()
             && requirement.name == entry.name
             && requirement.modules.contains(&module)
     });
@@ -186,29 +198,35 @@ pub fn lacking_server(
     );
     if let Install::Package(package) = &entry.install {
         let program = entry.command.split_whitespace().next().unwrap_or_default();
-        let missing = Installable::Package {
+        let installable = Installable::Package {
             program: registry::interned(program),
             package: registry::interned(package),
         };
-        return Some(MissingRequirement { missing, purpose });
+        return Some(MissingRequirement {
+            installable,
+            purpose,
+        });
     }
     if !allowed.contains(name) {
-        let missing = Installable::Server(name);
-        return Some(MissingRequirement { missing, purpose });
+        let installable = Installable::Server(name);
+        return Some(MissingRequirement {
+            installable,
+            purpose,
+        });
     }
     let purpose = match entry.install {
         Install::Download { .. } => Purpose::Download,
         _ => purpose,
     };
 
-    lacking(requirements, entry.install.tools(), purpose, "")
+    first_missing(requirements, entry.install.tools(), purpose, "")
 }
 
-/// Отмечает `missing` найденным в `requirements` сразу после установки, не дожидаясь следующей
+/// Отмечает `installable` найденным в `requirements` сразу после установки, не дожидаясь следующей
 /// проверки.
-pub fn mark_installed(requirements: &mut [Requirement], missing: Installable) {
+pub fn mark_installed(requirements: &mut [Requirement], installable: Installable) {
     for requirement in requirements {
-        let installed = match missing {
+        let installed = match installable {
             Installable::Package { package, .. } => {
                 requirement.install == environment::apt(package)
             }
@@ -218,7 +236,7 @@ pub fn mark_installed(requirements: &mut [Requirement], missing: Installable) {
         };
         if installed {
             requirement
-                .found
+                .path
                 .get_or_insert_with(|| PathBuf::from(&requirement.name));
         }
     }
@@ -236,11 +254,11 @@ fn purpose_text(purpose: Purpose) -> String {
     }
 }
 
-/// Ставит `missing` (системный пакет или грамматики). Вызывать только из фонового потока.
-pub fn install(missing: Installable) -> InstallResult {
+/// Ставит `installable` (системный пакет или грамматики). Вызывать только из фонового потока.
+pub fn install(installable: Installable) -> InstallResult {
     let home = crate::platform::home().unwrap_or_default();
     let tool = |name: &str| crate::infra::process::tool(name, &home);
-    let (command, terminal): (Option<Vec<OsString>>, String) = match missing {
+    let (command, terminal): (Option<Vec<OsString>>, String) = match installable {
         Installable::Package { package, .. } => {
             let words = ["apt", "install", "-y"]
                 .into_iter()
@@ -266,7 +284,7 @@ pub fn install(missing: Installable) -> InstallResult {
     let outcome =
         crate::infra::process::run(program, arguments, None, None, PACKAGE_INSTALL_TIMEOUT);
 
-    install_result(outcome, matches!(missing, Installable::Package { .. }))
+    install_result(outcome, matches!(installable, Installable::Package { .. }))
 }
 
 /// Итог установки по тому, чем кончилась её программа. Пакет (`is_package`) ставит система от имени
@@ -321,14 +339,18 @@ mod tests {
             kind: Kind::Program,
             purpose: environment::RequirementPurpose::Feature(UiText::UseRust),
             modules: Vec::new(),
-            found: None,
+            path: None,
             install: RUST_SETUP.into(),
         }];
         let purpose = Purpose::Server("Rust");
         let install = Install::parse("cargo own@1.0.0").unwrap();
-        let missing = lacking(&requirements, install.tools(), purpose, "").unwrap();
-        assert_eq!(missing.missing, Installable::Rust("cargo"));
-        assert_eq!(missing.missing.setup_page(), Some(RUST_SETUP));
-        assert_eq!(lacking(&[], install.tools(), purpose, ""), None);
+        let missing_requirement =
+            first_missing(&requirements, install.tools(), purpose, "").unwrap();
+        assert_eq!(missing_requirement.installable, Installable::Rust("cargo"));
+        assert_eq!(
+            missing_requirement.installable.setup_page(),
+            Some(RUST_SETUP)
+        );
+        assert_eq!(first_missing(&[], install.tools(), purpose, ""), None);
     }
 }

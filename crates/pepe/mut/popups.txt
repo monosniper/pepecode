@@ -3,11 +3,13 @@
 # popups.6.01 вторая просьба того же спрашивающего встаёт в очередь
 @ popup/mod.rs
              Some(current) if !is_same_asker(current) => {
-                 match self.waiting.iter().position(is_same_asker) {
--                    Some(index) => Some(std::mem::replace(&mut self.waiting[index], dialog)),
+                 match self.waiting_dialogs.iter().position(is_same_asker) {
+-                    Some(index) => {
+-                        Some(std::mem::replace(&mut self.waiting_dialogs[index], dialog))
+-                    }
 -                    None => {
 +                _ => {
-                         self.waiting.push_back(dialog);
+                         self.waiting_dialogs.push_back(dialog);
 -
 
 # popups.6.02 окошко другого спрашивающего вытесняет первое
@@ -34,9 +36,9 @@
 +    pub(super) window: FloatingWindow,
 @ popup/mod.rs
      modal: TrackedMap<QuestionDialog>,
--    waiting: VecDeque<QuestionDialog>,
+-    waiting_dialogs: VecDeque<QuestionDialog>,
 +    kept: crate::widget::floating::FloatingWindow,
-+    waiting: VecDeque<QuestionDialog>,
++    waiting_dialogs: VecDeque<QuestionDialog>,
 @ popup/mod.rs
 -        let closed = self.modal.remove(&(), cx);
 +        let mut closed = self.modal.remove(&(), cx);
@@ -50,7 +52,7 @@
 
 # popups.6.06 за краем окна сдвиг копится
 @ widget/floating.rs
--                self.view.offset = self.view.placed(bounds).1;
+-                self.view.offset = self.view.place_window(bounds).1;
 
 # popups.6.07 двойное нажатие на шапку не возвращает окошко
 @ widget/floating.rs
@@ -145,7 +147,7 @@
 @ popup/menu.rs
 -        if let (Some(bit), Some(_)) = (
 -            kind_bit.filter(|&bit| bit < USAGE_KINDS.len()),
--            self.hidden(),
+-            self.hidden_kinds(),
 -        ) {
 +        if let (Some(bit), true) = (kind_bit, false) {
 

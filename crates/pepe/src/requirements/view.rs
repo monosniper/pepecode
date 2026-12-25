@@ -51,7 +51,7 @@ pub fn requirement_rows(
     };
     let missing_count = requirements
         .iter()
-        .filter(|requirement| requirement.found.is_none())
+        .filter(|requirement| requirement.path.is_none())
         .count();
     let summary = match missing_count {
         0 => t(UiText::AllInPlace).to_owned(),
@@ -82,12 +82,12 @@ pub fn requirement_rows(
             if requirement.kind != kind {
                 continue;
             }
-            let detail = match &requirement.found {
+            let detail = match &requirement.path {
                 Some(path) => path.display().to_string(),
                 None => requirement.install.clone(),
             };
             let caption = format!("{} · {detail}", requirement.purpose);
-            let control = Control::StatusIcon(requirement.found.is_some());
+            let control = Control::StatusIcon(requirement.path.is_some());
             rows.push(row(
                 &requirement.name,
                 &caption,

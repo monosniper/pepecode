@@ -68,7 +68,7 @@ impl FileMatch {
     fn new(
         label: String,
         root: &std::path::Path,
-        typed: &str,
+        typed_text: &str,
         position: Option<TextPosition>,
     ) -> Self {
         let mut file_match = FileMatch {
@@ -77,7 +77,7 @@ impl FileMatch {
             letters: Vec::new(),
             position,
         };
-        let fuzzy_match = fuzzy::FuzzyQuery::new(typed).find(file_match.parts().1);
+        let fuzzy_match = fuzzy::FuzzyQuery::new(typed_text).find(file_match.parts().1);
         file_match.letters = fuzzy_match.map_or(Vec::new(), |fuzzy_match| fuzzy_match.letters());
 
         file_match
@@ -113,7 +113,7 @@ impl Search {
             return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
         }
         self.close(cx);
-        let mut files = std::mem::take(&mut self.saved.files);
+        let mut files = std::mem::take(&mut self.saved_search.files);
         files.ranked_query = None;
         self.open(cause, (String::new(), None), SearchMode::File(files), cx);
         self.scan_project(cx);
@@ -188,7 +188,7 @@ impl Search {
             cx.send(StatusMsg::Show(Phrase::WalkLimit(MAX_FILES).to_string()));
         }
         let Some((_, files)) = self.files() else {
-            self.saved.files.names = Arc::new(names);
+            self.saved_search.files.names = Arc::new(names);
             return;
         };
         if *files.names != names
@@ -207,17 +207,17 @@ impl Search {
         };
         let (names, text) = (files.names.clone(), line.query_field.text());
         let is_absolute = text.trim_start().starts_with('/');
-        let typed = split_position(text, root).0.to_owned();
+        let typed_text = split_position(text, root).0.to_owned();
         let query = Query::cancellable(WorkQueue::Search, move |_, token| {
             if !token.is_needed() {
                 return Vec::new();
             }
             let mut matches = match is_absolute {
-                true => by_path_suffix(&names, &typed),
+                true => by_path_suffix(&names, &typed_text),
                 false => Vec::new(),
             };
             let is_stale = || !token.is_needed();
-            for file in fuzzy::rank(&names, &typed, true, MAX_RESULTS, &is_stale) {
+            for file in fuzzy::rank(&names, &typed_text, true, MAX_RESULTS, &is_stale) {
                 if matches.len() < MAX_RESULTS && !matches.contains(&file) {
                     matches.push(file);
                 }
@@ -242,10 +242,10 @@ impl Search {
         let Some(files) = self.files_mut(cx) else {
             return;
         };
-        let (typed, position) = split_position(&text, root);
+        let (typed_text, position) = split_position(&text, root);
         let names = names.into_iter();
         let rows: Vec<_> = names
-            .map(|label| FileMatch::new(label, root, typed, position))
+            .map(|label| FileMatch::new(label, root, typed_text, position))
             .collect();
         let kept_row = (files.ranked_query.as_ref() == Some(&text))
             .then(|| files.rows.get(files.list.selected()))
@@ -257,7 +257,7 @@ impl Search {
     }
 
     /// Открывает выбранный файл во вкладке и закрывает окошко; если список пуст, ничего не делает.
-    pub(super) fn open_file(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    pub(super) fn open_file(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         let selected = self
             .files()
             .and_then(|(_, files)| files.rows.get(files.list.selected()));
@@ -268,7 +268,7 @@ impl Search {
         };
         self.close(cx);
         let params = OpenParams {
-            in_other_pane: aside,
+            in_other_pane: is_aside,
             show: true,
             cause: JumpCause::SearchResult,
             ..OpenParams::default()

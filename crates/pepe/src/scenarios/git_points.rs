@@ -78,11 +78,11 @@ fn read(h: &Harness, name: &str) -> Option<String> {
 /// Нажимает кнопку `spot` под списком.
 fn click(h: &mut Harness, spot: ChangesSpot) {
     let place = place_of(&h.exec, &TAB).expect("вкладка открыта");
-    for up in (4..180).step_by(6) {
+    for bottom_distance in (4..180).step_by(6) {
         for left in (14..place.width as i32).step_by(10) {
             let at = Point {
                 x: place.x + f64::from(left),
-                y: place.y + place.height - f64::from(up),
+                y: place.y + place.height - f64::from(bottom_distance),
             };
             h.exec.move_pointer(at);
             let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.as_ref();
@@ -140,9 +140,9 @@ fn changes_are_shown_since_the_point() {
                 .unwrap()
                 .clone(),
         );
-        let compared = words(h, &page);
-        assert!(compared.contains(&"до точки".into()), "{compared:?}");
-        assert!(compared.contains(&"после".into()));
+        let page_words = words(h, &page);
+        assert!(page_words.contains(&"до точки".into()), "{page_words:?}");
+        assert!(page_words.contains(&"после".into()));
         click(h, ChangesSpot::Source);
         press(h, "Enter");
         assert!(
@@ -158,7 +158,7 @@ fn everything_since_the_point_is_reverted() {
         git(h, &["add", "a.txt"]);
         let index = output(h, &["ls-files", "-s"]);
         click(h, ChangesSpot::RevertAll);
-        assert!(h.visible(&MODAL));
+        assert!(h.is_visible(&MODAL));
         press(h, "Enter");
         assert_eq!(read(h, "a.txt").unwrap(), "после\n", "Enter - отказ");
         click(h, ChangesSpot::RevertAll);

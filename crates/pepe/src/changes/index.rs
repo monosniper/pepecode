@@ -124,18 +124,18 @@ impl Changes {
             return cx.send(DiffsMsg::Merge(Some(file.path.clone())));
         }
         cx.send(DiffsMsg::Compare(CompareRequest {
-            source: match &self.since {
-                Some(since) => ComparedSource::SincePoint(since.point.commit.clone()),
+            source: match &self.since_point {
+                Some(since_point) => ComparedSource::SincePoint(since_point.point.commit.clone()),
                 None => ComparedSource::WorkingCopy,
             },
-            file: Some(file.compared()),
+            file: Some(file.compared_file()),
             start_at: StartAt::First,
             keeps_focus: true,
         }));
     }
 
     /// Открывает выбранный файл; удалённого на диске нет.
-    pub(super) fn open_selected(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    pub(super) fn open_selected(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         let Some(file) = self.tab.get(&()).and_then(|tab| tab.selected_file()) else {
             return;
         };
@@ -146,7 +146,7 @@ impl Changes {
             return;
         };
         let params = OpenParams {
-            in_other_pane: aside,
+            in_other_pane: is_aside,
             show: true,
             keep_focus: true,
             cause: JumpCause::Jump,
@@ -236,7 +236,7 @@ impl Changes {
             let path = self.file_path(file);
             let text = path.and_then(|path| cx.read::<Text>(&path));
 
-            text.is_some_and(|text| text.dirty)
+            text.is_some_and(|text| text.is_dirty)
         };
         let has_unsaved = files.iter().any(is_dirty);
         if has_unsaved {
@@ -325,9 +325,10 @@ impl Changes {
                     .collect()
             };
             let unstage = path_command("reset", &["-q"]);
-            let unstaged = system.git_for_user(&root, &unstage, Some(&input(&paths)), observer)?;
-            if !matches!(unstaged, UserResult::Done { .. }) {
-                return Ok(unstaged);
+            let unstage_result =
+                system.git_for_user(&root, &unstage, Some(&input(&paths)), observer)?;
+            if !matches!(unstage_result, UserResult::Done { .. }) {
+                return Ok(unstage_result);
             }
             if file.is_new || file.original.is_some() {
                 system.trash(&root.join(&file.path))?;
@@ -338,7 +339,7 @@ impl Changes {
                 .as_deref()
                 .or((!file.is_new).then_some(&*file.path));
             let Some(old_name) = old_name else {
-                return Ok(unstaged);
+                return Ok(unstage_result);
             };
             let restore = path_command("checkout", &["HEAD"]);
 
@@ -347,7 +348,7 @@ impl Changes {
         cx.ask::<Vcs>(write.changing_files(), REVERT, ChangesMsg::Reverted);
     }
 
-    pub(super) fn reverted(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
+    pub(super) fn handle_revert_result(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
         self.ask_points(cx);
         cx.send(match reply {
             Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {

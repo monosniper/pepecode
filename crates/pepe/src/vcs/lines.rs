@@ -70,7 +70,7 @@ impl Vcs {
             return;
         };
         let has_repo = self.local_branches.has_repo() || self.review().is_some();
-        if !has_repo || !text.supported || text.dirty {
+        if !has_repo || !text.is_supported || text.is_dirty {
             return;
         }
         let revision = text.revision();
@@ -126,8 +126,11 @@ impl Vcs {
             true => blames,
             false => Vec::new(),
         };
-        let (current_revision, loaded_revision, line_count) =
-            (text.revision(), text.loaded, text.snapshot.line_count());
+        let (current_revision, loaded_revision, line_count) = (
+            text.revision(),
+            text.history_start,
+            text.snapshot.line_count(),
+        );
         let mut lines = LineInfo {
             revision: current_revision,
             loaded_revision,
@@ -144,8 +147,11 @@ impl Vcs {
             self.lines.remove(path, cx);
             return;
         };
-        let (revision, loaded_revision, line_count) =
-            (text.revision(), text.loaded, text.snapshot.line_count());
+        let (revision, loaded_revision, line_count) = (
+            text.revision(),
+            text.history_start,
+            text.snapshot.line_count(),
+        );
         let Some(lines) = self.lines.get(path) else {
             return;
         };

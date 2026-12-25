@@ -193,13 +193,13 @@ fn click_on_the_strip_opens_the_old_text() {
         );
         assert_eq!(h.focus(), h.text_area("a.txt"), "клавиши у текста");
         press(h, "Esc");
-        assert!(!h.visible(&CARD));
+        assert!(!h.is_visible(&CARD));
         // Удалённое отмечено у строки перед ним.
         click_strip(h, 2);
         assert!(words(h, &CARD).contains(&"четыре".into()));
         h.click(&h.text_area("a.txt"), 0, 1);
         h.settle();
-        assert!(!h.visible(&CARD), "щелчок мимо");
+        assert!(!h.is_visible(&CARD), "щелчок мимо");
         assert_eq!(caret_line(h), 0, "и достаётся тексту");
     });
 }
@@ -231,7 +231,7 @@ fn f7_walks_the_changes_and_shows_them() {
         assert_eq!(words(h, &CARD)[0], "Изменение 3 из 3");
         h.open("b.txt", false);
         h.settle();
-        assert!(!h.visible(&CARD), "окошко уходит вместе с текстом");
+        assert!(!h.is_visible(&CARD), "окошко уходит вместе с текстом");
         press(h, "F7");
         assert_eq!(h.notice().unwrap().0, t(UiText::NoChangedLines));
     });
@@ -253,9 +253,9 @@ fn revert_gives_the_old_lines_back() {
             click_strip(h, line);
             click_button(h, ChangeCardSpot::Revert);
             assert_eq!(h.text("a.txt"), expected);
-            assert!(!h.visible(&CARD));
+            assert!(!h.is_visible(&CARD));
             assert_eq!(changes(h).len(), 2);
-            assert!(h.dirty("a.txt"));
+            assert!(h.is_dirty("a.txt"));
             press(h, "Ctrl+Z");
             assert_eq!(h.text("a.txt"), EDITED);
             assert_eq!(changes(h).len(), 3);
@@ -276,7 +276,7 @@ fn card_stays_with_its_change() {
             press(h, "Backspace");
         }
         assert_eq!(h.text("a.txt").lines().nth(1), Some("два"));
-        assert!(!h.visible(&CARD), "строка снова прежняя");
+        assert!(!h.is_visible(&CARD), "строка снова прежняя");
         assert_eq!(changes(h).len(), 2);
     });
 }
@@ -349,8 +349,8 @@ fn card_at_the_bottom_is_scrolled_into_view() {
         });
         h.settle();
         let top = h.see::<Viewport>(&h.path("a.txt")).unwrap().top;
-        let wanted = (40 + 2 - row_count) as f64;
-        h.wheel(at, ((wanted - top) / 3.0) as f32);
+        let target_top = (40 + 2 - row_count) as f64;
+        h.wheel(at, ((target_top - top) / 3.0) as f32);
         h.wait(1000);
         click_strip(h, 40);
         h.wait(1000);
@@ -368,9 +368,9 @@ fn strip_survives_a_panic() {
         press(h, "F7");
         h.exec.panic_component(ComponentId::Changes);
         h.settle();
-        assert!(!h.visible(&CARD));
+        assert!(!h.is_visible(&CARD));
         assert_eq!(h.changed_lines("a.txt"), [1, 6]);
         press(h, "F7");
-        assert!(h.visible(&CARD));
+        assert!(h.is_visible(&CARD));
     });
 }

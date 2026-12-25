@@ -10,7 +10,7 @@ use std::{
 use pepe_core::TextPosition;
 use pepe_lib::{
     infra::util::relative,
-    lsp::{Program, shown},
+    lsp::{Program, command_text},
     nav::symbols::{ProjectSymbol, best_symbols, is_name_range, name_position, symbol_icon},
 };
 use pepe_ui::{
@@ -50,7 +50,7 @@ const SYMBOL_TARGET: RequestSlot = RequestSlot::new("symbol target");
 const SYMBOLS_REQUEST: &str = "project symbols";
 
 fn request_slot(server: &Program) -> RequestSlot {
-    RequestSlot::for_file(SYMBOLS_REQUEST, Path::new(&shown(server)))
+    RequestSlot::for_file(SYMBOLS_REQUEST, Path::new(&command_text(server)))
 }
 
 /// Поиск символа по проекту. Закрытое окошко ничего не оставляет: ответы помнит очередь сервера.
@@ -112,7 +112,7 @@ impl SymbolSearch {
         if let Some(reason) = no_servers_reason(views) {
             return t(reason).into();
         }
-        let has_servers = !symbol_servers(views).ready.is_empty();
+        let has_servers = !symbol_servers(views).ready_programs.is_empty();
         let text = match &self.failure {
             _ if !has_servers => UiText::ServerPreparing,
             _ if is_empty => UiText::SymbolNameHint,
@@ -169,7 +169,7 @@ fn cancel_requests(servers: BTreeSet<Program>, cx: &mut Cx<Search>) {
 /// Почему искать символы некому; `None` - сервер есть или готовится.
 fn no_servers_reason(views: &ViewReader) -> Option<UiText> {
     let servers = symbol_servers(views);
-    if !servers.ready.is_empty() || servers.is_preparing {
+    if !servers.ready_programs.is_empty() || servers.is_preparing {
         return None;
     }
 
@@ -198,9 +198,9 @@ impl Search {
 
     /// Набранное без пробелов по краям; `None` - окошко закрыто или в нём пусто.
     fn typed_symbol(&self) -> Option<&str> {
-        let typed = self.symbols()?.0.query_field.text().trim();
+        let typed_text = self.symbols()?.0.query_field.text().trim();
 
-        (!typed.is_empty()).then_some(typed)
+        (!typed_text.is_empty()).then_some(typed_text)
     }
 
     /// Открывает окошко поиска символа, а открытое закрывает. Если искать некому, вместо окошка
@@ -217,7 +217,10 @@ impl Search {
             return cx.send(StatusMsg::Show(t(reason).into()));
         }
         let symbols = SymbolSearch {
-            servers: symbol_servers(&cx.views()).ready.into_iter().collect(),
+            servers: symbol_servers(&cx.views())
+                .ready_programs
+                .into_iter()
+                .collect(),
             ..SymbolSearch::default()
         };
         self.open(
@@ -261,7 +264,7 @@ impl Search {
     }
 
     fn ask_symbols(&mut self, server: Program, cx: &mut Cx<Self>) {
-        let Some(typed) = self.typed_symbol().map(str::to_owned) else {
+        let Some(typed_text) = self.typed_symbol().map(str::to_owned) else {
             return;
         };
         if let Some(symbols) = self.symbols_mut(cx) {
@@ -270,7 +273,7 @@ impl Search {
         let slot = request_slot(&server);
         let question = ProjectSymbolsQuestion {
             server: server.clone(),
-            typed,
+            typed_text,
         };
         cx.ask::<Servers>(question, slot, move |reply| {
             SearchMsg::SymbolsFound(server.clone(), reply)
@@ -280,16 +283,29 @@ impl Search {
     /// Состояние серверов сменилось: сервер, который стал готов, спрашивается о набранном, а ответы
     /// остановленного забываются.
     pub(super) fn symbol_servers_changed(&mut self, cx: &mut Cx<Self>) {
-        let ready: BTreeSet<Program> = symbol_servers(&cx.views()).ready.into_iter().collect();
-        let Some((_, symbols)) = self.symbols().filter(|(_, it)| it.servers != ready) else {
+        let ready_programs: BTreeSet<Program> = symbol_servers(&cx.views())
+            .ready_programs
+            .into_iter()
+            .collect();
+        let Some((_, symbols)) = self
+            .symbols()
+            .filter(|(_, it)| it.servers != ready_programs)
+        else {
             return;
         };
-        let new_servers: Vec<Program> = ready.difference(&symbols.servers).cloned().collect();
+        let new_servers: Vec<Program> = ready_programs
+            .difference(&symbols.servers)
+            .cloned()
+            .collect();
         let is_scheduled = symbols.search_deadline.is_some();
         if let Some(symbols) = self.symbols_mut(cx) {
-            symbols.answers.retain(|server, _| ready.contains(server));
-            symbols.waiting_for.retain(|server| ready.contains(server));
-            symbols.servers = ready;
+            symbols
+                .answers
+                .retain(|server, _| ready_programs.contains(server));
+            symbols
+                .waiting_for
+                .retain(|server| ready_programs.contains(server));
+            symbols.servers = ready_programs;
         }
         self.list_symbols(cx);
         if !is_scheduled {
@@ -312,8 +328,8 @@ impl Search {
         symbols.waiting_for.remove(&server);
         match reply {
             Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) => {
-                if let ServerAnswer::ProjectSymbols(found) = &*answer.found {
-                    symbols.answers.insert(server, found.clone());
+                if let ServerAnswer::ProjectSymbols(found_symbols) = &*answer.answer {
+                    symbols.answers.insert(server, found_symbols.clone());
                 }
             }
             Reply::Answered(ServerResponse::Refused(reason)) => {
@@ -333,17 +349,17 @@ impl Search {
     fn list_symbols(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let page = super::paint::visible_name_rows(cx.style(), &cx.views());
-        let (typed, now) = (self.typed_symbol().map(str::to_owned), cx.now);
-        if let Some((typed, symbols)) = typed.zip(self.symbols_mut(cx))
+        let (typed_text, now) = (self.typed_symbol().map(str::to_owned), cx.now);
+        if let Some((typed_text, symbols)) = typed_text.zip(self.symbols_mut(cx))
             && !(symbols.answers.is_empty() && symbols.is_searching())
         {
-            symbols.list_answers(&typed, &root, (page, now));
+            symbols.list_answers(&typed_text, &root, (page, now));
         }
     }
 
     /// Закрывает окошко и открывает файл выбранного символа с курсором на имени; если список пуст,
     /// ничего не делает.
-    pub(super) fn open_symbol(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    pub(super) fn open_symbol(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         let selected = self
             .symbols()
             .and_then(|(_, symbols)| symbols.rows.get(symbols.list.selected()));
@@ -357,7 +373,7 @@ impl Search {
         let target = |at| SymbolTarget {
             path: path.clone(),
             at,
-            aside,
+            is_aside,
         };
         let Some(range) = range else {
             return Self::go_to_symbol(target(None), cx);
@@ -390,7 +406,7 @@ impl Search {
         }
     }
 
-    fn go_to_symbol(SymbolTarget { path, at, aside }: SymbolTarget, cx: &mut Cx<Self>) {
+    fn go_to_symbol(SymbolTarget { path, at, is_aside }: SymbolTarget, cx: &mut Cx<Self>) {
         let target = at.map(|at| JumpTarget {
             at,
             end: None,
@@ -398,7 +414,7 @@ impl Search {
             utf16: true,
         });
         let params = OpenParams {
-            in_other_pane: aside,
+            in_other_pane: is_aside,
             show: true,
             ..OpenParams::default()
         };

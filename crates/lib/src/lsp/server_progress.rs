@@ -8,7 +8,7 @@ use super::Progress;
 #[derive(Debug, Default)]
 pub struct ServerProgress {
     /// Сколько работ сервер начал и не закончил.
-    working: usize,
+    active_count: usize,
     /// Закончена ли первая работа сервера. Это быстрый просмотр классов, без которого ответы были
     /// бы неполными, поэтому вопросы ждут её конца. Следующие работы (полная индексация для поиска
     /// использований) идут минутами, и их вопросы не ждут.
@@ -32,7 +32,7 @@ pub enum ProgressUpdate {
 impl ServerProgress {
     /// Занят ли сервер работой.
     pub fn busy(&self) -> bool {
-        self.working > 0
+        self.active_count > 0
     }
 
     /// Средняя доля сделанного по тем идущим работам, которые её назвали.
@@ -53,7 +53,7 @@ impl ServerProgress {
             }
             _ => {}
         }
-        if self.working == 0 {
+        if self.active_count == 0 {
             self.shares.clear();
         }
     }
@@ -61,9 +61,9 @@ impl ServerProgress {
     /// Учитывает уведомление `progress` о ходе работы; `None` - уведомление о другом.
     pub fn note(&mut self, progress: Option<Progress>) -> ProgressUpdate {
         match progress {
-            Some(Progress::Begin) => self.working += 1,
+            Some(Progress::Begin) => self.active_count += 1,
             Some(Progress::End) => {
-                self.working = self.working.saturating_sub(1);
+                self.active_count = self.active_count.saturating_sub(1);
                 self.project_indexed = true;
             }
             Some(Progress::Report) => return ProgressUpdate::Report,

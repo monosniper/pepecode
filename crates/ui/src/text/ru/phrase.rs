@@ -37,24 +37,28 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OfTotal { at, total } => write!(f, "{at} из {total}"),
         Phrase::MatchesInFiles {
             matches,
-            more,
+            has_more,
             files,
         } => write!(
             f,
             "{matches}{} {} · {files} {}",
-            if more { "+" } else { "" },
+            if has_more { "+" } else { "" },
             plural(matches, ["совпадение", "совпадения", "совпадений"]),
             plural(files, ["файл", "файла", "файлов"])
         ),
         Phrase::Page(page) => write!(f, "стр. {page}"),
-        Phrase::FoldedLines(hidden) => write!(
+        Phrase::FoldedLines(hidden_count) => write!(
             f,
-            "… {hidden} {}",
-            plural(hidden, ["строка", "строки", "строк"])
+            "… {hidden_count} {}",
+            plural(hidden_count, ["строка", "строки", "строк"])
         ),
         Phrase::Count(noun, count) => write!(f, "{count} {}", plural(count, forms(noun))),
-        Phrase::OfTotalHidden { at, total, hidden } => {
-            write!(f, "{at} из {total} · скрыто {hidden}")
+        Phrase::OfTotalHidden {
+            at,
+            total,
+            hidden_count,
+        } => {
+            write!(f, "{at} из {total} · скрыто {hidden_count}")
         }
         Phrase::SaveAnd { count, exit } => {
             let verb = if exit { "выйти" } else { "закрыть" };
@@ -63,7 +67,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 _ => write!(f, "Сохранить {count} и {verb}"),
             }
         }
-        Phrase::SaveWithout { count, skipped } => write!(f, "Сохранить {count}, без {skipped}"),
+        Phrase::SaveWithout {
+            count,
+            skipped_note,
+        } => write!(f, "Сохранить {count}, без {skipped_note}"),
         Phrase::SaveOf { count, total } => write!(f, "Сохранить {count} из {total}"),
         Phrase::ForAllTaken(left) => write!(f, "Для всех занятых ({left})"),
         Phrase::RescueFound(count) => write!(
@@ -150,12 +157,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "{shortcut} у двух действий {context}: \"{first}\" и \"{second}\", работает \"{first}\""
         ),
-        Phrase::OnOff { what, value } => {
-            write!(f, "{what} включается словом on или off, а не \"{value}\"")
+        Phrase::OnOff { subject, value } => {
+            write!(
+                f,
+                "{subject} включается словом on или off, а не \"{value}\""
+            )
         }
         Phrase::CheckCode(name) => write!(f, "Код проверки {name}"),
         Phrase::Missing(count) => write!(f, "Не хватает для работы: {count}"),
-        Phrase::NeedFor { purpose, what } => write!(f, "Для {purpose} нужен {what}"),
+        Phrase::NeedFor { purpose, subject } => write!(f, "Для {purpose} нужен {subject}"),
         Phrase::GrammarOf(name) => write!(f, "файл грамматики {name}.so"),
         Phrase::AptPackage(package) => write!(f, "пакет {package}"),
         Phrase::ForArchives(extension) => write!(f, "архивов {extension}"),
@@ -183,7 +193,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "проверка \"{check}\" не выполнена, прежние замечания оставлены: {reason}"
         ),
         Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
-        Phrase::Seconds(spent) => write!(f, "{spent} с"),
+        Phrase::Seconds(seconds) => write!(f, "{seconds} с"),
         Phrase::ClaudeAsks(about) => write!(f, "Claude просит разрешения на {about}"),
         Phrase::PageOf { page, pages } => write!(f, "стр. {page} из {pages}"),
         Phrase::Selected { chars, lines } => match lines {
@@ -230,15 +240,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CopyName(number) => write!(f, " копия {number}"),
         Phrase::Exists(name) => write!(f, "{name} уже есть в этой папке"),
         Phrase::NoRights(name) => write!(f, "{name}: нет прав"),
-        Phrase::Clipped { cut, count, paste } => {
-            let what = if cut {
+        Phrase::Clipped {
+            is_cut,
+            count,
+            paste,
+        } => {
+            let verb = if is_cut {
                 "вырезано"
             } else {
                 "скопировано"
             };
             match count {
-                1 => write!(f, "{what}")?,
-                _ => write!(f, "{what}: {count}")?,
+                1 => write!(f, "{verb}")?,
+                _ => write!(f, "{verb}: {count}")?,
             }
             match paste.to_string().as_str() {
                 "" => Ok(()),
@@ -256,17 +270,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::Act { act, name } => write!(f, "{} {name}", text(act)),
         Phrase::ActCount { act, count } => write!(f, "{}: {count}", text(act)),
-        Phrase::Done { is_undo, what } => match is_undo {
-            true => write!(f, "отменено: {what}"),
-            false => write!(f, "повторено: {what}"),
+        Phrase::Done { is_undo, operation } => match is_undo {
+            true => write!(f, "отменено: {operation}"),
+            false => write!(f, "повторено: {operation}"),
         },
         Phrase::NotDone {
             is_undo,
-            what,
+            operation,
             reason,
         } => match is_undo {
-            true => write!(f, "не отменено: {what}: {reason}"),
-            false => write!(f, "не повторено: {what}: {reason}"),
+            true => write!(f, "не отменено: {operation}: {reason}"),
+            false => write!(f, "не повторено: {operation}: {reason}"),
         },
         Phrase::NotInPlace(name) => write!(f, "{name} уже не на месте"),
         Phrase::PlaceTaken(name) => write!(f, "место {name} уже занято"),
@@ -400,15 +414,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 in_brackets(usages)
             )
         }
-        Phrase::NothingToPaste { copy, cut } => match (copy.to_string(), cut.to_string()) {
-            (copy, cut) if copy.is_empty() || cut.is_empty() => {
-                write!(
-                    f,
-                    "вставлять нечего: сначала скопируйте или вырежьте файлы в дереве"
-                )
+        Phrase::NothingToPaste { copy, cut_shortcut } => {
+            match (copy.to_string(), cut_shortcut.to_string()) {
+                (copy, cut) if copy.is_empty() || cut.is_empty() => {
+                    write!(
+                        f,
+                        "вставлять нечего: сначала скопируйте или вырежьте файлы в дереве"
+                    )
+                }
+                (copy, cut) => write!(f, "вставлять нечего: сначала {copy} или {cut} в дереве"),
             }
-            (copy, cut) => write!(f, "вставлять нечего: сначала {copy} или {cut} в дереве"),
-        },
+        }
         Phrase::SaveBeforeBranch(save) => {
             write!(f, "есть несохранённые файлы: сохраните их")?;
             match save.to_string() {
@@ -426,13 +442,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             }
             write!(f, " перед сменой проекта")
         }
-        Phrase::ServerNotInstalled { name, why } => {
-            write!(f, "языковой сервер {name} не установлен: {why}")
+        Phrase::ServerNotInstalled { name, reason } => {
+            write!(f, "языковой сервер {name} не установлен: {reason}")
         }
         Phrase::ServerNeeds(program) => {
             write!(f, "для установки языкового сервера нужен {program}")
         }
-        Phrase::DownloadFailed(why) => write!(f, "архив не скачан: {why}"),
+        Phrase::DownloadFailed(reason) => write!(f, "архив не скачан: {reason}"),
         Phrase::BadServerFolder(path) => {
             write!(f, "каталог сервера вне каталога серверов: {path}")
         }
@@ -466,9 +482,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "в проекте без git больше {limit} файлов: ищутся только первые"
         ),
-        Phrase::OfFiles { found, files } => write!(
+        Phrase::OfFiles { found_count, files } => write!(
             f,
-            "{found} из {files} {}",
+            "{found_count} из {files} {}",
             plural(files, ["файла", "файлов", "файлов"])
         ),
         Phrase::Symbols(count) => write!(
@@ -479,8 +495,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" не годится как имя ветки"),
-        Phrase::ChatRefusal(said) => write!(f, "[отказ] {said}"),
-        Phrase::ChatHook { hook, code, said } => write!(f, "[хук {hook}, код {code}] {said}"),
+        Phrase::ChatRefusal(output) => write!(f, "[отказ] {output}"),
+        Phrase::ChatHook { hook, code, output } => write!(f, "[хук {hook}, код {code}] {output}"),
         Phrase::ChatPermission(about) => write!(f, "[нужно разрешение] {about}"),
         Phrase::HiddenLines { text, lines } => write!(
             f,
@@ -498,10 +514,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{name} в корзине, но отмена вернуть его не сможет")
         }
         Phrase::ChatError(cause) => write!(f, "[ошибка] {cause}"),
-        Phrase::ServerNotAsked(why) => write!(f, "языковой сервер не спрошен: {why}"),
+        Phrase::ServerNotAsked(reason) => write!(f, "языковой сервер не спрошен: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
         Phrase::Opening(url) => write!(f, "открытие {url}"),
-        Phrase::OnlyInLibraries(hidden) => write!(f, "реализации только в библиотеках: {hidden}"),
+        Phrase::OnlyInLibraries(hidden_count) => {
+            write!(f, "реализации только в библиотеках: {hidden_count}")
+        }
         Phrase::Overrides { owner, method } => write!(f, "Переопределяет {owner}::{method}"),
         Phrase::Implements { owner, method } => write!(f, "Реализует {owner}::{method}"),
         Phrase::OverriddenIn(classes) => write!(
@@ -551,9 +569,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::UnpackToFolder(name) => write!(f, "Распаковать в папку {name}/"),
         Phrase::AfterUnpack(size) => write!(f, "{size} после распаковки"),
         Phrase::Unpacked(target) => write!(f, "распаковано: {target}"),
-        Phrase::UnpackedPartly { target, skipped } => write!(
+        Phrase::UnpackedPartly {
+            target,
+            skipped_count,
+        } => write!(
             f,
-            "распаковано: {target}; пропущено записей с путями вне папки: {skipped}"
+            "распаковано: {target}; пропущено записей с путями вне папки: {skipped_count}"
         ),
         Phrase::NotUnpacked(error) => write!(f, "не распаковано: {error}"),
         Phrase::ArchiveOver(limit) => {
@@ -656,7 +677,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 ]
             )
         ),
-        Phrase::ShownBranches { shown, total } => write!(f, "{shown} из {total}"),
+        Phrase::ShownBranches { shown_count, total } => write!(f, "{shown_count} из {total}"),
         Phrase::MoreBranches(value) => write!(f, "ещё {value} - фильтр по имени"),
         Phrase::BranchWithEdits(value) => write!(f, "ветка: {value}, её правки вернулись"),
         Phrase::BranchDeleted { name, hash } => {
@@ -679,7 +700,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{value} {} без изменений",
             plural(value, ["строка", "строки", "строк"])
         ),
-        Phrase::SolvedOf { solved, total } => write!(f, "{solved} из {total} решено"),
+        Phrase::SolvedOf {
+            solved_count,
+            total,
+        } => write!(f, "{solved_count} из {total} решено"),
         Phrase::ConflictOf { number, count } => write!(f, "Конфликт {number} / {count}"),
         Phrase::ConflictsLeft { conflicts, files } => write!(
             f,

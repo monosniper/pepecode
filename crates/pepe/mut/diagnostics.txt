@@ -108,8 +108,8 @@
 
 # diagnostics.15.21 проверка не назначается после набора
 @ diag/mod.rs
--        if is_new_version && text.supported {
-+        if is_new_version && text.supported && text.dirty == text.temporary {
+-        if is_new_version && text.is_supported {
++        if is_new_version && text.is_supported && text.is_dirty == text.temporary {
 
 # diagnostics.15.22 отметка у полосы не показывает полосу
 @ texts/mod.rs

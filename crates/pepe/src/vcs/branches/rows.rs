@@ -117,10 +117,10 @@ impl Branches {
     }
 }
 
-/// Строки окошка для набранного `typed`, сколько в них разных веток и сколько веток всего.
-pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed: &str) -> (Vec<Row>, usize, usize) {
-    let query = fuzzy::FuzzyQuery::new(typed);
-    let letters = |text: &str| query.find(text).map(|found| found.letters());
+/// Строки окошка для набранного `typed_text`, сколько в них разных веток и сколько веток всего.
+pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, usize, usize) {
+    let query = fuzzy::FuzzyQuery::new(typed_text);
+    let letters = |text: &str| query.find(text).map(|fuzzy_match| fuzzy_match.letters());
     let current = &vcs.local_branches.current_branch;
     let toplevel = &vcs.local_branches.toplevel;
     let local = |branch: &LocalBranch| {
@@ -157,7 +157,7 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed: &str) -> (Vec<Row>, usize
         })
         .collect();
     let remote_count = remote.len();
-    remote.truncate(match typed {
+    remote.truncate(match typed_text {
         "" => REMOTE_PREVIEW,
         _ => MAX_REMOTE_BRANCHES,
     });

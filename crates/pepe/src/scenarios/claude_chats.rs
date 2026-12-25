@@ -77,11 +77,11 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         open_message_line(h);
-        assert!(h.visible(&MESSAGE_LINE), "строка сообщения открыта");
+        assert!(h.is_visible(&MESSAGE_LINE), "строка сообщения открыта");
         assert_eq!(h.see::<Stack>(&()).unwrap().focused_area, MESSAGE_LINE);
         h.type_in("сделай");
         h.key("Enter");
-        assert!(!h.visible(&MESSAGE_LINE), "Enter закрыл строку");
+        assert!(!h.is_visible(&MESSAGE_LINE), "Enter закрыл строку");
         h.settle();
         let transcript = transcript_path(1);
         assert_eq!(text_of(h, &transcript), first_line(h));
@@ -104,11 +104,11 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
             format!("{}\n> сделай\n\nГотово.", first_line(h))
         );
         assert!(
-            !h.dirty("1.md")
+            !h.is_dirty("1.md")
                 && !h
                     .see::<crate::texts::view::Text>(&transcript)
                     .unwrap()
-                    .dirty
+                    .is_dirty
         );
         h.claude(&transcript, update(ChatUpdate::Done));
         assert_eq!(h.indicator(), "", "ход окончен");
@@ -158,7 +158,7 @@ fn empty_message_and_esc_start_nothing() {
         h.type_in("нет");
         h.key("Esc");
         h.settle();
-        assert!(!h.visible(&MESSAGE_LINE));
+        assert!(!h.is_visible(&MESSAGE_LINE));
         assert!(h.started_chats().is_empty());
         assert_eq!(h.tabs(), "!*a.txt|");
     });
@@ -184,13 +184,13 @@ fn script_is_not_edited_by_keys() {
     in_both_orders(FILES, |h| {
         start_chat(h);
         let transcript = transcript_path(1);
-        let before = text_of(h, &transcript);
+        let old_text = text_of(h, &transcript);
         h.key("x");
         h.settle();
         assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::EditNotEditable)));
         h.key("Ctrl+V");
         h.settle();
-        assert_eq!(text_of(h, &transcript), before);
+        assert_eq!(text_of(h, &transcript), old_text);
         assert_eq!(h.notice(), Some((t(UiText::PasteNotEditable), Tone::Plain)));
     });
 }
@@ -337,7 +337,7 @@ fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
         h.click(&h.text_area("a.txt"), 0, 0);
         h.key("z");
         assert_eq!(h.text("a.txt"), "а\n");
-        assert!(h.visible(&MESSAGE_LINE));
+        assert!(h.is_visible(&MESSAGE_LINE));
         let point = crate::exec::view::Point {
             x: 300.0,
             y: super::harness::HEIGHT - 10.0,
@@ -352,7 +352,7 @@ fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
         assert_eq!(rows[1], "сzд");
         h.key("Ctrl+F");
         h.settle();
-        assert!(!h.visible(&MESSAGE_LINE), "одна строка ввода");
+        assert!(!h.is_visible(&MESSAGE_LINE), "одна строка ввода");
         assert!(h.started_chats().is_empty());
     });
 }
@@ -367,11 +367,11 @@ fn no_claude_no_line() {
             .send(crate::requirements::msg::RequirementsMsg::Recheck);
         h.settle();
         open_message_line(h);
-        assert!(!h.visible(&MESSAGE_LINE));
+        assert!(!h.is_visible(&MESSAGE_LINE));
         // Esc закрывает окошко, которое предлагает установить программу.
         h.key("Esc");
         h.settle();
-        assert!(!h.visible(&MESSAGE_LINE));
+        assert!(!h.is_visible(&MESSAGE_LINE));
     });
 }
 
@@ -395,7 +395,7 @@ fn saved_chats_are_listed_and_opened() {
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
         let area = crate::files::view::panel_list_area(ComponentId::ClaudeChats);
-        assert!(h.visible(&area));
+        assert!(h.is_visible(&area));
         assert_eq!(
             h.see::<Stack>(&()).unwrap().focused_area,
             area,
@@ -407,13 +407,13 @@ fn saved_chats_are_listed_and_opened() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.tabs(), "!*старый.md|");
-        assert!(h.visible(&area), "список остаётся");
+        assert!(h.is_visible(&area), "список остаётся");
         h.click(&area, 0, 0);
         h.settle();
         assert_eq!(h.tabs(), "!старый.md *новый.md|");
         h.key("Esc");
         h.settle();
-        assert!(!h.visible(&area));
+        assert!(!h.is_visible(&area));
     });
 }
 
@@ -463,7 +463,7 @@ fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
         h.settle();
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
-        assert!(!h.visible(&area), "под строкой файла");
+        assert!(!h.is_visible(&area), "под строкой файла");
         assert!(h.prompt().is_some(), "строка стоит");
         h.key("Esc");
         h.key("Alt+1");
@@ -472,12 +472,15 @@ fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
         assert_eq!(h.focus(), crate::file_ops::view::NAME);
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
-        assert!(!h.visible(&area), "под полем имени в дереве");
+        assert!(!h.is_visible(&area), "под полем имени в дереве");
         h.key("Esc");
         h.grep("а");
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
-        assert!(h.visible(&area), "у поиска по проекту списка в панели нет");
+        assert!(
+            h.is_visible(&area),
+            "у поиска по проекту списка в панели нет"
+        );
     });
 }
 
@@ -492,7 +495,7 @@ fn saved_chats_are_not_listed_under_the_branches() {
         h.work();
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
-        assert!(!h.visible(&crate::files::view::panel_list_area(
+        assert!(!h.is_visible(&crate::files::view::panel_list_area(
             ComponentId::ClaudeChats
         )));
     });
@@ -505,7 +508,7 @@ fn no_saved_chats_are_reported() {
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
         assert_eq!(h.notice(), Some((t(UiText::NoSavedChats), Tone::Plain)));
-        assert!(!h.visible(&crate::files::view::panel_list_area(
+        assert!(!h.is_visible(&crate::files::view::panel_list_area(
             ComponentId::ClaudeChats
         )));
     });

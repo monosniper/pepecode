@@ -3,7 +3,7 @@
 # session.23.01 сеанс прежнего проекта пишется под новым
 @ session/storage.rs
 -        if let Some(root) = self.project().filter(|_| self.is_read) {
-+        let target = match &after { AfterSave::OpenProject(new) => Some(new), _ => None };
++        let target = match &after_save { AfterSave::OpenProject(new) => Some(new), _ => None };
 +        if let Some(root) = target.or(self.project()).filter(|_| self.is_read) {
 
 # session.23.03 аварийная копия забыта до записи файла
@@ -24,7 +24,7 @@
 
 # session.23.06 аварийная копия не забывается после записи (П2, В23)
 @ session/mod.rs
-                 if cx.read::<Text>(path).is_some_and(|text| !text.dirty) {
+                 if cx.read::<Text>(path).is_some_and(|text| !text.is_dirty) {
 -                    self.forget_restored(path, cx);
 +                    let _ = path;
 
@@ -32,7 +32,7 @@
 @ texts/files.rs
 -        for path in shown_tabs.clone().into_iter().chain(other_tabs) {
 +        let _ = shown_tabs;
-+        for path in other_tabs.chain(order.shown.clone()).chain(order.other.clone()) {
++        for path in other_tabs.chain(order.shown_path.clone()).chain(order.other.clone()) {
 
 # session.23.08 тексты прежнего проекта остаются открытыми
 @ texts/mod.rs
@@ -76,13 +76,13 @@
 
 # session.23.15 вкладки прошлого сеанса - не по его порядку
 @ panes/mod.rs
--            state.restore_order(order, &added);
+-            state.restore_order(order, &added_paths);
 -            is_order_restored = true;
-+            let _ = (order, &added, state);
++            let _ = (order, &added_paths, state);
 
 # session.23.16 сеанс раскладывает окно с открытыми текстами
 @ texts/files.rs
--        let is_empty = self.open_texts.iter().next().is_none() && self.opening.is_empty();
+-        let is_empty = self.open_texts.iter().next().is_none() && self.pending_openings.is_empty();
 +        let is_empty = true;
 
 # session.23.17 кодировка из сеанса не читается
@@ -126,14 +126,14 @@
 
 # session.23.24 UnsavedChanges закрывает окно сам, сеанс не пишется
 @ unsaved_changes/mod.rs
--            return cx.send(SessionMsg::Exit(after));
-+            return cx.exit(after);
+-            return cx.send(SessionMsg::Exit(after_exit));
++            return cx.exit(after_exit);
 
 # session.23.25 неответ об аварийной копии её выбрасывает
 @ session/storage.rs
          let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
 -            return;
-+            let copies = rescued_files.into_iter().map(|rescued| rescued.copy);
++            let copies = rescued_files.into_iter().map(|rescued_file| rescued_file.copy);
 +            return self.forget_rescued(copies.collect(), cx);
          };
 
@@ -164,7 +164,7 @@
 
 # session.23.32 аварийная копия забывается записью, после которой текст снова правлен
 @ session/mod.rs
--                if cx.read::<Text>(path).is_some_and(|text| !text.dirty) {
+-                if cx.read::<Text>(path).is_some_and(|text| !text.is_dirty) {
 +                if cx.read::<Text>(path).is_some() {
 
 # session.23.33 второй ответ чтения сеанса раздаётся снова
@@ -209,8 +209,9 @@
 
 # session.23.44 забывание после записи стирает и аварийную копию, записанную при сбое позже
 @ ../../lib/src/session/rescue_files.rs
--        let is_old = (self.held.get(source)).is_some_and(|(copied, _)| *copied <= revision);
-+        let is_old = (self.held.get(source)).is_some_and(|(copied, _)| *copied <= revision || true);
+-        let is_old = (self.held_copies.get(source))
+-            .is_some_and(|(copied_revision, _)| *copied_revision <= revision);
++        let is_old = (self.held_copies.get(source)).is_some_and(|(copied_revision, _)| *copied_revision <= revision || true);
 
 # session.23.45 Отбросить забывает и аварийную копию, о которой не спрашивали
 @ session/storage.rs
@@ -314,12 +315,16 @@
 
 # session.24.15 резервные копии не предлагаются
 @ system/store.rs
--    found.files.splice(0..0, backups.files);
+-    rescued_files.files.splice(0..0, backups.files);
 
 # session.24.16 правки, исчезнувшие до срока, всё равно ждут копии
 = у текста без правок копировать нечего, срок проходит впустую
 @ session/storage.rs
--        if self.edited_texts.values().all(|edited| edited.is_copied) {
+-        if self
+-            .edited_texts
+-            .values()
+-            .all(|edited_text| edited_text.is_copied)
+-        {
 +        if false {
 
 # session.24.17 отброшенное восстановленное предлагается снова

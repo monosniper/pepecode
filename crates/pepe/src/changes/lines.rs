@@ -48,7 +48,7 @@ pub(super) struct TextChanges {
     is_tracked: bool,
     /// Ревизия, до которой сдвинуты изменения, и ревизия, с которой текст загружен с диска.
     revision: u64,
-    loaded: u64,
+    history_start: u64,
     pub(super) changes: Arc<Vec<LineChange>>,
     /// Изменения ещё ни разу не приходили.
     pub(super) is_first: bool,
@@ -60,8 +60,8 @@ pub(super) struct TextChanges {
 
 impl ComputeView<LineGaps> for TextChanges {
     fn compute_view(&self, _: &PathBuf, views: &mut TrackingReader) -> LineGapsView {
-        let gap = self.card.map(|(before, line_count)| Gap {
-            before,
+        let gap = self.card.map(|(next_line, line_count)| Gap {
+            next_line,
             rows: ChangeCardLayout::rows(views.style(), line_count),
         });
 
@@ -87,16 +87,16 @@ impl ComputeView<LineGaps> for TextChanges {
 impl ComputeView<Decorations> for TextChanges {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         if let Some(inline) = &self.inline {
-            let added = inline
+            let added_lines = inline
                 .diff
                 .changes
                 .iter()
                 .filter(|change| !change.new.is_empty());
-            let added = added.map(|change| (change.new.clone(), LineFill::Added));
+            let added_lines = added_lines.map(|change| (change.new.clone(), LineFill::Added));
 
             return TextDecorations {
                 inline_diff: Some(Arc::clone(&inline.diff)),
-                line_fills: Arc::new(added.collect()),
+                line_fills: Arc::new(added_lines.collect()),
                 ..TextDecorations::default()
             };
         }
@@ -111,9 +111,11 @@ impl ComputeView<Decorations> for TextChanges {
 impl Changes {
     /// Тексты могли смениться все разом: другой коммит, другие состояния файлов.
     pub(super) fn sync_texts(&mut self, cx: &mut Cx<Self>) {
-        let shown = cx.read::<ShownFiles>(&()).into_iter();
-        let shown: Vec<PathBuf> = shown.flat_map(|shown| shown.paths().cloned()).collect();
-        for path in self.texts.ids().into_iter().chain(shown) {
+        let shown_files = cx.read::<ShownFiles>(&()).into_iter();
+        let shown_paths: Vec<PathBuf> = shown_files
+            .flat_map(|shown_files| shown_files.paths().cloned())
+            .collect();
+        for path in self.texts.ids().into_iter().chain(shown_paths) {
             self.sync_text(&path, cx);
         }
     }
@@ -121,8 +123,10 @@ impl Changes {
     /// Текст появился, сменился или закрыт. О тексте, который ещё не показывали, git не
     /// спрашивают.
     pub(super) fn text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let is_shown =
-            || (cx.read::<ShownFiles>(&())).is_some_and(|shown| shown.paths().any(|it| it == path));
+        let is_shown = || {
+            (cx.read::<ShownFiles>(&()))
+                .is_some_and(|shown_files| shown_files.paths().any(|it| it == path))
+        };
         if self.texts.get(path).is_some() || is_shown() {
             self.sync_text(path, cx);
         }
@@ -131,8 +135,8 @@ impl Changes {
     /// Как git назовёт прежний текст файла и есть ли файл в индексе; `None` - файл не из этой
     /// рабочей копии.
     fn old_text_name(&self, path: &Path, cx: &Cx<Self>) -> Option<(String, bool)> {
-        let compared = cx.read::<ComparedCommit>(&())?;
-        let name = path.strip_prefix(&compared.toplevel).ok()?;
+        let compared_commit = cx.read::<ComparedCommit>(&())?;
+        let name = path.strip_prefix(&compared_commit.toplevel).ok()?;
         if name.starts_with(".git") {
             return None;
         }
@@ -141,28 +145,32 @@ impl Changes {
         let entry = entries.and_then(|entries| entries.iter().find(|entry| entry.path == name));
         // У переименованного файла прежний текст лежит под прежним именем.
         let old_name = (entry.and_then(|entry| entry.original.as_deref())).unwrap_or(name);
-        let is_tracked = compared.is_review || entry.is_some_and(|entry| entry.staged.is_some());
+        let is_tracked =
+            compared_commit.is_review || entry.is_some_and(|entry| entry.staged.is_some());
 
-        Some((format!("{}:{old_name}", compared.commit), is_tracked))
+        Some((format!("{}:{old_name}", compared_commit.commit), is_tracked))
     }
 
     fn sync_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let text = cx.read::<Text>(path).filter(|text| text.supported);
+        let text = cx.read::<Text>(path).filter(|text| text.is_supported);
         let Some((text, (name, is_tracked))) = text.zip(self.old_text_name(path, cx)) else {
             self.texts.remove(path, cx);
             self.sync_inline(path, cx);
             return self.sync_card(path, cx);
         };
         let source = (name, text.snapshot.encoding());
-        let (revision, loaded, line_count) =
-            (text.revision(), text.loaded, text.snapshot.line_count());
-        let Some(known) = self.texts.get(path) else {
+        let (revision, history_start, line_count) = (
+            text.revision(),
+            text.history_start,
+            text.snapshot.line_count(),
+        );
+        let Some(known_text) = self.texts.get(path) else {
             let changes = TextChanges {
                 source,
                 old: None,
                 is_tracked,
                 revision,
-                loaded,
+                history_start,
                 changes: Arc::default(),
                 is_first: true,
                 card: None,
@@ -172,30 +180,37 @@ impl Changes {
 
             return self.ask_old_text(path, cx);
         };
-        let has_new_source = known.source != source;
-        let is_same_text = known.revision == revision;
-        if !has_new_source && is_same_text && known.is_tracked == is_tracked {
+        let has_new_source = known_text.source != source;
+        let is_same_text = known_text.revision == revision;
+        if !has_new_source && is_same_text && known_text.is_tracked == is_tracked {
             return;
         }
-        let edits = (known.loaded == loaded)
-            .then(|| cx.read::<Journal>(path)?.changes_since(known.revision))
+        let edits = (known_text.history_start == history_start)
+            .then(|| cx.read::<Journal>(path)?.changes_since(known_text.revision))
             .flatten();
-        let shifted = match &edits {
-            Some(edits) if edits.is_empty() || known.changes.is_empty() => None,
-            Some(edits) => Some(diff::shift_changes(&known.changes, edits)),
+        let shifted_changes = match &edits {
+            Some(edits) if edits.is_empty() || known_text.changes.is_empty() => None,
+            Some(edits) => Some(diff::shift_changes(&known_text.changes, edits)),
             // Текст перечитан с диска: где теперь прежние изменения, неизвестно.
             None => {
                 let is_inside = |change: &&LineChange| change.new.end <= line_count;
 
-                Some(known.changes.iter().filter(is_inside).cloned().collect())
+                Some(
+                    known_text
+                        .changes
+                        .iter()
+                        .filter(is_inside)
+                        .cloned()
+                        .collect(),
+                )
             }
         };
-        let is_old_text_known = known.old.is_some() && !has_new_source;
+        let is_old_text_known = known_text.old.is_some() && !has_new_source;
         if let Some(changes) = self.texts.get_mut(path, cx) {
-            (changes.revision, changes.loaded) = (revision, loaded);
+            (changes.revision, changes.history_start) = (revision, history_start);
             (changes.source, changes.is_tracked) = (source, is_tracked);
-            if let Some(shifted) = shifted {
-                changes.changes = Arc::new(shifted);
+            if let Some(shifted_changes) = shifted_changes {
+                changes.changes = Arc::new(shifted_changes);
             }
         }
         match is_old_text_known {
@@ -207,12 +222,12 @@ impl Changes {
     }
 
     fn ask_old_text(&self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let (Some(changes), Some(compared)) =
+        let (Some(changes), Some(compared_commit)) =
             (self.texts.get(path), cx.read::<ComparedCommit>(&()))
         else {
             return;
         };
-        let (toplevel, source) = (compared.toplevel.clone(), changes.source.clone());
+        let (toplevel, source) = (compared_commit.toplevel.clone(), changes.source.clone());
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let (name, encoding) = source;
@@ -301,30 +316,30 @@ impl Changes {
     }
 
     /// Пришли изменения текста `revision`: они сдвигаются за правками, сделанными с тех пор.
-    pub(super) fn compared(
+    pub(super) fn store_changes(
         &mut self,
         path: PathBuf,
         revision: u64,
         answer: Answer<Vec<LineChange>>,
         cx: &mut Cx<Self>,
     ) {
-        let (Answer::Cached(found) | Answer::Fresh(found)) = answer else {
+        let (Answer::Cached(line_changes) | Answer::Fresh(line_changes)) = answer else {
             return;
         };
         let edits = (cx.read::<Journal>(&path)).and_then(|it| it.changes_since(revision));
-        let Some(known) = self.texts.get(&path) else {
+        let Some(known_text) = self.texts.get(&path) else {
             return;
         };
         let Some(edits) = edits else {
             // Пока шло сравнение, текст перечитали с диска.
             return self.compare(&path, cx);
         };
-        let found = diff::shift_changes(&found, &edits);
-        let (is_first, is_same) = (known.is_first, *known.changes == found);
+        let line_changes = diff::shift_changes(&line_changes, &edits);
+        let (is_first, is_same) = (known_text.is_first, *known_text.changes == line_changes);
         if is_first || !is_same {
-            let found = Arc::new(found);
+            let line_changes = Arc::new(line_changes);
             if let Some(changes) = self.texts.get_mut(&path, cx) {
-                (changes.changes, changes.is_first) = (found, false);
+                (changes.changes, changes.is_first) = (line_changes, false);
             }
         }
         self.sync_inline(&path, cx);

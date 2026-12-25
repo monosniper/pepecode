@@ -293,7 +293,7 @@ impl Vcs {
                 icon: Icon::CloudOff,
                 note: ToastNote::Text(upstream),
                 actions: vec![ToastAction::MergeAndPush, ToastAction::ShowServerCommits],
-                ..ToastState::failed(ToastTopic::Push, UiText::PushNewCommits)
+                ..ToastState::failure(ToastTopic::Push, UiText::PushNewCommits)
             };
 
             return self.show_toast(toast, cx);
@@ -323,7 +323,7 @@ impl Vcs {
                 None => ToastNote::Text(reason(&log)),
             },
             actions: vec![ToastAction::ShowOutput { title, log }],
-            ..ToastState::failed(topic, title)
+            ..ToastState::failure(topic, title)
         };
         self.show_toast(toast, cx);
     }
@@ -351,9 +351,9 @@ impl Vcs {
             let (ahead, behind) = distance(system, root, &pair)?;
             if ahead == 0 && behind > 0 {
                 let merge = ["merge", "--ff-only", "-q", &pair];
-                let merged = system.git_for_user(root, &merge, None, observer)?;
-                if !matches!(merged, UserResult::Done { .. }) {
-                    return Ok(merged);
+                let merge_result = system.git_for_user(root, &merge, None, observer)?;
+                if !matches!(merge_result, UserResult::Done { .. }) {
+                    return Ok(merge_result);
                 }
             }
 
@@ -369,7 +369,12 @@ impl Vcs {
         self.enqueue(write, Purpose::Update { branch }, cx);
     }
 
-    pub(super) fn updated(&mut self, branch: String, result: WriteResult, cx: &mut Cx<Self>) {
+    pub(super) fn handle_update_result(
+        &mut self,
+        branch: String,
+        result: WriteResult,
+        cx: &mut Cx<Self>,
+    ) {
         let counts = match result {
             Ok(UserResult::Done { output, .. }) => output,
             Ok(UserResult::Stopped) => {
@@ -449,7 +454,7 @@ impl Vcs {
         if matches!(result, Ok(UserResult::Done { .. })) && then_push {
             return self.plan_push(cx);
         }
-        self.merged(Operation::Merge, result, cx);
+        self.handle_merge_result(Operation::Merge, result, cx);
     }
 
     /// Повторяет коммит `hash` в текущей ветке или отменяет его новым коммитом.
@@ -482,15 +487,20 @@ impl Vcs {
     }
 
     /// Слияние кончилось: удалось, остановилось на конфликте или не началось.
-    pub(super) fn merged(&mut self, operation: Operation, result: WriteResult, cx: &mut Cx<Self>) {
-        let (done, failed) = match operation {
+    pub(super) fn handle_merge_result(
+        &mut self,
+        operation: Operation,
+        result: WriteResult,
+        cx: &mut Cx<Self>,
+    ) {
+        let (done_title, failed_title) = match operation {
             Operation::Merge | Operation::Rebase => (UiText::MergeDone, UiText::MergeFailed),
             Operation::CherryPick => (UiText::PickDone, UiText::PickFailed),
             Operation::Revert => (UiText::RevertDone, UiText::RevertFailed),
         };
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                return cx.send(StatusMsg::Done(t(done).into()));
+                return cx.send(StatusMsg::Done(t(done_title).into()));
             }
             Ok(UserResult::Stopped) => {
                 return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
@@ -511,7 +521,7 @@ impl Vcs {
                         Operation::CherryPick => ToastTitle::PickStopped(conflicts.len()),
                         Operation::Revert => ToastTitle::RevertStopped(conflicts.len()),
                     },
-                    ..ToastState::failed(ToastTopic::Merge, failed)
+                    ..ToastState::failure(ToastTopic::Merge, failed_title)
                 };
 
                 return self.show_toast(toast, cx);
@@ -519,7 +529,7 @@ impl Vcs {
             Ok(UserResult::Refused { log, .. }) => log,
             Err(error) => error,
         };
-        let refusal = (failed, refusal(&log));
+        let refusal = (failed_title, refusal(&log));
         self.show_refusal(ToastTopic::Merge, refusal, log, cx);
     }
 
@@ -628,9 +638,10 @@ impl Vcs {
 /// конфликтами через нулевой байт.
 pub(super) fn merge(system: &dyn System, root: &Path, source: &str) -> WriteResult {
     let arguments = ["merge", "--no-edit", source];
-    let merged = system.git_for_user(root, &arguments, None, &crate::system::Observer::NONE)?;
+    let merge_result =
+        system.git_for_user(root, &arguments, None, &crate::system::Observer::NONE)?;
 
-    Ok(with_conflicts(system, root, merged))
+    Ok(with_conflicts(system, root, merge_result))
 }
 
 /// Подставляет в отказ `result` имена файлов с конфликтами.
@@ -648,7 +659,7 @@ pub(super) fn with_conflicts(system: &dyn System, root: &Path, result: UserResul
 
 /// Строки окошка о коммитах; если их больше, чем перечислено, последняя говорит, сколько ещё.
 fn commit_rows(commits: &[Commit], count: usize) -> Vec<QuestionRow> {
-    let more = count.saturating_sub(commits.len());
+    let remaining_count = count.saturating_sub(commits.len());
     let row = |commit: &Commit| QuestionRow {
         icon: Some(Icon::Commit),
         name: commit.subject.clone(),
@@ -657,12 +668,12 @@ fn commit_rows(commits: &[Commit], count: usize) -> Vec<QuestionRow> {
     };
     let more_row = QuestionRow {
         icon: Some(Icon::Commit),
-        name: Phrase::MoreCommits(more).to_string(),
+        name: Phrase::MoreCommits(remaining_count).to_string(),
         detail: String::new(),
         aside: QuestionAside::Text(String::new()),
     };
 
     (commits.iter().map(row))
-        .chain((more > 0).then_some(more_row))
+        .chain((remaining_count > 0).then_some(more_row))
         .collect()
 }

@@ -30,7 +30,7 @@ pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2]), String> {
     let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
     let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name)?;
-    let extra = rules.extra_highlights;
+    let extra_highlights = rules.extra_highlights;
     // Языку без своих правил хватает правил грамматики.
     let highlights = match rules.highlights {
         "" => &grammar_highlights,
@@ -40,8 +40,8 @@ fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2
     Ok((
         grammar,
         [
-            format!("{highlights}\n{extra}"),
-            format!("{grammar_highlights}\n{extra}"),
+            format!("{highlights}\n{extra_highlights}"),
+            format!("{grammar_highlights}\n{extra_highlights}"),
         ],
     ))
 }
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn every_language_has_a_working_query_and_helix_rules_fit() {
-        let mut unfit = Vec::new();
+        let mut unfit_rules = Vec::new();
         for language in Language::ALL {
             let Ok((grammar, [helix_rules, _])) = load_grammar(language) else {
                 assert!(language.grammar().is_none(), "{language:?}");
@@ -260,10 +260,10 @@ mod tests {
             };
             assert!(Grammar::new(language).is_ok(), "{language:?}");
             if Query::new(&grammar, &helix_rules).is_err() {
-                unfit.push(language);
+                unfit_rules.push(language);
             }
         }
-        assert_eq!(unfit, HELIX_UNFIT);
+        assert_eq!(unfit_rules, HELIX_UNFIT);
     }
 
     #[test]

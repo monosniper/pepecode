@@ -44,11 +44,11 @@ pub fn paint(
         (bar_start + style.scale.size(1.0)).min(thickness),
     );
     // Отрезки вдоль полосы и поперёк неё - в края и строки примитива.
-    let placed = |along: (usize, usize), across: (usize, usize)| match axis {
-        ScrollbarAxis::Vertical => (across, along),
-        ScrollbarAxis::Horizontal => (along, across),
+    let window_edges = |along_axis: (usize, usize), across_axis: (usize, usize)| match axis {
+        ScrollbarAxis::Vertical => (across_axis, along_axis),
+        ScrollbarAxis::Horizontal => (along_axis, across_axis),
     };
-    let (edges, (top, bottom)) = placed((0, length), rule);
+    let (edges, (top, bottom)) = window_edges((0, length), rule);
     out.push(Item::FillAlpha {
         edges,
         top,
@@ -56,7 +56,7 @@ pub fn paint(
         color: style.theme.hair,
         alpha,
     });
-    let (edges, (top, bottom)) = placed(
+    let (edges, (top, bottom)) = window_edges(
         (thumb.0 as usize, (thumb.0 + thumb.1) as usize),
         pepe_ui::draw::scrollbar::thumb_columns(thickness, style.scale.ui),
     );
@@ -106,10 +106,10 @@ pub fn is_on_mark(
 ) -> bool {
     let ui = style.scale.ui;
     let top = pepe_ui::draw::scrollbar::mark_at(row, (height, style.line()), ui);
-    let reach = style.scale.size(MARK_REACH) as i32;
+    let hit_distance = style.scale.size(MARK_REACH) as i32;
     let thickness = style.scale.size(MARK_THICK) as i32;
 
     x >= width as f32 - PROBLEM_MARK * ui
         && x < width as f32
-        && (top - reach..top + thickness + reach).contains(&y)
+        && (top - hit_distance..top + thickness + hit_distance).contains(&y)
 }

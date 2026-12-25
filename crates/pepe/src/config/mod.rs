@@ -114,9 +114,9 @@ impl AppliedSettings {
 /// несохранённые правки.
 #[derive(Clone, Copy, PartialEq)]
 struct SettingsFileTab {
-    opened: u64,
+    opening_id: u64,
     revision: u64,
-    dirty: bool,
+    is_dirty: bool,
 }
 
 pub struct Config {
@@ -459,14 +459,14 @@ impl Config {
             return;
         };
         let tab = SettingsFileTab {
-            opened: text.opened,
+            opening_id: text.opening_id,
             revision: text.revision(),
-            dirty: text.dirty,
+            is_dirty: text.is_dirty,
         };
         let previous_tab = self.tab.replace(tab);
         let is_just_opened =
-            previous_tab.is_none_or(|previous_tab| previous_tab.opened != tab.opened);
-        if !is_just_opened && !tab.dirty && previous_tab != Some(tab) {
+            previous_tab.is_none_or(|previous_tab| previous_tab.opening_id != tab.opening_id);
+        if !is_just_opened && !tab.is_dirty && previous_tab != Some(tab) {
             self.apply_if_changed(text.snapshot.text(), cx);
         }
     }
@@ -510,10 +510,14 @@ impl Component for Config {
             }
             ConfigMsg::CodeSize { step } => self.code_size(step, cx),
             ConfigMsg::Settings(settings) => self.set_settings(*settings, cx),
-            ConfigMsg::SettingsPath { file, home, shown } => {
+            ConfigMsg::SettingsPath {
+                file,
+                home,
+                display_path,
+            } => {
                 (self.file, self.home) = (file, home);
                 if let Some(applied_settings) = self.applied_settings.get_mut(&(), cx) {
-                    applied_settings.display_path = shown.into();
+                    applied_settings.display_path = display_path.into();
                 }
             }
             ConfigMsg::Store(values) => self.save_values(values, cx),

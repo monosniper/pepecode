@@ -80,7 +80,7 @@ impl MoveAnimation {
     }
 
     /// Остаток расстояния в момент `now` вместе с частью за пределом.
-    fn remaining(&self, now: Instant) -> f64 {
+    fn remaining_distance(&self, now: Instant) -> f64 {
         if now >= self.end {
             return 0.0;
         }
@@ -94,7 +94,7 @@ impl MoveAnimation {
             return 0.0;
         }
 
-        self.overshoot - self.remaining(now)
+        self.overshoot - self.remaining_distance(now)
     }
 
     /// Та же анимация для места, которое движется в обратную сторону и измеряется в единицах, в
@@ -227,7 +227,7 @@ impl Scroll {
     }
 
     /// Где в момент `now` нарисовано то, чьё место `position`.
-    pub fn drawn(&self, position: f64, now: Instant) -> f64 {
+    pub fn drawn_position(&self, position: f64, now: Instant) -> f64 {
         position
             + self
                 .animation
@@ -241,16 +241,23 @@ impl Scroll {
     /// Щелчки колеса продлевают анимацию, пальцы двигают сразу, а отпущенные пальцы оставляют
     /// движение по инерции.
     pub fn wheel(&mut self, wheel: WheelInput, range: ScrollRange, now: Instant) -> f64 {
-        let drawn = self.drawn(range.position, now);
+        let drawn_position = self.drawn_position(range.position, now);
         match wheel {
             WheelInput::Notch(distance) => {
                 self.impulse = None;
                 let notch_animation = self
                     .animation
                     .filter(|animation| animation.decay == NOTCH_DECAY);
-                let remaining = notch_animation.map_or(0.0, |animation| animation.remaining(now));
+                let remaining_distance =
+                    notch_animation.map_or(0.0, |animation| animation.remaining_distance(now));
 
-                self.start(drawn, remaining + distance, NOTCH_DECAY, range, now)
+                self.start(
+                    drawn_position,
+                    remaining_distance + distance,
+                    NOTCH_DECAY,
+                    range,
+                    now,
+                )
             }
             WheelInput::Fingers(distance) => {
                 self.impulse = Some((self.impulse(now) + distance, now));
@@ -264,17 +271,17 @@ impl Scroll {
                     return 0.0;
                 }
 
-                self.start(drawn, distance, INERTIA_DECAY, range, now)
+                self.start(drawn_position, distance, INERTIA_DECAY, range, now)
             }
         }
     }
 
     /// Сдвигает на `distance` сразу и прерывает анимацию.
     pub fn scroll_by(&mut self, distance: f64, range: ScrollRange, now: Instant) -> f64 {
-        let drawn = self.drawn(range.position, now);
-        let target = clamp_to_range(drawn + distance, drawn, range.max);
+        let drawn_position = self.drawn_position(range.position, now);
+        let target = clamp_to_range(drawn_position + distance, drawn_position, range.max);
         self.cancel_animation(now);
-        if target != drawn {
+        if target != drawn_position {
             self.last_scroll = Some(now);
         }
 
@@ -290,10 +297,10 @@ impl Scroll {
         range: ScrollRange,
         now: Instant,
     ) -> f64 {
-        let drawn = self.drawn(range.position, now);
-        let distance = follow_caret(row, drawn, range.max, page, lines);
+        let drawn_position = self.drawn_position(range.position, now);
+        let distance = follow_caret(row, drawn_position, range.max, page, lines);
 
-        self.start(drawn, distance, NOTCH_DECAY, range, now)
+        self.start(drawn_position, distance, NOTCH_DECAY, range, now)
     }
 
     /// Показывает отрезок от `start` до `end` в окне высотой `viewport_height`. У отрезка длиннее
@@ -322,11 +329,11 @@ impl Scroll {
         ScrollRange { position, max }: ScrollRange,
         now: Instant,
     ) -> f64 {
-        let drawn = position + self.stop(position, now);
-        let visible_top = drawn + follow_caret(row as f64, drawn, max, page, 0.0);
+        let drawn_position = position + self.stop(position, now);
+        let visible_top = drawn_position + follow_caret(row as f64, drawn_position, max, page, 0.0);
         let top = landing_top(row, max as usize + 1, page as usize, visible_top, center)
             .unwrap_or(visible_top);
-        if top != drawn {
+        if top != drawn_position {
             self.last_scroll = Some(now);
         }
 
@@ -335,7 +342,7 @@ impl Scroll {
 
     /// Останавливает прокрутку там, где она нарисована, и сбрасывает скорость пальцев.
     pub fn stop(&mut self, position: f64, now: Instant) -> f64 {
-        let shift = self.drawn(position, now) - position;
+        let shift = self.drawn_position(position, now) - position;
         self.cancel_animation(now);
         self.impulse = None;
 
@@ -345,10 +352,10 @@ impl Scroll {
     /// Приостанавливает анимацию там, где она нарисована: место сейчас сменится не из-за прокрутки.
     /// Продолжает её `resume`.
     pub fn pause(&mut self, position: f64, now: Instant) -> (f64, Option<PausedAnimation>) {
-        let shift = self.drawn(position, now) - position;
+        let shift = self.drawn_position(position, now) - position;
         let active_animation = self.animation.filter(|animation| now < animation.end);
         let paused = active_animation.map(|animation| PausedAnimation {
-            distance: animation.remaining(now),
+            distance: animation.remaining_distance(now),
             decay: animation.decay,
         });
         self.cancel_animation(now);
@@ -398,8 +405,8 @@ impl Scroll {
         position: f64,
         now: Instant,
     ) -> f64 {
-        let drawn = self.drawn(position, now);
-        let Some(thumb) = geometry.thumb(drawn) else {
+        let drawn_position = self.drawn_position(position, now);
+        let Some(thumb) = geometry.thumb(drawn_position) else {
             return 0.0;
         };
         let grab_offset = *self.thumb_grab_offset.get_or_insert_with(|| {
@@ -457,21 +464,21 @@ impl Scroll {
         }
     }
 
-    /// Начинает анимацию на `distance` от нарисованного места `drawn`. Само место сразу становится
-    /// конечным.
+    /// Начинает анимацию на `distance` от нарисованного места `drawn_position`. Само место сразу
+    /// становится конечным.
     fn start(
         &mut self,
-        drawn: f64,
+        drawn_position: f64,
         distance: f64,
         decay: f64,
         range: ScrollRange,
         now: Instant,
     ) -> f64 {
-        let unlimited_target = drawn + distance;
-        let target = clamp_to_range(unlimited_target, drawn, range.max);
+        let unlimited_target = drawn_position + distance;
+        let target = clamp_to_range(unlimited_target, drawn_position, range.max);
         self.cancel_animation(now);
         self.animation = MoveAnimation::new(distance, unlimited_target - target, decay, now);
-        if target != drawn {
+        if target != drawn_position {
             self.previous_scroll = self.last_scroll;
             self.last_scroll = Some(self.animation.map_or(now, |animation| animation.end));
         }
@@ -533,15 +540,18 @@ mod tests {
         };
         range.position += scroll.wheel(WheelInput::Notch(3.0).times(20.0), range, now);
         assert_eq!(range.position, 20.0);
-        assert_eq!(scroll.drawn(range.position, now), 0.0);
-        assert_eq!(scroll.drawn(range.position, later_by(now, 5000)), 20.0);
-        let later = later_by(now, 5000);
-        range.position += scroll.scroll_into_view((0.0, 10.0), 40.0, range.position, later);
+        assert_eq!(scroll.drawn_position(range.position, now), 0.0);
+        assert_eq!(
+            scroll.drawn_position(range.position, later_by(now, 5000)),
+            20.0
+        );
+        let later_time = later_by(now, 5000);
+        range.position += scroll.scroll_into_view((0.0, 10.0), 40.0, range.position, later_time);
         assert_eq!(range.position, 0.0);
-        range.position += scroll.scroll_into_view((40.0, 60.0), 40.0, range.position, later);
+        range.position += scroll.scroll_into_view((40.0, 60.0), 40.0, range.position, later_time);
         assert_eq!(range.position, 20.0);
         // У отрезка длиннее окна видно начало.
-        range.position += scroll.scroll_into_view((5.0, 100.0), 40.0, range.position, later);
+        range.position += scroll.scroll_into_view((5.0, 100.0), 40.0, range.position, later_time);
         assert_eq!(range.position, 5.0);
     }
 

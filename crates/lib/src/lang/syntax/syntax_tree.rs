@@ -196,16 +196,16 @@ fn parse_document(
         text,
         lines,
         previous,
-        recolored: Vec::new(),
+        recolored_ranges: Vec::new(),
     };
     let mut layers: Vec<Layer> = Vec::new();
     let mut interface_names = Vec::new();
     match parse.layer(grammars, language, Vec::new())? {
-        None => parse.recolored.push(0..text.len()),
+        None => parse.recolored_ranges.push(0..text.len()),
         Some(main) => {
             interface_names = parse.interface_names(&main);
             layers.push(main.layer);
-            let mut changes = Vec::from([main.changed]);
+            let mut changes = Vec::from([main.changed_ranges]);
             // Вложенный язык сам может содержать другие. Каждый встречается в тексте одним слоем.
             let mut outer = 0;
             while outer < layers.len() {
@@ -217,7 +217,7 @@ fn parse_document(
                         parse.nested_ranges(grammars, &layers[outer], &changes[outer], language);
                     if let Some(nested) = parse.nested_layer(grammars, language, ranges) {
                         layers.push(nested.layer);
-                        changes.push(nested.changed);
+                        changes.push(nested.changed_ranges);
                     }
                 }
                 outer += 1;
@@ -270,29 +270,34 @@ impl Previous<'_> {
     }
 
     /// Прежние участки `ranges` на своих местах в нынешнем тексте без тех, что задеты участками
-    /// `changed`.
+    /// `changed_ranges`.
     fn kept_ranges(
         &self,
         ranges: impl IntoIterator<Item = Range<usize>>,
-        changed: &[Range<usize>],
+        changed_ranges: &[Range<usize>],
     ) -> Vec<Range<usize>> {
         (ranges.into_iter())
-            .filter_map(|range| self.kept_range(range, changed))
+            .filter_map(|range| self.kept_range(range, changed_ranges))
             .collect()
     }
 
-    /// Прежний участок на своём месте в нынешнем тексте; `None` - его задел один из `changed`.
-    fn kept_range(&self, range: Range<usize>, changed: &[Range<usize>]) -> Option<Range<usize>> {
+    /// Прежний участок на своём месте в нынешнем тексте; `None` - его задел один из
+    /// `changed_ranges`.
+    fn kept_range(
+        &self,
+        range: Range<usize>,
+        changed_ranges: &[Range<usize>],
+    ) -> Option<Range<usize>> {
         let (range, is_kept) = self.edits.to_new(range);
 
-        (is_kept && !touches(changed, &range)).then_some(range)
+        (is_kept && !touches(changed_ranges, &range)).then_some(range)
     }
 }
 
 /// Слой нынешнего текста и участки, где его дерево не такое, как прежде.
 struct ParsedLayer {
     layer: Layer,
-    changed: Vec<Range<usize>>,
+    changed_ranges: Vec<Range<usize>>,
 }
 
 /// Идущий разбор.
@@ -301,7 +306,7 @@ struct Parse<'a> {
     lines: &'a LineStarts,
     previous: Option<Previous<'a>>,
     /// Участки, цвета которых считаются заново.
-    recolored: Vec<Range<usize>>,
+    recolored_ranges: Vec<Range<usize>>,
 }
 
 impl Parse<'_> {
@@ -341,52 +346,66 @@ impl Parse<'_> {
             return Ok(None);
         };
         let (Some((previous, old_layer)), Some(old_tree)) = (old_layer, old_tree) else {
-            let whole = 0..self.text.len();
+            let full_range = 0..self.text.len();
             match ranges.is_empty() {
-                true => self.recolored.push(whole.clone()),
-                false => self.recolored.extend(ranges.iter().cloned()),
+                true => self.recolored_ranges.push(full_range.clone()),
+                false => self.recolored_ranges.extend(ranges.iter().cloned()),
             }
-            let changed = Vec::from([whole]);
+            let changed_ranges = Vec::from([full_range]);
             let layer = Layer {
                 language,
-                blocks: find_blocks(&tree, language.node_kinds().imports, self.lines, &changed),
+                blocks: find_blocks(
+                    &tree,
+                    language.node_kinds().imports,
+                    self.lines,
+                    &changed_ranges,
+                ),
                 tree,
                 ranges,
             };
 
-            return Ok(Some(ParsedLayer { layer, changed }));
+            return Ok(Some(ParsedLayer {
+                layer,
+                changed_ranges,
+            }));
         };
         let tree_changes = old_tree
             .changed_ranges(&tree)
             .map(|range| range.start_byte..range.end_byte);
         // Соседний байт с каждой стороны: от удалённого узла не остаётся ни одного своего.
-        let changed: Vec<Range<usize>> = (previous.edits.iter().map(|edit| edit.new.clone()))
-            .chain(tree_changes)
-            .map(|range| range.start.saturating_sub(1)..(range.end + 1).min(self.text.len()))
-            .collect();
-        let changed = merge_ranges(changed);
-        let new_captures = grammar.captures(&tree, &changed, self.text);
-        let old_ranges: Vec<_> = (changed.iter())
+        let changed_ranges: Vec<Range<usize>> =
+            (previous.edits.iter().map(|edit| edit.new.clone()))
+                .chain(tree_changes)
+                .map(|range| range.start.saturating_sub(1)..(range.end + 1).min(self.text.len()))
+                .collect();
+        let changed_ranges = merge_ranges(changed_ranges);
+        let new_captures = grammar.captures(&tree, &changed_ranges, self.text);
+        let old_ranges: Vec<_> = (changed_ranges.iter())
             .map(|range| previous.edits.to_old(range.clone()))
             .map(|range| range.start..range.end.min(previous.text.len_bytes()))
             .collect();
         let old_captures = grammar.captures(&old_layer.tree, &old_ranges, previous.text);
-        let mut recolored = changed.clone();
-        recolored.extend(changed_captures(
+        let mut recolored_ranges = changed_ranges.clone();
+        recolored_ranges.extend(changed_captures(
             &old_captures,
             &new_captures,
             &previous.edits,
         ));
-        let mut blocks = find_blocks(&tree, language.node_kinds().imports, self.lines, &changed);
+        let mut blocks = find_blocks(
+            &tree,
+            language.node_kinds().imports,
+            self.lines,
+            &changed_ranges,
+        );
         blocks.extend(old_layer.blocks.iter().filter_map(|block| {
-            let bytes = previous.kept_range(block.bytes.clone(), &changed)?;
+            let bytes = previous.kept_range(block.bytes.clone(), &changed_ranges)?;
 
             Some(Block {
                 bytes,
                 ..block.clone()
             })
         }));
-        self.recolored.extend(recolored);
+        self.recolored_ranges.extend(recolored_ranges);
         let layer = Layer {
             language,
             tree,
@@ -394,7 +413,10 @@ impl Parse<'_> {
             blocks,
         };
 
-        Ok(Some(ParsedLayer { layer, changed }))
+        Ok(Some(ParsedLayer {
+            layer,
+            changed_ranges,
+        }))
     }
 
     /// Прежнее дерево слоя со сдвинутыми правками местами узлов.
@@ -451,16 +473,18 @@ impl Parse<'_> {
         &self,
         grammars: &Grammars,
         outer: &Layer,
-        changed: &[Range<usize>],
+        changed_ranges: &[Range<usize>],
         language: Language,
     ) -> Vec<Range<usize>> {
         let mut ranges = match grammars.get(&outer.language) {
-            Some(Ok(grammar)) => grammar.injected_ranges(&outer.tree, language, changed, self.text),
+            Some(Ok(grammar)) => {
+                grammar.injected_ranges(&outer.tree, language, changed_ranges, self.text)
+            }
             _ => Vec::new(),
         };
         if let Some(previous) = &self.previous {
             let old_ranges = previous.layer(language).map(|layer| layer.ranges.clone());
-            ranges.extend(previous.kept_ranges(old_ranges.unwrap_or_default(), changed));
+            ranges.extend(previous.kept_ranges(old_ranges.unwrap_or_default(), changed_ranges));
             ranges.sort_by_key(|range| range.start);
         }
 
@@ -474,11 +498,12 @@ impl Parse<'_> {
             return Vec::new();
         }
         let (mut names, contracts) =
-            find_interface_names(&parsed.layer.tree, node_kinds, &parsed.changed);
+            find_interface_names(&parsed.layer.tree, node_kinds, &parsed.changed_ranges);
         if let Some(previous) = &self.previous {
-            let changed = merge_ranges([parsed.changed.clone(), contracts].concat());
+            let changed_ranges = merge_ranges([parsed.changed_ranges.clone(), contracts].concat());
             let old_names = previous.document.interface_names.iter();
-            let kept_names = previous.kept_ranges(old_names.map(|&byte| byte..byte + 1), &changed);
+            let kept_names =
+                previous.kept_ranges(old_names.map(|&byte| byte..byte + 1), &changed_ranges);
             names.extend(kept_names.into_iter().map(|range| range.start));
         }
         names.sort_unstable();
@@ -495,7 +520,7 @@ impl Parse<'_> {
         let old_layers = previous.document.layers.iter();
         for old_layer in old_layers.filter(|layer| !has_layer(layer.language)) {
             let old_ranges = old_layer.ranges.iter().cloned();
-            self.recolored
+            self.recolored_ranges
                 .extend(old_ranges.map(|range| previous.edits.to_new(range).0));
         }
     }
@@ -506,13 +531,13 @@ impl Parse<'_> {
         let Some(previous) = &self.previous else {
             return inserts;
         };
-        let edited: Vec<Range<usize>> =
+        let edited_ranges: Vec<Range<usize>> =
             (previous.edits.iter().map(|edit| edit.new.clone())).collect();
         let shift = |insert: &TwigInsert| {
             let (range, is_kept) = previous.edits.to_new(insert.range.clone());
 
             (
-                is_kept && !touches(&edited, &range),
+                is_kept && !touches(&edited_ranges, &range),
                 TwigInsert {
                     range,
                     ..insert.clone()
@@ -536,10 +561,10 @@ impl Parse<'_> {
         let old_ranges = (old_inserts.iter())
             .filter(|(is_kept, insert)| !is_kept || !has_same(insert))
             .map(|(_, insert)| insert);
-        let recolored: Vec<_> = (new_ranges.chain(old_ranges))
+        let recolored_ranges: Vec<_> = (new_ranges.chain(old_ranges))
             .map(|insert| insert.range.clone())
             .collect();
-        self.recolored.extend(recolored);
+        self.recolored_ranges.extend(recolored_ranges);
 
         inserts
     }
@@ -567,7 +592,7 @@ impl Parse<'_> {
             }
             None => FileHighlight::default(),
         };
-        let recolored_lines = (self.recolored.iter())
+        let recolored_lines = (self.recolored_ranges.iter())
             .map(|range| self.lines.line(range.start)..self.lines.line(range.end) + 1)
             .collect();
         for lines in merge_ranges(recolored_lines) {
@@ -608,7 +633,7 @@ fn changed_captures(
     new_captures: &[Capture],
     edits: &ByteEdits,
 ) -> Vec<Range<usize>> {
-    let mut changed = Vec::new();
+    let mut changed_ranges = Vec::new();
     let mut shifted_captures = Vec::new();
     for capture in old_captures {
         let (range, is_kept) = edits.to_new(capture.range());
@@ -618,7 +643,7 @@ fn changed_captures(
                 end: Reverse(range.end),
                 ..*capture
             }),
-            false => changed.push(range),
+            false => changed_ranges.push(range),
         }
     }
     shifted_captures.sort_unstable();
@@ -626,14 +651,14 @@ fn changed_captures(
         (&shifted_captures[..], new_captures),
         (new_captures, &shifted_captures[..]),
     ] {
-        changed.extend(
+        changed_ranges.extend(
             (captures.iter())
                 .filter(|capture| others.binary_search(capture).is_err())
                 .map(Capture::range),
         );
     }
 
-    changed
+    changed_ranges
 }
 
 /// Текст, из которого запрос подсветки берёт содержимое узлов.
@@ -674,7 +699,7 @@ impl Grammar {
 
     /// Захваты совпадений, задевших участки `ranges`, по порядку раскраски.
     fn captures(&self, tree: &Tree, ranges: &[Range<usize>], text: impl QueryText) -> Vec<Capture> {
-        let mut found = Vec::new();
+        let mut found_captures = Vec::new();
         let mut cursor = QueryCursor::new();
         for range in ranges {
             cursor.set_byte_range(range.clone());
@@ -684,7 +709,7 @@ impl Grammar {
             while let Some(query_match) = matches.next() {
                 for capture in query_match.captures() {
                     if let Some(kind) = self.classes[capture.index as usize] {
-                        found.push(Capture {
+                        found_captures.push(Capture {
                             start: capture.node.start_byte(),
                             end: Reverse(capture.node.end_byte()),
                             pattern: Reverse(query_match.pattern_index),
@@ -694,10 +719,10 @@ impl Grammar {
                 }
             }
         }
-        found.sort();
-        found.dedup();
+        found_captures.sort();
+        found_captures.dedup();
 
-        found
+        found_captures
     }
 
     /// Участки на вложенном языке `language`, задевшие участки `ranges`, по порядку.
@@ -711,7 +736,7 @@ impl Grammar {
         let Some(injections) = &self.injections else {
             return Vec::new();
         };
-        let mut found = Vec::new();
+        let mut found_injections = Vec::new();
         let mut cursor = QueryCursor::new();
         for range in ranges {
             // Соприкосновения достаточно, а запрос ищет только пересечения.
@@ -721,7 +746,7 @@ impl Grammar {
                 if injections.languages[query_match.pattern_index] != Some(language) {
                     continue;
                 }
-                found.extend(
+                found_injections.extend(
                     (query_match.captures().iter())
                         .filter(|capture| capture.index == injections.content)
                         .map(|capture| capture.node.byte_range())
@@ -730,7 +755,7 @@ impl Grammar {
             }
         }
 
-        unique_ranges(found)
+        unique_ranges(found_injections)
     }
 
     /// Красит участок `range`. Для одного узла берётся последний подходящий захват запроса,
@@ -844,7 +869,7 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
     struct Random(u64);
 
     impl Random {
-        fn below(&mut self, limit: usize) -> usize {
+        fn number_below(&mut self, limit: usize) -> usize {
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
@@ -869,12 +894,12 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
 
     /// Тот же разбор, посчитанный по его деревьям целиком.
     fn recount(grammars: &Grammars, document: &Document, text: &[u8]) -> ParseResult {
-        let (lines, whole) = (LineStarts::new(text), 0..text.len());
+        let (lines, full_range) = (LineStarts::new(text), 0..text.len());
         let parse = Parse {
             text,
             lines: &lines,
             previous: None,
-            recolored: vec![whole.clone()],
+            recolored_ranges: vec![full_range.clone()],
         };
         let layers = &document.layers;
         let twig_inserts = match document.language {
@@ -882,8 +907,12 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
             _ => Vec::new(),
         };
         let node_kinds = layers[0].language.node_kinds();
-        let interface_names =
-            find_interface_names(&layers[0].tree, node_kinds, std::slice::from_ref(&whole)).0;
+        let interface_names = find_interface_names(
+            &layers[0].tree,
+            node_kinds,
+            std::slice::from_ref(&full_range),
+        )
+        .0;
         let colors = parse.colors(grammars, layers, &twig_inserts);
 
         Document {
@@ -897,7 +926,7 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
                         &layer.tree,
                         layer.language.node_kinds().imports,
                         &lines,
-                        std::slice::from_ref(&whole),
+                        std::slice::from_ref(&full_range),
                     ),
                 })
                 .collect(),
@@ -955,17 +984,19 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
                     .iter()
                     .any(|it| it.tree.root_node().has_error())
             };
-            let whole = parse_snapshot(&mut grammars, language, &snapshot, None).unwrap();
-            if !has_errors(document) || !has_errors(&whole.syntax_tree.as_ref().unwrap().document) {
-                assert_same(result, &whole, &context);
+            let full_parse = parse_snapshot(&mut grammars, language, &snapshot, None).unwrap();
+            if !has_errors(document)
+                || !has_errors(&full_parse.syntax_tree.as_ref().unwrap().document)
+            {
+                assert_same(result, &full_parse, &context);
             }
         };
         for step in 0..60 {
-            for _ in 0..=random.below(3) {
+            for _ in 0..=random.number_below(3) {
                 let line_count = editor.buffer().line_count();
                 let mut position = |editor: &Editor| {
-                    let line = random.below(line_count);
-                    let column = random.below(editor.buffer().line_len(line) + 1);
+                    let line = random.number_below(line_count);
+                    let column = random.number_below(editor.buffer().line_len(line) + 1);
 
                     pepe_core::TextPosition { line, column }
                 };
@@ -974,14 +1005,14 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
                     caret_position: start,
                     select: false,
                 });
-                match random.below(8) {
+                match random.number_below(8) {
                     0 => editor.apply(Command::Delete(pepe_core::Motion::Left)),
                     1 => editor.apply(Command::Delete(pepe_core::Motion::WordRight)),
                     2 => editor.apply(Command::Undo),
                     3 => editor.apply(Command::CutLine),
                     4 => editor.apply(Command::Duplicate),
                     _ => {
-                        let inserted = INSERTED[random.below(INSERTED.len())];
+                        let inserted = INSERTED[random.number_below(INSERTED.len())];
                         editor.apply(Command::Insert(inserted.into()))
                     }
                 };
@@ -989,7 +1020,7 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
             check(&editor, &mut result, &format!("шаг {step}"));
         }
         while editor.apply(Command::Undo) {
-            if random.below(3) == 0 {
+            if random.number_below(3) == 0 {
                 check(&editor, &mut result, "отмена");
             }
         }
@@ -1045,8 +1076,12 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
             let mut parse = |previous| {
                 parse_snapshot(&mut grammars, Language::Html, &snapshot, previous).unwrap()
             };
-            let (edited, whole) = (parse(Some(&previous)), parse(None));
-            assert_same(&edited, &whole, &format!("столбец {column}"));
+            let (incremental_parse, full_parse) = (parse(Some(&previous)), parse(None));
+            assert_same(
+                &incremental_parse,
+                &full_parse,
+                &format!("столбец {column}"),
+            );
         }
     }
 

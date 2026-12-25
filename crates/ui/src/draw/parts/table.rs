@@ -76,11 +76,11 @@ impl Painter<'_> {
         let (caret_line, column) = text.position;
         let caret_column = match caret_line < text.lines {
             true => {
-                let continued = text.shape.continued_column(caret_line);
+                let continued_column = text.shape.continued_column(caret_line);
 
                 column_of(
                     &(text.line)(caret_line),
-                    (text.shape.separator, continued),
+                    (text.shape.separator, continued_column),
                     column,
                 )
             }
@@ -189,8 +189,8 @@ impl Painter<'_> {
         let face = if is_header { Face::Label } else { Face::Mono };
         let text_top = scale.centered(face, row_top, row_height);
         let mut cell_left = numbers_width + padding;
-        let continued = table_columns.continued_column(index);
-        for (column, value) in table::cells(text, table_columns.separator, continued)
+        let continued_column = table_columns.continued_column(index);
+        for (column, value) in table::cells(text, table_columns.separator, continued_column)
             .iter()
             .enumerate()
             .skip(first_column)
@@ -236,18 +236,18 @@ fn cut(text: &str, max_cells: usize) -> Cow<'_, str> {
     format!("{}…", &text[..shown_len]).into()
 }
 
-/// Номер колонки, к которой относится символ `column` строки. `continued` - колонка ячейки, внутри
-/// которой строка начинается.
+/// Номер колонки, к которой относится символ `column` строки. `continued_column` - колонка ячейки,
+/// внутри которой строка начинается.
 pub(crate) fn column_of(
     line: &str,
-    (separator, continued): (char, Option<usize>),
+    (separator, continued_column): (char, Option<usize>),
     column: usize,
 ) -> usize {
     let separators = [separator];
-    let mut reader = CellReader::new(&separators, continued.is_some());
+    let mut reader = CellReader::new(&separators, continued_column.is_some());
     let signs = reader.signs(line).take(column);
 
-    continued.unwrap_or(0) + signs.filter(|(_, sign)| *sign == Sign::Separator).count()
+    continued_column.unwrap_or(0) + signs.filter(|(_, sign)| *sign == Sign::Separator).count()
 }
 
 /// Поля ячейки и колонки номеров по бокам, при масштабе 1.
@@ -265,7 +265,8 @@ mod tests {
 
     #[test]
     fn column_counts_separators_outside_quotes() {
-        let column = |line, continued, column| column_of(line, (',', continued), column);
+        let column =
+            |line, continued_column, column| column_of(line, (',', continued_column), column);
         assert_eq!(column("a,\"b,c\",d", None, 8), 2);
         assert_eq!(column("5\" труба,10", None, 10), 1);
         // Строка начинается внутри ячейки второй колонки.
@@ -283,7 +284,11 @@ mod tests {
     }
 
     /// Левый край и текст ячеек таблицы, у которой измерены первые колонки.
-    fn drawn(lines: &[&str], shape: &TableColumns, position: (usize, usize)) -> Vec<(f32, String)> {
+    fn drawn_cells(
+        lines: &[&str],
+        shape: &TableColumns,
+        position: (usize, usize),
+    ) -> Vec<(f32, String)> {
         let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
         let mut painter = Painter {
             out: &mut out,
@@ -310,10 +315,10 @@ mod tests {
         let shape = TableColumns {
             separator: ',',
             widths: vec![4, 5],
-            continued: vec![(2, 1)],
+            continued_columns: vec![(2, 1)],
         };
         let lines = ["id,text", "1,\"один", "два\",поздняя колонка"];
-        let texts = drawn(&lines, &shape, (0, 0));
+        let texts = drawn_cells(&lines, &shape, (0, 0));
         let left = |text: &str| texts.iter().find(|it| it.1 == text).unwrap().0;
         assert_eq!(left("один"), left("два"), "{texts:?}");
         assert!(left("поздняя колонка") > left("два"));

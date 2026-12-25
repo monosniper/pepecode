@@ -39,8 +39,9 @@ impl Panes {
                 continue;
             };
             let is_active = id == state.active;
-            let shown = pane.shown.as_ref();
-            let shown_index = shown.and_then(|path| pane.tabs.iter().position(|it| it == path));
+            let shown_path = pane.shown_path.as_ref();
+            let shown_index =
+                shown_path.and_then(|path| pane.tabs.iter().position(|it| it == path));
             let shown_row = tab_bar.shown_tab_row(shown_index);
             let is_rearranged = self.shown_rows.get(&id) != Some(&shown_row);
             let reveals = reveals_shown || !is_active || (tab_bar.has_arrows() && is_rearranged);
@@ -98,7 +99,7 @@ impl Panes {
             self.switch_tab(cx, |state| state.select(pane));
             if spot == HitSpot::TabBar(pane)
                 && button == Button::Right
-                && let Some(path) = self.shown()
+                && let Some(path) = self.shown_path()
             {
                 self.menu(&path, (at, spot), cx);
             }
@@ -166,13 +167,13 @@ impl Panes {
         Tab {
             name,
             rect,
-            dirty: (views.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
-            outside: is_outside_project(path, root) && !is_own_page(path),
+            is_dirty: (views.read::<Text>(&path.to_owned())).is_some_and(|text| text.is_dirty),
+            is_outside_project: is_outside_project(path, root) && !is_own_page(path),
             tint: names(views)
                 .filter(|_| !is_own_page(path))
                 .map(|names| (path, names)),
             problem_is_error: worst_problem_under(files_with_problems(views), path, false),
-            shown: false,
+            is_shown: false,
             hovered: false,
             close_hovered: false,
         }

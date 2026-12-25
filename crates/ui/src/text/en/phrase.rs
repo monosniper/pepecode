@@ -41,22 +41,30 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OfTotal { at, total } => write!(f, "{at} of {total}"),
         Phrase::MatchesInFiles {
             matches,
-            more,
+            has_more,
             files,
         } => write!(
             f,
             "{matches}{} {} · {files} {}",
-            if more { "+" } else { "" },
+            if has_more { "+" } else { "" },
             plural(matches, "result", "results"),
             files_word(files)
         ),
         Phrase::Page(page) => write!(f, "Page {page}"),
-        Phrase::FoldedLines(hidden) => {
-            write!(f, "… {hidden} {}", plural(hidden, "line", "lines"))
+        Phrase::FoldedLines(hidden_count) => {
+            write!(
+                f,
+                "… {hidden_count} {}",
+                plural(hidden_count, "line", "lines")
+            )
         }
         Phrase::Count(noun, count) => write!(f, "{count} {}", count_noun(noun, count)),
-        Phrase::OfTotalHidden { at, total, hidden } => {
-            write!(f, "{at} of {total} · {hidden} hidden")
+        Phrase::OfTotalHidden {
+            at,
+            total,
+            hidden_count,
+        } => {
+            write!(f, "{at} of {total} · {hidden_count} hidden")
         }
         Phrase::SaveAnd { count, exit } => {
             let verb = if exit { "Quit" } else { "Close" };
@@ -65,7 +73,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 _ => write!(f, "Save {count} and {verb}"),
             }
         }
-        Phrase::SaveWithout { count, skipped } => write!(f, "Save {count}, Skip {skipped}"),
+        Phrase::SaveWithout {
+            count,
+            skipped_note,
+        } => write!(f, "Save {count}, Skip {skipped_note}"),
         Phrase::SaveOf { count, total } => write!(f, "Save {count} of {total}"),
         Phrase::ForAllTaken(left) => write!(f, "Apply to all conflicts ({left})"),
         Phrase::RescueFound(count) => write!(
@@ -158,10 +169,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{shortcut} is assigned to two actions {context}: \"{first}\" and \"{second}\", \
              \"{first}\" is used"
         ),
-        Phrase::OnOff { what, value } => write!(f, "{what} can be on or off, not \"{value}\""),
+        Phrase::OnOff { subject, value } => {
+            write!(f, "{subject} can be on or off, not \"{value}\"")
+        }
         Phrase::CheckCode(name) => write!(f, "Code of {name}"),
         Phrase::Missing(count) => write!(f, "Missing: {count}"),
-        Phrase::NeedFor { purpose, what } => write!(f, "{what} is required for {purpose}"),
+        Phrase::NeedFor { purpose, subject } => write!(f, "{subject} is required for {purpose}"),
         Phrase::GrammarOf(name) => write!(f, "{name}.so grammar"),
         Phrase::AptPackage(package) => write!(f, "{package} package"),
         Phrase::ForArchives(extension) => write!(f, "{extension} archives"),
@@ -189,7 +202,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Check \"{check}\" didn't run, keeping its previous issues: {reason}"
         ),
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
-        Phrase::Seconds(spent) => write!(f, "{spent}s"),
+        Phrase::Seconds(seconds) => write!(f, "{seconds}s"),
         Phrase::ClaudeAsks(about) => write!(f, "Claude asks for permission: {about}"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
         Phrase::Selected { chars, lines } => match lines {
@@ -235,11 +248,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CopyName(number) => write!(f, " copy {number}"),
         Phrase::Exists(name) => write!(f, "{name} already exists in this folder"),
         Phrase::NoRights(name) => write!(f, "{name}: permission denied"),
-        Phrase::Clipped { cut, count, paste } => {
-            let what = if cut { "Cut" } else { "Copied" };
+        Phrase::Clipped {
+            is_cut,
+            count,
+            paste,
+        } => {
+            let verb = if is_cut { "Cut" } else { "Copied" };
             match count {
-                1 => write!(f, "{what}")?,
-                _ => write!(f, "{what}: {count}")?,
+                1 => write!(f, "{verb}")?,
+                _ => write!(f, "{verb}: {count}")?,
             }
             match paste.to_string().as_str() {
                 "" => Ok(()),
@@ -257,17 +274,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::Act { act, name } => write!(f, "{} {name}", text(act)),
         Phrase::ActCount { act, count } => write!(f, "{} {count} items", text(act)),
-        Phrase::Done { is_undo, what } => match is_undo {
-            true => write!(f, "Undone: {what}"),
-            false => write!(f, "Redone: {what}"),
+        Phrase::Done { is_undo, operation } => match is_undo {
+            true => write!(f, "Undone: {operation}"),
+            false => write!(f, "Redone: {operation}"),
         },
         Phrase::NotDone {
             is_undo,
-            what,
+            operation,
             reason,
         } => match is_undo {
-            true => write!(f, "Not undone: {what}: {reason}"),
-            false => write!(f, "Not redone: {what}: {reason}"),
+            true => write!(f, "Not undone: {operation}: {reason}"),
+            false => write!(f, "Not redone: {operation}: {reason}"),
         },
         Phrase::NotInPlace(name) => write!(f, "{name} is no longer where it was"),
         Phrase::PlaceTaken(name) => write!(f, "something else is now at {name}"),
@@ -406,15 +423,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 in_brackets(usages)
             )
         }
-        Phrase::NothingToPaste { copy, cut } => match (copy.to_string(), cut.to_string()) {
-            (copy, cut) if copy.is_empty() || cut.is_empty() => {
-                write!(f, "Nothing to paste: copy or cut files in the tree first")
+        Phrase::NothingToPaste { copy, cut_shortcut } => {
+            match (copy.to_string(), cut_shortcut.to_string()) {
+                (copy, cut) if copy.is_empty() || cut.is_empty() => {
+                    write!(f, "Nothing to paste: copy or cut files in the tree first")
+                }
+                (copy, cut) => write!(
+                    f,
+                    "Nothing to paste: press {copy} or {cut} in the tree first"
+                ),
             }
-            (copy, cut) => write!(
-                f,
-                "Nothing to paste: press {copy} or {cut} in the tree first"
-            ),
-        },
+        }
         Phrase::SaveBeforeBranch(save) => {
             write!(f, "There are unsaved files: save them")?;
             match save.to_string() {
@@ -432,13 +451,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             }
             write!(f, " before switching projects")
         }
-        Phrase::ServerNotInstalled { name, why } => {
-            write!(f, "Language server {name} not installed: {why}")
+        Phrase::ServerNotInstalled { name, reason } => {
+            write!(f, "Language server {name} not installed: {reason}")
         }
         Phrase::ServerNeeds(program) => {
             write!(f, "{program} is required to install the language server")
         }
-        Phrase::DownloadFailed(why) => write!(f, "couldn't download the archive: {why}"),
+        Phrase::DownloadFailed(reason) => write!(f, "couldn't download the archive: {reason}"),
         Phrase::BadServerFolder(path) => {
             write!(f, "the server folder is outside the servers folder: {path}")
         }
@@ -474,13 +493,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "The project has no git and over {limit} files: only the first ones are searched"
         ),
-        Phrase::OfFiles { found, files } => write!(f, "{found} of {files} {}", files_word(files)),
+        Phrase::OfFiles { found_count, files } => {
+            write!(f, "{found_count} of {files} {}", files_word(files))
+        }
         Phrase::Symbols(count) => write!(f, "{count} {}", plural(count, "symbol", "symbols")),
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
-        Phrase::ChatRefusal(said) => write!(f, "[denied] {said}"),
-        Phrase::ChatHook { hook, code, said } => write!(f, "[hook {hook}, code {code}] {said}"),
+        Phrase::ChatRefusal(output) => write!(f, "[denied] {output}"),
+        Phrase::ChatHook { hook, code, output } => write!(f, "[hook {hook}, code {code}] {output}"),
         Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
         Phrase::HiddenLines { text, lines } => write!(
             f,
@@ -498,11 +519,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{name} is in the trash, but undo can't restore it")
         }
         Phrase::ChatError(cause) => write!(f, "[error] {cause}"),
-        Phrase::ServerNotAsked(why) => write!(f, "No language server for this file: {why}"),
+        Phrase::ServerNotAsked(reason) => write!(f, "No language server for this file: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),
         Phrase::Opening(url) => write!(f, "Opening {url}"),
-        Phrase::OnlyInLibraries(hidden) => {
-            write!(f, "Implementations only in libraries: {hidden}")
+        Phrase::OnlyInLibraries(hidden_count) => {
+            write!(f, "Implementations only in libraries: {hidden_count}")
         }
         Phrase::Overrides { owner, method } => write!(f, "Overrides {owner}::{method}"),
         Phrase::Implements { owner, method } => write!(f, "Implements {owner}::{method}"),
@@ -551,9 +572,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::UnpackToFolder(name) => write!(f, "Unpack to Folder {name}/"),
         Phrase::AfterUnpack(size) => write!(f, "{size} unpacked"),
         Phrase::Unpacked(target) => write!(f, "Unpacked: {target}"),
-        Phrase::UnpackedPartly { target, skipped } => write!(
+        Phrase::UnpackedPartly {
+            target,
+            skipped_count,
+        } => write!(
             f,
-            "Unpacked: {target}; skipped entries with paths outside the folder: {skipped}"
+            "Unpacked: {target}; skipped entries with paths outside the folder: {skipped_count}"
         ),
         Phrase::NotUnpacked(error) => write!(f, "Not unpacked: {error}"),
         Phrase::ArchiveOver(limit) => {
@@ -630,7 +654,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{value} uncommitted {} will stay in the working copy",
             files_word(value)
         ),
-        Phrase::ShownBranches { shown, total } => write!(f, "{shown} of {total}"),
+        Phrase::ShownBranches { shown_count, total } => write!(f, "{shown_count} of {total}"),
         Phrase::MoreBranches(value) => write!(f, "{value} more - filter by name"),
         Phrase::BranchWithEdits(value) => write!(f, "branch: {value}, its edits are back"),
         Phrase::BranchDeleted { name, hash } => {
@@ -653,7 +677,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{value} unchanged {}",
             if value == 1 { "line" } else { "lines" }
         ),
-        Phrase::SolvedOf { solved, total } => write!(f, "{solved} of {total} resolved"),
+        Phrase::SolvedOf {
+            solved_count,
+            total,
+        } => write!(f, "{solved_count} of {total} resolved"),
         Phrase::ConflictOf { number, count } => write!(f, "Conflict {number} / {count}"),
         Phrase::ConflictsLeft { conflicts, files } => write!(
             f,

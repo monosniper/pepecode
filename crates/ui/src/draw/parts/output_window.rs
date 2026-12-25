@@ -157,21 +157,21 @@ impl OutputLayout {
     ) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let (width, height) = self.size;
-        let (head, foot) = (scale.size(HEAD), scale.size(FOOT));
+        let (header_height, footer_height) = (scale.size(HEAD), scale.size(FOOT));
         let border = scale.size(1.0);
         let (left, right) = (painter.scaled(PAD), width - painter.scaled(PAD));
-        let icon_row = (left, 0, head);
+        let icon_row = (left, 0, header_height);
         painter.icon(Icon::Error, Size::S16, icon_row, theme.error);
         let detail_right = self.close.left - painter.scaled(GAP);
         let detail_left = painter.row_aside(
             (Face::Small, window.detail),
-            (detail_right, 0, head),
+            (detail_right, 0, header_height),
             theme.dim,
         );
         let title_left = left + scale.icon(Size::S16) + painter.scaled(GAP);
         let max_width = detail_left - painter.scaled(GAP) - title_left;
         let title = (painter.fonts).fit(Face::Strong, window.title, max_width, scale);
-        let at = (title_left, scale.centered(Face::Strong, 0, head));
+        let at = (title_left, scale.centered(Face::Strong, 0, header_height));
         painter.out.text(&title, at, theme.text);
         let ghost = GhostButton {
             rect: self.close,
@@ -183,26 +183,26 @@ impl OutputLayout {
         };
         painter.icon_button((Icon::X, theme.dim), ghost);
         let inner = (border as f32, width - border as f32);
-        let lines_height = height - head - foot;
-        (painter.out).fill(inner, head as i32, lines_height, theme.inset);
+        let lines_height = height - header_height - footer_height;
+        (painter.out).fill(inner, header_height as i32, lines_height, theme.inset);
         let hair = blend(theme.raised, theme.text, HAIRLINE_ALPHA);
-        for line_top in [head as i32, (height - foot) as i32] {
+        for line_top in [header_height as i32, (height - footer_height) as i32] {
             painter.out.fill(inner, line_top, border, hair);
         }
         let line_height = scale.size(LINE);
-        let first_top = (head + scale.size(PAD_LINES)) as i32;
+        let first_top = (header_height + scale.size(PAD_LINES)) as i32;
         let lines = window.lines.iter().skip(window.first_line).take(self.page);
         for (row, line) in lines.enumerate() {
             let top = first_top + (row * line_height) as i32;
-            let shown = (painter.fonts).fit(Face::Mono, line, right - left, scale);
+            let shown_line = (painter.fonts).fit(Face::Mono, line, right - left, scale);
             let at = (left, scale.centered(Face::Mono, top, line_height));
-            painter.out.text(&shown, at, theme.text);
+            painter.out.text(&shown_line, at, theme.text);
         }
-        let foot_top = (height - foot) as i32;
+        let foot_top = (height - footer_height) as i32;
         let note_right = (self.buttons.first()).map_or(right, |rect| rect.left);
         let max_width = note_right - painter.scaled(GAP) - left;
         let note = (painter.fonts).fit(Face::Caption, window.note, max_width, scale);
-        let at = (left, scale.centered(Face::Caption, foot_top, foot));
+        let at = (left, scale.centered(Face::Caption, foot_top, footer_height));
         painter.out.text(&note, at, theme.dim);
         for (index, (label, &rect)) in window.buttons.iter().zip(&self.buttons).enumerate() {
             if window.focus == Some(index) {

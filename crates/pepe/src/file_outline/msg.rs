@@ -13,11 +13,11 @@ pub enum FileOutlineMsg {
         answer: Answer<FileSymbolsView>,
     },
     /// Поставить курсор на место `at` текста, каким он был в ревизии `revision`; столбец - в
-    /// символах. При `aside` файл открывается в соседней панели.
+    /// символах. При `is_aside` файл открывается в соседней панели.
     GoTo {
         path: PathBuf,
         revision: u64,
         at: TextPosition,
-        aside: bool,
+        is_aside: bool,
     },
 }

@@ -2,7 +2,7 @@
 
 # panes_and_history.12.1 история пишет шаги поиска
 @ history/mod.rs
--            JumpCause::SearchStep { first } => first,
+-            JumpCause::SearchStep { is_first } => is_first,
 +            JumpCause::SearchStep { .. } => true,
 
 # panes_and_history.12.2 переход при открытом поиске пишет уход
@@ -12,7 +12,7 @@
 
 # panes_and_history.12.3 уход с места, где начали искать, не записан
 @ history/mod.rs
--            JumpCause::SearchStep { first } => first,
+-            JumpCause::SearchStep { is_first } => is_first,
 +            JumpCause::SearchStep { .. } => false,
 
 # panes_and_history.12.4 выбранное в предпросмотре ухода не пишет
@@ -64,14 +64,14 @@
 # panes_and_history.12.13 с последней вкладкой фокус из закрытой панели не уходит
 @ panes/state.rs
 -                if self.active == id {
--                    self.active = heir;
+-                    self.active = successor;
 -                }
-+                let _ = heir;
++                let _ = successor;
 
 # panes_and_history.12.14 закрыта показанная - показана первая, а не соседняя
 @ panes/state.rs
--                pane.shown = pane.tabs.get(index).or(pane.tabs.last()).cloned();
-+                pane.shown = pane.tabs.first().cloned();
+-                pane.shown_path = pane.tabs.get(index).or(pane.tabs.last()).cloned();
++                pane.shown_path = pane.tabs.first().cloned();
 
 # panes_and_history.12.15 перенос теряет прокрутку рядов
 @ panes/state.rs
@@ -103,8 +103,8 @@
 
 # panes_and_history.12.19 одна вкладка уносится в новую панель
 @ panes/state.rs
--        if from == beside && !self.can_split(from) {
-+        if from == beside && !self.can_split(from) && self.panes.len() > 9 {
+-        if from == neighbour_pane && !self.can_split(from) {
++        if from == neighbour_pane && !self.can_split(from) && self.panes.len() > 9 {
 
 # panes_and_history.12.20 влево при одной панели - вправо
 @ panes/state.rs
@@ -120,9 +120,9 @@
 @ panes/mod.rs
 -            cx.emit(PanesEvent::LocationLeft {
 -                from: (path, position),
--                searching,
+-                is_searching,
 -            });
-+            let _ = (path, position, searching);
++            let _ = (path, position, is_searching);
 
 # panes_and_history.12.24 щелчок в текст другой панели - не уход
 @ panes/mod.rs
@@ -216,10 +216,13 @@
 
 # panes_and_history.12.40 меню вкладки - о показанной
 @ panes/menu.rs
--        let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
+-        let tab = self
+-            .tabs
+-            .iter()
+-            .find(|(_, tab)| tab.opening_id == opening_id);
 -        let path = tab.map(|(path, _)| path.clone());
-+        let _ = opened;
-+let path = self.shown();
++        let _ = opening_id;
++let path = self.shown_path();
 
 # panes_and_history.12.41 повторное нажатие открывает меню заново
 @ panes/mod.rs
@@ -283,7 +286,7 @@
 
 # panes_and_history.13.1 место закрытой панели остаётся пустым
 @ ../../lib/src/editor/split_tree.rs
--                parts[heir].0 += share;
+-                parts[successor_index].0 += share;
 +                let _ = share;
 
 # panes_and_history.13.3 соседняя панель - первая, а не с самой длинной границей
@@ -293,7 +296,7 @@
 
 # panes_and_history.13.4 граница двигает не ту пару
 @ ../../lib/src/editor/split_tree.rs
--        if parts[index].1.first_pane() != after || index == 0 {
+-        if parts[index].1.first_pane() != pane_after || index == 0 {
 +        if index == 0 {
 
 # panes_and_history.13.5 вкладка в чужой середине не встаёт в панель
@@ -446,13 +449,13 @@
 
 # panes_and_history.14.16 граница уводит активную вкладку узкой панели с экрана
 @ panes/mod.rs
-             state.splits.set_share(after, share(divider));
+             state.splits.set_share(pane_after, share(divider));
 -            cx.send(PanesMsg::ScrollTabs(0));
 
 # panes_and_history.14.17 закрытие соседних уводит активную вкладку узкой панели с экрана
 @ panes/mod.rs
--        } else if has_stale_tabs || !added.is_empty() {
-+        } else if !added.is_empty() {
+-        } else if has_stale_tabs || !added_paths.is_empty() {
++        } else if !added_paths.is_empty() {
 
 # panes_and_history.14.18 полоса без стрелок показывает активную вкладку при каждом событии
 @ panes/tab_bar.rs

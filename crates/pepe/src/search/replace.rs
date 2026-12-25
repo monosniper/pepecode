@@ -99,7 +99,7 @@ impl Search {
         let open_texts = cx.ids::<Text>().filter_map(|path| {
             let text = cx.read::<Text>(path)?;
 
-            text.supported
+            text.is_supported
                 .then(|| (path.clone(), text.snapshot.clone()))
         });
         let open_texts: HashMap<PathBuf, Snapshot> = open_texts.collect();
@@ -135,7 +135,7 @@ impl Search {
             Ok(plan) => plan,
             Err(error) => {
                 let summary = ReplaceSummary {
-                    failed: vec![error],
+                    errors: vec![error],
                     ..ReplaceSummary::default()
                 };
                 cx.send(summary.status_message());
@@ -168,7 +168,7 @@ impl Search {
                 true => has_question.then_some(UiText::EditNotEditable),
             };
             if let Some(reason) = reason {
-                summary.failed.push(swap.failure_message(&path, t(reason)));
+                summary.errors.push(swap.failure_message(&path, t(reason)));
                 continue;
             }
             summary.count += replacements.len();

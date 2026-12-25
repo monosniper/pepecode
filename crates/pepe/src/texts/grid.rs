@@ -90,7 +90,7 @@ impl<'a> RowLayout<'a> {
     pub(super) fn char_ranges(&self, row: &Row, from: usize, to: usize) -> Vec<(f32, f32)> {
         let left = self.text_left(row);
         let index = |column: usize| column.saturating_sub(row.from);
-        let ranges = row.laid.char_ranges(index(from), index(to));
+        let ranges = row.laid_line.char_ranges(index(from), index(to));
 
         (ranges.into_iter())
             .map(|(start, end)| (left + start, left + end))
@@ -104,7 +104,7 @@ impl<'a> RowLayout<'a> {
 
     /// Правый край текста ряда от левого края области.
     pub(super) fn text_right(&self, row: &Row) -> f32 {
-        self.text_left(row) + row.laid.width()
+        self.text_left(row) + row.laid_line.width()
     }
 
     /// Кончается ли в ряду его строка.
@@ -213,7 +213,7 @@ impl<'a> RowLayout<'a> {
             _ => from_cell - inlay_cells(inlays_between(editor, line, 0, from)),
         };
         let layout = (tab_width, start_cell, direction);
-        let laid = (self.fonts).lay_code(&text, layout, self.style.scale);
+        let laid_line = (self.fonts).lay_code(&text, layout, self.style.scale);
         let mut gaps: Vec<(usize, f32)> = (inlays_between(editor, line, from, to).iter())
             .map(|inlay| (inlay.at.column - from, inlay.cells() as f32 * grid.cell))
             .collect();
@@ -226,7 +226,7 @@ impl<'a> RowLayout<'a> {
         {
             gaps.push((caret.column - from, preedit.width()));
         }
-        let laid = self.fonts.spread(&laid, &gaps);
+        let laid_line = self.fonts.spread(&laid_line, &gaps);
         let top = (editor.row_of(line) + row_in_line) as i64 - first as i64;
 
         Row {
@@ -243,7 +243,7 @@ impl<'a> RowLayout<'a> {
             from,
             to,
             first_char_x: from_cell as f32 * grid.cell,
-            laid,
+            laid_line,
         }
     }
 
@@ -326,9 +326,9 @@ impl<'a> RowLayout<'a> {
         let preedit = (self.preedit.as_ref())
             .filter(|_| self.editor.caret_position() == inlay.at)
             .map_or(0.0, |line| line.width());
-        let left = row.laid.gap_left(column, width + preedit);
+        let left = row.laid_line.gap_left(column, width + preedit);
 
-        match row.laid.is_right_to_left_at(column) {
+        match row.laid_line.is_right_to_left_at(column) {
             true => (left + preedit, width),
             false => (left, width),
         }
@@ -342,7 +342,7 @@ impl<'a> RowLayout<'a> {
         if let Some(column) = self.inlay(&row, x) {
             return TextPosition { line, column };
         }
-        let column = row.from + row.laid.caret_at(x);
+        let column = row.from + row.laid_line.caret_at(x);
         let column = match row.last {
             true => column,
             false => column.min(row.end.saturating_sub(1).max(row.start)),
@@ -355,7 +355,7 @@ impl<'a> RowLayout<'a> {
     /// граница, как у курсора.
     pub(super) fn char_for_word(&self, at: Point, rect: Rect) -> TextPosition {
         let (row, x) = self.row_at_point(at, rect);
-        let is_past_end = x >= row.laid.width();
+        let is_past_end = x >= row.laid_line.width();
 
         match is_past_end || self.inlay(&row, x).is_some() {
             true => self.caret_position_at(at, rect),
@@ -370,7 +370,7 @@ impl<'a> RowLayout<'a> {
 
         TextPosition {
             line: row.line,
-            column: (row.from + row.laid.char_at(x)).min(last_column),
+            column: (row.from + row.laid_line.char_at(x)).min(last_column),
         }
     }
 }

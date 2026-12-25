@@ -170,8 +170,8 @@ pub fn git(h: &Harness, arguments: &[&str]) {
 }
 
 /// Открывает окно проекта `files`, который лежит в репозитории на ветке `trunk` с одним коммитом.
-pub fn repo(files: &[(&str, &str)], reversed: bool) -> Harness {
-    let mut h = Harness::not_started(files, reversed);
+pub fn repo(files: &[(&str, &str)], is_order_reversed: bool) -> Harness {
+    let mut h = Harness::not_started(files, is_order_reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -182,9 +182,9 @@ pub fn repo(files: &[(&str, &str)], reversed: bool) -> Harness {
 
 /// Исполняет сценарий в репозитории при обоих порядках доставки.
 pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = repo(files, reversed);
+        let mut h = repo(files, is_order_reversed);
         scenario(&mut h);
         h.check();
     }
@@ -270,8 +270,8 @@ fn line_note(h: &Harness, name: &str) -> Option<(usize, String)> {
 
 #[test]
 fn missing_git_is_asked_about_once_per_project() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         git(&h, &["init", "-q", "-b", "trunk"]);
         h.set_missing_programs(&["git"]);
         h.begin();
@@ -476,8 +476,12 @@ pub fn head(h: &Harness) -> String {
 
 /// Проект `files`, открытый как запрос на слияние: его изменения - файлы `changed` из второго
 /// коммита.
-pub fn review_window(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -> Harness {
-    let mut h = Harness::not_started(files, reversed);
+pub fn review_window(
+    files: &[(&str, &str)],
+    changed: &[(&str, &str)],
+    is_order_reversed: bool,
+) -> Harness {
+    let mut h = Harness::not_started(files, is_order_reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -495,9 +499,9 @@ pub fn review_window(files: &[(&str, &str)], changed: &[(&str, &str)], reversed:
 
 fn both_reviews(changed: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     let files = &[("a.txt", "1\n2\n3\n4\n5\n6\n"), ("b.txt", "б\n")];
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = review_window(files, changed, reversed);
+        let mut h = review_window(files, changed, is_order_reversed);
         // Первый файл запрос показывает сам.
         if let Some((name, _)) = changed.first() {
             h.close(name);
@@ -699,9 +703,9 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
     let names: Vec<String> = (0..40).map(|number| format!("f{number:02}.txt")).collect();
     let files: Vec<(&str, &str)> = names.iter().map(|it| (it.as_str(), "б\n")).collect();
     let changed: Vec<(&str, &str)> = names.iter().map(|it| (it.as_str(), "в\n")).collect();
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let h = &mut review_window(&files, &changed, reversed);
+        let h = &mut review_window(&files, &changed, is_order_reversed);
         h.key("Ctrl+K");
         h.work();
         let changes_list = AreaKey {
@@ -746,13 +750,13 @@ fn files_segment_closes_the_lists_opened_over_each_other() {
         std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
-        assert!(h.visible(&chats));
+        assert!(h.is_visible(&chats));
         h.key("Ctrl+K");
         h.work();
-        assert!(h.visible(&changes) && !h.visible(&chats));
+        assert!(h.is_visible(&changes) && !h.is_visible(&chats));
         h.click_label(&PANEL, t(UiText::Files));
-        assert!(h.visible(&TREE));
-        assert!(!h.visible(&changes) && !h.visible(&chats));
+        assert!(h.is_visible(&TREE));
+        assert!(!h.is_visible(&changes) && !h.is_visible(&chats));
     });
 }
 
@@ -792,9 +796,9 @@ fn a_moved_cursor_stays_when_the_changes_come() {
 
 #[test]
 fn a_found_repository_paints_states_at_once() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::not_started(FILES, reversed);
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         git(&h, &["init", "-q", "-b", "trunk"]);
         git(&h, &["add", "-A"]);
         git(&h, &["commit", "-q", "-m", "начало"]);
@@ -896,10 +900,11 @@ fn real_git_directories_are_watched() {
         ("src", &[".git"][..]),
         ("копия", &[".git/worktrees/копия", ".git"]),
     ] {
-        for reversed in [false, true] {
+        for is_order_reversed in [false, true] {
             let dir = Harness::folder(&[("src/x.txt", "x\n"), (".gitignore", "копия\n")]);
             let window = super::harness::window(WIDTH, HEIGHT);
-            let mut h = Harness::with_root(dir.clone(), dir.join(project), window, reversed);
+            let mut h =
+                Harness::with_root(dir.clone(), dir.join(project), window, is_order_reversed);
             git(&h, &["init", "-q", "-b", "trunk"]);
             git(&h, &["add", "-A"]);
             git(&h, &["commit", "-q", "-m", "начало"]);

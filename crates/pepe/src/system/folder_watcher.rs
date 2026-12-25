@@ -297,11 +297,13 @@ mod tests {
     #[test]
     fn refusal_of_the_kernel_is_told_once() {
         let home = TempDir::new("watch-refused");
-        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_events = Arc::new(Mutex::new(Vec::new()));
         let sender = |number| {
-            let received = received.clone();
+            let received_events = received_events.clone();
 
-            SubscriptionSender::new(number, move |event| received.lock().unwrap().push(event))
+            SubscriptionSender::new(number, move |event| {
+                received_events.lock().unwrap().push(event)
+            })
         };
         let mut state = WatcherState {
             watcher: Some(Watcher::start(Proxy::new(|_| Ok(()))).unwrap()),
@@ -313,17 +315,22 @@ mod tests {
         }
         let outcomes = [true, true].map(|all| state.update_watched_dirs(all, |_| true));
         assert!(outcomes == [DispatchOutcome::Sent, DispatchOutcome::NothingSent]);
-        let received = received.lock().unwrap();
+        let received_events = received_events.lock().unwrap();
         assert!(
-            matches!(&received[..], [WatchEvent::Refused(_)]),
-            "{received:?}"
+            matches!(&received_events[..], [WatchEvent::Refused(_)]),
+            "{received_events:?}"
         );
     }
 
-    /// Подписка на каталог `root`, которая складывает события в `received`.
-    fn add_watch(state: &mut WatcherState, root: PathBuf, received: &Arc<Mutex<Vec<WatchEvent>>>) {
-        let received = Arc::clone(received);
-        let sender = SubscriptionSender::new(1, move |event| received.lock().unwrap().push(event));
+    /// Подписка на каталог `root`, которая складывает события в `received_events`.
+    fn add_watch(
+        state: &mut WatcherState,
+        root: PathBuf,
+        received_events: &Arc<Mutex<Vec<WatchEvent>>>,
+    ) {
+        let received_events = Arc::clone(received_events);
+        let sender =
+            SubscriptionSender::new(1, move |event| received_events.lock().unwrap().push(event));
         state.watches.insert(sender.id(), Watch { root, sender });
     }
 
@@ -331,18 +338,18 @@ mod tests {
     #[test]
     fn stopped_watcher_is_told_about() {
         let home = TempDir::new("watch-stopped");
-        let received = Arc::default();
+        let received_events = Arc::default();
         let mut state = WatcherState {
             watcher: Some(Watcher::start(Proxy::new(|_| Ok(()))).unwrap()),
             is_refusal_reported: true,
             ..WatcherState::default()
         };
-        add_watch(&mut state, home.to_path_buf(), &received);
+        add_watch(&mut state, home.to_path_buf(), &received_events);
         assert!(state.dispatch(Err("поток упал".into())) == DispatchOutcome::Sent);
         assert!(state.watcher.is_none());
-        let received = received.lock().unwrap();
-        let [WatchEvent::Refused(error), WatchEvent::EventsLost] = &received[..] else {
-            panic!("{received:?}");
+        let received_events = received_events.lock().unwrap();
+        let [WatchEvent::Refused(error), WatchEvent::EventsLost] = &received_events[..] else {
+            panic!("{received_events:?}");
         };
         assert_eq!(error, "поток упал");
     }

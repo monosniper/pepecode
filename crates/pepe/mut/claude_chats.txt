@@ -52,10 +52,10 @@
 
 # claude_chats.22.09 сообщение в показанную стенограмму начинает новый чат
 @ claude_chats/chats.rs
--        let shown = cx
+-        let shown_path = cx
 -            .read::<ShownFiles>(&())
 -            .and_then(|shown_files| shown_files.active());
-+        let shown = cx.read::<ShownFiles>(&()).and_then(|shown_files| shown_files.active()).filter(|_| false);
++        let shown_path = cx.read::<ShownFiles>(&()).and_then(|shown_files| shown_files.active()).filter(|_| false);
 
 # claude_chats.22.10 чат работает в каталоге проекта, а не первой строки стенограммы
 @ claude_chats/chats.rs

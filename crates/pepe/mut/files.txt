@@ -73,7 +73,7 @@
 
 # files.8.15 в корзину закрываются и правленые
 @ file_ops/mod.rs
--                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.dirty)
+-                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.is_dirty)
 +                    file.starts_with(&path) 
 @ file_ops/mod.rs
 -                    cx.send(TextsMsg::Close { paths });
@@ -95,7 +95,7 @@
 
 # files.8.22 вырезанное после вставки не забыто
 @ file_ops/mod.rs
--        if cut {
+-        if is_cut {
 -            self.clipboard.remove(&(), cx);
 -        }
 
@@ -151,8 +151,8 @@
 
 # files.8.33 Ctrl при отпускании не смотрится
 @ files/drag.rs
--                let (paths, copy) = (pressed.paths, is_copy(cx));
-+                let (paths, copy) = (pressed.paths, false);
+-                let (paths, copy) = (pressed_rows.paths, is_copy(cx));
++                let (paths, copy) = (pressed_rows.paths, false);
 
 # files.8.34 нажатая среди выделенных сразу выбирается одна
 @ files/choose.rs

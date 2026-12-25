@@ -170,8 +170,8 @@
 
 # exec_and_disk.1.31 читаемый файл читается снова
 @ texts/files.rs
-         if let Some(opening) = self.opening.get_mut(&path) {
-             (opening.target, opening.params) = (target, params);
+         if let Some(pending_opening) = self.pending_openings.get_mut(&path) {
+             (pending_opening.target, pending_opening.params) = (target, params);
 -            return;
 +            if path.as_os_str().is_empty() {
 +return;
@@ -181,10 +181,10 @@
 # exec_and_disk.1.32 итог чтения без записи открывает
 = итог чтения без ожидания не приходит: отмена ожидания отменяет и чтение, паника Texts отменяет его работы
 @ texts/files.rs
--        let Some(opening) = self.opening.remove(&path) else {
+-        let Some(pending_opening) = self.pending_openings.remove(&path) else {
 -            return;
 -        };
-+        let opening = self.opening.remove(&path).unwrap_or(Opening {
++        let pending_opening = self.pending_openings.remove(&path).unwrap_or(Opening {
 +            target: None,
 +            params: OpenParams::default(),
 +            rescued_text: None,
@@ -269,15 +269,16 @@
 
 # exec_and_disk.1.55 закрытие окна не ждёт записи
 @ unsaved_changes/mod.rs
--            self.exit_wait.insert((), ExitWait::WritesEnd(after), cx);
-+            cx.exit(after);
+-            self.exit_wait
+-                .insert((), ExitWait::WritesEnd(after_exit), cx);
++            cx.exit(after_exit);
 
 # exec_and_disk.1.56 проверок после записи нет
 @ unsaved_changes/mod.rs
                      && cx.ids::<PendingWrite>().next().is_none()
                  {
                      self.exit_wait.remove(&(), cx);
--                    self.quit(after, cx);
+-                    self.quit(after_exit, cx);
 
 # exec_and_disk.1.57 действие не отменяет отложенное закрытие окна
 @ unsaved_changes/mod.rs
@@ -289,7 +290,7 @@
 @ texts/mod.rs
              raw_docblocks: std::mem::take(&mut self.raw_docblocks),
 -            ..Texts::default()
-+opening: std::mem::take(&mut self.opening),..Texts::default()
++pending_openings: std::mem::take(&mut self.pending_openings),..Texts::default()
 
 # exec_and_disk.1.59 changed у Hints не повторяем
 @ hints/mod.rs
@@ -358,7 +359,7 @@
 
 # exec_and_disk.1.68 вкладка убрана раньше места в ряду
 @ panes/mod.rs
-         for (path, new_path) in stale {
+         for (path, new_path) in stale_tabs {
 +if new_path.is_none() {
 +self.tabs.remove(&path, cx);
 +}
@@ -408,7 +409,7 @@
 @ disk/check.rs
 -        cx.emit(DiskEvent::Changed {
 -            paths: Vec::new(),
--            moved: Vec::new(),
+-            created_or_deleted: Vec::new(),
 -            all: true,
 -        });
 
@@ -450,18 +451,19 @@
 
 # exec_and_disk.2.12 ждущее окошко другого спросившего не открывается
 @ popup/mod.rs
--        if let Some(dialog) = self.waiting.pop_front() {
-+        if let Some(dialog) = self.waiting.pop_front().filter(|_| false) {
+-        if let Some(dialog) = self.waiting_dialogs.pop_front() {
++        if let Some(dialog) = self.waiting_dialogs.pop_front().filter(|_| false) {
 
 # exec_and_disk.2.13 заменённому вопросу не сказано, что он отменён
 @ popup/mod.rs
-         if let Some(dialog) = replaced {
+         if let Some(dialog) = replaced_dialog {
 -            cx.answer(dialog.responder, Reply::Withdrawn);
 +            drop(dialog);
 
 # exec_and_disk.2.14 отменённый ждущий вопрос остаётся в очереди Popup
 @ popup/mod.rs
--        self.waiting.retain(|dialog| dialog.responder.id() != id);
+-        self.waiting_dialogs
+-            .retain(|dialog| dialog.responder.id() != id);
 
 # exec_and_disk.2.15 исчезнувшие при сбросе виды не снимаются
 @ exec/mod.rs
@@ -522,7 +524,7 @@
 @ disk/check.rs
 -        let (contents, revision) = (self.contents(path, text), text.revision());
 +        let (mut contents, revision) = (self.contents(path, text), text.revision());
-+contents.retain(|_| !text.dirty);
++contents.retain(|_| !text.is_dirty);
 
 # exec_and_disk.3.06 содержимое сравнивается без кодировки
 @ disk/check.rs
@@ -536,9 +538,9 @@
 
 # exec_and_disk.3.08 вкладка узнаёт текст по пути
 @ panes/mod.rs
--            .map(|(path, tab)| (path.clone(), texts.get(&tab.opened).copied()))
+-            .map(|(path, tab)| (path.clone(), texts.get(&tab.opening_id).copied()))
 +            .map(|(path, tab)| {
-+let new_path = texts.get(&tab.opened).copied();
++let new_path = texts.get(&tab.opening_id).copied();
 +(path.clone(), new_path.filter(|new_path| *new_path == path))
 +})
 
@@ -555,7 +557,7 @@
 # exec_and_disk.3.11 чтение для предпросмотра не отменяется
 @ texts/files.rs
 -        let is_opening = self
--            .opening
+-            .pending_openings
 -            .get(path)
 -            .is_some_and(|it| it.params.for_preview);
 +        let is_opening = false;
@@ -577,7 +579,7 @@
 @ texts/files.rs
          if params.for_preview
              && self
-                 .opening
+                 .pending_openings
                  .get(&path)
 -                .is_some_and(|it| !it.params.for_preview)
 +                .is_some_and(|it| it.params.in_other_pane)
@@ -637,7 +639,9 @@
 
 # exec_and_disk.3.23 в аварийную копию пишутся и тексты без правок
 @ registry.rs
--    texts.filter(|text| text.dirty).map(|text| &text.snapshot)
+-    texts
+-        .filter(|text| text.is_dirty)
+-        .map(|text| &text.snapshot)
 +    texts.map(|text| &text.snapshot)
 
 # exec_and_disk.3.24 сменившееся при сбросе наблюдатели получают последними
@@ -743,14 +747,14 @@
 
 # exec_and_disk.3.41 вопрос об удалённом держит чистый текст
 @ disk/check.rs
--            DiskState::ForeignContent { .. } if text.dirty => {
+-            DiskState::ForeignContent { .. } if text.is_dirty => {
 +            DiskState::ForeignContent { .. }
-+                if text.dirty || self.conflicts.get(&path).is_some() =>
++                if text.is_dirty || self.conflicts.get(&path).is_some() =>
 +            {
 
 # exec_and_disk.3.42 у вопроса об удалённом без правок две кнопки
 @ disk/mod.rs
--        let is_dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
+-        let is_dirty = views.read::<Text>(path).is_some_and(|text| text.is_dirty);
 +        let is_dirty = views.read::<Text>(path).is_some();
 
 # exec_and_disk.3.43 нечитаемый чистый файл оставляет вопрос
@@ -839,8 +843,8 @@
 
 # exec_and_disk.3.64 опустевшая панель остаётся
 @ panes/state.rs
--            if let Some(heir) = self.splits.remove(id) {
-+            if let Some(heir) = self.splits.remove(id).filter(|_| self.panes.len() > 9) {
+-            if let Some(successor) = self.splits.remove(id) {
++            if let Some(successor) = self.splits.remove(id).filter(|_| self.panes.len() > 9) {
 
 # exec_and_disk.3.65 курсор открытого файла не ставится на место
 @ texts/edit.rs
@@ -926,7 +930,7 @@
 
 # exec_and_disk.4.08 чистый текст с другой отметкой не сверяется
 @ disk/mod.rs
--                    conflict.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
+-                    conflict.disk_stamp.is_some() && text.is_some_and(|text| !text.is_dirty)
 +                    conflict.disk_stamp.is_some() && text.is_none()
 
 # exec_and_disk.4.09 отказ взятого проверки файлов на диске не просит
@@ -937,12 +941,12 @@
 
 # exec_and_disk.4.11 тексту принадлежат все ревизии открытия
 @ texts/open.rs
--        revision >= self.loaded
-+        revision >= self.opened
+-        revision >= self.history_start
++        revision >= self.opening_id
 
 # exec_and_disk.4.12 перечитанный истории не начинает
 @ texts/open.rs
--        self.loaded = self.editor.buffer().revision();
+-        self.history_start = self.editor.buffer().revision();
 
 # exec_and_disk.4.13 запись берёт за прежнюю свою любую
 @ disk/mod.rs
@@ -1065,13 +1069,13 @@
                      && cx.ids::<PendingWrite>().next().is_none()
                  {
                      self.exit_wait.remove(&(), cx);
--                    self.quit(after, cx);
-+                    cx.exit(after);
+-                    self.quit(after_exit, cx);
++                    cx.exit(after_exit);
 
 # exec_and_disk.5.16 вкладки сводятся в порядке имён
 @ panes/mod.rs
--        stale.sort_by_key(|(_, new_path)| new_path.is_some());
-+        stale.sort_by_key(|(_, new_path)| new_path.is_none());
+-        stale_tabs.sort_by_key(|(_, new_path)| new_path.is_some());
++        stale_tabs.sort_by_key(|(_, new_path)| new_path.is_none());
 
 # exec_and_disk.5.18 аварийная копия бросает правки, если корень сменился в той же обработке события
 @ exec/mod.rs

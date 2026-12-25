@@ -207,7 +207,7 @@ impl Changes {
     fn footer_shape(&self) -> FooterShape {
         FooterShape {
             source: self.source_label(),
-            is_since_point: self.since.is_some(),
+            is_since_point: self.since_point.is_some(),
         }
     }
 
@@ -337,7 +337,7 @@ impl Changes {
                 self.ask_last_commit(super::msg::LastCommitPurpose::Undo, cx);
             }
             // У изменений с точки сообщения нет.
-            (KeyAction::FocusNext, _) if self.since.is_some() => {}
+            (KeyAction::FocusNext, _) if self.since_point.is_some() => {}
             (KeyAction::FocusNext, Part::List) => self.focus_part(Part::Message, cx),
             (KeyAction::FocusNext, Part::Message) => self.focus_part(Part::List, cx),
             // Esc из сообщения возвращает к списку, а сегмент "Файлы" закрывает вкладку сразу.
@@ -357,10 +357,10 @@ impl Changes {
             ChangesSpot::Row(row) => {
                 self.focus_part(Part::List, cx);
                 self.edit_list(cx, |list, _, _| list.select_without_scroll(row));
-                let aside = cx
+                let is_aside = cx
                     .views()
                     .are_modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
-                match aside {
+                match is_aside {
                     true => self.open_selected(true, cx),
                     false => self.compare_selected(cx),
                 }
@@ -426,7 +426,7 @@ impl Changes {
             },
             area: TAB,
             anchor: Anchor::Point(point),
-            acts: COMMIT_MENU.to_vec(),
+            actions: COMMIT_MENU.to_vec(),
             enabled: Vec::new(),
         });
     }
@@ -439,7 +439,7 @@ impl Changes {
         };
         let has_button = file.group.button().is_some();
         let is_staged = file.group == super::rows::Group::Staged;
-        let acts = [
+        let actions = [
             (KeyAction::GitStage, has_button),
             (KeyAction::GitRevertFile, has_button),
             (KeyAction::GitOpenFile, true),
@@ -455,7 +455,7 @@ impl Changes {
             },
             area: TAB,
             anchor: Anchor::Point(at),
-            acts: (acts.into_iter())
+            actions: (actions.into_iter())
                 .filter_map(|(action, is_shown)| is_shown.then_some(action))
                 .collect(),
             enabled: is_staged
@@ -638,7 +638,7 @@ impl Changes {
         let source = self.source_label();
         let footer = ChangesFooter {
             source: &source,
-            content: match self.since {
+            content: match self.since_point {
                 Some(_) => FooterContent::Point {
                     accept: t(UiText::AcceptAll),
                     revert: t(UiText::RevertAll),

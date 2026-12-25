@@ -18,7 +18,7 @@ impl Preview {
         let Some(text_preview) = self.text_previews.get_mut(path, cx) else {
             return;
         };
-        let Some(PreviewContent::Svg(svg)) = &text_preview.parsed else {
+        let Some(PreviewContent::Svg(svg)) = &text_preview.parsed_content else {
             return;
         };
         let Some(picture) = &svg.picture else {
@@ -186,11 +186,16 @@ impl Preview {
         (at, wheel): (Point, WheelEvent),
         cx: &mut Cx<Self>,
     ) {
-        let has_picture = |it: &TextPreview| matches!(&it.parsed, Some(PreviewContent::Svg(has_picture)) if has_picture.picture.is_some());
+        let has_picture = |it: &TextPreview| {
+            matches!(
+                &it.parsed_content,
+                Some(PreviewContent::Svg(svg)) if svg.picture.is_some()
+            )
+        };
         let is_svg = self.text_previews.get(path).is_some_and(has_picture);
         if !is_svg {
             let is_markdown =
-                |it: &TextPreview| matches!(&it.parsed, Some(PreviewContent::Markdown(_)));
+                |it: &TextPreview| matches!(&it.parsed_content, Some(PreviewContent::Markdown(_)));
             let is_markdown = self.text_previews.get(path).is_some_and(is_markdown);
             let changes_code_size = cx.views().are_modifiers_held(Gesture::CodeSize.mods());
             let wheel = match is_markdown && !changes_code_size {

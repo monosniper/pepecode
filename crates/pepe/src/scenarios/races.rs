@@ -100,7 +100,7 @@ fn text_from_disk_for_a_former_revision_is_dropped() {
             path,
             revision,
             buffer,
-            detected: pepe_core::IndentationLayer::default(),
+            detected_indentation: pepe_core::IndentationLayer::default(),
             stamp,
         });
         assert_eq!(h.text("a.rs"), "xalpha\n");
@@ -169,7 +169,7 @@ fn check_overtaken_by_the_reload_asks_nothing() {
         h.finish(finished_reads);
         h.key("y");
         h.finish(finished_checks);
-        assert_eq!((h.questions(), h.dirty("a.rs")), (0, true));
+        assert_eq!((h.questions(), h.is_dirty("a.rs")), (0, true));
     });
 }
 
@@ -213,7 +213,7 @@ fn taken_from_disk_for_the_former_opening_is_dropped() {
         h.key("y");
         h.finish(reload_reads);
         assert_eq!(
-            (h.text("a.rs"), h.dirty("a.rs")),
+            (h.text("a.rs"), h.is_dirty("a.rs")),
             ("сy диска\n".into(), true)
         );
     });
@@ -236,7 +236,7 @@ fn written_for_the_former_opening_does_not_stamp_the_new_one() {
         h.settle();
         h.watched(&["a.rs"]);
         h.settle();
-        assert_eq!((h.questions(), h.dirty("a.rs")), (0, true));
+        assert_eq!((h.questions(), h.is_dirty("a.rs")), (0, true));
     });
 }
 

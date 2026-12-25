@@ -28,8 +28,8 @@ impl ScaledImages {
         self.0.retain(|image| image.source.strong_count() > 0);
         let source = Arc::downgrade(picture);
         let is_same = |image: &ScaledImage| image.source.ptr_eq(&source);
-        let cached = (self.0.iter()).position(|image| image.key == key && is_same(image));
-        let image = match cached {
+        let cached_index = (self.0.iter()).position(|image| image.key == key && is_same(image));
+        let image = match cached_index {
             Some(index) => self.0.remove(index),
             None => {
                 if self.0.iter().filter(|image| is_same(image)).count() >= MAX_SIZES

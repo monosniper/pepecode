@@ -287,13 +287,13 @@ fn launch_command(
     crate::infra::panics::spawn("ожидание процесса", move || {
         let _ = end_sender.send(ProcessEnd::Exited(child.wait()));
     });
-    let started = Instant::now();
+    let started_at = Instant::now();
     let mut open_pipes = usize::from(output.is_some()) + usize::from(error_output.is_some());
     let (mut status, mut is_overflow, mut wait_error) = (None, false, None);
     let mut is_stopped = false;
     let mut deadline = timeout;
     while status.is_none() || open_pipes > 0 {
-        let time_left = deadline.saturating_sub(started.elapsed());
+        let time_left = deadline.saturating_sub(started_at.elapsed());
         let wait = watch.map_or(time_left, |_| time_left.min(NEED_CHECK_INTERVAL));
         let end = end_receiver.recv_timeout(wait);
         if let Some(watch) = watch
@@ -314,7 +314,7 @@ fn launch_command(
             Ok(ProcessEnd::Exited(Ok(exit_status))) => {
                 status = Some(exit_status);
                 if watch.is_some() {
-                    deadline = deadline.min(started.elapsed() + OUTPUT_GRACE);
+                    deadline = deadline.min(started_at.elapsed() + OUTPUT_GRACE);
                 }
             }
             Ok(ProcessEnd::Closed) => open_pipes -= 1,
@@ -334,9 +334,9 @@ fn launch_command(
     // потомок.
     if status.is_none() && !is_overflow && crate::platform::terminate_group(group_id).is_ok() {
         // Программа успевает убрать за собой: git, например, снимает замок индекса.
-        let asked = Instant::now();
+        let asked_at = Instant::now();
         while let Ok(end) =
-            end_receiver.recv_timeout(TERMINATION_GRACE.saturating_sub(asked.elapsed()))
+            end_receiver.recv_timeout(TERMINATION_GRACE.saturating_sub(asked_at.elapsed()))
         {
             if let ProcessEnd::Exited(exit) = end {
                 // Программа могла успеть кончить дело, когда её попросили остановиться.
@@ -536,31 +536,38 @@ mod tests {
         script: &str,
         is_needed: &dyn Fn() -> bool,
     ) -> (Result<Option<ProcessOutput>, String>, String) {
-        let seen = std::cell::RefCell::new(Vec::new());
+        let error_output = std::cell::RefCell::new(Vec::new());
         let watch = Watch {
-            on_error_output: &|bytes| seen.borrow_mut().extend_from_slice(bytes),
+            on_error_output: &|bytes| error_output.borrow_mut().extend_from_slice(bytes),
             is_needed,
         };
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         let result = run_watched(command, None, PROBE, &watch);
 
-        (result, String::from_utf8(seen.into_inner()).unwrap())
+        (
+            result,
+            String::from_utf8(error_output.into_inner()).unwrap(),
+        )
     }
 
     #[test]
     fn watched_program_shows_its_errors_and_stops_when_not_needed() {
-        let (result, seen) = watch_script("printf a >&2; printf b >&2; echo c; exit 4", &|| true);
+        let (result, error_output) =
+            watch_script("printf a >&2; printf b >&2; echo c; exit 4", &|| true);
         let output = result.unwrap().unwrap();
         assert_eq!((output.success, output.code), (false, Some(4)));
-        assert_eq!((output.output.as_str(), seen.as_str()), ("c\n", "ab"));
+        assert_eq!(
+            (output.output.as_str(), error_output.as_str()),
+            ("c\n", "ab")
+        );
         assert_eq!(output.error_output, "ab");
 
-        let started = Instant::now();
-        let is_needed = || started.elapsed() < Duration::from_millis(200);
+        let started_at = Instant::now();
+        let is_needed = || started_at.elapsed() < Duration::from_millis(200);
         let (result, _) = watch_script("sleep 30", &is_needed);
         assert!(result.unwrap().is_none());
-        assert!(started.elapsed() < TERMINATION_GRACE);
+        assert!(started_at.elapsed() < TERMINATION_GRACE);
     }
 
     /// Хук может оставить работать свой процесс: итога программы он не задерживает и сам жив.
@@ -569,12 +576,12 @@ mod tests {
         let directory = crate::infra::util::TempDir::new("process-left");
         let marker = directory.join("done");
         let script = format!("(sleep 2; touch {}) & exit 0", marker.display());
-        let started = Instant::now();
+        let started_at = Instant::now();
         let (result, _) = watch_script(&script, &|| true);
         assert!(result.unwrap().unwrap().success);
-        assert!(started.elapsed() < Duration::from_millis(1900));
+        assert!(started_at.elapsed() < Duration::from_millis(1900));
         while !marker.exists() {
-            assert!(started.elapsed() < PROBE, "оставленный процесс убит");
+            assert!(started_at.elapsed() < PROBE, "оставленный процесс убит");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -599,9 +606,9 @@ mod tests {
         assert!(run_script(&format!("trap 'touch убрано; exit' TERM; {waiting}")).is_err());
         assert!(directory.join("убрано").exists());
         // Кто просьбы не слышит, того убивают.
-        let started = Instant::now();
+        let started_at = Instant::now();
         assert!(run_script(&format!("trap '' TERM; {waiting}")).is_err());
-        assert!(started.elapsed() < TERMINATION_GRACE + PROBE);
+        assert!(started_at.elapsed() < TERMINATION_GRACE + PROBE);
     }
 
     #[test]
@@ -629,8 +636,11 @@ mod tests {
         fs::write(&program, "").unwrap();
         crate::platform::set_mode(&program, 0o755).unwrap();
         assert!(command("~/bin/claude", &home).is_ok());
-        let up = "../".repeat(env::current_dir().unwrap().components().count());
-        let relative = format!("{up}{}", program.strip_prefix("/").unwrap().display());
+        let path_to_root = "../".repeat(env::current_dir().unwrap().components().count());
+        let relative = format!(
+            "{path_to_root}{}",
+            program.strip_prefix("/").unwrap().display()
+        );
         assert!(crate::platform::is_executable(Path::new(&relative)));
         for text in ["./bin/claude", "bin/claude", &relative] {
             let error = Phrase::NoProgram(&text).to_string();
@@ -654,9 +664,9 @@ mod tests {
             Duration::from_millis(700),
             limit,
         );
-        let started = Instant::now();
+        let started_at = Instant::now();
         while !directory.join("done").exists() {
-            assert!(started.elapsed() < PROBE, "канал потомка закрыт");
+            assert!(started_at.elapsed() < PROBE, "канал потомка закрыт");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -682,13 +692,13 @@ mod tests {
             Err("плохо".into())
         );
         assert!(call("нет-такой-программы", &[] as &[&str], None, None, PROBE).is_err());
-        let started = Instant::now();
+        let started_at = Instant::now();
         let timed_out = call("sleep", &["30"], None, None, Duration::from_millis(200));
         assert_eq!(timed_out, Err("нет ответа за 0.2 с".into()));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started_at.elapsed() < Duration::from_secs(5));
         // Потомок, который держит канал вывода, убивается вместе с группой, поэтому ответ приходит
         // вовремя.
-        let started = Instant::now();
+        let started_at = Instant::now();
         let killed = call(
             "sh",
             &["-c", "sleep 30 & wait"],
@@ -697,10 +707,10 @@ mod tests {
             Duration::from_millis(200),
         );
         assert!(killed.is_err());
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started_at.elapsed() < Duration::from_secs(5));
         // Программа вышла, а фоновый потомок держит канал: срок не меняется, вывод - то, что успели
         // прочитать.
-        let started = Instant::now();
+        let started_at = Instant::now();
         let output = call(
             "sh",
             &["-c", "echo готово; sleep 30 &"],
@@ -709,7 +719,7 @@ mod tests {
             Duration::from_millis(200),
         );
         assert_eq!(output, Ok("готово\n".into()));
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started_at.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
@@ -744,9 +754,9 @@ mod tests {
 
     #[test]
     fn endless_output_is_cut_at_the_cap_and_the_program_killed() {
-        let started = Instant::now();
+        let started_at = Instant::now();
         let result = launch("yes".as_ref(), &[] as &[&str], None, None, PROBE, 1 << 20);
         assert_eq!(result.err(), Some("yes: вывод больше 1 МБ".into()));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started_at.elapsed() < Duration::from_secs(5));
     }
 }

@@ -15,11 +15,11 @@ use crate::markdown::ImageRaster;
 /// При стольких пикселях (128 МБ) кэш сбрасывается.
 const MAX_CACHED_PIXELS: usize = 32_000_000;
 
-/// Прочитанные картинки. В `cached` по пути лежат время изменения файла и растр; `None` - файл
-/// не декодируется.
+/// Прочитанные картинки. В `cached_images` по пути лежат время изменения файла и растр; `None` -
+/// файл не декодируется.
 #[derive(Clone, Debug, Default)]
 pub struct Images {
-    cached: HashMap<PathBuf, (SystemTime, Option<ImageRaster>)>,
+    cached_images: HashMap<PathBuf, (SystemTime, Option<ImageRaster>)>,
     pixels: usize,
 }
 
@@ -31,7 +31,7 @@ impl Images {
         let modified_time = std::fs::metadata(&path)
             .and_then(|metadata| metadata.modified())
             .ok()?;
-        if let Some((cached_time, raster)) = self.cached.get(&path)
+        if let Some((cached_time, raster)) = self.cached_images.get(&path)
             && *cached_time == modified_time
         {
             return raster.clone();
@@ -45,16 +45,17 @@ impl Images {
         });
         let pixel_count = pixels_of(raster.as_ref());
         // Файл сменился: прежний растр уступает место новому.
-        if let Some((_, outdated)) = self.cached.remove(&path) {
+        if let Some((_, outdated)) = self.cached_images.remove(&path) {
             self.pixels -= pixels_of(outdated.as_ref());
         }
         // Ограничение: на пределе сбрасывается весь кэш. Если это станет мешать, вытеснять по
         // давности.
         if self.pixels + pixel_count > MAX_CACHED_PIXELS {
-            (self.cached, self.pixels) = (HashMap::new(), 0);
+            (self.cached_images, self.pixels) = (HashMap::new(), 0);
         }
         self.pixels += pixel_count;
-        self.cached.insert(path, (modified_time, raster.clone()));
+        self.cached_images
+            .insert(path, (modified_time, raster.clone()));
 
         raster
     }
@@ -164,9 +165,9 @@ mod tests {
         load(&mut images);
         let pixels = images.pixels;
         assert!(pixels > 0);
-        let later = SystemTime::now() + std::time::Duration::from_secs(5);
+        let later_time = SystemTime::now() + std::time::Duration::from_secs(5);
         let file = std::fs::File::options().write(true).open(&picture).unwrap();
-        file.set_modified(later).unwrap();
+        file.set_modified(later_time).unwrap();
         load(&mut images);
         assert_eq!(images.pixels, pixels);
     }

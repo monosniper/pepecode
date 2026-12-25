@@ -49,7 +49,7 @@ impl Exec {
         let is_grabbing = captured_pointer.is_some_and(|it| match it.capture {
             PointerCapture::Drag | PointerCapture::FieldSelection => false,
             PointerCapture::MoveDialog => true,
-            PointerCapture::DragItem => it.moved,
+            PointerCapture::DragItem => it.is_dragged,
         });
         let is_selecting_field =
             captured_pointer.is_some_and(|it| it.capture == PointerCapture::FieldSelection);

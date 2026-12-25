@@ -54,9 +54,9 @@ fn any_opening_forgets_the_unfinished_jump() {
             at: Some((2, 0).into()),
             params,
         });
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         h.ask_open("far.txt", false);
-        h.finish(finished);
+        h.finish(finished_works);
         h.settle();
         assert_eq!(h.tabs(), "!here.txt *far.txt|");
         assert_eq!(caret_position(h, "far.txt").line, 0);
@@ -65,19 +65,19 @@ fn any_opening_forgets_the_unfinished_jump() {
 }
 
 /// Открывает запрос на слияние, в котором в `hop.txt` изменены строки 1 и 3.
-fn review_window(reversed: bool) -> Harness {
+fn review_window(is_order_reversed: bool) -> Harness {
     let files = &[("hop.txt", "a\nb\nc\nd\ne\n")];
 
-    super::vcs::review_window(files, &[("hop.txt", "a\nB\nc\nD\ne\n")], reversed)
+    super::vcs::review_window(files, &[("hop.txt", "a\nB\nc\nD\ne\n")], is_order_reversed)
 }
 
 /// Переход F7 к изменённой строке пишется в историю: Alt+Left возвращает назад, Alt+Right - снова к
 /// ней.
 #[test]
 fn changed_line_hop_is_a_jump_back_and_forth() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = review_window(reversed);
+        let mut h = review_window(is_order_reversed);
         h.open("hop.txt", false);
         h.work();
         assert_eq!(

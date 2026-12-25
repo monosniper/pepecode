@@ -2,20 +2,24 @@
 
 # redraw.01 исчезнувший примитив остаётся на экране
 @ ../../ui/src/draw/redraw.rs
--    ([appeared, gone, reordered].into_iter().flatten())
-+    let _ = gone;
-+    ([appeared, reordered].into_iter().flatten())
+-    ([added_stamps, removed_stamps, reordered_stamps]
+-        .into_iter()
+-        .flatten())
++    let _ = removed_stamps;
++    ([added_stamps, reordered_stamps].into_iter().flatten())
 
 # redraw.02 появившийся примитив не рисуется
 @ ../../ui/src/draw/redraw.rs
--    ([appeared, gone, reordered].into_iter().flatten())
-+    let _ = appeared;
-+    ([gone, reordered].into_iter().flatten())
+-    ([added_stamps, removed_stamps, reordered_stamps]
+-        .into_iter()
+-        .flatten())
++    let _ = added_stamps;
++    ([removed_stamps, reordered_stamps].into_iter().flatten())
 
 # redraw.03 буфер позапрошлого кадра получает изменения одного
 @ ../../ui/src/draw/redraw.rs
--            _ => joined(self.damage.range(..age).flatten().copied().collect()),
-+            _ => joined(self.damage.range(..1).flatten().copied().collect()),
+-            _ => join_parts(self.damage.range(..age).flatten().copied().collect()),
++            _ => join_parts(self.damage.range(..1).flatten().copied().collect()),
 
 # redraw.04 после смены размера окна прошлый кадр годится
 @ ../../ui/src/draw/redraw.rs
@@ -34,18 +38,18 @@
 
 # redraw.07 изменение под затемнением не доходит до окна
 @ ../../ui/src/draw/redraw.rs
--                let damage = joined([&dimmed_damage[..], &above_damage].concat());
-+                let damage = joined(above_damage);
+-                let damage = join_parts([&dimmed_damage[..], &above_damage].concat());
++                let damage = join_parts(above_damage);
 
 # redraw.08 справа от закрытого не рисуется
 @ ../../ui/src/draw/redraw.rs
--    [above, below, left, right]
-+    [above, below, left, PixelRect { width: 0, ..right }]
+-    [upper_part, lower_part, left, right]
++    [upper_part, lower_part, left, PixelRect { width: 0, ..right }]
 
 # redraw.09 примитив закрывает нарисованное после него
 @ ../../ui/src/draw/redraw.rs
 -            for clip in visible_parts(visible, covers(index + 1).map(|(_, cover)| *cover)) {
-+            for clip in visible_parts(visible, covers(range.start).map(|(_, cover)| *cover).filter(|cover| *cover != placed.bounds)) {
++            for clip in visible_parts(visible, covers(range.start).map(|(_, cover)| *cover).filter(|cover| *cover != placed_item.bounds)) {
 
 # redraw.10 скруглённые углы считаются закрашенными
 @ ../../ui/src/draw/placed.rs
@@ -119,7 +123,7 @@
 
 # redraw.24 строка с глифом шрифта системы равна строке с заглушкой
 @ ../../ui/src/draw/fonts.rs
--            && self.laid.glyph_ids().eq(other.laid.glyph_ids())
+-            && self.layout.glyph_ids().eq(other.layout.glyph_ids())
 
 # redraw.25 подложка картинки остаётся от прежней темы
 @ ../../ui/src/draw/raster/zoomed_image.rs

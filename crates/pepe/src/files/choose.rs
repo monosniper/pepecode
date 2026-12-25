@@ -278,9 +278,9 @@ impl Files {
 }
 
 /// Открывает файл во вкладке и ставит в неё фокус.
-fn open_file(path: PathBuf, aside: bool, cx: &mut Cx<Files>) {
+fn open_file(path: PathBuf, is_aside: bool, cx: &mut Cx<Files>) {
     let params = OpenParams {
-        in_other_pane: aside,
+        in_other_pane: is_aside,
         show: true,
         ..OpenParams::default()
     };

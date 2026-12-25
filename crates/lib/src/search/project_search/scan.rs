@@ -154,8 +154,8 @@ pub fn suggest_name(
     let pattern = format!("\\b{first_letters}[[:alnum:]_]*");
     let arguments = ["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern];
     let (mut command, limit) = git::command(root, &arguments, SUGGESTION_TIMEOUT).ok()?;
-    let started = Instant::now();
-    let is_over = || is_stale() || started.elapsed() > limit;
+    let started_at = Instant::now();
+    let is_over = || is_stale() || started_at.elapsed() > limit;
     let max_distance = (length / 4).max(1);
     let mut words = HashSet::new();
     read_while_fresh(&mut command, &is_over, |output| {
@@ -288,7 +288,7 @@ pub fn found_line(
         column,
         length,
         text,
-        found: (start, start + shown_length),
+        match_range: (start, start + shown_length),
         colors: Vec::new(),
         spot: crate::lang::syntax::snippets::SnippetRange {
             start: source_start,
@@ -355,7 +355,7 @@ mod tests {
         let source = format!("  {}needle{}", "а".repeat(context), "б".repeat(context));
         let long_line = found_line(PathBuf::from("a"), "a".into(), 0, &source, 2 + context, 6);
         let shown_letters: Vec<char> = long_line.text.chars().collect();
-        let (start, end) = long_line.found;
+        let (start, end) = long_line.match_range;
         assert_eq!(
             shown_letters[start..end].iter().collect::<String>(),
             "needle"
@@ -370,11 +370,11 @@ mod tests {
         );
         let short_line = found_line(PathBuf::from("a"), "a".into(), 0, "  x needle", 4, 6);
         assert_eq!(
-            (short_line.text.as_str(), short_line.found),
+            (short_line.text.as_str(), short_line.match_range),
             ("x needle", (2, 8))
         );
         // Найденное начинается в отступе: видна только его часть после отступа.
-        let shown = |column, length| {
+        let shown_line = |column, length| {
             found_line(
                 PathBuf::from("a"),
                 "a".into(),
@@ -383,16 +383,16 @@ mod tests {
                 column,
                 length,
             )
-            .found
+            .match_range
         };
-        assert_eq!([shown(2, 5), shown(0, 2)], [(0, 3), (0, 0)]);
+        assert_eq!([shown_line(2, 5), shown_line(0, 2)], [(0, 3), (0, 0)]);
     }
 
     #[test]
     fn found_trailing_spaces_stay_in_the_text() {
         let line = found_line(PathBuf::from("a"), "a".into(), 0, "abc   ", 3, 3);
-        assert_eq!((line.text.as_str(), line.found), ("abc   ", (3, 6)));
-        assert!(line.found.1 <= line.text.chars().count());
+        assert_eq!((line.text.as_str(), line.match_range), ("abc   ", (3, 6)));
+        assert!(line.match_range.1 <= line.text.chars().count());
     }
 
     #[test]
@@ -401,7 +401,7 @@ mod tests {
         let line = found_line(PathBuf::from("a"), "a".into(), 0, &source, 0, source.len());
         assert_eq!(line.text.chars().count(), 2 * CONTEXT_CHARS + 1);
         assert!(line.text.ends_with('…'));
-        assert_eq!(line.found, (0, CONTEXT_CHARS));
+        assert_eq!(line.match_range, (0, CONTEXT_CHARS));
         assert_eq!(line.length, 3 * CONTEXT_CHARS);
     }
 
@@ -440,10 +440,10 @@ mod tests {
         }
         let suggest = |is_stale| suggest_name(&programs, "neddle", &move || is_stale);
         for (is_stale, time) in [(true, Duration::ZERO), (false, SUGGESTION_TIMEOUT)] {
-            let started = Instant::now();
+            let started_at = Instant::now();
             assert_eq!(suggest(is_stale), None);
-            assert!(started.elapsed() >= time);
-            assert!(started.elapsed() < time + Duration::from_secs(20));
+            assert!(started_at.elapsed() >= time);
+            assert!(started_at.elapsed() < time + Duration::from_secs(20));
         }
         fs::remove_file(std::env::var_os("SLOW").unwrap()).unwrap();
         assert_eq!(suggest(false), Some("needle".into()));
@@ -482,7 +482,7 @@ mod tests {
                     line.line,
                     line.column,
                     line.text.as_str(),
-                    line.found,
+                    line.match_range,
                 )
             })
             .collect();
@@ -500,7 +500,7 @@ mod tests {
     fn cut_list_of_files_makes_the_result_incomplete() {
         let root = crate::infra::util::TempDir::new("grep-cut");
         fs::write(root.join("a.txt"), "needle\n").unwrap();
-        let found = |is_truncated| {
+        let search_result = |is_truncated| {
             let files = ProjectFiles {
                 paths: vec!["a.txt".into()],
                 is_truncated,
@@ -515,10 +515,13 @@ mod tests {
             )
         };
         assert_eq!(
-            (found(true).lines.len(), found(true).is_incomplete),
+            (
+                search_result(true).lines.len(),
+                search_result(true).is_incomplete
+            ),
             (1, true)
         );
-        assert!(!found(false).is_incomplete);
+        assert!(!search_result(false).is_incomplete);
     }
 
     #[test]
@@ -528,14 +531,18 @@ mod tests {
         let sample = crate::files::disk::encodings::tests::SAMPLE;
         let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();
-        let found = search(
+        let search_result = search(
             &root,
             &literal_query("мягких"),
             &Encodings::new(),
             &|| false,
         );
 
-        let texts: Vec<_> = found.lines.iter().map(|line| line.text.as_str()).collect();
+        let texts: Vec<_> = search_result
+            .lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect();
         assert_eq!(texts, [sample]);
     }
 

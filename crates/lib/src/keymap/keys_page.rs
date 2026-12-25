@@ -86,12 +86,12 @@ impl ShortcutCheck {
     }
 }
 
-/// Запись сочетания. `slot` - номер плашки действия (длина списка - новое сочетание), `heard` - что
+/// Запись сочетания. `slot` - номер плашки действия (длина списка - новое сочетание), `input` - что
 /// нажато, `reset` - окошко открыл сброс действия, чьё сочетание по умолчанию отдано другому.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recording {
     pub slot: usize,
-    pub heard: RecordedInput,
+    pub input: RecordedInput,
     pub reset: bool,
 }
 
@@ -370,7 +370,7 @@ impl<F: SearchInput> KeysPage<F> {
             focus: record.unwrap_or(0),
             record: record.map(|slot| Recording {
                 slot,
-                heard: RecordedInput::Nothing,
+                input: RecordedInput::Nothing,
                 reset: false,
             }),
         });
@@ -386,7 +386,7 @@ impl<F: SearchInput> KeysPage<F> {
             focus: slot,
             record: Some(Recording {
                 slot,
-                heard: RecordedInput::Shortcut(shortcut),
+                input: RecordedInput::Shortcut(shortcut),
                 reset: true,
             }),
         });
@@ -401,7 +401,7 @@ impl<F: SearchInput> KeysPage<F> {
         if let Some(popup) = &mut self.popup {
             popup.record = Some(Recording {
                 slot: popup.focus,
-                heard: RecordedInput::Nothing,
+                input: RecordedInput::Nothing,
                 reset: false,
             });
         }
@@ -423,9 +423,9 @@ impl<F: SearchInput> KeysPage<F> {
     }
 
     /// Запоминает нажатое во время записи.
-    pub fn record_input(&mut self, heard: RecordedInput) {
+    pub fn record_input(&mut self, input: RecordedInput) {
         if let Some(record) = self.popup.as_mut().and_then(|popup| popup.record.as_mut()) {
-            (record.heard, record.reset) = (heard, false);
+            (record.input, record.reset) = (input, false);
         }
     }
 
@@ -441,7 +441,7 @@ impl<F: SearchInput> KeysPage<F> {
         let popup = self.popup?;
         let record = popup.record?;
 
-        Some(match record.heard {
+        Some(match record.input {
             RecordedInput::Nothing => ShortcutCheck::Waiting,
             RecordedInput::Unknown => ShortcutCheck::Unknown,
             RecordedInput::Shortcut(shortcut) => verdict(keymap, popup.act, record.slot, shortcut),
@@ -454,7 +454,7 @@ impl<F: SearchInput> KeysPage<F> {
     pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
         let popup = self.popup?;
         let record = popup.record?;
-        let RecordedInput::Shortcut(shortcut) = record.heard else {
+        let RecordedInput::Shortcut(shortcut) = record.input else {
             return None;
         };
         let verdict = self.verdict(keymap)?;
@@ -468,16 +468,17 @@ impl<F: SearchInput> KeysPage<F> {
                 self.record_input(RecordedInput::Nothing);
                 return None;
             }
-            ShortcutCheck::Collision(rivals) => {
-                for &rival in &rivals {
-                    let remaining: Vec<Shortcut> = (keymap.shortcuts(rival).into_iter())
-                        .filter(|&kept| kept != shortcut)
-                        .collect();
-                    values.push(value(rival, &remaining));
+            ShortcutCheck::Collision(conflicting_actions) => {
+                for &conflicting_action in &conflicting_actions {
+                    let remaining_shortcuts: Vec<Shortcut> =
+                        (keymap.shortcuts(conflicting_action).into_iter())
+                            .filter(|&other_shortcut| other_shortcut != shortcut)
+                            .collect();
+                    values.push(value(conflicting_action, &remaining_shortcuts));
                 }
                 let notice_text = Phrase::TakenFrom {
                     shortcut: &shortcut,
-                    act: &names(&rivals),
+                    act: &names(&conflicting_actions),
                 };
                 notice = Some(notice_text.to_string());
             }
@@ -679,19 +680,21 @@ mod tests {
     /// Действие работает в двух контекстах, и в каждом сочетание занято своим соперником.
     #[test]
     fn replaced_shortcut_is_taken_from_every_rival() {
-        let taken = Shortcut::new(Mods::CTRL.with(Mods::ALT), Letter(b'K'));
-        let rivals = [KeyAction::EditDuplicate, KeyAction::FindCase];
+        let taken_shortcut = Shortcut::new(Mods::CTRL.with(Mods::ALT), Letter(b'K'));
+        let conflicting_actions = [KeyAction::EditDuplicate, KeyAction::FindCase];
         let line = |(key, text): (String, Option<String>)| format!("{key} = {}\n", text.unwrap());
-        let text: String = rivals.map(|rival| line(value(rival, &[taken]))).concat();
+        let text: String = conflicting_actions
+            .map(|conflicting_action| line(value(conflicting_action, &[taken_shortcut])))
+            .concat();
         let (settings, problems) = parse(&text);
         assert_eq!(problems, Vec::<String>::new());
         let mut page: KeysPage = KeysPage::default();
         page.open(KeyAction::FindNext, None, None);
         page.record_at(9);
-        page.record_input(RecordedInput::Shortcut(taken));
+        page.record_input(RecordedInput::Shortcut(taken_shortcut));
         assert_eq!(
             page.verdict(&settings.keymap),
-            Some(ShortcutCheck::Collision(rivals.into()))
+            Some(ShortcutCheck::Collision(conflicting_actions.into()))
         );
         let (values, notice) = page.confirm(&settings.keymap).unwrap();
         assert_eq!(
@@ -710,10 +713,15 @@ mod tests {
             settings
                 .keymap
                 .shortcuts(KeyAction::FindNext)
-                .contains(&taken)
+                .contains(&taken_shortcut)
         );
-        for rival in rivals {
-            assert!(!settings.keymap.shortcuts(rival).contains(&taken));
+        for conflicting_action in conflicting_actions {
+            assert!(
+                !settings
+                    .keymap
+                    .shortcuts(conflicting_action)
+                    .contains(&taken_shortcut)
+            );
         }
     }
 

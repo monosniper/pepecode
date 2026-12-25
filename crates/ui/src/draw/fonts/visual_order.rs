@@ -19,28 +19,29 @@ pub(crate) fn reorder_grid(
     (cell, tab_width): (f32, usize),
     direction: Direction,
 ) -> (VisualOrder, Vec<f32>) {
-    let placed = place(text, tab_width, direction);
+    let placed_graphemes = place(text, tab_width, direction);
     let bytes: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
     for glyph in glyphs {
         // Лигатура занимает места всех своих букв.
         let column = |byte: usize| bytes.partition_point(|&start| start < byte);
         let (start, end) = (column(glyph.start), column(glyph.end));
-        let first = placed.partition_point(|grapheme| grapheme.next <= start);
-        let covered = (placed[first..].iter()).take_while(|it| it.column < end.max(start + 1));
+        let first = placed_graphemes.partition_point(|grapheme| grapheme.next <= start);
+        let covered =
+            (placed_graphemes[first..].iter()).take_while(|it| it.column < end.max(start + 1));
         let left = covered.map(|grapheme| grapheme.left).min();
-        if let (Some(left), Some(grapheme)) = (left, placed.get(first)) {
+        if let (Some(left), Some(grapheme)) = (left, placed_graphemes.get(first)) {
             glyph.x += (left as f32 - grapheme.cell as f32) * cell;
         }
     }
     let (mut boxes, mut caret_edges) = (Vec::new(), Vec::new());
-    for grapheme in &placed {
+    for grapheme in &placed_graphemes {
         let edge = |cells: usize| cells as f32 * cell;
         let count = grapheme.next - grapheme.column;
         let char_box = (edge(grapheme.left), edge(grapheme.left + grapheme.width));
         boxes.extend(std::iter::repeat_n(char_box, count));
         caret_edges.extend(std::iter::repeat_n(edge(grapheme.caret()), count));
     }
-    caret_edges.push(end_cell(&placed, direction) as f32 * cell);
+    caret_edges.push(end_cell(&placed_graphemes, direction) as f32 * cell);
 
     (VisualOrder { boxes, direction }, caret_edges)
 }
@@ -88,14 +89,14 @@ mod tests {
     #[test]
     fn letter_without_a_glyph_stands_after_the_previous_one() {
         let fonts = Fonts::new();
-        let order = |text: &str, lost: usize, direction| {
+        let order = |text: &str, lost_glyph: usize, direction| {
             let line = fonts.lay(Face::Body, text, Scale::DEFAULT);
-            let mut glyphs = line.laid.glyphs.clone();
+            let mut glyphs = line.layout.glyphs.clone();
             glyphs.sort_by_key(|glyph| glyph.start);
             let edges: Vec<(f32, f32)> = (glyphs.iter())
                 .map(|glyph| (glyph.x, glyph.x + glyph.w))
                 .collect();
-            glyphs.remove(lost);
+            glyphs.remove(lost_glyph);
             let (order, carets) = order_of_glyphs(text, &glyphs, line.width(), direction);
 
             (edges, order.boxes, carets, line.width())

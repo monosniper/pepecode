@@ -2,7 +2,7 @@
 
 # text_view.3a.01 плавная прокрутка рисуется без добавки
 @ texts/open.rs
--        (cell, self.vertical.drawn(self.editor.top(), now))
+-        (cell, self.vertical.drawn_position(self.editor.top(), now))
 +        (cell, self.editor.top())
 
 # text_view.3a.02 кэш строк не различает масштаб

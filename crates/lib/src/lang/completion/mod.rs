@@ -62,7 +62,7 @@ fn position_after_replacement(
     if (position.line, position.column) < (end.line, end.column) {
         return position;
     }
-    let new_end = shifted(*start, text);
+    let new_end = position_after_text(*start, text);
     match position.line == end.line {
         true => TextPosition {
             line: new_end.line,
@@ -76,7 +76,7 @@ fn position_after_replacement(
 }
 
 /// Место после вставки текста `text` в место `position`.
-pub fn shifted(position: TextPosition, text: &str) -> TextPosition {
+pub fn position_after_text(position: TextPosition, text: &str) -> TextPosition {
     match text.rsplit_once('\n') {
         Some((head, tail)) => TextPosition {
             line: position.line + head.matches('\n').count() + 1,

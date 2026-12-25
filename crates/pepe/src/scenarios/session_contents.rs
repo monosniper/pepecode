@@ -76,8 +76,8 @@ fn numbered_lines(count: usize, line: impl Fn(usize) -> String) -> String {
 #[test]
 fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
     let text = "строка 1\nстрока 2\n";
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(&[("a.txt", text)], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(&[("a.txt", text)], is_order_reversed);
         let mut session_text = numbered_lines(MAX_REMEMBERED_FILES, |number| {
             format!("place 0.0-1.2;0.0;0;0; <проект>/f{number}")
         });
@@ -186,8 +186,8 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         format!("// {number} {long_line}")
     }));
     let files = [("a.rs", code.as_str())];
-    for reversed in [false, true] {
-        let mut h = Harness::new(&files, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::new(&files, is_order_reversed);
         h.open("a.rs", false);
         let unfolded_rows = tab_state(&h, "a.rs").3;
         h.click_times(fold_marker_point(&h, "a.rs", 0.0), Button::Left, 1);
@@ -199,7 +199,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         h.key("Shift+Right");
         let point = h.at(&text_area, 2, 2);
         h.wheel(point, 1.0);
-        h.sideways(point, 1.0);
+        h.wheel_sideways(point, 1.0);
         h.advance_and_wake(Duration::from_secs(2));
         h.settle();
         let initial_state = tab_state(&h, "a.rs");
@@ -222,7 +222,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         let mut reopened = Harness::with_project(
             h.path("").components().collect(),
             harness::window(harness::WIDTH, harness::HEIGHT),
-            reversed,
+            is_order_reversed,
         );
         reopened.begin();
         reopened.settle();
@@ -246,8 +246,8 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
 /// сеансе.
 #[test]
 fn wrap_off_of_the_session_beats_the_setting_and_is_written_back() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(&[("a.rs", "alpha\n")], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(&[("a.rs", "alpha\n")], is_order_reversed);
         write_session(
             &h,
             "tab <проект>/a.rs\nshown <проект>/a.rs\nwrap off <проект>/a.rs\n",
@@ -257,23 +257,23 @@ fn wrap_off_of_the_session_beats_the_setting_and_is_written_back() {
         h.settle();
         let file_path = h.path("a.rs");
         assert_eq!(h.see::<Text>(&file_path).unwrap().wraps, Some(false));
-        assert!(!h.wrapped());
+        assert!(!h.is_wrapped());
         let wrap_line = |state| format!("\nwrap {state} {}\n", file_path.display());
         h.key("Alt+Z");
         pass_save_deadline(&mut h);
-        assert!(h.wrapped());
+        assert!(h.is_wrapped());
         let saved_session = read_session(&h).unwrap();
         assert!(saved_session.contains(&wrap_line("on")), "{saved_session}");
         h.key("Alt+Z");
         pass_save_deadline(&mut h);
-        assert!(!h.wrapped());
+        assert!(!h.is_wrapped());
         let saved_session = read_session(&h).unwrap();
         assert!(saved_session.contains(&wrap_line("off")), "{saved_session}");
     }
 }
 
 /// Окно без проекта, в списке недавних которого стоят `names`.
-fn window_without_project(names: &[&str], reversed: bool) -> Harness {
+fn window_without_project(names: &[&str], is_order_reversed: bool) -> Harness {
     let files: Vec<(String, &str)> = names
         .iter()
         .map(|name| (format!("{name}/a.rs"), "a\n"))
@@ -291,7 +291,7 @@ fn window_without_project(names: &[&str], reversed: bool) -> Harness {
     fs::create_dir_all(&state_dir).unwrap();
     fs::write(state_dir.join("recent"), recent_lines.concat()).unwrap();
     let window = harness::window(harness::WIDTH, 700.0);
-    let mut h = Harness::with_root(dir, PathBuf::new(), window, reversed);
+    let mut h = Harness::with_root(dir, PathBuf::new(), window, is_order_reversed);
     h.begin();
 
     h
@@ -322,8 +322,8 @@ fn menu_texts(h: &Harness) -> Vec<String> {
 /// Открытый проект из недавних не убирается.
 #[test]
 fn last_row_passes_the_pick_up_and_the_open_project_stays() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(&["p1", "p2", "p3"], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(&["p1", "p2", "p3"], is_order_reversed);
         for key in ["Down", "Down", "Down"] {
             h.key(key);
         }
@@ -337,8 +337,8 @@ fn last_row_passes_the_pick_up_and_the_open_project_stays() {
         assert_eq!(recent_projects(&h), (vec![], 0));
         assert_eq!(saved_projects(&h), Vec::<PathBuf>::new());
     }
-    for reversed in [false, true] {
-        let mut h = window_without_project(&["p1", "p2"], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(&["p1", "p2"], is_order_reversed);
         h.choose_folder(Some(h.path("p1")));
         h.key("Enter");
         h.settle();
@@ -384,8 +384,8 @@ fn remove_button_point(h: &mut Harness, area: &AreaKey, text: &str) -> Point {
 /// меню проекта Delete и крестик оставляют меню открытым, а строку "Открыть папку…" убрать нельзя.
 #[test]
 fn recent_project_is_forgotten_by_the_cross_of_its_row() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(&["p1", "p2", "p3"], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(&["p1", "p2", "p3"], is_order_reversed);
         h.key("Down");
         h.key("Down");
         let button_point = remove_button_point(&mut h, &WELCOME, "p2");
@@ -400,8 +400,8 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(saved_projects(&h), [h.path("p1"), h.path("p3")]);
     }
-    for reversed in [false, true] {
-        let mut h = window_without_project(&["p1", "p2", "p3", "p4"], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(&["p1", "p2", "p3", "p4"], is_order_reversed);
         h.choose_folder(Some(h.path("p4")));
         h.key("Enter");
         h.settle();
@@ -431,8 +431,8 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
 /// на соседний, меню закрывается.
 #[test]
 fn delete_in_the_row_menu_of_the_welcome_forgets_the_project() {
-    for reversed in [false, true] {
-        let mut h = window_without_project(&["p1", "p2", "p3"], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(&["p1", "p2", "p3"], is_order_reversed);
         let row_point = h.label(&WELCOME, "p2");
         h.click_at(row_point, Button::Right);
         h.settle();
@@ -483,9 +483,9 @@ fn project_switch_keeps_the_width_of_the_files_panel() {
 /// своим байтам: его могли перевести в другую.
 #[test]
 fn encoding_of_the_session_is_used_once() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let koi8 = pepe_core::FileEncoding::named("KOI8-R").unwrap();
-        let mut h = Harness::not_started(&[], reversed);
+        let mut h = Harness::not_started(&[], is_order_reversed);
         let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
         std::fs::write(h.path("a.txt"), encoded(SAMPLE, cp1251)).unwrap();
         write_session(&h, "tab <проект>/a.txt\nencoding KOI8-R <проект>/a.txt\n");

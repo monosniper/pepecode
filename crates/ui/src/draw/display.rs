@@ -43,11 +43,11 @@ pub enum Item {
         alpha: u32,
     },
     /// Часть квадрата, которая лежит вне круга радиуса `radius`; квадрат построен от `center` в
-    /// сторону `toward`.
+    /// сторону `corner_direction`.
     Fillet {
         center: (f32, f32),
         radius: f32,
-        toward: (f32, f32),
+        corner_direction: (f32, f32),
         color: u32,
     },
     /// Дуга кольца: начинается от доли оборота `from`, считая сверху по часовой стрелке, и занимает

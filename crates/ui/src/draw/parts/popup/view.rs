@@ -63,18 +63,18 @@ pub struct PopupRow<'a> {
 /// Вид всплывающего списка.
 #[derive(Clone, Copy)]
 pub enum PopupKind<'a> {
-    /// Меню; при `tall` у пунктов есть вторая строка.
-    Menu { tall: bool },
+    /// Меню; при `is_tall` у пунктов есть вторая строка.
+    Menu { is_tall: bool },
     /// Места в файлах: шапка с заголовком и именем, внизу набранное и счётчик. `filters` - кнопки,
-    /// отбирающие места по виду: значок, подсказка и включена ли; пусто, если их нет. `wide` -
+    /// отбирающие места по виду: значок, подсказка и включена ли; пусто, если их нет. `is_wide` -
     /// широкий список: в его строках код.
     Locations {
         title: &'a str,
         name: &'a str,
-        typed: &'a str,
+        typed_text: &'a str,
         counter: &'a str,
         filters: &'a [(Icon, &'static str, bool)],
-        wide: bool,
+        is_wide: bool,
     },
     /// Дополнение: в подвале клавиша вставки и сводка вариантов.
     Completion { summary: &'a str },
@@ -86,7 +86,7 @@ pub struct PopupView<'a> {
     /// Точка, у которой стоит список: он под ней, а если снизу мало места, то над ней.
     pub at: (f64, f64),
     /// До какой строки прокручен список, возможно дробное.
-    pub scrolled: f64,
+    pub scroll_offset: f64,
     pub rows: &'a [PopupRow<'a>],
     pub selected: usize,
     pub kind: PopupKind<'a>,

@@ -213,7 +213,7 @@ impl Diag {
                 state.follow_text(revision, journal);
             }
         }
-        if is_new_version && text.supported {
+        if is_new_version && text.is_supported {
             self.queue.schedule(cx, path);
         }
     }
@@ -244,7 +244,7 @@ impl Diag {
         let is_shown = |hovered_problem: &HoveredProblemView| {
             self.hovered_problem
                 .get(&())
-                .is_some_and(|shown| shown.0.text == hovered_problem.text)
+                .is_some_and(|shown_problem| shown_problem.0.text == hovered_problem.text)
         };
         match hovered_problem {
             Some(hovered_problem) if is_shown(&hovered_problem) => {}
@@ -362,9 +362,12 @@ impl Component for Diag {
             }
             Event::FileOps(FileOpsEvent::Moved { old, .. }) => self.files_moved(old, cx),
             Event::Disk(DiskEvent::Changed {
-                paths, moved, all, ..
+                paths,
+                created_or_deleted,
+                all,
+                ..
             }) => {
-                let is_scope_changed = *all || !moved.is_empty();
+                let is_scope_changed = *all || !created_or_deleted.is_empty();
                 if is_scope_changed || !paths.is_empty() {
                     self.disk_changed(paths, is_scope_changed, cx);
                 }

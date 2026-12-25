@@ -259,7 +259,7 @@ mod tests {
     };
 
     /// Левый край значка и надписи строки символа: текст, левый и правый края.
-    fn drawn(row: &FoundSymbolRow) -> (f32, Vec<(String, f32, f32)>) {
+    fn drawn_texts(row: &FoundSymbolRow) -> (f32, Vec<(String, f32, f32)>) {
         let (mut out, fonts) = (DrawList::default(), Fonts::new());
         let background = RowBackground {
             rect: ROW,
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn symbol_row_goes_from_the_icon_to_the_file_at_the_right_edge() {
-        let (icon_left, texts) = drawn(&symbol("Runner", "process", "src/run.rs"));
+        let (icon_left, texts) = drawn_texts(&symbol("Runner", "process", "src/run.rs"));
         assert_eq!(icon_left, ROW.left + 8.0);
         let [name, container, place] = &texts[..] else {
             panic!("{texts:?}");
@@ -317,7 +317,7 @@ mod tests {
             depth: 2,
             ..symbol("Runner", "", "")
         };
-        assert_eq!(drawn(&nested).0, icon_left + 2.0 * SYMBOL_INDENT);
+        assert_eq!(drawn_texts(&nested).0, icon_left + 2.0 * SYMBOL_INDENT);
     }
 
     #[test]
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn long_texts_of_a_symbol_row_do_not_meet() {
         let long = "abcdefghij".repeat(10);
-        let (_, texts) = drawn(&symbol("run", &long, &long));
+        let (_, texts) = drawn_texts(&symbol("run", &long, &long));
         let [name, container, place] = &texts[..] else {
             panic!("{texts:?}");
         };
@@ -374,10 +374,10 @@ mod tests {
         assert!(container.0.ends_with('…') && place.0.starts_with('…'));
         assert!(place.1 >= container.2 + 8.0 - 0.01 && place.1 < container.2 + 24.0);
         assert!((place.2 - right).abs() < 0.01);
-        let (_, texts) = drawn(&symbol("run", &long, ""));
+        let (_, texts) = drawn_texts(&symbol("run", &long, ""));
         assert!(is_near(texts[1].2, right), "{:?}", texts[1]);
         // Имя длиннее строки обрезано её краем.
-        let (_, texts) = drawn(&symbol(&long, "", ""));
+        let (_, texts) = drawn_texts(&symbol(&long, "", ""));
         assert!(is_near(texts[0].2, right), "{:?}", texts[0]);
     }
 }

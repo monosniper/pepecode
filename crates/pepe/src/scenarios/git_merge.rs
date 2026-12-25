@@ -250,9 +250,9 @@ fn solved_files_go_to_the_index_and_then_comes_the_message() {
         click(h, MergeSpot::Take(MergeSide::Ours, 0));
         click(h, MergeSpot::Done);
         refresh(h);
-        assert!(!h.visible(&MERGE));
+        assert!(!h.is_visible(&MERGE));
         assert!(output(h, &["ls-files", "-u"]).is_empty());
-        assert!(h.visible(&CHANGES));
+        assert!(h.is_visible(&CHANGES));
         let message = words(h, &CHANGES).join(" ");
         assert!(message.contains("Merge branch"), "{message}");
         press(h, "Ctrl+Enter");
@@ -267,14 +267,14 @@ fn window_is_closed_and_opened_again() {
     both_merging(|h| {
         click(h, MergeSpot::Take(MergeSide::Ours, 1));
         click(h, MergeSpot::Close);
-        assert!(!h.visible(&MERGE));
+        assert!(!h.is_visible(&MERGE));
         assert!(h.text("a.txt").starts_with("один\nдва свои\n"));
         press(h, "Ctrl+K");
         h.click_label(&CHANGES, "a.txt");
         h.settle();
         assert!(has(h, "1 из 2 решено"), "{:?}", words(h, &MERGE));
         press(h, "Esc");
-        assert!(!h.visible(&MERGE));
+        assert!(!h.is_visible(&MERGE));
     });
 }
 
@@ -282,11 +282,11 @@ fn window_is_closed_and_opened_again() {
 fn merge_is_aborted_from_the_window() {
     both_merging(|h| {
         click(h, MergeSpot::Abort);
-        assert!(h.visible(&MODAL) && h.visible(&MERGE));
+        assert!(h.is_visible(&MODAL) && h.is_visible(&MERGE));
         h.click_label(&MODAL, t(UiText::AbortMerge));
         h.settle();
         refresh(h);
-        assert!(!h.visible(&MERGE));
+        assert!(!h.is_visible(&MERGE));
         assert_eq!(std::fs::read_to_string(h.path("a.txt")).unwrap(), OURS);
     });
 }
@@ -302,7 +302,7 @@ fn deletion_against_an_edit_is_solved_too() {
             click(h, MergeSpot::TakeAll(side));
             click(h, MergeSpot::Done);
             refresh(h);
-            assert!(!h.visible(&MERGE), "{side:?}");
+            assert!(!h.is_visible(&MERGE), "{side:?}");
             let text = std::fs::read_to_string(h.path("a.txt")).ok();
             assert_eq!(text.as_deref(), expected);
             assert!(output(h, &["ls-files", "-u"]).is_empty());
@@ -351,6 +351,6 @@ fn window_survives_a_panic() {
         click(h, MergeSpot::Take(MergeSide::Ours, 1));
         h.exec.panic_component(ComponentId::Diffs);
         h.settle();
-        assert!(h.visible(&MERGE) && has(h, "1 из 2 решено"));
+        assert!(h.is_visible(&MERGE) && has(h, "1 из 2 решено"));
     });
 }

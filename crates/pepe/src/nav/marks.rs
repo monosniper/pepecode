@@ -124,7 +124,7 @@ impl Nav {
         };
         let (revision, can_ask) = (
             text.revision(),
-            text.served_as().is_some() && text.supported,
+            text.served_as().is_some() && text.is_supported,
         );
         let root = super::locations::project_root(cx);
         let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &root);
@@ -222,7 +222,7 @@ impl Nav {
             Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return,
             _ => return self.hierarchy.forget_step(&step),
         };
-        let hierarchy_answer = match &*answer.found {
+        let hierarchy_answer = match &*answer.answer {
             ServerAnswer::TypeHierarchy(items) => HierarchyAnswer::Items(Some(items.clone())),
             ServerAnswer::Symbols(symbols) => {
                 HierarchyAnswer::Outline(Type::all(symbols.as_deref()))

@@ -74,7 +74,7 @@ impl FileSymbolSearch {
 }
 
 /// Символы `symbols` на местах после правок `edits`: структура могла отстать от текста.
-fn shifted(symbols: &[Symbol], edits: &[TextChange]) -> Vec<Symbol> {
+fn shifted_symbols(symbols: &[Symbol], edits: &[TextChange]) -> Vec<Symbol> {
     let shift = |position: TextPosition| {
         let place = (position.line, position.column);
         let ((line, column), _) = position_after_edit(place, edits, |place| place.chars);
@@ -149,12 +149,12 @@ impl Search {
         let Some((line, search)) = self.file_symbols() else {
             return;
         };
-        let typed = line.query_field.text().trim();
+        let typed_text = line.query_field.text().trim();
         let symbols = file_symbols(search.path.as_ref(), &cx.views())
             .ok()
             .cloned();
         let all = symbols.as_ref().map_or(&[][..], |it| &it.symbols);
-        let (rows, best_row) = matching_symbols(all, typed);
+        let (rows, best_row) = matching_symbols(all, typed_text);
         let caret = search.path.as_ref().and_then(|path| cx.read::<Caret>(path));
         let journal = search
             .path
@@ -163,7 +163,10 @@ impl Search {
         let edits = (journal.zip(symbols.as_ref()))
             .and_then(|(journal, view)| journal.changes_since(view.revision));
         let at_caret = caret.and_then(|caret| {
-            innermost_symbol(&shifted(all, &edits.unwrap_or_default()), caret.position)
+            innermost_symbol(
+                &shifted_symbols(all, &edits.unwrap_or_default()),
+                caret.position,
+            )
         });
         let kept_row = (search.selected_symbol())
             .filter(|_| keeps_selection && search.list.selected() != search.suggested_row);
@@ -181,7 +184,7 @@ impl Search {
                 .min_by_key(|(_, symbol)| distance(symbol))
                 .map(|(row, _)| row)
         });
-        let selected = kept_row.unwrap_or_else(|| match typed.is_empty() {
+        let selected = kept_row.unwrap_or_else(|| match typed_text.is_empty() {
             true => at_caret.unwrap_or(0),
             false => best_row,
         });
@@ -207,7 +210,7 @@ impl Search {
 
     /// Закрывает окошко и ставит курсор на имя выбранного символа; если список пуст, ничего не
     /// делает.
-    pub(super) fn open_file_symbol(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    pub(super) fn open_file_symbol(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         let selected = self.file_symbols().and_then(|(_, search)| {
             let row = search.rows.get(search.list.selected())?;
             let view = search.symbols.as_ref()?;
@@ -216,7 +219,7 @@ impl Search {
                 path: search.path.clone()?,
                 revision: view.revision,
                 at: view.symbols[row.index].name_start,
-                aside,
+                is_aside,
             })
         });
         if let Some(msg) = selected {

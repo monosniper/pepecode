@@ -80,11 +80,11 @@ pub(super) fn rows() -> Vec<Measure> {
     let Some(mut window) = open_request() else {
         return Vec::new();
     };
-    let shown = window
+    let shown_files = window
         .headless
         .exec
         .read::<crate::panes::view::ShownFiles>(&());
-    let Some(path) = shown.and_then(|shown| shown.active()).cloned() else {
+    let Some(path) = shown_files.and_then(|shown| shown.active()).cloned() else {
         return Vec::new();
     };
     let Some(viewport) = window.headless.exec.read::<Viewport>(&path).cloned() else {

@@ -213,10 +213,10 @@ impl PictureTab {
 
 /// Показан ли файл `path` в активной панели: анимация идёт только в ней.
 pub(super) fn is_active(path: &Path, views: &ViewReader) -> bool {
-    let shown = views.read::<ShownFiles>(&());
+    let shown_files = views.read::<ShownFiles>(&());
 
-    shown
-        .and_then(|shown| shown.active())
+    shown_files
+        .and_then(|shown_files| shown_files.active())
         .is_some_and(|it| it.as_path() == path)
 }
 

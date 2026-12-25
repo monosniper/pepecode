@@ -202,8 +202,8 @@ impl ClaudeChats {
         }
     }
 
-    fn paste_clipboard(&mut self, number: u64, pasted: ClipboardRead, cx: &mut Cx<Self>) {
-        match pasted {
+    fn paste_clipboard(&mut self, number: u64, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
+        match clipboard {
             Ok(Some(content)) if self.line.get(&()).is_some_and(|line| line.number == number) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.field.paste(&content.text);
@@ -355,7 +355,9 @@ impl Component for ClaudeChats {
                 self.open_line(cx);
             }
             ClaudeChatsMsg::RequirementAnswered(_) => {}
-            ClaudeChatsMsg::Pasted(number, pasted) => self.paste_clipboard(number, pasted, cx),
+            ClaudeChatsMsg::Pasted(number, clipboard) => {
+                self.paste_clipboard(number, clipboard, cx)
+            }
             ClaudeChatsMsg::TranscriptCreated { root, text, answer } => {
                 self.transcript_created((root, text), answer, cx)
             }

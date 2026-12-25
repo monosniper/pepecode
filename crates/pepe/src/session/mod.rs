@@ -286,7 +286,7 @@ impl Component for Session {
 
     fn handle(&mut self, msg: SessionMsg, cx: &mut Cx<Self>) {
         match msg {
-            SessionMsg::Exit(after) => self.save(AfterSave::Exit(after), cx),
+            SessionMsg::Exit(after_exit) => self.save(AfterSave::Exit(after_exit), cx),
             SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::SwitchAnswered { root, reply } => {
                 // Без ответа проект не меняется.
@@ -381,7 +381,7 @@ impl Component for Session {
                 path,
                 failure: None,
             }) => {
-                if cx.read::<Text>(path).is_some_and(|text| !text.dirty) {
+                if cx.read::<Text>(path).is_some_and(|text| !text.is_dirty) {
                     self.forget_restored(path, cx);
                 }
             }

@@ -39,7 +39,7 @@ const MAX_HEADER_LINE: u64 = 8 << 10;
 /// Команда запуска языкового сервера: программа и аргументы. Пустая, если у языка сервера нет.
 pub type Program = Vec<OsString>;
 
-pub fn shown(command: &[OsString]) -> String {
+pub fn command_text(command: &[OsString]) -> String {
     let words: Vec<_> = command.iter().map(|word| word.to_string_lossy()).collect();
 
     words.join(" ")

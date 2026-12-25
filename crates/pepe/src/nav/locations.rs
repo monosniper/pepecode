@@ -108,7 +108,7 @@ impl Nav {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        if text.served_as().is_none() || !text.supported {
+        if text.served_as().is_none() || !text.is_supported {
             let reason = t(UiText::NoLanguageForFile);
             return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
         }
@@ -154,7 +154,7 @@ impl Nav {
         let is_shown = Self::shown_path(cx).is_some_and(|path| path == request.path);
         let is_same_text =
             cx.read::<Text>(&request.path).map(|text| text.revision()) == Some(answer.revision);
-        let ServerAnswer::Locations(locations) = &*answer.found else {
+        let ServerAnswer::Locations(locations) = &*answer.answer else {
             return;
         };
         if !(is_shown && is_same_text) {
@@ -328,7 +328,7 @@ impl Nav {
         let header = LocationsHeader {
             title,
             name: name.clone(),
-            hidden: hidden_kinds,
+            hidden_kinds,
         };
         self.list_id += 1;
         let id = self.list_id;
@@ -443,7 +443,7 @@ impl Nav {
             item.text = line.text;
             item.code = Some(CodeSnippet {
                 spans: Arc::new([]),
-                found: line.found,
+                match_range: line.match_range,
             });
             item.usage_kinds = line.kinds;
             menu.snippet_ranges[line.row] = Some((menu.locations[line.row].1.line, line.range));

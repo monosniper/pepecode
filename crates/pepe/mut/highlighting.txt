@@ -15,7 +15,7 @@
                  self.request_parse(path, cx);
              }
 -            self.prioritize_visible(cx);
-+            if shown.is_some_and(|it| it.active() == Some(path)) {
++            if shown_files.is_some_and(|it| it.active() == Some(path)) {
 +                self.prioritize_visible(cx);
 +            }
 
@@ -80,13 +80,13 @@
 
 # highlighting.5.18 куски с диска берут цвета правленого текста
 @ highlighting/mod.rs
--        let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
-+        let is_same_content = text.is_some_and(|text| from_tabs || text.dirty || !text.dirty);
+-        let is_same_content = text.is_some_and(|text| from_tabs || !text.is_dirty);
++        let is_same_content = text.is_some_and(|text| from_tabs || text.is_dirty || !text.is_dirty);
 
 # highlighting.5.19 куски из вкладки берут цвета с диска
 @ highlighting/mod.rs
--        let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
-+        let is_same_content = text.is_some_and(|text| !text.dirty || from_tabs && false);
+-        let is_same_content = text.is_some_and(|text| from_tabs || !text.is_dirty);
++        let is_same_content = text.is_some_and(|text| !text.is_dirty || from_tabs && false);
 
 # highlighting.5.20 файл сменился, а цвета прежние
 @ highlighting/mod.rs
@@ -166,7 +166,7 @@
 
 # highlighting.5.35 красятся только участки правок и сменившегося дерева
 @ ../../lib/src/lang/syntax/syntax_tree.rs
--        recolored.extend(changed_captures(
+-        recolored_ranges.extend(changed_captures(
 -            &old_captures,
 -            &new_captures,
 -            &previous.edits,

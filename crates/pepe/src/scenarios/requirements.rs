@@ -247,7 +247,7 @@ fn command_for_the_terminal_is_copied_and_reported() {
         ask(h, video_question());
         h.key("Enter");
         h.settle();
-        assert_eq!(h.copied().as_deref(), Some(command));
+        assert_eq!(h.copied_text().as_deref(), Some(command));
         assert!(dialog_text(h).contains(command));
         assert_eq!((h.notice(), requirement_answers(h)), (None, vec![]));
         h.key("Enter");
@@ -297,7 +297,7 @@ fn claude_is_only_a_link() {
         assert!(dialog_text(h).contains(CLAUDE_SETUP));
         h.key("Enter");
         h.settle();
-        assert_eq!(h.browsed(), [CLAUDE_SETUP]);
+        assert_eq!(h.browsed_links(), [CLAUDE_SETUP]);
         assert_eq!(requirement_answers(h), [DECLINED]);
         // Команда чата берётся из настроек.
         h.configure(|it| it.claude = "другой --ключ".into());
@@ -342,8 +342,8 @@ fn missing_grammar_of_the_open_text_is_asked_about() {
 /// не начинается.
 #[test]
 fn question_waits_for_the_survey() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         h.exec.start();
         assert!(work_indicators(&h).contains(&WorkIndicator::CheckingEnvironment));
         assert_eq!(h.see::<Environment>(&()), Some(&None));
@@ -391,13 +391,13 @@ fn row_of_the_environment_is_copied() {
         for (name, copied) in [("git", "/bin/git"), ("ffmpeg", "sudo apt install ffmpeg")] {
             h.exec.send(RequirementsMsg::Copy(row_index(h, name)));
             h.settle();
-            assert_eq!(h.copied().as_deref(), Some(copied));
+            assert_eq!(h.copied_text().as_deref(), Some(copied));
             assert_eq!(h.notice().unwrap().0, format!("скопировано: {copied}"));
         }
         h.exec.send(RequirementsMsg::Copy(1000));
         h.settle();
         assert_eq!(
-            h.copied().as_deref(),
+            h.copied_text().as_deref(),
             Some("sudo apt install ffmpeg"),
             "строки с таким номером нет"
         );

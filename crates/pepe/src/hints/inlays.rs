@@ -70,7 +70,7 @@ impl Hints {
             .read::<ShownFiles>(&())
             .map(|shown_files| shown_files.paths().cloned().collect::<Vec<_>>());
         for path in shown_files.into_iter().flatten() {
-            let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
+            let Some(text) = cx.read::<Text>(&path).filter(|text| text.is_supported) else {
                 continue;
             };
             let Some(language) = text.served_as() else {
@@ -150,7 +150,7 @@ impl Hints {
             }
             ServerResponse::Refused(_) => return,
         };
-        let ServerAnswer::Inlays(hints) = &*answer.found else {
+        let ServerAnswer::Inlays(hints) = &*answer.answer else {
             return;
         };
         let text = cx

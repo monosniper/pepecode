@@ -72,7 +72,7 @@ fn copy_waits_for_the_paste_in_progress() {
         h.key("Ctrl+V");
         h.key("Ctrl+C");
         assert_eq!(notice_text(h), None);
-        assert_eq!(h.copied().as_deref(), Some("один\nдва\nтри\nчетыре"));
+        assert_eq!(h.copied_text().as_deref(), Some("один\nдва\nтри\nчетыре"));
         h.work();
         assert_eq!(h.text("a.txt"), "чужое", "прочитано прежнее");
 
@@ -83,7 +83,7 @@ fn copy_waits_for_the_paste_in_progress() {
         assert_eq!(h.text("a.txt"), "");
         h.work();
         assert_eq!(
-            (h.text("a.txt"), h.copied()),
+            (h.text("a.txt"), h.copied_text()),
             ("".into(), Some("чужое".into()))
         );
         assert_eq!(notice_text(h).as_deref(), Some(t(UiText::PasteDropped)));
@@ -142,7 +142,7 @@ fn empty_clipboard_pastes_nothing_and_says_nothing() {
         h.key("Ctrl+V");
         h.work();
         assert_eq!((h.text("a.txt"), notice_text(h)), (FILES[0].1.into(), None));
-        assert!(!h.dirty("a.txt"));
+        assert!(!h.is_dirty("a.txt"));
     });
 }
 
@@ -221,7 +221,7 @@ fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
         assert_eq!(carets_text(h, "a.txt"), "0:0 2:0");
         h.key("Ctrl+X");
         assert_eq!(h.text("a.txt"), "два\nчетыре");
-        assert_eq!(h.copied().as_deref(), Some("один\nтри\n"));
+        assert_eq!(h.copied_text().as_deref(), Some("один\nтри\n"));
         h.key("Ctrl+V");
         h.work();
         assert_eq!(h.text("a.txt"), FILES[0].1);
@@ -234,7 +234,7 @@ fn copied_line_is_selected_and_pasted_above_until_another_copy() {
         h.open("a.txt", false);
         move_caret(h, "a.txt", (1, 2));
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("два\n"));
+        assert_eq!(h.copied_text().as_deref(), Some("два\n"));
         assert_eq!(carets_text(h, "a.txt"), "1:3-1:0");
         // Вставка поверх выделенного вставляет строку как обычный текст.
         h.key("Ctrl+V");
@@ -258,7 +258,7 @@ fn copied_line_is_selected_and_pasted_above_until_another_copy() {
         // выделяет.
         h.key("Ctrl+Alt+Up");
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("два\nтри\n"));
+        assert_eq!(h.copied_text().as_deref(), Some("два\nтри\n"));
         assert_eq!(carets_text(h, "a.txt"), "3:1 2:1");
     });
 }
@@ -280,9 +280,9 @@ fn paste_after_the_place_changed_is_dropped() {
             h.copy_from_outside("P");
             h.key("Ctrl+V");
             // Буфер ещё читается, а место вставки уже изменилось.
-            let finished = h.run_works();
+            let finished_works = h.run_works();
             interrupt(h);
-            h.finish(finished);
+            h.finish(finished_works);
             h.work();
             assert_eq!(
                 notice_text(h).as_deref(),
@@ -307,18 +307,18 @@ fn text_under_a_question_is_copied_but_not_cut_and_not_pasted_into() {
         h.copy_from_outside("P");
         h.key("x");
         h.key("Ctrl+V");
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         delete_on_disk(h, "a.txt");
-        h.finish(finished);
+        h.finish(finished_works);
         assert_eq!(notice_text(h).as_deref(), Some(t(UiText::PasteDropped)));
         let initial_text = h.text("a.txt");
         h.key("Ctrl+V");
         assert_eq!(notice_text(h).as_deref(), Some(t(UiText::PasteNotEditable)));
         h.key("Ctrl+X");
         assert_eq!(notice_text(h).as_deref(), Some(t(UiText::CutNotEditable)));
-        assert_eq!(h.copied().as_deref(), Some("P"));
+        assert_eq!(h.copied_text().as_deref(), Some("P"));
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("xодин\n"));
+        assert_eq!(h.copied_text().as_deref(), Some("xодин\n"));
         h.work();
         assert_eq!(h.text("a.txt"), initial_text);
     });
@@ -351,7 +351,7 @@ fn input_line_copies_cuts_and_takes_only_its_own_paste() {
             h.key(key);
         }
         h.key("Ctrl+C");
-        assert_eq!(h.copied(), None, "не выделено");
+        assert_eq!(h.copied_text(), None, "не выделено");
         h.key("Ctrl+A");
         h.key("Ctrl+C");
         h.key("End");
@@ -361,15 +361,15 @@ fn input_line_copies_cuts_and_takes_only_its_own_paste() {
         h.key("Ctrl+A");
         h.key("Ctrl+X");
         assert_eq!(
-            (prompt_text(h), h.copied()),
+            (prompt_text(h), h.copied_text()),
             (Some("".into()), Some("abab".into()))
         );
 
         h.key("Ctrl+V");
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         h.key("Esc");
         h.key("Ctrl+F");
-        h.finish(finished);
+        h.finish(finished_works);
         assert_eq!(
             prompt_text(h).as_deref(),
             Some(""),
@@ -426,7 +426,7 @@ fn wrap_is_switched_for_the_text_and_goes_by_its_place() {
             // Настройка действует на тексты, у которых перенос не переключали.
             h.configure(|settings| settings.wrap = true);
             h.open("c.txt", false);
-            assert!(first_line_rows(h, "c.txt") > 1 && h.wrapped());
+            assert!(first_line_rows(h, "c.txt") > 1 && h.is_wrapped());
             h.key("Alt+Z");
             assert_eq!(first_line_rows(h, "c.txt"), 1);
             h.configure(|settings| settings.wrap = false);
@@ -444,19 +444,19 @@ fn switched_wrap_outlives_the_tab_the_rename_and_a_panic() {
         h.key("Alt+Z");
         h.close("a.txt");
         h.open("b.txt", false);
-        assert!(!h.wrapped());
+        assert!(!h.is_wrapped());
         h.open("a.txt", false);
-        assert!(h.wrapped() && first_line_rows(h, "a.txt") > 1);
+        assert!(h.is_wrapped() && first_line_rows(h, "a.txt") > 1);
         h.rename("a.txt", "c.txt");
-        assert!(h.wrapped() && first_line_rows(h, "c.txt") > 1);
+        assert!(h.is_wrapped() && first_line_rows(h, "c.txt") > 1);
 
         h.close("c.txt");
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.key("Alt+Z");
         h.assert_panicked();
-        assert!(!h.wrapped(), "переключение упало");
+        assert!(!h.is_wrapped(), "переключение упало");
         h.open("c.txt", false);
-        assert!(h.wrapped(), "память о закрытом цела");
+        assert!(h.is_wrapped(), "память о закрытом цела");
     });
 }
 
@@ -509,7 +509,7 @@ fn menu_of_the_text_goes_by_its_state() {
         );
         let wrap_label = menu_texts(h).pop().unwrap();
         h.click_label(&menu_area(), &wrap_label);
-        assert!(!h.wrapped(), "пункт выключил");
+        assert!(!h.is_wrapped(), "пункт выключил");
 
         // Нажатие правой кнопки сохраняет выделенное и все курсоры.
         h.key("Ctrl+Alt+Up");
@@ -534,7 +534,7 @@ fn menu_of_the_text_goes_by_its_state() {
             &menu_area(),
             pepe_lib::popup::menu_label(KeyAction::EditCut, false).0,
         );
-        assert_eq!(h.copied().as_deref(), Some("ва\nри"));
+        assert_eq!(h.copied_text().as_deref(), Some("ва\nри"));
         assert_eq!(h.text("a.txt"), "один\nд\nт\nчетыре");
     });
 }
@@ -548,7 +548,7 @@ fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
     in_both_orders(&[("a.txt", "раз\n"), ("b.bin", "")], |h| {
         std::fs::write(h.path("b.bin"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("b.bin", false);
-        assert!(!h.see::<Text>(&h.path("b.bin")).unwrap().supported);
+        assert!(!h.see::<Text>(&h.path("b.bin")).unwrap().is_supported);
         let point = h.at(&h.text_area("b.bin"), 0, 1);
         h.click_at(point, Button::Right);
         assert!(!h.popup(AreaId::Menu));
@@ -557,7 +557,7 @@ fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
         h.key("x");
         h.key("Ctrl+V");
         h.work();
-        assert!(!h.dirty("b.bin"));
+        assert!(!h.is_dirty("b.bin"));
 
         h.open("a.txt", false);
         h.key("x");
@@ -704,15 +704,15 @@ fn encoding_change_is_not_an_edit() {
         assert_eq!(new_text.snapshot.encoding(), encoding);
         h.key("Ctrl+S");
         h.settle();
-        assert!(!h.dirty("a.rs"));
+        assert!(!h.is_dirty("a.rs"));
 
         // Смена одной только кодировки тоже считается несохранённой правкой.
         let (path, encoding) = (h.path("a.rs"), FileEncoding::UTF8);
         h.exec.send(TextsMsg::SetEncoding { path, encoding });
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         h.key("Ctrl+S");
         h.settle();
-        assert!(!h.dirty("a.rs"));
+        assert!(!h.is_dirty("a.rs"));
     });
 }
 
@@ -720,14 +720,14 @@ fn encoding_change_is_not_an_edit() {
 fn file_changed_while_it_was_read_is_read_again() {
     in_both_orders(FILES, |h| {
         h.ask_open("a.txt", false);
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         h.rewrite("a.txt", "другое длиннее прежнего текста\n");
-        h.finish(finished);
+        h.finish(finished_works);
         assert_eq!(h.text("a.txt"), FILES[0].1);
         h.watched(&["a.txt"]);
         h.settle();
         assert_eq!(h.text("a.txt"), "другое длиннее прежнего текста\n");
-        assert!(!h.dirty("a.txt"));
+        assert!(!h.is_dirty("a.txt"));
     });
 }
 

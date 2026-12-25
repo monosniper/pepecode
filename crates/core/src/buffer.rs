@@ -81,7 +81,7 @@ pub struct Buffer {
     /// Перевод строки файла: им разделяются новые строки.
     pub(crate) line_break: &'static str,
     /// Файл прочитан как текст; иначе текст пуст и не правится.
-    pub(crate) supported: bool,
+    pub(crate) is_supported: bool,
     /// Кодировка, в которой текст пишется на диск.
     pub(crate) encoding: FileEncoding,
     /// Не меньше длины самой длинной строки, см. `longest_line`.
@@ -98,15 +98,15 @@ impl Buffer {
         Self::open_in(path, None)
     }
 
-    /// Читает файл в кодировке `wanted`, если байты в ней читаются, иначе - как `open`. Файл, не
-    /// похожий на текст, открывается без текста: см. `is_supported`. Если файл больше
+    /// Читает файл в кодировке `requested_encoding`, если байты в ней читаются, иначе - как `open`.
+    /// Файл, не похожий на текст, открывается без текста: см. `is_supported`. Если файл больше
     /// `MAX_FILE_SIZE`, возвращает ошибку `FileTooLarge`.
-    pub fn open_in(path: &Path, wanted: Option<FileEncoding>) -> io::Result<Self> {
-        Self::read(path, wanted, MAX_FILE_SIZE)
+    pub fn open_in(path: &Path, requested_encoding: Option<FileEncoding>) -> io::Result<Self> {
+        Self::read(path, requested_encoding, MAX_FILE_SIZE)
     }
 
     /// Как `open_in`, но наибольший размер файла - `limit` байт.
-    fn read(path: &Path, wanted: Option<FileEncoding>, limit: u64) -> io::Result<Self> {
+    fn read(path: &Path, requested_encoding: Option<FileEncoding>, limit: u64) -> io::Result<Self> {
         let mut bytes = Vec::new();
         File::open(path)?
             .take(limit.saturating_add(1))
@@ -115,13 +115,13 @@ impl Buffer {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
 
-        Ok(Self::decoded(path, &bytes, wanted))
+        Ok(Self::decoded(path, &bytes, requested_encoding))
     }
 
     /// Содержимое `bytes` файла `path`, прочитанное, как в `open_in`.
-    pub fn decoded(path: &Path, bytes: &[u8], wanted: Option<FileEncoding>) -> Self {
-        let decoded = crate::encoding::decode(bytes, wanted);
-        let supported = decoded.is_some();
+    pub fn decoded(path: &Path, bytes: &[u8], requested_encoding: Option<FileEncoding>) -> Self {
+        let decoded = crate::encoding::decode(bytes, requested_encoding);
+        let is_supported = decoded.is_some();
         let (content, encoding) = decoded.unwrap_or((String::new(), FileEncoding::UTF8));
         let text = Rope::from_str(&content);
         let first_line = text.line(0);
@@ -143,7 +143,7 @@ impl Buffer {
             revision: next_revision(),
             text,
             line_break,
-            supported,
+            is_supported,
             encoding,
             changes: VecDeque::new(),
         }
@@ -155,7 +155,7 @@ impl Buffer {
             path: path.to_owned(),
             text: Rope::new(),
             line_break: "\n",
-            supported: false,
+            is_supported: false,
             encoding: FileEncoding::UTF8,
             max_line_len: 0,
             revision: next_revision(),
@@ -166,7 +166,7 @@ impl Buffer {
     /// Пустой текст файла `path`, который не прочитан: его можно править и записать.
     pub fn empty(path: &Path) -> Self {
         Self {
-            supported: true,
+            is_supported: true,
             ..Self::without_text(path)
         }
     }
@@ -182,7 +182,7 @@ impl Buffer {
     /// Прочитан ли файл как текст. Текст неподдерживаемого файла пуст и не правится,
     /// поэтому на диск такой файл не записывается.
     pub fn is_supported(&self) -> bool {
-        self.supported
+        self.is_supported
     }
 
     /// Длина самой длинной строки в символах. Это оценка сверху: считается вместе с переводом
@@ -363,15 +363,15 @@ pub fn merge_changes<'a>(
     max_count: usize,
 ) -> Option<TextChange> {
     let mut changes = changes.into_iter();
-    let mut merged = *changes.next()?;
+    let mut merged_change = *changes.next()?;
     for (count, change) in (2..).zip(changes) {
         if count > max_count {
             return None;
         }
-        merged = merge_two_changes(merged, change);
+        merged_change = merge_two_changes(merged_change, change);
     }
 
-    Some(merged)
+    Some(merged_change)
 }
 
 fn key(point: EditPoint) -> (usize, usize) {
@@ -395,32 +395,32 @@ fn shift_edit_point(point: EditPoint, from: EditPoint, to: EditPoint) -> EditPoi
     }
 }
 
-/// Сводит в одну правку `merged` (от исходного текста до текста перед `next`) и следующую за ней
-/// `next`.
-fn merge_two_changes(merged: TextChange, next: &TextChange) -> TextChange {
-    let start = match key(next.start) < key(merged.start) {
+/// Сводит в одну правку `merged_change` (от исходного текста до текста перед `next`) и следующую за
+/// ней `next`.
+fn merge_two_changes(merged_change: TextChange, next: &TextChange) -> TextChange {
+    let start = match key(next.start) < key(merged_change.start) {
         true => next.start,
-        false => merged.start,
+        false => merged_change.start,
     };
-    let (first, second) = (merged.bytes, next.bytes);
+    let (first, second) = (merged_change.bytes, next.bytes);
     let bytes = ByteChange {
         start: first.start.min(second.start),
         old_end: first.old_end + second.old_end.saturating_sub(first.new_end),
         new_end: second.new_end + first.new_end.saturating_sub(second.old_end),
     };
-    let (old_end, new_end) = match key(next.old_end) <= key(merged.new_end) {
+    let (old_end, new_end) = match key(next.old_end) <= key(merged_change.new_end) {
         true => (
-            merged.old_end,
-            shift_edit_point(merged.new_end, next.old_end, next.new_end),
+            merged_change.old_end,
+            shift_edit_point(merged_change.new_end, next.old_end, next.new_end),
         ),
         false => (
-            shift_edit_point(next.old_end, merged.new_end, merged.old_end),
+            shift_edit_point(next.old_end, merged_change.new_end, merged_change.old_end),
             next.new_end,
         ),
     };
 
     TextChange {
-        from: merged.from,
+        from: merged_change.from,
         start,
         old_end,
         new_end,
@@ -439,7 +439,7 @@ impl std::fmt::Debug for Buffer {
             .field("path", &self.path)
             .field("revision", &self.revision)
             .field("encoding", &self.encoding)
-            .field("supported", &self.supported)
+            .field("supported", &self.is_supported)
             .finish_non_exhaustive()
     }
 }
@@ -618,10 +618,10 @@ pub(crate) mod tests {
         let mut buffer = buffer("snapshot", "раз\r\nдва");
         let snapshot = buffer.snapshot();
         buffer.replace(0..0, "!");
-        let mut written = Vec::new();
-        snapshot.write_to(&mut written).unwrap();
+        let mut written_bytes = Vec::new();
+        snapshot.write_to(&mut written_bytes).unwrap();
 
-        assert_eq!(written, "раз\r\nдва".as_bytes());
+        assert_eq!(written_bytes, "раз\r\nдва".as_bytes());
         assert_eq!(snapshot.path(), buffer.path());
         assert_eq!(
             (snapshot.line(0), snapshot.line(1)),
@@ -685,7 +685,7 @@ pub(crate) mod tests {
         buffer
     }
 
-    fn written(snapshot: &Snapshot) -> Vec<u8> {
+    fn written_bytes(snapshot: &Snapshot) -> Vec<u8> {
         let mut bytes = Vec::new();
         snapshot.write_to(&mut bytes).unwrap();
 
@@ -707,7 +707,7 @@ pub(crate) mod tests {
             assert!(buffer.is_supported());
             assert_eq!(buffer.encoding().name(), encoding);
             assert_eq!(buffer.line(0, 0..6), "Привет");
-            assert_eq!(written(&buffer.snapshot()), bytes, "{name}");
+            assert_eq!(written_bytes(&buffer.snapshot()), bytes, "{name}");
         }
     }
 
@@ -721,7 +721,7 @@ pub(crate) mod tests {
         assert_eq!(buffer.encoding(), cp1251);
         buffer.replace(0..0, "я");
         assert_eq!(
-            written(&buffer.snapshot()),
+            written_bytes(&buffer.snapshot()),
             [&[0xff], bytes.as_slice()].concat()
         );
         assert_eq!(buffer.snapshot().unencodable(), None);
@@ -750,34 +750,39 @@ pub(crate) mod tests {
             for &(from, to, replacement) in &edits[..count] {
                 buffer.replace(from..to, replacement);
             }
-            let merged = buffer
+            let merged_change = buffer
                 .combined_change_since(old_snapshot.revision(), 100)
                 .unwrap();
             let new_snapshot = buffer.snapshot();
             let old_index =
                 |point: EditPoint| old_snapshot.text.line_to_char(point.line) + point.chars;
             let mut result = old_snapshot.text.clone();
-            result.remove(old_index(merged.start)..old_index(merged.old_end));
+            result.remove(old_index(merged_change.start)..old_index(merged_change.old_end));
             result.insert(
-                old_index(merged.start),
-                &new_snapshot.between(merged.start, merged.new_end),
+                old_index(merged_change.start),
+                &new_snapshot.between(merged_change.start, merged_change.new_end),
             );
             assert_eq!(result.to_string(), new_snapshot.text(), "{count}");
             let line_before_end = old_snapshot
                 .text
-                .line(merged.old_end.line)
-                .slice(..merged.old_end.chars);
+                .line(merged_change.old_end.line)
+                .slice(..merged_change.old_end.chars);
             assert_eq!(
-                merged.old_end.utf16,
+                merged_change.old_end.utf16,
                 line_before_end.len_utf16_cu(),
                 "{count}"
             );
-            assert_eq!(merged.old_end.byte, line_before_end.len_bytes(), "{count}");
-            let old_bytes = [merged.start, merged.old_end]
-                .map(|point| old_snapshot.text.char_to_byte(old_index(point)));
-            let new_end = new_snapshot.text.line_to_byte(merged.new_end.line) + merged.new_end.byte;
             assert_eq!(
-                merged.bytes,
+                merged_change.old_end.byte,
+                line_before_end.len_bytes(),
+                "{count}"
+            );
+            let old_bytes = [merged_change.start, merged_change.old_end]
+                .map(|point| old_snapshot.text.char_to_byte(old_index(point)));
+            let new_end = new_snapshot.text.line_to_byte(merged_change.new_end.line)
+                + merged_change.new_end.byte;
+            assert_eq!(
+                merged_change.bytes,
                 ByteChange {
                     start: old_bytes[0],
                     old_end: old_bytes[1],

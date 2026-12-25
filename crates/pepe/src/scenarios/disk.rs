@@ -50,7 +50,7 @@ fn choose_encoding(
         0 => marked_encoding.without_bom(),
         _ => marked_encoding,
     };
-    let position_of = |wanted| encodings.iter().position(|it| *it == wanted).unwrap();
+    let position_of = |encoding| encodings.iter().position(|it| *it == encoding).unwrap();
     let (marked_row, target_row) = (position_of(marked_item), position_of(target_encoding));
     for _ in marked_row..target_row {
         h.key("Down");
@@ -74,7 +74,7 @@ fn sign_outside_the_encoding_asks_and_utf8_saves_it() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(fs::read(h.path("a.rs")).unwrap(), cp1251(RUSSIAN));
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         let title = h.title();
         assert_eq!(title.as_deref(), Some("Знака \"✓\" нет в windows-1251"));
         let notice_text = h
@@ -86,7 +86,7 @@ fn sign_outside_the_encoding_asks_and_utf8_saves_it() {
         h.settle();
         assert_eq!(h.on_disk("a.rs"), format!("✓{RUSSIAN}"));
         assert_eq!(
-            (h.dirty("a.rs"), encoding(h, "a.rs")),
+            (h.is_dirty("a.rs"), encoding(h, "a.rs")),
             (false, FileEncoding::UTF8)
         );
     });
@@ -106,7 +106,7 @@ fn sign_outside_the_encoding_cancelled_keeps_the_edit() {
         assert!(!h.popup(AreaId::Modal));
         assert_eq!(fs::read(h.path("a.rs")).unwrap(), cp1251(RUSSIAN));
         assert_eq!(
-            (h.dirty("a.rs"), encoding(h, "a.rs")),
+            (h.is_dirty("a.rs"), encoding(h, "a.rs")),
             (true, windows_1251())
         );
         h.key("Ctrl+S");
@@ -126,7 +126,7 @@ fn sign_outside_the_encoding_keeps_the_window() {
         h.key("Enter");
         h.settle();
         assert!(!h.exec.should_close());
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         assert_eq!(fs::read(h.path("a.rs")).unwrap(), cp1251(RUSSIAN));
     });
 }
@@ -144,7 +144,7 @@ fn reread_asks_about_edits_and_takes_the_file_in_the_selected_encoding() {
         assert_eq!(h.title().as_deref(), Some("Перечитать в windows-1251?"));
         h.key("Enter");
         h.settle();
-        let text_state = |h: &Harness| (h.text("a.rs"), encoding(h, "a.rs"), h.dirty("a.rs"));
+        let text_state = |h: &Harness| (h.text("a.rs"), encoding(h, "a.rs"), h.is_dirty("a.rs"));
         assert_eq!(text_state(h), (RUSSIAN.into(), windows_1251(), false));
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.rs"), RUSSIAN, "история правок - с перечитанного");
@@ -172,7 +172,7 @@ fn reread_cancelled_keeps_the_edits() {
         choose_encoding(h, 0, (FileEncoding::UTF8, windows_1251()));
         h.key("Esc");
         h.settle();
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("yx".into(), true));
+        assert_eq!((h.text("a.rs"), h.is_dirty("a.rs")), ("yx".into(), true));
         assert_eq!(h.reads(), read_count);
     });
 }
@@ -204,12 +204,12 @@ fn edit_during_the_reread_is_preserved() {
                 h.key("Up");
             }
             h.key("Enter");
-            let finished = h.run_works();
+            let finished_works = h.run_works();
             if is_typed_first {
                 h.key("z");
-                h.finish(finished);
+                h.finish(finished_works);
             } else {
-                h.finish(finished);
+                h.finish(finished_works);
                 h.key("z");
             }
             h.settle();
@@ -230,7 +230,7 @@ fn save_in_writes_the_selected_encoding() {
         choose_encoding(h, 1, (FileEncoding::UTF8, windows_1251()));
         assert_eq!(fs::read(h.path("a.rs")).unwrap(), cp1251(RUSSIAN));
         assert_eq!(
-            (h.dirty("a.rs"), encoding(h, "a.rs")),
+            (h.is_dirty("a.rs"), encoding(h, "a.rs")),
             (false, windows_1251())
         );
         assert_eq!(h.text("a.rs"), RUSSIAN);
@@ -260,8 +260,8 @@ fn settings_are_written_by_the_queue_of_the_texts() {
             "{}",
             h.indicator()
         );
-        let finished: Vec<_> = works.into_iter().map(|it| it.run(&*h.system)).collect();
-        h.finish(finished);
+        let finished_works: Vec<_> = works.into_iter().map(|it| it.run(&*h.system)).collect();
+        h.finish(finished_works);
         h.settle();
         let settings_text = h.on_disk("settings.conf");
         assert!(
@@ -269,7 +269,7 @@ fn settings_are_written_by_the_queue_of_the_texts() {
             "запись вкладки цела: {settings_text}"
         );
         assert_eq!(settings::parse(&settings_text).0.theme_name, "forest");
-        let replies = h.see::<ObserverLog>(&()).unwrap().stored.clone();
+        let replies = h.see::<ObserverLog>(&()).unwrap().write_answers.clone();
         assert_eq!(
             replies,
             [Reply::Answered(DiskReply::Settings(Ok(settings_text)))]
@@ -288,7 +288,7 @@ fn settings_refused_are_reported() {
             values,
         }));
         h.settle();
-        let replies = h.see::<ObserverLog>(&()).unwrap().stored.clone();
+        let replies = h.see::<ObserverLog>(&()).unwrap().write_answers.clone();
         assert!(
             matches!(replies[..], [Reply::Answered(DiskReply::Settings(Err(_)))]),
             "{replies:?}"
@@ -379,7 +379,7 @@ fn project_change_with_edits_asks() {
                 "{answer_keys:?}"
             );
             assert_eq!(
-                (h.dirty("a.rs"), h.on_disk("a.rs")),
+                (h.is_dirty("a.rs"), h.on_disk("a.rs")),
                 (!is_saved, if is_saved { "x" } else { "" }.into())
             );
         });
@@ -398,7 +398,7 @@ fn project_stays_when_the_write_fails() {
         h.key("Enter");
         h.settle();
         assert_eq!(
-            (switch_answers(h), h.dirty("a.rs")),
+            (switch_answers(h), h.is_dirty("a.rs")),
             (vec![Reply::Answered(false)], true)
         );
     });
@@ -531,7 +531,7 @@ fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) 
     h.settle();
     h.wait(20_000);
     let is_on_disk = fs::read(h.path("a.rs")).unwrap_or_default().contains(&b'x');
-    let is_in_text = h.text("a.rs").contains('x') && h.dirty("a.rs");
+    let is_in_text = h.text("a.rs").contains('x') && h.is_dirty("a.rs");
     if h.exec.should_close() {
         assert!(
             is_on_disk,
@@ -600,7 +600,7 @@ fn settings_write_panicked_is_a_refusal() {
             values,
         }));
         h.settle();
-        let replies = h.see::<ObserverLog>(&()).unwrap().stored.clone();
+        let replies = h.see::<ObserverLog>(&()).unwrap().write_answers.clone();
         assert!(
             matches!(replies[..], [Reply::Answered(DiskReply::Settings(Err(_)))]),
             "{replies:?}"

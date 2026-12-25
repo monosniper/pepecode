@@ -32,12 +32,12 @@ impl From<ProjectSymbolsQuestion> for Question {
     }
 }
 
-/// Какие символы проекта подходят под набранное `typed`. Отвечает готовый процесс с командой
+/// Какие символы проекта подходят под набранное `typed_text`. Отвечает готовый процесс с командой
 /// `server`; открытый текст ему не нужен.
 #[derive(Clone, Debug)]
 pub struct ProjectSymbolsQuestion {
     pub server: Program,
-    pub typed: String,
+    pub typed_text: String,
 }
 
 /// Вопрос о тексте `revision` файла `path`; позиции в строках - в символах.
@@ -103,7 +103,7 @@ pub enum ServerResponse {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextAnswer {
     pub revision: u64,
-    pub found: Arc<ServerAnswer>,
+    pub answer: Arc<ServerAnswer>,
 }
 
 /// Почему ответа нет.

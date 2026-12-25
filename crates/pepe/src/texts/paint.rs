@@ -222,7 +222,7 @@ impl TextPainter<'_> {
         self.paint_selections(row, selections, out);
         let left = grid.gutter + row.continuation_indent - grid.shift + row.first_char_x;
         out.code(
-            &row.laid,
+            &row.laid_line,
             (left, row.top),
             theme.text,
             self.line_colors(row),
@@ -249,7 +249,8 @@ impl TextPainter<'_> {
     fn paint_carets(&self, row: &Row, out: &mut DrawList) {
         let (style, grid) = (self.layout.style, self.layout.grid);
         // Если за рядом идёт продолжение строки, курсор на их границе рисуется в следующем ряду.
-        let shown_columns = row.from..row.from + row.laid.stops().len() - usize::from(!row.last);
+        let shown_columns =
+            row.from..row.from + row.laid_line.stops().len() - usize::from(!row.last);
         let is_shown = |position: &TextPosition| {
             position.line == row.line && shown_columns.contains(&position.column)
         };
@@ -270,9 +271,9 @@ impl TextPainter<'_> {
         let other_count = self.editor().caret_count() - 1;
         let other_carets = self.editor().carets().take(other_count);
         let other_carets = other_carets.map(|caret| caret.position).filter(is_shown);
-        let lefts = other_carets.map(|caret| self.char_edge(row, caret.column));
+        let left_edges = other_carets.map(|caret| self.char_edge(row, caret.column));
         let main_left = main_left.filter(|(_, is_visible)| *is_visible);
-        for left in lefts.chain(main_left.map(|(left, _)| left)) {
+        for left in left_edges.chain(main_left.map(|(left, _)| left)) {
             out.fill(edges(left), row.top, grid.line, style.theme.cursor);
         }
     }
@@ -290,7 +291,9 @@ impl TextPainter<'_> {
             return (self.char_edge(row, caret.column), true);
         };
         let (style, grid) = (self.layout.style, self.layout.grid);
-        let gap_left = row.laid.gap_left(caret.column - row.from, line.width());
+        let gap_left = row
+            .laid_line
+            .gap_left(caret.column - row.from, line.width());
         let left = self.layout.text_left(row) + gap_left;
         out.text(line, (left, row.top), style.theme.text);
         let thickness = style.scale.size(1.0);
@@ -311,7 +314,7 @@ impl TextPainter<'_> {
     /// Отмечает чертой с засечками символы, которых не видно: места нулевой ширины и управляющие
     /// направлением.
     fn paint_invisibles(&self, row: &Row, out: &mut DrawList) {
-        let text = row.laid.text();
+        let text = row.laid_line.text();
         if !has_invisible(text) {
             return;
         }
@@ -370,10 +373,10 @@ impl TextPainter<'_> {
             out.round(edges, vertical, FOLD_BADGE_PAD * ui, style.on_text(fill));
         }
         let matches = &self.decorations.search_matches;
-        let first_match = matches.partition_point(|found| found.0 < row.line);
+        let first_match = matches.partition_point(|search_match| search_match.0 < row.line);
         for &(_, from, to) in matches[first_match..]
             .iter()
-            .take_while(|found| found.0 == row.line)
+            .take_while(|search_match| search_match.0 == row.line)
         {
             for edges in self.layout.char_ranges(row, from, to) {
                 out.fill(edges, top, height, theme.found);
@@ -418,7 +421,7 @@ impl TextPainter<'_> {
             }
             let color = self.layout.style.theme.selection;
             // Выделенный перевод строки показан справа от текста и у строки справа налево.
-            if row.laid.is_reordered() {
+            if row.laid_line.is_reordered() {
                 for edges in self.layout.char_ranges(row, from_column, to_column) {
                     out.fill(edges, row.top, grid.line, color);
                 }
@@ -455,8 +458,14 @@ impl TextPainter<'_> {
             tokens => {
                 let column = buffer.line_utf16(row.line, row.from);
 
-                semantic::apply_tokens(spans, tokens, row.laid.text(), base_byte as u32, column)
-                    .into()
+                semantic::apply_tokens(
+                    spans,
+                    tokens,
+                    row.laid_line.text(),
+                    base_byte as u32,
+                    column,
+                )
+                .into()
             }
         };
 
@@ -554,16 +563,16 @@ impl TextPainter<'_> {
         // Свёрнутое под последней видимой строкой кончается дальше неё.
         let last = folded_span(editor, *lines.end()).map_or(*lines.end(), |(_, last)| last);
         for gap in editor.gaps_between(*lines.start(), last) {
-            let top = self.layout.row_top(editor.gap_row(gap.before));
+            let top = self.layout.row_top(editor.gap_row(gap.next_line));
             if top >= height as i32 {
                 break;
             }
             if top + (gap.rows * line) as i32 <= 0 {
                 continue;
             }
-            if let Some(change) = painter.diff.removed_before(gap.before) {
+            if let Some(change) = painter.diff.removed_before(gap.next_line) {
                 painter.paint_removed(change, (top, height), out);
-            } else if let Some(fold) = painter.diff.fold_before(gap.before) {
+            } else if let Some(fold) = painter.diff.fold_before(gap.next_line) {
                 let is_hovered = self.hovered == Some(HitSpot::UnchangedLines(fold.0));
                 painter.paint_fold(fold, (top, is_hovered), out);
             }
@@ -623,7 +632,7 @@ impl TextPainter<'_> {
                 } else {
                     Icon::ImplDown
                 };
-                let color = match method.inherited {
+                let color = match method.is_inherited {
                     true => theme.info,
                     false => theme.success,
                 };

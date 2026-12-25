@@ -195,8 +195,8 @@ impl TitleBar<'_> {
             style.theme.muted,
         );
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
-        let least = TitleBarLayout::request_width(&mut measure, scale.ui, heading);
-        let room = right - left - least - gap + ROUNDING;
+        let min_width = TitleBarLayout::request_width(&mut measure, scale.ui, heading);
+        let room = right - left - min_width - gap + ROUNDING;
         let title = self.fonts.fit(Face::Body, heading.title, room, scale);
         let mut text_left = icon_left + scale.icon(Size::S16) + gap;
         let top = scale.centered(Face::Body, 0, height);

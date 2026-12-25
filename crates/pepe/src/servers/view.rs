@@ -110,7 +110,7 @@ impl ViewType for LanguageServer {
 /// Чем занят процесс сервера.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ServerActivityView {
-    pub ready: bool,
+    pub is_ready: bool,
     pub symbols: bool,
     /// Сервер ищет символы по всему проекту.
     pub project_symbols: bool,
@@ -135,7 +135,7 @@ pub struct OutlineView {
     pub revision: u64,
     pub symbols: Arc<DocumentSymbolResponse>,
     /// Та же структура плоским списком; места - в символах текста, каким он был при ответе.
-    pub found: Arc<Vec<Symbol>>,
+    pub flat_symbols: Arc<Vec<Symbol>>,
 }
 
 impl PartialEq for OutlineView {
@@ -157,7 +157,7 @@ impl ViewType for Outline {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SymbolServers {
     /// Команды серверов, которые готовы искать.
-    pub ready: Vec<Program>,
+    pub ready_programs: Vec<Program>,
     /// Какой-то сервер ещё готовится или впервые читает проект.
     pub is_preparing: bool,
     /// Запущен хотя бы один сервер.
@@ -175,9 +175,9 @@ pub fn symbol_servers(views: &ViewReader) -> SymbolServers {
         let is_indexing = activity
             .busy
             .is_some_and(|(_, is_first_scan)| is_first_scan);
-        match (activity.ready, activity.project_symbols) {
+        match (activity.is_ready, activity.project_symbols) {
             (true, false) => {}
-            (true, true) if !is_indexing => servers.ready.push(command.clone()),
+            (true, true) if !is_indexing => servers.ready_programs.push(command.clone()),
             _ => servers.is_preparing = true,
         }
     }

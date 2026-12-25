@@ -14,7 +14,7 @@ use pepe_lib::{
         completion::{
             Candidate, CandidateList,
             insert::{Insertion, insertion},
-            server, shifted,
+            position_after_text, server,
             typed::{is_member_access, kind_of, narrow, summary, typing},
             words::{self, PHRASE, PhraseCache},
         },
@@ -95,7 +95,7 @@ pub struct Completion {
 struct OpenList {
     revision: u64,
     candidates: CandidateList,
-    typed: String,
+    typed_text: String,
     summary: String,
     list: List,
 }
@@ -178,22 +178,24 @@ fn is_covered(cx: &Cx<Completion>) -> bool {
 impl Completion {
     /// После набора или стирания сужает список по набранному или закрывает его и спрашивает сервер
     /// о вариантах. В тексте без языка предлагает слова файла.
-    fn handle_typing(&mut self, path: &PathBuf, typed: Option<&str>, cx: &mut Cx<Self>) {
+    fn handle_typing(&mut self, path: &PathBuf, typed_text: Option<&str>, cx: &mut Cx<Self>) {
         let (views, open_list) = (cx.views(), self.open_list.get(&()));
         let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
         else {
             return self.close(cx);
         };
-        if search_preview_text(&views) == Some(path) || caret.selection.is_some() || !text.supported
+        if search_preview_text(&views) == Some(path)
+            || caret.selection.is_some()
+            || !text.is_supported
         {
             return self.close(cx);
         }
         let position = caret.position;
         let (text_before, _, prefix) = typing(&text.snapshot, position);
         let is_dot_trigger = text.language != Some(Language::Php);
-        let is_triggered =
-            typed.is_some_and(|typed| is_member_access(&text_before, typed, is_dot_trigger));
-        if prefix.is_empty() && !is_triggered || typed.is_none() && open_list.is_none() {
+        let is_triggered = typed_text
+            .is_some_and(|typed_text| is_member_access(&text_before, typed_text, is_dot_trigger));
+        if prefix.is_empty() && !is_triggered || typed_text.is_none() && open_list.is_none() {
             return self.close(cx);
         }
         let has_language = text.served_as().is_some();
@@ -273,7 +275,7 @@ impl Completion {
                 start,
                 items,
             },
-            typed: prefix,
+            typed_text: prefix,
             list: List::default(),
         };
         self.open_list.insert((), open_list, cx);
@@ -299,7 +301,7 @@ impl Completion {
             ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)
                 if answer.revision == text.revision() =>
             {
-                let server_answer = Arc::try_unwrap(answer.found)
+                let server_answer = Arc::try_unwrap(answer.answer)
                     .unwrap_or_else(|server_answer| (*server_answer).clone());
                 let ServerAnswer::Completions(completions) = server_answer else {
                     return;
@@ -356,7 +358,8 @@ impl Completion {
         else {
             return cx.refuse(UiText::CompletionClash);
         };
-        let position_at = |offset| shifted(word, &inserted_text[..byte(&inserted_text, offset)]);
+        let position_at =
+            |offset| position_after_text(word, &inserted_text[..byte(&inserted_text, offset)]);
         let (start, end) = item.caret.unwrap_or((inserted_text.chars().count(), 0));
         let revision = text.revision();
         self.pending_insertion = Some(PendingInsertion {

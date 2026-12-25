@@ -107,7 +107,7 @@ impl Search {
         let selected_text = self.query_from_selection(cx);
         let active_path = cx.read::<ShownFiles>(&()).and_then(|panes| panes.active());
         let text_path =
-            active_path.filter(|path| cx.read::<Text>(path).is_some_and(|text| text.supported));
+            active_path.filter(|path| cx.read::<Text>(path).is_some_and(|text| text.is_supported));
         let previous = match self.line.get(&()) {
             Some(SearchLine {
                 mode: SearchMode::Find(find),
@@ -160,7 +160,7 @@ impl Search {
     }
 
     /// Ищет набранное в нынешнем тексте; если искать нечего, убирает найденное.
-    pub(super) fn run_search(&mut self, after: AfterSearch, cx: &mut Cx<Self>) {
+    pub(super) fn run_search(&mut self, after_search: AfterSearch, cx: &mut Cx<Self>) {
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
@@ -186,7 +186,7 @@ impl Search {
             search.in_slot(FIND).indicator(WorkIndicator::Searching),
             move |answer| SearchMsg::Found {
                 revision,
-                then: after,
+                after_search,
                 answer,
             },
         );
@@ -196,7 +196,7 @@ impl Search {
     pub(super) fn matches_found(
         &mut self,
         revision: u64,
-        after: AfterSearch,
+        after_search: AfterSearch,
         answer: Answer<Vec<SearchMatch>>,
         cx: &mut Cx<Self>,
     ) {
@@ -209,11 +209,11 @@ impl Search {
         };
         self.text_matches
             .insert(path, TextMatches { matches, revision }, cx);
-        if after != AfterSearch::KeepSelection {
+        if after_search != AfterSearch::KeepSelection {
             self.jump(0, cx);
         }
         // Выделение стирает строку статуса, поэтому сообщение посылается после него.
-        if let AfterSearch::ReportReplaced(count) = after {
+        if let AfterSearch::ReportReplaced(count) = after_search {
             let report = Phrase::Replaced { count, files: 1 }.to_string();
             cx.send(StatusMsg::Done(report));
         }
@@ -254,7 +254,7 @@ impl Search {
             center: false,
             ..(line, start).into()
         };
-        let cause = JumpCause::SearchStep { first: is_first };
+        let cause = JumpCause::SearchStep { is_first };
         cx.send(TextsMsg::MoveCaret {
             path,
             at: target,
@@ -411,7 +411,9 @@ impl Search {
 
     /// Если показан уже другой файл, закрывает строку: искали не в нём.
     pub(super) fn shown_files_changed(&mut self, cx: &mut Cx<Self>) {
-        let active = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let active = cx
+            .read::<ShownFiles>(&())
+            .and_then(|shown_files| shown_files.active());
         if self
             .find()
             .is_some_and(|(_, find)| Some(&find.path) != active)

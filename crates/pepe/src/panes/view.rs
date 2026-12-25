@@ -89,12 +89,12 @@ impl ShownFilesView {
 
     /// Панель, в которой показан файл.
     pub fn pane_of(&self, path: &PathBuf) -> Option<PaneId> {
-        let shown = self
+        let pane_and_path = self
             .panes
             .iter()
-            .find(|(_, shown)| shown.as_ref() == Some(path));
+            .find(|(_, shown_path)| shown_path.as_ref() == Some(path));
 
-        shown.map(|(pane, _)| *pane)
+        pane_and_path.map(|(pane, _)| *pane)
     }
 }
 
@@ -111,7 +111,7 @@ impl ViewType for ShownFiles {
 pub struct PaneTabs {
     pub id: PaneId,
     pub tabs: Vec<PathBuf>,
-    pub shown: Option<PathBuf>,
+    pub shown_path: Option<PathBuf>,
     /// Верхний видимый ряд полосы.
     pub first_visible_row: usize,
 }

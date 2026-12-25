@@ -232,7 +232,7 @@ fn checks_of_former_settings_are_dropped() {
         h.key("Ctrl+Home");
         h.type_in("// TODO");
         h.advance_and_wake(EDIT_PAUSE);
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         // Новые проверки файлов `.rs` не берут.
         h.configure(|settings| {
             settings.checks.push(Check {
@@ -242,7 +242,7 @@ fn checks_of_former_settings_are_dropped() {
                 enabled: true,
             });
         });
-        h.finish(finished);
+        h.finish(finished_works);
         h.settle();
         assert!(underlined_ranges(h, "a.rs").is_empty());
         assert!(flagged_files(h).is_empty());
@@ -824,11 +824,11 @@ fn remarks_about_the_text_edited_since_are_moved_to_their_lines() {
         h.key("Ctrl+Home");
         h.type_in("x");
         h.advance_and_wake(EDIT_PAUSE);
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         h.key("Ctrl+Home");
         h.key("Enter");
         h.key("Enter");
-        h.finish(finished);
+        h.finish(finished_works);
         assert_eq!(underlined_ranges(h, "b.rs"), [(2, 0, usize::MAX, false)]);
     });
 }

@@ -73,7 +73,7 @@ fn in_every_pane(
             }
             h.settle();
             for name in &names[..pane_count] {
-                assert!(h.visible(&h.text_area(name)), "{name}: {}", h.splits());
+                assert!(h.is_visible(&h.text_area(name)), "{name}: {}", h.splits());
                 scenario(h, name);
             }
         });
@@ -167,7 +167,7 @@ fn assert_wheel_moves_every_pane(click: impl Fn(&mut Harness, Point, f32)) {
 
 #[test]
 fn sideways_wheel_moves_every_pane() {
-    assert_wheel_moves_every_pane(Harness::sideways);
+    assert_wheel_moves_every_pane(Harness::wheel_sideways);
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn wide_signs_and_inlays_count_in_the_width_of_the_line() {
             h.open(name, false);
             h.settle();
             let at = h.at(&h.text_area(name), 0, 3);
-            h.sideways(at, 1000.0);
+            h.wheel_sideways(at, 1000.0);
             h.wait(1000);
             let row = viewport(h, name).rows.last().unwrap();
             let cell = f64::from(viewport(h, name).grid.cell);
@@ -384,7 +384,7 @@ fn press_hits_the_symbol_of_the_shifted_text_in_every_pane() {
         |h, name| {
             let area = h.text_area(name);
             let at = h.at(&area, 2, 5);
-            h.sideways(at, 4.0);
+            h.wheel_sideways(at, 4.0);
             h.wheel(at, 2.0);
             h.wait(1000);
             h.click(&area, 2, 5);
@@ -491,19 +491,23 @@ fn preview_block_moves_sideways_in_every_pane() {
 
                 state.wide_block_shifts.first().map_or(0.0, |it| it.1)
             };
-            let notch = WHEEL_LINES * row.width / code.trim_end().len() as f64;
-            h.sideways(at, 1.0);
+            let notch_shift = WHEEL_LINES * row.width / code.trim_end().len() as f64;
+            h.wheel_sideways(at, 1.0);
             h.wait(1000);
-            assert!((shift(h) - notch).abs() < 0.5, "{name}: {}", shift(h));
+            assert!((shift(h) - notch_shift).abs() < 0.5, "{name}: {}", shift(h));
             h.hold("Shift");
             h.wheel(at, 1.0);
             h.hold("");
             h.wait(1000);
-            assert!((shift(h) - 2.0 * notch).abs() < 1.0, "{name}: {}", shift(h));
+            assert!(
+                (shift(h) - 2.0 * notch_shift).abs() < 1.0,
+                "{name}: {}",
+                shift(h)
+            );
             h.touch(at, Some((-20.0, 5.0)));
-            let touched = 2.0 * notch + 20.0 * TOUCHPAD_SPEED;
-            assert!((shift(h) - touched).abs() < 1.0, "{name}: {}", shift(h));
-            h.sideways(at, 1000.0);
+            let touch_shift = 2.0 * notch_shift + 20.0 * TOUCHPAD_SPEED;
+            assert!((shift(h) - touch_shift).abs() < 1.0, "{name}: {}", shift(h));
+            h.wheel_sideways(at, 1000.0);
             h.wait(5000);
             let end = row_place(h).x + row.width;
             assert!(end < place.x + place.width, "{name}: конец строки виден");

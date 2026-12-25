@@ -2,11 +2,11 @@
 
 use super::*;
 
-/// Строка списка для варианта `item`; `typed` - набранное, его буквы в подписи подсвечиваются.
-fn row(item: &Candidate, typed: &str) -> Row {
+/// Строка списка для варианта `item`; `typed_text` - набранное, его буквы в подписи подсвечиваются.
+fn row(item: &Candidate, typed_text: &str) -> Row {
     let (letter, class, _) = kind_of(item);
     let hint = if item.phrase { t(PHRASE) } else { &item.hint };
-    let marks = find(typed, &item.label).map(|fuzzy_match| fuzzy_match.letters());
+    let marks = find(typed_text, &item.label).map(|fuzzy_match| fuzzy_match.letters());
 
     Row {
         label: item.label.clone(),
@@ -24,10 +24,10 @@ impl ComputeView<CompletionList> for OpenList {
         CompletionListView {
             path: self.candidates.file.clone(),
             at: (self.candidates.line, self.candidates.start),
-            rows: items.map(|item| row(item, &self.typed)).collect(),
+            rows: items.map(|item| row(item, &self.typed_text)).collect(),
             selected: self.list.selected(),
             top: self.list.top(),
-            typed: self.typed.clone(),
+            typed_text: self.typed_text.clone(),
             summary: self.summary.clone(),
         }
     }

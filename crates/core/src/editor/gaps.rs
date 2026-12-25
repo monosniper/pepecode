@@ -2,10 +2,10 @@
 
 use super::Editor;
 
-/// `rows` пустых рядов перед строкой `before`; после последней строки она равна их числу.
+/// `rows` пустых рядов перед строкой `next_line`; после последней строки она равна их числу.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gap {
-    pub before: usize,
+    pub next_line: usize,
     pub rows: usize,
 }
 
@@ -31,7 +31,7 @@ impl Gaps {
 
     /// Число пустых рядов над строкой `line`.
     pub(super) fn rows_above(&self, line: usize) -> usize {
-        let index = self.list.partition_point(|gap| gap.before <= line);
+        let index = self.list.partition_point(|gap| gap.next_line <= line);
 
         self.rows_before.get(index).copied().unwrap_or(0)
     }
@@ -49,27 +49,29 @@ impl Editor {
 
     /// Промежутки перед строками с `first` по `last` и сразу после неё.
     pub fn gaps_between(&self, first: usize, last: usize) -> &[Gap] {
-        let start = self.gaps().partition_point(|gap| gap.before < first);
-        let end = self.gaps().partition_point(|gap| gap.before <= last + 1);
+        let start = self.gaps().partition_point(|gap| gap.next_line < first);
+        let end = self.gaps().partition_point(|gap| gap.next_line <= last + 1);
 
         &self.gaps()[start..end]
     }
 
-    /// Ряд, с которого начинается промежуток перед строкой `before`.
-    pub fn gap_row(&self, before: usize) -> usize {
-        let index = self.gaps().binary_search_by_key(&before, |gap| gap.before);
+    /// Ряд, с которого начинается промежуток перед строкой `next_line`.
+    pub fn gap_row(&self, next_line: usize) -> usize {
+        let index = self
+            .gaps()
+            .binary_search_by_key(&next_line, |gap| gap.next_line);
         let rows = index.map_or(0, |index| self.gaps()[index].rows);
 
-        self.row_of(before) - rows
+        self.row_of(next_line) - rows
     }
 
     /// Ставит промежутки `gaps`; верх области просмотра остаётся на том же месте текста.
     /// Возвращает, изменились ли они.
     pub(super) fn set_gaps(&mut self, mut gaps: Vec<Gap>) -> bool {
         let line_count = self.buffer.line_count();
-        gaps.retain(|gap| gap.rows > 0 && gap.before <= line_count);
-        gaps.sort_by_key(|gap| gap.before);
-        gaps.dedup_by_key(|gap| gap.before);
+        gaps.retain(|gap| gap.rows > 0 && gap.next_line <= line_count);
+        gaps.sort_by_key(|gap| gap.next_line);
+        gaps.dedup_by_key(|gap| gap.next_line);
         if gaps == self.gaps.list {
             return false;
         }
@@ -90,10 +92,10 @@ impl Editor {
                     let (start, old_end, new_end) =
                         (change.start.line, change.old_end.line, change.new_end.line);
                     for gap in &mut gaps {
-                        if gap.before > old_end {
-                            gap.before = gap.before - old_end + new_end;
-                        } else if gap.before > start {
-                            gap.before = start + 1;
+                        if gap.next_line > old_end {
+                            gap.next_line = gap.next_line - old_end + new_end;
+                        } else if gap.next_line > start {
+                            gap.next_line = start + 1;
                         }
                     }
                 }
@@ -101,8 +103,8 @@ impl Editor {
             None => gaps.clear(),
         }
         let line_count = self.buffer.line_count();
-        gaps.retain(|gap| gap.before <= line_count);
-        gaps.dedup_by_key(|gap| gap.before);
+        gaps.retain(|gap| gap.next_line <= line_count);
+        gaps.dedup_by_key(|gap| gap.next_line);
         self.gaps.set(gaps);
     }
 
@@ -142,8 +144,8 @@ mod tests {
     use super::*;
     use crate::buffer::tests::buffer;
 
-    fn gap(before: usize, rows: usize) -> Gap {
-        Gap { before, rows }
+    fn gap(next_line: usize, rows: usize) -> Gap {
+        Gap { next_line, rows }
     }
 
     fn with_gaps(name: &str, gaps: &[Gap]) -> Editor {
@@ -161,7 +163,10 @@ mod tests {
             [0, 1, 2, 3, 4].map(|line| editor.row_of(line)),
             [1, 2, 6, 7, 8]
         );
-        assert_eq!([0, 2, 5].map(|before| editor.gap_row(before)), [0, 3, 9]);
+        assert_eq!(
+            [0, 2, 5].map(|next_line| editor.gap_row(next_line)),
+            [0, 3, 9]
+        );
         assert_eq!(
             [0, 1, 2, 3, 5, 6, 10].map(|row| editor.line_at(row)),
             [0, 0, 1, 1, 1, 2, 4]

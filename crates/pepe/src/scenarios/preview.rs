@@ -90,7 +90,7 @@ fn markdown_stands_right_of_the_text_and_toggles() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let narrow_text = text_place(h, "a.md");
-        assert!(h.visible(&area(h, "a.md")));
+        assert!(h.is_visible(&area(h, "a.md")));
         let pane_rect = pane_rect(h);
         assert_eq!(
             pane_rect.x,
@@ -100,11 +100,11 @@ fn markdown_stands_right_of_the_text_and_toggles() {
         assert!(preview_texts(h, "a.md").contains(&"Заголовок".to_owned()));
         h.key("Ctrl+Shift+V");
         assert_eq!(preview_view(h), None);
-        assert!(!h.visible(&area(h, "a.md")));
+        assert!(!h.is_visible(&area(h, "a.md")));
         let wide_text = text_place(h, "a.md");
         assert_eq!(wide_text.width, narrow_text.width + pane_rect.width);
         h.key("Ctrl+Shift+V");
-        assert!(h.visible(&area(h, "a.md")));
+        assert!(h.is_visible(&area(h, "a.md")));
     });
 }
 
@@ -130,12 +130,15 @@ fn preview_is_for_the_shown_text_of_the_active_pane_only() {
         assert_eq!(preview_view(h).map(|it| it.is_separate_pane), Some(false));
         h.open("a.rs", true);
         assert_eq!(preview_view(h), None, "активна другая панель");
-        assert!(!h.visible(&area(h, "a.md")));
+        assert!(!h.is_visible(&area(h, "a.md")));
         h.key("Ctrl+1");
-        assert!(h.visible(&area(h, "a.md")));
+        assert!(h.is_visible(&area(h, "a.md")));
         h.open("a.svg", true);
-        assert!(h.visible(&area(h, "a.svg")));
-        assert!(!h.visible(&area(h, "a.md")), "место - только у показанного");
+        assert!(h.is_visible(&area(h, "a.svg")));
+        assert!(
+            !h.is_visible(&area(h, "a.md")),
+            "место - только у показанного"
+        );
         h.key("Ctrl+Shift+F");
         assert_eq!(preview_view(h), None, "окошко поиска по проекту");
     });
@@ -179,7 +182,7 @@ fn parse_of_a_closed_text_is_dropped() {
         h.finish(finished_parses);
         h.settle();
         assert_eq!(preview_view(h), None);
-        assert!(!h.visible(&area(h, "a.md")));
+        assert!(!h.is_visible(&area(h, "a.md")));
         h.open("a.md", false);
         assert!(preview_texts(h, "a.md").contains(&"Заголовок".to_owned()));
     });
@@ -240,19 +243,25 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
         assert_eq!(h.focus(), area(h, "a.md"));
         h.key("Ctrl+C");
         let whole_text = "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт";
-        assert_eq!(h.copied().as_deref(), Some(whole_text));
+        assert_eq!(h.copied_text().as_deref(), Some(whole_text));
         let word_point = label_point(h, "a.md", " и словом.", 0.6);
         h.click_times(word_point, Button::Left, 2);
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("словом"));
+        assert_eq!(h.copied_text().as_deref(), Some("словом"));
         h.advance_and_wake(DOUBLE_CLICK_TIME);
         h.click_times(word_point, Button::Left, 3);
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
+        assert_eq!(
+            h.copied_text().as_deref(),
+            Some("Абзац со ссылкой и словом.")
+        );
         // Одиночное нажатие оставляет пустое выделение: копировать нечего.
         h.click_at(word_point, Button::Left);
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
+        assert_eq!(
+            h.copied_text().as_deref(),
+            Some("Абзац со ссылкой и словом.")
+        );
     });
 }
 
@@ -265,7 +274,7 @@ fn ctrl_c_copies_what_has_the_keys() {
         let word_point = label_point(h, "a.md", " и словом.", 0.6);
         h.click_times(word_point, Button::Left, 2);
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("словом"));
+        assert_eq!(h.copied_text().as_deref(), Some("словом"));
         h.click(&h.text_area("a.md"), 0, 1);
         assert_eq!(
             selection_top(h, "a.md"),
@@ -283,7 +292,7 @@ fn ctrl_c_copies_what_has_the_keys() {
         assert_eq!(h.focus(), area(h, "a.md"), "клавиши снова у предпросмотра");
         h.key("Ctrl+C");
         assert_eq!(
-            h.copied().as_deref(),
+            h.copied_text().as_deref(),
             Some("словом"),
             "копия того же выделения"
         );
@@ -348,7 +357,7 @@ fn selection_stays_while_the_text_scrolls() {
         assert_eq!(selection_top(h, "a.md"), initial_top);
         assert!(initial_top.is_some());
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("словом"));
+        assert_eq!(h.copied_text().as_deref(), Some("словом"));
     });
 }
 
@@ -410,7 +419,7 @@ fn toggle_and_share_survive_a_panic() {
 
 /// Скопированная строка без перевода строки.
 fn copied_line(h: &Harness) -> String {
-    h.copied().unwrap_or_default().trim_end().to_owned()
+    h.copied_text().unwrap_or_default().trim_end().to_owned()
 }
 
 /// Верх текста `a.md` в рядах.
@@ -436,7 +445,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         let link_point = label_point(h, "a.md", "ссылкой", 0.5);
         h.click_at(link_point, Button::Left);
         h.settle();
-        assert_eq!(h.browsed(), ["https://example.org"]);
+        assert_eq!(h.browsed_links(), ["https://example.org"]);
         let opening_message = Phrase::Opening(&"https://example.org").to_string();
         assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(opening_message));
         let drag_end = label_point(h, "a.md", " и словом.", 0.5);
@@ -446,7 +455,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         h.exec.release(drag_end, Button::Left);
         h.settle();
         assert_eq!(
-            h.browsed(),
+            h.browsed_links(),
             Vec::<String>::new(),
             "протяжка ссылку не открывает"
         );
@@ -696,14 +705,14 @@ fn wheel_over_the_markdown_scrolls_the_text() {
 fn narrow_pane_shows_the_text_without_the_preview() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        assert!(h.visible(&area(h, "a.md")));
+        assert!(h.is_visible(&area(h, "a.md")));
         h.resize(400.0, 400.0);
         assert!(
-            !h.visible(&area(h, "a.md")),
+            !h.is_visible(&area(h, "a.md")),
             "тексту и предпросмотру нет места"
         );
         h.resize(800.0, 400.0);
-        assert!(h.visible(&area(h, "a.md")));
+        assert!(h.is_visible(&area(h, "a.md")));
     });
 }
 
@@ -727,7 +736,7 @@ fn link_of_a_document_opens_a_neighbour_and_no_foreign_scheme() {
         assert!(notice.contains("file:///tmp/x.desktop"), "{notice}");
         assert_eq!(tone, Tone::Error);
         press(h, "глава");
-        assert_eq!(h.browsed(), [] as [String; 0]);
+        assert_eq!(h.browsed_links(), [] as [String; 0]);
         assert_eq!(h.tabs(), "!*a.md а b.rs|");
     });
 }
@@ -764,8 +773,8 @@ fn svg_is_zoomed_by_its_buttons() {
                 }
             }
         }
-        let press = |h: &mut Harness, wanted: ZoomButton| {
-            let (_, point) = *(buttons.iter().find(|(button, _)| *button == wanted)).unwrap();
+        let press = |h: &mut Harness, zoom_button: ZoomButton| {
+            let (_, point) = *(buttons.iter().find(|(button, _)| *button == zoom_button)).unwrap();
             h.click_at(point, Button::Left);
             h.wait(1000);
         };

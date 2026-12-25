@@ -27,21 +27,21 @@ fn guarded_arguments(
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
 ) -> Result<(Vec<OsString>, Duration), OutputError> {
-    let started = Instant::now();
+    let started_at = Instant::now();
     let config_list = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
     let mut all_arguments = config_overrides::arguments(&config_list)?;
     let name_index = command_index(arguments);
-    let owned = |argument: &_| AsRef::<OsStr>::as_ref(argument).to_owned();
-    all_arguments.extend(arguments[..name_index].iter().map(owned));
+    let to_os_string = |argument: &_| AsRef::<OsStr>::as_ref(argument).to_owned();
+    all_arguments.extend(arguments[..name_index].iter().map(to_os_string));
     if let Some((name, rest)) = arguments[name_index..].split_first() {
         let name = name.as_ref();
         let options = config_overrides::options(name.to_str().unwrap_or_default());
         all_arguments.push(name.to_owned());
         all_arguments.extend(options.iter().map(OsString::from));
-        all_arguments.extend(rest.iter().map(owned));
+        all_arguments.extend(rest.iter().map(to_os_string));
     }
 
-    Ok((all_arguments, time_left(limit, started.elapsed())))
+    Ok((all_arguments, time_left(limit, started_at.elapsed())))
 }
 
 /// Сколько осталось от срока `limit`, когда прошло `elapsed`.

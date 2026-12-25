@@ -30,15 +30,15 @@ struct Check {
     /// Что названо композитору в последнем кадре.
     damage: Vec<PixelRect>,
     /// Кадр, нарисованный целиком.
-    whole: Vec<u32>,
+    full_frame: Vec<u32>,
 }
 
 /// Меняет длину, как `softbuffer`: точки остаются на своих номерах.
 fn resize(pixels: &mut Vec<u32>, length: usize) {
     if pixels.len() != length {
         let old_pixels = std::mem::replace(pixels, vec![0; length]);
-        let kept = old_pixels.len().min(length);
-        pixels[..kept].copy_from_slice(&old_pixels[..kept]);
+        let common_length = old_pixels.len().min(length);
+        pixels[..common_length].copy_from_slice(&old_pixels[..common_length]);
     }
 }
 
@@ -53,7 +53,7 @@ impl Screen {
 
     /// Показанный буфер и картинка у композитора.
     #[cfg(test)]
-    pub fn shown(&self) -> [&[u32]; 2] {
+    pub fn shown_frames(&self) -> [&[u32]; 2] {
         let composed = (self.check.as_ref()).map_or(&[][..], |check| &check.composed);
 
         [&self.front.pixels, composed]
@@ -79,13 +79,13 @@ impl Screen {
         let Some(Check {
             composed,
             damage: last_damage,
-            whole,
+            full_frame,
         }) = &mut self.check
         else {
             return;
         };
         resize(composed, length);
-        resize(whole, length);
+        resize(full_frame, length);
         for part in &damage {
             for y in part.top..part.bottom() {
                 let row = y * size.0 + part.left..y * size.0 + part.right();
@@ -93,27 +93,28 @@ impl Screen {
             }
         }
         *last_damage = damage;
-        exec.raster(whole, size);
-        if let Some(corners) = difference(&self.front.pixels, whole, size.0) {
+        exec.raster(full_frame, size);
+        if let Some(corners) = difference(&self.front.pixels, full_frame, size.0) {
             panic!("буфер отличается от целого кадра: углы отличий {corners:?}");
         }
-        if let Some(corners) = difference(composed, whole, size.0) {
+        if let Some(corners) = difference(composed, full_frame, size.0) {
             panic!("композитор показывает не целый кадр: углы отличий {corners:?}");
         }
     }
 }
 
-/// Левый верхний и правый нижний углы прямоугольника, в котором точки `shown` не равны `whole`.
+/// Левый верхний и правый нижний углы прямоугольника, в котором точки `shown_frame` не равны
+/// `full_frame`.
 fn difference(
-    shown: &[u32],
-    whole: &[u32],
+    shown_frame: &[u32],
+    full_frame: &[u32],
     width: usize,
 ) -> Option<((usize, usize), (usize, usize))> {
-    if shown == whole {
+    if shown_frame == full_frame {
         return None;
     }
-    let wrong_places = (shown.iter().zip(whole).enumerate())
-        .filter(|(_, (shown, whole))| shown != whole)
+    let wrong_places = (shown_frame.iter().zip(full_frame).enumerate())
+        .filter(|(_, (shown_pixel, full_pixel))| shown_pixel != full_pixel)
         .map(|(index, _)| (index % width, index / width));
 
     wrong_places.fold(None, |corners, (x, y)| {

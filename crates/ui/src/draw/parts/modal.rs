@@ -328,7 +328,7 @@ impl ModalLayout {
                 list_rect.left + padding,
                 rect.top + (rect.height as i32 - check_side as i32) / 2,
             );
-            painter.check_box(check_place, (check.on, is_hovered), row_colors.fill);
+            painter.check_box(check_place, (check.is_checked, is_hovered), row_colors.fill);
             let text_left = check_place.0 + check_side as f32 + painter.scaled(ICON_GAP);
             let at = (text_left, scale.centered(Face::Body, rect.top, rect.height));
             let text_left = text_left
@@ -596,7 +596,7 @@ pub enum ModalSpot {
 pub struct Check<'a> {
     pub name: &'a str,
     pub dir: &'a str,
-    pub on: bool,
+    pub is_checked: bool,
 }
 
 /// Сколько строк списка видно сразу самое большее.
@@ -735,10 +735,10 @@ mod tests {
             style: &DEFAULT_STYLE,
             fonts: &fonts,
         };
-        let checks = [true, false].map(|on| Check {
+        let checks = [true, false].map(|is_checked| Check {
             name: "a.php",
             dir: "",
-            on,
+            is_checked,
         });
         let buttons = [("Нет", ButtonKind::Danger), ("Да", ButtonKind::Primary)];
         let dialog = ModalDialog {

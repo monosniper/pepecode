@@ -65,7 +65,7 @@ impl GrepLayout {
         };
         let widest_status = Phrase::MatchesInFiles {
             matches: 99_999,
-            more: true,
+            has_more: true,
             files: 9_999,
         };
         let status_width = painter.width(Face::Small, &widest_status.to_string());
@@ -230,7 +230,7 @@ impl GrepLayout {
         }
         if view.count == 0 {
             let hint_rect = self.hint_rect(painter);
-            let is_on_hint = view.guess.is_some() && hint_rect.contains(at);
+            let is_on_hint = view.suggestion.is_some() && hint_rect.contains(at);
 
             return is_on_hint.then_some((FinderSpot::Line(0), hint_rect, false));
         }
@@ -244,7 +244,7 @@ impl GrepLayout {
         let has_check = matches!(
             (view.row_at)(index),
             GrepRow::File {
-                checked: Some(_),
+                is_checked: Some(_),
                 ..
             }
         );
@@ -302,7 +302,7 @@ impl GrepLayout {
                 self.paint_row(painter, (index, row_top), view, hovered);
             }
         });
-        draw_footer(painter, self.footer, view.more);
+        draw_footer(painter, self.footer, view.truncation_note);
     }
 
     /// Рисует верх окна: название с клавишей, поле запроса со сводкой, переключатели, поле и кнопку
@@ -407,7 +407,7 @@ impl GrepLayout {
     /// Рисует пустой список: надпись, а если есть похожее имя - подсказку искать его.
     fn paint_empty(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
-        let Some(guess) = view.guess else {
+        let Some(suggestion) = view.suggestion else {
             let placement = (self.row_edges(painter), self.list.top, scale.size(ROW));
             return painter.list_empty(placement, view.empty);
         };
@@ -432,7 +432,7 @@ impl GrepLayout {
                 theme.muted,
             );
         let code_top = scale.centered(Face::Mono, top, height);
-        painter.write(Face::Mono, guess, (next_left, code_top), theme.text);
+        painter.write(Face::Mono, suggestion, (next_left, code_top), theme.text);
         let action_label = t(UiText::SearchForIt);
         let width = painter.width(Face::Caption, action_label)
             + painter.kbd_width(KeyAction::ListAccept)
@@ -473,11 +473,11 @@ impl GrepLayout {
                 name,
                 dir,
                 count,
-                checked,
+                is_checked,
                 ..
             } => {
                 let mut next_left = row_edges.0 + painter.scaled(4.0);
-                if let Some(is_checked) = checked {
+                if let Some(is_checked) = is_checked {
                     let check_side = scale.size(CHECK);
                     let check_top = top + (row_height as i32 - check_side as i32) / 2;
                     painter.check_box(
@@ -510,7 +510,7 @@ impl GrepLayout {
                 line,
                 text,
                 colors,
-                found,
+                match_range,
             } => {
                 let number = (line + 1).to_string();
                 let text_left = row_edges.0 + painter.scaled(4.0) + painter.scaled(NUMBER);
@@ -518,7 +518,7 @@ impl GrepLayout {
                     text_left - painter.scaled(12.0) - painter.width(Face::Small, &number);
                 painter.write(Face::Small, &number, (number_left, small_text_top), faint);
                 let text_place = (text_left, scale.centered(Face::Mono, top, row_height));
-                painter.code_in_row((&text, &colors, found), text_place, right - text_left);
+                painter.code_in_row((&text, &colors, match_range), text_place, right - text_left);
             }
         }
     }
@@ -547,7 +547,7 @@ pub enum GrepRow<'a> {
         name: &'a str,
         dir: &'a str,
         count: usize,
-        checked: Option<bool>,
+        is_checked: Option<bool>,
     },
     /// Найденная строка: номер, текст (при замене - уже с заменой), цвета подсветки в байтах, место
     /// найденного или замены в символах.
@@ -555,7 +555,7 @@ pub enum GrepRow<'a> {
         line: usize,
         text: Cow<'a, str>,
         colors: Cow<'a, [crate::syntax::Span]>,
-        found: (usize, usize),
+        match_range: (usize, usize),
     },
 }
 
@@ -579,9 +579,9 @@ pub struct GrepView<'a, 'r> {
     pub status: &'a str,
     /// Надпись вместо пустого списка и похожее имя, которое можно искать вместо набранного.
     pub empty: &'a str,
-    pub guess: Option<&'a str>,
+    pub suggestion: Option<&'a str>,
     /// Надпись справа в подвале: найдено больше, чем показано.
-    pub more: &'a str,
+    pub truncation_note: &'a str,
     /// Файл предпросмотра: каталог, имя и номер строки.
     pub place: Option<(&'a str, &'a str, usize)>,
 }

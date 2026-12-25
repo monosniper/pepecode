@@ -73,9 +73,9 @@ fn another_word_cancels_the_question_about_the_former() {
         assert!(h.hint().unwrap().starts_with("beta"));
         // Пока вопрос отправляется, указатель уже на другом слове.
         h.point("a.rs", 1, 0);
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         h.point("a.rs", 0, 0);
-        h.finish(finished);
+        h.finish(finished_works);
         assert_eq!(h.cancelled_requests(), 2);
         h.settle();
         assert!(h.hint().unwrap().starts_with("alpha"));
@@ -159,7 +159,7 @@ fn change_on_disk_outdates_the_answer_and_own_save_does_not() {
         h.key("Ctrl+S");
         h.watched(&["a.rs"]);
         h.settle();
-        assert!(!h.dirty("a.rs"));
+        assert!(!h.is_dirty("a.rs"));
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), Some(hint), "своя запись ответ не портит");
     });
@@ -192,8 +192,8 @@ fn reopened_file_shows_the_saved_answers_at_once() {
         h.set_reply_mark("?");
         // Файл прочитан, а сервер ещё не отвечал.
         h.ask_open("a.rs", false);
-        let finished = h.run_works();
-        h.finish(finished);
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         let saved_outline = h.outline("a.rs").map(|it| it.1);
         assert_eq!(saved_outline, Some(outline), "о файле");
         h.point("a.rs", 0, 0);
@@ -211,8 +211,8 @@ fn file_changed_while_closed_has_no_saved_answer() {
         h.settle();
         h.change_on_disk("a.rs", "alpha and more\n");
         h.ask_open("a.rs", false);
-        let finished = h.run_works();
-        h.finish(finished);
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         assert_eq!(h.outline("a.rs"), None);
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None);
@@ -298,11 +298,11 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
                 if requests.is_empty() {
                     break;
                 }
-                let finished = requests
+                let finished_works = requests
                     .into_iter()
                     .map(|work| work.run(&*h.system))
                     .collect();
-                h.finish(finished);
+                h.finish(finished_works);
             }
             h.deliver_replies();
             assert!(h.hint().unwrap().starts_with("alpha"));
@@ -353,8 +353,8 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
             h.close("a.rs");
             h.settle();
             h.ask_open("a.rs", false);
-            let finished = h.run_works();
-            h.finish(finished);
+            let finished_works = h.run_works();
+            h.finish(finished_works);
             h.point("a.rs", 0, 0);
             let has_outline = h.outline("a.rs").is_some();
             let hint = h.hint();

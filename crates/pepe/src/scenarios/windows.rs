@@ -64,7 +64,7 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
         request => panic!("не окошко: {request:?}"),
     };
     let archive_program = || MissingRequirement {
-        missing: Installable::Package {
+        installable: Installable::Package {
             program: "7z",
             package: "p7zip-full",
         },
@@ -90,7 +90,7 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
         "пакет" => requirements::question_about(archive_program(), None),
         "ссылка" => {
             let claude = MissingRequirement {
-                missing: Installable::Claude,
+                installable: Installable::Claude,
                 purpose: Purpose::Chat,
             };
 
@@ -120,7 +120,7 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
         detail: format!("b.rs:{}", line + 1),
         code: Some(CodeSnippet {
             spans: Arc::new([]),
-            found: (8, 11),
+            match_range: (8, 11),
         }),
         usage_kinds: kinds,
         location: Some((root.join("b.rs"), line)),
@@ -135,11 +135,11 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
     };
     let window_anchor = |x, y| Anchor::Point(Point { x, y });
     let text_anchor = || Anchor::Text(root.join("a.txt"), (1, 2));
-    let header = |title, hidden| {
+    let header = |title, hidden_kinds| {
         Some(LocationsHeader {
             title,
             name: "имя".into(),
-            hidden,
+            hidden_kinds,
         })
     };
     match name {
@@ -223,7 +223,9 @@ fn window_looks_follow_from_the_question() {
                 "{name}"
             );
             assert_eq!((dialog.close, dialog.warning), (true, *warning), "{name}");
-            let answer_count = h.see::<ObserverLog>(&()).map_or(0, |log| log.chosen.len());
+            let answer_count = h
+                .see::<ObserverLog>(&())
+                .map_or(0, |log| log.popup_answers.len());
             assert_eq!(answer_count, 0, "{name}: {number}");
         }
     });

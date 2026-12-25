@@ -44,7 +44,7 @@ pub enum RequestsSpot {
 pub struct RequestRow<'a> {
     pub number: &'a str,
     /// Сколько первых цифр номера совпало с набранным.
-    pub matched: usize,
+    pub matched_length: usize,
     pub title: &'a str,
     pub link: &'a str,
     /// Запрос ждут открыть, а он ещё скачивается.
@@ -109,8 +109,8 @@ impl RequestsLayout {
         if !view.group.0.is_empty() {
             top += px(GROUP);
         }
-        let below = px(INSET) + px(LIST_FOOTER_HEIGHT);
-        let room = area.height.saturating_sub(top + below + px(PAD));
+        let bottom_height = px(INSET) + px(LIST_FOOTER_HEIGHT);
+        let room = area.height.saturating_sub(top + bottom_height + px(PAD));
         let list_height = (view.rows.len() * px(ROW))
             .min((MAX_ROWS * painter.scaled(ROW)) as usize)
             .min(room);
@@ -120,7 +120,7 @@ impl RequestsLayout {
                 left,
                 top: 0,
                 width,
-                height: top + list_height + below,
+                height: top + list_height + bottom_height,
             },
             list: PixelRect {
                 left: 0,
@@ -306,8 +306,8 @@ impl RequestsLayout {
         }
         let number_top = scale.centered(Face::Small, top, height);
         let sign = painter.width(Face::Small, "!");
-        if row.matched > 0 {
-            let digits: String = row.number.chars().take(row.matched).collect();
+        if row.matched_length > 0 {
+            let digits: String = row.number.chars().take(row.matched_length).collect();
             let width = painter.width(Face::Small, &digits);
             let line = scale.size(BADGE);
             let rows = (top + (height - line) as i32 / 2, line);
@@ -347,10 +347,10 @@ impl RequestsLayout {
             painter.write(Face::Label, label, at, theme.muted);
             right -= painter.scaled(PAD);
         }
-        let lift = scale.size(PAD) as i32;
-        let line = height / 2 - lift as usize;
+        let title_padding = scale.size(PAD) as i32;
+        let line = height / 2 - title_padding as usize;
         let lines = [
-            (Face::Body, row.title, top + lift, theme.text),
+            (Face::Body, row.title, top + title_padding, theme.text),
             (
                 Face::Caption,
                 row.link,

@@ -337,10 +337,10 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
             ..second_tab
         };
         drag_tab(h, "b.txt", point_within_threshold);
-        assert!(!h.visible(&DRAG_PREVIEW));
+        assert!(!h.is_visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.exec.move_pointer(first_tab);
-        assert!(h.visible(&DRAG_PREVIEW));
+        assert!(h.is_visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         assert_eq!(tab_names(h, 0), ["a.txt", "c.txt"], "b.txt - над окном");
         // `a.txt` плавно движется на место `b.txt` и доходит до него.
@@ -362,10 +362,10 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         assert_eq!(h.tabs(), "!*b.txt a.txt c.txt|");
         assert_eq!(h.focus(), h.text_area("b.txt"));
         // Отпущенная вкладка плавно движется к своему месту, а соседние уже стоят.
-        assert!(h.visible(&DRAG_PREVIEW) && h.exec.is_animating());
+        assert!(h.is_visible(&DRAG_PREVIEW) && h.exec.is_animating());
         assert_eq!(tab_names(h, 0), ["a.txt", "c.txt"]);
         h.wait(1000);
-        assert!(!h.visible(&DRAG_PREVIEW) && !h.exec.is_animating());
+        assert!(!h.is_visible(&DRAG_PREVIEW) && !h.exec.is_animating());
         assert_eq!(tab_names(h, 0), ["b.txt", "a.txt", "c.txt"]);
     });
 }
@@ -396,7 +396,7 @@ fn drop_slot_is_counted_without_the_dragged_tab() {
         );
         assert!(h.exec.is_animating());
         h.wait(1000);
-        assert!(!h.visible(&DRAG_PREVIEW));
+        assert!(!h.is_visible(&DRAG_PREVIEW));
         assert_eq!(tab_names(h, 0), ["b.txt", "c.txt", "a.txt"]);
     });
 }
@@ -452,7 +452,7 @@ fn cancelled_tab_goes_back_home() {
             assert_eq!(h.tabs(), "!a.txt b.txt *c.txt|", "{cancellation}");
             assert!(h.exec.is_animating(), "{cancellation}");
             h.wait(1000);
-            assert!(!h.visible(&DRAG_PREVIEW), "{cancellation}");
+            assert!(!h.is_visible(&DRAG_PREVIEW), "{cancellation}");
             assert_eq!(h.tab("c.txt"), initial_point, "{cancellation}");
             assert_eq!(h.tab("a.txt"), first_tab, "{cancellation}");
             h.exec.release(first_tab, Button::Left);
@@ -507,7 +507,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         drag_tab(h, "b.txt", first_tab);
         h.rename("b.txt", "d.txt");
         h.settle();
-        assert!(h.visible(&DRAG_PREVIEW));
+        assert!(h.is_visible(&DRAG_PREVIEW));
         h.exec.release(first_tab, Button::Left);
         assert_eq!(h.tabs(), "!*d.txt a.txt|");
         h.wait(1000);
@@ -515,7 +515,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         drag_tab(h, "a.txt", renamed_tab);
         h.close("a.txt");
         h.settle();
-        assert!(!h.visible(&DRAG_PREVIEW));
+        assert!(!h.is_visible(&DRAG_PREVIEW));
         h.exec.move_pointer(Point { x: 600.0, y: 250.0 });
         assert_ne!(h.exec.cursor_icon(), CursorIcon::Grabbing, "нести нечего");
         h.exec.release(Point { x: 600.0, y: 250.0 }, Button::Left);
@@ -614,7 +614,7 @@ fn menu_of_a_tab_acts_on_that_tab() {
                 }
                 _ => None,
             };
-            assert_eq!(h.copied(), copied);
+            assert_eq!(h.copied_text(), copied);
             if let Some(copied_text) = copied {
                 let expected_message = Phrase::CopiedText(&copied_text).to_string();
                 assert_eq!(h.notice(), Some((&*expected_message, Tone::Done)));
@@ -683,7 +683,7 @@ fn path_of_the_shown_file_is_copied_by_its_keys() {
         ] {
             h.bind(action);
             h.key("Ctrl+Alt+K");
-            assert_eq!(h.copied(), Some(text), "{action:?}");
+            assert_eq!(h.copied_text(), Some(text), "{action:?}");
         }
     });
 }
@@ -738,9 +738,9 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
             area_place(h, &h.text_area("a.txt")).width,
             left_width as f64
         );
-        for (x, limited) in [(0.0, 0), (800.0, 1)] {
+        for (x, limited_pane) in [(0.0, 0), (800.0, 1)] {
             h.exec.move_pointer(Point { x, ..drag_start });
-            assert_eq!(pane_sizes(h)[limited].0, MIN_PANE_WIDTH as usize);
+            assert_eq!(pane_sizes(h)[limited_pane].0, MIN_PANE_WIDTH as usize);
         }
         h.exec.release(drag_end, Button::Left);
         // Второе нажатие подряд делит панели поровну.
@@ -876,7 +876,7 @@ fn renamed_files_keep_their_places_in_both_panels() {
         assert_eq!(h.tabs(), "a.txt *e.txt|!*f.txt");
         assert_eq!(tab_names(h, 0), ["a.txt", "e.txt"]);
         assert_eq!(h.focus(), h.text_area("f.txt"));
-        assert!(h.visible(&h.text_area("e.txt")));
+        assert!(h.is_visible(&h.text_area("e.txt")));
     });
 }
 
@@ -887,16 +887,16 @@ fn dragged_tab_outlives_another_closed() {
         open_files(h, &["a.txt", "b.txt", "c.txt"]);
         let first_tab = h.tab("a.txt");
         drag_tab(h, "b.txt", first_tab);
-        assert!(h.visible(&DRAG_PREVIEW));
+        assert!(h.is_visible(&DRAG_PREVIEW));
         h.exec.send(crate::texts::msg::TextsMsg::Close {
             paths: vec![h.path("c.txt")],
         });
         h.settle();
-        assert!(h.visible(&DRAG_PREVIEW), "несомая - в руке");
+        assert!(h.is_visible(&DRAG_PREVIEW), "несомая - в руке");
         assert_eq!(h.tabs(), "!a.txt *b.txt|");
         h.exec.release(first_tab, Button::Left);
         h.wait(1000);
-        assert!(!h.visible(&DRAG_PREVIEW), "вкладку отпустили");
+        assert!(!h.is_visible(&DRAG_PREVIEW), "вкладку отпустили");
         assert_eq!(h.tabs(), "!*b.txt a.txt|");
     });
 }
@@ -905,12 +905,20 @@ fn dragged_tab_outlives_another_closed() {
 /// новая панель с вкладкой.
 #[test]
 fn edges_of_a_pane_open_new_ones() {
-    let near = EDGE_SHARE / 2.0;
+    let near_edge = EDGE_SHARE / 2.0;
     let edges = [
-        ((near, 0.5), "!*b.txt|*a.txt", "(right 0.5 * 0.5 *)"),
-        ((1.0 - near, 0.5), "*a.txt|!*b.txt", "(right 0.5 * 0.5 *)"),
-        ((0.5, near), "!*b.txt|*a.txt", "(down 0.5 * 0.5 *)"),
-        ((0.5, 1.0 - near), "*a.txt|!*b.txt", "(down 0.5 * 0.5 *)"),
+        ((near_edge, 0.5), "!*b.txt|*a.txt", "(right 0.5 * 0.5 *)"),
+        (
+            (1.0 - near_edge, 0.5),
+            "*a.txt|!*b.txt",
+            "(right 0.5 * 0.5 *)",
+        ),
+        ((0.5, near_edge), "!*b.txt|*a.txt", "(down 0.5 * 0.5 *)"),
+        (
+            (0.5, 1.0 - near_edge),
+            "*a.txt|!*b.txt",
+            "(down 0.5 * 0.5 *)",
+        ),
     ];
     for (shares, tabs, splits) in edges {
         in_both_orders(FILES, |h| {
@@ -931,7 +939,7 @@ fn edges_of_a_pane_open_new_ones() {
             assert_eq!((&*h.tabs(), &*h.splits()), (tabs, splits));
             assert_eq!(h.focus(), h.text_area("b.txt"));
             for name in ["a.txt", "b.txt"] {
-                assert!(h.visible(&h.text_area(name)), "{name}");
+                assert!(h.is_visible(&h.text_area(name)), "{name}");
             }
             h.wait(1000);
             assert!(!h.exec.is_animating());
@@ -996,9 +1004,9 @@ fn keys_split_and_walk_the_panes() {
             ("Down", "03.txt"),
             ("Left", "03.txt"),
         ];
-        for (arrow, shown) in steps {
+        for (arrow, file_name) in steps {
             h.key(&format!("Ctrl+Alt+Shift+{arrow}"));
-            assert_eq!(h.focus(), h.text_area(shown), "{arrow}");
+            assert_eq!(h.focus(), h.text_area(file_name), "{arrow}");
         }
         h.key("Alt+Shift+Up");
         assert_eq!(h.tabs(), "!01.txt 02.txt *03.txt|*04.txt");
@@ -1044,9 +1052,9 @@ fn border_between_stacked_panes_is_dragged_down() {
             .map(|(_, text)| text)
             .collect();
         assert_eq!(labels[0], format!("{} px", divider(h, 0).sizes.0));
-        for (y, limited) in [(0.0, 0), (900.0, 1)] {
+        for (y, limited_pane) in [(0.0, 0), (900.0, 1)] {
             h.exec.move_pointer(Point { y, ..start });
-            assert_eq!(pane_sizes(h)[limited].1, MIN_PANE_HEIGHT as usize);
+            assert_eq!(pane_sizes(h)[limited_pane].1, MIN_PANE_HEIGHT as usize);
         }
         h.exec.release(end, Button::Left);
         let point = middle_of_gap(h);
@@ -1152,10 +1160,10 @@ fn preview_and_picture_stay_inside_their_pane() {
             assert!(!place.is_empty(), "{name}");
             assert!(is_inside(place, pane), "{name}: {place:?} {pane:?}");
             // Верхняя панель остаётся доступна по всей ширине.
-            let above = pane_place(h, 0);
+            let upper_pane = pane_place(h, 0);
             let point = Point {
-                x: above.x + above.width - 60.0,
-                y: above.y + above.height / 2.0,
+                x: upper_pane.x + upper_pane.width - 60.0,
+                y: upper_pane.y + upper_pane.height / 2.0,
             };
             h.click_at(point, Button::Left);
             assert_eq!(h.focus(), h.text_area("a.txt"), "{name}");

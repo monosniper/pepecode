@@ -102,7 +102,7 @@ fn shift_tab_takes_one_step_of_the_file_from_the_caret_line() {
             h.open(name, false);
             let old_text = h.text(name);
             h.key("Shift+Tab");
-            assert!(!h.dirty(name), "{name}: у строки нет отступа");
+            assert!(!h.is_dirty(name), "{name}: у строки нет отступа");
             h.key("Down");
             h.key("End");
             let column = old_text.lines().nth(1).unwrap().len();
@@ -111,7 +111,11 @@ fn shift_tab_takes_one_step_of_the_file_from_the_caret_line() {
             assert_eq!(h.text(name), expected, "{name}");
             assert_eq!(carets_text(h, name), format!("1:{}", left.len()));
             h.key("Ctrl+Z");
-            assert_eq!((h.text(name), h.dirty(name)), (old_text, false), "{name}");
+            assert_eq!(
+                (h.text(name), h.is_dirty(name)),
+                (old_text, false),
+                "{name}"
+            );
             assert_eq!(carets_text(h, name), format!("1:{column}"));
         }
         // Шаг из `.editorconfig` сильнее угаданного.
@@ -136,7 +140,7 @@ fn shift_tab_moves_selected_lines_and_every_caret_in_one_step() {
         assert_eq!(carets_text(h, "four.rs"), "3:0-0:0");
         h.key("Ctrl+Z");
         assert_eq!(
-            (h.text("four.rs"), h.dirty("four.rs")),
+            (h.text("four.rs"), h.is_dirty("four.rs")),
             (FOUR.into(), false)
         );
         h.key("Esc");
@@ -168,13 +172,13 @@ fn shift_tab_in_a_field_and_under_a_question_leaves_the_text_alone() {
         h.key("Ctrl+F");
         h.type_in("b");
         h.key("Shift+Tab");
-        assert!(!h.dirty("four.rs"));
+        assert!(!h.is_dirty("four.rs"));
         h.key("Esc");
         h.key("x");
-        let typed = h.text("four.rs");
+        let new_text = h.text("four.rs");
         delete_on_disk(h, "four.rs");
         h.key("Shift+Tab");
-        assert_eq!(h.text("four.rs"), typed);
+        assert_eq!(h.text("four.rs"), new_text);
     });
 }
 
@@ -316,8 +320,8 @@ fn tab_moves_the_selected_lines_and_undo_returns_them() {
         h.key("Shift+Down");
         h.key("Shift+Down");
         h.key("Tab");
-        let moved = "fn a() {\n        b();\n        c();\n}\n";
-        assert_eq!(h.text("four.rs"), moved);
+        let moved_text = "fn a() {\n        b();\n        c();\n}\n";
+        assert_eq!(h.text("four.rs"), moved_text);
         h.key("Shift+Tab");
         assert_eq!(h.text("four.rs"), FOUR, "выделение осталось на строках");
         h.key("Tab");

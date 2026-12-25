@@ -49,11 +49,11 @@ impl Texts {
         else {
             return;
         };
-        let selected = editor.selected_text();
+        let selected_text = editor.selected_text();
         let (is_whole_lines, is_single_caret) =
-            (selected.is_none(), editor.carets().nth(1).is_none());
+            (selected_text.is_none(), editor.carets().nth(1).is_none());
         let line = editor.caret_position().line;
-        let text = selected.unwrap_or_else(|| editor.line_text());
+        let text = selected_text.unwrap_or_else(|| editor.line_text());
         cx.copy(ClipboardText {
             text,
             whole_lines: is_whole_lines,
@@ -85,7 +85,7 @@ impl Texts {
 
     /// Вставляет прочитанное, если курсор и текст с тех пор не менялись. Строки, скопированные без
     /// выделения, встают целыми строками над курсором, если и сейчас ничего не выделено.
-    pub(super) fn pasted(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
+    pub(super) fn paste_clipboard(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
         let Some(requested_target) = self.pending_pastes.pop_front() else {
             return;
         };

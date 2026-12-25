@@ -29,42 +29,42 @@ fn system_fonts(h: &mut Harness) {
 }
 
 /// Показанный буфер и картинка композитора.
-fn shown(h: &Harness) -> [Vec<u32>; 2] {
-    h.exec.screen().shown().map(<[u32]>::to_vec)
+fn shown_frames(h: &Harness) -> [Vec<u32>; 2] {
+    h.exec.screen().shown_frames().map(<[u32]>::to_vec)
 }
 
 /// Открывает файл `name`, меняет вид и сверяет два следующих кадра, по одному в каждый буфер, с
 /// кадром окна, где вид сменился до открытия файла.
 #[track_caller]
 fn assert_look_reaches_the_screen(name: &str, change_look: impl Fn(&mut Harness)) {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(FILES);
         std::fs::write(dir.join("a.png"), PNG).unwrap();
-        let started = || {
+        let started_window = || {
             pepe_core::local_revisions(1);
             // Без фокуса курсор не мигает: сверяется вид, а не фаза мигания.
             let window = WindowView {
                 focused: false,
                 ..window(WIDTH, HEIGHT)
             };
-            let mut h = Harness::with_project(dir.clone(), window, reversed);
+            let mut h = Harness::with_project(dir.clone(), window, is_order_reversed);
             h.begin();
 
             h
         };
 
-        let mut h = started();
+        let mut h = started_window();
         h.open(name, false);
         h.wait(1000);
         h.exec.show_on_screen();
-        let [old_picture, _] = shown(&h);
+        let [old_picture, _] = shown_frames(&h);
         change_look(&mut h);
-        let first = shown(&h);
+        let first = shown_frames(&h);
         h.exec.show_on_screen();
-        let second = shown(&h);
+        let second = shown_frames(&h);
         h.check();
 
-        let mut h = started();
+        let mut h = started_window();
         change_look(&mut h);
         h.open(name, false);
         h.wait(1000);
@@ -72,11 +72,12 @@ fn assert_look_reaches_the_screen(name: &str, change_look: impl Fn(&mut Harness)
         h.exec.raster(&mut expected, SIZE);
         assert!(old_picture != expected, "{name}: вид не сменился");
         for (frame, pictures) in [first, second].into_iter().enumerate() {
-            for (picture, whose) in pictures.iter().zip(["буфер", "композитор"]) {
+            for (picture, picture_name) in pictures.iter().zip(["буфер", "композитор"])
+            {
                 let wrong_count = (picture.iter().zip(&expected))
-                    .filter(|(shown, expected)| shown != expected)
+                    .filter(|(shown_frame, expected)| shown_frame != expected)
                     .count();
-                assert_eq!(wrong_count, 0, "{name}, кадр {frame}, {whose}");
+                assert_eq!(wrong_count, 0, "{name}, кадр {frame}, {picture_name}");
             }
         }
     }
@@ -100,12 +101,12 @@ fn fonts_of_the_system_name_the_whole_window_to_the_compositor() {
         h.exec.show_on_screen();
         assert_eq!(h.exec.screen().damage(), []);
         system_fonts(h);
-        let everything = PixelRect {
+        let full_rect = PixelRect {
             width: SIZE.0,
             height: SIZE.1,
             ..PixelRect::default()
         };
-        assert_eq!(h.exec.screen().damage(), [everything]);
+        assert_eq!(h.exec.screen().damage(), [full_rect]);
     });
 }
 

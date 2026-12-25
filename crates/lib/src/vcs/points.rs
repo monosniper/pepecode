@@ -139,8 +139,8 @@ pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint,
         call_for_user(toplevel, arguments, LOCAL_TIMEOUT).map(|output| output.trim().to_owned())
     };
     let tree = write_working_tree(toplevel, git_dir)?;
-    let known = points(&git(&POINTS_COMMAND)?);
-    if let Some(last) = known.first() {
+    let known_points = points(&git(&POINTS_COMMAND)?);
+    if let Some(last) = known_points.first() {
         let last_tree = git(&["rev-parse", &format!("{}^{{tree}}", last.commit)])?;
         if last_tree == tree {
             return Ok(last.clone());
@@ -166,7 +166,7 @@ pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint,
         &reference(now_in_milliseconds(), &commit),
         &commit,
     ])?;
-    for point in outdated(&known, time) {
+    for point in outdated(&known_points, time) {
         // Старая точка, которую не удалось удалить, удалится в другой раз.
         let _ = git(&["update-ref", "-d", &point.reference]);
     }
@@ -278,8 +278,8 @@ mod tests {
         assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
         let second = make(&directory, &git_dir, "перед откатом").unwrap();
         assert_ne!(second.commit, first.commit);
-        let known = points(&git(&directory, &POINTS_COMMAND));
-        assert_eq!(known, [second, first]);
+        let known_points = points(&git(&directory, &POINTS_COMMAND));
+        assert_eq!(known_points, [second, first]);
         assert_eq!(git(&directory, &["stash", "list"]), "");
     }
 
@@ -293,14 +293,16 @@ mod tests {
             )
         };
         let output = [line(20 * day), line(5 * day)].join("\n");
-        let found = points(&output);
-        assert_eq!(found.len(), 2);
+        let saved_points = points(&output);
+        assert_eq!(saved_points.len(), 2);
         assert_eq!(
-            found[0].reference,
+            saved_points[0].reference,
             "refs/pepe/points/000001728000000-abcdef01"
         );
-        assert_eq!(found[1].reason, "перед откатом");
-        let old: Vec<u64> = outdated(&found, 20 * day).map(|it| it.time).collect();
+        assert_eq!(saved_points[1].reason, "перед откатом");
+        let old: Vec<u64> = outdated(&saved_points, 20 * day)
+            .map(|it| it.time)
+            .collect();
         assert_eq!(old, [5 * day]);
     }
 }

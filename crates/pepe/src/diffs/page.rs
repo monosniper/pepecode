@@ -152,7 +152,7 @@ impl Comparison {
             rows: &self.rows,
             edges: &self.edges,
             is_split: self.is_split,
-            top: self.vertical.drawn(self.top, now),
+            top: self.vertical.drawn_position(self.top, now),
             left: self.left,
             tab_width,
             revert_label: is_editable.then(|| t(UiText::RevertChange)),
@@ -174,22 +174,22 @@ impl Diffs {
     pub(super) fn parts(&self, path: &PathBuf, views: &ViewReader) -> Option<Parts> {
         let comparison = self.comparison.get(path)?;
         let place = views.place(&diff_area(path.clone()))?.1.rect;
-        let whole = page_rect(place, views);
+        let full_page = page_rect(place, views);
         let history = comparison.history.as_ref().map(|_| {
             with_measuring_pen(views.style(), views.fonts(), |pen| {
-                HistoryLayout::new(pen, (whole.width, whole.height))
+                HistoryLayout::new(pen, (full_page.width, full_page.height))
             })
         });
         let list_width = history.as_ref().map_or(0, |layout| layout.width);
         let page = PixelRect {
-            left: whole.left + list_width,
-            width: whole.width - list_width,
-            ..whole
+            left: full_page.left + list_width,
+            width: full_page.width - list_width,
+            ..full_page
         };
         let history = history.map(|layout| {
             let area = PixelRect {
                 width: list_width,
-                ..whole
+                ..full_page
             };
 
             (layout, area)
@@ -529,14 +529,15 @@ impl Diffs {
             f64::from(views.fonts().cell(views.style().scale)),
         );
         let is_sideways = views.are_modifiers_held(Gesture::Sideways.mods());
-        let (sideways, down) = wheel_by_axis(wheel, is_sideways, (cell, line));
-        if let Some(WheelInput::Notch(cells) | WheelInput::Fingers(cells)) = sideways {
+        let (horizontal_distance, vertical_distance) =
+            wheel_by_axis(wheel, is_sideways, (cell, line));
+        if let Some(WheelInput::Notch(cells) | WheelInput::Fingers(cells)) = horizontal_distance {
             let max_left = self.max_left(path, cx.now, &views);
             self.edit_comparison(path, cx, |comparison| {
                 comparison.left = (comparison.left + cells * cell).clamp(0.0, max_left);
             });
         }
-        if let Some(down) = down {
+        if let Some(down) = vertical_distance {
             self.scroll(path, down.times(line), cx);
         }
     }

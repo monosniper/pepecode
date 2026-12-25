@@ -150,11 +150,11 @@ impl Installation {
             .truncate(false)
             .write(true)
             .open(path)?;
-        let started = Instant::now();
+        let started_at = Instant::now();
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(TryLockError::WouldBlock) if started.elapsed() < LOCK_TIMEOUT => {
+                Err(TryLockError::WouldBlock) if started_at.elapsed() < LOCK_TIMEOUT => {
                     thread::sleep(LOCK_RETRY_DELAY);
                 }
                 Err(TryLockError::WouldBlock) => return Err(UpdateError::Busy),
@@ -214,15 +214,16 @@ impl Installation {
         self.link.parent().map_or(Ok(()), sync_directory)
     }
 
-    /// Удаляет все версии, кроме `kept` и тех, из которых запущено окно: оно берёт грамматики
-    /// рядом со своей программой.
-    fn remove_old(&self, kept: &[&Version]) {
-        let running = platform::running_programs();
+    /// Удаляет все версии, кроме `kept_versions` и тех, из которых запущено окно: оно берёт
+    /// грамматики рядом со своей программой.
+    fn remove_old(&self, kept_versions: &[&Version]) {
+        let running_programs = platform::running_programs();
         for name in self.entries() {
             let directory = self.versions.join(&name);
-            let is_old = Version::parse(&name).is_ok_and(|version| !kept.contains(&&version));
+            let is_old =
+                Version::parse(&name).is_ok_and(|version| !kept_versions.contains(&&version));
             let is_running = || {
-                running
+                running_programs
                     .iter()
                     .any(|program| program.starts_with(&directory))
             };

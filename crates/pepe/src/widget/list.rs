@@ -120,7 +120,7 @@ impl ListScroll {
 
     /// Сдвигает строки на `distance` сразу и прерывает плавную прокрутку.
     pub fn scroll_by(&mut self, distance: f64, rows: Rows, now: Instant) {
-        let target = self.scroll.drawn(self.position, now) + distance;
+        let target = self.scroll.drawn_position(self.position, now) + distance;
         self.stop_animation(now);
         self.position = target.clamp(0.0, rows.max_top());
     }
@@ -163,7 +163,7 @@ impl ListScroll {
 
     /// Место, нарисованное в `now`.
     pub fn drawn_top(&self, now: Instant) -> f64 {
-        self.scroll.drawn(self.position, now)
+        self.scroll.drawn_position(self.position, now)
     }
 
     /// До какого времени идёт прокрутка и нужен каждый кадр; `None` - строки стоят.
@@ -367,10 +367,10 @@ mod tests {
         list.wheel(fingers(10.0), LINE, ROWS, end);
         assert_eq!(list.drawn_top(end), 6.75, "путь пальцев - в строках кода");
         list.wheel(click(100.0), LINE, ROWS, end);
-        let later = end + Duration::from_secs(9);
-        assert_eq!(list.drawn_top(later), 30.0);
-        walk(&mut list, KeyAction::ListDown, ROWS, later);
-        assert_eq!((list.selected(), list.drawn_top(later)), (1, 1.0));
+        let later_time = end + Duration::from_secs(9);
+        assert_eq!(list.drawn_top(later_time), 30.0);
+        walk(&mut list, KeyAction::ListDown, ROWS, later_time);
+        assert_eq!((list.selected(), list.drawn_top(later_time)), (1, 1.0));
     }
 
     /// Найденное под именами файлов: выбор ходит по найденному, а показывается нарисованная строка.

@@ -125,7 +125,7 @@ enum TabContent {
 #[derive(Debug)]
 struct ViewerTab {
     /// Номер открытия текста, за которым следует вкладка.
-    opened: u64,
+    opening_id: u64,
     /// Отметка файла, с которой началось последнее чтение.
     disk: Option<FileStamp>,
     content: TabContent,
@@ -162,17 +162,17 @@ impl ComputeView<ViewerContent> for ViewerTab {
                 current: 0,
                 top: 0.0,
                 thumbnails_top: 0.0,
-                drawn: Vec::new(),
+                drawn_pages: Vec::new(),
                 thumbs: Vec::new(),
             },
             TabContent::Pdf(Some(pdf_tab)) => {
-                let (drawn, thumbs) = pdf_tab.pictures();
+                let (drawn_pages, thumbs) = pdf_tab.pictures();
                 ViewerContentView::Pdf {
                     pages: Some(pdf_tab.pages.len()),
                     current: pdf_tab.current,
                     top: pdf_tab.pages_scroll.top(),
                     thumbnails_top: pdf_tab.thumbnails_scroll.top(),
-                    drawn,
+                    drawn_pages,
                     thumbs,
                 }
             }
@@ -242,7 +242,7 @@ fn unreadable(path: &Path) -> UiText {
     }
 }
 
-fn failed(path: &Path) -> String {
+fn failure_text(path: &Path) -> String {
     Phrase::ReadFailed(&path.display()).to_string()
 }
 
@@ -250,7 +250,7 @@ fn failed(path: &Path) -> String {
 fn read_result<V>(path: &Path, answer: Answer<Result<V, String>>) -> Result<V, String> {
     match answer {
         Answer::Fresh(it) | Answer::Cached(it) => it,
-        Answer::Failed => Err(failed(path)),
+        Answer::Failed => Err(failure_text(path)),
     }
 }
 
@@ -267,9 +267,9 @@ impl PictureTab {
     /// Кадр анимации в `now` и время следующего; `None` - картинка неподвижна.
     fn frame(&self, now: Instant) -> Option<(usize, Instant)> {
         let elapsed = now.saturating_duration_since(self.animation_start);
-        let (frame, remaining) = self.picture.frame_at(elapsed)?;
+        let (frame, remaining_time) = self.picture.frame_at(elapsed)?;
 
-        Some((frame, now + remaining))
+        Some((frame, now + remaining_time))
     }
 }
 
@@ -317,7 +317,7 @@ impl Viewers {
     }
 
     /// Распаковка кончилась: итог показывает строка статуса.
-    fn unpacked(
+    fn handle_unpack_result(
         &mut self,
         path: &PathBuf,
         answer: Answer<(Result<UnpackedArchive, String>, String)>,
@@ -325,22 +325,29 @@ impl Viewers {
     ) {
         let (result, next_name) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
-            Answer::Failed => (Err(failed(path)), String::new()),
+            Answer::Failed => (Err(failure_text(path)), String::new()),
         };
         if let Some(archive_tab) = self.archive_tab_mut(path, cx) {
             archive_tab.unpacking = false;
             archive_tab.target = Some(next_name).filter(|name| !name.is_empty());
         }
         match result {
-            Ok(UnpackedArchive { target, skipped }) => {
+            Ok(UnpackedArchive {
+                target,
+                skipped_count,
+            }) => {
                 let root = cx.read::<Project>(&());
                 let shown_path = root.map_or(&*target, |root| relative(&target, root));
                 let target = &shown_path.display();
-                cx.send(match skipped {
+                cx.send(match skipped_count {
                     0 => StatusMsg::Done(Phrase::Unpacked(target).to_string()),
-                    skipped => {
-                        StatusMsg::Fail(Phrase::UnpackedPartly { target, skipped }.to_string())
-                    }
+                    skipped_count => StatusMsg::Fail(
+                        Phrase::UnpackedPartly {
+                            target,
+                            skipped_count,
+                        }
+                        .to_string(),
+                    ),
                 });
             }
             Err(error) => cx.send(StatusMsg::Fail(Phrase::NotUnpacked(&error).to_string())),
@@ -383,12 +390,12 @@ impl Component for Viewers {
 
     fn handle(&mut self, msg: ViewersMsg, cx: &mut Cx<Self>) {
         match msg {
-            ViewersMsg::Decoded { path, answer } => self.decoded(&path, answer, cx),
+            ViewersMsg::Decoded { path, answer } => self.store_decoded(&path, answer, cx),
             ViewersMsg::VideoFrameReady { path, answer } => {
                 self.video_frame_ready(&path, answer, cx)
             }
-            ViewersMsg::Listed { path, answer } => self.listed(&path, answer, cx),
-            ViewersMsg::Unpacked { path, answer } => self.unpacked(&path, answer, cx),
+            ViewersMsg::Listed { path, answer } => self.store_archive_list(&path, answer, cx),
+            ViewersMsg::Unpacked { path, answer } => self.handle_unpack_result(&path, answer, cx),
             ViewersMsg::PdfParsed { path, answer } => self.pdf_parsed(&path, answer, cx),
             ViewersMsg::MarkdownRead { path, answer } => self.page_read(&path, answer, cx),
             ViewersMsg::LinkOpened(answer) => {

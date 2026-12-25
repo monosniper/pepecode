@@ -359,15 +359,15 @@ impl ServerEntry {
 
 /// Подставляет в слово команды каталог сервера вместо `{dir}`.
 fn expand_dir(word: &str, dir: &Path) -> OsString {
-    let mut expanded = OsString::new();
+    let mut expanded_text = OsString::new();
     for (index, part) in word.split("{dir}").enumerate() {
         if index > 0 {
-            expanded.push(dir);
+            expanded_text.push(dir);
         }
-        expanded.push(part);
+        expanded_text.push(part);
     }
 
-    expanded
+    expanded_text
 }
 
 #[cfg(test)]

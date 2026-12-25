@@ -108,17 +108,17 @@ pub struct TreeRowView {
     pub depth: usize,
     pub dir: bool,
     pub open: bool,
-    pub marked: bool,
+    pub is_marked: bool,
 }
 
 impl TreeRowView {
-    pub(super) fn new(node: &Node, marked: bool) -> Self {
+    pub(super) fn new(node: &Node, is_marked: bool) -> Self {
         TreeRowView {
             path: node.path.clone(),
             depth: node.depth,
             dir: node.dir,
             open: node.open,
-            marked,
+            is_marked,
         }
     }
 }
@@ -129,7 +129,7 @@ pub struct FileTreeView {
     /// Сколько строк во всём дереве.
     pub count: usize,
     pub selected: Option<usize>,
-    pub marked: usize,
+    pub marked_count: usize,
     /// Прокрутка в строках.
     pub top: f64,
     pub lines: Vec<TreeRowView>,

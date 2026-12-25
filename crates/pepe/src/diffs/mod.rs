@@ -119,7 +119,9 @@ impl Component for Diffs {
             DiffsMsg::VersionsRead(page, serial, answer) => {
                 self.versions_read(&page, serial, answer, cx);
             }
-            DiffsMsg::Compared(page, serial, answer) => self.compared(&page, serial, answer, cx),
+            DiffsMsg::Compared(page, serial, answer) => {
+                self.store_comparison(&page, serial, answer, cx)
+            }
             DiffsMsg::Colored(page, serial, side, reply) => {
                 self.colored(&page, serial, side, reply, cx);
             }
@@ -129,7 +131,7 @@ impl Component for Diffs {
             DiffsMsg::MergeColored(name, side, reply) => {
                 self.merge_colored(name, side, reply, cx);
             }
-            DiffsMsg::Solved(name, reply) => self.solved(name, reply, cx),
+            DiffsMsg::Solved(name, reply) => self.handle_solve_result(name, reply, cx),
             DiffsMsg::FilesListed(page, source, answer) => {
                 self.files_listed(&page, source, answer, cx);
             }
@@ -137,8 +139,8 @@ impl Component for Diffs {
             DiffsMsg::HistoryPage(answer) => self.history_page_ready(answer, cx),
             DiffsMsg::HistoryRead(page, answer) => self.history_read(&page, answer, cx),
             DiffsMsg::HistoryPasted(page, text) => self.history_pasted(&page, text, cx),
-            DiffsMsg::CommitMenuChosen(page, hash, chosen) => {
-                self.commit_menu_chosen(&page, hash, chosen, cx);
+            DiffsMsg::CommitMenuChosen(page, hash, chosen_item) => {
+                self.commit_menu_chosen(&page, hash, chosen_item, cx);
             }
         }
     }

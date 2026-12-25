@@ -156,8 +156,8 @@ impl Vcs {
         let form = self.branch_form.get(&())?;
         let error = self.form_error(form);
         let current = &self.local_branches.current_branch;
-        let changed = self.changed_file_count();
-        let stay_note = match changed {
+        let changed_count = self.changed_file_count();
+        let stay_note = match changed_count {
             0 => String::new(),
             count => Phrase::EditsStay(count).to_string(),
         };
@@ -327,9 +327,9 @@ impl Vcs {
         };
         if let Some(form) = self.branch_form.get_mut(&(), cx)
             && let FormPurpose::New { base, .. } = &mut form.purpose
-            && let Some(chosen) = bases.get(item)
+            && let Some(chosen_base) = bases.get(item)
         {
-            *base = chosen.clone();
+            *base = chosen_base.clone();
             form.focus = BranchFormFocus::Name;
         }
     }
@@ -376,7 +376,7 @@ impl Vcs {
                 if let Some(form) = self.branch_form.get_mut(&(), cx) {
                     form.field.act_with_clipboard(
                         action,
-                        move |pasted| VcsMsg::Pasted(number, pasted),
+                        move |clipboard| VcsMsg::Pasted(number, clipboard),
                         cx,
                     );
                 }

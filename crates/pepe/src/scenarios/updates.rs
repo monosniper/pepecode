@@ -68,7 +68,7 @@ impl Harness {
                 is_configured: true,
                 versions: Some(versions),
             };
-            updates.linked = Version::parse(RUNNING).ok();
+            updates.linked_version = Version::parse(RUNNING).ok();
             updates.latest = latest.into();
         });
     }
@@ -163,7 +163,7 @@ impl Harness {
 
     /// Команда `pepe` теперь ведёт на версию `number`, и слежка об этом сообщила.
     fn link_from_outside(&mut self, number: &str) {
-        self.updates(|updates| updates.linked = Version::parse(number).ok());
+        self.updates(|updates| updates.linked_version = Version::parse(number).ok());
         self.versions_changed();
         self.settle();
     }
@@ -408,19 +408,19 @@ fn update_goes_through_every_step() {
         h.press_mark();
         h.updates(|updates| updates.progress = vec![1 << 20, 6 << 20]);
         h.click_label(&UPDATE_CARD, "Обновить");
-        let downloading = |downloaded| UpdateStatusView::Downloading {
+        let downloading = |downloaded_size| UpdateStatusView::Downloading {
             number: NEW.into(),
-            downloaded,
+            downloaded_size,
             size: SIZE,
         };
         assert_eq!(h.update_status(), downloading(0));
         assert_eq!((h.is_card_open(), h.update_mark()), (true, None));
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         assert!(h.exec.receive_background());
         assert_eq!(h.update_status(), downloading(1 << 20));
         while h.exec.receive_background() {}
         assert_eq!(h.update_status(), downloading(6 << 20));
-        h.finish(finished);
+        h.finish(finished_works);
         assert_eq!(h.update_status(), UpdateStatusView::Installing(NEW.into()));
         h.settle();
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
@@ -447,8 +447,8 @@ fn cancelled_download_leaves_the_version_available() {
         h.click_label(&UPDATE_CARD, "Отмена");
         assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
         h.updates(|updates| updates.progress = vec![1]);
-        let finished = works.into_iter().map(|work| work.run(&*h.system)).collect();
-        h.finish(finished);
+        let finished_works = works.into_iter().map(|work| work.run(&*h.system)).collect();
+        h.finish(finished_works);
         h.settle();
         assert_eq!(h.updates(|updates| updates.downloads.clone()), [false]);
         assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
@@ -511,7 +511,7 @@ fn version_installed_by_another_window_is_noticed() {
 fn version_newer_than_the_installed_one_is_offered() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
-        h.updates(|updates| updates.linked = Version::parse(NEW).ok());
+        h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
         h.start_updates();
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
         h.updates(|updates| updates.latest = description(NEXT, &["Другое"]));
@@ -631,9 +631,9 @@ fn about_section_scrolls_to_the_chosen_row() {
 /// Перезапуск закрывает окно и просит запустить редактор снова; обычное закрытие - нет.
 #[test]
 fn restart_closes_the_window_and_asks_for_a_new_one() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for restarts in [true, false] {
-            let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+            let mut h = ready_harness(&[("a.txt", "x\n")], is_order_reversed);
             match restarts {
                 true => h.press_card("Перезапустить"),
                 false => h.quit(),
@@ -647,9 +647,9 @@ fn restart_closes_the_window_and_asks_for_a_new_one() {
 }
 
 /// Окно, где поставлена и ждёт перезапуска новая версия.
-fn ready_harness(files: &[(&str, &str)], reversed: bool) -> Harness {
+fn ready_harness(files: &[(&str, &str)], is_order_reversed: bool) -> Harness {
     local_revisions(1);
-    let mut h = Harness::new(files, reversed);
+    let mut h = Harness::new(files, is_order_reversed);
     h.install_running(&description(NEW, &["Одно"]));
     h.start_updates();
     h.press_update();
@@ -662,9 +662,9 @@ fn ready_harness(files: &[(&str, &str)], reversed: bool) -> Harness {
 /// снова. Ответ "Не сохранять" и запись перезапускают.
 #[test]
 fn cancelled_question_forgets_the_restart() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for (answer, restarts) in [("Esc", false), ("Left", true), ("Enter", true)] {
-            let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+            let mut h = ready_harness(&[("a.txt", "x\n")], is_order_reversed);
             h.open("a.txt", false);
             h.key("z");
             h.press_card("Перезапустить");
@@ -695,9 +695,9 @@ fn cancelled_question_forgets_the_restart() {
 /// Перезапуск во время записи ждёт её конца; действие пользователя его отменяет.
 #[test]
 fn restart_waits_for_the_write() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         for is_interrupted in [false, true] {
-            let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+            let mut h = ready_harness(&[("a.txt", "x\n")], is_order_reversed);
             h.open("a.txt", false);
             h.key("z");
             h.key("Ctrl+S");
@@ -725,26 +725,26 @@ fn restart_opens_the_same_window() {
             .map(|it| it.display().to_string())
             .collect()
     };
-    let shown = |path: PathBuf| path.display().to_string();
+    let path_text = |path: PathBuf| path.display().to_string();
     let mut h = Harness::new(&[("a.txt", "x\n")], false);
     let root = h.exec.views().project().unwrap().clone();
-    assert_eq!(words(&h), [shown(root)]);
+    assert_eq!(words(&h), [path_text(root)]);
     h.open("a.txt", false);
     h.exec.set_project(PathBuf::new());
     h.settle();
     assert_eq!(words(&h), Vec::<String>::new());
     h.open("a.txt", false);
-    assert_eq!(words(&h), [shown(h.path("a.txt"))]);
+    assert_eq!(words(&h), [path_text(h.path("a.txt"))]);
     let files = &[("a.txt", "x\n")];
     let h = super::vcs::review_window(files, &[("a.txt", "y\n")], false);
-    assert_eq!(words(&h), [shown(h.state_file("дом"))]);
+    assert_eq!(words(&h), [path_text(h.state_file("дом"))]);
 }
 
 /// После нескольких паник подряд редактор закрывается насовсем.
 #[test]
 fn crashed_editor_is_not_restarted() {
-    for reversed in [false, true] {
-        let mut h = ready_harness(&[], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = ready_harness(&[], is_order_reversed);
         h.click_label(&UPDATE_CARD, "Перезапустить");
         for _ in 0..3 {
             h.exec.handle_internal_panic();
@@ -774,7 +774,7 @@ fn card_keeps_the_focus_of_the_text_and_lies_under_popups() {
         let order = |h: &Harness| h.see::<Stack>(&()).unwrap().order.clone();
         let is_over_card = |h: &Harness, area: &AreaId| {
             let order = order(h);
-            let position = |found: &AreaId| order.iter().position(|it| it.area == *found);
+            let position = |area: &AreaId| order.iter().position(|it| it.area == *area);
 
             position(area).unwrap() < position(&AreaId::UpdateCard).unwrap()
         };
@@ -825,14 +825,14 @@ fn changes_open_in_a_tab_the_session_does_not_keep() {
 
             h.rows(&area).into_iter().map(|(_, text)| text).collect()
         };
-        let shown = texts(h, &path).concat();
+        let page_text = texts(h, &path).concat();
         assert!(
-            shown.contains("Второе") && !shown.contains("Первая бета"),
-            "{shown}"
+            page_text.contains("Второе") && !page_text.contains("Первая бета"),
+            "{page_text}"
         );
         h.key("z");
         h.settle();
-        assert!(!h.see::<Text>(&path).unwrap().dirty);
+        assert!(!h.see::<Text>(&path).unwrap().is_dirty);
 
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
@@ -841,7 +841,7 @@ fn changes_open_in_a_tab_the_session_does_not_keep() {
         h.key("Enter");
         h.settle();
         assert!(h.tabs().contains("*Список изменений"), "{}", h.tabs());
-        assert!(!h.visible(&SCREEN));
+        assert!(!h.is_visible(&SCREEN));
         assert!(texts(h, &page_path(h)).concat().contains("Первая бета"));
 
         h.advance_and_wake(SAVE_INTERVAL);
@@ -919,11 +919,11 @@ fn link_of_a_page_opens_the_browser() {
         h.click_at(text, Button::Left);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         h.settle();
-        assert_eq!(h.browsed(), Vec::<String>::new());
+        assert_eq!(h.browsed_links(), Vec::<String>::new());
         h.click_at(link, Button::Left);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.settle();
-        assert_eq!(h.browsed(), ["https://x.y"]);
+        assert_eq!(h.browsed_links(), ["https://x.y"]);
     });
 }
 
@@ -934,12 +934,12 @@ fn check_notices_where_the_command_leads() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
-        h.updates(|updates| updates.linked = Version::parse(NEW).ok());
+        h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
         h.send(UpdatesMsg::Check);
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
 
         h.updates(|updates| {
-            updates.linked = Version::parse("0.9.0").ok();
+            updates.linked_version = Version::parse("0.9.0").ok();
             updates.latest = description(RUNNING, &[]);
         });
         h.send(UpdatesMsg::Check);
@@ -980,7 +980,10 @@ fn about_section_updates_like_the_card() {
         h.key("End");
         h.key("Enter");
         h.settle();
-        assert_eq!(h.browsed(), ["https://github.com/monosniper/pepecode"]);
+        assert_eq!(
+            h.browsed_links(),
+            ["https://github.com/monosniper/pepecode"]
+        );
         h.click_label(&SCREEN, "Перезапустить");
         h.settle();
         assert!(h.exec.should_restart());
@@ -1001,7 +1004,7 @@ fn opened_request_warns_about_its_tabs() {
     let files = &[("a.txt", "x\n")];
     let mut h = super::vcs::review_window(files, &[("a.txt", "y\n")], false);
     h.install_running(&description(NEW, &["Одно"]));
-    h.updates(|updates| updates.linked = Version::parse(NEW).ok());
+    h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
     h.exec.send(UpdatesMsg::Start);
     h.settle();
     assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
@@ -1030,8 +1033,8 @@ fn reset_during_the_update_starts_over() {
 impl Harness {
     /// Доводит загрузку до конца, но установку не начинает.
     fn work_until_installing(&mut self) {
-        let finished = self.run_works();
-        self.finish(finished);
+        let finished_works = self.run_works();
+        self.finish(finished_works);
         assert!(matches!(
             self.update_status(),
             UpdateStatusView::Installing(_)
@@ -1115,8 +1118,8 @@ pub(super) fn switch_own_checks_twice(h: &mut Harness) {
 /// возвращать их некому.
 #[test]
 fn warning_about_tabs_follows_the_open_project() {
-    for reversed in [false, true] {
-        let mut h = ready_harness(&[("a.txt", "x\n")], reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = ready_harness(&[("a.txt", "x\n")], is_order_reversed);
         let root = h.path("");
         h.exec.set_project(PathBuf::new());
         h.settle();
@@ -1138,7 +1141,7 @@ fn installed_version_is_noticed_on_return_without_a_watch() {
         let refusal = crate::system::WatchEvent::Refused("предел".into());
         h.send(UpdatesMsg::VersionsChanged(refusal));
         assert!(h.notice().is_some_and(|(text, _)| text.contains("предел")));
-        h.updates(|updates| updates.linked = Version::parse(NEW).ok());
+        h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
         h.return_to_window();
         h.settle();
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));

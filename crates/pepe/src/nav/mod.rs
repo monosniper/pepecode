@@ -257,7 +257,7 @@ impl Nav {
             .and_then(|((path, (line, column)), text)| {
                 let (start, end) = text.snapshot.word_at(line, column)?;
                 let revision = text.revision();
-                let can_ask = text.supported && text.served_as().is_some();
+                let can_ask = text.is_supported && text.served_as().is_some();
 
                 Some((
                     CtrlWord {
@@ -307,7 +307,7 @@ impl Nav {
             return;
         };
         let has_definition =
-            matches!(&*answer.found, ServerAnswer::Locations(locations) if !locations.is_empty());
+            matches!(&*answer.answer, ServerAnswer::Locations(locations) if !locations.is_empty());
         let is_same_text =
             cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
         let word_key = (word.path.clone(), word.revision, word.line, word.start);

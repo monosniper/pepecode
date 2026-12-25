@@ -39,7 +39,7 @@ fn caret_cells(h: &Harness, name: &str, line: usize) -> Vec<usize> {
     let cell = h.see::<Viewport>(&h.path(name)).unwrap().grid.cell;
     let row = row(h, name, line);
 
-    (row.from..=row.from + row.laid.text().chars().count())
+    (row.from..=row.from + row.laid_line.text().chars().count())
         .map(|column| (row.char_edge(column) / cell).round() as usize)
         .collect()
 }
@@ -73,7 +73,7 @@ fn selection(h: &Harness, name: &str) -> Vec<(i32, i32, i32)> {
 }
 
 /// Что показано в области, строка за строкой.
-fn shown(h: &Harness, area: &AreaKey) -> Vec<String> {
+fn row_texts(h: &Harness, area: &AreaKey) -> Vec<String> {
     h.rows(area).into_iter().map(|(_, text)| text).collect()
 }
 
@@ -96,22 +96,22 @@ fn composed_text_is_shown_at_the_caret_and_typed_when_confirmed() {
         h.open("a.txt", false);
         h.key("Right");
         h.key("Right");
-        let before = h.exec.text_caret().unwrap();
+        let old_caret = h.exec.text_caret().unwrap();
         h.compose("ni", 2);
         assert_eq!(
-            (h.text("a.txt"), h.dirty("a.txt")),
+            (h.text("a.txt"), h.is_dirty("a.txt")),
             ("abcd\nef\n".into(), false)
         );
-        assert!(shown(h, &h.text_area("a.txt")).contains(&"ni".into()));
+        assert!(row_texts(h, &h.text_area("a.txt")).contains(&"ni".into()));
         // Текст за курсором раздвинут, а сам курсор - внутри набираемого.
         let cell = f64::from(h.see::<Viewport>(&h.path("a.txt")).unwrap().grid.cell);
         assert_eq!(caret_cells(h, "a.txt", 0), [0, 1, 4, 5, 6]);
         let caret = h.exec.text_caret().unwrap();
-        assert_eq!(((caret.x - before.x) / cell).round(), 2.0);
-        assert_eq!((caret.y, caret.height), (before.y, before.height));
+        assert_eq!(((caret.x - old_caret.x) / cell).round(), 2.0);
+        assert_eq!((caret.y, caret.height), (old_caret.y, old_caret.height));
         h.compose("你", 0);
         assert_eq!(caret_cells(h, "a.txt", 0), [0, 1, 4, 5, 6]);
-        assert_eq!(h.exec.text_caret().unwrap().x, before.x);
+        assert_eq!(h.exec.text_caret().unwrap().x, old_caret.x);
         h.compose("", 0);
         h.commit("你好");
         assert_eq!(h.text("a.txt"), "ab你好cd\nef\n");
@@ -125,7 +125,7 @@ fn composed_text_is_shown_at_the_caret_and_typed_when_confirmed() {
             h.key("Ctrl+Z");
             assert_eq!(h.text("a.txt"), format!("{expected}\nef\n"));
         }
-        assert!(!h.dirty("a.txt"));
+        assert!(!h.is_dirty("a.txt"));
     });
 }
 
@@ -194,7 +194,7 @@ fn composed_text_goes_to_the_field_in_focus() {
         h.type_in("q");
         h.key("Backspace");
         h.compose("nihao", 2);
-        assert!(shown(h, &INPUT_LINE).contains(&"nihao".into()));
+        assert!(row_texts(h, &INPUT_LINE).contains(&"nihao".into()));
         assert_eq!(h.prompt().unwrap().text, "", "до подтверждения не ищут");
         let field_caret = h.exec.text_caret().unwrap();
         assert_ne!(field_caret, text_caret);
@@ -225,9 +225,9 @@ fn new_file_is_named_through_the_input_method() {
         h.key("Shift+F6");
         h.compose("zi", 2);
         assert!(
-            shown(h, &TREE).iter().any(|text| text.contains("zi")),
+            row_texts(h, &TREE).iter().any(|text| text.contains("zi")),
             "{:?}",
-            shown(h, &TREE)
+            row_texts(h, &TREE)
         );
         h.commit("字");
         h.key("Enter");
@@ -248,7 +248,7 @@ fn text_is_not_awaited_where_letters_go_nowhere() {
         h.key("x");
         delete_on_disk(h, "a.txt");
         h.compose("ni", 2);
-        assert!(!shown(h, &h.text_area("a.txt")).contains(&"ni".into()));
+        assert!(!row_texts(h, &h.text_area("a.txt")).contains(&"ni".into()));
         h.commit("你");
         assert_eq!(h.text("a.txt"), "xa\n");
         // Вопрос о файле закрыт, и клавиши берёт дерево.
@@ -260,7 +260,7 @@ fn text_is_not_awaited_where_letters_go_nowhere() {
         assert!(!h.exec.awaits_text(), "в дереве не набирают");
         h.commit("你");
         assert_eq!(h.text("a.txt"), "xa\n");
-        assert!(!shown(h, &STATUS_AREA).is_empty());
+        assert!(!row_texts(h, &STATUS_AREA).is_empty());
     });
 }
 
@@ -410,7 +410,7 @@ fn columns_of_wide_and_narrow_signs_are_even() {
         h.open("a.txt", false);
         let edges = |line: usize| {
             let row = row(h, "a.txt", line);
-            let bars = (row.laid.text().chars().enumerate()).filter(|(_, ch)| *ch == '|');
+            let bars = (row.laid_line.text().chars().enumerate()).filter(|(_, ch)| *ch == '|');
 
             bars.map(|(column, _)| row.char_edge(column).round())
                 .collect::<Vec<_>>()
@@ -502,7 +502,7 @@ fn wrapped_right_to_left_line_is_reversed_row_by_row() {
         for row in &viewport.rows {
             let edges: Vec<f32> = (row.from..row.to).map(|it| row.char_edge(it)).collect();
             assert!(edges.is_sorted_by(|a, b| a > b), "{edges:?}");
-            assert_eq!(edges[0], row.first_char_x + row.laid.width());
+            assert_eq!(edges[0], row.first_char_x + row.laid_line.width());
         }
         // Вниз курсор идёт по рядам, а в ряду стрелка влево ведёт влево.
         let second_row = viewport.rows[1].from;
@@ -539,16 +539,21 @@ fn endless_line_is_shown_in_the_order_of_its_letters() {
     let (longest, endless) = ("א".repeat(length), "א".repeat(length + 1));
     in_both_orders(&[("a.txt", &longest), ("b.txt", &endless)], |h| {
         h.open("a.txt", false);
-        assert!(row(h, "a.txt", 0).laid.is_reordered());
+        assert!(row(h, "a.txt", 0).laid_line.is_reordered());
         h.open("b.txt", false);
         let row = row(h, "b.txt", 0);
-        assert!(!row.laid.is_reordered() && row.to < length);
+        assert!(!row.laid_line.is_reordered() && row.to < length);
         h.key("Right");
         assert_eq!(caret_column(h, "b.txt"), 1);
         h.configure(|settings| settings.wrap = true);
         let viewport = h.see::<Viewport>(&h.path("b.txt")).unwrap();
         assert!(viewport.rows.len() > 1);
-        assert!(viewport.rows.iter().all(|row| !row.laid.is_reordered()));
+        assert!(
+            viewport
+                .rows
+                .iter()
+                .all(|row| !row.laid_line.is_reordered())
+        );
     });
 }
 
@@ -562,8 +567,8 @@ fn found_words_are_marked_where_their_letters_are() {
         assert_eq!(carets_text(h, "a.txt"), "0:4-0:1");
         // "b " стоит слева, а первая буква слова - у его правого края.
         assert_eq!(selection(h, "a.txt"), [(1, 2, 0), (6, 1, 0)]);
-        let found = h.see::<Style>(&()).unwrap().theme.found;
-        assert_eq!(fills(h, "a.txt", found), [(1, 2, 0), (6, 1, 0)]);
+        let match_color = h.see::<Style>(&()).unwrap().theme.found;
+        assert_eq!(fills(h, "a.txt", match_color), [(1, 2, 0), (6, 1, 0)]);
     });
 }
 
@@ -583,13 +588,13 @@ fn found_words_are_marked_in_wrapped_and_shifted_lines() {
             let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
             assert_eq!(viewport.left > 0.0, !is_wrapped);
             let start = viewport.find((0, 241)).unwrap();
-            let found = h.see::<Style>(&()).unwrap().theme.found;
+            let match_color = h.see::<Style>(&()).unwrap().theme.found;
             let area = h.text_area("a.txt");
             let items = h.exec.drawn(&area).flat_map(DrawList::items);
             let marks: Vec<(f32, f32, i32)> = (items.filter_map(|item| match item {
                 Item::Fill {
                     edges, top, color, ..
-                } if *color == found && edges.0 < edges.1 => Some((edges.0, edges.1, *top)),
+                } if *color == match_color && edges.0 < edges.1 => Some((edges.0, edges.1, *top)),
                 _ => None,
             }))
             .collect();
@@ -733,8 +738,11 @@ fn tabs_keep_their_places_when_the_line_is_scrolled_sideways() {
         h.settle();
         let row = row(h, "a.txt", 0);
         assert!(row.from > 0, "разложена часть строки");
-        let shown = caret_cells(h, "a.txt", 0);
-        assert_eq!(shown[..], whole_line[row.from..row.from + shown.len()]);
+        let shown_cells = caret_cells(h, "a.txt", 0);
+        assert_eq!(
+            shown_cells[..],
+            whole_line[row.from..row.from + shown_cells.len()]
+        );
     });
 }
 

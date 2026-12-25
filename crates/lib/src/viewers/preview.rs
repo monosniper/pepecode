@@ -103,9 +103,9 @@ pub fn measure(text: &str) -> TableColumns {
         .map(|range| &text[range])
         .collect();
     let separator = separator(lines.first().copied().unwrap_or_default());
-    let continued = continued_cells(&lines, separator);
+    let continued_columns = continued_cells(&lines, separator);
     let mut widths: Vec<usize> = Vec::new();
-    let mut continuations = continued.iter().peekable();
+    let mut continuations = continued_columns.iter().peekable();
     for (index, line) in lines.iter().take(SAMPLED_LINES).enumerate() {
         let continued_column = continuations.next_if(|(line, _)| *line == index);
         let line_cells = cells(line, separator, continued_column.map(|(_, column)| *column));
@@ -121,7 +121,7 @@ pub fn measure(text: &str) -> TableColumns {
     TableColumns {
         separator,
         widths,
-        continued,
+        continued_columns,
     }
 }
 
@@ -129,11 +129,11 @@ pub fn measure(text: &str) -> TableColumns {
 /// дальше ничто не закрывает, действует только до конца своей строки.
 fn continued_cells(lines: &[&str], separator: char) -> Vec<(usize, usize)> {
     let separators = [separator];
-    let mut continued = Vec::new();
+    let mut continued_columns = Vec::new();
     let mut open_column: Option<usize> = None;
     for (index, line) in lines.iter().enumerate() {
         if let Some(column) = open_column {
-            continued.push((index, column));
+            continued_columns.push((index, column));
         } else if !line.contains('"') {
             continue;
         }
@@ -149,7 +149,7 @@ fn continued_cells(lines: &[&str], separator: char) -> Vec<(usize, usize)> {
         open_column = goes_on.then_some(last_column);
     }
 
-    continued
+    continued_columns
 }
 
 /// Закрывается ли в строках `lines` кавычка, открытая перед ними: за закрывающей стоит разделитель
@@ -179,11 +179,16 @@ pub fn is_table(path: &Path) -> bool {
 /// Разделитель колонок: тот из символов `,`, `;`, `|` и табуляции, который чаще встречается в
 /// строке вне кавычек.
 fn separator(line: &str) -> char {
-    let found: Vec<char> = (CellReader::new(&SEPARATORS, false).signs(line))
+    let separators: Vec<char> = (CellReader::new(&SEPARATORS, false).signs(line))
         .filter(|(_, kind)| *kind == Sign::Separator)
         .map(|(sign, _)| sign)
         .collect();
-    let count_unquoted = |sign: char| found.iter().filter(|found| **found == sign).count();
+    let count_unquoted = |sign: char| {
+        separators
+            .iter()
+            .filter(|separator| **separator == sign)
+            .count()
+    };
 
     (SEPARATORS.into_iter())
         .max_by_key(|&sign| count_unquoted(sign))
@@ -226,11 +231,11 @@ mod tests {
     #[test]
     fn quoted_cell_goes_on_to_the_next_lines() {
         let columns = measure("a,b,c\n1,\"x,\ny \"\"z\"\"\n\nw\",\"2\n3\"\n4,5,6\n");
-        assert_eq!(columns.continued, [(2, 1), (3, 1), (4, 1), (5, 2)]);
+        assert_eq!(columns.continued_columns, [(2, 1), (3, 1), (4, 1), (5, 2)]);
         // Незакрытая кавычка не склеивает остаток файла.
-        assert_eq!(measure("a,b\n\"x,1\n2,3\n").continued, []);
-        assert_eq!(measure("a,b\n\"x,1\n\"y\",3\n").continued, []);
-        assert_eq!(measure("a,b\n5\" x,1\n6\" y,2\n").continued, []);
+        assert_eq!(measure("a,b\n\"x,1\n2,3\n").continued_columns, []);
+        assert_eq!(measure("a,b\n\"x,1\n\"y\",3\n").continued_columns, []);
+        assert_eq!(measure("a,b\n5\" x,1\n6\" y,2\n").continued_columns, []);
     }
 
     #[test]

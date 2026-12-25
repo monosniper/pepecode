@@ -127,12 +127,16 @@ fn window_shows_the_tree_and_narrows_it_by_the_typed() {
             (5, 2),
             "символ у курсора"
         );
-        let lefts: Vec<_> = (h.rows(&INPUT_LINE).into_iter())
+        let left_edges: Vec<_> = (h.rows(&INPUT_LINE).into_iter())
             .filter(|(_, text)| ["Alpha", "impl Alpha", "run"].contains(&&**text))
             .map(|(rect, _)| rect.x)
             .collect();
-        assert_eq!(lefts[0], lefts[1]);
-        assert_eq!(lefts[2], lefts[0] + 16.0, "вложенный - с отступом");
+        assert_eq!(left_edges[0], left_edges[1]);
+        assert_eq!(
+            left_edges[2],
+            left_edges[0] + 16.0,
+            "вложенный - с отступом"
+        );
         assert!(
             h.take_requests(DocumentSymbolRequest::METHOD).is_empty(),
             "структура уже есть у крошек"
@@ -317,7 +321,7 @@ fn alt_2_opens_nothing() {
             h.key("Alt+2");
             h.settle();
             assert_eq!(h.focus(), area);
-            assert!(h.visible(&TREE) && h.prompt().is_none());
+            assert!(h.is_visible(&TREE) && h.prompt().is_none());
             h.key("Alt+1");
         }
         assert_eq!(h.text("a.rs"), text);

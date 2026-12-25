@@ -96,12 +96,12 @@ fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
 fn reading_finished_after_texts_panicked_is_dropped() {
     in_both_orders(FILES, |h| {
         h.ask_open("b.txt", false);
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         assert_eq!(h.indicator(), format!("{:?}", WorkIndicator::Opening));
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.ask_open("a.txt", false);
         h.assert_panicked();
-        h.finish(finished);
+        h.finish(finished_works);
         h.settle();
         assert_eq!(
             (h.text("a.txt"), h.text("b.txt")),

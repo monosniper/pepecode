@@ -68,7 +68,7 @@ impl ZoomedImage {
                 .as_ref()
                 .is_none_or(|(cached_key, _)| *cached_key != columns_key)
             {
-                let columns = (0..area.0).map(|x| covered(left, x, step, size.0));
+                let columns = (0..area.0).map(|x| covered_pixels(left, x, step, size.0));
                 self.columns = Some((columns_key, columns.collect()));
             }
             let columns = self
@@ -76,7 +76,7 @@ impl ZoomedImage {
                 .as_ref()
                 .map_or(&[][..], |(_, columns)| columns);
             for (y, row) in pixels.chunks_exact_mut(area.0).enumerate() {
-                let Some(rows) = covered(top, y, step, size.1) else {
+                let Some(rows) = covered_pixels(top, y, step, size.1) else {
                     continue;
                 };
                 let source_rows = &frame_pixels[rows.start * size.0..rows.end * size.0];
@@ -95,7 +95,7 @@ impl ZoomedImage {
 
 /// Пиксели картинки размера `size`, которые попадают в точку `index` области, начатой с `start`,
 /// при шаге `step` пикселей на точку; хотя бы один - ближайший к середине точки.
-fn covered(start: f64, index: usize, step: f64, size: usize) -> Option<Range<usize>> {
+fn covered_pixels(start: f64, index: usize, step: f64, size: usize) -> Option<Range<usize>> {
     let middle = start + (index as f64 + 0.5) * step;
     if middle < 0.0 || middle >= size as f64 {
         return None;
@@ -151,9 +151,9 @@ mod tests {
 
     #[test]
     fn shrinking_takes_every_pixel_and_enlarging_one() {
-        assert_eq!(covered(0.0, 1, 1.1, 100), Some(1..2));
-        assert_eq!(covered(0.0, 3, 2.5, 100), Some(7..10));
-        assert_eq!(covered(0.0, 2, 0.5, 100), Some(1..2));
-        assert_eq!(covered(0.0, 50, 2.5, 100), None);
+        assert_eq!(covered_pixels(0.0, 1, 1.1, 100), Some(1..2));
+        assert_eq!(covered_pixels(0.0, 3, 2.5, 100), Some(7..10));
+        assert_eq!(covered_pixels(0.0, 2, 0.5, 100), Some(1..2));
+        assert_eq!(covered_pixels(0.0, 50, 2.5, 100), None);
     }
 }

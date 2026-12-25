@@ -115,19 +115,21 @@ fn shown_marks(text: &str, full: &str, marks: &[usize]) -> Vec<usize> {
     let shown_start = text
         .strip_suffix('…')
         .filter(|start| full.starts_with(start));
-    let (kept, moved_left, moved_right) = match (shown_start, text.strip_prefix('…')) {
+    let (kept_range, moved_left, moved_right) = match (shown_start, text.strip_prefix('…')) {
         _ if text == full => (0..count(full), 0, 0),
         (Some(start), _) => (0..count(start), 0, 0),
         (None, Some(end)) => {
-            let hidden = count(full).saturating_sub(count(end));
+            let hidden_count = count(full).saturating_sub(count(end));
 
-            (hidden..count(full), hidden, 1)
+            (hidden_count..count(full), hidden_count, 1)
         }
         (None, None) => (0..0, 0, 0),
     };
-    let shown = marks.iter().filter(|mark| kept.contains(mark));
+    let kept_marks = marks.iter().filter(|mark| kept_range.contains(mark));
 
-    shown.map(|mark| mark - moved_left + moved_right).collect()
+    kept_marks
+        .map(|mark| mark - moved_left + moved_right)
+        .collect()
 }
 
 /// На сколько кольцо фокуса выступает за элемент: зазор 1 и кольцо 2.

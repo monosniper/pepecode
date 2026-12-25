@@ -166,7 +166,7 @@
 # editing.11.32 вырезанное из поля остаётся
 @ widget/field.rs
 -                self.delete_cut_text();
-+                let _ = cut;
++                let _ = is_cut;
 
 # editing.11.33 запаниковавшее чтение молчит
 @ exec/component/context.rs
@@ -200,18 +200,26 @@
 
 # editing.11.39 отступ из настроек важнее .editorconfig
 @ texts/open.rs
--        let indentation = editorconfig.or(setting).or(detected).or(language).resolve();
-+        let indentation = setting.or(editorconfig).or(detected).or(language).resolve();
+-        let indentation = editorconfig
+-            .or(setting)
+-            .or(detected_indentation)
+-            .or(language)
+-            .resolve();
++        let indentation = setting.or(editorconfig).or(detected_indentation).or(language).resolve();
 
 # editing.11.40 угаданный отступ важнее настроек
 @ texts/open.rs
--        let indentation = editorconfig.or(setting).or(detected).or(language).resolve();
-+        let indentation = editorconfig.or(detected).or(setting).or(language).resolve();
+-        let indentation = editorconfig
+-            .or(setting)
+-            .or(detected_indentation)
+-            .or(language)
+-            .resolve();
++        let indentation = editorconfig.or(detected_indentation).or(setting).or(language).resolve();
 
 # editing.11.41 отступ по содержимому не угадывается
 @ texts/files.rs
--                    detected: IndentationLayer::detect(&buffer.snapshot()),
-+                    detected: IndentationLayer::default(),
+-                    detected_indentation: IndentationLayer::detect(&buffer.snapshot()),
++                    detected_indentation: IndentationLayer::default(),
 
 # editing.11.42 настройка отступа языка не действует
 @ config/view.rs

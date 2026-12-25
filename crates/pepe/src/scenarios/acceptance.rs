@@ -44,7 +44,7 @@ fn ctrl_s_writes_the_deleted_file() {
             h.key("Ctrl+S");
             h.settle();
             assert_eq!(
-                (on_disk(h, "a.rs"), h.questions(), h.dirty("a.rs")),
+                (on_disk(h, "a.rs"), h.questions(), h.is_dirty("a.rs")),
                 (Some("xalpha\n".into()), 0, false),
                 "слежка сказала: {watched}"
             );
@@ -129,7 +129,7 @@ fn refusal_of_one_of_two_keeps_the_window() {
             ("чужое\n".into(), "ybeta\n".into())
         );
         assert_eq!((h.questions(), h.exec.should_close()), (1, false));
-        assert_eq!((h.dirty("a.rs"), h.dirty("b.rs")), (true, false));
+        assert_eq!((h.is_dirty("a.rs"), h.is_dirty("b.rs")), (true, false));
         h.key("Left");
         h.key("Enter");
         h.settle();
@@ -149,7 +149,7 @@ fn window_does_not_close_long_after_the_refusal() {
         h.settle();
         h.change_on_disk("a.rs", "xalpha\n");
         assert_eq!(
-            (h.questions(), h.dirty("a.rs"), h.exec.should_close()),
+            (h.questions(), h.is_dirty("a.rs"), h.exec.should_close()),
             (0, false, false)
         );
         h.key("z");
@@ -168,7 +168,7 @@ fn tab_does_not_close_long_after_the_refusal() {
         h.settle();
         h.change_on_disk("a.rs", "xalpha\n");
         assert_eq!(
-            (h.text("a.rs"), h.dirty("a.rs")),
+            (h.text("a.rs"), h.is_dirty("a.rs")),
             ("xalpha\n".into(), false)
         );
     });
@@ -318,7 +318,7 @@ fn panicked_write_is_a_refusal() {
         h.settle();
         h.quit();
         assert!(
-            h.popup(AreaId::Modal) && h.dirty("a.rs"),
+            h.popup(AreaId::Modal) && h.is_dirty("a.rs"),
             "запись не кончилась"
         );
         h.key("Esc");
@@ -341,7 +341,7 @@ fn refusal_of_one_file_while_another_is_asked_again() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(
-            (h.on_disk("a.rs"), h.dirty("a.rs")),
+            (h.on_disk("a.rs"), h.is_dirty("a.rs")),
             ("xzalpha\n".into(), false)
         );
     });

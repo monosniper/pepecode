@@ -222,8 +222,8 @@ impl System for RealSystem {
         store::lock(&self.copies).forget(path, revision);
     }
 
-    fn rescued(&self, root: &Path) -> RescuedFiles {
-        store::rescued(self.state.as_deref(), root)
+    fn rescued_files(&self, root: &Path) -> RescuedFiles {
+        store::rescued_files(self.state.as_deref(), root)
     }
 
     fn forget_rescued(&self, copies: &[PathBuf]) {
@@ -363,8 +363,8 @@ impl System for RealSystem {
         )
     }
 
-    fn install(&self, missing: Installable) -> InstallResult {
-        requirements::install(missing)
+    fn install(&self, installable: Installable) -> InstallResult {
+        requirements::install(installable)
     }
 
     fn open_url(&self, address: &str) -> Result<(), String> {
@@ -390,7 +390,10 @@ impl System for RealSystem {
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
         let target = archive::target(path);
         let result = archive::extract(path, format, &target);
-        let result = result.map(|skipped| UnpackedArchive { target, skipped });
+        let result = result.map(|skipped_count| UnpackedArchive {
+            target,
+            skipped_count,
+        });
 
         (result, archive::target_name(path))
     }

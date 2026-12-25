@@ -81,7 +81,7 @@ fn save_answer_about_the_text_taken_from_disk_closes_the_window() {
         h.quit();
         h.finish(finished_reads);
         h.settle();
-        assert!(h.popup(AreaId::Modal) && !h.dirty("a.rs"));
+        assert!(h.popup(AreaId::Modal) && !h.is_dirty("a.rs"));
         h.key("Enter");
         h.settle();
         assert!(h.exec.should_close(), "\"Сохранить\" ничего не сделало");
@@ -290,7 +290,7 @@ fn deleted_is_saved_again() {
         h.key("Enter");
         h.settle();
         assert_eq!(
-            (h.questions(), h.dirty("a.rs"), h.on_disk("a.rs")),
+            (h.questions(), h.is_dirty("a.rs"), h.on_disk("a.rs")),
             (0, false, "xalpha\n".into())
         );
     });
@@ -351,7 +351,7 @@ fn three_panics_keep_the_edits() {
         }
         h.settle();
         assert!(h.exec.should_close());
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
 

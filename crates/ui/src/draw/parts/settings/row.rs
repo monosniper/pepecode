@@ -258,7 +258,7 @@ pub(super) fn rows<A>(
     let mut frame_start: Option<f32> = None;
     for layout in &layouts {
         let top = layout.top - scroll_top;
-        if let Some((is_first, is_last)) = layout.framed {
+        if let Some((is_first, is_last)) = layout.frame_edges {
             if is_first {
                 frame_start = Some(top);
             }
@@ -366,7 +366,7 @@ fn paint_row<A>(
             } = row_parts(painter, frame, control, (top, layout));
             let line_height = scale.size(1.0);
             let content_right = row_left + row_width - ROW_PAD * ui;
-            if layout.framed.is_some_and(|(first, _)| !first) {
+            if layout.frame_edges.is_some_and(|(first, _)| !first) {
                 let line_color = blend(theme.background, theme.text, HAIRLINE_ALPHA);
                 painter.out.fill(
                     (label_left, content_right),
@@ -375,7 +375,7 @@ fn paint_row<A>(
                     line_color,
                 );
             }
-            if layout.framed.is_none() && is_hovered {
+            if layout.frame_edges.is_none() && is_hovered {
                 let fill = blend(theme.background, theme.text, FILL_HOVER);
                 painter.out.round(
                     (row_left, row_left + row_width),
@@ -567,7 +567,7 @@ pub(super) fn paint_control(
                 theme.text,
             );
         }
-        Control::Segments(items, chosen) => {
+        Control::Segments(items, chosen_index) => {
             let segments_border_color = blend(theme.background, theme.text, HAIRLINE_ALPHA);
             painter.bordered_rect(
                 (left, right),
@@ -584,7 +584,7 @@ pub(super) fn paint_control(
                 let segment_top = top + segment_inset as i32;
                 let is_segment_hovered = is_hovered && hovered_part == Some(RowPart::Pick(index));
                 let color = match () {
-                    _ if index == *chosen => {
+                    _ if index == *chosen_index => {
                         let chosen_border_color = blend(theme.raised, theme.text, 0x26);
                         painter.bordered_rect(
                             (segment_left, segment_right),
@@ -666,9 +666,9 @@ mod tests {
             for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
                 let rounds = rounds(&control, scale);
                 let (outer, inner) = (rounds[0], rounds[2]);
-                let above = inner.0 - outer.0;
-                let below = outer.0 + outer.1 as i32 - inner.0 - inner.1 as i32;
-                assert_eq!(above, below, "{scale}");
+                let top_gap = inner.0 - outer.0;
+                let bottom_gap = outer.0 + outer.1 as i32 - inner.0 - inner.1 as i32;
+                assert_eq!(top_gap, bottom_gap, "{scale}");
             }
         }
     }

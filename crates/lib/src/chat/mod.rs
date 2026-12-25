@@ -421,7 +421,7 @@ pub fn read(is_answer_open: &mut bool, event: &Value) -> (String, Option<ChatUpd
                     Phrase::ChatHook {
                         hook: &hook,
                         code,
-                        said: &output,
+                        output: &output,
                     }
                 );
             }

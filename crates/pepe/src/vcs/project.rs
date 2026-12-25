@@ -150,16 +150,17 @@ impl Vcs {
                 (self.local_branches.head.as_ref()).filter(|_| self.local_branches.has_repo()),
             ),
         };
-        let compared = commit
-            .filter(|_| self.has_project())
-            .map(|commit| ComparedCommitView {
-                toplevel: toplevel.clone(),
-                commit: commit.clone(),
-                is_review: self.review().is_some(),
-            });
-        match compared {
-            Some(compared) if self.compared_commit.get(&()) != Some(&compared) => {
-                _ = self.compared_commit.insert((), compared, cx);
+        let compared_commit =
+            commit
+                .filter(|_| self.has_project())
+                .map(|commit| ComparedCommitView {
+                    toplevel: toplevel.clone(),
+                    commit: commit.clone(),
+                    is_review: self.review().is_some(),
+                });
+        match compared_commit {
+            Some(compared_commit) if self.compared_commit.get(&()) != Some(&compared_commit) => {
+                _ = self.compared_commit.insert((), compared_commit, cx);
             }
             Some(_) => {}
             None => _ = self.compared_commit.remove(&(), cx),

@@ -48,7 +48,7 @@ fn copy_by_menu(h: &mut Harness, target: Point, text: &str) -> Option<String> {
     h.click_at(target, Button::Right);
     choose_item(h, text);
 
-    h.copied()
+    h.copied_text()
 }
 
 /// Меню вкладки и строки дерева копируют полный путь, путь от корня проекта и имя. Для файла вне
@@ -192,8 +192,8 @@ fn selected_setting(h: &Harness) -> Option<(usize, usize)> {
     h.see::<SettingsState>(&()).map(|it| it.selected)
 }
 
-/// Перебирает точки окна указателем и возвращает первую, под которой `wanted`.
-fn find_spot(h: &mut Harness, wanted: HitSpot) -> Point {
+/// Перебирает точки окна указателем и возвращает первую, под которой `wanted_spot`.
+fn find_spot(h: &mut Harness, wanted_spot: HitSpot) -> Point {
     for y in (2..super::harness::HEIGHT as usize).step_by(4) {
         for x in (2..super::harness::WIDTH as usize).step_by(4) {
             let point = Point {
@@ -204,13 +204,13 @@ fn find_spot(h: &mut Harness, wanted: HitSpot) -> Point {
             let target = h
                 .see::<PointerTarget>(&())
                 .and_then(|hovered| hovered.hovered.clone());
-            if target.is_some_and(|(_, spot)| spot == wanted) {
+            if target.is_some_and(|(_, spot)| spot == wanted_spot) {
                 return point;
             }
         }
     }
 
-    panic!("{wanted:?} не нашлось")
+    panic!("{wanted_spot:?} не нашлось")
 }
 
 /// Кнопка "Настройки" под панелью файлов открывает экран. Повторное нажатие попадает в затемнение
@@ -255,9 +255,9 @@ fn screen_texts(h: &Harness) -> Vec<String> {
 /// программ нет. У ненайденной программы нет отметки.
 #[test]
 fn environment_section_sums_up_what_is_missing() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::not_started(&[], reversed);
+        let mut h = Harness::not_started(&[], is_order_reversed);
         h.exec.start();
         assert_eq!(h.see::<Environment>(&()), Some(&None), "проверки ещё нет");
         h.key("Ctrl+Comma");
@@ -319,8 +319,8 @@ fn unpacking_repeats_by_itself_after_install() {
         );
         h.set_missing_programs(&[]);
         h.key("Enter");
-        let finished = h.run_works();
-        h.finish(finished);
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         while h.exec.receive_background() {}
         assert_eq!(h.title(), None);
         let is_unpacking = match h.see::<ViewerContent>(&h.path("a.7z")) {
@@ -336,7 +336,7 @@ fn unpacking_repeats_by_itself_after_install() {
             .iter()
             .find(|it| it.name == "7z")
             .expect("строка 7z");
-        assert!(requirement.found.is_some());
+        assert!(requirement.path.is_some());
         let rows = crate::requirements::view::requirement_rows(Some(&requirements));
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
         assert!(matches!(row.control, Control::StatusIcon(true)));
@@ -367,8 +367,12 @@ fn skipped_entries_of_an_archive_are_reported() {
         h.open("b.tar", false);
         h.key("Enter");
         h.settle();
-        let (target, skipped) = (&"b", 1);
-        let message = Phrase::UnpackedPartly { target, skipped }.to_string();
+        let (target, skipped_count) = (&"b", 1);
+        let message = Phrase::UnpackedPartly {
+            target,
+            skipped_count,
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*message, Tone::Error)));
         assert!(h.path("b/внутри").exists());
     });

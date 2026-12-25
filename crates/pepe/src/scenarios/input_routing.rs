@@ -43,7 +43,7 @@ fn drag_tab(h: &mut Harness, name: &str) -> Point {
     h.exec.move_pointer(from);
     h.exec.press(from, Button::Left);
     h.exec.move_pointer(to);
-    assert!(h.visible(&DRAG_PREVIEW));
+    assert!(h.is_visible(&DRAG_PREVIEW));
 
     to
 }
@@ -61,7 +61,7 @@ fn dragged_tab_does_not_hang_when_its_strip_is_closed() {
         h.exec.release(release_point, Button::Left);
         h.wait(3000);
         assert!(
-            !h.visible(&DRAG_PREVIEW),
+            !h.is_visible(&DRAG_PREVIEW),
             "вкладка висит над окном: {}",
             h.tabs()
         );
@@ -101,7 +101,7 @@ fn letter_passes_the_list_of_completion_to_the_text() {
         h.open("a.txt", false);
         h.exec
             .send(ObserverProbeMsg::ShowCompletionList { shortcuts: false });
-        assert!(h.visible(&LIST));
+        assert!(h.is_visible(&LIST));
         h.key("x");
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
     });
@@ -142,14 +142,14 @@ fn menu_of_a_place_off_the_screen_is_seen() {
             component: ComponentId::Popup,
             area: AreaId::Menu,
         };
-        let is_menu_visible = h.visible(&menu);
+        let is_menu_visible = h.is_visible(&menu);
         h.key("PageDown");
         h.wheel(point, -1000.0);
         h.wait(3000);
         assert!(
             is_menu_visible,
             "меню не видно, клавиша ушла в текст, а сверху меню всплыло: {}",
-            h.visible(&menu)
+            h.is_visible(&menu)
         );
     });
 }
@@ -256,7 +256,7 @@ fn line_is_closed_only_by_a_left_press_outside() {
         h.key("Ctrl+Shift+N");
         h.click_at(h.at(&text, 12, 2), Button::Right);
         h.key("Esc");
-        assert!(h.visible(&prompt), "правая кнопка");
+        assert!(h.is_visible(&prompt), "правая кнопка");
         h.click_at(h.at(&text, 12, 2), Button::Right);
         let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
         let menu_place = place_of(&h.exec, &menu).unwrap();
@@ -265,19 +265,19 @@ fn line_is_closed_only_by_a_left_press_outside() {
             y: menu_place.y + 20.0,
         };
         h.click_at(menu_row, Button::Left);
-        assert!(h.visible(&prompt), "строка меню");
+        assert!(h.is_visible(&prompt), "строка меню");
         let prompt_place = place_of(&h.exec, &prompt).unwrap();
         let prompt_point = Point {
             x: prompt_place.x + 30.0,
             y: prompt_place.y + 25.0,
         };
         h.click_at(prompt_point, Button::Left);
-        assert!(h.visible(&prompt), "она сама");
+        assert!(h.is_visible(&prompt), "она сама");
         h.click(&text, 12, 2);
-        assert!(!h.visible(&prompt), "текст вне строки");
+        assert!(!h.is_visible(&prompt), "текст вне строки");
         h.key("Ctrl+F");
         h.click(&text, 12, 2);
-        assert!(h.visible(&prompt), "поиск в файле");
+        assert!(h.is_visible(&prompt), "поиск в файле");
     });
 }
 
@@ -516,7 +516,7 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
         h.exec.move_pointer(thumb_point(105.0));
         h.key("Ctrl+Tab");
         h.settle();
-        assert!(!h.visible(&h.text_area("a.txt")));
+        assert!(!h.is_visible(&h.text_area("a.txt")));
         h.exec.release(thumb_point(105.0), Button::Left);
         h.key("Ctrl+Tab");
         h.settle();

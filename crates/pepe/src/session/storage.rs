@@ -60,8 +60,8 @@ fn layout_lines(views: &ViewReader) -> Vec<u8> {
         let paths = pane.tabs.iter().filter(|path| is_remembered(path));
         text.extend(paths.flat_map(|path| entry(&kind, path)));
     }
-    if let Some(shown) = views.read::<ShownFiles>(&()) {
-        let (active, inactive) = (shown.active().into_iter(), shown.inactive());
+    if let Some(shown_files) = views.read::<ShownFiles>(&()) {
+        let (active, inactive) = (shown_files.active().into_iter(), shown_files.inactive());
         let active = active.filter(|path| is_remembered(path));
         text.extend(active.flat_map(|path| entry("shown", path)));
         let inactive = inactive.filter(|path| is_remembered(path));
@@ -153,8 +153,9 @@ impl Session {
         text
     }
 
-    /// Записывает окно и сеанс прочитанного проекта, если они изменились, затем исполняет `after`.
-    pub(super) fn save(&mut self, after: AfterSave, cx: &mut Cx<Self>) {
+    /// Записывает окно и сеанс прочитанного проекта, если они изменились, затем исполняет
+    /// `after_save`.
+    pub(super) fn save(&mut self, after_save: AfterSave, cx: &mut Cx<Self>) {
         (self.last_save, self.is_dirty, self.is_saving) = (Some(cx.now), false, true);
         let window = cx.read::<Window>(&()).and_then(window_text);
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
@@ -171,14 +172,14 @@ impl Session {
             );
         }
         cx.send(SessionMsg::SaveQueued);
-        match after {
+        match after_save {
             AfterSave::Nothing => {}
-            AfterSave::Exit(after) => {
+            AfterSave::Exit(after_exit) => {
                 // О правках уже спросили: оставшиеся отброшены.
                 self.forget_copies(cx, |_| true);
                 let restored = std::mem::take(&mut self.restored_copies);
                 self.forget_rescued(restored.into_values().collect(), cx);
-                cx.exit(after);
+                cx.exit(after_exit);
             }
             AfterSave::OpenProject(root) => {
                 // Чужой код серверам языка доверять нельзя.
@@ -211,7 +212,7 @@ impl Session {
         }
         let (requested_root, rescued_root) = (root.clone(), root.clone());
         let query = Query::new(WorkQueue::Programs, move |system| {
-            system.rescued(&rescued_root)
+            system.rescued_files(&rescued_root)
         })
         .in_slot(RESCUE);
         cx.query(query, move |answer| SessionMsg::Rescued {
@@ -342,7 +343,7 @@ impl Session {
 
     /// Забывает самые давние места, если их больше предела.
     fn drop_oldest_file_states(&mut self, cx: &mut Cx<Self>) {
-        let excess = self
+        let excess_count = self
             .file_states
             .iter()
             .count()
@@ -351,7 +352,7 @@ impl Session {
             .map(|(path, state)| (state.age, path.clone()))
             .collect();
         ages.sort();
-        for (_, path) in ages.into_iter().take(excess) {
+        for (_, path) in ages.into_iter().take(excess_count) {
             self.file_states.remove(&path, cx);
         }
     }
@@ -392,7 +393,10 @@ impl Session {
         if files.is_empty() {
             return;
         }
-        let mut paths: Vec<&PathBuf> = files.iter().map(|rescued| &rescued.path).collect();
+        let mut paths: Vec<&PathBuf> = files
+            .iter()
+            .map(|rescued_file| &rescued_file.path)
+            .collect();
         paths.dedup();
         let names: Vec<String> =
             (paths.iter().map(|path| pepe_lib::infra::util::name(path))).collect();
@@ -425,7 +429,9 @@ impl Session {
                 }
             }
             DISCARD => {
-                let copies = rescued_files.into_iter().map(|rescued| rescued.copy);
+                let copies = rescued_files
+                    .into_iter()
+                    .map(|rescued_file| rescued_file.copy);
                 self.forget_rescued(copies.collect(), cx);
             }
             _ => {}
@@ -459,10 +465,10 @@ impl Session {
             return;
         };
         let revision = text.revision();
-        if !text.dirty {
+        if !text.is_dirty {
             return self.forget_copies(cx, |edited_path| edited_path == path);
         }
-        let is_known = |edited: &EditedText| edited.revision == revision;
+        let is_known = |edited_text: &EditedText| edited_text.revision == revision;
         if !self.edited_texts.get(path).is_some_and(is_known) {
             let edited_text = EditedText {
                 revision,
@@ -480,7 +486,7 @@ impl Session {
             return;
         };
         for (path, edited_text) in &mut self.edited_texts {
-            let text = cx.read::<Text>(path).filter(|text| text.dirty);
+            let text = cx.read::<Text>(path).filter(|text| text.is_dirty);
             let Some(text) = text.filter(|_| !edited_text.is_copied) else {
                 continue;
             };
@@ -537,11 +543,11 @@ impl Session {
         cx: &mut Cx<Self>,
         is_forgotten: impl Fn(&PathBuf) -> bool,
     ) {
-        let forgotten: Vec<(PathBuf, EditedText)> = (self
+        let forgotten_texts: Vec<(PathBuf, EditedText)> = (self
             .edited_texts
             .extract_if(.., |path, _| is_forgotten(path)))
         .collect();
-        for (path, edited_text) in forgotten {
+        for (path, edited_text) in forgotten_texts {
             let slot = RequestSlot::for_file(COPY_TEXT, &path);
             let job = move |system: &dyn crate::system::System| {
                 system.forget_own_rescued(&path, edited_text.revision);
@@ -553,7 +559,11 @@ impl Session {
                 |_| SessionMsg::StateWritten,
             );
         }
-        if self.edited_texts.values().all(|edited| edited.is_copied) {
+        if self
+            .edited_texts
+            .values()
+            .all(|edited_text| edited_text.is_copied)
+        {
             self.copy_at = None;
         }
     }
@@ -647,7 +657,7 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     };
     let shown_in_panes: Vec<PathBuf> = [paths_of("shown"), paths_of("other")].concat();
     let panes = tab_lists.into_iter().map(|tabs| PaneTabs {
-        shown: shown_in_panes
+        shown_path: shown_in_panes
             .iter()
             .find(|path| tabs.contains(path))
             .cloned(),
@@ -657,7 +667,7 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     let tabs = TabOrder {
         panes: panes.collect(),
         splits: Some(splits),
-        shown: paths_of("shown").pop(),
+        shown_path: paths_of("shown").pop(),
     };
 
     SavedSession {

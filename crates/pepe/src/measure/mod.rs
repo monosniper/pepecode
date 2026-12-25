@@ -89,7 +89,7 @@ impl MeasuredWindow {
         headless.exec.send(ConfigMsg::SettingsPath {
             file: None,
             home,
-            shown: String::new(),
+            display_path: String::new(),
         });
 
         MeasuredWindow {
@@ -144,13 +144,13 @@ impl MeasuredWindow {
                 self.headless.exec.wake();
                 continue;
             }
-            let Some(remaining) = MAX_WAIT.checked_sub(start.elapsed()) else {
+            let Some(remaining_time) = MAX_WAIT.checked_sub(start.elapsed()) else {
                 return false;
             };
-            if self.headless.pending() == 0 {
+            if self.headless.pending_count() == 0 {
                 return is_done(self);
             }
-            if !self.headless.wait(remaining) {
+            if !self.headless.wait(remaining_time) {
                 return false;
             }
         }
@@ -184,7 +184,7 @@ impl MeasuredWindow {
 
     /// Ждёт, пока кончатся все работы и не останется наступивших сроков.
     fn run_until_idle(&mut self) {
-        if !self.run_until(|_| false) && self.headless.pending() > 0 {
+        if !self.run_until(|_| false) && self.headless.pending_count() > 0 {
             println!("работы полос не кончились за {MAX_WAIT:?}");
         }
     }

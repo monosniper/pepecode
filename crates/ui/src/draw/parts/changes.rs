@@ -590,8 +590,9 @@ impl ChangesLayout {
             hovered: hovered == Some(ChangesSpot::Message),
             is_error: false,
         };
-        let shown = (commit.first_row, commit.placeholder);
-        self.message.paint(painter, commit.input, shown, state);
+        let first_row_and_placeholder = (commit.first_row, commit.placeholder);
+        self.message
+            .paint(painter, commit.input, first_row_and_placeholder, state);
         let button = FilledButton {
             rect: self.commit,
             kind: FilledButtonKind::Primary,
@@ -697,12 +698,12 @@ mod tests {
         let row = ChangeRow::File(file("a.rs", "src"));
         let at = |x: f32, y: i32, row| layout.under(&painter, (x.into(), y.into()), row);
         let rect = layout.row_button(&painter, &row, 48).unwrap();
-        let shown = Some((3, &row, 48));
+        let hovered_row = Some((3, &row, 48));
         assert_eq!(
-            at(rect.left + 2.0, 50, shown),
+            at(rect.left + 2.0, 50, hovered_row),
             Some(ChangesSpot::RowButton(3))
         );
-        assert_eq!(at(20.0, 50, shown), Some(ChangesSpot::Row(3)));
+        assert_eq!(at(20.0, 50, hovered_row), Some(ChangesSpot::Row(3)));
         assert_eq!(at(20.0, 690, None), Some(ChangesSpot::Message));
         let commit = (layout.commit.left + 1.0, layout.commit.top + 1);
         assert_eq!(at(commit.0, commit.1, None), Some(ChangesSpot::Commit));

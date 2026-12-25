@@ -118,7 +118,7 @@ pub struct LocationsHeader {
     pub name: String,
     /// Биты скрытых видов использований. Если `None`, в шапке нет переключателей этих видов, а
     /// цифры набираются как текст.
-    pub hidden: Option<u8>,
+    pub hidden_kinds: Option<u8>,
 }
 
 /// Строка меню.
@@ -145,7 +145,7 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodeSnippet {
     pub spans: Arc<[Span]>,
-    pub found: (usize, usize),
+    pub match_range: (usize, usize),
 }
 
 /// Значок в начале строки.
@@ -192,8 +192,8 @@ pub enum PopupMsg {
         cause: OpenCause,
         area: AreaKey,
         anchor: Anchor,
-        acts: Vec<KeyAction>,
-        /// Те из `acts`, что уже включены: выбор такого пункта выключает.
+        actions: Vec<KeyAction>,
+        /// Те из `actions`, что уже включены: выбор такого пункта выключает.
         enabled: Vec<KeyAction>,
     },
     /// Заменить строки открытого меню, о котором спросил `owner`.

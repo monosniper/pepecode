@@ -163,7 +163,7 @@ impl ComputeView<FileQuestion> for DiskConflict {
             true => UiText::FileDeletedFromDisk,
             false => UiText::FileChangedOnDisk,
         };
-        let is_dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
+        let is_dirty = views.read::<Text>(path).is_some_and(|text| text.is_dirty);
         let choices = choices(self.cause, is_deleted, is_dirty);
         let text = match (is_deleted, is_dirty) {
             _ if is_read_only => UiText::ReadOnlyWithEdits,
@@ -198,7 +198,7 @@ impl SubscriptionSource for FolderWatch {
 /// Записано ли содержимое после того, как текст последний раз загрузили с диска: ревизии прежней
 /// загрузки с нынешними не сравнить.
 fn same_history(text: &TextView) -> impl Fn(&SavedContent) -> bool {
-    let loaded_revision = text.loaded;
+    let loaded_revision = text.history_start;
 
     move |content| content.snapshot.revision() >= loaded_revision
 }
@@ -375,13 +375,13 @@ impl Disk {
         let (files_left, summary) = self.project_replace.get_or_insert_default();
         summary.count += text_summary.count;
         summary.files += text_summary.files;
-        summary.failed.extend(text_summary.failed);
+        summary.errors.extend(text_summary.errors);
         summary.is_truncated |= text_summary.is_truncated;
         for path in files {
-            if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
+            if cx.read::<Text>(&path).is_some_and(|text| text.is_dirty) {
                 let reason = t(UiText::ChangedMeanwhile);
                 summary
-                    .failed
+                    .errors
                     .push(replacement.failure_message(&path, reason));
                 continue;
             }
@@ -416,10 +416,10 @@ impl Disk {
                     summary.count += count;
                     summary.files += 1;
                 }
-                Answer::Fresh(Err(error)) => summary.failed.push(error),
+                Answer::Fresh(Err(error)) => summary.errors.push(error),
                 Answer::Cached(_) | Answer::Failed => {
                     summary
-                        .failed
+                        .errors
                         .push(format!("{}: {}", path.display(), internal_error()));
                 }
             }
@@ -508,7 +508,7 @@ impl Component for Disk {
             DiskMsg::Encoding { at } => self.encoding_menu(at, cx),
             DiskMsg::EncodingAnswered {
                 path,
-                pick: encoding_question,
+                question: encoding_question,
                 answer,
             } => self.encoding_answered(path, encoding_question, answer, cx),
             DiskMsg::Reread {
@@ -530,7 +530,7 @@ impl Component for Disk {
                     Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::Settings(match answer {
-                        Answer::Fresh(written) => written,
+                        Answer::Fresh(write_result) => write_result,
                         Answer::Cached(_) | Answer::Failed => Err(internal_error().into()),
                     })
                 });
@@ -589,12 +589,12 @@ impl Component for Disk {
                 let is_resolved = |conflict: &DiskConflict| {
                     text.is_none_or(|text| match conflict.cause {
                         ConflictCause::ForeignChange => text.disk == conflict.disk_stamp,
-                        ConflictCause::ReadOnly { .. } => !text.dirty,
+                        ConflictCause::ReadOnly { .. } => !text.is_dirty,
                     })
                 };
                 // Текст взял не то, что видела сверка: файл сменился, пока его читали.
                 let is_outdated = |conflict: &DiskConflict| {
-                    conflict.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
+                    conflict.disk_stamp.is_some() && text.is_some_and(|text| !text.is_dirty)
                 };
                 if self.conflicts.get(path).is_some_and(is_resolved) {
                     self.conflicts.remove(path, cx);
@@ -625,7 +625,7 @@ impl Component for Disk {
             return;
         };
         let (cause, disk_stamp) = (conflict.cause, conflict.disk_stamp);
-        let choices = choices(cause, disk_stamp.is_none(), text.dirty);
+        let choices = choices(cause, disk_stamp.is_none(), text.is_dirty);
         match choices.get(choice) {
             Some((ConflictChoice::KeepMine, _)) => {
                 cx.cancel(RequestSlot::for_file(RELOAD, &path));

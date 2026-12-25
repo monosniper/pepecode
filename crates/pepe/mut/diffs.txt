@@ -36,7 +36,7 @@
 
 # diffs.08 развёрнутое не разворачивается
 @ diffs/comparison.rs
--            comparison.expanded.insert(line);
+-            comparison.expanded_folds.insert(line);
 +            let _ = line;
 
 # diffs.09 вид следующего файла прежний, а вкладка открывается заново одной колонкой
@@ -81,7 +81,7 @@
 
 # diffs.17 коммит показан целиком, а не только спрошенные строки
 @ diffs/history.rs
--            comparison.only = lines;
+-            comparison.shown_lines = lines;
 +            drop(lines);
 
 # diffs.18 после поиска показан прежний коммит

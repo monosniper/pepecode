@@ -86,25 +86,25 @@ fn folder_and_name(path: &str) -> (&str, &str) {
 }
 
 /// Номера файлов по папкам: в этом порядке их показывает дерево и обходит F7.
-pub(super) fn ordered(files: &[ReviewedFile]) -> Vec<usize> {
+pub(super) fn file_order(files: &[ReviewedFile]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&index| folder_and_name(&files[index].file.path));
 
     order
 }
 
-fn rows(files: &[ReviewedFile], collapsed: &BTreeSet<String>, wanted: &str) -> Vec<Row> {
-    let wanted = wanted.trim().trim_start_matches('*').to_lowercase();
-    let is_shown = |index: &usize| files[*index].file.path.to_lowercase().contains(&wanted);
+fn rows(files: &[ReviewedFile], collapsed: &BTreeSet<String>, query: &str) -> Vec<Row> {
+    let query = query.trim().trim_start_matches('*').to_lowercase();
+    let is_shown = |index: &usize| files[*index].file.path.to_lowercase().contains(&query);
     let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for index in ordered(files).into_iter().filter(is_shown) {
+    for index in file_order(files).into_iter().filter(is_shown) {
         let (folder, _) = folder_and_name(&files[index].file.path);
         folders.entry(folder).or_default().push(index);
     }
     let rows = folders.into_iter().flat_map(|(folder, files)| {
         // Файлы корня стоят без папки, а найденное видно и в свёрнутой.
         let is_root = folder.is_empty();
-        let is_open = is_root || !wanted.is_empty() || !collapsed.contains(folder);
+        let is_open = is_root || !query.is_empty() || !collapsed.contains(folder);
         let header = (!is_root).then(|| Row::Folder(folder.to_owned(), files.len()));
         let files = files.into_iter().filter(move |_| is_open).map(Row::File);
 
@@ -289,8 +289,8 @@ impl Vcs {
     /// Показан другой файл. Файла не из запроса во вкладке "Изменения MR" нет: панель возвращается к
     /// дереву проекта.
     pub(super) fn follow_shown_file(&mut self, cx: &mut Cx<Self>) {
-        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
-        let name = shown.and_then(|path| path.strip_prefix(&self.root).ok());
+        let shown_path = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
+        let name = shown_path.and_then(|path| path.strip_prefix(&self.root).ok());
         let name = name.map(|name| name.to_string_lossy().into_owned());
         if self.followed_file == name {
             return;
@@ -312,12 +312,12 @@ impl Vcs {
 
     /// Выбирает показанный файл во вкладке "Изменения MR".
     pub(super) fn select_shown_file(&mut self, cx: &mut Cx<Self>) {
-        let shown = cx
+        let shown_path = cx
             .read::<ShownFiles>(&())
             .and_then(|it| it.active())
             .cloned();
         let (Some(review), Some(panel), Some(path)) =
-            (self.review(), self.request_panel.get(&()), shown)
+            (self.review(), self.request_panel.get(&()), shown_path)
         else {
             return;
         };
@@ -381,7 +381,7 @@ impl Vcs {
     }
 
     /// Enter и щелчок: сворачивает папку, открывает файл или изменения коммита.
-    fn open_panel_row(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    fn open_panel_row(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         let (Some(panel), Some(review)) = (self.request_panel.get(&()), self.review()) else {
             return;
         };
@@ -397,7 +397,7 @@ impl Vcs {
         match panel.rows.get(selected).cloned() {
             Some(Row::File(file)) => {
                 let file = review.files[file].clone();
-                self.open_reviewed_file(&file, aside, cx);
+                self.open_reviewed_file(&file, is_aside, cx);
             }
             Some(Row::Folder(folder, _)) => {
                 if let Some(panel) = self.request_panel.get_mut(&(), cx)
@@ -472,12 +472,12 @@ impl Vcs {
                 spot: HitSpot::Row(row),
                 ..
             } => {
-                let aside =
+                let is_aside =
                     (cx.views()).are_modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
                 if let Some(panel) = self.request_panel.get_mut(&(), cx) {
                     panel.list.select_without_scroll(row);
                 }
-                self.open_panel_row(aside, cx);
+                self.open_panel_row(is_aside, cx);
             }
             Input::Wheel { delta, phase, .. } => self.panel_wheel((delta, phase), cx),
             _ => {}

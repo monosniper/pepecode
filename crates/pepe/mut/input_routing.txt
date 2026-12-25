@@ -155,13 +155,13 @@
 
 # input_routing.r.4 ждущее окошко открывается поверх открытого меню
 @ popup/mod.rs
-         if let Some(dialog) = self.waiting.pop_front() {
+         if let Some(dialog) = self.waiting_dialogs.pop_front() {
 -            self.close(cx);
 
 # input_routing.r.5 текст, которого не видно, не разбирается, пока его не покажут
 @ highlighting/mod.rs
--            if !shown.is_some_and(|it| it.pane_of(path).is_some()) {
-+            if shown.is_none() {
+-            if !shown_files.is_some_and(|it| it.pane_of(path).is_some()) {
++            if shown_files.is_none() {
 
 # input_routing.r.6 меню у текста ограничено окном, а не текстом
 @ popup/view.rs
@@ -173,8 +173,8 @@
 
 # input_routing.r.7 вернулись к месту нажатия - перетаскивать перестали
 @ exec/input/pointer/capture.rs
--        captured.moved |= captured.capture != PointerCapture::DragItem || distance > threshold;
-+        captured.moved = captured.capture != PointerCapture::DragItem || distance > threshold;
+-        captured.is_dragged |= captured.capture != PointerCapture::DragItem || distance > threshold;
++        captured.is_dragged = captured.capture != PointerCapture::DragItem || distance > threshold;
 
 # input_routing.r.8 отпускание правой кнопки кончает перетаскивание левой
 @ exec/input/pointer.rs

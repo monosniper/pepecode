@@ -59,19 +59,19 @@ impl InlineDiff {
         (self.changes.get(index)).filter(|change| change.new.contains(&line))
     }
 
-    /// Изменение, прежние строки которого стоят перед строкой `before`.
-    pub fn removed_before(&self, before: usize) -> Option<&LineChange> {
-        let index = (self.changes).partition_point(|change| change.new.start < before);
+    /// Изменение, прежние строки которого стоят перед строкой `next_line`.
+    pub fn removed_before(&self, next_line: usize) -> Option<&LineChange> {
+        let index = (self.changes).partition_point(|change| change.new.start < next_line);
         let mut changes = self.changes[index..].iter();
 
-        changes.find(|change| change.new.start == before && !change.old.is_empty())
+        changes.find(|change| change.new.start == next_line && !change.old.is_empty())
     }
 
-    /// Свёртка, подпись которой стоит перед строкой `before`.
-    pub fn fold_before(&self, before: usize) -> Option<(usize, usize)> {
+    /// Свёртка, подпись которой стоит перед строкой `next_line`.
+    pub fn fold_before(&self, next_line: usize) -> Option<(usize, usize)> {
         self.folds
             .iter()
-            .find(|(_, last)| last + 1 == before)
+            .find(|(_, last)| last + 1 == next_line)
             .copied()
     }
 
@@ -158,8 +158,8 @@ impl InlinePainter<'_> {
         out: &mut DrawList,
     ) {
         let line_height = self.style.line();
-        let hidden = usize::try_from(-top / line_height as i32).unwrap_or(0);
-        let lines = change.old.clone().enumerate().skip(hidden);
+        let hidden_rows = usize::try_from(-top / line_height as i32).unwrap_or(0);
+        let lines = change.old.clone().enumerate().skip(hidden_rows);
         for (offset, line) in lines {
             let line_top = top + (offset * line_height) as i32;
             if line_top >= height as i32 {
@@ -191,7 +191,7 @@ impl InlinePainter<'_> {
             .take(MAX_LINE_LEN)
             .collect();
         let direction = bidi::has_right_to_left(&text).then(|| bidi::direction(text.chars()));
-        let laid = (self.fonts).lay_code(&text, (tab_width, 0, direction), self.style.scale);
+        let laid_line = (self.fonts).lay_code(&text, (tab_width, 0, direction), self.style.scale);
         let words = pair.map(|pair| word_changes(&text, &Lines::get(&self.new, pair)).0);
         let colors = (self.diff.old_colors.as_ref()).and_then(|colors| colors.get(line));
         let colors = colors.map(|spans| LineColors {
@@ -209,12 +209,12 @@ impl InlinePainter<'_> {
         out.part(clip, |out| {
             let line_top = top.min(0);
             for word in words.into_iter().flatten() {
-                for (from, to) in laid.char_ranges(word.start, word.end) {
+                for (from, to) in laid_line.char_ranges(word.start, word.end) {
                     let edges = (from - shift, to - shift);
                     out.round(edges, (line_top, line_height), radius, word_fill);
                 }
             }
-            out.code(&laid, (-shift, line_top), theme.text, colors);
+            out.code(&laid_line, (-shift, line_top), theme.text, colors);
         });
     }
 

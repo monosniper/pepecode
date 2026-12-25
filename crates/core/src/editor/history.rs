@@ -12,8 +12,8 @@ pub(super) struct Edit {
     pub(super) id: u64,
     /// Номер первого затронутого символа.
     pub(super) start: usize,
-    pub(super) removed: String,
-    pub(super) inserted: String,
+    pub(super) removed_text: String,
+    pub(super) inserted_text: String,
     /// Курсор и якорь до правки.
     pub(super) position: TextPosition,
     pub(super) anchor: TextPosition,
@@ -26,7 +26,7 @@ pub(super) struct Edit {
 
 impl Edit {
     fn size(&self) -> usize {
-        self.removed.len() + self.inserted.len()
+        self.removed_text.len() + self.inserted_text.len()
     }
 }
 
@@ -89,8 +89,8 @@ impl Editor {
     pub(super) fn undo(&mut self) -> bool {
         let mut has_undone = false;
         while let Some(edit) = self.undo.pop() {
-            let end = edit.start + edit.inserted.chars().count();
-            self.buffer.replace(edit.start..end, &edit.removed);
+            let end = edit.start + edit.inserted_text.chars().count();
+            self.buffer.replace(edit.start..end, &edit.removed_text);
             (self.caret_position, self.anchor) = (edit.position, edit.anchor);
             self.goal_column = edit.position.column;
             self.other_carets.clone_from(&edit.other_carets);
@@ -111,9 +111,9 @@ impl Editor {
             .redo
             .pop_if(|edit| !has_redone || edit.undone_with_previous)
         {
-            let end = edit.start + edit.removed.chars().count();
-            self.buffer.replace(edit.start..end, &edit.inserted);
-            self.collapse_to(edit.start + edit.inserted.chars().count());
+            let end = edit.start + edit.removed_text.chars().count();
+            self.buffer.replace(edit.start..end, &edit.inserted_text);
+            self.collapse_to(edit.start + edit.inserted_text.chars().count());
             self.other_carets.clear();
             self.undo.push(edit);
             has_redone = true;

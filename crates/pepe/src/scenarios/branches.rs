@@ -42,11 +42,11 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         git(h, &["branch", "dev"]);
         h.key("Ctrl+Shift+G");
         h.work();
-        let shown = words(h, &INPUT_AREA);
+        let shown_words = words(h, &INPUT_AREA);
         for expected in [t(UiText::Recent), "dev", "trunk", t(UiText::Current)] {
             assert!(
-                shown.iter().any(|it| it == expected),
-                "{expected}: {shown:?}"
+                shown_words.iter().any(|it| it == expected),
+                "{expected}: {shown_words:?}"
             );
         }
         h.type_in("нет-такой");
@@ -89,7 +89,7 @@ fn checkout_with_edits_is_refused() {
             Some(refusal("Ctrl+S"))
         );
         // Подсказка называет нынешнее сочетание, а без него не называет никакого.
-        for (value, shown) in [("Alt+S", "Alt+S"), ("none", "")] {
+        for (value, hint_text) in [("Alt+S", "Alt+S"), ("none", "")] {
             let (settings, _) = parse(&format!("key.file.save = {value}\n"));
             h.exec.send(ConfigMsg::Settings(Box::new(settings)));
             h.settle();
@@ -98,7 +98,10 @@ fn checkout_with_edits_is_refused() {
             h.type_in("dev");
             h.key("Enter");
             h.work();
-            assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(refusal(shown)));
+            assert_eq!(
+                h.notice().map(|it| it.0.to_owned()),
+                Some(refusal(hint_text))
+            );
         }
     });
 }
@@ -116,11 +119,11 @@ fn open_texts_follow_the_switched_branch() {
         h.work();
         h.click_label(&INPUT_AREA, "dev");
         while h.text("a.txt") != "два\n" {
-            let finished = h.run_works();
-            if finished.is_empty() {
+            let finished_works = h.run_works();
+            if finished_works.is_empty() {
                 break;
             }
-            h.finish(finished);
+            h.finish(finished_works);
         }
         let note = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
         let note = note.and_then(|it| it.line_end_note.clone());
@@ -166,18 +169,21 @@ fn branches_of_origin_come_from_the_server() {
         git(h, &["update-ref", "-d", "refs/remotes/origin/far"]);
         h.key("Ctrl+Shift+G");
         // Когда итоги идут в обратном порядке, ветки с сервера приходят раньше известных локально.
-        let finished = h.run_works();
-        h.finish(finished);
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         h.work();
-        let shown = words(h, &INPUT_AREA);
-        assert!(shown.contains(&"origin · 1".into()), "{shown:?}");
+        let shown_words = words(h, &INPUT_AREA);
+        assert!(
+            shown_words.contains(&"origin · 1".into()),
+            "{shown_words:?}"
+        );
         h.key("Esc");
         h.key("Ctrl+Shift+G");
         h.work();
-        let shown = words(h, &INPUT_AREA);
+        let shown_words = words(h, &INPUT_AREA);
         assert!(
-            shown.contains(&"origin · 1".into()),
-            "с сервера, а не известные: {shown:?}"
+            shown_words.contains(&"origin · 1".into()),
+            "с сервера, а не известные: {shown_words:?}"
         );
         h.type_in("far");
         h.key("Enter");
@@ -210,10 +216,16 @@ fn recent_branches_are_counted_once() {
         git(h, &["branch", "dev"]);
         h.key("Ctrl+Shift+G");
         h.work();
-        let shown = words(h, &INPUT_AREA);
+        let shown_words = words(h, &INPUT_AREA);
         assert!(
-            shown.contains(&Phrase::ShownBranches { shown: 2, total: 2 }.to_string()),
-            "{shown:?}"
+            shown_words.contains(
+                &Phrase::ShownBranches {
+                    shown_count: 2,
+                    total: 2
+                }
+                .to_string()
+            ),
+            "{shown_words:?}"
         );
     });
 }
@@ -240,22 +252,27 @@ fn branches_of_the_former_project_are_not_shown() {
         h.work();
         h.key("Ctrl+Shift+G");
         h.work();
-        let shown = words(h, &INPUT_AREA);
-        assert!(shown.contains(&"новая".into()), "{shown:?}");
-        assert!(!shown.contains(&"прежняя".into()), "{shown:?}");
+        let shown_words = words(h, &INPUT_AREA);
+        assert!(shown_words.contains(&"новая".into()), "{shown_words:?}");
+        assert!(!shown_words.contains(&"прежняя".into()), "{shown_words:?}");
         h.finish(former);
         h.work();
-        let shown = words(h, &INPUT_AREA);
-        assert!(!shown.contains(&"прежняя".into()), "{shown:?}");
+        let shown_words = words(h, &INPUT_AREA);
+        assert!(!shown_words.contains(&"прежняя".into()), "{shown_words:?}");
     });
 }
 
 /// У корня диска нет имени, но окошко веток под заголовком открывается и в таком проекте.
 #[test]
 fn branches_of_the_root_project_are_shown() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let mut h = Harness::with_root(Harness::folder(FILES), "/".into(), window, reversed);
+        let mut h = Harness::with_root(
+            Harness::folder(FILES),
+            "/".into(),
+            window,
+            is_order_reversed,
+        );
         h.begin();
         h.key("Ctrl+Shift+G");
         assert!(is_popup_open(&h));

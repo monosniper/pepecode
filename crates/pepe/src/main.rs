@@ -129,7 +129,7 @@ fn main() -> ExitCode {
             exec.send(ConfigMsg::SettingsPath {
                 file: settings_file,
                 home,
-                shown: display_path,
+                display_path,
             });
             if let Some(problem) = problems.into_iter().next() {
                 exec.send(StatusMsg::Show(problem));

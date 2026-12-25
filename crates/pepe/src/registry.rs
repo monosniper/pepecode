@@ -317,7 +317,9 @@ pub(crate) fn edited<'a>(views: &ViewReader<'a>) -> impl Iterator<Item = &'a Sna
         .ids::<Text>()
         .filter_map(move |path| views.read::<Text>(path));
 
-    texts.filter(|text| text.dirty).map(|text| &text.snapshot)
+    texts
+        .filter(|text| text.is_dirty)
+        .map(|text| &text.snapshot)
 }
 
 /// Сообщение о переходе: от значка реализаций у строки - к его целям, иначе - по действию.
@@ -391,8 +393,8 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::FileSave => PanesMsg::SaveShown.into(),
         KeyAction::CodeRename => SymbolRenameMsg::Start.into(),
         KeyAction::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
-        KeyAction::DocsRaw => HintsMsg::Docs { raw: true }.into(),
-        KeyAction::DocsRendered => HintsMsg::Docs { raw: false }.into(),
+        KeyAction::DocsRaw => HintsMsg::Docs { is_raw: true }.into(),
+        KeyAction::DocsRendered => HintsMsg::Docs { is_raw: false }.into(),
         KeyAction::ProjectOpen => SessionMsg::Choose.into(),
         KeyAction::TabsClose => close_tabs(TabsToClose::This),
         KeyAction::TabsCloseOthers => close_tabs(TabsToClose::Others),

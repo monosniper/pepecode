@@ -69,7 +69,7 @@ pub fn row<'a>(
                 name: file,
                 dir: directory,
                 count,
-                checked: replacement.map(|_| is_checked(&line.path)),
+                is_checked: replacement.map(|_| is_checked(&line.path)),
             }
         }
         ResultRow::Hit(index) => {
@@ -88,10 +88,10 @@ fn hit_row<'a>(line: &'a FoundLine, query_and_template: Option<(&Query, &str)>) 
             line: line.line,
             text: Cow::Borrowed(&line.text),
             colors: Cow::Borrowed(&line.colors),
-            found: line.found,
+            match_range: line.match_range,
         };
     };
-    let (start, end) = line.found;
+    let (start, end) = line.match_range;
     let replacement = query.replacement_at(&line.text, start, template);
     let byte_offset = |index| pepe_ui::util::byte(&line.text, index);
     let (start_byte, end_byte) = (byte_offset(start), byte_offset(end));
@@ -117,7 +117,7 @@ fn hit_row<'a>(line: &'a FoundLine, query_and_template: Option<(&Query, &str)>) 
         line: line.line,
         text: Cow::Owned(text),
         colors: Cow::Owned(colors),
-        found: (start, start + replacement.chars().count()),
+        match_range: (start, start + replacement.chars().count()),
     }
 }
 
@@ -134,7 +134,7 @@ pub fn status(
         (_, 0) => t(UiText::NoMatches).to_owned(),
         (_, match_count) => Phrase::MatchesInFiles {
             matches: match_count,
-            more: has_more,
+            has_more,
             files,
         }
         .to_string(),
@@ -191,21 +191,21 @@ mod tests {
             column: 0,
             length: 4,
             text: "let x = run(1);".into(),
-            found: (8, 12),
+            match_range: (8, 12),
             colors: vec![(0, 3, HighlightKind(1)), (12, 13, HighlightKind(2))],
             spot: Default::default(),
         };
         let GrepRow::Hit {
             text,
             colors,
-            found,
+            match_range,
             ..
         } = hit_row(&line, Some((&query, "go_$1(")))
         else {
             panic!("строка найденного");
         };
         assert_eq!(text, "let x = go_run(1);");
-        assert_eq!(found, (8, 15));
+        assert_eq!(match_range, (8, 15));
         assert_eq!(
             &*colors,
             [(0, 3, HighlightKind(1)), (15, 16, HighlightKind(2))]

@@ -112,8 +112,8 @@ impl Harness {
         let tab_rows: Vec<_> = (panes.iter())
             .map(|pane| self.rows(&tab_bar_area(pane.id)))
             .collect();
-        let found = tab_rows.iter().flatten().find(|(_, text)| text == name);
-        let (rect, _) = found.unwrap_or_else(|| panic!("вкладки {name} не видно: {tab_rows:?}"));
+        let tab_row = tab_rows.iter().flatten().find(|(_, text)| text == name);
+        let (rect, _) = tab_row.unwrap_or_else(|| panic!("вкладки {name} не видно: {tab_rows:?}"));
 
         Point {
             x: rect.x + 2.0,
@@ -184,8 +184,8 @@ impl Harness {
         self.key("Ctrl+A");
         self.type_in(text);
         self.advance_and_wake(TYPING_DELAY);
-        let found = self.run_works();
-        self.finish(found);
+        let finished_works = self.run_works();
+        self.finish(finished_works);
     }
 
     /// Показывает файл `name` в предпросмотре окошка поиска по проекту: ищет его первое слово.
@@ -293,7 +293,7 @@ impl Harness {
     /// Середина подписи `text`, нарисованной в области.
     pub fn label(&self, area: &AreaKey, text: &str) -> Point {
         let rows = self.rows(area);
-        let found = rows.iter().find(|(_, label)| label == text);
+        let row = rows.iter().find(|(_, label)| label == text);
         let (
             Rect {
                 x,
@@ -302,7 +302,7 @@ impl Harness {
                 height,
             },
             _,
-        ) = found.unwrap_or_else(|| panic!("{text}: {rows:?}"));
+        ) = row.unwrap_or_else(|| panic!("{text}: {rows:?}"));
 
         Point {
             x: x + width / 2.0,
@@ -366,7 +366,7 @@ impl Harness {
     }
 
     /// Крутит колесо вбок; каждый щелчок - три ячейки вправо.
-    pub fn sideways(&mut self, at: Point, clicks: f32) {
+    pub fn wheel_sideways(&mut self, at: Point, clicks: f32) {
         let delta = MouseScrollDelta::LineDelta(-clicks, 0.0);
         self.exec.wheel(at, delta, TouchPhase::Moved);
     }
@@ -432,7 +432,7 @@ impl Harness {
             cause,
             area: text_area(path.clone()),
             anchor: Anchor::Text(path, (caret.line, caret.column)),
-            acts: vec![KeyAction::EditUndo, KeyAction::FindInFile],
+            actions: vec![KeyAction::EditUndo, KeyAction::FindInFile],
             enabled: Vec::new(),
         });
         self.settle();

@@ -273,9 +273,9 @@ impl Component for Layout {
             } => self.drag_panel_divider(at.x, cx),
             Input::Drag {
                 at,
-                spot: HitSpot::PaneDivider(after),
+                spot: HitSpot::PaneDivider(pane_after),
                 ..
-            } => cx.send(PanesMsg::DragDivider { after, at }),
+            } => cx.send(PanesMsg::DragDivider { pane_after, at }),
             _ => {}
         }
     }
@@ -348,7 +348,7 @@ impl Component for Layout {
                         out.push(Item::Fillet {
                             center: (x, bottom),
                             radius,
-                            toward: (toward_x, 1.0),
+                            corner_direction: (toward_x, 1.0),
                             color: theme.chrome,
                         });
                     }

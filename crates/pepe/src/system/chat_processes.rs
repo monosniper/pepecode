@@ -96,11 +96,11 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
     // открывается сразу: потом его могут переименовать.
     let mut transcript = Transcript::open(transcript);
     let launch = prepare(command, root, session);
-    let spawned = (launch.as_ref())
+    let spawn_result = (launch.as_ref())
         .map_err(Clone::clone)
         .and_then(|launch| chat::spawn(launch, root, session));
-    let (child, input, output, stderr) = match spawned {
-        Ok(spawned) => spawned,
+    let (child, input, output, stderr) = match spawn_result {
+        Ok(process) => process,
         Err(error) => return send_event(ChatEvent::Launched(Err(error))),
     };
     {
@@ -277,10 +277,10 @@ mod tests {
         let (start, updates) = run_script(&state, &script);
         assert_eq!(updates.len(), 1, "{updates:?}");
         assert!(!start.transcript.exists());
-        let moved = fs::read_to_string(state.join("moved.md")).unwrap();
+        let moved_transcript = fs::read_to_string(state.join("moved.md")).unwrap();
         assert!(
-            moved.starts_with("привет\n") && moved.contains("причина"),
-            "{moved}"
+            moved_transcript.starts_with("привет\n") && moved_transcript.contains("причина"),
+            "{moved_transcript}"
         );
     }
 
@@ -288,9 +288,9 @@ mod tests {
     #[test]
     fn chat_ends_without_the_children_that_hold_its_errors() {
         let state = TempDir::new("chat-child");
-        let started = std::time::Instant::now();
+        let started_at = std::time::Instant::now();
         let (_, updates) = run_script(&state, "echo причина >&2; sleep 20 >/dev/null &");
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started_at.elapsed() < Duration::from_secs(10));
         assert!(
             matches!(&updates[..], [ChatUpdate::Appended(text)] if text.contains("причина")),
             "{updates:?}"

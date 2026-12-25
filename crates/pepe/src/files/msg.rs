@@ -20,10 +20,10 @@ pub enum FilesMsg {
     Reveal(PathBuf),
     /// Раскрыть каталоги прошлого сеанса, как только они появятся в дереве.
     RestoreExpanded(Vec<PathBuf>),
-    /// Файлы на диске изменены: перечитать каталоги с путями `changed`, а `paths_to_select`
+    /// Файлы на диске изменены: перечитать каталоги с путями `changed_paths`, а `paths_to_select`
     /// выбрать, как только они появятся в дереве.
     Done {
-        changed: Vec<PathBuf>,
+        changed_paths: Vec<PathBuf>,
         paths_to_select: Vec<PathBuf>,
     },
 }

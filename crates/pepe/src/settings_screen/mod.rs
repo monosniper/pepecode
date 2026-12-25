@@ -419,16 +419,16 @@ impl SettingsScreen {
         let Some(field) = screen.gitlab.take() else {
             return;
         };
-        let typed = field.text().trim().to_owned();
+        let typed_text = field.text().trim().to_owned();
         let edits_token = std::mem::take(&mut screen.edits_token);
         match edits_token {
-            true if typed.is_empty() => (self.unsaved_token, self.token_error) = (None, None),
+            true if typed_text.is_empty() => (self.unsaved_token, self.token_error) = (None, None),
             true => {
-                self.unsaved_token = Some(typed.clone());
-                self.save_token(typed, cx);
+                self.unsaved_token = Some(typed_text.clone());
+                self.save_token(typed_text, cx);
             }
-            false if self.gitlab_host(cx).unwrap_or_default() == typed => {}
-            false => cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(typed))])),
+            false if self.gitlab_host(cx).unwrap_or_default() == typed_text => {}
+            false => cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(typed_text))])),
         }
         self.sync_field(cx);
     }
@@ -461,11 +461,13 @@ impl SettingsScreen {
 
     /// Ставит программу связки ключей той же установкой, что и `Requirements`.
     fn install_keyring(&mut self, cx: &mut Cx<Self>) {
-        let Some(missing) = installation::package_of(tokens::PROGRAM) else {
+        let Some(installable) = installation::package_of(tokens::PROGRAM) else {
             return;
         };
         self.keyring_install = Some(KeyringInstall::Running);
-        let query = Query::new(WorkQueue::Programs, move |system| system.install(missing));
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.install(installable)
+        });
         let query = query
             .in_slot(KEYRING_INSTALL)
             .indicator(WorkIndicator::Installing);
@@ -480,8 +482,8 @@ impl SettingsScreen {
         };
         self.keyring_install = match result {
             InstallResult::Done => {
-                if let Some(missing) = installation::package_of(tokens::PROGRAM) {
-                    cx.send(RequirementsMsg::MarkInstalled(missing));
+                if let Some(installable) = installation::package_of(tokens::PROGRAM) {
+                    cx.send(RequirementsMsg::MarkInstalled(installable));
                 }
                 self.token_error = None;
                 if let Some(token) = self.unsaved_token.clone() {
@@ -507,8 +509,8 @@ impl SettingsScreen {
     /// Узел GitLab из настроек, а без него - из origin проекта.
     fn gitlab_host(&self, cx: &Cx<Self>) -> Option<String> {
         let settings = cx.read::<CurrentSettings>(&())?;
-        let stored = Some(settings.settings.gitlab.as_str()).filter(|host| !host.is_empty());
-        let host = stored.or_else(|| self.origin_host(cx.read::<Project>(&())));
+        let stored_host = Some(settings.settings.gitlab.as_str()).filter(|host| !host.is_empty());
+        let host = stored_host.or_else(|| self.origin_host(cx.read::<Project>(&())));
 
         host.map(str::to_owned)
     }
@@ -575,7 +577,7 @@ impl SettingsScreen {
         let Some(host) = self.gitlab_host(cx) else {
             return;
         };
-        let asked = host.clone();
+        let asked_host = host.clone();
         self.asked_gitlab = Some(host.clone());
         self.gitlab_status = None;
         let query = Query::new(WorkQueue::Programs, move |system| GitlabCheck {
@@ -584,7 +586,7 @@ impl SettingsScreen {
         });
         let query = query.in_slot(GITLAB).indicator(WorkIndicator::Connecting);
         cx.query(query, move |answer| {
-            SettingsScreenMsg::GitlabChecked(asked.clone(), answer)
+            SettingsScreenMsg::GitlabChecked(asked_host.clone(), answer)
         });
     }
 
@@ -656,7 +658,9 @@ impl Component for SettingsScreen {
             }
             SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
             SettingsScreenMsg::KeyringInstalled(answer) => self.keyring_installed(answer, cx),
-            SettingsScreenMsg::Pasted(field, pasted) => self.paste_clipboard(field, pasted, cx),
+            SettingsScreenMsg::Pasted(field, clipboard) => {
+                self.paste_clipboard(field, clipboard, cx)
+            }
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
         }
         self.sync_field(cx);

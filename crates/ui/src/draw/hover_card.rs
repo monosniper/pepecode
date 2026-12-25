@@ -427,9 +427,9 @@ mod tests {
                 assert!(width <= inner_width + 0.1, "{area_width}: {:?}", line.text);
             }
             let letters = |text: &str| text.replace(' ', "");
-            let shown: String = lines.iter().map(|line| letters(&line.text)).collect();
-            assert!(letters(text).starts_with(&shown));
-            assert!(shown == letters(text) || lines.len() == MAX_LINES);
+            let shown_text: String = lines.iter().map(|line| letters(&line.text)).collect();
+            assert!(letters(text).starts_with(&shown_text));
+            assert!(shown_text == letters(text) || lines.len() == MAX_LINES);
         }
     }
 }

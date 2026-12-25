@@ -21,14 +21,14 @@ pub struct InfoLine {
 /// Текст ответа на `textDocument/hover`. Сервер присылает разметку (`MarkupContent`), строку
 /// (`MarkedString`) или список строк; у строки с указанным языком берётся её текст.
 pub fn markdown(contents: HoverContents) -> String {
-    let marked_text = |marked: MarkedString| match marked {
+    let marked_text = |marked_string: MarkedString| match marked_string {
         MarkedString::String(text) => text,
         MarkedString::LanguageString(code) => code.value,
     };
 
     match contents {
         HoverContents::Markup(markup) => markup.value,
-        HoverContents::Scalar(marked) => marked_text(marked),
+        HoverContents::Scalar(marked_string) => marked_text(marked_string),
         HoverContents::Array(parts) => parts
             .into_iter()
             .map(marked_text)
@@ -273,20 +273,20 @@ mod tests {
 
     #[test]
     fn only_the_common_indent_of_a_block_is_removed() {
-        let shown = |block: &[&str], language| {
+        let hover_lines = |block: &[&str], language| {
             let block: Vec<String> = block.iter().map(|&line| line.into()).collect();
 
             highlight_block(&block, language)
         };
-        let lines = shown(&["    fn f()", "    where", "", "        T: X;"], None);
+        let lines = hover_lines(&["    fn f()", "    where", "", "        T: X;"], None);
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["fn f()", "where", "", "    T: X;"]);
         // Отступы из разных знаков: общее - только их одинаковое начало.
-        let lines = shown(&["  \u{a0}a", "  \tb", " "], None);
+        let lines = hover_lines(&["  \u{a0}a", "  \tb", " "], None);
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["\u{a0}a", "\tb", ""]);
         // Строка внутри комментария окрашена вся, хотя участок начался в отступе.
-        let lines = shown(
+        let lines = hover_lines(
             &["    /* раз", "    два */", "    int a;"],
             Some(Language::C),
         );
@@ -311,18 +311,24 @@ mod tests {
 
     #[test]
     fn constant_gets_its_type_from_the_literal() {
-        let typed = |line: &str| typed_const(line);
+        let const_with_type = |line: &str| typed_const(line);
         assert_eq!(
-            typed("    public const A = '30fb';"),
+            const_with_type("    public const A = '30fb';"),
             "    public const string A = '30fb';"
         );
-        assert_eq!(typed("const N = -42;"), "const int N = -42;");
-        assert_eq!(typed("const F = 1.5;"), "const float F = 1.5;");
-        assert_eq!(typed("const L = [1, 2];"), "const array L = [1, 2];");
-        assert_eq!(typed("const B = FALSE;"), "const bool B = FALSE;");
+        assert_eq!(const_with_type("const N = -42;"), "const int N = -42;");
+        assert_eq!(const_with_type("const F = 1.5;"), "const float F = 1.5;");
+        assert_eq!(
+            const_with_type("const L = [1, 2];"),
+            "const array L = [1, 2];"
+        );
+        assert_eq!(const_with_type("const B = FALSE;"), "const bool B = FALSE;");
         // Не меняются: константа с типом, значение-выражение, не объявление константы.
-        assert_eq!(typed("const string A = 'x';"), "const string A = 'x';");
-        assert_eq!(typed("const A = self::B;"), "const A = self::B;");
-        assert_eq!(typed("$a = 1;"), "$a = 1;");
+        assert_eq!(
+            const_with_type("const string A = 'x';"),
+            "const string A = 'x';"
+        );
+        assert_eq!(const_with_type("const A = self::B;"), "const A = self::B;");
+        assert_eq!(const_with_type("$a = 1;"), "$a = 1;");
     }
 }

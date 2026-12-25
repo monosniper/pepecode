@@ -94,28 +94,28 @@ pub fn with_preview(
     let text = pane.text;
     let preview_width = (text.width as f32 * share.clamp(0.0, 1.0)) as usize;
     let editor_width = text.width - preview_width;
-    let mut narrowed = pane;
+    let mut narrowed_pane = pane;
     if !is_separate {
-        narrowed.text.width = editor_width;
+        narrowed_pane.text.width = editor_width;
         let preview = PixelRect {
             left: text.left + editor_width,
             width: preview_width,
             ..text
         };
-        return (narrowed, preview, 0);
+        return (narrowed_pane, preview, 0);
     }
     let gap = crate::draw::geom::scaled(SPACE, scale).min(editor_width);
-    narrowed.tabs.width -= preview_width + gap;
-    narrowed.page.width -= preview_width + gap;
-    narrowed.text.width = editor_width - gap;
+    narrowed_pane.tabs.width -= preview_width + gap;
+    narrowed_pane.page.width -= preview_width + gap;
+    narrowed_pane.text.width = editor_width - gap;
     let preview = PixelRect {
-        left: narrowed.page.left + narrowed.page.width,
+        left: narrowed_pane.page.left + narrowed_pane.page.width,
         top: pane.tabs.top,
         width: gap + preview_width,
         height: pane.page.top + pane.page.height - pane.tabs.top,
     };
 
-    (narrowed, preview, gap)
+    (narrowed_pane, preview, gap)
 }
 
 /// Место под редактор в окне шириной `width`, если ширина панели файлов при масштабе 1 - `panel`.
@@ -236,9 +236,12 @@ mod tests {
 
     #[test]
     fn panel_of_files_and_the_editor_meet_at_a_gap() {
-        let shown = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0);
-        assert_eq!((shown.pane.left, shown.pane.width), (272, 722));
-        assert_eq!(panel_gap(&shown), Some((266, 6)));
+        let window_layout = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0);
+        assert_eq!(
+            (window_layout.pane.left, window_layout.pane.width),
+            (272, 722)
+        );
+        assert_eq!(panel_gap(&window_layout), Some((266, 6)));
         let collapsed = layout(1000, 562, 1.0, 0.0, true, 1, 0.0, 0.0);
         assert_eq!(collapsed.pane.left, collapsed.collapsed_panel.width);
         assert_eq!(panel_gap(&collapsed), None);

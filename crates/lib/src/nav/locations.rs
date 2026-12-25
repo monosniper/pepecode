@@ -9,14 +9,14 @@ use crate::lang::syntax::snippets;
 
 /// Строка кода места, прочитанная в фоне: `row` - номер строки списка, `text` - текст без отступа,
 /// а у длинной строки - только часть вокруг имени, с многоточием у обрезанного края; `range` -
-/// место этой части в строке файла, `found` - границы найденного имени в `text`, `kinds` - виды
-/// использования битами по порядку `USAGE_KINDS`.
+/// место этой части в строке файла, `match_range` - границы найденного имени в `text`, `kinds` -
+/// виды использования битами по порядку `USAGE_KINDS`.
 #[derive(Debug)]
 pub struct LocationLine {
     pub row: usize,
     pub text: String,
     pub range: snippets::SnippetRange,
-    pub found: (usize, usize),
+    pub match_range: (usize, usize),
     pub kinds: u8,
 }
 
@@ -112,7 +112,7 @@ pub fn location_line(
     LocationLine {
         row,
         range,
-        found: (name_start, name_start + name_length),
+        match_range: (name_start, name_start + name_length),
         kinds: usage_kinds(&text_before, &text_after),
         text: format!("{ellipsis}{window}"),
     }
@@ -181,7 +181,7 @@ mod tests {
             (
                 location.row,
                 location.text.as_str(),
-                location.found,
+                location.match_range,
                 location.kinds
             ),
             (3, "$this->revokeAll();", (7, 16), through_this | read)
@@ -190,15 +190,15 @@ mod tests {
 
     #[test]
     fn name_far_in_a_long_line_stays_in_the_shown_part() {
-        for (before, is_cut) in [(MAX_CODE - 4, false), (MAX_CODE, true), (9000, true)] {
-            let source = format!("  {}name;{}", "я".repeat(before), "б".repeat(400));
-            let line = location_line(0, &source, 2 + before, 4);
-            let (start, end) = line.found;
-            let found: String = line.text.chars().skip(start).take(end - start).collect();
-            assert_eq!(found, "name", "{before}");
+        for (prefix_length, is_cut) in [(MAX_CODE - 4, false), (MAX_CODE, true), (9000, true)] {
+            let source = format!("  {}name;{}", "я".repeat(prefix_length), "б".repeat(400));
+            let line = location_line(0, &source, 2 + prefix_length, 4);
+            let (start, end) = line.match_range;
+            let matched_text: String = line.text.chars().skip(start).take(end - start).collect();
+            assert_eq!(matched_text, "name", "{prefix_length}");
             assert_eq!(line.text.starts_with('…'), is_cut);
-            let shown = &line.text[line.range.snippet_start..];
-            assert_eq!(&source[line.range.start..line.range.end], shown);
+            let shown_snippet = &line.text[line.range.snippet_start..];
+            assert_eq!(&source[line.range.start..line.range.end], shown_snippet);
         }
     }
 }

@@ -46,10 +46,10 @@ fn shows_text(h: &Harness, text: &str) -> bool {
     panel_texts(h).iter().any(|it| it == text)
 }
 
-/// Набирает `typed` в поиске файла и открывает найденный по Enter.
-fn open_found(h: &mut Harness, typed: &str) {
+/// Набирает `typed_text` в поиске файла и открывает найденный по Enter.
+fn open_found(h: &mut Harness, typed_text: &str) {
     h.key("Ctrl+Shift+N");
-    h.type_in(typed);
+    h.type_in(typed_text);
     h.work();
     h.key("Enter");
     h.work();
@@ -204,7 +204,7 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
         h.open("a.rs", false);
         h.type_in("// ");
         h.settle();
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         h.open("c.txt", false);
         h.parsed();
         h.grep("fn");
@@ -233,7 +233,7 @@ fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
         let rows = h.prompt().unwrap().rows.unwrap();
         let summary = Phrase::MatchesInFiles {
             matches: rows.count,
-            more: true,
+            has_more: true,
             files: 1,
         };
         assert_eq!(rows.count, MAX_LINES);
@@ -273,7 +273,7 @@ fn undo_in_the_search_line_leaves_the_edited_tab_alone() {
         assert_eq!(h.prompt().unwrap().text, "");
         h.key("Ctrl+Z");
         h.work();
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("ba\n".into(), true));
+        assert_eq!((h.text("a.rs"), h.is_dirty("a.rs")), ("ba\n".into(), true));
         assert!(h.prompt().is_some());
         h.key("Ctrl+Y");
         h.work();

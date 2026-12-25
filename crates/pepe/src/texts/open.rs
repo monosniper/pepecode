@@ -54,9 +54,9 @@ pub(super) struct OpenText {
     indentation: FileIndentation,
     journal: EditJournal,
     /// Первая ревизия текста. У текстов, открытых для этого файла раньше, все ревизии меньше.
-    opened: u64,
+    opening_id: u64,
     /// Ревизия, с которой начинается история правок.
-    loaded: u64,
+    history_start: u64,
     /// Открыт только ради предпросмотра.
     pub(super) temporary: bool,
     pub(super) pending_save: Option<PendingSave>,
@@ -111,7 +111,7 @@ impl OpenText {
             stamp,
             indentation,
         } = file;
-        let opened = buffer.revision();
+        let opening_id = buffer.revision();
 
         OpenText {
             editor: Editor::new(buffer),
@@ -122,9 +122,9 @@ impl OpenText {
             wraps: None,
             disk: stamp,
             indentation,
-            journal: EditJournal::new(opened),
-            opened,
-            loaded: opened,
+            journal: EditJournal::new(opening_id),
+            opening_id,
+            history_start: opening_id,
             temporary,
             pending_save: None,
             preview_focused: false,
@@ -168,9 +168,9 @@ impl OpenText {
         if self.editor.wrap_width() > 0 {
             return ScrollRange { position, max: 0.0 };
         }
-        let reach = (position + distance.abs() + columns).ceil() as usize;
+        let last_column = (position + distance.abs() + columns).ceil() as usize;
         let longest = (self.editor.buffer().longest_line())
-            .max(self.longest_visible_line(page_rows, reach) + 1);
+            .max(self.longest_visible_line(page_rows, last_column) + 1);
 
         ScrollRange {
             position,
@@ -178,13 +178,13 @@ impl OpenText {
         }
     }
 
-    /// Ширина в ячейках самой длинной строки среди `page_rows` рядов экрана. Дальше ячейки `reach`
-    /// строки не просматриваются.
-    fn longest_visible_line(&self, page_rows: f64, reach: usize) -> usize {
+    /// Ширина в ячейках самой длинной строки среди `page_rows` рядов экрана. Дальше ячейки
+    /// `last_column` строки не просматриваются.
+    fn longest_visible_line(&self, page_rows: f64, last_column: usize) -> usize {
         let editor = &self.editor;
         let bottom = (editor.top() + page_rows).ceil() as usize;
         let rows = editor.top() as usize..bottom.min(editor.rows());
-        let widths = rows.map(|row| seek_line(editor, editor.line_at(row), reach).1);
+        let widths = rows.map(|row| seek_line(editor, editor.line_at(row), last_column).1);
 
         widths.max().unwrap_or(0)
     }
@@ -211,7 +211,7 @@ impl OpenText {
 
     /// Есть ли `revision` в нынешней истории правок.
     pub(super) fn is_in_history(&self, revision: u64) -> bool {
-        revision >= self.loaded
+        revision >= self.history_start
     }
 
     /// Прерывает плавную прокрутку: текст остаётся там, где он нарисован в `now`.
@@ -317,11 +317,11 @@ impl OpenText {
     /// Заменяет текст прочитанным с диска; история правок начинается заново.
     pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<FileStamp>, now: Instant) {
         self.apply_disk_state(Command::Reload(buffer), disk, now);
-        self.loaded = self.editor.buffer().revision();
+        self.history_start = self.editor.buffer().revision();
     }
 
     pub(super) fn set_detected_indentation(&mut self, layer: IndentationLayer) {
-        self.indentation.detected = layer;
+        self.indentation.detected_indentation = layer;
     }
 
     pub(super) fn set_editorconfig(&mut self, layer: IndentationLayer) {
@@ -333,12 +333,16 @@ impl OpenText {
     pub(super) fn update_indentation(&mut self, path: &Path, views: &ViewReader, now: Instant) {
         let FileIndentation {
             editorconfig,
-            detected,
+            detected_indentation,
         } = self.indentation;
         let setting = views.read::<IndentationSetting>(&());
         let setting = setting.map_or_else(IndentationLayer::default, |it| it.of_file(path));
         let language = IndentationSettingView::language_default(path);
-        let indentation = editorconfig.or(setting).or(detected).or(language).resolve();
+        let indentation = editorconfig
+            .or(setting)
+            .or(detected_indentation)
+            .or(language)
+            .resolve();
         if indentation != self.editor.indentation() {
             self.run_keeping_scroll(Command::SetIndentation(indentation), now);
         }
@@ -491,16 +495,16 @@ impl OpenText {
     pub(super) fn take_unfolded(&mut self) -> Vec<usize> {
         let editor = &self.editor;
         let is_folded = |head: usize| editor.folds().iter().any(|fold| fold.head == head);
-        let (kept, unfolded): (Vec<_>, Vec<_>) =
+        let (still_folded, unfolded_folds): (Vec<_>, Vec<_>) =
             (std::mem::take(&mut self.asked_folds).into_iter()).partition(|fold| is_folded(fold.0));
-        self.asked_folds = kept;
+        self.asked_folds = still_folded;
 
-        unfolded.into_iter().map(|fold| fold.0).collect()
+        unfolded_folds.into_iter().map(|fold| fold.0).collect()
     }
 
     /// Прокручивает текст так, чтобы промежуток был виден целиком вместе со строкой над ним.
     pub(super) fn reveal_gap(&mut self, gap: Gap, visible_size: VisibleSize, now: Instant) {
-        let start = self.editor.gap_row(gap.before);
+        let start = self.editor.gap_row(gap.next_line);
         let end = (start + gap.rows) as f64;
         let rows = (start.saturating_sub(1) as f64, end);
         let page_rows = visible_size.page_rows;
@@ -610,9 +614,9 @@ impl OpenText {
 
     /// Левая ячейка и верхний ряд, нарисованные в `now`.
     pub(super) fn drawn_origin(&self, now: Instant) -> (f64, f64) {
-        let cell = self.horizontal.drawn(self.editor.left(), now);
+        let cell = self.horizontal.drawn_position(self.editor.left(), now);
 
-        (cell, self.vertical.drawn(self.editor.top(), now))
+        (cell, self.vertical.drawn_position(self.editor.top(), now))
     }
 
     /// Граница символов под точкой `at` области `rect` в `now`.
@@ -722,16 +726,16 @@ impl ComputeView<Text> for OpenText {
         let snapshot = self.editor.buffer().snapshot();
 
         TextView {
-            opened: self.opened,
-            loaded: self.loaded,
+            opening_id: self.opening_id,
+            history_start: self.history_start,
             state: self.editor.state(),
             temporary: self.temporary,
-            dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
+            is_dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
             disk: self.disk,
             language: views
                 .read::<Languages>(&())
                 .and_then(|languages| languages.language_of(path)),
-            supported: self.editor.buffer().is_supported(),
+            is_supported: self.editor.buffer().is_supported(),
             line_break: self.editor.buffer().line_break(),
             indentation: self.editor.indentation(),
             wraps: self.wraps,

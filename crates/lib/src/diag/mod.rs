@@ -75,9 +75,9 @@ pub struct CheckRun {
 /// всей области и номер задания.
 #[derive(Debug, Default)]
 pub struct CheckResults {
-    pub found: Vec<(PathBuf, Vec<CheckProblem>)>,
-    pub checked: HashSet<PathBuf>,
+    pub problems_by_file: Vec<(PathBuf, Vec<CheckProblem>)>,
+    pub checked_files: HashSet<PathBuf>,
     pub runs: Vec<CheckRun>,
-    pub whole: bool,
+    pub is_full_scope: bool,
     pub generation: u64,
 }

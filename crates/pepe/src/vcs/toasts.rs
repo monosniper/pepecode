@@ -131,7 +131,7 @@ impl ToastState {
         }
     }
 
-    pub(super) fn failed(topic: ToastTopic, title: UiText) -> Self {
+    pub(super) fn failure(topic: ToastTopic, title: UiText) -> Self {
         ToastState {
             icon: Icon::Error,
             tone: ToastTone::Error,
@@ -211,8 +211,8 @@ impl Vcs {
         }
         if let Some(toasts) = self.toasts.get_mut(&(), cx) {
             toasts.0.push(toast);
-            let extra = toasts.0.len().saturating_sub(MAX_TOASTS);
-            toasts.0.drain(..extra);
+            let excess_count = toasts.0.len().saturating_sub(MAX_TOASTS);
+            toasts.0.drain(..excess_count);
         }
     }
 
@@ -224,14 +224,14 @@ impl Vcs {
         let Some(toasts) = self.toasts.get(&()) else {
             return;
         };
-        let kept: Vec<ToastState> = (toasts.0.iter())
+        let kept_toasts: Vec<ToastState> = (toasts.0.iter())
             .filter(|toast| is_kept(toast))
             .cloned()
             .collect();
-        match kept.len() {
+        match kept_toasts.len() {
             0 => _ = self.toasts.remove(&(), cx),
             count if count == toasts.0.len() => {}
-            _ => _ = self.toasts.insert((), Toasts(kept), cx),
+            _ => _ = self.toasts.insert((), Toasts(kept_toasts), cx),
         }
     }
 

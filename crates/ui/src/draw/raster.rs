@@ -94,9 +94,9 @@ impl Raster {
             Item::Fillet {
                 center,
                 radius,
-                toward,
+                corner_direction,
                 color,
-            } => canvas.fillet(center, radius, toward, color),
+            } => canvas.fillet(center, radius, corner_direction, color),
             Item::Ring {
                 center,
                 radius,
@@ -120,7 +120,7 @@ impl Raster {
                 let tint = tint.as_ref();
                 let tint = tint.map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
                 let glyphs = (fonts, &mut self.glyphs);
-                draw_glyphs(canvas, glyphs, &line.laid, at, (color, font_style), tint);
+                draw_glyphs(canvas, glyphs, &line.layout, at, (color, font_style), tint);
             }
             Item::Icon {
                 icon,
@@ -197,7 +197,7 @@ mod tests {
     const SIDE: usize = 60;
 
     /// Кадр, в котором список нарисован поверх цвета `background`.
-    fn drawn(background: u32, draw: impl FnOnce(&mut DrawList)) -> Vec<u32> {
+    fn drawn_pixels(background: u32, draw: impl FnOnce(&mut DrawList)) -> Vec<u32> {
         let mut list = DrawList::default();
         draw(&mut list);
         let mut pixels = vec![background; SIDE * SIDE];
@@ -215,7 +215,7 @@ mod tests {
             width,
             height,
         };
-        let pixels = drawn(0, |out| {
+        let pixels = drawn_pixels(0, |out| {
             out.part(rect(10, 10, 30, 30), |out| {
                 out.part(rect(5, 5, 10, 100), |out| {
                     out.fill((-100.0, 100.0), -100, 1000, 1);
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn shadow_darkens_around_its_surface_only() {
         let light = 0xffffff;
-        let pixels = drawn(light, |out| {
+        let pixels = drawn_pixels(light, |out| {
             out.push(Item::Shadow {
                 edges: (20.0, 40.0),
                 top: 20,
@@ -263,7 +263,7 @@ mod tests {
         let fonts = Fonts::new();
         let text = |font_style, tint| {
             let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
-            drawn(0, |out| {
+            drawn_pixels(0, |out| {
                 out.push(Item::Text {
                     line,
                     at: (5.0, 5),
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn picture_is_laid_by_its_own_transparency() {
-        let pixels = drawn(0x102030, |out| {
+        let pixels = drawn_pixels(0x102030, |out| {
             out.push(Item::Picture {
                 pixels: [0xff_aabbcc, 0x00_ffffff, 0x80_ffffff].into(),
                 width: 3,
