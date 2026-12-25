@@ -272,6 +272,25 @@ fn search_by_press_finds_the_last_stroke_and_toggles_off() {
     });
 }
 
+/// Изменённых сочетаний нет, есть только строка с ошибкой: "Сбросить все" убирает и её.
+#[test]
+fn broken_shortcut_alone_can_be_reset() {
+    in_both_orders(FILES, |h| {
+        let text = "key.edit.duplicate = Ctrl+Нет\n";
+        let file = h.settings_file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        h.configure(|current| *current = settings::parse(text).0);
+        open_keys_tab(h);
+        click_spot(h, KeySpot::ResetAll, HEADER_POINT);
+        assert_eq!(h.title().as_deref(), Some(t(UiText::ResetAllQuestion)));
+        h.key("Left");
+        h.key("Enter");
+        h.settle();
+        assert!(!settings_text(h).contains("key."), "{}", settings_text(h));
+    });
+}
+
 /// "Сбросить" у строки пишет файл сразу, "Сбросить все" - после вопроса. Крестик у второго
 /// сочетания снимает только его.
 #[test]

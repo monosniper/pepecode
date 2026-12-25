@@ -35,7 +35,7 @@ pub struct KeysView {
     pub segments: Vec<String>,
     pub segment: usize,
     /// Есть ли изменённые действия: если нет, "Сбросить все" отключена.
-    pub changed: bool,
+    pub can_reset: bool,
     pub lines: Vec<KeyLineView>,
     /// Выбранная строка - номер в `lines`.
     pub selected: Option<usize>,
