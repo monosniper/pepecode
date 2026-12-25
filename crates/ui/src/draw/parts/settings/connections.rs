@@ -461,12 +461,12 @@ fn field_layout(painter: &Painter, rect: Rect) -> FieldLayout {
     }
 }
 
-/// Рисует раздел в месте размером `size`, прокрученный на `scroll`: `selected` - выбранная часть,
-/// `editing` - набираемое в ней поле.
+/// Рисует раздел в месте размером `size`, прокрученный на `scroll`: `focused` - выбранная часть с
+/// видимым кольцом фокуса, `editing` - набираемое в ней поле.
 pub(super) fn paint(
     painter: &mut Painter,
     frame: SettingsColumns,
-    (view, scroll, selected, editing): (&ConnectionsView, f32, usize, Option<InputView>),
+    (view, scroll, focused, editing): (&ConnectionsView, f32, Option<usize>, Option<InputView>),
     (width, height): (usize, usize),
     hovered: Option<SettingsSpot>,
 ) {
@@ -487,14 +487,14 @@ pub(super) fn paint(
                     if it == index
             );
 
-            (selected == index, is_hovered)
+            (focused == Some(index), is_hovered)
         };
         paint_card(painter, view, &layout, shift);
         if let Some((ssh, rect)) = view.ssh.as_ref().zip(layout.ssh) {
             let check = state(ConnectionPart::CheckAgain as usize);
             paint_ssh(painter, ssh, shifted(rect, shift), check);
         }
-        let field_input = |part: ConnectionPart| editing.filter(|_| selected == part as usize);
+        let field_input = |part: ConnectionPart| editing.filter(|_| focused == Some(part as usize));
         let address = (
             ConnectionPart::Address,
             view.address_label.as_str(),

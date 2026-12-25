@@ -1068,6 +1068,67 @@ fn key_is_checked_again_on_request() {
     });
 }
 
+/// Сколько колец фокуса на экране: скругление цвета фокуса и сразу за ним такое же, сжатое со всех
+/// сторон на толщину кольца.
+fn focus_rings(h: &Harness) -> usize {
+    let accent = h.exec.views().style().theme.accent;
+    let rounds = h
+        .exec
+        .drawn(&SCREEN)
+        .flat_map(|list| list.items().windows(2));
+
+    rounds
+        .filter(|pair| match pair {
+            [
+                Item::Round {
+                    edges: outer,
+                    top,
+                    height,
+                    color,
+                    ..
+                },
+                Item::Round {
+                    edges: inner,
+                    top: inner_top,
+                    height: inner_height,
+                    ..
+                },
+            ] => {
+                let border = inner_top - top;
+                *color == accent
+                    && border > 0
+                    && *height == inner_height + 2 * border as usize
+                    && inner.0 - outer.0 == border as f32
+                    && outer.1 - inner.1 == border as f32
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// Кольцо фокуса видно только после клавиш: при открытии раздела и после щелчка его нет.
+#[test]
+fn focus_ring_is_shown_only_after_keys() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.configure(|settings| settings.gitlab = "git.нет".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        assert_eq!(focus_rings(h), 0, "открыт раздел");
+        h.key("Tab");
+        h.settle();
+        assert_eq!(focus_rings(h), 1, "Tab");
+        click_spot(h, screen_spot(SettingsPart::Section(3)));
+        assert_eq!(focus_rings(h), 0, "щелчок по разделу");
+        h.key("Down");
+        h.settle();
+        assert_eq!(focus_rings(h), 1, "стрелка");
+        h.click_label(&SCREEN, t(UiText::CheckAgain));
+        h.settle();
+        assert_eq!(focus_rings(h), 0, "щелчок по кнопке");
+    });
+}
+
 /// Другой узел в настройках проверяется сразу.
 #[test]
 fn another_gitlab_host_is_checked_at_once() {

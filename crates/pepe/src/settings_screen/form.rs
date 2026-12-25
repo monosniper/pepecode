@@ -120,6 +120,7 @@ impl SettingsScreen {
             body,
             pinned: 0,
             selected: screen.row,
+            focus_visible: screen.focus_visible,
             scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll),
             file: &inputs.file,
             editing: edited_input,

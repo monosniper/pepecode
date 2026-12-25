@@ -359,14 +359,14 @@ impl SettingsLayout {
             Body::Connections(view) => connections::paint(
                 painter,
                 frame,
-                (view, form.scroll, form.selected, form.editing),
+                (view, form.scroll, form.focused(), form.editing),
                 (width, height),
                 hovered,
             ),
             Body::About(view) => about::paint(
                 painter,
                 frame,
-                (view, form.scroll, form.selected),
+                (view, form.scroll, form.focused()),
                 (width, height),
                 hovered,
             ),

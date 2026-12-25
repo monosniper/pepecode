@@ -281,7 +281,7 @@ pub(super) fn rows<A>(
             continue;
         }
         let top = layout.top - scroll_top;
-        let is_selected = index == form.selected;
+        let is_focused = form.focused() == Some(index);
         let hovered_part = match hovered {
             Some(SettingsSpot::Spot(SettingsPart::Row(hovered_index, hovered_part)))
                 if hovered_index == index =>
@@ -292,12 +292,12 @@ pub(super) fn rows<A>(
             _ => None,
         };
         let is_field_hovered = hovered == Some(SettingsSpot::Field(index));
-        let editing = form.editing.filter(|_| is_selected);
+        let editing = form.editing.filter(|_| is_focused);
         paint_row(
             painter,
             frame,
             (index, row, top, layout),
-            (is_selected, hovered_part, editing, is_field_hovered),
+            (is_focused, hovered_part, editing, is_field_hovered),
         );
     }
 }

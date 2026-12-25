@@ -139,6 +139,8 @@ struct OpenScreen {
     section: usize,
     /// Выбранная строка раздела.
     row: usize,
+    /// Выбор двигали клавишами, а не указателем: у выбранной строки видно кольцо фокуса.
+    focus_visible: bool,
     list_scroll: ListScroll,
     keys: KeysPage<Field>,
     /// Поле узла GitLab или его токена, пока его правят.
@@ -357,6 +359,7 @@ impl SettingsScreen {
                 let screen = OpenScreen {
                     section,
                     row: first_row,
+                    focus_visible: false,
                     list_scroll: ListScroll::default(),
                     keys: KeysPage::default(),
                     gitlab: None,
@@ -744,6 +747,16 @@ impl Component for SettingsScreen {
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let is_field = *area == AreaId::SettingsField;
+        let focus_visible = match input {
+            Input::Action(..) => Some(true),
+            Input::Pointer { .. } => Some(false),
+            _ => None,
+        };
+        if let Some(focus_visible) = focus_visible
+            && let Some(screen) = self.screen.get_mut(&(), cx)
+        {
+            screen.focus_visible = focus_visible;
+        }
         match input {
             Input::Action(action, _) if is_field => self.field_action(action, cx),
             Input::Action(action, _) => self.screen_action(action, cx),

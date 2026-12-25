@@ -112,11 +112,20 @@ pub struct SettingsView<'a, A> {
     /// Сколько первых строк закреплено над прокручиваемой колонкой.
     pub pinned: usize,
     pub selected: usize,
+    /// Видно ли кольцо фокуса выбранной строки: выбор двигали клавишами (как `:focus-visible`).
+    pub focus_visible: bool,
     /// На сколько пикселей прокручена колонка.
     pub scroll: f32,
     pub file: &'a str,
     /// Поле выбранной строки, пока её значение правят.
     pub editing: Option<InputView<'a>>,
+}
+
+impl<A> SettingsView<'_, A> {
+    /// Выбранная строка, если у неё видно кольцо фокуса; у правимого поля оно видно всегда.
+    pub(crate) fn focused(&self) -> Option<usize> {
+        (self.focus_visible || self.editing.is_some()).then_some(self.selected)
+    }
 }
 
 /// Размеры по макету при масштабе 1: колонка разделов 272 (строка 24, поля 12 и 8), подвал разделов
