@@ -12,7 +12,7 @@ use lsp_types::Diagnostic;
 use pepe_core::TextPosition;
 use pepe_lib::{
     config::settings::{Check, Settings},
-    diag::{Code, Problem, checks::EDIT_PAUSE},
+    diag::{Problem, checks::EDIT_PAUSE},
     lsp,
 };
 use pepe_ui::{
@@ -452,7 +452,7 @@ fn label_center(h: &Harness, name: &str, part: &str) -> Point {
 /// сервер готов, а курсор и оформление докблока не меняются.
 #[test]
 fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
-    let docblock = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
+    let docblock = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}, {@link mailto:a@b.c почта}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
     let name = "vendor/links.php";
     in_both_orders(&[(name, docblock)], |h| {
         start_php_server(h, json!({}));
@@ -476,6 +476,10 @@ fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
         h.click_at(label_center(h, name, "сайт"), Button::Left);
         h.settle();
         assert_eq!(h.browsed(), ["https://x.y"]);
+        h.click_at(label_center(h, name, "почта"), Button::Left);
+        h.settle();
+        assert_eq!(h.browsed(), ["mailto:a@b.c"]);
+        assert!(h.take_requests("textDocument/definition").is_empty());
         assert!(is_block_rendered(h, name, (3, 7)));
     });
 }

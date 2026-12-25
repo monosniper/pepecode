@@ -525,6 +525,12 @@ impl Snapshot {
         line.to_string().trim_end_matches(['\n', '\r']).to_owned()
     }
 
+    /// Строки текста по порядку вместе с переводами. Копируются только те, что лежат в памяти
+    /// несколькими кусками.
+    pub fn lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        self.text.lines().map(Cow::from)
+    }
+
     /// Начало строки до места `position`. Остаток строки не читается.
     pub fn line_before(&self, position: TextPosition) -> String {
         let Some(line) = self.text.get_line(position.line) else {

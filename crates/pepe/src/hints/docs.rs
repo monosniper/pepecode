@@ -18,6 +18,7 @@ use pepe_ui::{
 };
 
 use super::Hints;
+use crate::system::is_web_address;
 use crate::{
     exec::{ComputeView, Cx, TrackingReader, view::Project},
     nav::msg::NavMsg,
@@ -27,9 +28,6 @@ use crate::{
         view::{Decorations, Text, current_text},
     },
 };
-
-/// Начала ссылок, которые открывает браузер; остальные ссылки - имена в коде.
-const WEB_SCHEMES: [&str; 3] = ["http://", "https://", "file://"];
 
 /// Докблоки файла и то, как они показаны.
 #[derive(Default)]
@@ -174,7 +172,8 @@ impl Hints {
         url: String,
         cx: &mut Cx<Self>,
     ) {
-        if WEB_SCHEMES.iter().any(|scheme| url.starts_with(scheme)) {
+        // Остальные ссылки - имена в коде.
+        if is_web_address(&url) {
             return Self::browse(url, cx);
         }
         let docs = self.docs.get(&docs_id(path));

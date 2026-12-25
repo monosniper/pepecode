@@ -792,3 +792,17 @@ fn docblock_items_survive_a_reset_of_the_texts() {
         assert!(menu_label(h, KeyAction::DocsRaw).is_some());
     });
 }
+
+/// У переименованного файла пункты меню о виде докблоков остаются.
+#[test]
+fn docblock_items_follow_the_renamed_file() {
+    in_both_orders(&[("vendor/lib.php", DOCBLOCK)], |h| {
+        enable_php(h);
+        h.open("vendor/lib.php", false);
+        h.settle();
+        h.rename("vendor/lib.php", "vendor/new.php");
+        let point = h.at(&h.text_area("vendor/new.php"), 0, 1);
+        h.click_at(point, Button::Right);
+        assert!(menu_label(h, KeyAction::DocsRaw).is_some());
+    });
+}
