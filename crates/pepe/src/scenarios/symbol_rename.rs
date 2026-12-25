@@ -479,6 +479,29 @@ fn foreign_change_of_a_closed_file_is_asked_about() {
     }
 }
 
+/// Согласились записать поверх чужой версии, а файл сменился ещё раз: о новой спрашивают снова.
+#[test]
+fn another_foreign_change_is_asked_about_again() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        std::fs::write(h.path("src/c.rs"), "чужое alpha\n").unwrap();
+        h.key("Enter");
+        h.settle();
+        std::fs::write(h.path("src/c.rs"), "другое чужое\n").unwrap();
+        h.key("Right");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(disk_text(h, "src/c.rs"), "другое чужое\n");
+        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
+        h.key("Right");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
+    });
+}
+
 /// Файл не записать: остальные записаны, а о нём сказано.
 #[test]
 fn file_that_is_not_written_is_named() {

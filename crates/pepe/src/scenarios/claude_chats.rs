@@ -277,6 +277,22 @@ fn reset_of_claude_chats_puts_chats_out_and_transcripts_are_checked_again() {
     });
 }
 
+/// Пока чат шёл, стенограмму изменили снаружи: после паники чатов вкладка сверяется сама.
+#[test]
+fn change_made_during_a_chat_is_seen_after_a_panic() {
+    in_both_orders(FILES, |h| {
+        start_chat(h);
+        let transcript = transcript_path(1);
+        std::fs::write(&transcript, "снаружи\n").unwrap();
+        h.watched(&[transcript.to_str().unwrap()]);
+        h.settle();
+        assert_ne!(text_of(h, &transcript), "снаружи\n");
+        h.exec.panic_component(ComponentId::ClaudeChats);
+        h.settle();
+        assert_eq!(text_of(h, &transcript), "снаружи\n");
+    });
+}
+
 /// Запрос разрешения виден в строке статуса, пока на него не ответят или чат не кончится.
 #[test]
 fn permission_request_is_shown_until_answered() {

@@ -133,6 +133,8 @@ pub fn is_temporary(name: &OsStr) -> bool {
 #[derive(Debug)]
 pub enum WriteError {
     ReadOnly,
+    /// Файл сменился с тех пор, как его прочитали.
+    Changed,
     Io(io::Error),
 }
 
@@ -148,6 +150,7 @@ impl From<WriteError> for io::Error {
             WriteError::ReadOnly => {
                 io::Error::new(io::ErrorKind::PermissionDenied, t(UiText::FileIsReadOnly))
             }
+            WriteError::Changed => io::Error::other(t(UiText::ChangedMeanwhile)),
             WriteError::Io(error) => error,
         }
     }
@@ -169,6 +172,7 @@ pub fn write(
         is_public: true,
         backups,
         encoding: Some(snapshot.encoding()),
+        expected: None,
     };
 
     replace_numbered(snapshot.path(), next_serial(), options, |writer| {
@@ -188,10 +192,29 @@ pub fn replace(
         is_public: false,
         backups,
         encoding: None,
+        expected: None,
     };
     replace_numbered(path, next_serial(), options, fill)?;
 
     Ok(())
+}
+
+/// То же, что `replace`, но если отметка файла к самой замене уже не `stamp`, он остаётся как есть.
+pub fn replace_unchanged(
+    path: &Path,
+    stamp: Option<FileStamp>,
+    backups: Option<&Path>,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<(), WriteError> {
+    let options = ReplaceOptions {
+        overwrite_read_only: false,
+        is_public: false,
+        backups,
+        encoding: None,
+        expected: Some(stamp),
+    };
+
+    replace_numbered(path, next_serial(), options, fill).map(drop)
 }
 
 /// Заменяет файл `path` новым, доступным только владельцу, какие бы права ни были у прежнего.
@@ -225,6 +248,8 @@ struct ReplaceOptions<'a> {
     backups: Option<&'a Path>,
     /// Кодировка текста, если она известна: по байтам её угадывают не всегда.
     encoding: Option<FileEncoding>,
+    /// Отметка, с которой файл прочитан: `Some(None)` - его не было. `None` - не сверяется.
+    expected: Option<Option<FileStamp>>,
 }
 
 /// У каждой записи своё имя временного файла, поэтому одновременные записи одного файла друг другу
@@ -353,7 +378,7 @@ fn replace_numbered(
         result => result,
     }?;
     let mut keeps_temporary = false;
-    let result: io::Result<FileStamp> = (|| {
+    let result: Result<FileStamp, WriteError> = (|| {
         write_text(&file, fill)?;
         if target_file.is_none()
             && let Some(metadata) = &metadata
@@ -373,10 +398,16 @@ fn replace_numbered(
             }
         }
         file.sync_all()?;
+        // Сверка стоит вплотную к замене: запись другой программы между ними не затирается.
+        if let Some(expected) = options.expected
+            && stamp(path)? != expected
+        {
+            return Err(WriteError::Changed);
+        }
         if let Some(target_file) = &target_file {
             let result = rewrite(target_file, &target, &temporary, options);
             keeps_temporary = matches!(result, Err(RewriteError::Spoiled(_)));
-            result?;
+            result.map_err(io::Error::from)?;
             let _ = fs::remove_file(&temporary);
             let number = crate::platform::file_number(target_file);
 
@@ -391,7 +422,7 @@ fn replace_numbered(
         let _ = fs::remove_file(&temporary);
     }
 
-    Ok(result?)
+    result
 }
 
 /// Почему файл не переписан на месте.
@@ -495,7 +526,28 @@ mod tests {
         is_public: false,
         backups: None,
         encoding: None,
+        expected: None,
     };
+
+    /// Файл сменился, пока писался временный: он остаётся как есть.
+    #[test]
+    fn file_changed_while_the_new_text_is_written_is_kept() {
+        let directory = crate::infra::util::TempDir::new("save-changed");
+        let path = directory.join("a");
+        fs::write(&path, "раз").unwrap();
+        let stamp = stamp(&path).unwrap();
+        let result = replace_unchanged(&path, stamp, None, |writer| {
+            fs::write(&path, "чужое")?;
+
+            writer.write_all(b"new")
+        });
+        assert!(matches!(result, Err(WriteError::Changed)), "{result:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "чужое");
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        let new_stamp = super::stamp(&path).unwrap();
+        replace_unchanged(&path, new_stamp, None, |writer| writer.write_all(b"new")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    }
 
     fn options(backups: &Path) -> ReplaceOptions<'_> {
         ReplaceOptions {

@@ -501,8 +501,15 @@ impl SymbolRename {
                 writes.count += file.count;
                 writes.files += 1;
             }
-            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused)) => {
-                writes.changed.push(file);
+            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused(stamp))) => {
+                // Согласие будет на эту версию файла, а не на любую следующую.
+                writes.changed.push(ClosedFile {
+                    write: ClosedFileWrite {
+                        read_stamp: stamp,
+                        ..file.write
+                    },
+                    ..file
+                });
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::ReadOnly { .. })) => {
                 let reason = t(UiText::FileIsReadOnly).to_lowercase();
@@ -574,14 +581,7 @@ impl SymbolRename {
         };
         let changed = std::mem::take(&mut writes.changed);
         if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply {
-            let files = changed.into_iter().map(|file| ClosedFile {
-                write: ClosedFileWrite {
-                    read_stamp: None,
-                    ..file.write
-                },
-                ..file
-            });
-            return self.write_files(files.collect(), cx);
+            return self.write_files(changed, cx);
         }
         let reason = t(UiText::FileChangedOnDisk).to_lowercase();
         let skipped = changed.iter().map(|file| {

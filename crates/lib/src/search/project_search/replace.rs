@@ -8,7 +8,7 @@ use std::{
 use pepe_core::{FileEncoding, Query};
 
 use super::MAX_SEARCHED_FILE_SIZE;
-use crate::files::disk::save::{self, FileStamp};
+use crate::files::disk::save::{self, FileStamp, WriteError};
 
 /// Заменяет в тексте файла `path` искомое по шаблону. Возвращает новый текст, кодировку файла и
 /// число замен; `None` - менять нечего: файл не похож на текст или искомого в нём нет. Ошибка - файл
@@ -81,16 +81,16 @@ impl PreparedReplacement {
     /// Пишет файл, если с чтения он на диске не изменился. Возвращает число замен. `backups` - каталог
     /// резервных копий, см. `save::write`.
     pub fn write(self, backups: Option<&Path>) -> Result<usize, ReplaceError> {
-        if save::stamp(&self.path).map_err(ReplaceError::Failed)? != self.stamp {
-            return Err(ReplaceError::Changed);
-        }
         let text = std::iter::once(&*self.text);
-        save::replace(&self.path, backups, |writer| {
+        let result = save::replace_unchanged(&self.path, self.stamp, backups, |writer| {
             self.encoding.write(text, writer)
-        })
-        .map_err(ReplaceError::Failed)?;
+        });
 
-        Ok(self.count)
+        match result {
+            Ok(()) => Ok(self.count),
+            Err(WriteError::Changed) => Err(ReplaceError::Changed),
+            Err(error) => Err(ReplaceError::Failed(error.into())),
+        }
     }
 }
 

@@ -212,8 +212,8 @@ pub enum WriteResult {
         stamp: Option<FileStamp>,
         overwrite: Overwrite,
     },
-    /// Не записан: файл изменился на диске.
-    Refused,
+    /// Не записан: файл изменился на диске, и его отметка теперь такая.
+    Refused(Option<FileStamp>),
     /// Не записан: символа нет в кодировке файла.
     Unencodable(char),
     Failed(String),
