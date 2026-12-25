@@ -1,7 +1,11 @@
 //! Сценарии вкладки "История": коммиты файла и строк, поиск, изменения коммита, действия с ним.
 
+use pepe_lib::lang::syntax::Language;
 use pepe_ui::{
-    draw::parts::{DiffHeaderSpot, DiffTabSpot, HistorySpot},
+    draw::{
+        Item,
+        parts::{DiffHeaderSpot, DiffTabSpot, HistorySpot},
+    },
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -334,4 +338,42 @@ fn author_opens_the_history_of_the_line() {
         assert!(has(h, "История строки 2"), "{:?}", page_words(h));
         assert!(has(h, "вторая строка"));
     });
+}
+
+/// Файл переименовали с другим расширением: прежняя сторона раскрашена по своему языку.
+#[test]
+fn sides_of_a_renamed_file_have_their_own_languages() {
+    both_repo(
+        &[(
+            "a.js",
+            "let x = 1;\nlet y = 2;\nlet z = 3;\nfunction f() {}\n",
+        )],
+        |h| {
+            h.resize(1200.0, 800.0);
+            h.configure(|settings| settings.languages = [true; Language::MODULES.len()]);
+            git(h, &["mv", "a.js", "a.rs"]);
+            write(h, "a.rs", "let x = 1;\nlet y = 2;\nlet z = 3;\nfn f() {}\n");
+            commit(h, "новое имя");
+            refresh(h);
+            h.open("a.rs", false);
+            h.settle();
+            show(h, HistoryOf::File);
+            choose(h, 0, UiText::OpenCommit);
+            // Цвет первого слова: в каждом языке это слово, с которого начинается функция.
+            let first_kind = |text: &str| {
+                let list = h.exec.drawn(&page(h)).next().unwrap();
+                let kind = list.items().iter().find_map(|item| match item {
+                    Item::Text {
+                        line,
+                        tint: Some(tint),
+                        ..
+                    } if line.text() == text => tint.spans.first().map(|&(.., kind)| kind),
+                    _ => None,
+                });
+
+                kind.unwrap()
+            };
+            assert_eq!(first_kind("function f() {}"), first_kind("fn f() {}"));
+        },
+    );
 }

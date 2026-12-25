@@ -175,12 +175,21 @@ fn video_frame_comes_from_ffmpeg_with_its_info() {
         h.ask_open("clip.mp4", false);
         let finished = h.run_works();
         h.finish(finished);
+        // ffmpeg работает долго и места среди чтений файлов не занимает.
+        let works = h.exec.take_works();
+        let queues: Vec<_> = works.iter().map(|work| work.queue()).collect();
+        assert!(
+            !queues.contains(&crate::exec::work::WorkQueue::Reads),
+            "{queues:?}"
+        );
+        let finished = works.into_iter().map(|work| work.run(&*h.system)).collect();
         let progress_note = (false, t(UiText::GettingFrame).to_owned(), String::new());
         assert_eq!(note_info(h, "clip.mp4"), Some(progress_note));
         assert_eq!(
             h.indicator(),
             format!("{:?}", WorkIndicator::ReadingVideoFrame)
         );
+        h.finish(finished);
         h.settle();
         assert_eq!(
             picture_info(h, "clip.mp4"),

@@ -427,3 +427,53 @@ fn window_survives_a_panic() {
         assert!(h.visible(&MERGE) && has(h, "1 из 2 решено"));
     });
 }
+
+/// В узком окне подпись остатка конфликтов обрезана, а не лежит на кнопке отмены.
+#[test]
+fn rest_of_the_conflicts_does_not_cover_the_abort_button() {
+    both_merging(|h| {
+        let texts = |h: &Harness| -> Vec<(String, f32, f32, i32)> {
+            let list = h.exec.drawn(&MERGE).next().unwrap();
+            let texts = list.texts().into_iter();
+
+            texts
+                .map(|it| (it.text.to_owned(), it.left, it.left + it.width, it.top))
+                .collect()
+        };
+        for width in [1300.0, 700.0, 560.0, 480.0] {
+            h.resize(width, 800.0);
+            let texts = texts(h);
+            let abort = t(UiText::AbortMerge);
+            let abort = texts.iter().rfind(|it| it.0 == abort).unwrap();
+            let is_beside = |it: &&(String, f32, f32, i32)| (it.3 - abort.3).abs() < 12;
+            for other in texts.iter().filter(is_beside).filter(|it| it.0 != abort.0) {
+                assert!(
+                    other.0.is_empty() || other.1 >= abort.2,
+                    "{width}: {other:?}"
+                );
+            }
+        }
+    });
+}
+
+/// Таб в крайних колонках той же ширины, что в самом файле.
+#[test]
+fn tab_in_the_sides_is_as_wide_as_in_the_file() {
+    let config = ".editorconfig";
+    let settings = "root = true\n[*]\ntab_width = 8\n";
+    both_repo(&[(config, settings), ("a.txt", "один\n")], |h| {
+        begin_merge(h, &[("a.txt", Some("\tсвоё\n"), Some("\tих\n"))]);
+        h.exec.send(DiffsMsg::Merge(None));
+        h.settle();
+        let list = h.exec.drawn(&MERGE).next().unwrap();
+        let width = |text: &str| {
+            list.texts()
+                .iter()
+                .find(|it| it.text == text)
+                .unwrap()
+                .width
+        };
+        let letter = width("\tсвоё") - width("\tих");
+        assert!((width("\tих") - 5.0 * letter).abs() < 1.0, "{letter}");
+    });
+}

@@ -669,3 +669,26 @@ fn the_wheel_over_the_panel_head_scrolls_the_changes() {
         assert_ne!(first_row(h), initial_row);
     });
 }
+
+/// Пока коммит идёт, кнопка выглядит отключённой.
+#[test]
+fn commit_button_is_off_while_the_commit_goes() {
+    both_repo(FILES, |h| {
+        std::fs::write(h.path("a.txt"), "1\n").unwrap();
+        git(h, &["add", "a.txt"]);
+        refresh(h);
+        press(h, "Ctrl+K");
+        let label = Phrase::CommitFiles(1).to_string();
+        let color = |h: &Harness| {
+            let list = h.exec.drawn(&TAB).next().unwrap();
+            let texts = list.texts();
+
+            texts.iter().find(|it| it.text == label).unwrap().color
+        };
+        h.type_in("Тема");
+        let enabled = color(h);
+        h.key("Ctrl+Enter");
+        assert_ne!(color(h), enabled);
+        h.settle();
+    });
+}
