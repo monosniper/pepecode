@@ -13,13 +13,13 @@ pub type NameFieldNumber = u64;
 
 #[derive(Debug)]
 pub enum FileOpsMsg {
-    /// Открыть поле имени нового файла или папки (`folder`) в каталоге `base`.
+    /// Открыть поле имени нового файла или директории (`folder`) в каталоге `base`.
     Create { base: PathBuf, folder: bool },
-    /// Открыть поле нового имени в строке пути `path`; `dir` - это папка.
+    /// Открыть поле нового имени в строке пути `path`; `dir` - это директория.
     Rename { path: PathBuf, dir: bool },
     /// Убрать в корзину, спросив об этом; если под путём есть несохранённые правки - отказать.
     Trash { path: PathBuf, dir: bool },
-    /// Перенести или скопировать (`copy`) пути в папку `dir`.
+    /// Перенести или скопировать (`copy`) пути в директорию `dir`.
     Transfer {
         paths: Vec<PathBuf>,
         dir: PathBuf,
@@ -27,7 +27,7 @@ pub enum FileOpsMsg {
     },
     /// Запомнить пути до вставки; `is_cut` - они вырезаны, а не скопированы.
     Clip { paths: Vec<PathBuf>, is_cut: bool },
-    /// Вставить запомненное в папку `dir`.
+    /// Вставить запомненное в директорию `dir`.
     Paste { dir: PathBuf },
     /// Отменить последнее действие с файлами.
     Undo,
@@ -64,6 +64,6 @@ pub enum FileOpsMsg {
 
 #[derive(Debug)]
 pub enum FileOpsEvent {
-    /// Файл или папка переехали.
+    /// Файл или директория переехали.
     Moved { old: PathBuf, new: PathBuf },
 }

@@ -32,7 +32,7 @@ COMPILER_FLAGS = ["-shared", "-fPIC", "-O2", "-s", "-std=c11", "-w"]
 
 
 def read_grammars():
-    """Описания грамматик по папке языка; чужую грамматику (`grammar = "html"`) собирает её язык."""
+    """Описания грамматик по директории языка; чужую грамматику (`grammar = "html"`) собирает её язык."""
     grammars = {}
     for path in sorted(ROOT.glob("languages/*/language.toml")):
         grammar = tomllib.loads(path.read_text(encoding="utf-8")).get("grammar")

@@ -38,7 +38,7 @@ pub enum FileOpResult {
     Undone(UndoOutcome),
 }
 
-/// Отпечаток файла или папки со всем содержимым: время последней правки, число путей, размер в
+/// Отпечаток файла или директории со всем содержимым: время последней правки, число путей, размер в
 /// байтах.
 pub type Fingerprint = (SystemTime, u64, u64);
 
@@ -337,11 +337,11 @@ mod tests {
 
     #[test]
     fn path_without_a_fingerprint_is_not_trashed() {
-        // Путь к самой глубокой папке длиннее предела системы, поэтому отпечатка у `closed` нет.
+        // Путь к самой глубокой директории длиннее предела системы, поэтому отпечатка у `closed` нет.
         let dir = TempDir::new("undo-unmarked");
         let deep_path = |root: &str| {
             let mut path = dir.join(root);
-            path.extend(std::iter::repeat_n("папка".repeat(20), 15));
+            path.extend(std::iter::repeat_n("директория".repeat(10), 15));
 
             path
         };

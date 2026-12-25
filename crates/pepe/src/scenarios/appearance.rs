@@ -253,7 +253,7 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
 }
 
 /// Имена вкладок и файлов в дереве окрашены по состоянию в git: изменённый, добавленный, новый,
-/// игнорируемый. Папка с изменениями внутри окрашена как изменённая.
+/// игнорируемый. Директория с изменениями внутри окрашена как изменённая.
 #[test]
 fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
     let names = [
@@ -301,13 +301,17 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         assert_eq!(color(&h, &TREE, "edited.rs"), Some(theme.modified));
         assert_eq!(color(&h, &TREE, "kept.rs"), Some(theme.text));
         assert_eq!(color(&h, &TREE, "noise.log"), Some(theme.dim));
-        assert_eq!(color(&h, &TREE, "src"), Some(theme.modified), "папка");
-        assert_eq!(color(&h, &TREE, "clean"), Some(theme.text), "чистая папка");
+        assert_eq!(color(&h, &TREE, "src"), Some(theme.modified), "директория");
+        assert_eq!(
+            color(&h, &TREE, "clean"),
+            Some(theme.text),
+            "чистая директория"
+        );
         h.configure(|settings| settings.changed_folders = false);
         assert_eq!(
             color(&h, &TREE, "src"),
             Some(theme.text),
-            "без подсветки папок"
+            "без подсветки директорий"
         );
         h.check();
     }

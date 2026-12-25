@@ -14,7 +14,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Files => "Файлы",
         UiText::StoredInFile => "Хранятся в файле",
         UiText::AppliedAtOnce => "применяется сразу",
-        UiText::OpenFolder => "Открыть папку",
+        UiText::OpenFolder => "Открыть директорию",
         UiText::ForgetRecent => "Убрать из недавних",
         UiText::FindFile => "Найти файл",
         UiText::FindSymbolInFile => "Символ в файле",
@@ -68,7 +68,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::CopyName => "Копировать имя",
         UiText::OpenInOtherPane => "Открыть в соседней панели",
         UiText::NewFile => "Новый файл",
-        UiText::NewFolder => "Новая папка",
+        UiText::NewFolder => "Новая директория",
         UiText::Rename => "Переименовать",
         UiText::Delete => "Удалить",
         UiText::ViaThis => "через $this->",
@@ -82,7 +82,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Implementations => "Реализации",
         UiText::Usages => "Использования",
         UiText::InNewWindow => "в новом окне",
-        UiText::OpenFolderDots => "Открыть папку…",
+        UiText::OpenFolderDots => "Открыть директорию…",
         UiText::QuitWithoutSaving => "Выйти без сохранения",
         UiText::CloseWithoutSaving => "Закрыть без сохранения",
         UiText::SaveBeforeQuit => "Сохранить изменения перед выходом?",
@@ -95,8 +95,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::TrashGoes => "уберётся в корзину",
         UiText::ToTrash => "В корзину",
         UiText::NameTaken => "Имя уже занято",
-        UiText::TakenWhereCopied => "уже есть в папке, куда копируется",
-        UiText::TakenWhereMoved => "уже есть в папке, куда переносится",
+        UiText::TakenWhereCopied => "уже есть в директории, куда копируется",
+        UiText::TakenWhereMoved => "уже есть в директории, куда переносится",
         UiText::Replace => "Заменить",
         UiText::Skip => "Пропустить",
         UiText::KeepBoth => "Оставить оба",
@@ -109,9 +109,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Discard => "Отбросить",
         UiText::Restore => "Восстановить",
         UiText::WorkOpening => "Открытие",
-        UiText::WorkListing => "Чтение папки",
+        UiText::WorkListing => "Чтение директории",
         UiText::WorkSaving => "Запись",
-        UiText::WorkChoosing => "Выбор папки",
+        UiText::WorkChoosing => "Выбор директории",
         UiText::WorkSearching => "Поиск",
         UiText::WorkReplacing => "Замена",
         UiText::WorkSavingSettings => "Запись настроек",
@@ -195,8 +195,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
         UiText::InvisibleCharacters => "Невидимые символы",
         UiText::InvisibleCharactersNote => "Пробелы нулевой ширины и знаки направления",
-        UiText::ChangedFolders => "Подсвечивать папки с изменениями",
-        UiText::ChangedFoldersNote => "Папка с изменёнными или новыми файлами в дереве - синим",
+        UiText::ChangedFolders => "Подсвечивать директории с изменениями",
+        UiText::ChangedFoldersNote => "Директория с изменёнными или новыми файлами в дереве - синим",
         UiText::OwnColors => "Свои цвета поверх темы",
         UiText::OwnColorsNote => "Ключи color.* в файле настроек",
         UiText::OpenFile => "Открыть файл",
@@ -233,7 +233,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::CommandHelp => "\
 Использование: pepe [ПУТЬ]
 
-ПУТЬ - файл или папка проекта; без него открывается последний проект.
+ПУТЬ - файл или директория проекта; без него открывается последний проект.
 
   --version  напечатать версию
   --help     напечатать эту справку",
@@ -315,7 +315,7 @@ inlay_hints = on
 # направлением текста: on или off.
 invisible_characters = on
 
-# Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
+# Директории с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
 # изменённого: on или off.
 changed_folders = on
 
@@ -408,13 +408,13 @@ done
         UiText::SaveAgain => "Сохранить заново",
         UiText::CloseTab => "Закрыть вкладку",
         UiText::DeletedTabCloses => "удалён с диска, вкладка закроется.",
-        UiText::CannotCopyIntoItself => "папку нельзя скопировать в неё саму",
-        UiText::CannotMoveIntoItself => "папку нельзя перенести в неё саму",
+        UiText::CannotCopyIntoItself => "директорию нельзя скопировать в неё саму",
+        UiText::CannotMoveIntoItself => "директорию нельзя перенести в неё саму",
         UiText::NeedName => "нужно имя",
         UiText::ActCopying => "копирование",
         UiText::ActRenaming => "переименование",
         UiText::ActMoving => "перенос",
-        UiText::NoWriteRights => "нет прав на запись в эту папку",
+        UiText::NoWriteRights => "нет прав на запись в эту директорию",
         UiText::UndoBusy => "прошлая отмена ещё идёт",
         UiText::NothingToUndo => "в дереве отменять нечего",
         UiText::NothingToRedo => "в дереве повторять нечего",
@@ -437,7 +437,7 @@ done
         UiText::SymbolNameHint => "имя класса, функции или метода или его части: SesLoTe",
         UiText::NoCacheDir => "не найден каталог кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
-        UiText::NoProject => "папка не открыта",
+        UiText::NoProject => "директория не открыта",
         UiText::CacheNoParent => "у каталога кэша нет родителя",
         UiText::GhNotInstalled => "gh не установлен",
         UiText::Recent => "Недавние",

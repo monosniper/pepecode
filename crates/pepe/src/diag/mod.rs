@@ -277,7 +277,7 @@ impl Diag {
         });
     }
 
-    /// Файл или папка `old` переехали: забывает замечания проверок о файлах по старому пути.
+    /// Файл или директория `old` переехали: забывает замечания проверок о файлах по старому пути.
     fn files_moved(&mut self, old: &Path, cx: &mut Cx<Self>) {
         let moved_paths: Vec<PathBuf> = (self.check_problems.iter())
             .map(|(path, _)| path)

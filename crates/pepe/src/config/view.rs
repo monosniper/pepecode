@@ -128,7 +128,7 @@ impl ViewType for IndentationSetting {
     type Value = IndentationSettingView;
 }
 
-/// Красить ли папки, внутри которых есть изменения.
+/// Красить ли директории, внутри которых есть изменения.
 pub struct ChangedFoldersSetting;
 
 impl ViewType for ChangedFoldersSetting {

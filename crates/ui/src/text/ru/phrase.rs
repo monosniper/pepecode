@@ -238,7 +238,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotRead { path, error } => write!(f, "{path}: не прочитан: {error}"),
         Phrase::CopyName(1) => write!(f, " копия"),
         Phrase::CopyName(number) => write!(f, " копия {number}"),
-        Phrase::Exists(name) => write!(f, "{name} уже есть в этой папке"),
+        Phrase::Exists(name) => write!(f, "{name} уже есть в этой директории"),
         Phrase::NoRights(name) => write!(f, "{name}: нет прав"),
         Phrase::Clipped {
             is_cut,
@@ -256,7 +256,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             }
             match paste.to_string().as_str() {
                 "" => Ok(()),
-                paste => write!(f, " - {paste} вставит в выбранную папку"),
+                paste => write!(f, " - {paste} вставит в выбранную директорию"),
             }
         }
         Phrase::NoLongerText(name) => write!(
@@ -566,7 +566,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::HighlightFailed { language, error } => write!(f, "подсветка {language}: {error}"),
         Phrase::NeedPackage { error, package } => write!(f, "{error} (пакет {package})"),
         Phrase::UnpackToFile(name) => write!(f, "Распаковать в файл {name}"),
-        Phrase::UnpackToFolder(name) => write!(f, "Распаковать в папку {name}/"),
+        Phrase::UnpackToFolder(name) => write!(f, "Распаковать в директорию {name}/"),
         Phrase::AfterUnpack(size) => write!(f, "{size} после распаковки"),
         Phrase::Unpacked(target) => write!(f, "распаковано: {target}"),
         Phrase::UnpackedPartly {
@@ -574,7 +574,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             skipped_count,
         } => write!(
             f,
-            "распаковано: {target}; пропущено записей с путями вне папки: {skipped_count}"
+            "распаковано: {target}; пропущено записей с путями вне директории: {skipped_count}"
         ),
         Phrase::NotUnpacked(error) => write!(f, "не распаковано: {error}"),
         Phrase::ArchiveOver(limit) => {

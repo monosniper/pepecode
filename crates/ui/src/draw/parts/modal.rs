@@ -18,7 +18,7 @@ use crate::{
 /// Подпись имени на фоне: поля и высота. Такое же поле отделяет её от пояснения.
 const NAME_CHIP_PAD: f32 = 4.0;
 const NAME_CHIP_HEIGHT: f32 = 18.0;
-/// Промежутки: после значка предупреждения и флажка, перед папкой. `ROW_OUTSET` - насколько
+/// Промежутки: после значка предупреждения и флажка, перед директорией. `ROW_OUTSET` - насколько
 /// подложка строки выступает за её содержимое.
 const ICON_GAP: f32 = 8.0;
 const DIR_GAP: f32 = 6.0;
@@ -346,7 +346,7 @@ impl ModalLayout {
         }
     }
 
-    /// Рисует видимые файлы: значок, имя, папка и число правок.
+    /// Рисует видимые файлы: значок, имя, директория и число правок.
     fn paint_files(&self, painter: &mut Painter, dialog: &ModalDialog, rect: Rect) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let (padding, row_height) = (painter.scaled(LIST_PAD), scale.size(ROW));
@@ -612,7 +612,7 @@ pub enum RowAside<'a> {
     Lines(usize, usize),
 }
 
-/// Строка списка окошка, которую только показывают: файл и папка от корня проекта либо коммит и
+/// Строка списка окошка, которую только показывают: файл и директория от корня проекта либо коммит и
 /// его автор.
 #[derive(Clone, Copy, Debug)]
 pub struct ModalFile<'a> {

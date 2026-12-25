@@ -877,7 +877,11 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
         h.settle();
         h.key("Enter");
         h.settle();
-        assert_eq!(h.launched(), [h.path("p1")], "открыть папку - в новом окне");
+        assert_eq!(
+            h.launched(),
+            [h.path("p1")],
+            "открыть директорию - в новом окне"
+        );
     }
 }
 

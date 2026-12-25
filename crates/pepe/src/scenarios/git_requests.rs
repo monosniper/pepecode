@@ -95,7 +95,7 @@ fn opened_request_takes_the_place_of_the_project() {
     });
 }
 
-/// Дерево изменений: папки сжаты в путь и сворачиваются; файл не из запроса возвращает "Файлы".
+/// Дерево изменений: директории сжаты в путь и сворачиваются; файл не из запроса возвращает "Файлы".
 #[test]
 fn changed_files_stand_in_folders() {
     both_requests(|h| {
@@ -110,7 +110,7 @@ fn changed_files_stand_in_folders() {
         }
         h.click_label(&LIST, "app");
         h.settle();
-        assert_eq!(names(h), ["z.txt", "app"], "папка свёрнута");
+        assert_eq!(names(h), ["z.txt", "app"], "директория свёрнута");
         h.click_label(&LIST, "app");
         h.settle();
         h.click_label(&LIST, "новый.txt");

@@ -1,4 +1,4 @@
-//! Выбор проекта: открытие, выбор папки, недавние проекты, стартовый экран, меню проекта.
+//! Выбор проекта: открытие, выбор директории, недавние проекты, стартовый экран, меню проекта.
 
 use super::*;
 
@@ -13,7 +13,7 @@ impl Session {
         });
     }
 
-    /// Открывает системное окошко выбора папки, если оно ещё не открыто.
+    /// Открывает системное окошко выбора директории, если оно ещё не открыто.
     pub(super) fn choose_folder(&mut self, cx: &mut Cx<Self>) {
         let indicators = cx.read::<WorkIndicators>(&()).into_iter().flatten();
         if indicators
@@ -53,7 +53,7 @@ impl Session {
         }
     }
 
-    /// Строки меню проекта (недавние проекты, кроме открытого, выбор папки и действия открытого
+    /// Строки меню проекта (недавние проекты, кроме открытого, выбор директории и действия открытого
     /// проекта) и каталоги этих проектов по порядку строк.
     fn project_menu_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
         let root = self.project();
@@ -86,7 +86,7 @@ impl Session {
     }
 
     /// Открывает меню проекта под заголовком: у точки нажатия, а без неё у левого края окна.
-    /// Недавний проект откроется в этом окне, выбранная папка - в новом.
+    /// Недавний проект откроется в этом окне, выбранная директория - в новом.
     pub(super) fn project_menu(&mut self, cause: OpenCause, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.project_menu_rows();
         let mut point = project_menu_point(&cx.views()).unwrap_or_default();
@@ -107,7 +107,7 @@ impl Session {
         );
     }
 
-    /// Пользователь ответил в меню проекта: открывает проект или выбор папки, исполняет действие
+    /// Пользователь ответил в меню проекта: открывает проект или выбор директории, исполняет действие
     /// либо убирает проект из недавних.
     pub(super) fn project_menu_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         match reply {
@@ -134,7 +134,7 @@ impl Session {
     }
 
     /// Убирает проект `root` из недавних и сразу записывает список. Открытый проект не убирается,
-    /// сама папка не трогается. Выбор на стартовом экране и в меню переходит на соседнюю строку.
+    /// сама директория не трогается. Выбор на стартовом экране и в меню переходит на соседнюю строку.
     pub(super) fn forget_recent(&mut self, root: &Path, cx: &mut Cx<Self>) {
         if self.project().is_some_and(|open_root| open_root == root) {
             return;
@@ -144,7 +144,7 @@ impl Session {
         };
         if let Some(recent_projects) = self.recent_projects.get_mut(&(), cx) {
             recent_projects.recent.remove(index);
-            // Строка 0 - "Открыть папку", проекты идут с первой.
+            // Строка 0 - "Открыть директорию", проекты идут с первой.
             if recent_projects.selected > index + 1 {
                 recent_projects.selected -= 1;
             }
@@ -211,7 +211,7 @@ impl Session {
         }
     }
 
-    /// Открывает строку `selected` стартового экрана: нулевая - выбор папки, остальные - недавние
+    /// Открывает строку `selected` стартового экрана: нулевая - выбор директории, остальные - недавние
     /// проекты.
     pub(super) fn open_selected(&mut self, selected: usize, cx: &mut Cx<Self>) {
         if let Some(recent_projects) = self.recent_projects.get_mut(&(), cx) {

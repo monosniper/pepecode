@@ -96,7 +96,7 @@
 -            open_text.apply_view_state(view_state);
 +            let _ = view_state;
 
-# session.23.20 второе окошко выбора папки
+# session.23.20 второе окошко выбора директории
 @ session/choose.rs
          if indicators
              .into_iter()
@@ -104,7 +104,7 @@
 +            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder) && false
          {
 
-# session.23.21 выбранная папка с открытым проектом открывается в этом окне
+# session.23.21 выбранная директория с открытым проектом открывается в этом окне
 @ session/mod.rs
 -                    Some(_) => {
 -                        let query = Query::new(WorkQueue::Programs, move |system| {

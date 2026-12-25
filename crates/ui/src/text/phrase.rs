@@ -39,7 +39,7 @@ pub enum Phrase<'a> {
         total: usize,
     },
     ForAllTaken(usize),
-    /// Архив распакован, кроме записей, пути которых выходят за папку.
+    /// Архив распакован, кроме записей, пути которых выходят за директорию.
     UnpackedPartly {
         target: &'a dyn Display,
         skipped_count: usize,

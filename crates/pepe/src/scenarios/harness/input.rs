@@ -132,7 +132,7 @@ impl Harness {
         self.exec.send(TextsMsg::Open { path, at, params });
     }
 
-    /// Переименовывает файл или папку на диске и сообщает об этом событием.
+    /// Переименовывает файл или директорию на диске и сообщает об этом событием.
     pub fn rename(&mut self, old: &str, new: &str) {
         let (old, new) = (self.path(old), self.path(new));
         fs::rename(&old, &new).unwrap();

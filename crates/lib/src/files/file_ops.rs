@@ -46,7 +46,8 @@ pub fn valid_name(input: &str, allows_nested: bool) -> Option<&str> {
     (is_plain && (allows_nested || parts().count() == 1)).then_some(name)
 }
 
-/// Номер символа, на котором кончается имя без расширения; у папки и имени без точки - конец имени.
+/// Номер символа, на котором кончается имя без расширения; у директории и имени без точки - конец
+/// имени.
 pub fn stem(name: &str, is_dir: bool) -> usize {
     let count = name.chars().count();
     match name.rfind('.').filter(|&dot| dot > 0 && !is_dir) {
@@ -87,8 +88,8 @@ pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
     }
 }
 
-/// Создаёт файл или папку (`is_dir`) `path` вместе с недостающими каталогами. Если место занято,
-/// возвращает ошибку.
+/// Создаёт файл или директорию (`is_dir`) `path` вместе с недостающими каталогами. Если место
+/// занято, возвращает ошибку.
 pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
     let top_created = (path.ancestors())
         .take_while(|path| path.symlink_metadata().is_err())
@@ -96,7 +97,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
         .unwrap_or(&path)
         .to_owned();
     let creation_result = match is_dir {
-        // Существующая папка тоже занимает место.
+        // Существующая директория тоже занимает место.
         true if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
         true => fs::create_dir_all(&path),
         false => (path.parent().map_or(Ok(()), fs::create_dir_all))
@@ -125,7 +126,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
     })
 }
 
-/// Готовит переименование `old_path` в `new_path` как перенос в ту же папку. Если имя занято,
+/// Готовит переименование `old_path` в `new_path` как перенос в ту же директорию. Если имя занято,
 /// возвращает ошибку.
 pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<FileOpResult, String> {
     if is_taken(&old_path, &new_path) {

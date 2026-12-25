@@ -2,7 +2,7 @@
 """Переводит темы Helix (runtime/themes/*.toml, MPL-2.0) в стили подсветки PepeCode: файлы из строк
 `вид = #rrggbb`, где каждому виду подсветки задан цвет текста. Цвета интерфейса Helix не берутся.
 
-Запуск: tools/helix-styles.py <папка с .toml> <папка styles>
+Запуск: tools/helix-styles.py <директория с .toml> <директория styles>
 """
 import pathlib
 import sys

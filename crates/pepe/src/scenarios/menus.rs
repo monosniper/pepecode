@@ -358,7 +358,7 @@ fn empty_tar_entry(name: &str) -> [u8; 512] {
     header
 }
 
-/// Запись архива с путём вне папки пропускается, и об этом сказано.
+/// Запись архива с путём вне директории пропускается, и об этом сказано.
 #[test]
 fn skipped_entries_of_an_archive_are_reported() {
     in_both_orders(&[("a.txt", "a\n")], |h| {

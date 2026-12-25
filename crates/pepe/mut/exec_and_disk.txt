@@ -825,7 +825,7 @@
 -                open_text.apply(Command::SetPath(to));
 +                let _ = (open_text, to);
 
-# exec_and_disk.3.61 соседняя по имени папка переезжает тоже
+# exec_and_disk.3.61 соседняя по имени директория переезжает тоже
 @ ../../lib/src/infra/util.rs
 -    let rest = path.strip_prefix(old).ok()?;
 +    let rest = path.to_str()?.strip_prefix(old.to_str()?)?.trim_start_matches('/');

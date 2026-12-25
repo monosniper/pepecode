@@ -670,15 +670,15 @@ fn delete_in_a_tab_menu_closes_no_tab() {
 #[test]
 fn path_of_the_shown_file_is_copied_by_its_keys() {
     in_both_orders(FILES, |h| {
-        std::fs::create_dir(h.path("папка")).unwrap();
-        std::fs::write(h.path("папка/d.txt"), "г\n").unwrap();
-        open_files(h, &["a.txt", "папка/d.txt"]);
+        std::fs::create_dir(h.path("директория")).unwrap();
+        std::fs::write(h.path("директория/d.txt"), "г\n").unwrap();
+        open_files(h, &["a.txt", "директория/d.txt"]);
         for (action, text) in [
             (
                 KeyAction::PathCopy,
-                h.path("папка/d.txt").display().to_string(),
+                h.path("директория/d.txt").display().to_string(),
             ),
-            (KeyAction::PathCopyFromRoot, "папка/d.txt".into()),
+            (KeyAction::PathCopyFromRoot, "директория/d.txt".into()),
             (KeyAction::PathCopyName, "d.txt".into()),
         ] {
             h.bind(action);

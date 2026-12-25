@@ -66,7 +66,7 @@ ln -sfn ~/.local/share/pepe/versions/<номер>/pepe ~/.local/bin/pepe
 
 `install.sh --source` собирает редактор и грамматики подсветки (`tools/grammars.py`, в `~/.local/share/pepe/grammars`), ставит команду `pepe-dev` в `~/.local/bin` и ярлык в меню приложений; выпущенная версия, команда `pepe`, остаётся как была. Грамматики отдельно: `tools/grammars.py`.
 
-`pepe [путь]` открывает файл или папку, `pepe --version` печатает версию и коммит сборки, `pepe --help` - справку. Что изменилось в версиях - `CHANGELOG.md`.
+`pepe [путь]` открывает файл или директорию, `pepe --version` печатает версию и коммит сборки, `pepe --help` - справку. Что изменилось в версиях - `CHANGELOG.md`.
 
 ## Устройство
 

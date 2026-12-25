@@ -22,7 +22,7 @@ pub const WELCOME: AreaKey = AreaKey {
     area: AreaId::Welcome,
 };
 
-/// Недавние проекты и номер выбранной строки стартового экрана; строка 0 - "Открыть папку".
+/// Недавние проекты и номер выбранной строки стартового экрана; строка 0 - "Открыть директорию".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecentProjectsView {
     pub projects: Vec<(PathBuf, String)>,

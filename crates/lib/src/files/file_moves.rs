@@ -1,4 +1,4 @@
-//! Перенос и копирование файлов и папок, общие для перетаскивания, команд "вырезать", "копировать",
+//! Перенос и копирование файлов и директорий, общие для перетаскивания, команд "вырезать", "копировать",
 //! "вставить" и переименования. О занятых именах спрашивает окошко, с диском работает фоновый
 //! поток.
 
@@ -82,7 +82,7 @@ impl Transfer {
     }
 }
 
-/// Отказ положить папку в неё саму.
+/// Отказ положить директорию в неё саму.
 fn into_itself(copy: bool) -> &'static str {
     match copy {
         true => t(UiText::CannotCopyIntoItself),
@@ -90,9 +90,9 @@ fn into_itself(copy: bool) -> &'static str {
     }
 }
 
-/// Места назначения для `paths` при переносе или копировании (`copy`) в папку `dir`. Путь внутри
-/// другого из `paths` идёт вместе с ним. Перенос в ту же папку пропускается, а копия в той же папке
-/// получает имя копии. `Err` - папку пытаются положить в неё саму или в её подпапку.
+/// Места назначения для `paths` при переносе или копировании (`copy`) в директорию `dir`. Путь внутри
+/// другого из `paths` идёт вместе с ним. Перенос в ту же директорию пропускается, а копия в той же директории
+/// получает имя копии. `Err` - директорию пытаются положить в неё саму или в её поддиректорию.
 pub fn plan(paths: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferItem>, &'static str> {
     let top_paths = paths.iter().filter(|path| {
         !paths
@@ -123,7 +123,7 @@ pub fn plan(paths: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferIte
     Ok(jobs)
 }
 
-/// Имя `number`-й копии файла или папки `name`: "имя копия.ext", "имя копия 2.ext". Байты имени,
+/// Имя `number`-й копии файла или директории `name`: "имя копия.ext", "имя копия 2.ext". Байты имени,
 /// которые не складываются в UTF-8, остаются прежними.
 fn copy_name(name: &OsStr, is_dir: bool, number: usize) -> OsString {
     let name = crate::platform::bytes(name);
@@ -358,7 +358,7 @@ fn transfer_with(
 ) -> Result<Option<PathBuf>, String> {
     let is_dir = job.from.is_dir();
     let (real_from, real_to) = (real_path(&job.from), real_path(&job.to));
-    // Папка назначения может лежать внутри копируемой и под другим именем, через ссылку.
+    // Директория назначения может лежать внутри копируемой и под другим именем, через ссылку.
     let is_into_itself = real_from
         .as_ref()
         .zip(real_to.as_ref())
@@ -424,7 +424,7 @@ fn transfer_with(
     }
 }
 
-/// Папка, в которую попадёт перетаскиваемое: папка строки `row` (для файла - его папка), а над
+/// Директория, в которую попадёт перетаскиваемое: директория строки `row` (для файла - его директория), а над
 /// остальной панелью (`is_over_panel`) - корень проекта.
 pub fn drop_dir(
     tree: &pepe_core::Tree,
@@ -444,7 +444,7 @@ pub fn drop_dir(
     }
 }
 
-/// Изменит ли что-нибудь перетаскивание `paths` в папку `dir`.
+/// Изменит ли что-нибудь перетаскивание `paths` в директорию `dir`.
 pub fn can_drop(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
     plan(paths, dir, copy).is_ok_and(|jobs| !jobs.is_empty())
 }
@@ -464,9 +464,9 @@ mod tests {
     #[test]
     fn plan_refuses_a_folder_into_itself_and_skips_what_is_already_there() {
         let into_self = plan(&paths(&["/p/src"]), Path::new("/p/src/app"), false);
-        assert_eq!(into_self, Err("папку нельзя перенести в неё саму"));
+        assert_eq!(into_self, Err("директорию нельзя перенести в неё саму"));
         assert!(plan(&paths(&["/p/src"]), Path::new("/p/src"), true).is_err());
-        // Перенос в ту же папку ничего не делает, а копия в ней получает имя копии.
+        // Перенос в ту же директорию ничего не делает, а копия в ней получает имя копии.
         assert_eq!(
             plan(&paths(&["/p/a.rs"]), Path::new("/p"), false),
             Ok(vec![])
@@ -553,7 +553,7 @@ mod tests {
         }
     }
 
-    /// Папка, которую переносят на место файла `dst` с текстом "old", и корзина для него.
+    /// Директория, которую переносят на место файла `dst` с текстом "old", и корзина для него.
     fn replacing(name: &str) -> (TempDir, TransferItem, FolderTrash) {
         let dir = TempDir::new(name);
         let (from, to) = (dir.join("src"), dir.join("dst"));
@@ -651,7 +651,7 @@ mod tests {
         assert_eq!([jobs[0].policy, jobs[1].policy], policies);
     }
 
-    /// Сокет или канал среди файлов папки скопировать нельзя.
+    /// Сокет или канал среди файлов директории скопировать нельзя.
     #[test]
     fn failed_copy_leaves_nothing_and_the_replaced_file_comes_back() {
         const ERROR: &str = "src: s: не обычный файл";
@@ -665,7 +665,7 @@ mod tests {
             assert_eq!(steps, []);
             // Корзина не вернула файл сразу: его вернёт отмена.
             let closed_trash = FolderTrash {
-                place: job.to.join("нет такой папки"),
+                place: job.to.join("нет такой директории"),
                 ..trash
             };
             let error = transfer_one(&job, true, &mut steps, &closed_trash).unwrap_err();
@@ -721,7 +721,7 @@ mod tests {
             assert_eq!(result, Err(into_itself(copy).to_owned()));
             assert_eq!(fs::read_dir(source.join("inner")).unwrap().count(), 0);
         }
-        // Ссылку на папку можно положить в саму папку: копируется ссылка, а не содержимое.
+        // Ссылку на директорию можно положить в саму директорию: копируется ссылка, а не содержимое.
         let jobs = check(plan(std::slice::from_ref(&link), &source, true).unwrap());
         assert!(transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash).is_ok());
         // Файл, который занимает своё же место под другим именем, в корзину не уходит.
@@ -743,7 +743,7 @@ mod tests {
         fs::write(source.join("inner/a.rs"), "a").unwrap();
         fs::create_dir(&destination).unwrap();
         fs::write(destination.join("a.rs"), "old").unwrap();
-        // Копия папки со всем содержимым.
+        // Копия директории со всем содержимым.
         let jobs = check(plan(std::slice::from_ref(&source), &destination, true).unwrap());
         assert_eq!(jobs[0].policy, CollisionPolicy::Free);
         assert_eq!(
@@ -765,7 +765,7 @@ mod tests {
         );
         assert!(!moved_file.exists());
         assert_eq!(fs::read_to_string(destination.join("a.rs")).unwrap(), "old");
-        // Следующая копия в ту же папку получает следующее свободное имя.
+        // Следующая копия в ту же директорию получает следующее свободное имя.
         let jobs = check(plan(&[destination.join("a.rs")], &destination, true).unwrap());
         assert_eq!(
             transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash),

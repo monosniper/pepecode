@@ -430,14 +430,14 @@ fn open_name_field(h: &mut Harness) {
 
 fn create_folder(h: &mut Harness) {
     open_text(h);
-    std::fs::create_dir_all(h.path("папка")).unwrap();
-    h.watched(&["папка"]);
+    std::fs::create_dir_all(h.path("директория")).unwrap();
+    h.watched(&["директория"]);
     h.settle();
 }
 
-/// Держит файл над свёрнутой папкой, пока она не раскроется, и отпускает в неё.
+/// Держит файл над свёрнутой директорией, пока она не раскроется, и отпускает в неё.
 fn drag_into_folder(h: &mut Harness) {
-    let folder_point = h.row("папка");
+    let folder_point = h.row("директория");
     h.exec.press(h.row("c.rs"), Button::Left);
     h.exec.move_pointer(folder_point);
     h.wait(700);

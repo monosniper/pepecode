@@ -59,7 +59,7 @@ struct ViewerHeader {
 }
 
 impl ViewerHeader {
-    /// На полосе всегда имя и папка файла. У PDF к ним добавляются число страниц, размер файла и
+    /// На полосе всегда имя и директория файла. У PDF к ним добавляются число страниц, размер файла и
     /// текущая страница, а у видео - кнопка плеера.
     fn new(path: &Path, tab: &ViewerTab, views: &ViewReader) -> ViewerHeader {
         let root = views.read::<Project>(&()).cloned().unwrap_or_default();

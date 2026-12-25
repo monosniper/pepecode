@@ -1,4 +1,4 @@
-//! Архивы во вкладке: список содержимого и распаковка в папку рядом. zip, tar и tar.gz редактор
+//! Архивы во вкладке: список содержимого и распаковка в директорию рядом. zip, tar и tar.gz редактор
 //! читает сам, а tar.xz, tar.bz2 и tar.zst разжимают системные `xz`, `bzip2` и `zstd`. 7z и rar
 //! только распаковываются, программами `7z` и `unrar`, если они установлены. Пределы размера, числа
 //! файлов и сжатия отсекают архив-бомбу до записи на диск.
@@ -25,7 +25,7 @@ const MAX_LISTED_FILES: usize = 20_000;
 
 /// Предел распакованного размера архива, байт.
 const MAX_UNPACKED_SIZE: u64 = 16 << 30;
-/// Предел числа файлов и папок в архиве.
+/// Предел числа файлов и директорий в архиве.
 const MAX_ENTRIES: usize = 200_000;
 /// Архив, который разжимается больше чем во столько раз, считается архивом-бомбой, если
 /// распакованное больше `MIN_RATIO_CHECK_SIZE` байт.
@@ -435,7 +435,7 @@ pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, String> {
     })
 }
 
-/// Папка для распаковки: лежит рядом с архивом и зовётся его именем без расширения. Если имя
+/// Директория для распаковки: лежит рядом с архивом и зовётся его именем без расширения. Если имя
 /// занято, к нему добавляется номер: `-2`, `-3`...
 pub fn target(path: &Path) -> PathBuf {
     let name = path
@@ -469,7 +469,7 @@ pub fn target(path: &Path) -> PathBuf {
     target
 }
 
-/// Имя папки из `target` для кнопки распаковки. Обращается к диску, вызывать не из UI-потока.
+/// Имя директории из `target` для кнопки распаковки. Обращается к диску, вызывать не из UI-потока.
 pub fn target_name(path: &Path) -> String {
     let target = target(path);
 
@@ -478,9 +478,9 @@ pub fn target_name(path: &Path) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
-/// Распаковывает архив в папку `target` (у `.gz` - в файл), которую создаёт сама. При ошибке
+/// Распаковывает архив в директорию `target` (у `.gz` - в файл), которую создаёт сама. При ошибке
 /// `target` удаляется со всем распакованным, чтобы следующая попытка заняла то же имя. Вызывать
-/// не из UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за папку.
+/// не из UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за директорию.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
     let creation = match format {
         Format::Gz => File::create_new(target).map(drop),
@@ -532,7 +532,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
                 counts.add(entry.size())?;
             }
             // Библиотека сама отказывает файлам длиннее заявленного размера и путям, которые
-            // выходят за папку (`../`).
+            // выходят за директорию (`../`).
             zip.extract(target).map_err(|error| error.to_string())?;
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn zip_and_tar_gz_are_listed_and_extracted_next_to_the_archive() {
         let directory = crate::infra::util::TempDir::new("archive");
-        // zip с файлом в папке.
+        // zip с файлом в директории.
         let zip_archive = directory.join("код.zip");
         let mut writer = zip::ZipWriter::new(File::create(&zip_archive).unwrap());
         writer

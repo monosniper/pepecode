@@ -381,7 +381,7 @@ fn remove_button_point(h: &mut Harness, area: &AreaKey, text: &str) -> Point {
 }
 
 /// Крестик в строке стартового экрана убирает недавний проект, и выбор переходит на соседний. В
-/// меню проекта Delete и крестик оставляют меню открытым, а строку "Открыть папку…" убрать нельзя.
+/// меню проекта Delete и крестик оставляют меню открытым, а строку "Открыть директорию…" убрать нельзя.
 #[test]
 fn recent_project_is_forgotten_by_the_cross_of_its_row() {
     for is_order_reversed in [false, true] {
