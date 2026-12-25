@@ -742,11 +742,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             old,
             new,
         } => change_extent(f, (first, last), (old, new)),
-        Phrase::UnchangedLines { value } => write!(
-            f,
-            "{value} unchanged {}",
-            if value == 1 { "line" } else { "lines" }
-        ),
+        Phrase::UnchangedLines(count) => {
+            write!(f, "{count} unchanged {}", plural(count, "line", "lines"))
+        }
         Phrase::SolvedOf {
             solved_count,
             total,
@@ -766,6 +764,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "{value} {} left in this file",
             if value == 1 { "conflict" } else { "conflicts" }
+        ),
+        Phrase::PointMade { days } => write!(
+            f,
+            "Point made: you can return to it for {days} {}",
+            plural(days, "day", "days")
         ),
         Phrase::PointFailed(value) => write!(f, "the point was not made: {value}"),
         Phrase::SincePoint(value) => write!(f, "Since Point {value}"),
@@ -807,7 +810,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 month_name(month)
             )
         }
-        Phrase::CheckedAt(hour, minute) => write!(f, "checked at {hour}:{minute:02}"),
+        Phrase::CheckedAt { hour, minute } => write!(f, "checked at {hour}:{minute:02}"),
         Phrase::TokenNotSaved(value) => write!(f, "The token was not saved: {value}"),
         Phrase::TokenNotForgotten(value) => write!(f, "The token was not removed: {value}"),
         Phrase::TokenNotChecked(value) => write!(f, "The token was not checked: {value}"),

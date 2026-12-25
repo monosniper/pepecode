@@ -200,7 +200,7 @@ fn ssh_check(
 ) -> (ConnectionResult, (ConnectionTone, String)) {
     let command = format!("ssh -T git@{name}");
     let detail = match time {
-        Some((hour, minute)) => format!("{command} · {}", Phrase::CheckedAt(hour, minute)),
+        Some((hour, minute)) => format!("{command} · {}", Phrase::CheckedAt { hour, minute }),
         None => command,
     };
     let (tone, text, badge) = match ssh {
@@ -331,8 +331,8 @@ mod tests {
     fn origin_gives_the_gitlab_host_but_not_github() {
         let host = |address| gitlab_of_origin(address);
         assert_eq!(
-            host("git@git.amocrm.ru:core/core_backend.git"),
-            Some("git.amocrm.ru".into())
+            host("git@git.example.org:team/app.git"),
+            Some("git.example.org".into())
         );
         assert_eq!(
             host("https://gitlab.com/group/project"),

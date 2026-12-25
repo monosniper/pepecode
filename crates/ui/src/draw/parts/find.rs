@@ -29,7 +29,7 @@ impl FindSpot {
             FindSpot::Switch(switch) => {
                 let entry = SWITCHES.iter().find(|(candidate, ..)| *candidate == switch);
 
-                entry.map(|&(_, _, name, action)| (t(name), Some(action)))
+                entry.map(|&(_, _, action)| (action.name(), Some(action)))
             }
             FindSpot::Button(FindButton::Expand) => {
                 Some((t(UiText::ReplaceRow), Some(KeyAction::ReplaceInFile)))
@@ -95,7 +95,7 @@ impl FindLayout {
         let (text, has_error) = match (view.bad, view.counter) {
             (Some(error), _) => (error.to_owned(), true),
             (None, None) => (String::new(), false),
-            (None, Some((_, 0))) => (t(WIDEST_COUNTER).to_owned(), true),
+            (None, Some((_, 0))) => (t(UiText::NoMatchesTitle).to_owned(), true),
             (None, Some((Some(index), total))) => (
                 Phrase::OfTotal {
                     at: index + 1,

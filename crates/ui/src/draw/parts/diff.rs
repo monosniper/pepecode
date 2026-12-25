@@ -31,7 +31,7 @@ const WORD_RADIUS: f32 = 2.0;
 const CONTEXT: usize = 3;
 const MIN_HIDDEN: usize = 4;
 /// Длиннее строка не показывается.
-const MAX_LINE_LEN: usize = 10_000;
+pub(crate) const MAX_LINE_LEN: usize = 10_000;
 
 /// Строка сравнения. Номера строк - с нуля в своей версии, `change` - номер изменения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -489,7 +489,7 @@ impl DiffView<'_> {
         };
         let left = painter.scaled(FOLD_LEFT);
         painter.icon(Icon::ChevronDown, Size::S12, (left, top, height), color);
-        let label = Phrase::UnchangedLines { value: count }.to_string();
+        let label = Phrase::UnchangedLines(count).to_string();
         let left = left + scale.icon(Size::S12) + painter.scaled(FOLD_GAP);
         let at = (left, scale.centered(Face::Caption, top, height));
         painter.write(Face::Caption, &label, at, color);

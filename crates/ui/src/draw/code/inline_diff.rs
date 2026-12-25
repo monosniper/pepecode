@@ -13,13 +13,12 @@ use crate::{
     draw::{
         DrawList, Face, Fonts, Icon, LineColors, PixelRect, Size, UiStyle,
         code::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD},
+        parts::diff::MAX_LINE_LEN,
     },
     syntax::FileHighlight,
     text::Phrase,
 };
 
-/// Длиннее удалённая строка не показывается.
-const MAX_LINE_LEN: usize = 10_000;
 const WORD_RADIUS: f32 = 2.0;
 const FOLD_LEFT: f32 = 20.0;
 const FOLD_GAP: f32 = 6.0;
@@ -232,7 +231,7 @@ impl InlinePainter<'_> {
         let left = FOLD_LEFT * scale.ui;
         let icon_top = scale.icon_top(Size::S12, top, height);
         out.icon(Icon::ChevronDown, Size::S12, (left, icon_top), color);
-        let label = Phrase::UnchangedLines { value: last - head }.to_string();
+        let label = Phrase::UnchangedLines(last - head).to_string();
         let label = self.fonts.lay(Face::Caption, &label, scale);
         let left = left + scale.icon(Size::S12) + FOLD_GAP * scale.ui;
         out.text(

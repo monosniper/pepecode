@@ -591,9 +591,7 @@ pub enum Phrase<'a> {
         old: usize,
         new: usize,
     },
-    UnchangedLines {
-        value: usize,
-    },
+    UnchangedLines(usize),
     SolvedOf {
         solved_count: usize,
         total: usize,
@@ -608,6 +606,10 @@ pub enum Phrase<'a> {
     },
     ConflictsInFile {
         value: usize,
+    },
+    /// Точка поставлена; сколько дней она хранится.
+    PointMade {
+        days: usize,
     },
     PointFailed(&'a dyn Display),
     SincePoint(&'a dyn Display),
@@ -633,7 +635,10 @@ pub enum Phrase<'a> {
     GhSignedIn(&'a dyn Display),
     /// Последний день токена: год, месяц, день.
     TokenUntil((u16, u8, u8)),
-    CheckedAt(u8, u8),
+    CheckedAt {
+        hour: u8,
+        minute: u8,
+    },
     TokenNotSaved(&'a dyn Display),
     TokenNotForgotten(&'a dyn Display),
     TokenNotChecked(&'a dyn Display),

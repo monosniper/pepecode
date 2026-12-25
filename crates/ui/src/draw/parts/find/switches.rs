@@ -4,33 +4,17 @@
 use crate::{
     draw::{Icon, Scale, buttons::SearchToggle},
     keys::KeyAction,
-    text::UiText,
 };
 
 /// Сторона кнопки и промежуток между кнопками при масштабе 1.
 pub(crate) const SIDE: f32 = 24.0;
 pub(crate) const SWITCH_GAP: f32 = 2.0;
 
-/// Переключатели по порядку: значок, название и действие, сочетание которого стоит в подсказке.
-pub(crate) const SWITCHES: [(SearchToggle, Icon, UiText, KeyAction); 3] = [
-    (
-        SearchToggle::Case,
-        Icon::MatchCase,
-        UiText::MatchCase,
-        KeyAction::FindCase,
-    ),
-    (
-        SearchToggle::Word,
-        Icon::WholeWord,
-        UiText::WholeWord,
-        KeyAction::FindWord,
-    ),
-    (
-        SearchToggle::Regex,
-        Icon::Regex,
-        UiText::RegexSwitch,
-        KeyAction::FindRegex,
-    ),
+/// Переключатели по порядку: значок и действие, имя и сочетание которого стоят в подсказке.
+pub(crate) const SWITCHES: [(SearchToggle, Icon, KeyAction); 3] = [
+    (SearchToggle::Case, Icon::MatchCase, KeyAction::FindCase),
+    (SearchToggle::Word, Icon::WholeWord, KeyAction::FindWord),
+    (SearchToggle::Regex, Icon::Regex, KeyAction::FindRegex),
 ];
 
 /// Ширина ряда переключателей.

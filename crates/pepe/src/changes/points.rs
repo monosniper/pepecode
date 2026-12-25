@@ -7,7 +7,7 @@ use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         git::statuses,
-        points::{POINTS_COMMAND, SavedPoint, points},
+        points::{POINT_LIFETIME_DAYS, POINTS_COMMAND, SavedPoint, points},
         status::{line_totals, of_letter},
     },
 };
@@ -208,7 +208,11 @@ impl Changes {
             _ => return,
         };
         match purpose {
-            PointPurpose::Manual => cx.send(StatusMsg::Done(t(UiText::PointMade).into())),
+            PointPurpose::Manual => {
+                let days = POINT_LIFETIME_DAYS;
+
+                cx.send(StatusMsg::Done(Phrase::PointMade { days }.to_string()))
+            }
             PointPurpose::Accept => {
                 self.awaited_point = Some(commit);
                 cx.send(StatusMsg::Done(t(UiText::ChangesAccepted).into()));

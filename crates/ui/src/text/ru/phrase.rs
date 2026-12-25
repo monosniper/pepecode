@@ -797,10 +797,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             old,
             new,
         } => change_extent(f, (first, last), (old, new)),
-        Phrase::UnchangedLines { value } => write!(
+        Phrase::UnchangedLines(count) => write!(
             f,
-            "{value} {} без изменений",
-            plural(value, ["строка", "строки", "строк"])
+            "{count} {} без изменений",
+            plural(count, ["строка", "строки", "строк"])
         ),
         Phrase::SolvedOf {
             solved_count,
@@ -818,6 +818,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{} {value} {} в этом файле",
             plural(value, ["остался", "осталось", "осталось"]),
             plural(value, ["конфликт", "конфликта", "конфликтов"])
+        ),
+        Phrase::PointMade { days } => write!(
+            f,
+            "Точка поставлена: к ней можно вернуться в течение {days} {}",
+            plural(days, ["дня", "дней", "дней"])
         ),
         Phrase::PointFailed(value) => write!(f, "точка не поставлена: {value}"),
         Phrase::SincePoint(value) => write!(f, "С точки {value}"),
@@ -861,7 +866,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::TokenUntil((year, month, day)) => {
             write!(f, "Токен действует до {day} {} {year}", month_name(month))
         }
-        Phrase::CheckedAt(hour, minute) => write!(f, "проверено в {hour}:{minute:02}"),
+        Phrase::CheckedAt { hour, minute } => write!(f, "проверено в {hour}:{minute:02}"),
         Phrase::TokenNotSaved(value) => write!(f, "Токен не записан: {value}"),
         Phrase::TokenNotForgotten(value) => write!(f, "Токен не удалён: {value}"),
         Phrase::TokenNotChecked(value) => write!(f, "Токен не проверен: {value}"),

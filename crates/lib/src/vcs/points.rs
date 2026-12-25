@@ -14,7 +14,8 @@ use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput};
 /// Каталог ссылок, под которыми лежат точки.
 pub const POINT_REFERENCES: &str = "refs/pepe/points/";
 /// Сколько точка хранится.
-pub const POINT_LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+pub const POINT_LIFETIME_DAYS: usize = 14;
+pub const POINT_LIFETIME: Duration = Duration::from_secs(POINT_LIFETIME_DAYS as u64 * 24 * 60 * 60);
 /// Первый снимок большого проекта с новыми файлами длится дольше обычной команды.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 
