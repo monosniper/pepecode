@@ -292,7 +292,7 @@ mod tests {
     fn card_above_the_edge_keeps_its_lines_in_place() {
         let (mut out, fonts) = (DrawList::default(), Fonts::new());
         let style = DEFAULT_STYLE.clone();
-        let card = style_cards(style.theme.clone()).remove(0);
+        let card = style_cards(style.theme).remove(0);
         let mut painter = Painter {
             out: &mut out,
             style: &style,
