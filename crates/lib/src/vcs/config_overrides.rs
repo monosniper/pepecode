@@ -7,11 +7,13 @@ use std::ffi::OsString;
 use crate::text::Phrase;
 
 /// Перекрытия, которые нужны всегда: выключают хуки, слежку `core.fsmonitor`, адреса `ext::` с
-/// командой внутри и обход подмодулей, потому что у подмодулей свои настройки.
-const FIXED_SETTINGS: [&str; 4] = [
+/// командой внутри, проверку подписей коммитов программой `gpg` и обход подмодулей, потому что у
+/// подмодулей свои настройки.
+const FIXED_SETTINGS: [&str; 5] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
     "protocol.ext.allow=never",
+    "log.showSignature=false",
     "submodule.recurse=false",
 ];
 
@@ -35,6 +37,11 @@ fn override_for(key: &str) -> Option<Override> {
         ("filter", "required") => Override::Value("false"),
         ("core", "sshcommand") => Override::Value("ssh"),
         ("core", "alternaterefscommand") => Override::Value(":"),
+        ("gpg", "program") => Override::Value(match name {
+            "ssh" => "ssh-keygen",
+            "x509" => "gpgsm",
+            _ => "gpg",
+        }),
         // Из нескольких значений `uploadpack` и `core.gitProxy` действует первое, и `-c` его не
         // перекроет. `uploadpack` запускается локально, только если сервер - каталог на диске; по
         // ssh он запускается на самом сервере.
@@ -131,6 +138,7 @@ pub(super) fn options(command: &str) -> &'static [&'static str] {
             "--no-textconv",
             "--ignore-submodules=dirty",
         ],
+        "log" => &["--no-ext-diff", "--no-textconv"],
         "blame" => &["--no-textconv"],
         "status" => &["--ignore-submodules=dirty"],
         "fetch" => &["--no-recurse-submodules"],
@@ -170,6 +178,8 @@ mod tests {
             ("local", "filter.lfs.process", "bad"),
             ("local", "filter.lfs.required", "true"),
             ("worktree", "core.sshcommand", "bad"),
+            ("local", "gpg.program", "bad"),
+            ("local", "gpg.ssh.program", "bad"),
             ("local", "user.name", "x"),
         ]);
         assert_eq!(
@@ -178,6 +188,8 @@ mod tests {
                 "filter.lfs.process=git-lfs filter-process",
                 "filter.lfs.required=false",
                 "core.sshcommand=ssh -i key",
+                "gpg.program=gpg",
+                "gpg.ssh.program=ssh-keygen",
             ]
         );
     }

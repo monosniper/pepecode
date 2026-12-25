@@ -455,11 +455,13 @@ mod tests {
         fn call_everything(&self) {
             let project = self.directory.join("project");
             let review = self.path("review");
-            let calls: [&[&str]; 14] = [
+            let calls: [&[&str]; 16] = [
                 &crate::vcs::status::STATUS_COMMAND,
                 &["diff", "--relative", "--name-only", "-z", "HEAD"],
                 &["diff", "-U0", "HEAD", "--", "a"],
                 &["show", "HEAD:./a"],
+                &["log", "-1", "--format=%B"],
+                &["log", "-L1,1:a", "-1"],
                 &["blame", "--porcelain", "--", "a"],
                 &["ls-files", "-c", "-o", "--exclude-standard", "-z"],
                 &["check-ignore", "-q", "--", "a"],
@@ -544,6 +546,31 @@ mod tests {
         let arguments = ["config", "--get", "hook.own.enabled"];
         let output = run(&project, &arguments, process::LOCAL_TIMEOUT);
         assert_eq!(output, Ok("false\n".into()));
+    }
+
+    #[test]
+    fn signature_of_a_commit_is_not_checked_by_the_program_of_the_repository() {
+        let hostile = Hostile::new("hostile-signature");
+        let project = hostile.directory.join("project");
+        let run = |arguments: &[&str]| run(&project, arguments, process::LOCAL_TIMEOUT).unwrap();
+        // Подпись настоящей программой, если она включена у пользователя, здесь лишняя.
+        hostile.run_unguarded(
+            "project",
+            &["commit", "-q", "--amend", "--no-gpg-sign", "-m", "a"],
+        );
+        let commit = run(&["cat-file", "commit", "HEAD"]);
+        let signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n -----END PGP SIGNATURE-----\n\n";
+        let (header, message) = commit.split_once("\n\n").unwrap();
+        let commit_file = hostile.path("commit");
+        std::fs::write(&commit_file, format!("{header}\n{signature}{message}")).unwrap();
+        let hash = run(&["hash-object", "-t", "commit", "-w", &commit_file]);
+        run(&["update-ref", "HEAD", hash.trim()]);
+        hostile.set("project", "log.showSignature", "true");
+        hostile.set("project", "gpg.program", &hostile.path("program"));
+        hostile.run_unguarded("project", &["log", "-1"]);
+        assert!(hostile.has_program_run(), "сам git программу запускает");
+        hostile.call_everything();
+        assert!(!hostile.has_program_run());
     }
 
     /// Настройки у подмодуля свои, поэтому проверяется и он.
