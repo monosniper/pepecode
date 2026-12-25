@@ -13,6 +13,7 @@ use crate::{
     session::view::SAVE_INTERVAL,
     status::view::STATUS_AREA,
     texts::view::{Caret, Text},
+    unsaved_changes::view::ExitPending,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -341,6 +342,59 @@ fn exit_saves_files_and_asks_a_place_for_each_untitled() {
             (h.on_disk("1.txt"), h.on_disk("2.txt")),
             ("первый".into(), "второй".into())
         );
+    });
+}
+
+/// Выход с двумя безымянными: окно сохранения открыто одно, следующее открывается после записи
+/// первого, даже если первое открыли ещё до выхода.
+#[test]
+fn exit_asks_a_place_for_one_untitled_at_a_time() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "первый");
+        type_untitled(h, "второй");
+        h.answer_save_dialog(Ok(Some(h.path("2.txt"))));
+        h.answer_save_dialog(Ok(Some(h.path("1.txt"))));
+        h.key("Ctrl+S");
+        let open_dialog = h.run_works();
+        assert_eq!(h.save_dialogs().len(), 1);
+        h.quit();
+        h.key("Enter");
+        let exit_works = h.run_works();
+        assert_eq!(
+            h.save_dialogs().len(),
+            1,
+            "пока открыто одно окно, другого нет"
+        );
+        h.finish(open_dialog);
+        h.finish(exit_works);
+        let write_works = h.run_works();
+        assert_eq!(h.on_disk("2.txt"), "второй");
+        assert_eq!(h.save_dialogs().len(), 1, "следующее окно ждёт записи");
+        h.finish(write_works);
+        h.settle();
+        let names: Vec<String> = h.save_dialogs().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(h.exec.should_close());
+        assert_eq!(h.on_disk("1.txt"), "первый");
+    });
+}
+
+/// Отказ в окне сохранения отменяет выход: окно не ждёт записи и не говорит, что закроется.
+#[test]
+fn refused_dialog_drops_the_waiting_exit() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.type_in("x");
+        type_untitled(h, "первый");
+        h.quit();
+        h.answer_save_dialog(Ok(None));
+        h.key("Enter");
+        h.settle();
+        assert!(h.see::<ExitPending>(&()).is_none());
+        assert_eq!(h.notice(), None);
+        assert!(!h.exec.should_close());
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(h.text(FIRST), "первый");
     });
 }
 
