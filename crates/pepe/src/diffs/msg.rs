@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use pepe_core::{Snapshot, diff::LineChange, merge_result::ResultBlock};
+use pepe_core::{
+    Snapshot,
+    diff::LineChange,
+    merge_result::{MergeSide, ResultBlock},
+};
 use pepe_lib::vcs::history::FileCommit;
 use pepe_ui::git_status::GitStatus;
 
@@ -167,8 +171,8 @@ pub struct ConflictVersions {
     pub base: Snapshot,
     pub ours: Snapshot,
     pub theirs: Snapshot,
-    /// На какой-то стороне файл удалён.
-    pub has_missing_side: bool,
+    /// Сторона, на которой файл удалён.
+    pub missing_side: Option<MergeSide>,
     pub merged: Snapshot,
     pub blocks: Vec<ResultBlock>,
 }

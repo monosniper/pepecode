@@ -243,6 +243,30 @@ fn commit_is_reverted_and_the_last_one_undone() {
     });
 }
 
+/// Пока меню коммита открыто, история сменилась: открывается коммит, у которого меню открыли.
+#[test]
+fn menu_opens_its_own_commit() {
+    both_with_history(|h| {
+        show(h, HistoryOf::File);
+        let expected = {
+            choose(h, 0, UiText::OpenCommit);
+            page_words(h)
+        };
+        h.open("a.txt", false);
+        show(h, HistoryOf::File);
+        let at = point_of(h, DiffTabSpot::History(HistorySpot::Commit(0)));
+        h.click_at(at, Button::Right);
+        h.settle();
+        let text = read(h, "a.txt");
+        write(h, "a.txt", &format!("{text}ещё\n"));
+        commit(h, "новый");
+        refresh(h);
+        h.click_label(&MENU, t(UiText::OpenCommit));
+        h.settle();
+        assert_eq!(page_words(h), expected);
+    });
+}
+
 /// Того, что в ветке уже есть, перенос не повторяет и репозиторий не оставляет на полпути.
 #[test]
 fn known_commit_is_not_picked_again() {
@@ -279,7 +303,9 @@ fn picked_commit_with_a_conflict_is_aborted() {
         };
         h.click_label(&toasts, t(UiText::AbortPick));
         h.settle();
-        h.click_label(&MODAL, t(UiText::AbortMerge));
+        let question = words(h, &MODAL).join(" ");
+        assert!(!question.contains("слияни"), "{question}");
+        h.click_label(&MODAL, t(UiText::AbortPick));
         h.settle();
         assert!(!h.path(".git/CHERRY_PICK_HEAD").exists());
         assert_eq!(read(h, "a.txt"), "а\nБ\nв\nг\nсвоя\n");

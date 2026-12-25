@@ -174,8 +174,8 @@ impl Component for Diffs {
                     .is_some_and(|(_, file)| file.path == *path)
                 {
                     self.sync_merge(cx);
-                    self.result_saved(cx);
                 }
+                self.result_saved(cx);
                 if self.compared_path(&cx.views()).as_ref() == Some(path) {
                     self.refresh(cx);
                 }

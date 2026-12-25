@@ -70,8 +70,10 @@ pub(super) struct MergeWindow {
     pub(super) info: MergeInfo,
     /// Конфликт показанного файла, на котором стоят.
     pub(super) current: usize,
-    /// Нажали "Готово": файл записывается, и текст должен остаться этой ревизии.
-    finishing: Option<u64>,
+    /// К показанному файлу пришли назад: когда он прочитан, показывается последний конфликт.
+    starts_at_last: bool,
+    /// Файл, у которого нажали "Готово": он записывается, и его текст должен остаться этой ревизии.
+    finishing: Option<(String, u64)>,
 }
 
 pub(super) struct MergeFile {
@@ -87,8 +89,10 @@ pub(super) struct FileMerge {
     base: Snapshot,
     ours: Snapshot,
     theirs: Snapshot,
-    /// На какой-то стороне файл удалён.
-    has_missing_side: bool,
+    /// Сторона, на которой файл удалён.
+    missing_side: Option<MergeSide>,
+    /// Последней выбрана эта сторона: решённый файл удаляется, а не остаётся пустым.
+    takes_deletion: bool,
     /// Сторону уже выбирали. Удалённый на одной стороне файл git оставляет таким, каким он стал на
     /// другой, и по тексту не видно, что выбора ещё не было.
     is_chosen: bool,
@@ -146,7 +150,7 @@ impl FileMerge {
         let state = (*self.placed.as_ref()?.states.get(block)?)?;
 
         Some(
-            match self.has_missing_side && !self.is_chosen && state != ConflictState::Edited {
+            match self.missing_side.is_some() && !self.is_chosen && state != ConflictState::Edited {
                 true => ConflictState::Open,
                 false => state,
             },
@@ -298,7 +302,11 @@ fn conflict_versions(
         base,
         ours,
         theirs,
-        has_missing_side: !(has_ours && has_theirs),
+        missing_side: match (has_ours, has_theirs) {
+            (false, _) => Some(MergeSide::Ours),
+            (true, false) => Some(MergeSide::Theirs),
+            (true, true) => None,
+        },
         blocks,
     }))
 }
@@ -309,7 +317,7 @@ fn merge_info(system: &dyn System, root: &Path, operation: Operation) -> Option<
         Operation::Merge => "MERGE_HEAD",
         Operation::CherryPick => "CHERRY_PICK_HEAD",
         Operation::Revert => "REVERT_HEAD",
-        Operation::Rebase => return None,
+        Operation::Rebase | Operation::Am => return None,
     };
     let format = [
         "log",
@@ -374,6 +382,7 @@ impl Diffs {
             info: MergeInfo::default(),
             current: 0,
             finishing: None,
+            starts_at_last: false,
         };
         self.merge_backdrop.insert((), MergeBackdrop, cx);
         self.merge.insert((), window, cx);
@@ -485,7 +494,8 @@ impl Diffs {
             base: versions.base,
             ours: versions.ours,
             theirs: versions.theirs,
-            has_missing_side: versions.has_missing_side,
+            missing_side: versions.missing_side,
+            takes_deletion: false,
             is_chosen: false,
             merged: versions.merged,
             initial_blocks: versions.blocks,
@@ -579,12 +589,14 @@ impl Diffs {
             _ => placed_blocks(&merge.initial_blocks, &merge.merged, &current),
         };
         let is_first = merge.placed.is_none();
+        let last = merge.conflicts().len().saturating_sub(1);
         if let Some(merge) = self.shown_merge_mut(cx) {
             merge.place(&current, blocks);
         }
         self.publish_merged_text(cx);
         if is_first {
-            self.show_conflict(0, cx);
+            let starts_at_last = (self.merge.get(&())).is_some_and(|window| window.starts_at_last);
+            self.show_conflict(if starts_at_last { last } else { 0 }, cx);
         }
     }
 
@@ -641,6 +653,7 @@ impl Diffs {
     pub(super) fn take(&mut self, side: MergeSide, block: usize, cx: &mut Cx<Self>) {
         if let Some(merge) = self.shown_merge_mut(cx) {
             merge.refused.retain(|(index, _)| *index != block);
+            merge.takes_deletion = merge.missing_side == Some(side);
             merge.is_chosen = true;
         }
         self.take_blocks(side, &[block], cx);
@@ -654,6 +667,7 @@ impl Diffs {
             return;
         };
         merge.refused.clear();
+        merge.takes_deletion = merge.missing_side == Some(side);
         merge.is_chosen = true;
         let conflicts = merge.conflicts();
         self.take_blocks(side, &conflicts, cx);
@@ -683,7 +697,7 @@ impl Diffs {
     pub(super) fn show_file(&mut self, index: usize, cx: &mut Cx<Self>) {
         if let Some(window) = self.merge.get_mut(&(), cx) {
             (window.shown, window.current) = (index, 0);
-            window.finishing = None;
+            window.starts_at_last = false;
         }
         self.show_merge_file(cx);
         self.show_conflict(0, cx);
@@ -732,6 +746,9 @@ impl Diffs {
         match self.neighbour_file(step) {
             Some(index) => {
                 self.show_file(index, cx);
+                if let Some(window) = self.merge.get_mut(&(), cx) {
+                    window.starts_at_last = step < 0;
+                }
                 let merge = self.shown_merge().and_then(|(_, file)| file.merge.as_ref());
                 let count = merge.map_or(0, |merge| merge.conflicts().len());
                 if step < 0 && count > 1 {
@@ -775,13 +792,13 @@ impl Diffs {
         let Some((_, file)) = self.shown_merge() else {
             return;
         };
-        let path = file.path.clone();
+        let (name, path) = (file.name.clone(), file.path.clone());
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let (revision, is_dirty) = (text.revision(), text.dirty);
         if let Some(window) = self.merge.get_mut(&(), cx) {
-            window.finishing = Some(revision);
+            window.finishing = Some((name, revision));
         }
         match is_dirty {
             true => cx.send(TextsMsg::Save {
@@ -792,12 +809,22 @@ impl Diffs {
         }
     }
 
-    /// Текст результата сменился: записан ли он после "Готово".
+    /// Текст результата сменился: записан ли он после "Готово". Показан может быть уже другой файл.
     pub(super) fn result_saved(&mut self, cx: &mut Cx<Self>) {
-        let Some((window, file)) = self.shown_merge() else {
+        let finishing = self.merge.get(&()).and_then(|window| {
+            let (name, revision) = window.finishing.as_ref()?;
+            let file = window.files.iter().find(|file| file.name == *name)?;
+
+            Some((file, *revision))
+        });
+        let Some((file, revision)) = finishing else {
             return;
         };
-        let (Some(revision), Some(text)) = (window.finishing, cx.read::<Text>(&file.path)) else {
+        let Some(text) = cx.read::<Text>(&file.path) else {
+            // Вкладку закрыли, не записав.
+            if let Some(window) = self.merge.get_mut(&(), cx) {
+                window.finishing = None;
+            }
             return;
         };
         if text.revision() != revision {
@@ -811,8 +838,8 @@ impl Diffs {
             return;
         }
         let name = file.name.clone();
-        let has_missing_side = file.merge.as_ref().is_some_and(|it| it.has_missing_side);
-        let is_deleted = has_missing_side && text.snapshot.text().is_empty();
+        let takes_deletion = file.merge.as_ref().is_some_and(|it| it.takes_deletion);
+        let is_deleted = takes_deletion && text.snapshot.text().is_empty();
         let paths = format!("{name}\0");
         let write = GitWrite::new(move |system, root, observer| {
             let action: &[&str] = match is_deleted {

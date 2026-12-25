@@ -13,7 +13,7 @@ use pepe_core::{
     diff::{self, LineChange, Lines},
 };
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     vcs::{git::statuses, objects::Object, status::of_letter},
     viewers::markdown_page::GitPage,
 };
@@ -589,7 +589,7 @@ impl Diffs {
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
                 return self.show_note(page, error, cx);
             }
-            Answer::Failed => return,
+            Answer::Failed => return self.show_note(page, internal_error().into(), cx),
         };
         let Some(comparison) = self.comparison.get(page) else {
             return;
@@ -640,11 +640,11 @@ impl Diffs {
         if !self.is_wanted(page, serial) {
             return;
         }
-        let (Answer::Cached(changes) | Answer::Fresh(changes)) = answer else {
-            return;
-        };
         let mut pending = None;
         self.edit_comparison(page, cx, |comparison| pending = comparison.pending.take());
+        let (Answer::Cached(changes) | Answer::Fresh(changes)) = answer else {
+            return self.show_note(page, internal_error().into(), cx);
+        };
         let Some((old, new)) = pending else {
             return;
         };
@@ -681,11 +681,16 @@ impl Diffs {
         let Some(comparison) = self.comparison.get(page) else {
             return;
         };
-        let path = PathBuf::from(&comparison.file.path);
-        let sides = [(Side::Old, OLD_COLORS), (Side::New, NEW_COLORS)];
-        for ((side, slot), text) in sides.into_iter().zip(texts) {
+        let file = &comparison.file;
+        // Язык прежней версии - по прежнему имени: при переименовании расширение бывает другим.
+        let old_name = file.original.as_ref().unwrap_or(&file.path);
+        let sides = [
+            (Side::Old, OLD_COLORS, PathBuf::from(old_name)),
+            (Side::New, NEW_COLORS, PathBuf::from(&file.path)),
+        ];
+        for ((side, slot, path), text) in sides.into_iter().zip(texts) {
             let request = FileColorsRequest {
-                path: path.clone(),
+                path,
                 from_tabs: false,
                 text: Some(text),
             };

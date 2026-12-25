@@ -117,6 +117,12 @@ fn hovered(h: &Harness) -> Option<MergeSpot> {
 }
 
 fn click(h: &mut Harness, spot: MergeSpot) {
+    press_spot(h, spot);
+    h.settle();
+}
+
+/// Нажимает место окна, но не ждёт того, что от этого началось.
+fn press_spot(h: &mut Harness, spot: MergeSpot) {
     let place = place_of(&h.exec, &MERGE).expect("окно открыто");
     let (width, height) = (place.width as i32, place.height as i32);
     // Кнопки конфликтов стоят у краёв крайних колонок, остальные - в шапке и подвале.
@@ -138,9 +144,7 @@ fn click(h: &mut Harness, spot: MergeSpot) {
             };
             h.exec.move_pointer(at);
             if hovered(h) == Some(spot) {
-                h.click_at(at, Button::Left);
-                h.settle();
-                return;
+                return h.click_at(at, Button::Left);
             }
         }
     }
@@ -294,6 +298,31 @@ fn solved_files_go_to_the_index_and_then_comes_the_message() {
     });
 }
 
+/// Пока решённый файл записывается, показан уже другой: первый всё равно отмечен решённым.
+#[test]
+fn file_shown_meanwhile_does_not_cancel_the_solved_one() {
+    both_merging(|h| {
+        click(h, MergeSpot::TakeAll(MergeSide::Theirs));
+        press_spot(h, MergeSpot::Done);
+        press_spot(h, MergeSpot::File(1));
+        h.settle();
+        assert!(!output(h, &["ls-files", "-u"]).contains("a.txt"));
+        assert!(has(h, "б их"), "показан выбранный файл");
+    });
+}
+
+/// Назад к файлу, который ещё не читали: показан его последний конфликт.
+#[test]
+fn step_back_shows_the_last_conflict_of_an_unread_file() {
+    both_merging(|h| {
+        click(h, MergeSpot::Close);
+        h.exec.send(DiffsMsg::Merge(Some("b.txt".into())));
+        h.settle();
+        press(h, "Shift+F7");
+        assert!(has(h, "Конфликт 2 / 2"), "{:?}", words(h, &MERGE));
+    });
+}
+
 /// Закрытое окно ничего не теряет: решённое остаётся в тексте, и работа продолжается с него.
 #[test]
 fn window_is_closed_and_opened_again() {
@@ -327,9 +356,14 @@ fn merge_is_aborted_from_the_window() {
 /// Одна сторона файл удалила, другая правила: взять удаление - значит удалить файл.
 #[test]
 fn deletion_against_an_edit_is_solved_too() {
-    for (side, expected) in [(MergeSide::Ours, None), (MergeSide::Theirs, Some("их\n"))] {
+    for (side, theirs, expected) in [
+        (MergeSide::Ours, "их\n", None),
+        (MergeSide::Theirs, "их\n", Some("их\n")),
+        (MergeSide::Theirs, "", Some("")),
+        (MergeSide::Ours, "", None),
+    ] {
         both_repo(&[("a.txt", "а\n"), ("b.txt", "б\n")], |h| {
-            begin_merge(h, &[("a.txt", None, Some("их\n"))]);
+            begin_merge(h, &[("a.txt", None, Some(theirs))]);
             h.exec.send(DiffsMsg::Merge(None));
             h.settle();
             click(h, MergeSpot::TakeAll(side));

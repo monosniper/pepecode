@@ -631,9 +631,12 @@ impl Diffs {
     /// "Открыть коммит": все его изменения во вкладке "Сравнение", начиная с этого файла.
     pub(super) fn open_commit(&mut self, page: &PathBuf, cx: &mut Cx<Self>) {
         let history = self.comparison.get(page).and_then(|it| it.history.as_ref());
-        let Some(selected) = history.and_then(History::selected) else {
-            return;
-        };
+        if let Some(commit) = history.and_then(History::selected).cloned() {
+            self.show_commit(&commit, cx);
+        }
+    }
+
+    fn show_commit(&mut self, selected: &FileCommit, cx: &mut Cx<Self>) {
         let request = CompareRequest {
             source: source_of(selected),
             file: Some(ComparedFile {
@@ -715,7 +718,15 @@ impl Diffs {
     ) {
         match chosen {
             None => {}
-            Some(CommitMenuItem::Open) => self.open_commit(page, cx),
+            Some(CommitMenuItem::Open) => {
+                // Пока меню открыто, история могла перечитаться, и в строке уже другой коммит.
+                let history = self.comparison.get(page).and_then(|it| it.history.as_ref());
+                let commits = history.and_then(|history| history.commits.as_ref());
+                let commit = commits.and_then(|it| it.iter().find(|it| it.commit.hash == hash));
+                if let Some(commit) = commit.cloned() {
+                    self.show_commit(&commit, cx);
+                }
+            }
             Some(CommitMenuItem::CopyHash) => {
                 cx.send(StatusMsg::Done(Phrase::CopiedText(&hash).to_string()));
                 cx.copy(hash);
