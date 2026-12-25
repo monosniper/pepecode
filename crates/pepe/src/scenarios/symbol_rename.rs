@@ -384,6 +384,34 @@ fn refusals_are_told() {
     });
 }
 
+/// Сервер правит файл, который не читается как текст: не переименовано ничего, файл цел, открыт он
+/// или нет.
+#[test]
+fn file_that_is_not_text_stops_the_whole_rename() {
+    const BINARY: &[u8] = b"alpha\x01\xff\n";
+    const TEXTS: &[(&str, &str)] = &[("a.rs", "fn alpha() {}\n"), ("e.rs", "alpha\n")];
+    for is_open in [false, true] {
+        in_both_orders(TEXTS, |h| {
+            prepare_server_with(h, json!({"prepareProvider": true}), TEXTS);
+            std::fs::write(h.path("e.rs"), BINARY).unwrap();
+            if is_open {
+                h.open("e.rs", true);
+            }
+            open_field(h);
+            submit(h, "beta");
+            let error = field_error(h).unwrap();
+            assert!(
+                error.contains("e.rs") && error.contains(t(UiText::BinaryFile)),
+                "{error}"
+            );
+            assert!(dialog(h).is_none());
+            assert_eq!(h.text("a.rs"), "fn alpha() {}\n");
+            assert_eq!(std::fs::read(h.path("e.rs")).unwrap(), BINARY);
+            h.key("Esc");
+        });
+    }
+}
+
 #[test]
 fn server_without_rename_says_so() {
     in_both_orders(FILES, |h| {
