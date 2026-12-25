@@ -29,7 +29,7 @@ pub enum ClaudeChatsMsg {
     /// Показать сохранённые чаты списком в панели файлов.
     List,
     /// Сохранённые чаты прочитаны: стенограмма и первая реплика, свежие сверху.
-    SavedChatsRead(Answer<Vec<(PathBuf, String)>>),
+    SavedChatsRead(Answer<Result<Vec<(PathBuf, String)>, String>>),
     /// Колесо над шапкой или подвалом панели файлов прокручивает список чатов, как и над самим
     /// списком.
     Wheel((MouseScrollDelta, TouchPhase)),

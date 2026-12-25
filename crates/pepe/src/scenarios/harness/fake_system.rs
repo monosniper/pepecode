@@ -1025,7 +1025,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         system::saved_chats(home)
     }
 

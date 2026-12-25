@@ -130,7 +130,8 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
     for (line, is_truncated) in util::lines(BufReader::new(output), MAX_OUTPUT_LINE) {
         if is_truncated {
             let notice = Phrase::LineSkipped(MAX_OUTPUT_LINE >> 20).to_string();
-            send_update(ChatUpdate::Appended(format!("[pepe] {notice}\n")));
+            let start = line_start(&mut is_message_open);
+            send_update(ChatUpdate::Appended(format!("{start}[pepe] {notice}\n")));
             let (update, reply) = chat::skipped_event(&line, &notice);
             update.into_iter().for_each(&mut send_update);
             // Ошибка означает, что процесс завершился.
@@ -152,10 +153,19 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)
         std::mem::take(&mut *stderr_start.lock().unwrap_or_else(PoisonError::into_inner));
     let stderr_text = String::from_utf8_lossy(&stderr_bytes);
     if !stderr_text.trim().is_empty() {
+        let start = line_start(&mut is_message_open);
         send_update(ChatUpdate::Appended(format!(
-            "[claude] {}\n",
+            "{start}[claude] {}\n",
             stderr_text.trim()
         )));
+    }
+}
+
+/// Чем начать служебную строку: оборванный ответ (`is_message_open`) кончается без перевода строки.
+fn line_start(is_message_open: &mut bool) -> &'static str {
+    match std::mem::take(is_message_open) {
+        true => "\n",
+        false => "",
     }
 }
 
@@ -208,10 +218,19 @@ pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, Str
         .map_err(|error| format!("{}: {error}", transcript.display()))
 }
 
-/// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
-pub(crate) fn saved_chats(home: &Path) -> Vec<(PathBuf, String)> {
-    let files = fs::read_dir(home).into_iter().flatten().flatten();
-    let mut chats: Vec<_> = files
+/// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху. Каталога нет -
+/// чатов ещё не было.
+pub(crate) fn saved_chats(home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let files = match fs::read_dir(home) {
+        Ok(files) => files,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            let (path, error) = (&home.display(), &error);
+
+            return Err(Phrase::NotRead { path, error }.to_string());
+        }
+    };
+    let mut chats: Vec<_> = (files.flatten())
         .filter_map(|file| {
             let metadata = file.metadata().ok().filter(fs::Metadata::is_file)?;
 
@@ -220,9 +239,9 @@ pub(crate) fn saved_chats(home: &Path) -> Vec<(PathBuf, String)> {
         .collect();
     chats.sort_by(|one, other| other.cmp(one));
 
-    (chats.into_iter())
+    Ok((chats.into_iter())
         .filter_map(|(_, path)| Some((path.clone(), chat::first_line(&path)?)))
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -309,5 +328,32 @@ mod tests {
         transcript.append("раз");
         assert!(transcript.file.is_none());
         transcript.append("два");
+    }
+
+    /// Ответ оборвался посреди строки: слова об этом стоят на своей.
+    #[test]
+    fn notes_after_a_cut_answer_start_a_line() {
+        let state = TempDir::new("chat-cut");
+        let delta =
+            r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"раз"}}}"#;
+        let script = format!("echo '{delta}'; echo причина >&2; exit 1");
+        let (start, _) = run_script(&state, &script);
+        let transcript = fs::read_to_string(start.transcript).unwrap();
+        let lines: Vec<&str> = transcript.lines().collect();
+        assert!(
+            lines.iter().any(|line| line.ends_with("раз")),
+            "{transcript}"
+        );
+        assert!(lines.contains(&"[claude] причина"), "{transcript}");
+    }
+
+    #[test]
+    fn unread_directory_of_chats_is_an_error_and_a_missing_one_is_empty() {
+        let state = TempDir::new("chat-saved");
+        assert_eq!(saved_chats(&state.join("нет")), Ok(Vec::new()));
+        let file = state.join("файл");
+        fs::write(&file, "").unwrap();
+        let error = saved_chats(&file).unwrap_err();
+        assert!(error.contains(&file.display().to_string()), "{error}");
     }
 }

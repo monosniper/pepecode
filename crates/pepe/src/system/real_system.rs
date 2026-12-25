@@ -337,7 +337,7 @@ impl System for RealSystem {
         self.chats.permit(chat, id, input);
     }
 
-    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         chat_processes::saved_chats(home)
     }
 

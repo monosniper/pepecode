@@ -277,7 +277,7 @@ pub trait System: Trash + Send + Sync {
     /// Отвечает на запрос разрешения `id`; `input` - входные данные вызова, `None` - отказ.
     fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
     /// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
-    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
+    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String>;
 
     /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его.
     fn find_or_install_server(

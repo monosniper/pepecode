@@ -333,7 +333,7 @@ impl System for PanickingSystem {
     fn answer_permission(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
         panic_always()
     }
-    fn saved_chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, _: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         panic_always()
     }
     fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
