@@ -542,7 +542,12 @@ impl OpenText {
         self.shift((0.0, row_shift));
     }
 
+    /// Показывает ячейку курсора; возвращает сдвиг вбок. Текст с переносом строк вбок не
+    /// прокручивается.
     fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {
+        if self.editor.wrap_width() > 0 {
+            return 0.0;
+        }
         let cell = caret_column(&self.editor);
 
         (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)

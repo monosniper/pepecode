@@ -6,14 +6,21 @@ use std::{
     collections::VecDeque,
     fs::File,
     io::{self, Read},
-    ops::Range,
+    ops::{Range, RangeInclusive},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use ropey::{Rope, RopeSlice};
 
-use crate::{encoding::FileEncoding, word::is_word};
+use crate::{
+    bidi::{self, Direction, LineOrder},
+    encoding::FileEncoding,
+    word::is_word,
+};
 
 static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
@@ -75,6 +82,65 @@ pub struct TextChange {
     pub bytes: ByteChange,
 }
 
+/// Порядок показа скольких графем самое большее помнят `KnownLines`.
+const MAX_ORDERED: usize = 4 << 20;
+
+/// Что известно о строках текста.
+#[derive(Default)]
+struct KnownLines {
+    /// Не меньше длины самой длинной строки, см. `longest_line`.
+    max_len: usize,
+    /// Было ли в тексте письмо справа налево. Как и длина самой длинной строки, обратно не
+    /// сбрасывается: в большинстве файлов его нет, и строки на него не просматриваются.
+    has_right_to_left: bool,
+    /// Порядок показа строк, которые спрашивали последними, с номерами строк.
+    orders: Mutex<Vec<(usize, Arc<LineOrder>)>>,
+}
+
+impl KnownLines {
+    fn order(&self, line: usize, tab_width: usize) -> Option<Arc<LineOrder>> {
+        let mut orders = self.orders.lock().unwrap_or_else(PoisonError::into_inner);
+        let index =
+            (orders.iter()).position(|(it, order)| *it == line && order.tab_width == tab_width)?;
+        orders[index..].rotate_left(1);
+
+        orders.last().map(|(_, order)| Arc::clone(order))
+    }
+
+    fn remember_order(&self, line: usize, order: Arc<LineOrder>) {
+        let mut orders = self.orders.lock().unwrap_or_else(PoisonError::into_inner);
+        orders.retain(|(it, _)| *it != line);
+        orders.push((line, order));
+        let mut total = 0;
+        let fitting_count = (orders.iter().rev())
+            .take_while(|(_, order)| {
+                total += order.placed_graphemes.len();
+
+                total <= MAX_ORDERED
+            })
+            .count();
+        let excess_count = orders.len() - fitting_count.max(1);
+        orders.drain(..excess_count);
+    }
+
+    /// Забывает порядок правленых строк `edited_range`, на месте которых стало `added_count` плюс
+    /// одна, и сдвигает номера следующих.
+    fn follow_edit(&mut self, edited_range: RangeInclusive<usize>, added_count: usize) {
+        let orders = self
+            .orders
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        orders.retain_mut(|(line, _)| {
+            let is_kept = !edited_range.contains(line);
+            if *line > *edited_range.end() {
+                *line = *line - edited_range.end() + edited_range.start() + added_count;
+            }
+
+            is_kept
+        });
+    }
+}
+
 pub struct Buffer {
     pub(crate) path: PathBuf,
     pub(crate) text: Rope,
@@ -84,8 +150,7 @@ pub struct Buffer {
     pub(crate) is_supported: bool,
     /// Кодировка, в которой текст пишется на диск.
     pub(crate) encoding: FileEncoding,
-    /// Не меньше длины самой длинной строки, см. `longest_line`.
-    max_line_len: usize,
+    known_lines: Box<KnownLines>,
     /// Номер текста: свой у каждого прочитанного текста и у каждой его правки.
     revision: u64,
     /// Последние правки по порядку.
@@ -139,7 +204,11 @@ impl Buffer {
 
         Self {
             path: path.to_owned(),
-            max_line_len: max_len(text.lines()),
+            known_lines: Box::new(KnownLines {
+                max_len: max_len(text.lines()),
+                has_right_to_left: bidi::has_right_to_left(&content),
+                ..KnownLines::default()
+            }),
             revision: next_revision(),
             text,
             line_break,
@@ -157,7 +226,7 @@ impl Buffer {
             line_break: "\n",
             is_supported: false,
             encoding: FileEncoding::UTF8,
-            max_line_len: 0,
+            known_lines: Box::default(),
             revision: next_revision(),
             changes: VecDeque::new(),
         }
@@ -189,7 +258,35 @@ impl Buffer {
     /// строки и не уменьшается, когда правка укорачивает самую длинную строку. Точный пересчёт
     /// стоил бы прохода по файлу.
     pub fn longest_line(&self) -> usize {
-        self.max_line_len
+        self.known_lines.max_len
+    }
+
+    /// Направление строки `line`, если в ней есть письмо справа налево и её порядок показа отличается
+    /// от порядка символов.
+    pub(crate) fn line_direction(&self, line: usize) -> Option<Direction> {
+        if !self.known_lines.has_right_to_left {
+            return None;
+        }
+        let content = self.content(line);
+
+        (content.chunks().any(bidi::has_right_to_left)).then(|| bidi::direction(content.chars()))
+    }
+
+    /// Места знаков строки `line`, если её порядок показа отличается от порядка символов.
+    /// Посчитанное помнится, пока строку не правили.
+    pub(crate) fn line_order(&self, line: usize, tab_width: usize) -> Option<Arc<LineOrder>> {
+        if !self.known_lines.has_right_to_left {
+            return None;
+        }
+        if let Some(order) = self.known_lines.order(line, tab_width) {
+            return Some(order);
+        }
+        let direction = self.line_direction(line)?;
+        let text = Arc::from(self.line(line, 0..usize::MAX));
+        let order = Arc::new(LineOrder::new(text, tab_width, direction));
+        self.known_lines.remember_order(line, Arc::clone(&order));
+
+        Some(order)
     }
 
     pub fn path(&self) -> &Path {
@@ -302,7 +399,9 @@ impl Buffer {
             .text
             .lines_at(first_line)
             .take(last_line - first_line + 1);
-        self.max_line_len = self.max_line_len.max(max_len(edited_lines));
+        self.known_lines.max_len = self.known_lines.max_len.max(max_len(edited_lines));
+        self.known_lines.has_right_to_left |= bidi::has_right_to_left(text);
+        (self.known_lines).follow_edit(start.line..=old_end.line, last_line - first_line);
         let new_end = self.edit_point(new_end_index);
         let from = std::mem::replace(&mut self.revision, next_revision());
         if self.changes.len() == MAX_CHANGES {
@@ -619,6 +718,44 @@ pub(crate) mod tests {
         std::fs::remove_file(&path).unwrap();
 
         buffer
+    }
+
+    #[test]
+    fn order_of_a_line_follows_edits_of_the_others() {
+        let mut buffer = buffer("orders", "a\nאב\nc");
+        let order = |buffer: &Buffer, line| buffer.line_order(line, 4);
+        assert_eq!(order(&buffer, 0), None);
+        let first_order = order(&buffer, 1).unwrap();
+        assert!(Arc::ptr_eq(&first_order, &order(&buffer, 1).unwrap()));
+        // Строка сдвинулась: порядок прежний и на новом месте.
+        buffer.replace(0..1, "b\nb");
+        assert!(Arc::ptr_eq(&first_order, &order(&buffer, 2).unwrap()));
+        assert_eq!(order(&buffer, 1), None);
+        buffer.replace(0..2, "");
+        assert!(Arc::ptr_eq(&first_order, &order(&buffer, 1).unwrap()));
+        // Правка самой строки и другая ширина таба - новый порядок.
+        assert_eq!(buffer.line_order(1, 8).unwrap().tab_width, 8);
+        buffer.replace(2..2, "ג");
+        assert_eq!(&*order(&buffer, 1).unwrap().text, "גאב");
+        // Письмо справа налево появилось правкой.
+        let end = buffer.text.len_chars();
+        buffer.replace(end..end, "ד");
+        assert_eq!(order(&buffer, 2).unwrap().placed_graphemes.len(), 2);
+    }
+
+    #[test]
+    fn orders_of_long_lines_do_not_grow_without_bound() {
+        let line = "א".repeat(MAX_ORDERED / 4);
+        let buffer = buffer("bounded", &vec![line; 6].join("\n"));
+        for line in 0..6 {
+            buffer.line_order(line, 4).unwrap();
+            let orders = buffer.known_lines.orders.lock().unwrap();
+            let total: usize = orders
+                .iter()
+                .map(|(_, order)| order.placed_graphemes.len())
+                .sum();
+            assert!(total <= MAX_ORDERED && orders.last().unwrap().0 == line);
+        }
     }
 
     #[test]

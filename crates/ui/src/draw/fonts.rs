@@ -6,21 +6,26 @@ pub(crate) mod visual_order;
 
 use std::{
     cell::RefCell,
+    cmp::Ordering,
     collections::HashMap,
     fmt::{self, Debug, Formatter},
+    ops::Range,
     sync::Arc,
 };
 
-use cosmic_text::FontSystem;
+use cosmic_text::{FontSystem, LayoutGlyph};
 use pepe_core::{
     TAB_WIDTH,
-    bidi::{Direction, direction, has_right_to_left},
+    bidi::{Direction, LineOrder, direction, has_right_to_left},
     cells,
 };
 
 use super::{Face, FontDatabase, Scale};
 use crate::draw::{
-    fonts::glyphs::{LaidOutLine, Tabs, add_system, own_fonts, shape_at},
+    fonts::{
+        glyphs::{LaidOutLine, Tabs, add_system, own_fonts, shape_at, shape_visible},
+        visual_order::OrderedPlaces,
+    },
     work_counts::count_laid_line,
 };
 
@@ -32,7 +37,7 @@ const MAX_LINES: usize = 4096;
 #[derive(Clone)]
 pub struct Line {
     pub(super) layout: LaidOutLine,
-    text: Box<str>,
+    text: Arc<str>,
 }
 
 impl Line {
@@ -79,7 +84,15 @@ impl Line {
         if from >= to {
             return vec![(edge(from), edge(from))];
         }
-        let mut boxes = order.boxes[from..to].to_vec();
+        // Соседние символы почти всегда стоят рядом: упорядочить остаётся их участки.
+        let mut boxes: Vec<(f32, f32)> = Vec::new();
+        for &(left, right) in &order.boxes[from..to] {
+            match boxes.last_mut() {
+                Some(last) if left == last.1 => last.1 = right,
+                Some(last) if right == last.0 => last.0 = left,
+                _ => boxes.push((left, right)),
+            }
+        }
         boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut ranges: Vec<(f32, f32)> = Vec::new();
         for (left, right) in boxes {
@@ -189,47 +202,82 @@ fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
 /// Места символов ближе этого друг к другу - одно место.
 const MIN_GAP: f32 = 0.01;
 
+/// На сколько сдвигают раздвинутые места `gaps`: каждое - откуда и ширина.
+struct Shifts<T>(Vec<(T, f32)>);
+
+impl<T: PartialOrd> Shifts<T> {
+    fn new(gaps: impl Iterator<Item = (T, f32)>) -> Self {
+        let mut shifts: Vec<(T, f32)> = gaps.collect();
+        shifts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+        let mut total = 0.0;
+        for (_, shift) in &mut shifts {
+            total += *shift;
+            *shift = total;
+        }
+
+        Shifts(shifts)
+    }
+
+    fn at(&self, place: T) -> f32 {
+        let index = self.0.partition_point(|(from, _)| *from <= place);
+
+        index.checked_sub(1).map_or(0.0, |index| self.0[index].1)
+    }
+
+    fn total(&self) -> f32 {
+        self.0.last().map_or(0.0, |(_, shift)| *shift)
+    }
+}
+
 impl Line {
-    /// Раздвигает перед символом `column` место шириной `width`. Курсор перед этим символом стоит
-    /// после раздвинутого.
-    fn open_gap(&mut self, column: usize, width: f32) {
-        let column = column.min(self.stops().len() - 1);
-        let gap = self.stops()[column] - MIN_GAP;
-        let byte = (self.text.char_indices().nth(column)).map_or(self.text.len(), |(byte, _)| byte);
+    /// Раздвигает перед каждым символом из `gaps` место этой ширины. Курсор перед таким символом
+    /// стоит после раздвинутого.
+    fn open_gaps(&mut self, gaps: &[(usize, f32)]) {
+        let last = self.stops().len() - 1;
+        let columns = Shifts::new(
+            gaps.iter()
+                .map(|&(column, width)| (column.min(last), width)),
+        );
+        let starts: Vec<usize> = self.text.char_indices().map(|(byte, _)| byte).collect();
+        let column_of = |glyph: &LayoutGlyph| starts.partition_point(|&byte| byte < glyph.start);
         let LaidOutLine {
             glyphs,
             char_edges,
             visual_order,
-            width: line_width,
+            width,
             ..
         } = &mut self.layout;
-        *line_width += width;
+        *width += columns.total();
+        let char_edges = Arc::make_mut(char_edges);
         let Some(order) = visual_order else {
-            (char_edges.iter_mut().skip(column)).for_each(|edge| *edge += width);
-            (glyphs.iter_mut())
-                .filter(|glyph| glyph.start >= byte)
-                .for_each(|glyph| glyph.x += width);
+            for (column, edge) in char_edges.iter_mut().enumerate() {
+                *edge += columns.at(column);
+            }
+            for glyph in glyphs {
+                glyph.x += columns.at(column_of(glyph));
+            }
 
             return;
         };
-        let old_boxes = order.boxes.clone();
-        for glyph in glyphs {
-            let index = self.text[..glyph.start].chars().count();
-            glyph.x += if old_boxes[index].0 >= gap {
-                width
-            } else {
-                0.0
-            };
-        }
-        let is_moved = |index: usize| match old_boxes.get(index) {
-            Some(&(left, _)) => left >= gap,
-            None => order.direction == Direction::LeftToRight,
+        // В переставленной строке сдвигается то, что стоит на экране правее.
+        let places = Shifts::new(
+            gaps.iter()
+                .map(|&(column, width)| (char_edges[column.min(last)] - MIN_GAP, width)),
+        );
+        let end_shift = match order.direction {
+            Direction::LeftToRight => places.total(),
+            Direction::RightToLeft => 0.0,
         };
-        for (index, edge) in char_edges.iter_mut().enumerate() {
-            *edge += if is_moved(index) { width } else { 0.0 };
+        let boxes = Arc::make_mut(&mut order.boxes);
+        for glyph in glyphs {
+            glyph.x += places.at(boxes[column_of(glyph)].0);
         }
-        for (index, (left, right)) in order.boxes.iter_mut().enumerate() {
-            let shift = if is_moved(index) { width } else { 0.0 };
+        let shifts = boxes.iter().map(|&(left, _)| places.at(left));
+        for (edge, shift) in char_edges.iter_mut().zip(shifts.chain([end_shift])) {
+            *edge += shift;
+        }
+        for (left, right) in boxes {
+            let shift = places.at(*left);
             (*left, *right) = (*left + shift, *right + shift);
         }
     }
@@ -270,6 +318,14 @@ struct SpreadLine {
     used_at: u64,
 }
 
+/// Строка с письмом справа налево, которая раскладывается по видимым частям.
+struct OrderedLine {
+    /// Пока порядок строки жив, его адрес не достанется другому.
+    places: OrderedPlaces,
+    /// Разложенные части: их ячейки, строка и номер кадра, которому она понадобилась последней.
+    parts: Vec<(Range<usize>, Arc<Line>, u64)>,
+}
+
 struct Inner {
     system: FontSystem,
     /// Разложенные строки по виду, а внутри вида - по тексту.
@@ -277,6 +333,8 @@ struct Inner {
     /// Раздвинутые строки по адресу исходной и раздвинутым местам. Кадры сравнивают строки по
     /// адресу, поэтому одинаковая строка должна быть одной и той же.
     spread_lines: HashMap<(usize, Gaps), SpreadLine>,
+    /// Строки, разложенные по частям: по адресу порядка, масштабу интерфейса и размеру кода.
+    ordered_lines: HashMap<(usize, u32, u32), OrderedLine>,
     frame: u64,
 }
 
@@ -300,6 +358,7 @@ impl Fonts {
                 system: own_fonts(),
                 lines_by_style: HashMap::new(),
                 spread_lines: HashMap::new(),
+                ordered_lines: HashMap::new(),
                 frame: 0,
             }),
         }
@@ -312,6 +371,7 @@ impl Fonts {
         add_system(&mut inner.system, database);
         inner.lines_by_style.clear();
         inner.spread_lines.clear();
+        inner.ordered_lines.clear();
     }
 
     /// Отмечает начало кадра. Если кэш переполнен, забывает строки, которые не понадобились в
@@ -328,6 +388,11 @@ impl Fonts {
         }
         let last_frame = inner.frame;
         inner.spread_lines.retain(|_, it| it.used_at >= last_frame);
+        inner.ordered_lines.retain(|_, line| {
+            line.parts.retain(|(.., used_at)| *used_at >= last_frame);
+
+            !line.parts.is_empty()
+        });
         inner.frame += 1;
     }
 
@@ -347,9 +412,7 @@ impl Fonts {
         let key = (Arc::as_ptr(line).addr(), key_gaps.collect());
         let spread_line = spread_lines.entry(key).or_insert_with(|| {
             let mut spread_line = Line::clone(line);
-            for &(column, width) in gaps {
-                spread_line.open_gap(column, width);
-            }
+            spread_line.open_gaps(gaps);
 
             SpreadLine {
                 line: Arc::new(spread_line),
@@ -395,6 +458,47 @@ impl Fonts {
         };
 
         self.lay_in_direction((Face::Code, tabs, direction), text, scale)
+    }
+
+    /// Строка кода с порядком `order`, в которой разложены только глифы ячеек `cells`. Места есть у
+    /// всех её символов.
+    pub fn lay_visible(
+        &self,
+        order: &Arc<LineOrder>,
+        cells: Range<usize>,
+        scale: Scale,
+    ) -> Arc<Line> {
+        let cell = self.cell(scale);
+        let Inner {
+            system,
+            ordered_lines,
+            frame,
+            ..
+        } = &mut *self.inner.borrow_mut();
+        let key = (
+            Arc::as_ptr(order).addr(),
+            scale.ui.to_bits(),
+            scale.code.to_bits(),
+        );
+        let ordered_line = ordered_lines.entry(key).or_insert_with(|| OrderedLine {
+            places: OrderedPlaces::new(order, cell),
+            parts: Vec::new(),
+        });
+        let mut parts = ordered_line.parts.iter_mut();
+        if let Some((_, line, used_at)) = parts.find(|(it, ..)| *it == cells) {
+            *used_at = *frame;
+
+            return Arc::clone(line);
+        }
+        count_laid_line();
+        let places = &ordered_line.places;
+        let line = Arc::new(Line {
+            layout: shape_visible(system, places, &cells, (scale.ui, scale.code)),
+            text: Arc::clone(&order.text),
+        });
+        (ordered_line.parts).push((cells, Arc::clone(&line), *frame));
+
+        line
     }
 
     fn lay_in_direction(
@@ -668,13 +772,83 @@ mod tests {
         assert_eq!(carets, [3, 2, 2, 0]);
     }
 
+    /// Глифы и места части строки - те же, что у разложенной целиком.
+    #[test]
+    fn visible_part_of_a_long_line_looks_like_the_whole_one() {
+        let mut fonts = Fonts::new();
+        let words = "abc(שלום) 12.5 -> שׁל\tمرحبا [1,2] 漢 ж\u{2029}<ב> ";
+        for text in [words.repeat(20), format!("א {}", words.repeat(20))] {
+            let direction = direction(text.chars());
+            let order = Arc::new(LineOrder::new((&*text).into(), 4, direction));
+            let full_line = fonts.lay_code(&text, (4, 0, Some(direction)), Scale::DEFAULT);
+            let cell = fonts.cell(Scale::DEFAULT);
+            for start in [0, 64, 448, 5000] {
+                let cells = start..start + 128;
+                let part = fonts.lay_visible(&order, cells.clone(), Scale::DEFAULT);
+                assert_eq!(part.stops(), full_line.stops());
+                assert_eq!(part.layout.visual_order, full_line.layout.visual_order);
+                assert_eq!(part.width(), full_line.width());
+                assert_eq!(part.baseline(), full_line.baseline());
+                let places = |line: &Line| -> Vec<(usize, usize, u16, i32)> {
+                    let shown_range = cells.start as f32 * cell..cells.end as f32 * cell;
+                    let shown_glyphs = (line.layout.glyphs.iter())
+                        .filter(|glyph| shown_range.contains(&(glyph.x + glyph.w / 2.0)))
+                        .map(|glyph| {
+                            let x = (glyph.x * 8.0).round() as i32;
+
+                            (glyph.start, glyph.end, glyph.glyph_id, x)
+                        });
+
+                    shown_glyphs.collect()
+                };
+                assert_eq!(places(&part), places(&full_line), "{start}");
+                assert_eq!(places(&part).is_empty(), start == 5000);
+                assert!(part.layout.glyphs.len() < full_line.layout.glyphs.len());
+                let again = fonts.lay_visible(&order, cells, Scale::DEFAULT);
+                assert!(Arc::ptr_eq(&part, &again));
+            }
+            // Часть, которая не понадобилась в прошлом кадре, забывается.
+            fonts.next_frame();
+            fonts.next_frame();
+            assert!(fonts.inner.get_mut().ordered_lines.is_empty());
+        }
+    }
+
+    /// Несколько мест раздвигаются так же, как по одному.
+    #[test]
+    fn gaps_opened_at_once_are_those_opened_one_by_one() {
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        for text in ["abcdef", "ab אבג cd", "אב ab גד"] {
+            let line = fonts.lay(Face::Code, text, Scale::DEFAULT);
+            let gaps = [(1, cell), (4, 3.0 * cell), (4, cell), (99, 2.0 * cell)];
+            let mut at_once = Line::clone(&line);
+            at_once.open_gaps(&gaps);
+            let mut one_by_one = Line::clone(&line);
+            for gap in gaps {
+                one_by_one.open_gaps(&[gap]);
+            }
+            let count = text.chars().count();
+            let boxes = |line: &Line| -> Vec<f32> {
+                let edges = (0..count).map(|index| line.char_box(index).0);
+
+                in_cells(&fonts, &edges.collect::<Vec<_>>())
+            };
+            assert_eq!(
+                in_cells(&fonts, at_once.stops()),
+                in_cells(&fonts, one_by_one.stops())
+            );
+            assert_eq!(boxes(&at_once), boxes(&one_by_one));
+        }
+    }
+
     #[test]
     fn gap_opens_on_the_reading_side_of_its_letter() {
         let fonts = Fonts::new();
         let cell = fonts.cell(Scale::DEFAULT);
         let open = |text: &str, column: usize| {
             let mut line = Line::clone(&fonts.lay(Face::Code, text, Scale::DEFAULT));
-            line.open_gap(column, 2.0 * cell);
+            line.open_gaps(&[(column, 2.0 * cell)]);
             let gap = line.gap_left(column, 2.0 * cell);
 
             (in_cells(&fonts, line.stops()), (gap / cell).round(), line)

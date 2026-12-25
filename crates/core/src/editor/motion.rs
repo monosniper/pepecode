@@ -1,9 +1,11 @@
 //! Движение курсора и выделение: куда ведёт движение, постановка курсора, выделение слова, сдвиг
 //! области просмотра.
 
+use std::sync::Arc;
+
 use super::{Editor, Motion};
 use crate::{
-    bidi::{Direction, MAX_LEN, direction, has_right_to_left},
+    bidi::{Direction, LineOrder},
     buffer::TextPosition,
     cells,
     word::{CharKind, count, word_step_len},
@@ -83,14 +85,14 @@ impl Editor {
     }
 
     /// Направление строки `line`, если в ней есть письмо справа налево и её порядок показа отличается
-    /// от порядка символов. Строка длиннее `MAX_LEN` показывается в порядке символов.
+    /// от порядка символов.
     pub fn line_direction(&self, line: usize) -> Option<Direction> {
-        if self.len(line) > MAX_LEN {
-            return None;
-        }
-        let content = self.buffer.content(line);
+        self.buffer.line_direction(line)
+    }
 
-        (content.chunks().any(has_right_to_left)).then(|| direction(content.chars()))
+    /// Места знаков строки `line` на экране, если их порядок отличается от порядка символов.
+    pub fn line_order(&self, line: usize) -> Option<Arc<LineOrder>> {
+        self.buffer.line_order(line, self.indentation.tab_width)
     }
 
     /// Движение стрелки: в строке справа налево стрелка влево ведёт вперёд, к следующей букве.
@@ -482,8 +484,8 @@ mod tests {
 
     #[test]
     fn arrows_follow_the_direction_of_the_line() {
-        let (endless, longest) = ("א".repeat(MAX_LEN + 1), "א".repeat(MAX_LEN));
-        let text = format!("אבג דה\nab אב\n{endless}\n{longest}");
+        let long = "א".repeat(100_000);
+        let text = format!("אבג דה\nab אב\n{long}\nab");
         let mut editor = Editor::new(buffer("direction", &text));
         let directions = (0..4).map(|line| editor.line_direction(line));
         assert_eq!(
@@ -491,8 +493,8 @@ mod tests {
             [
                 Some(Direction::RightToLeft),
                 Some(Direction::LeftToRight),
-                None,
-                Some(Direction::RightToLeft)
+                Some(Direction::RightToLeft),
+                None
             ]
         );
         assert_eq!(move_caret(&mut editor, Motion::Left), (0, 1));
@@ -501,10 +503,10 @@ mod tests {
         assert_eq!(move_caret(&mut editor, Motion::WordRight), (0, 0));
         assert_eq!(move_caret(&mut editor, Motion::LineEnd), (0, 6));
         assert_eq!(move_caret(&mut editor, Motion::Left), (1, 0));
-        // В строке слева направо и в слишком длинной движение идёт по порядку символов.
+        // В строке слева направо движение идёт по порядку символов.
         assert_eq!(move_caret(&mut editor, Motion::Right), (1, 1));
         move_caret(&mut editor, Motion::Lines(1));
-        assert_eq!(move_caret(&mut editor, Motion::Right), (2, 2));
+        assert_eq!(move_caret(&mut editor, Motion::Left), (2, 2));
         // Стирание от направления не зависит.
         editor.apply(Command::SetCaret {
             caret_position: TextPosition { line: 0, column: 2 },

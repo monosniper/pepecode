@@ -87,7 +87,7 @@ fn go_to_line(h: &mut Harness, name: &str, line: usize) {
 fn caret_column(h: &Harness, name: &str) -> usize {
     let text = carets_text(h, name);
 
-    text.split(':').nth(1).unwrap().parse().unwrap()
+    text.split([':', '-']).nth(1).unwrap().parse().unwrap()
 }
 
 #[test]
@@ -532,28 +532,151 @@ fn view_follows_the_caret_of_a_long_right_to_left_line() {
     });
 }
 
-/// Порядок показа считается по всей строке, поэтому у слишком длинной его нет.
+/// Куски строк слева направо и справа налево: латиница, иврит, цифры, арабский и скобки.
+const MIXED: [&str; 2] = ["abc שלום 123 مرحبا (x) ", "שלום abc 123 مرحبا (x) "];
+const LONG_LINE_LEN: usize = 100_000;
+
+/// Курсор, его место и выделенные участки. Места - в ячейках от начала строки: у строки справа
+/// налево оно справа.
+fn caret_and_selection(h: &Harness, name: &str) -> (String, i32, Vec<(i32, i32)>) {
+    let viewport = h.see::<Viewport>(&h.path(name)).unwrap();
+    let grid = viewport.grid;
+    let row = row(h, name, 0);
+    let in_cells = |x: f32| (x / grid.cell).round() as i32;
+    let width = in_cells(row.laid_line.width());
+    let is_right_to_left = row.laid_line.caret_at(-1.0) > 0;
+    let from_start = |cell: i32| if is_right_to_left { width - cell } else { cell };
+    let caret = in_cells(row.char_edge(caret_column(h, name)));
+    let shift = in_cells(grid.shift);
+    let ranges = selection(h, name).into_iter().map(|(left, width, _)| {
+        let edges = (from_start(left + shift), from_start(left + shift + width));
+
+        (edges.0.min(edges.1), edges.0.max(edges.1))
+    });
+    let mut selected_ranges: Vec<(i32, i32)> = ranges.collect();
+    selected_ranges.sort_unstable();
+
+    (carets_text(h, name), from_start(caret), selected_ranges)
+}
+
 #[test]
-fn endless_line_is_shown_in_the_order_of_its_letters() {
-    let length = pepe_core::bidi::MAX_LEN;
-    let (longest, endless) = ("א".repeat(length), "א".repeat(length + 1));
-    in_both_orders(&[("a.txt", &longest), ("b.txt", &endless)], |h| {
-        h.open("a.txt", false);
-        assert!(row(h, "a.txt", 0).laid_line.is_reordered());
-        h.open("b.txt", false);
-        let row = row(h, "b.txt", 0);
-        assert!(!row.laid_line.is_reordered() && row.to < length);
-        h.key("Right");
-        assert_eq!(caret_column(h, "b.txt"), 1);
+fn long_mixed_line_behaves_like_a_short_one() {
+    for words in MIXED {
+        let word_len = words.chars().count();
+        let (short, long) = (words.repeat(20), words.repeat(LONG_LINE_LEN / word_len));
+        in_both_orders(&[("short.txt", &short), ("long.txt", &long)], |h| {
+            h.resize(1000.0, 600.0);
+            let mut steps_by_file = Vec::new();
+            for name in ["short.txt", "long.txt"] {
+                h.open(name, false);
+                h.key("Home");
+                let mut steps = Vec::new();
+                for shortcut in [
+                    "Right",
+                    "Left",
+                    "Left",
+                    "Left",
+                    "Right",
+                    "Ctrl+Left",
+                    "Ctrl+Right",
+                    "ש",
+                    "a",
+                    "1",
+                    "ب",
+                    "Backspace",
+                    "Ctrl+Z",
+                    "Ctrl+Z",
+                ] {
+                    for _ in 0..3 {
+                        h.key(shortcut);
+                        h.settle();
+                        h.wait(1000);
+                        steps.push((shortcut, caret_and_selection(h, name)));
+                    }
+                }
+                h.key("Home");
+                for shortcut in ["Shift+Left", "Shift+Right", "Ctrl+Shift+Left"] {
+                    for _ in 0..12 {
+                        h.key(shortcut);
+                        steps.push((shortcut, caret_and_selection(h, name)));
+                    }
+                }
+                // Щелчок ставит курсор у буквы под указателем, а протяжка выделяет до неё.
+                for column in [2, 6, 11, 16, 20, 30] {
+                    let start = h.code(name, (0, column));
+                    let end = h.code(name, (0, column + 9));
+                    h.click_at(start, Button::Left);
+                    steps.push(("щелчок", caret_and_selection(h, name)));
+                    h.wait(1000);
+                    h.exec.move_pointer(start);
+                    h.exec.press(start, Button::Left);
+                    h.exec.move_pointer(end);
+                    h.exec.release(end, Button::Left);
+                    steps.push(("протяжка", caret_and_selection(h, name)));
+                    h.wait(1000);
+                }
+                steps_by_file.push(steps);
+            }
+            for (short, long) in steps_by_file[0].iter().zip(&steps_by_file[1]) {
+                assert_eq!(short, long);
+            }
+        });
+    }
+}
+
+#[test]
+fn caret_is_visible_all_along_a_long_mixed_line() {
+    for words in MIXED {
+        let word_len = words.chars().count();
+        let half = words.repeat(LONG_LINE_LEN / 2 / word_len);
+        let line = format!("{half}игла{half}");
+        let middle = half.chars().count();
+        in_both_orders(&[("a.txt", &line)], |h| {
+            h.open("a.txt", false);
+            let assert_caret_at = |h: &mut Harness, column: usize| {
+                h.settle();
+                h.wait(1000);
+                assert_eq!(caret_column(h, "a.txt"), column);
+                let place = crate::exec::place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+                let caret = h.exec.text_caret().unwrap();
+                assert!(
+                    (place.x..place.x + place.width).contains(&caret.x),
+                    "{column}"
+                );
+            };
+            h.key("Home");
+            assert_caret_at(h, 0);
+            h.key("End");
+            assert_caret_at(h, line.chars().count());
+            h.key("Ctrl+F");
+            h.type_in("игла");
+            h.settle();
+            h.key("Esc");
+            // Найденное выделено, курсор - за ним.
+            assert_caret_at(h, middle + 4);
+            // Найденное показано у края, под полосой прокрутки. В окне шире полоса от него отходит.
+            h.resize(1200.0, 600.0);
+            let point = h.code("a.txt", (0, middle + 2));
+            h.click_at(point, Button::Left);
+            h.key("א");
+            assert_caret_at(h, middle + 3);
+            assert!(h.text("a.txt").contains("игאла"));
+        });
+    }
+}
+
+#[test]
+fn wrapped_long_mixed_line_is_reordered_row_by_row() {
+    let line = MIXED[1].repeat(LONG_LINE_LEN / MIXED[1].chars().count());
+    in_both_orders(&[("a.txt", &line)], |h| {
         h.configure(|settings| settings.wrap = true);
-        let viewport = h.see::<Viewport>(&h.path("b.txt")).unwrap();
-        assert!(viewport.rows.len() > 1);
-        assert!(
-            viewport
-                .rows
-                .iter()
-                .all(|row| !row.laid_line.is_reordered())
-        );
+        h.open("a.txt", false);
+        h.key("Ctrl+End");
+        h.settle();
+        h.wait(1000);
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        assert!(viewport.rows.len() > 2);
+        assert!(viewport.rows.iter().all(|row| row.laid_line.is_reordered()));
     });
 }
 

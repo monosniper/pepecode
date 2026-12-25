@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use super::{RealSystem, WakeFn, worker_threads::WorkerThreads};
-use crate::exec::{Exec, view::WindowView};
+use crate::exec::{Exec, view::WindowView, work::FinishedWork};
 
 pub struct HeadlessWindow {
     pub exec: Exec,
@@ -42,21 +42,29 @@ impl HeadlessWindow {
         let Some(finished_work) = self.workers.try_finished() else {
             return false;
         };
-        self.pending_count -= 1;
-        self.exec.work_finished(finished_work);
+        self.deliver(finished_work);
 
         true
     }
 
     /// Ждёт итога одной работы не дольше `limit` и отдаёт его исполнителю; `false` - не дождался.
     pub fn wait(&mut self, limit: Duration) -> bool {
-        let Some(finished_work) = self.workers.wait_for(limit) else {
+        let Some(finished_work) = self.wait_finished(limit) else {
             return false;
         };
-        self.pending_count -= 1;
-        self.exec.work_finished(finished_work);
+        self.deliver(finished_work);
 
         true
+    }
+
+    /// Ждёт итога одной работы не дольше `limit`; исполнителю его отдаёт `deliver`.
+    pub fn wait_finished(&mut self, limit: Duration) -> Option<FinishedWork> {
+        self.workers.wait_for(limit)
+    }
+
+    pub fn deliver(&mut self, finished_work: FinishedWork) {
+        self.pending_count -= 1;
+        self.exec.work_finished(finished_work);
     }
 
     pub fn pending_count(&self) -> usize {

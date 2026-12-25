@@ -7,6 +7,7 @@
 
 # text_view.3a.02 кэш строк не различает масштаб
 @ ../../ui/src/draw/fonts.rs
+             direction,
 -            scale.ui.to_bits(),
 -            scale.code.to_bits(),
 +            0,
