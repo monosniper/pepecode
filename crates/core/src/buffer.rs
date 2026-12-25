@@ -629,7 +629,7 @@ impl Snapshot {
             return String::new();
         };
 
-        line.to_string().trim_end_matches(['\n', '\r']).to_owned()
+        without_line_break(line).to_string()
     }
 
     /// Строки текста по порядку вместе с переводами. Копируются только те, что лежат в памяти
@@ -672,7 +672,8 @@ impl Snapshot {
         word_in(without_line_break(self.text.get_line(index)?), column)
     }
 
-    /// Текст от места `start` до места `end`.
+    /// Текст от места `start` до места `end`, которое не раньше. Паникует, если таких мест в тексте
+    /// нет.
     pub fn between(&self, start: EditPoint, end: EditPoint) -> String {
         let char_index = |point: EditPoint| self.text.line_to_char(point.line) + point.chars;
 
@@ -717,7 +718,8 @@ pub struct TextPosition {
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) fn buffer(name: &str, content: &str) -> Buffer {
+    /// Буфер файла с байтами `content`.
+    pub(crate) fn buffer(name: &str, content: impl AsRef<[u8]>) -> Buffer {
         let path = std::env::temp_dir().join(format!("pepe-core-{}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();
@@ -752,7 +754,7 @@ pub(crate) mod tests {
     #[test]
     fn orders_of_long_lines_do_not_grow_without_bound() {
         let line = "א".repeat(MAX_ORDERED / 4);
-        let buffer = buffer("bounded", &vec![line; 6].join("\n"));
+        let buffer = buffer("bounded", vec![line; 6].join("\n"));
         for line in 0..6 {
             buffer.line_order(line, 4).unwrap();
             let orders = buffer.known_lines.orders.lock().unwrap();
@@ -826,16 +828,6 @@ pub(crate) mod tests {
         assert!(Buffer::open(Path::new("/nonexistent/pepe")).is_err());
     }
 
-    /// Буфер файла с байтами `bytes`.
-    fn of_bytes(name: &str, bytes: &[u8]) -> Buffer {
-        let path = std::env::temp_dir().join(format!("pepe-core-{}-{name}", std::process::id()));
-        std::fs::write(&path, bytes).unwrap();
-        let buffer = Buffer::open(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-
-        buffer
-    }
-
     fn written_bytes(snapshot: &Snapshot) -> Vec<u8> {
         let mut bytes = Vec::new();
         snapshot.write_to(&mut bytes).unwrap();
@@ -854,7 +846,7 @@ pub(crate) mod tests {
             ("cp1251", cp1251, "windows-1251"),
             ("utf16", utf16, "UTF-16LE BOM"),
         ] {
-            let buffer = of_bytes(name, &bytes);
+            let buffer = buffer(name, &bytes);
             assert!(buffer.is_supported());
             assert_eq!(buffer.encoding().name(), encoding);
             assert_eq!(buffer.line(0, 0..6), "Привет");
@@ -868,7 +860,7 @@ pub(crate) mod tests {
         let text = "Съешь же ещё этих мягких французских булок";
         let mut bytes = Vec::new();
         cp1251.write([text].into_iter(), &mut bytes).unwrap();
-        let mut buffer = of_bytes("cp1251-edit", &bytes);
+        let mut buffer = buffer("cp1251-edit", &bytes);
         assert_eq!(buffer.encoding(), cp1251);
         buffer.replace(0..0, "я");
         assert_eq!(

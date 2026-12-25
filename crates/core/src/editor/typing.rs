@@ -758,16 +758,17 @@ mod tests {
         editor.apply(Command::Delete(Motion::Left));
         assert_eq!(text(&editor), "а\r\r\nб");
         assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 0 });
-        for motion in [
-            Motion::WordLeft,
-            Motion::WordRight,
-            Motion::Left,
-            Motion::Right,
+        for (motion, line) in [
+            (Motion::WordLeft, 0),
+            (Motion::WordRight, 1),
+            (Motion::Left, 0),
+            (Motion::Right, 1),
         ] {
             editor.apply(Command::Move {
                 motion,
                 select: false,
             });
+            assert_eq!(editor.caret_position().line, line, "{motion:?}");
         }
         editor.apply(Command::Delete(Motion::WordRight));
         editor.apply(Command::Undo);

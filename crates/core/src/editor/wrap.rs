@@ -589,7 +589,7 @@ mod tests {
 
     /// Строки файла кончаются и одиночным `\r`, а большой текст переносят несколько потоков.
     #[test]
-    fn every_line_of_a_large_text_is_wrapped_under_its_number() {
+    fn lines_of_a_large_text_are_wrapped_under_their_numbers() {
         for (name, line_break) in [("wrap-lf", "\n"), ("wrap-cr", "\r"), ("wrap-crlf", "\r\n")] {
             let mut text = String::new();
             for index in 0..60_000 {

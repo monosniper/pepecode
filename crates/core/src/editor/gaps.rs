@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn view_stays_on_its_text_when_gaps_come_and_go() {
-        let mut editor = Editor::new(buffer("gaps-top", &"а\n".repeat(100)));
+        let mut editor = Editor::new(buffer("gaps-top", "а\n".repeat(100)));
         editor.apply(Command::Scroll(20.5));
         editor.apply(Command::Gaps(vec![gap(5, 4), gap(30, 2)]));
         assert_eq!(editor.top(), 24.5);

@@ -308,7 +308,7 @@ mod tests {
     /// Правок бывает больше, чем помнит буфер.
     #[test]
     fn folds_outside_the_edited_lines_survive_any_number_of_edits() {
-        let mut editor = Editor::new(buffer("fold-many", &"x\n".repeat(6000)));
+        let mut editor = Editor::new(buffer("fold-many", "x\n".repeat(6000)));
         for (head, last) in [(2, 3), (1000, 1001), (5500, 5501)] {
             editor.apply(Command::Fold(head, last));
         }

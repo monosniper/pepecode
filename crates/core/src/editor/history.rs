@@ -768,7 +768,7 @@ mod tests {
 
     #[test]
     fn comparison_is_cached_for_the_state() {
-        let mut editor = Editor::new(buffer("big", &"строка\n".repeat(100_000)));
+        let mut editor = Editor::new(buffer("big", "строка\n".repeat(100_000)));
         editor.apply(Command::Type("а".into()));
         editor.apply(Command::Delete(Motion::Left));
         editor.apply(Command::Type("б".into()));

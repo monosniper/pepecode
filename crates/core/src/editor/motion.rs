@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn long_run_of_flags_is_walked_flag_by_flag() {
-        let mut editor = Editor::new(buffer("flags", &"🇺🇿".repeat(100)));
+        let mut editor = Editor::new(buffer("flags", "🇺🇿".repeat(100)));
         for flag in 1..=100 {
             assert_eq!(move_caret(&mut editor, Motion::Right), (0, 2 * flag));
         }
