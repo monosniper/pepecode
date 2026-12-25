@@ -506,6 +506,21 @@ fn fix_without_its_edit_is_finished_by_the_server() {
     });
 }
 
+/// Сервер вернул выбранное исправление без правок: об этом сказано, а не ничего не случилось.
+#[test]
+fn resolved_fix_without_edits_is_reported() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
+        h.answers("codeAction/resolve", Ok(json!({"title": "Объявить b"})));
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(caret_tip_lines(h), [t(UiText::NothingToFix)]);
+    });
+}
+
 /// Исправление меняет и закрытый файл: открытый не тронут, а у курсора сказано почему.
 #[test]
 fn fix_of_several_files_is_not_applied_by_half() {
@@ -524,6 +539,21 @@ fn fix_of_several_files_is_not_applied_by_half() {
         h.settle();
         assert_eq!(h.text("a.rs"), text);
         assert_eq!(caret_tip_lines(h), [t(UiText::FixChangesOtherFiles)]);
+    });
+}
+
+/// Сервер кодирует адрес файла по-своему: исправление всё равно относится к нему.
+#[test]
+fn fix_with_another_spelling_of_the_address_is_applied() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        let fix = fix_json(h, "Объявить b", "fn b() {}\n", true).to_string();
+        let fix: Value = serde_json::from_str(&fix.replace("a.rs", "%61.rs")).unwrap();
+        h.answers(ACTION, Ok(json!([fix])));
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        assert_eq!(h.text("a.rs"), "fn b() {}\nfn a() {\n    b();\n}\n");
     });
 }
 
