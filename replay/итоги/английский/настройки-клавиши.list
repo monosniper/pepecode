@@ -64,10 +64,18 @@
 прямоугольник	0073706d
 прямоугольник	001d1b18
 текст "Ctrl+O" JetBrains Mono 400	00ece9e5
+текст "New Tab" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+N" JetBrains Mono 400	00ece9e5
 текст "Save" Onest 400	00ece9e5
 прямоугольник	0073706d
 прямоугольник	001d1b18
 текст "Ctrl+S" JetBrains Mono 400	00ece9e5
+текст "Save As" Onest 400	00ece9e5
+прямоугольник	0073706d
+прямоугольник	001d1b18
+текст "Ctrl+Shift+S" JetBrains Mono 400	00ece9e5
 текст "Go to File" Onest 400	00ece9e5
 прямоугольник	0073706d
 прямоугольник	001d1b18
@@ -107,17 +115,6 @@
 прямоугольник	0073706d
 прямоугольник	001d1b18
 текст "Ctrl+1" JetBrains Mono 400	00ece9e5
-текст "Focus Right Pane" Onest 400	00ece9e5
-прямоугольник	0073706d
-прямоугольник	001d1b18
-текст "Ctrl+Alt+Shift+→" JetBrains Mono 400	00ece9e5
-прямоугольник	0073706d
-прямоугольник	001d1b18
-текст "Ctrl+2" JetBrains Mono 400	00ece9e5
-текст "Focus Pane Above" Onest 400	00ece9e5
-прямоугольник	0073706d
-прямоугольник	001d1b18
-текст "Ctrl+Alt+Shift+↑" JetBrains Mono 400	00ece9e5
 прямоугольник	00fcaccb
 прямоугольник	001d1b18
 прямоугольник	0073706d

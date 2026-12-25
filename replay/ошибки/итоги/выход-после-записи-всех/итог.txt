@@ -26,11 +26,14 @@
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
 == клавиша Ctrl+Shift+S
+  работа: ChoosingFile
   окно: 
+  работы: окно сохранения
 == щелчок значок X №1
   указатель: pointer
-  работы: запись сеанса
+  работы: окно сохранения, запись сеанса
 == клавиша Ctrl+Shift+1
 == работа
+  работа: 
   выход: true
   работы: 
