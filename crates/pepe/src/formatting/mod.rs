@@ -156,7 +156,6 @@ impl Formatting {
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
-        self.notes_after_save.remove(path);
         self.serial += 1;
         let serial = self.serial;
         let mut run = Run {

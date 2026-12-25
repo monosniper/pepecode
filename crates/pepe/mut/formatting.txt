@@ -55,8 +55,3 @@
 @ unsaved_changes/mod.rs
 -            if current != *revision && self.reformatted.remove(path) {
 +            if false && current != *revision && self.reformatted.remove(path) {
-
-# formatting.12 причина прошлой неудачи остаётся до следующей записи
-@ formatting/mod.rs
--        self.notes_after_save.remove(path);
-         self.serial += 1;
