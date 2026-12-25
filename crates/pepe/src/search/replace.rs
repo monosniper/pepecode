@@ -10,6 +10,7 @@ use pepe_ui::text::{UiText, t};
 use super::{
     Search,
     msg::{ReplacePlan, SearchMsg, TextReplacements},
+    open_texts,
 };
 use crate::{
     disk::msg::{DiskMsg, ReplaceSummary},
@@ -96,13 +97,7 @@ impl Search {
             new_text: replacement_field.text().to_owned(),
         });
         let excluded_files = grep.excluded_files.clone();
-        let open_texts = cx.ids::<Text>().filter_map(|path| {
-            let text = cx.read::<Text>(path)?;
-
-            text.supported
-                .then(|| (path.clone(), text.snapshot.clone()))
-        });
-        let open_texts: HashMap<PathBuf, Snapshot> = open_texts.collect();
+        let open_texts = open_texts(cx);
         let query = Query::cancellable(WorkQueue::Search, move |system, token| {
             plan(
                 system,

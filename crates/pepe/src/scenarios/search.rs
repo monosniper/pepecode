@@ -1228,11 +1228,10 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         assert_eq!(h.on_disk("closed.txt"), "x n3\r\nn4\n");
         assert_eq!(h.on_disk("skipped.txt"), "id5\n");
         assert_eq!(h.notice(), Some((&*replaced_message(4, 2), Tone::Done)));
-        // После замены ищется заново: на диске запрос остался в открытом файле и в том, у которого
-        // снят флажок.
+        // После замены ищется заново: запрос остался только в файле, у которого снят флажок.
         h.advance_and_wake(TYPING_DELAY);
         h.work();
-        assert_eq!(row_count_and_selected(h).0, 2);
+        assert_eq!(row_count_and_selected(h).0, 1);
         let message = h.notice().map(|it| it.0.to_owned());
         assert_eq!(
             message,
@@ -1366,7 +1365,8 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
         );
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
         h.no_writes(false);
-        // Один файл записать не удалось, остальные заменены.
+        // Один файл записать не удалось, остальные заменены. Первый в списке открыт в предпросмотре.
+        h.rewrite("a-first.txt", "id0\n");
         h.rewrite("closed.txt", "id3 §\n");
         h.advance_and_wake(TYPING_DELAY);
         h.work();
@@ -1378,7 +1378,7 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
             "{message}"
         );
         assert!(
-            message.starts_with(&replaced_message(1, 1)),
+            message.starts_with(&replaced_message(2, 2)),
             "итог после упавшей записи: {message}"
         );
         assert_eq!(h.on_disk("closed.txt"), "id3 §\n");

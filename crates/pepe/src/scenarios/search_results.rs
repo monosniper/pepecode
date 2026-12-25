@@ -190,10 +190,9 @@ fn line_colored(h: &Harness, text: &str) -> Vec<bool> {
     is_colored.collect()
 }
 
-/// Найденная строка вкладки без правок сразу раскрашена её цветами, а у вкладки с правками цвета
-/// берутся из файла на диске.
+/// Найденная строка вкладки сразу раскрашена её цветами, есть в ней правки или нет.
 #[test]
-fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_disk() {
+fn found_line_of_a_tab_is_coloured_at_once() {
     in_both_orders(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
         h.open("a.rs", false);
         h.open("c.txt", false);
@@ -202,20 +201,44 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
         h.key("Esc");
         h.work();
         h.open("a.rs", false);
+        h.key("Ctrl+Home");
         h.type_in("// ");
         h.settle();
         assert!(h.dirty("a.rs"));
         h.open("c.txt", false);
         h.parsed();
         h.grep("fn");
-        assert_eq!(
-            line_colored(h, "fn foo() {}"),
-            [false],
-            "строки вкладки не те, что на диске"
-        );
+        assert_eq!(line_colored(h, "// fn foo() {}"), [true]);
+        assert!(h.parsed().is_empty(), "файл с диска не разбирается");
+    });
+}
+
+/// В открытом файле ищется текст вкладки с несохранёнными правками, как и заменяется в нём. После
+/// правки или её отмены прежний список устаревает.
+#[test]
+fn edited_tab_is_searched_instead_of_its_file() {
+    in_both_orders(&[("a.txt", "старое\n"), ("b.txt", "б\n")], |h| {
+        h.open("a.txt", false);
+        h.grep("нов");
         h.work();
-        assert_eq!(line_colored(h, "fn foo() {}"), [true]);
-        assert!(h.parsed().contains(&"a.rs".to_owned()));
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, 0);
+        h.key("Esc");
+        h.type_in("новое ");
+        h.settle();
+        let reopen = |h: &mut Harness| {
+            h.key("Ctrl+Shift+F");
+            h.advance_and_wake(TYPING_DELAY);
+            h.work();
+        };
+        reopen(h);
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, 1);
+        assert!(shows_text(h, "новое старое"), "{:?}", panel_texts(h));
+        h.key("Esc");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert!(!h.dirty("a.txt"));
+        reopen(h);
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, 0);
     });
 }
 
