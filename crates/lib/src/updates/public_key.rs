@@ -11,8 +11,6 @@ mod tests {
     /// С испорченным ключом обновления сломались бы только у пользователей.
     #[test]
     fn release_key_is_readable() {
-        assert!(
-            PUBLIC_KEY.is_empty() || minisign_verify::PublicKey::from_base64(PUBLIC_KEY).is_ok()
-        );
+        assert!(minisign_verify::PublicKey::from_base64(PUBLIC_KEY).is_ok());
     }
 }

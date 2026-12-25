@@ -825,7 +825,7 @@ mod tests {
         let foreign_file = root.join("victim");
         fs::write(&foreign_file, "цело").unwrap();
         crate::platform::symlink(&foreign_file, planted_dir.join("after")).unwrap();
-        changed("planted");
+        assert_eq!(changed("planted"), None, "сравнивать негде");
         assert_eq!(fs::read_to_string(&foreign_file).unwrap(), "цело");
     }
 
@@ -834,12 +834,7 @@ mod tests {
         let root = crate::infra::util::TempDir::new("check-test");
         let file = root.join("a.php");
         fs::write(&file, "<?php\n    $x = 1;\n").unwrap();
-        let check = Check {
-            name: "тест".into(),
-            command: "for f in {files}; do echo \"$f:2: плохо\" >&2; done".into(),
-            extensions: vec!["php".into()],
-            enabled: true,
-        };
+        let check = php_check("for f in {files}; do echo \"$f:2: плохо\" >&2; done");
         // Текст с правками проверяется по копии, а замечание относится к настоящему файлу.
         let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&file).unwrap());
         let text = Some(editor.take_snapshot());

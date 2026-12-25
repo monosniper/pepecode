@@ -684,9 +684,9 @@ mod tests {
         assert_eq!(parse(""), (Settings::default(), Vec::new()));
     }
 
-    /// Образец называет каждую настройку, а его примеры разбираются без замечаний.
+    /// Проверки и подсказки в образце названы, а каждый названный в нём цвет есть в теме.
     #[test]
-    fn template_names_every_setting() {
+    fn template_names_checks_hints_and_known_colors() {
         for language in [UiLanguage::Russian, UiLanguage::English] {
             let template = text::text_in(language, UiText::SettingsTemplate);
             for key in [

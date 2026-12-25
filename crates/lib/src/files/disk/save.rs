@@ -736,15 +736,18 @@ mod tests {
             .map(|_| {
                 let path = path.clone();
                 crate::infra::panics::spawn("тест записи", move || {
-                    (0..20).all(|_| replace(&path, None, |writer| writer.write_all(b"new")).is_ok())
+                    for _ in 0..20 {
+                        replace(&path, None, |writer| writer.write_all(b"new")).unwrap();
+                    }
                 })
             })
             .collect();
-        let all_written = writers.into_iter().all(|writer| writer.join().unwrap());
+        for writer in writers {
+            writer.join().unwrap();
+        }
         let text = fs::read_to_string(&path).unwrap();
         let file_count = fs::read_dir(&directory).unwrap().count();
 
-        assert!(all_written);
         assert!(!is_temporary(path.file_name().unwrap()));
         assert_eq!(text, "new");
         assert_eq!(file_count, 1);

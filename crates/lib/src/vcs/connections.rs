@@ -46,7 +46,7 @@ pub enum TokenStatus {
 }
 
 /// Токен, у которого видны начало и последние знаки.
-fn masked(token: &str) -> String {
+pub fn masked(token: &str) -> String {
     /// Короче токенов не бывает: у такого не видно ничего.
     const MIN_LEN: usize = 12;
     const PREFIX: &str = "glpat-";

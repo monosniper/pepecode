@@ -591,11 +591,12 @@ mod tests {
     fn process_left_by_a_watched_program_does_not_hold_its_result() {
         let directory = crate::infra::util::TempDir::new("process-left");
         let marker = directory.join("done");
-        let script = format!("(sleep 2; touch {}) & exit 0", marker.display());
+        let marker_name = quoted(&marker.to_string_lossy());
+        let script = format!("(sleep 2; touch {marker_name}) & exit 0");
         let started_at = Instant::now();
         let (result, _) = watch_script(&script, &|| true);
         assert!(result.unwrap().unwrap().success);
-        assert!(started_at.elapsed() < Duration::from_millis(1900));
+        assert!(!marker.exists(), "итог ждал оставленного процесса");
         while !marker.exists() {
             assert!(started_at.elapsed() < PROBE, "оставленный процесс убит");
             std::thread::sleep(Duration::from_millis(20));
@@ -672,7 +673,7 @@ mod tests {
         let script = "setsid sh -c 'sleep 1.5; head -c 500000 /dev/zero && touch done' &";
         let limit = 1000;
         // Сама программа уже вышла: ждут только канала, который держит потомок.
-        let _ = launch(
+        let result = launch(
             "sh".as_ref(),
             &["-c", script],
             Some(&directory),
@@ -680,6 +681,7 @@ mod tests {
             Duration::from_millis(700),
             limit,
         );
+        assert!(result.is_ok(), "{result:?}");
         let started_at = Instant::now();
         while !directory.join("done").exists() {
             assert!(started_at.elapsed() < PROBE, "канал потомка закрыт");

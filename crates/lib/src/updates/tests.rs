@@ -19,7 +19,7 @@ use super::{
     Description, Installation, Source, UpdateError, Version, changelog::Release, download::refusal,
 };
 use crate::{
-    infra::{process, util::TempDir},
+    infra::{process, process::quoted, util::TempDir},
     platform,
 };
 
@@ -503,8 +503,8 @@ fn simultaneous_installations_go_one_by_one() {
     let program = format!(
         "mkdir {running} || exit 1; echo x >> {count}; sleep 0.3; rmdir {running}; \
          echo 'pepe {NEW}'",
-        running = running.display(),
-        count = count.display()
+        running = quoted(&running.to_string_lossy()),
+        count = quoted(&count.to_string_lossy())
     );
     let release = FakeRelease {
         program,
@@ -594,7 +594,7 @@ fn archive_with_a_link_is_refused() {
 fn refusal_of_curl_is_a_missing_connection_only_without_one() {
     let refusal = |code| refusal(code, "шаг\ncurl: причина\n", "https://узел/a");
     let reason = || UpdateError::Other("curl: причина".into());
-    for code in [22, 23, 35, 37, 51, 58, 60] {
+    for code in [22, 23, 35, 37, 51, 58, 60, 77] {
         assert_eq!(refusal(Some(code)), reason(), "{code}");
     }
     for code in [6, 7, 28, 56] {
@@ -641,7 +641,7 @@ fn abandoned_downloads_are_removed() {
     ended.wait().unwrap();
     let directory = |process: u32| {
         home.versions()
-            .join(format!(".{OLD}.{process}.pepe-update"))
+            .join(format!(".{OLD}.0.{process}.pepe-update"))
     };
     for process in [ended.id(), 1] {
         fs::create_dir(directory(process)).unwrap();

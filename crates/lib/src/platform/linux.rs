@@ -507,9 +507,10 @@ mod tests {
             acl.extend(u32::to_le_bytes(id));
         }
         let name = c"system.posix_acl_default";
-        if rustix::fs::setxattr(&*directory, name, &acl, XattrFlags::empty()).is_err() {
+        match rustix::fs::setxattr(&*directory, name, &acl, XattrFlags::empty()) {
             // Файловая система каталога для временных файлов ACL не хранит.
-            return;
+            Err(rustix::io::Errno::NOTSUP) => return,
+            result => result.unwrap(),
         }
         save::replace(&path, None, |writer| writer.write_all(b"y")).unwrap();
         let file = File::open(&path).unwrap();
@@ -542,11 +543,9 @@ mod tests {
             replace_process(&mut missing_program).kind(),
             io::ErrorKind::NotFound
         );
-        let script = format!("echo $$ > '{}'", file.display());
-        panic!(
-            "{}",
-            replace_process(Command::new("sh").args(["-c", &script]))
-        );
+        let mut script = Command::new("sh");
+        script.args(["-c", "echo $$ > \"$1\"", "sh"]).arg(&file);
+        panic!("{}", replace_process(&mut script));
     }
 
     #[test]
@@ -574,9 +573,8 @@ mod tests {
 
     #[test]
     fn permissions_are_enforced_for_everyone_but_the_superuser() {
-        let superuser = std::env::var("USER").is_ok_and(|user| user == "root")
-            || std::fs::read_dir("/root").is_ok();
+        let is_superuser = rustix::process::geteuid().is_root();
 
-        assert_eq!(super::permissions_are_enforced(), !superuser);
+        assert_eq!(super::permissions_are_enforced(), !is_superuser);
     }
 }
