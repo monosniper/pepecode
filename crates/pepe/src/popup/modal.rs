@@ -97,7 +97,7 @@ impl DialogState {
         match key(
             view.focus,
             Some(action),
-            (checks.len(), view.buttons.len(), cancel),
+            ((checks.len(), page), view.buttons.len(), cancel),
         ) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => {

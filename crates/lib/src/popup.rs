@@ -20,13 +20,13 @@ pub enum ModalAction {
     Toggle(usize),
 }
 
-/// Что делает `action` в окошке со строками `rows` и кнопками `buttons`; `cancel` - номер кнопки,
+/// Что делает `action` в окошке со строками `rows`, из которых видно `page`, и кнопками `buttons`; `cancel` - номер кнопки,
 /// которую нажимает Esc. Tab ходит по списку и кнопкам, стрелки двигают выбор внутри списка или
 /// ряда кнопок, Enter нажимает выбранную кнопку, пробел - кнопку или флажок.
 pub fn key(
     focus: Focus,
     action: Option<KeyAction>,
-    (rows, buttons, cancel): (usize, usize, Option<usize>),
+    ((rows, page), buttons, cancel): ((usize, usize), usize, Option<usize>),
 ) -> ModalAction {
     let list_stops = usize::from(rows > 0);
     let stop_count = buttons + list_stops;
@@ -39,7 +39,7 @@ pub fn key(
         false => Focus::Button(stop - list_stops),
     };
     if let Focus::Row(row) = focus
-        && let Some(row) = next_selected(action, row, (rows, rows), true, |_| false)
+        && let Some(row) = next_selected(action, row, (rows, page), true, |_| false)
     {
         return ModalAction::Moved(Focus::Row(row));
     }
@@ -202,7 +202,7 @@ mod tests {
             Some(KeyAction::CommonCancel),
             Some(KeyAction::ButtonPress),
         );
-        let dialog = (3, 3, Some(CANCEL));
+        let dialog = ((3, 3), 3, Some(CANCEL));
         // Enter нажимает выбранную кнопку, Esc - кнопку отмены.
         assert_eq!(
             key(Focus::Button(SAVE), enter, dialog),
@@ -229,7 +229,16 @@ mod tests {
         assert_eq!(key(Focus::Row(1), enter, dialog), ModalAction::Stay);
         assert_eq!(key(Focus::Row(1), space, dialog), ModalAction::Toggle(1));
         // Без списка Tab ходит по кнопкам по кругу. Без кнопки отмены Esc ничего не делает.
-        let dialog = (0, 2, None);
+        // Страница списка - сколько строк видно, а не все.
+        assert_eq!(
+            key(
+                Focus::Row(0),
+                Some(KeyAction::ListPageDown),
+                ((40, 10), 3, None)
+            ),
+            ModalAction::Moved(Focus::Row(10))
+        );
+        let dialog = ((0, 1), 2, None);
         assert_eq!(
             key(Focus::Button(1), tab, dialog),
             ModalAction::Moved(Focus::Button(0))
