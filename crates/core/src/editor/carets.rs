@@ -315,6 +315,24 @@ impl Editor {
         self.set_carets(carets);
     }
 
+    /// Из курсоров, чьи строки с выделением пересекаются, оставляет добавленный последним.
+    pub(super) fn keep_one_caret_per_block(&mut self) {
+        let mut blocks: Vec<(usize, usize)> = Vec::new();
+        let mut carets: Vec<Caret> = (self.all_carets().into_iter().rev())
+            .filter(|caret| {
+                let (first, last) = caret.lines();
+                let is_separate = (blocks.iter()).all(|block| last < block.0 || first > block.1);
+                if is_separate {
+                    blocks.push((first, last));
+                }
+
+                is_separate
+            })
+            .collect();
+        carets.reverse();
+        self.set_carets(carets);
+    }
+
     /// Alt+щелчок. Убирает курсор в месте `position`, если он там есть и не единственный, иначе
     /// добавляет там новый главный.
     pub(super) fn toggle_caret(&mut self, position: TextPosition) -> bool {
