@@ -4,7 +4,10 @@
 use std::time::Duration;
 
 use pepe_core::{Command, TextPosition};
-use pepe_ui::measure::{self, BUDGET, Measure, Percentile};
+use pepe_ui::{
+    keys::KeyAction,
+    measure::{self, BUDGET, Measure, Percentile},
+};
 
 use super::MeasuredWindow;
 use crate::texts::msg::TextsMsg;
@@ -15,6 +18,8 @@ const LINE_LEN: usize = 100_000;
 const FRAMES: usize = 200;
 /// Пауза перед нажатием: набор не идёт по прогретым кэшам процессора.
 const PAUSE: Duration = Duration::from_millis(10);
+
+type Step = fn(&mut MeasuredWindow);
 
 pub(super) fn rows() -> Vec<Measure> {
     let text = measure::right_to_left_text(LINE_LEN);
@@ -46,19 +51,19 @@ pub(super) fn rows() -> Vec<Measure> {
         window.run_until_idle();
         window.frame();
         window.frame();
-        for (case, shortcut) in [
-            ("буква", "ש"),
-            ("стирание", "Backspace"),
-            ("курсор", "Right"),
-            ("выделение", "Shift+Ctrl+Left"),
-        ] {
+        let steps: [(&str, Step); 4] = [
+            ("буква", |window| window.type_text("ש")),
+            ("стирание", |window| window.key("Backspace")),
+            ("курсор", |window| window.key("Right")),
+            ("выделение", |window| {
+                window.act(KeyAction::CaretWordLeftSelect);
+            }),
+        ];
+        for (case, step) in steps {
             let mut times = Vec::new();
             for _ in 0..FRAMES {
                 std::thread::sleep(PAUSE);
-                times.push(window.timed(|window| match shortcut {
-                    "ש" => window.type_text(shortcut),
-                    _ => window.key(shortcut),
-                }));
+                times.push(window.timed(step));
                 window.run_until_idle();
             }
             out.push(measured(case, is_wrapped, times));

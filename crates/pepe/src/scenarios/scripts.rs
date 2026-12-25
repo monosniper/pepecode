@@ -639,8 +639,12 @@ fn caret_is_visible_all_along_a_long_mixed_line() {
                 assert_eq!(caret_column(h, "a.txt"), column);
                 let place = crate::exec::place_of(&h.exec, &h.text_area("a.txt")).unwrap();
                 let caret = h.exec.text_caret().unwrap();
-                assert!((place.x..place.x + place.width).contains(&caret.x));
+                assert!(
+                    (place.x..place.x + place.width).contains(&caret.x),
+                    "{column}"
+                );
             };
+            h.key("Home");
             assert_caret_at(h, 0);
             h.key("End");
             assert_caret_at(h, line.chars().count());
@@ -650,6 +654,8 @@ fn caret_is_visible_all_along_a_long_mixed_line() {
             h.key("Esc");
             // Найденное выделено, курсор - за ним.
             assert_caret_at(h, middle + 4);
+            // Найденное показано у края, под полосой прокрутки. В окне шире полоса от него отходит.
+            h.resize(1200.0, 600.0);
             let point = h.code("a.txt", (0, middle + 2));
             h.click_at(point, Button::Left);
             h.key("א");
