@@ -9,7 +9,7 @@ use pepe_ui::measure::{
     self, COMPLETED, GRAMMAR, LANGUAGES, Measure, NEW_LINE, Percentile, RANK, RANKED, time,
 };
 
-use super::MeasuredWindow;
+use super::{MeasuredWindow, assert_grammar};
 use crate::system::System;
 use crate::texts::{
     msg::TextsMsg,
@@ -157,6 +157,7 @@ pub(super) fn grammars() -> Vec<Measure> {
         if !seen_grammars.insert(grammar.name) {
             continue;
         }
+        assert_grammar(grammar.name);
         let name = format!("грамматика {}: загрузка и первая подсветка", grammar.name);
         out.push(Measure::of(name, vec![elapsed], GRAMMAR, Percentile::P50));
     }

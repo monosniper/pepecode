@@ -179,7 +179,7 @@ pub fn time(work: impl FnOnce()) -> f64 {
 pub type Group = (&'static str, fn() -> Vec<Measure>);
 
 /// Множитель порогов из `PEPE_MEASURE_SLACK`, по умолчанию 1. На общей машине CI время меняется в
-/// разы, поэтому там порог берут с запасом: он ловит только замедление в десятки раз.
+/// разы, поэтому там порог берут с запасом: он ловит только грубое замедление.
 fn slack() -> f64 {
     let Ok(text) = std::env::var("PEPE_MEASURE_SLACK") else {
         return 1.0;
@@ -190,8 +190,8 @@ fn slack() -> f64 {
 }
 
 /// Проводит замеры групп `groups` и печатает таблицу. Если задана `PEPE_MEASURE=frames,live`,
-/// берутся только названные в ней группы. Код выхода 1 означает, что какой-то порог превышен или
-/// названной группы нет. Файлы замеров после них удаляются.
+/// берутся только названные в ней группы. Код выхода 1 означает, что какой-то порог превышен,
+/// названной группы нет или группа ничего не замерила. Файлы замеров после них удаляются.
 pub fn run(groups: &[Group]) -> ExitCode {
     let chosen_names = std::env::var("PEPE_MEASURE").ok();
     let unknown_names = unknown_groups(chosen_names.as_deref(), groups);
@@ -212,8 +212,13 @@ pub fn run(groups: &[Group]) -> ExitCode {
     };
     let slack = slack();
     let mut is_within_limits = true;
-    for (_, run_measures) in groups.iter().filter(|(name, _)| is_chosen(name)) {
-        is_within_limits &= print_within_limits(run_measures(), slack);
+    for (name, run_measures) in groups.iter().filter(|(name, _)| is_chosen(name)) {
+        let rows = run_measures();
+        if rows.is_empty() {
+            println!("{name}: замеров нет");
+            is_within_limits = false;
+        }
+        is_within_limits &= print_within_limits(rows, slack);
     }
 
     // Замерам без файлов удалять нечего.

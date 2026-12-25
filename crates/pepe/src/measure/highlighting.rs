@@ -3,7 +3,7 @@
 use pepe_core::{Command, TextPosition};
 use pepe_ui::measure::{self, BUDGET, FRESH_COLORS, Measure, Percentile, time};
 
-use super::MeasuredWindow;
+use super::{MeasuredWindow, assert_grammar};
 use crate::texts::view::Viewport;
 
 const SIZE: (usize, usize) = (1920, 1013);
@@ -12,6 +12,7 @@ const KEYS: usize = 300;
 
 /// Набирает буквы в середине файла. После каждой ждёт конца работ: цвета к этому времени свежие.
 pub(super) fn rows() -> Vec<Measure> {
+    assert_grammar("rust");
     let mut out = Vec::new();
     for (index, (kind, text)) in measure::highlighted_files().into_iter().enumerate() {
         let (root, state) =

@@ -38,8 +38,21 @@ jobs:
       # Сценарии выпуска и установки: в сеть ничего не уходит.
       - run: python3 tools/release_test.py
       - run: cargo test --workspace
-      # Пороги с запасом: время на общей машине скачет.
+
+  measure:
+    # Отдельно от check: не удлиняет его, а тесты не портят время замеров.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --allow-downgrades
+          fonts-noto-color-emoji=2.047-0ubuntu0.24.04.1 fonts-noto-cjk=1:20230817+repack1-3 brotli
+      # Без них группы grammars и highlighting ничего не разбирают.
+      - run: python3 tools/grammars.py
+      # Все группы. Пороги с запасом: время на общей машине скачет.
       - run: cargo run --profile measure -p pepe --features measure -- --measure
         env:
-          PEPE_MEASURE: frames,floats,drag,live
-          PEPE_MEASURE_SLACK: 4
+          PEPE_MEASURE_SLACK: 10
