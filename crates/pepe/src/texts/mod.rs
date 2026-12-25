@@ -236,6 +236,13 @@ impl Component for Texts {
             } => {
                 self.jump(&path, (Some(target), false), cause, cx);
             }
+            TextsMsg::EditTogether {
+                path,
+                revision,
+                command,
+                group,
+            } => self.edit_together(&path, (revision, command), group, cx),
+            TextsMsg::UndoTogether(request) => self.undo_together(request, cx),
             TextsMsg::Edit {
                 path,
                 revision,

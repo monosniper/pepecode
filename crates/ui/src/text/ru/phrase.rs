@@ -211,18 +211,50 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "заменено {count} в {files} {}",
             plural(files, ["файле", "файлах", "файлах"])
         ),
-        Phrase::RenameTo { name, count, files } => write!(
+        Phrase::Renamed { files, undo } => {
+            write!(f, "Переименовано в {}", in_files(files))?;
+            match undo {
+                "" => Ok(()),
+                undo => write!(f, " · {undo} отменит везде"),
+            }
+        }
+        Phrase::RenameUndone(files) => {
+            write!(f, "Переименование отменено в {}", in_files(files))
+        }
+        Phrase::RenameRedone(files) => {
+            write!(f, "Переименование возвращено в {}", in_files(files))
+        }
+        Phrase::RenameChecked { count, files } => {
+            write!(f, "отмечено {} в {}", places(count), in_files(files))
+        }
+        Phrase::PlacesInGroup {
+            checked,
+            count,
+            files,
+        } => {
+            match checked == count {
+                true => write!(f, "{}", places(count))?,
+                false => write!(f, "{checked} из {count}")?,
+            }
+
+            write!(
+                f,
+                " · {files} {}",
+                plural(files, ["файл", "файла", "файлов"])
+            )
+        }
+        Phrase::PlacesElsewhere { count, files } => write!(
             f,
-            "в {name}: {count} {} в {files} {}",
-            plural(count, ["правка", "правки", "правок"]),
-            plural(files, ["файле", "файлах", "файлах"])
+            "ещё {} в {} - откроется предпросмотр",
+            places(count),
+            in_files(files)
         ),
-        Phrase::Renamed { count, files } => write!(
-            f,
-            "символ переименован: {count} {} в {files} {}",
-            plural(count, ["правка", "правки", "правок"]),
-            plural(files, ["файле", "файлах", "файлах"])
-        ),
+        Phrase::PlacesInThisFile(count) => write!(f, "ещё {} в этом файле", places(count)),
+        Phrase::AtLine(line) => write!(f, "строка {line}"),
+        Phrase::NextPlace(key) => write!(f, "{key} - следующее место"),
+        Phrase::NamesEdited { path, count } => {
+            write!(f, "{path}: имя с тех пор изменено, {}", places(count))
+        }
         Phrase::NotRenamed(reason) => write!(f, "символ не переименован: {reason}"),
         Phrase::NotReplaced { done, failed } => write!(f, "{done}; не записано: {failed}"),
         Phrase::NotRead { path, error } => write!(f, "{path}: не прочитан: {error}"),
@@ -777,4 +809,12 @@ const fn forms(noun: CountNoun) -> [&'static str; 3] {
         CountNoun::Carets => ["курсор", "курсора", "курсоров"],
         CountNoun::Commits => ["коммит", "коммита", "коммитов"],
     }
+}
+
+fn in_files(count: usize) -> String {
+    format!("{count} {}", plural(count, ["файле", "файлах", "файлах"]))
+}
+
+fn places(count: usize) -> String {
+    format!("{count} {}", plural(count, ["место", "места", "мест"]))
 }

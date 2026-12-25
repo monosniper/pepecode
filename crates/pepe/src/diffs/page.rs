@@ -149,6 +149,7 @@ impl Comparison {
                 text: &texts.new,
                 colors: texts.new_colors.as_deref(),
             },
+            first_line: 0,
             rows: &self.rows,
             edges: &self.edges,
             is_split: self.is_split,

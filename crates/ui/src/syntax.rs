@@ -256,6 +256,14 @@ impl HighlightKind {
         }
     }
 
+    pub fn is_string(self) -> bool {
+        SCOPES[self.index()].1 == STRING
+    }
+
+    pub fn is_comment(self) -> bool {
+        SCOPES[self.index()].1 == COMMENT
+    }
+
     /// Номер вида: его место в `SCOPES` и в цветах темы.
     pub fn index(self) -> usize {
         self.0 as usize

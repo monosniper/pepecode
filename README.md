@@ -34,7 +34,7 @@
 
 ## Языки
 
-С языковым сервером - подсветка, переход к определению и реализации, использования, ошибки: PHP, JavaScript, TypeScript и TSX, Rust. Свой сервер любому языку задаёт файл настроек.
+С языковым сервером - подсветка, переход к определению и реализации, использования, переименование, ошибки: PHP, JavaScript, TypeScript и TSX, Rust. Свой сервер любому языку задаёт файл настроек.
 
 Только подсветка: C, C++, CSS, Diff, gettext (PO), Go, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
 

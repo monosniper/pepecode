@@ -24,6 +24,7 @@ pub(crate) mod merge;
 pub(crate) mod modal;
 pub(crate) mod output_window;
 pub(crate) mod popup;
+pub(crate) mod rename_preview;
 mod request_panel;
 mod requests;
 pub(crate) mod settings;
@@ -87,6 +88,10 @@ pub use output_window::{OutputLayout, OutputSpot, OutputWindow};
 pub use popup::PopupLayout;
 pub use popup::popup_page;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
+pub use rename_preview::{
+    CheckState, RenameFocus, RenamePreview, RenamePreviewLayout, RenamePreviewSpot, RenameRow,
+    rename_row_edges,
+};
 pub use request_panel::{RequestPanelRow, request_filter, request_row_heights};
 pub use requests::{RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height};
 pub use settings::about::{

@@ -24,6 +24,7 @@ use crate::{
         },
     },
     panes::view::text_area,
+    status::msg::StatusMsg,
     symbol_rename::msg::SymbolRenameMsg,
     texts::view::{PositionOnScreen, text_position},
     widget::{
@@ -37,8 +38,17 @@ const EXTRA_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel, KeyAction::ListAc
 const ACTIONS: &[KeyAction] =
     &concat_actions::<{ EXTRA_ACTIONS.len() + field::ACTS.len() }>(&[EXTRA_ACTIONS, field::ACTS]);
 
-/// Наименьшая ширина поля при масштабе 1: короткому имени есть куда расти.
-const MIN_WIDTH: f32 = 160.0;
+/// Наименьшая ширина поля при масштабе 1: в стёртое имя есть куда попасть указателем.
+const MIN_WIDTH: f32 = 24.0;
+
+/// Что известно о местах имени, пока его набирают.
+pub(super) struct ForeseenPlaces {
+    /// Места в своём тексте, по порядку.
+    pub(super) own: Vec<(TextPosition, TextPosition)>,
+    /// Сколько мест в других файлах и сколько таких файлов.
+    pub(super) other_count: usize,
+    pub(super) other_files: usize,
+}
 
 pub(super) struct RenameField {
     pub(super) request: RenameRequest,
@@ -49,6 +59,8 @@ pub(super) struct RenameField {
     /// Имя отправлено серверу, и ответа ещё нет.
     pub(super) is_waiting: bool,
     pub(super) error: Option<String>,
+    /// `None` - сервер о местах ещё не ответил.
+    pub(super) places: Option<ForeseenPlaces>,
 }
 
 impl RenameField {
@@ -63,6 +75,7 @@ impl RenameField {
             field,
             is_waiting: false,
             error: None,
+            places: None,
         }
     }
 }
@@ -102,7 +115,7 @@ impl ComputeView<Place> for RenameField {
         let (scale, line_height) = (views.style().scale, views.style().line() as f64);
         let padding = f64::from(FIELD_PAD * scale.ui);
         let text_width = views.fonts().width(Face::Mono, self.field.text(), scale);
-        let width = (f64::from(text_width) + 4.0 * padding).max(f64::from(MIN_WIDTH * scale.ui));
+        let width = (f64::from(text_width) + 2.0 * padding).max(f64::from(MIN_WIDTH * scale.ui));
         let left = (point.x - padding).max(text_rect.x);
         let height = scale.size(INLINE_FIELD_HEIGHT) as f64;
         let rect = view::Rect::new(
@@ -182,8 +195,14 @@ impl SymbolRename {
             return;
         }
         rename_field.error = None;
+        let names = format!(
+            "{} → {}",
+            rename_field.old_name,
+            rename_field.field.text().trim()
+        );
+        cx.send(StatusMsg::Show(names));
         if std::mem::take(&mut rename_field.is_waiting) {
-            Self::cancel_requests(cx);
+            self.cancel_requests(cx);
         }
     }
 
@@ -223,7 +242,7 @@ impl SymbolRename {
         })
     }
 
-    /// Рисует поле, а под ним - ошибку.
+    /// Рисует поле, а под ним - подсказку или ошибку.
     pub(super) fn paint_field(
         &self,
         now: Instant,
@@ -235,6 +254,7 @@ impl SymbolRename {
         else {
             return;
         };
+        rename_field.paint_names(layout, now, (style, views), out);
         let fonts = views.fonts();
         let state = FieldState {
             focus: true,
@@ -258,6 +278,8 @@ impl SymbolRename {
             );
             let window = view::Rect::new(0.0, 0.0, window.width, window.height);
             label.draw_below(out, style, fonts, field_rect.area(), window.area());
+        } else {
+            rename_field.paint_hint(layout.rect, (style, views), out);
         }
     }
 }

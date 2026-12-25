@@ -59,6 +59,14 @@ impl Editor {
         self.undo.last().map_or(self.oldest_state, |edit| edit.id)
     }
 
+    /// Состояние, к которому вернёт повтор отменённого; `None` - повторять нечего.
+    pub fn redo_state(&self) -> Option<u64> {
+        let step = self.redo.last()?;
+        let rest = (self.redo.iter().rev().skip(1)).take_while(|edit| edit.undone_with_previous);
+
+        Some(rest.last().unwrap_or(step).id)
+    }
+
     /// Выбрасывает самые старые шаги отмены, пока текста в истории больше предела. Последний шаг
     /// остаётся при любом размере. Повтору свой предел не нужен: его правки пришли из отмены, а
     /// новая правка его очищает.

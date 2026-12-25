@@ -1,72 +1,244 @@
-//! План переименования: правки открытых текстов и готовые тексты закрытых файлов.
+//! План переименования: правки сервера, разложенные по файлам и местам, и тексты после выбранных
+//! замен.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::Path, path::PathBuf};
 
-use pepe_core::{Command, Editor, Snapshot};
+use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition};
 use pepe_lib::{diag::fixes::edits_from_end, lsp::rename::FileEdits};
-use pepe_ui::text::Phrase;
+use pepe_ui::{syntax::FileHighlight, text::Phrase};
 
-use super::msg::{ClosedFile, RenamePlan, TextEdits};
-use crate::{disk::msg::ClosedFileWrite, system::System};
+use super::msg::{
+    ClosedFile, PlaceChange, PlaceKind, PlannedFile, PlannedPlace, PreparedRename, RecordedFile,
+    RenamePlan,
+};
+use crate::{config::view::Language, disk::msg::ClosedFileWrite, system::System};
+
+/// Правка: место в тексте и новый текст.
+pub(super) type Edit = (TextPosition, TextPosition, String);
 
 impl RenamePlan {
-    /// Раскладывает правки сервера: тексты `open_texts` правятся во вкладках, остальные файлы
-    /// читаются с диска. Ошибка - файл, который не прочесть или не записать: тогда не правится
-    /// ничего.
+    /// Раскладывает правки сервера по местам: тексты `open_texts` открыты во вкладках, остальные
+    /// файлы читаются с диска. Ошибка - файл, который не прочесть или не записать: тогда не
+    /// правится ничего.
     pub(super) fn new(
         system: &dyn System,
         files: Vec<FileEdits>,
         open_texts: &HashMap<PathBuf, Snapshot>,
     ) -> Result<RenamePlan, String> {
-        let mut plan = RenamePlan::default();
-        for FileEdits { path, edits } in files {
-            if let Some(snapshot) = open_texts.get(&path) {
-                plan.texts.push(TextEdits {
-                    path,
-                    revision: snapshot.revision(),
-                    edits: edits_from_end(snapshot, edits),
-                });
-                continue;
-            }
-            let (buffer, stamp) = system.read(&path, None).map_err(|error| {
-                let (path, error) = (&path.display(), &error);
+        let plan_file = |FileEdits { path, edits }| {
+            let (snapshot, stamp) = match open_texts.get(&path) {
+                Some(snapshot) => (snapshot.clone(), None),
+                None => {
+                    let (buffer, stamp) = system.read(&path, None).map_err(|error| {
+                        let (path, error) = (&path.display(), &error);
 
-                Phrase::NotRead { path, error }.to_string()
-            })?;
-            let count = edits.len();
-            let edits = edits_from_end(&buffer.snapshot(), edits);
-            let mut editor = Editor::new(buffer);
-            editor.apply(Command::ReplaceElsewhere(edits));
-            let snapshot = editor.take_snapshot();
-            if let Some(character) = snapshot.unencodable() {
+                        Phrase::NotRead { path, error }.to_string()
+                    })?;
+
+                    (buffer.snapshot(), Some(stamp))
+                }
+            };
+            let mut edits = edits_from_end(&snapshot, edits);
+            if let Some(character) = edited(&snapshot, edits.clone()).unencodable() {
                 return Err(Phrase::Unencodable(&path.display(), character).to_string());
             }
-            plan.closed.push(ClosedFile {
-                write: ClosedFileWrite {
-                    snapshot,
-                    read_stamp: Some(stamp),
-                },
-                count,
-            });
-        }
+            edits.reverse();
+            let places = edits
+                .into_iter()
+                .map(|(start, end, new_text)| PlannedPlace {
+                    start,
+                    end,
+                    new_text,
+                    kind: PlaceKind::Code,
+                    is_checked: true,
+                });
 
-        Ok(plan)
+            Ok(PlannedFile {
+                path,
+                places: places.collect(),
+                snapshot,
+                stamp,
+            })
+        };
+        let files = files.into_iter().map(plan_file);
+
+        Ok(RenamePlan {
+            files: files.collect::<Result<_, _>>()?,
+        })
     }
 
-    /// Файлы и число правок в каждом, по порядку путей.
-    pub(super) fn files(&self) -> Vec<(PathBuf, usize)> {
-        let texts = self.texts.iter();
-        let texts = texts.map(|text| (text.path.clone(), text.edits.len()));
-        let closed = self.closed.iter().map(ClosedFile::entry);
-        let mut files: Vec<_> = texts.chain(closed).collect();
-        files.sort();
+    /// Место файла `path`, которое начинается в `at`.
+    pub(super) fn place_at(&mut self, path: &Path, at: TextPosition) -> Option<&mut PlannedPlace> {
+        let file = self.files.iter_mut().find(|file| file.path == path)?;
 
-        files
+        file.places.iter_mut().find(|place| place.start == at)
+    }
+
+    /// Сколько мест отмечено и в скольких файлах.
+    pub(super) fn checked_counts(&self) -> (usize, usize) {
+        let counts = (self.files.iter()).map(|file| file.checked().count());
+        let counts: Vec<usize> = counts.filter(|&count| count > 0).collect();
+
+        (counts.iter().sum(), counts.len())
+    }
+
+    /// Готовит отмеченные замены: новые тексты файлов и запись, по которой их отменяют.
+    /// `own` - текст и место имени, от которого начали.
+    pub(super) fn prepared(&self, own: &(PathBuf, TextPosition)) -> PreparedRename {
+        let mut prepared = PreparedRename::default();
+        for file in &self.files {
+            let edits: Vec<Edit> = (file.checked())
+                .map(|place| (place.start, place.end, place.new_text.clone()))
+                .collect();
+            if edits.is_empty() {
+                continue;
+            }
+            let changes = changes_of(&file.snapshot, &edits);
+            if file.path == own.0 {
+                let own_change = changes.iter().find(|change| change.old.0 == own.1);
+                prepared.caret = own_change.map(|change| (own.0.clone(), change.new.1));
+            }
+            let after = edited(&file.snapshot, edits.iter().rev().cloned().collect());
+            let record = RecordedFile {
+                path: file.path.clone(),
+                before: file.snapshot.clone(),
+                after: after.clone(),
+                changes,
+            };
+            match file.stamp {
+                None => prepared.texts.push(record),
+                Some(_) => prepared.closed.push(ClosedFile {
+                    write: ClosedFileWrite {
+                        snapshot: after,
+                        read_stamp: file.stamp,
+                    },
+                    record,
+                }),
+            }
+        }
+
+        prepared
     }
 }
 
+impl PlannedFile {
+    fn checked(&self) -> impl Iterator<Item = &PlannedPlace> {
+        self.places.iter().filter(|place| place.is_checked)
+    }
+
+    /// Относит места в строках и комментариях, судя по цветам файла, к отдельной группе и снимает с
+    /// них отметки. В тексте без кода к ней относится всё.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "текст остаётся текстом и при выключенном языке"
+    )]
+    pub(super) fn sort_places(&mut self, colors: Option<&FileHighlight>) {
+        let is_prose = matches!(Language::of(&self.path), None | Some(Language::Markdown));
+        for place in &mut self.places {
+            let line = self.snapshot.line(place.start.line);
+            if is_prose || colors.is_some_and(|colors| is_in_text(colors, &line, place.start)) {
+                (place.kind, place.is_checked) = (PlaceKind::Text, false);
+            }
+        }
+    }
+}
+
+/// Стоит ли место в строке кода или комментарии. Имя сразу после `{` или `$` - подстановка в
+/// строку: это код.
+pub(super) fn is_in_text(colors: &FileHighlight, line: &str, at: TextPosition) -> bool {
+    let before: String = line.chars().take(at.column).collect();
+    let start = before.len() as u32;
+    let is_substituted = before.ends_with(['{', '$']);
+    let spans = colors.get(at.line);
+    let kind = spans.and_then(|spans| {
+        let around = |span: &&(u32, u32, _)| span.0 <= start && start < span.1;
+
+        spans.iter().find(around).map(|&(_, _, kind)| kind)
+    });
+
+    kind.is_some_and(|kind| kind.is_comment() || kind.is_string() && !is_substituted)
+}
+
+/// Текст `snapshot` после правок `edits`, которые идут от его конца к началу.
+pub(super) fn edited(snapshot: &Snapshot, edits: Vec<Edit>) -> Snapshot {
+    let mut bytes = Vec::with_capacity(snapshot.len_bytes());
+    // Запись в память не отказывает.
+    let _ = snapshot.write_to(&mut bytes);
+    let buffer = Buffer::decoded(snapshot.path(), &bytes, Some(snapshot.encoding()));
+    let mut editor = Editor::new(buffer);
+    editor.apply(Command::ReplaceElsewhere(edits));
+
+    editor.take_snapshot()
+}
+
+/// Место после `text`, поставленного в `start`.
+fn end_of(start: TextPosition, text: &str) -> TextPosition {
+    let line_breaks = text.matches('\n').count();
+    let last_line = text.rsplit('\n').next().unwrap_or(text).chars().count();
+
+    TextPosition {
+        line: start.line + line_breaks,
+        column: match line_breaks {
+            0 => start.column + last_line,
+            _ => last_line,
+        },
+    }
+}
+
+/// Текст между местами одного текста.
+fn between(snapshot: &Snapshot, (start, end): (TextPosition, TextPosition)) -> String {
+    let mut text = String::new();
+    for line in start.line..=end.line {
+        let content = snapshot.line(line);
+        let first = if line == start.line { start.column } else { 0 };
+        let last = if line == end.line {
+            end.column
+        } else {
+            usize::MAX
+        };
+        text.extend(content.chars().take(last).skip(first));
+        if line < end.line {
+            text.push('\n');
+        }
+    }
+
+    text
+}
+
+/// Чем станут правки `edits`, идущие по порядку: где стоит каждая до замены и после неё.
+fn changes_of(before: &Snapshot, edits: &[Edit]) -> Vec<PlaceChange> {
+    // Сдвиг строк и, на строке `line` прежнего текста, сдвиг символов.
+    let (mut line_shift, mut column_shift, mut line) = (0_isize, 0_isize, usize::MAX);
+    let edits = edits.iter().map(|(start, end, new_text)| {
+        if start.line != line {
+            column_shift = 0;
+        }
+        let new_start = TextPosition {
+            line: start.line.saturating_add_signed(line_shift),
+            column: start.column.saturating_add_signed(column_shift),
+        };
+        let new_end = end_of(new_start, new_text);
+        line_shift = new_end.line as isize - end.line as isize;
+        column_shift = new_end.column as isize - end.column as isize;
+        line = end.line;
+
+        PlaceChange {
+            old: (*start, *end),
+            old_text: between(before, (*start, *end)),
+            new: (new_start, new_end),
+            new_text: new_text.clone(),
+        }
+    });
+
+    edits.collect()
+}
+
 impl ClosedFile {
+    pub(super) fn path(&self) -> &Path {
+        self.write.snapshot.path()
+    }
+
     pub(super) fn entry(&self) -> (PathBuf, usize) {
-        (self.write.snapshot.path().to_owned(), self.count)
+        (self.path().to_owned(), self.record.changes.len())
     }
 }

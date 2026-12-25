@@ -9,7 +9,7 @@ use pepe_ui::text::UiText;
 use super::{
     Texts,
     msg::{CommandKind, JumpCause, JumpTarget, TextsEvent},
-    open::ScrollMode,
+    open::{OpenText, ScrollMode},
     view::{LineGaps, search_preview_text},
 };
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
     },
     hints::view::InlayHints,
     panes::view::{ShownFiles, text_area},
+    symbol_rename::msg::{RestoreRequest, SymbolRenameMsg},
 };
 
 /// Текст, в котором рисуется курсор. Если открыт предпросмотр поверх вкладок, это его текст, но
@@ -145,6 +146,63 @@ impl Texts {
         if command.changes_text() && Self::is_read_only(path, cx) {
             return cx.refuse(UiText::EditNotEditable);
         }
+        let is_redo = matches!(command, Command::Redo);
+        if (is_redo || matches!(command, Command::Undo))
+            && let Some(group) = (self.open_texts.get(path)).and_then(|it| it.shared_edit(is_redo))
+        {
+            return cx.send(SymbolRenameMsg::Restore(RestoreRequest {
+                group,
+                path: path.clone(),
+                is_redo,
+            }));
+        }
+        self.apply_command(path, command, (scroll_mode, is_jump), cx);
+    }
+
+    /// Правит текст, если его ревизия всё ещё `revision`, и запоминает, что правка общая.
+    pub(super) fn edit_together(
+        &mut self,
+        path: &PathBuf,
+        (revision, command): (u64, Command),
+        group: u64,
+        cx: &mut Cx<Self>,
+    ) {
+        let is_current = |it: &OpenText| it.editor().buffer().revision() == revision;
+        if !self.open_texts.get(path).is_some_and(is_current) {
+            return;
+        }
+        self.apply_command(path, command, (ScrollMode::Stay, false), cx);
+        if let Some(open_text) = self.open_texts.get_mut(path, cx)
+            && open_text.editor().buffer().revision() != revision
+        {
+            let state = open_text.editor().state();
+            open_text.shared_edits.push((group, state));
+        }
+    }
+
+    /// Отменяет или возвращает свою часть общей правки. Если после неё текст правили, история её
+    /// не вернёт, и об этом узнаёт `SymbolRename`.
+    pub(super) fn undo_together(&mut self, request: RestoreRequest, cx: &mut Cx<Self>) {
+        let Some(open_text) = self.open_texts.get(&request.path) else {
+            return;
+        };
+        if open_text.shared_edit(request.is_redo) != Some(request.group) {
+            return cx.send(SymbolRenameMsg::RestoreEdited(request));
+        }
+        let command = match request.is_redo {
+            true => Command::Redo,
+            false => Command::Undo,
+        };
+        self.apply_command(&request.path, command, (ScrollMode::Reveal, false), cx);
+    }
+
+    fn apply_command(
+        &mut self,
+        path: &PathBuf,
+        command: Command,
+        (scroll_mode, is_jump): (ScrollMode, bool),
+        cx: &mut Cx<Self>,
+    ) {
         let (rect, command_kind) = (Self::text_rect(path, cx), CommandKind::from(&command));
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
             let old_revision = open_text.editor().buffer().revision();

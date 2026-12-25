@@ -1,28 +1,40 @@
 //! Переименование символа по всему проекту: спрашивает у сервера, что переименовать, показывает поле
-//! на месте имени и список файлов с правками, затем правит открытые тексты и пишет закрытые файлы.
+//! на месте имени, предпросмотр мест в других файлах, затем правит открытые тексты и пишет закрытые
+//! файлы. Отмена возвращает имя во всех файлах разом.
 
 mod field;
+mod live;
 pub mod msg;
 mod plan;
+mod preview;
+mod undo;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     time::Instant,
 };
 
-use field::RenameField;
-use msg::{ClosedFile, RenamePlan, RenameRequest, SymbolRenameMsg};
+use field::{ForeseenPlaces, RenameField};
+use msg::{
+    ClosedFile, PlaceKind, PlannedFile, PlannedPlace, PreparedRename, RecordedFile, RenamePlan,
+    RenameRequest, RestoreRequest, SymbolRenameMsg,
+};
 use pepe_core::{Command, Snapshot, TextPosition};
 use pepe_lib::{
-    diag::marks::chars,
+    diag::{fixes::edits_from_end, marks::chars},
     infra::panics::internal_error,
     lsp::rename::{FileEdits, RenameTarget, UnsupportedEdit},
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
+
+use plan::{Edit, is_in_text};
+use preview::{PREVIEW_AREA, Preview};
+use undo::RenameRecord;
 
 use crate::{
     disk::{
@@ -30,11 +42,16 @@ use crate::{
         msg::{ClosedFileWrite, DiskReply, DiskRequest, WriteResult},
     },
     exec::{
-        Component, ComponentId, Cx, Reply, TrackedMap, ViewId, ViewReader, ViewTypeId,
+        Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
+        ViewTypeId,
         input::{HitInfo, Input},
         view::{Area, AreaId, AreaKey, FileQuestion, Place, PlaceId, Point, Rect, WorkIndicator},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
+    },
+    highlighting::{
+        Highlighting,
+        msg::{FileColorsRequest, FileLineColors},
     },
     panes::view::ShownFiles,
     popup::{
@@ -48,8 +65,8 @@ use crate::{
     status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
-        msg::TextsMsg,
-        view::{Caret, Text, TextView},
+        msg::{JumpCause, TextsMsg},
+        view::{Caret, Text, TextView, decorations},
     },
     widget::field::FieldOutcome,
 };
@@ -57,11 +74,13 @@ use crate::{
 const TARGET: RequestSlot = RequestSlot::new("rename target");
 const EDITS: RequestSlot = RequestSlot::new("rename edits");
 const PLAN: RequestSlot = RequestSlot::new("rename plan");
-const CONFIRMATION: RequestSlot = RequestSlot::new("rename files");
+const PLACES: RequestSlot = RequestSlot::new("rename places");
+const COLORS: &str = "rename colors";
 const OVERWRITE: RequestSlot = RequestSlot::new("rename overwrite");
 const WRITE: &str = "rename write";
+const PREVIEW_DEADLINE: &str = "движение списка мест";
 
-/// Кнопки окошка со списком файлов и окошка о чужих изменениях: отказ, затем согласие.
+/// Кнопки окошка о чужих изменениях: отказ, затем согласие.
 const CANCEL: usize = 0;
 const APPLY: usize = 1;
 
@@ -70,33 +89,58 @@ const FIELD_AREA: AreaKey = AreaKey {
     area: AreaId::NameField,
 };
 
+/// Ради чего пишутся закрытые файлы.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum WritesPurpose {
+    #[default]
+    Rename,
+    /// Отмена переименования или его возврат.
+    Restore { is_redo: bool },
+}
+
 /// Идущая запись закрытых файлов.
 #[derive(Default)]
 struct PendingWrites {
+    /// Номер переименования, в запись которого попадают записанные файлы.
+    group: u64,
+    purpose: WritesPurpose,
     /// Файлы, итога записи которых ещё нет.
     writing: Vec<ClosedFile>,
     /// Файлы, которые тем временем изменила другая программа.
     changed: Vec<ClosedFile>,
-    /// Сколько правок и в скольких файлах сделано.
-    count: usize,
+    /// В скольких файлах сделано.
     files: usize,
     failed: Vec<String>,
+}
+
+/// План, для файлов которого ещё ждут цветов.
+struct ColoredPlan {
+    plan: RenamePlan,
+    colors: HashMap<PathBuf, FileLineColors>,
 }
 
 #[derive(Default)]
 pub struct SymbolRename {
     field: TrackedMap<RenameField>,
+    preview: TrackedMap<Preview>,
     /// Номер последней просьбы.
     serial: u64,
-    /// План, о котором спрашивает окошко.
-    plan: Option<RenamePlan>,
+    plan: Option<ColoredPlan>,
     writes: Option<PendingWrites>,
+    /// Сделанные переименования, которые затронули несколько файлов.
+    records: BTreeMap<u64, RenameRecord>,
+    /// Просьба отменить переименование, файлы которого ещё пишутся.
+    waiting_restore: Option<RestoreRequest>,
 }
 
 views_from_state! { SymbolRename {
     field: RenameField[id: ()] => {
         Area(FIELD_AREA),
         Place(PlaceId { area: FIELD_AREA, parent: FIELD_AREA }),
+    }
+    preview: Preview[id: ()] => {
+        Area(PREVIEW_AREA),
+        Place(PlaceId { area: PREVIEW_AREA, parent: PREVIEW_AREA }),
     }
 } }
 
@@ -205,22 +249,25 @@ impl SymbolRename {
     /// Бросает начатое, кроме записи файлов: дальше идёт новая просьба.
     fn forget(&mut self, cx: &mut Cx<Self>) {
         self.serial += 1;
-        self.plan = None;
         self.field.remove(&(), cx);
+        self.preview.remove(&(), cx);
         cx.cancel(TARGET);
-        cx.cancel(CONFIRMATION);
-        Self::cancel_requests(cx);
+        cx.cancel(PLACES);
+        self.cancel_requests(cx);
     }
 
     /// Отзывает имя, отправленное серверу.
-    fn cancel_requests(cx: &mut Cx<Self>) {
+    fn cancel_requests(&mut self, cx: &mut Cx<Self>) {
+        self.plan = None;
         cx.cancel(EDITS);
         cx.cancel(PLAN);
     }
 
     fn close_field(&mut self, cx: &mut Cx<Self>) {
         if self.field.remove(&(), cx).is_some() {
-            Self::cancel_requests(cx);
+            cx.send(StatusMsg::Clear);
+            cx.cancel(PLACES);
+            self.cancel_requests(cx);
         }
     }
 
@@ -257,8 +304,73 @@ impl SymbolRename {
         let Some((start, name)) = name_at(&text.snapshot, request.at, target) else {
             return fail(t(UiText::NothingToRename), cx);
         };
+        self.ask_places(&request, start, &name, cx);
         self.field
             .insert((), RenameField::new(request, start, name), cx);
+    }
+
+    /// Заранее узнаёт, какие места затронет переименование: спрашивает о нём с пробным именем.
+    fn ask_places(
+        &self,
+        request: &RenameRequest,
+        at: TextPosition,
+        old_name: &str,
+        cx: &mut Cx<Self>,
+    ) {
+        let serial = request.serial;
+        let question = ServerQuestion {
+            path: request.path.clone(),
+            revision: request.revision,
+            kind: QuestionKind::Rename {
+                at,
+                new_name: format!("{old_name}_"),
+            },
+        };
+        cx.ask::<Servers>(question, PLACES, move |reply| {
+            SymbolRenameMsg::PlacesForeseen { serial, reply }
+        });
+    }
+
+    /// Запоминает места имени: в своём тексте они меняются вместе с набором, об остальных говорит
+    /// подсказка под полем. Отказ здесь молчит: о нём скажет сама просьба переименовать.
+    fn places_foreseen(&mut self, serial: u64, reply: &Reply<ServerResponse>, cx: &mut Cx<Self>) {
+        let Reply::Answered(ServerResponse::Fresh(answer) | ServerResponse::Cached(answer)) = reply
+        else {
+            return;
+        };
+        let ServerAnswer::Renamed(Ok(files)) = &*answer.found else {
+            return;
+        };
+        if serial != self.serial {
+            return;
+        }
+        let Some(path) = self.field.get(&()).map(|it| it.request.path.clone()) else {
+            return;
+        };
+        let Some(snapshot) = cx.read::<Text>(&path).map(|text| text.snapshot.clone()) else {
+            return;
+        };
+        let (own, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.path == path);
+        let own_edits = own.into_iter().flat_map(|file| file.edits.iter().cloned());
+        let mut own_places = edits_from_end(&snapshot, own_edits.collect());
+        own_places.reverse();
+        // Комментарии и строки имя сменит, только если их отметят: до того оно в них прежнее.
+        let colors = decorations(&path, &cx.views()).syntax_colors;
+        let is_code = |(start, ..): &Edit| {
+            let line = snapshot.line(start.line);
+
+            !(colors.as_ref()).is_some_and(|colors| is_in_text(colors, &line, *start))
+        };
+        own_places.retain(is_code);
+        if let Some(rename_field) = self.field.get_mut(&(), cx) {
+            rename_field.places = Some(ForeseenPlaces {
+                own: (own_places.into_iter())
+                    .map(|(start, end, _)| (start, end))
+                    .collect(),
+                other_count: others.iter().map(|file| file.edits.len()).sum(),
+                other_files: others.len(),
+            });
+        }
     }
 
     /// Enter: пустое имя - ошибка под полем, прежнее закрывает поле, другое уходит серверу.
@@ -291,6 +403,7 @@ impl SymbolRename {
                 new_name,
             },
         };
+        cx.cancel(PLACES);
         // Правки ответа - к этим текстам: пока сервер считает, любой из них могут изменить.
         let revisions = cx.ids::<Text>().filter_map(|path| {
             let text = cx.read::<Text>(path)?;
@@ -380,14 +493,14 @@ impl SymbolRename {
         });
     }
 
-    /// Показывает, в каких файлах сколько правок.
+    /// Файлы плана прочитаны: осталось узнать, какие места стоят в строках и комментариях.
     fn planned(
         &mut self,
         serial: u64,
         answer: Answer<Result<RenamePlan, String>>,
         cx: &mut Cx<Self>,
     ) {
-        if serial != self.serial {
+        if serial != self.serial || self.field.get(&()).is_none() {
             return;
         }
         let plan = match answer {
@@ -397,82 +510,151 @@ impl SymbolRename {
                 return self.show_error(internal_error().into(), cx);
             }
         };
-        let Some(rename_field) = self.field.remove(&(), cx) else {
-            return;
-        };
-        let files = plan.files();
-        let new_name = rename_field.field.text().trim();
-        let text = Phrase::RenameTo {
-            name: &new_name,
-            count: files.iter().map(|(_, count)| count).sum(),
-            files: files.len(),
-        };
-        let question = PopupQuestion {
-            title: t(UiText::SymbolRename).into(),
-            name: rename_field.old_name.clone(),
-            text: text.to_string(),
-            files,
-            options: vec![
-                QuestionOption::new(t(UiText::Cancel)),
-                QuestionOption::new(t(UiText::ApplyRename)),
-            ],
-            primary: APPLY,
-            cancel: Some(CANCEL),
-            size: DialogWidth::Wide,
-            ..PopupQuestion::default()
-        };
-        self.plan = Some(plan);
-        cx.ask::<Popup>(
-            PopupRequest::Question(question),
-            CONFIRMATION,
-            move |reply| SymbolRenameMsg::PlanAnswered(serial, reply),
-        );
+        for file in plan.files.iter().rev() {
+            let path = file.path.clone();
+            let question = FileColorsRequest {
+                path: path.clone(),
+                from_tabs: false,
+                text: Some(file.snapshot.clone()),
+            };
+            cx.ask::<Highlighting>(
+                question,
+                RequestSlot::for_file(COLORS, &path),
+                move |reply| SymbolRenameMsg::ColorsReceived {
+                    serial,
+                    path: path.clone(),
+                    reply,
+                },
+            );
+        }
+        self.plan = Some(ColoredPlan {
+            plan,
+            colors: HashMap::new(),
+        });
     }
 
-    fn plan_answered(&mut self, serial: u64, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
-        if serial != self.serial {
+    /// Когда известны цвета всех файлов, показывает предпросмотр. Если других мест нет, заменяет
+    /// сразу.
+    fn colors_received(
+        &mut self,
+        (serial, path): (u64, PathBuf),
+        reply: Reply<FileLineColors>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(colored) = self.plan.as_mut().filter(|_| serial == self.serial) else {
+            return;
+        };
+        let colors = match reply {
+            Reply::Answered(colors) => colors,
+            Reply::Withdrawn | Reply::ServiceReset => None,
+        };
+        colored.colors.insert(path, colors);
+        if colored.colors.len() < colored.plan.files.len() {
             return;
         }
-        let plan = self.plan.take();
-        if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply
-            && let Some(plan) = plan
-        {
-            self.apply(plan, cx);
+        let Some((ColoredPlan { mut plan, colors }, rename_field)) =
+            (self.plan.take()).zip(self.field.remove(&(), cx))
+        else {
+            return;
+        };
+        for file in &mut plan.files {
+            file.sort_places(colors[&file.path].as_deref());
         }
+        // Имя, на котором стоит поле, переименовывают всегда, где бы оно ни стояло.
+        let at = rename_field.start;
+        let own_path = &rename_field.request.path;
+        if let Some(own) = plan.place_at(own_path, at) {
+            own.is_checked = true;
+        }
+        let is_here = |file: &PlannedFile| file.path == *own_path;
+        let is_elsewhere = plan.files.iter().any(|file| {
+            let in_text = |place: &PlannedPlace| place.kind == PlaceKind::Text && place.start != at;
+
+            !is_here(file) || file.places.iter().any(in_text)
+        });
+        if !is_elsewhere {
+            return self.prepare(plan, (own_path.clone(), at), cx);
+        }
+        let preview = Preview::new(rename_field, plan, colors);
+        self.preview.insert((), preview, cx);
+        cx.focus(PREVIEW_AREA);
+    }
+
+    /// Готовит отмеченные замены вне потока окна.
+    fn prepare(&mut self, plan: RenamePlan, own: (PathBuf, TextPosition), cx: &mut Cx<Self>) {
+        let serial = self.serial;
+        let query = Query::new(WorkQueue::Reads, move |_| plan.prepared(&own));
+        let query = query.in_slot(PLAN).indicator(WorkIndicator::Saving);
+        cx.query(query, move |answer| {
+            SymbolRenameMsg::Prepared(serial, answer)
+        });
     }
 
     /// Правит открытые тексты, каждый одной записью отмены, и пишет закрытые файлы. Если открытый
     /// текст сменился, а закрытый файл открыли, не правится ничего.
-    fn apply(&mut self, plan: RenamePlan, cx: &mut Cx<Self>) {
-        let is_text_ready = |path: &PathBuf, revision: u64| {
-            let text = cx.read::<Text>(path);
-            let question = cx.read::<FileQuestion>(&(ComponentId::Disk, path.clone()));
-
-            text.is_some_and(|text| text.revision() == revision) && question.is_none()
+    fn apply(&mut self, serial: u64, answer: Answer<PreparedRename>, cx: &mut Cx<Self>) {
+        if serial != self.serial {
+            return;
+        }
+        let (Answer::Fresh(rename) | Answer::Cached(rename)) = answer else {
+            return fail(internal_error(), cx);
         };
-        let is_ready = (plan.texts.iter()).all(|text| is_text_ready(&text.path, text.revision))
-            && (plan.closed.iter()).all(|file| cx.read::<Text>(&file.entry().0).is_none());
+        let is_text_ready = |file: &RecordedFile| {
+            let text = cx.read::<Text>(&file.path);
+            let question = cx.read::<FileQuestion>(&(ComponentId::Disk, file.path.clone()));
+
+            text.is_some_and(|text| text.revision() == file.before.revision()) && question.is_none()
+        };
+        let is_ready = rename.texts.iter().all(is_text_ready)
+            && (rename.closed.iter()).all(|file| cx.read::<Text>(&file.entry().0).is_none());
         if !is_ready {
             return fail(t(UiText::FilesChangedMeanwhile), cx);
         }
+        let is_shared = rename.texts.len() + rename.closed.len() > 1;
         // Файлы прошлого переименования могут ещё писаться: итог у них будет общий.
         let writes = self.writes.get_or_insert_default();
-        for text in plan.texts {
-            writes.count += text.edits.len();
-            writes.files += 1;
-            cx.send(TextsMsg::Edit {
-                path: text.path,
-                revision: text.revision,
-                command: Command::ReplaceElsewhere(text.edits),
-                reveal: false,
+        writes.group = serial;
+        writes.files += rename.texts.len();
+        for text in &rename.texts {
+            let (path, revision) = (text.path.clone(), text.before.revision());
+            let edits = text.changes.iter().rev();
+            let edits = edits.map(|change| (change.old.0, change.old.1, change.new_text.clone()));
+            let command = Command::ReplaceElsewhere(edits.collect());
+            cx.send(match is_shared {
+                true => TextsMsg::EditTogether {
+                    path,
+                    revision,
+                    command,
+                    group: serial,
+                },
+                false => TextsMsg::Edit {
+                    path,
+                    revision,
+                    command,
+                    reveal: false,
+                },
             });
         }
-        self.write_files(plan.closed, cx);
+        if let Some((path, at)) = rename.caret {
+            cx.send(TextsMsg::MoveCaret {
+                path,
+                at: (at.line, at.column).into(),
+                cause: JumpCause::NoHistory,
+            });
+        }
+        if is_shared {
+            let record = RenameRecord {
+                files: rename.texts,
+                is_undone: false,
+            };
+            self.records.insert(serial, record);
+        }
+        self.write_files(rename.closed, cx);
     }
 
     fn write_files(&mut self, files: Vec<ClosedFile>, cx: &mut Cx<Self>) {
         for file in &files {
-            let (path, _) = file.entry();
+            let path = file.path().to_owned();
             let slot = RequestSlot::for_file(WRITE, &path);
             let request = DiskRequest::ClosedFile(file.write.clone());
             cx.ask::<Disk>(request, slot, move |reply| {
@@ -489,7 +671,7 @@ impl SymbolRename {
         let Some(writes) = &mut self.writes else {
             return;
         };
-        let is_this = |file: &ClosedFile| file.write.snapshot.path() == path;
+        let is_this = |file: &ClosedFile| file.path() == path;
         let Some(index) = writes.writing.iter().position(is_this) else {
             return;
         };
@@ -497,12 +679,20 @@ impl SymbolRename {
         let failure = |reason: &str| format!("{}: {reason}", path.display());
         match reply {
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Done(_))) => {
-                writes.count += file.count;
                 writes.files += 1;
+                if writes.purpose == WritesPurpose::Rename
+                    && let Some(record) = self.records.get_mut(&writes.group)
+                {
+                    record.files.push(file.record);
+                }
             }
-            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused)) => {
-                writes.changed.push(file);
-            }
+            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused)) => match writes.purpose {
+                WritesPurpose::Rename => writes.changed.push(file),
+                WritesPurpose::Restore { .. } => {
+                    let reason = t(UiText::FileChangedOnDisk).to_lowercase();
+                    writes.failed.push(failure(&reason));
+                }
+            },
             Reply::Answered(DiskReply::ClosedFile(WriteResult::ReadOnly { .. })) => {
                 let reason = t(UiText::FileIsReadOnly).to_lowercase();
                 writes.failed.push(failure(&reason));
@@ -529,17 +719,27 @@ impl SymbolRename {
             .take_if(|writes| writes.writing.is_empty() && writes.changed.is_empty())
         else {
             let changed = self.writes.as_ref().filter(|it| it.writing.is_empty());
-            let Some(changed) = changed.map(|writes| &writes.changed) else {
+            let Some(writes) = changed else {
                 return;
+            };
+            let (text, accept) = match writes.purpose {
+                WritesPurpose::Rename => (
+                    UiText::WriteOverChanges,
+                    QuestionOption::danger(t(UiText::OverwriteForeign)),
+                ),
+                WritesPurpose::Restore { is_redo } => (
+                    UiText::RestoreInChanged,
+                    QuestionOption::new(t(match is_redo {
+                        true => UiText::RenameAnyway,
+                        false => UiText::RestoreName,
+                    })),
+                ),
             };
             let question = PopupQuestion {
                 title: t(UiText::FileChangedOnDisk).into(),
-                text: t(UiText::WriteOverChanges).into(),
-                files: changed.iter().map(ClosedFile::entry).collect(),
-                options: vec![
-                    QuestionOption::new(t(UiText::Skip)),
-                    QuestionOption::danger(t(UiText::OverwriteForeign)),
-                ],
+                text: t(text).into(),
+                files: writes.changed.iter().map(ClosedFile::entry).collect(),
+                options: vec![QuestionOption::new(t(UiText::Skip)), accept],
                 primary: CANCEL,
                 cancel: Some(CANCEL),
                 warning: true,
@@ -552,11 +752,7 @@ impl SymbolRename {
                 SymbolRenameMsg::OverwriteAnswered,
             );
         };
-        let done = Phrase::Renamed {
-            count: writes.count,
-            files: writes.files,
-        }
-        .to_string();
+        let done = self.done_text(&writes, cx);
         cx.send(match writes.failed.is_empty() {
             true => StatusMsg::Done(done),
             false => {
@@ -565,6 +761,28 @@ impl SymbolRename {
                 StatusMsg::Fail(Phrase::NotReplaced { done, failed }.to_string())
             }
         });
+        if let Some(request) = self.waiting_restore.take() {
+            self.restore(request, cx);
+        }
+    }
+
+    /// Итог записи одной строкой.
+    fn done_text(&self, writes: &PendingWrites, cx: &Cx<Self>) -> String {
+        let files = writes.files;
+        let phrase = match writes.purpose {
+            WritesPurpose::Restore { is_redo: false } => Phrase::RenameUndone(files),
+            WritesPurpose::Restore { is_redo: true } => Phrase::RenameRedone(files),
+            WritesPurpose::Rename => Phrase::Renamed {
+                files,
+                // Одним разом отменяется только переименование в нескольких файлах.
+                undo: match self.records.contains_key(&writes.group) {
+                    true => cx.style().keys.get(KeyAction::EditUndo),
+                    false => "",
+                },
+            },
+        };
+
+        phrase.to_string()
     }
 
     fn overwrite_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
@@ -573,21 +791,21 @@ impl SymbolRename {
         };
         let changed = std::mem::take(&mut writes.changed);
         if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply {
+            // Отмена посчитана по нынешнему содержимому, и сверка отметки ей не мешает.
+            let is_rename = writes.purpose == WritesPurpose::Rename;
             let files = changed.into_iter().map(|file| ClosedFile {
                 write: ClosedFileWrite {
-                    read_stamp: None,
-                    ..file.write
+                    read_stamp: file.write.read_stamp.filter(|_| !is_rename),
+                    snapshot: file.write.snapshot,
                 },
-                ..file
+                record: file.record,
             });
             return self.write_files(files.collect(), cx);
         }
         let reason = t(UiText::FileChangedOnDisk).to_lowercase();
-        let skipped = changed.iter().map(|file| {
-            let (path, _) = file.entry();
-
-            format!("{}: {reason}", path.display())
-        });
+        let skipped = changed
+            .iter()
+            .map(|file| format!("{}: {reason}", file.path().display()));
         writes.failed.extend(skipped);
         self.finish_writes(cx);
     }
@@ -595,7 +813,11 @@ impl SymbolRename {
 
 impl Component for SymbolRename {
     const ID: ComponentId = ComponentId::SymbolRename;
-    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text, ViewTypeId::ShownFiles];
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::Project,
+    ];
     type Msg = SymbolRenameMsg;
     type Event = crate::exec::Never;
 
@@ -611,7 +833,18 @@ impl Component for SymbolRename {
                 reply,
             } => self.edits_received(serial, &revisions, reply, cx),
             SymbolRenameMsg::Planned(serial, answer) => self.planned(serial, answer, cx),
-            SymbolRenameMsg::PlanAnswered(serial, reply) => self.plan_answered(serial, reply, cx),
+            SymbolRenameMsg::PlacesForeseen { serial, reply } => {
+                self.places_foreseen(serial, &reply, cx);
+            }
+            SymbolRenameMsg::ColorsReceived {
+                serial,
+                path,
+                reply,
+            } => self.colors_received((serial, path), reply, cx),
+            SymbolRenameMsg::Prepared(serial, answer) => self.apply(serial, answer, cx),
+            SymbolRenameMsg::Restore(request) => self.restore(request, cx),
+            SymbolRenameMsg::RestoreEdited(request) => self.restore_edited(&request, cx),
+            SymbolRenameMsg::Restored(answer) => self.restored(answer, cx),
             SymbolRenameMsg::FileWritten(path, reply) => self.file_written(&path, reply, cx),
             SymbolRenameMsg::OverwriteAnswered(reply) => self.overwrite_answered(reply, cx),
             SymbolRenameMsg::Pasted(serial, clipboard) => match clipboard {
@@ -626,8 +859,18 @@ impl Component for SymbolRename {
         }
     }
 
-    /// Поле закрывается, если имя в тексте уже могло уехать или показан другой файл.
-    fn changed(&mut self, _: &ViewId, cx: &mut Cx<Self>) {
+    /// Поле закрывается, если имя в тексте уже могло уехать или показан другой файл, предпросмотр -
+    /// если закрыт текст, из которого он открыт. С другим проектом переименования забываются.
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        if let ViewId::Project(()) = view_id {
+            self.records.clear();
+            self.waiting_restore = None;
+        }
+        let is_preview_lost = (self.preview.get(&()))
+            .is_some_and(|preview| cx.read::<Text>(preview.own_path()).is_none());
+        if is_preview_lost {
+            self.preview.remove(&(), cx);
+        }
         let Some(request) = self.field.get(&()).map(|it| &it.request) else {
             return;
         };
@@ -640,30 +883,54 @@ impl Component for SymbolRename {
         }
     }
 
-    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        self.field_input(input, cx);
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        match area {
+            AreaId::RenamePreview => self.preview_input(input, cx),
+            _ => self.field_input(input, cx),
+        }
     }
 
-    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
-        self.field_hit_test(at, now, views)
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        match area {
+            AreaId::RenamePreview => self.preview_hit_test(at, now, views),
+            _ => self.field_hit_test(at, now, views),
+        }
     }
 
     fn paint(
         &self,
-        _: &AreaId,
-        _: Rect,
+        area: &AreaId,
+        rect: Rect,
         now: Instant,
         style: &UiStyle,
         views: &ViewReader,
         out: &mut DrawList,
     ) {
-        self.paint_field(now, style, views, out);
+        match area {
+            AreaId::RenamePreview => self.paint_preview(rect, now, (style, views), out),
+            _ => self.paint_field(now, style, views, out),
+        }
     }
 
-    /// Поле и окошко закрываются. Начатая запись файлов идёт до конца, но её итога не будет.
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
+        Some(Deadline {
+            at: self.preview.get(&())?.animation_end(now)?,
+            redraw: RedrawNeed::UntilDeadline,
+            name: PREVIEW_DEADLINE,
+        })
+    }
+
+    /// Поле и предпросмотр закрываются. Начатая запись файлов идёт до конца, но её итога не будет.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = SymbolRename {
             serial: self.serial + 1,
+            records: std::mem::take(&mut self.records),
             ..SymbolRename::default()
         };
     }

@@ -66,6 +66,8 @@ pub(super) struct OpenText {
     pub(super) preedit: Option<Preedit>,
     /// Свёртки, о которых просили другие компоненты.
     asked_folds: Vec<(usize, usize)>,
+    /// Общие с другими файлами правки: номер и состояние текста после каждой.
+    pub(super) shared_edits: Vec<(u64, u64)>,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -130,6 +132,7 @@ impl OpenText {
             preview_focused: false,
             preedit: None,
             asked_folds: Vec::new(),
+            shared_edits: Vec::new(),
         }
     }
 
@@ -377,6 +380,17 @@ impl OpenText {
         });
 
         true
+    }
+
+    /// Общая правка, которую отменит или, при `is_redo`, вернёт следующий шаг истории.
+    pub(super) fn shared_edit(&self, is_redo: bool) -> Option<u64> {
+        let state = match is_redo {
+            true => self.editor.redo_state()?,
+            false => self.editor.state(),
+        };
+        let mut edits = self.shared_edits.iter();
+
+        (edits.find(|(_, after)| *after == state)).map(|(group, _)| *group)
     }
 
     /// Выполняет команду и записывает правки в журнал.
