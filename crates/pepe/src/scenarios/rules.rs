@@ -1856,6 +1856,7 @@ fn waiting_window_closes_the_open_menu() {
             anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),
             actions: vec![KeyAction::EditUndo],
             enabled: Vec::new(),
+            labels: Vec::new(),
         });
         assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");
         h.exec.send(ObserverProbeMsg::CancelQuestion);

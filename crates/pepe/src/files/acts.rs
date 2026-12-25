@@ -39,6 +39,7 @@ impl Files {
             anchor: Anchor::Point(at),
             actions,
             enabled: Vec::new(),
+            labels: Vec::new(),
         });
     }
 

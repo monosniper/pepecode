@@ -94,6 +94,8 @@ pub struct LanguageServerView {
     pub name: Option<String>,
     /// Готовый сервер отдаёт структуру файлов.
     pub symbols: bool,
+    /// Готовый сервер форматирует часть файла; о неготовом считается, что да.
+    pub formats_ranges: bool,
     /// Сервер готов и прочёл проект: отвечает и на вопросы обо всём проекте.
     pub project_indexed: bool,
 }
@@ -112,6 +114,7 @@ impl ViewType for LanguageServer {
 pub struct ServerActivityView {
     pub is_ready: bool,
     pub symbols: bool,
+    pub formats_ranges: bool,
     /// Сервер ищет символы по всему проекту.
     pub project_symbols: bool,
     /// С какого времени сервер занят и читает ли он проект впервые.

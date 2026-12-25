@@ -169,6 +169,7 @@ impl ComputeView<LanguageServer> for LanguageModule {
             state,
             name: ready_activity.and_then(|_| lsp::server_name(command?)),
             symbols: ready_activity.is_some_and(|activity| activity.symbols),
+            formats_ranges: ready_activity.is_none_or(|activity| activity.formats_ranges),
             project_indexed: ready_activity.is_some_and(|activity| {
                 activity
                     .busy
@@ -185,6 +186,7 @@ impl ComputeView<ServerActivity> for RunningServer {
         ServerActivityView {
             is_ready: features.is_some(),
             symbols: features.is_some_and(|it| it.symbols),
+            formats_ranges: features.is_some_and(|it| it.formats_ranges),
             project_symbols: features.is_some_and(|it| it.project_symbols),
             busy: self.busy.map(|started_at| (started_at, self.is_indexing())),
             percent: self.percent,

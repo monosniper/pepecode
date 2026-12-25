@@ -38,6 +38,9 @@ pub struct PopupLayout {
     list_top: i32,
     row_height: usize,
     visible_count: usize,
+    /// Насколько пункт со второй строкой выше прочих и сколько места таким пунктам отведено.
+    tall_extra: usize,
+    tall_room: usize,
     /// Отступ строк от боковых краёв.
     inset: f32,
     /// Кнопки, отбирающие места по виду, от угла списка.
@@ -49,7 +52,7 @@ fn popup_heights(style: &UiStyle, kind: PopupKind) -> (usize, f32, f32) {
     let (scale, ui) = (style.scale, style.scale.ui);
     let inset = INSET * ui;
     let (row_height, height_above, height_below) = match kind {
-        PopupKind::Menu { is_tall } => (if is_tall { TALL } else { ROW }, inset, inset),
+        PopupKind::Menu { is_tall, .. } => (if is_tall { TALL } else { ROW }, inset, inset),
         PopupKind::Locations { .. } => (ROW, HEADER_HEIGHT * ui, HEADER_HEIGHT * ui + inset),
         PopupKind::Completion { .. } => (ROW, inset, inset + LIST_FOOTER_HEIGHT * ui),
     };
@@ -57,10 +60,25 @@ fn popup_heights(style: &UiStyle, kind: PopupKind) -> (usize, f32, f32) {
     (scale.size(row_height), height_above, height_below)
 }
 
+/// Насколько пункт меню со второй строкой выше прочих и сколько места нужно всем таким пунктам
+/// списка вида `kind`.
+fn tall_heights(style: &UiStyle, kind: PopupKind) -> (usize, usize) {
+    let extra_height = style.scale.size(TALL) - style.scale.size(ROW);
+    match kind {
+        PopupKind::Menu {
+            is_tall: false,
+            tall_rows,
+        } => (extra_height, extra_height * tall_rows),
+        _ => (0, 0),
+    }
+}
+
 /// Сколько строк списка вида `kind` видно сразу в области высотой `area_height`.
 pub fn popup_page(style: &UiStyle, kind: PopupKind, area_height: usize) -> usize {
     let (row_height, height_above, height_below) = popup_heights(style, kind);
-    let rows_height = area_height.saturating_sub((height_above + height_below) as usize);
+    let (_, tall_room) = tall_heights(style, kind);
+    let rows_height =
+        area_height.saturating_sub((height_above + height_below) as usize + tall_room);
 
     (rows_height / row_height).clamp(1, POPUP_ROWS)
 }
@@ -89,8 +107,11 @@ impl PopupLayout {
                     } else {
                         0.0
                     };
-                    let label_width =
-                        text_width(Face::Body, row.text).max(text_width(Face::Caption, row.sub));
+                    let sub_width = match view.kind {
+                        PopupKind::Menu { is_tall: false, .. } if !row.is_tall => 0.0,
+                        _ => text_width(Face::Caption, row.sub),
+                    };
+                    let label_width = text_width(Face::Body, row.text).max(sub_width);
 
                     let icon_width = match row.icon {
                         RowIcon::None => 0.0,
@@ -116,7 +137,9 @@ impl PopupLayout {
             PopupKind::Completion { .. } => COMPLETION_WIDTH * ui,
         };
         let list_width = list_width.min(area.width as f32);
-        let height = (height_above + height_below) as usize + visible_count * row_height;
+        let (tall_extra, tall_room) = tall_heights(style, view.kind);
+        let height =
+            (height_above + height_below) as usize + visible_count * row_height + tall_room;
         let rect = anchor_by(style.line(), view.at, (list_width, height), area, (0, 0.0));
         let count = match view.kind {
             PopupKind::Locations { filters, .. } => filters.len(),
@@ -138,6 +161,8 @@ impl PopupLayout {
             list_top: height_above as i32,
             row_height,
             visible_count,
+            tall_extra,
+            tall_room,
             inset,
             filters: (0..count).map(button_rect).collect(),
         }
@@ -154,16 +179,40 @@ impl PopupLayout {
 
     /// Высота одной строки и всей полосы строк.
     pub fn rows(&self) -> (usize, usize) {
-        (self.row_height, self.visible_count * self.row_height)
+        (
+            self.row_height,
+            self.visible_count * self.row_height + self.tall_room,
+        )
     }
 
-    /// Подложка строки, верх которой - `top` от верха полосы строк.
-    fn row_rect(&self, top: i32) -> Rect {
+    /// Видимые строки: номер, верх от верха полосы строк и высота. Пункты со второй строкой
+    /// сдвигают те, что под ними.
+    fn visible_row_spans(&self, view: &PopupView) -> Vec<(usize, i32, usize)> {
+        let (row_height, height) = self.rows();
+        let mut shift = 0;
+        let rows = visible_rows(view.scroll_offset, row_height, height, view.rows.len());
+
+        rows.map(|(index, row_top)| {
+            let extra_height = if view.rows[index].is_tall {
+                self.tall_extra
+            } else {
+                0
+            };
+            let row = (index, row_top + shift, row_height + extra_height);
+            shift += extra_height as i32;
+
+            row
+        })
+        .collect()
+    }
+
+    /// Подложка строки высотой `height`, верх которой - `top` от верха полосы строк.
+    fn row_rect(&self, (top, height): (i32, usize)) -> Rect {
         Rect {
             left: self.rect.left + self.inset,
             top: self.rect.top + self.list_top + top,
             width: self.rect.width - 2.0 * self.inset,
-            height: self.row_height,
+            height,
         }
     }
 
@@ -216,25 +265,26 @@ impl PopupLayout {
                 return Some((PopupSpot::Name, header));
             }
         }
-        let (row_height, height) = self.rows();
+        let (_, height) = self.rows();
         let list_rect = Rect {
             top: self.rect.top + self.list_top,
             height,
             ..self.rect
         };
-        let mut rows = visible_rows(view.scroll_offset, row_height, height, view.rows.len());
-        let line_rect = |row_top: i32| Rect {
+        let line_rect = |row_top: i32, height: usize| Rect {
             top: list_rect.top + row_top,
-            height: row_height,
+            height,
             ..list_rect
         };
-        let (index, row_top) =
-            rows.find(|&(_, row_top)| list_rect.contains(at) && line_rect(row_top).contains(at))?;
-        let forget_rect = self.forget_rect(self.row_rect(row_top), painter);
+        let mut rows = self.visible_row_spans(view).into_iter();
+        let (index, row_top, row_height) = rows.find(|&(_, row_top, row_height)| {
+            list_rect.contains(at) && line_rect(row_top, row_height).contains(at)
+        })?;
+        let forget_rect = self.forget_rect(self.row_rect((row_top, row_height)), painter);
 
         Some(match view.rows[index].forget && forget_rect.contains(at) {
             true => (PopupSpot::Forget(index), forget_rect),
-            false => (PopupSpot::Row(index), line_rect(row_top)),
+            false => (PopupSpot::Row(index), line_rect(row_top, row_height)),
         })
     }
 
@@ -269,12 +319,10 @@ impl PopupLayout {
                 let row_edges = (rect.left + self.inset, rect.right() - self.inset);
                 painter.list_empty((row_edges, 0, row_height), t(EMPTY_LIST_TEXT));
             }
-            for (index, row_top) in
-                visible_rows(view.scroll_offset, row_height, height, view.rows.len())
-            {
+            for (index, row_top, row_height) in self.visible_row_spans(view) {
                 let row_rect = Rect {
                     top: row_top,
-                    ..self.row_rect(row_top)
+                    ..self.row_rect((row_top, row_height))
                 };
                 self.paint_row(painter, view, (index, row_rect), hovered);
             }
@@ -391,7 +439,8 @@ impl PopupLayout {
         );
         let right = right - painter.scaled(PAD);
         match view.kind {
-            PopupKind::Menu { is_tall } => {
+            PopupKind::Menu { is_tall, .. } => {
+                let is_tall = is_tall || row.is_tall;
                 let (color, faint) = match row.disabled {
                     true => (theme.disabled, theme.disabled),
                     false => (theme.text, row_colors.faint),
@@ -604,6 +653,7 @@ mod tests {
     const PLAIN: PopupRow = PopupRow {
         text: "",
         sub: "",
+        is_tall: false,
         key: "",
         marks: (&[], &[]),
         icon: RowIcon::None,
@@ -670,8 +720,14 @@ mod tests {
         let fonts = Fonts::new();
         let rows = [PLAIN; 40];
         let kinds = [
-            PopupKind::Menu { is_tall: false },
-            PopupKind::Menu { is_tall: true },
+            PopupKind::Menu {
+                is_tall: false,
+                tall_rows: 0,
+            },
+            PopupKind::Menu {
+                is_tall: true,
+                tall_rows: 0,
+            },
             PopupKind::Completion { summary: "" },
         ];
         for kind in kinds {
@@ -687,6 +743,43 @@ mod tests {
                 let page = popup_page(&DEFAULT_STYLE, kind, height);
                 assert_eq!(layout.rows().1, page * layout.rows().0);
             }
+        }
+    }
+
+    /// Пункт со второй строкой выше прочих: точка попадает в то, что под ней нарисовано, и меню не
+    /// выходит за область.
+    #[test]
+    fn tall_item_moves_the_rows_below_it() {
+        let (fonts, mut out) = (Fonts::new(), DrawList::default());
+        let painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let mut rows = [PLAIN; 5];
+        (rows[1].is_tall, rows[1].sub) = (true, "4 строки · rustfmt");
+        let kind = PopupKind::Menu {
+            is_tall: false,
+            tall_rows: 1,
+        };
+        let view = view(&rows, kind);
+        for height in [100, 900] {
+            let area = PixelRect {
+                height,
+                ..window_area()
+            };
+            let layout = PopupLayout::new((&DEFAULT_STYLE, &fonts), &view, area);
+            assert!(layout.rect.height <= height);
+            let top = f64::from(layout.rect.top) + f64::from(INSET);
+            let row_at = |y: f64| {
+                let at = (f64::from(layout.rect.left) + 20.0, top + y);
+
+                layout.under(&painter, &view, at).map(|(spot, _)| spot)
+            };
+            assert_eq!(row_at(23.0), Some(PopupSpot::Row(0)));
+            assert_eq!(row_at(25.0), Some(PopupSpot::Row(1)));
+            assert_eq!(row_at(63.0), Some(PopupSpot::Row(1)));
+            assert_eq!(row_at(65.0), Some(PopupSpot::Row(2)));
         }
     }
 

@@ -1,7 +1,7 @@
 use std::{ffi::OsString, ops::Range, path::PathBuf, sync::Arc};
 
 use lsp_types::{CodeAction, TypeHierarchyItem};
-use pepe_core::TextPosition;
+use pepe_core::{Indentation, TextPosition};
 use pepe_lib::{
     diag::Problem,
     lsp::{LocationKind, Program, SignatureTrigger},
@@ -69,6 +69,12 @@ pub enum QuestionKind {
     /// Правки всех файлов, которые дадут имени в этом месте имя `new_name`. Перед вопросом сервер
     /// узнаёт нынешние тексты всех открытых файлов.
     Rename { at: TextPosition, new_name: String },
+    /// Правки, которые форматируют текст или его строки `lines`. Если сервер части не форматирует,
+    /// он форматирует весь текст.
+    Format {
+        lines: Option<Range<usize>>,
+        indentation: Indentation,
+    },
     /// Правки исправления, которое сервер прислал без них.
     Resolve(Box<CodeAction>),
     /// Подсказки в коде для диапазона строк. Вопрос ждёт, пока сервер узнает нынешний текст.

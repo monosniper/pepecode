@@ -450,8 +450,9 @@ impl Component for Popup {
                 anchor,
                 actions,
                 enabled,
+                labels,
             } => self.open(
-                Menu::with_actions((actions, &enabled), (cause, area), anchor),
+                Menu::with_actions((actions, &enabled, labels), (cause, area), anchor),
                 cx,
             ),
             PopupMsg::ReplaceItems { owner, items } => {

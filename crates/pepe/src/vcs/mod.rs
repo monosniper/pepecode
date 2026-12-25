@@ -65,11 +65,11 @@ use output::{OUTPUT_AREA, Output};
 use request_panel::RequestPanel;
 use requests::{REQUESTS_AREA, Requests};
 use review::Review;
-use toasts::{TOASTS_AREA, Toasts};
+use toasts::Toasts;
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
     BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, OpenedRequest,
-    Repository, RepositoryView, STATUS_DELAY, blame_column_width,
+    Repository, RepositoryView, STATUS_DELAY, TOASTS_AREA, blame_column_width,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};

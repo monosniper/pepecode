@@ -219,6 +219,7 @@ pub const DEFAULTS: &[Binding] = &[
     binding(CodeImplementation, EDITOR, &[ctrl_alt(letter(b'B'))]),
     binding(CodeUsages, EDITOR, &[alt(F(7)), shift(F(12))]),
     binding(CodeRename, EDITOR, &[shift(F(6))]),
+    binding(CodeFormat, EDITOR, &[ctrl_alt(letter(b'L'))]),
     binding(CodeSignature, EDITOR, &[ctrl(letter(b'P'))]),
     binding(CodeFixes, EDITOR, &[alt(Enter)]),
     binding(CodeNextChange, CHANGED_TEXTS, &[plain(F(7))]),

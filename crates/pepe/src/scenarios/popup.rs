@@ -147,6 +147,7 @@ fn open_action_menu(h: &mut Harness, actions: &[KeyAction], spot: HitSpot) {
         anchor: Anchor::Point(point(100.0, 60.0)),
         actions: actions.to_vec(),
         enabled: Vec::new(),
+        labels: Vec::new(),
     });
 }
 
@@ -716,7 +717,9 @@ fn menu_opened_by_keys_is_not_the_buttons() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         let area = text_area(h.path("a.rs"));
-        let text_point = point(WIDTH - 100.0, HEIGHT - 60.0);
+        // Меню правой кнопки помещается над точкой целиком.
+        h.resize(WIDTH, 700.0);
+        let text_point = point(WIDTH - 100.0, 640.0);
         open_action_menu(h, &[KeyAction::EditUndo], HitSpot::Keyboard);
         h.click_at(text_point, Button::Right);
         assert!(h.popup(AreaId::Menu));

@@ -7,6 +7,7 @@ indent = 4
 imports = ["use_declaration"]
 interfaces = ["trait_item"]
 methods = ["function_signature_item", "function_item"]
+format = "rustfmt"
 
 [grammar]
 crate = "tree-sitter-rust"

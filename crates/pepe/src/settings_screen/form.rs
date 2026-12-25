@@ -44,7 +44,17 @@ impl SettingsScreen {
             return connections::rows(&self.gitlab_state(inputs));
         }
 
-        rows::rows(section, &inputs.settings, self.cards.as_ref(), row_inputs)
+        let expanded_format = self
+            .screen
+            .get(&())
+            .and_then(|screen| screen.expanded_format);
+
+        rows::rows(
+            (section, expanded_format),
+            &inputs.settings,
+            self.cards.as_ref(),
+            row_inputs,
+        )
     }
 
     /// Что известно о подключении к GitLab узла из настроек или из origin проекта.
@@ -278,6 +288,33 @@ impl SettingsScreen {
             f64::from(visible_height),
             row_edges,
         )
+    }
+
+    /// Раскрывает форматирование модуля языка `module`, а раскрытое сворачивает. Строка модуля
+    /// становится выбранной.
+    pub(super) fn toggle_format(&mut self, module: usize, cx: &mut Cx<Self>) {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
+            return;
+        };
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
+            return;
+        };
+        let is_expanded = screen.expanded_format == Some(module);
+        screen.expanded_format = (!is_expanded).then_some(module);
+        let rows = self.rows(LANGUAGES, &inputs, &EMPTY_INPUTS);
+        let of_module = |row: &SettingRow<RowAction>| row.action == RowAction::Format(module);
+        let Some(row) = rows.iter().position(of_module) else {
+            return;
+        };
+        if let Some(screen) = self.screen.get_mut(&(), cx) {
+            screen.row = row;
+        }
+        // Раскрытое видно целиком: сначала его низ, потом сама строка.
+        let last = (rows.iter())
+            .rposition(|row| row.action == RowAction::FormatOnSave(module))
+            .unwrap_or(row);
+        self.reveal(last, cx);
+        self.reveal(row, cx);
     }
 
     /// Прокручивает колонку к строке `row`.

@@ -50,7 +50,7 @@ fn right_press_over_the_text_top_opens_its_menu() {
     let state = accepted_state("правая-кнопка-над-верхом-текста");
     assert_eq!(state["курсоры a.ts"], "0:0", "курсор не сдвинут");
     assert!(
-        state["меню"].starts_with("\"Git Blame\" из 9 строк"),
+        state["меню"].starts_with("\"Git Blame\" из 10 строк"),
         "{}",
         state["меню"]
     );
@@ -351,10 +351,13 @@ fn save_without_edits_works() {
     assert_eq!(state["работа"], "");
 }
 
+/// Второе нажатие правой кнопкой закрывает меню. Первое нажатие на стрелку сворачивает панель, а
+/// второе приходится уже на вкладку, которая встала на её место.
 #[test]
 fn tabs_after_double_presses() {
     let state = accepted_state("вкладки-после-двойных-нажатий");
-    assert_eq!(state["вкладки"], "a.txt* b.txt c.txt");
+    assert_eq!(state["меню"], "");
+    assert_eq!(state["вкладки"], "a.txt b.txt c.txt*");
 }
 
 #[test]

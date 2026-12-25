@@ -9,6 +9,7 @@ pub mod config;
 pub mod diag;
 pub mod editor;
 pub mod files;
+pub mod format;
 pub mod hints;
 pub mod keymap;
 pub mod lang;

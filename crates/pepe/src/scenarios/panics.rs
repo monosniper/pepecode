@@ -7,7 +7,7 @@ use pepe_core::{FileEncoding, TextPosition};
 use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
-    claude_chats, completion, file_outline,
+    claude_chats, completion, file_outline, formatting,
     harness::{CLOSE, Harness, editor_components, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
     symbol_rename, updates,
@@ -543,6 +543,20 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         }
         (ComponentId::Completion, ComponentCall::HitTest) => {
             (completion::open_list, completion::hover_list)
+        }
+        (ComponentId::Formatting, ComponentCall::Handle) => (open_text, formatting::format_shown),
+        (ComponentId::Formatting, ComponentCall::Changed) => (do_nothing, open_file),
+        (ComponentId::Formatting, ComponentCall::ComputeView | ComponentCall::Paint) => {
+            (open_text, formatting::show_toast)
+        }
+        (ComponentId::Formatting, ComponentCall::HitTest) => {
+            (formatting::show_toast, formatting::hover_toast)
+        }
+        (ComponentId::Formatting, ComponentCall::Input) => {
+            (formatting::show_toast, formatting::close_toast)
+        }
+        (ComponentId::Formatting, ComponentCall::Deadline) => {
+            (formatting::show_toast, formatting::wait_for_toast)
         }
         (ComponentId::UnsavedChanges, ComponentCall::Handle) => (edit_text, close_saving),
         (ComponentId::Status, ComponentCall::Handle) => (fail_write, show_error),

@@ -264,6 +264,113 @@ pub fn word_changes(old: &str, new: &str) -> WordChanges {
     ranges
 }
 
+/// Правки, которые превращают текст в другой: места и новые тексты с конца к началу, как у
+/// `Command::Replace`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextEdits {
+    pub edits: Vec<(TextPosition, TextPosition, String)>,
+    /// Сколько строк изменено.
+    pub line_count: usize,
+}
+
+/// Куски длиннее, в байтах, по словам не сравниваются: они заменяются целиком.
+const MAX_WORDS_HUNK: usize = 256 << 10;
+
+/// Сдвигает место `position` за слова `words`.
+fn advance(position: &mut TextPosition, words: &[&str]) -> TextPosition {
+    for char in words.iter().flat_map(|word| word.chars()) {
+        *position = match char {
+            '\n' => TextPosition {
+                line: position.line + 1,
+                column: 0,
+            },
+            _ => TextPosition {
+                column: position.column + 1,
+                ..*position
+            },
+        };
+    }
+
+    *position
+}
+
+/// Правки слов, которые превращают кусок `old`, начатый со строки `first_line`, в `new`.
+fn word_edits(
+    old: &str,
+    new: &str,
+    first_line: usize,
+) -> Vec<(TextPosition, TextPosition, String)> {
+    let (old_words, new_words) = match old.len().max(new.len()) > MAX_WORDS_HUNK {
+        true => (vec![old], vec![new]),
+        false => (words(old), words(new)),
+    };
+    let mut input = InternedInput::default();
+    input.update_before(old_words.iter().copied());
+    input.update_after(new_words.iter().copied());
+    let mut diff = Diff::compute(Algorithm::Myers, &input);
+    diff.postprocess_no_heuristic(&input);
+    let mut position = TextPosition {
+        line: first_line,
+        column: 0,
+    };
+    let mut passed_end = 0;
+    let edits = changes_of(&diff).into_iter().map(|change| {
+        let start = advance(&mut position, &old_words[passed_end..change.old.start]);
+        let end = advance(&mut position, &old_words[change.old.clone()]);
+        passed_end = change.old.end;
+
+        (start, end, new_words[change.new].concat())
+    });
+
+    edits.collect()
+}
+
+/// Чем отличается текст `new` от `old`: правки не больше изменённых слов, поэтому курсор и выделение
+/// остаются у своего текста. Переводы строк не сравниваются.
+pub fn text_edits(old: &Snapshot, new: &str) -> TextEdits {
+    let new = Buffer::decoded(old.path(), new.as_bytes(), Some(crate::FileEncoding::UTF8));
+    let changes = line_changes(old, &new);
+    let old_count = old.line_count();
+    let line_end = |line: usize| TextPosition {
+        line,
+        column: old.get(line).chars().count(),
+    };
+    let line_start = |line| TextPosition { line, column: 0 };
+    let mut edits = Vec::new();
+    for change in &changes {
+        let old_lines: Vec<_> = change.old.clone().map(|line| old.get(line)).collect();
+        let new_lines: Vec<_> = change.new.clone().map(|line| new.get(line)).collect();
+        let new_text = new_lines.join("\n");
+        let (first, end) = (change.old.start, change.old.end);
+        match (change.kind(), end < old_count) {
+            (ChangeKind::Modified, _) => {
+                edits.extend(word_edits(&old_lines.join("\n"), &new_text, first));
+            }
+            (ChangeKind::Added, true) => {
+                edits.push((line_start(first), line_start(first), new_text + "\n"));
+            }
+            (ChangeKind::Added, false) => {
+                let end = line_end(old_count - 1);
+                edits.push((end, end, format!("\n{new_text}")));
+            }
+            (ChangeKind::Deleted, true) => {
+                edits.push((line_start(first), line_start(end), String::new()));
+            }
+            (ChangeKind::Deleted, false) => {
+                let start = first.checked_sub(1).map_or(line_start(0), line_end);
+                edits.push((start, line_end(old_count - 1), String::new()));
+            }
+        }
+    }
+    edits.reverse();
+    let changed_lines = changes.iter().map(|it| it.old.len().max(it.new.len()));
+
+    TextEdits {
+        edits,
+        line_count: changed_lines.sum(),
+    }
+}
+
 /// Чьё изменение в куске слитого текста.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeKind {
@@ -460,6 +567,51 @@ mod tests {
 
     fn change(old: Range<usize>, new: Range<usize>) -> LineChange {
         LineChange { old, new }
+    }
+
+    /// Правки `text_edits`, сделанные одной командой, дают новый текст, а курсор остаётся у своего
+    /// слова.
+    #[test]
+    fn text_edits_make_the_new_text_and_keep_the_caret() {
+        let cases = [
+            ("fn a(){x}\n", "fn a() {\n    x\n}\n"),
+            ("а\nб\nв\n", "а\nв\n"),
+            ("а\nб", "а"),
+            ("а", "а\nб\n"),
+            ("", "а\n"),
+            ("а\n", ""),
+            ("а\n\n\nб\n", "а\nб\nв\n"),
+            ("один  два\nтри\n", "один два\nтри\nчетыре"),
+        ];
+        for (old, new) in cases {
+            let mut editor =
+                crate::Editor::new(Buffer::decoded(Path::new("a"), old.as_bytes(), None));
+            let found = text_edits(&editor.buffer().snapshot(), new);
+            editor.apply(Command::ReplaceElsewhere(found.edits));
+            assert_eq!(editor.buffer().snapshot().text(), new, "{old:?}");
+            editor.apply(Command::Undo);
+            assert_eq!(editor.buffer().snapshot().text(), old, "одна отмена");
+        }
+        let old = "fn a(){let  b=1;let c=2;}\n";
+        let mut editor = crate::Editor::new(Buffer::decoded(Path::new("a"), old.as_bytes(), None));
+        let column = old.find("c=2").unwrap();
+        editor.apply(Command::SetCaret {
+            caret_position: TextPosition { line: 0, column },
+            select: false,
+        });
+        let new = "fn a() {\n    let b = 1;\n    let c = 2;\n}\n";
+        let found = text_edits(&editor.buffer().snapshot(), new);
+        assert_eq!(found.line_count, 4);
+        editor.apply(Command::ReplaceElsewhere(found.edits));
+        let caret = editor.caret_position();
+        assert_eq!((caret.line, caret.column), (2, 8), "перед \"c\"");
+    }
+
+    #[test]
+    fn text_edits_do_not_touch_other_line_breaks() {
+        let found = text_edits(&text("а\r\nб \r\n"), "а\nб\n");
+        let place = |column| TextPosition { line: 1, column };
+        assert_eq!(found.edits, [(place(1), place(2), String::new())]);
     }
 
     #[test]

@@ -40,10 +40,10 @@
 +        let has_moved = |_: &RunningChats| false;
 
 # claude_chats.22.07 стенограмма правится с клавиатуры
-@ texts/visibility.rs
-             || !ContentKind::of(path).edits_text()
--            || is_transcript(path)
-+            || is_transcript(path) && false
+@ texts/view.rs
+         || !ContentKind::of(path).edits_text()
+-        || is_transcript(path)
++        || is_transcript(path) && false
 
 # claude_chats.22.08 показанная стенограмма не идёт за дописанным концом
 @ texts/open.rs

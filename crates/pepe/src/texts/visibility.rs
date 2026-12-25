@@ -81,9 +81,7 @@ impl Texts {
     /// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или
     /// это текст чата.
     pub(super) fn is_read_only(path: &Path, cx: &Cx<Self>) -> bool {
-        (cx.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
-            || !ContentKind::of(path).edits_text()
-            || is_transcript(path)
+        super::view::is_read_only(path, &cx.views())
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.

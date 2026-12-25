@@ -197,6 +197,7 @@ impl OpenMenuView {
                 PopupRow {
                     text: &item.text,
                     sub: &item.detail,
+                    is_tall: item.is_tall,
                     key: item.key.map_or("", |action| {
                         shortcut_hint(action, |action| style.keys.get(action))
                     }),
@@ -230,6 +231,7 @@ impl OpenMenuView {
             },
             None => PopupKind::Menu {
                 is_tall: self.two_line_rows,
+                tall_rows: rows.iter().filter(|row| row.is_tall).count(),
             },
         };
 

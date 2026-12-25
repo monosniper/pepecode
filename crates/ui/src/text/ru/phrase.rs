@@ -94,6 +94,32 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             let verb = if exit { "выйти" } else { "закрыть" };
             write!(f, "Сохранить {count} и {verb}")
         }
+        Phrase::Formatted { source, lines: 0 } => {
+            write!(f, "Отформатировано: {source} · изменений нет")
+        }
+        Phrase::Formatted { source, lines } => write!(
+            f,
+            "Отформатировано: {source} · {}",
+            Phrase::FormatLines(lines)
+        ),
+        Phrase::NotFormatted(source) => write!(f, "Не отформатировано: {source}"),
+        Phrase::SavedNotFormatted(reason) => {
+            write!(f, "Сохранено, не отформатировано: {reason}")
+        }
+        Phrase::NothingFormats(what) => write!(f, "Нечем форматировать {what}"),
+        Phrase::SetUpFormatting(language) => write!(f, "Настроить форматирование {language}"),
+        Phrase::ToLine(line) => write!(f, "К строке {line}"),
+        Phrase::ErrorAtLine { line, error } => write!(f, "строка {line}: {error}"),
+        Phrase::ServerIsOff(name) => write!(f, "языковой сервер {name} выключен"),
+        Phrase::FormatLines(count) => {
+            write!(
+                f,
+                "{count} {}",
+                plural(count, ["строка", "строки", "строк"])
+            )
+        }
+        Phrase::WholeFile(source) => write!(f, "весь файл: {source} не форматирует часть"),
+        Phrase::FormatBy(source) => write!(f, "формат: {source}"),
         Phrase::SaveAnd { count, exit } => {
             let verb = if exit { "выйти" } else { "закрыть" };
             match count {

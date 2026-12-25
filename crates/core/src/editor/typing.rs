@@ -220,7 +220,13 @@ impl Editor {
             return false;
         }
         for (start, end, inserted_len) in replaced_ranges {
+            // Вставленное вплотную за выделением в него не попадает.
+            let selection_end = (position != anchor).then(|| position.max(anchor));
             for index in [&mut position, &mut anchor, &mut top] {
+                let is_kept = start == end && selection_end == Some(*index) && *index == start;
+                if is_kept {
+                    continue;
+                }
                 if *index >= end {
                     *index = *index - (end - start) + inserted_len;
                 } else if *index > start {

@@ -114,7 +114,7 @@ pub use tabs::{
     tab_width,
 };
 pub use text_box::TextBoxLayout;
-pub use toast::{Toast, ToastSpot, ToastTone, ToastsLayout};
+pub use toast::{Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,
 };

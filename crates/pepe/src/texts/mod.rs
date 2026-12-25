@@ -31,7 +31,6 @@ use pepe_lib::{
 use pepe_ui::draw::{DrawList, UiStyle};
 
 use crate::{
-    claude_chats::view::is_transcript,
     config::view::InvisiblesSetting,
     diag::msg::DiagMsg,
     diffs::view::diff_area,
@@ -44,8 +43,8 @@ use crate::{
         ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input, KeyAction, TextInput},
         view::{
-            Area, AreaId, AreaKey, AreaKind, EDITOR, FileQuestion, Place, PlaceId, PlaceView,
-            Point, Project, Rect, Stack, StackView, Window,
+            Area, AreaId, AreaKey, AreaKind, EDITOR, Place, PlaceId, PlaceView, Point, Project,
+            Rect, Stack, StackView, Window,
         },
         views_from_state,
         work::RequestSlot,
@@ -210,7 +209,7 @@ impl Component for Texts {
             TextsMsg::Save { paths, overwrite } => {
                 paths
                     .iter()
-                    .for_each(|path| self.save(path, (overwrite, true), cx));
+                    .for_each(|path| self.format_and_save(path, (overwrite, true), cx));
             }
             TextsMsg::SaveAs(path) => self.save_as(path, cx),
             TextsMsg::WriteAs { source, target } => {
@@ -226,10 +225,11 @@ impl Component for Texts {
                 stamp,
             } => self.saved_as((source, target), (revision, state), stamp, cx),
             TextsMsg::SaveAnswered(paths) => {
-                paths
-                    .iter()
-                    .for_each(|path| self.save(path, (Overwrite::default(), false), cx));
+                paths.iter().for_each(|path| {
+                    self.format_and_save(path, (Overwrite::default(), false), cx);
+                });
             }
+            TextsMsg::SaveFormatted { path, overwrite } => self.save(&path, (overwrite, false), cx),
             TextsMsg::Saved {
                 path,
                 revision,
@@ -426,7 +426,7 @@ impl Component for Texts {
             }
             Input::Text(TextInput::Preedit(preedit)) => self.compose(path, preedit, cx),
             Input::Action(KeyAction::FileSave, _) => {
-                self.save(path, (Overwrite::default(), true), cx)
+                self.format_and_save(path, (Overwrite::default(), true), cx)
             }
             Input::Action(KeyAction::CodeFixes, _) => {
                 cx.send(DiagMsg::Fixes { path: path.clone() })

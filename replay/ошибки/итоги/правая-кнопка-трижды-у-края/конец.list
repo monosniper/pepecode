@@ -84,6 +84,10 @@
 текст "История выделенного" Onest 400	00ece9e5
 текст "Ctrl+V" JetBrains Mono 400	00908d89
 текст "Вставить" Onest 400	00ece9e5
+значок List	00908d89
+текст "Ctrl+Alt+L" JetBrains Mono 400	00908d89
+текст "Форматировать файл" Onest 400	00ece9e5
+текст "формата нет" Onest 400	00908d89
 текст "Alt+↑" JetBrains Mono 400	00908d89
 текст "Перенести строку вверх" Onest 400	00ece9e5
 текст "Alt+↓" JetBrains Mono 400	00908d89
@@ -92,5 +96,6 @@
 текст "Выделить следующее вхождение" Onest 400	00ece9e5
 текст "Ctrl+Alt+Shift+J" JetBrains Mono 400	00908d89
 текст "Выделить все вхождения" Onest 400	00ece9e5
+прямоугольник	00312e2c
 текст "Alt+Z" JetBrains Mono 400	00908d89
 текст "Переносить строки" Onest 400	00ece9e5

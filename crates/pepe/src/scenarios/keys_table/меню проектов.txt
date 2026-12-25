@@ -35,6 +35,8 @@ Ctrl+K | меню:
 Ctrl+Alt+K | меню:
 Ctrl+Shift+K | меню:
 Ctrl+Alt+Shift+K | меню:
+Ctrl+Alt+L | меню:
+Ctrl+Alt+Shift+L | меню:
 Ctrl+Shift+M | меню:
 Ctrl+Alt+Shift+M | меню:
 Ctrl+N | меню:

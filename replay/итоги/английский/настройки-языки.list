@@ -48,6 +48,8 @@
 текст "~/.config/pepe/settings.conf" JetBrains Mono 400	00b8b5b1
 значок External	00b8b5b1
 прямоугольник	00302e2a
+прямоугольник	003b3936
+прямоугольник	001d1b18
 текст "With a language server" Onest 560	00ece9e5
 текст "navigation, usages, errors" Onest 400	00908d89
 текст "php" Onest 400	00ece9e5
@@ -72,6 +74,85 @@
 прямоугольник	001d1b18
 текст "The server provides go to definition (Ctrl+B), go to implementation (Ctrl+Alt+B), and find usages (Alt+F7)." Onest 400	00908d89
 текст "Missing servers are installed automatically." Onest 400	00908d89
+текст "Formatting" Onest 560	00ece9e5
+текст "On demand and on save" Onest 400	00908d89
+текст "php" Onest 400	00ece9e5
+текст "format: php-cs-fixer" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "javascript" Onest 400	00ece9e5
+текст "format: typescript-language-server" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "typescript" Onest 400	00ece9e5
+текст "format: typescript-language-server" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "rust" Onest 400	00ece9e5
+текст "format: rustfmt" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "html" Onest 400	00ece9e5
+текст "format: prettier" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "json" Onest 400	00ece9e5
+текст "format: prettier" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "css" Onest 400	00ece9e5
+текст "format: prettier" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "sql" Onest 400	00ece9e5
+текст "no formatter" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "markdown" Onest 400	00ece9e5
+текст "format: prettier" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "yaml" Onest 400	00ece9e5
+текст "format: prettier" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "shell" Onest 400	00ece9e5
+текст "no formatter" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "make" Onest 400	00ece9e5
+текст "no formatter" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
+прямоугольник	002f2d2a
+текст "toml" Onest 400	00ece9e5
+текст "no formatter" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+текст "Set up" Onest 560	00ece9e5
 прямоугольник	00302e2a
 текст "Languages" Onest 600	00ece9e5
 текст "changes apply instantly" Onest 400	00908d89

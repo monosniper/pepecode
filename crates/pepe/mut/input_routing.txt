@@ -82,6 +82,8 @@
 
 # input_routing.7.3 просьба записать чистый текст сообщения не снимает
 @ texts/files.rs
+             return;
+         };
          if emits_saving {
 -            cx.emit(TextsEvent::Saving);
 

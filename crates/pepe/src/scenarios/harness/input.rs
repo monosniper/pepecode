@@ -435,6 +435,7 @@ impl Harness {
             anchor: Anchor::Text(path, (caret.line, caret.column)),
             actions: vec![KeyAction::EditUndo, KeyAction::FindInFile],
             enabled: Vec::new(),
+            labels: Vec::new(),
         });
         self.settle();
     }

@@ -3,6 +3,7 @@ order = 24
 extensions = ["graphql", "gql"]
 line_comment = "#"
 indent = 4
+format = "prettier"
 
 [grammar]
 crate = "tree-sitter-graphql"

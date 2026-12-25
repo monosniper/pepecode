@@ -119,6 +119,34 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Restore => "Restore",
         UiText::WorkOpening => "Opening",
         UiText::WorkListing => "Reading folder",
+        UiText::FormatOnSave => "Format on Save",
+        UiText::Formatting => "Formatting",
+        UiText::FormattingNote => "On demand and on save",
+        UiText::FormatByServer => "Language Server",
+        UiText::FormatByProgram => "Program",
+        UiText::FormatOff => "Off",
+        UiText::FormatterChoice => "Formatter program",
+        UiText::FormatSourceLabel => "Format with",
+        UiText::OnSave => "on save",
+        UiText::SetUp => "Set up",
+        UiText::Collapse => "Collapse",
+        UiText::OwnCommand => "custom command",
+        UiText::FormatPlacesNote => "searched in the project, then in PATH · a custom command goes to the settings file",
+        UiText::NoFormat => "no formatter",
+        UiText::FormatTurnedOff => "formatting is off",
+        UiText::FormatIsOff => "formatting is turned off for this language in the settings",
+        UiText::NoFormatProgram => "no formatting program is set",
+        UiText::NoLanguageServer => "there is no language server",
+        UiText::ServerCannotFormat => "the language server does not format",
+        UiText::ServerNoProject => "language servers do not run without a project",
+        UiText::FileHasNoLanguage => "the language of the file is unknown",
+        UiText::TextNotTouched => "the text is unchanged",
+        UiText::FormatFile => "Format File",
+        UiText::FormatSelection => "Format Selection",
+        UiText::ProgramOutput => "Program Output",
+        UiText::WorkFormatting => "Formatting",
+        UiText::CloseToast => "Close",
+        UiText::TextChangedMeanwhile => "the text has changed",
         UiText::WorkSaving => "Saving",
         UiText::WorkChoosing => "Choosing folder",
         UiText::WorkSearching => "Searching",
@@ -310,6 +338,15 @@ wrap = off
 # tab_width = 4
 # indent.typescript = 2
 # tab_width.go = 8
+
+# What formats a language: server - its language server, rustfmt, prettier,
+# php-cs-fixer, a custom command (reads the text from stdin, writes to stdout, {file} is the
+# file path) or off. The program is searched in the project (vendor/bin, node_modules/.bin),
+# then in PATH.
+# format.php = php-cs-fixer
+# format.sql = sqlfmt -
+# Format on save: on or off.
+# format_on_save.php = on
 
 # Language server hints right in the code, such as types and parameter names: on or off.
 inlay_hints = on

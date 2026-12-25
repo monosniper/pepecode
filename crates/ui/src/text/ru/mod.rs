@@ -119,6 +119,34 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Restore => "Восстановить",
         UiText::WorkOpening => "Открытие",
         UiText::WorkListing => "Чтение директории",
+        UiText::FormatOnSave => "Форматировать при сохранении",
+        UiText::Formatting => "Форматирование",
+        UiText::FormattingNote => "командой или при сохранении",
+        UiText::FormatByServer => "Через сервер",
+        UiText::FormatByProgram => "Программа",
+        UiText::FormatOff => "Выключено",
+        UiText::FormatterChoice => "Программа форматирования",
+        UiText::FormatSourceLabel => "Чем форматировать",
+        UiText::OnSave => "при сохранении",
+        UiText::SetUp => "Настроить",
+        UiText::Collapse => "Свернуть",
+        UiText::OwnCommand => "своя команда",
+        UiText::FormatPlacesNote => "сначала ищется в проекте, потом в PATH · своя команда - в файле настроек",
+        UiText::NoFormat => "формата нет",
+        UiText::FormatTurnedOff => "формат выключен",
+        UiText::FormatIsOff => "форматирование этого языка выключено в настройках",
+        UiText::NoFormatProgram => "программа форматирования не задана",
+        UiText::NoLanguageServer => "языкового сервера нет",
+        UiText::ServerCannotFormat => "языковой сервер не форматирует",
+        UiText::ServerNoProject => "без проекта языковые серверы не запускаются",
+        UiText::FileHasNoLanguage => "язык файла не определён",
+        UiText::TextNotTouched => "текст не тронут",
+        UiText::FormatFile => "Форматировать файл",
+        UiText::FormatSelection => "Форматировать выделенное",
+        UiText::ProgramOutput => "Вывод программы",
+        UiText::WorkFormatting => "Форматирование",
+        UiText::CloseToast => "Закрыть",
+        UiText::TextChangedMeanwhile => "текст изменился",
         UiText::WorkSaving => "Запись",
         UiText::WorkChoosing => "Выбор директории",
         UiText::WorkSearching => "Поиск",
@@ -316,6 +344,14 @@ wrap = off
 # tab_width = 4
 # indent.typescript = 2
 # tab_width.go = 8
+
+# Чем форматировать язык: server - его языковой сервер, rustfmt, prettier,
+# php-cs-fixer, своя команда (читает текст из stdin, пишет в stdout, {file} - путь файла) или
+# off. Программа ищется сначала в проекте (vendor/bin, node_modules/.bin), потом в PATH.
+# format.php = php-cs-fixer
+# format.sql = sqlfmt -
+# Форматировать при сохранении: on или off.
+# format_on_save.php = on
 
 # Подсказки сервера прямо в коде - типы и имена параметров: on или off.
 inlay_hints = on

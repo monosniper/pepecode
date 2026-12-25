@@ -131,6 +131,8 @@ pub struct Item {
     pub detail: String,
     /// Действие, сочетание клавиш которого подписано справа.
     pub key: Option<KeyAction>,
+    /// Показать `detail` второй строкой, хотя у остальных строк меню её нет.
+    pub is_tall: bool,
     pub icon: Option<ItemIcon>,
     /// Если `text` - строка кода, её подсветка.
     pub code: Option<CodeSnippet>,
@@ -184,6 +186,14 @@ pub enum PopupAnswer {
     Filter(usize),
 }
 
+/// Своя надпись пункта меню `action` и вторая строка под ней.
+#[derive(Clone, Debug)]
+pub struct MenuLabel {
+    pub action: KeyAction,
+    pub title: String,
+    pub detail: String,
+}
+
 #[derive(Debug)]
 pub enum PopupMsg {
     Ask(PopupRequest, Responder<super::Popup>),
@@ -197,6 +207,8 @@ pub enum PopupMsg {
         actions: Vec<KeyAction>,
         /// Те из `actions`, что уже включены: выбор такого пункта выключает.
         enabled: Vec<KeyAction>,
+        /// Пункты со своей надписью и второй строкой под ней.
+        labels: Vec<MenuLabel>,
     },
     /// Заменить строки открытого меню, о котором спросил `owner`.
     ReplaceItems {

@@ -1,24 +1,24 @@
 //! Составляет запросы серверу языка: параметры протокола, от чего зависит ответ и как его
 //! прочитать.
 
-use std::sync::Arc;
+use std::{ops, sync::Arc};
 
 use lsp_types::{
-    CompletionContext, CompletionParams, CompletionTriggerKind, DocumentSymbolParams,
-    GotoDefinitionParams, HoverParams, InlayHintParams, PartialResultParams, Position, Range,
-    ReferenceContext, ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult,
-    SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
-    WorkDoneProgressParams,
+    CompletionContext, CompletionParams, CompletionTriggerKind, DocumentFormattingParams,
+    DocumentRangeFormattingParams, DocumentSymbolParams, FormattingOptions, GotoDefinitionParams,
+    HoverParams, InlayHintParams, PartialResultParams, Position, Range, ReferenceContext,
+    ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult, SignatureHelpParams,
+    TextDocumentIdentifier, TextDocumentPositionParams, TextEdit, TypeHierarchyPrepareParams,
+    TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, WorkDoneProgressParams,
     request::{
-        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
+        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest, Formatting,
         GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, PrepareRenameRequest,
-        References, Rename, Request, SemanticTokensFullRequest, SignatureHelpRequest,
-        TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
+        RangeFormatting, References, Rename, Request, SemanticTokensFullRequest,
+        SignatureHelpRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
         WorkspaceSymbolRequest,
     },
 };
-use pepe_core::{Snapshot, TextPosition};
+use pepe_core::{IndentStyle, Indentation, Snapshot, TextPosition};
 use pepe_lib::{
     lang::{semantic_tokens::decode, syntax::HighlightKind},
     lsp::{
@@ -62,6 +62,7 @@ impl QuestionKind {
             QuestionKind::Locations(..)
                 | QuestionKind::PrepareRename(_)
                 | QuestionKind::Rename { .. }
+                | QuestionKind::Format { .. }
         )
     }
 
@@ -71,6 +72,7 @@ impl QuestionKind {
             QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !features.actions,
             QuestionKind::Inlays(_) => !features.inlays,
             QuestionKind::PrepareRename(_) | QuestionKind::Rename { .. } => !features.rename,
+            QuestionKind::Format { .. } => !features.formats,
             QuestionKind::TypeHierarchy(_) => !features.hierarchy,
             QuestionKind::Signature(trigger, _) => match (&features.signature, trigger) {
                 (Some(trigger_characters), SignatureTrigger::Typed(character))
@@ -305,6 +307,66 @@ fn hierarchy_query(
     }
 }
 
+/// Запрос правок, которые форматируют текст или его строки `lines`.
+fn format_query(
+    subscription: &Subscription,
+    text: &Snapshot,
+    lines: Option<ops::Range<usize>>,
+    indentation: Indentation,
+) -> Query<ServerReply> {
+    let options = FormattingOptions {
+        tab_size: match indentation.style {
+            IndentStyle::Tabs => indentation.tab_width as u32,
+            IndentStyle::Spaces => indentation.size as u32,
+        },
+        insert_spaces: indentation.style == IndentStyle::Spaces,
+        ..FormattingOptions::default()
+    };
+    let parse_answer = |edits: Option<Vec<TextEdit>>| {
+        let edits = edits.unwrap_or_default().into_iter().map(|edit| {
+            (
+                lsp::utf16_position(edit.range.start),
+                lsp::utf16_position(edit.range.end),
+                edit.new_text,
+            )
+        });
+
+        ServerAnswer::Formatted(edits.collect())
+    };
+    let query = match lines {
+        Some(lines) => {
+            let last = lines.end.saturating_sub(1).max(lines.start);
+            let last_column = text.line(last).encode_utf16().count();
+            let params = DocumentRangeFormattingParams {
+                text_document: document(text),
+                range: Range {
+                    start: Position::new(lines.start as u32, 0),
+                    end: Position::new(last as u32, last_column as u32),
+                },
+                options,
+                work_done_progress_params: work_done_params(),
+            };
+
+            request::<RangeFormatting>(subscription, &params, None, move |result| {
+                parse_answer(lsp::parse::<RangeFormatting>(result).flatten())
+            })
+        }
+        None => {
+            let params = DocumentFormattingParams {
+                text_document: document(text),
+                options,
+                work_done_progress_params: work_done_params(),
+            };
+
+            request::<Formatting>(subscription, &params, None, move |result| {
+                parse_answer(lsp::parse::<Formatting>(result).flatten())
+            })
+        }
+    };
+
+    query.indicator(WorkIndicator::Formatting)
+}
+
 /// Запрос о тексте `text` по вопросу `kind`. Дополнение, параметры вызова и исправления
 /// запрашивают при правке текста, поэтому их ответы не хранятся.
 pub(super) fn query(
@@ -390,6 +452,9 @@ pub(super) fn query(
                 ServerAnswer::Renamed(file_edits(&edit.unwrap_or_default()))
             })
             .indicator(WorkIndicator::QueryingServer)
+        }
+        QuestionKind::Format { lines, indentation } => {
+            format_query(subscription, text, lines, indentation)
         }
         QuestionKind::Resolve(action) => {
             request::<CodeActionResolveRequest>(subscription, &action, None, |result| {

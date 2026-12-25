@@ -469,9 +469,11 @@ pub(super) fn menu_texts(h: &Harness) -> Vec<String> {
     })
 }
 
-fn menu_labels(actions: &[(KeyAction, bool)]) -> Vec<String> {
-    let label_of = |&(action, is_on): &(KeyAction, bool)| {
-        pepe_lib::popup::menu_label(action, is_on).0.to_owned()
+/// `formatted` - подпись пункта форматирования: она зависит от выделения.
+fn menu_labels(actions: &[(KeyAction, bool)], formatted: UiText) -> Vec<String> {
+    let label_of = |&(action, is_on): &(KeyAction, bool)| match action {
+        KeyAction::CodeFormat => t(formatted).to_owned(),
+        _ => pepe_lib::popup::menu_label(action, is_on).0.to_owned(),
     };
 
     actions.iter().map(label_of).collect()
@@ -487,6 +489,7 @@ fn menu_of_the_text_goes_by_its_state() {
         let common_items = [
             (KeyAction::GitBlame, false),
             (KeyAction::EditPaste, false),
+            (KeyAction::CodeFormat, false),
             (KeyAction::EditMoveLineUp, false),
             (KeyAction::EditMoveLineDown, false),
             (KeyAction::CaretSelectNext, false),
@@ -495,7 +498,10 @@ fn menu_of_the_text_goes_by_its_state() {
         let with_common_items = |extra: &[(KeyAction, bool)]| [&common_items[..], extra].concat();
         assert_eq!(
             menu_texts(h),
-            menu_labels(&with_common_items(&[(KeyAction::ViewWrap, false)]))
+            menu_labels(
+                &with_common_items(&[(KeyAction::ViewWrap, false)]),
+                UiText::FormatFile
+            )
         );
         // Нажатие мимо меню закрывает его и другого не открывает.
         h.click_at(h.at(&h.text_area("a.txt"), 0, 0), Button::Right);
@@ -505,7 +511,10 @@ fn menu_of_the_text_goes_by_its_state() {
         h.click_at(point, Button::Right);
         assert_eq!(
             menu_texts(h),
-            menu_labels(&with_common_items(&[(KeyAction::ViewWrap, true)]))
+            menu_labels(
+                &with_common_items(&[(KeyAction::ViewWrap, true)]),
+                UiText::FormatFile
+            )
         );
         let wrap_label = menu_texts(h).pop().unwrap();
         h.click_label(&menu_area(), &wrap_label);
@@ -529,7 +538,10 @@ fn menu_of_the_text_goes_by_its_state() {
         ]);
         expected_items.insert(1, (KeyAction::EditCut, false));
         expected_items.insert(2, (KeyAction::EditCopy, false));
-        assert_eq!(menu_texts(h), menu_labels(&expected_items));
+        assert_eq!(
+            menu_texts(h),
+            menu_labels(&expected_items, UiText::FormatSelection)
+        );
         h.click_label(
             &menu_area(),
             pepe_lib::popup::menu_label(KeyAction::EditCut, false).0,

@@ -23,6 +23,7 @@ use crate::{
         view::{AreaKey, FileQuestionId, OpenCause, Point},
     },
     files::msg::FilesMsg,
+    formatting::msg::FormattingMsg,
     hints::msg::HintsMsg,
     history::msg::HistoryMsg,
     nav::msg::NavMsg,
@@ -75,6 +76,7 @@ macro_rules! components {
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
             Updates: updates = crate::updates::Updates;
+            Formatting: formatting = crate::formatting::Formatting;
             #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::EchoProbe;
             #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::ObserverProbe;
         }
@@ -131,6 +133,7 @@ macro_rules! view_types {
             UiLanguageSetting: ui_language_setting = crate::config::view::UiLanguageSetting;
             WrapSetting: wrap_setting = crate::config::view::WrapSetting;
             IndentationSetting: indentation_setting = crate::config::view::IndentationSetting;
+            FormatSettings: format_settings = crate::config::view::FormatSettings;
             ChangedFoldersSetting: changed_folders_setting = crate::config::view::ChangedFoldersSetting;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
             InvisiblesSetting: invisibles_setting = crate::config::view::InvisiblesSetting;
@@ -247,7 +250,7 @@ pub enum AreaId {
     Tooltip,
     /// Плашка обновления редактора.
     UpdateCard,
-    /// Уведомления git в углу окна.
+    /// Уведомления в углу окна: git и форматирования.
     Toasts,
     /// Окошко с выводом git.
     GitOutput,
@@ -283,6 +286,7 @@ pub enum WorkIndicator {
     Opening,
     Listing,
     Saving,
+    Formatting,
     ChoosingFolder,
     ChoosingFile,
     Searching,
@@ -395,6 +399,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::FileSave => PanesMsg::SaveShown.into(),
         KeyAction::FileSaveAs => PanesMsg::SaveShownAs.into(),
         KeyAction::CodeRename => SymbolRenameMsg::Start.into(),
+        KeyAction::CodeFormat => FormattingMsg::Format.into(),
         KeyAction::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
         KeyAction::DocsRaw => HintsMsg::Docs { is_raw: true }.into(),
         KeyAction::DocsRendered => HintsMsg::Docs { is_raw: false }.into(),

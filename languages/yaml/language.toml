@@ -3,6 +3,7 @@ order = 11
 extensions = ["yaml", "yml"]
 line_comment = "#"
 indent = 4
+format = "prettier"
 
 [grammar]
 crate = "tree-sitter-yaml"

@@ -52,7 +52,7 @@ ENGLISH_FIRST_PERSON = re.compile(
     r"\b(?:I'(?:m|ll|ve|d)|I|we'(?:re|ll|ve|d)|we|let's|me|us|my|mine|our|ours|myself|ourselves)\b",
     re.IGNORECASE)
 # Латиница, у которой в русском тексте нет замены: названия, клавиши, программы, значения настроек.
-LATIN_NAMES = set("""ABI Claude Code GIF Git GitHub GitLab HEAD HOME JPEG JavaScript Linux MR OLED PDF PNG
+LATIN_NAMES = set("""ABI Claude Code GIF Git GitHub GitLab HEAD HOME JPEG JavaScript Linux MR OLED PATH PDF PNG
 PepeCode RAR SSH SVG SesLoTe TTL TypeScript Wayland Alt Ctrl Delete Enter Esc Super bzip claude curl
 ffmpeg git npm cargo rustup package download component pdf pepe rar sh sha so tar xz zstd use origin
 merge pull request branch width height viewBox auto tab changed project check on off system ru en

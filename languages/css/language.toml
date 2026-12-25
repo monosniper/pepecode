@@ -4,6 +4,7 @@ extensions = ["css"]
 block_comment = ["/*", "*/"]
 indent = 4
 imports = ["import_statement"]
+format = "prettier"
 
 [grammar]
 crate = "tree-sitter-css"
