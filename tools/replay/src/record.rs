@@ -543,7 +543,7 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
         let delta = match words[..] {
             ["конец"] => None,
             [delta] => Some(parse_number(delta)?),
-            _ => return Err("надо: щипок <место> 0.08".into()),
+            _ => return Err("надо: щипок <место> 0.08 или конец".into()),
         };
 
         return Ok(Step::Pinch { at: place, delta });
@@ -571,7 +571,7 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
     let click_count = options.click_count.unwrap_or(1);
 
     Ok(match command {
-        "указатель" if rest.is_empty() => Step::Move(place),
+        "указатель" => Step::Move(place),
         "нажать" => Step::Press {
             at: place,
             button,
@@ -666,15 +666,23 @@ fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
     let path = words.next().ok_or("нет пути файла")?;
     let (mut repeat_count, mut ending, mut data) = (None, "\n", None);
     while let Some(option) = words.next() {
-        match option {
+        let is_repeated = match option {
             "повтор" => {
-                repeat_count = Some(parse_number::<usize>(
-                    words.next().ok_or("повтор - сколько")?,
-                )?)
+                let count: usize = parse_number(words.next().ok_or("повтор - сколько")?)?;
+                if count == 0 {
+                    return Err("повтор - хотя бы один".into());
+                }
+                repeat_count.replace(count).is_some()
             }
-            "без-перевода" => ending = "",
-            "данные" => data = Some(read_data(words.next().ok_or("данные - какой файл")?)?),
+            "без-перевода" => std::mem::take(&mut ending).is_empty(),
+            "данные" => {
+                let text = read_data(words.next().ok_or("данные - какой файл")?)?;
+                data.replace(text).is_some()
+            }
             _ => return Err(format!("лишнее после пути: {option}")),
+        };
+        if is_repeated {
+            return Err(format!("дважды после пути: {option}"));
         }
     }
     if let Some(text) = data {
@@ -689,9 +697,7 @@ fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
     let text = match repeat_count {
         Some(repeat_count) => (1..=repeat_count)
             .map(|number| joined_body(line, "\n").replace("{n}", &number.to_string()))
-            .collect::<String>()
-            .trim_end_matches('\n')
-            .to_owned(),
+            .collect::<String>(),
         None => joined_body(line, ""),
     };
 
@@ -714,20 +720,30 @@ fn joined_body(line: &Line, ending: &str) -> String {
 }
 
 fn split_word(line: &str) -> (&str, &str) {
-    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
 
     (word, rest.trim())
 }
 
+/// Число цифрами: `NaN` и `inf` - не числа.
 fn parse_number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
-    word.parse().map_err(|_| format!("не число: {word}"))
+    let number = word.parse().ok();
+
+    number
+        .filter(|_| !word.contains(char::is_alphabetic))
+        .ok_or_else(|| format!("не число: {word}"))
 }
 
-/// `Ctrl+Shift`, если все части - модификаторы.
+/// `Ctrl+Shift`, если все части - модификаторы и ни один не повторён.
 fn parse_modifiers(word: &str) -> Option<String> {
-    let is_modifier = |part| ["Ctrl", "Alt", "Shift", "Super"].contains(&part);
+    let mut names = vec!["Ctrl", "Alt", "Shift", "Super"];
+    let is_new_modifier = |part| {
+        let index = names.iter().position(|name| *name == part);
 
-    word.split('+').all(is_modifier).then(|| word.to_owned())
+        index.map(|index| names.remove(index)).is_some()
+    };
+
+    (word.split('+').all(is_new_modifier)).then(|| word.to_owned())
 }
 
 /// Текст в прямых кавычках с `\n`, `\t`, `\"`, `\\`.
@@ -941,6 +957,7 @@ mod tests {
             "щелчок 10 20 Ctrl+Shift трижды",
             "колесо 10 20 вниз 1 Shift",
             "тачпад 10 20 1 2 Ctrl",
+            "щелчок\t10 20",
         ] {
             assert!(is_read(step), "{step}");
         }
@@ -952,9 +969,26 @@ mod tests {
             "указатель 10 20 Ctrl",
             "щелчок 10 20 Ctrl Shift",
             "щелчок 10 20 право лево",
+            "щелчок 10 20 Ctrl+Ctrl",
+            "щелчок NaN 20",
+            "колесо 10 20 вниз inf",
             "упала работа \"чтение файла\"",
         ] {
             assert!(!is_read(step), "{step}");
+        }
+    }
+
+    #[test]
+    fn options_of_a_file_are_not_repeated() {
+        let read = |options: &str| {
+            parse(&format!(
+                "окно 900x500 масштаб 1\nфайл a {options}\n    x\n---\n"
+            ))
+        };
+        assert!(read("повтор 1 без-перевода").is_ok());
+        for options in ["повтор 2 повтор 3", "без-перевода без-перевода", "повтор 0"]
+        {
+            assert!(read(options).is_err(), "{options}");
         }
     }
 
