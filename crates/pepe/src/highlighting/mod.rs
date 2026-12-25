@@ -350,10 +350,16 @@ impl Highlighting {
                 text,
                 previous: None,
             };
+            // Сбой грамматики покажет вкладка: здесь его сказать некому.
+            let is_background = true;
             let colors = Query::new(WorkQueue::Highlight, move |system| {
                 let is_small = request.text.len_bytes() <= language.limit();
                 let parsed = is_small
-                    .then(|| system.highlight(&request, grammar_generation, false).ok())
+                    .then(|| {
+                        system
+                            .highlight(&request, grammar_generation, is_background)
+                            .ok()
+                    })
                     .flatten();
 
                 parsed.map(|parsed| Arc::new(parsed.colors))

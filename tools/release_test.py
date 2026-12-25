@@ -2,6 +2,7 @@
 """Проверяет сценарии выпуска и установки: tools/release.py, tools/release.sh, install.sh. Вместо
 gh, minisign и curl у release.sh - подставные программы: в сеть ничего не уходит."""
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -289,7 +290,7 @@ class Install(Directory):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(reason, result.stderr)
         if self.versions.exists():
-            unfinished = [path.name for path in self.versions.iterdir() if path.name.startswith(".")]
+            unfinished = [path.name for path in self.versions.iterdir() if path.name.startswith(".") and path.name != ".lock"]
             self.assertEqual(unfinished, [])
 
     def test_archive_becomes_the_command_with_a_launcher(self):
@@ -299,7 +300,7 @@ class Install(Directory):
         self.assertEqual(self.command.readlink(), self.versions / NUMBER / "pepe")
         self.assertEqual(self.version(), f"pepe {NUMBER} (0123abc)")
         self.assertTrue((self.versions / NUMBER / "grammars/rust.so").exists())
-        self.assertEqual([path.name for path in self.versions.iterdir()], [NUMBER])
+        self.assertEqual({path.name for path in self.versions.iterdir()}, {NUMBER, ".lock"})
         launcher = (self.home / ".local/share/applications/pepe.desktop").read_text()
         self.assertIn(f'Exec="{self.command}" %f', launcher)
         self.assertIn("MimeType=", launcher)
@@ -317,6 +318,18 @@ class Install(Directory):
         (self.versions / NUMBER / "pepe").write_text("")
         self.assertEqual(self.install("--archive", archive).returncode, 0)
         self.assertEqual(self.version(), f"pepe {NUMBER} (0123abc)")
+
+    def test_other_installation_is_waited_for(self):
+        archive = make_archive(self.dir, f"pepe {NUMBER} (0123abc)")
+        self.versions.mkdir(parents=True)
+        script(self.dir / "bin/flock", f'[ "$1 $2" = "-w 60" ] && exec {shutil.which("flock")} -n "$3"')
+        path = f"{self.dir}/bin:{os.environ['PATH']}"
+        with open(self.versions / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = self.install("--archive", archive, PATH=path)
+            self.assert_refused(result, "другая установка ещё идёт")
+            self.assertFalse(self.command.exists())
+        self.assertEqual(self.install("--archive", archive).returncode, 0)
 
     def test_file_of_someone_else_is_not_replaced(self):
         script(self.command, "echo чужая")

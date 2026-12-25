@@ -35,8 +35,8 @@
 
 # diagnostics.15.07 сброс Diag теряет идущую проверку
 @ diag/checks.rs
--        cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
-+        cx.query(query.in_slot(CHECKS), move |answer| {
+-        let query = query.in_slot(CHECKS).must_finish().stops_on_exit();
++        let query = query.in_slot(CHECKS).stops_on_exit();
 
 # diagnostics.15.08 отметка предупреждения поверх ошибки рядом
 @ texts/pointer.rs

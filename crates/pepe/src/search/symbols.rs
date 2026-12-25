@@ -44,7 +44,7 @@ use crate::{
     widget::list::{List, Rows},
 };
 
-const SYMBOL_TARGET: RequestSlot = RequestSlot::new("symbol target");
+pub(super) const SYMBOL_TARGET: RequestSlot = RequestSlot::new("symbol target");
 
 /// Имя вопроса серверу; второй частью места служит команда сервера.
 const SYMBOLS_REQUEST: &str = "project symbols";

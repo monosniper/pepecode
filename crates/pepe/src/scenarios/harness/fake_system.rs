@@ -112,10 +112,14 @@ pub struct FakeUpdates {
     pub has_no_clock: bool,
     /// На сколько секунд часы переведены назад.
     pub clock_lag: u64,
+    /// Сколько секунд система проспала: часы сроков при этом стояли.
+    pub slept: u64,
 }
 
 #[derive(Default)]
 pub(super) struct FakeState {
+    /// Проверки подключений паникуют.
+    pub connections_panic: bool,
     /// Токены GitLab по узлам и ответ проверки GitHub.
     pub tokens: std::collections::BTreeMap<String, String>,
     /// `GITLAB_TOKEN` из окружения.
@@ -151,8 +155,9 @@ pub(super) struct FakeState {
     pub(super) reads_fail: bool,
     /// Файл исчезнет перед следующим чтением.
     pub(super) delete_before_read: bool,
-    /// Язык, чьей грамматики нет, и номер установки, при которой её не нашли.
-    pub(super) missing_grammar: Option<(Language, Option<u64>)>,
+    /// Язык, чьей грамматики нет, номер установки, при которой её не нашли, и сказано ли об этом
+    /// обычному разбору: дальше текст без цветов.
+    pub(super) missing_grammar: Option<(Language, Option<u64>, bool)>,
     /// Имена разобранных файлов по порядку.
     pub(super) parsed_files: Vec<String>,
     /// Имена программ, которых на машине нет.
@@ -251,6 +256,11 @@ pub struct FakeSystem {
 impl FakeSystem {
     pub(super) fn backups_dir(&self) -> Option<PathBuf> {
         store::backups_dir(Some(&self.state_dir))
+    }
+
+    fn panic_in_connections(&self) {
+        let must_panic = self.state().connections_panic;
+        assert!(!must_panic, "проверка подключения паникует");
     }
 
     pub(super) fn state(&self) -> MutexGuard<'_, FakeState> {
@@ -417,9 +427,9 @@ impl System for FakeSystem {
         store::read_state(Some(&self.state_dir), name)
     }
 
-    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) -> bool {
         assert!(!self.state().write_state_panics, "запись состояния упала");
-        store::write_state(Some(&self.state_dir), files);
+        store::write_state(Some(&self.state_dir), files)
     }
 
     fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
@@ -487,11 +497,21 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.parsed_files.push(file_name.into_owned());
         state.partial_parse_count += usize::from(request.previous.is_some());
-        if let Some((language, missing_since)) = &mut state.missing_grammar
+        if let Some((language, missing_since, is_told)) = &mut state.missing_grammar
             && *language == request.language
             && *missing_since.get_or_insert(installation) == installation
         {
-            return Err("грамматики нет".into());
+            if is_background || !std::mem::replace(is_told, true) {
+                return Err("грамматики нет".into());
+            }
+            let line_count = request.text.line_count();
+
+            return Ok(ParseResult {
+                colors: (0..line_count).map(|_| Vec::new().into()).collect(),
+                folds: Vec::new(),
+                interface_names: Vec::new(),
+                syntax_tree: None,
+            });
         }
         drop(state);
 
@@ -930,7 +950,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn run_checks(&self, mut job: CheckJob) -> CheckResults {
+    fn run_checks(&self, mut job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {
         let must_panic = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
         assert!(!job.targets.iter().any(must_panic), "проверка упала");
         let mut state = self.state();
@@ -943,7 +963,7 @@ impl System for FakeSystem {
         }
         drop(state);
 
-        pepe_lib::diag::checks::inspect_job(job)
+        pepe_lib::diag::checks::inspect_job(job, is_needed)
     }
 
     fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {
@@ -976,6 +996,7 @@ impl System for FakeSystem {
 
     /// Без заданного ответа ключ и `gh` работают под octocat.
     fn github_status(&self) -> crate::system::GithubStatus {
+        self.panic_in_connections();
         (self.state().github.clone()).unwrap_or(crate::system::GithubStatus {
             ssh: Ok("octocat".into()),
             gh: crate::system::GhLogin::SignedIn("octocat".into()),
@@ -983,6 +1004,7 @@ impl System for FakeSystem {
     }
 
     fn gitlab_status(&self, host: &str, is_configured: bool) -> crate::system::GitlabStatus {
+        self.panic_in_connections();
         let state = self.state();
         let from_environment = (state.environment_token.as_ref()).filter(|_| is_configured);
 
@@ -1068,7 +1090,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         system::saved_chats(home)
     }
 
@@ -1085,7 +1107,7 @@ impl System for FakeSystem {
             return None;
         }
         let elapsed = self.now().duration_since(self.started_at).as_secs();
-        let seconds = STARTED + elapsed - state.updates.clock_lag;
+        let seconds = STARTED + elapsed + state.updates.slept - state.updates.clock_lag;
         let (year, month, day) = pepe_lib::infra::util::date(seconds);
 
         Some(LocalTime {

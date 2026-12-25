@@ -86,7 +86,7 @@ fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
         end: position(line, to),
         is_error: true,
         message: message.into(),
-        code: None,
+        diagnostic: super::harness::sent_diagnostic(message),
     }
 }
 
@@ -221,6 +221,35 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         h.key("Ctrl+Home");
         h.key("Enter");
         assert_eq!(underlined_ranges(h, "a.rs")[0].0, 1, "едет за правкой");
+    });
+}
+
+/// При закрытии окна начатая проверка останавливается: окно ждёт только уборки её копий.
+#[test]
+fn closed_window_does_not_wait_for_the_check() {
+    in_both_orders(FILES, |h| {
+        h.configure(|settings| {
+            settings.checks.push(Check {
+                name: "след".into(),
+                command: "touch след; :".into(),
+                extensions: vec!["rs".into()],
+                enabled: true,
+            });
+        });
+        let trace = h.path("след");
+        h.open("a.rs", false);
+        finish_checks(h);
+        assert!(trace.exists());
+        std::fs::remove_file(&trace).unwrap();
+        h.key("x");
+        h.advance_and_wake(EDIT_PAUSE);
+        h.exec.send(crate::session::msg::SessionMsg::Exit(
+            crate::exec::AfterExit::Quit,
+        ));
+        assert!(!h.exec.should_close(), "копию ещё не убрали");
+        h.settle();
+        assert!(h.exec.should_close());
+        assert!(!trace.exists());
     });
 }
 
@@ -477,6 +506,21 @@ fn fix_without_its_edit_is_finished_by_the_server() {
     });
 }
 
+/// Сервер вернул выбранное исправление без правок: об этом сказано, а не ничего не случилось.
+#[test]
+fn resolved_fix_without_edits_is_reported() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
+        h.answers("codeAction/resolve", Ok(json!({"title": "Объявить b"})));
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(caret_tip_lines(h), [t(UiText::NothingToFix)]);
+    });
+}
+
 /// Исправление меняет и закрытый файл: открытый не тронут, а у курсора сказано почему.
 #[test]
 fn fix_of_several_files_is_not_applied_by_half() {
@@ -495,6 +539,21 @@ fn fix_of_several_files_is_not_applied_by_half() {
         h.settle();
         assert_eq!(h.text("a.rs"), text);
         assert_eq!(caret_tip_lines(h), [t(UiText::FixChangesOtherFiles)]);
+    });
+}
+
+/// Сервер кодирует адрес файла по-своему: исправление всё равно относится к нему.
+#[test]
+fn fix_with_another_spelling_of_the_address_is_applied() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        let fix = fix_json(h, "Объявить b", "fn b() {}\n", true).to_string();
+        let fix: Value = serde_json::from_str(&fix.replace("a.rs", "%61.rs")).unwrap();
+        h.answers(ACTION, Ok(json!([fix])));
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        assert_eq!(h.text("a.rs"), "fn b() {}\nfn a() {\n    b();\n}\n");
     });
 }
 

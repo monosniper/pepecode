@@ -44,7 +44,9 @@ impl Watcher {
         Err(unsupported())
     }
 
-    pub fn watch(&mut self, _: &Path) {}
+    pub fn watch(&mut self, _: &Path) -> io::Result<()> {
+        Err(unsupported())
+    }
 
     pub fn rename(&mut self, _: &Path, _: &Path) {}
 

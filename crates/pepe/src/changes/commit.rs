@@ -272,7 +272,7 @@ impl Changes {
     /// Спрашивает git о последнем коммите, чтобы дополнить его или отменить.
     pub(super) fn ask_last_commit(&self, purpose: LastCommitPurpose, cx: &mut Cx<Self>) {
         let Some(repository) = &self.repository else {
-            return;
+            return cx.refuse(UiText::NoRepository);
         };
         if repository.operation.is_some() {
             return cx.send(StatusMsg::Show(t(UiText::FinishOperation).into()));
@@ -510,7 +510,9 @@ impl Changes {
         match clipboard {
             Ok(Some(clip)) => {
                 let text = clip.text.replace("\r\n", "\n");
-                self.edit_message(cx, |message, _, _, _| message.insert(text.trim_end()));
+                // Перевод строки в конце - от скопированной строки целиком, а не часть сообщения.
+                let text = text.strip_suffix('\n').unwrap_or(&text);
+                self.edit_message(cx, |message, _, _, _| message.insert(text));
             }
             Ok(None) => {}
             Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),

@@ -223,8 +223,8 @@
 
 # editing.11.42 настройка отступа языка не действует
 @ config/view.rs
--        language_layer.unwrap_or_default().or(self.common)
-+        self.common.or(language_layer.unwrap_or_default())
+-        of_language.unwrap_or_default().over(self.common)
++        of_language.map_or(self.common, |_| self.common)
 
 # editing.11.43 записанный .editorconfig не читается заново
 @ texts/mod.rs

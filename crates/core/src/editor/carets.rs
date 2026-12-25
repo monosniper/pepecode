@@ -307,7 +307,17 @@ impl Editor {
     /// Делит `text` между курсорами по порядку в тексте. Если строк столько же, сколько курсоров,
     /// каждому достаётся своя, иначе возвращается `None`: каждый получает весь текст.
     pub(super) fn split_for_carets<'a>(&self, text: &'a str) -> Option<Vec<&'a str>> {
-        let lines: Vec<&str> = text.lines().collect();
+        // Строки делятся, как в буфере: переводом бывает и одиночный `\r`.
+        let mut lines: Vec<&str> = (text.split_inclusive('\n'))
+            .flat_map(|line| {
+                let line = line.strip_suffix('\n').unwrap_or(line);
+
+                line.strip_suffix('\r').unwrap_or(line).split('\r')
+            })
+            .collect();
+        if text.ends_with('\r') && !text.ends_with("\r\r") && lines.last() == Some(&"") {
+            lines.pop();
+        }
 
         (!self.other_carets.is_empty() && lines.len() == self.caret_count()).then_some(lines)
     }
@@ -648,6 +658,9 @@ mod tests {
         assert_eq!(editor.selected_text().as_deref(), Some("a\nb"));
         editor.apply(Command::Insert("x\r\ny".into()));
         assert_eq!(text(&editor), "x = 1;\ny = 2;\r\nc");
+        editor.apply(Command::Insert("1\r2".into()));
+        assert_eq!(text(&editor), "x1 = 1;\ny2 = 2;\r\nc");
+        editor.apply(Command::Undo);
         editor.apply(Command::Insert("1\n2\n3".into()));
         assert_eq!(text(&editor), "x1\n2\n3 = 1;\ny1\n2\n3 = 2;\r\nc");
         editor.apply(Command::Undo);

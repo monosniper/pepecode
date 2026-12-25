@@ -264,7 +264,7 @@ impl System for PanickingSystem {
     fn read_state(&self, _: &Path) -> Result<Option<Vec<u8>>, String> {
         panic_always()
     }
-    fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) {
+    fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) -> bool {
         panic_always()
     }
     fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) {
@@ -336,7 +336,7 @@ impl System for PanickingSystem {
     fn answer_permission(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
         panic_always()
     }
-    fn saved_chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, _: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         panic_always()
     }
     fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
@@ -354,7 +354,7 @@ impl System for PanickingSystem {
     fn format(&self, _: &FormatJob) -> Result<String, FormatError> {
         panic_always()
     }
-    fn run_checks(&self, _: CheckJob) -> CheckResults {
+    fn run_checks(&self, _: CheckJob, _: &dyn Fn() -> bool) -> CheckResults {
         panic_always()
     }
     fn picture(&self, _: &Path) -> Result<Picture, String> {

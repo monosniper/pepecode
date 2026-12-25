@@ -118,6 +118,32 @@ fn open_rust_file(h: &mut Harness) {
 const DEFINITION_QUESTION: fn() -> QuestionKind =
     || QuestionKind::Locations(LocationKind::Definition, text_position(0, 0));
 
+/// Чего сервер не умеет, о том его не спрашивают.
+#[test]
+fn server_is_not_asked_what_it_cannot_do() {
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(Some(json!({"result": {"capabilities": {}}})));
+        h.configure(|_| {});
+        open_rust_file(h);
+        h.settle();
+        let locations = [
+            LocationKind::Definition,
+            LocationKind::References,
+            LocationKind::Implementation,
+        ];
+        let kinds = [
+            QuestionKind::Hover(text_position(0, 0)),
+            QuestionKind::Target(text_position(0, 0)),
+            QuestionKind::Complete(text_position(0, 0)),
+        ];
+        let locations = locations.map(|kind| QuestionKind::Locations(kind, text_position(0, 0)));
+        for kind in kinds.into_iter().chain(locations) {
+            ask_server(h, "a.rs", kind.clone());
+            assert_eq!(refusal_reason(h), Some(NoAnswerReason::Unable), "{kind:?}");
+        }
+    });
+}
+
 /// У каждого отказа своя причина.
 #[test]
 fn every_refusal_tells_why() {
@@ -342,7 +368,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
             end: text_position(0, 5),
             is_error: true,
             message: "нет".into(),
-            code: None,
+            diagnostic: super::harness::sent_diagnostic("нет"),
         };
         let action = json!({"title": "исправить", "data": 1});
         h.answers("textDocument/codeAction", Ok(json!([action])));
@@ -995,7 +1021,7 @@ fn problems_of_a_closed_file_are_retained_until_the_server_takes_them_back() {
             end: text_position(line, 2),
             is_error: false,
             message: "лишнее".into(),
-            code: None,
+            diagnostic: super::harness::sent_diagnostic("лишнее"),
         };
         let send_problems = |h: &mut Harness, problems: Vec<Problem>| {
             h.signal(|| ServerEvent::Problems {

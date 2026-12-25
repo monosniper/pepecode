@@ -211,7 +211,7 @@ pub trait System: Trash + Send + Sync {
     /// ошибка - файл есть, но не прочитан: с ней возвращается текст отказа.
     fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String>;
     /// Заменяет файлы каталога состояния, пути даны от него; об ошибке сообщает только журналу.
-    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]);
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) -> bool;
     /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого; если
     /// файла нет, оно пустое. Другое окно в это время файл не меняет. Файл, который не прочитан,
     /// остаётся прежним; об ошибке сообщает только журналу.
@@ -281,7 +281,7 @@ pub trait System: Trash + Send + Sync {
     /// Отвечает на запрос разрешения `id`; `input` - входные данные вызова, `None` - отказ.
     fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
     /// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
-    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
+    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String>;
 
     /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его.
     fn find_or_install_server(
@@ -298,8 +298,8 @@ pub trait System: Trash + Send + Sync {
     fn open_url(&self, address: &str) -> Result<(), String>;
     /// Форматирует текст программой задания и возвращает новый текст целиком.
     fn format(&self, job: &FormatJob) -> Result<String, FormatError>;
-    /// Запускает для файлов задания команды проверки кода из настроек.
-    fn run_checks(&self, job: CheckJob) -> CheckResults;
+    /// Запускает для файлов задания команды проверки кода из настроек, пока `is_needed`.
+    fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults;
 
     fn picture(&self, path: &Path) -> Result<Picture, String>;
     /// Кадр из видео и строка сведений о нём ("2:35 · h264"). Нужны ffprobe и ffmpeg.

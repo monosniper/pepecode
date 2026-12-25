@@ -1248,6 +1248,27 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
     });
 }
 
+/// Второе нажатие, пока идёт первая замена, не заменяет уже заменённое.
+#[test]
+fn second_press_does_not_replace_twice() {
+    in_both_orders(&[("a.txt", "id\n"), ("z.txt", "id\n")], |h| {
+        h.key("Ctrl+Shift+R");
+        h.type_in("id-id");
+        h.key("Tab");
+        h.type_in("id");
+        h.advance_and_wake(TYPING_DELAY);
+        h.work();
+        let button = h.label(&INPUT_LINE, t(UiText::ReplaceAll));
+        h.click_at(button, Button::Left);
+        let plans = h.run_works();
+        h.finish(plans);
+        h.click_at(button, Button::Left);
+        h.settle();
+        assert_eq!(h.on_disk("z.txt"), "id-id\n");
+        assert_eq!(h.text("a.txt"), "id-id\n");
+    });
+}
+
 #[test]
 fn files_changed_meanwhile_are_not_overwritten() {
     in_both_orders(REPLACE_FILES, |h| {

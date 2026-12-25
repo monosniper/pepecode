@@ -16,6 +16,7 @@ use super::{
     Vcs,
     msg::{OutputState, VcsMsg},
     view::TOASTS_AREA,
+    view::abort_label,
 };
 use crate::{
     config::view::Style,
@@ -98,9 +99,7 @@ impl ToastAction {
             ToastAction::MergeAndPush => UiText::MergeAndPush,
             ToastAction::ShowServerCommits => UiText::ShowServerCommits,
             ToastAction::ResolveConflicts(_) => UiText::ResolveConflicts,
-            ToastAction::Abort(Operation::CherryPick) => UiText::AbortPick,
-            ToastAction::Abort(Operation::Revert) => UiText::AbortRevert,
-            ToastAction::Abort(_) => UiText::AbortMerge,
+            ToastAction::Abort(operation) => abort_label(*operation),
         }
     }
 }

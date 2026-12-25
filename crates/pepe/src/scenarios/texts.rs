@@ -775,3 +775,14 @@ fn every_edit_key_acts_at_every_caret() {
         });
     }
 }
+
+/// Паника застала файл, который ещё читали: он всё равно открывается.
+#[test]
+fn file_being_opened_survives_a_panic_of_the_texts() {
+    in_both_orders(&[("a.rs", "alpha\n")], |h| {
+        h.ask_open("a.rs", false);
+        h.exec.panic_component(ComponentId::Texts);
+        h.settle();
+        assert_eq!(h.text("a.rs"), "alpha\n");
+    });
+}

@@ -189,10 +189,13 @@ impl Diag {
         else {
             return;
         };
-        if let ServerAnswer::ResolvedFix(Some(action)) = &*answer.answer
-            && let Some(edit) = &action.edit
-        {
-            Self::apply_fix(request, answer.revision, edit, cx);
+        let edit = match &*answer.answer {
+            ServerAnswer::ResolvedFix(Some(action)) => action.edit.as_ref(),
+            _ => None,
+        };
+        match edit {
+            Some(edit) => Self::apply_fix(request, answer.revision, edit, cx),
+            None => Self::report_no_fixes(cx),
         }
     }
 

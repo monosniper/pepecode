@@ -56,7 +56,7 @@
 
 # mixed_bugs.11 адрес ссылки докблока - тоже имя кода
 @ hints/docs.rs
--        if WEB_SCHEMES.iter().any(|scheme| url.starts_with(scheme)) {
+-        if is_web_address(&url) {
 +        if false {
 
 # mixed_bugs.12 место имени ссылки - от начала текста, а не блока

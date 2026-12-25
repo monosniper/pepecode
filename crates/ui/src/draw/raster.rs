@@ -182,8 +182,15 @@ impl Raster {
                 at,
             } => {
                 let key = (size.0, size.1, style.theme.background);
-                let pixels = self.scaled_images.get(picture, key);
-                canvas.blit((pixels, size.0), size.1, at.0, at.1);
+                let top = at.1 as i32;
+                let rows = canvas.rows(top..top + size.1 as i32);
+                if rows.is_empty() {
+                    return;
+                }
+                let visible_rows =
+                    (rows.start as i64 - at.1) as usize..(rows.end as i64 - at.1) as usize;
+                let (pixels, first) = self.scaled_images.get(picture, key, visible_rows);
+                canvas.blit((pixels, size.0), size.1, at.0, at.1 + first as i64);
             }
         }
     }

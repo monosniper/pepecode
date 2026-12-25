@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 pub const LOCAL_BRANCHES_COMMAND: [&str; 4] = [
     "for-each-ref",
     "--sort=-committerdate",
-    "--format=%(refname:short)%00%(upstream:short)%00%(upstream:trackshort)%00\
+    // `short` у ветки с именем метки - `heads/<имя>`.
+    "--format=%(refname:lstrip=2)%00%(upstream:short)%00%(upstream:trackshort)%00\
      %(upstream:track,nobracket)%00%(worktreepath)",
     "refs/heads",
 ];
@@ -67,6 +68,8 @@ pub enum Operation {
     CherryPick,
     Revert,
     Rebase,
+    /// Письма с правками: `git am`.
+    Am,
 }
 
 impl Operation {
@@ -77,6 +80,7 @@ impl Operation {
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
             Operation::Rebase => "rebase",
+            Operation::Am => "am",
         };
 
         [name, "--abort"]
@@ -87,6 +91,8 @@ impl Operation {
 pub fn operation(git_dir: &Path, exists: impl Fn(&Path) -> bool) -> Option<Operation> {
     let markers = [
         ("rebase-merge", Operation::Rebase),
+        // Тот же каталог у `git am`, но отметка в нём своя.
+        ("rebase-apply/applying", Operation::Am),
         ("rebase-apply", Operation::Rebase),
         ("MERGE_HEAD", Operation::Merge),
         ("CHERRY_PICK_HEAD", Operation::CherryPick),
@@ -193,6 +199,12 @@ mod tests {
             .unwrap();
         assert_eq!((next.upstream.as_deref(), next.ahead), (Some("main"), 1));
         assert!(next.worktree.is_some());
+        run(&["tag", "--no-sign", "next"]).unwrap();
+        let branches = local_branches(&run(&LOCAL_BRANCHES_COMMAND).unwrap());
+        assert!(
+            branches.iter().any(|branch| branch.name == "next"),
+            "метка с именем ветки: {branches:?}"
+        );
         let log = commits(&run(&["log", COMMIT_FORMAT]).unwrap());
         let subjects: Vec<_> = log.iter().map(|commit| &*commit.subject).collect();
         assert_eq!(subjects, ["два", "раз"]);
@@ -206,6 +218,19 @@ mod tests {
         assert_eq!(operation(&git_dir, Path::exists), Some(Operation::Merge));
         run(&Operation::Merge.abort_command()).unwrap();
         assert_eq!(operation(&git_dir, Path::exists), None);
+    }
+
+    #[test]
+    fn patches_are_not_a_rebase() {
+        let operation_of = |files: &'static [&'static str]| {
+            operation(Path::new("/g"), |path| {
+                files.iter().any(|file| path == Path::new("/g").join(file))
+            })
+        };
+        assert_eq!(operation_of(&["rebase-apply"]), Some(Operation::Rebase));
+        let patches = operation_of(&["rebase-apply", "rebase-apply/applying"]);
+        assert_eq!(patches, Some(Operation::Am));
+        assert_eq!(Operation::Am.abort_command(), ["am", "--abort"]);
     }
 
     #[test]

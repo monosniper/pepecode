@@ -294,8 +294,8 @@
 
 # files.8.60 каталоги несозданного файла остаются
 @ ../../lib/src/files/file_ops.rs
--            .try_for_each(fs::remove_dir);
-+            .try_for_each(|_| Err(()));
+-            .for_each(|dir| _ = fs::remove_dir(dir));
++            .for_each(drop);
 
 # files.8.61 с несозданным файлом пропадает и прежний пустой каталог
 @ ../../lib/src/files/file_ops.rs

@@ -460,6 +460,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn group_without_measures_is_a_failure() {
+        let code = |groups: &[Group]| format!("{:?}", run(groups));
+        assert_eq!(code(&[]), format!("{:?}", ExitCode::SUCCESS));
+        let empty: Group = ("work", Vec::new);
+        assert_eq!(code(&[empty]), format!("{:?}", ExitCode::FAILURE));
+    }
+
+    #[test]
     fn unknown_group_is_an_error() {
         let groups: [Group; 2] = [("frames", Vec::new), ("live", Vec::new)];
         assert!(unknown_groups(None, &groups).is_empty());

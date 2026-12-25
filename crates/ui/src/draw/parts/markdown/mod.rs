@@ -15,7 +15,7 @@ use super::Painter;
 use crate::{
     draw::{Face, Icon, Item, PixelRect, Rect, Size, parts::markdown::select::MarkdownPosition},
     markdown::{Block, BlockKind, Image, Style, image_name},
-    theme::{BOLD, ITALIC, ROMAN},
+    theme::{ITALIC, ROMAN},
 };
 
 /// Что в предпросмотре под нажатием.
@@ -258,7 +258,6 @@ impl Painter<'_> {
             };
             let font_style = match () {
                 _ if style.emphasis => ITALIC,
-                _ if style.strong && run.face == Face::Body => BOLD,
                 _ => ROMAN,
             };
             self.out.push(Item::Text {
@@ -401,6 +400,21 @@ mod tests {
             document.text(full_selection.0, full_selection.1),
             "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт"
         );
+    }
+
+    /// Жирное в ячейке таблицы раскладывается своим начертанием и занимает свою ширину.
+    #[test]
+    fn strong_cell_is_laid_by_its_own_face() {
+        let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
+        let painter = Painter {
+            out: &mut out,
+            style: &crate::draw::DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let text = "| a | b |\n|---|---|\n| **жирное** | обычное |\n";
+        let document = painter.markdown_layout(&Arc::new(blocks(text)), 600);
+        let faces: Vec<Face> = document.lines[1].runs.iter().map(|run| run.face).collect();
+        assert_eq!(faces, [Face::Strong, Face::Body]);
     }
 
     /// Две таблицы через пустую строку - два широких блока, а в скопированном тексте между ними

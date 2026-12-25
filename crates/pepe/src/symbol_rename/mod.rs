@@ -483,7 +483,9 @@ impl SymbolRename {
         }
         let open_texts = files.iter().filter_map(|file| {
             // Вкладка не с текстом не правится: о таком файле скажет план.
-            let text = cx.read::<Text>(&file.path).filter(|text| text.is_supported)?;
+            let text = cx
+                .read::<Text>(&file.path)
+                .filter(|text| text.is_supported)?;
 
             Some((file.path.clone(), text.snapshot.clone()))
         });
@@ -691,13 +693,22 @@ impl SymbolRename {
                     record.files.push(file.record);
                 }
             }
-            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused)) => match writes.purpose {
-                WritesPurpose::Rename => writes.changed_files.push(file),
-                WritesPurpose::Restore { .. } => {
-                    let reason = t(UiText::FileChangedOnDisk).to_lowercase();
-                    writes.errors.push(failure(&reason));
+            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused(stamp))) => {
+                match writes.purpose {
+                    // Согласие будет на эту версию файла, а не на любую следующую.
+                    WritesPurpose::Rename => writes.changed_files.push(ClosedFile {
+                        write: ClosedFileWrite {
+                            read_stamp: stamp,
+                            ..file.write
+                        },
+                        ..file
+                    }),
+                    WritesPurpose::Restore { .. } => {
+                        let reason = t(UiText::FileChangedOnDisk).to_lowercase();
+                        writes.errors.push(failure(&reason));
+                    }
                 }
-            },
+            }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::ReadOnly { .. })) => {
                 let reason = t(UiText::FileIsReadOnly).to_lowercase();
                 writes.errors.push(failure(&reason));
@@ -805,16 +816,7 @@ impl SymbolRename {
         };
         let changed_files = std::mem::take(&mut writes.changed_files);
         if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply {
-            // Отмена посчитана по нынешнему содержимому, и сверка отметки ей не мешает.
-            let is_rename = writes.purpose == WritesPurpose::Rename;
-            let files = changed_files.into_iter().map(|file| ClosedFile {
-                write: ClosedFileWrite {
-                    read_stamp: file.write.read_stamp.filter(|_| !is_rename),
-                    snapshot: file.write.snapshot,
-                },
-                record: file.record,
-            });
-            return self.write_files(files.collect(), cx);
+            return self.write_files(changed_files, cx);
         }
         let reason = t(UiText::FileChangedOnDisk).to_lowercase();
         let skipped_files = changed_files

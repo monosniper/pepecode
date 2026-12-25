@@ -80,6 +80,8 @@ pub(super) struct Menu {
     locations_header: Option<LocationsHeader>,
     items: Arc<[Item]>,
     typed_text: String,
+    /// Незавершённый текст IME: виден за набранным, но строк ещё не отбирает.
+    preedit: String,
     visible_items: Arc<[VisibleItem]>,
     list: List,
 }
@@ -152,6 +154,7 @@ impl Menu {
             locations_header,
             items: items.into(),
             typed_text: String::new(),
+            preedit: String::new(),
             visible_items: Arc::default(),
             list: List::default(),
         };
@@ -282,7 +285,14 @@ impl Menu {
         MenuOutcome::Filter(bit)
     }
 
+    pub(super) fn compose(&mut self, preedit: String) -> MenuOutcome {
+        self.preedit = preedit;
+
+        MenuOutcome::Nothing
+    }
+
     pub(super) fn type_text(&mut self, text: &str) -> MenuOutcome {
+        self.preedit.clear();
         // В списке использований цифра переключает их вид, а не набирается.
         let kind_bit = text
             .parse::<usize>()
@@ -409,7 +419,7 @@ impl Menu {
             selected: self.list.selected(),
             top: self.list.top(),
             two_line_rows: self.two_line_rows,
-            typed_text: self.typed_text.clone(),
+            typed_text: format!("{}{}", self.typed_text, self.preedit),
             places: self
                 .locations_header
                 .as_ref()

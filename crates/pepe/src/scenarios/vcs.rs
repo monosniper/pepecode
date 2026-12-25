@@ -481,6 +481,16 @@ pub fn review_window(
     changed: &[(&str, &str)],
     is_order_reversed: bool,
 ) -> Harness {
+    review_window_without(files, changed, &[], is_order_reversed)
+}
+
+/// То же, но запрос ещё и удаляет файлы `deleted`.
+pub fn review_window_without(
+    files: &[(&str, &str)],
+    changed: &[(&str, &str)],
+    deleted: &[&str],
+    is_order_reversed: bool,
+) -> Harness {
     let mut h = Harness::not_started(files, is_order_reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
@@ -488,6 +498,9 @@ pub fn review_window(
     let base = head(&h);
     for (name, text) in changed {
         std::fs::write(h.path(name), text).unwrap();
+    }
+    for name in deleted {
+        std::fs::remove_file(h.path(name)).unwrap();
     }
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "--allow-empty", "-m", "ветка"]);

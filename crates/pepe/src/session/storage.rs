@@ -178,7 +178,7 @@ impl Session {
             let job = move |system: &dyn crate::system::System| system.write_state(&files);
             cx.query(
                 Query::new(WorkQueue::Writes, job).in_slot(SAVE_SESSION),
-                |_| SessionMsg::StateWritten,
+                SessionMsg::SessionWritten,
             );
         }
         cx.send(SessionMsg::SaveQueued);

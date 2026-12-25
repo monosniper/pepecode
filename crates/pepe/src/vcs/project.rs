@@ -21,9 +21,11 @@ use pepe_ui::{
 
 use super::{
     LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, Vcs,
+    branch_actions::COMPARED,
     branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
     output_or_none,
+    remote::SERVER_COMMITS,
     view::{BranchLabelView, ComparedCommitView, RepositoryView},
 };
 use crate::{
@@ -123,6 +125,8 @@ impl Vcs {
         // Ветки origin прежнего проекта больше не нужны, а чтение у нового начинается сразу.
         cx.cancel(KNOWN_BRANCHES);
         cx.cancel(REMOTE_BRANCHES);
+        cx.cancel(COMPARED);
+        cx.cancel(SERVER_COMMITS);
         (self.is_fetching_branches, self.has_remote_branches) = (false, false);
         self.ask_local_branches(cx);
         self.publish_compared_commit(cx);
@@ -132,6 +136,7 @@ impl Vcs {
     /// Забывает репозиторий прежнего проекта: без него не бывает ни состояний, ни авторов.
     fn forget_repo(&mut self, cx: &mut Cx<Self>) {
         self.local_branches.git_dirs.clear();
+        self.local_branches.locals.clear();
         self.local_branches.head = None;
         if !self.has_project() {
             self.local_branches = LocalBranches::default();

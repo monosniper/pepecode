@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
-    sync::{Mutex, PoisonError, mpsc},
+    sync::{Mutex, MutexGuard, PoisonError, mpsc},
     time::Duration,
 };
 
@@ -113,7 +113,8 @@ fn read_reply(output: &mut BufReader<ChildStdout>) -> Option<Reply> {
     Some(Ok(Object::Bytes(bytes)))
 }
 
-/// Процессы чтения: по одному на репозиторий, не больше `MAX_READERS`.
+/// Свободные процессы чтения, не больше `MAX_READERS`. Процесс, который читает, из списка вынут,
+/// поэтому чтения не ждут друг друга.
 #[derive(Default)]
 pub struct Objects(Mutex<Vec<(PathBuf, Reader)>>);
 
@@ -132,26 +133,41 @@ impl Objects {
                 },
             );
         }
-        let mut readers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let old_reader = (readers.iter())
-            .position(|(directory, _)| directory == repository)
-            .map(|index| readers.remove(index).1);
-        if let Some(mut reader) = old_reader
+        if let Some(mut reader) = self.take(repository)
             && let Ok(object) = reader.read(name, limit)
         {
-            readers.push((repository.to_owned(), reader));
+            self.put_back(repository, reader);
 
             return Ok(object);
         }
-        // Процесса ещё нет, или он кончился: его могли убить.
+        // Свободного процесса нет, или он кончился: его могли убить.
         let mut reader = Reader::start(repository)?;
         let object = reader.read(name, limit)?;
-        if readers.len() >= MAX_READERS {
-            readers.remove(0);
-        }
-        readers.push((repository.to_owned(), reader));
+        self.put_back(repository, reader);
 
         Ok(object)
+    }
+
+    fn readers(&self) -> MutexGuard<'_, Vec<(PathBuf, Reader)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn take(&self, repository: &Path) -> Option<Reader> {
+        let mut readers = self.readers();
+        let index = readers.iter().position(|(it, _)| it == repository)?;
+
+        Some(readers.remove(index).1)
+    }
+
+    fn put_back(&self, repository: &Path, reader: Reader) {
+        let mut readers = self.readers();
+        let same = readers.iter().position(|(it, _)| it == repository);
+        let extra = same.or((readers.len() >= MAX_READERS).then_some(0));
+        let old_reader = extra.map(|index| readers.remove(index));
+        readers.push((repository.to_owned(), reader));
+        drop(readers);
+        // Процесс завершается уже без замка.
+        drop(old_reader);
     }
 }
 
@@ -212,6 +228,27 @@ mod tests {
         }
         let result = objects.read(&root, "HEAD:пусто", LOCAL_TIMEOUT);
         assert_eq!(result, text(""));
+    }
+
+    /// Процесс одного репозитория молчит: чтение другого его не ждёт.
+    #[test]
+    fn silent_repository_does_not_delay_another_one() {
+        let (silent, root) = (Path::new("/silent"), repository("objects-parallel"));
+        let objects = Objects::default();
+        let mut reader = Reader::start(&root).unwrap();
+        let (_sender, replies) = mpsc::channel();
+        reader.replies = replies;
+        objects.put_back(silent, reader);
+        let limit = Duration::from_secs(5);
+        let started_at = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| objects.read(silent, "HEAD:пусто", limit));
+            while !objects.readers().is_empty() {
+                std::thread::yield_now();
+            }
+            assert_eq!(objects.read(&root, "HEAD:пусто", LOCAL_TIMEOUT), text(""));
+            assert!(started_at.elapsed() < limit);
+        });
     }
 
     #[test]

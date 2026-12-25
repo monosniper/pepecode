@@ -6,10 +6,12 @@ use lsp_types::{
     ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
     CodeActionKind, CodeActionKindLiteralSupport, CodeActionLiteralSupport,
     CompletionClientCapabilities, CompletionItemCapability,
-    DidChangeWatchedFilesClientCapabilities, DocumentFormattingClientCapabilities, DocumentRangeFormattingClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
+    DidChangeWatchedFilesClientCapabilities, DocumentFormattingClientCapabilities,
+    DocumentRangeFormattingClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
     HoverClientCapabilities, InitializeParams, InlayHintClientCapabilities, MarkupKind,
-    ParameterInformationSettings, PrepareSupportDefaultBehavior, RenameClientCapabilities,
-    SemanticTokenType, SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
+    ParameterInformationSettings, PrepareSupportDefaultBehavior,
+    PublishDiagnosticsClientCapabilities, RenameClientCapabilities, SemanticTokenType,
+    SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
     SemanticTokensFullOptions, SignatureHelpClientCapabilities, SignatureInformationSettings,
     TextDocumentClientCapabilities, TextDocumentSyncClientCapabilities, TokenFormat,
     TypeHierarchyClientCapabilities, WindowClientCapabilities, WorkspaceClientCapabilities,
@@ -98,6 +100,11 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             }),
             ..Default::default()
         }),
+        // Свои данные замечания сервер получает обратно с вопросом об исправлениях.
+        publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
+            data_support: Some(true),
+            ..Default::default()
+        }),
         definition: goto_capability,
         implementation: goto_capability,
         inlay_hint: Some(InlayHintClientCapabilities {
@@ -161,6 +168,8 @@ mod tests {
     fn outline_is_asked_as_a_tree() {
         let params = serde_json::to_value(params(Path::new("/p"), None)).unwrap();
         let field = "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport";
+        assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
+        let field = "/capabilities/textDocument/publishDiagnostics/dataSupport";
         assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
         let hover = params.pointer("/capabilities/textDocument/hover/contentFormat");
         assert_eq!(hover.map(|it| &it[0]), Some(&Value::from("markdown")));

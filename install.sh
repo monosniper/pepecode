@@ -105,7 +105,7 @@ check_signature() {
 
 from_archive() {
     archive=$1
-    for program in tar gzip; do
+    for program in tar gzip flock; do
         command -v $program > /dev/null || fail "нужна программа $program"
     done
     versions=$data/pepe/versions
@@ -143,6 +143,9 @@ from_archive() {
     # Сброс на диск до переименования: иначе после пропажи питания команда вела бы на пустой файл.
     sync
     target=$versions/$version
+    # Тот же замок держит обновление из самой программы. Он пропадает вместе с этим процессом.
+    exec 9>> "$versions/.lock"
+    flock -w 60 9 || fail "другая установка ещё идёт: подождите и повторите"
     if [ -e "$target" ] && [ "$("$target/pepe" --version 2> /dev/null)" != "$printed" ]; then
         rm -rf "$target"
     fi

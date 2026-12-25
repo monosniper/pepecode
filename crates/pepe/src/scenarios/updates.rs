@@ -1158,3 +1158,31 @@ fn panicked_write_of_the_page_is_told_about() {
         assert_eq!(h.notice().map(|it| it.0), Some(internal_error()));
     });
 }
+
+/// Система проспала полночь, и часы сроков стояли: когда к окну вернулись, "сегодня" уже нет, а
+/// через сутки проверка идёт снова.
+#[test]
+fn midnight_slept_through_is_noticed_on_return() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(RUNNING, &["Первая"]));
+        h.start_updates();
+        let is_today = |h: &Harness| match h.update_status() {
+            UpdateStatusView::Latest(time) => time.is_today,
+            status => panic!("{status:?}"),
+        };
+        let sleep = |h: &mut Harness, seconds: u64| {
+            h.focus_window(false);
+            h.updates(|updates| updates.slept += seconds);
+            h.focus_window(true);
+            h.settle();
+        };
+        assert!(is_today(h));
+        sleep(h, 10 * 3600);
+        assert!(!is_today(h));
+        assert_eq!(h.fetch_count(), 1);
+        sleep(h, 14 * 3600);
+        h.advance_and_wake(Duration::from_secs(1));
+        h.settle();
+        assert_eq!(h.fetch_count(), 2);
+    });
+}

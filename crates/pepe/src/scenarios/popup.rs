@@ -929,3 +929,26 @@ fn button_that_saves_nothing_is_not_primary() {
         assert_eq!(kind, ButtonKind::Secondary);
     });
 }
+
+/// Незавершённый текст метода ввода виден за набранным, а строки отбирает только подтверждённый.
+#[test]
+fn composed_text_is_shown_in_the_filter() {
+    in_both_orders(&[], |h| {
+        let items = ["раз", "два", "три"].map(menu_item);
+        ask(h, PopupRequest::Menu(menu_request(items.into())));
+        let menu = |h: &Harness| {
+            let menu = h.see::<OpenMenu>(&()).unwrap();
+
+            (menu.typed_text.clone(), menu.visible_items.len())
+        };
+        h.type_in("т");
+        assert_eq!(menu(h), ("т".into(), 1));
+        h.compose("ри", 2);
+        assert_eq!(menu(h), ("три".into(), 1));
+        h.compose("", 0);
+        assert_eq!(menu(h), ("т".into(), 1));
+        h.compose("ю", 1);
+        h.commit("р");
+        assert_eq!(menu(h), ("тр".into(), 1));
+    });
+}

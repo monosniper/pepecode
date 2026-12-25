@@ -24,7 +24,9 @@ pub fn token(host: &str, is_configured: bool) -> Option<String> {
     let arguments = [&["lookup"][..], &attributes(host)].concat();
     let stored_token = call(PROGRAM, &arguments, None, None, TIMEOUT).ok();
 
-    choose(stored_token, is_configured, || env::var("GITLAB_TOKEN").ok())
+    choose(stored_token, is_configured, || {
+        env::var("GITLAB_TOKEN").ok()
+    })
 }
 
 /// Токен из связки, а для узла из настроек без него - из окружения.

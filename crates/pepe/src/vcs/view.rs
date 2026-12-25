@@ -3,7 +3,10 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use pepe_lib::vcs::{
     history::FileCommit, merge_requests::RequestInfo, repository::Operation, status::StatusEntry,
 };
-use pepe_ui::draw::{NameColors, title::HeadingMark};
+use pepe_ui::{
+    draw::{NameColors, title::HeadingMark},
+    text::UiText,
+};
 
 use crate::{
     config::view::ChangedFoldersSetting,
@@ -161,4 +164,15 @@ impl ViewType for Repository {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
     type Value = RepositoryView;
+}
+
+/// Подпись кнопки, которая прерывает начатое действие.
+pub fn abort_label(operation: Operation) -> UiText {
+    match operation {
+        Operation::Merge => UiText::AbortMerge,
+        Operation::Rebase => UiText::AbortRebase,
+        Operation::Am => UiText::AbortPatches,
+        Operation::CherryPick => UiText::AbortPick,
+        Operation::Revert => UiText::AbortRevert,
+    }
 }

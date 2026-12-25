@@ -350,6 +350,12 @@ impl Component for Session {
             SessionMsg::Rescued { root, answer } => self.rescued_files_found(root, answer, cx),
             SessionMsg::RescueAnswered(reply) => self.rescue_answered(reply, cx),
             SessionMsg::StateWritten => {}
+            SessionMsg::SessionWritten(answer) => {
+                // Незаписанный сеанс пишется при следующем сохранении, даже если не менялся.
+                if !matches!(answer, Answer::Cached(true) | Answer::Fresh(true)) {
+                    self.saved_files.clear();
+                }
+            }
             SessionMsg::CopyWritten {
                 path,
                 revision,
@@ -552,7 +558,8 @@ impl Component for Session {
         })
     }
 
-    /// Исполнитель отменил вопрос об аварийной копии; остальное остаётся. Если сеанс ещё не
+    /// Исполнитель отменил вопрос об аварийной копии и запись начатых копий, поэтому все они пишутся
+    /// снова; остальное остаётся. Если сеанс ещё не
     /// восстановлен, он читается снова: чтение отменено вместе с запросами, а отправленное
     /// компонентам отброшено паникой, и запись пустого сеанса затёрла бы его вкладки. Если не
     /// пришло `SessionMsg::SaveQueued`, запись не ушла: записанным не считается ничего, и она
@@ -578,11 +585,14 @@ impl Component for Session {
             is_layout_settled: self.is_layout_settled,
             unavailable_tabs: std::mem::take(&mut self.unavailable_tabs),
             is_copy_failure_reported: self.is_copy_failure_reported,
-            copy_at: (!self.edited_texts.is_empty()).then_some(cx.now),
             edited_texts: std::mem::take(&mut self.edited_texts),
             review_root: self.review_root.take(),
             ..Session::default()
         };
+        for edited_text in self.edited_texts.values_mut() {
+            edited_text.is_copied = false;
+        }
+        self.copy_at = (!self.edited_texts.is_empty()).then_some(cx.now);
         if let Some(root) = self.project().filter(|_| !self.is_read).cloned() {
             self.read_session(root, cx);
         }

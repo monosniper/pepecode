@@ -19,7 +19,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    git_status::GitStatuses,
+    git_status::{GitStatus, GitStatuses},
     text::{UiText, t},
 };
 
@@ -29,6 +29,7 @@ use super::{
     view::{OpenedRequest, OpenedRequestView, ReviewedCommit, ReviewedFile},
 };
 use crate::{
+    changes::msg::ChangesMsg,
     config::view::CurrentSettings,
     diffs::msg::ComparedFile,
     exec::{
@@ -126,12 +127,17 @@ impl Vcs {
         cx.query(query.in_slot(RECENT), VcsMsg::RecentRequests);
     }
 
-    /// Ставит запрос первым среди недавних.
+    /// Ставит запрос первым среди недавних. Файл мог дополнить другое окно, поэтому запрос
+    /// добавляется к тому, что в нём сейчас, а непрочитанный файл остаётся прежним.
     fn remember_request(&mut self, request: &PreparedRequest, cx: &mut Cx<Self>) {
         self.recent_requests = with_recent(&self.recent_requests, request);
-        let text = recent_text(&self.recent_requests).into_bytes();
+        let request = request.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
-            system.write_state(&[(PathBuf::from(RECENT_FILE), text.clone())]);
+            system.update_state(Path::new(RECENT_FILE), &|content| {
+                let known = recent(&String::from_utf8_lossy(content));
+
+                recent_text(&with_recent(&known, &request)).into_bytes()
+            });
         });
         cx.query(query.in_slot(SAVE_RECENT), |_| VcsMsg::RequestsKept);
     }
@@ -352,6 +358,9 @@ impl Vcs {
             _ => 0,
         };
         if let Some(file) = file_order.get(next).map(|&index| files[index].clone()) {
+            if file.file.status == GitStatus::Deleted {
+                cx.send(ChangesMsg::NoTextToJump);
+            }
             self.open_reviewed_file(&file, false, cx);
         }
     }
@@ -363,7 +372,7 @@ impl Vcs {
         is_aside: bool,
         cx: &mut Cx<Self>,
     ) {
-        if file.file.status == pepe_ui::git_status::GitStatus::Deleted {
+        if file.file.status == GitStatus::Deleted {
             let Some(review) = self.review() else {
                 return;
             };

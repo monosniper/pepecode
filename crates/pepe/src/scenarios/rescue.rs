@@ -229,6 +229,24 @@ fn copy_survives_a_panic_of_the_session() {
     });
 }
 
+/// Паника `Session` отменила уже начатую запись копии, а сразу копия не записалась: она пишется
+/// снова без новых правок.
+#[test]
+fn copy_cancelled_by_a_panic_is_written_again() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.advance_and_wake(COPY_DELAY);
+        h.no_rescue(true);
+        h.exec.panic_component(crate::exec::ComponentId::Session);
+        assert_eq!(h.rescued_text("a.rs"), None);
+        h.no_rescue(false);
+        h.advance_and_wake(COPY_DELAY);
+        h.settle();
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
+    });
+}
+
 #[test]
 fn unreadable_copy_is_reported() {
     for is_order_reversed in [false, true] {
@@ -401,5 +419,18 @@ fn copy_that_was_not_written_is_tried_again() {
         h.advance_and_wake(COPY_RETRY_DELAY);
         h.settle();
         assert_eq!(h.copied_files().len(), 1, "записанная не пишется снова");
+    });
+}
+
+/// Паника застала правку до срока её копии, а копия не записалась: об этом сказано.
+#[test]
+fn refused_copy_at_a_panic_is_told() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.no_rescue(true);
+        h.exec.panic_component(crate::exec::ComponentId::Search);
+        assert_eq!(h.rescued_text("a.rs"), None);
+        assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::CopyNotWritten)));
     });
 }

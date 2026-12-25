@@ -11,7 +11,7 @@ use std::{
 use pepe_core::TextPosition;
 use pepe_lib::{
     config::settings::{Check, Settings},
-    diag::{Code, Problem, checks::EDIT_PAUSE},
+    diag::{Problem, checks::EDIT_PAUSE},
     lsp,
 };
 use pepe_ui::{
@@ -191,7 +191,7 @@ fn each_edited_file_is_checked_after_its_own_pause() {
 const ACTION: &str = "textDocument/codeAction";
 
 /// С вопросом об исправлениях отправляются только замечания, внутри которых или в конце которых
-/// стоит курсор, в том числе замечания без кода.
+/// стоит курсор.
 #[test]
 fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
     let line = format!("{}\n", "x".repeat(100));
@@ -200,23 +200,16 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
         initialize_result["result"]["capabilities"]["codeActionProvider"] = json!(true);
         h.set_initialize_result(Some(initialize_result));
         h.open("a.rs", false);
-        let warning = Problem {
-            start: position(0, 62),
-            end: position(0, 87),
-            is_error: false,
-            message: "m".into(),
-            code: Some(Code::Text("c".into())),
-        };
-        let error = Problem {
-            start: position(0, 30),
-            end: position(0, 50),
+        let problem = |(start, end), message: &str| Problem {
+            start: position(0, start),
+            end: position(0, end),
             is_error: true,
-            message: "x".into(),
-            code: None,
+            message: message.into(),
+            diagnostic: harness::sent_diagnostic(message),
         };
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).map(|text| text.revision());
-        let problems = vec![warning, error];
+        let problems = vec![problem((62, 87), "m"), problem((30, 50), "x")];
         h.signal(|| ServerEvent::Problems {
             path: path.clone(),
             revision,
@@ -245,7 +238,7 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
         assert_eq!(sent_problems(h, 67), ["m"]);
         assert_eq!(sent_problems(h, 87), ["m"], "курсор в конце места");
         assert!(sent_problems(h, 61).is_empty());
-        assert_eq!(sent_problems(h, 40), ["x"], "замечание без кода");
+        assert_eq!(sent_problems(h, 40), ["x"]);
     });
 }
 
@@ -455,7 +448,7 @@ fn label_center(h: &Harness, name: &str, part: &str) -> Point {
 /// сервер готов, а курсор и оформление докблока не меняются.
 #[test]
 fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
-    let docblock = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
+    let docblock = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}, {@link mailto:a@b.c почта}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
     let name = "vendor/links.php";
     in_both_orders(&[(name, docblock)], |h| {
         start_php_server(h, json!({}));
@@ -479,6 +472,10 @@ fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
         h.click_at(label_center(h, name, "сайт"), Button::Left);
         h.settle();
         assert_eq!(h.browsed_links(), ["https://x.y"]);
+        h.click_at(label_center(h, name, "почта"), Button::Left);
+        h.settle();
+        assert_eq!(h.browsed_links(), ["mailto:a@b.c"]);
+        assert!(h.take_requests("textDocument/definition").is_empty());
         assert!(is_block_rendered(h, name, (3, 7)));
     });
 }

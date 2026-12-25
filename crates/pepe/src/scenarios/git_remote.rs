@@ -338,7 +338,22 @@ fn conflict_with_the_server_can_be_aborted() {
         assert_eq!(dialog(h).unwrap().title, t(UiText::AbortTitle));
         click(h, &MODAL, UiText::AbortMerge);
         assert_eq!(h.on_disk("a.txt"), "своё\n");
-        assert_eq!(h.notice(), Some((t(UiText::MergeAborted), Tone::Done)));
+        assert_eq!(h.notice(), Some((t(UiText::OperationAborted), Tone::Done)));
+    });
+}
+
+/// Имена файлов с конфликтами неизвестны: отказ всё равно называет конфликт словами git.
+#[test]
+fn conflict_is_told_even_without_its_files() {
+    in_both_orders_with_server(|h, colleague| {
+        colleague.push("a.txt", "чужое\n");
+        commit(h, "a.txt", "своё\n", "своя правка");
+        press(h, "Ctrl+Alt+U");
+        h.git(|git| git.failing = "--diff-filter=U");
+        press(h, "Enter");
+        h.git(|git| git.failing = "");
+        let texts = words(h, &TOASTS).join(" ");
+        assert!(texts.contains("Automatic merge failed"), "{texts}");
     });
 }
 

@@ -162,12 +162,15 @@ pub struct RowScroll {
 }
 
 impl RowScroll {
-    /// На сколько рядов сдвинуть. Щелчок колеса - один ряд, движение пальцев накапливается, а
-    /// отпущенные пальцы его сбрасывают.
+    /// На сколько рядов сдвинуть. Щелчок колеса - один ряд, а в одном событии их бывает несколько;
+    /// доли щелчка и движение пальцев накапливаются. Отпущенные пальцы накопленное сбрасывают.
     pub fn wheel(&mut self, wheel: WheelInput) -> isize {
         match wheel {
-            WheelInput::Notch(0.0) => 0,
-            WheelInput::Notch(lines) => lines.signum() as isize,
+            WheelInput::Notch(lines) => {
+                self.distance += lines / WHEEL_LINES;
+
+                take_whole_steps(&mut self.distance, 1.0)
+            }
             WheelInput::Fingers(lines) => {
                 self.distance += lines;
 
@@ -559,7 +562,7 @@ mod tests {
     fn whole_rows_are_gathered_from_the_fingers() {
         let mut rows = RowScroll::default();
         assert_eq!(rows.wheel(WheelInput::Notch(3.0)), 1, "щелчок - ряд");
-        assert_eq!(rows.wheel(WheelInput::Notch(-9.0)), -1);
+        assert_eq!(rows.wheel(WheelInput::Notch(-9.0)), -3, "три щелчка сразу");
         assert_eq!(rows.wheel(WheelInput::Notch(0.0)), 0, "вбок");
         assert_eq!(rows.wheel(WheelInput::Fingers(0.7)), 0);
         assert_eq!(rows.wheel(WheelInput::Fingers(1.5)), 2, "остаток - в счёт");

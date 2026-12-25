@@ -672,7 +672,7 @@ fn send_problems(h: &mut Harness) {
         },
         is_error: true,
         message: message.into(),
-        code: None,
+        diagnostic: super::harness::sent_diagnostic(message),
     };
     let problems = vec![problem(0, 5, "нет alpha"), problem(1, 5, "нет gamma")];
     h.signal(|| ServerEvent::Problems {
@@ -793,5 +793,31 @@ fn docblock_items_survive_a_reset_of_the_texts() {
         let point = h.at(&h.text_area("vendor/lib.php"), 0, 1);
         h.click_at(point, Button::Right);
         assert!(menu_label(h, KeyAction::DocsRaw).is_some());
+    });
+}
+
+/// Вид докблоков, выбранный под прежним именем, к файлу, который снова так назвали, не относится:
+/// пункт меню говорит о том, что показано.
+#[test]
+fn docblock_items_follow_the_renamed_file() {
+    in_both_orders(&[("vendor/lib.php", DOCBLOCK)], |h| {
+        enable_php(h);
+        h.open("vendor/lib.php", false);
+        h.settle();
+        let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
+        let point = h.at(&h.text_area("vendor/lib.php"), 0, 1);
+        h.click_at(point, Button::Right);
+        let raw_label = menu_label(h, KeyAction::DocsRaw).unwrap();
+        h.click_label(&menu, &raw_label);
+        for (from, to) in [("lib", "new"), ("new", "lib")] {
+            let (from, to) = (format!("vendor/{from}.php"), format!("vendor/{to}.php"));
+            h.rename(&from, &to);
+            h.settle();
+            let point = h.at(&h.text_area(&to), 0, 1);
+            h.click_at(point, Button::Right);
+            let says_rendered = menu_label(h, KeyAction::DocsRaw).is_some();
+            h.key("Esc");
+            assert_eq!(says_rendered, is_docblock_rendered(h, &to), "{to}");
+        }
     });
 }

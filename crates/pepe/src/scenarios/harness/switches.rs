@@ -144,6 +144,11 @@ impl Harness {
         self.system.state().restore_panics = must_panic;
     }
 
+    /// Проверки подключений к GitHub и GitLab отныне паникуют.
+    pub fn make_connections_panic(&self) {
+        self.system.state().connections_panic = true;
+    }
+
     /// Каталоги, прочитанные с прошлого вызова.
     pub fn listed(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.system.state().listed_dirs)
@@ -277,7 +282,7 @@ impl Harness {
 
     /// Грамматики языка нет, пока её не установят.
     pub fn no_grammar(&self, language: Language) {
-        self.system.state().missing_grammar = Some((language, None));
+        self.system.state().missing_grammar = Some((language, None, false));
     }
 
     /// Имена файлов, разобранных с прошлого вызова, по порядку.

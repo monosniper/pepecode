@@ -43,6 +43,8 @@ pub enum SessionMsg {
     RescueAnswered(Reply<PopupAnswer>),
     /// Запись в каталог состояния кончилась.
     StateWritten,
+    /// Записан ли сеанс.
+    SessionWritten(Answer<bool>),
     /// Кончилась запись аварийной копии текста `path` ревизии `revision`; `false` - не удалась.
     CopyWritten {
         path: PathBuf,

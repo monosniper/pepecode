@@ -16,7 +16,7 @@ use std::{
 use cosmic_text::{FontSystem, LayoutGlyph};
 use pepe_core::{
     TAB_WIDTH,
-    bidi::{Direction, LineOrder, direction, has_right_to_left},
+    bidi::{Direction, LineOrder, line_direction},
     cells,
 };
 
@@ -428,7 +428,7 @@ impl Fonts {
 
     /// Строка `text`, разложенная начертанием `face`.
     pub fn lay(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
-        let direction = has_right_to_left(text).then(|| direction(text.chars()));
+        let direction = line_direction(text);
 
         let tabs = Tabs {
             width: TAB_WIDTH,
@@ -778,7 +778,7 @@ mod tests {
         let mut fonts = Fonts::new();
         let words = "abc(שלום) 12.5 -> שׁל\tمرحبا [1,2] 漢 ж\u{2029}<ב> ";
         for text in [words.repeat(20), format!("א {}", words.repeat(20))] {
-            let direction = direction(text.chars());
+            let direction = pepe_core::bidi::direction(text.chars());
             let order = Arc::new(LineOrder::new((&*text).into(), 4, direction));
             let full_line = fonts.lay_code(&text, (4, 0, Some(direction)), Scale::DEFAULT);
             let cell = fonts.cell(Scale::DEFAULT);

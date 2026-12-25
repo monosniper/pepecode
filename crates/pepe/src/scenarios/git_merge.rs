@@ -117,6 +117,12 @@ fn hovered(h: &Harness) -> Option<MergeSpot> {
 }
 
 fn click(h: &mut Harness, spot: MergeSpot) {
+    press_spot(h, spot);
+    h.settle();
+}
+
+/// Нажимает место окна, но не ждёт того, что от этого началось.
+fn press_spot(h: &mut Harness, spot: MergeSpot) {
     let place = place_of(&h.exec, &MERGE).expect("окно открыто");
     let (width, height) = (place.width as i32, place.height as i32);
     // Кнопки конфликтов стоят у краёв крайних колонок, остальные - в шапке и подвале.
@@ -138,9 +144,7 @@ fn click(h: &mut Harness, spot: MergeSpot) {
             };
             h.exec.move_pointer(at);
             if hovered(h) == Some(spot) {
-                h.click_at(at, Button::Left);
-                h.settle();
-                return;
+                return h.click_at(at, Button::Left);
             }
         }
     }
@@ -294,6 +298,37 @@ fn solved_files_go_to_the_index_and_then_comes_the_message() {
     });
 }
 
+/// Пока решённый файл записывается, показан уже другой: первый всё равно отмечен решённым.
+#[test]
+fn file_shown_meanwhile_does_not_cancel_the_solved_one() {
+    both_merging(|h| {
+        click(h, MergeSpot::TakeAll(MergeSide::Theirs));
+        press_spot(h, MergeSpot::Done);
+        press_spot(h, MergeSpot::File(1));
+        h.settle();
+        assert!(!output(h, &["ls-files", "-u"]).contains("a.txt"));
+        assert!(has(h, "б их"), "показан выбранный файл");
+    });
+}
+
+/// Назад к файлу, который ещё не читали: показан его последний конфликт.
+#[test]
+fn step_back_shows_the_last_conflict_of_an_unread_file() {
+    both_repo(&[("a.txt", BASE), ("b.txt", "б\n")], |h| {
+        begin_merge(
+            h,
+            &[
+                ("a.txt", Some(OURS), Some(THEIRS)),
+                ("b.txt", Some("б свой\n"), Some("б их\n")),
+            ],
+        );
+        h.exec.send(DiffsMsg::Merge(Some("b.txt".into())));
+        h.settle();
+        press(h, "Shift+F7");
+        assert!(has(h, "Конфликт 2 / 2"), "{:?}", words(h, &MERGE));
+    });
+}
+
 /// Закрытое окно ничего не теряет: решённое остаётся в тексте, и работа продолжается с него.
 #[test]
 fn window_is_closed_and_opened_again() {
@@ -327,9 +362,14 @@ fn merge_is_aborted_from_the_window() {
 /// Одна сторона файл удалила, другая правила: взять удаление - значит удалить файл.
 #[test]
 fn deletion_against_an_edit_is_solved_too() {
-    for (side, expected) in [(MergeSide::Ours, None), (MergeSide::Theirs, Some("их\n"))] {
+    for (side, theirs, expected) in [
+        (MergeSide::Ours, "их\n", None),
+        (MergeSide::Theirs, "их\n", Some("их\n")),
+        (MergeSide::Theirs, "", Some("")),
+        (MergeSide::Ours, "", None),
+    ] {
         both_repo(&[("a.txt", "а\n"), ("b.txt", "б\n")], |h| {
-            begin_merge(h, &[("a.txt", None, Some("их\n"))]);
+            begin_merge(h, &[("a.txt", None, Some(theirs))]);
             h.exec.send(DiffsMsg::Merge(None));
             h.settle();
             click(h, MergeSpot::TakeAll(side));
@@ -385,5 +425,55 @@ fn window_survives_a_panic() {
         h.exec.panic_component(ComponentId::Diffs);
         h.settle();
         assert!(h.is_visible(&MERGE) && has(h, "1 из 2 решено"));
+    });
+}
+
+/// В узком окне подпись остатка конфликтов обрезана, а не лежит на кнопке отмены.
+#[test]
+fn rest_of_the_conflicts_does_not_cover_the_abort_button() {
+    both_merging(|h| {
+        let texts = |h: &Harness| -> Vec<(String, f32, f32, i32)> {
+            let list = h.exec.drawn(&MERGE).next().unwrap();
+            let texts = list.texts().into_iter();
+
+            texts
+                .map(|it| (it.text.to_owned(), it.left, it.left + it.width, it.top))
+                .collect()
+        };
+        for width in [1300.0, 700.0, 560.0, 480.0] {
+            h.resize(width, 800.0);
+            let texts = texts(h);
+            let abort = t(UiText::AbortMerge);
+            let abort = texts.iter().rfind(|it| it.0 == abort).unwrap();
+            let is_beside = |it: &&(String, f32, f32, i32)| (it.3 - abort.3).abs() < 12;
+            for other in texts.iter().filter(is_beside).filter(|it| it.0 != abort.0) {
+                assert!(
+                    other.0.is_empty() || other.1 >= abort.2,
+                    "{width}: {other:?}"
+                );
+            }
+        }
+    });
+}
+
+/// Таб в крайних колонках той же ширины, что в самом файле.
+#[test]
+fn tab_in_the_sides_is_as_wide_as_in_the_file() {
+    let config = ".editorconfig";
+    let settings = "root = true\n[*]\ntab_width = 8\n";
+    both_repo(&[(config, settings), ("a.txt", "один\n")], |h| {
+        begin_merge(h, &[("a.txt", Some("\tсвоё\n"), Some("\tих\n"))]);
+        h.exec.send(DiffsMsg::Merge(None));
+        h.settle();
+        let list = h.exec.drawn(&MERGE).next().unwrap();
+        let width = |text: &str| {
+            list.texts()
+                .iter()
+                .find(|it| it.text == text)
+                .unwrap()
+                .width
+        };
+        let letter = width("\tсвоё") - width("\tих");
+        assert!((width("\tих") - 5.0 * letter).abs() < 1.0, "{letter}");
     });
 }

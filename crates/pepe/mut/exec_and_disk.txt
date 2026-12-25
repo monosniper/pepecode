@@ -84,11 +84,9 @@
 
 # exec_and_disk.1.16 Exit бросает остаток стека
 @ exec/mod.rs
--            Step::Exit(after) => self.exit_requested = Some(after),
-+            Step::Exit(after) => {
-+                self.exit_requested = Some(after);
+             Step::Exit(after) => {
+                 self.exit_requested = Some(after);
 +                self.step_stack.clear();
-+            }
 
 # exec_and_disk.1.17 окно не ждёт работ с keep
 @ exec/mod.rs
@@ -288,9 +286,8 @@
 
 # exec_and_disk.1.58 след просьбы переживает сброс Texts
 @ texts/mod.rs
-             raw_docblocks: std::mem::take(&mut self.raw_docblocks),
--            ..Texts::default()
-+pending_openings: std::mem::take(&mut self.pending_openings),..Texts::default()
+-        for path in self.pending_openings.keys().cloned().collect::<Vec<_>>() {
++        for path in Vec::new() {
 
 # exec_and_disk.1.59 changed у Hints не повторяем
 @ hints/mod.rs
@@ -615,17 +612,16 @@
 
 # exec_and_disk.3.20 паника правки в аварийную копию не пишет
 @ exec/mod.rs
-             is_reset = !self.crashed;
-         }
+         if panic_count >= MAX_PANICS || !is_reset {
+-            self.rescue();
+@ exec/mod.rs
+         let publish_steps = self.step_stack.split_off(height_before_publish);
 -        self.rescue();
 
 # exec_and_disk.3.21 аварийная копия пишется только при нескольких паниках подряд
 @ exec/mod.rs
-             is_reset = !self.crashed;
-         }
+         let publish_steps = self.step_stack.split_off(height_before_publish);
 -        self.rescue();
-         if panic_count >= MAX_PANICS || !is_reset {
-+            self.rescue();
 
 # exec_and_disk.3.22 аварийная копия пишется до публикации
 @ exec/mod.rs
@@ -633,8 +629,7 @@
 +        self.rescue();
          if is_reset {
 @ exec/mod.rs
-             is_reset = !self.crashed;
-         }
+         let publish_steps = self.step_stack.split_off(height_before_publish);
 -        self.rescue();
 
 # exec_and_disk.3.23 в аварийную копию пишутся и тексты без правок
@@ -1077,8 +1072,8 @@
 
 # exec_and_disk.5.18 аварийная копия бросает правки, если корень сменился в той же обработке события
 @ exec/mod.rs
--            self.system.rescue(root, &text.snapshot, history);
-+            if text.snapshot.path().starts_with(root) { self.system.rescue(root, &text.snapshot, history); }
+-            .map(|text| (self.system).rescue(root, &text.snapshot, text.history.as_ref()))
++            .map(|text| !text.snapshot.path().starts_with(root) || (self.system).rescue(root, &text.snapshot, text.history.as_ref()))
 
 # exec_and_disk.5.19 ответ "Не сохранять" закрывает окно, не дожидаясь начатой записи
 @ exec/mod.rs
@@ -1095,8 +1090,9 @@
 # exec_and_disk.6.01 удалённый снаружи файл не пишется
 @ disk/mod.rs
 -                Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
-+                Some(Ok(stamp)) if stamp.is_none_or(|stamp| !is_known(stamp)) && !is_own_content() => {
-                     return WriteResult::Refused;
++                Some(Ok(None)) => return WriteResult::Refused(None),
++                Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
+                     return WriteResult::Refused(Some(stamp));
                  }
 
 # exec_and_disk.6.02 не узнать, есть ли файл, - он удалён

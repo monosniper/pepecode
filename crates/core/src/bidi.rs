@@ -83,6 +83,12 @@ pub fn without_paragraph_breaks(text: &str) -> Cow<'_, str> {
         .into()
 }
 
+/// Направление строки с текстом `text`, если в ней есть письмо справа налево и её порядок показа
+/// отличается от порядка символов.
+pub fn line_direction(text: &str) -> Option<Direction> {
+    has_right_to_left(text).then(|| direction(text.chars()))
+}
+
 /// Место графемы на экране. Числа - `u32`: их по шесть на каждый знак строки любой длины.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedGrapheme {
@@ -293,6 +299,15 @@ pub fn end_cell(placed_graphemes: &[PlacedGrapheme], direction: Direction) -> us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_direction_is_known_only_for_right_to_left_text() {
+        assert_eq!(line_direction("שלום"), Some(Direction::RightToLeft));
+        assert_eq!(line_direction("a שלום"), Some(Direction::LeftToRight));
+        assert_eq!(line_direction("abc"), None);
+        let text = "ש".repeat(100_000);
+        assert_eq!(line_direction(&text), Some(Direction::RightToLeft));
+    }
     use crate::TAB_WIDTH;
 
     /// Текст в том порядке, в каком он виден слева направо.

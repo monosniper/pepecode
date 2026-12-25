@@ -49,6 +49,26 @@ fn pass_save_deadline(h: &mut Harness) {
     h.settle();
 }
 
+/// Сеанс не записался: в следующий раз он пишется, даже если с тех пор не менялся.
+#[test]
+fn session_that_failed_to_write_is_written_again() {
+    in_both_orders(PROJECT_FILES, |h| {
+        let directory = h.state_file("sessions");
+        let _ = fs::remove_dir_all(&directory);
+        fs::write(&directory, "").unwrap();
+        h.open("a.rs", false);
+        h.key("Right");
+        h.key("Left");
+        pass_save_deadline(h);
+        assert!(directory.is_file());
+        fs::remove_file(&directory).unwrap();
+        h.key("Right");
+        h.key("Left");
+        pass_save_deadline(h);
+        assert!(read_session(h).is_some_and(|text| text.contains("a.rs")));
+    });
+}
+
 /// Создаёт ещё один проект внутри каталога сценария.
 fn create_other_project(h: &Harness) -> std::path::PathBuf {
     let root = h.path("другой");
@@ -1637,5 +1657,30 @@ fn unreadable_recent_projects_are_not_written_over() {
         h.exec.send(SessionMsg::Open(other_root));
         h.settle();
         assert_eq!(fs::metadata(&recent).unwrap().len(), too_large);
+    });
+}
+
+/// Сколько бы ни было недавних проектов, выбор директории виден в меню без прокрутки.
+#[test]
+fn folder_choice_is_seen_under_many_recent_projects() {
+    in_both_orders(FILES, |h| {
+        let recent = (0..20).map(|number| {
+            let name = format!("p{number}");
+
+            (std::path::PathBuf::from(format!("/{name}")), name)
+        });
+        let recent = crate::exec::work::Answer::Fresh(recent.collect::<Vec<_>>());
+        h.resize(1000.0, 1400.0);
+        h.exec.send(crate::session::msg::SessionMsg::Recent(recent));
+        h.menu_button();
+        h.settle();
+        let menu =
+            crate::exec::view::AreaKey::new(ComponentId::Popup, crate::exec::view::AreaId::Menu);
+        let texts: Vec<String> = h.rows(&menu).into_iter().map(|(_, text)| text).collect();
+        assert!(
+            texts.contains(&pepe_ui::text::t(pepe_ui::text::UiText::OpenFolderDots).into()),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"p5".into()), "{texts:?}");
     });
 }

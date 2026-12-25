@@ -261,6 +261,7 @@ mod tests {
             assert!(Grammar::new(language).is_ok(), "{language:?}");
             if Query::new(&grammar, &helix_rules).is_err() {
                 unfit_rules.push(language);
+                assert!(language.needs_grammar_highlights(&grammar), "{language:?}");
             }
         }
         assert_eq!(unfit_rules, HELIX_UNFIT);

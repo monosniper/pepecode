@@ -72,6 +72,7 @@ impl Popup {
             Input::Text(TextInput::Typed(text) | TextInput::Composed(text)) => {
                 menu.type_text(&text)
             }
+            Input::Text(TextInput::Preedit(preedit)) => menu.compose(preedit.text),
             Input::UnhandledKey { .. } => menu.unhandled_key(),
             Input::Close => menu::MenuOutcome::Close,
             Input::Wheel { delta, phase, .. } => {

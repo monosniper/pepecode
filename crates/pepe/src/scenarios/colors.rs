@@ -384,13 +384,37 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         h.open("b.rs", false);
         h.key("x");
         h.settle();
-        assert!(decorations(h, "a.rs").is_none() && decorations(h, "b.rs").is_none());
+        for name in ["a.rs", "b.rs"] {
+            assert!(decorations(h, name).is_none() || spans(h, name, 1).is_empty());
+        }
         let failures = || h.see::<ObserverLog>(&()).unwrap().failures.clone();
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
         h.exec.send(HighlightingMsg::Restart);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         assert_eq!(folds(h, "b.rs"), [(0, 1), (3, 4)]);
+    });
+}
+
+/// Первым разобран текст для сравнения: о сбое грамматики скажет вкладка, а не он.
+#[test]
+fn missing_grammar_is_reported_after_a_foreign_text_too() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        h.no_grammar(Language::Rust);
+        let path = h.path("a.rs");
+        let old_text = pepe_core::Buffer::decoded(&path, CODE.as_bytes(), None).snapshot();
+        h.exec
+            .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
+                path,
+                from_tabs: false,
+                text: Some(old_text),
+            }));
+        h.settle();
+        let failures = |h: &Harness| h.see::<ObserverLog>(&()).unwrap().failures.clone();
+        assert!(failures(h).is_empty());
+        h.open("a.rs", false);
+        h.settle();
+        assert_eq!(failures(h), ["грамматики нет"]);
     });
 }
 

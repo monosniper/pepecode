@@ -58,6 +58,7 @@ const CHECK: RequestSlot = RequestSlot::new("check updates");
 const DOWNLOAD: RequestSlot = RequestSlot::new("download update");
 const INSTALL: RequestSlot = RequestSlot::new("install update");
 const LINKED: RequestSlot = RequestSlot::new("linked version");
+const TIME: RequestSlot = RequestSlot::new("local time");
 const PAGE: RequestSlot = RequestSlot::new("changes page");
 const POSTPONE: RequestSlot = RequestSlot::new("postpone update");
 
@@ -432,6 +433,26 @@ impl Updates {
         }
     }
 
+    /// Узнаёт, который час: пока система спала, часы сроков стояли.
+    fn read_time(&self, cx: &mut Cx<Self>) {
+        let query = Query::new(WorkQueue::Programs, |system| system.local_time());
+        cx.query(query.in_slot(TIME), UpdatesMsg::TimeRead);
+    }
+
+    /// Сверяет сроки с временем `now`: прошедшая полночь снимает "сегодня", а прошедшие сутки
+    /// начинают проверку.
+    fn time_read(&mut self, now: LocalTime, cx: &mut Cx<Self>) {
+        let last_check = self.state.get(&()).map(|state| &state.last_check);
+        let Some(&LastCheck::Done(CheckTime { time: Some(at), .. })) = last_check else {
+            return;
+        };
+        self.set_check_time(Some(at), Some(now), cx);
+        if !self.is_checking {
+            let age = Duration::from_secs(now.seconds.saturating_sub(at.seconds));
+            self.schedule_check(CHECK_INTERVAL.saturating_sub(age), cx);
+        }
+    }
+
     /// Запоминает, когда проверено; `now` - время этой же минуты.
     fn set_check_time(&mut self, at: Option<LocalTime>, now: Option<LocalTime>, cx: &mut Cx<Self>) {
         self.midnight = now.map(|now| cx.now + Duration::from_secs(now.seconds_to_midnight()));
@@ -663,6 +684,10 @@ impl Component for Updates {
             UpdatesMsg::Linked(Answer::Fresh(linked) | Answer::Cached(linked)) => {
                 self.handle_linked_version(linked, cx);
             }
+            UpdatesMsg::TimeRead(Answer::Cached(Some(now)) | Answer::Fresh(Some(now))) => {
+                self.time_read(now, cx);
+            }
+            UpdatesMsg::TimeRead(_) => {}
             UpdatesMsg::Linked(Answer::Failed) | UpdatesMsg::Stored => {}
         }
     }
@@ -675,6 +700,7 @@ impl Component for Updates {
             let was_focused = std::mem::replace(&mut self.is_focused, is_focused);
             if is_focused && !was_focused && self.can_update() {
                 self.read_linked(cx);
+                self.read_time(cx);
             }
             return;
         }

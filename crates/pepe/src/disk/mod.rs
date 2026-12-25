@@ -218,7 +218,9 @@ fn write_snapshot(system: &dyn System, snapshot: &Snapshot, overwrite: Overwrite
             stamp: system.stamp(snapshot.path()).ok().flatten(),
             overwrite,
         },
-        Err(WriteError::Io(error)) => WriteResult::Failed(error.to_string()),
+        Err(error @ (WriteError::Changed | WriteError::Io(_))) => {
+            WriteResult::Failed(std::io::Error::from(error).to_string())
+        }
     }
 }
 
@@ -227,7 +229,7 @@ fn write_closed(system: &dyn System, write: &ClosedFileWrite) -> WriteResult {
     if let Some(read_stamp) = write.read_stamp {
         match system.stamp(write.snapshot.path()) {
             Err(error) => return WriteResult::Failed(error.to_string()),
-            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused,
+            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused(stamp),
             Ok(_) => {}
         }
     }
@@ -278,7 +280,7 @@ impl Disk {
             match is_checked.then(|| system.stamp(&file)) {
                 Some(Err(error)) => return WriteResult::Failed(error.to_string()),
                 Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
-                    return WriteResult::Refused;
+                    return WriteResult::Refused(Some(stamp));
                 }
                 _ => {}
             }
@@ -322,7 +324,7 @@ impl Disk {
 
                 None
             }
-            Answer::Fresh(WriteResult::Refused) => Some(SaveFailure::ChangedOutside),
+            Answer::Fresh(WriteResult::Refused(_)) => Some(SaveFailure::ChangedOutside),
             Answer::Fresh(WriteResult::ReadOnly { stamp, overwrite }) => {
                 self.ask_write_read_only(path.clone(), stamp, overwrite, cx);
 
@@ -581,7 +583,9 @@ impl Component for Disk {
                 self.texts_to_place.clear();
             }
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
-                self.active_transcripts.clear()
+                for path in std::mem::take(&mut self.active_transcripts) {
+                    self.check(&path, cx);
+                }
             }
             _ => {}
         }

@@ -230,10 +230,17 @@ impl ClaudeChats {
 
     /// Показывает прочитанные чаты списком в панели файлов, если она не занята другим списком. Если
     /// чатов нет, сообщает об этом.
-    fn saved_chats_read(&mut self, answer: Answer<Vec<(PathBuf, String)>>, cx: &mut Cx<Self>) {
+    fn saved_chats_read(
+        &mut self,
+        answer: Answer<Result<Vec<(PathBuf, String)>, String>>,
+        cx: &mut Cx<Self>,
+    ) {
         let chats = match answer {
-            Answer::Cached(chats) | Answer::Fresh(chats) => chats,
-            Answer::Failed => Vec::new(),
+            Answer::Cached(Ok(chats)) | Answer::Fresh(Ok(chats)) => chats,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
+            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
         };
         if chats.is_empty() {
             return cx.send(StatusMsg::Show(t(UiText::NoSavedChats).into()));

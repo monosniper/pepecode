@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 use pepe_core::IndentationLayer;
 use pepe_lib::{
-    config::settings::{Check, Settings},
+    config::settings::{Check, LanguageIndentation, Settings},
     format::{FormatSetting, FormatSource},
     keymap::Bindings,
     lsp::registry::{ServerOverride, has_server},
@@ -100,7 +100,7 @@ impl ViewType for WrapSetting {
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndentationSettingView {
     pub(super) common: IndentationLayer,
-    pub(super) by_module: Arc<[IndentationLayer]>,
+    pub(super) by_module: Arc<[LanguageIndentation]>,
 }
 
 impl IndentationSettingView {
@@ -108,9 +108,9 @@ impl IndentationSettingView {
     /// выключает подсветку и сервер, а не отступы.
     #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn of_file(&self, path: &Path) -> IndentationLayer {
-        let language_layer = Language::of(path).map(|language| self.by_module[language.module()]);
+        let of_language = Language::of(path).map(|language| self.by_module[language.module()]);
 
-        language_layer.unwrap_or_default().or(self.common)
+        of_language.unwrap_or_default().over(self.common)
     }
 
     /// Отступ, принятый в языке файла `path`: он действует, когда об отступе не говорит больше

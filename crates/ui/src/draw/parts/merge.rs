@@ -86,6 +86,7 @@ pub struct MergeLine {
     /// `None` - сторона эти строки удалила.
     pub number: Option<usize>,
     pub text: String,
+    pub tab_width: usize,
     pub colors: Option<LineColors>,
     pub fill: Option<LineFill>,
     /// От этого изменения отказались.
@@ -544,7 +545,11 @@ impl MergeView<'_> {
                 painter.part(clip, |painter| {
                     let laid_line = (painter.fonts).lay_code(
                         &line.text,
-                        (pepe_core::TAB_WIDTH, 0, None),
+                        (
+                            line.tab_width,
+                            0,
+                            pepe_core::bidi::line_direction(&line.text),
+                        ),
                         painter.style.scale,
                     );
                     let top = line.top.min(0);
@@ -641,11 +646,15 @@ impl MergeView<'_> {
             label: self.done,
             key: None,
         });
-        let width = painter.width(Face::Caption, self.rest);
+        let gap = painter.scaled(8.0);
+        let abort = layout.button_rect(MergeSpot::Abort);
+        let min_left = abort.map_or(rect.left, |abort| abort.right()) + gap;
+        let max_right = done.left - gap;
+        let rest = (painter.fonts).fit(Face::Caption, self.rest, max_right - min_left, scale);
         let at = (
-            done.left - painter.scaled(8.0) - width,
+            max_right - rest.width(),
             scale.centered(Face::Caption, top, height),
         );
-        painter.write(Face::Caption, self.rest, at, theme.dim);
+        painter.out.text(&rest, at, theme.dim);
     }
 }

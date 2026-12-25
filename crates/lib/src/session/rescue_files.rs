@@ -160,7 +160,8 @@ impl Default for WindowCopies {
 
 impl WindowCopies {
     /// Пишет в каталог `directory` копию текста и его истории правок взамен прежней копии того же
-    /// файла.
+    /// файла. Если прежняя новее, она остаётся: запоздавшая работа не затирает копию, сделанную при
+    /// сбое.
     pub fn write(
         &mut self,
         directory: &Path,
@@ -168,6 +169,11 @@ impl WindowCopies {
         history: Option<&EditHistory>,
     ) -> io::Result<()> {
         let source = text.path();
+        let is_newer_held = (self.held_copies.get(source))
+            .is_some_and(|(copied_revision, _)| *copied_revision > text.revision());
+        if is_newer_held {
+            return Ok(());
+        }
         let history = history.map(EditHistory::to_text);
         let mark = (history.as_ref()).map(|history| format!("{HISTORY} {}", history.len()));
         let source_and_mark = (source, mark.as_deref());
@@ -357,6 +363,18 @@ mod tests {
             (1, 0)
         );
         assert_eq!(rescued_files.files[0].text, "Ёж");
+    }
+
+    /// Работа со старым текстом дошла до записи после копии, которую сделал сбой.
+    #[test]
+    fn late_copy_does_not_replace_a_newer_one() {
+        let directory = TempDir::new("rescue-late");
+        let (old, new) = (snapshot(&directory, "раз"), snapshot(&directory, "два"));
+        let mut copies = WindowCopies::default();
+        copies.write(&directory.join("копии"), &new, None).unwrap();
+        copies.write(&directory.join("копии"), &old, None).unwrap();
+        let (_, copy) = copies.held_copies.values().next().unwrap();
+        assert!(fs::read_to_string(&copy.path).unwrap().ends_with("два"));
     }
 
     #[test]

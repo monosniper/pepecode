@@ -54,11 +54,11 @@ impl Session {
     }
 
     /// Строки меню проекта (недавние проекты, кроме открытого, выбор директории и действия открытого
-    /// проекта) и каталоги этих проектов по порядку строк.
+    /// проекта) и каталоги этих проектов по порядку строк. Выбор директории виден без прокрутки.
     fn project_menu_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
         let root = self.project();
         let recent = self.recent().iter().filter(|(path, _)| Some(path) != root);
-        let (mut items, roots): (Vec<_>, Vec<_>) = (recent.take(POPUP_ROWS))
+        let (mut items, roots): (Vec<_>, Vec<_>) = (recent.take(POPUP_ROWS - 1))
             .map(|(path, label)| {
                 let name = path
                     .file_name()

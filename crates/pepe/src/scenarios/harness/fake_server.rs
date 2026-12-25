@@ -5,11 +5,12 @@ use std::{
     fs,
     ops::ControlFlow,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use lsp_types::{
-    DocumentSymbolResponse, Position,
+    Diagnostic, DocumentSymbolResponse, Position,
     request::{DocumentSymbolRequest, HoverRequest, InlayHintRequest, Request as _},
 };
 use pepe_core::Snapshot;
@@ -82,12 +83,25 @@ pub(super) struct Chat {
     pub(super) permission_answers: Vec<(String, bool)>,
 }
 
+/// Замечание `message` в том виде, в котором его прислал бы сервер.
+pub fn sent_diagnostic(message: &str) -> Option<Arc<Diagnostic>> {
+    Some(Arc::new(Diagnostic {
+        message: message.into(),
+        ..Default::default()
+    }))
+}
+
 /// Что поддельный сервер отвечает на приветствие по умолчанию.
 pub fn default_capabilities() -> Value {
     json!({"result": {"capabilities": {
         "textDocumentSync": 2,
         "documentSymbolProvider": true,
         "inlayHintProvider": true,
+        "definitionProvider": true,
+        "referencesProvider": true,
+        "implementationProvider": true,
+        "hoverProvider": true,
+        "completionProvider": {},
     }}})
 }
 
@@ -212,12 +226,14 @@ impl Harness {
         let problems = lines.iter().map(|&line| {
             let start = pepe_core::TextPosition { line, column: 0 };
 
+            let message = format!("замечание {line}");
+
             Problem {
                 start,
                 end: start,
                 is_error: true,
-                message: format!("замечание {line}"),
-                code: None,
+                diagnostic: sent_diagnostic(&message),
+                message,
             }
         });
         let problems = problems.collect();

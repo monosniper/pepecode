@@ -113,10 +113,10 @@ pub fn create_folder(path: PathBuf) -> Result<FileOpResult, String> {
     });
 
     creation_result.map_err(|error| {
-        // Каталоги, созданные ради несостоявшейся директории, не остаются.
-        let _ = (path.ancestors().skip(1))
+        // Каталоги, созданные ради несостоявшейся директории, не остаются; нижних могло и не быть.
+        (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(&top_created))
-            .try_for_each(fs::remove_dir);
+            .for_each(|dir| _ = fs::remove_dir(dir));
 
         refusal(&path, &error)
     })
@@ -187,6 +187,10 @@ mod tests {
         let dir = TempDir::new("create-failed");
         let long_name = "x".repeat(300);
         assert!(create_folder(dir.join("a/b/").join(&long_name)).is_err());
+        assert!(!dir.join("a").exists());
+        // До нижних каталогов дело не дошло: верхний всё равно убран.
+        let deep = dir.join("a").join(&long_name).join("b/c");
+        assert!(create_folder(deep).is_err());
         assert!(!dir.join("a").exists());
         // Каталог, который уже был, остаётся, хотя и пуст.
         fs::create_dir(dir.join("a")).unwrap();

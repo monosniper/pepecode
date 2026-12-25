@@ -385,8 +385,13 @@ impl Component for Changes {
             ChangesMsg::Compared {
                 path,
                 revision,
+                old,
                 answer,
-            } => self.store_changes(path, revision, answer, cx),
+            } => self.store_changes(path, (revision, old), answer, cx),
+            ChangesMsg::Wheel(wheel) => self.wheel(None, wheel, cx),
+            ChangesMsg::NoTextToJump => {
+                (self.arriving_step, self.arrived_from) = (None, None);
+            }
             ChangesMsg::OldColors(reply) => self.old_colors_received(reply, cx),
             ChangesMsg::Unfolded(path, head) => self.handle_unfold(&path, head, cx),
             ChangesMsg::RequestColors(path, reply) => {

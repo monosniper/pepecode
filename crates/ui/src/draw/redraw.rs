@@ -204,13 +204,7 @@ impl PartPainter<'_, '_> {
         if part.is_empty() {
             return;
         }
-        // Уменьшенные картинки растр готовит целиком: у каждого потока эта работа была бы своя.
-        let has_scaled_picture = (self.items[range.clone()].iter()).any(|placed_item| {
-            matches!(
-                placed_item.item,
-                Item::ZoomedPicture { .. } | Item::ScaledPicture { .. }
-            )
-        });
+        let has_scaled_picture = has_scaled_picture(&self.items[range.clone()], part);
         let thread_count = match part.width * part.height >= PARALLEL_AREA && !has_scaled_picture {
             true => thread_count(),
             false => 1,
@@ -277,6 +271,19 @@ impl PartPainter<'_, '_> {
             }
         }
     }
+}
+
+/// Рисуется ли в прямоугольнике `part` уменьшенная картинка: её растр готовится сразу на всю
+/// высоту, и у каждого потока эта работа была бы своя.
+fn has_scaled_picture(items: &[PlacedItem], part: PixelRect) -> bool {
+    items.iter().any(|placed_item| {
+        let is_scaled = matches!(
+            placed_item.item,
+            Item::ZoomedPicture { .. } | Item::ScaledPicture { .. }
+        );
+
+        is_scaled && !placed_item.bounds.intersection(part).is_empty()
+    })
 }
 
 /// Большие непрозрачные примитивы: номер и что закрыто.
@@ -824,5 +831,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Точки картинки собраны заново, но те же самые: место на экране не перерисовывается.
+    #[test]
+    fn picture_with_the_same_pixels_is_not_redrawn() {
+        let fonts = Fonts::new();
+        let picture = |color: u32| Item::Picture {
+            pixels: vec![color; 15].into(),
+            width: 5,
+            at: (10, 10),
+        };
+        let (mut raster, mut pixels) = (FrameRaster::default(), vec![0; SIZE.0 * SIZE.1]);
+        let mut redraw = |color| {
+            let lists = vec![list_of(&[background(1), picture(color)])];
+
+            raster.redraw(lists, (&DEFAULT_STYLE, &fonts), &mut pixels, SIZE, 1)
+        };
+        let color = 0xff12_3456;
+        redraw(color);
+        assert_eq!(redraw(color), []);
+        assert_eq!(redraw(color + 1).len(), 1);
+    }
+
+    /// Уменьшенная картинка не мешает рисовать полосами те части кадра, где её нет.
+    #[test]
+    fn scaled_picture_counts_only_where_it_is_drawn() {
+        let picture = Arc::new(crate::picture::Picture {
+            width: 1,
+            height: 1,
+            pixels: vec![0],
+            frames: Vec::new(),
+        });
+        let list = list_of(&[Item::ScaledPicture {
+            picture,
+            size: (20, 20),
+            at: (10, 10),
+        }]);
+        let items: Vec<PlacedItem> = placed_items([&*list], &DEFAULT_STYLE, SIZE);
+        let part = |top| PixelRect {
+            left: 0,
+            top,
+            width: SIZE.0,
+            height: 20,
+        };
+        assert!(has_scaled_picture(&items, part(20)));
+        assert!(!has_scaled_picture(&items, part(40)));
     }
 }

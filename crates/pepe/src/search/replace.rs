@@ -75,13 +75,13 @@ fn plan(
 }
 
 impl Search {
-    /// "Заменить все": заменяет во всех файлах проекта, кроме снятых с замены. Пока поиск идёт или
-    /// список пуст, ничего не делает.
+    /// "Заменить все": заменяет во всех файлах проекта, кроме снятых с замены. Пока идёт поиск или
+    /// прежняя замена либо список пуст, ничего не делает.
     pub(super) fn replace_project(&mut self, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
         };
-        if grep.is_searching || grep.lines.is_empty() {
+        if grep.is_searching || grep.is_replacing || grep.lines.is_empty() {
             return;
         }
         let (Some(query), Some(replacement_field), Some(root)) = (
@@ -113,6 +113,9 @@ impl Search {
                 .indicator(WorkIndicator::Replacing),
             SearchMsg::Planned,
         );
+        if let Some(grep) = self.grep_mut(cx) {
+            grep.is_replacing = true;
+        }
     }
 
     /// План готов. Тексты правятся, если не сменились с тех пор, файлы пишет `Disk`: он же сообщит
@@ -185,7 +188,8 @@ impl Search {
     /// Замена кончилась: найденное устарело, и открытое окошко ищет заново.
     pub(super) fn replace_finished(&mut self, cx: &mut Cx<Self>) {
         self.mark_outdated(cx);
-        if self.grep().is_some() {
+        if let Some(grep) = self.grep_mut(cx) {
+            grep.is_replacing = false;
             self.schedule_project_search(cx);
         }
     }

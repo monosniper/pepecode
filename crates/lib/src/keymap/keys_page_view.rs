@@ -120,7 +120,7 @@ impl<F: SearchInput> KeysPage<F> {
             searches_by_key_press: self.by_press().is_some(),
             segment: segment.min(segments.len() - 1),
             segments,
-            is_changed: changed_total > 0,
+            can_reset: changed_total > 0 || error_count > 0,
             lines: lines.iter().map(line_view).collect(),
             selected,
             empty,

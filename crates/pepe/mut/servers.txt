@@ -309,11 +309,11 @@
 
 # servers.9.57 поставленное до проверки не найдено
 @ requirements/mod.rs
--            requirements::mark_installed(&mut updated, missing);
+-            requirements::mark_installed(&mut updated_requirements, installable);
 
 # servers.9.58 после установки окружение не проверяется
 @ requirements/mod.rs
-             *requirements = updated.into();
+             *requirements = updated_requirements.into();
          }
 -        self.check(cx);
 

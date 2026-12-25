@@ -11,7 +11,7 @@ use crate::files::{
     RestoreError, Trash,
     file_moves::{MoveError, Transfer, is_taken, move_one},
 };
-use crate::infra::util::name;
+use crate::infra::{panics, util::name};
 use crate::text::{Phrase, UiText};
 
 /// Что сделано с файлом или каталогом на диске.
@@ -130,7 +130,9 @@ fn run_with(
     };
     let mut steps = record.steps.into_iter();
     for step in steps.by_ref() {
-        match run_step(&step, trash, move_path) {
+        // Паника одного шага не теряет сделанного до него.
+        let result = panics::catch(|| run_step(&step, trash, move_path));
+        match result.unwrap_or_else(|| Err(panics::internal_error().to_owned())) {
             Ok(result) => {
                 outcome.effects.push(result.effect);
                 outcome.inverse_steps.splice(0..0, result.inverse_step);
@@ -389,5 +391,31 @@ mod tests {
             let outcome = run(record, true, &BrokenTrash(error));
             assert_eq!(outcome.error.as_deref(), Some(message));
         }
+    }
+
+    /// Паника на втором шаге: первый остаётся сделанным, а повторять предстоит только остальные.
+    #[test]
+    fn panic_of_a_step_keeps_the_steps_before_it() {
+        let dir = TempDir::new("undo-panic");
+        fs::write(dir.join("a"), "a").unwrap();
+        fs::write(dir.join("x"), "x").unwrap();
+        let step = |from: &str, to: &str| UndoStep::Move {
+            from: dir.join(from),
+            to: dir.join(to),
+        };
+        let record = UndoRecord {
+            operation_name: "перенос".into(),
+            steps: vec![step("a", "b"), step("x", "y")],
+        };
+        let outcome = run_with(record, true, &NoTrash, &|from, to| {
+            assert!(from.ends_with("a"), "шаг паникует");
+            fs::rename(from, to).unwrap();
+
+            Ok(())
+        });
+        assert_eq!(outcome.effects.len(), 1);
+        assert_eq!(outcome.inverse_steps, [step("b", "a")]);
+        assert_eq!(outcome.remaining_steps, [step("x", "y")]);
+        assert!(outcome.error.is_some());
     }
 }

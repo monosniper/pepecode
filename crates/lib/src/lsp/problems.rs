@@ -1,13 +1,14 @@
 //! Замечания языкового сервера и параметры вопроса о быстрых исправлениях.
 
+use std::sync::Arc;
+
 use lsp_types::{
     CodeActionContext, CodeActionKind, CodeActionParams, Diagnostic, DiagnosticSeverity,
-    NumberOrString, PartialResultParams, Position, TextDocumentPositionParams,
-    WorkDoneProgressParams,
+    PartialResultParams, Position, TextDocumentPositionParams, WorkDoneProgressParams,
 };
 use pepe_core::TextPosition;
 
-use crate::diag::{Code, PROBLEMS, Problem};
+use crate::diag::{PROBLEMS, Problem};
 
 /// Предел номера строки и столбца из уведомления сервера: большее число означает "до конца".
 const MAX_POSITION: usize = 1 << 24;
@@ -28,17 +29,12 @@ pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
             DiagnosticSeverity::WARNING => false,
             _ => return None,
         };
-        let code = diagnostic.code.map(|code| match code {
-            NumberOrString::Number(number) => Code::Number(number),
-            NumberOrString::String(text) => Code::Text(text),
-        });
-
         Some(Problem {
             start: text_position(diagnostic.range.start),
             end: text_position(diagnostic.range.end),
             is_error,
             message: truncate_message(diagnostic.message.lines().next().unwrap_or_default()),
-            code,
+            diagnostic: Some(Arc::new(diagnostic)),
         })
     };
 
@@ -62,29 +58,25 @@ pub fn fixes(target: TextDocumentPositionParams, problems: &[Problem]) -> CodeAc
     let target_range = lsp_types::Range::new(target.position, target.position);
     let protocol_position =
         |position: TextPosition| Position::new(position.line as u32, position.column as u32);
+    // Место у замечания нынешнее: после правок текста оно могло сместиться.
     let diagnostic = |problem: &Problem| {
+        let diagnostic = Diagnostic::clone(problem.diagnostic.as_deref()?);
         let range = lsp_types::Range::new(
             protocol_position(problem.start),
             protocol_position(problem.end),
         );
-        let severity = match problem.is_error {
-            true => DiagnosticSeverity::ERROR,
-            false => DiagnosticSeverity::WARNING,
-        };
-        let code = (problem.code.clone()).map(|code| match code {
-            Code::Number(number) => NumberOrString::Number(number),
-            Code::Text(text) => NumberOrString::String(text),
-        });
-        let message = problem.message.clone();
 
-        Diagnostic::new(range, Some(severity), code, None, message, None, None)
+        Some(Diagnostic {
+            range,
+            ..diagnostic
+        })
     };
 
     CodeActionParams {
         text_document: target.text_document,
         range: target_range,
         context: CodeActionContext {
-            diagnostics: problems.iter().map(diagnostic).collect(),
+            diagnostics: problems.iter().filter_map(diagnostic).collect(),
             only: Some(vec![CodeActionKind::QUICKFIX]),
             trigger_kind: None,
         },
@@ -123,7 +115,6 @@ mod tests {
         let file_problems = problems(diagnostics(params));
         assert_eq!(file_problems.len(), 3);
         assert!(file_problems[0].is_error && file_problems[2].is_error);
-        assert_eq!(file_problems[2].code, Some(Code::Number(7)));
         assert_eq!(file_problems[1].message, "Method nope() not found");
         assert_eq!(
             file_problems[1].start,
@@ -156,31 +147,24 @@ mod tests {
         assert!(file_problems[0].message.ends_with('…'));
     }
 
-    /// Вопрос об исправлениях содержит замечания вместе с их кодом и просит только `quickfix`.
+    /// Замечание возвращается серверу таким, каким пришло: по коду, источнику и данным он ищет
+    /// исправления. Меняется только место. Просит вопрос только `quickfix`.
     #[test]
-    fn fixes_question_carries_the_problems_and_asks_only_quick_fixes() {
-        let position = |column| pepe_core::TextPosition { line: 99, column };
-        let problem = Problem {
-            start: position(62),
-            end: position(87),
-            is_error: false,
-            message: "m".into(),
-            code: Some(Code::Text("c".into())),
-        };
+    fn fixes_question_returns_the_problems_as_they_came() {
+        let sent = json!({"severity": 2, "message": "Method nope() not found\nmore", "code": "c",
+            "source": "ruff", "data": {"fix": [1, 2]}, "tags": [1],
+            "range": {"start": {"line": 98, "character": 62}, "end": {"line": 98, "character": 87}}});
+        let params = json!({"uri": "file:///a.php", "diagnostics": [sent]});
+        let mut problems = problems(diagnostics(params));
+        (problems[0].start.line, problems[0].end.line) = (99, 99);
         let document = TextDocumentIdentifier::new(crate::lsp::uri(Path::new("/p/a.php")));
         let target = TextDocumentPositionParams::new(document, Position::new(99, 67));
-        let params = serde_json::to_value(fixes(target, &[problem])).unwrap();
-        let range = json!({"start": {"line": 99, "character": 62},
-                           "end": {"line": 99, "character": 87}});
-        assert_eq!(
-            params.pointer("/context/diagnostics/0/code"),
-            Some(&json!("c"))
-        );
-        assert_eq!(params.pointer("/context/diagnostics/0/range"), Some(&range));
-        assert_eq!(
-            params.pointer("/context/diagnostics/0/severity"),
-            Some(&json!(2))
-        );
-        assert_eq!(params.pointer("/context/only"), Some(&json!(["quickfix"])));
+        let params = serde_json::to_value(fixes(target, &problems)).unwrap();
+        let mut expected = sent;
+        for edge in ["start", "end"] {
+            expected["range"][edge]["line"] = json!(99);
+        }
+        assert_eq!(params["context"]["diagnostics"], json!([expected]));
+        assert_eq!(params["context"]["only"], json!(["quickfix"]));
     }
 }

@@ -236,8 +236,8 @@ impl System for RealSystem {
         store::read_state(self.state.as_deref(), name)
     }
 
-    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
-        store::write_state(self.state.as_deref(), files);
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) -> bool {
+        store::write_state(self.state.as_deref(), files)
     }
 
     fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
@@ -343,7 +343,7 @@ impl System for RealSystem {
         self.chats.permit(chat, id, input);
     }
 
-    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         chat_processes::saved_chats(home)
     }
 
@@ -501,8 +501,8 @@ impl System for RealSystem {
         format::format(job, &platform::home().unwrap_or_default())
     }
 
-    fn run_checks(&self, job: CheckJob) -> CheckResults {
-        checks::inspect_job(job)
+    fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {
+        checks::inspect_job(job, is_needed)
     }
 
     fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {

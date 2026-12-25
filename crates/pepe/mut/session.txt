@@ -86,9 +86,8 @@
 
 # session.23.17 кодировка из сеанса не читается
 @ texts/files.rs
-         let (file_path, encoding, template) =
--            (path.clone(), self.encodings.remove(&path), params.template);
-+            (path.clone(), None, params.template);
+-        let (file_path, encoding) = (path.clone(), self.encodings.remove(&path));
++        let (file_path, encoding) = (path.clone(), None);
 
 # session.23.18 место закрытого файла не встаёт
 @ texts/files.rs

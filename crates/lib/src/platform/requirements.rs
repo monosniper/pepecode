@@ -293,9 +293,13 @@ fn install_result(outcome: Result<ProcessOutput, String>, is_package: bool) -> I
     match outcome {
         Ok(result) if result.success => InstallResult::Done,
         Ok(result) => {
-            let message = result.error_output.trim().lines().last();
+            let last_line = |text: &str| text.trim().lines().last().map(str::to_owned);
+            let message = last_line(&result.error_output).or_else(|| last_line(&result.output));
 
-            InstallResult::Failed(message.unwrap_or_default().to_owned())
+            InstallResult::Failed(message.unwrap_or_else(|| match result.code {
+                Some(code) => Phrase::ExitCode(code).to_string(),
+                None => t(UiText::ProcessKilled).to_owned(),
+            }))
         }
         Err(error) if is_package => {
             InstallResult::Failed(Phrase::InstallMayGoOn(&error).to_string())
@@ -329,6 +333,26 @@ mod tests {
             failed(true),
             "нет ответа; установка могла продолжиться без редактора"
         );
+    }
+
+    /// Программа отказала молча или пояснила отказ в обычном выводе: причина всё равно есть.
+    #[test]
+    fn refusal_without_errors_is_explained() {
+        let failed = |output: &str| {
+            let result = ProcessOutput {
+                success: false,
+                code: Some(7),
+                output: output.into(),
+                error_output: " \n".into(),
+            };
+
+            match install_result(Ok(result), true) {
+                InstallResult::Failed(message) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(failed("раз\nнет места\n"), "нет места");
+        assert_eq!(failed(""), Phrase::ExitCode(7).to_string());
     }
 
     /// Программы Rust системным пакетом не ставятся, но без них сервер не поставить.

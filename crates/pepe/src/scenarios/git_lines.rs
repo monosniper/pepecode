@@ -184,7 +184,7 @@ fn click_on_the_strip_opens_the_old_text() {
             texts,
             [
                 "Изменение 1 из 3",
-                "· строка 2 · было 1 строка, стало 1",
+                "· строка 2 · была 1 строка, стало 1",
                 t(UiText::RevertChange),
                 t(UiText::ComparisonTab),
                 "−",

@@ -217,7 +217,7 @@ fn key_spot_at(
     if header.toggle.contains(at) {
         return Some(KeySpot::ByPress);
     }
-    if header.reset.contains(at) && view.is_changed {
+    if header.reset.contains(at) && view.can_reset {
         return Some(KeySpot::ResetAll);
     }
     let segment_height = painter.style.scale.size(CONTROL);
@@ -471,9 +471,9 @@ fn paint_header(
         rect: header.reset,
         radius: 4.0,
         surface: theme.background,
-        hovered: hovered_spot == Some(KeySpot::ResetAll) && view.is_changed,
+        hovered: hovered_spot == Some(KeySpot::ResetAll) && view.can_reset,
         is_on: false,
-        disabled: !view.is_changed,
+        disabled: !view.can_reset,
     };
     let icon = (Icon::RotateCcw, t(UiText::ResetAll), Face::Body);
     painter.labeled_button(icon, reset, theme.muted);

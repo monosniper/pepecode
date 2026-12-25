@@ -356,3 +356,44 @@ fn replacement_in_a_truncated_project_says_so() {
         assert_eq!(h.on_disk("b.txt"), "два\n");
     });
 }
+
+/// Окно ниже самой панели поиска: строк списка в нём нет, и поверх подвала они не рисуются.
+#[test]
+fn list_without_a_room_draws_no_rows() {
+    in_both_orders(&[("c.txt", "shown here\n")], |h| {
+        h.grep("shown");
+        h.settle();
+        // Имя файла стоит в заголовке предпросмотра и в строке списка.
+        let names = |h: &Harness| {
+            let texts = panel_texts(h).into_iter();
+
+            texts.filter(|text| text == "c.txt").count()
+        };
+        assert_eq!(names(h), 2);
+        h.resize(1000.0, 200.0);
+        assert_eq!(names(h), 1, "{:?}", panel_texts(h));
+    });
+}
+
+/// Номер строки из шести цифр помещается в списке целиком.
+#[test]
+fn long_line_number_stays_inside_the_list() {
+    let text = format!("{}shown\n", "\n".repeat(123_455));
+    in_both_orders(&[("c.txt", &text)], |h| {
+        h.grep("shown");
+        h.settle();
+        let list = h.exec.drawn(&INPUT_LINE).next().unwrap();
+        // Левый край подложки выбранной строки, в которой стоит номер.
+        let mut row_left = 0.0;
+        for item in list.items() {
+            match item {
+                Item::Round { edges, .. } => row_left = edges.0,
+                Item::Text { line, at, .. } if line.text() == "123456" => {
+                    return assert!(at.0 >= row_left, "{} {row_left}", at.0);
+                }
+                _ => {}
+            }
+        }
+        panic!("номера нет: {:?}", panel_texts(h));
+    });
+}

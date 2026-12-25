@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_core::{Snapshot, diff::LineChange};
 use pepe_lib::vcs::points::SavedPoint;
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     diffs::msg::ComparedFile,
@@ -43,6 +44,10 @@ pub enum ChangesMsg {
     MergeMessage(Answer<Option<String>>),
     RevertAnswered(String, Reply<PopupAnswer>),
     Reverted(Reply<WriteResult>),
+    /// Колесо над шапкой или подвалом панели: прокручивает список.
+    Wheel((MouseScrollDelta, TouchPhase)),
+    /// Соседний файл показан не текстом: перехода к его изменению не будет.
+    NoTextToJump,
     /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменению показанного текста.
     Jump(isize),
     /// Нажали отметку изменения с этим номером в тексте.
@@ -57,6 +62,7 @@ pub enum ChangesMsg {
     Compared {
         path: PathBuf,
         revision: u64,
+        old: Snapshot,
         answer: Answer<Vec<LineChange>>,
     },
     /// Пришли цвета прежнего текста для окошка изменения.

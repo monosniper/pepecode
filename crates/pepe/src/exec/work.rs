@@ -202,6 +202,7 @@ pub struct Query<V> {
     cancel_guard: Arc<()>,
     slot: Option<RequestSlot>,
     must_finish: bool,
+    stops_on_exit: bool,
     indicator: Option<WorkIndicator>,
     job: QueryJob<V>,
     cache_lookup: Option<LookupCacheFn<V>>,
@@ -271,6 +272,7 @@ impl<V> Query<V> {
             cancel_guard: Arc::new(()),
             slot: None,
             must_finish: queue == WorkQueue::Writes,
+            stops_on_exit: false,
             indicator: None,
             job,
             cache_lookup: None,
@@ -290,6 +292,15 @@ impl<V> Query<V> {
     pub fn must_finish(self) -> Self {
         Query {
             must_finish: true,
+            ..self
+        }
+    }
+
+    /// При закрытии окна обязательная работа узнаёт от `CancelToken`, что её ответ не нужен:
+    /// остаётся только убрать за собой.
+    pub fn stops_on_exit(self) -> Self {
+        Query {
+            stops_on_exit: true,
             ..self
         }
     }
@@ -376,6 +387,7 @@ pub struct PreparedQuery {
     cancel_guard: Arc<()>,
     slot: Option<RequestSlot>,
     must_finish: bool,
+    stops_on_exit: bool,
     indicator: Option<WorkIndicator>,
     begin: BeginFn,
     /// Сообщение владельцу об отказе.
@@ -398,6 +410,7 @@ impl PreparedQuery {
             cancel_guard,
             slot,
             must_finish,
+            stops_on_exit,
             indicator,
             job,
             cache_lookup,
@@ -467,6 +480,7 @@ impl PreparedQuery {
             cancel_guard,
             slot,
             must_finish,
+            stops_on_exit,
             indicator,
             begin,
             on_failure: Box::new(move || failure_reply(Answer::Failed)),

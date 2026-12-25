@@ -283,9 +283,15 @@ fn last_line(output: &str) -> String {
 }
 
 impl ServerEntry {
-    /// Команда, которой сервер можно поставить из терминала; `servers` - каталог серверов.
+    /// Команда, которой сервер можно поставить из терминала; `servers` - каталог серверов. Файлы
+    /// собираются в соседнем каталоге: прерванная установка не сойдёт за готовую.
     pub fn install_command(&self, servers: &Path) -> String {
-        let dir = quoted(&self.dir(servers).to_string_lossy());
+        let dir = self.dir(servers);
+        let part = quoted(&format!("{}.part", dir.to_string_lossy()));
+        let dir = quoted(&dir.to_string_lossy());
+        let full_command = |command: String| {
+            format!("rm -rf {part} && {command} && rm -rf {dir} && mv {part} {dir}")
+        };
         match &self.install {
             Install::Nothing => self.command.clone(),
             Install::Package(package) => environment::apt(&quoted(package)),
@@ -294,12 +300,13 @@ impl ServerEntry {
                     return t(text::UiText::NoBuildForSystem).into();
                 };
 
-                Phrase::InstallArchive {
-                    place: &dir,
+                let install = Phrase::InstallArchive {
+                    place: &part,
                     url: &quoted(&build.url),
                     sum: &quoted(&format!("{}  p.tar.gz", build.sha256)),
-                }
-                .to_string()
+                };
+
+                full_command(install.to_string())
             }
             Install::Npm(packages) => {
                 let packages: Vec<String> = packages
@@ -307,11 +314,12 @@ impl ServerEntry {
                     .map(|package| quoted(&package.to_string()))
                     .collect();
 
-                Phrase::InstallNpm {
-                    place: &dir,
+                let install = Phrase::InstallNpm {
+                    place: &part,
                     packages: &packages.join(" "),
-                }
-                .to_string()
+                };
+
+                full_command(install.to_string())
             }
             Install::Cargo(VersionedPackage { name, version }) => Phrase::InstallCargo {
                 place: &dir,
@@ -703,20 +711,30 @@ mod tests {
             "PATH={}:$PATH; {command}",
             quoted(&dir.join("bin").to_string_lossy())
         );
-        call(
-            "sh",
-            &["-c", &command],
-            None,
-            None,
-            SERVER_INSTALL_STEP_TIMEOUT,
-        )
-        .unwrap();
+        let install = || {
+            call(
+                "sh",
+                &["-c", &command],
+                None,
+                None,
+                SERVER_INSTALL_STEP_TIMEOUT,
+            )
+        };
+        fake(&dir.join("bin"), "sha256sum", "exit 1");
+        assert!(install().is_err());
+        assert!(!server.dir(&servers).exists(), "прерванная установка");
+        fs::remove_file(dir.join("bin/sha256sum")).unwrap();
+        install().unwrap();
         assert!(server.dir(&servers).join("own-lsp").is_file());
         let npm = entry("x", npm_install(&["@own/a@1.0.0"]));
         let npm_dir = npm.dir(Path::new("/мой d"));
         assert_eq!(
             npm.install_command(Path::new("/мой d")),
-            format!("npm install --prefix '{}' @own/a@1.0.0", npm_dir.display())
+            format!(
+                "rm -rf '{0}.part' && npm install --prefix '{0}.part' @own/a@1.0.0 && \
+                 rm -rf '{0}' && mv '{0}.part' '{0}'",
+                npm_dir.display()
+            )
         );
     }
 
@@ -852,7 +870,8 @@ mod tests {
         assert_eq!(
             npm.install_command(servers),
             format!(
-                "npm install --prefix {} a@1.0.0 b@2.0.0",
+                "rm -rf {0}.part && npm install --prefix {0}.part a@1.0.0 b@2.0.0 && \
+                 rm -rf {0} && mv {0}.part {0}",
                 npm.dir(servers).display()
             )
         );

@@ -623,7 +623,8 @@ impl Component for Texts {
         Some(Deadline { at, redraw, name })
     }
 
-    /// Тексты и их перенос остаются, а плавная прокрутка прерывается.
+    /// Тексты и их перенос остаются, плавная прокрутка прерывается, а чтение открываемых файлов
+    /// отменено вместе с запросами и начинается снова.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Texts {
             open_texts: std::mem::take(&mut self.open_texts),
@@ -634,8 +635,13 @@ impl Component for Texts {
             root: self.root.take(),
             encodings: std::mem::take(&mut self.encodings),
             raw_docblocks: std::mem::take(&mut self.raw_docblocks),
+            pending_openings: std::mem::take(&mut self.pending_openings),
             ..Texts::default()
         };
+        for path in self.pending_openings.keys().cloned().collect::<Vec<_>>() {
+            self.read_opening(path, cx);
+        }
+        self.update_opening_layer(cx);
         self.stop_animations(None, cx);
     }
 }

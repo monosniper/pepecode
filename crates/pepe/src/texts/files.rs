@@ -272,9 +272,14 @@ impl Texts {
             return self.load_untitled(path, cx);
         }
         self.update_opening_layer(cx);
+        self.read_opening(path, cx);
+    }
+
+    /// Читает файл, который открывают.
+    pub(super) fn read_opening(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        let template = (self.pending_openings.get(&path)).and_then(|it| it.params.template);
         // Кодировка прошлого сеанса годится один раз: потом её могли сменить.
-        let (file_path, encoding, template) =
-            (path.clone(), self.encodings.remove(&path), params.template);
+        let (file_path, encoding) = (path.clone(), self.encodings.remove(&path));
         let query = Query::new(WorkQueue::Reads, move |system| {
             let creation = template.map_or(Ok(()), |template| system.create(&file_path, template));
             let load_result = creation.and_then(|()| {
@@ -564,6 +569,8 @@ impl Texts {
         for (from, to) in moves.collect::<Vec<_>>() {
             self.remove_places(&from, cx);
             self.add_places(&to, cx);
+            // Под новым путём вид докблоков выбирается заново.
+            self.raw_docblocks.remove(&from);
             if let Some(open_text) = self.open_texts.rename(&from, to.clone(), cx) {
                 open_text.apply(Command::SetPath(to));
                 has_moved = true;

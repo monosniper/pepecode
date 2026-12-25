@@ -192,7 +192,7 @@ impl Disk {
                 None
             }
             Some(WriteResult::ReadOnly { .. }) => Some(SaveFailure::ReadOnly),
-            Some(WriteResult::Refused) => Some(SaveFailure::ChangedOutside),
+            Some(WriteResult::Refused(_)) => Some(SaveFailure::ChangedOutside),
             Some(WriteResult::Unencodable(character)) => Some(SaveFailure::Unencodable(character)),
             Some(WriteResult::Failed(error)) => Some(SaveFailure::Io(error)),
             None => Some(SaveFailure::Panicked),

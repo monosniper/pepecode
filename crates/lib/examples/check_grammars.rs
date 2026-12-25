@@ -13,12 +13,13 @@ fn main() -> ExitCode {
     };
     let (mut loaded_count, mut failed_count) = (0, 0);
     for (name, languages) in Language::grammars() {
-        // Языку без своих правил подсветки остаются правила рядом с грамматикой.
-        let needs_rules = languages
-            .iter()
-            .any(|language| !language.has_own_highlights());
         match grammars::installed(Path::new(&directory), name) {
-            Ok((_, rules)) if rules.trim().is_empty() && needs_rules => {
+            Ok((grammar, rules))
+                if rules.trim().is_empty()
+                    && languages
+                        .iter()
+                        .any(|it| it.needs_grammar_highlights(&grammar)) =>
+            {
                 eprintln!("{name}: нет правил подсветки {name}.scm");
                 failed_count += 1;
             }

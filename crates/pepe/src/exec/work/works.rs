@@ -22,11 +22,13 @@ use crate::{
 
 struct Request {
     owner: ComponentId,
-    _cancel_guard: Arc<()>,
+    /// `None` - работе сказано, что ответ не нужен.
+    cancel_guard: Option<Arc<()>>,
     queue: WorkQueue,
     slot: Option<RequestSlot>,
     on_failure: Box<dyn FnOnce() -> Msg + Send>,
     must_finish: bool,
+    stops_on_exit: bool,
     /// Значок и с какого времени он показан.
     indicator: Option<(WorkIndicator, Instant)>,
     is_running: bool,
@@ -232,6 +234,7 @@ impl Works {
             cancel_guard,
             slot,
             must_finish,
+            stops_on_exit,
             indicator,
             begin,
             on_failure,
@@ -248,11 +251,12 @@ impl Works {
         steps.extend(cached_msg.map(|msg| Step::CachedAnswer { id, msg }));
         let request = Request {
             owner,
-            _cancel_guard: cancel_guard,
+            cancel_guard: Some(cancel_guard),
             queue,
             slot,
             on_failure,
             must_finish,
+            stops_on_exit,
             indicator: indicator.map(|indicator| (indicator, system.now())),
             is_running: false,
             is_sent: false,
@@ -412,6 +416,13 @@ impl Works {
         }
 
         indicators
+    }
+
+    /// Окно закрывается: работам, которые из-за этого прекращаются, говорит, что ответ не нужен.
+    pub(in crate::exec) fn stop_on_exit(&mut self) {
+        for request in self.requests.values_mut().filter(|it| it.stops_on_exit) {
+            request.cancel_guard = None;
+        }
     }
 
     /// Есть ли работы, пока не кончатся которые, окно не закрывается.

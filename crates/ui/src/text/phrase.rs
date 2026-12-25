@@ -636,6 +636,10 @@ pub enum Phrase<'a> {
     CheckedAt(u8, u8),
     TokenNotSaved(&'a dyn Display),
     TokenNotForgotten(&'a dyn Display),
+    TokenNotChecked(&'a dyn Display),
+    /// Правки ветки лежат в этой записи `git stash`.
+    EditsInStash(&'a dyn Display),
+    HttpStatus(u16),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

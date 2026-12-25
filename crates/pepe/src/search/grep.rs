@@ -79,6 +79,8 @@ pub(super) struct ProjectSearch {
     pub(super) is_searching: bool,
     /// Когда начать поиск, если набор не продолжится.
     pub(super) search_deadline: Option<Instant>,
+    /// "Заменить все" ещё выполняется: второе нажатие заменило бы уже заменённое.
+    pub(super) is_replacing: bool,
     /// Диск менялся после поиска.
     pub(super) is_outdated: bool,
     /// Файлы, цвета которых уже запрошены.
@@ -142,6 +144,7 @@ impl ProjectSearch {
             self.search_deadline,
             self.focused_preview,
         ) = (false, None, None);
+        self.is_replacing = false;
 
         self
     }
@@ -604,8 +607,9 @@ impl Search {
     /// Текст `path` сменился: если искали не в таких его правках, найденное устарело.
     pub(super) fn searched_text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let is_known = self.searched_edits.get(path).copied() == edited_revision(path, cx);
-        let is_outdated =
-            (self.grep()).map_or(self.saved_search.grep.is_outdated, |(_, grep)| grep.is_outdated);
+        let is_outdated = (self.grep()).map_or(self.saved_search.grep.is_outdated, |(_, grep)| {
+            grep.is_outdated
+        });
         if !is_known && !is_outdated {
             self.mark_lines_outdated(cx);
         }

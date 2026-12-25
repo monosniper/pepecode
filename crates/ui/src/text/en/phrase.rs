@@ -731,8 +731,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::OnlyHere { name, count } => write!(
             f,
-            "{count} {} only on it and will be lost: {name}",
-            count_noun(CountNoun::Commits, count)
+            "{count} {} {} only on it and will be lost: {name}",
+            count_noun(CountNoun::Commits, count),
+            plural(count, "exists", "exist")
         ),
         Phrase::ChangeNumber { number, count } => write!(f, "Change {number} of {count}"),
         Phrase::ChangeExtent {
@@ -809,6 +810,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CheckedAt(hour, minute) => write!(f, "checked at {hour}:{minute:02}"),
         Phrase::TokenNotSaved(value) => write!(f, "The token was not saved: {value}"),
         Phrase::TokenNotForgotten(value) => write!(f, "The token was not removed: {value}"),
+        Phrase::TokenNotChecked(value) => write!(f, "The token was not checked: {value}"),
+        Phrase::EditsInStash(stash) => write!(
+            f,
+            "they are waiting in git stash: restore them with git stash pop --index '{stash}'"
+        ),
+        Phrase::HttpStatus(code) => write!(f, "the server answered with code {code}"),
     }
 }
 

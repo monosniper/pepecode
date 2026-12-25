@@ -53,8 +53,8 @@
 
 # symbol_rename.11 чужие изменения затираются без вопроса
 @ disk/mod.rs
--            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused,
-+            Ok(stamp) if stamp.is_none() && read_stamp.1 == 0 => return WriteResult::Refused,
+-            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused(stamp),
++            Ok(stamp) if stamp.is_none() && read_stamp.1 == 0 => return WriteResult::Refused(stamp),
 
 # symbol_rename.13 пропущенный файл в итоге не назван
 @ symbol_rename/mod.rs

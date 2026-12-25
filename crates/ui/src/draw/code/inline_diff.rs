@@ -190,7 +190,7 @@ impl InlinePainter<'_> {
             .chars()
             .take(MAX_LINE_LEN)
             .collect();
-        let direction = bidi::has_right_to_left(&text).then(|| bidi::direction(text.chars()));
+        let direction = bidi::line_direction(&text);
         let laid_line = (self.fonts).lay_code(&text, (tab_width, 0, direction), self.style.scale);
         let words = pair.map(|pair| word_changes(&text, &Lines::get(&self.new, pair)).0);
         let colors = (self.diff.old_colors.as_ref()).and_then(|colors| colors.get(line));

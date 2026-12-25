@@ -1,8 +1,9 @@
 //! Замечания к тексту от языкового сервера и от своих проверок, итог проверки; сами проверки
 //! запускает `checks`.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
+use lsp_types::Diagnostic;
 use pepe_core::TextPosition;
 
 pub mod checks;
@@ -24,14 +25,9 @@ pub struct Problem {
     pub end: TextPosition,
     pub is_error: bool,
     pub message: String,
-    pub code: Option<Code>,
-}
-
-/// Код замечания сервера: число или строка.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Code {
-    Number(i32),
-    Text(String),
+    /// Замечание сервера в том виде, в котором он его прислал: с кодом, источником и своими
+    /// данными. По ним он ищет исправления.
+    pub diagnostic: Option<Arc<Diagnostic>>,
 }
 
 impl Problem {
@@ -49,7 +45,7 @@ impl Problem {
             },
             is_error: false,
             message: format!("{check}: {message}"),
-            code: None,
+            diagnostic: None,
         }
     }
 }

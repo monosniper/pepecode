@@ -5,10 +5,10 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
-    fs,
-    io::{self, Write},
+    fs, io,
     ops::RangeInclusive,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
@@ -18,7 +18,7 @@ use super::{COPY_PREFIX, CheckProblem, CheckResults, CheckRun, Problem};
 use crate::{
     config::settings::Check,
     infra::{
-        process::{self, LOCAL_TIMEOUT, ProcessOutput},
+        process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
         util::create_private,
     },
     text::{Phrase, UiText, t},
@@ -60,8 +60,9 @@ pub struct CheckJob {
     pub generation: u64,
 }
 
-/// Проверяет файлы задания, а если оно охватывает всю область - и остальные файлы области.
-pub fn inspect_job(job: CheckJob) -> CheckResults {
+/// Проверяет файлы задания, а если оно охватывает всю область - и остальные файлы области. Когда
+/// итог больше не нужен, идущая проверка останавливается, а новые не начинаются.
+pub fn inspect_job(job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {
     let CheckJob {
         root,
         checks,
@@ -81,7 +82,7 @@ pub fn inspect_job(job: CheckJob) -> CheckResults {
 
     CheckResults {
         is_full_scope: is_scope_known,
-        ..inspect(&root, &checks, targets, (lines_only, generation))
+        ..inspect(&root, &checks, targets, (lines_only, generation), is_needed)
     }
 }
 
@@ -193,6 +194,7 @@ fn inspect(
     checks: &[Check],
     targets: Vec<CheckTarget>,
     (lines_only, generation): (bool, u64),
+    is_needed: &dyn Fn() -> bool,
 ) -> CheckResults {
     let has_check = |path: &Path| checks.iter().any(|check| applies_to(check, path));
     let mut copies = Copies::default();
@@ -203,6 +205,11 @@ fn inspect(
     let mut not_copied: Vec<(PathBuf, String)> = Vec::new();
     // Другое окно может проверять тот же проект под такими же номерами заданий.
     let process_id = std::process::id();
+    let copy_directories: HashSet<&Path> = (targets.iter())
+        .filter(|target| target.text.is_some())
+        .filter_map(|target| target.path.parent())
+        .collect();
+    (copy_directories.into_iter()).for_each(remove_abandoned_copies);
     for (index, target) in targets.into_iter().enumerate() {
         // Файл, удалённый с диска после события, не проверяется.
         if !has_check(&target.path) || target.text.is_none() && !target.path.is_file() {
@@ -221,7 +228,7 @@ fn inspect(
                 let copy = target.path.with_file_name(format!(
                     "{COPY_PREFIX}{process_id}-{generation}-{index}-{name}"
                 ));
-                if let Err(error) = write_copy(&copy, &target.path, &text) {
+                if let Err(error) = write_copy(&copy, &target.path, snapshot) {
                     let (name, error) = (&*name, &error);
                     let reason = Phrase::CheckCopyFailed { name, error }.to_string();
                     crate::log!("{}: {reason}", copy.display());
@@ -265,7 +272,7 @@ fn inspect(
                 .iter()
                 .map(|(checked_path, _)| checked_path.as_path())
                 .collect();
-            let remarks = match run_check(root, check, &paths) {
+            let remarks = match run_check(root, check, &paths, is_needed) {
                 Ok(remarks) => remarks,
                 Err(reason) => {
                     crate::log!("проверка {}: {reason}", check.name);
@@ -338,15 +345,30 @@ impl Drop for Copies {
     }
 }
 
-/// Пишет `text` в новый файл `copy` с правами файла `original`. При ошибке недописанная копия
+/// Удаляет из каталога `directory` копии, которые остались от оборвавшихся процессов.
+fn remove_abandoned_copies(directory: &Path) {
+    let process_of = |name: &OsStr| -> Option<u32> {
+        let rest = name.to_str()?.strip_prefix(COPY_PREFIX)?;
+
+        rest.split('-').next()?.parse().ok()
+    };
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        let is_abandoned = |process| !crate::platform::is_process_alive(process);
+        if process_of(&entry.file_name()).is_some_and(is_abandoned) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Пишет `text` в новый файл `copy` в кодировке файла `original` и с его правами. При ошибке недописанная копия
 /// удаляется.
-fn write_copy(copy: &Path, original: &Path, text: &str) -> io::Result<()> {
+fn write_copy(copy: &Path, original: &Path, text: &Snapshot) -> io::Result<()> {
     let mut file = create_private(copy)?;
     let result = fs::metadata(original)
         .map_or(Ok(()), |metadata| {
             file.set_permissions(metadata.permissions())
         })
-        .and_then(|()| file.write_all(text.as_bytes()));
+        .and_then(|()| text.write_to(&mut file));
     if result.is_err() {
         let _ = fs::remove_file(copy);
     }
@@ -410,7 +432,12 @@ fn run_check(
     root: &Path,
     check: &Check,
     paths: &[&Path],
+    is_needed: &dyn Fn() -> bool,
 ) -> Result<Vec<(PathBuf, usize, String)>, String> {
+    let stopped = || t(UiText::ProcessKilled).to_owned();
+    if !is_needed() {
+        return Err(stopped());
+    }
     let quoted_paths: Vec<OsString> = paths
         .iter()
         .map(|path| process::quoted_path(path))
@@ -428,7 +455,14 @@ fn run_check(
     };
     // Зависшая проверка по истечении срока убивается вместе с запущенными ею процессами.
     let words = crate::platform::low_priority(&["sh".as_ref(), "-c".as_ref(), &*command]);
-    let result = process::run(&words[0], &words[1..], Some(root), None, CHECK_TIMEOUT)?;
+    let mut command = Command::new(&words[0]);
+    command.args(&words[1..]).current_dir(root);
+    let watch = Watch {
+        on_error_output: &|_| {},
+        is_needed,
+    };
+    let result = process::run_watched(command, None, CHECK_TIMEOUT, &watch)?;
+    let result = result.ok_or_else(stopped)?;
     // В выводе байты не из UTF-8 заменены, поэтому такие пути узнаются по записи с заменой.
     let altered_paths: HashMap<PathBuf, &Path> = (paths.iter())
         .filter(|path| path.to_str().is_none())
@@ -618,12 +652,70 @@ mod tests {
             let (root, target) = edited_file("check-mode", "<?php\n");
             crate::platform::set_mode(&target.path, mode).unwrap();
             let command = "for f in {files}; do echo \"$f:1: $(stat -c %a \"$f\")\"; done";
-            let results = inspect(&root, &[php_check(command)], vec![target], (false, 1));
+            let results = inspect(
+                &root,
+                &[php_check(command)],
+                vec![target],
+                (false, 1),
+                &|| true,
+            );
             assert_eq!(
                 results.problems_by_file[0].1[0].problem.message,
                 format!("тест: {mode:o}")
             );
         }
+    }
+
+    /// Проверка видит текст в той же кодировке, что и сам файл.
+    #[test]
+    fn copy_has_the_encoding_of_the_file() {
+        let (root, mut target) = edited_file("check-encoding", "<?php\n");
+        let encoding = FileEncoding::named("windows-1251").unwrap();
+        let buffer = pepe_core::Buffer::decoded(&target.path, b"\xef\xf0\xe8\xe2\xe5\xf2\n", None);
+        let mut editor = pepe_core::Editor::new(buffer);
+        editor.apply(pepe_core::Command::RelabelEncoding(encoding));
+        target.text = Some(editor.take_snapshot());
+        let command = "for f in {files}; do echo \"$f:1: $(wc -c < \"$f\")\"; done";
+        let results = inspect(
+            &root,
+            &[php_check(command)],
+            vec![target],
+            (false, 1),
+            &|| true,
+        );
+        assert_eq!(results.problems_by_file[0].1[0].problem.message, "тест: 7");
+    }
+
+    /// Ненужная проверка останавливается, а начатая до этого копия убирается.
+    #[test]
+    fn unneeded_check_is_stopped() {
+        let (root, target) = edited_file("check-stopped", "<?php\n");
+        let started_at = std::time::Instant::now();
+        let is_started = root.join("идёт");
+        let checks = [php_check("touch идёт; sleep 60; :")];
+        let is_needed = || !is_started.exists();
+        inspect(&root, &checks, vec![target], (false, 1), &is_needed);
+        assert!(started_at.elapsed() < Duration::from_secs(30));
+        let names = fs::read_dir(&root).unwrap().flatten();
+        let mut names: Vec<_> = names.map(|entry| entry.file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["a.php", "идёт"]);
+    }
+
+    /// Копии процессов, которых уже нет, удаляются, а живых - остаются.
+    #[test]
+    fn abandoned_copies_are_removed() {
+        let (root, target) = edited_file("check-abandoned", "<?php\n");
+        let abandoned = root.join(format!("{COPY_PREFIX}{}-1-0-a.php", i32::MAX));
+        fs::write(&abandoned, "").unwrap();
+        inspect(
+            &root,
+            &[php_check("true")],
+            vec![target],
+            (false, 1),
+            &|| true,
+        );
+        assert!(!abandoned.exists());
     }
 
     /// Проверка не трогает копию другого окна с тем же номером задания.
@@ -633,7 +725,8 @@ mod tests {
         let foreign_copy = root.join(format!("{COPY_PREFIX}1-0-a.php"));
         fs::write(&foreign_copy, "чужая").unwrap();
         let checks = [php_check("grep -n x")];
-        let CheckResults { checked_files, .. } = inspect(&root, &checks, vec![target], (false, 1));
+        let CheckResults { checked_files, .. } =
+            inspect(&root, &checks, vec![target], (false, 1), &|| true);
         assert_eq!(checked_files.len(), 1);
         assert_eq!(fs::read_to_string(&foreign_copy).unwrap(), "чужая");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
@@ -653,7 +746,8 @@ mod tests {
         let state_dir = crate::infra::util::TempDir::new("check-full-log");
         crate::infra::log::start(Some(state_dir.to_owned()));
         let checks = [php_check("grep -n x")];
-        let CheckResults { checked_files, .. } = inspect(&root, &checks, vec![target], (false, 1));
+        let CheckResults { checked_files, .. } =
+            inspect(&root, &checks, vec![target], (false, 1), &|| true);
         crate::infra::log::flush();
         assert!(checked_files.is_empty());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
@@ -712,7 +806,7 @@ mod tests {
             text: Some(editor.take_snapshot()),
         };
         let checks = [php_check("grep -Hn /")];
-        let results = inspect(&root, &checks, vec![target], (true, 1));
+        let results = inspect(&root, &checks, vec![target], (true, 1), &|| true);
         let lines: Vec<usize> = (results.problems_by_file[0].1.iter())
             .map(|file_problems| file_problems.problem.start.line)
             .collect();
@@ -765,7 +859,7 @@ mod tests {
             problems_by_file,
             checked_files,
             ..
-        } = inspect(&root, &[check], targets, (false, 1));
+        } = inspect(&root, &[check], targets, (false, 1), &|| true);
         assert_eq!(problems_by_file.len(), 1);
         assert_eq!(problems_by_file[0].0, file);
         let problem = Problem::from_check("тест", 1, 4, "плохо");
@@ -793,7 +887,7 @@ mod tests {
         fs::write(&file, "<?php\n").unwrap();
         let run = |command: &str| {
             let targets = vec![on_disk(&file)];
-            let mut results = inspect(&root, &[php_check(command)], targets, (false, 1));
+            let mut results = inspect(&root, &[php_check(command)], targets, (false, 1), &|| true);
 
             (results.runs.remove(0), results.problems_by_file)
         };
@@ -843,7 +937,7 @@ mod tests {
                     extensions: Vec::new(),
                     enabled: true,
                 };
-                let remarks = run_check(&root, &check, &[&file]).unwrap();
+                let remarks = run_check(&root, &check, &[&file], &|| true).unwrap();
                 let lines: Vec<_> = remarks.iter().map(|it| (&it.0, it.1)).collect();
                 assert_eq!(lines, [(&file, 1)]);
             }
@@ -874,6 +968,7 @@ mod tests {
             &[php_check("grep -Hn php")],
             vec![on_disk(&file)],
             (false, 1),
+            &|| true,
         );
         assert_eq!(results.problems_by_file.len(), 1);
         assert_eq!(results.problems_by_file[0].0, file);
@@ -893,7 +988,7 @@ mod tests {
             text: Some(editor.take_snapshot()),
         };
         let checks = [php_check("grep -Hn php")];
-        let results = inspect(&root, &checks, vec![target], (false, 1));
+        let results = inspect(&root, &checks, vec![target], (false, 1), &|| true);
         assert!(results.checked_files.is_empty());
         assert_eq!(results.runs[0].unchecked, HashSet::from([path]));
         let failure = results.runs[0].failure.as_ref().unwrap();
@@ -916,14 +1011,14 @@ mod tests {
     fn scope_is_unknown_when_git_fails() {
         let root = crate::infra::util::TempDir::new("checks-scope");
         assert!(
-            inspect_job(scope_job(&root)).is_full_scope,
+            inspect_job(scope_job(&root), &|| true).is_full_scope,
             "без git область пуста"
         );
         // Репозиторий, который git не читает.
         fs::create_dir(root.join(".git")).unwrap();
-        assert!(!inspect_job(scope_job(&root)).is_full_scope);
+        assert!(!inspect_job(scope_job(&root), &|| true).is_full_scope);
         fs::remove_dir(root.join(".git")).unwrap();
         git::run(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        assert!(inspect_job(scope_job(&root)).is_full_scope);
+        assert!(inspect_job(scope_job(&root), &|| true).is_full_scope);
     }
 }

@@ -116,9 +116,27 @@ pub fn output_in_repository(
     match output {
         Ok(output) => Ok(Some(output)),
         Err(OutputError::Refused(_)) => Ok(None),
-        Err(OutputError::Failed(_)) if process::tool("git", Path::new("")).is_none() => Ok(None),
+        Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
         Err(OutputError::Failed(error)) => Err(error),
     }
+}
+
+pub fn is_installed() -> bool {
+    process::tool("git", Path::new("")).is_some()
+}
+
+/// Лежит ли каталог `directory` в рабочей копии: `.git` есть в нём или выше. Git об этом не
+/// спрашивается: он отказывает и тогда, когда копия чужая или повреждена.
+pub fn is_in_working_copy(directory: &Path) -> bool {
+    let is_service_directory = directory.iter().any(|name| name == ".git");
+
+    !is_service_directory && (directory.ancestors()).any(|it| it.join(".git").exists())
+}
+
+/// Отказ `error` команды `merge-base` значит, что общего предка нет: о нём git говорит только кодом
+/// выхода, а о настоящей ошибке - словами.
+pub fn has_no_ancestor(error: &str) -> bool {
+    error.trim_end() == "git merge-base:"
 }
 
 /// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и

@@ -40,6 +40,8 @@ pub enum UpdatesMsg {
     VersionsChanged(WatchEvent),
     /// На какую версию теперь ведёт команда `pepe`.
     Linked(Answer<Option<Version>>),
+    /// Который час: окно снова получило фокус.
+    TimeRead(Answer<Option<LocalTime>>),
     /// Файл состояния записан.
     Stored,
 }
