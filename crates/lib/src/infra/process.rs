@@ -185,6 +185,10 @@ enum ProcessEnd {
 
 /// Запрещает git и ssh спрашивать пароль: ответить на вопрос служебной команды некому.
 pub fn never_ask(command: &mut Command) {
+    // Сообщения git редактор узнаёт по английским словам.
+    if command.get_program() == "git" {
+        command.env("LANGUAGE", "en");
+    }
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "")
@@ -497,6 +501,18 @@ pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_speaks_english_and_other_programs_as_the_user() {
+        let has_language = |program: &str| {
+            let mut command = Command::new(program);
+            never_ask(&mut command);
+            let mut variables = command.get_envs();
+
+            variables.any(|(name, value)| name == "LANGUAGE" && value == Some("en".as_ref()))
+        };
+        assert!(has_language("git") && !has_language("sh"));
+    }
 
     const PROBE: Duration = Duration::from_secs(10);
 
