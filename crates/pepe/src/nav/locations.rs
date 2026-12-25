@@ -143,10 +143,9 @@ impl Nav {
         else {
             return;
         };
-        let answer = match reply {
-            Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) => {
-                answer
-            }
+        let (answer, is_cached) = match reply {
+            Reply::Answered(ServerResponse::Cached(answer)) => (answer, true),
+            Reply::Answered(ServerResponse::Fresh(answer)) => (answer, false),
             Reply::Answered(ServerResponse::Refused(reason)) if !has_answer => {
                 return self.handle_refusal(request, reason, cx);
             }
@@ -163,6 +162,13 @@ impl Nav {
         }
         self.locations_request = Some((serial, true));
         self.show_locations(request, locations.clone(), has_answer, cx);
+        // Сохранённый ответ без списка (переход, "не найдено"): свежий ответ, если он другой,
+        // показывается заново, а не теряется.
+        let is_menu_open =
+            (self.locations_menu.as_ref()).is_some_and(|menu| menu.request_serial == Some(serial));
+        if is_cached && !is_menu_open && self.locations_request == Some((serial, true)) {
+            self.locations_request = Some((serial, false));
+        }
     }
 
     /// Показывает ошибку сервера в строке статуса, а если текст сменился, пока сервер готовился,

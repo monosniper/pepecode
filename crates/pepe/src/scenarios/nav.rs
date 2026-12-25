@@ -271,6 +271,26 @@ fn implementations_only_in_libraries_are_reported_and_not_listed() {
     });
 }
 
+/// Сохранённый ответ с одним местом переводит туда, а свежий с другими местами открывает список.
+#[test]
+fn fresh_answer_after_a_saved_jump_opens_the_list() {
+    in_both_orders(FILES, |h| {
+        place_caret(h, "a.rs", 1, 6);
+        h.answers(DEFINITION, Ok(json!([protocol_location(h, "a.rs", 0, 3)])));
+        h.key("Ctrl+B");
+        h.settle();
+        place_caret(h, "a.rs", 1, 6);
+        let fresh_places = json!([
+            protocol_location(h, "a.rs", 0, 3),
+            protocol_location(h, "b.rs", 2, 3)
+        ]);
+        h.answers(DEFINITION, Ok(fresh_places));
+        h.key("Ctrl+B");
+        h.settle();
+        assert_eq!(open_menu(h).expect("свежий - списком").items.len(), 2);
+    });
+}
+
 /// Список открывается с сохранённым ответом, а пришедший свежий обновляет его строки.
 #[test]
 fn fresh_answer_replaces_the_rows_of_the_open_list() {
