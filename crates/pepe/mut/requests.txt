@@ -7,8 +7,7 @@
 
 # requests.02 набранное с Enter до конца загрузки не открывается
 @ vcs/requests.rs
--                    None => download.is_wanted = true,
-+                    None => {}
+-                        download.is_wanted = true;
 
 # requests.03 файл не из запроса оставляет панель на его изменениях
 @ vcs/request_panel.rs

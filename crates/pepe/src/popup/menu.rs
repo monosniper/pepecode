@@ -451,6 +451,7 @@ mod tests {
     /// У строк меню сменился только вид: прокрученный список стоит на месте. Пропала строка -
     /// выбранная остаётся видна.
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "часы тестов")]
     fn rows_that_look_different_do_not_move_the_list() {
         let (now, page) = (Instant::now(), 5);
         let request = MenuRequest {
