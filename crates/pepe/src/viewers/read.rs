@@ -89,7 +89,8 @@ impl Viewers {
                 });
             }
             ContentKind::Video => {
-                let query = Query::new(WorkQueue::Reads, move |system| {
+                // ffmpeg работает долго и не должен задерживать чтение текстов.
+                let query = Query::new(WorkQueue::Programs, move |system| {
                     system.video_preview(&file_path)
                 });
                 let query = query
