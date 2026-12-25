@@ -761,3 +761,31 @@ fn error_of_a_write_goes_with_the_next_write_of_the_file() {
         assert_eq!(h.notice(), None);
     });
 }
+
+/// Длинное сообщение укорачивается многоточием и не заходит на сведения о тексте справа.
+#[test]
+fn long_message_gives_way_to_the_text_summary() {
+    in_both_orders(&[("a.rs", "let имя = 1;\n")], |h| {
+        h.open("a.rs", false);
+        let message = "ветка не переключена: ".to_owned() + &"очень длинный вывод git ".repeat(30);
+        show_message(h, &message);
+        let draw_list = h.exec.drawn(&STATUS_AREA).next().unwrap();
+        let texts = draw_list.texts();
+        let shown = texts
+            .iter()
+            .find(|it| it.text.starts_with("ветка не переключена"))
+            .unwrap();
+        assert!(shown.text.ends_with('…'), "{}", shown.text);
+        let right_texts = texts
+            .iter()
+            .filter(|it| it.left > shown.left && it.text != shown.text);
+        for right_text in right_texts {
+            assert!(
+                shown.left + shown.width <= right_text.left,
+                "{} над {}",
+                shown.text,
+                right_text.text
+            );
+        }
+    });
+}

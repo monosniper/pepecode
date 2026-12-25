@@ -291,6 +291,28 @@ impl<'a> Bar<'a> {
         })
     }
 
+    /// Рисует `text` мелким шрифтом между `left` и `right`, укорачивая с многоточием, и возвращает
+    /// его ширину.
+    fn write_within(
+        &self,
+        out: &mut DrawList,
+        text: &str,
+        (left, right): (f32, f32),
+        color: u32,
+    ) -> f32 {
+        let (scale, height) = (self.style.scale, self.area.height);
+        let line = self
+            .fonts
+            .fit(Face::Caption, text, (right - left).max(0.0), scale);
+        out.text(
+            &line,
+            (left, scale.centered(Face::Caption, 0, height)),
+            color,
+        );
+
+        line.width()
+    }
+
     /// Рисует `text` от левого края `left` и возвращает его ширину.
     fn write(&self, out: &mut DrawList, face: Face, text: &str, left: f32, color: u32) -> f32 {
         let (scale, height) = (self.style.scale, self.area.height);
@@ -316,6 +338,11 @@ impl<'a> Bar<'a> {
         let gap = Status::GAP * ui;
         let TextSummary { path, problems, .. } = &self.text_summary;
         out.fill((0.0, width as f32), 0, height, theme.chrome);
+        let mut right_part = DrawList::default();
+        let (encoding_item, items_left) = self.paint_items(&mut right_part);
+        let mark_item = self.paint_update_mark(&mut right_part, items_left);
+        // Левая часть кончается перед правой: длинное сообщение укорачивается.
+        let limit = mark_item.map_or(items_left, |(_, (mark_left, _), _)| mark_left) - gap;
         let mut left = Status::LEFT * ui;
         if !path.is_empty() {
             left += self.write(out, Face::Caption, path, left, theme.dim) + gap;
@@ -340,7 +367,7 @@ impl<'a> Bar<'a> {
             if let Some((icon, icon_color)) = icon {
                 left += self.icon(out, icon, left, icon_color) + 6.0 * ui;
             }
-            left += self.write(out, Face::Caption, text, left, color);
+            left += self.write_within(out, text, (left, limit), color);
             notice_item = (text == internal_error()).then_some((
                 HitSpot::Notice,
                 (notice_left, left),
@@ -352,10 +379,11 @@ impl<'a> Bar<'a> {
             left = self.paint_work_indicator(out, activity, spinner_frame, left) + gap;
         }
         if let Some(permission_text) = self.permission_text {
-            self.write(out, Face::Caption, permission_text, left, theme.muted);
+            self.write_within(out, permission_text, (left, limit), theme.muted);
         }
-        let (encoding_item, items_left) = self.paint_items(out);
-        let mark_item = self.paint_update_mark(out, items_left);
+        for item in right_part.items() {
+            out.push(item.clone());
+        }
         if let Some(input_line) = self.input_line {
             let label = format!("{}: ", input_line.label);
             self.write(out, Face::Caption, &label, left, theme.muted);
