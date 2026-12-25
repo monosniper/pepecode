@@ -224,6 +224,35 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
     });
 }
 
+/// При закрытии окна начатая проверка останавливается: окно ждёт только уборки её копий.
+#[test]
+fn closed_window_does_not_wait_for_the_check() {
+    in_both_orders(FILES, |h| {
+        h.configure(|settings| {
+            settings.checks.push(Check {
+                name: "след".into(),
+                command: "touch след; :".into(),
+                extensions: vec!["rs".into()],
+                enabled: true,
+            });
+        });
+        let trace = h.path("след");
+        h.open("a.rs", false);
+        finish_checks(h);
+        assert!(trace.exists());
+        std::fs::remove_file(&trace).unwrap();
+        h.key("x");
+        h.advance_and_wake(EDIT_PAUSE);
+        h.exec.send(crate::session::msg::SessionMsg::Exit(
+            crate::exec::AfterExit::Quit,
+        ));
+        assert!(!h.exec.should_close(), "копию ещё не убрали");
+        h.settle();
+        assert!(h.exec.should_close());
+        assert!(!trace.exists());
+    });
+}
+
 #[test]
 fn checks_of_former_settings_are_dropped() {
     in_both_orders(FILES, |h| {

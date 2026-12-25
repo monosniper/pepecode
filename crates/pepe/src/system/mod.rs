@@ -292,8 +292,8 @@ pub trait System: Trash + Send + Sync {
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
     /// (`is_web_address`).
     fn open_url(&self, address: &str) -> Result<(), String>;
-    /// Запускает для файлов задания команды проверки кода из настроек.
-    fn run_checks(&self, job: CheckJob) -> CheckResults;
+    /// Запускает для файлов задания команды проверки кода из настроек, пока `is_needed`.
+    fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults;
 
     fn picture(&self, path: &Path) -> Result<Picture, String>;
     /// Кадр из видео и строка сведений о нём ("2:35 · h264"). Нужны ffprobe и ffmpeg.

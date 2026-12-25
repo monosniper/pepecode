@@ -488,8 +488,8 @@ impl System for RealSystem {
         }
     }
 
-    fn run_checks(&self, job: CheckJob) -> CheckResults {
-        checks::inspect_job(job)
+    fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {
+        checks::inspect_job(job, is_needed)
     }
 
     fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {

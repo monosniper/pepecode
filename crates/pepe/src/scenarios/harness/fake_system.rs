@@ -887,7 +887,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn run_checks(&self, mut job: CheckJob) -> CheckResults {
+    fn run_checks(&self, mut job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {
         let must_panic = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
         assert!(!job.targets.iter().any(must_panic), "проверка упала");
         let mut state = self.state();

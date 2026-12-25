@@ -348,7 +348,7 @@ impl System for PanickingSystem {
     fn open_url(&self, _: &str) -> Result<(), String> {
         panic_always()
     }
-    fn run_checks(&self, _: CheckJob) -> CheckResults {
+    fn run_checks(&self, _: CheckJob, _: &dyn Fn() -> bool) -> CheckResults {
         panic_always()
     }
     fn picture(&self, _: &Path) -> Result<Picture, String> {

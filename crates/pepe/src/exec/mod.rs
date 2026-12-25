@@ -688,7 +688,10 @@ impl Exec {
                     self.push(Step::Msg(msg));
                 }
             }
-            Step::Exit(after) => self.exit_requested = Some(after),
+            Step::Exit(after) => {
+                self.exit_requested = Some(after);
+                self.works.stop_on_exit();
+            }
             Step::Project(root) => {
                 self.publish([], vec![(ViewId::Project(()), ViewValue::Project(root))]);
             }
@@ -904,6 +907,7 @@ impl Exec {
 }
 
 /// Место области `area`.
+        self.works.stop_on_exit();
 pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
     exec.views()
         .place(area)

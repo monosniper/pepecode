@@ -156,9 +156,14 @@ impl Diag {
             .filter_map(|target| Some((target.path.clone(), target.text.as_ref()?.revision())));
         self.queue.checked_revisions.extend(snapshots);
         let generation = job.generation;
-        let query = Query::new(WorkQueue::Programs, move |system| system.run_checks(job));
-        cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
-            DiagMsg::ChecksFinished { generation, answer }
+        let query = Query::cancellable(WorkQueue::Programs, move |system, token| {
+            system.run_checks(job, &|| token.is_needed())
+        });
+        // Окно ждёт только уборки копий, а не самой проверки.
+        let query = query.in_slot(CHECKS).must_finish().stops_on_exit();
+        cx.query(query, move |answer| DiagMsg::ChecksFinished {
+            generation,
+            answer,
         });
     }
 
